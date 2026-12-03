@@ -4,9 +4,9 @@
 // Keeps a long-lived `lean --server` process warm behind an owner-only Unix domain socket
 // (~/.openagents/lean/host.sock, authenticated via cxsock_peer_self) with 15-minute idle TTL.
 // Imperative OS-effect shell: tested end-to-end via `lean-run goal|try|hover|diagnostics|host`.
-#load "../../coax/lib/sys/proc-raw.coax";
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/net/socket_foreign.coax";
+#load "@coax/sys/proc-raw.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/net/socket_foreign.coax";
 #load "lsp.coax";
 #load "verify.coax";
 

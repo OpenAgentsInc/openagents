@@ -37,14 +37,14 @@ in, and the host writes the journal's new bytes to a file and syncs it.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [client_journal.coax](../../../coax/lib/nostr/client_journal.coax) | `cj_open(j, buf, total, owner)` | replays a journal, cuts a crash's partial last record, or refuses the journal (`#authority`) |
+| [client_journal.coax](../../../vendor/coax/coax/lib/nostr/client_journal.coax) | `cj_open(j, buf, total, owner)` | replays a journal, cuts a crash's partial last record, or refuses the journal (`#authority`) |
 | | `cj_relay(j, buf, url)` | numbers a relay once and journals it |
 | | `cj_queue(j, buf, id, relays, bytes)`, `cj_ok(j, buf, id, r, outcome)` | the outbox: journals your signed event before it is sent, then each relay's `OK` |
 | | `cj_deliver(j, buf, sub, r, created_at, id, author, bytes, deletes)` | journals an event a relay sent and delivers it once, or reports a duplicate or a deleted event; moves the subscription's cursor |
 | | `cj_since(j, sub, r)`, `cj_live(j, k)`, `cj_find(j, id)` | what a restart asks with `since`; whether a stored event is shown; the store index of an ID |
 | | `cj_apply`, `cj_same` | applies one record (the writers and replay share it); compares two states |
-| [outbox.coax](../../../coax/lib/nostr/outbox.coax) | `ob_relay`, `ob_is` | chapter 32's relay pool, which numbers the journal's relays |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | Bitcoin chapter 4's SHA-256, for each record's check |
+| [outbox.coax](../../../vendor/coax/coax/lib/nostr/outbox.coax) | `ob_relay`, `ob_is` | chapter 32's relay pool, which numbers the journal's relays |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | Bitcoin chapter 4's SHA-256, for each record's check |
 
 The new file carries `#authority;`. It decides which events reach the
 application, which publishes are sent again, and which deletions hide an
@@ -162,7 +162,7 @@ the header again (`CJO_CUT` with `at` 0). An empty file is `CJO_NEW`.
 The result's `at` is how much of the file to keep. The host truncates the
 file to `at` and writes `buf[at ..< len]`.
 
-<!-- source: coax/lib/nostr/client_journal.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/client_journal.coax open -->
 ```jai
 // Replays the journal buf[0 ..< total] for owner: the state into j, and
 // what to keep of the file. total 0 starts a new journal.
@@ -245,7 +245,7 @@ refusal is not journaled: the publish stays pending.
 nothing. So the application can ask for every publish it did not see finish
 without a second copy in the outbox.
 
-<!-- source: coax/lib/nostr/client_journal.coax publish -->
+<!-- source: vendor/coax/coax/lib/nostr/client_journal.coax publish -->
 ```jai
 // Journals your signed event (bytes, with this id) for the relays in the
 // set, before anything is sent: its publish slot. The same id again
@@ -316,7 +316,7 @@ relay `r`: the newest `created_at` delivered or seen there, or −1 for none.
 As in `relay.coax`, `since` is inclusive, so the boundary event comes again
 and is a duplicate.
 
-<!-- source: coax/lib/nostr/client_journal.coax deliver -->
+<!-- source: vendor/coax/coax/lib/nostr/client_journal.coax deliver -->
 ```jai
 // An event relay r sent for subscription sub, already verified: its
 // created_at, id, author and exact bytes, and for a kind 5 the ids its e
@@ -684,7 +684,7 @@ refuse :: (s: [] Session, ev: [] Ev) {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/restarts.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/restarts.coax --run-steps 250000000
 ```
 
 Output:
@@ -901,7 +901,7 @@ hand_open :: (cut: int) -> CjOpen {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/restarts.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/restarts.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 406 of 406 checks passed, including the
@@ -911,7 +911,7 @@ cuts at 0 and 1.
 
 ### The library's own checks
 
-[client_journal.coax](../../../coax/lib/nostr/client_journal.coax) checks a new
+[client_journal.coax](../../../vendor/coax/coax/lib/nostr/client_journal.coax) checks a new
 journal and its header byte for byte, each header refusal, a torn header at
 every length, the relay pool to 64 relays, the outbox's pending, accepted
 and refused bits, the bounds on bytes and on every table to the byte,
@@ -955,4 +955,4 @@ changed.
 
 - [NIP-01](../../../protocols/nostr/nips/official/01.md)
 - [NIP-09](../../../protocols/nostr/nips/official/09.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

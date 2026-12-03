@@ -19,8 +19,8 @@
 //   coax/web/tool.sh coax-libs/agent/router/replay-check.coax
 #import "Basic";
 #load "eval.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 
 RTRR_STATIONS :: "coax-libs/agent/router/fixtures/stations.json";
 RTRR_TUNED_RIGHT :: 66;     // of 66 wants, 33 tasks, on 2026-11-14

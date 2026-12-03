@@ -16,8 +16,8 @@
 #define _GNU_SOURCE
 #endif
 #include "entropy-foreign.h" /* the coax_v_u8 view type, spelled as Coax spells it */
-#include "../../coax/platform/secret-read-native.h"
-#include "../../coax/platform/store-file-native.h"
+#include "../../vendor/coax/coax/platform/secret-read-native.h"
+#include "../../vendor/coax/coax/platform/store-file-native.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>

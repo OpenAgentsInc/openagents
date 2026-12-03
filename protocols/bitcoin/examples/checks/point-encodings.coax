@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/point-encodings.coax
 #load "../point-encodings.coax";
-#load "../../../../coax/tests/bitcoin/point_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/bitcoin/point_vectors.coax";
 
 // book:begin published
 // Every published key in coax/tests/bitcoin/point_vectors.coax decodes or

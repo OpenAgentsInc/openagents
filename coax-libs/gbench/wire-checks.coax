@@ -6,9 +6,9 @@
 //   coax/web/tool.sh coax-libs/gbench/wire-checks.coax protocols/proto/coder/gbench-gym-v1.json
 #import "Basic";
 #load "wire.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 GbwcWork :: struct {
   file: [1048576] u8;

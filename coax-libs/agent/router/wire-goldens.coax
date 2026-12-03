@@ -11,9 +11,9 @@
 //   coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax [protocols/proto/coder/router-v1alpha1.json]
 #import "Basic";
 #load "decide.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 RTRG_FIXTURE :: "protocols/proto/coder/router-v1alpha1.json";
 RTRG_OPEN :: "{\"schema\":\"openagents.router.request.v1alpha1\",";

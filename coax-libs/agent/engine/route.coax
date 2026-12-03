@@ -30,9 +30,9 @@
 // the labelled set and coder/tui/route_eval.py scores the held-out half.
 // Moved from coder/tui/route.coax without a change in behaviour.
 
-#load "../../../coax/lib/systemone/systemone.coax";
-#load "../../../coax/lib/systemone/gemini.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/systemone/systemone.coax";
+#load "@coax/systemone/gemini.coax";
+#load "@coax/sys/fs.coax";
 #load "../session/stream.coax";
 #load "route-policy.coax";
 #load "availability.coax";

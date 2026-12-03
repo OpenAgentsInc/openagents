@@ -29,19 +29,19 @@ Part VI, Every NIP. Result: NIP-35 torrents (2003), NIP-64 chess games in PGN
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [nip35.coax](../../../coax/lib/nostr/nip35.coax) | `n35_read(e)` | A torrent's info hash, title, files, trackers and references |
-| [nip35.coax](../../../coax/lib/nostr/nip35.coax) | `n35_magnet(t, out)` | The magnet link for a torrent read by `n35_read` |
-| [nip64.coax](../../../coax/lib/nostr/nip64.coax) | `n64_san(move)` | Whether a move is written in Standard Algebraic Notation |
-| [nip64.coax](../../../coax/lib/nostr/nip64.coax) | `n64_pgn(s)` | Reads a PGN database: games, moves, tag pairs, or the first bad byte |
-| [nip64.coax](../../../coax/lib/nostr/nip64.coax) | `n64_read(e, work)` | A kind 64 event's PGN, its content decoded first |
-| [nipcc.coax](../../../coax/lib/nostr/nipcc.coax) | `ncc_listing(e)`, `ncc_found(e)`, `ncc_list(e)` | Reads a listing, a found log and a curation list |
-| [nipcc.coax](../../../coax/lib/nostr/nipcc.coax) | `ncc_proof(found, text, scratch)` | The found log's embedded kind 7517 event, its id and signature checked |
-| [nipcc.coax](../../../coax/lib/nostr/nipcc.coax) | `ncc_verify(listing, found, proof)` | Whether a found log proves its author found the cache |
-| [nipcc.coax](../../../coax/lib/nostr/nipcc.coax) | `ncc_winner(listing, logs, proofs)` | The first-to-find winner among found logs |
-| [nipf4.coax](../../../coax/lib/nostr/nipf4.coax) | `nf4_show(e)`, `nf4_episode(e)`, `nf4_authored(e)` | Reads a show, an episode and an author list |
-| [nipf4.coax](../../../coax/lib/nostr/nipf4.coax) | `nf4_credits(show, lists)` | Which of a show's claimed authors confirm it |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [nip35.coax](../../../vendor/coax/coax/lib/nostr/nip35.coax) | `n35_read(e)` | A torrent's info hash, title, files, trackers and references |
+| [nip35.coax](../../../vendor/coax/coax/lib/nostr/nip35.coax) | `n35_magnet(t, out)` | The magnet link for a torrent read by `n35_read` |
+| [nip64.coax](../../../vendor/coax/coax/lib/nostr/nip64.coax) | `n64_san(move)` | Whether a move is written in Standard Algebraic Notation |
+| [nip64.coax](../../../vendor/coax/coax/lib/nostr/nip64.coax) | `n64_pgn(s)` | Reads a PGN database: games, moves, tag pairs, or the first bad byte |
+| [nip64.coax](../../../vendor/coax/coax/lib/nostr/nip64.coax) | `n64_read(e, work)` | A kind 64 event's PGN, its content decoded first |
+| [nipcc.coax](../../../vendor/coax/coax/lib/nostr/nipcc.coax) | `ncc_listing(e)`, `ncc_found(e)`, `ncc_list(e)` | Reads a listing, a found log and a curation list |
+| [nipcc.coax](../../../vendor/coax/coax/lib/nostr/nipcc.coax) | `ncc_proof(found, text, scratch)` | The found log's embedded kind 7517 event, its id and signature checked |
+| [nipcc.coax](../../../vendor/coax/coax/lib/nostr/nipcc.coax) | `ncc_verify(listing, found, proof)` | Whether a found log proves its author found the cache |
+| [nipcc.coax](../../../vendor/coax/coax/lib/nostr/nipcc.coax) | `ncc_winner(listing, logs, proofs)` | The first-to-find winner among found logs |
+| [nipf4.coax](../../../vendor/coax/coax/lib/nostr/nipf4.coax) | `nf4_show(e)`, `nf4_episode(e)`, `nf4_authored(e)` | Reads a show, an episode and an author list |
+| [nipf4.coax](../../../vendor/coax/coax/lib/nostr/nipf4.coax) | `nf4_credits(show, lists)` | Which of a show's claimed authors confirm it |
 
 The four library files are new with this chapter. `nipcc.coax` and
 `nipf4.coax` are `#authority` files: one decides whether a find is proved
@@ -72,7 +72,7 @@ and to build a magnet link. No torrent file is on Nostr. Its tags:
   refused.
 - `title` and `t` (topics such as `movie` or `4k`).
 
-<!-- source: coax/lib/nostr/nip35.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip35.coax record -->
 ```jai
 N35Torrent :: struct {
   status:int=N35_EVENT; at:int=-1;          // the refusing tag
@@ -85,7 +85,7 @@ N35Torrent :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip35.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip35.coax read -->
 ```jai
 n35_read :: (e:NostrEvent)->N35Torrent {
   r:N35Torrent;if e.error!=NE_OK {return r;}
@@ -139,7 +139,7 @@ unreserved characters (letters, digits, `-`, `_`, `.`, `~`) is written as
 `%XX` in uppercase hex, one per byte, so a UTF-8 title is encoded byte by
 byte.
 
-<!-- source: coax/lib/nostr/nip35.coax magnet -->
+<!-- source: vendor/coax/coax/lib/nostr/nip35.coax magnet -->
 ```jai
 // Percent-encoding: RFC 3986's unreserved characters stay, every other
 // byte is %XX in uppercase hex.
@@ -207,7 +207,7 @@ format's syntax:
 
 A record of what was read, or the first byte that broke the format:
 
-<!-- source: coax/lib/nostr/nip64.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip64.coax record -->
 ```jai
 N64Pgn :: struct {
   status:int=N64_EMPTY; at:int=-1;   // the refusing byte's offset
@@ -226,7 +226,7 @@ A pawn capture moves to the next file, and a pawn that reaches the first or
 last rank must promote (`e8=Q` or `e8Q`); nothing else promotes. Then `+`
 or `#`, then at most two of `!` and `?`.
 
-<!-- source: coax/lib/nostr/nip64.coax san -->
+<!-- source: vendor/coax/coax/lib/nostr/nip64.coax san -->
 ```jai
 // What may follow a move: + or #, then at most two of ! and ?.
 n64_suffix :: (rest:string)->bool {
@@ -271,7 +271,7 @@ n64_san :: (move:string)->bool {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip64.coax pgn -->
+<!-- source: vendor/coax/coax/lib/nostr/nip64.coax pgn -->
 ```jai
 // A PGN database read token by token. A game is open from its first tag or
 // move until its ending marker; tags may only come before its moves.
@@ -340,7 +340,7 @@ n64_pgn :: (s:string)->N64Pgn {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip64.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip64.coax read -->
 ```jai
 // A kind 64 event's PGN, its content decoded into work first.
 n64_read :: (e:NostrEvent,work:[]u8)->N64Pgn {
@@ -400,7 +400,7 @@ groups caches with `d`, `title` and one or more `a` tags. Non-found logs
 (did not find, notes, maintenance) are NIP-22 comments (kind 1111,
 chapter 24); this chapter doesn't read them.
 
-<!-- source: coax/lib/nostr/nipcc.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax record -->
 ```jai
 NccListing :: struct {
   status:int=NCC_EVENT; at:int=-1;        // the refusing tag
@@ -428,7 +428,7 @@ NccWinner :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipcc.coax listing -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax listing -->
 ```jai
 ncc_listing :: (e:NostrEvent)->NccListing #effects(all) {
   r:NccListing;if e.error!=NE_OK {return r;}
@@ -481,7 +481,7 @@ decodes. `ncc_value` reads one value of a tag into a buffer of any size,
 and `ncc_named` compares a tag's name. The found-log reader lets a long
 value through for that reason.
 
-<!-- source: coax/lib/nostr/nipcc.coax value -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax value -->
 ```jai
 // The k'th string of the index'th tag (0 is its name), decoded into out
 // whatever its length: its length, or -1 when the tag or value is missing
@@ -504,7 +504,7 @@ ncc_named :: (e:NostrEvent,index:int,name:string)->bool #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipcc.coax found -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax found -->
 ```jai
 ncc_found :: (e:NostrEvent)->NccFound #effects(all) {
   r:NccFound;if e.error!=NE_OK {return r;}
@@ -540,7 +540,7 @@ chapter 21's `nostr_event_verify_vartime`. `ncc_verify` then checks the
 rest, in NIP-CC's order, and also the content's npub. Each failure has its
 own verdict.
 
-<!-- source: coax/lib/nostr/nipcc.coax proof -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax proof -->
 ```jai
 // The found log's embedded verification event, read into text with its id
 // and signature checked (scratch holds its serialization): error NE_OK and
@@ -554,7 +554,7 @@ ncc_proof :: (found:NostrEvent,text:[]u8,scratch:[]u8)->NostrEvent #effects(all)
 }
 ```
 
-<!-- source: coax/lib/nostr/nipcc.coax verify -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax verify -->
 ```jai
 // Does this found log, with the proof ncc_proof read from it, prove its
 // author found this cache? NCC_OK, or the first check that fails, in
@@ -607,7 +607,7 @@ choose, the owner can lock the winner in: a new revision of the listing
 with `["t","archived"]` and `["F", <winner>]`. With an `F` tag the winner is
 that key, whatever the timestamps.
 
-<!-- source: coax/lib/nostr/nipcc.coax winner -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcc.coax winner -->
 ```jai
 // The first-to-find winner among found logs: the F tag's finder when the
 // listing locks one in, else the earliest verified log, the lower id first
@@ -670,7 +670,7 @@ position, where NIP-01 puts a relay URL, so the show reader reads the key
 itself instead of through `nostr_tag`, which would refuse `host` as a
 relay.
 
-<!-- source: coax/lib/nostr/nipf4.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipf4.coax record -->
 ```jai
 NF4Author :: struct {key:[32]u8; role:int;}
 NF4Show :: struct {
@@ -692,7 +692,7 @@ NF4Credits :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipf4.coax show -->
+<!-- source: vendor/coax/coax/lib/nostr/nipf4.coax show -->
 ```jai
 nf4_show :: (e:NostrEvent)->NF4Show #effects(all) {
   r:NF4Show;if e.error!=NE_OK {return r;}
@@ -724,7 +724,7 @@ nf4_show :: (e:NostrEvent)->NF4Show #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipf4.coax episode -->
+<!-- source: vendor/coax/coax/lib/nostr/nipf4.coax episode -->
 ```jai
 nf4_episode :: (e:NostrEvent)->NF4Episode #effects(all) {
   r:NF4Episode;if e.error!=NE_OK {return r;}
@@ -761,7 +761,7 @@ claim against the author's own kind 10164 before showing it.
 at the same time) and confirms the claim when that list names the show's
 key.
 
-<!-- source: coax/lib/nostr/nipf4.coax credits -->
+<!-- source: vendor/coax/coax/lib/nostr/nipf4.coax credits -->
 ```jai
 // Which of a show's claimed authors confirm it: each claimed author's
 // newest kind 10164 list in lists (the lower id first at the same time)
@@ -820,11 +820,11 @@ no signer here would write them.
 
 <!-- source: protocols/nostr/examples/small-content.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip35.coax";
-#load "../../../coax/lib/nostr/nip64.coax";
-#load "../../../coax/lib/nostr/nipcc.coax";
-#load "../../../coax/lib/nostr/nipf4.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip35.coax";
+#load "@coax/nostr/nip64.coax";
+#load "@coax/nostr/nipcc.coax";
+#load "@coax/nostr/nipf4.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 TORRENT :: [10] string.["ok", "event", "kind", "missing x", "bad hash", "bad file size", "empty value", "bad i prefix", "limit", "repeated x"];
@@ -1102,7 +1102,7 @@ NCC_PROOF_NIP :: "{\"kind\":7517,\"content\":\"Geocache verification for npub1qc
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/small-content.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/small-content.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
@@ -1341,7 +1341,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/small-content.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/small-content.coax --run-steps 250000000
 ```
 
 `coax test` runs 391 checks, including the loaded files' own checks; all
@@ -1379,14 +1379,14 @@ unsigned proofs marked as verified; `ncc_proof`'s own check verifies real
 signatures and refuses a changed byte and a changed signature.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip35.coax
-coax/bin/coax test coax/lib/nostr/nip64.coax
-coax/bin/coax test coax/lib/nostr/nipcc.coax
-coax/bin/coax test coax/lib/nostr/nipf4.coax
-coax/bin/coax mutate coax/lib/nostr/nip35.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip64.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nipcc.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nipf4.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip35.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip64.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipcc.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipf4.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip35.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip64.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipcc.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipf4.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 206, 207, 223 and 206
@@ -1440,4 +1440,4 @@ mutation run of the example were not run.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki), for the signatures in the checks
 - [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986), for the magnet link's percent-encoding
 - The PGN specification: [pgn-spec-commented](https://github.com/mliebelt/pgn-spec-commented/blob/main/pgn-specification.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -28,7 +28,7 @@
 //   requirement 0: requirement still open: TEXT
 //   check unit: check never ran: COMMAND
 #load "store.coax";
-#load "../../../coax/lib/nostr/json.coax";      // the writer: json_raw, json_write_int
+#load "@coax/nostr/json.coax";      // the writer: json_raw, json_write_int
 
 WV_FINDINGS :: 1; WV_READS :: 2; WV_CHANGES :: 3; WV_STALE_READS :: 4; WV_STALE_FINDINGS :: 5;
 WV_ROW :: 1024;               // a row's bytes, at most; a longer text is cut

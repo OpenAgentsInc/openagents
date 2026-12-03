@@ -3,9 +3,9 @@
 // append. Each block is its own durable commit; failure retains earlier commits.
 // tool.sh: run-steps 250000000
 #run_steps 250000000;
-#load "../../../../coax/lib/bitcoin/chainstate.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/fs.coax";
+#load "@coax/bitcoin/chainstate.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
 #import "Basic";
 
 CsFile :: struct {

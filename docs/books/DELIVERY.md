@@ -11,7 +11,7 @@ complete the broader [application milestones](completion.md).
 ## A clean checkout
 
 Start with the normal repository checkout and an existing qualified Coax
-executable. [Coax's build instructions](../../coax/README.md) describe obtaining
+executable. [Coax's build instructions](../../vendor/coax/coax/README.md) describe obtaining
 one; compiler bootstrap and qualification are separate from the route's time
 budget. A compiler version string alone is not a qualification record.
 
@@ -25,7 +25,7 @@ scripts/check-books.sh --route coax-current-ffi \
 
 `--check` reads catalog and book metadata, registries, excerpts and local links.
 It invokes no compiler, route example, network or training job. The release
-workflow in `coax/tests/run.sh` includes catalog validation and the focused
+workflow in `vendor/coax/coax/tests/run.sh` includes catalog validation and the focused
 runner/publication tests. Qualify one named route per command, so its complete
 execution stays within the declared bound.
 

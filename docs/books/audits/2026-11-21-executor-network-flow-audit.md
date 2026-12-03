@@ -3,7 +3,7 @@
 - **Date:** 2026-11-21
 - **Snapshot:** `origin/main` at `9c869b16ce` (after Master Epic `#13912` and `#13913`–`#13928` landed)
 - **Scope:** Cross-book narrative flow, topic ownership, chapter inventory, registry health, and capstone alignment across all **8 books** (`coax`, `bitcoin`, `nostr`, `psionic`, `coder`, `openagents`, `metaverse-engine`, `everglade`) and the shared index (`docs/books/`).
-- **Companion audit:** Extends [2026-11-20-holistic-books-audit.md](2026-11-20-holistic-books-audit.md) (which audited book hygiene and the first 6 chapters) by auditing how the entire 8-book arc builds up to—and closes into—the **OpenAgents Executor Network** ([master spec](../../../psionic/docs/executor-network-master-spec.md)).
+- **Companion audit:** Extends [2026-11-20-holistic-books-audit.md](2026-11-20-holistic-books-audit.md) (which audited book hygiene and the first 6 chapters) by auditing how the entire 8-book arc builds up to—and closes into—the **OpenAgents Executor Network** ([master spec](../../../vendor/psionic/psionic/docs/executor-network-master-spec.md)).
 
 ---
 
@@ -22,14 +22,14 @@ Right now, **the codebase is ahead of all eight books**:
 | Executor Network Pillar (`#13912`–`#13928`) | Mentions across all 8 books (before this audit) | What is lagging in the books |
 | --- | --- | --- |
 | `wasm-exec-v1` / `wasm-core-i32-v1` (93-layer 784k-weight zero-fallback WASM transformer, 398,722 steps, 0 divergences) | **0** | Psionic Ch 231–232 still teach the 5-op register toy (`iw-v1`) and 64-entry shifted array (`hull-v1`) |
-| `exec-gpu-v1` (Metal 4 & CUDA exact kernels + optimal liveness/slot-reuse scheduler cutting weights 26.4%) | **0** | `psionic/examples/exec-vm-gpu.coax` was unregistered in `examples.json` (breaking `book.py`); `chapters.json` still lists `qualified_targets: ["cpu"]` for all of Part XXIII |
+| `exec-gpu-v1` (Metal 4 & CUDA exact kernels + optimal liveness/slot-reuse scheduler cutting weights 26.4%) | **0** | `vendor/psionic/psionic/examples/exec-vm-gpu.coax` was unregistered in `examples.json` (breaking `book.py`); `chapters.json` still lists `qualified_targets: ["cpu"]` for all of Part XXIII |
 | `module-v2` ("Agentic npm", `openagents module`, 4 Class-E coding-agent cores) | **0** | Psionic Ch 237 still teaches `module-v1` (capped at 64 slots / 4 seams / FFN-only); Coder & OpenAgents books never mention compiled weight modules |
 | `hybrid-exec-v1` (`Inkling-2-Mini` GGUF + rank-8 LoRA routing, `11/48 → 48/48`, `0` silent hallucinations, KV cache reuse) & `H2_ROUTING_ONLY` distillation (`4.92M` tokens on Metal 4) | **0** | Psionic Ch 235–236 still teach tiny CPU table/linear students (`students-v1`, `core-v1`); Part XXVII (`Inkling 2 Mini`) is disconnected from Part XXIII |
 | `NIP-PYLON` `cj-executor` / `cj-validate` / `cj-training` lanes & live two-leg Bitcoin mainnet Spark settlement | **0** in Nostr & Bitcoin; Ch 238 banner only in Psionic | Nostr Ch 82 still says paid receipts are not built; Bitcoin Part XIX (`ch123`) is still `planned` and mentions Spark once |
 | Decentralized training (`TrainingWindow`, DiLoCo worker, 6-tier Byzantine verifier blocking 7/7 attacks, Quarantine Optimizer blocking 3/3 regressions) | **0** | **No chapter exists in any book** for W5 decentralized training or the Quarantine Optimizer |
 | Coding-agent flywheel (`openagents mcp --domains executor`, `openagents contribute submit` with BIP-39/PII redaction, W6.3 shadow-to-promote rollout) | **0** | Coder Ch 8/12/16/18/23 and OpenAgents Ch 52/54/55/69/70/78 do not reflect the live flywheel |
 
-Additionally, `python3 psionic/tests/book.py --book psionic` was failing on `origin/main` because three new Executor Network examples (`exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax`) were not registered in `books/psionic/examples.json`. *(Fixed in the same change as this audit.)*
+Additionally, `python3 vendor/psionic/psionic/tests/book.py --book psionic` was failing on `origin/main` because three new Executor Network examples (`exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax`) were not registered in `books/psionic/examples.json`. *(Fixed in the same change as this audit.)*
 
 ---
 
@@ -79,9 +79,9 @@ Layer 4 — Product & Compounding Network Capstone
 
 **What needs updating:**
 1. **`ch16-determinism.md` (`partly implemented`):** Currently frames determinism primarily around game-world replay and C compiler float traps. Add a concrete section linking directly to Psionic Part XXIII's cross-hardware bit-exactness invariant: how `binary64` / compensated `f32×2` / exact `i64` arithmetic keeps Apple Metal 4 and NVIDIA RTX 4080 CUDA bit-identical across 398,722 steps (`exec-gpu-v1`).
-2. **`ch17-gpu.md` (`partly implemented`):** Currently opens with the old iOS Metal home screen shaders (`f32`/`bool`). Reframe around single-source Coax compute kernels targeting **both** Metal 4 and CUDA, citing `psionic/platform/exec-vm-gpu-bridge.coax` and `docs/verification/executor-w13-gpu-sched.md` as the flagship real-world proof.
-3. **`ch23-verification-boundaries.md`:** Add a short cross-reference showing how `#authority` zero-mutant policy files protect real Bitcoin mainnet settlement (`pay/executor-settlement.coax`, `psionic/lib/peer/pay.coax`) and Byzantine training verification (`psionic/lib/peer/train-verify.coax`).
-4. **Tooling gap (from 2026-11-20 audit):** Register `coax` in `psionic/tests/book.py` so its listings and links are checked automatically.
+2. **`ch17-gpu.md` (`partly implemented`):** Currently opens with the old iOS Metal home screen shaders (`f32`/`bool`). Reframe around single-source Coax compute kernels targeting **both** Metal 4 and CUDA, citing `vendor/psionic/psionic/platform/exec-vm-gpu-bridge.coax` and `docs/verification/executor-w13-gpu-sched.md` as the flagship real-world proof.
+3. **`ch23-verification-boundaries.md`:** Add a short cross-reference showing how `#authority` zero-mutant policy files protect real Bitcoin mainnet settlement (`pay/executor-settlement.coax`, `vendor/psionic/psionic/lib/peer/pay.coax`) and Byzantine training verification (`vendor/psionic/psionic/lib/peer/train-verify.coax`).
+4. **Tooling gap (from 2026-11-20 audit):** Register `coax` in `vendor/psionic/psionic/tests/book.py` so its listings and links are checked automatically.
 
 ---
 
@@ -141,8 +141,8 @@ Layer 4 — Product & Compounding Network Capstone
 3. **Add Part XXVIII: Decentralized Training on Pylons (3 new chapters: `ch272`–`ch274`):**
    W5 currently has **zero** chapters in any book, despite having complete `#authority` Coax implementations and end-to-end attack/regression harnesses (`#13923`, `#13925`, `#13927`). Add:
    - **`ch272` — Bounded training windows and Local-SGD / DiLoCo:** `TrainingWindow`, Dataset Shard Authority (building decontaminated shards from Ch 247's verified traces & redacted `ATIF-v1.8` coding trajectories), `openagents pylon train`, and compact LoRA/pseudo-gradient deltas over consumer internet.
-   - **`ch273` — Six-tier Byzantine verification for public training:** `#authority` `psionic/lib/peer/train-verify.coax` (admission, deterministic step spot-check, redundant replication, statistical/Byzantine filtering, quarantine canary, survival bonus) with the 7-attack falsifier suite (`7/7` attacks blocked).
-   - **`ch274` — The Quarantine Optimizer and atomic lineage rollback:** `#authority` `psionic/lib/peer/quarantine-opt.coax` (`canonical → quarantine → promoted`), requiring Ch 239–241 decision/probability gates + Ch 234 exactness preservation (`3/3` regressions blocked), signed `CheckpointLineageRecord`, and atomic rollback.
+   - **`ch273` — Six-tier Byzantine verification for public training:** `#authority` `vendor/psionic/psionic/lib/peer/train-verify.coax` (admission, deterministic step spot-check, redundant replication, statistical/Byzantine filtering, quarantine canary, survival bonus) with the 7-attack falsifier suite (`7/7` attacks blocked).
+   - **`ch274` — The Quarantine Optimizer and atomic lineage rollback:** `#authority` `vendor/psionic/psionic/lib/peer/quarantine-opt.coax` (`canonical → quarantine → promoted`), requiring Ch 239–241 decision/probability gates + Ch 234 exactness preservation (`3/3` regressions blocked), signed `CheckpointLineageRecord`, and atomic rollback.
 4. **Rationalize book navigation (from 2026-11-20 audit):** Separate the **Core ML + Executor Spine** (Parts I–IV, X–XII, XX, XXII–XXIV, XXVIII) from the **Model Targets Appendix** (Parts VI–IX, XIII–XVIII, XXVII) in `books/psionic/README.md` so readers see the direct line from Chapter 1 to the Executor Network without wading through 100+ model-target chapters.
 
 ---

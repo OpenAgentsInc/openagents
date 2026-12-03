@@ -3,8 +3,8 @@
 #run_steps 250000000;
 #load "explorer-http.coax";
 #load "kvstream-file.coax";
-#load "../../../coax/lib/bitcoin/addrindex-private.coax";
-#load "../../../coax/lib/crypto/rand_foreign.coax";
+#load "@coax/bitcoin/addrindex-private.coax";
+#load "@coax/crypto/rand_foreign.coax";
 #load "explorer-mempool.coax";
 bf_unlock :: (handle: int) -> int #foreign #effects(all);
 NODE_CAP :: 600000;

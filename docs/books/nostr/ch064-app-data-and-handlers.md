@@ -33,18 +33,18 @@ websites (35128 and 15128 manifests), and NIP-CD slash commands (31992,
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads tag `i`: an `a` tag's address and relay; the `d` identifier (chapter 22) |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
-| [nip23.coax](../../../coax/lib/nostr/nip23.coax) | `nip23_address`, `nip23_current` | Writes an `a` coordinate; picks the current version of an addressable event (chapter 53) |
-| [nip19-core.coax](../../../coax/lib/nostr/nip19-core.coax) | `nip19_encode_checked`, `n19_decode` | Encodes and decodes NIP-19 strings (chapter 16) |
-| [nip78.coax](../../../coax/lib/nostr/nip78.coax) | `n78_read(e)`, `n78_serve`, `n78_tags` | A kind 30078 or 78 event's `d`; whether a relay serves it to a client; its tags |
-| [nip89.coax](../../../coax/lib/nostr/nip89.coax) | `n89_handler(e)`, `n89_recommend(e)`, `n89_client(e)` | Read a kind 31990, a kind 31989 and the `client` tag |
-| [nip89.coax](../../../coax/lib/nostr/nip89.coax) | `n89_resolve(kind, follows, recs, handlers, out)` | Which handlers open a kind, best first |
-| [nip89.coax](../../../coax/lib/nostr/nip89.coax) | `n89_entity(e, relay, out)`, `n89_url(h, platform, entity, out)` | An event's `naddr` or `nevent`; a handler's URL for it, or the refusal |
-| [nip89.coax](../../../coax/lib/nostr/nip89.coax) | `n89_handler_tags`, `n89_recommend_tags`, `n89_client_tag` | Write a kind 31990's tags, a kind 31989's tags and a `client` tag |
-| [nip5a.coax](../../../coax/lib/nostr/nip5a.coax) | `n5a_read(e)`, `n5a_aggregate` | A kind 15128, 35128 or 5128 manifest: its files and aggregate hash |
-| [nip5a.coax](../../../coax/lib/nostr/nip5a.coax) | `n5a_lookup(s, request)`, `n5a_check(s, file, blob)` | The file a request names; whether a fetched blob may be served |
-| [nip5a.coax](../../../coax/lib/nostr/nip5a.coax) | `n5a_tags` | Write a manifest's tags with its aggregate `x` tag |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads tag `i`: an `a` tag's address and relay; the `d` identifier (chapter 22) |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
+| [nip23.coax](../../../vendor/coax/coax/lib/nostr/nip23.coax) | `nip23_address`, `nip23_current` | Writes an `a` coordinate; picks the current version of an addressable event (chapter 53) |
+| [nip19-core.coax](../../../vendor/coax/coax/lib/nostr/nip19-core.coax) | `nip19_encode_checked`, `n19_decode` | Encodes and decodes NIP-19 strings (chapter 16) |
+| [nip78.coax](../../../vendor/coax/coax/lib/nostr/nip78.coax) | `n78_read(e)`, `n78_serve`, `n78_tags` | A kind 30078 or 78 event's `d`; whether a relay serves it to a client; its tags |
+| [nip89.coax](../../../vendor/coax/coax/lib/nostr/nip89.coax) | `n89_handler(e)`, `n89_recommend(e)`, `n89_client(e)` | Read a kind 31990, a kind 31989 and the `client` tag |
+| [nip89.coax](../../../vendor/coax/coax/lib/nostr/nip89.coax) | `n89_resolve(kind, follows, recs, handlers, out)` | Which handlers open a kind, best first |
+| [nip89.coax](../../../vendor/coax/coax/lib/nostr/nip89.coax) | `n89_entity(e, relay, out)`, `n89_url(h, platform, entity, out)` | An event's `naddr` or `nevent`; a handler's URL for it, or the refusal |
+| [nip89.coax](../../../vendor/coax/coax/lib/nostr/nip89.coax) | `n89_handler_tags`, `n89_recommend_tags`, `n89_client_tag` | Write a kind 31990's tags, a kind 31989's tags and a `client` tag |
+| [nip5a.coax](../../../vendor/coax/coax/lib/nostr/nip5a.coax) | `n5a_read(e)`, `n5a_aggregate` | A kind 15128, 35128 or 5128 manifest: its files and aggregate hash |
+| [nip5a.coax](../../../vendor/coax/coax/lib/nostr/nip5a.coax) | `n5a_lookup(s, request)`, `n5a_check(s, file, blob)` | The file a request names; whether a fetched blob may be served |
+| [nip5a.coax](../../../vendor/coax/coax/lib/nostr/nip5a.coax) | `n5a_tags` | Write a manifest's tags with its aggregate `x` tag |
 
 `nip78.coax`, `nip89.coax` and `nip5a.coax` are new with this chapter.
 Each is an `#authority` file: the first decides who may read app data, the
@@ -75,7 +75,7 @@ NIP-42 AUTH (chapter 38) and serve these kinds only to a client that
 authenticated as the author. `n78_serve` makes that decision from the
 pubkey the caller authenticated.
 
-<!-- source: coax/lib/nostr/nip78.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip78.coax record -->
 ```jai
 N78Data :: struct {
   error:int=N78_EVENT;
@@ -84,7 +84,7 @@ N78Data :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip78.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip78.coax read -->
 ```jai
 // A kind 30078 or 78 event's d tag.
 n78_read :: (e:NostrEvent)->N78Data #effects(all) {
@@ -140,7 +140,7 @@ A template contains `<bech32>`, which the client replaces with the entity
 to load. A template tag without a third value is the generic one for any
 entity that no other tag of that platform names.
 
-<!-- source: coax/lib/nostr/nip89.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax record -->
 ```jai
 N89Handler :: struct {
   error:int=N89_EVENT; at:int=-1;     // the refusing tag
@@ -173,7 +173,7 @@ A kind in a `d` or `k` tag is written in decimal. `n89_kind_of` accepts
 `0` to `65535` with no sign and no leading zero, so `030023` and `30023`
 can't both name the same kind.
 
-<!-- source: coax/lib/nostr/nip89.coax kind -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax kind -->
 ```jai
 // A kind written in decimal, as a d or k tag holds it: 0..65535 with no
 // sign and no leading zero, or -1.
@@ -194,7 +194,7 @@ The readers take the first `d` tag, every `k` or `a` tag, and the first
 recommendation's `a` tag must name a kind 31990; one that names anything
 else is refused at its tag.
 
-<!-- source: coax/lib/nostr/nip89.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax read -->
 ```jai
 // A kind 31990 handler: its d and the kinds its k tags list.
 n89_handler :: (e:NostrEvent)->N89Handler #effects(all) {
@@ -305,7 +305,7 @@ follow's recommendation that doesn't read is skipped and counted in
 handler isn't in the fetched set are counted in `missing`, and ones whose
 handler doesn't list the kind in `not_handled`.
 
-<!-- source: coax/lib/nostr/nip89.coax resolve -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax resolve -->
 ```jai
 n89_follows :: (follows:[][32]u8,key:[32]u8)->bool #effects(all) {
   for f:follows {if ns_equal32(f,key) {return true;}}
@@ -410,7 +410,7 @@ event by id. `n89_entity` writes both TLV forms in the same order: the
 special field (type 0: `d` or the id), an optional relay (type 1), the
 author (type 2) and the kind as 4 big-endian bytes (type 3).
 
-<!-- source: coax/lib/nostr/nip89.coax entity -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax entity -->
 ```jai
 // The NIP-19 entity a handler loads for event e: naddr (d, relay, author,
 // kind) for an addressable kind, else nevent (id, relay, author, kind).
@@ -489,7 +489,7 @@ refuses before any URL is written:
 `n89_handler_tags` applies the same check, so this code never writes a
 handler that it would refuse to open.
 
-<!-- source: coax/lib/nostr/nip89.coax url -->
+<!-- source: vendor/coax/coax/lib/nostr/nip89.coax url -->
 ```jai
 N89_DENIED :: [4] string.["javascript", "data", "vbscript", "file"];
 N89_SCHEME_CHARS :: "abcdefghijklmnopqrstuvwxyz0123456789+-.";
@@ -578,7 +578,7 @@ Each `["path", "/absolute/file.ext", <sha256>]` tag maps a path to a file.
 A copied site carries one `a` tag (the parent it was copied from) and one
 `A` tag (the origin of the copy lineage).
 
-<!-- source: coax/lib/nostr/nip5a.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip5a.coax record -->
 ```jai
 N5aFile :: struct {path:N32Text; hash:[32]u8;}
 N5aSite :: struct {
@@ -601,7 +601,7 @@ digits; and a path listed twice, since a host couldn't tell which file to
 serve. It counts the `a` and `A` tags and requires both or neither on a
 site; it doesn't follow them.
 
-<!-- source: coax/lib/nostr/nip5a.coax rules -->
+<!-- source: vendor/coax/coax/lib/nostr/nip5a.coax rules -->
 ```jai
 // A named site's d: 1 to 13 of a-z, 0-9 and -, not ending in -.
 n5a_d_ok :: (d:string)->bool #effects(all) {
@@ -648,7 +648,7 @@ Lowercase hex sorts in the same order as the bytes it encodes, so
 `n5a_before` compares the raw hashes first and then the paths, each
 followed by its `\n`.
 
-<!-- source: coax/lib/nostr/nip5a.coax aggregate -->
+<!-- source: vendor/coax/coax/lib/nostr/nip5a.coax aggregate -->
 ```jai
 // SHA-256 of the sorted lines "<hash> <path>\n" of files[0..<n].
 n5a_aggregate :: (files:[]N5aFile,n:int)->[32]u8 #effects(all) {
@@ -668,7 +668,7 @@ n5a_aggregate :: (files:[]N5aFile,n:int)->[32]u8 #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip5a.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip5a.coax read -->
 ```jai
 // A kind 15128, 35128 or 5128 manifest: its files and aggregate hash.
 n5a_read :: (e:NostrEvent)->N5aSite #effects(all) {
@@ -738,7 +738,7 @@ SHA-256 matches the `path` tag, and this host does. A Blossom server that
 returns other bytes, by mistake or on purpose, gets `N5A_HASH`, and the
 host serves nothing.
 
-<!-- source: coax/lib/nostr/nip5a.coax serve -->
+<!-- source: vendor/coax/coax/lib/nostr/nip5a.coax serve -->
 ```jai
 n5a_find :: (s:N5aSite,path:string)->int #effects(all) {
   for k:0..<s.n {
@@ -821,10 +821,10 @@ unsigned event, because no signer here would write one.
 
 <!-- source: protocols/nostr/examples/app-handlers.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip78.coax";
-#load "../../../coax/lib/nostr/nip89.coax";
-#load "../../../coax/lib/nostr/nip5a.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip78.coax";
+#load "@coax/nostr/nip89.coax";
+#load "@coax/nostr/nip5a.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 E89 :: [15] string.["ok", "event", "kind", "no d", "bad k", "a names the wrong kind", "bad tag", "kind not handled",
@@ -1054,7 +1054,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/app-handlers.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/app-handlers.coax --run-steps 250000000
 ```
 
 It prints this transcript, which `protocols/nostr/fixtures/app-handlers.out` holds
@@ -1284,7 +1284,7 @@ read_all :: (ev: [] NostrEvent, buf: [][4096] u8, scratch: [][4096] u8) {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/app-handlers.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/app-handlers.coax --run-steps 250000000
 ```
 
 `coax test` runs 427 checks, including the loaded files' own checks; all
@@ -1306,10 +1306,10 @@ Python, sorting by hash and then path, named-site and snapshot rules,
 `/404.html`, the hash check and the writer.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip78.coax
-coax/bin/coax test coax/lib/nostr/nip89.coax
-coax/bin/coax test coax/lib/nostr/nip5a.coax
-coax/bin/coax mutate coax/lib/nostr/nip89.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip78.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip89.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip5a.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip89.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all checks of the three files (243, 262
@@ -1343,4 +1343,4 @@ were not run.
 - [NIP-5A](../../../protocols/nostr/nips/official/5A.md)
 - [NIP-CD](../../../protocols/nostr/nips/official/CD.md)
 - [NIP-19](../../../protocols/nostr/nips/official/19.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

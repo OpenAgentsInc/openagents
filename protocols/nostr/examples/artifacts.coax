@@ -9,9 +9,9 @@
 // encrypted by an independent BIP-340 and NIP-44 in Python
 // (coax/tests/nostr/artifacts_vectors.coax). Keys are the scalars 1
 // (Alice, the owner), 2 (Bob, the agent) and 3 (the relay): TEST ONLY.
-#load "../../../coax/lib/nostr/nipar.coax";
-#load "../../../coax/lib/nostr/nipia.coax";
-#load "../../../coax/lib/nostr/niper.coax";
+#load "@coax/nostr/nipar.coax";
+#load "@coax/nostr/nipia.coax";
+#load "@coax/nostr/niper.coax";
 #import "Basic";
 
 AR_WORDS :: [17]string.["ok","accepted before: success, not applied","event","kind","shape","version","tags","limit","taken","unknown","denied","type","state","conflict","home","root","full"];

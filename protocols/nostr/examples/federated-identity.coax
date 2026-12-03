@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/block/fi-local-jws-candidate.coax";
-#load "../../../coax/lib/text/base64.coax";
+#load "@coax/nostr/block/fi-local-jws-candidate.coax";
+#load "@coax/text/base64.coax";
 #import "Basic";
 
 // A test token signed with a throwaway 2048-bit key whose private half was

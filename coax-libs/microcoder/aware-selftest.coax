@@ -15,7 +15,7 @@
 //      edit, two refusals and then a finish that stands with the check unproven
 //   D  the compiler alone, with no compiler: no answer, and the run goes on
 #import "Basic";
-#load "../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "run.coax";
 
 AS_SHAPES :: "// shapes\nShape :: struct { w: int; h: int; }\nUNIT :: 1;\narea :: (s: Shape) -> int { return s.w * s.h; }\n#test \"area of a unit square\" { #assert area(Shape.{w = UNIT, h = UNIT}) == 1; }\n";

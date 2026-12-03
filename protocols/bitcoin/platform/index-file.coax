@@ -5,12 +5,12 @@
 // recover CHAIN STATE BLOCKFILE
 // tool.sh: run-steps 250000000
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/addrindex.coax";
-#load "../../../coax/lib/bitcoin/address.coax";
-#load "../../../coax/lib/bitcoin/txindex-files.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/addrindex.coax";
+#load "@coax/bitcoin/address.coax";
+#load "@coax/bitcoin/txindex-files.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 TxiFile :: struct {

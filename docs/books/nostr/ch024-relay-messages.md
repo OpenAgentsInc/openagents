@@ -23,7 +23,7 @@ other side sends and writes what its own side sends.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [message.coax](../../../coax/lib/nostr/message.coax) | `nostr_message_read(text)` | The client's reader: one relay frame (`EVENT`, `OK`, `EOSE`, `CLOSED`, `NOTICE`) into a `NostrMessage` of spans into `text`, or a refusal (`#authority`) |
+| [message.coax](../../../vendor/coax/coax/lib/nostr/message.coax) | `nostr_message_read(text)` | The client's reader: one relay frame (`EVENT`, `OK`, `EOSE`, `CLOSED`, `NOTICE`) into a `NostrMessage` of spans into `text`, or a refusal (`#authority`) |
 | | `nostr_message_event_verify_vartime(text, out, overlap)` | Reads an `EVENT` frame and verifies the event it carries with chapter 21's verifier |
 | | `nostr_message_write_event`, `_req`, `_close` | The client's writers: `["EVENT",<event>]`, `["REQ",<sub>,<filter>...]` and `["CLOSE",<sub>]`; each returns the frame's length or -1 |
 | [message_server.coax](../../../protocols/nostr/relay/message_server.coax) | `ms_read(text)` | The relay's reader: one client frame (`EVENT`, `REQ`, `CLOSE`, `AUTH`, `COUNT`) into an `MsMsg` with the decoded subscription id and the byte ranges of the event or filters (`#authority`) |
@@ -433,7 +433,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-messages.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-messages.coax
 ```
 
 The program prints:
@@ -566,7 +566,7 @@ What the output shows:
   `EVENT` of `{}` (not an event), and a `CLOSE` with one byte too little
   room (it needs 16).
 - The captured session is what relay.openagents.com sent for five
-  subscriptions on 2026-10-28 (`coax/lib/nostr/fixtures/coax_relay.coax`,
+  subscriptions on 2026-10-28 (`vendor/coax/coax/lib/nostr/fixtures/coax_relay.coax`,
   243 frames). The first frame is the relay's NIP-42 `AUTH` challenge, which
   the client's reader refuses with `NM_TYPE` and the host routes to
   chapter 38. The other 242 read: 237 `EVENT` and 5 `EOSE`. Every `EVENT`
@@ -695,8 +695,8 @@ SUB_JSON :: [4] string.["a", "\\\"", "\\\\", "é"];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-messages.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/relay-messages.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-messages.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/relay-messages.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 223 checks, including the loaded files' own
@@ -707,7 +707,7 @@ chapter.
 
 ### The library's own checks
 
-[message.coax](../../../coax/lib/nostr/message.coax) checks the first frames
+[message.coax](../../../vendor/coax/coax/lib/nostr/message.coax) checks the first frames
 of the captured transcript, every prefix word and a `#forall` over all 256
 byte values as a prefix character, every refusal status, the string and
 frame bounds, a tampered id reaching the verifier, and the client writers'
@@ -720,7 +720,7 @@ that each side reads what the other writes.
 The [2026-10-30 messages record](../../verification/2026-10-30-nostr-messages.md)
 reports, for `message.coax`, 214 of 214 checks, 4,162 of 4,162 mutants
 killed with none marked equivalent, and a native run
-(`coax/tests/nostr/message_native.coax`) that reads all 243 transcript
+(`vendor/coax/coax/tests/nostr/message_native.coax`) that reads all 243 transcript
 frames and verifies all 237 events. Those runs were not repeated for this
 chapter.
 
@@ -752,4 +752,4 @@ chapter.
   NIP-01.
 - [NIP-42](../../../protocols/nostr/nips/official/42.md), the `AUTH` frame and the
   `auth-required` prefix.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

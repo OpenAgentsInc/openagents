@@ -7,8 +7,8 @@
 // - `#authority psionic/lib/peer/release-promote.coax` (shadow -> canary -> promoted / rollback)
 // - `psionic/lib/peer/executor-release-sign.coax` (real secp256k1 BIP-340 signing)
 // - `psionic/lib/peer/executor-release-store.coax` (shared on-disk store & dashboard)
-#load "../../psionic/lib/peer/executor-release-sign.coax";
-#load "../../psionic/lib/peer/executor-release-store.coax";
+#load "@psionic/peer/executor-release-sign.coax";
+#load "@psionic/peer/executor-release-store.coax";
 
 executor_usage :: () {
   print("%\n", "Executor (W6.3 signed shadow-to-promote auto-distribution & status):");

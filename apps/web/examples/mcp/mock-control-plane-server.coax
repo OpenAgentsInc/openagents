@@ -13,9 +13,9 @@
 //
 // Usage:
 //   coax/web/tool.sh examples/mcp/mock-control-plane-server.coax [--port 18490] [--token demo-tok]
-#load "../../../../coax/lib/mcp/auth_server.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/args.coax";
+#load "@coax/mcp/auth_server.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 
 mock_parse_port :: (s: string) -> int {
   v := 0;

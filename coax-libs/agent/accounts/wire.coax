@@ -1,7 +1,7 @@
 // One bounded codec for provider-account requests, observations and local metadata.
 #load "policy.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/nostr/json-f64.coax";
+#load "@coax/json/json.coax";
+#load "@coax/nostr/json-f64.coax";
 PA_REQUEST :: "openagents.environment.accounts.request.v1";
 PA_VIEW :: "openagents.environment.accounts.view.v1";
 PA_STORE :: "openagents.environment.accounts.store.v1";

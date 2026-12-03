@@ -3,7 +3,7 @@
 // (macOS Network.framework / Linux & Windows OpenSSL via socket-native.c + tls-native.c).
 // Decides nothing itself: every frame codec, chunk reassembly, reconnect replay, and
 // backoff decision comes from the #authority modules in this directory.
-#load "../../coax/lib/net/relay_conn.coax";
+#load "@coax/net/relay_conn.coax";
 #load "session.coax";
 
 CXS_POLL_NONE :: 0;

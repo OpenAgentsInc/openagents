@@ -1,10 +1,10 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/malleability.coax";
-#load "../../../coax/lib/bitcoin/sighash.coax";
-#load "../../../coax/lib/bitcoin/hash160.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/tx_core_vectors.coax";
-#load "../../../coax/tests/bitcoin/spent_vectors.coax";
+#load "@coax/bitcoin/malleability.coax";
+#load "@coax/bitcoin/sighash.coax";
+#load "@coax/bitcoin/hash160.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/tx_core_vectors.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {

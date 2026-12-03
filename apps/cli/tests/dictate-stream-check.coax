@@ -6,10 +6,10 @@
 // The recorder case requires OPENAGENTS_DICTATE_TEST_RECORDER_DIR containing
 // the built Coax stand-in as pw-record and .coax-recorder's exact marker.
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/json/json.coax";
 #load "../../../coax-libs/dictation/wav.coax";
 
 DstRun :: struct {out:[524288]u8;n:int;err:[16384]u8;en:int;status:int;ms:int;partials:int;finals:int;no_speech:int;cancelled:int;errors:int;valid:bool=true;before_stop:bool;stopping:bool;event:int;samples:int;sequence:int;ticket:int;final:[8000]u8;fn:int;acted:bool;action_at:int;cancel_ms:int;group_alive:bool;deadline:int;}

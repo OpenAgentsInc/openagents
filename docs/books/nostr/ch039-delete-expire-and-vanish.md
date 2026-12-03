@@ -32,7 +32,7 @@ that survive a restart, and NIP-62 kind-62 requests to vanish.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [store_policy.coax](../../../coax/lib/nostr/store_policy.coax) | `ns_expired`, `ns_delete_id`, `ns_delete_address` | NIP-40's expiry test and NIP-09's two rules: same ID and author, never a kind 5; same address and author, no newer than the request (`#authority`) |
+| [store_policy.coax](../../../vendor/coax/coax/lib/nostr/store_policy.coax) | `ns_expired`, `ns_delete_id`, `ns_delete_address` | NIP-40's expiry test and NIP-09's two rules: same ID and author, never a kind 5; same address and author, no newer than the request (`#authority`) |
 | [relay_server.coax](../../../protocols/nostr/relay/relay_server.coax) | `rs_expiration`, `rs_live`, `rs_admit_policy` | reads the `expiration` tag and refuses an expired event at admission (`invalid: event has expired`) |
 | [store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `ns_store_visible`, `ns_store_compact`, `ns_store_retire` | hides an expired record from queries, drops expired regular events at compaction, and retires a record |
 | [store_delete.coax](../../../protocols/nostr/relay/store_delete.coax) | `nsd_read`, `nsd_covers`, `nsd_apply`, `nsd_plan`, `nsd_apply_plan`, `nsd_admit` | new in this chapter: reads a kind 5 or kind 62 request into tombstones, decides what each covers, retires it, and refuses covered events at admission (`#authority`) |
@@ -264,7 +264,7 @@ for events after a vanish's `created_at`: they are not covered.
 
 Alice has the BIP-340 vector 1 key (`dff1d77f...`), Bob the vector 2 key
 (`dd308afe...`). NOW is 1793491200. IDs are shown by their first 4 bytes,
-from `coax/tests/nostr/nip59_reference.py`.
+from `vendor/coax/coax/tests/nostr/nip59_reference.py`.
 
 The store holds four events:
 
@@ -404,7 +404,7 @@ The whole program:
 #load "../relay/store_file.coax";
 #load "../relay/store_recover.coax";
 #load "../relay/store_delete.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock: 2026-11-01T00:00:00Z, and this relay's service URL.
@@ -627,7 +627,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/delete-expire-vanish.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/delete-expire-vanish.coax --run-steps 250000000
 ```
 
 The output (the full transcript is
@@ -706,7 +706,7 @@ The checks are in
 which loads the example, so running the example doesn't run them:
 
 - b1, D1 and V signed by Coax are byte for byte the events that
-  `coax/tests/nostr/nip59_reference.py` writes and signs. That script is
+  `vendor/coax/coax/tests/nostr/nip59_reference.py` writes and signs. That script is
   pure Python (BIP-340 from the BIP, `hashlib`, `json`) and shares no code
   with Coax;
 - Python's events for steps 1 to 12 get the results worked out by hand
@@ -802,7 +802,7 @@ serves :: (st: [] Store, now: int, text: string) -> int {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/delete-expire-vanish.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/delete-expire-vanish.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 479 checks, including the loaded units' own
@@ -867,4 +867,4 @@ change. Their records were not rerun for this chapter:
 - [NIP-09](../../../protocols/nostr/nips/official/09.md), Event Deletion Request.
 - [NIP-40](../../../protocols/nostr/nips/official/40.md), Expiration Timestamp.
 - [NIP-62](../../../protocols/nostr/nips/official/62.md), Request to Vanish.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

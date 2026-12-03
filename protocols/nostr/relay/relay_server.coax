@@ -11,10 +11,10 @@
 // NIP-42 write authentication waits on nip42.coax (#f426): rs_admit_policy
 // takes auth_required and authed, and AUTH is answered "restricted" until
 // then (RS_AUTH_OFF), as the Rust relay does when NIP-42 is not configured.
-#load "../../../coax/lib/net/ws_server.coax";
+#load "@coax/net/ws_server.coax";
 #load "message_server.coax";
 #load "filter_read.coax";
-#load "../../../coax/tests/nostr/relay_server_fixtures.coax";
+#load "../../../vendor/coax/coax/tests/nostr/relay_server_fixtures.coax";
 #authority;
 
 RS_MAX_MESSAGE :: 131072; RS_MAX_SUBS :: 32; RS_MAX_FILTERS :: 16; RS_MAX_LIMIT :: 127;

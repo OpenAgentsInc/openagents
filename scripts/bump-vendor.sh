@@ -15,7 +15,7 @@ Usage: scripts/bump-vendor.sh <coax|psionic> [SHA|main] [--dry-run] [--no-check]
 
 Updates vendor/<name> to the requested upstream commit (default: origin/main),
 prints the upstream commit summary since the previous pin, and runs affected
-sanity checks (coax/build.sh, tools-check, layer-check, wire-check, check-books.sh).
+sanity checks (vendor/coax/coax/build.sh, tools-check, layer-check, wire-check, check-books.sh).
 
 Options:
   --dry-run    Show target commit and upstream log without modifying the checkout
@@ -84,11 +84,11 @@ git -C "$sub" checkout --quiet "$new_sha"
 
 if [[ "$run_checks" -eq 1 ]]; then
   if [[ "$name" == "coax" ]]; then
-    ./coax/build.sh
+    ./vendor/coax/coax/build.sh
   fi
-  coax/web/tool.sh tools-check
-  coax/web/tool.sh layer-check
-  coax/web/tool.sh wire-check
+  vendor/coax/coax/web/tool.sh tools-check
+  vendor/coax/coax/web/tool.sh layer-check
+  vendor/coax/coax/web/tool.sh wire-check
   bash scripts/check-books.sh --check
 fi
 

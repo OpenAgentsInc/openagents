@@ -1,11 +1,11 @@
 // Computer-local Claude Code effects: fixed commands, isolated profiles and
 // read-only quota probes. State/decisions stay in Coax; OS effects use proc/fs.
 #load "wire.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/openagents-paths.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
-#load "../../../coax/lib/net/http.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/openagents-paths.coax";
+#load "@coax/crypto/sha256-kernel.coax";
+#load "@coax/net/http.coax";
 cxproc_self_path :: (out:[]u8)->int #foreign #effects(all);
 cxsecret_read_service :: (service:[]u8,account:[]u8,out:[]u8)->int #foreign #effects(all);
 PA_USAGE_URL :: "https://api.anthropic.com/api/oauth/usage";

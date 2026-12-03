@@ -1,9 +1,9 @@
 #run_steps 250000000;
 // Decisions for the relay's configured, open-membership Block roles. The
 // socket/store layer supplies original verified events and current state.
-#load "../../../coax/lib/nostr/nipaa.coax";
-#load "../../../coax/lib/nostr/nipia.coax";
-#load "../../../coax/lib/nostr/block-ingest.coax";
+#load "@coax/nostr/nipaa.coax";
+#load "@coax/nostr/nipia.coax";
+#load "@coax/nostr/block-ingest.coax";
 #authority;
 RxOwner :: struct {agent:[32]u8;owner:[32]u8;valid:bool;}
 #test "advertisement follows configured relay-signing and group roles" {

@@ -144,16 +144,16 @@ SWE-bench Verified; this chapter did not check that number. Tests use
 ## Microcoder and mini-SWE-agent side by side
 
 Coder's own small loop is Microcoder: [docs/coder/microcoder.md](../../coder/microcoder.md)
-specifies it, and [`coax/lib/microcoder/`](../../../coax/lib/microcoder/loop.coax)
+specifies it, and [`vendor/coax/coax/lib/microcoder/`](../../../vendor/coax/coax/lib/microcoder/loop.coax)
 implements it. The two loops share a shape: one model call per step, shell
 commands as the only way to act, each command in its own process, and a
 bounded count of bad replies. They differ in what the model sees.
 
 | | mini-SWE-agent | Microcoder |
 | --- | --- | --- |
-| What one step sends | The full message list, appended to on every step | The system prompt and one user message: the state as JSON, rebuilt every step (`mc_request` in [loop.coax](../../../coax/lib/microcoder/loop.coax)) |
-| History kept | All of it | The last 12 actions, each with commands, exit codes and output (`MC_RECENT` in [state.coax](../../../coax/lib/microcoder/state.coax)) |
-| Action format | A `bash` tool call per command, or one command in text | One `next_action` JSON object: `rationale`, `commands`, `view`, `finished`, `reply`, `ask`; a text fallback reads the object out of prose ([text_action.coax](../../../coax/lib/microcoder/text_action.coax)) |
+| What one step sends | The full message list, appended to on every step | The system prompt and one user message: the state as JSON, rebuilt every step (`mc_request` in [loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax)) |
+| History kept | All of it | The last 12 actions, each with commands, exit codes and output (`MC_RECENT` in [state.coax](../../../vendor/coax/coax/lib/microcoder/state.coax)) |
+| Action format | A `bash` tool call per command, or one command in text | One `next_action` JSON object: `rationale`, `commands`, `view`, `finished`, `reply`, `ask`; a text fallback reads the object out of prose ([text_action.coax](../../../vendor/coax/coax/lib/microcoder/text_action.coax)) |
 | Commands | `bash -c` per command; process group killed on timeout | `/bin/sh` per command, 30 seconds each; the process group is killed past it ([tools.coax](../../../coax-libs/microcoder/tools.coax)) |
 | Reading files | Through commands such as `cat` and `sed` | Also a `view` list, up to 64 KB per file under the working directory |
 | Long output | Past 10,000 characters: first and last 5,000 plus a warning | First and last 6,000 bytes with a line that counts what was left out (`mc_write_cut`) |
@@ -201,7 +201,7 @@ grader that only wants a patch.
   place this lands, with the stricter rule that every request can be rebuilt
   from the log byte for byte.
 - **A scripted model in tests.** `DeterministicModel` matches Microcoder's
-  `McScript` in [loop.coax](../../../coax/lib/microcoder/loop.coax): a list of
+  `McScript` in [loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax): a list of
   replies fed in order, with no network. Coder keeps this as the default way
   to test loop logic.
 
@@ -259,9 +259,9 @@ grader that only wants a patch.
 - [`docs/faq.md`](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/docs/faq.md)
 - [`docs/usage/swebench.md`](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/docs/usage/swebench.md)
 - Coder: [docs/coder/microcoder.md](../../coder/microcoder.md),
-  [`coax/lib/microcoder/loop.coax`](../../../coax/lib/microcoder/loop.coax),
-  [`state.coax`](../../../coax/lib/microcoder/state.coax),
+  [`vendor/coax/coax/lib/microcoder/loop.coax`](../../../vendor/coax/coax/lib/microcoder/loop.coax),
+  [`state.coax`](../../../vendor/coax/coax/lib/microcoder/state.coax),
   [`run.coax`](../../../coax-libs/microcoder/run.coax),
   [`tools.coax`](../../../coax-libs/microcoder/tools.coax).
 - [Chapter plan](PLAN.md), Part VII; the shape follows the
-  [DeepSeek Harness notes](../../../psionic/docs/harness.md).
+  [DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md).

@@ -12,14 +12,14 @@
 #load "seed.coax";
 #load "local-http.coax";
 #load "run-poll-host.coax";
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 #load "../agent/journal-file.coax";
 #load "../agent/user-instructions.coax";
 #load "../agent/custom-system-prompt.coax";
 #load "../agent/native-profile.coax";
-#load "../../coax/lib/microcoder/git-guard.coax";
-#load "../../coax/lib/microcoder/steer.coax";
+#load "@coax/microcoder/git-guard.coax";
+#load "@coax/microcoder/steer.coax";
 #load "../microcoder/executor-guard.coax";
 
 cxproc_platform :: () -> int #foreign #effects(all);

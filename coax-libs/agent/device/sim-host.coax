@@ -10,9 +10,9 @@
 // The loop is single-threaded: it accepts, reads each client's lines, runs slow commands as
 // child processes it polls (a boot, a screenshot, an install), and sleeps a few milliseconds
 // when nothing moved. It exits after SH_IDLE_MS with no client.
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/net/socket_foreign.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/net/socket_foreign.coax";
 #load "sim-wire.coax";
 #load "sim-policy.coax";
 #load "sim-gesture.coax";

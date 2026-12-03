@@ -44,18 +44,18 @@ payee's node ID. This chapter builds the reader and the writer.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [invoice.coax](../../../coax/lib/lightning/invoice.coax) | `invoice_decode_vartime(text, inv)` | reads and checks an invoice |
+| [invoice.coax](../../../vendor/coax/coax/lib/lightning/invoice.coax) | `invoice_decode_vartime(text, inv)` | reads and checks an invoice |
 | | `inv_hrp_vartime(hrp)` | the network and amount of a human-readable part |
 | | `inv_field_vartime(inv, f, seen)` | one tagged field against its type's rules |
 | | `inv_check_signature_vartime(inv)` | recovers the payee, or verifies against `n` |
 | | `invoice_fallback_address_vartime(inv, i, out)` | a fallback as an address |
 | | `invoice_begin_vartime`, `invoice_put_*_vartime` | the writer: the amount, then fields in order |
 | | `invoice_sign_vartime(w, key, out)` | signs and writes the Bech32 text |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked`, `b32_encode` | Bech32 with the extended limit (chapter 27) |
-| [ecdsa_recover.coax](../../../coax/lib/crypto/ecdsa_recover.coax) | `ecdsa_recover_vartime` | the key a signature recovers to (chapter 22) |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_recoverable` | RFC 6979 signing with a recovery ID (chapters 20, 22) |
-| [address.coax](../../../coax/lib/bitcoin/address.coax) | `address_encode_vartime` | a fallback's address (chapter 29) |
-| [bolt1.coax](../../../coax/lib/lightning/bolt1.coax) | `ln_feature_refuse_vartime` | BOLT 9's odd rule for feature bits (chapter 104) |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked`, `b32_encode` | Bech32 with the extended limit (chapter 27) |
+| [ecdsa_recover.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_recover.coax) | `ecdsa_recover_vartime` | the key a signature recovers to (chapter 22) |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_recoverable` | RFC 6979 signing with a recovery ID (chapters 20, 22) |
+| [address.coax](../../../vendor/coax/coax/lib/bitcoin/address.coax) | `address_encode_vartime` | a fallback's address (chapter 29) |
+| [bolt1.coax](../../../vendor/coax/coax/lib/lightning/bolt1.coax) | `ln_feature_refuse_vartime` | BOLT 9's odd rule for feature bits (chapter 104) |
 
 An invoice is public: the payee shows it to anyone who will pay. Reading
 it branches on its bytes, so those procedures end in `_vartime`. The
@@ -64,7 +64,7 @@ writer's only secret is the payee's key, which goes straight to chapter
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/invoice.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax codes -->
 ```jai
 INV_OK :: 0;
 INV_BAD_BECH32 :: 1;     // not Bech32: a checksum, case, separator or character error
@@ -114,7 +114,7 @@ text afterward. It also keeps the words and where each field starts, in
 the order the fields were written; the order matters, because the
 signature covers it.
 
-<!-- source: coax/lib/lightning/invoice.coax invoice -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax invoice -->
 ```jai
 // What an invoice says. Every byte value is a copy, so the text can go.
 InvField :: struct { type: int; start: int; length: int; }   // a field's words in words[]
@@ -152,7 +152,7 @@ as one bit string, most significant bit first. A 32-byte payment hash is
 words. The signed bytes are the words before the signature packed the
 same way, with zero bits to finish the last byte.
 
-<!-- source: coax/lib/lightning/invoice.coax words -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax words -->
 ```jai
 // Words to bytes, 5 bits each, most significant first, with zero bits
 // added at the end to fill the last byte. A field's value is the first
@@ -193,7 +193,7 @@ which is 250,000,000 millisatoshis. HTLCs are counted in whole
 millisatoshis and `p` is a tenth of one, so a `p` amount must end in 0.
 No amount means the payer chooses one, as for a donation.
 
-<!-- source: coax/lib/lightning/invoice.coax hrp -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax hrp -->
 ```jai
 // ln, the currency prefix, then an optional amount: a positive decimal
 // number of bitcoin and an optional multiplier. A millisatoshi is 10^-11
@@ -254,7 +254,7 @@ private route: hops of 51 bytes, each a node ID, a short channel ID, the
 base fee, the proportional fee and the CLTV delta that channel's
 `channel_update` would give (chapter 112).
 
-<!-- source: coax/lib/lightning/invoice.coax field -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax field -->
 ```jai
 // One tagged field: its value checked against its type and kept. A field
 // whose type the reader does not know is skipped; so is a fallback of an
@@ -341,7 +341,7 @@ exactly one of `d` and `h`. Last come the features: an even bit the
 reader does not know refuses, an odd one is ignored, and `basic_mpp`
 needs `payment_secret`.
 
-<!-- source: coax/lib/lightning/invoice.coax decode -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax decode -->
 ```jai
 // Reads an invoice into inv[0]. Returns INV_OK or the first refusal.
 invoice_decode_vartime :: (text: string, inv: [] Invoice) -> int #effects(all) {
@@ -396,7 +396,7 @@ the signature against that key and requires a low S, as Bitcoin does
 (chapter 20); without one, both s and n - s recover a key, so it accepts
 either.
 
-<!-- source: coax/lib/lightning/invoice.coax signature -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax signature -->
 ```jai
 // The signed bytes: the human-readable part as text, then every word
 // before the signature, packed with zero bits to a whole byte.
@@ -432,7 +432,7 @@ A fallback is a version and a program. Chapter 29 builds the
 scriptPubKey and its address. Signet has its own invoice prefix but uses
 testnet's address formats.
 
-<!-- source: coax/lib/lightning/invoice.coax fallback -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax fallback -->
 ```jai
 // A fallback's address on the invoice's network: version 17 is P2PKH,
 // 18 is P2SH, and 0 to 16 are witness programs (chapter 29). Signet
@@ -454,7 +454,7 @@ a route. It signs with chapter 20's RFC 6979 signer, so the same key and
 fields always give the same invoice. That is why it can reproduce BOLT
 11's examples character for character.
 
-<!-- source: coax/lib/lightning/invoice.coax writer -->
+<!-- source: vendor/coax/coax/lib/lightning/invoice.coax writer -->
 ```jai
 // An invoice being written: the human-readable part, then words. Fields
 // go in the order they are put; the signature comes last.
@@ -564,8 +564,8 @@ writes a regtest invoice with every kind of field, and then changes it.
 
 <!-- source: protocols/bitcoin/examples/lightning-invoice.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/invoice.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/invoice.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -736,7 +736,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-invoice.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-invoice.coax --run-steps 250000000
 ```
 
 The output:
@@ -890,7 +890,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-invoice.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-invoice.coax --run-steps 250000000
 ```
 
 `coax test` runs 284 checks, including the loaded files' own checks, in
@@ -909,7 +909,7 @@ and route-hint invoices, a high S refused under `n`, the shortest amount
 text, words and bytes, UTF-8, and a refusal for each field rule.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/invoice.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/invoice.coax --run-steps 250000000
 ```
 
 `coax test` runs 278 checks, including those of the files it loads, in
@@ -917,27 +917,27 @@ about 3 minutes on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### BOLT 11 and an independent reader
 
-[invoice.py](../../../coax/tests/lightning/invoice.py) computes every line
+[invoice.py](../../../vendor/coax/coax/tests/lightning/invoice.py) computes every line
 the example prints with
-[bolt11.py](../../../coax/tests/lightning/bolt11.py), its own Bech32,
+[bolt11.py](../../../vendor/coax/coax/tests/lightning/bolt11.py), its own Bech32,
 invoice reader and writer and recoverable ECDSA with RFC 6979 nonces,
 written from BOLT 11 and BIP-173 on
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py)'s secp256k1,
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py)'s secp256k1,
 sharing no code with Coax. Every example of `bolt11/invoice-test.json`
 must be valid or invalid as stated, every valid one must be written again
 to the same text, and every "Signature breakdown" must match before the
 transcript is compared.
 
 ```shell
-python3 -I coax/tests/lightning/invoice.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/invoice.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 47 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_invoice_vectors.py](../../../coax/tests/lightning/make_invoice_vectors.py)
+[make_invoice_vectors.py](../../../vendor/coax/coax/tests/lightning/make_invoice_vectors.py)
 reads the pinned BOLT 11 into
-[invoice_vectors.coax](../../../coax/tests/lightning/invoice_vectors.coax).
+[invoice_vectors.coax](../../../vendor/coax/coax/tests/lightning/invoice_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -977,7 +977,7 @@ reads the pinned BOLT 11 into
   "Examples" and "Examples of Invalid Invoices", and
   `bolt11/invoice-test.json`, at lightning/bolts revision `19146282`,
   pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/11-payment-encoding.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/11-payment-encoding.md).
 - [BOLT 9](https://github.com/lightning/bolts/blob/master/09-features.md)'s
   features with context 9, at the same revision.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

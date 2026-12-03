@@ -35,7 +35,7 @@ implementation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [siphash.coax](../../../coax/lib/crypto/siphash.coax) | `sip_init`, `sip_round` | The initial state and one SipRound over the four words in a `SipState` |
+| [siphash.coax](../../../vendor/coax/coax/lib/crypto/siphash.coax) | `sip_init`, `sip_round` | The initial state and one SipRound over the four words in a `SipState` |
 | | `sip_last_word` | The last 0–7 input bytes with the length in the top byte |
 | | `siphash24(k0, k1, input)` | The hash, with the key as two 64-bit words |
 | | `siphash24_checked(key, input, out, overlap)` | The hash with a 16-byte key and an 8-byte tag, checked first |
@@ -78,7 +78,7 @@ One SipRound mixes the four words with three operations: addition modulo
 2^64, rotation left by a fixed distance and XOR. In Coax, `add_wrap` adds
 modulo 2^64 in every build mode, and `rotl` rotates:
 
-<!-- source: coax/lib/crypto/siphash.coax round -->
+<!-- source: vendor/coax/coax/lib/crypto/siphash.coax round -->
 ```jai
 // The initial state: the key XOR the ASCII of "somepseudorandomlygeneratedbytes".
 sip_init :: (k0: u64, k1: u64) -> SipState #effects(all) {
@@ -120,7 +120,7 @@ length, `00` and the empty input would both give a last word of 0.
 After the last word, finalization XORs `0xff` into `v2`, runs 4 SipRounds
 (the "4") and returns `v0 ^ v1 ^ v2 ^ v3`:
 
-<!-- source: coax/lib/crypto/siphash.coax hash -->
+<!-- source: vendor/coax/coax/lib/crypto/siphash.coax hash -->
 ```jai
 // The last word: the 0-7 bytes after the last full word, little-endian, with
 // the input length mod 256 in the top byte.
@@ -192,7 +192,7 @@ give `0x74f839c593dc67fd`. Written as 8 little-endian bytes, that's
 
 `siphash24_checked` takes the key and writes the tag as bytes:
 
-<!-- source: coax/lib/crypto/siphash.coax checked -->
+<!-- source: vendor/coax/coax/lib/crypto/siphash.coax checked -->
 ```jai
 // The byte interface: a 16-byte key read as two little-endian words, and the
 // 8-byte tag written little-endian. The checks run first, so a refusal writes
@@ -257,8 +257,8 @@ salted-hash case. Then it flips one key bit and shows four refusals.
 
 <!-- source: protocols/bitcoin/examples/siphash.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/siphash.coax";
-#load "../../../coax/lib/bitcoin/hash.coax";
+#load "@coax/crypto/siphash.coax";
+#load "@coax/bitcoin/hash.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -347,7 +347,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/siphash.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/siphash.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -422,10 +422,10 @@ the output with [protocols/bitcoin/fixtures/siphash.out](../../../protocols/bitc
 
 The reference implementation's `vectors.h` is pinned at commit `32d06760`
 of `veorq/SipHash` as
-[coax/tests/vectors/upstream/siphash/vectors.h](../../../coax/tests/vectors/upstream/siphash/vectors.h),
+[vendor/coax/coax/tests/vectors/upstream/siphash/vectors.h](../../../vendor/coax/coax/tests/vectors/upstream/siphash/vectors.h),
 and Bitcoin Core's test file as
-[coax/tests/vectors/upstream/bitcoin-core/hash_tests.cpp](../../../coax/tests/vectors/upstream/bitcoin-core/hash_tests.cpp).
-[coax/tests/bitcoin/siphash.py](../../../coax/tests/bitcoin/siphash.py)
+[vendor/coax/coax/tests/vectors/upstream/bitcoin-core/hash_tests.cpp](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/hash_tests.cpp).
+[vendor/coax/coax/tests/bitcoin/siphash.py](../../../vendor/coax/coax/tests/bitcoin/siphash.py)
 compiles `siphash.coax` to C in checked and release builds and checks:
 
 - All 64 tags of `vectors_sip64`. It first checks that they equal Bitcoin
@@ -441,7 +441,7 @@ Then it compiles the same C to wasm32 and runs the 64 vectors, the Bitcoin
 Core case and 500 of the random cases in Node:
 
 ```shell
-python3 coax/tests/bitcoin/siphash.py
+python3 vendor/coax/coax/tests/bitcoin/siphash.py
 ```
 
 ```text
@@ -496,9 +496,9 @@ VECTORS :: [64] u64.[
 To run all the checks:
 
 ```shell
-coax/bin/coax test coax/lib/crypto/siphash.coax
-coax/bin/coax test protocols/bitcoin/examples/checks/siphash.coax
-coax/bin/coax mutate coax/lib/crypto/siphash.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/siphash.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/siphash.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/siphash.coax --root-only
 ```
 
 `coax mutate --root-only` kills all 80 mutants in `siphash.coax`.
@@ -535,4 +535,4 @@ coax/bin/coax mutate coax/lib/crypto/siphash.coax --root-only
   "Hashing Data Objects".
 - Bitcoin Core's `src/test/hash_tests.cpp`, test case `siphash`.
 - Both test files are pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -28,7 +28,7 @@ events match.
 | `protocols/nostr/relay/store.coax` | `rsd_query`, the scan: every record, `nf_match`, then `ns_store_insert` |
 | `protocols/nostr/relay/store_core.coax` | `ns_store_newer` (the order), `ns_store_insert` (the cut at the limit), `ns_store_visible` |
 | `protocols/nostr/relay/relay_server.coax` | `rs_limit`, `rs_cost`, `rs_req` and the limits `RS_MAX_SUBS`, `RS_MAX_FILTERS`, `RS_MAX_LIMIT`, `RS_MAX_COST` |
-| `coax/lib/nostr/filter.coax` | `nf_match`, chapter 23's matcher |
+| `vendor/coax/coax/lib/nostr/filter.coax` | `nf_match`, chapter 23's matcher |
 | `protocols/nostr/examples/match-indexes.coax` | The example |
 | `protocols/nostr/examples/checks/match-indexes.coax` | The hand-worked counts as checks |
 
@@ -324,7 +324,7 @@ The whole program:
 <!-- source: protocols/nostr/examples/match-indexes.coax example -->
 ```jai
 #load "../relay/store_index.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -552,7 +552,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/match-indexes.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/match-indexes.coax --run-steps 250000000
 ```
 
 The full transcript is
@@ -603,12 +603,12 @@ the Coax project page's five REQs against relay.openagents.com's recording
 ### The recording of relay.openagents.com
 
 The last part of the example is the independent check.
-`coax/lib/nostr/fixtures/coax_relay.coax` holds what the production Rust
+`vendor/coax/coax/lib/nostr/fixtures/coax_relay.coax` holds what the production Rust
 relay at relay.openagents.com sent for the Coax project page's five REQs on
 2026-10-28: 237 events. The example stores them, sends the same five
 filters through the index, and compares each answer with the recorded IDs,
 one by one, in the recorded order. All five agree, and the scan agrees with
-the index. `coax/tests/nostr/relay_differential.py` makes the same
+the index. `vendor/coax/coax/tests/nostr/relay_differential.py` makes the same
 comparison through the running relay over a WebSocket.
 
 <!-- source: protocols/nostr/examples/match-indexes.coax recording -->
@@ -719,12 +719,12 @@ add :: (r: [] Relay, i: int, author: u8, kind: int, created: int, tags: string) 
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/match-indexes.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/match-indexes.coax --run-steps 250000000
 ```
 
 ### The library's checks
 
-`coax/bin/coax test protocols/nostr/relay/store_index.coax` runs eight `#test`s.
+`vendor/coax/coax/bin/coax test protocols/nostr/relay/store_index.coax` runs eight `#test`s.
 The first is this chapter's worked example again, built from unsigned
 records with the same authors, kinds, times, tags and first two ID bytes
 (`NOW` is 1000). It asserts every entry of the three orders and the nine
@@ -805,4 +805,4 @@ mutant is marked equivalent.
   then lowest id".
 - [NIP-11](../../../protocols/nostr/nips/official/11.md): `max_subscriptions`, `max_limit` and
   `default_limit`.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

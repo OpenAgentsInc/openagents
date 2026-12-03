@@ -478,7 +478,7 @@ The whole program:
 <!-- source: protocols/nostr/examples/search.coax example -->
 ```jai
 #load "../relay/nip50.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -849,4 +849,4 @@ the graph did not change, and their records were not rerun:
   0b401561a0^:crates/nostr/src/domain/filter.rs` (`search_terms`,
   `search_matches`) and `0b401561a0^:crates/nostr-relay/src/store/statements.rs`
   (`QUERY_FILTER_SQL`).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

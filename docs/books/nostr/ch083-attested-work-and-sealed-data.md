@@ -35,11 +35,11 @@ vault object through a key slot and refuses every other way in.
 
 | File | What it holds |
 | --- | --- |
-| `coax/lib/nostr/att.coax` | `#authority`. The release, head and endpoint readers, `at_admitted`, `at_generation`, `at_binding`, the token claim reader and `at_verify` |
-| `coax/lib/nostr/vault.coax` | `#authority`. Slots (`vt_slot_read`, `vt_slot_open`, `vt_nostr_secret`), `vt_user_keys`, `vt_object_read` and `vt_open` |
-| `coax/lib/crypto/aes_gcm.coax` | The AES-256 forward cipher and AES-256-GCM, new in this chapter; `aes.coax` stays decrypt-only |
-| `coax/tests/nostr/att_fixtures.coax`, `coax/tests/nostr/vault_fixtures.coax` | Hand-made records and helpers for the two units' checks |
-| `coax/tests/nostr/att_vault_reference.py` | The independent Python writer of every record the example reads (tooling only) |
+| `vendor/coax/coax/lib/nostr/att.coax` | `#authority`. The release, head and endpoint readers, `at_admitted`, `at_generation`, `at_binding`, the token claim reader and `at_verify` |
+| `vendor/coax/coax/lib/nostr/vault.coax` | `#authority`. Slots (`vt_slot_read`, `vt_slot_open`, `vt_nostr_secret`), `vt_user_keys`, `vt_object_read` and `vt_open` |
+| `vendor/coax/coax/lib/crypto/aes_gcm.coax` | The AES-256 forward cipher and AES-256-GCM, new in this chapter; `aes.coax` stays decrypt-only |
+| `vendor/coax/coax/tests/nostr/att_fixtures.coax`, `vendor/coax/coax/tests/nostr/vault_fixtures.coax` | Hand-made records and helpers for the two units' checks |
+| `vendor/coax/coax/tests/nostr/att_vault_reference.py` | The independent Python writer of every record the example reads (tooling only) |
 | `protocols/nostr/examples/attested-vault.coax` | The example |
 | `protocols/nostr/examples/checks/attested-vault.coax` | Its checks against the Python reference |
 
@@ -76,7 +76,7 @@ reason. A release is admitted at the reader's time `now` when it is listed,
 `effective_at` is at least `notice_seconds` after the release's
 `published_at` (one day for the emergency release):
 
-<!-- source: coax/lib/nostr/att.coax admitted -->
+<!-- source: vendor/coax/coax/lib/nostr/att.coax admitted -->
 ```jai
 // NIP-ATT: admitted at now when listed, effective_at <= now, retire_at
 // null or later than now, and effective_at at least the notice delay after
@@ -123,7 +123,7 @@ names the release, a `binding`, its evidence, and `issued_at` and
 `valid_until`, at most 3600 seconds apart, with the `expiration` tag equal
 to `valid_until`. The binding ties the key to the release:
 
-<!-- source: coax/lib/nostr/att.coax binding -->
+<!-- source: vendor/coax/coax/lib/nostr/att.coax binding -->
 ```jai
 // SHA-256("openagents.att.v1" || 0 || endpoint (32 bytes) || release id
 // (32 bytes)), as 64 lowercase hex digits. hpke is null here, so it adds no
@@ -159,7 +159,7 @@ base64url. `at_claims` reads the payload's `iss`, `aud`, `exp`, `hwmodel`,
 `at_verify` runs NIP-ATT's client verification in order and returns the
 first refusal:
 
-<!-- source: coax/lib/nostr/att.coax verify -->
+<!-- source: vendor/coax/coax/lib/nostr/att.coax verify -->
 ```jai
 // NIP-ATT client verification, steps 1, 2, 4, 5 and 6, for verified events:
 // release (its id and reading), head (its signer and reading, and the
@@ -220,7 +220,7 @@ key, with the slot's own JCS bytes, minus `nonce` and `vmk`, as associated
 data, so the label, method and parameters cannot be changed without the
 tag failing:
 
-<!-- source: coax/lib/nostr/vault.coax slot_open -->
+<!-- source: vendor/coax/coax/lib/nostr/vault.coax slot_open -->
 ```jai
 // The slot's wrapping key is HKDF-SHA256(ikm = the method secret, salt =
 // the 32 bytes of the slot id, info = "openagents.vault.v1/slot" 0 method);
@@ -252,7 +252,7 @@ person's key to its own public key; only that key opens it.
 
 From the VMK come `K_user_wrap` and the public `user_key_id`:
 
-<!-- source: coax/lib/nostr/vault.coax user_keys -->
+<!-- source: vendor/coax/coax/lib/nostr/vault.coax user_keys -->
 ```jai
 // K_user_wrap = HKDF-SHA256(ikm = VMK, salt = empty, info =
 // "openagents.vault.v1/user-wrap"); user_key_id = the first 16 bytes of
@@ -284,7 +284,7 @@ is AES-256-GCM under the DEK with nonce `nonce_prefix (7) || be32(i) ||
 last (1)` and associated data `openagents.vault.v1/chunk`, a zero byte and
 `core_digest`. The sizes alone tell the reader where chunks end:
 
-<!-- source: coax/lib/nostr/vault.coax spans -->
+<!-- source: vendor/coax/coax/lib/nostr/vault.coax spans -->
 ```jai
 // Every chunk but the last is chunk_bytes + 16 bytes; the last is 16 to
 // chunk_bytes + 16, and more than 16 unless it is the only chunk.
@@ -297,7 +297,7 @@ vt_spans_ok :: (n:int,chunk_bytes:int,chunks:int)->bool #effects(all) {
 `vt_open` walks the chain and refuses at the first link that fails,
 leaving nothing in the output:
 
-<!-- source: coax/lib/nostr/vault.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/vault.coax open -->
 ```jai
 // Slot -> VMK -> K_user_wrap -> the user wrap whose key is user_key_id ->
 // DEK -> every chunk. Nothing is left in out unless every link holds.
@@ -352,7 +352,7 @@ and `vt_open`) hold that value on their own stack; the checks call the
 `*_work` forms and read the value afterwards, so a wipe that was left out
 fails a check. As in `aes.coax` and `nip44-key.coax`, these are plain
 stores: erasure the C compiler cannot drop is the host's contract
-([coax/lib/crypto/zeroize.coax](../../../coax/lib/crypto/zeroize.coax)).
+([vendor/coax/coax/lib/crypto/zeroize.coax](../../../vendor/coax/coax/lib/crypto/zeroize.coax)).
 `vt_open` checks the output has room before it opens the slot, and a
 method secret is 32 to 1024 bytes (`VT_SECRET_MAX`), so neither HKDF
 step can refuse.
@@ -392,7 +392,7 @@ SHA-256(`openagents.vault.v1/key-id` 0 `K_user_wrap`).
 ## The example
 
 [protocols/nostr/examples/attested-vault.coax](../../../protocols/nostr/examples/attested-vault.coax) reads eight events and one vault
-object written by `coax/tests/nostr/att_vault_reference.py`. Keys are the
+object written by `vendor/coax/coax/tests/nostr/att_vault_reference.py`. Keys are the
 scalars 1 (publisher), 2 (the vault's owner), 3 (the endpoint key) and 4
 (the operator), test keys only; the token is a test token not signed by
 Google; the vault secrets are hashes of fixed phrases. It verifies each
@@ -747,4 +747,4 @@ example in debug and release, with the same output; the checks file
 - FIPS-197 (AES) and NIST SP 800-38D (GCM), with the GCM specification's
   test cases.
 - RFC 5869 (HKDF) and RFC 8785 (JCS).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

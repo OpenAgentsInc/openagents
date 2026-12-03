@@ -50,7 +50,7 @@ real Bitcoin Core peers on regtest and signet.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [sync.coax](../../../coax/lib/bitcoin/sync.coax) | `sy_headers_params` | `HeadersSyncParams` per chain |
+| [sync.coax](../../../vendor/coax/coax/lib/bitcoin/sync.coax) | `sy_headers_params` | `HeadersSyncParams` per chain |
 | | `sy_getheaders_write_vartime` | a `getheaders` payload from a locator |
 | | `sy_find_fork_vartime` | `FindForkInGlobalIndex`, the answering side |
 | | `sy_hss_init`, `sy_hss_process`, `sy_hss_locator_vartime`, `sy_hss_finalize` | `HeadersSyncState` |
@@ -60,10 +60,10 @@ real Bitcoin Core peers on regtest and signet.
 | | `sy_dl_step`, `sy_request` | the block part of `SendMessages` |
 | | `sy_unrequest`, `sy_dl_drop`, `sy_link`, `sy_dl_received`, `sy_dl_assume` | `RemoveBlockRequest`, disconnect, `BlockConnected` |
 | | `sy_check_block_vartime` | a block against the header asked for |
-| [blockindex.coax](../../../coax/lib/bitcoin/blockindex.coax) | `bi_accept_header_vartime`, `bi_locator`, `bi_ancestor` | the block index (chapter 59) |
-| [dos.coax](../../../coax/lib/bitcoin/dos.coax) | `ds_threshold`, `ds_getheaders_due` | the work threshold and getheaders interval (chapter 71) |
-| [p2p.coax](../../../coax/lib/bitcoin/p2p.coax) | `p2p_locator_write_vartime`, `p2p_headers_read_vartime` | the messages (chapter 65) |
-| [merkle.coax](../../../coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_check_vartime` | the Merkle root and its mutation check (chapter 46) |
+| [blockindex.coax](../../../vendor/coax/coax/lib/bitcoin/blockindex.coax) | `bi_accept_header_vartime`, `bi_locator`, `bi_ancestor` | the block index (chapter 59) |
+| [dos.coax](../../../vendor/coax/coax/lib/bitcoin/dos.coax) | `ds_threshold`, `ds_getheaders_due` | the work threshold and getheaders interval (chapter 71) |
+| [p2p.coax](../../../vendor/coax/coax/lib/bitcoin/p2p.coax) | `p2p_locator_write_vartime`, `p2p_headers_read_vartime` | the messages (chapter 65) |
+| [merkle.coax](../../../vendor/coax/coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_check_vartime` | the Merkle root and its mutation check (chapter 46) |
 
 Everything in `sync.coax` is pure. The caller says which message
 arrived and when; the procedures say what Core would store, request or
@@ -101,7 +101,7 @@ about 30 hashes. The peer answers with up to 2,000 headers that follow
 the first locator hash on its own active chain, or genesis if it knows
 none of them.
 
-<!-- source: coax/lib/bitcoin/sync.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax constants -->
 ```jai
 // net_processing.cpp and chainparams.cpp.
 SY_MAX_HEADERS :: 2000;          // MAX_HEADERS_RESULTS: a full headers message
@@ -122,7 +122,7 @@ sy_headers_params :: (chain: int) -> SyHeadersParams #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/sync.coax locator -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax locator -->
 ```jai
 // A getheaders payload for the locator of entry i (chapter 59's
 // LocatorEntries), optionally led by one more hash, and a zero stop hash:
@@ -190,7 +190,7 @@ The number of commitments is also bounded by how many headers could
 exist at 6 per second since the chain start, so a peer can't send an
 endless chain either.
 
-<!-- source: coax/lib/bitcoin/sync.coax hss -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax hss -->
 ```jai
 // HeadersSyncState (headerssync.cpp). The salt (k0, k1) and the
 // commitment offset are random in Core; the caller draws them here.
@@ -371,7 +371,7 @@ buffer has no previous hash; it is the hash of the header before it.
 - Everything else is stored with `AcceptBlockHeader` (chapter 59). A
   full message asks for more from its last header.
 
-<!-- source: coax/lib/bitcoin/sync.coax headers -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax headers -->
 ```jai
 // One peer, as the headers code keeps it (Peer and CNodeState): its
 // presync, if any, with the entry it started from, when we last asked it
@@ -495,7 +495,7 @@ another peer. It never asks for a block more than 1,024 past that point
 (`BLOCK_DOWNLOAD_WINDOW`), and a peer never has more than 16 blocks in
 flight (`MAX_BLOCKS_IN_TRANSIT_PER_PEER`).
 
-<!-- source: coax/lib/bitcoin/sync.coax download -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax download -->
 ```jai
 // The download state over the block index: for each entry, whether its
 // data is stored (BLOCK_HAVE_DATA), whether it and every ancestor have
@@ -525,7 +525,7 @@ sy_dl_init :: (d: [] SyDownload, t: [] BlockTree, have: [] u8, linked: [] u8, ow
 }
 ```
 
-<!-- source: coax/lib/bitcoin/sync.coax find -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax find -->
 ```jai
 // FindNextBlocksToDownload: up to count blocks for peer p, and the peer
 // that would be stalling us, or -1. The walk starts at the last block in
@@ -596,7 +596,7 @@ things:
 3. Otherwise request blocks up to 16 in flight, and if it found none to
    request but found a staller, start that peer's stall clock.
 
-<!-- source: coax/lib/bitcoin/sync.coax step -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax step -->
 ```jai
 // SendMessages for blocks, at time now (ms): first the stall check, then
 // the download timeout, then new requests. The return says what became of
@@ -655,7 +655,7 @@ block's parent is linked, it links, along with every stored child after
 it. Each linked block lowers the stalling timeout by 15%, down to 2
 seconds, as each connected block does in Core.
 
-<!-- source: coax/lib/bitcoin/sync.coax received -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax received -->
 ```jai
 // RemoveBlockRequest: entry i is no longer in flight from peer p. The
 // next block in its queue starts its download clock, and the peer is no
@@ -730,7 +730,7 @@ of chapter 46. A block that fails either is the peer's fault
 (`MaybePunishNodeForBlock` in chapter 71): `BLOCK_INVALID_HEADER` or
 `BLOCK_MUTATED`, and the peer is disconnected.
 
-<!-- source: coax/lib/bitcoin/sync.coax block -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sync.coax block -->
 ```jai
 // The check a downloaded block gets here: its header is the one we asked
 // for, and its transactions hash to the header's Merkle root without a
@@ -759,7 +759,7 @@ headers:
 
 <!-- source: protocols/bitcoin/examples/headers-sync.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/sync.coax";
+#load "@coax/bitcoin/sync.coax";
 #import "Basic";
 
 SALT :: [3] u64.[0x0123456789abcdef, 0xfedcba9876543210, 7];   // Core draws these at random
@@ -1003,7 +1003,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/headers-sync.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/headers-sync.coax
 ```
 
 ```text
@@ -1089,15 +1089,15 @@ peers, does the version handshake, syncs headers from the first peer
 that answers, and then downloads blocks from every peer with
 `getdata` for witness blocks. Each block is checked against its header
 and appended to a file. It is a tool, built with
-[coax/web/tool.sh](../../../coax/web/tool.sh), because it needs sockets and
+[vendor/coax/coax/web/tool.sh](../../../vendor/coax/coax/web/tool.sh), because it needs sockets and
 a large stack for a block index of 600,000 entries.
 
-[coax/tests/bitcoin/sync_live.py](../../../coax/tests/bitcoin/sync_live.py)
+[vendor/coax/coax/tests/bitcoin/sync_live.py](../../../vendor/coax/coax/tests/bitcoin/sync_live.py)
 runs it:
 
 ```shell
-python3 -I coax/tests/bitcoin/sync_live.py --bitcoind PATH/bitcoind regtest
-python3 -I coax/tests/bitcoin/sync_live.py signet --blocks 200
+python3 -I vendor/coax/coax/tests/bitcoin/sync_live.py --bitcoind PATH/bitcoind regtest
+python3 -I vendor/coax/coax/tests/bitcoin/sync_live.py signet --blocks 200
 ```
 
 ### Regtest
@@ -1284,7 +1284,7 @@ arrives:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/headers-sync.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/headers-sync.coax
 ```
 
 `coax test` runs 652 checks, including the loaded files' own checks, in about 4 minutes on 2026-11-03.
@@ -1304,14 +1304,14 @@ disconnected), the download timeout, the minimum work, a run that
 starts high, and the block checks.
 
 ```shell
-coax/bin/coax test --run-steps 250000000 coax/lib/bitcoin/sync.coax
+vendor/coax/coax/bin/coax test --run-steps 250000000 vendor/coax/coax/lib/bitcoin/sync.coax
 ```
 
 `coax test` runs 650 checks, including those of the files it loads, in about 6 minutes on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Bitcoin Core's code
 
-[sync.py](../../../coax/tests/bitcoin/sync.py) computes every line the
+[sync.py](../../../vendor/coax/coax/tests/bitcoin/sync.py) computes every line the
 example prints. It transliterates `HeadersSyncState` from the pinned
 `headerssync.cpp`; `ProcessHeadersMessage`,
 `IsContinuationOfLowWorkHeadersSync`, `TryLowWorkHeadersSync`,
@@ -1323,7 +1323,7 @@ constants from the pinned sources, mines headers the way Core's tests
 do, and compares its transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/sync.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/sync.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 45 lines agree, and the example's output
@@ -1361,8 +1361,8 @@ switch.
 
 - Bitcoin Core at revision `ddea9196`: `test/headers_sync_chainwork_tests.cpp`
   and `test/functional/p2p_ibd_stalling.py`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/headers_sync_chainwork_tests.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/headers_sync_chainwork_tests.cpp)
   by this chapter; `headerssync.cpp`, `headerssync.h`,
   `net_processing.cpp`, `net_processing.h`, `chainparams.cpp`,
   `chain.h` and `test/hash_tests.cpp`, pinned there by earlier chapters.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

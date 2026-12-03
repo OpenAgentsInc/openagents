@@ -4,8 +4,8 @@
 // files (png, jpg, jpeg, webp, gif) as base64 for the gateway request.
 
 #load "tools.coax";
-#load "../../coax/lib/text/base64.coax";
-#load "../../coax/lib/gateway/types.coax";
+#load "@coax/text/base64.coax";
+#load "@coax/gateway/types.coax";
 
 MC_IMAGES_MAX :: 4;              // attached images kept per run
 MC_IMAGE_RAW_MAX :: 524288;      // 512 KB max raw image bytes before base64

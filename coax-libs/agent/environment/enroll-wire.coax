@@ -3,7 +3,7 @@
 // written to any catalog or enrollment response. Policy lives in enroll-policy.coax.
 #load "policy.coax";
 #load "enroll-policy.coax";
-#load "../../../coax/lib/json/shape.coax";
+#load "@coax/json/shape.coax";
 #load "../../project/repo-match.coax";
 
 EA_ENROLL :: "openagents.environment.enroll.v1alpha1";

@@ -8,8 +8,8 @@
 // Checks: coax/bin/coax test coax-libs/inky/seed.coax --library
 
 #load "format.coax";
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 IK_SEED_MAX_PATHS :: 4;
 IK_SEED_MAX_SYMS :: 4;

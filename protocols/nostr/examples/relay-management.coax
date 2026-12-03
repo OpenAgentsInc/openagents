@@ -1,9 +1,9 @@
 // book:begin example
 #load "../relay/nip86.coax";
-#load "../../../coax/lib/nostr/nip66.coax";
-#load "../../../coax/lib/nostr/nip43.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/nostr/nip66.coax";
+#load "@coax/nostr/nip43.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/base64.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.

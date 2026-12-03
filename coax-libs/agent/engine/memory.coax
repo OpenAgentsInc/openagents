@@ -16,8 +16,8 @@
 // log of caller-owned events and bytes, ticks are caller integers.
 //   coax/bin/coax test coax-libs/agent/engine/memory.coax --library
 #authority;
-#load "../../../psionic/lib/book-search/answer.coax";
-#load "../../../psionic/tests/harness-memory-checks.coax" #test;
+#load "@psionic/book-search/answer.coax";
+#load "../../../vendor/psionic/psionic/tests/harness-memory-checks.coax" #test;
 
 // book:begin types
 MmScope :: enum u8 { session; user; project; }

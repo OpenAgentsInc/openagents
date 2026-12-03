@@ -2,9 +2,9 @@
 // and AuthKit Actions request verification + HMAC verdict signing, matching
 // workos-rust/src/helpers/{webhook_verification,actions}.rs.
 // Pure caller-buffer #authority module.
-#load "../../coax/lib/crypto/hmac.coax";
-#load "../../coax/lib/encoding/hex.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/crypto/hmac.coax";
+#load "@coax/encoding/hex.coax";
+#load "@coax/json/json.coax";
 #authority;
 
 WOS_WEBHOOK_TOLERANCE_MS :: 180000;

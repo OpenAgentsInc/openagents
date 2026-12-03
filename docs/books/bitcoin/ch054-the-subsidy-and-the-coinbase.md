@@ -43,21 +43,21 @@ their blocks are chapter 50's BIP-30 exceptions.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [subsidy.coax](../../../coax/lib/bitcoin/subsidy.coax) | `subsidy_vartime` | Core's `GetBlockSubsidy` |
+| [subsidy.coax](../../../vendor/coax/coax/lib/bitcoin/subsidy.coax) | `subsidy_vartime` | Core's `GetBlockSubsidy` |
 | | `subsidy_total_vartime` | Every subsidy there will be |
 | | `subsidy_height_script_vartime` | `CScript() << nHeight` |
 | | `subsidy_height_check_vartime`, `subsidy_starts_with_height_vartime` | `ContextualCheckBlock`'s BIP-34 rule |
 | | `subsidy_add_fee_vartime` | `ConnectBlock`'s fee total |
 | | `subsidy_claim_vartime`, `subsidy_amount_check_vartime` | `ConnectBlock`'s coinbase rule |
-| [chainparams.coax](../../../coax/lib/bitcoin/chainparams.coax) | `chain_deployment_active`, `chain_bip30_repeat_vartime` | chapter 50's BIP-34 height and BIP-30 blocks |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_num_write_vartime` | chapter 36's `CScriptNum::serialize` |
-| [txcheck.coax](../../../coax/lib/bitcoin/txcheck.coax) | `txcheck_inputs_vartime` | chapter 52's `CheckTxInputs`, which gives each fee |
+| [chainparams.coax](../../../vendor/coax/coax/lib/bitcoin/chainparams.coax) | `chain_deployment_active`, `chain_bip30_repeat_vartime` | chapter 50's BIP-34 height and BIP-30 blocks |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_num_write_vartime` | chapter 36's `CScriptNum::serialize` |
+| [txcheck.coax](../../../vendor/coax/coax/lib/bitcoin/txcheck.coax) | `txcheck_inputs_vartime` | chapter 52's `CheckTxInputs`, which gives each fee |
 
 ## Result codes
 
 Each code is one of Core's reject reasons:
 
-<!-- source: coax/lib/bitcoin/subsidy.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/subsidy.coax codes -->
 ```jai
 // Result codes, with Core's reject reason.
 SUBSIDY_OK :: 0;
@@ -73,7 +73,7 @@ SUBSIDY_REASONS :: [5] string.["ok", "bad-cb-height", "bad-cb-amount", "bad-txns
 A block may create a fixed amount of new bitcoin, its subsidy. It started
 at 50 bitcoin and halves every 210,000 blocks, about every four years:
 
-<!-- source: coax/lib/bitcoin/subsidy.coax subsidy -->
+<!-- source: vendor/coax/coax/lib/bitcoin/subsidy.coax subsidy -->
 ```jai
 SUBSIDY_INITIAL :: 50 * CHAIN_COIN;   // 50 bitcoin
 SUBSIDY_MAX_HALVINGS :: 64;           // a shift of 64 or more is undefined in C++
@@ -139,7 +139,7 @@ the block's height. Core writes the height as `CScript() << nHeight`,
 which turns -1 and 1 to 16 into one opcode, 0 into `OP_0`, and any other
 number into a push of its minimal `CScriptNum` (chapter 36):
 
-<!-- source: coax/lib/bitcoin/subsidy.coax height -->
+<!-- source: vendor/coax/coax/lib/bitcoin/subsidy.coax height -->
 ```jai
 // CScript() << nHeight: -1 and 1 to 16 as one opcode (OP_1NEGATE, OP_1 to
 // OP_16), anything else as a push of its minimal CScriptNum. 0's CScriptNum
@@ -205,7 +205,7 @@ minus the outputs of one transaction, which chapter 52's `CheckTxInputs`
 computes from the coins it spends. `ConnectBlock` adds the fees in
 order, refusing once the total leaves the range 0 to `MAX_MONEY`:
 
-<!-- source: coax/lib/bitcoin/subsidy.coax amount -->
+<!-- source: vendor/coax/coax/lib/bitcoin/subsidy.coax amount -->
 ```jai
 // ConnectBlock's fee total: each transaction's fee added in turn, refused
 // once the total leaves 0..MAX_MONEY.
@@ -323,8 +323,8 @@ coinbases and block 514,999's fees and claim.
 
 <!-- source: protocols/bitcoin/examples/subsidy-coinbase.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/subsidy.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/subsidy.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -489,7 +489,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/subsidy-coinbase.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/subsidy-coinbase.coax
 ```
 
 `coax test` runs 313 checks, including the loaded files' own checks, in about 125 seconds on 2026-11-03.
@@ -504,14 +504,14 @@ activation and with a changed height, each claim with one satoshi more,
 the fee total at `MAX_MONEY`, and a transaction that is not a coinbase.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/subsidy.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/subsidy.coax
 ```
 
 `coax test` runs 308 checks, including those of the files it loads, in about 125 seconds on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[subsidy.py](../../../coax/tests/bitcoin/subsidy.py) reads `GetBlockSubsidy`,
+[subsidy.py](../../../vendor/coax/coax/tests/bitcoin/subsidy.py) reads `GetBlockSubsidy`,
 the BIP-34 rule, the fee total, the coinbase rule and the BIP-30 blocks
 from the pinned `validation.cpp`, `push_int64` from `script.h`, `COIN`
 and `MAX_MONEY` from `amount.h`, the halving intervals and BIP-34 height
@@ -520,11 +520,11 @@ from `chainparams.cpp`, and the expected total from
 constants are Core's, then runs transliterations over the pinned
 coinbases and block 514,999, with chapter 34's reader and chapter 46's
 Merkle root, and writes the transcript the example must print.
-[make_subsidy_vectors.py](../../../coax/tests/bitcoin/make_subsidy_vectors.py)
+[make_subsidy_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_subsidy_vectors.py)
 writes the coinbases from the pinned JSON and proves each in its header.
 
 ```shell
-python3 -I coax/tests/bitcoin/subsidy.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/subsidy.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 77 lines agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -562,7 +562,7 @@ On 2026-11-03 all 77 lines agree with Python, and the example's output in native
   `IsBIP30Repeat`), `script/script.h` (`CScript::push_int64`),
   `consensus/amount.h`, `kernel/chainparams.cpp` and
   `test/validation_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/validation_tests.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/validation_tests.cpp).
 - [BIP-30](https://github.com/bitcoin/bips/blob/master/bip-0030.mediawiki)
   (duplicate transactions),
   [BIP-34](https://github.com/bitcoin/bips/blob/master/bip-0034.mediawiki)
@@ -571,5 +571,5 @@ On 2026-11-03 all 77 lines agree with Python, and the example's output in native
   (a finite monetary supply).
 - The headers, coinbases and fees of 14 mainnet blocks, from
   mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/coinbase-proofs.json).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/coinbase-proofs.json).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

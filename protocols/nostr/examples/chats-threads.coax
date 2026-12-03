@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nipc7.coax";
-#load "../../../coax/lib/nostr/nip7d.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nipc7.coax";
+#load "@coax/nostr/nip7d.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nip22.coax's 6 and nip7d.coax's 7 and 8.

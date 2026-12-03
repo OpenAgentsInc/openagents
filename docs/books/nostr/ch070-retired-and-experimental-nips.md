@@ -29,16 +29,16 @@ with what this stack reads and what it never builds.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [retired.coax](../../../coax/lib/nostr/retired.coax) | `RT_NIP`, `RT_REASON`, `RT_INSTEAD`, `RT_CHAPTER` | The 13 `unrecommended` NIPs |
-| [retired.coax](../../../coax/lib/nostr/retired.coax) | `rt_kind(kind)` | The row whose kinds include a kind |
-| [retired.coax](../../../coax/lib/nostr/retired.coax) | `rt_mention(e, content)` | Whether content holds a NIP-08 position `#[i]` |
-| [retired.coax](../../../coax/lib/nostr/retired.coax) | `rt_forms(e, out)` | The retired forms a received event uses |
-| [retired.coax](../../../coax/lib/nostr/retired.coax) | `rt_write(kind, tags, content)` | Refuses an event to be signed that uses a retired form |
-| [nip26.coax](../../../coax/lib/nostr/nip26.coax) | `n26_conditions(text, kind, created_at)` | Reads a delegation's conditions and checks an event against them |
-| [nip26.coax](../../../coax/lib/nostr/nip26.coax) | `n26_claim(e)` | Reads a delegation tag and verifies its token |
-| [nip26.coax](../../../coax/lib/nostr/nip26.coax) | `n26_attribute(e)` | The event's author (its signer) and the claim |
-| [nip26.coax](../../../coax/lib/nostr/nip26.coax) | `n26_delegate(...)` | Refuses: this stack makes no delegations |
-| [nip31.coax](../../../coax/lib/nostr/nip31.coax) | `n31_display(e, known)` | What a timeline shows for an event: its kind, its `alt` text, or neither |
+| [retired.coax](../../../vendor/coax/coax/lib/nostr/retired.coax) | `RT_NIP`, `RT_REASON`, `RT_INSTEAD`, `RT_CHAPTER` | The 13 `unrecommended` NIPs |
+| [retired.coax](../../../vendor/coax/coax/lib/nostr/retired.coax) | `rt_kind(kind)` | The row whose kinds include a kind |
+| [retired.coax](../../../vendor/coax/coax/lib/nostr/retired.coax) | `rt_mention(e, content)` | Whether content holds a NIP-08 position `#[i]` |
+| [retired.coax](../../../vendor/coax/coax/lib/nostr/retired.coax) | `rt_forms(e, out)` | The retired forms a received event uses |
+| [retired.coax](../../../vendor/coax/coax/lib/nostr/retired.coax) | `rt_write(kind, tags, content)` | Refuses an event to be signed that uses a retired form |
+| [nip26.coax](../../../vendor/coax/coax/lib/nostr/nip26.coax) | `n26_conditions(text, kind, created_at)` | Reads a delegation's conditions and checks an event against them |
+| [nip26.coax](../../../vendor/coax/coax/lib/nostr/nip26.coax) | `n26_claim(e)` | Reads a delegation tag and verifies its token |
+| [nip26.coax](../../../vendor/coax/coax/lib/nostr/nip26.coax) | `n26_attribute(e)` | The event's author (its signer) and the claim |
+| [nip26.coax](../../../vendor/coax/coax/lib/nostr/nip26.coax) | `n26_delegate(...)` | Refuses: this stack makes no delegations |
+| [nip31.coax](../../../vendor/coax/coax/lib/nostr/nip31.coax) | `n31_display(e, known)` | What a timeline shows for an event: its kind, its `alt` text, or neither |
 
 The three library files are new with this chapter. They read tags through
 chapter 22's `nostr_tag` and chapter 63's `nt_tag`, which keeps a tag's first
@@ -59,7 +59,7 @@ the top of its file:
 Thirteen pinned files under `protocols/nostr/nips/official/` carry it. The table
 copies each reason as written, with each Markdown link written as its label:
 
-<!-- source: coax/lib/nostr/retired.coax table -->
+<!-- source: vendor/coax/coax/lib/nostr/retired.coax table -->
 ```jai
 RT_NIP :: [RT_N] string.["03", "04", "06", "08", "15", "26", "28", "31", "72", "90", "96", "BE", "EE"];
 // The pinned texts' first lines after "`unrecommended`: ", each Markdown
@@ -114,7 +114,7 @@ order: the kind's row, NIP-08, a `delegation` tag (NIP-26) and an `alt` tag
 (NIP-31). `rt_forms` does this for a received event, decoding its content
 first, so an escaped `#[0]` is still `#[0]`.
 
-<!-- source: coax/lib/nostr/retired.coax classify -->
+<!-- source: vendor/coax/coax/lib/nostr/retired.coax classify -->
 ```jai
 // The row whose kinds include kind, or RT_ALLOWED.
 rt_kind :: (kind:int)->int #effects(all) {
@@ -222,7 +222,7 @@ read and checked, and reported next to the author, never in place of it.
 A client may show "claims delegation from X"; it must not show the event
 as X's, count it under X's pubkey in a filter, or let X delete it.
 
-<!-- source: coax/lib/nostr/nip26.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip26.coax record -->
 ```jai
 N26Claim :: struct {
   status:int=N26_EVENT;
@@ -245,7 +245,7 @@ no sign and no leading zero. An empty query, an empty clause, another
 field or another operator refuses: an unlimited delegation is an error
 here, not permission for everything.
 
-<!-- source: coax/lib/nostr/nip26.coax conditions -->
+<!-- source: vendor/coax/coax/lib/nostr/nip26.coax conditions -->
 ```jai
 // A decimal number of at most ten digits, no sign and no leading zero, or
 // -1.
@@ -291,7 +291,7 @@ signer, hashes it, and verifies the token with Bitcoin chapter 23's
 conditions or by another key doesn't verify. Only then are the conditions
 applied to the event's kind and `created_at`.
 
-<!-- source: coax/lib/nostr/nip26.coax claim -->
+<!-- source: vendor/coax/coax/lib/nostr/nip26.coax claim -->
 ```jai
 // "nostr:delegation:<signer hex>:<conditions>" into out: its length, or -1.
 n26_string :: (signer:[32]u8,conditions:string,out:[]u8)->int #effects(all) {
@@ -355,7 +355,7 @@ that is empty, longer than 256 bytes or holds a control byte (below 0x20,
 or 0x7f) is not shown: a newline could fake a second line, and an escape
 sequence could move a terminal's cursor.
 
-<!-- source: coax/lib/nostr/nip31.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip31.coax record -->
 ```jai
 N31Display :: struct {
   show:int=N31_UNKNOWN;
@@ -366,7 +366,7 @@ N31Display :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip31.coax display -->
+<!-- source: vendor/coax/coax/lib/nostr/nip31.coax display -->
 ```jai
 n31_known :: (kind:int,known:[]int)->bool {for k:known {if k==kind {return true;}}return false;}
 // What a timeline shows for e when it renders the kinds in known itself.
@@ -461,10 +461,10 @@ tag and a `#[0]` mention.
 
 <!-- source: protocols/nostr/examples/retired-nips.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip26.coax";
-#load "../../../coax/lib/nostr/nip31.coax";
-#load "../../../coax/lib/nostr/retired.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip26.coax";
+#load "@coax/nostr/nip31.coax";
+#load "@coax/nostr/retired.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 CLAIM :: [11] string.["token verifies, conditions hold", "event", "no delegation tag", "repeated delegation tag",
@@ -594,7 +594,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/retired-nips.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/retired-nips.coax --run-steps 250000000
 ```
 
 The signer's fixed-base tables are built at compile time, so the program
@@ -784,13 +784,13 @@ positions, `#[00]` and broken tag arrays), content decoded before the
 search, a forged record, and each publishing refusal.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip26.coax
-coax/bin/coax test coax/lib/nostr/nip31.coax
-coax/bin/coax test coax/lib/nostr/retired.coax
-coax/bin/coax mutate coax/lib/nostr/nip26.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip31.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/retired.coax --root-only
-coax/bin/coax test protocols/nostr/examples/checks/retired-nips.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip26.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip31.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/retired.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip26.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip31.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/retired.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/retired-nips.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` passed all 240, 236 and 238 checks of the three
@@ -844,4 +844,4 @@ run of the example were not run.
   [90](../../../protocols/nostr/nips/official/90.md), [96](../../../protocols/nostr/nips/official/96.md) and
   [EE](../../../protocols/nostr/nips/official/EE.md), and the [NIP index](../../../protocols/nostr/nips/official/README.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki), for the delegation token
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

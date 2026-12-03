@@ -30,11 +30,11 @@ the beacon it credits. NIP-ENV and NIP-DEPLOY are described, not built; see
 
 | File | Procedures | What they decide |
 | --- | --- | --- |
-| [beacon.coax](../../../psionic/lib/pylon/beacon.coax) | `pb_content`, `pb_write`, `pb_read`, `pb_fresh`, `pb_show`, `pb_routable`, `pb_start` to `pb_next` | The beacon's bytes, its admission, its freshness, and the provider's republish schedule. `#authority` |
-| [host.coax](../../../psionic/lib/pylon/host.coax) | `ph_digest`, `ph_beacon`, `ph_read_beacon` | The same calls with the real SHA-256 of the content |
-| [receipt.coax](../../../psionic/lib/mesh/receipt.coax) | `mr_body`, `mr_tags`, `mr_read`, `mr_check_tags`, `mr_check_read` | The receipt's bytes and admission, and NIP-32 check labels. `#authority` |
-| [totals.coax](../../../psionic/lib/mesh/totals.coax) | `mt_recompute` | A pool aggregate's totals from admitted beacons, receipts and labels. `#authority` |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | The event's id and BIP-340 signature (Bitcoin chapter 23 and chapter 21) |
+| [beacon.coax](../../../vendor/psionic/psionic/lib/pylon/beacon.coax) | `pb_content`, `pb_write`, `pb_read`, `pb_fresh`, `pb_show`, `pb_routable`, `pb_start` to `pb_next` | The beacon's bytes, its admission, its freshness, and the provider's republish schedule. `#authority` |
+| [host.coax](../../../vendor/psionic/psionic/lib/pylon/host.coax) | `ph_digest`, `ph_beacon`, `ph_read_beacon` | The same calls with the real SHA-256 of the content |
+| [receipt.coax](../../../vendor/psionic/psionic/lib/mesh/receipt.coax) | `mr_body`, `mr_tags`, `mr_read`, `mr_check_tags`, `mr_check_read` | The receipt's bytes and admission, and NIP-32 check labels. `#authority` |
+| [totals.coax](../../../vendor/psionic/psionic/lib/mesh/totals.coax) | `mt_recompute` | A pool aggregate's totals from admitted beacons, receipts and labels. `#authority` |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | The event's id and BIP-340 signature (Bitcoin chapter 23 and chapter 21) |
 
 None of the Pylon readers verifies a signature. Each takes the signer as an
 argument and expects the caller to have verified the whole event first, as
@@ -111,7 +111,7 @@ scalar 3. Check it before the program runs:
 A reader judges a beacon by the time it received it, not by the pylon's
 clock. `pb_fresh` applies NIP-PYLON's rules in order:
 
-<!-- source: psionic/lib/pylon/beacon.coax fresh -->
+<!-- source: vendor/psionic/psionic/lib/pylon/beacon.coax fresh -->
 ```jai
 pb_fresh :: (r:PbRead,received:int,held:PbHeld)->PbFresh #export_c #effects(all) {
     if r.observed_at>received+PB_FUTURE {return PbFresh.future;}
@@ -204,7 +204,7 @@ publishes: 15 fields, lane `cj-decision`, outcome `accepted`, one `jobs`
 unit and a null payment. `mr_read` takes the verified signer and refuses
 unless every check holds:
 
-<!-- source: psionic/lib/mesh/receipt.coax read -->
+<!-- source: vendor/psionic/psionic/lib/mesh/receipt.coax read -->
 ```jai
 mr_read :: (kind:int,signer:string,created_at:int,tags:string,content:string)->MrReceipt #export_c #effects(all) {
     bad:MrReceipt;if kind!=MR_KIND {return bad;}r:=mr_body_read(content,created_at);if !r.ok || r.buyer!=signer {return bad;}
@@ -296,7 +296,7 @@ job.
   (distinct-device Ch 234 replay enforcing `validator_pubkey != worker_pubkey`
   and `validator_device_ref != worker_device_ref`), and `cj-training` (bounded
   DiLoCo training windows)—gated by digest self-test admission
-  (`psionic/lib/pylon/selfcheck.coax`). In live relay verification
+  (`vendor/psionic/psionic/lib/pylon/selfcheck.coax`). In live relay verification
   (`openagents pylon verify-relay` in `apps/cli/pylon-onboard.coax`,
   `#13963`), workers publish signed kind `30210` `ExecutionTraceReceipt` events
   and distinct validators publish signed kind `30211` `ReplayVerdict` events
@@ -305,9 +305,9 @@ job.
   modules and 2 linked composites in `#13955`/`#13960`/`#13962`). Paid
   three-leg Bitcoin mainnet Breez Spark receipts (`WORKER` + `VALIDATOR` +
   `AUTHOR` royalty capped at `25%`, `#13961`) are governed by `#authority`
-  `psionic/lib/peer/executor-settlement.coax` and reconciled into signed kind `30201`
+  `vendor/psionic/psionic/lib/peer/executor-settlement.coax` and reconciled into signed kind `30201`
   `PoolAggregate` events by `#authority`
-  [`psionic/lib/peer/settled-feed.coax`](../../../psionic/lib/peer/settled-feed.coax)
+  [`vendor/psionic/psionic/lib/peer/settled-feed.coax`](../../../vendor/psionic/psionic/lib/peer/settled-feed.coax)
   (`581/581` mutants killed, strictly excluding `real_bitcoin_moved == false`
   from `paid_msat.bitcoin`). See
   [Psionic chapters 236–238](../../../vendor/psionic/books/psionic/ch238-pay-for-verified-work.md),
@@ -439,7 +439,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/pylon-receipts.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/pylon-receipts.coax --run-steps 250000000
 ```
 
 It prints this, in debug and release, and exits with status 0:
@@ -498,7 +498,7 @@ The refusals:
 [checks/pylon-receipts.coax](../../../protocols/nostr/examples/checks/pylon-receipts.coax) holds
 the independent values. A Python script written from NIP-01 and BIP-340
 (hashlib, and the integer BIP-340 in
-[nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py), which
+[nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py), which
 shares no code with Coax) computed every event's content digest and id,
 reproduced every signature with aux 0, and verified each one. The checks
 compare those values with Coax's, and assert the hand values of the worked
@@ -590,8 +590,8 @@ read_only :: (event:string,b:[]Bufs)->Opened {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/pylon-receipts.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/pylon-receipts.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/pylon-receipts.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/pylon-receipts.coax --root-only --run-steps 250000000
 ```
 
 Run on 2026-11-01: the example in debug and release matches its
@@ -641,4 +641,4 @@ signatures.
 - [OpenAgents NIP-DEPLOY](../../../protocols/nostr/nips/openagents/NIP-DEPLOY.md)
 - [OpenAgents NIP-REACH](../../../protocols/nostr/nips/openagents/NIP-REACH.md), for freshness.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md) and [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

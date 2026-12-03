@@ -11,7 +11,7 @@ Breez Spark** under `#authority` Coax policy.
 OpenAgents keeps a clean architectural seam between **policy** and **wallet
 effects**:
 - **Money policy lives in `#authority` Coax** (`coax-libs/pay/wallet.coax`,
-  `coax-libs/pay/wallet-rpc.coax`, [`psionic/lib/peer/executor-settlement.coax`](../../../psionic/lib/peer/executor-settlement.coax)):
+  `coax-libs/pay/wallet-rpc.coax`, [`vendor/psionic/psionic/lib/peer/executor-settlement.coax`](../../../vendor/psionic/psionic/lib/peer/executor-settlement.coax)):
   pure integer satoshi bounds, verdict gating, idempotency, rolling 24-hour UTC
   caps, default-OFF owner arming (`NEEDS_OWNER.md`), and truthful receipt
   invariants—zero keys, zero sockets, zero surviving mutants.
@@ -30,9 +30,9 @@ effects**:
   `WalletPay` always requires explicit interactive owner approval.
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/paying-for-requests.coax
-coax/bin/coax test psionic/lib/peer/executor-settlement.coax
-coax/bin/coax mutate psionic/lib/peer/executor-settlement.coax --root-only
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/paying-for-requests.coax
+vendor/coax/coax/bin/coax test vendor/psionic/psionic/lib/peer/executor-settlement.coax
+vendor/coax/coax/bin/coax mutate vendor/psionic/psionic/lib/peer/executor-settlement.coax --root-only
 ```
 
 ## By hand: three-leg settlement, rolling UTC caps, and refusal order
@@ -72,13 +72,13 @@ worker pubkey:
 
 ## The `#authority` three-leg settlement policy
 
-[`psionic/lib/peer/executor-settlement.coax`](../../../psionic/lib/peer/executor-settlement.coax) (`101/101`
+[`vendor/psionic/psionic/lib/peer/executor-settlement.coax`](../../../vendor/psionic/psionic/lib/peer/executor-settlement.coax) (`101/101`
 mutants killed, `0` survived) defines the satoshi upper bound (`21,000,000 BTC`),
 the maximum module-author royalty cap (`25%` / `2500 bps`), the three settlement
 legs (`WORKER`, `VALIDATOR`, and `AUTHOR`), the verdicts, and the policy/period
 structs:
 
-<!-- source: psionic/lib/peer/executor-settlement.coax types -->
+<!-- source: vendor/psionic/psionic/lib/peer/executor-settlement.coax types -->
 ```jai
 ES_MAX_SAT :: 2_100_000_000_000_000;
 ES_MAX_AUTHOR_ROYALTY_BPS :: 2500;
@@ -126,7 +126,7 @@ enforces the bounded author royalty share across `(worker, validator, author)`, 
 `es_receipt_truthful` prevents dry-runs or mocks from ever inflating settled
 Bitcoin totals:
 
-<!-- source: psionic/lib/peer/executor-settlement.coax policy -->
+<!-- source: vendor/psionic/psionic/lib/peer/executor-settlement.coax policy -->
 ```jai
 // Monotonic rolling 24-hour UTC period reset: advances to a newer utc_day by
 // zeroing daily counters; never resets backwards on stale/out-of-order timestamps.
@@ -216,8 +216,8 @@ receipt real+id: true real+no_id: false dry_run: true
 
 ## Live Bitcoin mainnet qualification and checks
 
-- **Unit & mutation checks:** `coax/bin/coax test psionic/lib/peer/executor-settlement.coax`
-  and `coax/bin/coax mutate psionic/lib/peer/executor-settlement.coax --root-only` (`101/101`
+- **Unit & mutation checks:** `vendor/coax/coax/bin/coax test vendor/psionic/psionic/lib/peer/executor-settlement.coax`
+  and `vendor/coax/coax/bin/coax mutate vendor/psionic/psionic/lib/peer/executor-settlement.coax --root-only` (`101/101`
   mutants killed, `0` survived).
 - **Live two-device Bitcoin mainnet qualification (W4.3, `#13922`) and three-leg
   extension (`#13961`):** Verified end-to-end across two distinct physical
@@ -226,7 +226,7 @@ receipt real+id: true real+no_id: false dry_run: true
   (`0.27.2`)**—`200 sats` to the worker + `50 sats` to the validator, `0` sat
   fee, verified recipient mainnet balances, zero double-spend on restart, and a
   reconciled signed `NIP-PYLON` kind `30201` pool aggregate reporting
-  `paid_msat.bitcoin = 250000`. `#13961` extended `psionic/lib/peer/executor-settlement.coax`
+  `paid_msat.bitcoin = 250000`. `#13961` extended `vendor/psionic/psionic/lib/peer/executor-settlement.coax`
   and `apps/cli/pylon-settle.coax` to a third `ES_LEG_AUTHOR`
   royalty leg capped at `25%` (`2500 bps`); broader agent-economy `NIP-REG` /
   `NIP-EVAL` / `NIP-PAY` live payout wiring is tracked in open issue `#14060`.

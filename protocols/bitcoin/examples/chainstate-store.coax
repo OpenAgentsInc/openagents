@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/kvstore.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/kvstore.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "not found", "full", "too long", "bad batch", "corrupt", "bad header"];

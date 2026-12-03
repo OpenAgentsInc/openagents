@@ -56,17 +56,17 @@ from a BIP-39 phrase at `m/44'/1237'/0'/0/0`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bip32.coax](../../../coax/lib/crypto/bip32.coax) | `bip32_master_ct(seed, testnet, work, node)` | the master node of a 16- to 64-byte seed |
+| [bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) | `bip32_master_ct(seed, testnet, work, node)` | the master node of a 16- to 64-byte seed |
 | | `bip32_ckd_ct(parent, index, work, child)` | one child: CKDpriv for a private node, CKDpub for a public one |
 | | `bip32_descend_ct(parent, indexes, work, node)` | the node at a list of indexes |
 | | `bip32_neuter_ct(node, work, out)`, `bip32_fingerprint_ct(node, work, out)` | the public node, and the 4-byte fingerprint |
 | | `bip32_encode_ct(node, work, out)`, `bip32_decode_ct(text, work, node)` | the node as 111 characters of Base58Check, and back with every check |
 | | `bip32_public`, `bip32_master`, `bip32_child`, `bip32_path` | the older `bool` interface that NIP-06, the website log-in, the CLI and the Nostr code use; they call the procedures above |
-| [sha512.coax](../../../coax/lib/crypto/sha512.coax) | `hmac_sha512(key, msg, out)` | `I` (chapters 7 and 8) |
-| [secp_mult_const.coax](../../../coax/lib/crypto/secp_mult_const.coax), [secp_mult.coax](../../../coax/lib/crypto/secp_mult.coax) | `smc_multiply`, `ecmult_vartime` | `k·G` in constant time, and `I_L·G + K` on public data (chapter 16) |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | `se_encode`, `se_decode` | the 33-byte compressed public key (chapter 17) |
-| [hash160.coax](../../../coax/lib/bitcoin/hash160.coax) | `hash160_checked` | the fingerprint's hash (chapter 6) |
-| [base58.coax](../../../coax/lib/bitcoin/base58.coax) | `b58_digit_ct`, `b58_char_ct`, `bitcoin_checksum_checked` | the alphabet in constant time and the checksum (chapter 26) |
+| [sha512.coax](../../../vendor/coax/coax/lib/crypto/sha512.coax) | `hmac_sha512(key, msg, out)` | `I` (chapters 7 and 8) |
+| [secp_mult_const.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_const.coax), [secp_mult.coax](../../../vendor/coax/coax/lib/crypto/secp_mult.coax) | `smc_multiply`, `ecmult_vartime` | `k·G` in constant time, and `I_L·G + K` on public data (chapter 16) |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | `se_encode`, `se_decode` | the 33-byte compressed public key (chapter 17) |
+| [hash160.coax](../../../vendor/coax/coax/lib/bitcoin/hash160.coax) | `hash160_checked` | the fingerprint's hash (chapter 6) |
+| [base58.coax](../../../vendor/coax/coax/lib/bitcoin/base58.coax) | `b58_digit_ct`, `b58_char_ct`, `bitcoin_checksum_checked` | the alphabet in constant time and the checksum (chapter 26) |
 
 Each `_ct` procedure takes a caller-owned work buffer of
 `BIP32_WORK_BYTES` (326) bytes. The secret intermediates live there:
@@ -76,7 +76,7 @@ it returns, on success and on every refusal after it starts using it. Each
 returns the number of bytes or characters written, or one of ten negative
 refusals, and writes its output only on success:
 
-<!-- source: coax/lib/crypto/bip32.coax codes -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax codes -->
 ```jai
 BIP32_HARDENED :: 2147483648;     // 2^31: this index and the ones above are hardened
 BIP32_NODE_BYTES :: 78;           // version, depth, parent fingerprint, index, chain code, key
@@ -106,7 +106,7 @@ private node holds the private key `k`, and a public node the public key
 `K = k·G`. Serialized, a node also says where it sits in the tree. This
 code keeps every node as those 78 bytes, in a buffer the caller owns:
 
-<!-- source: coax/lib/crypto/bip32.coax layout -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax layout -->
 ```jai
 // The node's fields, at these offsets.
 HDK_VERSION :: 0;                 // 4 bytes, big-endian
@@ -141,7 +141,7 @@ key is the 33-byte compressed form of chapter 17, which starts `02` or
 `03`. The first key byte tells the two kinds apart, and the version must
 agree with it. The version is public, so these checks may branch:
 
-<!-- source: coax/lib/crypto/bip32.coax kind -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax kind -->
 ```jai
 // 1 for a private version, 0 for a public one, or BIP32_BAD_VERSION.
 // Versions are public.
@@ -181,7 +181,7 @@ Two scalar steps do the work for the master and for every private child.
 `hdk_tweak_ct` adds `I_L` to a key mod `n` and refuses the two cases that
 BIP-32 skips:
 
-<!-- source: coax/lib/crypto/bip32.coax scalar -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax scalar -->
 ```jai
 // The compressed public key k*G of a 32-byte private key into out[0..<33],
 // with chapter 16's constant-time multiplication. A key of 0 or n or more
@@ -209,7 +209,7 @@ hdk_tweak_ct :: (il: [] u8, key: [] u8, out: [] u8) -> int #effects(all) {
 The master is the tweak with a parent key of 0: `0 + I_L` is refused
 exactly when `I_L` is 0 or `n` or more.
 
-<!-- source: coax/lib/crypto/bip32.coax master -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax master -->
 ```jai
 // The master node of a seed into work's node slot: I = HMAC-SHA512 with the
 // key "Bitcoin seed" over the seed, k = I_L and the chain code I_R. I_L of
@@ -269,7 +269,7 @@ hardened index with an apostrophe or `H`: `0'` and `0H` are both index
 
 Every child records its parent's fingerprint, its depth and its index:
 
-<!-- source: coax/lib/crypto/bip32.coax finish -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax finish -->
 ```jai
 // The parts every child shares: its parent's fingerprint (the first 4
 // bytes of HASH160 of the parent's public key, chapter 6), depth + 1, its
@@ -290,7 +290,7 @@ The data a hardened child hashes, `00 ‖ k_par`, is exactly the key field of
 the parent's 78 bytes. A normal child hashes `K_par`, which the code
 computes anyway, because the fingerprint needs it:
 
-<!-- source: coax/lib/crypto/bip32.coax ckdpriv -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax ckdpriv -->
 ```jai
 // CKDpriv: the child at index of the private node in work's node slot,
 // in place. A hardened index (2^31 and up) hashes 0x00 || k, which is the
@@ -324,7 +324,7 @@ A public node can derive only normal children: a hardened one needs
 and the index, is in the `xpub`, so it uses chapter 16's faster
 variable-time multiplication:
 
-<!-- source: coax/lib/crypto/bip32.coax ckdpub -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax ckdpub -->
 ```jai
 // I_L*G + K for public I_L and K, in variable time (chapter 16's public
 // multiplication), into out[0..<33]. Returns 33, or BIP32_INVALID_KEY for
@@ -361,7 +361,7 @@ CKDpub by the parent's kind. `bip32_descend_ct` takes a list of indexes
 and derives one level at a time. Path strings such as `m/84'/0'/0'` are
 chapter 33's; here a path is the list of numbers.
 
-<!-- source: coax/lib/crypto/bip32.coax derive -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax derive -->
 ```jai
 // One child of the node in work's node slot, in place: CKDpriv for a
 // private node, CKDpub for a public one. The kind is public.
@@ -484,7 +484,7 @@ the version (`xprv` to `xpub`, `tprv` to `tpub`) and replaces `00 ‖ k` with
 `k·G`, and leaves the other fields alone. The fingerprint of a private node
 is the fingerprint of its public node:
 
-<!-- source: coax/lib/crypto/bip32.coax neuter -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax neuter -->
 ```jai
 // N(): the public node of a private one, into out: the version becomes
 // xpub or tpub and the key k*G. A public node comes back as it is.
@@ -547,7 +547,7 @@ encoder run 111 divisions by 58 over all 82 bytes, the way chapter 26's WIF
 encoder does, with every alphabet lookup reading the whole table. An `xprv`
 is a secret, so the encoder never branches on a byte or a digit:
 
-<!-- source: coax/lib/crypto/bip32.coax encode -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax encode -->
 ```jai
 // The 78 bytes and their 4-byte SHA-256d checksum (chapter 5) in Base58,
 // in constant time, as chapter 26's WIF encoder does it. The four versions
@@ -590,7 +590,7 @@ refuses before any digit is read. 111 digits are below `58^111`, which is
 less than `2^651`, so the value always fits in the 82 bytes. Then it checks
 the fields in a fixed order:
 
-<!-- source: coax/lib/crypto/bip32.coax decode -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax decode -->
 ```jai
 // A 111-character text into work's node slot, checking what test vector 5
 // lists: the alphabet and the checksum, a known version, depth 0 only with
@@ -747,7 +747,7 @@ answers for their callers.
 
 The older interface is now a thin layer over the new procedures:
 
-<!-- source: coax/lib/crypto/bip32.coax older -->
+<!-- source: vendor/coax/coax/lib/crypto/bip32.coax older -->
 ```jai
 // The compressed public key (33 bytes) of a private key.
 bip32_public :: (key: [] u8, out: [] u8) -> bool #export_c #effects(all) {
@@ -807,9 +807,9 @@ prints the refusals.
 
 <!-- source: protocols/bitcoin/examples/hd-keys.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/bip32.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/bip32_vectors.coax";
+#load "@coax/crypto/bip32.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/bip32_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -1020,7 +1020,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/hd-keys.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/hd-keys.coax
 ```
 
 The output:
@@ -1206,8 +1206,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/hd-keys.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/hd-keys.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/hd-keys.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/hd-keys.coax --root-only
 ```
 
 `coax test` runs 207 checks, including the loaded files' own checks, in about 5 minutes on 2026-11-02 on a loaded machine. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's own procedures, such as `parent_key`, were not mutated for this chapter.
@@ -1236,15 +1236,15 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/hd-keys.coax --root-only
 - the older interface's answers.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/bip32.coax
-coax/bin/coax mutate coax/lib/crypto/bip32.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/bip32.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/bip32.coax --root-only
 ```
 
 `coax test` runs 198 checks, including those of the files it loads, in about 90 seconds on 2026-11-02 on a loaded machine. The last complete root-only mutation run, on 2026-11-02, made 703 mutants: it killed 654, and 48 were marked equivalent in the source, each with its reason, such as a result that is never 0 or a slice longer than the bytes written into it. One survived, on the line that clears the master's depth, parent and index, where the mark followed another comment and wasn't read; the mark now comes first, and the run wasn't repeated after that change.
 
 ### Python, natively and in Wasm
 
-[bip32.py](../../../coax/tests/bitcoin/bip32.py) compiles `bip32.coax` to C in
+[bip32.py](../../../vendor/coax/coax/tests/bitcoin/bip32.py) compiles `bip32.coax` to C in
 checked and release builds and runs the seven `_ct` procedures against a
 separate Python implementation that uses `hmac`, `hashlib` (SHA-256,
 SHA-512 and RIPEMD-160) and Python's integers for the curve. It shares no
@@ -1266,7 +1266,7 @@ Every result, every output and the work buffer must match. Then the
 harness builds the same C for wasm32 and runs every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/bip32.py
+python3 vendor/coax/coax/tests/bitcoin/bip32.py
 ```
 
 On 2026-11-02, on a loaded machine, all 6,197 cases agree with Python in the checked and release native builds and in both Wasm builds, in about 19 minutes.
@@ -1315,10 +1315,10 @@ On 2026-11-02, on a loaded machine, all 6,197 cases agree with Python in the che
 
 - [BIP-32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki),
   with test vectors 1 to 5, pinned in
-  [coax/tests/vectors/upstream/bip32/](../../../coax/tests/vectors/upstream/bip32/bip-0032.mediawiki)
-  and listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bip32/](../../../vendor/coax/coax/tests/vectors/upstream/bip32/bip-0032.mediawiki)
+  and listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - trezor/python-mnemonic's `vectors.json` (its `xprv` column), pinned for
   chapter 31 in
-  [coax/tests/vectors/upstream/bip39/](../../../coax/tests/vectors/upstream/bip39/vectors.json).
+  [vendor/coax/coax/tests/vectors/upstream/bip39/](../../../vendor/coax/coax/tests/vectors/upstream/bip39/vectors.json).
 - [BIP-44](https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki),
   for why accounts are hardened.

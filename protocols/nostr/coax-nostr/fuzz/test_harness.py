@@ -63,7 +63,7 @@ class PublicAPIOracleTests(unittest.TestCase):
                 NativeOracle(target)
 
     def test_all_official_schnorr_rows(self):
-        path=ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv'
+        path=ROOT/'vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv'
         with path.open() as stream: rows=list(csv.DictReader(stream))
         self.assertEqual(len(rows),19)
         for row in rows:

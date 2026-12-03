@@ -7,8 +7,8 @@
 // child's hello carries OA_SIM_CHAT and OA_SIM_ENGINE from this server's environment). A
 // screenshot also answers with the PNG as an image. `openagents mcp --domains device` serves the same
 // tools (apps/cli/mcp.coax loads this file and runs om_main with oasim's path).
-#load "../../../coax/lib/mcp/primitives.coax";
-#load "../../../coax/lib/mcp/stdio_frame.coax";
+#load "@coax/mcp/primitives.coax";
+#load "@coax/mcp/stdio_frame.coax";
 
 OM_LINE :: 262144;
 OM_OUT :: 4194304;

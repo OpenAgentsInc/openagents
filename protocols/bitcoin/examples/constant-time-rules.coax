@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/crypto/bytes.coax";
-#load "../../../coax/lib/crypto/zeroize.coax";
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/zeroize.coax";
 #import "Basic";
 
 // A leaky comparison. It stops at the first byte that differs, so the

@@ -34,23 +34,23 @@ NIP-WP's workspace icon command. What is not built is listed under
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_admit`, `g29_tag` | NIP-29 admission and the tag reader this chapter reuses (chapter 59) |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_labels(e)` | The label set of a create or edit command: keep, set or clear |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_admit(g, c, e, relay, now, g29)` | A 9007 or 9002 checked for labels and type, then admitted by `g29_admit`; records type, creator and creation time |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_write_metadata(g, c, out)` | The 39000 tags the relay signs, identity tags included |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_read(e, relay)` | A client's reading of a relay-signed 39000 to 39002 |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_oldest(cs)` | The one channel every reader picks |
-| [nipcl.coax](../../../coax/lib/nostr/nipcl.coax) | `cl_listed`, `cl_notice` | Whether a read sees a channel or a membership notice |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_ingest(rows, n, e)` | Classifies and stores one channel event: depth, root, broadcast |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_check(q)` | Validates a window request and its cursor |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_window(rows, n, q, readable, out)` | One channel or thread page, with `has_more` and the next cursor |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_aux` | The reactions, deletions and edits of the returned rows |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_bounds_d`, `cw_bounds_content` | The 39006 bounds overlay's `d` tag and content |
-| [nipcw.coax](../../../coax/lib/nostr/nipcw.coax) | `cw_read_bounds`, `cw_view` | What a client may show from a response |
-| [nipdv.coax](../../../coax/lib/nostr/nipdv.coax) | `dv_command`, `dv_snapshot` | Hide and re-open, and the 30622 snapshot's tags |
-| [nipdv.coax](../../../coax/lib/nostr/nipdv.coax) | `dv_query`, `dv_deliver`, `dv_client_kind` | The read gates and the write protection |
-| [nipdv.coax](../../../coax/lib/nostr/nipdv.coax) | `dv_hidden`, `dv_visible` | The client's reading of its snapshot and its filtered DM list |
-| [nipwp.coax](../../../coax/lib/nostr/nipwp.coax) | `wp_admit(e, role, out)` | One 9033 workspace icon command |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_admit`, `g29_tag` | NIP-29 admission and the tag reader this chapter reuses (chapter 59) |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_labels(e)` | The label set of a create or edit command: keep, set or clear |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_admit(g, c, e, relay, now, g29)` | A 9007 or 9002 checked for labels and type, then admitted by `g29_admit`; records type, creator and creation time |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_write_metadata(g, c, out)` | The 39000 tags the relay signs, identity tags included |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_read(e, relay)` | A client's reading of a relay-signed 39000 to 39002 |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_oldest(cs)` | The one channel every reader picks |
+| [nipcl.coax](../../../vendor/coax/coax/lib/nostr/nipcl.coax) | `cl_listed`, `cl_notice` | Whether a read sees a channel or a membership notice |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_ingest(rows, n, e)` | Classifies and stores one channel event: depth, root, broadcast |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_check(q)` | Validates a window request and its cursor |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_window(rows, n, q, readable, out)` | One channel or thread page, with `has_more` and the next cursor |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_aux` | The reactions, deletions and edits of the returned rows |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_bounds_d`, `cw_bounds_content` | The 39006 bounds overlay's `d` tag and content |
+| [nipcw.coax](../../../vendor/coax/coax/lib/nostr/nipcw.coax) | `cw_read_bounds`, `cw_view` | What a client may show from a response |
+| [nipdv.coax](../../../vendor/coax/coax/lib/nostr/nipdv.coax) | `dv_command`, `dv_snapshot` | Hide and re-open, and the 30622 snapshot's tags |
+| [nipdv.coax](../../../vendor/coax/coax/lib/nostr/nipdv.coax) | `dv_query`, `dv_deliver`, `dv_client_kind` | The read gates and the write protection |
+| [nipdv.coax](../../../vendor/coax/coax/lib/nostr/nipdv.coax) | `dv_hidden`, `dv_visible` | The client's reading of its snapshot and its filtered DM list |
+| [nipwp.coax](../../../vendor/coax/coax/lib/nostr/nipwp.coax) | `wp_admit(e, role, out)` | One 9033 workspace icon command |
 
 All four library files start with `#authority;`: each decides admission or
 who may read what.
@@ -70,7 +70,7 @@ other `t` or `P` tag:
 first four are the *legacy types*, the ones every client knew before
 NIP-CL:
 
-<!-- source: coax/lib/nostr/nipcl.coax types -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax types -->
 ```jai
 CL_TYPES :: [5]string.["stream","forum","dm","workflow","system"];
 CL_LEGACY :: 4;   // the first four: the types every client knew before NIP-CL
@@ -80,7 +80,7 @@ The relay keeps these facts beside the group's NIP-29 state. A client reads
 the same structure back, with `has_*` false for a fact the event does not
 carry:
 
-<!-- source: coax/lib/nostr/nipcl.coax state -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax state -->
 ```jai
 // What the relay records for a channel beside its NIP-29 state, and what a
 // client reads back from a 39000 it signed. has_* false means unknown.
@@ -101,7 +101,7 @@ channel this agent created". A label is 1 to 64 bytes from `a-z`, `0-9`,
 `.`, `:` and `-`, and never a type name, so a label cannot make a channel
 look like another type:
 
-<!-- source: coax/lib/nostr/nipcl.coax one-label -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax one-label -->
 ```jai
 // One label value: 1 to 64 bytes from a-z, 0-9, '.', ':' and '-', and no type name.
 cl_label :: (t:G29Name)->int #effects(all) {
@@ -121,7 +121,7 @@ tag keeps the set, `["t", ""]` alone clears it, and any other `t` tags
 replace it. A repeat counts once, so it does not count toward the 8. Any
 fault refuses the whole event:
 
-<!-- source: coax/lib/nostr/nipcl.coax label-set -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax label-set -->
 ```jai
 // The t tags of a create or edit command: keep (no t tag), clear (only
 // ["t", ""]) or set (the distinct labels in order). Any fault refuses the
@@ -163,7 +163,7 @@ Where NIP-CL leaves a choice open, this relay decides: a 9007 without a
 `["visibility", "open"]`. A private channel also gets NIP-29's `hidden`
 flag.
 
-<!-- source: coax/lib/nostr/nipcl.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax admit -->
 ```jai
 // A verified 9007 or 9002 for the channel c[0] and group g[0]: labels and
 // type checked first, then NIP-29's decision. CL_GROUP: g29_admit refused,
@@ -198,7 +198,7 @@ cl_admit :: (g:[]G29Group,c:[]ClChannel,e:NostrEvent,relay:[32]u8,now:int,g29:[]
 
 The relay writes NIP-29's metadata tags and then the identity tags:
 
-<!-- source: coax/lib/nostr/nipcl.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax write -->
 ```jai
 // The 39000 tags the relay signs: NIP-29's metadata, then the identity tags.
 cl_write_metadata :: (g:G29Group,c:ClChannel,out:[]u8)->int #effects(all) {
@@ -222,7 +222,7 @@ mean that some key did not create it. A malformed tag, such as a `P` that
 is not 64 lowercase hex digits or a `created_at` with a leading zero,
 refuses.
 
-<!-- source: coax/lib/nostr/nipcl.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax read -->
 ```jai
 // A channel-state event read back by a client. It must be a 39000 to 39002
 // signed by the relay's key. A missing tag stays unknown; a malformed one
@@ -265,7 +265,7 @@ lowest channel id compared as a string; and a channel without a
 `created_at` tag ranks after every channel with one. The event's own
 `created_at` changes on every edit, so it is never used.
 
-<!-- source: coax/lib/nostr/nipcl.coax oldest -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax oldest -->
 ```jai
 // Does a rank before b? Lower created_at first; a known time before an
 // unknown one; then the lower channel id.
@@ -299,7 +299,7 @@ filter with `#t` matches a notice of one of those types; a filter without
 `#t` matches only legacy types; and a notice stored before this rule has
 no `t` tag and counts as every legacy type.
 
-<!-- source: coax/lib/nostr/nipcl.coax listed -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcl.coax listed -->
 ```jai
 // A read filter, as far as NIP-CL's visibility rule needs it.
 ClFilter :: struct {
@@ -354,7 +354,7 @@ already be stored in the channel, and a `root`-marked tag must name the
 parent's thread root. `["broadcast", "1"]` exactly puts a depth-1 reply on
 the channel timeline as well as in its thread.
 
-<!-- source: coax/lib/nostr/nipcw.coax classify -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax classify -->
 ```jai
 // An event's thread tags: the reply-marked e tag (at most one), the
 // root-marked one, and ["broadcast", "1"] exactly.
@@ -375,7 +375,7 @@ cw_tags :: (e:NostrEvent)->CwTags #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipcw.coax ingest -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax ingest -->
 ```jai
 // Store one verified event of the channel in rows[0..<n[0]].
 cw_ingest :: (rows:[]CwRow,n:[]int,e:NostrEvent)->int #effects(all) {
@@ -399,7 +399,7 @@ The relay stores each event as a row. A row stored before the relay
 classified events has depth `CW_UNKNOWN` (−1) and counts as top-level, so
 it never vanishes from every window:
 
-<!-- source: coax/lib/nostr/nipcw.coax row -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax row -->
 ```jai
 // One stored channel event, as the window reads it.
 CwRow :: struct {
@@ -420,7 +420,7 @@ thread mode refuses a value outside 1 to 200, a `depth_limit` outside 1 to
 100, and kinds other than one to four of 9, 40002, 45001 and 45003, which
 it sorts and deduplicates.
 
-<!-- source: coax/lib/nostr/nipcw.coax request -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax request -->
 ```jai
 CwRequest :: struct {
   thread:bool;                          // thread_window: true, else top_level: true
@@ -441,7 +441,7 @@ CwPage :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipcw.coax check -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax check -->
 ```jai
 cw_check :: (r:CwRequest)->CwPage #effects(all) {
   p:CwPage;p.head=true;
@@ -484,7 +484,7 @@ byte by byte. A row comes after a cursor `(ts, id)` when its `created_at`
 is less than `ts`, or equal with a greater id. Getting that inequality
 backwards drops or repeats the rows of one second.
 
-<!-- source: coax/lib/nostr/nipcw.coax order -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax order -->
 ```jai
 // Is id a before id b, bytewise?
 cw_id_less :: (a:[32]u8,b:[32]u8)->bool #effects(all) {
@@ -501,7 +501,7 @@ cw_after :: (r:CwRow,at:int,id:[32]u8)->bool #effects(all) {
 cw_first :: (a:CwRow,b:CwRow)->bool #effects(all) {return cw_after(b,a.created_at,a.id);}
 ```
 
-<!-- source: coax/lib/nostr/nipcw.coax eligible -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax eligible -->
 ```jai
 // Is the row one this window may return?
 cw_eligible :: (r:CwRow,q:CwRequest,p:CwPage)->bool #effects(all) {
@@ -524,7 +524,7 @@ same as for a channel that does not exist. A thread window whose root is
 missing, is itself a reply, or is not a conversation kind is not served
 either.
 
-<!-- source: coax/lib/nostr/nipcw.coax window -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax window -->
 ```jai
 // The page for request q against the channel's rows[0..<n]: row indexes in
 // out. readable: the reader may read the channel (a member, or it is open).
@@ -560,7 +560,7 @@ rows look: reactions (7), deletions (5 and 9005) and edits (40003) whose
 deleted reaction. They don't count against `limit`. A deleted row itself
 leaves every window (`cw_delete`).
 
-<!-- source: coax/lib/nostr/nipcw.coax aux -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax aux -->
 ```jai
 // Auxiliary events: one per stored reaction, deletion or edit, with the id
 // its e tag names.
@@ -592,7 +592,7 @@ binds it to the request's cursor (`<channel>:head`, or
 `<channel>:<created_at>:<id>`), and its content carries `has_more` and the
 next cursor, `null` exactly when `has_more` is false:
 
-<!-- source: coax/lib/nostr/nipcw.coax bounds -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax bounds -->
 ```jai
 // The 39006 d tag: "<channel>:head" or "<channel>:<created_at>:<id hex>".
 cw_put_int :: (out:[]u8,at:int,v:int)->int #effects(all) {
@@ -628,7 +628,7 @@ response with two overlays, an overlay bound to another cursor, or content
 that breaks the `has_more` and `next_cursor` agreement is discarded. Only
 a served head page with no rows and `has_more` false is an empty channel.
 
-<!-- source: coax/lib/nostr/nipcw.coax view -->
+<!-- source: vendor/coax/coax/lib/nostr/nipcw.coax view -->
 ```jai
 // A 39006 as a client reads it: the d tag and the content's two fields.
 CwBounds :: struct {ok:bool; d:string; has_more:bool; next:bool; next_at:int; next_id:[32]u8;}
@@ -686,7 +686,7 @@ a client that rebuilds its DM list from 39002 alone shows a hidden DM
 again on the next refresh. NIP-DV publishes the relay's private hide state
 as one relay-signed 30622 per viewer, the whole hidden set each time.
 
-<!-- source: coax/lib/nostr/nipdv.coax state -->
+<!-- source: vendor/coax/coax/lib/nostr/nipdv.coax state -->
 ```jai
 // One viewer's membership of one channel, as the relay records it.
 DvMember :: struct {viewer:[32]u8; channel:G29Name; dm:bool; active:bool; hidden:bool;}
@@ -695,7 +695,7 @@ DvMember :: struct {viewer:[32]u8; channel:G29Name; dm:bool; active:bool; hidden
 A hide (41012) or re-open (41010) changes an active DM membership; the
 relay then recomputes the snapshot from the whole state:
 
-<!-- source: coax/lib/nostr/nipdv.coax command -->
+<!-- source: vendor/coax/coax/lib/nostr/nipdv.coax command -->
 ```jai
 // Apply a verified hide (41012) or open (41010) by viewer for channel.
 // DV_OK: the hidden set changed, so publish the snapshot again.
@@ -712,7 +712,7 @@ dv_command :: (ms:[]DvMember,viewer:[32]u8,kind:int,channel:G29Name)->int #effec
 }
 ```
 
-<!-- source: coax/lib/nostr/nipdv.coax snapshot -->
+<!-- source: vendor/coax/coax/lib/nostr/nipdv.coax snapshot -->
 ```jai
 // The 30622 tags for viewer: d, p, then each hidden active DM.
 dv_snapshot :: (ms:[]DvMember,viewer:[32]u8,out:[]u8)->int #effects(all) {
@@ -732,7 +732,7 @@ private: a filter that could return a 30622 must have `#p` equal to the
 reader alone, and every delivery path hands a 30622 only to the key in its
 `p` tag, whatever the filter. A client can never submit one.
 
-<!-- source: coax/lib/nostr/nipdv.coax gates -->
+<!-- source: vendor/coax/coax/lib/nostr/nipdv.coax gates -->
 ```jai
 // A read filter as the 30622 gate sees it: whether it can return a 30622
 // (its kinds include 30622, or it has no kinds), and its #p values.
@@ -756,7 +756,7 @@ The client reads its own snapshot, checks the relay's key and that `d` and
 `p` both name the viewer, and drops those DMs from its list. A non-DM
 channel is never dropped, and no snapshot means nothing is hidden.
 
-<!-- source: coax/lib/nostr/nipdv.coax client -->
+<!-- source: vendor/coax/coax/lib/nostr/nipdv.coax client -->
 ```jai
 // A d or p tag of the snapshot: it must name the viewer.
 dv_viewer_tag :: (t:G29Tag,viewer:[32]u8)->int #effects(all) {
@@ -812,7 +812,7 @@ the relay checks it on the way in: `https` or `http` up to 2048 bytes, or
 `data:image/` up to 96 KiB, with no whitespace or control bytes. A
 `javascript:` or non-image `data:` URL refuses.
 
-<!-- source: coax/lib/nostr/nipwp.coax icon -->
+<!-- source: vendor/coax/coax/lib/nostr/nipwp.coax icon -->
 ```jai
 WpIcon :: struct {status:int=WP_OK; clear:bool; n:int;}   // the value is out[0..<n]
 wp_starts :: (s:string,p:string)->bool #effects(all) {return s.count>=p.count && s[0..<p.count]==p;}
@@ -825,7 +825,7 @@ wp_value :: (s:string)->int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipwp.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/nipwp.coax admit -->
 ```jai
 // Decide a verified 9033 from a signer holding role; the icon is decoded
 // into out (at least WP_MAX_DATA bytes for the largest accepted value).
@@ -917,7 +917,7 @@ a served head page of a channel with no messages, with
 
 [protocols/nostr/examples/channels.coax](../../../protocols/nostr/examples/channels.coax) runs the worked
 example at a fixed clock. The events were signed by an independent BIP-340
-in Python ([channels_vectors.py](../../../coax/tests/nostr/channels_vectors.py)),
+in Python ([channels_vectors.py](../../../vendor/coax/coax/tests/nostr/channels_vectors.py)),
 and the example verifies each one before using it.
 
 <!-- source: protocols/nostr/examples/channels.coax keys -->
@@ -1068,7 +1068,7 @@ part_wp :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/channels.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/channels.coax
 ```
 
 Output:
@@ -1151,8 +1151,8 @@ The checks are in
 which loads the example:
 
 - The event ids and pages from
-  [channels_vectors.py](../../../coax/tests/nostr/channels_vectors.py), which
-  signs with [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [channels_vectors.py](../../../vendor/coax/coax/tests/nostr/channels_vectors.py), which
+  signs with [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1 and BIP-340, hashes with `hashlib`, and sorts the
   top-level messages by `(-created_at, id)` in Python. Coax must verify
   each event, recompute its id and return the same three pages and next
@@ -1237,7 +1237,7 @@ NIP_DV_TAGS :: "[[\"d\",\"<viewer-pubkey-hex>\"],[\"p\",\"<viewer-pubkey-hex>\"]
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/channels.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/channels.coax --run-steps 250000000
 ```
 
 `coax test` runs 234 checks, including the loaded files' own checks;
@@ -1261,14 +1261,14 @@ left, non-DMs, the snapshot, both gates and every way a snapshot refuses.
 counts.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipcl.coax
-coax/bin/coax mutate coax/lib/nostr/nipcl.coax --root-only
-coax/bin/coax test coax/lib/nostr/nipcw.coax
-coax/bin/coax mutate coax/lib/nostr/nipcw.coax --root-only
-coax/bin/coax test coax/lib/nostr/nipdv.coax
-coax/bin/coax mutate coax/lib/nostr/nipdv.coax --root-only
-coax/bin/coax test coax/lib/nostr/nipwp.coax
-coax/bin/coax mutate coax/lib/nostr/nipwp.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipcl.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipcl.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipcw.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipcw.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipdv.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipdv.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipwp.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipwp.coax --root-only
 ```
 
 On 2026-11-01, each file's checks passed (`coax test` runs the loaded
@@ -1282,7 +1282,7 @@ compare after a `!=` test, a duplicate check that one target per event
 makes dead); the code was changed so each decision is visible (the clamp
 reports `clamped`, compares use `<` and `>` separately, the dead check was
 removed), and tests were added for the rest. The test builders live in
-`coax/tests/nostr/nipcl_fixtures.coax`, `nipcw_fixtures.coax` and
+`vendor/coax/coax/tests/nostr/nipcl_fixtures.coax`, `nipcw_fixtures.coax` and
 `nipdv_fixtures.coax`, so root-only mutation mutates the library code. The
 example matches its transcript in debug and release. The full mutation run
 (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
@@ -1319,4 +1319,4 @@ example matches its transcript in debug and release. The full mutation run
 - [Block NIP-CW](../../../protocols/nostr/nips/block/NIP-CW.md)
 - [Block NIP-WP](../../../protocols/nostr/nips/block/NIP-WP.md)
 - [NIP-29](../../../protocols/nostr/nips/official/29.md) and [NIP-10](../../../protocols/nostr/nips/official/10.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

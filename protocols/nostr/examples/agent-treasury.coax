@@ -13,8 +13,8 @@
 // spend (BIP-143 sighashes, RFC 6979 ECDSA) and a coordinator combines
 // their partial signatures into the final transaction; the account keys
 // are the fixtures in coax/tests/nostr/keys_sign_fixtures.coax (TEST ONLY).
-#load "../../../coax/lib/nostr/nipkeys_sign.coax";
-#load "../../../coax/lib/nostr/nipkeys_proof.coax";
+#load "@coax/nostr/nipkeys_sign.coax";
+#load "@coax/nostr/nipkeys_proof.coax";
 #import "Basic";
 
 // book:begin example

@@ -4,8 +4,8 @@
 // Payloads are exact bytes, including NULs. Large requests use ordered chunks
 // followed by an intent record before transmission. No credential fields
 // belong in a model request record.
-#load "../../coax/lib/crypto/bytes.coax";
-#load "../../coax/lib/crypto/sha256.coax";
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/sha256.coax";
 #authority;
 
 AJ_PAYLOAD :: 32768;

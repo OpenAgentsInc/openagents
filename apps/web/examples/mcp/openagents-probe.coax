@@ -13,11 +13,11 @@
 //   coax/web/tool.sh examples/mcp/openagents-probe.coax [--url URL] [--token TOK] [--no-auth]
 //     [--require-cimd] [--call TOOL --args JSON] [--read URI] [--prompt NAME --prompt-args JSON]
 #load "probe_policy.coax";
-#load "../../../../coax/lib/mcp/auth_client.coax";
-#load "../../../../coax/lib/mcp/auth_store.coax";
-#load "../../../../coax/lib/mcp/cache_store.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/args.coax";
+#load "@coax/mcp/auth_client.coax";
+#load "@coax/mcp/auth_store.coax";
+#load "@coax/mcp/cache_store.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 
 DEFAULT_MCP_URL :: "https://openagents.com/mcp";
 

@@ -10,8 +10,8 @@ partial statuses and empty adoption lists. Use the current registry and
 This chapter's report stays frozen at `73966b6359`. Current consumer
 reports are generated beside it, one dated file per run, in
 [reports/](reports/README.md) by
-`coax/web/tool.sh coax/tests/nostr/consumer_report.coax`, from the consumer
-registry `coax/lib/nostr/consumers.coax`. They don't rewrite this chapter or
+`vendor/coax/coax/web/tool.sh vendor/coax/coax/tests/nostr/consumer_report.coax`, from the consumer
+registry `vendor/coax/coax/lib/nostr/consumers.coax`. They don't rewrite this chapter or
 any earlier report.
 
 Part VII, Interop and verification. Result: A machine-readable support matrix
@@ -44,10 +44,10 @@ cited NIP or authorize a production consumer.
 | [docs/books/nostr/chapters.json](chapters.json) | The chapter registry: status, profile, source, qualified targets and adoption for each chapter |
 | [docs/books/nostr/PLAN.md](PLAN.md) | Each chapter's spec column, the NIPs it cites |
 | [docs/books/nostr/examples.json](examples.json) | The book's examples, each run in debug and release by `book.py` |
-| [coax/lib/nostr/profiles.coax](../../../coax/lib/nostr/profiles.coax) | The profiles, their NIPs, required capabilities, evidence rows, source pins and consumer budgets; `#authority` |
-| [coax/tests/nostr/profile_matrix.coax](../../../coax/tests/nostr/profile_matrix.coax) | The Coax program that prints `profiles.json` from `profiles.coax` |
-| [coax/lib/nostr/profiles.json](../../../coax/lib/nostr/profiles.json) | The generated support matrix |
-| [coax/tests/nostr/profiles.py](../../../coax/tests/nostr/profiles.py) | Test tooling: regenerates the matrix and compares it, checks pins and evidence, and seeds faults |
+| [vendor/coax/coax/lib/nostr/profiles.coax](../../../vendor/coax/coax/lib/nostr/profiles.coax) | The profiles, their NIPs, required capabilities, evidence rows, source pins and consumer budgets; `#authority` |
+| [vendor/coax/coax/tests/nostr/profile_matrix.coax](../../../vendor/coax/coax/tests/nostr/profile_matrix.coax) | The Coax program that prints `profiles.json` from `profiles.coax` |
+| [vendor/coax/coax/lib/nostr/profiles.json](../../../vendor/coax/coax/lib/nostr/profiles.json) | The generated support matrix |
+| [vendor/coax/coax/tests/nostr/profiles.py](../../../vendor/coax/coax/tests/nostr/profiles.py) | Test tooling: regenerates the matrix and compares it, checks pins and evidence, and seeds faults |
 
 `profile_matrix.coax` is the generator, and it is Coax. `profiles.py` is
 Python test tooling: it compiles the generator, runs it and checks the
@@ -99,7 +99,7 @@ they come from:
 | `agent-private` | Block AE, AP, AO, AM | Agent privacy and counters |
 | `key-backup` | official 49 | NIP-49 encrypted import and export |
 
-The [Coax Nostr plan](../../../coax/nostr.md), section 1.2, gives each
+The [Coax Nostr plan](../../../vendor/coax/coax/nostr.md), section 1.2, gives each
 profile's boundary. Other official NIPs enter only with a named consumer
 and conformance fixtures.
 
@@ -406,7 +406,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/conformance.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/conformance.coax
 ```
 
 Output:
@@ -672,7 +672,7 @@ WANT_CONFORMS :: [8] bool.[false, false, false, false, false, false, true, true]
 Run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/conformance.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/conformance.coax
 ```
 
 All 13 of this file's checks pass, with the 5 checks of `profiles.coax`
@@ -742,11 +742,11 @@ text, not an edit to the book.
   [NIP-59](../../../protocols/nostr/nips/official/59.md) and [NIP-98](../../../protocols/nostr/nips/official/98.md): the
   NIPs of the four official profiles.
 - The pins: [protocols/nostr/nips/upstream-lock.json](../../../protocols/nostr/nips/upstream-lock.json) and
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - The records cited as evidence:
   [2026-10-30-event-sign.md](../../verification/2026-10-30-event-sign.md),
   [2026-10-30-newland-coax-nostr.md](../../verification/2026-10-30-newland-coax-nostr.md),
   [2026-10-29-scrypt-nip49.md](../../verification/2026-10-29-scrypt-nip49.md),
   [2026-10-29-nip98-tags.md](../../verification/2026-10-29-nip98-tags.md)
   and [2026-10-29-nip01-page.md](../../verification/2026-10-29-nip01-page.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 1.2.
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 1.2.

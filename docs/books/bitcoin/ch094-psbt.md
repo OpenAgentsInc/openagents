@@ -51,7 +51,7 @@ those flags but builds no Constructor.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [psbt.coax](../../../coax/lib/bitcoin/psbt.coax) | `psbt_read_vartime`, `psbt_base64_vartime` | Core's `DecodeRawPSBT` and `DecodeBase64PSBT` |
+| [psbt.coax](../../../vendor/coax/coax/lib/bitcoin/psbt.coax) | `psbt_read_vartime`, `psbt_base64_vartime` | Core's `DecodeRawPSBT` and `DecodeBase64PSBT` |
 | | `psbt_key_size_vartime`, `psbt_key_name_vartime` | Core's expected key size of each type, and its name |
 | | `psbt_maps_vartime`, `psbt_find_vartime`, `psbt_set_vartime` | The pairs, a lookup, the Updater |
 | | `psbt_write_vartime` | Core's `Serialize` order |
@@ -60,11 +60,11 @@ those flags but builds no Constructor.
 | | `psbt_combine_vartime` | The Combiner |
 | | `psbt_finalize_input_vartime`, `psbt_finalize_vartime` | The Input Finalizer |
 | | `psbt_extract_vartime` | The Transaction Extractor |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_low_r` | Core's low-R ECDSA (chapter 20) |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_sighash_legacy_vartime`, `script_sighash_v0_vartime` | Chapters 37's and 38's signature hashes |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot` | Chapter 43's BIP-341 signature hash |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `bt_taproot_sign`, `taproot_key_path_verify_vartime` | Chapter 41's key-path signer and check |
-| [bip32.coax](../../../coax/lib/crypto/bip32.coax) | `bip32_public` | Chapter 32's public key of a secret key |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_low_r` | Core's low-R ECDSA (chapter 20) |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_sighash_legacy_vartime`, `script_sighash_v0_vartime` | Chapters 37's and 38's signature hashes |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot` | Chapter 43's BIP-341 signature hash |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `bt_taproot_sign`, `taproot_key_path_verify_vartime` | Chapter 41's key-path signer and check |
+| [bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) | `bip32_public` | Chapter 32's public key of a secret key |
 
 ## The format
 
@@ -86,7 +86,7 @@ script. That lets a Constructor add an input or an output later.
 
 The reader keeps the pairs where they are in the caller's bytes:
 
-<!-- source: coax/lib/bitcoin/psbt.coax layout -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax layout -->
 ```jai
 // The three kinds of map.
 PSBT_GLOBAL :: 0; PSBT_INPUT :: 1; PSBT_OUTPUT :: 2;
@@ -120,7 +120,7 @@ exactly the stated size. The separator ends the map, and in version 2 an
 input map must have its previous txid and index, and an output map its
 amount and script:
 
-<!-- source: coax/lib/bitcoin/psbt.coax map -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax map -->
 ```jai
 // One map, from at to its separator: each key once, each value checked,
 // each pair added to fields. found[t] says a pair of type t was read.
@@ -186,7 +186,7 @@ The roles work on `PsbtMaps`, the pairs copied into one arena. The
 Updater is `psbt_set_vartime`: it adds a pair, or replaces the value of a
 key the map already has:
 
-<!-- source: coax/lib/bitcoin/psbt.coax pairs -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax pairs -->
 ```jai
 PSBT_PAIRS :: 512;       // pairs in one PSBT
 PSBT_ARENA :: 65536;     // bytes of their keys and values
@@ -267,7 +267,7 @@ required height if every such input accepts a height, else the largest
 time; and no lock time at all when an input wants a height and another
 a time:
 
-<!-- source: coax/lib/bitcoin/psbt.coax creator -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax creator -->
 ```jai
 // The Creator: a version 0 PSBT for an unsigned transaction, which must
 // read in the legacy form with every scriptSig empty.
@@ -355,7 +355,7 @@ for a key with no scripts), and adds a BIP-340 signature as type `0x13`.
 It checks the signature under the output key, so a key that isn't the
 input's is refused:
 
-<!-- source: coax/lib/bitcoin/psbt.coax signer -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax signer -->
 ```jai
 // The Signer's results: ok, or the check that refused.
 PSBT_SIGN_OK :: 0;
@@ -530,7 +530,7 @@ The Combiner takes two PSBTs of one unsigned transaction and keeps every
 pair of either. When both have a key, it keeps the first one's value, as
 Core does:
 
-<!-- source: coax/lib/bitcoin/psbt.coax combiner -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax combiner -->
 ```jai
 // The Combiner: a's pairs, then each pair of b's whose key a lacks, into
 // out. False when the two aren't PSBTs of one unsigned transaction.
@@ -558,7 +558,7 @@ the empty dummy and m signatures in the script's key order. Under P2SH
 the redeemScript follows, and under P2WSH the witnessScript. A P2TR key
 path takes its one signature:
 
-<!-- source: coax/lib/bitcoin/psbt.coax finalizer -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax finalizer -->
 ```jai
 // A push of data, in the shortest form for its length.
 pf_push :: (data: [] u8, out: [] u8, at: int) -> int #effects(all) {
@@ -676,7 +676,7 @@ psbt_finalize_vartime :: (m: [] PsbtMaps, w: [] PsbtSign) -> bool #export_c #eff
 The Transaction Extractor puts each final scriptSig and witness into the
 unsigned transaction:
 
-<!-- source: coax/lib/bitcoin/psbt.coax extractor -->
+<!-- source: vendor/coax/coax/lib/bitcoin/psbt.coax extractor -->
 ```jai
 // The Transaction Extractor: the unsigned transaction with each input's
 // final scriptSig and witness, in BIP-144's form when any input has a
@@ -726,8 +726,8 @@ role cases, and then makes our own spend:
 
 <!-- source: protocols/bitcoin/examples/psbt.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/psbt.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/psbt.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -893,7 +893,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/psbt.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/psbt.coax
 ```
 
 ```text
@@ -1104,7 +1104,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/psbt.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/psbt.coax
 ```
 
 `coax test` runs 478 checks, including the loaded files' own checks, in about 230 CPU seconds on 2026-11-03.
@@ -1121,29 +1121,29 @@ tiny-secp256k1's `extraEntropy` rows, the signer's refusals, and a P2TR
 key-path signature that verifies under the output key.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/psbt.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/psbt.coax
 ```
 
 `coax test` runs 474 checks, including those of the files it loads, in about 185 CPU seconds on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[psbt_reference.py](../../../coax/tests/bitcoin/psbt_reference.py)
+[psbt_reference.py](../../../vendor/coax/coax/tests/bitcoin/psbt_reference.py)
 transliterates Core's reader and each role into Python.
-[make_psbt_vectors.py](../../../coax/tests/bitcoin/make_psbt_vectors.py)
+[make_psbt_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_psbt_vectors.py)
 copies every published PSBT from the pinned BIP texts and
 `rpc_psbt.json`, decides each one in Python and checks that verdict
 against the published one, replays Core's role cases, recomputes
 tiny-secp256k1's `extraEntropy` signatures, and writes
-`psbt_vectors.coax`. [psbt.py](../../../coax/tests/bitcoin/psbt.py) checks
+`psbt_vectors.coax`. [psbt.py](../../../vendor/coax/coax/tests/bitcoin/psbt.py) checks
 that `psbt.coax`'s messages and codes are Python's, derives BIP-174's
 keys with its own BIP-32, verifies our own spend with
 `script_reference.py`'s interpreter and a BIP-340 check, and writes the
 transcript the example must print.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_psbt_vectors.py
-python3 -I coax/tests/bitcoin/psbt.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/make_psbt_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/psbt.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 155 cases agree with their published verdicts, all 207 lines of the transcript agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1187,11 +1187,11 @@ On 2026-11-03 all 155 cases agree with their published verdicts, all 207 lines o
   (version 2) and
   [BIP-371](https://github.com/bitcoin/bips/blob/master/bip-0371.mediawiki)
   (Taproot fields), pinned in
-  [coax/tests/vectors/upstream/](../../../coax/tests/vectors/upstream/bip174/bip-0174.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/](../../../vendor/coax/coax/tests/vectors/upstream/bip174/bip-0174.mediawiki).
 - Bitcoin Core: `psbt.h`, `psbt.cpp`, `pubkey.h`,
   `test/functional/data/rpc_psbt.json` and
   `wallet/test/psbt_wallet_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/psbt.h).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/psbt.h).
 - tiny-secp256k1's `ecdsa.json` (`extraEntropy` rows), pinned in
-  [coax/tests/vectors/upstream/tiny-secp256k1/](../../../coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/](../../../vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

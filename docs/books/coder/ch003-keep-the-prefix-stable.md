@@ -114,7 +114,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/prompt-cache.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/prompt-cache.coax
 ```
 
 ```text

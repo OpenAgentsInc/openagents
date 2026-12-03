@@ -1,6 +1,6 @@
 // The one public balance codec. No seed, wallet identity or SDK error text.
 #load "wallet-balance-policy.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 WB_SCHEMA :: "openagents.wallet.balance.v1";
 WalletBalance :: struct {status:int=5;sats:int= -1;}
 #test "the balance record has exact bytes and errors never expose an amount" {

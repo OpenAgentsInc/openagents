@@ -35,7 +35,7 @@ agrees with a Python transliteration of Bitcoin Core.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [blockindex.coax](../../../coax/lib/bitcoin/blockindex.coax) | `bi_is_valid`, `bi_raise_validity` | `CBlockIndex::IsValid` and `RaiseValidity` |
+| [blockindex.coax](../../../vendor/coax/coax/lib/bitcoin/blockindex.coax) | `bi_is_valid`, `bi_raise_validity` | `CBlockIndex::IsValid` and `RaiseValidity` |
 | | `bi_skip_height`, `bi_ancestor_walk`, `bi_ancestor`, `bi_build_skip` | `GetSkipHeight`, `GetAncestor` and `BuildSkip` |
 | | `bi_last_common_ancestor`, `bi_find_fork`, `bi_locator` | `LastCommonAncestor`, `CChain::FindFork` and `LocatorEntries` |
 | | `bi_init`, `bi_find`, `bi_add_vartime` | the index, lookup by hash and `AddToBlockIndex` |
@@ -46,9 +46,9 @@ agrees with a Python transliteration of Bitcoin Core.
 | | `bi_find_most_work_chain`, `bi_activate_best_chain` | `FindMostWorkChain`, and the tip moving to it |
 | | `bi_invalid_block_found`, `bi_invalid_chain_found`, `bi_invalidate_block` | `InvalidBlockFound`, `InvalidChainFound` with `SetBlockFailureFlags`, and `InvalidateBlock` |
 | | `bi_difficulty` | the RPCs' `GetDifficulty` |
-| [header.coax](../../../coax/lib/bitcoin/header.coax) | `header_check_vartime` | chapter 51's `ContextualCheckBlockHeader` |
-| [retarget.coax](../../../coax/lib/bitcoin/retarget.coax) | `retarget_calculate_vartime` | chapter 48's `CalculateNextWorkRequired` |
-| [pow.coax](../../../coax/lib/bitcoin/pow.coax) | `pow_check_vartime`, `pow_work_vartime` | chapter 47's proof of work and `GetBlockProof` |
+| [header.coax](../../../vendor/coax/coax/lib/bitcoin/header.coax) | `header_check_vartime` | chapter 51's `ContextualCheckBlockHeader` |
+| [retarget.coax](../../../vendor/coax/coax/lib/bitcoin/retarget.coax) | `retarget_calculate_vartime` | chapter 48's `CalculateNextWorkRequired` |
+| [pow.coax](../../../vendor/coax/coax/lib/bitcoin/pow.coax) | `pow_check_vartime`, `pow_work_vartime` | chapter 47's proof of work and `GetBlockProof` |
 
 ## Status flags
 
@@ -56,7 +56,7 @@ Core records how far it has checked each block in `nStatus`. The low
 three bits are a level: each level implies the ones below it. The other
 bits are flags:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax status -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax status -->
 ```jai
 // BlockStatus (chain.h). The low three bits are a level, each implying
 // the ones below it; the others are flags.
@@ -102,7 +102,7 @@ Core's `CBlockIndex` lives in a hash map and points at its parent and its
 skip ancestor. Here the entries live in two arrays the caller owns, and
 point at each other by position:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax entry -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax entry -->
 ```jai
 // One CBlockIndex, in two parts. BiLink is its place in the tree: its
 // height, and its parent and skip pointer as positions in the same array,
@@ -136,7 +136,7 @@ block descends from another. Following parents takes as many steps as
 the heights differ. Each entry therefore also keeps a skip pointer, built
 when it is added, to an ancestor at `GetSkipHeight` of its height:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax skip -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax skip -->
 ```jai
 // Core's GetSkipHeight: the height a skip pointer jumps back to. Even
 // heights clear their lowest set bit; odd ones clear the two lowest set
@@ -218,7 +218,7 @@ from its tip back to genesis. The peer finds the first one it knows and
 sends what follows. `LocatorEntries` takes the tip, the 10 blocks before
 it, then steps that double, and genesis last:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax chain -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax chain -->
 ```jai
 // CChain: the active chain as an array by height.
 bi_tip :: (t: [] BlockTree) -> int #export_c #effects(all) { return ifx t[0].height >= 0 then t[0].chain[t[0].height] else -1; }
@@ -278,7 +278,7 @@ The index finds an entry by its hash. Core uses a hash map; here an
 open-addressed table of positions does the same, keyed by the first
 bytes of the hash:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax tree -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax tree -->
 ```jai
 // Core's BlockManager and ChainstateManager fields this chapter reads:
 // the entries, a table from hash to entry, the active chain by height
@@ -326,7 +326,7 @@ gives it its height and skip pointer, its chainwork is the parent's plus
 the work of its own `nBits` (chapter 48), and it becomes the best header
 if it has strictly more work than the best header so far:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax add -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax add -->
 ```jai
 // AddToBlockIndex: a new entry for header h with hash hash. It finds its
 // parent, takes the next height, builds its skip pointer, its maximum
@@ -381,7 +381,7 @@ parent must be known and not failed; then the header rules of chapter 51
 in the context of that parent. Genesis skips them all. The context comes
 from the index itself:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax context -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax context -->
 ```jai
 // GetMedianTimePast of entry i: the median of its time and the up to 10
 // before it.
@@ -420,7 +420,7 @@ bi_next_bits_vartime :: (t: [] BlockTree, last: int, new_time: u32) -> u32 #expo
 }
 ```
 
-<!-- source: coax/lib/bitcoin/blockindex.coax accept -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax accept -->
 ```jai
 // Result codes of AcceptBlockHeader, with Core's reject reason. The
 // header rules keep chapter 51's codes, moved up by BI_HEADER.
@@ -499,7 +499,7 @@ to fake: no other mainnet rule can be shown with a changed real header.
 The tip is the best of the candidates, ordered by
 `CBlockIndexWorkComparator`:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax compare -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax compare -->
 ```jai
 // CBlockIndexWorkComparator: whether a sorts below b, so b is the better
 // tip. More work wins; then the lower sequence id, the block whose data
@@ -525,7 +525,7 @@ ancestor's data has too. A block whose parent is still missing waits in
 Core's `m_blocks_unlinked`, and is linked, in the order its data arrived,
 when the parent's turn comes:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax received -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax received -->
 ```jai
 // TryAddBlockIndexCandidate: a block is a candidate when it is not worse
 // than the tip.
@@ -584,7 +584,7 @@ chain. If any block on the way failed or has no data, it drops the
 candidate, and everything above the block that stopped the walk, and
 tries the next:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax most -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax most -->
 ```jai
 // FindMostWorkChain: the best candidate whose path back to the active
 // chain has data and no failed block. A candidate that fails the walk is
@@ -681,7 +681,7 @@ When a block fails `CheckBlock` or `ConnectBlock`, Core marks it
 same way. A header built on any of them is refused as `bad-prevblk`, and
 the failed header itself, sent again, as `duplicate-invalid`:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax invalid -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax invalid -->
 ```jai
 // RecalculateBestHeader: the tip, or the first entry with more work that
 // has not failed.
@@ -765,7 +765,7 @@ The RPCs report each header's difficulty: how many times harder its target
 is than the minimum target, `0xffff` times 256 to the 26th. Core computes
 it in floating point:
 
-<!-- source: coax/lib/bitcoin/blockindex.coax difficulty -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockindex.coax difficulty -->
 ```jai
 // GetDifficulty (rpc/blockchain.cpp): how many times harder than the
 // minimum target, 0xffff * 256^(0x1d - 3), the header's target is, in
@@ -787,7 +787,7 @@ mines the regtest forks:
 
 <!-- source: protocols/bitcoin/examples/block-index.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/blockindex.coax";
+#load "@coax/bitcoin/blockindex.coax";
 #import "Basic";
 
 REGTEST_TIME :: 1296688602;    // regtest's genesis time
@@ -994,7 +994,7 @@ main :: () { skips(); locators(); mainnet(); regtest(); }
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/block-index.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/block-index.coax
 ```
 
 ```text
@@ -1101,7 +1101,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/block-index.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/block-index.coax
 ```
 
 `coax test` runs 301 checks, including the loaded files' own checks, in about 40 seconds on 2026-11-03.
@@ -1119,14 +1119,14 @@ headers. Core's random draws come from its own generator; the ports draw
 from a Park-Miller generator instead.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/blockindex.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/blockindex.coax
 ```
 
 `coax test` runs 299 checks, including those of the files it loads, in about 40 seconds on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[blockindex.py](../../../coax/tests/bitcoin/blockindex.py) transliterates
+[blockindex.py](../../../vendor/coax/coax/tests/bitcoin/blockindex.py) transliterates
 Core with object references instead of positions: `GetSkipHeight`,
 `GetAncestor`, `LastCommonAncestor` and `LocatorEntries` from `chain.cpp`,
 `AddToBlockIndex` and `CBlockIndexWorkComparator` from `blockstorage.cpp`,
@@ -1137,11 +1137,11 @@ Core with object references instead of positions: `GetSkipHeight`,
 sequence ids and each network's parameters from the pinned files, checks
 that the lines it transliterates are there, and writes the transcript the
 example must print.
-[make_blockindex_vectors.py](../../../coax/tests/bitcoin/make_blockindex_vectors.py)
+[make_blockindex_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_blockindex_vectors.py)
 writes the pinned headers into the library's vectors.
 
 ```shell
-python3 -I coax/tests/bitcoin/blockindex.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/blockindex.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 33 lines agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1189,7 +1189,7 @@ On 2026-11-03 all 33 lines agree with Python, and the example's output in native
   `nBlockSequenceId`), `pow.cpp`, `kernel/chainparams.cpp`,
   `rpc/blockchain.cpp` (`GetDifficulty`), and `test/skiplist_tests.cpp`
   and `test/blockchain_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/skiplist_tests.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/skiplist_tests.cpp).
 - Mainnet's headers 0 to 2,016, from mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/headers-0-2016.txt).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/headers-0-2016.txt).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

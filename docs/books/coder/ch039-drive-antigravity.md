@@ -213,7 +213,7 @@ coax test coax-libs/agent/engine/antigravity.coax --library   # the agent, setti
 coax test coax-libs/agent/cursor/tests.coax --library         # the shared client
 coax test coder/tui/coder.coax                               # Coder, Shift-Tab, the routing number
 coax mutate coax-libs/agent/engine/availability-policy.coax   # routing eligibility (#authority)
-coax/web/tool.sh coder/tui/agy_standin.coax                  # the stand-in agy, on PATH as agy
+vendor/coax/coax/web/tool.sh coder/tui/agy_standin.coax                  # the stand-in agy, on PATH as agy
 ```
 
 The stand-in covers a plain turn, a command allowed and denied, an edit

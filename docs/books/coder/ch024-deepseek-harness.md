@@ -6,7 +6,7 @@ DeepSeek Harness (`dsh`) is DeepSeek's open agent harness: MIT licensed,
 TypeScript on Node, built on the [Cordis](https://github.com/cordiverse/cordis)
 plugin framework, and marked as an experimental developer preview
 (`SAFETY.md`). Parts I–IV of this book took their scope from it, through the
-[DeepSeek Harness notes](../../../psionic/docs/harness.md) written on
+[DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md) written on
 2026-10-29 at revision `f3803c9`. This chapter rereads the source at
 `ce7073d` (committed 2026-10-30), keeps the notes' findings that still hold,
 and records what changed.
@@ -143,10 +143,10 @@ in `packages/jobs/`.
   ([chapter 13](ch013-choose-an-engine.md), [chapter 14](ch014-forks-subagents-and-jobs.md)).
   `dsh` treats Codex and Claude Code as providers on `ctx.subagents`. Coder
   makes the same choice one level up: they are engines, and Coder's own
-  clients in `coax/lib/claude/` and `coax/lib/codex/` drive
+  clients in `vendor/coax/coax/lib/claude/` and `vendor/coax/coax/lib/codex/` drive
   them. The `dsh` Codex provider's environment scrub matches what Coder's
   Codex client already does (it removes `OPENAI_API_KEY` and
-  `CODEX_API_KEY`; `coax/lib/codex/PARITY.md`).
+  `CODEX_API_KEY`; `vendor/coax/coax/lib/codex/PARITY.md`).
 - **Format status as a record**: Coder's log format and the version that has
   shipped should be written down separately, as
   `docs/session-format-status.md` does. This is proposed compatibility work.
@@ -210,5 +210,5 @@ MIT (`LICENSE`). Coder ports designs and copies no code or text.
 - [packages/subagent/subagent-claude-code/README.md](https://github.com/deepseek-ai/deepseek-harness/blob/ce7073d51254c26cd63b22a60835b8f948deb447/packages/subagent/subagent-claude-code/README.md)
 - [packages/jobs/README.md](https://github.com/deepseek-ai/deepseek-harness/blob/ce7073d51254c26cd63b22a60835b8f948deb447/packages/jobs/README.md)
 - [SAFETY.md](https://github.com/deepseek-ai/deepseek-harness/blob/ce7073d51254c26cd63b22a60835b8f948deb447/SAFETY.md)
-- [DeepSeek Harness notes](../../../psionic/docs/harness.md), the 2026-10-29 survey this chapter builds on.
+- [DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md), the 2026-10-29 survey this chapter builds on.
 - [Chapter plan](PLAN.md), Part VII.

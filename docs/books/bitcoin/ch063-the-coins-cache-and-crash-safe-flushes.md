@@ -6,8 +6,8 @@ successive changes cancel: a new output is spent, a tip changes again, or a
 reorganization removes undo that was created privately. A bounded write-back
 cache can retain those changes and commit their final effect together.
 
-The implementation is [coinscache.coax](../../../coax/lib/bitcoin/coinscache.coax),
-over [kvwriteback.coax](../../../coax/lib/bitcoin/kvwriteback.coax). It caches the
+The implementation is [coinscache.coax](../../../vendor/coax/coax/lib/bitcoin/coinscache.coax),
+over [kvwriteback.coax](../../../vendor/coax/coax/lib/bitcoin/kvwriteback.coax). It caches the
 complete validated transition: coins, inverse records, Core undo chunks,
 receipts and `V`. Keeping only coins in the cache would let their durable
 cursor or undo disagree after a crash.
@@ -40,7 +40,7 @@ eviction are outside this profile.
 
 ## Bound the memory before accepting work
 
-<!-- source: coax/lib/bitcoin/coinscache.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinscache.coax types -->
 ```jai
 CoinsCache :: struct {
   ready: bool; pending: bool; used: int; limit: int; generation: u64;
@@ -123,8 +123,8 @@ same state and MuHash.
 The teaching file command extends an existing validated store:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest state.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/cached-chain.coax regtest state.kv headers.bin 2000000000 25 1000000 block1.bin block2.bin
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest state.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/cached-chain.coax regtest state.kv headers.bin 2000000000 25 1000000 block1.bin block2.bin
 ```
 
 It requires exclusive ownership and immutable durable input files. It commits
@@ -142,7 +142,7 @@ reorganizations in both directions.
 
 ## Check the boundary
 
-The independent [oracle](../../../coax/tests/bitcoin/coinscache.py) validates
+The independent [oracle](../../../vendor/coax/coax/tests/bitcoin/coinscache.py) validates
 the regtest prefix from genesis against an isolated Bitcoin Core 32.1.0 node,
 then compares every coin and full-set MuHash at A102, B103 and A104. Its
 131,217-byte cache performs seven durable flushes. A 256-byte delta refuses
@@ -157,9 +157,9 @@ refusal, failed private groups, earlier durable retention, resume and tail
 recovery.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/coinscache.coax
-coax/bin/coax mutate coax/lib/bitcoin/kvwriteback.coax --root-only --jobs 128 --shard 1/1
-coax/bin/coax mutate coax/lib/bitcoin/coinscache.coax --root-only --jobs 128 --shard 1/1
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/coinscache.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/kvwriteback.coax --root-only --jobs 128 --shard 1/1
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/coinscache.coax --root-only --jobs 128 --shard 1/1
 ```
 
 All 304 root mutations are killed with zero survivors. The example matches

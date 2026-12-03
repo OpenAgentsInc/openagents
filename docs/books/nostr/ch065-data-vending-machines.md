@@ -35,21 +35,21 @@ it `unrecommended`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i`: its name and first two values (chapter 55) |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_value(e, i, k, out)` | Reads value `k` of tag `i` into a buffer of any size (chapter 61) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads an `e` or `p` tag (chapter 22) |
-| [nip44.coax](../../../coax/lib/nostr/nip44.coax) | `nip44_decrypt_checked` | NIP-44 v2 decryption (chapter 20) |
-| [nip90.coax](../../../coax/lib/nostr/nip90.coax) | `n90_request(e)`, `n90_private(e, r, key, work, out)` | Reads a job request; opens an encrypted one |
-| [nip90.coax](../../../coax/lib/nostr/nip90.coax) | `n90_reply(e)`, `n90_match(request, reply, work)` | Reads a result or feedback; decides whether it answers the request |
-| [nip90.coax](../../../coax/lib/nostr/nip90.coax) | `n90_msats(s)`, `n90_invoice(bolt11)`, `n90_price(bid, amount, bolt11)` | Millisat amounts, an invoice's stated amount, the payment decision |
-| [nip90.coax](../../../coax/lib/nostr/nip90.coax) | `n90_job`, `n90_tick`, `n90_step` | The customer's job: start, deadline, one event at a time |
-| [nip90.coax](../../../coax/lib/nostr/nip90.coax) | `n90_request_tags`, `n90_reply_tags` | Write a request's tags; write a result's or feedback's tags |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i`: its name and first two values (chapter 55) |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_value(e, i, k, out)` | Reads value `k` of tag `i` into a buffer of any size (chapter 61) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads an `e` or `p` tag (chapter 22) |
+| [nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | `nip44_decrypt_checked` | NIP-44 v2 decryption (chapter 20) |
+| [nip90.coax](../../../vendor/coax/coax/lib/nostr/nip90.coax) | `n90_request(e)`, `n90_private(e, r, key, work, out)` | Reads a job request; opens an encrypted one |
+| [nip90.coax](../../../vendor/coax/coax/lib/nostr/nip90.coax) | `n90_reply(e)`, `n90_match(request, reply, work)` | Reads a result or feedback; decides whether it answers the request |
+| [nip90.coax](../../../vendor/coax/coax/lib/nostr/nip90.coax) | `n90_msats(s)`, `n90_invoice(bolt11)`, `n90_price(bid, amount, bolt11)` | Millisat amounts, an invoice's stated amount, the payment decision |
+| [nip90.coax](../../../vendor/coax/coax/lib/nostr/nip90.coax) | `n90_job`, `n90_tick`, `n90_step` | The customer's job: start, deadline, one event at a time |
+| [nip90.coax](../../../vendor/coax/coax/lib/nostr/nip90.coax) | `n90_request_tags`, `n90_reply_tags` | Write a request's tags; write a result's or feedback's tags |
 
 `nip90.coax` is new with this chapter. It is an `#authority` file,
 because `n90_price` and `n90_step` decide whether a customer pays, and
 `n90_match` decides which result a customer accepts. Every procedure runs
 in a check, and `coax mutate` leaves no survivors.
-`coax/tests/nostr/nip90_fixtures.coax` holds the checks' test events, so
+`vendor/coax/coax/tests/nostr/nip90_fixtures.coax` holds the checks' test events, so
 that mutation changes the library and not the checks. Nothing in
 `nip90.coax` fetches an event, verifies a signature, decodes an invoice's
 signature or pays. The caller verifies events (chapter 21) before passing
@@ -73,7 +73,7 @@ outside the NIP. Every tag is optional:
 - `["p", <pubkey>]`: the providers the customer prefers. Others may still
   answer.
 
-<!-- source: coax/lib/nostr/nip90.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax record -->
 ```jai
 N90Input :: struct {
   type:int=-1; data:N32Text; relay:N32Text; marker:N32Text;
@@ -127,7 +127,7 @@ by `n32_tag` holds at most 256 bytes, so a longer text input is refused as
 `N90_LIMIT`. Two bids are refused, not resolved: a customer's ceiling
 must be one number.
 
-<!-- source: coax/lib/nostr/nip90.coax request -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax request -->
 ```jai
 // The i tag at index: its type and data, and its relay and marker (the
 // third and fourth values). An event or job input names a 64-hex event id;
@@ -223,7 +223,7 @@ its inputs and parameters in place of the request's. The MAC is checked
 before anything is decrypted, so a wrong key or a changed byte gives
 `N90_DECRYPT` and no plaintext.
 
-<!-- source: coax/lib/nostr/nip90.coax private -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax private -->
 ```jai
 // An encrypted request opened by its provider: the content decrypted as
 // NIP-44 v2 with the conversation key into out, read as a tag array, and
@@ -278,7 +278,7 @@ without exactly one `e` and one `p` tag, an amount that isn't millisats or
 comes twice, an unknown or repeated status, a status on a result, feedback
 without a status and a result without a `request` tag.
 
-<!-- source: coax/lib/nostr/nip90.coax reply -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax reply -->
 ```jai
 // Whether tag index is named name, read from its raw first value.
 n90_named :: (e:NostrEvent,index:int,name:string)->bool #effects(all) {
@@ -364,7 +364,7 @@ time, kind, tags and content as the customer signed. The embedded
 signature isn't checked again: the customer already holds and verified
 the request with that id.
 
-<!-- source: coax/lib/nostr/nip90.coax match -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax match -->
 ```jai
 // Whether reply answers request: N90_OK or the refusal. A result's kind is
 // the request's + 1000 and the request it embeds reads back, through the
@@ -424,7 +424,7 @@ choose what to pay. The invoice's checksum, its signature and its payment
 hash are the wallet's to check (chapter 72, and the Breez Spark plan in
 [docs/lightning](../../lightning/README.md)).
 
-<!-- source: coax/lib/nostr/nip90.coax msats -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax msats -->
 ```jai
 // A decimal amount of millisats: digits, no sign, no leading zero, at most
 // 21 million bitcoin. -1 when it isn't one.
@@ -490,7 +490,7 @@ n90_invoice :: (bolt11:string)->int #effects(all) {
 5. An amount over the bid is refused (`N90_OVER_BID`). An amount equal to
    the bid is paid.
 
-<!-- source: coax/lib/nostr/nip90.coax price -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax price -->
 ```jai
 // Whether the customer pays amount millisats: an invoice, when given,
 // states the same amount; nothing is owed for 0; otherwise the request's
@@ -543,7 +543,7 @@ The rules, in the order `n90_step` applies them:
 
 A refused event leaves the state as it was and sets `error`.
 
-<!-- source: coax/lib/nostr/nip90.coax job -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax job -->
 ```jai
 // A new job for a request the customer published: it waits for answers
 // until wait seconds after the request's created_at.
@@ -652,7 +652,7 @@ the request's clear inputs, the customer and the amount. It refuses an
 invoice whose amount differs from the amount tag, so the provider's side
 can't write what the customer's side would refuse.
 
-<!-- source: coax/lib/nostr/nip90.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip90.coax write -->
 ```jai
 // ,[ after the array so far, or [ when it is still empty.
 n90_next :: (out:[]u8,n:int)->int #effects(all) {
@@ -779,9 +779,9 @@ one.
 
 <!-- source: protocols/nostr/examples/data-vending.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip90.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip90.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 E90 :: [25] string.["ok", "event", "kind", "bad input", "bad param", "bad bid", "bad tag", "bad encrypted request",
@@ -974,7 +974,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/data-vending.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/data-vending.coax --run-steps 250000000
 ```
 
 It prints this transcript, which `protocols/nostr/fixtures/data-vending.out` holds
@@ -1159,7 +1159,7 @@ world :: (w: [] World) {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/data-vending.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/data-vending.coax --run-steps 250000000
 ```
 
 `coax test` runs 491 checks, including the loaded files' own checks; all
@@ -1177,8 +1177,8 @@ including a 1,024-byte invoice, matching at the kind edges 4999, 5000,
 the job's states and clock edges, and both writers' exact output.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip90.coax
-coax/bin/coax mutate coax/lib/nostr/nip90.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip90.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip90.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 325 checks (with the loaded files').
@@ -1191,7 +1191,7 @@ surviving and none marked equivalent. The full mutation run
 The plan named the record
 [gptoss-cloud-nip90-2026-10-30.md](../../verification/gptoss-cloud-nip90-2026-10-30.md)
 to be reproduced or retired. It is retired as evidence for this chapter.
-It qualifies a different code path, `psionic/lib/pylon/text.coax` and
+It qualifies a different code path, `vendor/psionic/psionic/lib/pylon/text.coax` and
 `text-probe-policy.coax`, serving NIP-90 kinds 5050, 6050 and 7000 through
 a live relay with a cloud GPU. Reproducing it needs that machine and relay,
 which a book check doesn't use. Its two frozen sources still have the
@@ -1223,4 +1223,4 @@ describes the code it names. This chapter's checks stand on their own.
 - [NIP-04](../../../protocols/nostr/nips/official/04.md)
 - [NIP-44](../../../protocols/nostr/nips/official/44.md)
 - [BOLT 11](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

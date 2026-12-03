@@ -35,7 +35,7 @@ Core's own functional tests publish.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [muhash.coax](../../../coax/lib/bitcoin/muhash.coax) | `mh_mul_into`, `mh_multiply` | multiplication mod `2^3072 - 1103717` |
+| [muhash.coax](../../../vendor/coax/coax/lib/bitcoin/muhash.coax) | `mh_mul_into`, `mh_multiply` | multiplication mod `2^3072 - 1103717` |
 | | `mh_is_overflow`, `mh_full_reduce` | Core's `IsOverflow` and `FullReduce` |
 | | `mh_inverse` | the inverse, as `a^(p-2)` |
 | | `mh_element_vartime` | Core's `ToNum3072`: SHA-256, then ChaCha20 |
@@ -43,7 +43,7 @@ Core's own functional tests publish.
 | | `muhash_combine`, `muhash_divide` | Core's `operator*=` and `operator/=` |
 | | `muhash_finalize_vartime` | the 32-byte hash |
 | | `muhash_serialize`, `muhash_deserialize` | the 768-byte state Core writes |
-| [coins.coax](../../../coax/lib/bitcoin/coins.coax) | `coin_varint_write_vartime`, `coin_varint_read_vartime` | serialize.h's VARINT |
+| [coins.coax](../../../vendor/coax/coax/lib/bitcoin/coins.coax) | `coin_varint_write_vartime`, `coin_varint_read_vartime` | serialize.h's VARINT |
 | | `coin_compress_amount`, `coin_decompress_amount` | Core's amount compression |
 | | `coin_compress_script_vartime`, `coin_decompress_script_vartime` | Core's six special scripts |
 | | `coin_write_vartime`, `coin_read_vartime` | the chainstate's coin record |
@@ -51,9 +51,9 @@ Core's own functional tests publish.
 | | `coin_txout_ser_vartime` | `TxOutSer` from `kernel/coinstats.cpp` |
 | | `utxo_hash_init`, `utxo_hash_add_vartime`, `utxo_hash_final` | `hash_serialized_3` |
 | | `utxo_muhash_apply_vartime` | one coin into or out of a MuHash |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `chacha20_block` | the keystream (chapter 11) |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (chapter 4) |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | point decoding | the `y` of an uncompressed key (chapter 17) |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `chacha20_block` | the keystream (chapter 11) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (chapter 4) |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | point decoding | the `y` of an uncompressed key (chapter 17) |
 
 A coin is public data, so every procedure runs in variable time and its
 name ends in `_vartime` where that matters (chapter 3). The arithmetic of
@@ -62,7 +62,7 @@ multiplication allocates nothing and writes its result in place.
 
 The two files return these codes:
 
-<!-- source: coax/lib/bitcoin/coins.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax codes -->
 ```jai
 // Refusal codes. Core throws std::ios_base::failure with the message in
 // quotes.
@@ -80,7 +80,7 @@ COIN_SPECIAL :: 6;                               // ScriptCompression::nSpecialS
 COIN_KEY_PREFIX :: 'C';                          // txdb.cpp DB_COIN
 ```
 
-<!-- source: coax/lib/bitcoin/muhash.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax codes -->
 ```jai
 MUHASH_OK :: 0;
 MUHASH_CAPACITY :: 1;   // a view is not the size the call needs
@@ -94,7 +94,7 @@ MH_DIFF :: cast(u64) 1103717;        // the modulus is 2^3072 - MH_DIFF
 
 The types are small. A coin carries its script beside it as a byte view:
 
-<!-- source: coax/lib/bitcoin/coins.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax types -->
 ```jai
 // One unspent output. The scriptPubKey travels beside it as a byte view.
 Coin :: struct { value: u64; height: int; coinbase: bool; }
@@ -125,7 +125,7 @@ continuation also subtracts one, so every number has exactly one
 encoding. With plain base-128, `80 00` and `00` would both mean zero; with
 the subtraction, `80 00` is 128.
 
-<!-- source: coax/lib/bitcoin/coins.coax varint -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax varint -->
 ```jai
 // serialize.h's VARINT: big-endian groups of 7 bits, every byte but the
 // last with its top bit set. Each continuation also subtracts one, so every
@@ -179,7 +179,7 @@ some unit, so a large number of satoshis becomes a small number and a
 short VARINT. Fifty bitcoin, 5,000,000,000 satoshis, compresses to 50, and
 its VARINT is one byte, `32`.
 
-<!-- source: coax/lib/bitcoin/coins.coax amount -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax amount -->
 ```jai
 // CompressAmount: strip up to nine trailing decimal zeros into e. Below
 // nine, the last digit d (1-9) is kept apart: 1 + 10 * (9 * n + d - 1) + e.
@@ -237,7 +237,7 @@ its length plus six, so that lengths and kinds never collide.
 | 2, 3 | P2PK with a compressed key | `x`; the kind is the key's prefix |
 | 4, 5 | P2PK with an uncompressed key on the curve | `x`; the kind is 4 plus `y`'s low bit |
 
-<!-- source: coax/lib/bitcoin/coins.coax script -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax script -->
 ```jai
 // CompressScript: the three script shapes worth a short form, each written
 // as a kind byte and the bytes that vary. Kind 0 is P2PKH (the 20-byte key
@@ -329,7 +329,7 @@ bytes, and the reader here does the same.
 The record is three fields: a VARINT of `height * 2 + coinbase`, a VARINT
 of the compressed amount, then the compressed script.
 
-<!-- source: coax/lib/bitcoin/coins.coax record -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax record -->
 ```jai
 // Coin::Serialize into out: VARINT(height * 2 + coinbase), VARINT of the
 // compressed amount, then the script: its short form, or VARINT(length + 6)
@@ -415,7 +415,7 @@ the output index. LevelDB sorts keys as bytes, so the chainstate is in
 txid order, and the outputs of one transaction are together and in index
 order: a VARINT keeps numeric order.
 
-<!-- source: coax/lib/bitcoin/coins.coax key -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax key -->
 ```jai
 // The chainstate key of an outpoint: 'C', the txid in hash order, VARINT(n).
 // Returns the length, or -1 when out is too small or txid is not 32 bytes.
@@ -450,7 +450,7 @@ same record per coin, `TxOutSer`, which is not the chainstate's compact
 record: the amount is 8 bytes and the script is uncompressed, so the hash
 does not depend on how a node stores its coins.
 
-<!-- source: coax/lib/bitcoin/coins.coax txoutser -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax txoutser -->
 ```jai
 // TxOutSer (kernel/coinstats.cpp): the record both set hashes read. The
 // outpoint (txid, 4-byte n), a 4-byte height * 2 + coinbase, the 8-byte
@@ -479,7 +479,7 @@ it by reading the whole set again.
 current as blocks connect: each new coin is inserted, each spent coin is
 removed, and order does not matter.
 
-<!-- source: coax/lib/bitcoin/coins.coax hashes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coins.coax hashes -->
 ```jai
 // hash_serialized_3: one SHA-256 stream over every coin's TxOutSer in
 // chainstate order, then SHA-256 of that (HashWriter's GetHash). state is a
@@ -514,7 +514,7 @@ multiplying its elements' hashes in a group where finding a second set
 with the same product is hard. Core's MuHash3072 uses the integers modulo
 the prime `p = 2^3072 - 1103717`.
 
-<!-- source: coax/lib/bitcoin/muhash.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax types -->
 ```jai
 // A number below 2^3072, limb 0 least significant. Most are below the
 // modulus; IsOverflow says when one is not.
@@ -536,7 +536,7 @@ reads 384 bytes of keystream (six blocks from counter 0, with a zero
 nonce) as one little-endian 3072-bit number. The result is close to
 uniform below `2^3072`, which is close to uniform modulo `p`.
 
-<!-- source: coax/lib/bitcoin/muhash.coax element -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax element -->
 ```jai
 // One element's number (Core's ToNum3072): SHA-256 of the bytes is a
 // ChaCha20 key; its keystream from counter 0 with a zero nonce, six 64-byte
@@ -564,7 +564,7 @@ just under a power of two, so the top half folds back cheaply:
 second fold with the carry finishes. The column helpers follow Core's
 `muhash.cpp` exactly, with 192-bit accumulators held as three limbs.
 
-<!-- source: coax/lib/bitcoin/muhash.coax columns -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax columns -->
 ```jai
 // A running column sum is three limbs c[0], c[1], c[2], c[0] least
 // significant, held in a view so each step updates it in place.
@@ -615,7 +615,7 @@ mh_addnextract2 :: (c: [] u64, a: u64) -> u64 #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/muhash.coax multiply -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax multiply -->
 ```jai
 // out = a * b mod p, Core's Num3072::Multiply. out may be a or b. The full
 // product has 96 limbs; limb 48 + j counts 2^3072 times as much as limb j,
@@ -659,7 +659,7 @@ hash. A number is at least `p` only when every limb is all ones and limb 0
 is at least `2^64 - 1103717`; subtracting `p` is adding 1103717 and
 dropping the carry out of the top.
 
-<!-- source: coax/lib/bitcoin/muhash.coax reduce -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax reduce -->
 ```jai
 // Is a at least the modulus? Only 1103717 numbers below 2^3072 are: every
 // limb all ones except limb 0, which is at least 2^64 - 1103717.
@@ -687,7 +687,7 @@ algorithm from libsecp256k1, which the pinned `muhash.cpp` has. An inverse
 is unique, so both give the same number; the slower chain is shorter to
 write and to check, and a node inverts once per hash it reads.
 
-<!-- source: coax/lib/bitcoin/muhash.coax inverse -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax inverse -->
 ```jai
 // a = a^(2^n) * m in place: n squarings, then one multiplication.
 mh_square_n_mul :: (a: [] u64, n: int, m: [] u64) #effects(all) {
@@ -735,7 +735,7 @@ mh_entry :: (p: [] u64, k: int) -> [] u64 #effects(all) {
 
 ### The set and its hash
 
-<!-- source: coax/lib/bitcoin/muhash.coax set -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax set -->
 ```jai
 // The empty set: 1 / 1.
 muhash_new :: () -> MuHash3072 #effects(all) {
@@ -771,7 +771,7 @@ The hash of a set is SHA-256 of the 384 little-endian bytes of
 `numerator / denominator`, fully reduced. Core prints it reversed, as it
 prints every hash.
 
-<!-- source: coax/lib/bitcoin/muhash.coax finalize -->
+<!-- source: vendor/coax/coax/lib/bitcoin/muhash.coax finalize -->
 ```jai
 // The 32-byte hash, in hash order (Core prints it reversed): numerator /
 // denominator, reduced below p, as 384 little-endian bytes, then SHA-256.
@@ -838,8 +838,8 @@ vector, and four refusals.
 
 <!-- source: protocols/bitcoin/examples/utxo-set.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/coins.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/coins.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "end of data", "size too large", "capacity", "bad amount", "bad height", "bad key"];
@@ -1040,13 +1040,13 @@ No node runs here, so the coins are rebuilt from what Core's tests say.
 time and publishes the `txoutset_hash` of the result and the SHA-256 of
 the `dumptxoutset` file. `feature_utxo_set_hash.py` mines with MiniWallet,
 sends one transaction, and publishes both `hash_serialized_3` and
-`muhash`. [utxo.py](../../../coax/tests/bitcoin/utxo.py) rebuilds both chains
+`muhash`. [utxo.py](../../../vendor/coax/coax/tests/bitcoin/utxo.py) rebuilds both chains
 from the pinned `miner.cpp`, `wallet.py`, `address.py` and `test_node.py`:
 the coinbase layout, the mock clock and each block's time, the nonce
 search and the witness commitment. It then checks that the rebuilt chain
 gives every value the tests publish, including the 5,788-byte snapshot
 file byte for byte, before it writes the coins to
-[utxo_vectors.coax](../../../coax/tests/bitcoin/utxo_vectors.coax). The Coax
+[utxo_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/utxo_vectors.coax). The Coax
 code reproduces the same published values from those coins.
 
 ## How the code is checked
@@ -1111,7 +1111,7 @@ utxo_round_trip_ok :: (v: UtxoVector) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/utxo-set.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/utxo-set.coax
 ```
 
 On 2026-11-03 `coax test` runs 153 checks, including those of the files it
@@ -1141,8 +1141,8 @@ loads. Mutation testing: not run (owner speed order).
   the `dumptxoutset` file's SHA-256 and a spend; and the C interface.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/muhash.coax
-coax/bin/coax test coax/lib/bitcoin/coins.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/muhash.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/coins.coax
 ```
 
 On 2026-11-03 `muhash.coax` runs 58 checks and `coins.coax` 146,
@@ -1152,7 +1152,7 @@ speed order).
 
 ### Core's own Python, natively
 
-[utxo.py](../../../coax/tests/bitcoin/utxo.py) holds a transliteration of
+[utxo.py](../../../vendor/coax/coax/tests/bitcoin/utxo.py) holds a transliteration of
 `compressor.cpp`, `serialize.h`'s VARINT, `coinstats.cpp`'s `TxOutSer`
 and the coin record, and uses Core's own `test_framework/crypto/muhash.py`
 and `chacha20.py` from the pins for MuHash. It compiles `coins.coax` to C
@@ -1181,7 +1181,7 @@ Every output buffer has a guard byte past its end that must stay
 untouched.
 
 ```shell
-COAX_TEST_COMPILER=coax/bin/coax python3 coax/tests/bitcoin/utxo.py
+COAX_TEST_COMPILER=vendor/coax/coax/bin/coax python3 vendor/coax/coax/tests/bitcoin/utxo.py
 ```
 
 On 2026-11-03 all five tests pass, with 668,482 cases across the two
@@ -1235,7 +1235,7 @@ builds, in about 90 seconds.
   `test_framework/crypto/muhash.py`, `test_framework/crypto/chacha20.py`,
   `test_framework/wallet.py`, `test_framework/address.py` and
   `test_framework/test_node.py`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/muhash.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/muhash.cpp).
 - Mihir Bellare and Daniele Micciancio, "A New Paradigm for
   Collision-free Hashing: Incrementality at Reduced Cost", Eurocrypt 1997.
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

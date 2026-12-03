@@ -20,14 +20,14 @@ it leaves the signer.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [schnorr_sign.coax](../../../coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step(key, aux, message, work, out, overlap)` | one stage per call; `SIGN_MORE` until `SIGN_DONE` or `SIGN_REFUSED` (`#authority`) |
+| [schnorr_sign.coax](../../../vendor/coax/coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step(key, aux, message, work, out, overlap)` | one stage per call; `SIGN_MORE` until `SIGN_DONE` or `SIGN_REFUSED` (`#authority`) |
 | | `nostr_sign_step` | the same over exactly 32 bytes of event ID |
-| [schnorr_prepare_workspace.coax](../../../coax/lib/crypto/schnorr_prepare_workspace.coax) | `sk_prepare` | stage 1: checks `0 < d < n`, computes `d·G`, the x-only key and the even-`y` key |
-| [schnorr_nonce_workspace.coax](../../../coax/lib/crypto/schnorr_nonce_workspace.coax) | `sn_nonce` | the two tagged hashes that give the nonce |
-| [schnorr_nonce_point.coax](../../../coax/lib/crypto/schnorr_nonce_point.coax) | `snp_prepare` | stage 2: the nonce, `k0 mod n`, its zero check and `R = k0·G` |
-| [schnorr_math_workspace.coax](../../../coax/lib/crypto/schnorr_math_workspace.coax) | `sm_equation` | stage 3: the negations and `s = k + e·d mod n` |
-| [schnorr_scalar_workspace.coax](../../../coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key`, `ss_even` | loading a secret scalar without branching, and the conditional negation |
-| [schnorr_self_verify.coax](../../../coax/lib/crypto/schnorr_self_verify.coax) | `ssv_step` | stages 4 to 6: the fixed-work verification of the unreleased candidate (`#authority`) |
+| [schnorr_prepare_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_prepare_workspace.coax) | `sk_prepare` | stage 1: checks `0 < d < n`, computes `d·G`, the x-only key and the even-`y` key |
+| [schnorr_nonce_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_nonce_workspace.coax) | `sn_nonce` | the two tagged hashes that give the nonce |
+| [schnorr_nonce_point.coax](../../../vendor/coax/coax/lib/crypto/schnorr_nonce_point.coax) | `snp_prepare` | stage 2: the nonce, `k0 mod n`, its zero check and `R = k0·G` |
+| [schnorr_math_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_math_workspace.coax) | `sm_equation` | stage 3: the negations and `s = k + e·d mod n` |
+| [schnorr_scalar_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key`, `ss_even` | loading a secret scalar without branching, and the conditional negation |
+| [schnorr_self_verify.coax](../../../vendor/coax/coax/lib/crypto/schnorr_self_verify.coax) | `ssv_step` | stages 4 to 6: the fixed-work verification of the unreleased candidate (`#authority`) |
 
 All inputs are raw bytes: a 32-byte secret key, 32 bytes of auxiliary
 randomness `a`, and a message of 0 to 1,048,576 bytes. The caller owns one
@@ -201,8 +201,8 @@ values only because of that.
 
 <!-- source: protocols/bitcoin/examples/schnorr-sign.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -394,7 +394,7 @@ Run it from the repository root. The signer's fixed-base tables are computed
 at compile time and need more than the default compile-time budget:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/schnorr-sign.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/schnorr-sign.coax --run-steps 250000000
 ```
 
 The output shows the values worked out by hand: `s = 11`, `n - 7` and `6`
@@ -540,8 +540,8 @@ matches_hex :: (bytes: [] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-sign.coax --run-steps 250000000
-coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-sign.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-sign.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 263 checks, including the loaded files' own
@@ -555,9 +555,9 @@ procedures were not mutated for this chapter.
 
 ### The library's own checks
 
-[schnorr_sign.coax](../../../coax/lib/crypto/schnorr_sign.coax) checks each
+[schnorr_sign.coax](../../../vendor/coax/coax/lib/crypto/schnorr_sign.coax) checks each
 stage against vectors 0 to 3 with intermediates from
-[schnorr_sign_vectors.py](../../../coax/tests/nostr/schnorr_sign_vectors.py),
+[schnorr_sign_vectors.py](../../../vendor/coax/coax/tests/nostr/schnorr_sign_vectors.py),
 an independent pure-Python script. It also checks the refusals: a zero key,
 the group order, refused views that leave the workspace unchanged, a corrupt
 stage counter, a message changed after the nonce stage, a candidate changed
@@ -571,7 +571,7 @@ mutants killed, none marked equivalent. The self-verifier's own record is
 
 ### Native, Wasm and 10,000 signatures
 
-[schnorr_sign.py](../../../coax/tests/nostr/schnorr_sign.py) drives the
+[schnorr_sign.py](../../../vendor/coax/coax/tests/nostr/schnorr_sign.py) drives the
 signer through the generated C, in checked and release builds, plain and
 under ASan and UBSan, and the release build as Wasm. Each runs 44 requests:
 the eight official signing rows byte for byte (vectors 0 to 3 and the rows
@@ -586,7 +586,7 @@ sharing no code with Coax. These runs were not repeated for this chapter.
 
 ### libsecp256k1 on the signer's output
 
-[schnorr_sign_libsecp.py](../../../coax/tests/nostr/schnorr_sign_libsecp.py)
+[schnorr_sign_libsecp.py](../../../vendor/coax/coax/tests/nostr/schnorr_sign_libsecp.py)
 sends the signer's output to libsecp256k1 `v0.8.0`, built as chapter 13
 describes. Each Coax signature must pass `secp256k1_schnorrsig_verify` and
 be byte-for-byte equal to libsecp256k1's own signature for the same key,
@@ -599,7 +599,7 @@ is
 [2026-11-01-libsecp-crosscheck.md](../../verification/2026-11-01-libsecp-crosscheck.md).
 
 ```shell
-for i in 1 2 3 4 5 6 7 8; do python3 coax/tests/nostr/schnorr_sign_libsecp.py --shard $i/8 & done; wait
+for i in 1 2 3 4 5 6 7 8; do python3 vendor/coax/coax/tests/nostr/schnorr_sign_libsecp.py --shard $i/8 & done; wait
 ```
 
 ### Secret flow
@@ -615,7 +615,7 @@ neither was rerun for this chapter:
   above, two public assertions on the lifted public key, and `out`, which
   receives the signature.
 - **The compiled-code probe.**
-  [schnorr_sign_secret_probe.sh](../../../coax/tests/nostr/schnorr_sign_secret_probe.sh)
+  [schnorr_sign_secret_probe.sh](../../../vendor/coax/coax/tests/nostr/schnorr_sign_secret_probe.sh)
   runs the release build under Valgrind's Memcheck with the key and `aux`
   marked undefined, and reports each place where a key-derived value
   reaches a branch or an address. A control program that branches on the
@@ -654,7 +654,7 @@ the owner approves real keys.
 
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki),
   its default signing algorithm, and its pinned
-  [test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [NIP-01](../../../protocols/nostr/nips/official/01.md), which requires the `sig` to be a
   BIP-340 signature of the event ID.

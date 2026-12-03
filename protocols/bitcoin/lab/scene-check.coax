@@ -2,7 +2,7 @@
 #import "Basic";
 #load "../../../apps/coax-site/labs/bitcoin-lab.coax";
 #load "client.coax";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 sc_pump :: (s:[]BitcoinLab,port:int)->bool {
   r:=s[0].remote[..];reply:[LAB_REPLY_MAX]u8;
   for turn:0..<8 {any:=false;for slot:0..<2 {if r[0].effects[slot].wanted {any=true;n:=lf_get(port,cast(string)r[0].effects[slot].path[0..<r[0].effects[slot].n],reply[..]);if n<0 {return false;}lr_dispatched(r,slot,slot);lr_receive(r,slot,cast(string)reply[0..<n]);}}if !any {return r[0].model[0].ready;}}return false;

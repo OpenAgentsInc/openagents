@@ -87,10 +87,10 @@ compatibility and cookie authentication remain planned.
 Chapter 91 is partly implemented for its transaction index; filters and
 historical coin statistics remain planned.
 
-The code is under `coax/lib/crypto/`, `coax/lib/bitcoin/` and
-`coax/lib/lightning/`, with examples in `protocols/bitcoin/examples/` and their expected output in `protocols/bitcoin/fixtures/`. Code
+The code is under `vendor/coax/coax/lib/crypto/`, `vendor/coax/coax/lib/bitcoin/` and
+`vendor/coax/coax/lib/lightning/`, with examples in `protocols/bitcoin/examples/` and their expected output in `protocols/bitcoin/fixtures/`. Code
 that later chapters will teach already exists in places: the BIP-143 and
-BIP-341 signature hashes (`coax/lib/bitcoin/sighash.coax`), written for Nostr
+BIP-341 signature hashes (`vendor/coax/coax/lib/bitcoin/sighash.coax`), written for Nostr
 chapter 104's agent treasuries. Its transaction reader now runs on chapter
 34's.
 
@@ -99,7 +99,7 @@ The [chapter registry](chapters.json) records each chapter's status (one of
 profile, its dependencies, its implemented source, the targets with recorded
 evidence and the code outside the book that uses it. The status table below,
 the contents and each chapter's status marker must agree with it;
-`python3 psionic/tests/book.py --book bitcoin` fails when they don't.
+`python3 vendor/psionic/psionic/tests/book.py --book bitcoin` fails when they don't.
 
 ## Promoting a chapter
 
@@ -123,15 +123,15 @@ names and identifiers.
 Commands run from the repository root.
 
 ```shell
-python3 psionic/tests/book.py --book bitcoin
-python3 psionic/tests/book.py --book bitcoin --coax coax/bin/coax
+python3 vendor/psionic/psionic/tests/book.py --book bitcoin
+python3 vendor/psionic/psionic/tests/book.py --book bitcoin --coax vendor/coax/coax/bin/coax
 ```
 
 The first checks structure: chapter files and headings, the contents, local
 links, status markers, the chapter registry and the example inventory. The
 second also runs every example in `protocols/bitcoin/examples/` in debug and release and
 compares its output and exit status. Build the compiler once with
-`coax/build.sh`.
+`vendor/coax/coax/build.sh`.
 
 ## Chapters
 
@@ -391,7 +391,7 @@ Where OpenAgents uses the stack: our node on Pylons and Metaverse OS, one seed, 
 | --- | --- | --- |
 | [121. One seed for Nostr and Bitcoin](ch121-one-seed-for-nostr-and-bitcoin.md) | Runnable: native C | One BIP-39 phrase gives the NIP-06 key at `m/44'/1237'/a'/0/0` and BIP-84 and BIP-86 wallets, recorded on a card of the `npub` and two descriptors with key origins, `<0;1>/*` and checksums. NIP-06's two vectors, BIP-39's vector 0 with `TREZOR`, BIP-86's account `xpub` and the six published BIP-84 and BIP-86 addresses come from the card. A restore with the same words gives the same card; a wrong passphrase, account or network gives another, and a wrong checksum refuses the words. A raw signature by the Nostr key verifies under the Nostr key and under no wallet key. Checked against a Python implementation natively. |
 | [122. Agent treasuries](ch122-agent-treasuries.md) | Runnable: native C | An agent's treasury under a 2-of-3 of the agent, the owner and a recovery key, with the recovery key alone after a BIP-68 delay, as a P2WSH script and as a Taproot output with a MuSig2 key path, a `multi_a` leaf and a recovery leaf. The agent's limit is a separate hot wallet; it signs a treasury PSBT only for a refill under the ceiling and the fee cap, and refuses payments, overfills, high fees and foreign coins. A refill by agent and owner, the recovery path at the delay and one block before, and every pair of keys run through chapter 36's interpreter. Checked against a Python implementation natively. Broadcast on signet and recovery with an independent wallet wait for the node (chapters 80, 93, 99 and 118). |
-| [123. Paying for requests and verified work](ch123-paying-for-requests.md) | Runnable: native C, #authority three-leg Spark/Lightning settlement policy | `#authority` three-leg (`WORKER` + `VALIDATOR` + `AUTHOR`, 25% royalty cap, `#13961`) settlement policy (`psionic/lib/peer/executor-settlement.coax`, 101/101 mutants killed) with idempotency across restarts, rolling 24h UTC caps, default-OFF owner arming, and truthful `real_bitcoin_moved` receipt invariants; qualified live on Bitcoin mainnet via Breez Spark (`200 sats` worker + `50 sats` validator, `0` sat fee), paired with the desktop Spark wallet sidebar pane and bypass-immune `WalletPay` member tool. |
+| [123. Paying for requests and verified work](ch123-paying-for-requests.md) | Runnable: native C, #authority three-leg Spark/Lightning settlement policy | `#authority` three-leg (`WORKER` + `VALIDATOR` + `AUTHOR`, 25% royalty cap, `#13961`) settlement policy (`vendor/psionic/psionic/lib/peer/executor-settlement.coax`, 101/101 mutants killed) with idempotency across restarts, rolling 24h UTC caps, default-OFF owner arming, and truthful `real_bitcoin_moved` receipt invariants; qualified live on Bitcoin mainnet via Breez Spark (`200 sats` worker + `50 sats` validator, `0` sat fee), paired with the desktop Spark wallet sidebar pane and bypass-immune `WalletPay` member tool. |
 | 124. Our node on Pylons and Metaverse OS | Planned | A Pylon and a Metaverse OS machine run the node from its Nix module and sync it, and OpenAgents' on-chain checks query it instead of a third-party chain source. |
 
 ### Part XX. Explorer extensions (chapter 125)

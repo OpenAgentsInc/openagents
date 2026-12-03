@@ -212,7 +212,7 @@ cli_pylon_log :: (text: string) -> PylonLog #effects(all) {
   return p;
 }
 
-#load "../../coax/lib/text/base64.coax";
+#load "@coax/text/base64.coax";
 
 EXIT_MISSING :: 8;
 

@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/sigops.coax";
+#load "@coax/bitcoin/sigops.coax";
 #import "Basic";
 
 reason :: (c: BlockCheck) -> string {

@@ -30,7 +30,7 @@ authenticated author, so a third party cannot republish them to this relay.
 | | `nip70_admit(text, accepts, auth, scratch)` | A relay's admission: read the event, find the tag, check reposts, apply the rule to the connection's keys |
 | | `nip70_prefix(d)`, `nip70_text(d)`, `nip70_reason(d, out)` | The `OK` message's reason |
 | | `nip70_protect(tags, out)` | The client's side: append `["-"]` to a tags array |
-| [nip70_fixtures.coax](../../../coax/tests/nostr/nip70_fixtures.coax) | | Unsigned events with computed IDs and connections with chosen keys, for the library's checks |
+| [nip70_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip70_fixtures.coax) | | Unsigned events with computed IDs and connections with chosen keys, for the library's checks |
 
 `nip70.coax` decides admission, so it is marked `#authority`. It builds on
 the event reader of [chapter 21](ch021-events-ids-and-signatures.md)
@@ -315,8 +315,8 @@ it even from key 1, and three broken events are refused.
 <!-- source: protocols/nostr/examples/protected-events.coax example -->
 ```jai
 #load "../relay/relay_server.coax";
-#load "../../../coax/lib/nostr/nip42-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip42-event.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "../relay/nip70.coax";
 #import "Basic";
 
@@ -538,7 +538,7 @@ relay_event :: (c: [] RelayConn, frame: string) -> string {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/protected-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/protected-events.coax --run-steps 250000000
 ```
 
 Its output, the same as [the fixture](../../../protocols/nostr/fixtures/protected-events.out):
@@ -628,15 +628,15 @@ reason; and `nip70_protect` on empty, filled, already protected,
 whitespace-padded and malformed tags and on short outputs.
 
 ```shell
-coax/bin/coax test protocols/nostr/relay/nip70.coax
-coax/bin/coax mutate protocols/nostr/relay/nip70.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/relay/nip70.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/relay/nip70.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 221 checks, including the loaded files'
 own, in about 13 seconds. Root-only mutation killed 133 of 133 mutants in
 about 26 seconds. The first run left 11 survivors. Eight were in the check
 helpers, which moved to
-[nip70_fixtures.coax](../../../coax/tests/nostr/nip70_fixtures.coax) as
+[nip70_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip70_fixtures.coax) as
 chapter 56's fixtures did. Three were guards that could never fire (a tag
 error after the reader had checked the tags, an unescape that can't
 overflow the scratch, an output length that can't be 0); they became
@@ -737,8 +737,8 @@ reason_of :: (frame: string) -> string {
   notes, with AUTH done by chapter 38's client and relay code.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/protected-events.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/protected-events.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/protected-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/protected-events.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 478 checks in about 37 seconds. Root-only mutation killed 25 of 25 mutants in the checks file; the first run's three survivors were a backward search that never ran, now an `#assert`.
@@ -782,4 +782,4 @@ the fixture.
 - [NIP-42](../../../protocols/nostr/nips/official/42.md) for `AUTH` and the `auth-required:` and
   `restricted:` prefixes.
 - [NIP-18](../../../protocols/nostr/nips/official/18.md) for reposts.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

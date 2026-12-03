@@ -1,8 +1,8 @@
-#load "../../../coax/lib/crypto/scrypt_nip49.coax";
-#load "../../../coax/lib/crypto/xchacha20_poly1305.coax";
-#load "../../../coax/lib/text/nfkc.coax";
-#load "../../../coax/lib/nostr/bech32-core.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/scrypt_nip49.coax";
+#load "@coax/crypto/xchacha20_poly1305.coax";
+#load "@coax/text/nfkc.coax";
+#load "@coax/nostr/bech32-core.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

@@ -1,6 +1,6 @@
 // book:begin example
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/validation.coax";
+#load "@coax/bitcoin/validation.coax";
 #import "Basic";
 
 main :: () {

@@ -511,7 +511,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--manifest', type=Path, default=Path(MANIFEST))
-    parser.add_argument('--coax', type=Path, default=Path(os.environ.get('COAX', ROOT/'coax/bin/coax')))
+    parser.add_argument('--coax', type=Path, default=Path(os.environ.get('COAX', ROOT/'vendor/coax/coax/bin/coax')))
     parser.add_argument('--route')
     parser.add_argument('--receipt', type=Path)
     parser.add_argument('--previous', type=Path)

@@ -20,7 +20,7 @@ it is written for agents as well as people.
 **What is missing.**
 
 - **Money and secrets.** The introduction uses the wallet's `#authority`
-  file as its second example, and the cryptography lives in `coax/lib/`.
+  file as its second example, and the cryptography lives in `vendor/coax/coax/lib/`.
   The book never links to the Bitcoin or Nostr books. Constant-time rules
   for secret data (Bitcoin chapter 3) are a language concern as much as a
   Bitcoin one. A short section here, pointing there, would connect the

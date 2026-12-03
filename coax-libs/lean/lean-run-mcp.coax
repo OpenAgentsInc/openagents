@@ -5,10 +5,10 @@
 // (`openagents mcp --domains lean`), built on coax/lib/mcp/ (dual-era 2026-07-28 + 2025-11-25)
 // so desktop Chat agents can query live tactic goals, verify proofs, and inspect all
 // 175,182 modules of the Nov 2026 Riemann Hypothesis proof natively.
-#load "../../coax/lib/mcp/primitives.coax";
-#load "../../coax/lib/mcp/stdio_frame.coax";
-#load "../../coax/lib/mcp/stdio_server.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/mcp/primitives.coax";
+#load "@coax/mcp/stdio_frame.coax";
+#load "@coax/mcp/stdio_server.coax";
+#load "@coax/sys/proc.coax";
 
 LM_LINE :: 262144;
 LM_OUT :: 1048576;

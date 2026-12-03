@@ -6,9 +6,9 @@
 // for two incoming events and one tick, each occurrence checked against the
 // host's capability grant (chapter 77). Keys are the scalars 1 (the owner's
 // signer and the controller) and 3 (the host): TEST ONLY.
-#load "../../../coax/lib/nostr/agent/carriage.coax";
-#load "../../../coax/lib/nostr/auto/schedule.coax";
-#load "../../../coax/lib/nostr/cap/dispatch.coax";
+#load "@coax/nostr/agent/carriage.coax";
+#load "@coax/nostr/auto/schedule.coax";
+#load "@coax/nostr/cap/dispatch.coax";
 #import "Basic";
 
 T0 :: 1790000000;

@@ -41,17 +41,17 @@ through them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [noise.coax](../../../coax/lib/lightning/noise.coax) | `noise_public`, `noise_ecdh`, `noise_hkdf` | BOLT 8's functions |
+| [noise.coax](../../../vendor/coax/coax/lib/lightning/noise.coax) | `noise_public`, `noise_ecdh`, `noise_hkdf` | BOLT 8's functions |
 | | `noise_handshake_init(hs, initiator, s_priv, responder)` | the starting `h` and `ck` |
 | | `noise_act_one_write`, `noise_act_one_read` | act one |
 | | `noise_act_two_write`, `noise_act_two_read` | act two |
 | | `noise_act_three_write`, `noise_act_three_read` | act three, and the session keys |
 | | `noise_encrypt`, `noise_decrypt_length`, `noise_decrypt_body` | messages |
 | | `noise_used` | the nonce, and rotation |
-| [hkdf.coax](../../../coax/lib/crypto/hkdf.coax) | `hkdf_extract_checked`, `hkdf_expand_checked` | HKDF (chapter 9) |
-| [chacha20_poly1305.coax](../../../coax/lib/crypto/chacha20_poly1305.coax) | `chacha20_poly1305_seal`, `chacha20_poly1305_open` | the AEAD (chapter 12) |
-| [secp_mult_const.coax](../../../coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | `se_decode`, `se_encode` | compressed points (chapter 17) |
+| [hkdf.coax](../../../vendor/coax/coax/lib/crypto/hkdf.coax) | `hkdf_extract_checked`, `hkdf_expand_checked` | HKDF (chapter 9) |
+| [chacha20_poly1305.coax](../../../vendor/coax/coax/lib/crypto/chacha20_poly1305.coax) | `chacha20_poly1305_seal`, `chacha20_poly1305_open` | the AEAD (chapter 12) |
+| [secp_mult_const.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | `se_decode`, `se_encode` | compressed points (chapter 17) |
 
 The code is cryptography and framing only. It opens no socket and keeps
 no timer: the caller reads exactly 50, 50 and 66 bytes for the acts, then
@@ -59,7 +59,7 @@ no timer: the caller reads exactly 50, 50 and 66 bytes for the acts, then
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/noise.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax codes -->
 ```jai
 NOISE_OK :: 0;
 NOISE_TRUNCATED :: 1;       // an act or a message shorter than its fixed size: "READ_FAILED"
@@ -112,7 +112,7 @@ bytes and then a 64-bit counter in little-endian. During the handshake the
 associated data is `h`, so each tag also proves the two sides agree on
 everything said so far.
 
-<!-- source: coax/lib/lightning/noise.coax primitives -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax primitives -->
 ```jai
 // BOLT 8's functions. ECDH(k, P) is SHA-256 of the compressed point k * P.
 // Both sides of a connection compute the same point, and hashing its
@@ -175,7 +175,7 @@ way:
 The initiator must already know the responder's static key, from gossip
 or from a node URI. That is the "K" in XK.
 
-<!-- source: coax/lib/lightning/noise.coax state -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax state -->
 ```jai
 // One side's handshake. h hashes everything sent and received; ck chains
 // every ECDH output. Both start from the protocol name and the prologue,
@@ -220,7 +220,7 @@ Act one is 50 bytes: a version byte (0), the 33-byte ephemeral public key
 and a 16-byte tag. The reader checks the length, then the version, then
 the key, then the tag, in that order, and stops at the first failure.
 
-<!-- source: coax/lib/lightning/noise.coax act1 -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax act1 -->
 ```jai
 // Act one, initiator to responder: -> e, es. The initiator proves it knows
 // the responder's static key: only that key's holder can compute es and
@@ -268,7 +268,7 @@ cannot decrypt a recorded session: this is forward secrecy.
 
 Act two has the same 50-byte layout as act one.
 
-<!-- source: coax/lib/lightning/noise.coax act2 -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax act2 -->
 ```jai
 // Act two, responder to initiator: <- e, ee. Both ephemeral keys meet, so
 // everything after this depends on fresh secrets: forward secrecy.
@@ -314,7 +314,7 @@ last 32 the key the other way. Each side's sending nonce and receiving
 nonce start at 0, and each direction keeps its own copy of `ck` for
 rotation.
 
-<!-- source: coax/lib/lightning/noise.coax transport -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax transport -->
 ```jai
 // The session: a key and nonce each way, and a chaining key each way for
 // rotation. Both start from the handshake's final ck.
@@ -345,7 +345,7 @@ Act three is 66 bytes: a version byte, the 49-byte encrypted static key
 tags to check, and reports which one failed: `BAD_CIPHERTEXT` for the
 encrypted key, `BAD_TAG` for the last.
 
-<!-- source: coax/lib/lightning/noise.coax act3 -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax act3 -->
 ```jai
 // Act three, initiator to responder: -> s, se. The initiator sends its
 // static key encrypted under temp_k2 with nonce 1, then proves it holds
@@ -394,7 +394,7 @@ The receiver reads 18 bytes, opens the length, then reads that many bytes
 plus 16 and opens the body. A tag that fails on either part means the
 stream is corrupt or forged, and the receiver closes the connection.
 
-<!-- source: coax/lib/lightning/noise.coax messages -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax messages -->
 ```jai
 // Encrypt one message: its 2-byte big-endian length sealed with sn, then
 // the message sealed with sn + 1. out gets 18 + m.count + 16 bytes;
@@ -438,7 +438,7 @@ HKDF(`ck`, `k`), and the nonce starts again at 0. Two uses per message
 make that every 500 messages. A key that has encrypted a lot of traffic is
 retired, and a key stolen later does not decrypt earlier traffic.
 
-<!-- source: coax/lib/lightning/noise.coax rotate -->
+<!-- source: vendor/coax/coax/lib/lightning/noise.coax rotate -->
 ```jai
 // A key rotates after 1,000 uses: ck', k' = HKDF(ck, k), and its nonce
 // starts again at 0. Each message uses a key twice, length and body, so
@@ -466,9 +466,9 @@ handshake and send chapter 104's `init` over the transport.
 
 <!-- source: protocols/bitcoin/examples/lightning-noise.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/noise.coax";
-#load "../../../coax/lib/lightning/bolt1.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/noise.coax";
+#load "@coax/lightning/bolt1.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -576,7 +576,7 @@ CODES :: [9] string.["ok", "truncated", "not minimal", "order", "unknown even", 
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-noise.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-noise.coax
 ```
 
 The output:
@@ -715,7 +715,7 @@ ACT_ONE_BYTES :: [8] int.[0, 1, 2, 17, 33, 34, 41, 49];
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-noise.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-noise.coax
 ```
 
 `coax test` runs 187 checks, including the loaded files' own
@@ -730,7 +730,7 @@ keys, acts out of order and short buffers, and two sides that complete a
 handshake, exchange messages and refuse a changed byte.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/noise.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/noise.coax
 ```
 
 `coax test` runs 171 checks, including those of the files it loads, in
@@ -739,25 +739,25 @@ order).
 
 ### BOLT 8 and an independent handshake
 
-[noise.py](../../../coax/tests/lightning/noise.py) computes every line the
+[noise.py](../../../vendor/coax/coax/tests/lightning/noise.py) computes every line the
 example prints with its own Python handshake and transport, written from
 BOLT 8's "Handshake Exchange" and "Lightning Message Specification". Its
 secp256k1, ChaCha20-Poly1305 and HKDF are in
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py), and share no
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py), and share no
 code with Coax. Every handshake vector must give BOLT 8's outputs, keys
 or error, and the message vector its six outputs, before the transcript
 is compared with the fixture.
 
 ```shell
-python3 -I coax/tests/lightning/noise.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/noise.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 41 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_noise_vectors.py](../../../coax/tests/lightning/make_noise_vectors.py)
+[make_noise_vectors.py](../../../vendor/coax/coax/tests/lightning/make_noise_vectors.py)
 reads the pinned BOLT 8 into
-[noise_vectors.coax](../../../coax/tests/lightning/noise_vectors.coax).
+[noise_vectors.coax](../../../vendor/coax/coax/tests/lightning/noise_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -795,5 +795,5 @@ reads the pinned BOLT 8 into
   "Lightning Message Specification", "Lightning Message Key Rotation" and
   "Appendix A: Transport Test Vectors", at lightning/bolts revision
   `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/08-transport.md).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/08-transport.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

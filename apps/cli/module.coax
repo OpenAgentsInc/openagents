@@ -3,8 +3,8 @@
 // all 8 Class-E coding-agent weight modules (Wave 1 #13917 + Wave 2 #13955),
 // #authority third-party author publish-check gate, and Nostr kind 30212
 // publish / search / install over live relays (Wave 3 #13960).
-#load "../../psionic/lib/module-v2-wave2.coax";
-#load "../../psionic/lib/peer/module-registry.coax";
+#load "@psionic/module-v2-wave2.coax";
+#load "@psionic/peer/module-registry.coax";
 
 module_usage :: () {
   print("%\n", "Module (Executor W2.2 + Wave 2/3 compiled weight modules & Nostr kind 30212 registry):");

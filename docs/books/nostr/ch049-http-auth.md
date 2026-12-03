@@ -31,7 +31,7 @@ with single-use event IDs.
 | | `n98_parse`, `n98_id`, `n98_rules`, `nip98_error_text` | The reader, the ID check, the rules after the signature, and the words for each refusal code |
 | nostr.c | `nip98_check` | The C shim that the API's routes call; it passes the request to `nip98_check_coax` |
 | private.c, drops.c, admin.c | `first_use` | Replay: inserts the event ID into a Postgres table and accepts only when the row is new |
-| [nip98-tags.coax](../../../coax/lib/nostr/nip98-tags.coax), [nip98-observe.coax](../../../coax/lib/nostr/nip98-observe.coax) | `n98_source_tags`, `n98_observe` | A stricter tag reader and field comparison (one `u`, one `method`, at most one `payload`), compared with the API but not used by it |
+| [nip98-tags.coax](../../../vendor/coax/coax/lib/nostr/nip98-tags.coax), [nip98-observe.coax](../../../vendor/coax/coax/lib/nostr/nip98-observe.coax) | `n98_source_tags`, `n98_observe` | A stricter tag reader and field comparison (one `u`, one `method`, at most one `payload`), compared with the API but not used by it |
 
 `nip98.coax` is a port of the API's former C check, decision for decision.
 It replaced that C in the API on 2026-10-31. The example in this chapter
@@ -190,8 +190,8 @@ then accepts and replays it. Last, it checks NIP-98's own example header.
 
 <!-- source: protocols/nostr/examples/http-auth.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/base64.coax";
 #load "../../../coax-libs/cloud/nip98.coax";
 #import "Basic";
 
@@ -365,7 +365,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/http-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/http-auth.coax --run-steps 250000000
 ```
 
 The output matches the worked values: 144 bytes of tags, a 488-byte event
@@ -441,7 +441,7 @@ The checks are in
 [protocols/nostr/examples/checks/http-auth.coax](../../../protocols/nostr/examples/checks/http-auth.coax),
 which loads the example, so running the example doesn't run them. The
 independent values come from
-[nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py), a
+[nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py), a
 pure-Python BIP-340 signer and verifier and NIP-01 serializer written from
 the documents. It shares no code with Coax.
 
@@ -568,8 +568,8 @@ b64_len :: (n: int) -> int { return (n + 2) / 3 * 4; }
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/http-auth.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/http-auth.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/http-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/http-auth.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 368 checks, including the loaded files' own checks, in
@@ -621,4 +621,4 @@ These were not rerun today.
 
 - [NIP-98](../../../protocols/nostr/nips/official/98.md)
 - [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648), base64.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

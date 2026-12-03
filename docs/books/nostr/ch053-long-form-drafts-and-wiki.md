@@ -30,18 +30,18 @@ wiki articles with `d`-tag normalization.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip54.coax](../../../coax/lib/nostr/nip54.coax) | `nip54_normalize(title, out)` | A title's NIP-54 `d` value |
+| [nip54.coax](../../../vendor/coax/coax/lib/nostr/nip54.coax) | `nip54_normalize(title, out)` | A title's NIP-54 `d` value |
 | | `n54_class(cp)`, `n54_lower(cp)` | What one code point becomes: kept, `-`, or removed; and its lowercase |
 | | `nip54_is_normal(d)` | Whether `d` is its own normal form and not empty |
 | | `nip54_read(e, buf)` | A kind 30818 article's `d` and `title`; refuses a `d` that isn't normalized |
-| [nip23.coax](../../../coax/lib/nostr/nip23.coax) | `nip23_read(e, buf)` | A kind 30023 or 30024 article's metadata |
+| [nip23.coax](../../../vendor/coax/coax/lib/nostr/nip23.coax) | `nip23_read(e, buf)` | A kind 30023 or 30024 article's metadata |
 | | `nip23_tags(m, out)` | The tags of an article, from its metadata |
 | | `nip23_address(kind, author, d, out)` | The `a` coordinate `kind:author:d` |
 | | `nip23_current(set, kind, author, d)` | The current version of one article in a set of events |
-| [nip37.coax](../../../coax/lib/nostr/nip37.coax) | `nip37_seal(secret, nonce, draft, keys, work, out, overlap)` | A draft encrypted to your own key: the wrap's content |
+| [nip37.coax](../../../vendor/coax/coax/lib/nostr/nip37.coax) | `nip37_seal(secret, nonce, draft, keys, work, out, overlap)` | A draft encrypted to your own key: the wrap's content |
 | | `nip37_tags(d, kind, expiration, out)` | The wrap's `d`, `k` and `expiration` tags |
 | | `nip37_open(secret, text, keys, scratch, work, out, overlap)` | A wrap opened by its author, checked in order |
-| [nip23_fixtures.coax](../../../coax/tests/nostr/nip23_fixtures.coax), [nip37_fixtures.coax](../../../coax/tests/nostr/nip37_fixtures.coax), [nip54_fixtures.coax](../../../coax/tests/nostr/nip54_fixtures.coax) | | Event records, keys, Python-computed payloads and range tables for the library's checks |
+| [nip23_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip23_fixtures.coax), [nip37_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip37_fixtures.coax), [nip54_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip54_fixtures.coax) | | Event records, keys, Python-computed payloads and range tables for the library's checks |
 
 `nip37.coax` decides who can read a draft, so it is marked `#authority`.
 The three files build on the tag reader of
@@ -81,7 +81,7 @@ when it has a lowercase form.
 
 The classes are a table of ranges. A code point in no range is kept.
 
-<!-- source: coax/lib/nostr/nip54.coax class -->
+<!-- source: vendor/coax/coax/lib/nostr/nip54.coax class -->
 ```jai
 // Code points that become "-" (N54_SPACE) or are removed (N54_DROP), as
 // from, to, class. Everything else is kept. No two ranges overlap; the class
@@ -121,7 +121,7 @@ uppercase and lowercase, with the uppercase letter on an even code point in
 some runs and on an odd one in others; `İ` (U+0130) and `Ÿ` (U+0178) map
 outside their run.
 
-<!-- source: coax/lib/nostr/nip54.coax lower -->
+<!-- source: vendor/coax/coax/lib/nostr/nip54.coax lower -->
 ```jai
 // The lowercase of cp in the ranges this file maps; cp itself otherwise.
 n54_lower :: (cp:int)->int {
@@ -155,7 +155,7 @@ code point, so a run of separators gives one `-` and trailing separators
 give none. Removed code points don't touch the flag, so `Rock & Roll`
 keeps one `-` between the words.
 
-<!-- source: coax/lib/nostr/nip54.coax normalize -->
+<!-- source: vendor/coax/coax/lib/nostr/nip54.coax normalize -->
 ```jai
 // The NIP-54 d value of a title into out. A "-" is written only before a
 // kept code point that follows something kept, so runs collapse and the
@@ -232,7 +232,7 @@ reference, such as `[proof of work][]`, links to the article whose `d` is
 
 ### Reading a wiki article
 
-<!-- source: coax/lib/nostr/nip54.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip54.coax read -->
 ```jai
 // A kind 30818 article: its d tag, which must be normalized, and its title,
 // unescaped into buf.
@@ -266,7 +266,7 @@ timestamp in unix seconds (stringified) of the first time the article was
 published". `created_at` is the date of the last update. The `d` tag names
 the article, so a new version with the same `d` replaces the old one.
 
-<!-- source: coax/lib/nostr/nip23.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip23.coax record -->
 ```jai
 // A tag value unescaped into the caller's buffer at [from..<to].
 N23Field :: struct {present:bool; from:int; to:int;}
@@ -283,7 +283,7 @@ N23Tags :: struct {error:int=N23_OUTPUT; n:int;}
 
 ### Reading
 
-<!-- source: coax/lib/nostr/nip23.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip23.coax read -->
 ```jai
 // A kind 30023 or 30024 article's metadata, unescaped into buf.
 nip23_read :: (e:NostrEvent,buf:[]u8)->N23Article {
@@ -330,7 +330,7 @@ drafts. The reader doesn't decrypt it.
 
 ### Writing
 
-<!-- source: coax/lib/nostr/nip23.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip23.coax write -->
 ```jai
 // The tags of an article, as a JSON array into out.
 nip23_tags :: (m:N23Meta,out:[]u8)->N23Tags {
@@ -363,7 +363,7 @@ NIP-23 links an article with an `a` tag and the NIP-19 `naddr` code. The
 `a` value is `kind:author:d`, the same address
 [chapter 22](ch022-kinds-and-tags.md) reads.
 
-<!-- source: coax/lib/nostr/nip23.coax address -->
+<!-- source: vendor/coax/coax/lib/nostr/nip23.coax address -->
 ```jai
 // The a coordinate "kind:author:d" of an addressable event into out: its
 // length, or -1 for a kind outside 30000-39999 or a short out.
@@ -397,7 +397,7 @@ versions of the same article". `nip23_current` picks the version NIP-01
 keeps: the newest `created_at`, and on a tie the lowest ID. It uses the
 store's comparison `ns_newer`, so the client and the store agree.
 
-<!-- source: coax/lib/nostr/nip23.coax current -->
+<!-- source: vendor/coax/coax/lib/nostr/nip23.coax current -->
 ```jai
 // Which event in set is the current version of the article kind:author:d:
 // the newest created_at, and on a tie the lowest id (NIP-01's rule, as the
@@ -434,7 +434,7 @@ tags are `d` (the wrap's own identifier), `k` (the draft's kind, required)
 and, recommended, a NIP-40 `expiration`. "A blanked `.content` field
 signals that the draft has been deleted."
 
-<!-- source: coax/lib/nostr/nip37.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax record -->
 ```jai
 Nip37Sealed :: struct {error:int=N37_INPUT; written:int; kind:int;}
 // out[0..<written] holds the draft JSON; kind is its kind (the k tag's).
@@ -460,7 +460,7 @@ so NIP-44's MAC check fails, and nothing is decrypted.
 the secret with an ECDH against the generator, whose result's x coordinate
 is `x(s·G)`, so a draft can't be sealed to anyone else by mistake.
 
-<!-- source: coax/lib/nostr/nip37.coax keys -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax keys -->
 ```jai
 // Your x-only public key into keys.self: x(secret*G), an ECDH with the
 // generator. Then the conversation key from secret to that key into
@@ -483,7 +483,7 @@ n37_payload :: (status:u32)->int #effects(all) {
 The draft must be a JSON object with one integer `kind`, so the `k` tag
 can be written from it.
 
-<!-- source: coax/lib/nostr/nip37.coax draft -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax draft -->
 ```jai
 // The kind of a draft event's JSON: an object whose one "kind" member is an
 // integer 0-65535. -1 for anything else.
@@ -506,7 +506,7 @@ n37_draft_kind :: (text:string)->int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip37.coax seal -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax seal -->
 ```jai
 // The content of a draft wrap: draft (an unsigned event's JSON) NIP-44
 // encrypted with nonce from secret to its own public key, into out. work
@@ -527,7 +527,7 @@ nip37_seal :: (secret:[]u8,nonce:[]u8,draft:[]u8,keys:[]Nip37Keys,work:[]u8,out:
 }
 ```
 
-<!-- source: coax/lib/nostr/nip37.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax tags -->
 ```jai
 // The wrap's tags [["d",d],["k",kind]] and, when expiration >= 0,
 // ["expiration",expiration], into out: its length, or -1.
@@ -549,7 +549,7 @@ nothing is left behind.
 
 ### Opening
 
-<!-- source: coax/lib/nostr/nip37.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/nip37.coax open -->
 ```jai
 // A draft wrap opened by the holder of secret: the draft JSON into out.
 // scratch holds the wrap's serialization; work holds NIP-44's decryption
@@ -619,10 +619,10 @@ the refusals.
 
 <!-- source: protocols/nostr/examples/long-form.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip23.coax";
-#load "../../../coax/lib/nostr/nip37.coax";
-#load "../../../coax/lib/nostr/nip54.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip23.coax";
+#load "@coax/nostr/nip37.coax";
+#load "@coax/nostr/nip54.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 1 is the scalar 1 (public key x(G));
@@ -772,7 +772,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/long-form.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/long-form.coax --run-steps 250000000
 ```
 
 Its output, the same as [the fixture](../../../protocols/nostr/fixtures/long-form.out):
@@ -888,12 +888,12 @@ Each file holds its own checks, written before the code.
   the last byte; and the key workspace zeroed after every return.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip54.coax
-coax/bin/coax test coax/lib/nostr/nip23.coax
-coax/bin/coax test coax/lib/nostr/nip37.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nip54.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip23.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip37.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip54.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip23.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip37.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip54.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip23.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip37.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 218 checks for `nip54.coax`, 221 for
@@ -1022,8 +1022,8 @@ d_of :: (title: string, out: [] u8) -> string {
   3's conversation key fails NIP-44's MAC check on the payload.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/long-form.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/long-form.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/long-form.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/long-form.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 482 checks in about 68 seconds. Root-only mutation killed 9 of 9 mutants in the checks file.
@@ -1075,4 +1075,4 @@ the fixture.
   examples.
 - [NIP-44](../../../protocols/nostr/nips/official/44.md) for the conversation key.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md) for addressable events and replacement.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

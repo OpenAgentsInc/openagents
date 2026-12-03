@@ -28,15 +28,15 @@ are chapter 30's.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [relay.coax](../../../coax/lib/nostr/relay.coax) | `rl_publish(r, id)` | a publish slot for the event with this 32-byte id (`#authority`) |
+| [relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax) | `rl_publish(r, id)` | a publish slot for the event with this 32-byte id (`#authority`) |
 | | `rl_next(r, now)` | `RL_OUT_EVENT` for the next queued publish; it sets the slot's deadline to `now + ack_ms` |
 | | `rl_input(r, gen, m)` | an `OK`: matched by id to a publish, or to the `AUTH` event |
 | | `rl_tick(r, now)` | marks a publish whose `OK` is overdue `RP_TIMEOUT` |
 | | `rl_opened`, `rl_cancel_publish` | a new connection sends unanswered publishes again; the caller can drop one |
-| [relay_read.coax](../../../coax/lib/nostr/relay_read.coax) | `rl_read(text, scratch, overlap)` | one relay text frame into `RlIn`; for an `OK`, the id, the verdict and whether the message starts with `auth-required:` (`#authority`) |
-| [message.coax](../../../coax/lib/nostr/message.coax) | `nostr_message_read`, `nm_prefix`, `nostr_message_write_event` | chapter 24's reader, which refuses a malformed `OK`, and the `["EVENT",...]` writer |
-| [nip42.coax](../../../coax/lib/nostr/nip42.coax) | `nip42_input`, `nip42_template`, `nip42_send_fields` | chapter 38's `AUTH` challenge and answer, used here only to reach the requeue |
-| [event_sign.coax](../../../coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` | chapter 21's signer, which makes the example's events |
+| [relay_read.coax](../../../vendor/coax/coax/lib/nostr/relay_read.coax) | `rl_read(text, scratch, overlap)` | one relay text frame into `RlIn`; for an `OK`, the id, the verdict and whether the message starts with `auth-required:` (`#authority`) |
+| [message.coax](../../../vendor/coax/coax/lib/nostr/message.coax) | `nostr_message_read`, `nm_prefix`, `nostr_message_write_event` | chapter 24's reader, which refuses a malformed `OK`, and the `["EVENT",...]` writer |
+| [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax) | `nip42_input`, `nip42_template`, `nip42_send_fields` | chapter 38's `AUTH` challenge and answer, used here only to reach the requeue |
+| [event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` | chapter 21's signer, which makes the example's events |
 
 Like the rest of `relay.coax`, publishing is pure. The host keeps the
 event's bytes, writes the frame and passes the time in milliseconds. The
@@ -310,9 +310,9 @@ passes the text messages straight to `rl_read`.
 
 <!-- source: protocols/nostr/examples/publish-ok.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/relay_read.coax";
-#load "../../../coax/lib/nostr/nip42.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/nostr/nip42.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // BIP-340 test vector 1's published key and aux, as in chapter 21. Never
@@ -529,7 +529,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/publish-ok.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/publish-ok.coax --run-steps 250000000
 ```
 
 Loading the signer needs a larger compile-time step budget than the default,
@@ -711,7 +711,7 @@ NIP01_PREFIX :: [11] int.[0, 2, 1, 3, 3, 4, 5, 2, 6, 8, 7];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/publish-ok.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/publish-ok.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 399 of 399 checks passed, including the checks
@@ -720,14 +720,14 @@ compile time and carries `#steps 2000000000`.
 
 ### The library's own checks
 
-[relay.coax](../../../coax/lib/nostr/relay.coax) has 14 checks. The publish
+[relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax) has 14 checks. The publish
 ones cover `OK true`, `OK false`, a timeout at its exact deadline, a late
 `OK`, unknown ids, the same event published twice, a malformed id, slot
 reuse when the queue is full, a resend after a reconnect, and the new
 `auth-required:` check: waiting, no timeout while waiting, one retry after
 an accepted `AUTH`, a second refusal being final, a fresh retry for a new
 publish of the same event, and a resend on a new connection.
-[relay_read.coax](../../../coax/lib/nostr/relay_read.coax) checks that
+[relay_read.coax](../../../vendor/coax/coax/lib/nostr/relay_read.coax) checks that
 `auth-required:` is matched exactly (case and colon included) on `OK` and
 `CLOSED`, and never on `NOTICE`.
 
@@ -769,4 +769,4 @@ mutation sites.
 - [NIP-42](../../../protocols/nostr/nips/official/42.md), the `auth-required:` and `restricted:`
   prefixes and the write flow with `AUTH`.
 - [NIP-13](../../../protocols/nostr/nips/official/13.md), proof of work, for the `pow:` prefix.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

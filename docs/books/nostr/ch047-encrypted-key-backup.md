@@ -28,13 +28,13 @@ is bounded before any memory is set aside for scrypt.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [scrypt_nip49.coax](../../../coax/lib/crypto/scrypt_nip49.coax) | `nip49_scrypt_start`, `nip49_scrypt_step`, `nip49_scrypt_finish` | resumable scrypt with `r = 8`, `p = 1`, `log_n` 1 to 18, in caller memory |
+| [scrypt_nip49.coax](../../../vendor/coax/coax/lib/crypto/scrypt_nip49.coax) | `nip49_scrypt_start`, `nip49_scrypt_step`, `nip49_scrypt_finish` | resumable scrypt with `r = 8`, `p = 1`, `log_n` 1 to 18, in caller memory |
 | | `nip49_scrypt_params(password, salt, memory, log_n, overlap)` | admission: refuses before any work |
-| [scrypt_romix.coax](../../../coax/lib/crypto/scrypt_romix.coax) | `romix_step` | at most `ROMIX_MAX_STEP` (64) BlockMix steps per call |
-| [xchacha20_poly1305.coax](../../../coax/lib/crypto/xchacha20_poly1305.coax) | `xcp_seal`, `xcp_open` | the AEAD; `xcp_open` writes nothing unless the tag matches |
-| [poly1305.coax](../../../coax/lib/crypto/poly1305.coax) | `poly1305_checked(key, msg, out)` | the one-time MAC, in five 26-bit limbs |
-| [nfkc.coax](../../../coax/lib/text/nfkc.coax) | `un_nfkc(input, scratch, out)` | Unicode 18.0.0 NFKC, tables generated from the UCD |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked` | Bitcoin chapter 27's Bech32, with the extended length that 162 characters need |
+| [scrypt_romix.coax](../../../vendor/coax/coax/lib/crypto/scrypt_romix.coax) | `romix_step` | at most `ROMIX_MAX_STEP` (64) BlockMix steps per call |
+| [xchacha20_poly1305.coax](../../../vendor/coax/coax/lib/crypto/xchacha20_poly1305.coax) | `xcp_seal`, `xcp_open` | the AEAD; `xcp_open` writes nothing unless the tag matches |
+| [poly1305.coax](../../../vendor/coax/coax/lib/crypto/poly1305.coax) | `poly1305_checked(key, msg, out)` | the one-time MAC, in five 26-bit limbs |
+| [nfkc.coax](../../../vendor/coax/coax/lib/text/nfkc.coax) | `un_nfkc(input, scratch, out)` | Unicode 18.0.0 NFKC, tables generated from the UCD |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked` | Bitcoin chapter 27's Bech32, with the extended length that 162 characters need |
 
 The library has no `ncryptsec` import yet. The example assembles it from
 these pieces in three procedures, `ncs_decode`, `ncs_parse` and `ncs_open`,
@@ -382,7 +382,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/ncryptsec.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/ncryptsec.coax
 ```
 
 The output has the hand-worked tag of block 1, the RFC's full tag, the NFKC
@@ -644,8 +644,8 @@ SCRYPT :: [6] string.[
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/ncryptsec.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/ncryptsec.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/ncryptsec.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/ncryptsec.coax --root-only
 ```
 
 `coax test` runs 125 checks, including the loaded library files' own
@@ -656,10 +656,10 @@ the example with these checks appended killed all 134 mutants in
 ### The full vector, scrypt included
 
 ```shell
-coax/tests/nostr/ncryptsec_vector.sh
+vendor/coax/coax/tests/nostr/ncryptsec_vector.sh
 ```
 
-[ncryptsec_vector.c](../../../coax/tests/nostr/ncryptsec_vector.c) is a small
+[ncryptsec_vector.c](../../../vendor/coax/coax/tests/nostr/ncryptsec_vector.c) is a small
 C host for the library's generated C (checked and release builds, each
 under ASan and UBSan). It `malloc`s the 64 MiB workspace, runs
 `nip49_scrypt_start`, `nip49_scrypt_step` and `nip49_scrypt_finish` on
@@ -720,4 +720,4 @@ keys.
 - [draft-irtf-cfrg-xchacha](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03),
   XChaCha20-Poly1305.
 - [UAX #15](https://www.unicode.org/reports/tr15/), Unicode normalization.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

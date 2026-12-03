@@ -39,18 +39,18 @@ addresses and account `xpub`, and the same phrase with the passphrase
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [oneseed.coax](../../../coax/lib/bitcoin/oneseed.coax) | `oneseed_seed_ct(phrase, passphrase, work, seed)` | the words, checked, and the passphrase to the 64-byte seed |
+| [oneseed.coax](../../../vendor/coax/coax/lib/bitcoin/oneseed.coax) | `oneseed_seed_ct(phrase, passphrase, work, seed)` | the words, checked, and the passphrase to the 64-byte seed |
 | | `oneseed_nostr_ct(seed, account, work, key)` | the NIP-06 key of an account |
 | | `oneseed_account_ct(seed, network, purpose, account, work, xpub, fingerprint)` | a BIP-84 or BIP-86 account `xpub` and the master fingerprint |
 | | `oneseed_descriptor_ct(purpose, network, account, fingerprint, xpub, work, out)` | that account as a descriptor with its checksum |
 | | `oneseed_card_ct(phrase, passphrase, network, account, work, out)` | the card of a phrase |
 | | `oneseed_line_vartime(card, k)` | line `k` of a card |
 | | `oneseed_restore_ct(phrase, passphrase, network, account, card, work)` | whether a phrase and passphrase give a card |
-| [bip39.coax](../../../coax/lib/crypto/bip39.coax) | `bip39_decode_ct`, `bip39_seed_ct` | chapter 31: the words to their entropy, and the seed |
-| [bip32.coax](../../../coax/lib/crypto/bip32.coax) | `bip32_master_ct`, `bip32_descend_ct`, `bip32_neuter_ct`, `bip32_fingerprint_ct`, `bip32_encode_ct` | chapter 32: the nodes and their text |
-| [path.coax](../../../coax/lib/bitcoin/path.coax) | `path_standard_vartime`, `path_format_vartime` | chapter 33: the standard paths and their text |
-| [descriptor.coax](../../../coax/lib/bitcoin/descriptor.coax) | `descriptor_checksum_vartime`, `descriptor_script_vartime` | chapter 30: the checksum, and a descriptor's scripts |
-| [nip06.coax](../../../coax/lib/nostr/nip06.coax) | `nip06_npub` | Nostr chapter 46: a key's `npub` |
+| [bip39.coax](../../../vendor/coax/coax/lib/crypto/bip39.coax) | `bip39_decode_ct`, `bip39_seed_ct` | chapter 31: the words to their entropy, and the seed |
+| [bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) | `bip32_master_ct`, `bip32_descend_ct`, `bip32_neuter_ct`, `bip32_fingerprint_ct`, `bip32_encode_ct` | chapter 32: the nodes and their text |
+| [path.coax](../../../vendor/coax/coax/lib/bitcoin/path.coax) | `path_standard_vartime`, `path_format_vartime` | chapter 33: the standard paths and their text |
+| [descriptor.coax](../../../vendor/coax/coax/lib/bitcoin/descriptor.coax) | `descriptor_checksum_vartime`, `descriptor_script_vartime` | chapter 30: the checksum, and a descriptor's scripts |
+| [nip06.coax](../../../vendor/coax/coax/lib/nostr/nip06.coax) | `nip06_npub` | Nostr chapter 46: a key's `npub` |
 
 The words, the passphrase, the seed and the private keys go only through
 chapters 31 and 32's constant-time procedures, which leave their work
@@ -60,7 +60,7 @@ refusal, and a refusal writes nothing.
 
 ## Refusals
 
-<!-- source: coax/lib/bitcoin/oneseed.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax codes -->
 ```jai
 OS_WORK_BYTES :: BIP39_WORK_BYTES;   // the larger of chapter 31's and chapter 32's work buffers
 OS_CARD_MAX :: 512;                  // three lines: 88, about 160 and about 160 characters
@@ -88,7 +88,7 @@ checksum still has a seed. A wallet that restored from such a phrase
 would show an empty wallet instead of an error, so `oneseed_seed_ct`
 decodes the words first and refuses them:
 
-<!-- source: coax/lib/bitcoin/oneseed.coax seed -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax seed -->
 ```jai
 // The seed of checked words and a passphrase into seed[0..<64]. Chapter 31
 // leaves the checksum to the caller; a phrase with a wrong checksum still
@@ -118,7 +118,7 @@ identities, and BIP-44's levels make each account a separate wallet. `c`
 is the coin type, 0 on mainnet and 1 on every test network. Nostr has no
 test network, so the Nostr path is the same in both cases.
 
-<!-- source: coax/lib/bitcoin/oneseed.coax nostr -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax nostr -->
 ```jai
 // The NIP-06 private key of account at m/44'/1237'/account'/0/0 into
 // key[0..<32]. Returns 32 or a refusal. Nostr has no network: the path is
@@ -147,7 +147,7 @@ The wallets keep only public nodes: the account `xpub`, and the master
 key's fingerprint, which a descriptor's key origin carries so that a
 signer can find its key (chapter 30):
 
-<!-- source: coax/lib/bitcoin/oneseed.coax account -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax account -->
 ```jai
 // The public account node m/purpose'/coin'/account' into xpub (78 bytes;
 // an xpub, or a tpub for the test networks), and the master key's
@@ -180,7 +180,7 @@ path of its account key, the account `xpub`, and `<0;1>/*`: BIP-389's
 multipath step for the receive chain (0) and the change chain (1), then
 any index. The checksum is chapter 30's:
 
-<!-- source: coax/lib/bitcoin/oneseed.coax descriptor -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax descriptor -->
 ```jai
 // Text into out at at; the new end, or -1 when it doesn't fit.
 os_put :: (out: [] u8, at: int, text: string) -> int #effects(all) {
@@ -216,7 +216,7 @@ oneseed_descriptor_ct :: (purpose: int, network: int, account: int, fingerprint:
 }
 ```
 
-<!-- source: coax/lib/bitcoin/oneseed.coax card -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax card -->
 ```jai
 // The card of a phrase for one account on one network, three lines, each
 // ending in a newline:
@@ -318,7 +318,7 @@ A restore takes the words and the passphrase, rebuilds the card for the
 account and network, and compares it byte for byte with the card it was
 given:
 
-<!-- source: coax/lib/bitcoin/oneseed.coax restore -->
+<!-- source: vendor/coax/coax/lib/bitcoin/oneseed.coax restore -->
 ```jai
 // Whether phrase and passphrase give card for account on network: OS_OK
 // (0), OS_MISMATCH, or a refusal from the words. A wrong passphrase has
@@ -439,9 +439,9 @@ card, and the raw signature request:
 
 <!-- source: protocols/bitcoin/examples/one-seed.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/oneseed.coax";
-#load "../../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/oneseed.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -577,7 +577,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/one-seed.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/one-seed.coax --run-steps 250000000
 ```
 
 It prints:
@@ -714,7 +714,7 @@ descriptor_is_path :: (purpose: int, branch: int, index: int) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/one-seed.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/one-seed.coax --run-steps 250000000
 ```
 
 `coax test` runs 403 checks, including the loaded files' own checks, in
@@ -729,7 +729,7 @@ alone, the five restores, and every refusal of every procedure, with
 nothing written on a refusal.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/oneseed.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/oneseed.coax --run-steps 250000000
 ```
 
 `coax test` runs 271 checks, including the loaded files' own checks, in
@@ -739,7 +739,7 @@ run (owner speed order).
 
 ### A Python implementation
 
-[oneseed.py](../../../coax/tests/bitcoin/oneseed.py) checks the hash of
+[oneseed.py](../../../vendor/coax/coax/tests/bitcoin/oneseed.py) checks the hash of
 every pinned document it reads (BIP-39's vectors and word list, BIP-84,
 BIP-86, NIP-06 and the secp256k1lab `bip340.py` pinned with chapter 102)
 and that the published values above appear in them. It then writes the
@@ -749,7 +749,7 @@ references for the nodes and addresses, chapter 30's for the descriptor
 checksum, a bech32 encoder for the `npub`, and secp256k1lab's BIP-340.
 
 ```shell
-python3 -I coax/tests/bitcoin/oneseed.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/oneseed.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 it passes: every pinned document and published value is
@@ -789,17 +789,17 @@ example prints them in debug and release builds.
 
 - [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)
   (mnemonic code), with its vectors, pinned in
-  [coax/tests/vectors/upstream/bip39/](../../../coax/tests/vectors/upstream/bip39/bip-0039.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip39/](../../../vendor/coax/coax/tests/vectors/upstream/bip39/bip-0039.mediawiki).
 - [BIP-84](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki)
   and [BIP-86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip84/](../../../coax/tests/vectors/upstream/bip84/bip-0084.mediawiki)
+  [vendor/coax/coax/tests/vectors/upstream/bip84/](../../../vendor/coax/coax/tests/vectors/upstream/bip84/bip-0084.mediawiki)
   and
-  [coax/tests/vectors/upstream/bip86/](../../../coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip86/](../../../vendor/coax/coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
 - [NIP-06](../../../protocols/nostr/nips/official/06.md) (basic key derivation from
   mnemonic seed phrase).
 - [BIP-380](https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki)
   (descriptors) and
   [BIP-389](https://github.com/bitcoin/bips/blob/master/bip-0389.mediawiki)
   (multipath descriptor key expressions).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

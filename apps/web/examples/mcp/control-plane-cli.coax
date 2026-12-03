@@ -13,10 +13,10 @@
 // Usage:
 //   coax/web/tool.sh examples/mcp/control-plane-cli.coax <command> [--url URL] [--token TOK] [...]
 #load "probe_policy.coax";
-#load "../../../../coax/lib/mcp/http_client.coax";
-#load "../../../../coax/lib/mcp/cache_store.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/args.coax";
+#load "@coax/mcp/http_client.coax";
+#load "@coax/mcp/cache_store.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 
 CP_DEFAULT_URL :: "https://openagents.com/mcp";
 CP_SKILL_URI :: "skill://openagents/control-plane/SKILL.md";

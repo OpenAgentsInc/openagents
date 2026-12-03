@@ -2,8 +2,8 @@
 // compile time, near the default limit of 100,000 steps.
 #run_steps 1000000;
 // book:begin example
-#load "../../../coax/lib/crypto/schnorr_batch.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/schnorr_batch.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {

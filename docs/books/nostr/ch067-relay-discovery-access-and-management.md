@@ -38,13 +38,13 @@ requests (28934, 28936).
 | [nip86.coax](../../../protocols/nostr/relay/nip86.coax) | `n86_serve(p, http_method, content_type, authorization, url, body, now, out)` | The whole management endpoint for one request (`#authority`): HTTP status, reply body, and the policy changed only on success |
 | | `n86_request`, `n86_dispatch` | Read the body as one request; apply it to the policy and write the reply |
 | | `n86_admit(p, pubkey, id, kind)` | What relay admission asks of the policy for one event |
-| [nip66.coax](../../../coax/lib/nostr/nip66.coax) | `n66_read_relay`, `n66_read_monitor`, `n66_write_relay`, `n66_write_monitor` | Read and write kind 30166 and 10166 tags |
+| [nip66.coax](../../../vendor/coax/coax/lib/nostr/nip66.coax) | `n66_read_relay`, `n66_read_monitor`, `n66_write_relay`, `n66_write_monitor` | Read and write kind 30166 and 10166 tags |
 | | `n66_median(events, trusted, url, which)` | The median round-trip time for one relay over the newest event of each trusted monitor |
-| [nip43.coax](../../../coax/lib/nostr/nip43.coax) | `n43_self`, `n43_members`, `n43_change`, `n43_request` | The relay's key from its NIP-11 document; member lists and add and remove events signed by that key; join and leave requests (`#authority`) |
+| [nip43.coax](../../../vendor/coax/coax/lib/nostr/nip43.coax) | `n43_self`, `n43_members`, `n43_change`, `n43_request` | The relay's key from its NIP-11 document; member lists and add and remove events signed by that key; join and leave requests (`#authority`) |
 | [nip98.coax](../../../coax-libs/cloud/nip98.coax) | `nip98_check_coax` | Chapter 49's NIP-98 check, which `n86_serve` calls unchanged |
 
 The helpers and data for each file's checks are in
-`coax/tests/nostr/nip86_fixtures.coax`, `nip66_fixtures.coax` and
+`vendor/coax/coax/tests/nostr/nip86_fixtures.coax`, `nip66_fixtures.coax` and
 `nip43_fixtures.coax`, so that mutation changes the library and not the
 checks. `protocols/nostr/relay/relay.coax` serves NIP-86 with `--admin` (see
 [The relay's endpoint](#the-relays-endpoint)); NIP-66 and NIP-43 are not
@@ -333,7 +333,7 @@ A monitor connects to relays, measures them, and publishes one addressable
 kind 30166 event per relay. The `d` tag is the relay's normalized URL. The
 record keeps the tags this chapter reads:
 
-<!-- source: coax/lib/nostr/nip66.coax relay -->
+<!-- source: vendor/coax/coax/lib/nostr/nip66.coax relay -->
 ```jai
 N66Relay :: struct {
   status:int=N66_EVENT; url:N32Text; rtt:[3]int; network:N32Text;
@@ -350,7 +350,7 @@ Each round-trip time is 1 to 7 decimal digits with no leading zero, in
 milliseconds. A repeated `d`, `rtt-*` or `frequency` tag refuses, as does a
 number in another form. The `t`, `k`, `g`, `l` and `T` tags are not read.
 
-<!-- source: coax/lib/nostr/nip66.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip66.coax read -->
 ```jai
 // A verified kind 30166 event as one relay's record. Absent round-trip
 // times are -1.
@@ -392,7 +392,7 @@ n66_read_relay :: (e:NostrEvent)->N66Relay {
 A monitor writes the same record back as tags. The writer puts `d` first,
 then `n`, each `N`, each `R`, and the round-trip times that are present:
 
-<!-- source: coax/lib/nostr/nip66.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip66.coax write -->
 ```jai
 // A relay's record as kind 30166 tags: d, n, each N, each R, then the
 // round-trip times that are present. The length, or -1 when out is small.
@@ -422,7 +422,7 @@ events that don't read, are signed by other keys, describe another relay
 or lack the time asked for. It keeps each monitor's newest event, and
 returns the median of their times.
 
-<!-- source: coax/lib/nostr/nip66.coax median -->
+<!-- source: vendor/coax/coax/lib/nostr/nip66.coax median -->
 ```jai
 // The median round-trip time (which: N66_OPEN, N66_READ or N66_WRITE) for
 // the relay at url, over the newest event of each trusted monitor that
@@ -469,7 +469,7 @@ A relay that restricts access may publish who its members are. The list is
 the relay's word, so it counts only when the relay's own key signed it.
 That key is the `self` field of the relay's NIP-11 document (chapter 37):
 
-<!-- source: coax/lib/nostr/nip43.coax self -->
+<!-- source: vendor/coax/coax/lib/nostr/nip43.coax self -->
 ```jai
 // The self field of a NIP-11 document: the relay's key, 64 lowercase hex
 // digits. False when the document has none or it does not read.
@@ -495,7 +495,7 @@ A kind 13534 list must also carry NIP-70's `-` tag, so that no one else
 can republish it. Each `member` tag holds a 64-digit hex key and,
 optionally, a role.
 
-<!-- source: coax/lib/nostr/nip43.coax members -->
+<!-- source: vendor/coax/coax/lib/nostr/nip43.coax members -->
 ```jai
 // The relay's member list, when self signed it: each member tag's key and
 // its first role (empty when none).
@@ -531,7 +531,7 @@ carry the `-` tag and must be signed within a few minutes of the relay's
 clock; this relay allows 300 seconds either way. A join request must carry
 a non-empty `claim`, an invite code.
 
-<!-- source: coax/lib/nostr/nip43.coax request -->
+<!-- source: vendor/coax/coax/lib/nostr/nip43.coax request -->
 ```jai
 // A user's join (28934, with a claim) or leave (28936) request.
 n43_request :: (e:NostrEvent,now:int)->N43Request #effects(all) {
@@ -578,10 +578,10 @@ verified event means.
 <!-- source: protocols/nostr/examples/relay-management.coax example -->
 ```jai
 #load "../relay/nip86.coax";
-#load "../../../coax/lib/nostr/nip66.coax";
-#load "../../../coax/lib/nostr/nip43.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/nostr/nip66.coax";
+#load "@coax/nostr/nip43.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/base64.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.
@@ -731,7 +731,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-management.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-management.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 107-byte body, 131 bytes of tags,
@@ -806,7 +806,7 @@ the output with
 The checks are in
 [protocols/nostr/examples/checks/relay-management.coax](../../../protocols/nostr/examples/checks/relay-management.coax),
 which loads the example. The independent values come from
-[nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py), a
+[nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py), a
 pure-Python BIP-340 signer and NIP-01 serializer that shares no code with
 Coax, from Python's `hashlib` and `base64`, and from Python's
 `statistics.median`.
@@ -874,7 +874,7 @@ PY_MEDIAN_3 :: 200; PY_MEDIAN_2 :: 210;
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-management.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-management.coax --run-steps 250000000
 ```
 
 `coax test` runs 398 checks, including the loaded files' own checks.
@@ -1000,4 +1000,4 @@ with an unknown method refuses to start and leaves the file unchanged.
 - [NIP-43](../../../protocols/nostr/nips/official/43.md)
 - [NIP-86](../../../protocols/nostr/nips/official/86.md)
 - [NIP-98](../../../protocols/nostr/nips/official/98.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

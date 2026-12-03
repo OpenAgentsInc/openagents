@@ -27,14 +27,14 @@ source audit, host key custody and owner approval are separate facts. See the
 
 | File | Procedure | What it decides |
 | --- | --- | --- |
-| [nip42.coax](../../../coax/lib/nostr/nip42.coax), [nip42-event.coax](../../../coax/lib/nostr/nip42-event.coax) | `nip42_template`, `nip42_admit` | the AUTH event a client signs, and whether a relay admits it (chapter 38) |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax), [nip44.coax](../../../coax/lib/nostr/nip44.coax) | `nip44_conversation_key_from_keys_checked`, `nip44_encrypt_checked`, `nip44_decrypt_checked` | the conversation key and NIP-44 v2 payloads (chapter 20) |
-| [event_sign.coax](../../../coax/lib/nostr/event_sign.coax), [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events (Bitcoin chapter 24 and chapter 21) |
-| [beacon.coax](../../../psionic/lib/pylon/beacon.coax), [host.coax](../../../psionic/lib/pylon/host.coax) | `ph_beacon`, `ph_read_beacon`, `pb_fresh`, `pb_routable` | the kind 30200 beacon, written and read |
-| [decision.coax](../../../psionic/lib/pylon/decision.coax) | `pd_admit`, `pd_result`, `pd_status`, `pd_template` | whether a decrypted job is admitted, and the answer's body and template |
-| [queue.coax](../../../psionic/lib/pylon/queue.coax) | `pq_route` | what the running Pylon does with one event |
-| [run.coax](../../../psionic/lib/pylon/run.coax) | `py_event`, `py_seal`, `py_open_payload` | the Pylon program that wires the units above to a relay |
-| [opening.coax](../../../psionic/lib/mesh/opening.coax) | `mo_keys`, `mo_authenticate` | the mesh's nonce-specific opening keys |
+| [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax), [nip42-event.coax](../../../vendor/coax/coax/lib/nostr/nip42-event.coax) | `nip42_template`, `nip42_admit` | the AUTH event a client signs, and whether a relay admits it (chapter 38) |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax), [nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | `nip44_conversation_key_from_keys_checked`, `nip44_encrypt_checked`, `nip44_decrypt_checked` | the conversation key and NIP-44 v2 payloads (chapter 20) |
+| [event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax), [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events (Bitcoin chapter 24 and chapter 21) |
+| [beacon.coax](../../../vendor/psionic/psionic/lib/pylon/beacon.coax), [host.coax](../../../vendor/psionic/psionic/lib/pylon/host.coax) | `ph_beacon`, `ph_read_beacon`, `pb_fresh`, `pb_routable` | the kind 30200 beacon, written and read |
+| [decision.coax](../../../vendor/psionic/psionic/lib/pylon/decision.coax) | `pd_admit`, `pd_result`, `pd_status`, `pd_template` | whether a decrypted job is admitted, and the answer's body and template |
+| [queue.coax](../../../vendor/psionic/psionic/lib/pylon/queue.coax) | `pq_route` | what the running Pylon does with one event |
+| [run.coax](../../../vendor/psionic/psionic/lib/pylon/run.coax) | `py_event`, `py_seal`, `py_open_payload` | the Pylon program that wires the units above to a relay |
+| [opening.coax](../../../vendor/psionic/psionic/lib/mesh/opening.coax) | `mo_keys`, `mo_authenticate` | the mesh's nonce-specific opening keys |
 
 `beacon.coax`, `decision.coax`, `queue.coax`, `nip42.coax`, `nip44.coax` and
 `opening.coax` are `#authority` files. `run.coax` decides nothing itself.
@@ -228,7 +228,7 @@ that the signer or the content is real. A job that decrypted but breaks a
 rule gets a 27010 refusal when it is answerable (signer, request id and
 attempt known); otherwise it too is ignored.
 
-<!-- source: psionic/lib/pylon/queue.coax route -->
+<!-- source: vendor/psionic/psionic/lib/pylon/queue.coax route -->
 ```jai
 // What a received event gets. verified: its id and BIP-340 signature checked;
 // decrypted: NIP-44 opened its content; code, type and answerable are
@@ -301,12 +301,12 @@ from the OS.
 
 <!-- source: protocols/nostr/examples/pylon-mesh.coax example -->
 ```jai
-#load "../../../psionic/lib/pylon/host.coax";
-#load "../../../psionic/lib/pylon/queue.coax";
-#load "../../../psionic/lib/mesh/opening.coax";
-#load "../../../coax/lib/nostr/nip42-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "@psionic/pylon/host.coax";
+#load "@psionic/pylon/queue.coax";
+#load "@psionic/mesh/opening.coax";
+#load "@coax/nostr/nip42-event.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
 #import "Basic";
 
 // The clock is fixed at the time of decision.coax's fixtures
@@ -603,7 +603,7 @@ flip_signature :: (event: string, out: [] u8) -> string {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/pylon-mesh.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/pylon-mesh.coax --run-steps 250000000
 ```
 
 The output matches the values worked out by hand: the three keys, the
@@ -801,8 +801,8 @@ OTHERS :: [4] string.[
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/pylon-mesh.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/pylon-mesh.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/pylon-mesh.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/pylon-mesh.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 512 checks, including the loaded files' own checks, in
@@ -825,14 +825,14 @@ for this chapter, because the files did not change:
   and
   [2026-10-30-nip44-conversation-key.md](../../verification/2026-10-30-nip44-conversation-key.md).
 
-`coax test psionic/lib/pylon/run.coax` stops at the compiler's compile-time
+`coax test vendor/psionic/psionic/lib/pylon/run.coax` stops at the compiler's compile-time
 step limit before it runs a check. That is why the example loads the units
 `run.coax` wires together and not `run.coax` itself.
 
 ### Through the Coax relay
 
 The example runs without a relay. Psionic chapter 24's end-to-end harness,
-`psionic/tests/pylon/pylon_e2e.py`, runs the real program: it builds the
+`vendor/psionic/psionic/tests/pylon/pylon_e2e.py`, runs the real program: it builds the
 Coax relay and the Pylon with ASan and UBSan, starts the relay on
 `127.0.0.1`, an engine and the Pylon, which checks its engine against its
 reference set first (Psionic
@@ -909,4 +909,4 @@ Executor Network** across distinct physical devices:
 - [NIP-42](../../../protocols/nostr/nips/official/42.md)
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), ChaCha20 and
   Poly1305, for the check's ChaCha20.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

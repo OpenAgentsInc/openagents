@@ -50,7 +50,7 @@ OpenAgents Desktop) with `"local": true`, building a plan of one gateway
 - The base URL is `PSIONIC_BASE_URL`, or `http://127.0.0.1:8080`.
 - The model is `PSIONIC_MODEL`, or `local`.
 - The gateway is `gw_psionic` from
-  [coax/lib/gateway/psionic.coax](../../../coax/lib/gateway/psionic.coax): Chat
+  [vendor/coax/coax/lib/gateway/psionic.coax](../../../vendor/coax/coax/lib/gateway/psionic.coax): Chat
   Completions with no key. A local server makes no promise to hold a strict
   JSON schema, so the gateway carries `GW_NO_STRICT_SCHEMA` and Microcoder
   reads the action out of the reply's text.
@@ -120,7 +120,7 @@ ok   status of an unknown ID exits 6
 
 In addition to plain local or Pylon inference, `oa-worker` and OpenAgents
 Desktop run the live **hybrid executor** ([Psionic chapter 236](../../../vendor/psionic/books/psionic/ch236-a-frozen-exact-core-with-a-learned-interface.md),
-[`psionic/lib/executor-desktop.coax`](../../../psionic/lib/executor-desktop.coax),
+[`vendor/psionic/psionic/lib/executor-desktop.coax`](../../../vendor/psionic/psionic/lib/executor-desktop.coax),
 `coax-libs/agent/desktop/executor-store.coax` (retired in #14260)):
 the real 16.38 GB `Inkling-2-Mini` GGUF on Apple Silicon Metal 4 paired with a
 hot-swappable rank-8 LoRA routing adapter that invokes frozen compiled weight
@@ -130,7 +130,7 @@ hallucinations; [W3.1 verification record](../../verification/executor-w31-hybri
 
 ## Sources
 
-- `coax-libs/agent/runtime/oa-worker.coax`, `coax-libs/agent/workers/legacy/inky.coax`, `psionic/lib/executor-desktop.coax`.
+- `coax-libs/agent/runtime/oa-worker.coax`, `coax-libs/agent/workers/legacy/inky.coax`, `vendor/psionic/psionic/lib/executor-desktop.coax`.
 - `coax-libs/microcoder/keys.coax` (`mk_plan_local`), `coax-libs/agent/workers/legacy/mcworker.coax` (legacy CLI adapter),
   `coder/tui/tests/local_model.py`.
-- `coax/lib/gateway/psionic.coax`, `coax-libs/gateway/pylon.coax`.
+- `vendor/coax/coax/lib/gateway/psionic.coax`, `coax-libs/gateway/pylon.coax`.

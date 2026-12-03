@@ -5,7 +5,7 @@
 
 #load "run.coax";
 #load "../microcoder/keys.coax";
-#load "../../coax/lib/sys/args.coax";
+#load "@coax/sys/args.coax";
 
 RlmLive :: struct {
   plans: [RLM_SLOTS] GwPlan; pbufs: [RLM_SLOTS] GwPlanBuffers;

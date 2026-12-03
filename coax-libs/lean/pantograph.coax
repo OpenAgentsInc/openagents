@@ -5,7 +5,7 @@
 // deterministic best-first / MCTS frontier expansion without re-elaborating a Lean file.
 //
 //   coax/bin/coax test coax-libs/lean/pantograph.coax --library
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 PT_MAX_NODES :: 256;
 PT_NO_NODE :: -1;

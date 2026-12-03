@@ -38,7 +38,7 @@ complete bounded capture.
 | [project-fold.coax](../../../coax-libs/project/project-fold.coax) | `frame_head`, `read_frame` | A relay frame's envelope, and an `EVENT` frame read into the store |
 | [landing-fold.coax](../../../coax-libs/project/landing-fold.coax) | `lf_feed` | The homepage's gate: an event enters the store only with its verification bit, and any refusal fails the capture |
 | [project-live.coax](../../../coax-libs/project/project-live.coax) | `live_prepare` | A project page's catch-up: a complete candidate replaces the shown tables, an incomplete one doesn't |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Chapter 21's event check: the id recomputed and the BIP-340 signature verified |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Chapter 21's event check: the id recomputed and the BIP-340 signature verified |
 
 All of this existed before the chapter. The fold reads every tag through
 the typed readers of chapter 63 (`n34_project`, `n34_order`, `n34_repo`,
@@ -344,11 +344,11 @@ prints the state and three of the page's tables, and folds `coffee`. Then it
 reads the captured relay transcript `COAX_RELAY` (243 frames that
 `wss://relay.openagents.com` sent for project `coax` on 2026-10-28 at
 20:33 UTC, in
-[coax_relay.coax](../../../coax/lib/nostr/fixtures/coax_relay.coax)). It
+[coax_relay.coax](../../../vendor/coax/coax/lib/nostr/fixtures/coax_relay.coax)). It
 verifies every event's signature in Coax, folds `coax`, and compares its
 five tables with the ones `capture.ts` recorded from the TypeScript
 model's `fold()` and `tables.ts` over the same events
-([coax_relay_tables.coax](../../../coax/lib/nostr/fixtures/coax_relay_tables.coax)).
+([coax_relay_tables.coax](../../../vendor/coax/coax/lib/nostr/fixtures/coax_relay_tables.coax)).
 
 The events and their signatures are constants. The signer still uses
 `event_id` as a local name (in `schnorr_self_verify.coax`), so it can't
@@ -488,7 +488,7 @@ main :: () {
 Run it with a larger stack:
 
 ```shell
-(ulimit -s 32768 && coax/bin/coax run protocols/nostr/examples/projects.coax)
+(ulimit -s 32768 && vendor/coax/coax/bin/coax run protocols/nostr/examples/projects.coax)
 ```
 
 Its output, in debug and release builds alike
@@ -657,7 +657,7 @@ check_admit :: (s: [] Store, text: string) -> int {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/projects.coax --steps 4000000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/projects.coax --steps 4000000000
 ```
 
 The checks verify BIP-340 signatures in the interpreter, so they need a
@@ -718,4 +718,4 @@ was not run.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
 - Record:
   [2026-10-30-newland-coax-nostr.md](../../verification/2026-10-30-newland-coax-nostr.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

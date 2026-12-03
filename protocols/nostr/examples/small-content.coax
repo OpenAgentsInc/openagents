@@ -1,9 +1,9 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip35.coax";
-#load "../../../coax/lib/nostr/nip64.coax";
-#load "../../../coax/lib/nostr/nipcc.coax";
-#load "../../../coax/lib/nostr/nipf4.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip35.coax";
+#load "@coax/nostr/nip64.coax";
+#load "@coax/nostr/nipcc.coax";
+#load "@coax/nostr/nipf4.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 TORRENT :: [10] string.["ok", "event", "kind", "missing x", "bad hash", "bad file size", "empty value", "bad i prefix", "limit", "repeated x"];

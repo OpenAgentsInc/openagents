@@ -10,10 +10,10 @@
 // back by aj_prepare to the same bytes; it prints how many frames and of which kinds.
 #import "Basic";
 #load "journal.coax";
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 JP_FILE :: 1048576;
 JP_FRAME :: AJ_OVERHEAD + AJ_PAYLOAD;

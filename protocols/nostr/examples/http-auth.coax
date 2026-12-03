@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/base64.coax";
 #load "../../../coax-libs/cloud/nip98.coax";
 #import "Basic";
 

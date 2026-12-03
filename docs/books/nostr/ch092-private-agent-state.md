@@ -43,10 +43,10 @@ metrics are not built yet; see [What is not built](#what-is-not-built).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nipae.coax](../../../coax/lib/nostr/nipae.coax) | `ae_seal(slug, body, agent, owner_x, nonce, aux, created_at, w, out)` | Checks a body as a reader will, encrypts it under K_c and signs a kind 30174 |
-| [nipae.coax](../../../coax/lib/nostr/nipae.coax) | `ae_open(text, secret, agent_x, owner_x, as_owner, w, a)` | NIP-AE's five validity rules, in order, for the agent or the owner |
-| [nipae.coax](../../../coax/lib/nostr/nipae.coax) | `ae_head(records, d)`, `ae_accept(held, next)` | Head selection, and the same rule as a rollback refusal |
-| [nipae.coax](../../../coax/lib/nostr/nipae.coax) | `ae_write_at(now, head)` | The next `created_at`, or a conflict |
+| [nipae.coax](../../../vendor/coax/coax/lib/nostr/nipae.coax) | `ae_seal(slug, body, agent, owner_x, nonce, aux, created_at, w, out)` | Checks a body as a reader will, encrypts it under K_c and signs a kind 30174 |
+| [nipae.coax](../../../vendor/coax/coax/lib/nostr/nipae.coax) | `ae_open(text, secret, agent_x, owner_x, as_owner, w, a)` | NIP-AE's five validity rules, in order, for the agent or the owner |
+| [nipae.coax](../../../vendor/coax/coax/lib/nostr/nipae.coax) | `ae_head(records, d)`, `ae_accept(held, next)` | Head selection, and the same rule as a rollback refusal |
+| [nipae.coax](../../../vendor/coax/coax/lib/nostr/nipae.coax) | `ae_write_at(now, head)` | The next `created_at`, or a conflict |
 | [nipao.coax](../../../protocols/nostr/relay/nipao.coax) | `ao_admit(text, pairs, now, scratch)` | The relay's check of one observer frame |
 | [nipao.coax](../../../protocols/nostr/relay/nipao.coax) | `ps_route(text, pairs, now, scratch, snapshot)` | The relay's entry for private agent state: memory only, refused, or stored |
 | [nipao.coax](../../../protocols/nostr/relay/nipao.coax) | `ps_log(route, out)` | The audit line, which never names a frame |
@@ -83,7 +83,7 @@ when the agent signed it.
 
 Every procedure returns one of these codes:
 
-<!-- source: coax/lib/nostr/nipae.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax codes -->
 ```jai
 AE_OK :: cast(u32)0;
 AE_INPUT :: cast(u32)1;     // a key, nonce, aux or work view is refused, or the body is over 65,535 bytes
@@ -115,7 +115,7 @@ and `d`) and a private part (the slug, the type and the value). The
 private part is copied into the caller's arena; the decrypted body and
 K_c stay in the `AeWork`, which every call clears before it returns:
 
-<!-- source: coax/lib/nostr/nipae.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax record -->
 ```jai
 AeText :: struct {buf:[]u8;at:int;}
 // The private workspace: K_c and every decrypted byte live here, and seal
@@ -144,7 +144,7 @@ NIP-AE gives the grammar:
 with at most 255 bytes in all. Each segment starts with a lowercase
 letter or digit and runs at most 64 characters:
 
-<!-- source: coax/lib/nostr/nipae.coax slug -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax slug -->
 ```jai
 // "core", or ^mem/[a-z0-9][a-z0-9_-]{0,63}(/[a-z0-9][a-z0-9_-]{0,63})*$
 // in at most 255 bytes.
@@ -169,7 +169,7 @@ The slug never appears on the wire. The `d` tag is derived from it:
 d = lower_hex(HMAC-SHA256(K_c, utf8("agent-memory/v1/d-tag") || 0x00 || utf8(slug)))
 ```
 
-<!-- source: coax/lib/nostr/nipae.coax derive -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax derive -->
 ```jai
 // d = lower_hex(HMAC-SHA256(K_c, "agent-memory/v1/d-tag" || 0x00 || slug)),
 // written as 64 characters to out. The slug must already be valid (at most
@@ -223,7 +223,7 @@ that order, after the NIP-01 id check:
 
 The tag reader:
 
-<!-- source: coax/lib/nostr/nipae.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax tags -->
 ```jai
 // Exactly one ["d", <64 hex>] (copied to d) and exactly one ["p", owner];
 // any other tag (alt, say) is ignored. Names and p are compared as JSON
@@ -251,7 +251,7 @@ ae_tags :: (tags:string,owner_hex:string,d:[]u8)->bool #effects(all) {
 
 The body reader, which does rules 3 to 5:
 
-<!-- source: coax/lib/nostr/nipae.coax body -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax body -->
 ```jai
 // One decrypted body: one JSON object with no repeated member name; its
 // slug a string in the grammar that derives d under ck; then its shape.
@@ -296,7 +296,7 @@ ae_body :: (body:string,ck:[]u8,d:string,a:[]AeText)->AeBody #effects(all) {
 
 And the whole open:
 
-<!-- source: coax/lib/nostr/nipae.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax open -->
 ```jai
 ae_done :: (r:AeRecord,error:u32,w:[]AeWork)->AeRecord #effects(all) {ae_clear(w);out:=r;out.error=error;return out;}
 // Opens one kind 30174 for the pair (agent_x, owner_x). The reader is the
@@ -338,7 +338,7 @@ agent's role, derives another key, and the open stops at `decrypt`.
 agent never publishes a record its owner would refuse. A body over 65,535
 bytes (NIP-44's plaintext limit) refuses as `input`:
 
-<!-- source: coax/lib/nostr/nipae.coax seal -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax seal -->
 ```jai
 // Seals body at slug from the agent to owner_x and signs it at created_at
 // (from ae_write_at). nonce and aux are 32 fresh random bytes each from the
@@ -393,7 +393,7 @@ head is clock-poisoned, and NIP-AE says to report a conflict instead of
 publishing. It leaves the threshold to the implementation; this code uses
 600 seconds:
 
-<!-- source: coax/lib/nostr/nipae.coax head -->
+<!-- source: vendor/coax/coax/lib/nostr/nipae.coax head -->
 ```jai
 // Equal-length lowercase hex compares as bytes.
 ae_lower_id :: (a:string,b:string)->bool #effects(all) {
@@ -769,7 +769,7 @@ canary:
 runs the worked examples at fixed clocks. The engrams are sealed and
 signed by Coax; the frames and the refused engrams were signed by an
 independent NIP-44 and BIP-340 in Python
-([private_state_vectors.py](../../../coax/tests/nostr/private_state_vectors.py)).
+([private_state_vectors.py](../../../vendor/coax/coax/tests/nostr/private_state_vectors.py)).
 
 The agent's write and the reader's open:
 
@@ -870,7 +870,7 @@ And the canary:
 ```
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/private-agent-state.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/private-agent-state.coax --run-steps 250000000
 ```
 
 The transcript, [private-agent-state.out](../../../protocols/nostr/fixtures/private-agent-state.out):
@@ -943,10 +943,10 @@ which loads the example:
   code: K_c, the three `d` tags, Event 1 and Event 3's ids and
   signatures, and Event 1's content. The example's two writes must contain them
   byte for byte. Before it writes any vector,
-  [private_state_vectors.py](../../../coax/tests/nostr/private_state_vectors.py)
+  [private_state_vectors.py](../../../vendor/coax/coax/tests/nostr/private_state_vectors.py)
   reproduces all four NIP-AE events (content, `sha256(content)`, id and
   signature) with
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1, ChaCha20 and BIP-340 and `hashlib`'s HMAC, and stops
   if any differs. NIP-AE's vectors are correct: all four match.
 - The canary engram's id as the Python reference signs it.
@@ -1006,7 +1006,7 @@ NIP_AO_WIRE :: "{\"id\":\"a1b2c3d4...\",\"kind\":24200,\"pubkey\":\"agent_pubkey
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/private-agent-state.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/private-agent-state.coax --run-steps 250000000
 ```
 
 `coax test` runs 469 checks, including the loaded files' own checks; all pass.
@@ -1031,13 +1031,13 @@ admitted or refused, changes one byte of the snapshot, that the audit
 line never names a frame, and every client refusal and payload field.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipae.coax --library --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nipae.coax --root-only --library --run-steps 250000000
-coax/bin/coax test protocols/nostr/relay/nipao.coax --library --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/relay/nipao.coax --root-only --library --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipae.coax --library --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipae.coax --root-only --library --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/relay/nipao.coax --library --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/relay/nipao.coax --root-only --library --run-steps 250000000
 ```
 
-On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 429 for `nipae.coax`, 353 for `nipao.coax`), and root-only `coax mutate`, run in four shards each, killed every mutant: 389 of 389 in `nipae.coax` and 318 of 318 in `nipao.coax`. None survived and none is marked equivalent. Earlier runs left survivors where a decision could not be observed: an overflow branch whose result equals an empty value's (tag values are now compared as JSON strings, not unescaped into a fixed buffer), initial values that every path overwrites, a type code no test could tell from another, a JSON policy whose larger limit only a body over 65,536 bytes shows, key-length checks that the conversation key repeats, and an author loop whose first byte was never the only difference. The code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `coax/tests/nostr/nipae_fixtures.coax` and `nipao_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The compiler was the cached release build `~/.cache/coax-release/bcefdc7f…`, not rebuilt in the worktree. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
+On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 429 for `nipae.coax`, 353 for `nipao.coax`), and root-only `coax mutate`, run in four shards each, killed every mutant: 389 of 389 in `nipae.coax` and 318 of 318 in `nipao.coax`. None survived and none is marked equivalent. Earlier runs left survivors where a decision could not be observed: an overflow branch whose result equals an empty value's (tag values are now compared as JSON strings, not unescaped into a fixed buffer), initial values that every path overwrites, a type code no test could tell from another, a JSON policy whose larger limit only a body over 65,536 bytes shows, key-length checks that the conversation key repeats, and an author loop whose first byte was never the only difference. The code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `vendor/coax/coax/tests/nostr/nipae_fixtures.coax` and `nipao_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The compiler was the cached release build `~/.cache/coax-release/bcefdc7f…`, not rebuilt in the worktree. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
 
 ## Summary
 
@@ -1069,4 +1069,4 @@ On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' che
 - [Block NIP-AO](../../../protocols/nostr/nips/block/NIP-AO.md)
 - [Block NIP-AM](../../../protocols/nostr/nips/block/NIP-AM.md)
 - [Block NIP-PMA](../../../protocols/nostr/nips/block/NIP-PMA.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

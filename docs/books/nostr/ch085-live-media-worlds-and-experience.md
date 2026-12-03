@@ -30,23 +30,23 @@ is described, not built.
 
 ## Where the code is
 
-- [coax/lib/nostr/nipmv.coax](../../../coax/lib/nostr/nipmv.coax):
+- [vendor/coax/coax/lib/nostr/nipmv.coax](../../../vendor/coax/coax/lib/nostr/nipmv.coax):
   `mv_world_read`, `mv_frame_read`, `mv_state_read`, `mv_order`,
   `mv_online`, `mv_cell` and `mv_object_id`. It is `#authority`: it
   decides which poses a receiver admits.
-- [coax/lib/nostr/xp_ledger.coax](../../../coax/lib/nostr/xp_ledger.coax):
+- [vendor/coax/coax/lib/nostr/xp_ledger.coax](../../../vendor/coax/coax/lib/nostr/xp_ledger.coax):
   `xp_quest_read`, `xp_award_read`, `xp_revocation_read` and `xp_ledger`.
   It is `#authority`: it decides who is credited. It reuses `xk_tags` and
-  `xk_hex64` from [xp_keys.coax](../../../coax/lib/nostr/xp_keys.coax), which
+  `xk_hex64` from [xp_keys.coax](../../../vendor/coax/coax/lib/nostr/xp_keys.coax), which
   reads the trainer profiles and key links.
 - Both read tags with `nt_tag` from
-  [nip34.coax](../../../coax/lib/nostr/nip34.coax) and JSON with
-  [json.coax](../../../coax/lib/nostr/json.coax). `nipmv.coax` reads
-  coordinates with [json-f64.coax](../../../coax/lib/nostr/json-f64.coax) and
-  hashes with [sha256.coax](../../../coax/lib/crypto/sha256.coax).
+  [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) and JSON with
+  [json.coax](../../../vendor/coax/coax/lib/nostr/json.coax). `nipmv.coax` reads
+  coordinates with [json-f64.coax](../../../vendor/coax/coax/lib/nostr/json-f64.coax) and
+  hashes with [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax).
 - The example, [protocols/nostr/examples/worlds-and-xp.coax](../../../protocols/nostr/examples/worlds-and-xp.coax),
   its checks, and the vectors
-  [coax/tests/nostr/xp_mv_vectors.py](../../../coax/tests/nostr/xp_mv_vectors.py)
+  [vendor/coax/coax/tests/nostr/xp_mv_vectors.py](../../../vendor/coax/coax/tests/nostr/xp_mv_vectors.py)
   writes.
 
 The Metaverse realms in `metaverse/` simulate and draw worlds (`player.coax`,
@@ -118,7 +118,7 @@ can draw. Every coordinate is also held to `|x| < 10^9` meters before use,
 this reader's own bound, since NIP-MV requires receivers to validate every
 number.
 
-<!-- source: coax/lib/nostr/nipmv.coax entry -->
+<!-- source: vendor/coax/coax/lib/nostr/nipmv.coax entry -->
 ```jai
 // One entry, its opening brace just read.
 MvEntry :: struct {code:MvCode;pose:MvPose;}
@@ -178,7 +178,7 @@ A receiver treats an entity as offline when no frame has arrived for about
 as an argument, so the same frames and the same clock always give the same
 answer.
 
-<!-- source: coax/lib/nostr/nipmv.coax order -->
+<!-- source: vendor/coax/coax/lib/nostr/nipmv.coax order -->
 ```jai
 mv_order :: (seen:[]MvSeen,count:int,pubkey:string,s:string,n:int,ms:int)->MvOrder #effects(all) {
   for i:0..<count {
@@ -266,13 +266,13 @@ takes the rule's verdict per award as `ruled` from the caller and counts
 nothing whose rule wasn't run and passed.
 
 Each credit keeps its own copy of the awardee's key, a `Kept(8)` of up to
-64 bytes ([`coax/lib/kept.coax`](../../../coax/lib/kept.coax)). A string only
+64 bytes ([`vendor/coax/coax/lib/kept.coax`](../../../vendor/coax/coax/lib/kept.coax)). A string only
 borrows the caller's bytes. Without the copy, a
 caller that reuses the buffer holding the keys would move each credit's XP
 to whatever key the buffer held next. An award that names a longer key is
 not counted.
 
-<!-- source: coax/lib/nostr/xp_ledger.coax ledger -->
+<!-- source: vendor/coax/coax/lib/nostr/xp_ledger.coax ledger -->
 ```jai
 xp_trusted :: (trusted:[]string,key:string)->bool #effects(all) {for k:trusted {if k==key {return true;}}return false;}
 // Whether key is 30193:<referee>:<address>.
@@ -409,7 +409,7 @@ runner key 4) is accepted at 1790500000, inside the season, with key
 
 [protocols/nostr/examples/worlds-and-xp.coax](../../../protocols/nostr/examples/worlds-and-xp.coax) runs
 the worked example on the events
-[coax/tests/nostr/xp_mv_vectors.py](../../../coax/tests/nostr/xp_mv_vectors.py)
+[vendor/coax/coax/tests/nostr/xp_mv_vectors.py](../../../vendor/coax/coax/tests/nostr/xp_mv_vectors.py)
 wrote.
 
 <!-- source: protocols/nostr/examples/worlds-and-xp.coax example -->
@@ -419,8 +419,8 @@ wrote.
 // quest's awards, one revoked, folded into a ledger. Keys are the x-only
 // public keys of the scalars 1, 2, 4 and 7: TEST ONLY. Every event text and
 // id comes from coax/tests/nostr/xp_mv_vectors.py.
-#load "../../../coax/lib/nostr/nipmv.coax";
-#load "../../../coax/lib/nostr/xp_ledger.coax";
+#load "@coax/nostr/nipmv.coax";
+#load "@coax/nostr/xp_ledger.coax";
 #import "Basic";
 
 MV_WORDS :: [24]string.["admitted","another kind","tags","address","not this world","malformed","version",
@@ -494,7 +494,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/worlds-and-xp.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/worlds-and-xp.coax
 ```
 
 Its output, in debug and release builds alike
@@ -599,7 +599,7 @@ a key that isn't the award's referee refused.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/worlds-and-xp.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/worlds-and-xp.coax
 ```
 
 `coax test` runs 234 checks, including the loaded files' own checks; all
@@ -617,7 +617,7 @@ be compared or found wrong.
 To regenerate the vectors:
 
 ```shell
-python3 coax/tests/nostr/xp_mv_vectors.py > coax/tests/nostr/xp_mv_vectors.coax
+python3 vendor/coax/coax/tests/nostr/xp_mv_vectors.py > vendor/coax/coax/tests/nostr/xp_mv_vectors.coax
 ```
 
 ### The library's own checks
@@ -635,10 +635,10 @@ no quest, rewritten, key, season edges, XP table, rule not run, conflicts
 and sums across awards.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipmv.coax
-coax/bin/coax mutate coax/lib/nostr/nipmv.coax --root-only
-coax/bin/coax test coax/lib/nostr/xp_ledger.coax
-coax/bin/coax mutate coax/lib/nostr/xp_ledger.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipmv.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipmv.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/xp_ledger.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/xp_ledger.coax --root-only
 ```
 
 On 2026-11-01, `nipmv.coax` passed 92 checks (with its loaded files') and
@@ -682,4 +682,4 @@ moved to the standard library's `Kept(8)` (#12696), `xp_ledger.coax` passed
 - [OpenAgents NIP-LIVE](../../../protocols/nostr/nips/openagents/NIP-LIVE.md)
 - [OpenAgents NIP-MV](../../../protocols/nostr/nips/openagents/NIP-MV.md)
 - [OpenAgents NIP-XP](../../../protocols/nostr/nips/openagents/NIP-XP.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

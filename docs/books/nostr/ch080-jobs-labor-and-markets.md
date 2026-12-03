@@ -41,31 +41,31 @@ record encodings are described here and not built; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [result.coax](../../../coax/lib/nostr/cj/result.coax) | `cj_answer(request, response)` | Whether a verified CJ response answers a verified request |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_rfq(m, o, signer, price_limit, response_due_at, retain_until, now)` | The buyer's request for quotes against an offering |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_quote(m, q, t, signer, now)` | The provider's quote with its exact terms |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_order(m, q, signer, quote_id, terms_digest, order_id, now)` | The buyer's order of one quote: the award |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_ack(m, q, signer, confirm, now)` | The provider's confirmation or refusal |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_submit(m, q, signer, now)` | LAB submission zero from the worker |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_verify(m, q, signer, verdict)` | The reviewer's verdict |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_accept(m, q, signer, received_at, now)` | The buyer's acceptance with its delivery receipt |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_instruct(m, q, signer, obligation, amount_msat, invoice, payment_hash, expires_at, now)` | The provider's payment instruction |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_attempt(m, q, signer, n, fee_limit_msat, now)` | The buyer's payment attempt, persisted before the wallet call |
-| [order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_result(m, signer, p)` | The buyer's wallet observation of that attempt |
+| [result.coax](../../../vendor/coax/coax/lib/nostr/cj/result.coax) | `cj_answer(request, response)` | Whether a verified CJ response answers a verified request |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_rfq(m, o, signer, price_limit, response_due_at, retain_until, now)` | The buyer's request for quotes against an offering |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_quote(m, q, t, signer, now)` | The provider's quote with its exact terms |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_order(m, q, signer, quote_id, terms_digest, order_id, now)` | The buyer's order of one quote: the award |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_ack(m, q, signer, confirm, now)` | The provider's confirmation or refusal |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_submit(m, q, signer, now)` | LAB submission zero from the worker |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_verify(m, q, signer, verdict)` | The reviewer's verdict |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_accept(m, q, signer, received_at, now)` | The buyer's acceptance with its delivery receipt |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_instruct(m, q, signer, obligation, amount_msat, invoice, payment_hash, expires_at, now)` | The provider's payment instruction |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_attempt(m, q, signer, n, fee_limit_msat, now)` | The buyer's payment attempt, persisted before the wallet call |
+| [order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_result(m, signer, p)` | The buyer's wallet observation of that attempt |
 
 Both files are new with this chapter, and both are `#authority` files:
 `result.coax` decides who may answer a job and `order.coax` decides money.
 Their checks came first, and `coax mutate --root-only` kills every mutant.
 `result.coax` reuses `tags.coax`'s `nostr_tag` to read `p` and `e` tags.
 `order.coax` reuses two procedures from chapter 86's
-[settle.coax](../../../coax/lib/x402/settle.coax): `x402_bolt11_msat`, which
+[settle.coax](../../../vendor/coax/coax/lib/x402/settle.coax): `x402_bolt11_msat`, which
 reads the amount in an invoice's human-readable part, and
 `x402_preimage_matches`, which compares SHA-256 of a preimage with a payment
 hash. The checks' helpers live in
-[mkt_order_fixtures.coax](../../../coax/tests/nostr/mkt_order_fixtures.coax),
+[mkt_order_fixtures.coax](../../../vendor/coax/coax/tests/nostr/mkt_order_fixtures.coax),
 so that mutation changes the library and not the checks. The CJ events in
 the checks and the example come from
-[cj_result_vectors.py](../../../coax/tests/nostr/cj_result_vectors.py), which
+[cj_result_vectors.py](../../../vendor/coax/coax/tests/nostr/cj_result_vectors.py), which
 signs and encrypts them without any Coax code.
 
 ## Three NIPs, three owners
@@ -123,7 +123,7 @@ reinterpret it:
 | Decision | 25910 | 26910 | 27010 |
 | Execution | 25920 | 26920 | 27020 |
 
-<!-- source: coax/lib/nostr/cj/result.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/cj/result.coax codes -->
 ```jai
 CJ_OK :: 0;        // the response answers the request
 CJ_EVENT :: 1;     // an event that did not verify (id or signature)
@@ -140,7 +140,7 @@ CJ_REQUEST_KIND :: 25900; CJ_RESULT_KIND :: 26900; CJ_FEEDBACK_KIND :: 27000;
 
 `cj_family` maps a kind to its family for one role:
 
-<!-- source: coax/lib/nostr/cj/result.coax family -->
+<!-- source: vendor/coax/coax/lib/nostr/cj/result.coax family -->
 ```jai
 // The family of a kind of the given role (request 25900, result 26900 or
 // feedback 27000 as base): 0 conversation, 1 decision, 2 execution, -1 none.
@@ -155,7 +155,7 @@ cj_family :: (kind:int,base:int)->int #effects(all) {
 malformed one, such as a `p` that is not 64 lowercase hex digits, makes
 the whole reading fail:
 
-<!-- source: coax/lib/nostr/cj/result.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/cj/result.coax tags -->
 ```jai
 // The event's p and e tags: np and ne count them, p and e hold the last of
 // each, and a malformed one makes ok false. Other tags are not read.
@@ -180,7 +180,7 @@ cj_same :: (a:[32]u8,b:[32]u8)->bool #effects(all) {for i:0..<32 {if a[i]!=b[i] 
 before the caller and request checks, so a response from another key
 refuses as `CJ_SIGNER` whatever its tags say:
 
-<!-- source: coax/lib/nostr/cj/result.coax answer -->
+<!-- source: vendor/coax/coax/lib/nostr/cj/result.coax answer -->
 ```jai
 // Whether response answers request: CJ_OK or the first refusal, in this order.
 cj_answer :: (request:NostrEvent,response:NostrEvent)->int #effects(all) {
@@ -215,7 +215,7 @@ market ID. `order.coax` keeps it in one record. Each step takes the
 verified signer of the record's envelope and the host's own receipt time,
 and changes the record only when it returns `MKT_OK`.
 
-<!-- source: coax/lib/nostr/mkt/order.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax codes -->
 ```jai
 MKT_OK :: 0;
 MKT_MALFORMED :: 1;            // bad deadlines, amounts or fields
@@ -240,7 +240,7 @@ MKT_LATE :: 19;                // delivery received after delivery_due_at
 MKT_UNVERIFIED :: 20;          // the reviewer's verdict is not passed
 ```
 
-<!-- source: coax/lib/nostr/mkt/order.coax states -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax states -->
 ```jai
 MKT_OPEN :: 0; MKT_ASKED :: 1; MKT_ORDERED :: 2; MKT_CONFIRMED :: 3;   // negotiation
 MKT_FREE :: 1; MKT_LIGHTNING :: 2;               // payment profiles, as bits
@@ -250,7 +250,7 @@ MKT_NONE :: 0; MKT_PAY_PENDING :: 1; MKT_PAY_UNKNOWN :: 2; MKT_PAY_FAILED :: 3; 
 MKT_RAIL_LIGHTNING :: 0; MKT_RAIL_ONCHAIN :: 1; MKT_RAIL_ZAP :: 2;   // any other value is another rail
 ```
 
-<!-- source: coax/lib/nostr/mkt/order.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax record -->
 ```jai
 // The market keeps its own copy of every string it stores. A string
 // argument only borrows the caller's bytes, and a caller may read the next
@@ -282,7 +282,7 @@ MktProof :: struct {rail:int;state:int;amount_msat:int;preimage:string;}
 
 Every string the market keeps is a `Kept(9)`, the market's own copy of up
 to 72 bytes, from the standard library's owned text
-([`coax/lib/kept.coax`](../../../coax/lib/kept.coax)). A quote's terms are
+([`vendor/coax/coax/lib/kept.coax`](../../../vendor/coax/coax/lib/kept.coax)). A quote's terms are
 built with `kept72`, and the steps copy the order ID, the obligation and the
 payment hash when they store them. A string argument only borrows the
 caller's bytes. Without the copy, a caller that reads each record into one
@@ -330,7 +330,7 @@ The four negotiation steps:
    order in the negotiation. A refusal opens the negotiation for another
    order and leaves the refused quote used.
 
-<!-- source: coax/lib/nostr/mkt/order.coax negotiate -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax negotiate -->
 ```jai
 mkt_bit :: (x:int)->bool #effects(all) {return x==1 || x==2 || x==4;}
 
@@ -409,7 +409,7 @@ review that accepts. A submission from any other key refuses as
 `not_admitted`, the provider's included: the provider is a commercial role,
 and the worker is the execution role.
 
-<!-- source: coax/lib/nostr/mkt/order.coax deliver -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax deliver -->
 ```jai
 // Submission zero from the worker the confirmed terms name; any other key
 // refuses, the provider's included.
@@ -463,7 +463,7 @@ The payee (the provider, for an earned price) issues a payment instruction
 with a BOLT11 invoice. The payer (the buyer) records each attempt before it
 calls its wallet, then records what the wallet observed.
 
-<!-- source: coax/lib/nostr/mkt/order.coax settle -->
+<!-- source: vendor/coax/coax/lib/nostr/mkt/order.coax settle -->
 ```jai
 // The provider's payment instruction for the earned price.
 mkt_instruct :: (m:[]MktMarket,q:[]MktTerms,signer:string,obligation:string,amount_msat:int,invoice:string,payment_hash:string,expires_at:int,now:int)->int #effects(all) {
@@ -642,8 +642,8 @@ refusing before `cj_answer` reads any tag.
 // the worker key 3, the reviewer key 4; key 7 belongs to none of them. Keys
 // are the x-only public keys of those scalars: TEST ONLY. The CJ events were
 // signed and encrypted by coax/tests/nostr/cj_result_vectors.py.
-#load "../../../coax/lib/nostr/cj/result.coax";
-#load "../../../coax/lib/nostr/mkt/order.coax";
+#load "@coax/nostr/cj/result.coax";
+#load "@coax/nostr/mkt/order.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -749,7 +749,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/labor-market.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/labor-market.coax
 ```
 
 Its output, in debug and release builds alike
@@ -817,7 +817,7 @@ which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
 - The event ids from
-  [cj_result_vectors.py](../../../coax/tests/nostr/cj_result_vectors.py),
+  [cj_result_vectors.py](../../../vendor/coax/coax/tests/nostr/cj_result_vectors.py),
   which computes NIP-01 ids with Python's `json.dumps` and `hashlib`, signs
   with the integer BIP-340 of `nip59_reference.py` and encrypts with its
   NIP-44 v2. Coax recomputes all seven ids. The example verifies all seven
@@ -897,7 +897,7 @@ lm_read :: (text:string)->NostrEvent {scratch:[4096]u8;e:=nostr_event_read(text,
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/labor-market.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/labor-market.coax
 ```
 
 `coax test` runs 233 checks, including the loaded files' own checks; all
@@ -906,7 +906,7 @@ pass.
 To regenerate the vectors:
 
 ```shell
-python3 coax/tests/nostr/cj_result_vectors.py > coax/tests/nostr/cj_result_vectors.coax
+python3 vendor/coax/coax/tests/nostr/cj_result_vectors.py > vendor/coax/coax/tests/nostr/cj_result_vectors.coax
 ```
 
 ### The library's own checks
@@ -931,10 +931,10 @@ obligation and payment hash stay the same, and the preimage still checks
 against the payment hash the provider sent.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/cj/result.coax --library
-coax/bin/coax mutate coax/lib/nostr/cj/result.coax --root-only
-coax/bin/coax test coax/lib/nostr/mkt/order.coax --library
-coax/bin/coax mutate coax/lib/nostr/mkt/order.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/cj/result.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/cj/result.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/mkt/order.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/mkt/order.coax --root-only
 ```
 
 On 2026-11-01, `result.coax` passed its checks (204 with `tags.coax`,
@@ -979,4 +979,4 @@ runs were not done.
 - [OpenAgents NIP-MKT](../../../protocols/nostr/nips/openagents/NIP-MKT.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
 - [BOLT 11, invoice protocol for Lightning payments](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

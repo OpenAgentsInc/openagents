@@ -17,10 +17,10 @@
 //
 // Moved from coder/tui/coder.coax and session.coax without a change in behaviour.
 
-#load "../../../coax/lib/claude/fields.coax";
+#load "@coax/claude/fields.coax";
 #load "log.coax";                      // the session log's reader
-#load "../../../coax/lib/claude/transport.coax";       // cl_getenv
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/claude/transport.coax";       // cl_getenv
+#load "@coax/sys/fs.coax";
 #load "../../tui/tui.coax";              // tui_fit: each carried text is cut at a display width
 
 SF_FORK_TURN :: 4000;     // display columns of each earlier message and reply a fork carries

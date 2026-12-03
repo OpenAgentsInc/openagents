@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/crypto/bytes.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/crypto/bytes.coax";
+#load "@coax/nostr/hex.coax";
+#load "@coax/nostr/base64.coax";
 #import "Basic";
 
 // Nostr IDs, public keys and signatures are lowercase hex of a fixed size.

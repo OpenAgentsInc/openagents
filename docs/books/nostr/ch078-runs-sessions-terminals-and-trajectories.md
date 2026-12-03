@@ -43,13 +43,13 @@ retention and the event kinds are described and not built; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [journal.coax](../../../coax/lib/nostr/run/journal.coax) | `run_record_write(r, out)` | Writes a record's JSON in NIP-RUN field order |
-| [journal.coax](../../../coax/lib/nostr/run/journal.coax) | `run_digest(r, work, out)` | The record's `sha256:` Digest |
-| [journal.coax](../../../coax/lib/nostr/run/journal.coax) | `run_replay(records, first, subjects, work)` | Replays a journal from any arrival order to its head, or to the first fault |
-| [journal.coax](../../../coax/lib/nostr/run/journal.coax) | `run_head_check(h, seq, digest, generation)` | Compares a `30186` head hint with the replayed head |
-| [chunks.coax](../../../coax/lib/nostr/atif/chunks.coax) | `atif_check(m, entries, chunks, missing)` | Checks a trajectory's chunks against its manifest and artifact |
-| [frames.coax](../../../coax/lib/nostr/term/frames.coax) | `term_apply(c, f)` | Applies one terminal frame to a client's state |
-| [frames.coax](../../../coax/lib/nostr/term/frames.coax) | `term_order(frames)` | Sorts retained frames into the order they apply in |
+| [journal.coax](../../../vendor/coax/coax/lib/nostr/run/journal.coax) | `run_record_write(r, out)` | Writes a record's JSON in NIP-RUN field order |
+| [journal.coax](../../../vendor/coax/coax/lib/nostr/run/journal.coax) | `run_digest(r, work, out)` | The record's `sha256:` Digest |
+| [journal.coax](../../../vendor/coax/coax/lib/nostr/run/journal.coax) | `run_replay(records, first, subjects, work)` | Replays a journal from any arrival order to its head, or to the first fault |
+| [journal.coax](../../../vendor/coax/coax/lib/nostr/run/journal.coax) | `run_head_check(h, seq, digest, generation)` | Compares a `30186` head hint with the replayed head |
+| [chunks.coax](../../../vendor/coax/coax/lib/nostr/atif/chunks.coax) | `atif_check(m, entries, chunks, missing)` | Checks a trajectory's chunks against its manifest and artifact |
+| [frames.coax](../../../vendor/coax/coax/lib/nostr/term/frames.coax) | `term_apply(c, f)` | Applies one terminal frame to a client's state |
+| [frames.coax](../../../vendor/coax/coax/lib/nostr/term/frames.coax) | `term_order(frames)` | Sorts retained frames into the order they apply in |
 
 All three files are new with this chapter. `journal.coax` decides which
 records are the run's authoritative history and who may append to it, so
@@ -87,7 +87,7 @@ recipient, with a random 64-hex mailbox `h` tag and `t: oa:run:v1`. Kind
 record holds `run`, `seq`, `previous`, `controller`, `generation`, `type`,
 `subject`, `time` and `data`. The record in `journal.coax`:
 
-<!-- source: coax/lib/nostr/run/journal.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax record -->
 ```jai
 // One record. previous "" is null; step "" and iteration -1 are null;
 // attempt 0 is null (run-level). For a handoff, data is written from next
@@ -109,7 +109,7 @@ the example dates its records backwards and replay never reads `time`.
 
 The codes replay reports, and the ten record types:
 
-<!-- source: coax/lib/nostr/run/journal.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax codes -->
 ```jai
 RN_OK :: cast(u32)0;
 RN_GAP :: cast(u32)1;           // a missing sequence below one that exists: incomplete
@@ -138,7 +138,7 @@ The Digest is SHA-256 of the UTF-8 schema identifier
 field order; `run_digest` canonicalizes it and hashes the schema line and
 the JCS bytes together:
 
-<!-- source: coax/lib/nostr/run/journal.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax write -->
 ```jai
 // Writes the record's JSON in NIP-RUN field order; -1 when out is too small.
 run_record_write :: (r:RunRecord,out:[]u8)->int #effects(all) {
@@ -163,7 +163,7 @@ run_record_write :: (r:RunRecord,out:[]u8)->int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/run/journal.coax digest -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax digest -->
 ```jai
 // The record's Digest into out (71 bytes). work holds the record's JSON,
 // then the schema line and the JCS form: twice the JSON plus 25 bytes.
@@ -206,7 +206,7 @@ applies them by sequence, starting at 0, and at each sequence:
    generation. An older generation is `stale`.
 6. Applies the state machine.
 
-<!-- source: coax/lib/nostr/run/journal.coax replay -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax replay -->
 ```jai
 // Replays records (any order, duplicates allowed) from seq 0. first is the
 // controller the caller admitted for the created record. subjects is the
@@ -290,7 +290,7 @@ Nothing applies after `settled`. A run may settle with unknown outcomes
 outstanding; the head counts them in `unknowns`, and such a run cannot
 report verified success.
 
-<!-- source: coax/lib/nostr/run/journal.coax transition -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax transition -->
 ```jai
 // The state machine for one record, after its chain and signer checked.
 // admitted[0] is whether the run was admitted.
@@ -347,7 +347,7 @@ A `30186` head names `{run, seq, digest, generation, ...}`. It is a
 retrieval hint, not the journal. `run_head_check` compares it with the
 replayed head:
 
-<!-- source: coax/lib/nostr/run/journal.coax head -->
+<!-- source: vendor/coax/coax/lib/nostr/run/journal.coax head -->
 ```jai
 // Checks a 30186 head hint against the replayed journal. A hint is a
 // retrieval hint, never the journal: one behind (lower sequence or older
@@ -453,7 +453,7 @@ by `artifact.digest` and size, and lists `{index, digest, size}` for each
 chunk. A chunk carries `trajectory_id`, `artifact`, `index`, `count`,
 `digest` and `text`. The records:
 
-<!-- source: coax/lib/nostr/atif/chunks.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/atif/chunks.coax record -->
 ```jai
 AtifEntry :: struct {index:int;digest:string;size:int;}
 AtifManifest :: struct {publisher:string;trajectory_id:string;artifact:string;size:int;}
@@ -464,7 +464,7 @@ AtifChunk :: struct {author:string;trajectory_id:string;artifact:string;index:in
 AtifResult :: struct {outcome:u32;reason:u32;chunk:int;missing:int;prefix:int;}
 ```
 
-<!-- source: coax/lib/nostr/atif/chunks.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/atif/chunks.coax codes -->
 ```jai
 AT_VERIFIED :: cast(u32)0;     // the bytes are the artifact's; rendered fields unverified
 AT_PARTIAL :: cast(u32)1;      // content_unavailable: chunks are missing
@@ -489,7 +489,7 @@ artifact, index and count, the digest over `text`, the manifest entry's
 digest and size), then every entry must have a chunk, then the
 concatenation against the artifact:
 
-<!-- source: coax/lib/nostr/atif/chunks.coax check -->
+<!-- source: vendor/coax/coax/lib/nostr/atif/chunks.coax check -->
 ```jai
 // Checks chunks (any order, duplicates allowed) against the manifest and its
 // entries. missing receives the indexes of the first missing entries.
@@ -578,13 +578,13 @@ artifact sealed with NIP-44 to the attached device, and "Retained frames
 can return in any order after a reconnect, so a client orders them by
 sequence number before it applies them."
 
-<!-- source: coax/lib/nostr/term/frames.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/term/frames.coax record -->
 ```jai
 TermFrame :: struct {type:int;seq:int;from:int;to:int;}
 TermClient :: struct {applied:int;complete:bool;}
 ```
 
-<!-- source: coax/lib/nostr/term/frames.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/term/frames.coax codes -->
 ```jai
 TF_OUTPUT :: 0; TF_EXIT :: 1; TF_GAP :: 2; TF_DETACHED :: 3;
 
@@ -601,7 +601,7 @@ TA_MALFORMED :: cast(u32)7;
 The client keeps the highest number through which it applied every frame or
 a gap. NIP-TERM's client rules, as `term_apply`:
 
-<!-- source: coax/lib/nostr/term/frames.coax apply -->
+<!-- source: vendor/coax/coax/lib/nostr/term/frames.coax apply -->
 ```jai
 term_apply :: (c:[]TermClient,f:TermFrame)->u32 {
   if c[0].complete {return TA_COMPLETE;}
@@ -623,7 +623,7 @@ term_apply :: (c:[]TermClient,f:TermFrame)->u32 {
 }
 ```
 
-<!-- source: coax/lib/nostr/term/frames.coax order -->
+<!-- source: vendor/coax/coax/lib/nostr/term/frames.coax order -->
 ```jai
 // Sorts frames by sequence, a gap by its from, keeping arrival order among
 // equal keys. A detached frame has no sequence (seq 0): it sorts first and
@@ -719,10 +719,10 @@ the worked example.
 // a three-chunk trajectory with one chunk missing; and a terminal's frames
 // after a reconnect. Keys are the x-only public keys of the scalars 1, 2
 // and 7; conversation keys and nonces are fixed bytes: TEST ONLY.
-#load "../../../coax/lib/nostr/run/journal.coax";
-#load "../../../coax/lib/nostr/atif/chunks.coax";
-#load "../../../coax/lib/nostr/term/frames.coax";
-#load "../../../coax/lib/nostr/nip44.coax";
+#load "@coax/nostr/run/journal.coax";
+#load "@coax/nostr/atif/chunks.coax";
+#load "@coax/nostr/term/frames.coax";
+#load "@coax/nostr/nip44.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -1058,12 +1058,12 @@ the artifact's digest and size. `frames.coax` checks in-order frames,
 duplicates, lost frames, exit, gaps, malformed frames and the stable sort.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/run/journal.coax
-coax/bin/coax mutate coax/lib/nostr/run/journal.coax --root-only
-coax/bin/coax test coax/lib/nostr/atif/chunks.coax
-coax/bin/coax mutate coax/lib/nostr/atif/chunks.coax --root-only
-coax/bin/coax test coax/lib/nostr/term/frames.coax --library
-coax/bin/coax mutate coax/lib/nostr/term/frames.coax --library --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/run/journal.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/run/journal.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/atif/chunks.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/atif/chunks.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/term/frames.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/term/frames.coax --library --root-only
 ```
 
 On 2026-11-01, `journal.coax` passed its 8 checks (103 with `jcs.coax`,
@@ -1113,4 +1113,4 @@ Dataset Shard Authority and [Coder chapter 18](../coder/ch018-consent-before-sha
 - [OpenAgents NIP-ATIF](../../../protocols/nostr/nips/openagents/NIP-ATIF.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

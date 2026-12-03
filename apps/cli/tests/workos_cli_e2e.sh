@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cli_dir="$(cd "$here/.." && pwd)"
 repo="$(cd "$cli_dir/../.." && pwd)"
 api_dir="$repo/services/api"
-coax="${COAX:-$repo/coax/bin/coax}"
+coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
 
 if [[ "$(uname -s)" == Darwin ]]; then
   pgbin=/opt/homebrew/opt/postgresql@16/bin

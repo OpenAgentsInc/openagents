@@ -164,7 +164,7 @@
         "coax-libs/agent/core/config.coax",
         "coax-libs/agent/core/permissions.coax",
         "coax-libs/agent/core/shell_sandbox.coax",
-        "coax/lib/microcoder/fence.coax"
+        "vendor/coax/coax/lib/microcoder/fence.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -236,13 +236,13 @@
         5
       ],
       "source": [
-        "coax/lib/microcoder/action.coax",
+        "vendor/coax/coax/lib/microcoder/action.coax",
         "coax-libs/microcoder/live.coax",
         "coax-libs/microcoder/live.sh",
-        "coax/lib/microcoder/loop.coax",
+        "vendor/coax/coax/lib/microcoder/loop.coax",
         "coax-libs/microcoder/run.coax",
-        "coax/lib/microcoder/state.coax",
-        "coax/lib/microcoder/text_action.coax",
+        "vendor/coax/coax/lib/microcoder/state.coax",
+        "vendor/coax/coax/lib/microcoder/text_action.coax",
         "coax-libs/microcoder/tools.coax",
         "coax-libs/microcoder/tools_smoke.coax",
         "coax-libs/microcoder/tools_smoke.sh",
@@ -272,18 +272,18 @@
         16
       ],
       "source": [
-        "coax/lib/claude/claude.coax",
-        "coax/lib/claude/control.coax",
-        "coax/lib/claude/fields.coax",
-        "coax/lib/claude/mcp.coax",
-        "coax/lib/claude/messages.coax",
-        "coax/lib/claude/options.coax",
-        "coax/lib/claude/query.coax",
-        "coax/lib/claude/query_tests.coax",
-        "coax/lib/claude/smoke.coax",
-        "coax/lib/claude/smoke.sh",
-        "coax/lib/claude/tests.coax",
-        "coax/lib/claude/transport.coax"
+        "vendor/coax/coax/lib/claude/claude.coax",
+        "vendor/coax/coax/lib/claude/control.coax",
+        "vendor/coax/coax/lib/claude/fields.coax",
+        "vendor/coax/coax/lib/claude/mcp.coax",
+        "vendor/coax/coax/lib/claude/messages.coax",
+        "vendor/coax/coax/lib/claude/options.coax",
+        "vendor/coax/coax/lib/claude/query.coax",
+        "vendor/coax/coax/lib/claude/query_tests.coax",
+        "vendor/coax/coax/lib/claude/smoke.coax",
+        "vendor/coax/coax/lib/claude/smoke.sh",
+        "vendor/coax/coax/lib/claude/tests.coax",
+        "vendor/coax/coax/lib/claude/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -302,13 +302,13 @@
         10
       ],
       "source": [
-        "coax/lib/codex/client.coax",
-        "coax/lib/codex/codex.coax",
-        "coax/lib/codex/fixture.coax",
-        "coax/lib/codex/smoke.coax",
-        "coax/lib/codex/smoke.sh",
-        "coax/lib/codex/tests.coax",
-        "coax/lib/codex/transport.coax"
+        "vendor/coax/coax/lib/codex/client.coax",
+        "vendor/coax/coax/lib/codex/codex.coax",
+        "vendor/coax/coax/lib/codex/fixture.coax",
+        "vendor/coax/coax/lib/codex/smoke.coax",
+        "vendor/coax/coax/lib/codex/smoke.sh",
+        "vendor/coax/coax/lib/codex/tests.coax",
+        "vendor/coax/coax/lib/codex/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -330,10 +330,10 @@
       ],
       "source": [
         "coax-libs/agent/runtime/oa-worker.coax",
-        "psionic/lib/executor-desktop.coax",
+        "vendor/psionic/psionic/lib/executor-desktop.coax",
         "coax-libs/microcoder/keys.coax",
         "coax-libs/agent/workers/legacy/mcworker.coax",
-        "coax/lib/gateway/psionic.coax"
+        "vendor/coax/coax/lib/gateway/psionic.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -361,8 +361,8 @@
         "coax-libs/agent/router/policy.coax",
         "coax-libs/agent/router/wire.coax",
         "coax-libs/agent/engine/route.coax",
-        "coax/lib/systemone/transport.coax",
-        "coax/lib/systemone/gemini.coax"
+        "vendor/coax/coax/lib/systemone/transport.coax",
+        "vendor/coax/coax/lib/systemone/gemini.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -409,7 +409,7 @@
         5
       ],
       "source": [
-        "coax/lib/nostr/event.coax"
+        "vendor/coax/coax/lib/nostr/event.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -483,7 +483,7 @@
         "coax-libs/agent/engine/consent-gate.coax",
         "coax-libs/agent/engine/ledger-profile.coax",
         "coax-libs/agent/core/members.coax",
-        "coax/lib/consent.coax",
+        "vendor/coax/coax/lib/consent.coax",
         "protocols/proto/coder/consent-memory-ledgers-v1.json"
       ],
       "qualified_targets": [
@@ -538,7 +538,7 @@
       "source": [
         "apps/daemon/host.coax",
         "apps/daemon/tests/host_smoke.coax",
-        "coax/lib/nostr/host/browser.coax"
+        "vendor/coax/coax/lib/nostr/host/browser.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -564,7 +564,7 @@
       "source": [
         "docs/books/coder/examples/measure-atif.coax",
         "docs/books/coder/examples/measure-atif.out",
-        "coax/lib/nostr/atif/log.coax",
+        "vendor/coax/coax/lib/nostr/atif/log.coax",
         "coax-libs/gbench/policy.coax",
         "coax-libs/gbench/suites.coax",
         "coax-libs/tbench/suites.coax",
@@ -661,7 +661,7 @@
         "AtlantisPleb/cc:entrypoints/sdk/controlSchemas.ts",
         "AtlantisPleb/cc:utils/claudemd.ts",
         "AtlantisPleb/cc:tools/AgentTool/",
-        "coax/lib/claude/PARITY.md"
+        "vendor/coax/coax/lib/claude/PARITY.md"
       ],
       "qualified_targets": [],
       "adopted_by": []
@@ -681,7 +681,7 @@
         "openai/codex:codex-rs/app-server-protocol/src/protocol/common.rs",
         "openai/codex:codex-rs/app-server-protocol/src/protocol/v2/item.rs",
         "openai/codex:codex-rs/exec/src/exec_events.rs",
-        "coax/lib/codex/PARITY.md"
+        "vendor/coax/coax/lib/codex/PARITY.md"
       ],
       "qualified_targets": [],
       "adopted_by": []
@@ -755,8 +755,8 @@
         "SWE-agent/mini-swe-agent:src/minisweagent/environments/docker.py",
         "SWE-agent/mini-swe-agent:src/minisweagent/config/benchmarks/swebench.yaml",
         "SWE-agent/mini-swe-agent:docs/faq.md",
-        "coax/lib/microcoder/loop.coax",
-        "coax/lib/microcoder/state.coax",
+        "vendor/coax/coax/lib/microcoder/loop.coax",
+        "vendor/coax/coax/lib/microcoder/state.coax",
         "docs/coder/microcoder.md"
       ],
       "qualified_targets": [],

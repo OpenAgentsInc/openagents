@@ -66,7 +66,7 @@ book's own, described in [Distributed key generation](#distributed-key-generatio
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [frost.coax](../../../coax/lib/bitcoin/frost.coax) | `fr_lambda_vartime(ids, id)` | the interpolating value of `id` at 0 |
+| [frost.coax](../../../vendor/coax/coax/lib/bitcoin/frost.coax) | `fr_lambda_vartime(ids, id)` | the interpolating value of `id` at 0 |
 | | `fr_share_at_vartime(ids, points, x)` | the public share at any identifier |
 | | `fr_validate_info_vartime(t, thresh_pk, pubshares, present)` | ValidateThresholdInfo |
 | | `fr_tweaks_vartime(thresh_pk, tweaks, xonly)` | the tweak context, plain and x-only |
@@ -101,7 +101,7 @@ index, and `FrResult.signer` carries it: for `FR_PUBSHARE` and
 `FR_ID_RANGE` it is the position in the list, for a contribution the
 signer's position.
 
-<!-- source: coax/lib/bitcoin/frost.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax codes -->
 ```jai
 // Result codes. The reference raises InvalidContributionError naming the
 // signer (its position in ids) or the coordinator and what was sent, or
@@ -200,7 +200,7 @@ which is n − 1 mod n. So a_0 = 2·f(1) − f(2): for a line f(x) = a_0 +
 a_1 x, 2(a_0 + a_1) − (a_0 + 2a_1) = a_0. The example prints these two
 values as `…02` and `…364140`.
 
-<!-- source: coax/lib/bitcoin/frost.coax lagrange -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax lagrange -->
 ```jai
 // An identifier, or a difference of two, as a scalar: x may be negative.
 fr_scalar :: (x: int) -> ScScalar #effects(all) {
@@ -260,7 +260,7 @@ them fix, and that polynomial's value at −1 must be the threshold key.
 Swapping two shares breaks the first rule; negating the key breaks the
 second.
 
-<!-- source: coax/lib/bitcoin/frost.coax info -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax info -->
 ```jai
 // ValidateThresholdInfo: t, the threshold key and n public shares
 // (present[i] false for a share that is not known, 33 bytes of anything
@@ -304,7 +304,7 @@ and the aggregator can add e·g·tacc once. `fr_taproot_tweak_vartime`
 computes chapter 41's TapTweak of the threshold key, so the tweaked key
 is a P2TR output key.
 
-<!-- source: coax/lib/bitcoin/frost.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax tweak -->
 ```jai
 // The tweak context: Q, and the accumulated sign gacc and tweak tacc, as
 // in chapter 101. Each tweak gives Q' = g Q + t G, with g = n - 1 for an
@@ -349,7 +349,7 @@ interpolate to the threshold key; a signer without them can still sign,
 but cannot check others' partial signatures. The ids are a set, so the
 hashes that include them sort them first.
 
-<!-- source: coax/lib/bitcoin/frost.coax signers -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax signers -->
 ```jai
 // The signer set of one session: n participants, threshold t, the u
 // signers' ids and, when known, their public shares (33 bytes each).
@@ -409,7 +409,7 @@ signer sends two nonce points, and the final nonce R = R_1 + b·R_2 is
 fixed only after all are known. NonceGen is chapter 101's with the
 signer's id and public share in place of its key and BIP-445's tags.
 
-<!-- source: coax/lib/bitcoin/frost.coax noncegen -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax noncegen -->
 ```jai
 // k_i = hash_BIP0445/nonce(rand || len(id) || id || len(pubshare) ||
 // pubshare || len(thresh_pk) || thresh_pk || msg_prefixed ||
@@ -468,7 +468,7 @@ fr_nonce_gen :: (rand_: [] u8, secshare: [] u8, signer_id: int, pubshare: [] u8,
 NonceAgg adds the signers' first and second nonce points, as chapter
 101's does.
 
-<!-- source: coax/lib/bitcoin/frost.coax nonceagg -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax nonceagg -->
 ```jai
 // NonceAgg: R_j is the sum of every signer's j-th nonce point, written
 // with cbytes_ext, so the sum may be infinity. Into out (66 bytes). A
@@ -503,7 +503,7 @@ RFC 9591 computes one binding factor per signer, ρ_i, and R = Σ (D_i +
 ρ_i E_i). BIP-445's FROST3 uses one b for everyone, which is why its
 nonces can be added first and why it shares MuSig2's NonceAgg.
 
-<!-- source: coax/lib/bitcoin/frost.coax session -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax session -->
 ```jai
 // GetSessionValues: the signer set checked, the tweaked key,
 // b = hash_BIP0445/noncecoef(u || sorted ids || aggnonce || xbytes(Q) ||
@@ -553,7 +553,7 @@ secret nonce used twice gives the share away, as chapter 101's example
 shows for a key. Sign reads both halves of the secret nonce and then
 overwrites it with zeros, so a second call refuses.
 
-<!-- source: coax/lib/bitcoin/frost.coax signshare -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax signshare -->
 ```jai
 // Sign: s = k_1 + b k_2 + e lambda d mod n, where the k_i are negated when
 // R has an odd y, lambda is the signer's interpolating value in this
@@ -596,7 +596,7 @@ fails names the signer who sent it. BIP-445 calls this *identifiable
 abort*: the honest signers learn whom to exclude and start again with
 another subset.
 
-<!-- source: coax/lib/bitcoin/frost.coax verify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax verify -->
 ```jai
 // PartialSigVerifyInternal: s G = Re + e lambda g gacc X, where Re = R_1 +
 // b R_2 from this signer's nonce, negated when R has an odd y, and X is
@@ -640,7 +640,7 @@ The aggregator adds the partial signatures and e·g·tacc for the tweaks.
 The result is a BIP-340 signature xbytes(R) ‖ s that chapter 23's
 verifier accepts under the tweaked key.
 
-<!-- source: coax/lib/bitcoin/frost.coax aggregate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax aggregate -->
 ```jai
 // PartialSigAgg: s = s_1 + ... + s_u + e g tacc mod n, and the BIP-340
 // signature xbytes(R) || s into out (64 bytes).
@@ -671,7 +671,7 @@ there is any. As in chapter 101, this is safe only for the signer who
 goes last: an earlier one would let a later one change the other nonces
 and get two signatures under one nonce.
 
-<!-- source: coax/lib/bitcoin/frost.coax detsign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax detsign -->
 ```jai
 // The workspace of DeterministicSign. Each return clears it.
 FrDetWork :: struct { nonce: [1] MsNonceWork; d: [1] SignScalar; masked: [32] u8; secnonce: [64] u8; sign: [1] MsSignWork; }
@@ -744,7 +744,7 @@ a 4-byte index), and hands each participant f(id + 1). The threshold key
 is a_0·G. It is simple and it is what the BIP's vectors use, but the
 dealer knows the secret: for that moment the coins have one key.
 
-<!-- source: coax/lib/bitcoin/frost.coax dealer -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax dealer -->
 ```jai
 // The polynomial of a dealer with secret a_0: f(x) = a_0 + a_1 x + ... +
 // a_{t-1} x^{t-1}, its coefficients hashed from the secret,
@@ -836,7 +836,7 @@ ChillDKG (`BlockstreamResearch/bip-frost-dkg`) adds the parts a wallet
 needs: encrypted shares, a check that everyone received the same
 messages, and recovery data.
 
-<!-- source: coax/lib/bitcoin/frost.coax dkg -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax dkg -->
 ```jai
 // A Pedersen DKG: participant i deals a secret of its own to everyone.
 // Round 1: from a 32-byte secret seed, it publishes commitments to its
@@ -943,7 +943,7 @@ checked. A signing case that signs also checks that the same
 secnonce then refuses, each deterministic partial signature is verified,
 and each aggregate signature passes chapter 23's verifier.
 
-<!-- source: coax/lib/bitcoin/frost.coax vectors -->
+<!-- source: vendor/coax/coax/lib/bitcoin/frost.coax vectors -->
 ```jai
 // Each vector file of the BIP: every case gives its stated result, a
 // value or the refusal with the index it names. Each asserts every fact
@@ -1104,8 +1104,8 @@ every vector file.
 
 <!-- source: protocols/bitcoin/examples/frost.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/frost.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/frost.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1282,7 +1282,7 @@ session :: (secshares: [] u8, s: FrSigners, tweaks: [] u8, xonly: [] bool, msg: 
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/frost.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/frost.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1416,7 +1416,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/frost.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/frost.coax --run-steps 250000000
 ```
 
 `coax test` runs 517 checks, including the loaded files' own checks, in
@@ -1434,7 +1434,7 @@ three participants agree on the key and the public shares, and two of
 them sign.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/frost.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/frost.coax --run-steps 250000000
 ```
 
 `coax test` runs 633 checks, including the loaded files' own checks, on
@@ -1444,13 +1444,13 @@ compile-time work limit. Mutation testing: 1,381 mutants, 1,350 killed,
 
 ### BIP-445's own Python
 
-[frost.py](../../../coax/tests/bitcoin/frost.py) checks the hash of every
+[frost.py](../../../vendor/coax/coax/tests/bitcoin/frost.py) checks the hash of every
 pinned file, then imports the BIP's reference implementation and
 secp256k1lab from them and runs its tests over the pinned vector files,
 and six random sessions. It checks that `frost.coax`'s reasons are the
 reference's error messages and contribution names, and that
 `frost_vectors.coax` is what
-[make_frost_vectors.py](../../../coax/tests/bitcoin/make_frost_vectors.py)
+[make_frost_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_frost_vectors.py)
 writes. Then it writes the transcript the example must print with the
 reference's functions: the dealer is the BIP's `trusted_dealer.py`, the
 sessions are its `nonce_gen_internal`, `sign` and `partial_sig_agg`, and
@@ -1458,7 +1458,7 @@ the DKG is written out again over secp256k1lab with its BIP-340 signer,
 which also derives every public share from the commitments alone.
 
 ```shell
-python3 -I coax/tests/bitcoin/frost.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/frost.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 it passes: the reference passes every pinned vector file
@@ -1502,7 +1502,7 @@ lines, and the example prints them in debug and release builds.
   version 0.12.1), with its reference implementation, secp256k1lab and
   its seven vector files, pinned at `siv2r/bip-frost-signing` revision
   `ba299bad` in
-  [coax/tests/vectors/upstream/bip445/](../../../coax/tests/vectors/upstream/bip445/bip-0445.md).
+  [vendor/coax/coax/tests/vectors/upstream/bip445/](../../../vendor/coax/coax/tests/vectors/upstream/bip445/bip-0445.md).
 - [RFC 9591](https://www.rfc-editor.org/rfc/rfc9591), "The Flexible
   Round-Optimized Schnorr Threshold (FROST) Protocol for Two-Round
   Schnorr Signatures".
@@ -1517,4 +1517,4 @@ lines, and the example prints them in debug and release builds.
   [BlockstreamResearch/bip-frost-dkg](https://github.com/BlockstreamResearch/bip-frost-dkg).
 - Adi Shamir, "How to Share a Secret", 1979; Paul Feldman, "A Practical
   Scheme for Non-interactive Verifiable Secret Sharing", 1987.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -1,6 +1,6 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/explorer-body.coax";
-#load "../../../coax/lib/bitcoin/explorer-json.coax";
+#load "@coax/bitcoin/explorer-body.coax";
+#load "@coax/bitcoin/explorer-json.coax";
 #import "Basic";
 main :: () {
   bytes: [1024] u8; raw := tx_unhex(LC_PREFIX[0],bytes[..]); g: [32] u8; #assert sha256d_checked(raw[0..<80],g[..],false) == SHA_OK;

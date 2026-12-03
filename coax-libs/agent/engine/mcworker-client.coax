@@ -1,8 +1,8 @@
 // Microcoder as a worker process, the client side: the worker's protocol for
 // any owner (Coder's terminal, the turn runner in run.coax). Moved from
 // microcoder.coax, which loads it, with no change in behaviour.
-#load "../../../coax/lib/claude/fields.coax";
-#load "../../../coax/lib/claude/transport.coax";
+#load "@coax/claude/fields.coax";
+#load "@coax/claude/transport.coax";
 #load "mcworker-wire.coax";    // every line each way: the one codec (Protocol C11, #13250)
 
 // The same loop (coax-libs/microcoder/run.coax) run in a process of its own, as Coder's terminal

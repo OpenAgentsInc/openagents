@@ -120,7 +120,7 @@ for line in ('/state/','/models/','/build/'):
 p.write_text(text)
 PY
 fi
-[[ -f "$root/psionic/platform/pylon-build.sh" && -f "$root/psionic/fixtures/pylon/$model.selfcheck" ]] || die 'source checkout lacks the selected Pylon model'
+[[ -f "$root/vendor/psionic/psionic/platform/pylon-build.sh" && -f "$root/vendor/psionic/psionic/fixtures/pylon/$model.selfcheck" ]] || die 'source checkout lacks the selected Pylon model'
 [[ ! -L "$home_dir/state" && ! -L "$state" ]] || die 'state path must not be a symlink'
 mkdir -p "$state"
 chmod 700 "$state"
@@ -199,15 +199,15 @@ PY
 }
 cd "$root"
 printf 'pylon: checking the qualified Coax compiler cache\n'
-if ! "$root/coax/provenance.sh" verify "$root" "$root/coax/bin/coax" "$root/coax/bin/provenance-check" "$root/coax/bin/provenance.record" >/dev/null 2>&1; then
-  fingerprint="$("$root/coax/provenance.sh" fingerprint "$root")"
+if ! "$root/vendor/coax/coax/provenance.sh" verify "$root" "$root/vendor/coax/coax/bin/coax" "$root/vendor/coax/coax/bin/provenance-check" "$root/vendor/coax/coax/bin/provenance.record" >/dev/null 2>&1; then
+  fingerprint="$("$root/vendor/coax/coax/provenance.sh" fingerprint "$root")"
   cache="$HOME/.cache/coax-release/$fingerprint"
   if [[ -f "$cache/provenance.record" ]]; then
-    "$root/coax/provenance.sh" install "$root" "$cache"
+    "$root/vendor/coax/coax/provenance.sh" install "$root" "$cache"
   else
     printf 'pylon: building the checked Coax compiler (several minutes)\n'
     export COAX_MUTATE_JOBS="${COAX_MUTATE_JOBS:-4}"
-    build "$root/coax/build.sh"
+    build "$root/vendor/coax/coax/build.sh"
   fi
 fi
 out="$home_dir/build"
@@ -219,17 +219,17 @@ identity="$(python3 - "$root" "$backend" <<'PY'
 import hashlib,json,os,pathlib,subprocess,sys
 r=pathlib.Path(sys.argv[1]);h=hashlib.sha256()
 inputs=set()
-entries=['psionic/lib/pylon/run.coax','psionic/lib/serve-proto.coax','coax/lib/crypto/entropy.coax','psionic/lib/fleet/run.coax']
+entries=['vendor/psionic/psionic/lib/pylon/run.coax','vendor/psionic/psionic/lib/serve-proto.coax','vendor/coax/coax/lib/crypto/entropy.coax','vendor/psionic/psionic/lib/fleet/run.coax']
 if sys.argv[2]:
-    entries+=['psionic/lib/ops/model-manifest.coax','psionic/lib/device/plan.coax','psionic/lib/device/project.coax','psionic/lib/device/layer.coax','psionic/lib/device/warp.coax']
-    if sys.argv[2]=='metal':entries+=['psionic/lib/device/tile.coax']
+    entries+=['vendor/psionic/psionic/lib/ops/model-manifest.coax','vendor/psionic/psionic/lib/device/plan.coax','vendor/psionic/psionic/lib/device/project.coax','vendor/psionic/psionic/lib/device/layer.coax','vendor/psionic/psionic/lib/device/warp.coax']
+    if sys.argv[2]=='metal':entries+=['vendor/psionic/psionic/lib/device/tile.coax']
 for entry in entries:
-    report=json.loads(subprocess.check_output([str(r/'coax/bin/coax'),'deps',str(r/entry),'--run-steps','250000000']))
+    report=json.loads(subprocess.check_output([str(r/'vendor/coax/coax/bin/coax'),'deps',str(r/entry),'--run-steps','250000000']))
     inputs.update(pathlib.Path(p) for p in report['sources'])
-for folder in ('psionic/platform','coax/platform'):
+for folder in ('vendor/psionic/psionic/platform','vendor/coax/coax/platform'):
     inputs.update(p for p in (r/folder).glob('*') if p.is_file() and p.suffix in ('.c','.h','.sh','.m'))
-inputs.update([r/'psionic/tests/elephant_manifest.py',r/'psionic/tests/serve_build_id.py',r/'coax/bin/coax'])
-inputs.add(r/'psionic/fixtures/models/mammoth/inventory.h')
+inputs.update([r/'vendor/psionic/psionic/tests/elephant_manifest.py',r/'vendor/psionic/psionic/tests/serve_build_id.py',r/'vendor/coax/coax/bin/coax'])
+inputs.add(r/'vendor/psionic/psionic/fixtures/models/mammoth/inventory.h')
 for p in sorted(inputs):
     h.update(str(p.relative_to(r)).encode()+b'\0');h.update(p.read_bytes())
 h.update(subprocess.check_output([os.environ['COAX_CC'],'--version']))
@@ -240,19 +240,19 @@ PY
 )"
 if [[ ! -x "$out/pylon" || ! -x "$out/psionic-serve" || ! -f "$out/source.identity" || "$(cat "$out/source.identity")" != "$identity" ]]; then
   printf 'pylon: building Pylon and %s native engine\n' "$model"
-  build "$root/psionic/platform/pylon-build.sh" "$out" plain
-  if [[ -n $backend ]]; then build "$root/psionic/platform/serve-build.sh" "$out" release plain "$backend"; else build "$root/psionic/platform/serve-build.sh" "$out" release plain; fi
+  build "$root/vendor/psionic/psionic/platform/pylon-build.sh" "$out" plain
+  if [[ -n $backend ]]; then build "$root/vendor/psionic/psionic/platform/serve-build.sh" "$out" release plain "$backend"; else build "$root/vendor/psionic/psionic/platform/serve-build.sh" "$out" release plain; fi
   printf '%s\n' "$identity" > "$out/source.identity"
 fi
 if $self_test && [[ ! -x "$out/fleet/psionic-fleet" || ! -f "$out/fleet.identity" || $(cat "$out/fleet.identity") != "$identity" ]]; then
-  build "$root/psionic/platform/fleet-build.sh" "$out/fleet" plain
+  build "$root/vendor/psionic/psionic/platform/fleet-build.sh" "$out/fleet" plain
   printf '%s\n' "$identity" > "$out/fleet.identity"
 fi
 capacity=0
 if [[ $model == elephant-1 ]]; then
   printf 'pylon: checking actual GPU kernels and memory plan before any model download\n'
   build "$out/psionic-serve" --check-device --capacity 512 || die 'learned-device preflight failed; inspect the device/compiler error above'
-  build "$root/psionic/platform/model-info-build.sh" "$out/model-info"
+  build "$root/vendor/psionic/psionic/platform/model-info-build.sh" "$out/model-info"
   "$out/model-info/psionic-model-info" "$model" > "$state/model.json"
   read -r revision capacity < <(python3 - "$state/model.json" <<'PY'
 import json,sys
@@ -296,7 +296,7 @@ printf '%s\n' "$slug" > "$state/slug"
 engine_args=(--toy --port "$port")
 if [[ $model == elephant-1 ]]; then
   engine_flag=--elephant-gpu;[[ $backend != metal ]] || engine_flag=--elephant-metal
-  engine_args=("$engine_flag" "$model_cache" --table "$root/psionic/fixtures/text/ch05/qwen35.pst" --capacity "$capacity" --port "$port")
+  engine_args=("$engine_flag" "$model_cache" --table "$root/vendor/psionic/psionic/fixtures/text/ch05/qwen35.pst" --capacity "$capacity" --port "$port")
 fi
 "$out/psionic-serve" "${engine_args[@]}" > "$state/engine.log" 2>&1 & engine_pid=$!
 printf 'pylon: authenticating/warming %s; no beacon until the native engine and doctor pass\n' "$model"
@@ -317,7 +317,7 @@ if ((warmup_status)); then [[ ! -e "$state/stop" ]] || exit 0; tail -20 "$state/
 [[ ! -e "$state/stop" ]] || exit 0
 "$out/pylon" --relay "$relay" --engine "http://127.0.0.1:$port" --model "$model" \
   --slug "$slug" --label "$label" --test-key-label-file "$label_file" \
-  --references "$root/psionic/fixtures/pylon/$model.selfcheck" \
+  --references "$root/vendor/psionic/psionic/fixtures/pylon/$model.selfcheck" \
   --identity-state "$state/identity" --stop-file "$state/stop" --decide-ms 30000 \
   ${trainer:+--trainer "$trainer"} \
   > "$state/pylon.log" 2>&1 & pylon_pid=$!

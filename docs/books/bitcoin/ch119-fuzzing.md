@@ -33,10 +33,10 @@ has no parser targets, so this chapter builds its own.
 
 | File | What it does |
 | --- | --- |
-| [fuzz_targets.coax](../../../coax/tests/bitcoin/fuzz_targets.coax) | one exported entry for each parser: read the input, write the result back where the format has one encoding, return the decision |
-| [fuzz.py](../../../coax/tests/bitcoin/fuzz.py) | the fuzzer: builds the targets in checked and release builds, seeds, mutates, compares with the references, narrows a crash to one input |
-| [fuzz_regressions.json](../../../coax/tests/bitcoin/fuzz_regressions.json) | the inputs the fuzzer found, replayed first on every run |
-| [make_fuzz_seeds.py](../../../coax/tests/bitcoin/make_fuzz_seeds.py) | writes [fuzz_seeds.coax](../../../coax/tests/bitcoin/fuzz_seeds.coax), the example's seeds |
+| [fuzz_targets.coax](../../../vendor/coax/coax/tests/bitcoin/fuzz_targets.coax) | one exported entry for each parser: read the input, write the result back where the format has one encoding, return the decision |
+| [fuzz.py](../../../vendor/coax/coax/tests/bitcoin/fuzz.py) | the fuzzer: builds the targets in checked and release builds, seeds, mutates, compares with the references, narrows a crash to one input |
+| [fuzz_regressions.json](../../../vendor/coax/coax/tests/bitcoin/fuzz_regressions.json) | the inputs the fuzzer found, replayed first on every run |
+| [make_fuzz_seeds.py](../../../vendor/coax/coax/tests/bitcoin/make_fuzz_seeds.py) | writes [fuzz_seeds.coax](../../../vendor/coax/coax/tests/bitcoin/fuzz_seeds.coax), the example's seeds |
 | [fuzzing.coax](../../../protocols/bitcoin/examples/fuzzing.coax) | the example: a fixed budget of mutations run in Coax |
 
 ## What a fuzzer checks
@@ -62,10 +62,10 @@ This chapter uses three.
 
    | Parser | Reference |
    | --- | --- |
-   | Transactions | [tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py), Core's `UnserializeTransaction` and `DecodeTx` |
-   | P2P headers and version payloads | [p2p.py](../../../coax/tests/bitcoin/p2p.py), Core's header checks and `ProcessMessage`'s version reads |
-   | PSBTs | [psbt_reference.py](../../../coax/tests/bitcoin/psbt_reference.py), Core's `DecodeRawPSBT` |
-   | BOLT 11 invoices | [bolt11.py](../../../coax/tests/lightning/bolt11.py), an independent reader |
+   | Transactions | [tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py), Core's `UnserializeTransaction` and `DecodeTx` |
+   | P2P headers and version payloads | [p2p.py](../../../vendor/coax/coax/tests/bitcoin/p2p.py), Core's header checks and `ProcessMessage`'s version reads |
+   | PSBTs | [psbt_reference.py](../../../vendor/coax/coax/tests/bitcoin/psbt_reference.py), Core's `DecodeRawPSBT` |
+   | BOLT 11 invoices | [bolt11.py](../../../vendor/coax/coax/tests/lightning/bolt11.py), an independent reader |
    | Base58Check | a reader in `fuzz.py`, written from Core's `base58.cpp` |
 
    The comparison is on the exact refusal code, not only accept or
@@ -115,8 +115,8 @@ crashing input. Each run first replays every input in
 reference.
 
 ```shell
-python3 -I coax/tests/bitcoin/fuzz.py
-python3 -I coax/tests/bitcoin/fuzz.py --budget 100000 --chunk 10000
+python3 -I vendor/coax/coax/tests/bitcoin/fuzz.py
+python3 -I vendor/coax/coax/tests/bitcoin/fuzz.py --budget 100000 --chunk 10000
 ```
 
 ## What the fuzzer found
@@ -177,7 +177,7 @@ was a bug in a Coax parser.
   version seeds changed between runs. The seeds now set the nonce.
 
 The inputs behind the first two are kept in
-[fuzz_regressions.json](../../../coax/tests/bitcoin/fuzz_regressions.json),
+[fuzz_regressions.json](../../../vendor/coax/coax/tests/bitcoin/fuzz_regressions.json),
 with three more that pin down the fix: a non-canonical user agent length,
 and user agents of 257 and 256 bytes.
 
@@ -185,15 +185,15 @@ and user agents of 257 and 256 bytes.
 
 The example runs the same targets inside one Coax program, with a fixed
 budget of 1,000 inputs for each parser, mutated from the seeds in
-[fuzz_seeds.coax](../../../coax/tests/bitcoin/fuzz_seeds.coax) by a seeded
+[fuzz_seeds.coax](../../../vendor/coax/coax/tests/bitcoin/fuzz_seeds.coax) by a seeded
 xorshift64 generator. Its mutations are blind byte changes, so it shows
 what blind fuzzing reaches and where it stops.
 
 <!-- source: protocols/bitcoin/examples/fuzzing.coax example -->
 ```jai
-#load "../../../coax/tests/bitcoin/fuzz_targets.coax";
-#load "../../../coax/tests/bitcoin/fuzz_seeds.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/fuzz_targets.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/fuzz_seeds.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 FZ_BUDGET :: 1000;   // inputs per parser: the run's fixed budget
@@ -284,7 +284,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/fuzzing.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/fuzzing.coax
 ```
 
 ```text
@@ -310,7 +310,7 @@ locktime; for P2P headers, 1 is truncated, 2 a wrong magic, 3 oversize, 4
 a wrong checksum and 5 an invalid command; for a version payload, 6 is a
 bad payload and `100 + n` an accepted payload with `n` optional groups.
 PSBT codes are the indexes of Core's refusal messages in
-[psbt.coax](../../../coax/lib/bitcoin/psbt.coax).
+[psbt.coax](../../../vendor/coax/coax/lib/bitcoin/psbt.coax).
 
 Three things stand out. Every invoice is refused with code 1, a bad
 Bech32 checksum: blind mutation never reaches the field reader, which is
@@ -388,7 +388,7 @@ the fuzzer kept must give their recorded results:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/fuzzing.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/fuzzing.coax
 ```
 
 `coax test` runs 546 checks, including those of the files it loads, on
@@ -402,7 +402,7 @@ references, and compares the transcript with the fixture. With `--run`
 it also runs the example in native debug and release builds.
 
 ```shell
-python3 -I coax/tests/bitcoin/fuzz.py --example --run
+python3 -I vendor/coax/coax/tests/bitcoin/fuzz.py --example --run
 ```
 
 On 2026-11-03 all 13 lines agreed, and the example's output in native
@@ -450,14 +450,14 @@ debug and release builds equaled them. Wasm was not run.
 ## Sources
 
 - Bitcoin Core at `ddea9196`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/tx_valid.json):
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/tx_valid.json):
   `tx_valid.json`, `tx_invalid.json`, `key_io_valid.json`,
   `base58_encode_decode.json`, `rpc_psbt.json`, `serialize.h`
   (`ReadCompactSize`, `LIMITED_STRING`) and the functional test
   framework's `messages.py`.
 - BIP-174, BIP-370 and BIP-371, with their test vectors, pinned in
-  [coax/tests/vectors/upstream/bip174/](../../../coax/tests/vectors/upstream/bip174/bip-0174.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip174/](../../../vendor/coax/coax/tests/vectors/upstream/bip174/bip-0174.mediawiki).
 - BOLT 11 and its `invoice-test.json`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/11-payment-encoding.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/11-payment-encoding.md).
 - G. Marsaglia, "Xorshift RNGs", *Journal of Statistical Software* 8(14),
   2003.

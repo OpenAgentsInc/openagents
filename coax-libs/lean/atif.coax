@@ -7,7 +7,7 @@
 // append-only `.atif.jsonl` log and single-document `trajectory.atif.json`.
 //
 //   coax/bin/coax test coax-libs/lean/atif.coax --library
-#load "../../coax/lib/nostr/atif/log.coax";
+#load "@coax/nostr/atif/log.coax";
 
 LA_HARNESS :: "openagents-lean-gym";
 LA_W32_SCHEMA :: "lean-psionic-w32.v1";

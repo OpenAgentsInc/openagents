@@ -17,11 +17,11 @@
 //   services/api/cli-auth-test.sh http://127.0.0.1:PORT        (test.sh runs it on its API)
 //   services/api/cli-auth-test.sh https://staging.openagents.com
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/net/http.coax";
-#load "../../../coax/lib/nostr/nip98_sign.coax";
-#load "../../../coax/lib/nostr/nip06.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/net/http.coax";
+#load "@coax/nostr/nip98_sign.coax";
+#load "@coax/nostr/nip06.coax";
 
 cxrand_draw :: (out: [] u8, n: int) -> int #foreign #effects(all);
 cxproc_wall_us :: () -> int #foreign #effects(all);

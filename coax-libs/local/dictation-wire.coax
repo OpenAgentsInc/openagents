@@ -9,7 +9,7 @@
 // protocols/proto/coder/dictation-v1.json holds lines as the CLI printed them; coax-libs/local/local-goldens.coax
 // reads each through this file and writes it back for the same bytes.
 //   coax/bin/coax test coax-libs/local/dictation-wire.coax --library
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 DW_SCHEMA :: "openagents.dictation.v1";
 DW_STREAM_SCHEMA :: "openagents.dictation.stream.v1";

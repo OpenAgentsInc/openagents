@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip23.coax";
-#load "../../../coax/lib/nostr/nip37.coax";
-#load "../../../coax/lib/nostr/nip54.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip23.coax";
+#load "@coax/nostr/nip37.coax";
+#load "@coax/nostr/nip54.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 1 is the scalar 1 (public key x(G));

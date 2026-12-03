@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-VECTORS = ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv'
+VECTORS = ROOT/'vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv'
 PROFILES = [('diagnostic', ['-O1', '-fno-inline']), ('release-optimization', ['-O2'])]
 
 
@@ -86,7 +86,7 @@ def executable(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compiler', type=Path, default=ROOT/'coax/bin/coax')
+    parser.add_argument('--compiler', type=Path, default=ROOT/'vendor/coax/coax/bin/coax')
     parser.add_argument('--cc', default='gcc')
     parser.add_argument('--valgrind', default='valgrind')
     parser.add_argument('--valgrind-include', type=Path, required=True)
@@ -108,7 +108,7 @@ def main():
     try:
         c = out/'release.c'; header = out/'es.h'; source_map = out/'source-map.json'
         with c.open('wb') as stream:
-            command([compiler, 'c', ROOT/'coax/lib/nostr/event_sign.coax', '--library', '--header', header,
+            command([compiler, 'c', ROOT/'vendor/coax/coax/lib/nostr/event_sign.coax', '--library', '--header', header,
                      '--source-map', source_map, '--run-steps', '250000000', '--release'], stdout=stream)
         metadata = json.loads(source_map.read_text())
         verify_sources(metadata['source_hashes'])

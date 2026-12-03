@@ -1,6 +1,6 @@
 // Single JSON codec for openagents.agent.v1alpha1 (spec, invocation, barrier)
 // (docs/apps/2026-11-20-simulated-tester-spec.md §4.2, GitHub #13891).
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "policy.coax";
 
 AR_WIRE_BUF :: 16384;

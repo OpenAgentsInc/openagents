@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/lib/bitcoin/malleability.coax";
-#load "../../../coax/lib/crypto/bip32.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/script.coax";
+#load "@coax/bitcoin/malleability.coax";
+#load "@coax/crypto/bip32.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // The unsigned transaction every spend here completes: version 2, one

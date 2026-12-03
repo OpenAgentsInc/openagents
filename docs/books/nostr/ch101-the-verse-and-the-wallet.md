@@ -39,12 +39,12 @@ units, and adds only the glue between them (`publish`, `receive`, `draw_x`,
 
 | File | Procedure | What it decides | Chapter |
 | --- | --- | --- | --- |
-| [event_sign.coax](../../../coax/lib/nostr/event_sign.coax), [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events | 13, 21 |
+| [event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax), [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events | 13, 21 |
 | [relay_server.coax](../../../protocols/nostr/relay/relay_server.coax), [store.coax](../../../protocols/nostr/relay/store.coax), [relay_route.coax](../../../protocols/nostr/relay/relay_route.coax) | `rs_admit_read`, `rs_admit_verified`, `rsd_admit`, `rr_fanout`, `rr_deliver` | whether the relay accepts an event, and who gets it | 34, 35, 38 |
-| [filter.coax](../../../coax/lib/nostr/filter.coax) | `nf_match`, `nf_write` | whether a subscription asks for an event | 23 |
-| [nipmv.coax](../../../coax/lib/nostr/nipmv.coax) | `mv_frame_read`, `mv_order`, `mv_online` | a pose frame for this world, its order, and presence | 85 |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax), [nip75.coax](../../../coax/lib/nostr/nip75.coax) | `n57_pay`, `n57_request_tags`, `n57_invoice`, `n57_receipt`, `n75_tally` | the zap request, the receipt, and the goal's count | 71 |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_request`, `n47_spend`, `n47_code` | a Wallet Connect payment against its budget | 72 |
+| [filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) | `nf_match`, `nf_write` | whether a subscription asks for an event | 23 |
+| [nipmv.coax](../../../vendor/coax/coax/lib/nostr/nipmv.coax) | `mv_frame_read`, `mv_order`, `mv_online` | a pose frame for this world, its order, and presence | 85 |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax), [nip75.coax](../../../vendor/coax/coax/lib/nostr/nip75.coax) | `n57_pay`, `n57_request_tags`, `n57_invoice`, `n57_receipt`, `n75_tally` | the zap request, the receipt, and the goal's count | 71 |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_request`, `n47_spend`, `n47_code` | a Wallet Connect payment against its budget | 72 |
 | [coax-libs/pay/wallet.coax](../../../coax-libs/pay/wallet.coax) | `metaverse_wallet_msat_up`, `metaverse_wallet_msat_down`, `metaverse_wallet_amount_ok`, `bw_invoice_is`, `metaverse_wallet_may_send`, `metaverse_wallet_step` | whether the Spark wallet pays, and how the payment moves | this chapter |
 
 `coax-libs/pay/wallet.coax`, `nip57.coax`, `nip47.coax`, `relay_server.coax` and
@@ -75,7 +75,7 @@ In production today:
   others from SQL. Fairy Forest
   (fairyroom.coax) posts every
   0.25 seconds and draws the ten nearest others.
-  [coax/web/presence-pair.coax](../../../coax/web/presence-pair.coax) runs
+  [vendor/coax/coax/web/presence-pair.coax](../../../vendor/coax/coax/web/presence-pair.coax) runs
   two headless Chromes and fails when either sees the other move later
   than its millisecond budget. In addition, the **GameBuilder Nostr Lobby**
   (`#14045`, `metaverse/gamebuilder/core/lobby.coax`)
@@ -263,13 +263,13 @@ The constants come first:
 // rules to the counted receipt, and the same payment over Wallet Connect.
 // Offline: test keys, fixture invoices and a fixed clock. The event ids and
 // the invoice come out the same in coax/tests/nostr/verse_wallet_vectors.py.
-#load "../../../coax/lib/nostr/nipmv.coax";
-#load "../../../coax/lib/nostr/nip75.coax";
-#load "../../../coax/lib/nostr/nip47.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipmv.coax";
+#load "@coax/nostr/nip75.coax";
+#load "@coax/nostr/nip47.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "../relay/store.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/filter.coax";
+#load "@coax/nostr/filter.coax";
 #load "../../../coax-libs/pay/wallet.coax";
 
 // Test keys only, the secp256k1 scalars 2 (Ana), 3 (Mallory), 4 (Ben) and
@@ -632,9 +632,9 @@ The checks are in
 [protocols/nostr/examples/checks/verse-and-wallet.coax](../../../protocols/nostr/examples/checks/verse-and-wallet.coax),
 which loads the example, so running the example doesn't run them. The
 values they compare with come from
-[coax/tests/nostr/verse_wallet_vectors.py](../../../coax/tests/nostr/verse_wallet_vectors.py),
+[vendor/coax/coax/tests/nostr/verse_wallet_vectors.py](../../../vendor/coax/coax/tests/nostr/verse_wallet_vectors.py),
 which writes
-[verse_wallet_vectors.coax](../../../coax/tests/nostr/verse_wallet_vectors.coax).
+[verse_wallet_vectors.coax](../../../vendor/coax/coax/tests/nostr/verse_wallet_vectors.coax).
 It computes the events with Python integers and `hashlib`, BIP-340 and
 NIP-01 from `nip59_reference.py`, and bech32 and the BOLT #11 fields
 written from their specifications. It shares no code with Coax.
@@ -714,8 +714,8 @@ written from their specifications. It shares no code with Coax.
   is paid exactly when it fits.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/verse-and-wallet.coax --run-steps 250000000
-python3 coax/tests/nostr/verse_wallet_vectors.py | diff - coax/tests/nostr/verse_wallet_vectors.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/verse-and-wallet.coax --run-steps 250000000
+python3 vendor/coax/coax/tests/nostr/verse_wallet_vectors.py | diff - vendor/coax/coax/tests/nostr/verse_wallet_vectors.coax
 ```
 
 On 2026-11-01, `coax test` ran 686 checks, the loaded units' own checks
@@ -792,4 +792,4 @@ equivalent:
 - [NIP-47](../../../protocols/nostr/nips/official/47.md)
 - [NIP-01](../../../protocols/nostr/nips/official/01.md)
 - The Breez Spark wallet plan: [docs/lightning/](../../lightning/README.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

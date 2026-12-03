@@ -26,20 +26,20 @@ NIP-ER event reminders (30300). What is not built is listed under
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_tag` | The tag reader all three files reuse (chapter 59) |
-| [nipar.coax](../../../coax/lib/nostr/nipar.coax) | `ar_envelope(e)` | Reads and checks the envelope tags of a 45010 |
-| [nipar.coax](../../../coax/lib/nostr/nipar.coax) | `ar_submit(arts, n, e, writable)` | The relay's compare-and-swap: create, update, move, delete, restore |
-| [nipar.coax](../../../coax/lib/nostr/nipar.coax) | `ar_current`, `ar_lookup`, `ar_revision_visible` | The read rules |
-| [nipia.coax](../../../coax/lib/nostr/nipia.coax) | `ia_read(e)` | The form of a 9035 or 9036 request |
-| [nipia.coax](../../../coax/lib/nostr/nipia.coax) | `ia_auth`, `ia_profile` | The two owner-of-agent proofs, reusing NIP-OA (`nipoa.coax`) |
-| [nipia.coax](../../../coax/lib/nostr/nipia.coax) | `ia_decide(e, now, admins, banned, profile)` | Freshness and the consent path |
-| [nipia.coax](../../../coax/lib/nostr/nipia.coax) | `ia_apply`, `ia_delta`, `ia_snapshot` | The archive set and the tags of the 8002, 8003 and 13535 |
-| [nipia.coax](../../../coax/lib/nostr/nipia.coax) | `ia_list(e, relay, out)` | A client's reading of the relay's 13535 |
-| [niper-envelope.coax](../../../coax/lib/nostr/niper-envelope.coax) | `er_number`, `er_read(e)` | The `not_before` rule and the outer event |
-| [niper.coax](../../../coax/lib/nostr/niper.coax) | `er_store`, `er_wins` | One head per reminder address |
-| [niper.coax](../../../coax/lib/nostr/niper.coax) | `er_visible`, `er_gate`, `er_relay_due` | Author-only reads and the relay's due push |
-| [niper.coax](../../../coax/lib/nostr/niper.coax) | `er_open`, `er_content` | Decrypting with the author's own key, and the plaintext rules |
-| [niper.coax](../../../coax/lib/nostr/niper.coax) | `er_fire`, `er_deliver`, `er_tick` | The client's check at its clock and the notification path |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_tag` | The tag reader all three files reuse (chapter 59) |
+| [nipar.coax](../../../vendor/coax/coax/lib/nostr/nipar.coax) | `ar_envelope(e)` | Reads and checks the envelope tags of a 45010 |
+| [nipar.coax](../../../vendor/coax/coax/lib/nostr/nipar.coax) | `ar_submit(arts, n, e, writable)` | The relay's compare-and-swap: create, update, move, delete, restore |
+| [nipar.coax](../../../vendor/coax/coax/lib/nostr/nipar.coax) | `ar_current`, `ar_lookup`, `ar_revision_visible` | The read rules |
+| [nipia.coax](../../../vendor/coax/coax/lib/nostr/nipia.coax) | `ia_read(e)` | The form of a 9035 or 9036 request |
+| [nipia.coax](../../../vendor/coax/coax/lib/nostr/nipia.coax) | `ia_auth`, `ia_profile` | The two owner-of-agent proofs, reusing NIP-OA (`nipoa.coax`) |
+| [nipia.coax](../../../vendor/coax/coax/lib/nostr/nipia.coax) | `ia_decide(e, now, admins, banned, profile)` | Freshness and the consent path |
+| [nipia.coax](../../../vendor/coax/coax/lib/nostr/nipia.coax) | `ia_apply`, `ia_delta`, `ia_snapshot` | The archive set and the tags of the 8002, 8003 and 13535 |
+| [nipia.coax](../../../vendor/coax/coax/lib/nostr/nipia.coax) | `ia_list(e, relay, out)` | A client's reading of the relay's 13535 |
+| [niper-envelope.coax](../../../vendor/coax/coax/lib/nostr/niper-envelope.coax) | `er_number`, `er_read(e)` | The `not_before` rule and the outer event |
+| [niper.coax](../../../vendor/coax/coax/lib/nostr/niper.coax) | `er_store`, `er_wins` | One head per reminder address |
+| [niper.coax](../../../vendor/coax/coax/lib/nostr/niper.coax) | `er_visible`, `er_gate`, `er_relay_due` | Author-only reads and the relay's due push |
+| [niper.coax](../../../vendor/coax/coax/lib/nostr/niper.coax) | `er_open`, `er_content` | Decrypting with the author's own key, and the plaintext rules |
+| [niper.coax](../../../vendor/coax/coax/lib/nostr/niper.coax) | `er_fire`, `er_deliver`, `er_tick` | The client's check at its clock and the notification path |
 
 All three library files start with `#authority;`: NIP-AR decides who may
 write and read an artifact, NIP-IA decides which requests change relay
@@ -70,7 +70,7 @@ tags refuse. A delete carries empty content and only envelope and `auth`
 tags. Other tags are the client's, for filtering; they never override the
 envelope or grant access.
 
-<!-- source: coax/lib/nostr/nipar.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nipar.coax read -->
 ```jai
 ar_envelope :: (e:NostrEvent)->ArEnvelope #effects(all) {
   r:ArEnvelope;seen:[8]int;k:=0;others:=false;
@@ -124,7 +124,7 @@ An event the relay already accepted succeeds again without being applied
 (`AR_AGAIN`), even after later revisions, so a client that lost an
 acknowledgement never sees a false conflict.
 
-<!-- source: coax/lib/nostr/nipar.coax submit -->
+<!-- source: vendor/coax/coax/lib/nostr/nipar.coax submit -->
 ```jai
 ar_submit :: (arts:[]ArArtifact,n:[]int,e:NostrEvent,writable:[]ArText)->ArResult #effects(all) {
   if e.error!=NE_OK || !e.verified {return ar_result(AR_EVENT,-1);}
@@ -177,7 +177,7 @@ A delete is a soft delete: the artifact leaves current-state queries, its
 `d` stays reserved, and only `restore` is accepted after it. A delete
 keeps the artifact's `root`.
 
-<!-- source: coax/lib/nostr/nipar.coax access -->
+<!-- source: vendor/coax/coax/lib/nostr/nipar.coax access -->
 ```jai
 // In current-state queries: not deleted, and the reader can read its home.
 ar_current :: (a:ArArtifact,readable:[]ArText)->bool #effects(all) {return !a.deleted && ar_can(readable,a.h);}
@@ -229,7 +229,7 @@ seconds either way of the relay's clock) and picks the consent path:
 
 Anything else is `IA_DENIED`.
 
-<!-- source: coax/lib/nostr/nipia.coax decide -->
+<!-- source: vendor/coax/coax/lib/nostr/nipia.coax decide -->
 ```jai
 // A request at the relay's clock now: its form, freshness, and the consent
 // path. admins is the relay's admin policy; banned says the target is barred
@@ -285,7 +285,7 @@ floating point. An event has exactly one nonempty `d`, at most one
 `invalid: malformed not_before`. A `not_before` in the future is never a
 reason to refuse.
 
-<!-- source: coax/lib/nostr/niper-envelope.coax number -->
+<!-- source: vendor/coax/coax/lib/nostr/niper-envelope.coax number -->
 ```jai
 // A decimal Unix time: its value, or -1.
 er_number :: (s:N32Text)->int #effects(all) {
@@ -308,7 +308,7 @@ address: the highest `created_at`, ties to the lowest id. An older version
 is dropped, and any due delivery for it with it. The relay can't read the
 status, so it decides only by this order.
 
-<!-- source: coax/lib/nostr/niper.coax store -->
+<!-- source: vendor/coax/coax/lib/nostr/niper.coax store -->
 ```jai
 er_same :: (a:ErReminder,b:ErReminder)->bool #effects(all) {x:=b;return ns_equal32(a.author,b.author) && n32_is(a.d,cast(string)x.d.b[0..<x.d.n]);}
 er_lower :: (a:[32]u8,b:[32]u8)->bool #effects(all) {
@@ -358,7 +358,7 @@ A client notifies only for a head whose plaintext is pending and whose
 `not_before` is at or before its own clock. A done or cancelled head never
 notifies, even if a faulty client left `not_before` on it.
 
-<!-- source: coax/lib/nostr/niper.coax fire -->
+<!-- source: vendor/coax/coax/lib/nostr/niper.coax fire -->
 ```jai
 // The client's local check for the head r with plaintext c at its clock.
 er_fire :: (r:ErReminder,c:ErContent,now:int)->int #effects(all) {
@@ -457,7 +457,7 @@ revision is the restore, `30a81354…`.
 [protocols/nostr/examples/artifacts.coax](../../../protocols/nostr/examples/artifacts.coax) runs the
 worked example. The NIP-AR and NIP-ER events were signed and encrypted by
 an independent BIP-340 and NIP-44 in Python
-([artifacts_vectors.py](../../../coax/tests/nostr/artifacts_vectors.py)); the
+([artifacts_vectors.py](../../../vendor/coax/coax/tests/nostr/artifacts_vectors.py)); the
 NIP-IA events are NIP-IA's own test vectors. The example verifies every
 event before using it.
 
@@ -582,7 +582,7 @@ part_er :: () {
 The output:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/artifacts.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/artifacts.coax
 ```
 
 Output:
@@ -654,9 +654,9 @@ The checks are in
 which loads the example:
 
 - The artifact's ids and outcomes from
-  [artifacts_vectors.py](../../../coax/tests/nostr/artifacts_vectors.py),
+  [artifacts_vectors.py](../../../vendor/coax/coax/tests/nostr/artifacts_vectors.py),
   which signs with
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1, BIP-340 and NIP-44, hashes ids with `hashlib`, and
   applies NIP-AR's `prev` rule in Python. Coax must verify each event,
   recompute its id and give the same eight outcomes and current revision.
@@ -777,9 +777,9 @@ NIP_ER_PLAIN :: "{\"target\":{\"a\":\"30023:79be667ef9dcbbac55a06295ce870b07029b
 
 Each library file's `#test` checks were written before the code. Their
 helpers are in
-[nipar_fixtures.coax](../../../coax/tests/nostr/nipar_fixtures.coax),
-[nipia_fixtures.coax](../../../coax/tests/nostr/nipia_fixtures.coax) and
-[niper_fixtures.coax](../../../coax/tests/nostr/niper_fixtures.coax). The
+[nipar_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nipar_fixtures.coax),
+[nipia_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nipia_fixtures.coax) and
+[niper_fixtures.coax](../../../vendor/coax/coax/tests/nostr/niper_fixtures.coax). The
 owner-of-agent checks use NIP-IA's NIP-OA tag and three more credentials
 signed in Python: one whose window closed, one whose conditions don't read
 and one for a different agent.
@@ -816,4 +816,4 @@ run.
 - [Block NIP-ER](../../../protocols/nostr/nips/block/NIP-ER.md)
 - [Block NIP-OA](../../../protocols/nostr/nips/block/NIP-OA.md), [NIP-44](../../../protocols/nostr/nips/official/44.md)
   and [NIP-01](../../../protocols/nostr/nips/official/01.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -2,15 +2,15 @@
 // Usage: explorer-api CHAIN STATE BLOCKFILE_OR_DIRECTORY PORT [REQUEST_LIMIT [WEB_ROOT]]
 // tool.sh: run-steps 250000000
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/explorer-body.coax";
-#load "../../../coax/lib/bitcoin/explorer-json.coax";
-#load "../../../coax/lib/bitcoin/explorer-rpc.coax";
-#load "../../../coax/lib/bitcoin/explorer-assets.coax";
-#load "../../../coax/lib/bitcoin/blockfiles.coax";
-#load "../../../coax/lib/bitcoin/chainparams.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/net/socket_foreign.coax";
+#load "@coax/bitcoin/explorer-body.coax";
+#load "@coax/bitcoin/explorer-json.coax";
+#load "@coax/bitcoin/explorer-rpc.coax";
+#load "@coax/bitcoin/explorer-assets.coax";
+#load "@coax/bitcoin/blockfiles.coax";
+#load "@coax/bitcoin/chainparams.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/net/socket_foreign.coax";
 #import "Basic";
 cxtool_out_flush :: () -> int #foreign #effects(all);
 

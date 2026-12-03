@@ -36,7 +36,7 @@
 // to curl through its environment only (never an argument, never logged).
 
 #load "claude.coax";
-#load "../../../coax/lib/gateway/transport.coax";
+#load "@coax/gateway/transport.coax";
 #load "psionic_fixture.coax";
 
 PS_MODEL :: "gpt-oss-20b";

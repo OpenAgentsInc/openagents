@@ -25,19 +25,19 @@ private key, its public key and its `npub`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bip39.coax](../../../coax/lib/crypto/bip39.coax) | `bip39_words(entropy, out)` | 16, 20, 24, 28 or 32 bytes to 12, 15, 18, 21 or 24 words |
+| [bip39.coax](../../../vendor/coax/coax/lib/crypto/bip39.coax) | `bip39_words(entropy, out)` | 16, 20, 24, 28 or 32 bytes to 12, 15, 18, 21 or 24 words |
 | | `bip39_entropy_len(phrase, out)`, `bip39_entropy(phrase, out)` | the words back to their entropy (its byte count, or `-1`; or `true`/`false`); refuses an unknown word, a count BIP-39 doesn't define, a wrong checksum or too small an `out` |
 | | `bip39_seed(phrase, out)`, `bip39_seed_with(phrase, passphrase, out)` | the 64-byte seed |
 | | `bip39_word(i)`, `bip39_index(w)` | the English list, checked against its published SHA-256 |
-| [sha512.coax](../../../coax/lib/crypto/sha512.coax) | `sha512`, `hmac_sha512`, `pbkdf2_hmac_sha512` | the hash, the MAC and the one-block PBKDF2 that BIP-39 uses |
-| [bip32.coax](../../../coax/lib/crypto/bip32.coax) | `bip32_master`, `bip32_child`, `bip32_path`, `bip32_public` | private derivation on Bitcoin chapter 16's constant-time multiplication; they call the constant-time `bip32_master_ct`, `bip32_ckd_ct` and `bip32_descend_ct`, which [Bitcoin chapter 32](../bitcoin/ch032-hierarchical-deterministic-keys.md) teaches |
-| [nip06.coax](../../../coax/lib/nostr/nip06.coax) | `nip06_key(phrase, key)`, `nip06_npub(key, out)` | the NIP-06 key of checked words, and its `npub` (chapter 16) |
+| [sha512.coax](../../../vendor/coax/coax/lib/crypto/sha512.coax) | `sha512`, `hmac_sha512`, `pbkdf2_hmac_sha512` | the hash, the MAC and the one-block PBKDF2 that BIP-39 uses |
+| [bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) | `bip32_master`, `bip32_child`, `bip32_path`, `bip32_public` | private derivation on Bitcoin chapter 16's constant-time multiplication; they call the constant-time `bip32_master_ct`, `bip32_ckd_ct` and `bip32_descend_ct`, which [Bitcoin chapter 32](../bitcoin/ch032-hierarchical-deterministic-keys.md) teaches |
+| [nip06.coax](../../../vendor/coax/coax/lib/nostr/nip06.coax) | `nip06_key(phrase, key)`, `nip06_npub(key, out)` | the NIP-06 key of checked words, and its `npub` (chapter 16) |
 
 [Bitcoin chapter 121](../bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md)
 takes this key and an agent's Bitcoin wallets from the same words, and
 shows why they must stay on separate paths.
 
-[pbkdf2.coax](../../../coax/lib/crypto/pbkdf2.coax) is a different PBKDF2: a
+[pbkdf2.coax](../../../vendor/coax/coax/lib/crypto/pbkdf2.coax) is a different PBKDF2: a
 resumable PBKDF2-HMAC-SHA256 for the website's phrase gate. NIP-06 doesn't
 use it; it is listed because the gate and this chapter share the words.
 
@@ -178,7 +178,7 @@ the parent's public data don't reveal siblings.
 | `0` | external chain | 0 | normal |
 | `0` | address index | 0 | normal |
 
-`NIP06_PATH` in [nip06.coax](../../../coax/lib/nostr/nip06.coax) holds these
+`NIP06_PATH` in [nip06.coax](../../../vendor/coax/coax/lib/nostr/nip06.coax) holds these
 five numbers. `44 + 2^31 = 44 + 2147483648 = 2147483692`, and
 `1237 + 2147483648 = 2147484885`. The first three levels hash the private
 key, the last two hash the public key. NIP-06 lets a client raise the
@@ -206,8 +206,8 @@ words back to 32 bytes, and prints eight refusals.
 
 <!-- source: protocols/nostr/examples/seed-phrase.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip06.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip06.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -328,7 +328,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/seed-phrase.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/seed-phrase.coax
 ```
 
 The output matches the values worked out by hand: the SHA-256 of zero
@@ -520,8 +520,8 @@ VECTOR_1_SEED :: "173b9c5f0d165502d08a4d122b2c9bf1e33e27806eac119713600a263c1241
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/seed-phrase.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/seed-phrase.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/seed-phrase.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/seed-phrase.coax --root-only
 ```
 
 `coax test` runs 146 checks, including the loaded files' own checks, in
@@ -535,15 +535,15 @@ chapter.
 
 ### Library checks
 
-[bip39.coax](../../../coax/lib/crypto/bip39.coax) checks the English list's
+[bip39.coax](../../../vendor/coax/coax/lib/crypto/bip39.coax) checks the English list's
 SHA-256 (`2f5eed53...dbda`, the pinned `english.txt`), reference vectors
 from entropy to words and back, a 15- and a 21-word phrase built with
 Python's `hashlib`, a wrong checksum bit at each length, and each refusal;
 [Bitcoin chapter 31](../bitcoin/ch031-seed-phrases.md) describes
-them. [sha512.coax](../../../coax/lib/crypto/sha512.coax) checks the FIPS
+them. [sha512.coax](../../../vendor/coax/coax/lib/crypto/sha512.coax) checks the FIPS
 180-4 SHA-512 examples, RFC 4231 HMAC-SHA512 cases 1, 2, 6 and 7, and
 PBKDF2-HMAC-SHA512 at 1 and 2 rounds.
-[bip32.coax](../../../coax/lib/crypto/bip32.coax) checks BIP-32 test vector 1's
+[bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) checks BIP-32 test vector 1's
 master and two children, every test vector 5 key, each refusal and the
 older procedures' answers;
 [Bitcoin chapter 32](../bitcoin/ch032-hierarchical-deterministic-keys.md)
@@ -580,4 +580,4 @@ account (#13207).
 - [SLIP-44](https://github.com/satoshilabs/slips/blob/master/slip-0044.md),
   coin type 1237 for Nostr.
 - The words account: [docs/web-log-in.md](../../web-log-in.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

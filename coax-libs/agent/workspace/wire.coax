@@ -1,6 +1,6 @@
 // Direct repository controls above the existing HOST carriage, never prompts.
-#load "../../../coax/lib/json/shape.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/shape.coax";
+#load "@coax/json/json.coax";
 #load "../environment/policy.coax";
 #load "../../repo/rules.coax";
 #authority;

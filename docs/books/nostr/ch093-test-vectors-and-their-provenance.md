@@ -27,11 +27,11 @@ labelled and their input hashes recorded.
 
 | File | What it does |
 | --- | --- |
-| [coax/tests/vectors/manifest.json](../../../coax/tests/vectors/manifest.json) | One record per corpus file: 31 upstream and 1 derived |
-| [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md) | The same inventory for people, with scope and reader rules |
-| [coax/tests/vectors/check_vectors.py](../../../coax/tests/vectors/check_vectors.py) | The offline audit of the files on disk; `--fetch` re-reads the pinned URLs |
-| [coax/tests/vectors/test_integrity.py](../../../coax/tests/vectors/test_integrity.py) | Ten tests that tamper with a copy of the corpus and expect a refusal |
-| [coax/tests/vectors/make_catalog.py](../../../coax/tests/vectors/make_catalog.py) | The one derived adapter, which writes `derived/catalog.json` |
+| [vendor/coax/coax/tests/vectors/manifest.json](../../../vendor/coax/coax/tests/vectors/manifest.json) | One record per corpus file: 31 upstream and 1 derived |
+| [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md) | The same inventory for people, with scope and reader rules |
+| [vendor/coax/coax/tests/vectors/check_vectors.py](../../../vendor/coax/coax/tests/vectors/check_vectors.py) | The offline audit of the files on disk; `--fetch` re-reads the pinned URLs |
+| [vendor/coax/coax/tests/vectors/test_integrity.py](../../../vendor/coax/coax/tests/vectors/test_integrity.py) | Ten tests that tamper with a copy of the corpus and expect a refusal |
+| [vendor/coax/coax/tests/vectors/make_catalog.py](../../../vendor/coax/coax/tests/vectors/make_catalog.py) | The one derived adapter, which writes `derived/catalog.json` |
 | [protocols/nostr/examples/vector-provenance.coax](../../../protocols/nostr/examples/vector-provenance.coax) | The same record rules in Coax, run over 14 records and the bytes of 9 files |
 
 The Python files are test tooling. Nothing ships them, and no build runs them.
@@ -42,9 +42,9 @@ checks them against their records.
 
 ## The inventory
 
-All files sit under `coax/tests/vectors/upstream/`. All were retrieved on
+All files sit under `vendor/coax/coax/tests/vectors/upstream/`. All were retrieved on
 2026-10-28. The full 64-digit digests are in
-[SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+[SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 
 | Set | Files | Revision | Used by |
 | --- | --- | --- | --- |
@@ -204,7 +204,7 @@ Two pins check each other. The NIP-44 text pins its own vector file by
 digest, and the corpus pins both:
 
 ```shell
-grep -n 269ed0f6 coax/tests/vectors/upstream/nips/44.md
+grep -n 269ed0f6 vendor/coax/coax/tests/vectors/upstream/nips/44.md
 ```
 
 ```text
@@ -387,7 +387,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/vector-provenance.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/vector-provenance.coax
 ```
 
 The first three lines are the record worked by hand: 9 bytes, the padded
@@ -452,8 +452,8 @@ the output with
 ### The offline audit
 
 ```shell
-python3 coax/tests/vectors/check_vectors.py
-cd coax/tests/vectors && python3 test_integrity.py
+python3 vendor/coax/coax/tests/vectors/check_vectors.py
+cd vendor/coax/coax/tests/vectors && python3 test_integrity.py
 ```
 
 On 2026-11-01 the audit printed
@@ -470,7 +470,7 @@ the audit still passes.
 ### The network comparison
 
 ```shell
-python3 coax/tests/vectors/check_vectors.py --fetch
+python3 vendor/coax/coax/tests/vectors/check_vectors.py --fetch
 ```
 
 `--fetch` downloads every pinned URL, checks the NIST archive's digest
@@ -679,8 +679,8 @@ BAD_CODE :: [13] int.[1, 4, 4, 2, 2, 2, 3, 7, 8, 8, 8, 9, 4];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/vector-provenance.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/vector-provenance.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/vector-provenance.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/vector-provenance.coax --root-only
 ```
 
 `coax test` runs 55 checks, including Bitcoin chapter 4's and Bitcoin chapter 1's, in about
@@ -711,12 +711,12 @@ by a check.
 ## Sources
 
 - The inventory, licenses and reader rules:
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md) and
-  [manifest.json](../../../coax/tests/vectors/manifest.json).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md) and
+  [manifest.json](../../../vendor/coax/coax/tests/vectors/manifest.json).
 - [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final), the
   SHA-256 standard, and the
   [NIST CAVP SHA test vectors](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing).
 - [JSONTestSuite](https://github.com/nst/JSONTestSuite) at commit
   `1ef36fa01286573e846ac449e8683f8833c5b26a`.
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), which pins its vector file's digest.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

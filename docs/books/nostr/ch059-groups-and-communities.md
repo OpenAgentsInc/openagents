@@ -41,30 +41,30 @@ kind 1111 replies). NIP-28 public chat is listed under
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Reads an event, recomputes its id and verifies its signature (chapter 21) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag_d` | An addressable event's `d` value (chapter 22) |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_read(e)` | Reads an event's NIP-29 tags once: `h`, `p` with roles, `e`, `code`, `previous`, `name` and the flags |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_admit(g, e, relay)` | Decides whether one verified event is admitted to the group, and changes the group's state when it is |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_can(g, key, relay)` | The permissions a signer holds: everything for the relay's key, else the union of its roles' permissions |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_moderate(g, kind, r)` | Applies one allowed moderation event to the state |
-| [nip29.coax](../../../coax/lib/nostr/nip29.coax) | `g29_write_metadata`, `g29_write_admins`, `g29_write_members`, `g29_write_roles` | The tags of the 39000 to 39003 events the relay signs |
-| [nip72.coax](../../../coax/lib/nostr/nip72.coax) | `n72_counts(community, post, approval)` | Whether an approval makes a post count in a community |
-| [nip72.coax](../../../coax/lib/nostr/nip72.coax) | `n72_address(c, out)` | A community's address, `34550:<author>:<d>` |
-| [nipc7.coax](../../../coax/lib/nostr/nipc7.coax) | `nc7_chat(e)` | A kind 9 chat message: its `q` tags, and the parent it replies to |
-| [nipc7.coax](../../../coax/lib/nostr/nipc7.coax) | `nc7_cites(e, t)`, `nc7_quotes(e)` | What one `q` tag cites (an event id or an address), and whether every `q` tag cites something |
-| [nipc7.coax](../../../coax/lib/nostr/nipc7.coax) | `nc7_reply_tags(id, relay, author, out)` | The `q` tag of a reply |
-| [nip7d.coax](../../../coax/lib/nostr/nip7d.coax) | `n7d_thread(e)`, `n7d_thread_tags(title, out)` | A kind 11 thread and its title |
-| [nip7d.coax](../../../coax/lib/nostr/nip7d.coax) | `n7d_reply(e)` | A kind 1111 comment as a reply to a thread: its root is a kind 11 event and its parent is that same event |
-| [nip7d.coax](../../../coax/lib/nostr/nip7d.coax) | `n7d_reply_tags(thread, relay, author, out)` | The six NIP-22 tags of a reply to a thread |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Reads an event, recomputes its id and verifies its signature (chapter 21) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag_d` | An addressable event's `d` value (chapter 22) |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_read(e)` | Reads an event's NIP-29 tags once: `h`, `p` with roles, `e`, `code`, `previous`, `name` and the flags |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_admit(g, e, relay)` | Decides whether one verified event is admitted to the group, and changes the group's state when it is |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_can(g, key, relay)` | The permissions a signer holds: everything for the relay's key, else the union of its roles' permissions |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_moderate(g, kind, r)` | Applies one allowed moderation event to the state |
+| [nip29.coax](../../../vendor/coax/coax/lib/nostr/nip29.coax) | `g29_write_metadata`, `g29_write_admins`, `g29_write_members`, `g29_write_roles` | The tags of the 39000 to 39003 events the relay signs |
+| [nip72.coax](../../../vendor/coax/coax/lib/nostr/nip72.coax) | `n72_counts(community, post, approval)` | Whether an approval makes a post count in a community |
+| [nip72.coax](../../../vendor/coax/coax/lib/nostr/nip72.coax) | `n72_address(c, out)` | A community's address, `34550:<author>:<d>` |
+| [nipc7.coax](../../../vendor/coax/coax/lib/nostr/nipc7.coax) | `nc7_chat(e)` | A kind 9 chat message: its `q` tags, and the parent it replies to |
+| [nipc7.coax](../../../vendor/coax/coax/lib/nostr/nipc7.coax) | `nc7_cites(e, t)`, `nc7_quotes(e)` | What one `q` tag cites (an event id or an address), and whether every `q` tag cites something |
+| [nipc7.coax](../../../vendor/coax/coax/lib/nostr/nipc7.coax) | `nc7_reply_tags(id, relay, author, out)` | The `q` tag of a reply |
+| [nip7d.coax](../../../vendor/coax/coax/lib/nostr/nip7d.coax) | `n7d_thread(e)`, `n7d_thread_tags(title, out)` | A kind 11 thread and its title |
+| [nip7d.coax](../../../vendor/coax/coax/lib/nostr/nip7d.coax) | `n7d_reply(e)` | A kind 1111 comment as a reply to a thread: its root is a kind 11 event and its parent is that same event |
+| [nip7d.coax](../../../vendor/coax/coax/lib/nostr/nip7d.coax) | `n7d_reply_tags(thread, relay, author, out)` | The six NIP-22 tags of a reply to a thread |
 
 `nip29.coax` and `nip72.coax` start with `#authority;`: `nip29.coax`
 decides admission to a group, and `nip72.coax` decides which posts a
 community shows. `nipc7.coax` and `nip7d.coax` carry it too. They decide
 which events a chat view and a thread view show, and they read events
 through chapter 63's tag readers in
-[nip34.coax](../../../coax/lib/nostr/nip34.coax) (`nt_tag`, `nt_hex`,
+[nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) (`nt_tag`, `nt_hex`,
 `nt_coord`) and chapter 52's comment reader in
-[nip22.coax](../../../coax/lib/nostr/nip22.coax).
+[nip22.coax](../../../vendor/coax/coax/lib/nostr/nip22.coax).
 
 ## Groups on a relay
 
@@ -82,7 +82,7 @@ storage and the `OK` message are the relay's (chapter 34).
 
 ### The state
 
-<!-- source: coax/lib/nostr/nip29.coax state -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax state -->
 ```jai
 G29Name :: struct {b:[G29_MAX_NAME]u8; n:int;}
 G29Member :: struct {key:[32]u8; roles:[G29_MAX_ROLES]G29Name; roles_n:int;}
@@ -116,7 +116,7 @@ moderation event names one user), a key or id that is not 64 lowercase hex
 digits, a `previous` value that is not 8, and any name, code or role over
 64 bytes. Tags it does not know, such as `picture`, are ignored.
 
-<!-- source: coax/lib/nostr/nip29.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax read -->
 ```jai
 // One event's NIP-29 tags, read once. A second h or p tag refuses: an event
 // is about one group and one user.
@@ -140,7 +140,7 @@ example of a relay policy. Any other role name, such as `gardener`, is
 kept on the member and published, but grants nothing. The relay's own key
 may do everything, member or not.
 
-<!-- source: coax/lib/nostr/nip29.coax policy -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax policy -->
 ```jai
 // What each action needs, as bits, and the roles this relay grants them to.
 G29_CAN_PUT :: 1; G29_CAN_REMOVE :: 2; G29_CAN_EDIT :: 4; G29_CAN_DELETE :: 8;
@@ -160,7 +160,7 @@ g29_needs :: (kind:int)->int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip29.coax can -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax can -->
 ```jai
 // What the signer may do: everything for the relay's own key, else the
 // union of what the member's roles grant.
@@ -192,7 +192,7 @@ Each moderation kind changes one part of the state:
 Kind 9010 (`update-pin-list`) and the unassigned kinds up to 9020 refuse
 with `G29_KIND`: this relay does not build them.
 
-<!-- source: coax/lib/nostr/nip29.coax moderate -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax moderate -->
 ```jai
 // A moderation event the signer is allowed to send: its change to the state.
 g29_moderate :: (g:[]G29Group,kind:int,r:G29Read)->int #effects(all) {
@@ -238,7 +238,7 @@ an event it admits:
    group; a post to a restricted group needs a member.
 7. The admitted event's id goes into `seen`.
 
-<!-- source: coax/lib/nostr/nip29.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax admit -->
 ```jai
 // Admit one verified event to the group g[0] holds, changing the state when
 // it is admitted. G29_PASS: the event names no group, so this file has no
@@ -318,7 +318,7 @@ members whose roles grant something, with all their roles), 39002 members
 and 39003 the roles it supports. The `g29_write_*` functions write their
 tags; the example signs them.
 
-<!-- source: coax/lib/nostr/nip29.coax publish -->
+<!-- source: vendor/coax/coax/lib/nostr/nip29.coax publish -->
 ```jai
 // 39000: the id, name and flags.
 g29_write_metadata :: (g:G29Group,out:[]u8)->int #effects(all) {
@@ -413,7 +413,7 @@ moderator, and the approval must carry the community's `a` tag, the post's
 id in an `e` tag and the post's author in a `p` tag. The post itself must
 tag the community with `a` or `A`.
 
-<!-- source: coax/lib/nostr/nip72.coax counts -->
+<!-- source: vendor/coax/coax/lib/nostr/nip72.coax counts -->
 ```jai
 // Does the approval make the post count in the community?
 n72_counts :: (community:NostrEvent,post:NostrEvent,approval:NostrEvent)->int #effects(all) {
@@ -469,7 +469,7 @@ other content by its address, `<kind>:<pubkey>:<d>`. `nc7_cites` says
 which of the two a tag holds, and `nc7_quotes` refuses the event when any
 `q` tag holds neither:
 
-<!-- source: coax/lib/nostr/nipc7.coax quote -->
+<!-- source: vendor/coax/coax/lib/nostr/nipc7.coax quote -->
 ```jai
 // What one q tag cites: an event id, an event address, or nothing this
 // file reads. An author, when the tag carries one, must be a pubkey.
@@ -491,7 +491,7 @@ nc7_quotes :: (e:NtEvent)->int #effects(all) {
 `nc7_chat` reads the message. The parent is the first `q` tag that holds
 an event id. A message with no such tag starts a conversation.
 
-<!-- source: coax/lib/nostr/nipc7.coax chat -->
+<!-- source: vendor/coax/coax/lib/nostr/nipc7.coax chat -->
 ```jai
 // A kind 9 chat message. Every q tag must cite an event or an address; the
 // first one that holds an event id is the parent.
@@ -519,7 +519,7 @@ follow for this reader:
 `nc7_reply_tags` writes the one tag of a reply. It refuses an id or a key
 that is not 64 lowercase hex digits.
 
-<!-- source: coax/lib/nostr/nipc7.coax reply -->
+<!-- source: vendor/coax/coax/lib/nostr/nipc7.coax reply -->
 ```jai
 // The tags of a reply to the kind 9 event id, by author, found on relay:
 // one q tag. The new length, or -1 when an id isn't 64 lowercase hex digits
@@ -547,7 +547,7 @@ a thread the root and the parent are the same event.
 `n7d_reply` reads the comment with chapter 52's `n22_comment` and then
 asks for exactly that:
 
-<!-- source: coax/lib/nostr/nip7d.coax reply -->
+<!-- source: vendor/coax/coax/lib/nostr/nip7d.coax reply -->
 ```jai
 // A kind 1111 comment as a reply to a thread: its root is an event of kind
 // 11, and its parent is that same event.
@@ -628,8 +628,8 @@ NIP-72 asks.
 
 <!-- source: protocols/nostr/examples/groups-communities.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip72.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip72.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [15] string.["admitted", "refused: event does not verify", "refused: bad tags", "refused: over a limit",
@@ -813,7 +813,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/groups-communities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/groups-communities.coax --run-steps 250000000
 ```
 
 The output matches the hand values: P1 admitted, P2 refused as not a
@@ -908,10 +908,10 @@ then reads seven events that refuse.
 
 <!-- source: protocols/nostr/examples/chats-threads.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nipc7.coax";
-#load "../../../coax/lib/nostr/nip7d.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nipc7.coax";
+#load "@coax/nostr/nip7d.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nip22.coax's 6 and nip7d.coax's 7 and 8.
@@ -1058,7 +1058,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/chats-threads.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/chats-threads.coax --run-steps 250000000
 ```
 
 The output matches the hand values: C2 is a reply to C1, R1 is a reply to
@@ -1273,14 +1273,14 @@ every tag that refuses, with 64 and 65 byte names; the 8-member limit and
 the 50-event window; and the exact tags of the four published events.
 `nip72.coax` checks an approval that counts, each way one does not, kinds,
 verification and the community's own tags. The checks' helpers live in
-`coax/tests/nostr/nip29_fixtures.coax` and `nip72_fixtures.coax`, so that
+`vendor/coax/coax/tests/nostr/nip29_fixtures.coax` and `nip72_fixtures.coax`, so that
 mutation changes the library and not the checks.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip72.coax
-coax/bin/coax test protocols/nostr/examples/checks/groups-communities.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nip29.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip72.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip72.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/groups-communities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip29.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip72.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 215 checks of `nip72.coax` (which
@@ -1406,11 +1406,11 @@ written by `n7d_reply_tags` and read back by both `n7d_reply` and
 NIP-7D's short example, and what NIP-22 refuses.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipc7.coax
-coax/bin/coax test coax/lib/nostr/nip7d.coax
-coax/bin/coax test protocols/nostr/examples/checks/chats-threads.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nipc7.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip7d.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipc7.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip7d.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/chats-threads.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipc7.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip7d.coax --root-only
 ```
 
 On 2026-11-12, `coax test` passed all 48 checks of `nipc7.coax`, all 56 of
@@ -1528,4 +1528,4 @@ and chapter 63's tag readers ([63. Git on Nostr](ch063-git-on-nostr.md)).
 - [NIP-7D](../../../protocols/nostr/nips/official/7D.md)
 - [NIP-C7](../../../protocols/nostr/nips/official/C7.md)
 - [NIP-28](../../../protocols/nostr/nips/official/28.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

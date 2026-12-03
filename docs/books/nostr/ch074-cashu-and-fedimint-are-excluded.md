@@ -35,13 +35,13 @@ book check fails if another file names them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [ecash.coax](../../../coax/lib/nostr/ecash.coax) | `EC_KIND`, `EC_NAME`, `EC_NIP`, `EC_HOLDER`, `EC_WORDS` | The nine excluded kinds and the words that name ecash |
-| [ecash.coax](../../../coax/lib/nostr/ecash.coax) | `ec_kind(kind)` | The row of an excluded kind |
-| [ecash.coax](../../../coax/lib/nostr/ecash.coax) | `ec_event(e)` | A received event's verdict |
-| [ecash.coax](../../../coax/lib/nostr/ecash.coax) | `ec_build(kind)` | The publishing check |
-| [ecash.coax](../../../coax/lib/nostr/ecash.coax) | `ec_option(type)`, `ec_value(text)` | A payment option's type and value |
-| [book.py](../../../psionic/tests/book.py) | `excluded(rule)` | The book check: the table against the pinned texts, and the library scanned for other files that name ecash |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [ecash.coax](../../../vendor/coax/coax/lib/nostr/ecash.coax) | `EC_KIND`, `EC_NAME`, `EC_NIP`, `EC_HOLDER`, `EC_WORDS` | The nine excluded kinds and the words that name ecash |
+| [ecash.coax](../../../vendor/coax/coax/lib/nostr/ecash.coax) | `ec_kind(kind)` | The row of an excluded kind |
+| [ecash.coax](../../../vendor/coax/coax/lib/nostr/ecash.coax) | `ec_event(e)` | A received event's verdict |
+| [ecash.coax](../../../vendor/coax/coax/lib/nostr/ecash.coax) | `ec_build(kind)` | The publishing check |
+| [ecash.coax](../../../vendor/coax/coax/lib/nostr/ecash.coax) | `ec_option(type)`, `ec_value(text)` | A payment option's type and value |
+| [book.py](../../../vendor/psionic/psionic/tests/book.py) | `excluded(rule)` | The book check: the table against the pinned texts, and the library scanned for other files that name ecash |
 
 `ecash.coax` is new with this chapter. It is an `#authority` file because it
 decides policy: what a client may act on. It holds no wallet, parses no
@@ -114,7 +114,7 @@ metadata, for a mint's display) and kind 5 (NIP-09 deletion, for spent
 token events). Those kinds are built in their own chapters and are not
 excluded.
 
-<!-- source: coax/lib/nostr/ecash.coax table -->
+<!-- source: vendor/coax/coax/lib/nostr/ecash.coax table -->
 ```jai
 // The kinds, in the order of the pinned official README's kind table, with
 // its name for each and the NIP that defines it.
@@ -149,7 +149,7 @@ on it. There are four answers:
    or the value of a `k`, `K`, `a` or `A` tag is too long to read
    (over 256 bytes). A value too long in any other tag is skipped.
 
-<!-- source: coax/lib/nostr/ecash.coax classify -->
+<!-- source: vendor/coax/coax/lib/nostr/ecash.coax classify -->
 ```jai
 // The row of an excluded kind, or EC_NONE.
 ec_kind :: (kind:int)->int #effects(all) {
@@ -237,7 +237,7 @@ first (chapter 21).
 
 <!-- source: protocols/nostr/examples/ecash-excluded.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/ecash.coax";
+#load "@coax/nostr/ecash.coax";
 #import "Basic";
 
 STATUS :: [4] string.["not ecash", "excluded: not built", "refers to an excluded kind", "tags don't read"];
@@ -303,7 +303,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/ecash-excluded.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/ecash-excluded.coax
 ```
 
 The output, checked byte for byte in debug and release, is
@@ -435,7 +435,7 @@ them, with each cell trimmed and compared with the table.
 
 A `#test` cannot read files, so the check that keeps the library clean is
 in the book's tooling, which runs on every structure check
-(`python3 psionic/tests/book.py --book nostr`). `excluded` in `book.py`
+(`python3 vendor/psionic/psionic/tests/book.py --book nostr`). `excluded` in `book.py`
 reads the table from `ecash.coax` and:
 
 1. compares it with the rows of the pinned
@@ -444,7 +444,7 @@ reads the table from `ecash.coax` and:
 2. reads every `kind:N` and `"kind": N` in the pinned NIP-60, NIP-61 and
    NIP-87 texts, and fails on a kind that is in neither the table nor the
    two other-NIP kinds (0 and 5), or on a table kind its NIP never names;
-3. scans every `.coax` file under `coax/lib/nostr/` and `protocols/nostr/examples/`
+3. scans every `.coax` file under `vendor/coax/coax/lib/nostr/` and `protocols/nostr/examples/`
    for an excluded kind as a whole number or for `cashu`, `ecash`,
    `fedimint` or `nutzap` in any case, and fails on any file not in its
    list of allowed files.
@@ -470,10 +470,10 @@ with only a name, a non-string value, and a value over 256 bytes in an
 case, with a letter changed at the start and the end.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/ecash.coax
-coax/bin/coax test protocols/nostr/examples/checks/ecash-excluded.coax
-coax/bin/coax mutate coax/lib/nostr/ecash.coax --root-only
-python3 psionic/tests/book.py --book nostr
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/ecash.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/ecash-excluded.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/ecash.coax --root-only
+python3 vendor/psionic/psionic/tests/book.py --book nostr
 ```
 
 On 2026-11-01, `coax test` passed all 206 checks of `ecash.coax` (with the
@@ -530,4 +530,4 @@ By rule, nothing of NIP-60, NIP-61 or NIP-87 beyond recognition:
 - [AGENTS.md](../../../AGENTS.md), "Bitcoin-only money".
 - [NUT-00](https://github.com/cashubtc/nuts/blob/main/00.md), the Cashu
   token serialization (`cashuA`, `cashuB`).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

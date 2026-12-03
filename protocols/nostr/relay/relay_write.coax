@@ -2,10 +2,10 @@
 // owner approval 2026-11-13 (#13382, NEEDS_OWNER 1c). Outer envelopes only:
 // nothing decrypts content or grants authority from a decoded body.
 #load "relay_private.coax";
-#load "../../../coax/lib/nostr/nip44-envelope.coax";
-#load "../../../coax/lib/crypto/secp_fast.coax";
-#load "../../../coax/lib/ui_core/core/text.coax";
-#load "../../../coax/lib/ui_core/core/space.coax";
+#load "@coax/nostr/nip44-envelope.coax";
+#load "@coax/crypto/secp_fast.coax";
+#load "@coax/ui_core/core/text.coax";
+#load "@coax/ui_core/core/space.coax";
 #load "relay_write-checks.coax" #test;
 #authority;
 RW_OK :: 0; RW_EVENT :: 1; RW_AUTH :: 2; RW_RELAY :: 3;

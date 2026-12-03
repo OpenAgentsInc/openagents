@@ -20,8 +20,8 @@
 //
 //   coax/web/tool.sh coder/tui/tbench-run.coax doctor --json
 #import "Basic";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 #load "agent.coax";
 #load "runner.coax";
 

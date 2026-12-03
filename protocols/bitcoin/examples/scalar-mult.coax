@@ -1,9 +1,9 @@
 // book:begin example
-#load "../../../coax/lib/crypto/secp_mult.coax";
-#load "../../../coax/lib/crypto/secp_mult_base_native.coax";
-#load "../../../coax/lib/crypto/secp_mult_base_web.coax";
-#load "../../../coax/lib/crypto/secp_mult_const.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_mult.coax";
+#load "@coax/crypto/secp_mult_base_native.coax";
+#load "@coax/crypto/secp_mult_base_web.coax";
+#load "@coax/crypto/secp_mult_const.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

@@ -16,7 +16,7 @@
 // question was answered (check: and the file is clean; replace: and it was applied), 1 otherwise.
 #import "Basic";
 #load "compiler.coax";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 
 IT_TEXT :: 1048576;
 IT_DECLS :: 2048; IT_USES :: 8192; IT_DIAGS :: 512; IT_EFFECTS :: 4096; IT_FILES :: 1024; IT_CHECKS :: 1024;

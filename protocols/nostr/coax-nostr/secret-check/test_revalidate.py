@@ -236,7 +236,7 @@ class ScalarRevalidation(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='coax-secret-revalidate-');cls.directory = Path(cls.temp.name);cls.tool = Audit()
         cls.record = {'schema': 'coax.secret-source-revalidation.v1', 'profile': 'unsigned-scalar-source-v1', 'seed': SEED, 'count': COUNT,
                       'compiler': cls.tool.compiler_version, 'compiler_sha256': cls.tool.compiler_fingerprint,
-                      'policy_sha256': metadata_sha(ROOT / 'coax/lib/crypto/secret-flow.coax'),
+                      'policy_sha256': metadata_sha(ROOT / 'vendor/coax/coax/lib/crypto/secret-flow.coax'),
                       'driver_sha256': metadata_sha(__file__), 'audit_artifact_sha256': metadata_sha(cls.tool.artifact),
                       'scope': 'source policy plus emitted checked/release C of reached procedures; not object timing, optimizer, JIT or production-secret approval'}
     @classmethod
@@ -283,9 +283,9 @@ class ScalarRevalidation(unittest.TestCase):
         # release C has a guard that depends on the secret.
         out = {}
         for entry in ['cb_mask', 'cb_ct_select32', 'cb_ct_select64']:
-            report = self.tool.audit(ROOT / 'coax/lib/crypto/bytes.coax', entry);self.assertTrue(report['accepted'], report)
+            report = self.tool.audit(ROOT / 'vendor/coax/coax/lib/crypto/bytes.coax', entry);self.assertTrue(report['accepted'], report)
             for release in [False, True]:
-                emitted = run(COMPILER, 'c', ROOT / 'coax/lib/crypto/bytes.coax', '--library', *(['--release'] if release else [])).stdout
+                emitted = run(COMPILER, 'c', ROOT / 'vendor/coax/coax/lib/crypto/bytes.coax', '--library', *(['--release'] if release else [])).stdout
                 self.assertEqual(guard_findings(emitted, entry), [], (entry, release))
             out[entry] = {'accepted': True, 'emitted_checked_and_release_guards': []}
         self.record['actual_helpers'] = out

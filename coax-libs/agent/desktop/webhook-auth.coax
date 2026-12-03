@@ -1,5 +1,5 @@
 // Signed HMAC-SHA256 webhook admission & persistent delivery deduplication policy (GitHub #13885, #14173).
-#load "../../../coax/lib/crypto/hmac.coax";
+#load "@coax/crypto/hmac.coax";
 #authority;
 
 SCHED_WH_OK :: 0;

@@ -3,7 +3,7 @@
 // No effects; transcribe.coax runs the programs. Design:
 // psionic/docs/transcribe.md.
 //   coax/bin/coax test apps/cli/transcribe-rules.coax --library
-#load "../../psionic/lib/whisper/segments.coax";
+#load "@psionic/whisper/segments.coax";
 
 // Sizes the CLI knows, each with an English-only file (SIZE.en) except the
 // large ones.

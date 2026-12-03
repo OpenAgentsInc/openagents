@@ -250,7 +250,7 @@ python3 coder/tui/smoke.py        # a plugin's command runs; disabled, it keeps 
 
 - [Chapter 4](ch004-tools-as-typed-capabilities.md) and [Chapter 5](ch005-a-sandbox-and-approvals.md): tools and grants that plugins register.
 - [Psionic chapter 59](../../../vendor/psionic/books/psionic/ch059-run-in-the-browser.md): Coax compiled to Wasm.
-- `coax/lib/nostr`: signed events (see the Part IV prerequisites in the
+- `vendor/coax/coax/lib/nostr`: signed events (see the Part IV prerequisites in the
   [plan](PLAN.md)).
 
 ## Done means
@@ -265,6 +265,6 @@ python3 coder/tui/smoke.py        # a plugin's command runs; disabled, it keeps 
 
 - `coder/tui/plugins.coax`; `coder/tui/coder.coax` (`/plugins`, `/plugin`,
   plugin commands, `coder plugins`).
-- `coax/lib/nostr/event.coax` (`nostr_event_verify_vartime`).
+- `vendor/coax/coax/lib/nostr/event.coax` (`nostr_event_verify_vartime`).
 - [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
-- [Harness notes from DeepSeek Harness](../../../psionic/docs/harness.md).
+- [Harness notes from DeepSeek Harness](../../../vendor/psionic/psionic/docs/harness.md).

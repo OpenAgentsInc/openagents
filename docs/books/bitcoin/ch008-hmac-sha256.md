@@ -27,12 +27,12 @@ by hand, and checks it against the RFC 4231 test cases.
 
 ## Where the code is
 
-[coax/lib/crypto/hmac.coax](../../../coax/lib/crypto/hmac.coax) has the
+[vendor/coax/coax/lib/crypto/hmac.coax](../../../vendor/coax/coax/lib/crypto/hmac.coax) has the
 streaming calls `hmac_sha256_init_checked`, `hmac_sha256_update_checked`
 and `hmac_sha256_final_checked`, and the one-shot `hmac_sha256_checked`. They
 return the same status codes as SHA-256 in chapter 4, such as `SHA_OK`,
 `SHA_BAD_OUTPUT` and `SHA_PHASE`.
-[coax/lib/crypto/hmac-memory.coax](../../../coax/lib/crypto/hmac-memory.coax)
+[vendor/coax/coax/lib/crypto/hmac-memory.coax](../../../vendor/coax/coax/lib/crypto/hmac-memory.coax)
 has wrappers that compute the overlap fact from the views' addresses.
 
 ## The construction
@@ -125,8 +125,8 @@ refuses a tag with one flipped bit, and shows four refusals.
 
 <!-- source: protocols/bitcoin/examples/hmac-sha256.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/hmac.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/hmac.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -223,7 +223,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/hmac-sha256.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/hmac-sha256.coax
 ```
 
 The output matches the pads worked out by hand and the RFC 4231 tags for
@@ -262,15 +262,15 @@ the output with [protocols/bitcoin/fixtures/hmac-sha256.out](../../../protocols/
 
 ### Published vectors
 
-[coax/tests/nostr/hmac_rfc.coax](../../../coax/tests/nostr/hmac_rfc.coax)
+[vendor/coax/coax/tests/nostr/hmac_rfc.coax](../../../vendor/coax/coax/tests/nostr/hmac_rfc.coax)
 checks all seven RFC 4231 SHA-256 test cases, including the truncated case 5,
 and that the bytes after the 32-byte tag are unchanged.
-[coax/tests/nostr/hmac_hkdf.py](../../../coax/tests/nostr/hmac_hkdf.py)
+[vendor/coax/coax/tests/nostr/hmac_hkdf.py](../../../vendor/coax/coax/tests/nostr/hmac_hkdf.py)
 compiles HMAC to C and to wasm32 and compares it with Python's `hmac` module
 for many key and message lengths:
 
 ```shell
-python3 coax/tests/nostr/hmac_hkdf.py
+python3 vendor/coax/coax/tests/nostr/hmac_hkdf.py
 ```
 
 ### Checks in Coax
@@ -315,8 +315,8 @@ python3 coax/tests/nostr/hmac_hkdf.py
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/hmac-sha256.coax
-coax/bin/coax mutate coax/lib/crypto/hmac.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/hmac-sha256.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/hmac.coax
 ```
 
 `coax mutate` leaves zero survivors: 819 mutants in `hmac.coax` with the
@@ -339,6 +339,6 @@ on the example runs 55 checks.
 
 - [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104), section 2.
 - [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231), section 4, pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), which authenticates payloads with
   HMAC-SHA256.

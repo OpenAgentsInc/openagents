@@ -1,6 +1,6 @@
 # 9. Microcoder
 
-> **Status: implemented.** Microcoder (`coax/lib/microcoder/`,
+> **Status: implemented.** Microcoder (`vendor/coax/coax/lib/microcoder/`,
 > `coder/tui/mcworker.coax`) still runs for `coder run "TASK" --engine micro`
 > and deterministic recorded-stream replay, but was formally deprecated for
 > primary desktop sessions in `#13983`: first succeeded by **Inky**
@@ -57,7 +57,7 @@ questions, small jobs and machines without Claude Code or Codex.
 ## The loop
 
 Each step makes one structured call. The request is the state, rendered as
-one JSON object ([state.coax](../../../coax/lib/microcoder/state.coax)):
+one JSON object ([state.coax](../../../vendor/coax/coax/lib/microcoder/state.coax)):
 
 - the environment facts (the operating system, the app and the working
   directory) and, in Coder, the earlier turns of the conversation;
@@ -67,11 +67,11 @@ one JSON object ([state.coax](../../../coax/lib/microcoder/state.coax)):
 - the files the model asked to view, and the loop's own notes.
 
 The model returns `next_action`
-([action.coax](../../../coax/lib/microcoder/action.coax)): a rationale for
+([action.coax](../../../vendor/coax/coax/lib/microcoder/action.coax)): a rationale for
 the log, commands to run in order, files to view, `finished`, the reply and
 whether it asks a question. A gateway that can't hold a strict JSON schema
 answers in prose, and
-[text_action.coax](../../../coax/lib/microcoder/text_action.coax) reads the
+[text_action.coax](../../../vendor/coax/coax/lib/microcoder/text_action.coax) reads the
 action out of the text: a fenced object after prose, a leaked reasoning
 block, a command written as a string or an object.
 
@@ -83,7 +83,7 @@ commands, so every change shows in the transcript.
 ## Endings
 
 A run ends one way, and the run reports which
-([loop.coax](../../../coax/lib/microcoder/loop.coax)):
+([loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax)):
 
 | Ending | When |
 | --- | --- |
@@ -138,7 +138,7 @@ coder/tui/coder.sh run "What is 2+2? Reply with only the number." --engine micro
 
 ## Record and replay
 
-The gateway transport ([coax/lib/gateway/transport.coax](../../../coax/lib/gateway/transport.coax))
+The gateway transport ([vendor/coax/coax/lib/gateway/transport.coax](../../../vendor/coax/coax/lib/gateway/transport.coax))
 can keep what a server sent and play it back:
 
 - `GW_RECORD=DIR` saves each response as `DIR/1.http`, `DIR/2.http` and so
@@ -211,7 +211,7 @@ zero silent hallucinations ([W6.1 verification record](../../verification/execut
 
 ## Sources
 
-- `coax/lib/microcoder/` (`loop.coax`, `state.coax`, `action.coax`,
+- `vendor/coax/coax/lib/microcoder/` (`loop.coax`, `state.coax`, `action.coax`,
   `text_action.coax`, `tools.coax`, `run.coax`, `executor-guard.coax`,
   `executor-bench.coax`) — deprecated legacy engine (`#13983`).
 - `coax-libs/inky/` (`loop.coax`, `run.coax`, `compact.coax`, `tools.coax`) and

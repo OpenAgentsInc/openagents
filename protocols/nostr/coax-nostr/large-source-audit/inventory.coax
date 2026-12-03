@@ -2,7 +2,7 @@
 // These checks do not authenticate the compiler or analyze secret flow. The
 // driver must bind paths and digests to its actual immutable source snapshots,
 // and must run the complete dataflow policy before reporting any decision.
-#load "../../../../coax/lib/crypto/secret-flow.coax";
+#load "@coax/crypto/secret-flow.coax";
 #authority;
 
 #test "large inventory bounds include both edges and reject overflow" {

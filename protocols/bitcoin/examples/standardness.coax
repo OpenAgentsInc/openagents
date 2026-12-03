@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/policy.coax";
+#load "@coax/bitcoin/policy.coax";
 #import "Basic";
 
 hex_digit :: (x: int) -> string { return "0123456789abcdef"[x..<x + 1]; }

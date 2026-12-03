@@ -39,10 +39,10 @@ sets, routing, listings, migration and NIP-REG are not built yet; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [dispatch.coax](../../../coax/lib/nostr/cap/dispatch.coax) | `cap_dispatch(defs, bindings, grants, policy, q, now)` | The host's decision on one capability request, and the ceiling it records |
-| [approve.coax](../../../coax/lib/nostr/pol/approve.coax) | `pol_admit(q, recognized, decisions, consumed, now)` | Whether an approval request has an approval to consume now |
-| [install.coax](../../../coax/lib/nostr/ext/install.coax) | `ext_install(r, releases, revocations, c, have, p, now)` | Whether a client may install one release |
-| [install.coax](../../../coax/lib/nostr/ext/install.coax) | `ext_checkpoint_accept(held, have, c)` | Whether a client keeps a newer revocation checkpoint |
+| [dispatch.coax](../../../vendor/coax/coax/lib/nostr/cap/dispatch.coax) | `cap_dispatch(defs, bindings, grants, policy, q, now)` | The host's decision on one capability request, and the ceiling it records |
+| [approve.coax](../../../vendor/coax/coax/lib/nostr/pol/approve.coax) | `pol_admit(q, recognized, decisions, consumed, now)` | Whether an approval request has an approval to consume now |
+| [install.coax](../../../vendor/coax/coax/lib/nostr/ext/install.coax) | `ext_install(r, releases, revocations, c, have, p, now)` | Whether a client may install one release |
+| [install.coax](../../../vendor/coax/coax/lib/nostr/ext/install.coax) | `ext_checkpoint_accept(held, have, c)` | Whether a client keeps a newer revocation checkpoint |
 
 All three files are new with this chapter. Each decides admission or
 policy, so each is an `#authority` file: the checks came first, and a
@@ -95,7 +95,7 @@ enforced.
 
 The host's record:
 
-<!-- source: coax/lib/nostr/cap/dispatch.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/cap/dispatch.coax record -->
 ```jai
 CapDefinition :: struct {id:string;digest:string;profile:int;effects:int;minimum_wall_ms:int;}
 CapBinding :: struct {binding:string;definition:string;profile:int;invoke:bool;invoke_writing:bool;presence:int;enforced:int;host:int;}
@@ -117,7 +117,7 @@ NIP-CAP says to record effective limits and grants before dispatch, and
 to recheck revocation and binding identity at dispatch. The outcomes, in
 the order the host checks them:
 
-<!-- source: coax/lib/nostr/cap/dispatch.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/cap/dispatch.coax codes -->
 ```jai
 CAP_OK :: cast(u32)0;             // dispatch to the binding
 CAP_MALFORMED :: cast(u32)1;      // an effect or bound outside the vocabulary
@@ -135,7 +135,7 @@ CAP_LIMIT :: cast(u32)10;         // the definition's minimum is above the effec
 CAP_CANNOT_ENFORCE :: cast(u32)11; // a required bound has no mechanism at the policy's assurance
 ```
 
-<!-- source: coax/lib/nostr/cap/dispatch.coax dispatch -->
+<!-- source: vendor/coax/coax/lib/nostr/cap/dispatch.coax dispatch -->
 ```jai
 cap_dispatch :: (defs:[]CapDefinition,bindings:[]CapBinding,grants:[]CapGrant,policy:CapPolicy,q:CapRequest,now:int)->CapDispatch #effects(all) {
   r:CapDispatch;
@@ -257,14 +257,14 @@ nonce. Its exact digest is what an approver approves. An approval request
 names that digest, the requester, one approver and an expiry; a decision is
 `approve` or `deny` with its own expiry, never later than the request's.
 
-<!-- source: coax/lib/nostr/pol/approve.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/pol/approve.coax record -->
 ```jai
 PolRequest :: struct {request:string;action:string;requester:string;approver:string;expires_at:int;}
 PolDecision :: struct {request:string;action:string;approver:string;approve:bool;expires_at:int;}
 PolConsumed :: struct {request:string;action:string;}
 ```
 
-<!-- source: coax/lib/nostr/pol/approve.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/pol/approve.coax codes -->
 ```jai
 POL_OK :: cast(u32)0;           // approved: consume it now, atomically, then dispatch
 POL_REPLAY :: cast(u32)1;       // already consumed: the same receipt, no new dispatch
@@ -274,7 +274,7 @@ POL_EXPIRED :: cast(u32)4;      // the request has expired
 POL_NOT_ADMITTED :: cast(u32)5; // the host does not recognize the approver for this request
 ```
 
-<!-- source: coax/lib/nostr/pol/approve.coax approve -->
+<!-- source: vendor/coax/coax/lib/nostr/pol/approve.coax approve -->
 ```jai
 pol_admit :: (q:PolRequest,recognized:[]string,decisions:[]PolDecision,consumed:[]PolConsumed,now:int)->u32 #effects(all) {
   known:=false;for a:recognized {if a==q.approver {known=true;}}
@@ -317,7 +317,7 @@ SHA-256 digest, size and media type of the manifest's exact bytes). The
 manifest repeats the package and version, and lists components, files and
 dependencies.
 
-<!-- source: coax/lib/nostr/ext/install.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/ext/install.coax record -->
 ```jai
 ExtRelease :: struct {event:string;signer:string;kind:int;package:string;version:string;manifest:string;
   manifest_package:string;manifest_version:string;features:[]string;kinds:[]string;dependencies:[]string;}
@@ -337,7 +337,7 @@ naming the release and a body with `package`, `release`, `reason` and
 immediately and forever to that exact release: republishing a listing
 cannot undo it.
 
-<!-- source: coax/lib/nostr/ext/install.coax revoked -->
+<!-- source: vendor/coax/coax/lib/nostr/ext/install.coax revoked -->
 ```jai
 // A verified revocation of release by its root.
 ext_revokes :: (v:ExtRevocation,release:string,root:string,package:string)->bool #effects(all) {
@@ -355,7 +355,7 @@ addressable kind 30185, with a monotone `revision`, `as_of`, `valid_until`
 and the complete sorted list of revocation event IDs. Under strict policy
 the client refuses to install unless it holds a current checkpoint.
 
-<!-- source: coax/lib/nostr/ext/install.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/ext/install.coax codes -->
 ```jai
 EXT_OK :: cast(u32)0;          // install: stage the closure and commit the lock
 EXT_MALFORMED :: cast(u32)1;   // not a 3184, a package id that is not root:slug, or a manifest that disagrees
@@ -367,7 +367,7 @@ EXT_UNRESOLVED :: cast(u32)6;  // a dependency or a listed revocation the client
 EXT_STALE :: cast(u32)7;       // strict policy: no current checkpoint, or a rolled-back one
 ```
 
-<!-- source: coax/lib/nostr/ext/install.coax install -->
+<!-- source: vendor/coax/coax/lib/nostr/ext/install.coax install -->
 ```jai
 ext_install :: (r:ExtRelease,releases:[]ExtRelease,revocations:[]ExtRevocation,c:ExtCheckpoint,have:bool,p:ExtPolicy,now:int)->u32 #effects(all) {
   // 1. A release, its namespace, and a manifest that agrees with it.
@@ -437,7 +437,7 @@ A client keeps the newest checkpoint per package. Revisions never go back,
 one revision has one content, and a later list keeps every revocation an
 earlier one had:
 
-<!-- source: coax/lib/nostr/ext/install.coax checkpoint -->
+<!-- source: vendor/coax/coax/lib/nostr/ext/install.coax checkpoint -->
 ```jai
 // Whether to keep checkpoint c over the one held (have says whether there
 // is one) for the same package. Revisions never go back; one revision has
@@ -644,7 +644,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/capabilities-policy.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/capabilities-policy.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
@@ -721,9 +721,9 @@ which loads the example. They compare the code with values that share no
 code with it:
 
 - The six event ids and the two manifest digests from
-  [ext_release_vectors.py](../../../coax/tests/nostr/ext_release_vectors.py),
+  [ext_release_vectors.py](../../../vendor/coax/coax/tests/nostr/ext_release_vectors.py),
   which signs with
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1 and BIP-340 and hashes with `hashlib`. The Coax reader's
   recomputed ids must equal them, every signature must verify, and each
   release must name the SHA-256 of its manifest's exact bytes.
@@ -827,7 +827,7 @@ PY_MANIFEST_2 :: "sha256:c10def463db501098f48b564d19c0453676ea981ba97724e41d0a39
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/capabilities-policy.coax --steps 2000000000 --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/capabilities-policy.coax --steps 2000000000 --run-steps 250000000
 ```
 
 `coax test` runs 259 checks, including the loaded files' own checks; all
@@ -851,12 +851,12 @@ each checkpoint rule at its boundary second, and checkpoint rollback and
 conflict.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/cap/dispatch.coax --library
-coax/bin/coax mutate coax/lib/nostr/cap/dispatch.coax --library
-coax/bin/coax test coax/lib/nostr/pol/approve.coax --library
-coax/bin/coax mutate coax/lib/nostr/pol/approve.coax --library
-coax/bin/coax test coax/lib/nostr/ext/install.coax --library
-coax/bin/coax mutate coax/lib/nostr/ext/install.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/cap/dispatch.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/cap/dispatch.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/pol/approve.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/pol/approve.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/ext/install.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/ext/install.coax --library
 ```
 
 On 2026-11-01, `dispatch.coax` passed its 11 checks and `coax mutate`
@@ -894,4 +894,4 @@ and none is marked equivalent. The full mutation run
 - [OpenAgents NIP-EXT](../../../protocols/nostr/nips/openagents/NIP-EXT.md)
 - [OpenAgents NIP-REG](../../../protocols/nostr/nips/openagents/NIP-REG.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

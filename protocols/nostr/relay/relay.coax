@@ -98,13 +98,13 @@
 #import "Basic";
 #load "relay_store.coax";
 #run_steps 250000000; // shared field certificates plus relay policies (#13454)
-#load "../../../coax/lib/nostr/nip42-event.coax";
+#load "@coax/nostr/nip42-event.coax";
 #load "relay_route.coax";
 #load "relay_rate.coax";
 #load "nip70.coax";
-#load "../../../coax/lib/nostr/nip13.coax";
+#load "@coax/nostr/nip13.coax";
 #load "nip86.coax";
-#load "../../../coax/lib/nostr/nip29.coax";
+#load "@coax/nostr/nip29.coax";
 // message_server.coax's frames agree with message.coax's (#6015).
 #load "message_agree.coax";
 // The freshness checkpoint, the import and the served-set digest (#12631).
@@ -116,7 +116,7 @@
 #load "relay_groups.coax";
 #load "relay_extensions.coax";
 #load "relay_write.coax";
-#load "../../../coax/lib/nostr/block-ingest.coax";
+#load "@coax/nostr/block-ingest.coax";
 #load "relay_import.coax";
 #load "relay_equal.coax";
 #load "durable.coax";

@@ -1,7 +1,7 @@
 # Bitcoin
 
 This folder holds *Bitcoin From Scratch*, the book that builds Bitcoin and
-Lightning in [Coax](../../coax/README.md), and its examples.
+Lightning in [Coax](../../vendor/coax/coax/README.md), and its examples.
 
 | Path | What |
 | --- | --- |
@@ -30,141 +30,141 @@ transaction positions and active/stale lookup. Full-node sync and money
 admission still require chapters 80, 93 and 118.
 
 The code the book teaches lives in the Coax library:
-[`coax/lib/crypto/`](../../coax/lib/crypto/) and
-[`coax/lib/bitcoin/`](../../coax/lib/bitcoin/). Chapter 36's script
-interpreter, [`script.coax`](../../coax/lib/bitcoin/script.coax), runs the
+[`coax/lib/crypto/`](../../vendor/coax/coax/lib/crypto/) and
+[`coax/lib/bitcoin/`](../../vendor/coax/coax/lib/bitcoin/). Chapter 36's script
+interpreter, [`script.coax`](../../vendor/coax/coax/lib/bitcoin/script.coax), runs the
 scripts every later chapter checks, from legacy script through segwit v0.
-Chapter 61's [`blockfiles.coax`](../../coax/lib/bitcoin/blockfiles.coax) stores
+Chapter 61's [`blockfiles.coax`](../../vendor/coax/coax/lib/bitcoin/blockfiles.coax) stores
 Core-format blocks and undo records, checks undo's previous-hash binding,
 imports XOR-obfuscated Core block files and recovers physically torn tails.
 Chapters 37 and 38 explain its legacy and BIP-143 signature hashes, and
-chapter 39 its timelocks, with [`locktime.coax`](../../coax/lib/bitcoin/locktime.coax). Chapter 33's
-[`path.coax`](../../coax/lib/bitcoin/path.coax) reads derivation paths and
+chapter 39 its timelocks, with [`locktime.coax`](../../vendor/coax/coax/lib/bitcoin/locktime.coax). Chapter 33's
+[`path.coax`](../../vendor/coax/coax/lib/bitcoin/path.coax) reads derivation paths and
 makes the standard BIP-44, 49, 84 and 86 addresses, and chapter 30's
-[`descriptor.coax`](../../coax/lib/bitcoin/descriptor.coax) expands output
+[`descriptor.coax`](../../vendor/coax/coax/lib/bitcoin/descriptor.coax) expands output
 descriptors to the scripts a wallet watches. Chapter 41's
-[`taproot.coax`](../../coax/lib/bitcoin/taproot.coax) holds Taproot: the key
+[`taproot.coax`](../../vendor/coax/coax/lib/bitcoin/taproot.coax) holds Taproot: the key
 tweak and the key path, then script trees and control blocks (chapter
 42); chapter 43's Taproot signature hash, with the annex and the script
-path's extension, is in [`sighash.coax`](../../coax/lib/bitcoin/sighash.coax).
+path's extension, is in [`sighash.coax`](../../vendor/coax/coax/lib/bitcoin/sighash.coax).
 Chapter 65's
-[`p2p.coax`](../../coax/lib/bitcoin/p2p.coax) reads and writes the peer-to-peer
+[`p2p.coax`](../../vendor/coax/coax/lib/bitcoin/p2p.coax) reads and writes the peer-to-peer
 messages: the 24-byte header and the payloads a node exchanges. Chapter
-66's [`ellswift.coax`](../../coax/lib/bitcoin/ellswift.coax) encodes keys as
+66's [`ellswift.coax`](../../vendor/coax/coax/lib/bitcoin/ellswift.coax) encodes keys as
 BIP-324's ElligatorSwift and derives its shared secret, and chapter 67's
-[`v2transport.coax`](../../coax/lib/bitcoin/v2transport.coax) is the v2
+[`v2transport.coax`](../../vendor/coax/coax/lib/bitcoin/v2transport.coax) is the v2
 encrypted transport built on it. Chapter 68's
-[`handshake.coax`](../../coax/lib/bitcoin/handshake.coax) is the `version` and
+[`handshake.coax`](../../vendor/coax/coax/lib/bitcoin/handshake.coax) is the `version` and
 `verack` handshake with its feature negotiation, over either transport. Chapter 73's
-[`cmpctblock.coax`](../../coax/lib/bitcoin/cmpctblock.coax) relays blocks as
+[`cmpctblock.coax`](../../vendor/coax/coax/lib/bitcoin/cmpctblock.coax) relays blocks as
 BIP-152 compact blocks and rebuilds them from a mempool. Chapter 69's
-[`addrman.coax`](../../coax/lib/bitcoin/addrman.coax) is Core's address manager,
+[`addrman.coax`](../../vendor/coax/coax/lib/bitcoin/addrman.coax) is Core's address manager,
 `peers.dat` and the rules for `addr` relay. Chapter 70's
-[`connman.coax`](../../coax/lib/bitcoin/connman.coax) chooses outbound
+[`connman.coax`](../../vendor/coax/coax/lib/bitcoin/connman.coax) chooses outbound
 connections and evicts inbound peers as Core does. Chapter 71's
-[`dos.coax`](../../coax/lib/bitcoin/dos.coax) bounds each message,
+[`dos.coax`](../../vendor/coax/coax/lib/bitcoin/dos.coax) bounds each message,
 discourages misbehaving peers and bounds each peer's memory as Core does. Chapter 72's
-[`sync.coax`](../../coax/lib/bitcoin/sync.coax) syncs headers from genesis through
+[`sync.coax`](../../vendor/coax/coax/lib/bitcoin/sync.coax) syncs headers from genesis through
 Core's presync and downloads blocks from many peers through a moving window,
 replacing a peer that stalls; it syncs regtest and signet from Bitcoin Core
 peers. Chapter 75's
-[`proxy.coax`](../../coax/lib/bitcoin/proxy.coax) reads and writes Tor v3 and
+[`proxy.coax`](../../vendor/coax/coax/lib/bitcoin/proxy.coax) reads and writes Tor v3 and
 I2P addresses, speaks SOCKS5 with Tor stream isolation and I2P's SAM v3.1,
 and applies Core's `-onlynet` and proxy options, with SHA3-256 for the onion
-checksum in [`sha3.coax`](../../coax/lib/crypto/sha3.coax). Chapter 81's
-[`policy.coax`](../../coax/lib/bitcoin/policy.coax) applies Bitcoin Core's
+checksum in [`sha3.coax`](../../vendor/coax/coax/lib/crypto/sha3.coax). Chapter 81's
+[`policy.coax`](../../vendor/coax/coax/lib/bitcoin/policy.coax) applies Bitcoin Core's
 standardness rules, which refuse transactions that blocks may still hold.
-Chapter 77's [`secp_glv.coax`](../../coax/lib/crypto/secp_glv.coax) splits
+Chapter 77's [`secp_glv.coax`](../../vendor/coax/coax/lib/crypto/secp_glv.coax) splits
 each verification scalar with secp256k1's endomorphism, which makes ECDSA
 and BIP-340 verification about 1.6 times faster. Chapter 25's
-[`schnorr_batch.coax`](../../coax/lib/crypto/schnorr_batch.coax) verifies
+[`schnorr_batch.coax`](../../vendor/coax/coax/lib/crypto/schnorr_batch.coax) verifies
 many BIP-340 signatures with one multi-scalar multiplication.
 Chapter 116 pins every vector file in
-[`coax/tests/vectors/`](../../coax/tests/vectors/SOURCES.md) by source and
+[`coax/tests/vectors/`](../../vendor/coax/coax/tests/vectors/SOURCES.md) by source and
 SHA-256, and holds Bitcoin Core's files at one revision, `ddea9196`.
 Chapter 59's
-[`blockindex.coax`](../../coax/lib/bitcoin/blockindex.coax) keeps every
+[`blockindex.coax`](../../vendor/coax/coax/lib/bitcoin/blockindex.coax) keeps every
 accepted header as Core's block index and follows the most-work chain.
 Chapter 50's
-[`chainparams.coax`](../../coax/lib/bitcoin/chainparams.coax) holds each
+[`chainparams.coax`](../../vendor/coax/coax/lib/bitcoin/chainparams.coax) holds each
 network's parameters, chapter 49's
-[`witness.coax`](../../coax/lib/bitcoin/witness.coax) checks a block's BIP-141
+[`witness.coax`](../../vendor/coax/coax/lib/bitcoin/witness.coax) checks a block's BIP-141
 witness commitment, and chapter 51's
-[`header.coax`](../../coax/lib/bitcoin/header.coax) checks a header's time and
+[`header.coax`](../../vendor/coax/coax/lib/bitcoin/header.coax) checks a header's time and
 version against the chain it extends, with BIP-9's version bits. Chapter
-52's [`txcheck.coax`](../../coax/lib/bitcoin/txcheck.coax) holds the
+52's [`txcheck.coax`](../../vendor/coax/coax/lib/bitcoin/txcheck.coax) holds the
 transaction checks that run before any script: Core's `CheckTransaction`,
 `CheckTxInputs` and the lock-time rule of a block.
-Chapter 53's [`sigops.coax`](../../coax/lib/bitcoin/sigops.coax) counts
+Chapter 53's [`sigops.coax`](../../vendor/coax/coax/lib/bitcoin/sigops.coax) counts
 signature operations and checks a block's limits: Core's `CheckBlock`, the
 weight rule and the sigop cost `ConnectBlock` charges.
-Chapter 54's [`subsidy.coax`](../../coax/lib/bitcoin/subsidy.coax) holds the
+Chapter 54's [`subsidy.coax`](../../vendor/coax/coax/lib/bitcoin/subsidy.coax) holds the
 coinbase rules: Core's `GetBlockSubsidy`, the BIP-34 height and the claim
-of subsidy plus fees. Chapter 94's [`psbt.coax`](../../coax/lib/bitcoin/psbt.coax)
+of subsidy plus fees. Chapter 94's [`psbt.coax`](../../vendor/coax/coax/lib/bitcoin/psbt.coax)
 reads and writes PSBTs (BIP-174, BIP-370 and BIP-371) as Core does, with
 the Creator, Updater, Signer, Combiner, Input Finalizer and Transaction
-Extractor. Chapter 95's [`coinselect.coax`](../../coax/lib/bitcoin/coinselect.coax)
+Extractor. Chapter 95's [`coinselect.coax`](../../vendor/coax/coax/lib/bitcoin/coinselect.coax)
 chooses which coins pay for a transaction as Core's wallet does: Branch
 and Bound, CoinGrinder, Single Random Draw and Knapsack, judged by the
 waste metric, with Core's change target and dust threshold.
-Chapter 96's [`bip322.coax`](../../coax/lib/bitcoin/bip322.coax)
+Chapter 96's [`bip322.coax`](../../vendor/coax/coax/lib/bitcoin/bip322.coax)
 signs and verifies BIP-322 messages for any address: it builds the
 virtual `to_spend` and `to_sign` transactions and runs the address's
 script, in the simple, full, proof-of-funds and legacy formats.
-Chapter 97's [`silent.coax`](../../coax/lib/bitcoin/silent.coax)
+Chapter 97's [`silent.coax`](../../vendor/coax/coax/lib/bitcoin/silent.coax)
 is BIP-352's silent payments: a static `sp1` address from which each
 sender derives a fresh Taproot output by ECDH over its inputs' keys, with
 labels and the receiver's scan.
-Chapter 100's [`multisig.coax`](../../coax/lib/bitcoin/multisig.coax)
+Chapter 100's [`multisig.coax`](../../vendor/coax/coax/lib/bitcoin/multisig.coax)
 writes and matches m-of-n scripts as Core does: `OP_CHECKMULTISIG` bare,
 under P2SH, P2WSH and P2SH-P2WSH, BIP-67's sorted keys, and BIP-387's
 `multi_a` tapscript leaves with their script-path signatures.
-Chapter 101's [`musig.coax`](../../coax/lib/bitcoin/musig.coax) is BIP-327's
+Chapter 101's [`musig.coax`](../../vendor/coax/coax/lib/bitcoin/musig.coax) is BIP-327's
 MuSig2: many signers make one BIP-340 signature under one aggregate key,
 which can be a Taproot output key. Chapter 102's
-[`frost.coax`](../../coax/lib/bitcoin/frost.coax) is FROST, the draft
+[`frost.coax`](../../vendor/coax/coax/lib/bitcoin/frost.coax) is FROST, the draft
 BIP-445: any t of n participants make one BIP-340 signature under one
 threshold key, from shares made by a trusted dealer or a Pedersen DKG.
 Chapter 103's
-[`adaptor.coax`](../../coax/lib/bitcoin/adaptor.coax) makes BIP-340
+[`adaptor.coax`](../../vendor/coax/coax/lib/bitcoin/adaptor.coax) makes BIP-340
 adaptor signatures: a pre-signature locked to a point, completed with
 its secret, which the final signature then reveals.
-Chapter 121's [`oneseed.coax`](../../coax/lib/bitcoin/oneseed.coax) takes an
+Chapter 121's [`oneseed.coax`](../../vendor/coax/coax/lib/bitcoin/oneseed.coax) takes an
 agent's NIP-06 Nostr key and its BIP-84 and BIP-86 wallets from one BIP-39
 phrase, and checks a restore against a card of the `npub` and the wallets'
 descriptors.
-Chapter 122's [`treasury.coax`](../../coax/lib/bitcoin/treasury.coax) holds an
+Chapter 122's [`treasury.coax`](../../vendor/coax/coax/lib/bitcoin/treasury.coax) holds an
 agent's coins under a 2-of-3 of the agent, its owner and a recovery key,
 with the recovery key alone after a delay, as P2WSH and as Taproot with a
 MuSig2 key path. The agent signs a treasury PSBT only to refill its hot
 wallet under the owner's ceiling and fee cap.
 
-Lightning's code is in [`coax/lib/lightning/`](../../coax/lib/lightning/).
-Chapter 104's [`bolt1.coax`](../../coax/lib/lightning/bolt1.coax) reads and
+Lightning's code is in [`coax/lib/lightning/`](../../vendor/coax/coax/lib/lightning/).
+Chapter 104's [`bolt1.coax`](../../vendor/coax/coax/lib/lightning/bolt1.coax) reads and
 writes BOLT 1's messages: BigSize, TLV streams, `init` with its feature
 bits, `error`, `warning`, `ping` and `pong`. Chapter 105's
-[`noise.coax`](../../coax/lib/lightning/noise.coax) is BOLT 8's Noise
+[`noise.coax`](../../vendor/coax/coax/lib/lightning/noise.coax) is BOLT 8's Noise
 handshake and encrypted transport, with key rotation. Chapter 107's
-[`shachain.coax`](../../coax/lib/lightning/shachain.coax) makes BOLT 3's
+[`shachain.coax`](../../vendor/coax/coax/lib/lightning/shachain.coax) makes BOLT 3's
 per-commitment secrets and keeps a peer's in 49 slots. Chapter 106's
-[`keys.coax`](../../coax/lib/lightning/keys.coax) derives each commitment's
+[`keys.coax`](../../vendor/coax/coax/lib/lightning/keys.coax) derives each commitment's
 keys and the revocation key from the per-commitment point. Chapter 108's
-[`commitment.coax`](../../coax/lib/lightning/commitment.coax) builds and
+[`commitment.coax`](../../vendor/coax/coax/lib/lightning/commitment.coax) builds and
 signs BOLT 3's funding output, commitments and HTLC transactions, with
 and without anchors. Chapter 109's
-[`channel.coax`](../../coax/lib/lightning/channel.coax) runs BOLT 2's peer
+[`channel.coax`](../../vendor/coax/coax/lib/lightning/channel.coax) runs BOLT 2's peer
 protocol for one channel, from `open_channel` to the mutual close, as a
 pure state machine. Chapter 111's
-[`onion.coax`](../../coax/lib/lightning/onion.coax) builds and peels BOLT 4's
+[`onion.coax`](../../vendor/coax/coax/lib/lightning/onion.coax) builds and peels BOLT 4's
 Sphinx onions, wraps and reads error onions, and makes and unblinds
 blinded paths. Chapter 114's
-[`invoice.coax`](../../coax/lib/lightning/invoice.coax) reads, checks and
+[`invoice.coax`](../../vendor/coax/coax/lib/lightning/invoice.coax) reads, checks and
 writes BOLT 11 invoices and recovers the payee from the signature. Chapter 115's
-[`offers.coax`](../../coax/lib/lightning/offers.coax) reads, checks and
+[`offers.coax`](../../vendor/coax/coax/lib/lightning/offers.coax) reads, checks and
 writes BOLT 12 offers, invoice requests, invoices and payer proofs. Chapter 112's
-[`gossip.coax`](../../coax/lib/lightning/gossip.coax) reads, checks and
+[`gossip.coax`](../../vendor/coax/coax/lib/lightning/gossip.coax) reads, checks and
 writes BOLT 7's gossip and query messages and keeps a channel graph. Chapter 113's
-[`pay.coax`](../../coax/lib/lightning/pay.coax) finds routes over that graph,
+[`pay.coax`](../../vendor/coax/coax/lib/lightning/pay.coax) finds routes over that graph,
 forwards and settles payments across chapter 109's channels, splits them
 into parts and retries from error onions.
 

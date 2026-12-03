@@ -10,9 +10,9 @@ address from a public key hidden inside a script.
 
 This is the address-index step of [#12704](https://github.com/OpenAgentsInc/openagents/issues/12704),
 added after the original 124-chapter plan. Bitcoin Core's transaction index
-does not provide it. The implementation is [addrindex.coax](../../../coax/lib/bitcoin/addrindex.coax),
-[addrindex-stage.coax](../../../coax/lib/bitcoin/addrindex-stage.coax) and
-[addrindex-store.coax](../../../coax/lib/bitcoin/addrindex-store.coax),
+does not provide it. The implementation is [addrindex.coax](../../../vendor/coax/coax/lib/bitcoin/addrindex.coax),
+[addrindex-stage.coax](../../../vendor/coax/coax/lib/bitcoin/addrindex-stage.coax) and
+[addrindex-store.coax](../../../vendor/coax/coax/lib/bitcoin/addrindex-store.coax),
 on chapter 91's transaction index and chapters 58/60's light chainstate.
 
 ## Index output occurrences and spend occurrences
@@ -87,9 +87,9 @@ disconnect: balance 0 sat, 0 transactions, 0 outputs
 For a durable database, run:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax init regtest STATE
-coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax apply regtest STATE BLOCKFILE HEADERS NOW BLOCK...
-coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax address regtest STATE ADDRESS
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax init regtest STATE
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax apply regtest STATE BLOCKFILE HEADERS NOW BLOCK...
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax address regtest STATE ADDRESS
 ```
 
 The shared adapter also provides `tip`, `get`, `disconnect` and `recover`,
@@ -99,7 +99,7 @@ integration work, not implied by this chapter's library profile.
 
 ## Check against an independent replay
 
-[addrindex.py](../../../coax/tests/bitcoin/addrindex.py) parses raw transactions
+[addrindex.py](../../../vendor/coax/coax/tests/bitcoin/addrindex.py) parses raw transactions
 independently into coins, output histories and spend links. It compares
 native debug and release results after each mature-prefix block, same-block
 spends, multiple outputs to one address, zero-valued outputs, a shared txid

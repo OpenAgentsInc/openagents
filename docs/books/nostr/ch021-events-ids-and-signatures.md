@@ -23,12 +23,12 @@ the signature, and building signed events separately from reading them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_read(text, scratch, overlap)` | Admits the JSON, decodes the seven fields, rebuilds the preimage in `scratch` and compares its SHA-256 with `id` (`#authority`) |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_read(text, scratch, overlap)` | Admits the JSON, decodes the seven fields, rebuilds the preimage in `scratch` and compares its SHA-256 with `id` (`#authority`) |
 | | `nostr_event_verify_vartime(text, scratch, overlap)` | `nostr_event_read`, then the BIP-340 signature over the 32-byte ID; the only entry that sets `verified` |
 | | `ne_parse`, `ne_serialize` | The field reader and the preimage writer that the two entries share |
-| [event_sign.coax](../../../coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step(key, aux, created_at, kind, tags, content, work, scratch, out, overlap)` | Builds and signs one event in stages; `EVENT_MORE` until the event's length or `EVENT_REFUSED` (`#authority`) |
-| [schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` | Bitcoin chapter 23's verifier over exactly 32 bytes of message |
-| [schnorr_sign.coax](../../../coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step` | Bitcoin chapter 24's staged signer |
+| [event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step(key, aux, created_at, kind, tags, content, work, scratch, out, overlap)` | Builds and signs one event in stages; `EVENT_MORE` until the event's length or `EVENT_REFUSED` (`#authority`) |
+| [schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` | Bitcoin chapter 23's verifier over exactly 32 bytes of message |
+| [schnorr_sign.coax](../../../vendor/coax/coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step` | Bitcoin chapter 24's staged signer |
 
 `event.coax` loads the JSON reader and admission policy of chapter 17, the
 hex codec of Bitcoin chapter 1 and the verifier of Bitcoin chapter 23. It does not load the
@@ -249,7 +249,7 @@ listing.
 
 <!-- source: protocols/nostr/examples/events.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -383,7 +383,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/events.coax --run-steps 250000000
 ```
 
 The signer's compile-time tables need more than the default step budget,
@@ -465,7 +465,7 @@ it:
   pure-Python BIP-340 signer and Python's `json.dumps`, which also verified
   the signature;
 - the library's own Python-signed event from
-  [event_sign_vectors.py](../../../coax/tests/nostr/event_sign_vectors.py), with
+  [event_sign_vectors.py](../../../vendor/coax/coax/tests/nostr/event_sign_vectors.py), with
   escapes in its tags and content and an empty tag, signed through all eight
   stages;
 - the captured event's preimage length and ID with Python's, and its four
@@ -559,8 +559,8 @@ verify :: (text: string) -> NostrEvent {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/events.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/events.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/events.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 337 checks, including the loaded files' own
@@ -574,8 +574,8 @@ not mutated for this chapter.
 
 ### The library's own checks
 
-[event.coax](../../../coax/lib/nostr/event.coax) loads its checks from
-`coax/tests/nostr/event_fast_checks.coax` and `event_checks.coax`: field
+[event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) loads its checks from
+`vendor/coax/coax/tests/nostr/event_fast_checks.coax` and `event_checks.coax`: field
 names with escapes, the lowercase-hex rule for every byte value, tag limits
 at 2,000 tags and 16 values, 41 malformed events and their statuses, unknown
 fields kept out of the ID, the empty event, the largest `created_at` and
@@ -583,7 +583,7 @@ fields kept out of the ID, the empty event, the largest `created_at` and
 [2026-10-28 record](../../verification/coax-nostr-event-2026-10-28.md)
 describes the read path and its profile.
 
-[event_sign.coax](../../../coax/lib/nostr/event_sign.coax) checks each stage on
+[event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax) checks each stage on
 its own and the refusals of each input. The
 [2026-10-30 record](../../verification/2026-10-30-event-sign.md) reports
 290 of 290 checks and 5,564 of 5,564 mutants killed, none marked equivalent.
@@ -633,6 +633,6 @@ on events signed in Coax; the independent verifier so far is the Python one.
 - [NIP-70](../../../protocols/nostr/nips/official/70.md), whose example event the example checks.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its pinned
-  [test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
+  [test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv),
   the source of the test key.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

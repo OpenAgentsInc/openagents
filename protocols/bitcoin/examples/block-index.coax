@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/blockindex.coax";
+#load "@coax/bitcoin/blockindex.coax";
 #import "Basic";
 
 REGTEST_TIME :: 1296688602;    // regtest's genesis time

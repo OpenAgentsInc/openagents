@@ -1,7 +1,7 @@
 // Private account presentation metadata. No transcript or capability is stored.
 #load "chat-library.coax";
 
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 #authority;
 

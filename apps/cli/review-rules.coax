@@ -13,8 +13,8 @@
 // code it checks": the same commit also changes code (anything that is not a
 // test, doc or generated report). These are review.ts's rules, line for line
 // (docs/verification/2026-11-01-project-page-coax.md).
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/json/json.coax";
 
 // ---- text ----------------------------------------------------------------------
 

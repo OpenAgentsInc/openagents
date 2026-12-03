@@ -41,11 +41,11 @@ for the annex and the script path, which BIP-341's vectors don't cover,
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_tap_hashes` | sha_prevouts, sha_amounts, sha_scriptpubkeys, sha_sequences and sha_outputs |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_tap_hashes` | sha_prevouts, sha_amounts, sha_scriptpubkeys, sha_sequences and sha_outputs |
 | | `bt_sigmsg_taproot(b, t, index, amounts, spk, hashtype, annex, leaf, codesep, m)` | the epoch byte and SigMsg, with or without an annex and the extension |
 | | `bt_sighash_taproot_ext(…, out)` | `hash_TapSighash` of that message |
 | | `bt_sighash_taproot(…, out)` | the key-path hash with no annex, as chapter 41 uses it |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime` | the leaf hash the extension carries (chapter 42) |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime` | the leaf hash the extension carries (chapter 42) |
 
 The transaction, the spent outputs and the hash are public, so none of
 this needs constant time.
@@ -155,7 +155,7 @@ BIP-341 gives SigMsg's length as 174 − 49 × anyonecanpay − 32 × none +
 32 × has_annex. With the epoch byte and the 37-byte extension, the
 longest message is 1 + 174 + 32 + 37 = 244 bytes, `BT_SIGMSG`.
 
-<!-- source: coax/lib/bitcoin/sighash.coax bip341 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sighash.coax bip341 -->
 ```jai
 BT_SIGMSG :: 244;            // the longest message: epoch 0, 206 bytes of SigMsg, 37 of extension
 BT_NO_CODESEP :: 0xffffffff; // codesep when no OP_CODESEPARATOR has run
@@ -259,8 +259,8 @@ refuses.
 
 <!-- source: protocols/bitcoin/examples/taproot-sighash.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/taproot.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/taproot.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -400,7 +400,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/taproot-sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/taproot-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -538,7 +538,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/taproot-sighash.coax --run-steps 250000000 --only sighash:
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/taproot-sighash.coax --run-steps 250000000 --only sighash:
 ```
 
 On 2026-11-03 both checks pass.
@@ -561,27 +561,27 @@ existing checks of BIP-341's key-path hashes and intermediate hashes
 still pass through the new code.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/taproot.coax --run-steps 250000000
-coax/bin/coax test coax/lib/bitcoin/sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/taproot.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/sighash.coax --run-steps 250000000
 ```
 
 ### Bitcoin Core's own Python
 
 BIP-341's vectors cover only key-path spends without an annex. For the
-rest, [taproot_reference.py](../../../coax/tests/bitcoin/taproot_reference.py)
+rest, [taproot_reference.py](../../../vendor/coax/coax/tests/bitcoin/taproot_reference.py)
 reads `TaprootSignatureMsg` and the `BIP341_sha_*` functions out of
 Bitcoin Core's `test_framework/script.py`, pinned, and runs them as
 written, on BIP-341's transaction. They give BIP-341's seven published
 messages first.
-[make_taproot_sighash_vectors.py](../../../coax/tests/bitcoin/make_taproot_sighash_vectors.py)
+[make_taproot_sighash_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_taproot_sighash_vectors.py)
 uses them to write the 30 extension messages the Coax checks compare.
-[taproot_examples.py](../../../coax/tests/bitcoin/taproot_examples.py)
+[taproot_examples.py](../../../vendor/coax/coax/tests/bitcoin/taproot_examples.py)
 writes the example's output from Core's function and recomputes those
 30 messages from the generated file.
 
 ```shell
-python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py sighash protocols/bitcoin/fixtures/taproot-sighash.out
+python3 vendor/coax/coax/tests/bitcoin/taproot_reference.py
+python3 vendor/coax/coax/tests/bitcoin/taproot_examples.py sighash protocols/bitcoin/fixtures/taproot-sighash.out
 ```
 
 Core's test framework signs SINGLE past the outputs with 32 zero bytes,
@@ -624,16 +624,16 @@ this chapter (owner speed order).
 
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   "Signature validation rules" and "Common signature message", pinned at
-  [coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
+  [vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
   with its wallet test vectors at
-  [wallet-test-vectors.json](../../../coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
+  [wallet-test-vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
 - [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki),
   "Common signature message extension".
 - Bitcoin Core at `ddea9196`: `SignatureHashSchnorr` in
   `script/interpreter.cpp`, pinned at
-  [coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp](../../../coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp),
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp),
   and `TaprootSignatureMsg` in `test/functional/test_framework/script.py`,
   pinned at
-  [coax/tests/vectors/upstream/bitcoin-core/script.py](../../../coax/tests/vectors/upstream/bitcoin-core/script.py).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/script.py](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/script.py).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

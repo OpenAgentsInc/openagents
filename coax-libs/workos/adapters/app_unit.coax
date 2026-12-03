@@ -2,10 +2,10 @@
 // Exposes ONLY public-client auth helpers (PKCE S256, OAuth authorize URL, state compare,
 // error/retry classification, wos2. session sealing, RS256 JWT inspection, and public
 // PKCE/device flow helpers) — strictly zero server secrets.
-#load "../../../coax/lib/net/pkce.coax";
-#load "../../../coax/lib/net/url.coax";
+#load "@coax/net/pkce.coax";
+#load "@coax/net/url.coax";
 #load "../seal.coax";
-#load "../../../coax/lib/net/jwt.coax";
+#load "@coax/net/jwt.coax";
 #load "../error.coax";
 #load "../retry.coax";
 #load "../flow.coax";

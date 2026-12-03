@@ -64,7 +64,7 @@ def cases(seed,count):
         k=1+rng.randrange(N-1);peer=point_mul(1+rng.randrange(N-1),G)
         out.append({'module':'group','op':'mul','scalar':h(k),'point':encode_point(peer).hex()})
         out.append({'module':'ecdh','secret':h(k),'peer':h(peer[0])})
-    with (ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv').open() as stream:
+    with (ROOT/'vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv').open() as stream:
         for row in csv.DictReader(stream):
             out.append({'module':'schnorr','op':'verify','message':row['message'].lower(),'public':row['public key'].lower(),'signature':row['signature'].lower()})
             if row['secret key']:
@@ -102,7 +102,7 @@ def smoke(native,seed,count):
             data=native.sign(bytes.fromhex(request['message']),bytes.fromhex(request['secret']),bytes.fromhex(request['aux']))
             actual={'ok':False} if data is None else result(data)
         failures+=actual!=expected;comparisons+=1
-    with (ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv').open() as stream:
+    with (ROOT/'vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv').open() as stream:
         rows=list(csv.DictReader(stream))
     for row in rows:
         message=bytes.fromhex(row['message']);pk=bytes.fromhex(row['public key']);sig=bytes.fromhex(row['signature'])
@@ -168,7 +168,7 @@ if __name__=='__main__':
     value.update(schema='coax.secp-differential-report.v1',elapsed_seconds=time.monotonic()-start,build=build,
                  candidate_inputs={str(x.resolve()):hashlib.sha256(x.read_bytes()).hexdigest() for x in candidate_files},
                  harness_sha256={x.name:hashlib.sha256(x.read_bytes()).hexdigest() for x in [HERE/'oracle.py',HERE/'differential.py']},
-                 vector_sha256=hashlib.sha256((ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv').read_bytes()).hexdigest(),
+                 vector_sha256=hashlib.sha256((ROOT/'vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv').read_bytes()).hexdigest(),
                  regressions_sha256=hashlib.sha256(args.regressions.read_bytes()).hexdigest() if args.regressions.is_file() else None)
     args.report.parent.mkdir(parents=True,exist_ok=True);args.report.write_text(json.dumps(value,indent=2)+'\n')
     print(json.dumps({k:value[k] for k in ('mode','comparisons','failures','elapsed_seconds')},sort_keys=True))

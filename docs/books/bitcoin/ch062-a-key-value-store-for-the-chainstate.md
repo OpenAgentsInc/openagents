@@ -33,7 +33,7 @@ value it writes, and why it exists.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [kvstore.coax](../../../coax/lib/bitcoin/kvstore.coax) | `kv_compare` | byte order |
+| [kvstore.coax](../../../vendor/coax/coax/lib/bitcoin/kvstore.coax) | `kv_compare` | byte order |
 | | `kv_find_vartime`, `kv_get_vartime`, `kv_set_vartime`, `kv_delete_vartime` | the sorted table in memory |
 | | `kv_entry_vartime`, `kv_seek_vartime` | ordered iteration |
 | | `kv_batch_new`, `kv_batch_put_vartime`, `kv_batch_delete_vartime` | building a batch |
@@ -42,20 +42,20 @@ value it writes, and why it exists.
 | | `kv_header_vartime`, `kv_seal_vartime`, `kv_commit_vartime` | the log's header and frames |
 | | `kv_open_vartime` | replay, with the torn-tail rule |
 | | `kv_snapshot_vartime` | compaction |
-| [hash.coax](../../../coax/lib/bitcoin/hash.coax) | `sha256d_checked` | the checksums (chapter 5) |
+| [hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) | `sha256d_checked` | the checksums (chapter 5) |
 
 The store is pure logic over byte views. It builds the bytes a host must
 write and reads the bytes a host gives it. It never touches a file: Coax
 checks run in an interpreter that cannot, and keeping I/O out makes every
 rule checkable. A host does the four system calls the design needs:
 `write`, `fsync`, `rename` and `ftruncate`.
-[kvstore.py](../../../coax/tests/bitcoin/kvstore.py) is such a host, on real
+[kvstore.py](../../../vendor/coax/coax/tests/bitcoin/kvstore.py) is such a host, on real
 files.
 
 Keys and values are public chain data, so everything runs in variable
 time.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax codes -->
 ```jai
 KV_OK :: 0;
 KV_NOT_FOUND :: 1;   // no such key, or the end of iteration
@@ -77,7 +77,7 @@ KV_DELETE :: 2;
 KV_VERSION :: 1;
 ```
 
-<!-- source: coax/lib/bitcoin/kvstore.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax types -->
 ```jai
 // Where a key is in the table, or where it would go.
 KvFind :: struct { at: int; found: bool; }
@@ -114,7 +114,7 @@ index can replace it without changing the file format.
 Keys sort as LevelDB's default comparator sorts them: by bytes, with a
 prefix before any longer key.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax compare -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax compare -->
 ```jai
 // Byte order, as LevelDB's default comparator: the first differing byte
 // decides, and a key that is a prefix of another sorts first.
@@ -123,7 +123,7 @@ kv_compare :: (a: [] u8, b: [] u8) -> int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/kvstore.coax table -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax table -->
 ```jai
 // The table is entries in key order, packed from byte 0 to used: each is
 // a 2-byte key length, a 4-byte value length, the key, then the value.
@@ -194,7 +194,7 @@ or after a given one, which is how a node walks every coin of one
 transaction: seek to `'C'` and the txid, then read while the prefix
 matches.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax iterate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax iterate -->
 ```jai
 // The entry at offset at: KV_NOT_FOUND at the end. Start at 0 for the whole
 // table, or at kv_seek_vartime's offset for the keys from a given one.
@@ -220,7 +220,7 @@ seq (8)  count (4)  [01 klen(2) vlen(4) key value]  [02 klen(2) key]  ...
                      put                             delete
 ```
 
-<!-- source: coax/lib/bitcoin/kvstore.coax batch -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax batch -->
 ```jai
 // A batch is the body of a frame: an 8-byte sequence number (set when it
 // is committed), a 4-byte count, then each operation: a kind byte, a
@@ -332,12 +332,12 @@ a P2P message header (chapter 65). It is there to detect damage, not an
 attacker: anyone who can write the file can recompute it.
 
 The checksum implementation is now in
-[kvhash.coax](../../../coax/lib/bitcoin/kvhash.coax). It streams full SHA input
+[kvhash.coax](../../../vendor/coax/coax/lib/bitcoin/kvhash.coax). It streams full SHA input
 chunks and the final remainder, so a frame above 1 MiB keeps exactly the
 same checksum bytes without hitting the one-shot hash limit. Chapter 58's
 light connector exercises such a frame through real append and reopen.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax frame -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax frame -->
 ```jai
 // The log's header: "OAKV", version 1, a flags byte (bit 0: values are
 // masked), two zero bytes, the mask, then a checksum of those 16 bytes.
@@ -415,7 +415,7 @@ never committed. Any other damage is to bytes that were committed, and
 replay refuses to open the store with `KV_CORRUPT` instead of skipping a
 batch and serving a chainstate that is silently wrong.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax open -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax open -->
 ```jai
 // Are the bytes from at to the end all zero? A file that grew in a crash
 // but whose new bytes were never written reads as zeros.
@@ -492,7 +492,7 @@ operations behind. Compaction writes the table as a fresh log: a header
 and one frame of puts, carrying the last sequence number so the next
 commit follows on.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax snapshot -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax snapshot -->
 ```jai
 // Compaction: the whole table as a new log, a header and one frame of puts
 // carrying the last sequence number, so that the next commit follows on.
@@ -549,7 +549,7 @@ It is not encryption. The key is in the same database, an XOR with a
 repeating 8-byte key is trivial to undo, and keys are not masked at all.
 It protects the node from its own antivirus software, nothing more.
 
-<!-- source: coax/lib/bitcoin/kvstore.coax mask -->
+<!-- source: vendor/coax/coax/lib/bitcoin/kvstore.coax mask -->
 ```jai
 // Bitcoin Core's obfuscation (util/obfuscation.h): every value is XORed
 // with an 8-byte key, byte i of the value with byte i mod 8 of the key.
@@ -596,8 +596,8 @@ damages a committed byte and compacts.
 
 <!-- source: protocols/bitcoin/examples/chainstate-store.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/kvstore.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/kvstore.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "not found", "full", "too long", "bad batch", "corrupt", "bad header"];
@@ -833,7 +833,7 @@ cs_holds :: (table: [] u8, used: int, want: [] u8) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/chainstate-store.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/chainstate-store.coax
 ```
 
 On 2026-11-03 `coax test` runs 70 checks, including those of the files it
@@ -864,14 +864,14 @@ loads. Mutation testing: not run (owner speed order).
   interface.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/kvstore.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/kvstore.coax
 ```
 
 On 2026-11-03 it runs 64 checks, including those of the files it loads.
 
 ### Real files, natively
 
-[kvstore.py](../../../coax/tests/bitcoin/kvstore.py) compiles `kvstore.coax`
+[kvstore.py](../../../vendor/coax/coax/tests/bitcoin/kvstore.py) compiles `kvstore.coax`
 to C in checked and release builds. It has its own Python writer and
 reader of the format, which uses a transliteration of Core's
 `Obfuscation` class for the mask, and a host that does the I/O the
@@ -897,7 +897,7 @@ chapter describes on real files in a temporary directory.
   outcomes must occur.
 
 ```shell
-COAX_TEST_COMPILER=coax/bin/coax python3 coax/tests/bitcoin/kvstore.py
+COAX_TEST_COMPILER=vendor/coax/coax/bin/coax python3 vendor/coax/coax/tests/bitcoin/kvstore.py
 ```
 
 On 2026-11-03 the three tests pass in about 90 seconds, with 5,136 crash
@@ -908,7 +908,7 @@ builds.
 
 The original packed table remains the default and the small worked example.
 Repeated linear searches and moving all later entries are too expensive for
-full signet history. [kvskip.coax](../../../coax/lib/bitcoin/kvskip.coax) adds an
+full signet history. [kvskip.coax](../../../vendor/coax/coax/lib/bitcoin/kvskip.coax) adds an
 optional caller-owned ordered arena behind the same get/put/delete/iterate
 interface. It changes no durable bytes: log headers, operations, checksums,
 masking, sequence rules and snapshot order remain KV v1.
@@ -932,13 +932,13 @@ deletes allocate nothing. A fresh arena can reopen existing v1 logs with
 `kv_open_arena_vartime`. Snapshots omit the seed, links and unreachable data,
 so either representation can read the other's durable output.
 
-The [arena checks](../../../coax/tests/bitcoin/kvskip_checks.coax) kill all 260
+The [arena checks](../../../vendor/coax/coax/tests/bitcoin/kvskip_checks.coax) kill all 260
 root mutants. The extended store gate kills all 730 root mutants, with all
 imported baselines retained and zero survivors. No mutant is marked
-equivalent. The [independent ordered-dictionary oracle](../../../coax/tests/bitcoin/kvskip.py)
+equivalent. The [independent ordered-dictionary oracle](../../../vendor/coax/coax/tests/bitcoin/kvskip.py)
 checks 5,000 updates, immediate seeks, scans, dirty stage copies and offsets
 above four GiB in debug, release and ASan/UBSan. The
-[wire/recovery oracle](../../../coax/tests/bitcoin/kvskip-store.py) checks exact
+[wire/recovery oracle](../../../vendor/coax/coax/tests/bitcoin/kvskip-store.py) checks exact
 legacy frame/snapshot parity and 1,096 full, torn and damaged file replays
 in each mode. The original real-file oracle still passes 5,136 crash cuts,
 2,100 damaged logs, 360 commits, 1,200 table operations and four compactions.
@@ -989,7 +989,7 @@ See the [verification record](../../verification/bitcoin-indexed-store-2026-11-0
 
 - Bitcoin Core at revision `ddea9196`: `util/obfuscation.h`,
   `dbwrapper.cpp`, `dbwrapper.h` and `txdb.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/obfuscation.h).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/obfuscation.h).
   The obfuscation key was added in Bitcoin Core pull request
   [6650](https://github.com/bitcoin/bitcoin/pull/6650).
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

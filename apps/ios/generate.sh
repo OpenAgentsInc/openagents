@@ -29,13 +29,13 @@ if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
   exit 1
 fi
 
-coax="${COAX:-$repo/coax/bin/coax}"
+coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
 if [[ -x "$coax" ]]; then
   "$coax" c apps/ios/ios-app.coax --library --header "$gen/gallery.h" > "$gen/gallery.c"
 else
-  coax/remote/remote.sh run -- bash -ec '
+  vendor/coax/coax/remote/remote.sh run -- bash -ec '
     g=apps/ios/Generated; mkdir -p "$g"
-    coax/bin/coax c apps/ios/ios-app.coax --library --header "$g/gallery.h" > "$g/gallery.c"
+    vendor/coax/coax/bin/coax c apps/ios/ios-app.coax --library --header "$g/gallery.h" > "$g/gallery.c"
   '
 fi
 

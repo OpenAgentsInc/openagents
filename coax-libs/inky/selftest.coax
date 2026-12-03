@@ -4,7 +4,7 @@
 // Run: coax/web/tool.sh coax-libs/inky/selftest.coax
 
 #import "Basic";
-#load "../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "run.coax";
 
 ik_st_has :: (hay: string, needle: string) -> bool {

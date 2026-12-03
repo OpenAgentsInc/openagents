@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/derivation-paths.coax
 #load "../derivation-paths.coax";
-#load "../../../../coax/lib/nostr/nip06.coax";
+#load "@coax/nostr/nip06.coax";
 
 // Published values copied from BIP-86, BIP-84, BIP-49, BIP-44 and NIP-06,
 // pinned in coax/tests/vectors/upstream/ and protocols/nostr/nips/official/06.md;

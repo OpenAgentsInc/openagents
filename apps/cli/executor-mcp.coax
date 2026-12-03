@@ -6,8 +6,8 @@
 //   - executor_validate_schema
 //   - executor_schedule_dag
 //   - executor_verify_trace
-#load "../../coax/lib/mcp/primitives.coax";
-#load "../../coax/lib/mcp/stdio_frame.coax";
+#load "@coax/mcp/primitives.coax";
+#load "@coax/mcp/stdio_frame.coax";
 
 ex_mcp_jint :: (text: string, key: string, fallback: int) -> int {
   nb: [64] u8;

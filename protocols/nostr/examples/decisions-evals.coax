@@ -4,11 +4,11 @@
 // weighed by one admission, then an optimization study's case split. Keys
 // are the x-only public keys of the scalars 1, 2, 4 and 7: TEST ONLY. The
 // JSON texts and their digests come from coax/tests/nostr/dec_eval_vectors.py.
-#load "../../../coax/lib/nostr/dec/answer.coax";
-#load "../../../coax/lib/nostr/eval/report.coax";
-#load "../../../coax/lib/nostr/opt/plan.coax";
-#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
-#load "../../../coax/tests/nostr/dec_eval_vectors.coax";
+#load "@coax/nostr/dec/answer.coax";
+#load "@coax/nostr/eval/report.coax";
+#load "@coax/nostr/opt/plan.coax";
+#load "@coax/nostr/ctrl/fingerprint.coax";
+#load "../../../vendor/coax/coax/tests/nostr/dec_eval_vectors.coax";
 #import "Basic";
 
 T0 :: 1790000000;

@@ -103,7 +103,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/prompt-boundaries.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/prompt-boundaries.coax
 ```
 
 ```text

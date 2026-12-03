@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/blockfilter.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/blockfilter.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [5] string.["ok", "buffer too small", "bad block", "bad spent scripts", "bad filter"];

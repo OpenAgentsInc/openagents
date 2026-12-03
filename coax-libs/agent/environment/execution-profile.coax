@@ -1,10 +1,10 @@
 // Exact JSON bytes, descriptor keys and the input's actual SHA256/byte identity.
 #load "execution-input.coax";
-#load "../../../coax/lib/proto/importer.coax";
-#load "../../../coax/lib/proto/golden-keys.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/proto/importer.coax";
+#load "@coax/proto/golden-keys.coax";
+#load "@coax/crypto/sha256-kernel.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
  pb:[65536]u8;n:=fs_read("protocols/proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;
  if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}

@@ -38,7 +38,7 @@ and its terminator, and the short message IDs.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [v2transport.coax](../../../coax/lib/bitcoin/v2transport.coax) | `v2_cipher_init(c, secret, magic, initiating)` | the keys of one side |
+| [v2transport.coax](../../../vendor/coax/coax/lib/bitcoin/v2transport.coax) | `v2_cipher_init(c, secret, magic, initiating)` | the keys of one side |
 | | `v2_stream_crypt` | FSChaCha20 |
 | | `v2_aead_seal`, `v2_aead_open` | FSChaCha20Poly1305 |
 | | `v2_packet_seal(c, n, aad, ignore, packet)` | a packet, in place |
@@ -46,10 +46,10 @@ and its terminator, and the short message IDs.
 | | `v2_garbage_vartime(received, terminator)` | where the garbage ends |
 | | `v2_looks_like_v1_vartime(first, magic)` | a v1 peer, detected from 16 bytes |
 | | `v2_contents_write_vartime`, `v2_contents_read_vartime` | message types: short IDs and the long form |
-| [ellswift.coax](../../../coax/lib/bitcoin/ellswift.coax) | `ellswift_create`, `ellswift_xdh` | keys and the shared secret (chapter 66) |
-| [hkdf.coax](../../../coax/lib/crypto/hkdf.coax) | `hkdf_extract_checked`, `hkdf_expand_checked` | HKDF-SHA256 (chapter 9) |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | the ChaCha20 block (chapter 11) |
-| [poly1305.coax](../../../coax/lib/crypto/poly1305.coax) | `poly1305_init`, `poly1305_update`, `poly1305_final` | Poly1305 (chapter 12) |
+| [ellswift.coax](../../../vendor/coax/coax/lib/bitcoin/ellswift.coax) | `ellswift_create`, `ellswift_xdh` | keys and the shared secret (chapter 66) |
+| [hkdf.coax](../../../vendor/coax/coax/lib/crypto/hkdf.coax) | `hkdf_extract_checked`, `hkdf_expand_checked` | HKDF-SHA256 (chapter 9) |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | the ChaCha20 block (chapter 11) |
+| [poly1305.coax](../../../vendor/coax/coax/lib/crypto/poly1305.coax) | `poly1305_init`, `poly1305_update`, `poly1305_final` | Poly1305 (chapter 12) |
 
 Keys, keystream and plaintext are secret. ChaCha20 and Poly1305 run in
 constant time, the tag comparison is `cb_ct_equal`, and the derivation
@@ -59,7 +59,7 @@ once they are on the wire, and those procedures end in `_vartime`
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/bitcoin/v2transport.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax limits -->
 ```jai
 V2_OK :: 0;
 V2_TRUNCATED :: 1;      // more bytes are needed: a reader waits
@@ -97,7 +97,7 @@ initiator's garbage and the last 16 the responder's.
 The message start in the salt means a mainnet node and a testnet4 node
 that connect by mistake derive different keys, and the first packet fails.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax keys -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax keys -->
 ```jai
 // The keys of one side of a connection, from the 32-byte shared secret of
 // chapter 66. The salt names the network, so peers on different networks
@@ -156,7 +156,7 @@ block counter starts again.
 Rekeying is forward secrecy inside a connection. Once a key is replaced,
 nothing in memory can decrypt the packets it covered.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax fschacha20 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax fschacha20 -->
 ```jai
 // FSChaCha20, the length cipher: one keystream across many chunks, with
 // nonce 0 || rekeys and the block counter from 0. After 224 chunks, the
@@ -196,7 +196,7 @@ little-endian. After the 224th packet with a key, the new key is the first
 what encrypting 32 zero bytes gives. That nonce is never used for a packet,
 because `p mod 224` stays below 224.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax fsaead -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax fsaead -->
 ```jai
 // FSChaCha20Poly1305, the packet AEAD: ChaCha20-Poly1305 with the nonce
 // (packet mod 224) as 4 bytes || (packet / 224) as 8 bytes, little-endian.
@@ -293,7 +293,7 @@ A packet is its contents plus 20 bytes. The library seals and opens in
 place: the caller writes the contents at `packet[4..]`, sealing turns the
 buffer into the packet, and opening turns it back.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax packet -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax packet -->
 ```jai
 // A packet: the encrypted 3-byte length of the contents, then the AEAD of
 // the header byte and the contents, with its tag. The caller has written
@@ -352,7 +352,7 @@ the 16 of a terminator. The first packet after the terminator carries the
 garbage as its AAD, so a man in the middle who changed the garbage fails
 that packet's tag.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax garbage -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax garbage -->
 ```jai
 // After its 64-byte key, each side sends 0 to 4,095 bytes of garbage, then
 // its 16-byte terminator. The receiver looks for the terminator after
@@ -394,7 +394,7 @@ message with a short ID spends one byte on it, instead of v1's 12. ID 0
 means the 12-byte padded command of v1 follows, for messages without an
 ID, such as `version` and `sendaddrv2`.
 
-<!-- source: coax/lib/bitcoin/v2transport.coax ids -->
+<!-- source: vendor/coax/coax/lib/bitcoin/v2transport.coax ids -->
 ```jai
 // Short message IDs: contents start with one byte. 1 to 28 are BIP-324's
 // table; Core also assigns 37 to BIP-434's "feature". 0 means the 12-byte
@@ -455,8 +455,8 @@ and 2 do a handshake in memory, exchange two messages, and cross a rekey.
 
 <!-- source: protocols/bitcoin/examples/v2-transport.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/v2transport.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/v2transport.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -615,7 +615,7 @@ stack than the default 8 MiB. From the repository root:
 
 ```shell
 ulimit -S -s 24576
-coax/bin/coax run protocols/bitcoin/examples/v2-transport.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/v2-transport.coax
 ```
 
 The output:
@@ -747,7 +747,7 @@ pair :: (c: [] V2Cipher, d: [] V2Cipher) {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/v2-transport.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/v2-transport.coax
 ```
 
 `coax test` runs 257 checks, including the loaded files' own checks, in
@@ -766,7 +766,7 @@ message types: short IDs, the long form, an unknown ID, a short long
 form, bad padding and a byte out of range.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/v2transport.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/v2transport.coax
 ```
 
 `coax test` runs 249 checks, including those of the files it loads, in
@@ -775,7 +775,7 @@ order).
 
 ### BIP-324's reference and Bitcoin Core's sources
 
-[v2transport.py](../../../coax/tests/bitcoin/v2transport.py) computes every
+[v2transport.py](../../../vendor/coax/coax/tests/bitcoin/v2transport.py) computes every
 line the example prints with BIP-324's pinned `reference.py`:
 `initialize_v2_transport`, `FSChaCha20`, `FSChaCha20Poly1305` and
 `v2_enc_packet`, with its decryption steps for the receiver. It reads the
@@ -785,16 +785,16 @@ search and `GetMessageType` from `net.cpp`. The transcript must equal the
 fixture.
 
 ```shell
-python3 -I coax/tests/bitcoin/v2transport.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/v2transport.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 30 lines agree, and the example's output in native
 debug and release builds equals them. Wasm was not run. `reference.py`'s
 ChaCha20 is plain Python, so the two long rows take a minute or two.
 
-[make_v2transport_vectors.py](../../../coax/tests/bitcoin/make_v2transport_vectors.py)
+[make_v2transport_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_v2transport_vectors.py)
 reads the pinned `packet_encoding_test_vectors.csv` into
-[v2transport_vectors.coax](../../../coax/tests/bitcoin/v2transport_vectors.coax).
+[v2transport_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/v2transport_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -833,12 +833,12 @@ reads the pinned `packet_encoding_test_vectors.csv` into
   "Transport layer specification" and "Application layer specification",
   with `packet_encoding_test_vectors.csv` and `reference.py`, at bips
   revision `927b6de9`, pinned in
-  [coax/tests/vectors/upstream/bip324/](../../../coax/tests/vectors/upstream/bip324/bip-0324.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip324/](../../../vendor/coax/coax/tests/vectors/upstream/bip324/bip-0324.mediawiki).
 - Bitcoin Core at revision `ddea9196`: `bip324.cpp` (`BIP324Cipher`),
   pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/bip324.cpp),
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/bip324.cpp),
   and `net.cpp` (`V2Transport`, `V2_MESSAGE_IDS`), `net.h`, `protocol.h`
   and `serialize.h`, pinned there by earlier chapters.
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), ChaCha20 and
   Poly1305 (chapters 11 and 12).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

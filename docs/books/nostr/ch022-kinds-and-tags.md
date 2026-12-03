@@ -22,12 +22,12 @@ the standard tags `e`, `p`, `a` and `d`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [store_policy.coax](../../../coax/lib/nostr/store_policy.coax) | `ns_class(kind)` | The kind's class: `NS_ORDINARY`, `NS_REPLACEABLE`, `NS_EPHEMERAL` or `NS_ADDRESSABLE` (`#authority`) |
+| [store_policy.coax](../../../vendor/coax/coax/lib/nostr/store_policy.coax) | `ns_class(kind)` | The kind's class: `NS_ORDINARY`, `NS_REPLACEABLE`, `NS_EPHEMERAL` or `NS_ADDRESSABLE` (`#authority`) |
 | | `ns_same_key(a, b)` | Whether two events share one replaceable address: kind and author, and for an addressable kind the `d` value |
 | | `ns_newer(a, b)` | Whether `a` replaces `b`: later `created_at`, or the same second and a lower ID |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(event, index)` | Reads the index'th tag of a parsed event into a `NostrTag`; checks `e`, `p`, `a` and `d`, counts the values of any other tag (`#authority`) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(event, index)` | Reads the index'th tag of a parsed event into a `NostrTag`; checks `e`, `p`, `a` and `d`, counts the values of any other tag (`#authority`) |
 | | `nostr_tag_d(event)` | The first `d` tag's value, or the empty identifier when there is none |
-| [metadata.coax](../../../coax/lib/nostr/metadata.coax) | `nostr_metadata_read(event, buf, overlap)`, `nostr_metadata_parse(content)` | A kind 0 event's content as `name`, `about` and `picture` (`#authority`) |
+| [metadata.coax](../../../vendor/coax/coax/lib/nostr/metadata.coax) | `nostr_metadata_read(event, buf, overlap)`, `nostr_metadata_parse(content)` | A kind 0 event's content as `name`, `about` and `picture` (`#authority`) |
 
 `tags.coax` loads chapter 21's `event.coax` and `store_policy.coax`, so the
 `a` tag reader and the store use the same `ns_class`. The store
@@ -247,8 +247,8 @@ checked here (chapter 21 verifies captured events).
 
 <!-- source: protocols/nostr/examples/kinds-tags.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/tags.coax";
-#load "../../../coax/lib/nostr/metadata.coax";
+#load "@coax/nostr/tags.coax";
+#load "@coax/nostr/metadata.coax";
 #import "Basic";
 
 CLASS :: [4] string.["regular", "replaceable", "ephemeral", "addressable"];
@@ -440,7 +440,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/kinds-tags.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/kinds-tags.coax
 ```
 
 The program prints:
@@ -661,8 +661,8 @@ nip01_regular :: (n: int) -> bool { return (1000 <= n && n < 10000) || (4 <= n &
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/kinds-tags.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/kinds-tags.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/kinds-tags.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/kinds-tags.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 209 checks, including the loaded files' own
@@ -671,13 +671,13 @@ example's procedures and the library were not mutated for this chapter.
 
 ### The library's own checks
 
-[tags.coax](../../../coax/lib/nostr/tags.coax) checks the captured event, every
+[tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) checks the captured event, every
 `e` shape with and without relay, marker and author, `p` relays, 23 `a`
 addresses at each refusal and bound, the first `d` tag, values at 256 and
 257 bytes, forged event spans, and every byte value after `ws://`.
-[store_policy.coax](../../../coax/lib/nostr/store_policy.coax) checks the
+[store_policy.coax](../../../vendor/coax/coax/lib/nostr/store_policy.coax) checks the
 range boundaries, the address identity and the newest-then-lowest-ID rule.
-[metadata.coax](../../../coax/lib/nostr/metadata.coax) checks optional and
+[metadata.coax](../../../vendor/coax/coax/lib/nostr/metadata.coax) checks optional and
 unknown fields, the content bound at 65,536 bytes, duplicate keys and
 non-string fields.
 
@@ -717,4 +717,4 @@ moving the project pages onto them.
 - [NIP-16](../../../protocols/nostr/nips/official/16.md) and [NIP-33](../../../protocols/nostr/nips/official/33.md),
   where the ranges were first defined.
 - [NIP-24](../../../protocols/nostr/nips/official/24.md), the extra kind 0 fields.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

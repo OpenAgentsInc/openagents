@@ -142,7 +142,7 @@ format, commit, command and all of those counters, over 225 test cases
 - **Count the harness's own failures next to the pass rate.** A pass rate
   alone hides whether a loss came from the model's code or from the harness
   failing to parse it. Microcoder already ends a run as `bad_replies` after
-  three schema failures ([loop.coax](../../../coax/lib/microcoder/loop.coax)).
+  three schema failures ([loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax)).
   Coder takes Aider's practice of reporting, per suite, the share of tasks with
   any malformed reply, the count of malformed replies, context exhaustion and
   timeouts, beside the pass rate. [Chapter 21](ch021-measure-the-harness.md)'s
@@ -225,7 +225,7 @@ format, commit, command and all of those counters, over 225 test cases
 - [`benchmark/benchmark.py`](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/benchmark/benchmark.py)
 - [`aider/website/_posts/2024-12-21-polyglot.md`](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/website/_posts/2024-12-21-polyglot.md)
 - [`aider/website/_data/polyglot_leaderboard.yml`](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/website/_data/polyglot_leaderboard.yml)
-- Coder: [`coax/lib/microcoder/loop.coax`](../../../coax/lib/microcoder/loop.coax),
+- Coder: [`vendor/coax/coax/lib/microcoder/loop.coax`](../../../vendor/coax/coax/lib/microcoder/loop.coax),
   [docs/coder/microcoder.md](../../coder/microcoder.md).
 - [Chapter plan](PLAN.md), Part VII; the shape follows the
-  [DeepSeek Harness notes](../../../psionic/docs/harness.md).
+  [DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md).

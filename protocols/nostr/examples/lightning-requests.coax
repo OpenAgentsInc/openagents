@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/x402/x402.coax";
-#load "../../../coax/lib/x402/settle.coax";
+#load "@coax/x402/x402.coax";
+#load "@coax/x402/settle.coax";
 #import "Basic";
 
 // Fixture values only: no real invoice, payment or wallet. The preimage is

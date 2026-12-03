@@ -5,7 +5,7 @@
 // exec (host-exec.coax + remote-reliability.coax), signed prebuilt auto-updates, idle-drain
 // atomic swap, and audited remote control actions (drain, resume, upgrade_now, rollback,
 // restart_daemon, redacted fetch_logs).
-#load "../../coax/lib/net/http.coax";
+#load "@coax/net/http.coax";
 
 FL_MAX_ROOTS :: 16;
 FL_MAX_INFLIGHT :: 16;

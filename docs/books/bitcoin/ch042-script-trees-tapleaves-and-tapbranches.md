@@ -38,12 +38,12 @@ BIP-341's own Python, pinned, prints the example's output line for line.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime(version, script, out)` | the TapLeaf hash |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime(version, script, out)` | the TapLeaf hash |
 | | `taproot_branch_vartime(a, b, out)` | the TapBranch hash of two sorted children |
 | | `taproot_tree_vartime(depths, leaves, tree)` | a tree's root and each leaf's path |
 | | `taproot_control_block_vartime(tree, k, internal, version, out)` | the control block for leaf k |
 | | `taproot_commitment_vartime(control, script, program)` | BIP-341's commitment check |
-| [address.coax](../../../coax/lib/bitcoin/address.coax) | `taproot_output_key_vartime` | Q from P and the root (chapter 41) |
+| [address.coax](../../../vendor/coax/coax/lib/bitcoin/address.coax) | `taproot_output_key_vartime` | Q from P and the root (chapter 41) |
 
 Scripts, trees and control blocks are public, so all of it runs in
 variable time.
@@ -68,7 +68,7 @@ why a control block lists only hashes: the verifier joins its running
 hash with each path hash in sorted order and never needs to know which
 side it is on. A single-leaf tree's root is the leaf hash itself.
 
-<!-- source: coax/lib/bitcoin/taproot.coax tree -->
+<!-- source: vendor/coax/coax/lib/bitcoin/taproot.coax tree -->
 ```jai
 TR_BAD_LEAF_VERSION :: -3;  // a leaf version with its low bit set, or above 0xfe
 TR_BAD_TREE :: -4;          // depths that don't make a binary tree, or more than TR_TREE_LEAVES leaves
@@ -181,7 +181,7 @@ A script-path witness ends with the script and its control block:
 
 The parity is Q's: chapter 41 explains why the verifier checks it.
 
-<!-- source: coax/lib/bitcoin/taproot.coax control -->
+<!-- source: vendor/coax/coax/lib/bitcoin/taproot.coax control -->
 ```jai
 // The control block that spends leaf k of tree (whose leaf version is
 // version) from the output of internal key P: one byte of leaf version
@@ -248,8 +248,8 @@ of a control block at a time, and tries depths that make no tree.
 
 <!-- source: protocols/bitcoin/examples/taproot-script-trees.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/taproot.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/taproot.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -357,7 +357,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/taproot-script-trees.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/taproot-script-trees.coax --run-steps 250000000
 ```
 
 It prints:
@@ -478,7 +478,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/taproot-script-trees.coax --run-steps 250000000 --only script-trees:
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/taproot-script-trees.coax --run-steps 250000000 --only script-trees:
 ```
 
 On 2026-11-03 both checks pass.
@@ -496,23 +496,23 @@ tree a `TrTree` holds (16 leaves, a path of 15), and control block sizes
 from 32 bytes to 33 + 32 × 129.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/taproot.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/taproot.coax --run-steps 250000000
 ```
 
 ### BIP-341's own Python
 
-[taproot_reference.py](../../../coax/tests/bitcoin/taproot_reference.py)
+[taproot_reference.py](../../../vendor/coax/coax/tests/bitcoin/taproot_reference.py)
 runs BIP-341's `taproot_tree_helper`, `taproot_output_script` and
 `taproot_sign_script` as the BIP gives them, and adds the script-path
 commitment check transliterated from the BIP's validation rules. It
 checks every published control block against both.
-[taproot_examples.py](../../../coax/tests/bitcoin/taproot_examples.py)
+[taproot_examples.py](../../../vendor/coax/coax/tests/bitcoin/taproot_examples.py)
 writes the example's output from that code. It decides which depth lists
 make a tree by reading them recursively instead of with a stack.
 
 ```shell
-python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py script-trees protocols/bitcoin/fixtures/taproot-script-trees.out
+python3 vendor/coax/coax/tests/bitcoin/taproot_reference.py
+python3 vendor/coax/coax/tests/bitcoin/taproot_examples.py script-trees protocols/bitcoin/fixtures/taproot-script-trees.out
 ```
 
 On 2026-11-03 all 48 lines agree. Mutation testing was not run for this
@@ -549,11 +549,11 @@ chapter (owner speed order).
 
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   pinned at
-  [coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
+  [vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
   with its wallet test vectors at
-  [wallet-test-vectors.json](../../../coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
+  [wallet-test-vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
 - Bitcoin Core at `ddea9196`: `VerifyTaprootCommitment` and
   `ComputeTaprootMerkleRoot` in `script/interpreter.cpp`, pinned at
-  [coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp](../../../coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

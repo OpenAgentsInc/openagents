@@ -38,19 +38,19 @@ them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [fees.coax](../../../coax/lib/bitcoin/fees.coax) | `fee_vartime(b, t, outs, values)` | inputs minus outputs, with Core's range checks |
+| [fees.coax](../../../vendor/coax/coax/lib/bitcoin/fees.coax) | `fee_vartime(b, t, outs, values)` | inputs minus outputs, with Core's range checks |
 | | `fee_vsize_sigops_vartime(weight, sigop_cost, bytes_per_sigop)` | Core's `GetVirtualTransactionSize` |
 | | `fee_per_kvb_vartime`, `fee_per_kwu_vartime` | a feerate per 1,000 virtual bytes or weight units |
 | | `fee_for_rate_vartime(rate, vsize)` | the fee for a rate, rounded up |
 | | `fee_input_weight_vartime`, `fee_output_size_vartime`, `fee_estimate_weight_vartime` | the weight of a spend before signing |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_weight_vartime`, `tx_vsize_vartime` | BIP-141's weight and vsize (chapter 34) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_weight_vartime`, `tx_vsize_vartime` | BIP-141's weight and vsize (chapter 34) |
 
 Fees and sizes are public, so every procedure runs in variable time and
 its name ends in `_vartime` (chapter 3). The limits come from Bitcoin
 Core's `consensus/amount.h`, `consensus/consensus.h` and
 `policy/policy.h`:
 
-<!-- source: coax/lib/bitcoin/fees.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/fees.coax limits -->
 ```jai
 FEE_MAX_MONEY :: 2100000000000000;   // amount.h MAX_MONEY: 21,000,000 bitcoin of 100,000,000 satoshis
 FEE_MAX_BLOCK_WEIGHT :: 4000000;     // consensus.h MAX_BLOCK_WEIGHT
@@ -94,7 +94,7 @@ passes them. Core's `CheckTxInputs` refuses a value or total outside
 0 to 21 million bitcoin (`MoneyRange`) and outputs that pay more than
 the inputs (`bad-txns-in-belowout`):
 
-<!-- source: coax/lib/bitcoin/fees.coax fee -->
+<!-- source: vendor/coax/coax/lib/bitcoin/fees.coax fee -->
 ```jai
 // The fee of t, read from b with its outputs in outs: the values of the
 // coins its inputs spend, one per input in order, minus the values of its
@@ -146,7 +146,7 @@ transaction of weight 442 pays for its sigops only beyond 22: at 23,
 needs the script rules of chapter 53, so here the caller passes it; the
 example uses mempool.space's published costs.
 
-<!-- source: coax/lib/bitcoin/fees.coax rates -->
+<!-- source: vendor/coax/coax/lib/bitcoin/fees.coax rates -->
 ```jai
 // Core's GetVirtualTransactionSize: the larger of the weight and the sigop
 // cost times bytes_per_sigop, divided by 4 and rounded up. With a sigop
@@ -221,7 +221,7 @@ The rest of the transaction adds 4 × (version, input and output counts,
 outputs and locktime), and, with any segwit input, 2 for the marker and
 flag and 1 for each P2PKH input's empty witness stack:
 
-<!-- source: coax/lib/bitcoin/fees.coax estimate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/fees.coax estimate -->
 ```jai
 // Input kinds the estimator knows, and the most each signature can take.
 FEE_P2PKH :: 0;              // a scriptSig of a signature and a compressed key
@@ -295,9 +295,9 @@ block limit.
 
 <!-- source: protocols/bitcoin/examples/fees.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/fees.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/spent_vectors.coax";
+#load "@coax/bitcoin/fees.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 decode :: (text: string, out: [] u8) -> [] u8 {
@@ -387,7 +387,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/fees.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/fees.coax
 ```
 
 The output:
@@ -502,7 +502,7 @@ loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/fees.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/fees.coax
 ```
 
 `coax test` runs 76 checks, including the loaded files' own checks, in
@@ -525,7 +525,7 @@ that covers the outputs, `bytes_per_sigop` at 1,000 and 1,001, and a
 spend with no inputs or no outputs.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/fees.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/fees.coax
 ```
 
 `coax test` runs 73 checks, including those of the files it loads, on
@@ -535,10 +535,10 @@ their reason on the line above.
 
 ### Python
 
-[fees.py](../../../coax/tests/bitcoin/fees.py) computes every number the
+[fees.py](../../../vendor/coax/coax/tests/bitcoin/fees.py) computes every number the
 example prints in Python that shares no code with Coax. It reads the
 pinned transactions with
-[tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py), the spent
+[tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py), the spent
 values, fees and sigop costs from the pinned mempool.space JSON, the
 limits from the pinned Core headers, and checks that the pinned
 `policy.cpp` computes the sigop-adjusted weight as
@@ -546,7 +546,7 @@ limits from the pinned Core headers, and checks that the pinned
 equal the fixture.
 
 ```shell
-python3 -I coax/tests/bitcoin/fees.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/fees.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 40 lines agree with Python, and the example's output
@@ -587,12 +587,12 @@ in native debug and release builds equals them. Wasm was not run.
 - Bitcoin Core at revision `ddea9196`: `policy/policy.cpp`
   (`GetVirtualTransactionSize`), `policy/policy.h`,
   `consensus/consensus.h` and `consensus/amount.h`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/policy.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/policy.cpp).
 - Three mainnet transactions, their spent coins, fees and sigop costs
   from mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/33e794d097969002ee05d336686fc03c9e15a597c1b9827669460fac98799036.json)
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/33e794d097969002ee05d336686fc03c9e15a597c1b9827669460fac98799036.json)
   and copied into
-  [spent_vectors.coax](../../../coax/tests/bitcoin/spent_vectors.coax).
+  [spent_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax).
 - [BOLT 3](https://github.com/lightning/bolts/blob/master/03-transactions.md)
   for feerates in sat/kWU.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

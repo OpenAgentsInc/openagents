@@ -3,7 +3,7 @@
 #run_steps 1000000;
 // Chapter 98: a project folded from its signed events, and a captured relay folded and compared.
 #load "../../../coax-libs/project/project-fold.coax";
-#load "../../../coax/lib/nostr/event.coax";
+#load "@coax/nostr/event.coax";
 #import "Basic";
 
 // The project's owner signs with BIP-340 test vector 0's published secret

@@ -21,7 +21,7 @@ and deployment work without changing those chapter labels.
   especially [chapter 18, The protocol boundary](../../../vendor/coax/books/coax/ch18-protocol.md),
   [chapter 23, What verification establishes](../../../vendor/coax/books/coax/ch23-verification-boundaries.md)
   and [chapter 24, A complete boundary](../../../vendor/coax/books/coax/ch24-a-complete-boundary.md).
-- A built compiler: `coax/build.sh`.
+- A built compiler: `vendor/coax/coax/build.sh`.
 - [Bitcoin From Scratch](../bitcoin/README.md) Parts I–V, which
   build the cryptography this book uses.
 - No outside cryptography or Nostr library. Reference implementations appear
@@ -96,9 +96,9 @@ These chapters keep their numbers here. Their plans are in the
 
 | Chapter | Depends on | Done means | Spec |
 | --- | --- | --- | --- |
-| [14. Shared secrets with ECDH](ch014-shared-secrets-with-ecdh.md) — implemented | bitcoin:16, bitcoin:18 | The NIP-44 `get_conversation_key` vectors in `coax/tests/vectors/upstream/nip44/nip44.vectors.json` give the expected keys. Every invalid Wycheproof public key in `coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json` refuses whose x-only form names no curve point (all 16 such cases; the chapter accounts for the rest). | — |
+| [14. Shared secrets with ECDH](ch014-shared-secrets-with-ecdh.md) — implemented | bitcoin:16, bitcoin:18 | The NIP-44 `get_conversation_key` vectors in `vendor/coax/coax/tests/vectors/upstream/nip44/nip44.vectors.json` give the expected keys. Every invalid Wycheproof public key in `vendor/coax/coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json` refuses whose x-only form names no curve point (all 16 such cases; the chapter accounts for the rest). | — |
 | [16. NIP-19 entities and nostr: URIs](ch016-nip-19-entities-and-nostr-uris.md) — implemented | bitcoin:27 | The NIP-19 examples in `protocols/nostr/nips/official/19.md` decode to their stated values. A `nostr:nsec1…` URI refuses. | [NIP-19](../../../protocols/nostr/nips/official/19.md), [NIP-21](../../../protocols/nostr/nips/official/21.md) |
-| [17. JSON you can sign](ch017-json-you-can-sign.md) — implemented | bitcoin:1, bitcoin:4, coax:18 | The JSONTestSuite cases pinned in `coax/tests/vectors/upstream/json/` give their expected results. Serializations of events with every escape class match an independent implementation byte for byte. | [NIP-01](../../../protocols/nostr/nips/official/01.md) |
+| [17. JSON you can sign](ch017-json-you-can-sign.md) — implemented | bitcoin:1, bitcoin:4, coax:18 | The JSONTestSuite cases pinned in `vendor/coax/coax/tests/vectors/upstream/json/` give their expected results. Serializations of events with every escape class match an independent implementation byte for byte. | [NIP-01](../../../protocols/nostr/nips/official/01.md) |
 | [19. NIP-04 and why it is retired](ch019-nip-04-and-why-it-is-retired.md) — implemented | 14, bitcoin:1 | The chapter states every weakness above with a reference to the pinned text. If a reader is built: FIPS-197 and NIST CBC vectors pass, and the reader refuses to encrypt. | [NIP-04](../../../protocols/nostr/nips/official/04.md) |
 | [20. NIP-44 encrypted payloads](ch020-nip-44-encrypted-payloads.md) — implemented | bitcoin:9, 14, bitcoin:11, bitcoin:8, bitcoin:1 | Every `valid` and `invalid` entry in `nip44.vectors.json` gives its expected result. Lengths 65,535, 65,536 and 65,537 behave as the active profile states. A ciphertext with a wrong MAC never produces plaintext output. | [NIP-44](../../../protocols/nostr/nips/official/44.md) |
 
@@ -118,7 +118,7 @@ These chapters keep their numbers here. Their plans are in the
 | --- | --- | --- | --- |
 | [26. WebSocket frames](ch026-websocket-frames.md) — implemented | bitcoin:4, bitcoin:1 | RFC 6455 section 1.3's example key gives `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`. A fuzzed frame stream never reads past its buffer under ASan. | — |
 | [27. A WebSocket server](ch027-a-websocket-server.md) — implemented | 26 | Every malformed upgrade refuses with its HTTP status. A session from the Coax client passes under ASan and UBSan. | — |
-| [28. Sockets, TLS and relay URLs](ch028-sockets-tls-and-relay-urls.md) — implemented | 26, coax:20 | `coax/tests/net/tls.sh` passes against local TLS endpoints under ASan and UBSan. A certificate for the wrong name refuses the connection. | — |
+| [28. Sockets, TLS and relay URLs](ch028-sockets-tls-and-relay-urls.md) — implemented | 26, coax:20 | `vendor/coax/coax/tests/net/tls.sh` passes against local TLS endpoints under ASan and UBSan. A certificate for the wrong name refuses the connection. | — |
 
 ### Part IV. A client
 
@@ -203,7 +203,7 @@ These chapters keep their numbers here. Their plans are in the
 
 | Chapter | Depends on | Done means | Spec |
 | --- | --- | --- | --- |
-| [93. Test vectors and their provenance](ch093-test-vectors-and-their-provenance.md) — implemented | bitcoin:4, bitcoin:23, 20 | `python3 coax/tests/vectors/check_vectors.py` and `test_integrity.py` pass. Every chapter's "done means" names the vector file it uses. | — |
+| [93. Test vectors and their provenance](ch093-test-vectors-and-their-provenance.md) — implemented | bitcoin:4, bitcoin:23, 20 | `python3 vendor/coax/coax/tests/vectors/check_vectors.py` and `test_integrity.py` pass. Every chapter's "done means" names the vector file it uses. | — |
 | [94. Differential tests](ch094-differential-tests.md) — implemented | 34, 93 | Every difference has a classification and a reason. A seeded fault in the Coax relay produces a new unexplained difference. | — |
 | [95. Fuzzing](ch095-fuzzing.md) — implemented | 17, 23, 26, 93 | Each target runs for a fixed budget without a finding, recorded with its seed. A seeded out-of-bounds read is found by the fuzzer. | — |
 | [96. Formal properties](ch096-formal-properties.md) — implemented | bitcoin:23, 23, 36 | Each property has a check that a deliberate bug breaks. Counterexamples from any model become regression tests. | — |

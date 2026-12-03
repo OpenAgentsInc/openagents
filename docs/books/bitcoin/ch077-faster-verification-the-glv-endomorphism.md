@@ -33,22 +33,22 @@ about 1.4 times libsecp256k1's time.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [secp_glv.coax](../../../coax/lib/crypto/secp_glv.coax) | `GLV_BETA`, `GLV_LAMBDA` | the cube roots of 1 |
+| [secp_glv.coax](../../../vendor/coax/coax/lib/crypto/secp_glv.coax) | `GLV_BETA`, `GLV_LAMBDA` | the cube roots of 1 |
 | | `glv_mul_shift_vartime` | `round(k·g / 2^384)` |
 | | `glv_split_vartime`, `glv_half_vartime` | `k = r1 + λ·r2`, and each half as a sign and a magnitude |
 | | `glv_lambda_point`, `GLV_G_TABLE`, `GLV_G_LAMBDA_TABLE` | `λ·P`, and the odd multiples of `G` and `λG` |
 | | `glv_ecmult_counted_vartime`, `ecmult_glv_vartime` | `a·G + b·P` on the four halves |
 | | `glv_strauss_count_vartime` | the work chapter 16's path does, for comparison |
-| [ecdsa_verify.coax](../../../coax/lib/crypto/ecdsa_verify.coax) | `ev_prepared_matches_vartime` | chapter 19's equation, on this path |
+| [ecdsa_verify.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_verify.coax) | `ev_prepared_matches_vartime` | chapter 19's equation, on this path |
 | | `ecdsa_verify_vartime` | the entry, on the fast path |
-| [schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `sv_prepared_matches_vartime` | chapter 23's equation, on this path |
+| [schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `sv_prepared_matches_vartime` | chapter 23's equation, on this path |
 | | `schnorr_verify_vartime` | the entry, on the fast path |
-| [secp_fe.coax](../../../coax/lib/crypto/secp_fe.coax) | `fe_mul`, `fe_sqr`, `fe_reduce` | the field in five 52-bit limbs |
-| [secp_fast.coax](../../../coax/lib/crypto/secp_fast.coax) | `fg_double`, `fg_add_affine` | Jacobian doubling and an addition that branch |
+| [secp_fe.coax](../../../vendor/coax/coax/lib/crypto/secp_fe.coax) | `fe_mul`, `fe_sqr`, `fe_reduce` | the field in five 52-bit limbs |
+| [secp_fast.coax](../../../vendor/coax/coax/lib/crypto/secp_fast.coax) | `fg_double`, `fg_add_affine` | Jacobian doubling and an addition that branch |
 | | `fg_split_vartime` | this chapter's split into signed halves, with no reduction mod `n` |
 | | `fg_odd_table` | `P`'s odd multiples over one shared denominator |
 | | `fg_ecmult_vartime` | `a·G + b·P` on the four halves, with a width-8 table for `G` |
-| [secp_scalar_inverse.coax](../../../coax/lib/crypto/secp_scalar_inverse.coax) | `sc_inverse_vartime` | `1/s mod n` by the binary Euclidean algorithm |
+| [secp_scalar_inverse.coax](../../../vendor/coax/coax/lib/crypto/secp_scalar_inverse.coax) | `sc_inverse_vartime` | `1/s mod n` by the binary Euclidean algorithm |
 | | `sw_mul_wide` | 256-bit products on four 64-bit limbs |
 
 Like chapter 16's `ecmult_vartime`, every procedure here branches and
@@ -70,7 +70,7 @@ three times gives `β³·x = x`, so `λ³ = 1 (mod n)`, which needs `n ≡ 1
 the factor of `X³ - 1` without the root 1. There are two choices of each;
 libsecp256k1 pairs the two below.
 
-<!-- source: coax/lib/crypto/secp_glv.coax constants -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_glv.coax constants -->
 ```jai
 // β is a cube root of 1 modulo p, and λ the matching cube root of 1
 // modulo n: λ·(x, y) = (β·x, y) for every point. Both exist because
@@ -104,7 +104,7 @@ libsecp256k1 multiplies by `g1 = round(2^384·b2/n)` and `g2 =
 round(2^384·(-b1)/n)` instead, keeps the top 128 bits of the 512-bit
 product, and adds bit 383 to round:
 
-<!-- source: coax/lib/crypto/secp_glv.coax shift -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_glv.coax shift -->
 ```jai
 // round(k·g / 2^384) for k < n and a 256-bit g: the top 128 bits of the
 // 512-bit product, plus bit 383 to round. The result fits in 129 bits.
@@ -133,7 +133,7 @@ value just below `n`. `glv_half_vartime` takes the shorter of `r` and
 `n - r` and records which one it took; the multiplication then negates the
 point instead of the scalar:
 
-<!-- source: coax/lib/crypto/secp_glv.coax split -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_glv.coax split -->
 ```jai
 // k = r1 + λ·r2 (mod n), with r1 and r2 each within 2^128 of 0 or of n
 // (libsecp256k1's secp256k1_scalar_split_lambda). c1 and c2 estimate
@@ -167,7 +167,7 @@ For a point in Jacobian coordinates `(X, Y, Z)`, `x = X/Z²`, so multiplying
 `X` by `β` multiplies `x` by `β`. The table for `λ·P` costs eight field
 multiplications once `P`'s odd multiples are built:
 
-<!-- source: coax/lib/crypto/secp_glv.coax lambda -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_glv.coax lambda -->
 ```jai
 // λ·P = (β·x, y). In Jacobian coordinates x = X/Z², so βX does the same.
 // Infinity stays the canonical infinity.
@@ -200,7 +200,7 @@ width-5 wNAF of at most 129 digits, and one loop walks the digits from the
 top: one doubling per digit, and one addition per nonzero digit of each
 term:
 
-<!-- source: coax/lib/crypto/secp_glv.coax strauss -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_glv.coax strauss -->
 ```jai
 // Add the term for one signed digit d: |d|·T from the odd table, negated
 // when d and the half's sign differ.
@@ -261,7 +261,7 @@ two verifiers move to a second implementation of the same sum, written for
 public data only ([issue #13450](https://github.com/OpenAgentsInc/openagents/issues/13450)).
 It changes five things.
 
-**The field.** [secp_fe.coax](../../../coax/lib/crypto/secp_fe.coax) holds a
+**The field.** [secp_fe.coax](../../../vendor/coax/coax/lib/crypto/secp_fe.coax) holds a
 field value in five 52-bit limbs instead of ten 26-bit limbs, so a product
 takes 25 limb multiplications instead of 100. `mul_wide` gives each
 128-bit product as two 64-bit halves, and the C compiler turns the sums of
@@ -274,7 +274,7 @@ square are `#inline` procedures: the C compiler copies them into each point
 operation, so a chain of them passes its limbs in registers instead of
 through memory. That alone makes verification about a quarter faster.
 
-**The group law.** [secp_fast.coax](../../../coax/lib/crypto/secp_fast.coax)
+**The group law.** [secp_fast.coax](../../../vendor/coax/coax/lib/crypto/secp_fast.coax)
 doubles a Jacobian point with three multiplications and four squarings,
 and adds an affine point with eight and three. Chapter 15's complete
 formula, which also serves secrets, computes a doubling inside every
@@ -285,7 +285,7 @@ points and branch, which public data allows.
 wNAF, so the two `G` halves need about 28 additions instead of 43. `λG`'s
 entries are the same points with `x` multiplied by `β`. The table is
 generated by
-[secp_fast_table_gen.coax](../../../coax/tests/bitcoin/secp_fast_table_gen.coax)
+[secp_fast_table_gen.coax](../../../vendor/coax/coax/tests/bitcoin/secp_fast_table_gen.coax)
 from chapter 15's group law, and a check recomputes it with the new one.
 
 `P`'s eight odd multiples are affine too, without a division. `2P` is
@@ -309,7 +309,7 @@ product needs a reduction mod `n`.
 `p`, the verifier also tests `X = (r + n)·Z²`. BIP-340 needs the parity of
 `y`, so it divides once. ECDSA's `1/s` no longer raises `s` to `n - 2` with
 512 Montgomery products:
-[secp_scalar_inverse.coax](../../../coax/lib/crypto/secp_scalar_inverse.coax)
+[secp_scalar_inverse.coax](../../../vendor/coax/coax/lib/crypto/secp_scalar_inverse.coax)
 runs the binary extended Euclidean algorithm on four 64-bit limbs. Public
 keys decompress with a square root on the new field.
 
@@ -330,9 +330,9 @@ refuses the signature after one bit of its hash changes:
 
 <!-- source: protocols/bitcoin/examples/glv.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/ecdsa_verify.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -451,7 +451,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/glv.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/glv.coax
 ```
 
 ```text
@@ -542,7 +542,7 @@ must verify, and each one-bit change to its hash, `r` or `s` must refuse:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/glv.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/glv.coax
 ```
 
 `coax test` runs 151 checks, including the loaded files' own checks, in
@@ -560,7 +560,7 @@ cancel to infinity, `λ·G`, and an invalid point, which is refused as
 chapter 16 refuses it.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/secp_glv.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/secp_glv.coax
 ```
 
 `coax test` runs 83 checks, including those of the files it loads, in
@@ -569,28 +569,28 @@ order).
 
 ### Python and libsecp256k1
 
-[glv.py](../../../coax/tests/bitcoin/glv.py) computes every line of the
+[glv.py](../../../vendor/coax/coax/tests/bitcoin/glv.py) computes every line of the
 example with Python integers: the split transliterates
 `secp256k1_scalar_split_lambda`, the counts follow chapter 16's recoding,
 and the points come from affine arithmetic. With `--native`, it compiles
-[glv_bench.coax](../../../coax/tests/bitcoin/glv_bench.coax) to C in checked
+[glv_bench.coax](../../../vendor/coax/coax/tests/bitcoin/glv_bench.coax) to C in checked
 and release builds and compares 2,000 splits (1,990 seeded, plus 0, 1, 2,
 `n - 1`, `n - 2`, `±λ`, `(n ± 1)/2` and `2^128`) and 300 multiplications
 `a·G + b·P` on both paths with Python.
 
 ```shell
-python3 -I coax/tests/bitcoin/glv.py --coax coax/bin/coax --native
+python3 -I vendor/coax/coax/tests/bitcoin/glv.py --coax vendor/coax/coax/bin/coax --native
 ```
 
 On 2026-11-03 all 39 lines agreed with Python, the example's output in
 native debug and release builds equaled them, and every split and
 multiplication agreed in both builds. The suites of chapters 19 and 23
 were rerun on the new path with no change:
-[ecdsa_verify.py](../../../coax/tests/bitcoin/ecdsa_verify.py) (all 464
+[ecdsa_verify.py](../../../vendor/coax/coax/tests/bitcoin/ecdsa_verify.py) (all 464
 Wycheproof cases with both key forms, the low-S variants and 60 seeded
 signatures, native and Wasm, against Python and libsecp256k1),
-[schnorr.py](../../../coax/tests/nostr/schnorr.py) and
-[schnorr_fast.py](../../../coax/tests/nostr/schnorr_fast.py) (all 19 BIP-340
+[schnorr.py](../../../vendor/coax/coax/tests/nostr/schnorr.py) and
+[schnorr_fast.py](../../../vendor/coax/coax/tests/nostr/schnorr_fast.py) (all 19 BIP-340
 vectors and 790 cases per build, against libsecp256k1), and the
 `coax test` checks of both chapters.
 
@@ -616,10 +616,10 @@ reference:
   ones.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/secp_fe.coax --library
-coax/bin/coax test coax/lib/crypto/secp_fast.coax --library
-coax/bin/coax test coax/lib/crypto/secp_scalar_inverse.coax --library
-coax/bin/coax mutate coax/lib/crypto/secp_fast.coax --library --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/secp_fe.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/secp_fast.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/secp_scalar_inverse.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_fast.coax --library --root-only
 ```
 
 On 2026-11-13 `coax test` passes 55, 125 and 33 checks, including the
@@ -642,13 +642,13 @@ BIP-340 cases), and 100,000 in the checked build. The release run takes
 about four and a half minutes.
 
 ```shell
-coax/tests/bitcoin/secp_bench.sh --release 0 agree 5000000
-coax/tests/bitcoin/secp_bench.sh --checked 0 agree 100000
+vendor/coax/coax/tests/bitcoin/secp_bench.sh --release 0 agree 5000000
+vendor/coax/coax/tests/bitcoin/secp_bench.sh --checked 0 agree 100000
 ```
 
 ### Measured speed
 
-[secp_bench.sh](../../../coax/tests/bitcoin/secp_bench.sh) times Coax and
+[secp_bench.sh](../../../vendor/coax/coax/tests/bitcoin/secp_bench.sh) times Coax and
 libsecp256k1 `v0.8.0` in one process. libsecp256k1 makes 256 seeded keys
 and signatures; both libraries must decide each one the same way, valid and
 with one bit changed, before any time counts. Each number is the best of 7
@@ -711,9 +711,9 @@ in the record).
 
 ```shell
 CC=/usr/bin/clang python3 -I protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
-coax/tests/bitcoin/secp_bench.sh --release
-coax/tests/bitcoin/secp_bench.sh --checked
-coax/tests/bitcoin/secp_bench.sh --release --wasm
+vendor/coax/coax/tests/bitcoin/secp_bench.sh --release
+vendor/coax/coax/tests/bitcoin/secp_bench.sh --checked
+vendor/coax/coax/tests/bitcoin/secp_bench.sh --release --wasm
 ```
 
 ## What remains

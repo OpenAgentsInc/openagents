@@ -6,13 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ios_dir="$(pwd -P)"
 repo="$(cd ../.. && pwd -P)"
-coax="${COAX:-$repo/coax/bin/coax}"
+coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
 
 echo "==> [1/4] Running Coax iOS Cloud root tests..."
 if [[ -x "$coax" ]]; then
   "$coax" test "$ios_dir/ios-app.coax"
 else
-  "$repo/coax/remote/remote.sh" run -- coax/bin/coax test apps/ios/ios-app.coax
+  "$repo/vendor/coax/coax/remote/remote.sh" run -- vendor/coax/coax/bin/coax test apps/ios/ios-app.coax
 fi
 
 echo "==> [2/4] Building OpenAgents iOS for Simulator & running binary cleanliness check..."
@@ -50,7 +50,7 @@ xcrun simctl bootstatus "$sim_id" -b >/dev/null 2>&1 || true
 echo "    Using iOS Simulator: $sim_id"
 
 echo "==> [3/4] Running OpenAgentsTests (unit, Cloud Chat v2, Tier 1 tools, placement, Full Auto, Voice Duplex)..."
-"$repo/coax/remote/remote.sh" run --local -- xcodebuild \
+"$repo/vendor/coax/coax/remote/remote.sh" run --local -- xcodebuild \
   -project OpenAgents.xcodeproj \
   -scheme OpenAgentsTests \
   -configuration Debug \
@@ -61,7 +61,7 @@ echo "==> [3/4] Running OpenAgentsTests (unit, Cloud Chat v2, Tier 1 tools, plac
   test
 
 echo "==> [4/4] Running OpenAgentsUITests on Simulator..."
-"$repo/coax/remote/remote.sh" run --local -- xcodebuild \
+"$repo/vendor/coax/coax/remote/remote.sh" run --local -- xcodebuild \
   -project OpenAgents.xcodeproj \
   -scheme OpenAgentsUITests \
   -configuration Debug \

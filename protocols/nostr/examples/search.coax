@@ -1,6 +1,6 @@
 // book:begin example
 #load "../relay/nip50.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.

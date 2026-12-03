@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/crypto/chacha20_poly1305.coax";
-#load "../../../coax/lib/crypto/xchacha20_poly1305.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/chacha20_poly1305.coax";
+#load "@coax/crypto/xchacha20_poly1305.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

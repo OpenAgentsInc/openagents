@@ -1,6 +1,6 @@
 // Pure #authority helpers shared by OpenAgents MCP example apps:
 // CIMD URL derivation, JSON-RPC content/resource extraction, and JSON argument encoding.
-#load "../../../../coax/lib/mcp/auth_wire.coax";
+#load "@coax/mcp/auth_wire.coax";
 #authority;
 
 #test "probe_policy derives CIMD URLs, extracts MCP text content, and encodes escaped JSON args" {

@@ -4,8 +4,8 @@
 // (authorization_pending / slow_down), and single-flight refresh with
 // transient (0/408/429/5xx) vs terminal (401/invalid_grant) classification.
 // Pure caller-buffer state machine: zero sockets, zero timers, zero heap.
-#load "../../coax/lib/net/pkce.coax";
-#load "../../coax/lib/net/url.coax";
+#load "@coax/net/pkce.coax";
+#load "@coax/net/url.coax";
 #load "error.coax";
 #load "gen/svc_user_management.coax";
 #authority;

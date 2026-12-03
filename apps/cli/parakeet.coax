@@ -1,32 +1,32 @@
 // Local Parakeet through Psionic's resident engine executable. The engine
 // performs checkpoint/vocabulary validation and all inference in Coax.
 #load "parakeet-rules.coax";
-#load "../../coax/lib/sys/openagents-paths.coax";
+#load "@coax/sys/openagents-paths.coax";
 
 TR_PK_SOURCES :: [64]string.[
-  "coax/bin/coax", "psionic/lib/parakeet.coax", "psionic/lib/tdt.coax",
-  "psionic/lib/conformer.coax", "psionic/lib/spectral.coax", "psionic/lib/pixels.coax",
-  "psionic/lib/parakeet/runtime.coax", "psionic/lib/parakeet/fast.coax", "psionic/lib/parakeet/device.coax",
-  "psionic/platform/parakeet-face.c", "psionic/platform/psionic-parakeet.h",
-  "psionic/platform/parakeet-build.sh", "psionic/platform/parakeet-metal.c", "psionic/platform/parakeet-metal.h",
-  "psionic/platform/metal-host.m", "psionic/platform/metal-host.h", "psionic/lib/whisper/wav.coax",
+  "vendor/coax/coax/bin/coax", "vendor/psionic/psionic/lib/parakeet.coax", "vendor/psionic/psionic/lib/tdt.coax",
+  "vendor/psionic/psionic/lib/conformer.coax", "vendor/psionic/psionic/lib/spectral.coax", "vendor/psionic/psionic/lib/pixels.coax",
+  "vendor/psionic/psionic/lib/parakeet/runtime.coax", "vendor/psionic/psionic/lib/parakeet/fast.coax", "vendor/psionic/psionic/lib/parakeet/device.coax",
+  "vendor/psionic/psionic/platform/parakeet-face.c", "vendor/psionic/psionic/platform/psionic-parakeet.h",
+  "vendor/psionic/psionic/platform/parakeet-build.sh", "vendor/psionic/psionic/platform/parakeet-metal.c", "vendor/psionic/psionic/platform/parakeet-metal.h",
+  "vendor/psionic/psionic/platform/metal-host.m", "vendor/psionic/psionic/platform/metal-host.h", "vendor/psionic/psionic/lib/whisper/wav.coax",
   "coax/lib/json/json.coax", "coax/lib/crypto/sha256.coax", "coax/lib/crypto/sha256-kernel.coax",
-  "psionic/platform/parakeet-build.coax", "psionic/lib/parakeet/plan.coax", "psionic/lib/parakeet/model-policy.coax",
-  "psionic/lib/parakeet/front.coax", "psionic/lib/parakeet/front-plan.coax", "psionic/lib/parakeet/text.coax",
-  "psionic/lib/whisper/device.coax", "coax/lib/compute/apple.coax", "psionic/lib/ops.coax", "psionic/lib/tensor.coax",
-  "psionic/lib/counter-rng.coax", "coax/lib/crypto/bytes.coax",
+  "vendor/psionic/psionic/platform/parakeet-build.coax", "vendor/psionic/psionic/lib/parakeet/plan.coax", "vendor/psionic/psionic/lib/parakeet/model-policy.coax",
+  "vendor/psionic/psionic/lib/parakeet/front.coax", "vendor/psionic/psionic/lib/parakeet/front-plan.coax", "vendor/psionic/psionic/lib/parakeet/text.coax",
+  "vendor/psionic/psionic/lib/whisper/device.coax", "coax/lib/compute/apple.coax", "vendor/psionic/psionic/lib/ops.coax", "vendor/psionic/psionic/lib/tensor.coax",
+  "vendor/psionic/psionic/lib/counter-rng.coax", "coax/lib/crypto/bytes.coax",
   "coax/lib/nostr/fixtures/coax_relay.coax", "coax/lib/nostr/fixtures/json_suite.coax", "coax/lib/nostr/json.coax",
   "coax/lib/sys/args.coax", "coax/lib/sys/fs.coax", "coax/lib/sys/proc.coax", "coax/lib/sys/tool.coax",
-  "psionic/fixtures/parakeet-tdt-manifest.coax", "psionic/lib/ops-contract.coax",
-  "psionic/lib/tensor-ops-contract.coax", "psionic/lib/tensor-ops.coax", "psionic/lib/tensor-view.coax",
-  "psionic/lib/whisper/ggml.coax", "psionic/tests/conformer-checks.coax",
-  "psionic/tests/parakeet-model-checks.coax", "psionic/tests/tdt-checks.coax",
-  "psionic/lib/parakeet/parallel-plan.coax", "psionic/lib/parakeet/parallel.coax",
-  "psionic/platform/parakeet-threads.c", "psionic/platform/parakeet-threads.h",
-  "psionic/lib/parakeet/file.coax", "psionic/platform/parakeet-file.c",
-  "psionic/lib/parakeet/kernels.coax", "psionic/lib/parakeet/cuda.coax", "psionic/lib/parakeet/backend.coax",
-  "psionic/lib/whisper/device-common.coax", "psionic/platform/parakeet-cuda.c", "psionic/platform/parakeet-cuda.h",
-  "psionic/platform/cuda-host.c", "psionic/platform/cuda-host.h", "psionic/lib/parakeet/device-tdt.coax", "psionic/lib/tdt-math.coax"];
+  "psionic/fixtures/parakeet-tdt-manifest.coax", "vendor/psionic/psionic/lib/ops-contract.coax",
+  "vendor/psionic/psionic/lib/tensor-ops-contract.coax", "vendor/psionic/psionic/lib/tensor-ops.coax", "vendor/psionic/psionic/lib/tensor-view.coax",
+  "vendor/psionic/psionic/lib/whisper/ggml.coax", "vendor/psionic/psionic/tests/conformer-checks.coax",
+  "vendor/psionic/psionic/tests/parakeet-model-checks.coax", "vendor/psionic/psionic/tests/tdt-checks.coax",
+  "vendor/psionic/psionic/lib/parakeet/parallel-plan.coax", "vendor/psionic/psionic/lib/parakeet/parallel.coax",
+  "vendor/psionic/psionic/platform/parakeet-threads.c", "vendor/psionic/psionic/platform/parakeet-threads.h",
+  "vendor/psionic/psionic/lib/parakeet/file.coax", "vendor/psionic/psionic/platform/parakeet-file.c",
+  "vendor/psionic/psionic/lib/parakeet/kernels.coax", "vendor/psionic/psionic/lib/parakeet/cuda.coax", "vendor/psionic/psionic/lib/parakeet/backend.coax",
+  "vendor/psionic/psionic/lib/whisper/device-common.coax", "vendor/psionic/psionic/platform/parakeet-cuda.c", "vendor/psionic/psionic/platform/parakeet-cuda.h",
+  "vendor/psionic/psionic/platform/cuda-host.c", "vendor/psionic/psionic/platform/cuda-host.h", "vendor/psionic/psionic/lib/parakeet/device-tdt.coax", "vendor/psionic/psionic/lib/tdt-math.coax"];
 
 tr_pk_engine :: (out:[]u8)->string {
   override:=proc_getenv("OPENAGENTS_PARAKEET_CLI",out);if override!="" {return override;}
@@ -36,7 +36,7 @@ tr_pk_engine :: (out:[]u8)->string {
   built:=fs_mtime_ns(bin);stale:=built<0;
   for src:TR_PK_SOURCES {p:[1200]u8;stamp:=fs_mtime_ns(fs_join(root,src,p[..]));if stamp<0 || stamp>built {stale=true;}}
   if !stale {return bin;}
-  p:[1200]u8;script:=fs_join(root,"psionic/platform/parakeet-build.sh",p[..]);
+  p:[1200]u8;script:=fs_join(root,"vendor/psionic/psionic/platform/parakeet-build.sh",p[..]);
   tool_errln("transcribe: building Psionic Parakeet");
   argv:=[4]string.["bash",script,dir,root];o:[4096]u8;e:[8192]u8;
   got:=proc_run(argv[..],600000,o[..],e[..]);

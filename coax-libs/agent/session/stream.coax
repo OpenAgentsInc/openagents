@@ -5,8 +5,8 @@
 //   coder.reply-stream.v1    reply_delta, reply_end
 //   coder.route.v2           route
 
-#load "../../../coax/lib/claude/fields.coax";
-#load "../../../coax/lib/nostr/json-f64.coax";
+#load "@coax/claude/fields.coax";
+#load "@coax/nostr/json-f64.coax";
 
 CST_OBSERVABILITY_V1 :: "coder.observability.v1";
 CST_OBSERVABILITY_V2 :: "coder.observability.v2";

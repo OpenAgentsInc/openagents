@@ -26,15 +26,15 @@ with `expiration`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [nip58.coax](../../../coax/lib/nostr/nip58.coax) | `n58_definition(e)` | A badge definition's `d`, name, image and thumbnails |
-| [nip58.coax](../../../coax/lib/nostr/nip58.coax) | `n58_award(e)` | An award's definition address and awardees, refused unless the issuer signed it |
-| [nip58.coax](../../../coax/lib/nostr/nip58.coax) | `n58_names(e, key)` | Whether an award's `p` tags name a key |
-| [nip58.coax](../../../coax/lib/nostr/nip58.coax) | `n58_profile(e, awards, out)` | A profile's pairs in order, each with its verdict |
-| [nip38.coax](../../../coax/lib/nostr/nip38.coax) | `n38_status(e, now)` | A user status read at time `now`: type, links, expiration, cleared |
-| [nip38.coax](../../../coax/lib/nostr/nip38.coax) | `n38_current(set, author, d, now)` | The newest status of one type by one author, read at `now` |
-| [nip38.coax](../../../coax/lib/nostr/nip38.coax) | `n38_shown(c)` | Whether a client shows that status |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [nip58.coax](../../../vendor/coax/coax/lib/nostr/nip58.coax) | `n58_definition(e)` | A badge definition's `d`, name, image and thumbnails |
+| [nip58.coax](../../../vendor/coax/coax/lib/nostr/nip58.coax) | `n58_award(e)` | An award's definition address and awardees, refused unless the issuer signed it |
+| [nip58.coax](../../../vendor/coax/coax/lib/nostr/nip58.coax) | `n58_names(e, key)` | Whether an award's `p` tags name a key |
+| [nip58.coax](../../../vendor/coax/coax/lib/nostr/nip58.coax) | `n58_profile(e, awards, out)` | A profile's pairs in order, each with its verdict |
+| [nip38.coax](../../../vendor/coax/coax/lib/nostr/nip38.coax) | `n38_status(e, now)` | A user status read at time `now`: type, links, expiration, cleared |
+| [nip38.coax](../../../vendor/coax/coax/lib/nostr/nip38.coax) | `n38_current(set, author, d, now)` | The newest status of one type by one author, read at `now` |
+| [nip38.coax](../../../vendor/coax/coax/lib/nostr/nip38.coax) | `n38_shown(c)` | Whether a client shows that status |
 
 Both library files are new with this chapter. Each is an `#authority` file:
 it decides which badges and statuses a client shows, so every procedure
@@ -50,7 +50,7 @@ Each reader returns a record with a status, the index of the tag that it
 refused (or -1), and what it read. `N32Text` is chapter 55's decoded string
 of at most 256 bytes, and `NostrTag` is chapter 22's checked tag.
 
-<!-- source: coax/lib/nostr/nip58.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip58.coax record -->
 ```jai
 N58Definition :: struct {
   status:int=N58_EVENT; at:int=-1;            // the refusing tag
@@ -80,7 +80,7 @@ N58Profile :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip38.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip38.coax record -->
 ```jai
 N38Status :: struct {
   status:int=N38_EVENT; at:int=-1;   // the refusing tag
@@ -105,7 +105,7 @@ same. NIP-58 requires the `d` tag. `name`, `image`, `description` and
 `thumb` are optional. The second value of `image` and `thumb` is the size,
 such as `1024x1024`.
 
-<!-- source: coax/lib/nostr/nip58.coax definition -->
+<!-- source: vendor/coax/coax/lib/nostr/nip58.coax definition -->
 ```jai
 // A badge definition: d is required and not empty; name, image, thumb and
 // description, when present, need a value. The first of each counts.
@@ -154,7 +154,7 @@ badge. NIP-58 says the badge issuer publishes the award. The code
 therefore compares the award's signer with the issuer in the `a` tag, the
 pubkey between the two colons, and refuses the award when they differ.
 
-<!-- source: coax/lib/nostr/nip58.coax award -->
+<!-- source: vendor/coax/coax/lib/nostr/nip58.coax award -->
 ```jai
 // A badge award: one a tag naming a kind 30009 definition, at least one p
 // tag, and signed by the definition's author. Anyone can sign a kind 8
@@ -222,7 +222,7 @@ treat that as kind 10008. Kind 30008 with any other `d` is a badge set,
 which has the same pairs. `n58_profile` reads all three and sets `set` for
 a badge set.
 
-<!-- source: coax/lib/nostr/nip58.coax profile -->
+<!-- source: vendor/coax/coax/lib/nostr/nip58.coax profile -->
 ```jai
 // Whether two a tags name the same definition: kind, issuer and d.
 n58_same_address :: (x:NostrTag,y:NostrTag)->bool #effects(all) {
@@ -377,7 +377,7 @@ or to a profile, note or address with `p`, `e` or `a`. A `music` status
 should expire when the track ends, with a NIP-40 `expiration` tag. An
 empty content clears the status.
 
-<!-- source: coax/lib/nostr/nip38.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip38.coax read -->
 ```jai
 // A NIP-40 time: one to 16 decimal digits, or -1.
 n38_time :: (t:N32Text)->int #effects(all) {
@@ -451,7 +451,7 @@ expiry comes after that choice. If the newest status has expired or is
 empty, nothing is shown. An older status does not come back, because its
 author replaced it.
 
-<!-- source: coax/lib/nostr/nip38.coax current -->
+<!-- source: vendor/coax/coax/lib/nostr/nip38.coax current -->
 ```jai
 // The status of type d that author shows at now: the newest kind 30315
 // event of that type (later created_at, then the lower id, as NIP-01
@@ -512,9 +512,9 @@ would write them.
 
 <!-- source: protocols/nostr/examples/badges-statuses.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip58.coax";
-#load "../../../coax/lib/nostr/nip38.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip58.coax";
+#load "@coax/nostr/nip38.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS58 :: [9] string.["ok", "event", "kind", "bad tag", "missing tag", "a is not a definition", "second a", "signer is not the issuer", "limit"];
@@ -714,7 +714,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/badges-statuses.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/badges-statuses.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
@@ -960,7 +960,7 @@ signed_by :: (who: int, kind: int, tags: string, out: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/badges-statuses.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/badges-statuses.coax --run-steps 250000000
 ```
 
 `coax test` runs 372 checks, including the loaded files' own
@@ -976,10 +976,10 @@ duplicates, an id shared by two events in the fetched set, expiry at the
 exact second, ties on `created_at`, and an empty newest status.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip58.coax
-coax/bin/coax test coax/lib/nostr/nip38.coax
-coax/bin/coax mutate coax/lib/nostr/nip58.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip38.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip58.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip38.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip58.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip38.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 212 and 208 checks (with the
@@ -1022,4 +1022,4 @@ mutation run of the example were not run.
 - [NIP-58](../../../protocols/nostr/nips/official/58.md)
 - [NIP-38](../../../protocols/nostr/nips/official/38.md)
 - [NIP-40](../../../protocols/nostr/nips/official/40.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

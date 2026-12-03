@@ -24,8 +24,8 @@ connection.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [sha1.coax](../../../coax/lib/crypto/sha1.coax) | `sha1_hash(input, out)` | SHA-1 of at most 4096 bytes, for the handshake only |
-| [ws.coax](../../../coax/lib/net/ws.coax) | `ws_key(nonce, out)` | `Sec-WebSocket-Key` from 16 nonce bytes |
+| [sha1.coax](../../../vendor/coax/coax/lib/crypto/sha1.coax) | `sha1_hash(input, out)` | SHA-1 of at most 4096 bytes, for the handshake only |
+| [ws.coax](../../../vendor/coax/coax/lib/net/ws.coax) | `ws_key(nonce, out)` | `Sec-WebSocket-Key` from 16 nonce bytes |
 | | `ws_accept_of(key, out)` | the accept value a server must return |
 | | `ws_request(host, port, path, key, out)` | the opening request |
 | | `ws_response(bytes, key)` | admits or refuses the server's 101 response |
@@ -249,8 +249,8 @@ every run reads the same streams.
 
 <!-- source: protocols/nostr/examples/websocket-frames.coax example -->
 ```jai
-#load "../../../coax/lib/net/ws.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/net/ws.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -434,7 +434,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/websocket-frames.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/websocket-frames.coax
 ```
 
 The output matches the values worked out by hand: the key
@@ -634,7 +634,7 @@ LENGTHS :: [8] int.[0, 1, 125, 126, 127, 255, 65535, 65536];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/websocket-frames.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/websocket-frames.coax
 ```
 
 On 2026-11-01 `coax test` ran 31 checks, including the loaded files' own
@@ -651,7 +651,7 @@ byte, header injection, every response refusal and the head limit, every
 length form and its boundaries, every frame refusal, fragment assembly,
 strict UTF-8 and close payloads.
 
-On 2026-11-01, `coax mutate coax/lib/net/ws.coax` killed 1024 of 1024
+On 2026-11-01, `coax mutate vendor/coax/coax/lib/net/ws.coax` killed 1024 of 1024
 mutants (`ws.coax` with `sha1.coax` loaded), the same count as the record
 [2026-10-29-nostr-relay-client.md](../../verification/2026-10-29-nostr-relay-client.md),
 which also records 199 of 199 for `sha1.coax` alone. `ws.coax` changed once
@@ -665,7 +665,7 @@ UndefinedBehaviorSanitizer on 2026-11-01 (x86_64, GCC 15.2,
 `-O1 -fsanitize=address,undefined -fno-sanitize-recover=all`):
 
 ```shell
-coax/bin/coax c protocols/nostr/examples/websocket-frames.coax > /tmp/ws.c
+vendor/coax/coax/bin/coax c protocols/nostr/examples/websocket-frames.coax > /tmp/ws.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/ws.c -o /tmp/ws-asan -lm
 /tmp/ws-asan
@@ -712,4 +712,4 @@ for this chapter. Chapter 27 is the server side in Coax.
 - [RFC 3174](https://www.rfc-editor.org/rfc/rfc3174), US Secure Hash
   Algorithm 1 (SHA1), section 7.3 test vectors.
 - [RFC 3629](https://www.rfc-editor.org/rfc/rfc3629), UTF-8.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

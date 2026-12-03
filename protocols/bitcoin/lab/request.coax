@@ -1,6 +1,6 @@
 // Closed read-only Lab routes. Configuration, paths and RPC are never inputs.
-#load "../../../coax/lib/bitcoin/explorer-request.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/bitcoin/explorer-request.coax";
+#load "@coax/json/json.coax";
 #authority;
 LAB_REPLY_MAX :: 2097152;
 LAB_WINDOW_MAX :: 24;

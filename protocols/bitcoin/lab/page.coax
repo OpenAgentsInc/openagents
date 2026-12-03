@@ -1,6 +1,6 @@
 // Admission of bounded pages. Completeness means the whole promised page,
 // including an exact cursor/ordinal continuation, fits before it is shown.
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #authority;
 #test "Lab pages require exact lengths, totals, omitted counts and continuations" {
   for offset:0..<6 {for total:0..<7 {for cap:1..<5 {

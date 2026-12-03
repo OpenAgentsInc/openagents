@@ -13,7 +13,7 @@
 
 Until 2026-11-12 relay.openagents.com ran the Rust relay from before the
 reset. This
-chapter builds the tools for phase R3 of coax/nostr.md section 17, moving
+chapter builds the tools for phase R3 of vendor/coax/coax/nostr.md section 17, moving
 the relay's data and traffic to the Coax relay, and writes down the steps
 that use them. The examples read a recorded capture; the export and the
 shadow period read the live relay only through public REQ and COUNT, as any
@@ -44,11 +44,11 @@ differing answer, and a runbook for the cutover and the rollback.
 | [protocols/nostr/relay/relay_import_run.coax](../../../protocols/nostr/relay/relay_import_run.coax) | `ri_line` and `ri_import`: each line read and verified as a live EVENT, then offered to the store |
 | [protocols/nostr/relay/relay_equal.coax](../../../protocols/nostr/relay/relay_equal.coax) | `#authority`: a store's set at a time, its digest, and the comparison that names the difference with Negentropy |
 | [protocols/nostr/relay/relay_shadow.coax](../../../protocols/nostr/relay/relay_shadow.coax) | `#authority`: the shadow replay and its four classes |
-| [coax/lib/nostr/fixtures/relay_export.coax](../../../coax/lib/nostr/fixtures/relay_export.coax) | The six-line export, written by [relay_export_fixture.py](../../../coax/tests/nostr/relay_export_fixture.py) from the 2026-10-28 capture |
+| [vendor/coax/coax/lib/nostr/fixtures/relay_export.coax](../../../vendor/coax/coax/lib/nostr/fixtures/relay_export.coax) | The six-line export, written by [relay_export_fixture.py](../../../vendor/coax/coax/tests/nostr/relay_export_fixture.py) from the 2026-10-28 capture |
 | [protocols/nostr/examples/relay-cutover.coax](../../../protocols/nostr/examples/relay-cutover.coax) | The rehearsal: import, a shadow store that missed a write, equality, the shadow and the gate |
 | [protocols/nostr/relay/store_fresh.coax](../../../protocols/nostr/relay/store_fresh.coax) | `#authority`: the freshness checkpoint: when a store and its policy journal are fresh, rolled back or forked against it, when a start may go on, and its one-line text |
 | [protocols/nostr/relay/durable.coax](../../../protocols/nostr/relay/durable.coax) | The relay's `--import`, `--check-store` and `--checkpoint`: hashing, reading the export, printing the counts and the served set's digest |
-| [coax/tests/nostr/relay_scale.coax](../../../coax/tests/nostr/relay_scale.coax) | Import and restart at scale against [relay_scale_oracle.py](../../../coax/tests/nostr/relay_scale_oracle.py), an independent oracle, and three restores the checkpoint refuses |
+| [vendor/coax/coax/tests/nostr/relay_scale.coax](../../../vendor/coax/coax/tests/nostr/relay_scale.coax) | Import and restart at scale against [relay_scale_oracle.py](../../../vendor/coax/coax/tests/nostr/relay_scale_oracle.py), an independent oracle, and three restores the checkpoint refuses |
 
 The store is chapter 35's (`store.coax`, `store_core.coax`), the admission
 is chapter 34's (`rs_admit_read`, `rs_admit_verified`), and the filters
@@ -366,8 +366,8 @@ unexplained.
 ## The example
 
 The example rehearses the whole path offline. Its export is six lines
-built by `coax/tests/nostr/relay_export_fixture.py` from the recorded
-capture `coax/lib/nostr/fixtures/coax_relay.jsonl` (what
+built by `vendor/coax/coax/tests/nostr/relay_export_fixture.py` from the recorded
+capture `vendor/coax/coax/lib/nostr/fixtures/coax_relay.jsonl` (what
 relay.openagents.com sent for the Coax project page on 2026-10-28,
 chapters 24 and 36). Five lines are copied byte for byte. Line 5 is a
 forgery: status `a6adbc17...` with its `e` tag pointed at issue
@@ -440,7 +440,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-cutover.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-cutover.coax
 ```
 
 ```text
@@ -521,7 +521,7 @@ the cutover itself, and where it differs from these steps.
    store imports as `RI_INCOMPLETE` (`relay_import.coax` checks this), and
    the cutover can't start. Start the relay with `--store-capacity EVENTS`
    above the export's count (128 to 1,048,576 records, 2 KiB of arena
-   each). [relay_capacity.py](../../../coax/tests/nostr/relay_capacity.py)
+   each). [relay_capacity.py](../../../vendor/coax/coax/tests/nostr/relay_capacity.py)
    replays a 3,000-event `--store` file at `--store-capacity 13000`
    (COUNT, REQ, search, a new write and a cut partial append), and shows
    the default-sized relay refusing it unchanged. Replay re-verifies every
@@ -555,7 +555,7 @@ the cutover itself, and where it differs from these steps.
    `relay --check-store` with the same flags is a restart without
    listening: it checks the checkpoint, replays every frame, and prints the
    same served-set line, which must be identical.
-   [relay_scale.coax](../../../coax/tests/nostr/relay_scale.coax) runs both on a
+   [relay_scale.coax](../../../vendor/coax/coax/tests/nostr/relay_scale.coax) runs both on a
    synthetic export from an independent oracle and checks every count and
    the digest (records in the [scale record](../../verification/2026-11-03-coax-relay-import-restart.md)).
    Admission reads an ID and an address lookup (`store_core.coax`'s `ids`
@@ -573,7 +573,7 @@ the cutover itself, and where it differs from these steps.
 4. Take the newest backup unit (`nostr-relay-<stamp>.dump` and its
    manifest) and check its digest against the manifest.
 5. Restore it into a throwaway Postgres on a machine that is not the
-   production host, as `coax/tests/nostr/rust_relay_sandbox.sh` does for
+   production host, as `vendor/coax/coax/tests/nostr/rust_relay_sandbox.sh` does for
    the differential. Production's database is never read directly.
 6. Export, in a read-only transaction:
 
@@ -676,7 +676,7 @@ the cutover itself, and where it differs from these steps.
 The [record](../../verification/2026-11-05-coax-relay-cutover/README.md)
 has the numbers. In short:
 
-- **Export.** [relay_live_cutover.py](../../../coax/tests/nostr/relay_live_cutover.py)
+- **Export.** [relay_live_cutover.py](../../../vendor/coax/coax/tests/nostr/relay_live_cutover.py)
   `export` reads every event an anonymous reader gets, by pages of 50 walking
   `until` down: 12,278 lines, 64,881,789 bytes, SHA-256 `d4696a95...`,
   against COUNT's 12,279. The one left out is a kind 31990 that the Rust
@@ -695,7 +695,7 @@ has the numbers. In short:
   `relay --export --from BYTE` gives exactly those three; the Rust relay
   imports them; pointed back at the Rust relay, the client reads them and
   writes one more. The final sets differ by exactly that write.
-  [relay_rollback_rehearsal.py](../../../coax/tests/nostr/relay_rollback_rehearsal.py)
+  [relay_rollback_rehearsal.py](../../../vendor/coax/coax/tests/nostr/relay_rollback_rehearsal.py)
   checks each step; it passed.
 - **Shadow period** (steps 10 to 12, read side). `relay_live_cutover.py
   shadow` mirrors every new live event into a Coax relay started from the
@@ -723,7 +723,7 @@ steps above, the owner decided it in #13361:
 - **Retention.** The owner chose to keep a kind 3188 for 7 days
   (`rs_retained`, chapter 39's expiration). The import refuses older ones
   "expired", and the equality check's oracle,
-  [relay_export_served.py](../../../coax/tests/nostr/relay_export_served.py),
+  [relay_export_served.py](../../../vendor/coax/coax/tests/nostr/relay_export_served.py),
   leaves them out.
 - **Import and equality (steps 7 to 9, 12).** `--store-capacity 150000`.
   The equality check is the digest: an independent oracle over the export
@@ -855,7 +855,7 @@ which loads the example:
   generated pairs of 5, 31, 200 and 650 items.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-cutover.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-cutover.coax
 ```
 
 ### What was run and what was not
@@ -922,10 +922,10 @@ keeps that qualification separate from the owner-approved migration.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md): ids, signatures, replaceable events.
 - [NIP-11](../../../protocols/nostr/nips/official/11.md): the document both relays publish.
 - [NIP-77](../../../protocols/nostr/nips/official/77.md): Negentropy syncing.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17,
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17,
   phase R3.
 - The Rust relay at `0b401561a0^`: `migrations/0001_store.sql`,
   `crates/nostr-relay/src/bulk_import.rs` and
   `deploy/backup/nostr-relay-backup`.
 - The recorded capture:
-  [coax/lib/nostr/fixtures/coax_relay.jsonl](../../../coax/lib/nostr/fixtures/coax_relay.jsonl).
+  [vendor/coax/coax/lib/nostr/fixtures/coax_relay.jsonl](../../../vendor/coax/coax/lib/nostr/fixtures/coax_relay.jsonl).

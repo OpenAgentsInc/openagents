@@ -35,7 +35,7 @@ recovers from failures without a person watching. This chapter covers the
 asynchronous loop, channel rules, the split between compute, state and
 execution environments, and a watchdog. It follows the second half of the
 DeepSeek Harness team's Super-agent article
-([notes](../../../psionic/docs/harness.md#one-agent-across-many-tasks)).
+([notes](../../../vendor/psionic/psionic/docs/harness.md#one-agent-across-many-tasks)).
 
 ## What this chapter covers
 
@@ -469,7 +469,7 @@ default (`--relay URL` or `OPENAGENTS_NIP_HOST_RELAY` changes it), using
 NIP-HOST's [direct artifact binding](../../../protocols/nostr/nips/openagents/NIP-HOST.md).
 Each request and reply is a signed kind 3188 artifact, NIP-44 encrypted to
 the other side. The codec,
-[browser.coax](../../../coax/lib/nostr/host/browser.coax), has no platform
+[browser.coax](../../../vendor/coax/coax/lib/nostr/host/browser.coax), has no platform
 effects, so the web page compiles the same code to wasm.
 
 ```sh
@@ -493,7 +493,7 @@ coder host forget 3f2a91c0       # revoke an allowed browser
    that the computer answers. While the grant lasts, the answer is
    `allowed` with the grant. After `forget` the answer is `denied`.
 4. Before every thread call, the host checks the request against its
-   grants with [admit.coax](../../../coax/lib/nostr/host/admit.coax): the
+   grants with [admit.coax](../../../vendor/coax/coax/lib/nostr/host/admit.coax): the
    grant, the device, revocation, expiry and epochs, then the right. An
    exact retry gets the same reply, and other bytes under the same request
    ID are refused `conflict`.
@@ -529,7 +529,7 @@ in a gap, and a request that both subscriptions deliver is answered once.
 `coder host` is a tool of its own, not part of Coder's binary.
 `coder/tui/coder.sh host` builds and runs it. It loads the secp256k1 tables
 that Coax computes at compile time, so its build takes about 90 seconds,
-and `coax/web/tool.sh` reads its `// tool.sh: run-steps` line to raise the
+and `vendor/coax/coax/web/tool.sh` reads its `// tool.sh: run-steps` line to raise the
 compile-time budget. Coder's own build stays as fast as before.
 
 Every rule a browser meets is in two `#authority` files, each checked by
@@ -585,7 +585,7 @@ it with `thread.stop` while it runs.
 - The smoke kills the Router with SIGKILL right after it starts a Worker and
   right after it posts a reply (see [A crash between two steps](#a-crash-between-two-steps)),
   and checks that the next pass repeats neither.
-- `coax/web/tool.sh coder/tui/host_smoke.coax` builds the Coax relay and runs it on a
+- `vendor/coax/coax/web/tool.sh coder/tui/host_smoke.coax` builds the Coax relay and runs it on a
   local port, then runs `coder host --engine echo` in a fresh
   `CODER_HOME`. A stand-in browser key asks to pair and waits, and is
   refused a thread before it is allowed. `coder host allow` allows it,
@@ -652,7 +652,7 @@ it with `thread.stop` while it runs.
 ## Sources
 
 - [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
-- [Harness notes from DeepSeek Harness](../../../psionic/docs/harness.md).
+- [Harness notes from DeepSeek Harness](../../../vendor/psionic/psionic/docs/harness.md).
 - DeepSeek Harness team, "Exploring Super-agent Design: Towards a More
   Autonomous Agent System" (Yujia Qiao et al.).
 - Anthropic, "Decoupling the brain from the hands", on a stateless harness

@@ -12,8 +12,8 @@
 //
 //   coax/bin/coax test openagents/knowledge/index.coax --library
 #load "embed.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 KB_MAX_FILES      :: 4096;
 KB_PATH_SLAB      :: 262144;

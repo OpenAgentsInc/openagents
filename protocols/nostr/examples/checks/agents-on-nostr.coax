@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/agents-on-nostr.coax --run-steps 250000000
 #load "../agents-on-nostr.coax";
-#load "../../../../coax/tests/nostr/agents_on_nostr_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.coax";
 
 // book:begin check
 // The PY_ values come from coax/tests/nostr/agents_on_nostr_vectors.py:

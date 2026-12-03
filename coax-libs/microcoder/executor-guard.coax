@@ -8,8 +8,8 @@
 // digests on every deterministic check.
 #authority;
 
-#load "../../psionic/lib/module-v2-wave2.coax";
-#load "../../psionic/lib/hybrid-exec-policy.coax";
+#load "@psionic/module-v2-wave2.coax";
+#load "@psionic/hybrid-exec-policy.coax";
 
 MC_EXEC_MOD_DIFF :: 1;
 MC_EXEC_MOD_SCHEMA :: 2;

@@ -1,5 +1,5 @@
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Fourteen records copied from coax/tests/vectors/manifest.json: the nine

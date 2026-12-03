@@ -49,11 +49,11 @@ inputs hash BIP-341's (chapter 43).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_sighash_legacy_vartime(sp, code, hashtype, out)` | Core's `SignatureHash` for `SigVersion::BASE` |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_sighash_legacy_vartime(sp, code, hashtype, out)` | Core's `SignatureHash` for `SigVersion::BASE` |
 | | `si_absorb_code` | `CTransactionSignatureSerializer::SerializeScriptCode` |
 | | `si_find_delete` | `FindAndDelete`, which `CHECKSIG` runs before it hashes (chapter 36) |
-| [der.coax](../../../coax/lib/bitcoin/der.coax) | `der_hashtype_defined_vartime` | `IsDefinedHashtypeSignature`, the `STRICTENC` rule (chapter 21) |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_absorb` | the transaction's fields and piecewise SHA-256 (chapter 34) |
+| [der.coax](../../../vendor/coax/coax/lib/bitcoin/der.coax) | `der_hashtype_defined_vartime` | `IsDefinedHashtypeSignature`, the `STRICTENC` rule (chapter 21) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_absorb` | the transaction's fields and piecewise SHA-256 (chapter 34) |
 
 The transaction, the scriptCode and the hash are public, so the code runs
 in variable time and its procedures end in `_vartime` (chapter 3).
@@ -96,7 +96,7 @@ owners change them, the "let the others update at will" of Core's comment.
 The `-1` placeholder outputs under `SINGLE` keep each output at its index
 without committing to what the earlier ones pay.
 
-<!-- source: coax/lib/bitcoin/script.coax legacy -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax legacy -->
 ```jai
 // The legacy signature hash (Core's SignatureHash for SigVersion::BASE;
 // chapter 37 explains it): the transaction with every other input's
@@ -209,7 +209,7 @@ signature from it with FindAndDelete, since a signature cannot sign
 itself. The serializer then drops every `OP_CODESEPARATOR` left in it,
 and writes the length minus their number:
 
-<!-- source: coax/lib/bitcoin/script.coax scriptcode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax scriptcode -->
 ```jai
 // CTransactionSignatureSerializer::SerializeScriptCode: the scriptCode
 // without its OP_CODESEPARATORs, prefixed by its length minus their
@@ -341,8 +341,8 @@ hashing reads, and checks every row of `sighash.json`.
 
 <!-- source: protocols/bitcoin/examples/legacy-sighash.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/script.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, and the view the signature hash
@@ -520,7 +520,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/legacy-sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/legacy-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -682,7 +682,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/legacy-sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/legacy-sighash.coax --run-steps 250000000
 ```
 
 CHECKS37
@@ -697,16 +697,16 @@ them, natively and in Wasm, each equal to the Python reference's.
 
 ### Core in Python
 
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py)
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py)
 transliterates Core's `SignatureHash` and `SerializeScriptCode` without
 sharing code with Coax.
-[sighash_examples.py](../../../coax/tests/bitcoin/sighash_examples.py)
+[sighash_examples.py](../../../vendor/coax/coax/tests/bitcoin/sighash_examples.py)
 recomputes the example's output with it: every hash the example prints,
 the hash of 1 past the outputs, and each byte count, by measuring the
 preimage the reference hashes for transactions of 1 to 6,756 inputs.
 
 ```shell
-python3 coax/tests/bitcoin/sighash_examples.py legacy protocols/bitcoin/fixtures/legacy-sighash.out
+python3 vendor/coax/coax/tests/bitcoin/sighash_examples.py legacy protocols/bitcoin/fixtures/legacy-sighash.out
 ```
 
 On 2026-11-03 it reports 23 values that agree with the reference.
@@ -746,13 +746,13 @@ Mutation testing was not run for this chapter (owner speed order).
 - Bitcoin Core at revision `ddea9196`: `script/interpreter.cpp`
   (`SignatureHash`, `CTransactionSignatureSerializer`, `FindAndDelete`),
   `script/interpreter.h`, `sighash.json` and `policy/policy.h`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
 - [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki)
   and [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   for what they change.
 - [BIP-54](https://github.com/bitcoin/bips/blob/master/bip-0054.md), the
   consensus cleanup, pinned at
-  [coax/tests/vectors/upstream/bip54/bip-0054.md](../../../coax/tests/vectors/upstream/bip54/bip-0054.md).
+  [vendor/coax/coax/tests/vectors/upstream/bip54/bip-0054.md](../../../vendor/coax/coax/tests/vectors/upstream/bip54/bip-0054.md).
 - CVE-2013-2292, the quadratic hashing denial-of-service.
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

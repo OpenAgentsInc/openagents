@@ -2,8 +2,8 @@
 // doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/addresses.coax
 #load "../addresses.coax";
-#load "../../../../coax/tests/bitcoin/bech32m_vectors.coax";
-#load "../../../../coax/tests/bitcoin/address_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/bitcoin/bech32m_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/bitcoin/address_vectors.coax";
 
 // book:begin check
 // Every address in key_io_valid.json decodes on its network to its

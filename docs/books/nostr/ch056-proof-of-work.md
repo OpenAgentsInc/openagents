@@ -26,18 +26,18 @@ bits of the event ID, the `nonce` tag with its target, and relay admission by
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip13.coax](../../../coax/lib/nostr/nip13.coax) | `nip13_difficulty(id)` | Leading zero bits of a 32-byte ID |
+| [nip13.coax](../../../vendor/coax/coax/lib/nostr/nip13.coax) | `nip13_difficulty(id)` | Leading zero bits of a 32-byte ID |
 | | `n13_nonce(e)` | The event's `nonce` tag: found, malformed, and its target |
 | | `nip13_admit(text, required, scratch, overlap)` | A relay's admission: read the event, measure the recomputed ID, apply the policy |
 | | `nip13_reason(a, out)` | The `OK` message's reason for a refusal |
 | | `nip13_mine(pub, created_at, kind, tags, content, target, start, limit, out)` | Try counters until the ID reaches the target |
-| [nip13_fixtures.coax](../../../coax/tests/nostr/nip13_fixtures.coax) | | NIP-13's example note and notes with Python-computed IDs for the checks |
+| [nip13_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip13_fixtures.coax) | | NIP-13's example note and notes with Python-computed IDs for the checks |
 
 `nip13.coax` decides admission, so it is marked `#authority`. It builds on
 the event reader of chapter 21 (`nostr_event_read`) and the tag walker of
 chapter 22 (`nt_start`). It adds no JSON or hash code of its own.
 
-<!-- source: coax/lib/nostr/nip13.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax record -->
 ```jai
 N13Nonce :: struct {error:int; found:bool; target:int=-1;}
 N13Admit :: struct {
@@ -59,7 +59,7 @@ nonzero byte adds the number of zero bits above its highest set bit, and
 counting stops there. Bits after the first 1 don't count, even when they are
 zero.
 
-<!-- source: coax/lib/nostr/nip13.coax difficulty -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax difficulty -->
 ```jai
 // NIP-13 difficulty: whole zero bytes count 8 each; the first nonzero byte
 // adds the zeros above its highest set bit, and counting stops there.
@@ -124,7 +124,7 @@ an empty counter, a target of `257`, `020` or `eight`: each is a malformed
 tag. The counter and target must be plain digits; a JSON escape such as
 `1` for `1` is refused. The tag's name may be escaped.
 
-<!-- source: coax/lib/nostr/nip13.coax nonce -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax nonce -->
 ```jai
 // The event's nonce tag. Tags were checked by the event reader as arrays
 // of strings; a forged record that breaks that refuses as N13_EVENT.
@@ -164,7 +164,7 @@ writes the NIP-01 preimage `[0,pubkey,created_at,kind,tags,content]`, hashes
 it, and counts zero bits. It tries `n = start, start + 1, ...` until the ID
 reaches the target or `limit` tries are spent.
 
-<!-- source: coax/lib/nostr/nip13.coax mine -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax mine -->
 ```jai
 // Try nonces start, start + 1, ... until the ID has target leading zero
 // bits or limit tries are spent. created_at stays fixed, so the run is
@@ -243,7 +243,7 @@ With `required` 0 the relay asks for no work and admits every readable
 event without reading its `nonce` tag. A requirement outside 0 to 256 is a
 configuration error.
 
-<!-- source: coax/lib/nostr/nip13.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax admit -->
 ```jai
 // A relay's NIP-13 admission. required is 0 (no proof of work asked) to
 // 256. The event's ID is recomputed from its fields before it is measured.
@@ -268,7 +268,7 @@ The reason goes in the relay's `OK` message
 and gives `pow: difficulty 26 is less than 30` as its example; the first
 reason below has the same form.
 
-<!-- source: coax/lib/nostr/nip13.coax reason -->
+<!-- source: vendor/coax/coax/lib/nostr/nip13.coax reason -->
 ```jai
 // The OK message's reason for a refusal: its length in out, 0 for an
 // admitted event, or -1 when out is too short.
@@ -316,8 +316,8 @@ requirements, a bad requirement and an edited note.
 
 <!-- source: protocols/nostr/examples/proof-of-work.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip13.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip13.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -443,7 +443,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/proof-of-work.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/proof-of-work.coax --run-steps 250000000
 ```
 
 Signing loads Bitcoin chapter 16's comb tables, so the program compiles with
@@ -509,7 +509,7 @@ fields, so it refuses as `invalid:` before any work is measured.
 `nip13.coax` holds its own `#test` checks: zero bits at every byte boundary
 (256 for an all-zero ID, 255 for `00..01`), NIP-13's three IDs, the policy
 on each fixture event in
-[nip13_fixtures.coax](../../../coax/tests/nostr/nip13_fixtures.coax) at the
+[nip13_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip13_fixtures.coax) at the
 requirements on both sides of its difficulty and target, 21 malformed
 `nonce` tags, forged tag records, every reason string, and the miner's
 inputs, limits and buffer bounds. The fixture events' IDs were computed by
@@ -517,8 +517,8 @@ Python's `hashlib`; their signatures are zero bytes, because admission never
 verifies one.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip13.coax
-coax/bin/coax mutate coax/lib/nostr/nip13.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip13.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip13.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 205 checks, including the loaded files' own,
@@ -624,8 +624,8 @@ IDS_BITS :: [9] int.[0, 36, 10, 21, 0, 1, 256, 255, 16];
   values on nine IDs.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/proof-of-work.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/proof-of-work.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/proof-of-work.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/proof-of-work.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 358 checks in about 50 seconds, and root-only
@@ -666,4 +666,4 @@ example's own `main` was not run; its output is pinned by the fixture.
   reference counters.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md) for the ID preimage and the `pow:`
   prefix of `OK` messages.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

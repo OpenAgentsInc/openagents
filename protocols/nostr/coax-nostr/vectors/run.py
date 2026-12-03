@@ -16,7 +16,7 @@ import tempfile
 
 ROOT=Path(__file__).resolve().parents[3]
 HERE=Path(__file__).resolve().parent
-CORPUS=ROOT/'coax/tests/vectors'
+CORPUS=ROOT/'vendor/coax/coax/tests/vectors'
 MAX_BYTES=65536
 PLANNED=('sha256','hmac','hkdf','pbkdf2','chacha20','schnorr','ecdh','nip44','nip59','event','bech32','jcs')
 
@@ -49,7 +49,7 @@ def records(cases):
     return b''.join(struct.pack('>I',len(msg))+msg+expected for _,msg,expected in cases)
 
 def build(adapter,where,mode='checked',sanitize=True):
-    compiler=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax')).resolve()
+    compiler=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'vendor/coax/coax/bin/coax')).resolve()
     pinned=where/'coax';shutil.copyfile(compiler,pinned);pinned.chmod(0o755)
     compiler=pinned
     deps=json.loads(subprocess.check_output([str(compiler),'deps',str(adapter.resolve())],text=True))

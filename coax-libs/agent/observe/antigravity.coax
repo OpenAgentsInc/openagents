@@ -20,8 +20,8 @@
 // call end it. The model's name is only in the request where it was chosen
 // ("`Model Selection` from None to Gemini 3.8 Flash (Low)").
 
-#load "../../../coax/lib/claude/claude.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/claude/claude.coax";
+#load "@coax/sys/fs.coax";
 
 AGR_OTHER :: 0; AGR_USER :: 1; AGR_MODEL :: 2; AGR_RESULT :: 3;
 AGR_NEW :: 0; AGR_OPEN :: 1; AGR_TOOL :: 2; AGR_ENDED :: 3;

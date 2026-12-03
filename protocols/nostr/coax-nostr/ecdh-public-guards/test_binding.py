@@ -41,7 +41,7 @@ class GuardBinding(unittest.TestCase):
    a=copy.deepcopy(self.audit);first=next(iter(a[key]));a[key][first]='0'*64;self.assertFalse(self.accepted(audit=a),key)
    a=copy.deepcopy(self.audit);a[key].pop(next(iter(a[key])));self.assertFalse(self.accepted(audit=a),key)
    a=copy.deepcopy(self.audit);a[key]['/tmp/outside-source']='0'*64;self.assertFalse(self.accepted(audit=a),key)
-   a=copy.deepcopy(self.audit);other=binding.ROOT/'coax/release.coax';a[key][str(other)]=binding.sha(other);self.assertFalse(self.accepted(audit=a),key)
+   a=copy.deepcopy(self.audit);other=binding.ROOT/'vendor/coax/coax/release.coax';a[key][str(other)]=binding.sha(other);self.assertFalse(self.accepted(audit=a),key)
    a=copy.deepcopy(self.audit);first=next(iter(a[key]));path=Path(first);alias=str(path.parent/'..'/path.parent.name/path.name);a[key][alias]=a[key][first];self.assertFalse(self.accepted(audit=a),key)
   for variant in ('public_flip','secret_flip','reorder','wrong_name','wrong_type','missing','extent','access','element'):
    a=copy.deepcopy(self.audit);p=a['classified_parameters']
@@ -67,7 +67,7 @@ class GuardBinding(unittest.TestCase):
    elif variant=='line':g[0]['line']+=1
    elif variant=='column':g[0]['column']+=1
    elif variant=='node':g[0]['node']+=1
-   elif variant=='file':g[0]['file']=str(binding.ROOT/'coax/lib/crypto/secp_group.coax')
+   elif variant=='file':g[0]['file']=str(binding.ROOT/'vendor/coax/coax/lib/crypto/secp_group.coax')
    elif variant=='source_hash':g[0]['source_sha256']='0'*64
    elif variant=='kind':g[0]['kind']='other'
    else:g[0]['classification']='secret-derived'
@@ -96,7 +96,7 @@ class GuardBinding(unittest.TestCase):
    with patch.object(binding,'sha',side_effect=altered):
     with self.assertRaises(ValueError):binding.verify()
  def test_real_filesystem_drift_refuses(self):
-  with tempfile.TemporaryDirectory(prefix='guard-drift-',dir=binding.ROOT/'coax/bin') as td:
+  with tempfile.TemporaryDirectory(prefix='guard-drift-',dir=binding.ROOT/'vendor/coax/coax/bin') as td:
    source=Path(td)/'source';source.write_text('reviewed');graph={str(source):binding.sha(source)}
    self.assertEqual(len(binding.normalized_graph(graph)),1);source.write_text('changed')
    with self.assertRaises(ValueError):binding.normalized_graph(graph)
@@ -151,7 +151,7 @@ class GuardBinding(unittest.TestCase):
   sys.path.insert(0,str(binding.ROOT/'protocols/nostr/coax-nostr/public-view-check'))
   from aggregate import AggregateAudit
   tool=AggregateAudit(compiler=binding.COMPILER)
-  try:raw=tool.audit(binding.ROOT/'coax/lib/crypto/ecdh.coax','ecdh_stage')
+  try:raw=tool.audit(binding.ROOT/'vendor/coax/coax/lib/crypto/ecdh.coax','ecdh_stage')
   finally:tool.close()
   self.assertFalse(raw['accepted']);self.assertEqual(raw['error_name'],'unsupported')
  def test_opt_in_and_isolation_are_required(self):

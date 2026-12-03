@@ -23,13 +23,13 @@ uppercase root and lowercase parent scope tags.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e`, `p` or `a` tag's values (chapter 22) |
-| [nip18.coax](../../../coax/lib/nostr/nip18.coax) | `n18_repost(e, inner, scratch)` | A repost's target, author, kind and address, and the embedded event checked against them |
-| [nip18.coax](../../../coax/lib/nostr/nip18.coax) | `n18_repost_tags(target, relay, out)` | The tags of a repost of `target`, and its kind, 6 or 16 |
-| [nip25.coax](../../../coax/lib/nostr/nip25.coax) | `n25_reaction(e)` | A reaction's value, target or external content, author and kind |
-| [nip25.coax](../../../coax/lib/nostr/nip25.coax) | `n25_tally(set, target)` | Likes, dislikes and other reactions to one event, one per author |
-| [nip22.coax](../../../coax/lib/nostr/nip22.coax) | `n22_comment(e)` | A comment's root and parent scopes, their kinds and authors |
-| [nip34-event.coax](../../../coax/lib/nostr/nip34-event.coax) | `nt_event_of(e)` | A `NostrEvent` as the `NtEvent` that `nip22.coax` reads |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e`, `p` or `a` tag's values (chapter 22) |
+| [nip18.coax](../../../vendor/coax/coax/lib/nostr/nip18.coax) | `n18_repost(e, inner, scratch)` | A repost's target, author, kind and address, and the embedded event checked against them |
+| [nip18.coax](../../../vendor/coax/coax/lib/nostr/nip18.coax) | `n18_repost_tags(target, relay, out)` | The tags of a repost of `target`, and its kind, 6 or 16 |
+| [nip25.coax](../../../vendor/coax/coax/lib/nostr/nip25.coax) | `n25_reaction(e)` | A reaction's value, target or external content, author and kind |
+| [nip25.coax](../../../vendor/coax/coax/lib/nostr/nip25.coax) | `n25_tally(set, target)` | Likes, dislikes and other reactions to one event, one per author |
+| [nip22.coax](../../../vendor/coax/coax/lib/nostr/nip22.coax) | `n22_comment(e)` | A comment's root and parent scopes, their kinds and authors |
+| [nip34-event.coax](../../../vendor/coax/coax/lib/nostr/nip34-event.coax) | `nt_event_of(e)` | A `NostrEvent` as the `NtEvent` that `nip22.coax` reads |
 
 `nip18.coax` and `nip25.coax` are new with this chapter. Like chapter 50's
 `nip10.coax`, they read a parsed `NostrEvent` through `nostr_tag` and verify
@@ -95,7 +95,7 @@ content is the event the `e` tag names; whether Alice signed it is a
 separate question, which the caller answers with
 `nostr_event_verify_vartime` on `inner.original`. The example does that.
 
-<!-- source: coax/lib/nostr/nip18.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip18.coax record -->
 ```jai
 N18Repost :: struct {
   status:int=N18_EVENT; tag_error:int; at:int=-1;   // the refusing tag
@@ -107,7 +107,7 @@ N18Repost :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip18.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip18.coax read -->
 ```jai
 // A repost: the first e tag (with a relay) is the target; the first p, a
 // and k tags are kept. Non-empty content is unescaped into inner and read
@@ -154,7 +154,7 @@ n18_repost :: (e:NostrEvent,inner:[]u8,scratch:[]u8)->N18Repost {
 
 ### Writing a repost
 
-<!-- source: coax/lib/nostr/nip18.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip18.coax write -->
 ```jai
 // The tags of a repost of target, seen on relay: kind 6 for a kind 1
 // note, kind 16 otherwise with a k tag, and an a tag for a replaceable or
@@ -222,7 +222,7 @@ Kind 17 reacts to content outside Nostr, named by NIP-73 `k` and `i` tags:
 keeps the first `i` value in `external` and refuses with `N25_MISSING` when
 the `k` or `i` tag is missing or empty.
 
-<!-- source: coax/lib/nostr/nip25.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip25.coax record -->
 ```jai
 N25Reaction :: struct {
   status:int=N25_EVENT; tag_error:int; at:int=-1;   // the refusing tag
@@ -241,7 +241,7 @@ N25Tally :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip25.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip25.coax read -->
 ```jai
 // A reaction: kind 7 names an event by its last e tag, kind 17 external
 // content by its i and k tags. Every standard tag is read and checked.
@@ -298,7 +298,7 @@ tie the one with the lower id, which is NIP-01's rule for replaceable
 events. The others count as superseded. A kind 7 or 17 event that doesn't
 read counts as refused; events of other kinds are passed over.
 
-<!-- source: coax/lib/nostr/nip25.coax tally -->
+<!-- source: vendor/coax/coax/lib/nostr/nip25.coax tally -->
 ```jai
 // Whether a is newer than b: a later created_at, or the same one and a
 // lower id.
@@ -391,7 +391,7 @@ whose `k` is neither 1111 nor its `K` describes a parent that can't exist
 in its scope, and the scopes disagree. `n22_kinds` refuses it with
 `N22_KINDS`:
 
-<!-- source: coax/lib/nostr/nip22.coax kinds -->
+<!-- source: vendor/coax/coax/lib/nostr/nip22.coax kinds -->
 ```jai
 // A comment's parent is the root item (a top-level comment) or another
 // comment under it (kind 1111). Any other parent kind must be the root's
@@ -452,9 +452,9 @@ write them.
 
 <!-- source: protocols/nostr/examples/responses.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip25.coax";
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip25.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 REPOST :: [10] string.["ok", "event", "kind", "tag", "missing e", "no relay", "content is no event", "embedded kind", "mismatch", "output"];
@@ -753,7 +753,7 @@ n18_tags_named :: (target: NostrEvent, out: [] u8) -> string {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/responses.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/responses.coax --run-steps 250000000
 ```
 
 The output:
@@ -988,7 +988,7 @@ NIP22_PODCAST_REPLY :: "[[\"I\",\"podcast:item:guid:d98d189b-dc7b-45b1-8720-d4b9
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/responses.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/responses.coax --run-steps 250000000
 ```
 
 `coax test` runs 401 checks, including the loaded files' own checks; all
@@ -1004,12 +1004,12 @@ other targets, and for `nip22.coax` the new kind rule beside the existing
 scope checks.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip18.coax
-coax/bin/coax test coax/lib/nostr/nip25.coax
-coax/bin/coax test coax/lib/nostr/nip22.coax
-coax/bin/coax mutate coax/lib/nostr/nip18.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip25.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip22.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip18.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip25.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip22.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip18.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip25.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip22.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 211, 217 and 49 checks (with the
@@ -1045,4 +1045,4 @@ also pass. The full mutation run (`COAX_MUTATION_FULL=1`) was not run.
 - [NIP-30](../../../protocols/nostr/nips/official/30.md)
 - [NIP-73](../../../protocols/nostr/nips/official/73.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

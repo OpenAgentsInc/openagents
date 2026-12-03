@@ -13,9 +13,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-COMPILER = Path(os.environ.get('COAX_TEST_COMPILER', ROOT/'coax/bin/coax'))
-SOURCE = ROOT/'coax/lib/crypto/zeroize.coax'
-PLATFORM = ROOT/'coax/lib/crypto/platform'
+COMPILER = Path(os.environ.get('COAX_TEST_COMPILER', ROOT/'vendor/coax/coax/bin/coax'))
+SOURCE = ROOT/'vendor/coax/coax/lib/crypto/zeroize.coax'
+PLATFORM = ROOT/'vendor/coax/coax/lib/crypto/platform'
 OBJDUMP = Path('/opt/homebrew/opt/llvm/bin/llvm-objdump')
 WASM_DIS = Path('/opt/homebrew/opt/binaryen/bin/wasm-dis')
 CLANG = Path(os.environ.get('COAXIAL_CLANG', '/opt/homebrew/opt/llvm/bin/clang'))

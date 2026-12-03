@@ -11,10 +11,10 @@
 // not signed by Google, and the vault secrets are hashes of fixed phrases.
 // coax/tests/nostr/att_vault_reference.py wrote every record (BIP-340 aux
 // 0); they are copied here as a relay and a blob store would hand them over.
-#load "../../../coax/lib/nostr/att.coax";
-#load "../../../coax/lib/nostr/vault.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/event.coax";
+#load "@coax/nostr/att.coax";
+#load "@coax/nostr/vault.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/event.coax";
 #import "Basic";
 
 RELEASE :: "{\"id\":\"97263cdd56d438b8a5a2719dab4cc41d62ea7135522c8a838ebf5e82060d504a\",\"pubkey\":\"79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\",\"created_at\":1791300000,\"kind\":3202,\"tags\":[[\"t\",\"oa:att-release:v1\"],[\"x\",\"0a4c0516008f3a460bd5a0c148f3625fb2918a4d893fd7fc64d1aa694544b2b8\"],[\"w\",\"vault\"]],\"content\":\"{\\\"changes\\\":\\\"First release of the vault workload.\\\",\\\"components\\\":[],\\\"gpu\\\":null,\\\"image\\\":{\\\"digest\\\":\\\"sha256:9497a089dc980f4251ab27f5e62c772cfabd0b02b9a8219b4539f86111f288f4\\\",\\\"reference\\\":\\\"us-docker.pkg.dev/openagents-vault/vault/vault-workload\\\"},\\\"measurements\\\":[],\\\"models\\\":[],\\\"platforms\\\":[{\\\"hwmodel\\\":\\\"GCP_INTEL_TDX\\\",\\\"kind\\\":\\\"gcp-confidential-space\\\",\\\"support\\\":\\\"STABLE\\\"}],\\\"published_at\\\":1791300000,\\\"publisher\\\":\\\"79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\\\",\\\"rebuilds\\\":[],\\\"requires\\\":[],\\\"source\\\":{\\\"commit\\\":\\\"0000000000000000000000000000000000000000\\\",\\\"recipe\\\":\\\"deploy/att/vault.recipe\\\",\\\"recipe_digest\\\":\\\"sha256:e1d8e552330911f9f779f85b6f2c00a15e790dcc3fbb3b28f5da1d660a30c5b8\\\",\\\"repo\\\":\\\"https://github.com/OpenAgentsInc/openagents\\\"},\\\"transparency\\\":[],\\\"v\\\":\\\"openagents.att-release.v1\\\",\\\"workload\\\":\\\"vault\\\"}\",\"sig\":\"8e666cdc33295b1c836e33ec183858d4f371a91d53c955942110cb54256781b358d457ccd5b70ff3730ecef8d555b72859b2e2fbc0691e4442c7b54cdab9bb4e\"}";

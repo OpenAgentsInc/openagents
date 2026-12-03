@@ -1,5 +1,5 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/chainstate.coax";
+#load "@coax/bitcoin/chainstate.coax";
 #import "Basic";
 
 main :: () {

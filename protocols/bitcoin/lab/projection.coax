@@ -2,8 +2,8 @@
 // come from the existing validator/index recorder, never a second node.
 #load "request.coax";
 #load "../../../apps/coax-site/labs/bitcoin-lab-blocks.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/bitcoin/subsidy.coax";
+#load "@coax/json/json.coax";
+#load "@coax/bitcoin/subsidy.coax";
 lj_cursor :: (phase:int,out:[]u8)->string {
   o:[1]Jo;jo_start(o[..],out);jo_put(o[..],"fixture-");jo_int(o[..],phase);jo_put(o[..],"-");jo_put(o[..],LAB_SNAPSHOTS[phase].hash);return jo_text(o[..]);
 }

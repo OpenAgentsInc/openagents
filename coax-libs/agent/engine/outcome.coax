@@ -2,7 +2,7 @@
 // only an explicit terminal status confirms completion or interruption.
 // coax/bin/coax test coax-libs/agent/engine/outcome.coax --library
 #load "../session/kinds.coax";
-#load "../../../coax/lib/claude/messages.coax";
+#load "@coax/claude/messages.coax";
 #authority;
 
 #test "Claude uses typed terminal reasons rather than a Stop flag or result prose" {

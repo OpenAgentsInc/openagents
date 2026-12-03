@@ -42,7 +42,7 @@ connect.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [p2p.coax](../../../coax/lib/bitcoin/p2p.coax) | `p2p_frame_read_vartime(b, magic)` | the header's checks, in Core's order |
+| [p2p.coax](../../../vendor/coax/coax/lib/bitcoin/p2p.coax) | `p2p_frame_read_vartime(b, magic)` | the header's checks, in Core's order |
 | | `p2p_frame_write_vartime(magic, command, payload, out)` | a whole message |
 | | `p2p_command_valid_vartime`, `p2p_command_is` | the command's padding rule |
 | | `p2p_version_read_vartime`, `p2p_version_write_vartime` | `version` |
@@ -51,9 +51,9 @@ connect.
 | | `p2p_locator_read_vartime`, `p2p_locator_write_vartime`, `p2p_locator_heights_vartime` | `getblocks`, `getheaders` |
 | | `p2p_headers_read_vartime` | `headers` |
 | | `p2p_addr_read_vartime`, `p2p_addr_write_vartime` | `addr` and `addrv2` |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_hash` | bounded streaming SHA-256d updates (chapter 34), including full-size network messages |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_compact_read_vartime`, `tx_compact_write_vartime` | CompactSize (chapter 34) |
-| [pow.coax](../../../coax/lib/bitcoin/pow.coax) | `pow_header_read_vartime`, `pow_header_check_vartime` | the headers in `headers` (chapter 47) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_hash` | bounded streaming SHA-256d updates (chapter 34), including full-size network messages |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_compact_read_vartime`, `tx_compact_write_vartime` | CompactSize (chapter 34) |
+| [pow.coax](../../../vendor/coax/coax/lib/bitcoin/pow.coax) | `pow_header_read_vartime`, `pow_header_check_vartime` | the headers in `headers` (chapter 47) |
 
 Messages are public, so every procedure runs in variable time and its
 name ends in `_vartime` (chapter 3). Readers copy nothing: like chapter
@@ -61,7 +61,7 @@ name ends in `_vartime` (chapter 3). Readers copy nothing: like chapter
 
 Each refusal has a code. The comments quote the message Core logs:
 
-<!-- source: coax/lib/bitcoin/p2p.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax codes -->
 ```jai
 // Refusal codes. The quoted words are Core's log messages.
 P2P_OK :: 0;
@@ -92,7 +92,7 @@ chosen to be rare in ordinary data, so a reader that loses its place can
 find the next message. Core keeps them in `kernel/chainparams.cpp`, next to
 each network's default port:
 
-<!-- source: coax/lib/bitcoin/p2p.coax networks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax networks -->
 ```jai
 // Each network's message start ("magic") and default port, from Bitcoin
 // Core's kernel/chainparams.cpp. Signet's is the default signet's, which
@@ -139,7 +139,7 @@ bytes are there, `readHeader` checks the message start and the length.
 Once the payload has arrived, `GetReceivedMessage` checks the checksum and
 then the command. The reader follows the same order:
 
-<!-- source: coax/lib/bitcoin/p2p.coax frame -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax frame -->
 ```jai
 // The protocol admits payloads larger than a one-shot SHA request. Reuse
 // chapter 34's bounded streaming updates, keeping chapter 5's limit intact.
@@ -227,7 +227,7 @@ Payloads can exceed chapter 5's one-shot SHA bound. The frame reader and
 writer use chapter 34's streaming hash updates through the full 4,000,000-byte
 protocol limit. Endian reads and writes address only their exact four- or eight-byte field,
 so a large caller-owned workspace does not make a valid field refuse.
-The independent [large-frame oracle](../../../coax/tests/bitcoin/p2p-large.py)
+The independent [large-frame oracle](../../../vendor/coax/coax/tests/bitcoin/p2p-large.py)
 checks exact serialized bytes across the one-MiB boundary, fragmentation,
 corruption and the protocol maximum in debug, release and ASan/UBSan.
 
@@ -273,7 +273,7 @@ error. A missing start height defaults to -1 and a missing relay flag to
 true. The user agent may be at most 256 bytes. Bytes after the relay flag
 are left unread.
 
-<!-- source: coax/lib/bitcoin/p2p.coax version -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax version -->
 ```jai
 // One address as positions in the bytes: its time (addr and addrv2 only),
 // services, BIP-155 network, the address bytes at at..at+n, and the port,
@@ -368,7 +368,7 @@ virtual bytes. Core reads it as a signed amount and ignores a rate outside
 version; chapter 74 acts on it. `wtxidrelay` (BIP-339), `sendaddrv2`
 (BIP-155), `verack`, `sendheaders` and `getaddr` have empty payloads.
 
-<!-- source: coax/lib/bitcoin/p2p.coax small -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax small -->
 ```jai
 // ping, pong and the 8-byte nonces they carry; feefilter's rate in
 // sat/kvB, which Core applies only inside MoneyRange.
@@ -415,7 +415,7 @@ A `getdata` for `MSG_WITNESS_TX` (0x40000001) asks for the transaction
 with its witness (chapter 35). `MSG_WTX` (BIP-339) names a transaction by
 its wtxid instead of its txid.
 
-<!-- source: coax/lib/bitcoin/p2p.coax inv -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax inv -->
 ```jai
 // inv, getdata and notfound: a count of at most 50,000, then 36-byte
 // entries of a 4-byte type and a 32-byte hash (hash is its position).
@@ -469,7 +469,7 @@ peer's part, so it sends a block locator: hashes of its own blocks, dense
 near its tip and sparse further back. The peer finds the first hash it
 knows and replies from there.
 
-<!-- source: coax/lib/bitcoin/p2p.coax locator -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax locator -->
 ```jai
 // getblocks and getheaders: a version Core ignores, a block locator of at
 // most 101 hashes, and the hash to stop at. first and stop are positions.
@@ -540,7 +540,7 @@ after each one:
 always zero; Core reads it and ignores it. Here the count is checked
 before the headers are read, as Core does:
 
-<!-- source: coax/lib/bitcoin/p2p.coax headers -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax headers -->
 ```jai
 // headers: a count of at most 2,000, then each 80-byte header followed by
 // a transaction count, which Core reads and ignores. out gets each
@@ -587,7 +587,7 @@ and a known network with the wrong length. It skips an unknown ID,
 including Tor v2's, so that a future network doesn't break old nodes. The
 reader marks such an entry unknown.
 
-<!-- source: coax/lib/bitcoin/p2p.coax addr -->
+<!-- source: vendor/coax/coax/lib/bitcoin/p2p.coax addr -->
 ```jai
 // addr (v1) and addrv2 (BIP-155): a count of at most 1,000 addresses.
 // A v1 entry is time, services, 16 address bytes and port. A v2 entry is
@@ -660,8 +660,8 @@ feature messages.
 
 <!-- source: protocols/bitcoin/examples/p2p-messages.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/p2p.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/p2p.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -813,7 +813,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/p2p-messages.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/p2p-messages.coax
 ```
 
 The output:
@@ -960,7 +960,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/p2p-messages.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/p2p-messages.coax
 ```
 
 `coax test` runs 105 checks, including the loaded files' own checks, in
@@ -979,7 +979,7 @@ heights, the `headers` limit and its ignored transaction count, the
 lengths and unknown IDs, and the 64-bit CompactSize.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/p2p.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/p2p.coax
 ```
 
 `coax test` runs 99 checks, including those of the files it loads, in
@@ -988,11 +988,11 @@ order).
 
 ### Bitcoin Core's own serializer
 
-[p2p.py](../../../coax/tests/bitcoin/p2p.py) computes every line the example
+[p2p.py](../../../vendor/coax/coax/tests/bitcoin/p2p.py) computes every line the example
 prints, in Python that shares no code with Coax. It reads and writes the
 payloads with Bitcoin Core's functional-test serializer,
 `test_framework/messages.py`, pinned and loaded by
-[core_messages.py](../../../coax/tests/bitcoin/core_messages.py). It
+[core_messages.py](../../../vendor/coax/coax/tests/bitcoin/core_messages.py). It
 transliterates the header checks from the pinned `net.cpp` and
 `protocol.cpp` and the locator from `chain.cpp`, and reads the limits and
 message starts from the pinned `net.h`, `net_processing.cpp`,
@@ -1000,17 +1000,17 @@ message starts from the pinned `net.h`, `net_processing.cpp`,
 fixture.
 
 ```shell
-python3 -I coax/tests/bitcoin/p2p.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/p2p.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 61 lines agree with Python, and the example's output in
 native debug and release builds equals them. Wasm was not run.
 
 The samples come from the developer reference's annotated hexdumps.
-[make_p2p_vectors.py](../../../coax/tests/bitcoin/make_p2p_vectors.py) joins
+[make_p2p_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_p2p_vectors.py) joins
 each dump's hex column from the pinned page, and has `messages.py` write
 the `addrv2` entries, into
-[p2p_vectors.coax](../../../coax/tests/bitcoin/p2p_vectors.coax).
+[p2p_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/p2p_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -1052,13 +1052,13 @@ the `addrv2` entries, into
   (`ProcessMessage`), `netaddress.h` and `netaddress.cpp`, `chain.cpp`
   (`LocatorEntries`), `kernel/chainparams.cpp`, and the functional-test
   serializer `test/functional/test_framework/messages.py`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/net.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/net.cpp).
 - The Bitcoin developer reference's P2P network page,
   `reference/p2p_networking.rst` at commit `813ba3fb` of
   `bitcoin-dot-org/developer.bitcoin.org`, pinned in
-  [coax/tests/vectors/upstream/developer-bitcoin-org/](../../../coax/tests/vectors/upstream/developer-bitcoin-org/p2p_networking.rst).
+  [vendor/coax/coax/tests/vectors/upstream/developer-bitcoin-org/](../../../vendor/coax/coax/tests/vectors/upstream/developer-bitcoin-org/p2p_networking.rst).
 - [BIP-155](https://github.com/bitcoin/bips/blob/master/bip-0155.mediawiki)
   (`addrv2`), pinned in
-  [coax/tests/vectors/upstream/bip155/](../../../coax/tests/vectors/upstream/bip155/bip-0155.mediawiki);
+  [vendor/coax/coax/tests/vectors/upstream/bip155/](../../../vendor/coax/coax/tests/vectors/upstream/bip155/bip-0155.mediawiki);
   BIP-133 (`feefilter`), BIP-152 (`sendcmpct`) and BIP-339 (`wtxidrelay`).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

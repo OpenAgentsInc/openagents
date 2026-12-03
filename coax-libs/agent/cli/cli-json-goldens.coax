@@ -9,9 +9,9 @@
 //   coax/web/tool.sh coax-libs/agent/cli/cli-json-goldens.coax protocols/proto/coder/cli-json-v1.json
 #import "Basic";
 #load "json-output.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 CG_FILE :: 262144;
 CG_BODY :: 16384;

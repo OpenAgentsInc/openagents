@@ -2,7 +2,7 @@
 // Parses WorkOS Pipes authorize/token/providers responses and sanitizes GitHub /user/repos
 // into closed OpenAgents JSON and ?as=lines envelopes. Never writes any OAuth token.
 #load "pipes_policy.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 WOS_PIPES_STATUS_SCHEMA     :: "openagents.integrations.github.status.v1alpha1";
 WOS_PIPES_CONNECT_SCHEMA    :: "openagents.integrations.github.connect.v1alpha1";

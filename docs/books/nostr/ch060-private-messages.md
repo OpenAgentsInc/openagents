@@ -37,19 +37,19 @@ carry no `e` tag. NIP-EE is `unrecommended` and not implemented.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip17-relays.coax](../../../coax/lib/nostr/nip17-relays.coax) | `n17_relays(e, owner)` | Reads one participant's kind 10050 relays, or refuses (`#authority`) |
-| [nip17.coax](../../../coax/lib/nostr/nip17.coax) | `nip17_plan(sender_x, recipients, lists)` | Checks the member set and reads every participant's list before any wrap exists |
+| [nip17-relays.coax](../../../vendor/coax/coax/lib/nostr/nip17-relays.coax) | `n17_relays(e, owner)` | Reads one participant's kind 10050 relays, or refuses (`#authority`) |
+| [nip17.coax](../../../vendor/coax/coax/lib/nostr/nip17.coax) | `nip17_plan(sender_x, recipients, lists)` | Checks the member set and reads every participant's list before any wrap exists |
 | | `nip17_send(sender, plan, now, kind, tags, content, fresh, work, out, overlap)` | Writes the rumor's `p` tags and makes N+1 wraps with `nip59_wrap_checked` |
 | | `nip17_open(recipient, recipient_x, wrap, work, out)` | Opens a wrap with `nip59_unwrap_checked`, then reads it as a NIP-17 message with `n17_read` |
-| [nip17-message.coax](../../../coax/lib/nostr/nip17-message.coax) | `n17_room(keys, count)`, `nip17_order(m, room, order)`, `nip17_subject(m, order)` | The room id, a room's messages in time order, and its current subject |
+| [nip17-message.coax](../../../vendor/coax/coax/lib/nostr/nip17-message.coax) | `n17_room(keys, count)`, `nip17_order(m, room, order)`, `nip17_subject(m, order)` | The room id, a room's messages in time order, and its current subject |
 | | `n17_file`, `n17_value` | Kind 15's file tags and one tag's first value |
-| [nip17.coax](../../../coax/lib/nostr/nip17.coax) | `n17_extra`, `n17_rumor_tags` | The caller's tags and the rumor's tags |
-| [nip59.coax](../../../coax/lib/nostr/nip59.coax) | `nip59_wrap_checked`, `nip59_unwrap_checked` | Chapter 25's rumor, seal and wrap |
-| [tags.coax](../../../coax/lib/nostr/tags.coax), [relay_uri.coax](../../../coax/lib/net/relay_uri.coax) | `nostr_tag`, `relay_uri` | Chapter 22's tag reader and chapter 28's relay URL check |
-| [nipa4.coax](../../../coax/lib/nostr/nipa4.coax) | `na4_message(e)` | A kind 24 public message: its receivers, quotes and expiration, refusing an `e` tag (`#authority`) |
+| [nip17.coax](../../../vendor/coax/coax/lib/nostr/nip17.coax) | `n17_extra`, `n17_rumor_tags` | The caller's tags and the rumor's tags |
+| [nip59.coax](../../../vendor/coax/coax/lib/nostr/nip59.coax) | `nip59_wrap_checked`, `nip59_unwrap_checked` | Chapter 25's rumor, seal and wrap |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax), [relay_uri.coax](../../../vendor/coax/coax/lib/net/relay_uri.coax) | `nostr_tag`, `relay_uri` | Chapter 22's tag reader and chapter 28's relay URL check |
+| [nipa4.coax](../../../vendor/coax/coax/lib/nostr/nipa4.coax) | `na4_message(e)` | A kind 24 public message: its receivers, quotes and expiration, refusing an `e` tag (`#authority`) |
 | | `na4_about(e)` | Whether a reaction or a zap request says it is about a public message |
 | | `na4_tags(receivers, relays, expiration, out)` | A message's `p` tags and its `expiration` tag |
-| [nipc7.coax](../../../coax/lib/nostr/nipc7.coax) | `nc7_quotes(e)` | Chapter 59's check that every `q` tag cites an event or an address |
+| [nipc7.coax](../../../vendor/coax/coax/lib/nostr/nipc7.coax) | `nc7_quotes(e)` | Chapter 59's check that every `q` tag cites an event or an address |
 
 Nothing in `nip17.coax` draws randomness. The caller passes one chapter 25
 `Nip59Fresh` record per wrap (N+1 of them), and every admitted return zeroes
@@ -100,7 +100,7 @@ others: the other members would see a room that includes someone who can't
 read it. A list signed by someone else is refused because whoever controls
 a user's list controls where that user's mail goes.
 
-<!-- source: coax/lib/nostr/nip17.coax plan -->
+<!-- source: vendor/coax/coax/lib/nostr/nip17.coax plan -->
 ```jai
 // Who gets a wrap and which relays it goes to. recipients is N 32-byte keys;
 // lists holds N+1 kind 10050 events: the recipients' in order, then the
@@ -129,7 +129,7 @@ nip17_plan :: (sender_x:[]u8,recipients:[]u8,lists:[]NostrEvent)->N17Plan #effec
 values are ignored. Each URL must pass chapter 28's `relay_uri`, is kept
 once, and at most eight are kept (NIP-17 asks for one to three).
 
-<!-- source: coax/lib/nostr/nip17-relays.coax relays -->
+<!-- source: vendor/coax/coax/lib/nostr/nip17-relays.coax relays -->
 ```jai
 // A participant's kind 10050 relays. e is the newest list found for owner,
 // or an unparsed NostrEvent when none was found.
@@ -180,7 +180,7 @@ sender's copy can't be addressed to someone else, writes the rumor's tags
 and calls `nip59_wrap_checked` once per participant. Every call makes the
 same rumor, so every wrap carries the same rumor id.
 
-<!-- source: coax/lib/nostr/nip17.coax send -->
+<!-- source: vendor/coax/coax/lib/nostr/nip17.coax send -->
 ```jai
 // Seals and wraps one kind 14 or 15 message from sender to every participant
 // of plan: wrap i is for participant i, the last for the sender. fresh holds
@@ -225,7 +225,7 @@ sender could seal a rumor that names Alice as its author. `nip17_open`
 reports either as `N17_WRAP` with the NIP-59 status in `wrap_error`, then
 reads the rumor:
 
-<!-- source: coax/lib/nostr/nip17-message.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip17-message.coax read -->
 ```jai
 // An opened rumor read as a NIP-17 message for the reader me. rumor is the
 // JSON that nip59_unwrap_checked wrote, and o its result.
@@ -272,7 +272,7 @@ else.
 with the same `created_at` are ordered by rumor id, so every member sees the
 same order.
 
-<!-- source: coax/lib/nostr/nip17-message.coax order -->
+<!-- source: vendor/coax/coax/lib/nostr/nip17-message.coax order -->
 ```jai
 // The indexes of the opened messages in room, oldest first; equal times by
 // rumor id. Returns their count, or -1 when order is too small.
@@ -392,10 +392,10 @@ message chains. The concept of a 'thread', a 'thread root', or a
 the first sender, with no tag that ties the two together, and "`e` tags
 must not be used".
 
-`na4_message` in [nipa4.coax](../../../coax/lib/nostr/nipa4.coax) reads a
+`na4_message` in [nipa4.coax](../../../vendor/coax/coax/lib/nostr/nipa4.coax) reads a
 message through chapter 63's tag readers:
 
-<!-- source: coax/lib/nostr/nipa4.coax message -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa4.coax message -->
 ```jai
 // A kind 24 public message.
 na4_message :: (e:NtEvent)->NA4Message #effects(all) {
@@ -439,7 +439,7 @@ reactions MUST add a `k` tag to `24`", and the same for NIP-57 zaps.
 `na4_about` reads that tag from a kind 7 reaction or a kind 9734 zap
 request:
 
-<!-- source: coax/lib/nostr/nipa4.coax about -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa4.coax about -->
 ```jai
 // Whether a reaction (kind 7) or a zap request (kind 9734) says it is about
 // a public message: it carries ["k","24"].
@@ -449,7 +449,7 @@ na4_about :: (e:NtEvent)->bool #effects(all) {return nt_count(e,"k",0,"24")>0;}
 `na4_tags` writes a message's tags. It refuses an empty receiver list and
 a key that is not 64 lowercase hex digits:
 
-<!-- source: coax/lib/nostr/nipa4.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa4.coax tags -->
 ```jai
 // A message's tags: one p tag for each receiver, with its relay when that
 // isn't empty, then the expiration when it is positive. The new length, or
@@ -500,8 +500,8 @@ example.
 
 <!-- source: protocols/nostr/examples/private-messages.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip17.coax";
-#load "../../../coax/lib/nostr/nip04.coax";
+#load "@coax/nostr/nip17.coax";
+#load "@coax/nostr/nip04.coax";
 #import "Basic";
 
 print_hex :: (label: string, bytes: [] u8) {
@@ -740,7 +740,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/private-messages.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/private-messages.coax --run-steps 250000000
 ```
 
 Output (the wrap's middle is shortened here; the fixture has it in full):
@@ -889,9 +889,9 @@ refuse.
 
 <!-- source: protocols/nostr/examples/public-messages.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nipa4.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nipa4.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nipa4.coax's 6.
@@ -1033,7 +1033,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/public-messages.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/public-messages.coax --run-steps 250000000
 ```
 
 The output matches the hand values:
@@ -1085,9 +1085,9 @@ the output with
 The checks are in
 [protocols/nostr/examples/checks/private-messages.coax](../../../protocols/nostr/examples/checks/private-messages.coax),
 which loads the example. The independent values come from
-[nip17_reference.py](../../../coax/tests/nostr/nip17_reference.py), a
+[nip17_reference.py](../../../vendor/coax/coax/tests/nostr/nip17_reference.py), a
 pure-Python NIP-17 written for this chapter on top of chapter 25's
-[nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py). It shares
+[nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py). It shares
 no code with Coax. Given the same keys and stand-in entropy, it builds the
 three messages, opens every wrap as its addressee with all of NIP-59's
 checks plus NIP-17's membership check, and prints the rumor ids, wrap ids
@@ -1235,7 +1235,7 @@ refusal.
 
 ### The library's own checks
 
-`coax test coax/lib/nostr/nip17.coax` runs 24 checks of its own (and the
+`coax test vendor/coax/coax/lib/nostr/nip17.coax` runs 24 checks of its own (and the
 checks of every file it loads): the relay list reader on NIP-17's example
 list, missing, empty, foreign and malformed lists, the 8-relay and 256-byte
 limits; the plan's member and list rules; the caller's tags and kind 15's
@@ -1250,7 +1250,7 @@ opened as a message of Alice and Bob's room; and a wrapped kind 1 rumor
 refused with `out` cleared.
 
 `nip17.coax` is `#authority`: it decides who receives a message and where
-it goes. `coax mutate coax/lib/nostr/nip17.coax --root-only`, run on
+it goes. `coax mutate vendor/coax/coax/lib/nostr/nip17.coax --root-only`, run on
 2026-11-01 in two shards of about five minutes each, made 628 mutants and
 killed all 628. The first runs left survivors in the send loop, which then
 had no successful-send check, and in comparisons whose mutants couldn't
@@ -1369,9 +1369,9 @@ on both sides of 24, the `k` tag in six spellings, and the tag writer with
 no receiver, uneven lists, a bad key and a short buffer.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipa4.coax
-coax/bin/coax test protocols/nostr/examples/checks/public-messages.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nipa4.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipa4.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/public-messages.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipa4.coax --root-only
 ```
 
 On 2026-11-12, `coax test` passed all 53 checks of `nipa4.coax` and all
@@ -1430,4 +1430,4 @@ decides a result of its own. The full mutation run
 - [NIP-59](../../../protocols/nostr/nips/official/59.md)
 - [NIP-A4](../../../protocols/nostr/nips/official/A4.md)
 - [NIP-EE](../../../protocols/nostr/nips/official/EE.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

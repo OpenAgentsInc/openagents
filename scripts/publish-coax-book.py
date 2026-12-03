@@ -42,14 +42,14 @@ VERIFICATION_SCOPE = ("Source and submitted-markdown hashes record publication p
 def coax_gate():
     # Fail locally before token reads or draft creation if source/book/CLI drift.
     subprocess.run([str(ROOT / "scripts/coax-release.sh"), "--check", "--binary",
-                    str(ROOT / "coax/bin/coax")], cwd=ROOT, check=True)
+                    str(ROOT / "vendor/coax/coax/bin/coax")], cwd=ROOT, check=True)
     subprocess.run([sys.executable, str(ROOT / "books/coax/check-structure.py")],
                    cwd=ROOT, check=True)
 
 
 def book_gate(name):
     def gate():
-        subprocess.run([sys.executable, str(ROOT / "psionic/tests/book.py"), "--book", name],
+        subprocess.run([sys.executable, str(ROOT / "vendor/psionic/psionic/tests/book.py"), "--book", name],
                        cwd=ROOT, check=True)
     return gate
 

@@ -1,8 +1,8 @@
 // Native HTTP effect for the local Lab. No browser, TLS bypass or caller-
 // selected upstream. The service supplies exact Content-Length responses.
 #load "request.coax";
-#load "../../../coax/lib/net/http.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/net/http.coax";
+#load "@coax/sys/proc.coax";
 lf_get :: (port:int,path:string,out:[]u8)->int {
   for c:"127.0.0.1" {r:=cxsock_host_push(cast(int)c);}h:=cxsock_connect(port,2000);if h<0 {return -1;}
   req:[2048]u8;o:[1]Jo;jo_start(o[..],req[..]);jo_put(o[..],"GET ");jo_put(o[..],path);jo_put(o[..]," HTTP/1.1\r\nHost: 127.0.0.1:");jo_int(o[..],port);jo_put(o[..],"\r\nConnection: close\r\n\r\n");

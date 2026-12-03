@@ -30,8 +30,8 @@
         "vendor/coax/books/coax/ch24-a-complete-boundary.md"
       ],
       "evidence": [
-        "coax/book-maintenance.md",
-        "coax/verification-retained-stores.md"
+        "vendor/coax/coax/book-maintenance.md",
+        "vendor/coax/coax/verification-retained-stores.md"
       ],
       "steps": [
         {
@@ -131,15 +131,15 @@
       ],
       "evidence": [
         "vendor/psionic/books/psionic/examples.json",
-        "psionic/fixtures/cnn-core/qualification.json",
-        "psionic/fixtures/cnn/mlp-compatibility.json"
+        "vendor/psionic/psionic/fixtures/cnn-core/qualification.json",
+        "vendor/psionic/psionic/fixtures/cnn/mlp-compatibility.json"
       ],
       "steps": [
         {
           "id": "tiny-training-resume",
           "kind": "coax-run",
-          "source": "psionic/examples/one-trainer-module.coax",
-          "stdout": "psionic/fixtures/one-trainer-module.out",
+          "source": "vendor/psionic/psionic/examples/one-trainer-module.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/one-trainer-module.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -150,8 +150,8 @@
         {
           "id": "public-mlp",
           "kind": "coax-run",
-          "source": "psionic/examples/mnist-classifier.coax",
-          "stdout": "psionic/fixtures/mnist-classifier.out",
+          "source": "vendor/psionic/psionic/examples/mnist-classifier.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/mnist-classifier.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -162,8 +162,8 @@
         {
           "id": "public-cnn",
           "kind": "coax-run",
-          "source": "psionic/examples/cnn-classifier.coax",
-          "stdout": "psionic/fixtures/cnn-classifier.out",
+          "source": "vendor/psionic/psionic/examples/cnn-classifier.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/cnn-classifier.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -204,7 +204,7 @@
       "evidence": [
         "docs/books/nostr/examples.json",
         "docs/verification/coax-nostr-event-2026-10-28.md",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ],
       "steps": [
         {
@@ -280,8 +280,8 @@
         {
           "id": "exact-replay",
           "kind": "coax-run",
-          "source": "psionic/examples/exact-replay.coax",
-          "stdout": "psionic/fixtures/exact-replay.out",
+          "source": "vendor/psionic/psionic/examples/exact-replay.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/exact-replay.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -304,8 +304,8 @@
         {
           "id": "training-window",
           "kind": "coax-run",
-          "source": "psionic/examples/training-window.coax",
-          "stdout": "psionic/fixtures/training-window.out",
+          "source": "vendor/psionic/psionic/examples/training-window.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/training-window.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -316,8 +316,8 @@
         {
           "id": "byzantine-verify",
           "kind": "coax-run",
-          "source": "psionic/examples/train-verify.coax",
-          "stdout": "psionic/fixtures/train-verify.out",
+          "source": "vendor/psionic/psionic/examples/train-verify.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/train-verify.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -328,8 +328,8 @@
         {
           "id": "quarantine-promote",
           "kind": "coax-run",
-          "source": "psionic/examples/quarantine-opt.coax",
-          "stdout": "psionic/fixtures/quarantine-opt.out",
+          "source": "vendor/psionic/psionic/examples/quarantine-opt.coax",
+          "stdout": "vendor/psionic/psionic/fixtures/quarantine-opt.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -366,7 +366,7 @@
       ],
       "evidence": [
         "docs/books/bitcoin/examples.json",
-        "psionic/lib/peer/executor-settlement.coax"
+        "vendor/psionic/psionic/lib/peer/executor-settlement.coax"
       ],
       "steps": [
         {

@@ -27,10 +27,10 @@ local workspaces and the browser/carry/gift-wrap cleanup helpers use the same
 observable primitive. The caller still owns its conversation key, plaintext
 input and successful plaintext output and must retire those buffers itself.
 
-`coax/tests/nostr/hmac_hkdf.py` runs the NIP-44 cleanup fixture in checked and
+`vendor/coax/coax/tests/nostr/hmac_hkdf.py` runs the NIP-44 cleanup fixture in checked and
 release native builds, ASan/UBSan and Wasm. It inspects actual bytes and guards,
 including an authenticated output-capacity refusal, across short payloads
-and both length-prefix forms. `coax/tests/constant_time.py` verifies that a
+and both length-prefix forms. `vendor/coax/coax/tests/constant_time.py` verifies that a
 dead local wipe survives optimization while an ordinary-store control does
 not. Mutation checks remove cleanup calls as well as changing arithmetic.
 
@@ -61,12 +61,12 @@ can fail and be retried. Examples below use published test keys.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip44.coax](../../../coax/lib/nostr/nip44.coax) | `nip44_calc_padded_len(n)` | the padded length, with 64-bit arithmetic |
+| [nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | `nip44_calc_padded_len(n)` | the padded length, with 64-bit arithmetic |
 | | `nip44_write_prefix`, `nip44_unpad_span` | the 2-byte or 6-byte length prefix, written and read back |
 | | `nip44_message_keys_checked(key, nonce, keys, overlap)` | HKDF-expand to 76 bytes |
 | | `nip44_encrypt_checked(profile, key, nonce, plaintext, work, out, overlap)` | pad, encrypt, MAC, base64 |
 | | `nip44_decrypt_checked(profile, key, payload, work, out, overlap)` | decode, check the MAC, decrypt, unpad |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH, then HKDF-extract (chapter 14) |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH, then HKDF-extract (chapter 14) |
 
 Both files are marked `#authority`: they decide whether a payload is
 admitted, so every mutation of them must be killed by a check. The caller
@@ -329,8 +329,8 @@ messages.
 
 <!-- source: protocols/nostr/examples/nip44.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -495,7 +495,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/nip44.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/nip44.coax
 ```
 
 It prints:
@@ -805,8 +805,8 @@ BOUNDARY :: [3] string.[
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/nip44.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/nip44.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/nip44.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/nip44.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 225 checks, including the loaded files' own
@@ -816,7 +816,7 @@ seconds and the three long payloads 12. The root-only mutation run killed 38 of 
 ### Checks in the library
 
 `nip44.coax` loads the generated
-[nip44_vectors.coax](../../../coax/tests/nostr/nip44_vectors.coax), so the
+[nip44_vectors.coax](../../../vendor/coax/coax/tests/nostr/nip44_vectors.coax), so the
 run above also covered every `calc_padded_len`, `get_message_keys`,
 `encrypt_decrypt` and `invalid.decrypt` row from fixed inputs, the
 `get_conversation_key` rows from a recorded shared x, and 11 payloads from
@@ -826,14 +826,14 @@ refusals, and the profile sizes.
 
 Three more files run outside that graph:
 
-- [nip44_long.coax](../../../coax/tests/nostr/nip44_long.coax) holds the three
+- [nip44_long.coax](../../../vendor/coax/coax/tests/nostr/nip44_long.coax) holds the three
   `encrypt_decrypt_long_msg` rows (65,535 and 65,532 bytes) and the
   boundary table. Its three long-message rows were run on 2026-11-01 and
   passed, about 15 seconds each.
-- [nip44_key_vectors.coax](../../../coax/tests/nostr/nip44_key_vectors.coax)
+- [nip44_key_vectors.coax](../../../vendor/coax/coax/tests/nostr/nip44_key_vectors.coax)
   runs all 35 valid and 8 invalid `get_conversation_key` rows through ECDH;
   chapter 14 records its 238 of 238 pass on 2026-11-01.
-- [nip44_native.c](../../../coax/tests/nostr/nip44_native.c) runs encrypt and
+- [nip44_native.c](../../../vendor/coax/coax/tests/nostr/nip44_native.c) runs encrypt and
   decrypt through the C exports under ASan and UBSan.
 
 The library files were not mutated again today. The
@@ -880,11 +880,11 @@ invalid) in chapter 14's checks and `nip44_key_vectors.coax`, and
 ## Sources
 
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), and its pinned
-  [nip44.vectors.json](../../../coax/tests/vectors/upstream/nip44/nip44.vectors.json)
+  [nip44.vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/nip44/nip44.vectors.json)
   (sha256 `269ed0f6...`), listed in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [RFC 5869](https://datatracker.ietf.org/doc/html/rfc5869), HKDF;
   [RFC 8439](https://datatracker.ietf.org/doc/html/rfc8439), ChaCha20;
   [RFC 2104](https://datatracker.ietf.org/doc/html/rfc2104), HMAC;
   [RFC 4648](https://datatracker.ietf.org/doc/html/rfc4648), base64.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

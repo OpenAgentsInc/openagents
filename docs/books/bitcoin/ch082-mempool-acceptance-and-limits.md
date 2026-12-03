@@ -50,7 +50,7 @@ frames, ping/pong and duplicate announcements. It atomically replaces a
 bounded local feed; it neither submits nor relays transactions:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/mempool-peer.coax signet HOST PORT UNIX_SECONDS STATE.mempool 660
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/mempool-peer.coax signet HOST PORT UNIX_SECONDS STATE.mempool 660
 ```
 
 This records new announcements during a bounded interval; it does not ask a
@@ -73,7 +73,7 @@ zero survivors and no equivalents marked. Checks cover exact identifiers,
 parent coins, maturity, conflicts, multiple inputs, null and duplicate
 inputs, all capacity refusals and unchanged state on failure.
 
-The [independent oracle](../../../coax/tests/bitcoin/mempool.py) records three
+The [independent oracle](../../../vendor/coax/coax/tests/bitcoin/mempool.py) records three
 Core-validated dependent regtest transactions, then stops Core. Its peer
 supplies fragmented and duplicate announcements, an unsolicited transaction
 and a corrupt frame. Native API comparisons and one open browser follow

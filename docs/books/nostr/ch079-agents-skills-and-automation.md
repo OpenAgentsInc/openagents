@@ -46,13 +46,13 @@ built yet; see [What is not built](#what-is-not-built).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [definition.coax](../../../coax/lib/nostr/agent/definition.coax) | `agent_read(payload, a)` | Reads a NIP-AGENT definition payload and checks every field's contract |
-| [definition.coax](../../../coax/lib/nostr/agent/definition.coax) | `agent_select(pin, signer, digest, d)` | The host's pinned selection: signer, id, revision, digest, not deleted |
-| [carriage.coax](../../../coax/lib/nostr/agent/carriage.coax) | `agent_seal(payload, sender, recipient_x, mailbox, nonce, aux, ...)` | Seals a payload into a signed kind 3188 private artifact |
-| [carriage.coax](../../../coax/lib/nostr/agent/carriage.coax) | `agent_open(text, recipient, recipient_x, pin, w, a)` | Opens a 3188 and applies the pin, every check in order |
-| [schedule.coax](../../../coax/lib/nostr/auto/schedule.coax) | `auto_tick(p, s, skips, occ, now, authority)` | A timer tick for a once or interval plan: what runs, what is skipped |
-| [schedule.coax](../../../coax/lib/nostr/auto/schedule.coax) | `auto_observe(p, s, occ, obs, now, authority)` | A source observation: one occurrence per revision |
-| [schedule.coax](../../../coax/lib/nostr/auto/schedule.coax) | `auto_settle`, `auto_control` | The active occurrence settled; pause, resume and cancel |
+| [definition.coax](../../../vendor/coax/coax/lib/nostr/agent/definition.coax) | `agent_read(payload, a)` | Reads a NIP-AGENT definition payload and checks every field's contract |
+| [definition.coax](../../../vendor/coax/coax/lib/nostr/agent/definition.coax) | `agent_select(pin, signer, digest, d)` | The host's pinned selection: signer, id, revision, digest, not deleted |
+| [carriage.coax](../../../vendor/coax/coax/lib/nostr/agent/carriage.coax) | `agent_seal(payload, sender, recipient_x, mailbox, nonce, aux, ...)` | Seals a payload into a signed kind 3188 private artifact |
+| [carriage.coax](../../../vendor/coax/coax/lib/nostr/agent/carriage.coax) | `agent_open(text, recipient, recipient_x, pin, w, a)` | Opens a 3188 and applies the pin, every check in order |
+| [schedule.coax](../../../vendor/coax/coax/lib/nostr/auto/schedule.coax) | `auto_tick(p, s, skips, occ, now, authority)` | A timer tick for a once or interval plan: what runs, what is skipped |
+| [schedule.coax](../../../vendor/coax/coax/lib/nostr/auto/schedule.coax) | `auto_observe(p, s, occ, obs, now, authority)` | A source observation: one occurrence per revision |
+| [schedule.coax](../../../vendor/coax/coax/lib/nostr/auto/schedule.coax) | `auto_settle`, `auto_control` | The active occurrence settled; pause, resume and cancel |
 
 All three files are new with this chapter, and each is an `#authority`
 file: the definition reader and selection decide which configuration a
@@ -99,7 +99,7 @@ that grants them, not to the agent.
 The reader returns one record, with its strings unescaped into the
 caller's arena:
 
-<!-- source: coax/lib/nostr/agent/definition.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/definition.coax record -->
 ```jai
 AgText :: struct {buf:[]u8;at:int;}
 AgentDefinition :: struct {
@@ -112,7 +112,7 @@ AgentDefinition :: struct {
 AgentPin :: struct {signer:string;id:string;revision:int;digest:string;}
 ```
 
-<!-- source: coax/lib/nostr/agent/definition.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/definition.coax codes -->
 ```jai
 AG_OK :: cast(u32)0;
 AG_SHAPE :: cast(u32)1;     // not the payload's shape: a missing, repeated, unknown or mistyped field
@@ -132,7 +132,7 @@ The spec is read field by field. Each key is matched against the list of
 eight names, a repeated or unknown key refuses as `shape`, and each value
 is checked against its row of the table above:
 
-<!-- source: coax/lib/nostr/agent/definition.coax spec -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/definition.coax spec -->
 ```jai
 AG_SPEC :: [8]string.["name","description","instructions","runtime","model","access","fallbacks","autonomy"];
 ag_spec :: (j:[]Json,d:[]AgentDefinition,a:[]AgText)->u32 #effects(all) {
@@ -180,7 +180,7 @@ a Nostr key controls that account, so the host names the key itself. A
 newer revision cannot silently replace the assigned one, and a deletion
 prevents new assignments:
 
-<!-- source: coax/lib/nostr/agent/definition.coax select -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/definition.coax select -->
 ```jai
 // The consumer's pinned selection. signer is the verified 3188 signer and
 // digest the artifact digest the envelope checked.
@@ -220,7 +220,7 @@ no whitespace), and the size is their length. The inline object may keep
 its own key order: the digest is over the canonical form, not the bytes as
 written.
 
-<!-- source: coax/lib/nostr/agent/carriage.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/carriage.coax record -->
 ```jai
 // The private workspace: every plaintext byte and the conversation key live
 // here, and both seal and open leave it all zero.
@@ -232,7 +232,7 @@ AgentOpened :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/agent/carriage.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/carriage.coax codes -->
 ```jai
 AC_OK :: cast(u32)0;
 AC_INPUT :: cast(u32)1;      // a key or the work view is not admitted
@@ -256,7 +256,7 @@ caller-supplied aux. Every plaintext byte and the conversation key live in
 the `AgentWork` the caller passes in, and it is cleared before the
 function returns:
 
-<!-- source: coax/lib/nostr/agent/carriage.coax seal -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/carriage.coax seal -->
 ```jai
 // Seals payload from sender to recipient_x under mailbox (64 hex). nonce
 // and aux are 32 fresh random bytes each from the host. The signed event
@@ -288,7 +288,7 @@ signature, the recipient, decryption, the artifact digest, the schema, the
 payload's bounds, and last the explicit selection. A failure at any step
 returns its own code, and nothing later runs:
 
-<!-- source: coax/lib/nostr/agent/carriage.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/carriage.coax open -->
 ```jai
 // Opens a 3188 for the recipient whose secret and x-only key are given,
 // then applies the pin. Strings of the result live in the arena.
@@ -342,7 +342,7 @@ The tag check counts: exactly one `p`, which must be this recipient;
 exactly one `h`, which must be 64 lowercase hex; and the topic. A tag
 named `px` or a `p` in a value position is not a `p` tag.
 
-<!-- source: coax/lib/nostr/agent/carriage.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/agent/carriage.coax tags -->
 ```jai
 // Exactly one ["p", recipient], one ["h", <64-hex>] (copied to mailbox) and
 // a ["t", "oa:artifact:v1"].
@@ -393,7 +393,7 @@ trigger, an active interval (`starts_at < expires_at`) and a positive
 The controller decides with its own trusted clock; signed event times
 never extend anything. Only one occurrence may be active per plan.
 
-<!-- source: coax/lib/nostr/auto/schedule.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax record -->
 ```jai
 AutoPlan :: struct {
   trigger:int; at:int; first_at:int; every:int; missed:int;
@@ -407,7 +407,7 @@ AutoObservation :: struct {source:string;resource:string;revision:string;availab
 AutoResult :: struct {code:u32;ordinal:int;skipped:int;}
 ```
 
-<!-- source: coax/lib/nostr/auto/schedule.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax codes -->
 ```jai
 AU_OK :: cast(u32)0;          // an occurrence admitted (a missed range may be recorded first)
 AU_IDLE :: cast(u32)1;        // nothing new is due
@@ -438,7 +438,7 @@ AU_MAX_SAFE :: 9007199254740991;
 Slot n's due time is checked for overflow before it is computed. A plan is
 admitted only with sane bounds:
 
-<!-- source: coax/lib/nostr/auto/schedule.coax due -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax due -->
 ```jai
 // Slot n's due time, or -1 when there is no such slot or it overflows.
 auto_due :: (p:AutoPlan,slot:int)->int #effects(all) {
@@ -487,7 +487,7 @@ replay a backlog. When the controller ticks, it finds the latest due slot,
 Every record is checked for room before anything changes, and every
 accepted change moves the state's revision once.
 
-<!-- source: coax/lib/nostr/auto/schedule.coax tick -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax tick -->
 ```jai
 // A timer tick at now for a once or interval plan.
 auto_tick :: (p:AutoPlan,s:[]AutoState,skips:[]AutoSkip,occ:[]AutoOccurrence,now:int,authority:u32)->AutoResult #effects(all) {
@@ -533,7 +533,7 @@ its configured source and resource. The key is the revision: a webhook
 delivered twice, or a poll that sees the same version again, finds the
 occurrence it already created. Revisions are opaque and never ordered.
 
-<!-- source: coax/lib/nostr/auto/schedule.coax observe -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax observe -->
 ```jai
 // An observation event for a source plan.
 auto_observe :: (p:AutoPlan,s:[]AutoState,occ:[]AutoOccurrence,obs:AutoObservation,now:int,authority:u32)->AutoResult #effects(all) {
@@ -556,7 +556,7 @@ auto_observe :: (p:AutoPlan,s:[]AutoState,occ:[]AutoOccurrence,obs:AutoObservati
 
 ### Settling and controls
 
-<!-- source: coax/lib/nostr/auto/schedule.coax settle -->
+<!-- source: vendor/coax/coax/lib/nostr/auto/schedule.coax settle -->
 ```jai
 // The active occurrence settled (its RUN terminal record is the caller's).
 // A once plan, or an interval plan with no slot left, is then complete.
@@ -786,7 +786,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/agents-automation.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/agents-automation.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
@@ -859,9 +859,9 @@ The checks are in
 which loads the example:
 
 - The 3188 ids and the artifact digest from
-  [agent_carriage_vectors.py](../../../coax/tests/nostr/agent_carriage_vectors.py),
+  [agent_carriage_vectors.py](../../../vendor/coax/coax/tests/nostr/agent_carriage_vectors.py),
   which seals with
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1, BIP-340 and NIP-44 v2 and hashes with `hashlib` over
   `json.dumps(sort_keys=True)` (JCS for this payload). The Coax reader must
   open the Python artifact, recompute its id and find the same digest.
@@ -923,7 +923,7 @@ PY_R4_ID :: "a60a0df3982dade89941117468d9c858568202d31286bf28704a01330882dc0d";
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/agents-automation.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/agents-automation.coax --run-steps 250000000
 ```
 
 `coax test` runs 498 checks, including the loaded files' own checks; all pass.
@@ -947,16 +947,16 @@ plans, settling, record room before any change, and source duplicates,
 staleness, resource and expiry.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/agent/definition.coax --library
-coax/bin/coax mutate coax/lib/nostr/agent/definition.coax --root-only --library
-coax/bin/coax test coax/lib/nostr/agent/carriage.coax --library --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/agent/carriage.coax --root-only --library --run-steps 250000000 --shard 1/2
-coax/bin/coax mutate coax/lib/nostr/agent/carriage.coax --root-only --library --run-steps 250000000 --shard 2/2
-coax/bin/coax test coax/lib/nostr/auto/schedule.coax --library
-coax/bin/coax mutate coax/lib/nostr/auto/schedule.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/agent/definition.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/agent/definition.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/agent/carriage.coax --library --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/agent/carriage.coax --root-only --library --run-steps 250000000 --shard 1/2
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/agent/carriage.coax --root-only --library --run-steps 250000000 --shard 2/2
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/auto/schedule.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/auto/schedule.coax --root-only --library
 ```
 
-On 2026-11-01, `definition.coax` passed its 13 checks and root-only `coax mutate` killed all 528 mutants; `carriage.coax` passed its 14 checks and killed all 217 (two shards of 109 and 108); `schedule.coax` passed its 18 checks and killed all 379. None survived and none is marked equivalent. The test builders live in `coax/tests/nostr/agent_definition_fixtures.coax`, `agent_carriage_fixtures.coax` and `auto_schedule_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
+On 2026-11-01, `definition.coax` passed its 13 checks and root-only `coax mutate` killed all 528 mutants; `carriage.coax` passed its 14 checks and killed all 217 (two shards of 109 and 108); `schedule.coax` passed its 18 checks and killed all 379. None survived and none is marked equivalent. The test builders live in `vendor/coax/coax/tests/nostr/agent_definition_fixtures.coax`, `agent_carriage_fixtures.coax` and `auto_schedule_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
 
 ## Summary
 
@@ -988,4 +988,4 @@ On 2026-11-01, `definition.coax` passed its 13 checks and root-only `coax mutate
 - [OpenAgents NIP-SOV](../../../protocols/nostr/nips/openagents/NIP-SOV.md)
 - [OpenAgents NIP-AUTO](../../../protocols/nostr/nips/openagents/NIP-AUTO.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

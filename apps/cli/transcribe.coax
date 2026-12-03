@@ -24,7 +24,7 @@
 // either backend reads.
 #load "transcribe-rules.coax";
 #load "parakeet.coax";
-#load "../../psionic/lib/whisper/score.coax";
+#load "@psionic/whisper/score.coax";
 
 TR_HF :: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-";
 // What psionic-whisper is built from; a newer one rebuilds it.

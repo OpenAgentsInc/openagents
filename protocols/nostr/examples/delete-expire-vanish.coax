@@ -3,7 +3,7 @@
 #load "../relay/store_file.coax";
 #load "../relay/store_recover.coax";
 #load "../relay/store_delete.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock: 2026-11-01T00:00:00Z, and this relay's service URL.

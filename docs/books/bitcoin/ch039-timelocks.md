@@ -12,7 +12,7 @@ Chapter 36's interpreter already runs both opcodes. This chapter explains
 them and adds the rules around them that are not script: Bitcoin Core's
 `IsFinalTx`, `GetMedianTimePast`, `CalculateSequenceLocks` and
 `EvaluateSequenceLocks`, in a new library file,
-[locktime.coax](../../../coax/lib/bitcoin/locktime.coax).
+[locktime.coax](../../../vendor/coax/coax/lib/bitcoin/locktime.coax).
 
 ## What this chapter teaches
 
@@ -55,13 +55,13 @@ reads them as NOPs, so every script they make invalid was valid before.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [locktime.coax](../../../coax/lib/bitcoin/locktime.coax) | `locktime_final_vartime(b, t, ins, height, time)` | Core's `IsFinalTx` |
+| [locktime.coax](../../../vendor/coax/coax/lib/bitcoin/locktime.coax) | `locktime_final_vartime(b, t, ins, height, time)` | Core's `IsFinalTx` |
 | | `locktime_median_time_past_vartime(times)` | `GetMedianTimePast` of up to 11 block times |
 | | `locktime_relative_vartime(sequence)` | BIP-68's reading of a sequence |
 | | `locktime_sequence_blocks_vartime(blocks)`, `locktime_sequence_seconds_vartime(seconds)` | a sequence that locks for a number of blocks or seconds |
 | | `locktime_sequence_locks_vartime(b, t, ins, enforce, heights, times)` | `CalculateSequenceLocks` |
 | | `locktime_sequence_ok_vartime(lock, height, prev_mtp)` | `EvaluateSequenceLocks` |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `si_locktime`, `si_sequence`, `si_lock_op` | the opcodes (chapter 36) |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `si_locktime`, `si_sequence`, `si_lock_op` | the opcodes (chapter 36) |
 
 The chain is not in `locktime.coax`. A caller passes the heights and
 times, so the same procedures serve a node, a wallet that checks a
@@ -76,7 +76,7 @@ time: 500,000,000 seconds is 5 November 1985, long before Bitcoin, and
 500,000,000 blocks is about 9,500 years of blocks. The constants are
 chapter 36's:
 
-<!-- source: coax/lib/bitcoin/script.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax limits -->
 ```jai
 SCRIPT_MAX_SIZE :: 10000;        // MAX_SCRIPT_SIZE
 SCRIPT_MAX_ELEMENT :: 520;       // MAX_SCRIPT_ELEMENT_SIZE
@@ -100,7 +100,7 @@ enter block 700,001 and no earlier one. `IsFinalTx` compares the lock time
 with the block's height or with a time cutoff, and has one way out: if
 every input's sequence is `0xffffffff`, the lock time doesn't count.
 
-<!-- source: coax/lib/bitcoin/locktime.coax final -->
+<!-- source: vendor/coax/coax/lib/bitcoin/locktime.coax final -->
 ```jai
 // IsFinalTx: a transaction may enter a block of this height whose lock-time
 // cutoff is time (the block's time before BIP-113, the median time past of
@@ -141,7 +141,7 @@ ahead to include a time-locked transaction early and collect its fee.
 The median of 11 blocks moves forward with the chain and can't be pushed
 by one miner:
 
-<!-- source: coax/lib/bitcoin/locktime.coax mtp -->
+<!-- source: vendor/coax/coax/lib/bitcoin/locktime.coax mtp -->
 ```jai
 // GetMedianTimePast: the median of the times of a block and the up to 10
 // before it (times holds 1 to 11 of them, in any order). With an even
@@ -180,7 +180,7 @@ height `n` has passed.
 
 Chapter 36's `si_lock_op` and `si_locktime` run it:
 
-<!-- source: coax/lib/bitcoin/script.coax locktime -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax locktime -->
 ```jai
 // CheckLockTime and CheckSequence (BIP-65 and BIP-112; chapter 39): the
 // script's number against this input's transaction.
@@ -246,7 +246,7 @@ meaning in transactions of version 2 or later:
 | 0–15 (`0x0000ffff`) | the number of blocks or units |
 | the rest | ignored, left for later soft forks |
 
-<!-- source: coax/lib/bitcoin/locktime.coax bip68 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/locktime.coax bip68 -->
 ```jai
 // BIP-68's reading of an input's sequence. With bit 31 set the sequence
 // has no relative lock. Otherwise bit 22 chooses the unit, blocks or 512
@@ -300,7 +300,7 @@ the inputs. `EvaluateSequenceLocks` lets a block hold the transaction when
 its height is above the height and its parent's median time past is above
 the time:
 
-<!-- source: coax/lib/bitcoin/locktime.coax sequencelocks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/locktime.coax sequencelocks -->
 ```jai
 // CalculateSequenceLocks: the last height and the last median time past at
 // which the transaction is still locked, -1 for none. Only a version 2 or
@@ -401,8 +401,8 @@ The example is
 
 <!-- source: protocols/bitcoin/examples/timelocks.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/locktime.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/locktime.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with the scriptPubKey its input
@@ -740,7 +740,7 @@ which loads the example.
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/timelocks.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/timelocks.coax --run-steps 250000000
 ```
 
 On 2026-11-03 `coax test` runs 184 checks, including the loaded files'
@@ -756,14 +756,14 @@ height or median time past it names.
 threshold and with final sequences, the median time past with odd and
 even counts, and BIP-68 encodings that round-trip, among them `0x7fbf0001`
 read as 1 block. It runs every case of
-[locktime_vectors.coax](../../../coax/tests/bitcoin/locktime_vectors.coax):
+[locktime_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/locktime_vectors.coax):
 105 `IsFinalTx` cases, 24 windows of block times and 63 sequence-lock
 cases on a seeded chain of 200 blocks whose times sometimes run
 backwards, with versions 0, 1, 2, 3, `0x80000000` and `0xffffffff`, the
 disable and type bits and the ignored bits.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/locktime.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/locktime.coax --run-steps 250000000
 ```
 
 On 2026-11-03 `coax test` runs 181 checks, including `script.coax`'s, all
@@ -773,30 +773,30 @@ passing.
 
 Core publishes no vectors for these rules: its unit tests build a chain
 in memory.
-[make_locktime_vectors.py](../../../coax/tests/bitcoin/make_locktime_vectors.py)
+[make_locktime_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_locktime_vectors.py)
 transliterates `IsFinalTx`, `CalculateSequenceLocks` and
 `EvaluateSequenceLocks` from the pinned `consensus/tx_verify.cpp` and
 `GetMedianTimePast` from the pinned `chain.h`, checks both files' SHA-256,
 and writes the vectors with its own verdicts. It shares no code with Coax.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_locktime_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/make_locktime_vectors.py
 ```
 
-[locktime_examples.py](../../../coax/tests/bitcoin/locktime_examples.py)
+[locktime_examples.py](../../../vendor/coax/coax/tests/bitcoin/locktime_examples.py)
 recomputes the example's output with that transliteration and with
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py)'s
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py)'s
 `VerifyScript`. It checks that each copied row is that row of the pinned
 JSON file, recomputes both verdicts for it, and recounts the Core rows
 that reach either opcode with the reference's verdicts.
 
 ```shell
-python3 -I coax/tests/bitcoin/locktime_examples.py protocols/bitcoin/fixtures/timelocks.out
+python3 -I vendor/coax/coax/tests/bitcoin/locktime_examples.py protocols/bitcoin/fixtures/timelocks.out
 ```
 
 On 2026-11-03 it reports 1,733 values that agree with the reference.
 Chapter 36's
-[script.py](../../../coax/tests/bitcoin/script.py) runs the opcodes'
+[script.py](../../../vendor/coax/coax/tests/bitcoin/script.py) runs the opcodes'
 `script_tests.json` and transaction cases natively and in Wasm against the
 same reference. `locktime.coax` itself is checked natively only.
 
@@ -846,10 +846,10 @@ Mutation testing was not run for this chapter (owner speed order).
   (`IsFinalTx`, `CalculateSequenceLocks`, `EvaluateSequenceLocks`),
   `chain.h` (`GetMedianTimePast`), and `script/interpreter.cpp`
   (`CheckLockTime`, `CheckSequence`), pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/tx_verify.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/tx_verify.cpp).
 - Bitcoin Core's `tx_valid.json`, `tx_invalid.json` and
   `script_tests.json` at the same revision, pinned beside them.
 - Mainnet activation heights: Core's `kernel/chainparams.cpp`
   (`BIP65Height`, `CSVHeight`).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

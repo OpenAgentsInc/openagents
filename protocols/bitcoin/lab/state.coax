@@ -1,8 +1,8 @@
 // Read-only native effect adapter around the existing explorer codecs and
 // the explicit validated V/X reader. It never repairs or writes node state.
 #load "../platform/explorer-http.coax";
-#load "../../../coax/lib/bitcoin/validated-index-view.coax";
-#load "../../../coax/lib/bitcoin/txindex-occurrence.coax";
+#load "@coax/bitcoin/validated-index-view.coax";
+#load "@coax/bitcoin/txindex-occurrence.coax";
 #load "projection.coax";
 #load "origin.coax";
 LabState :: struct {

@@ -22,17 +22,17 @@ scheme of NIP-21.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip19-core.coax](../../../coax/lib/nostr/nip19-core.coax) | `n19_prefix(type)`, `n19_type(hrp)` | The six HRPs and their type numbers, `N19_NPUB` (1) to `N19_ADDR` (6) |
+| [nip19-core.coax](../../../vendor/coax/coax/lib/nostr/nip19-core.coax) | `n19_prefix(type)`, `n19_type(hrp)` | The six HRPs and their type numbers, `N19_NPUB` (1) to `N19_ADDR` (6) |
 | | `n19_byte(source, at)` | Byte `at` of the payload, read straight from the Bech32 text or from raw bytes |
 | | `n19_field(source, at)` | One TLV record at `at`: its type, the start and length of its value, and where the next record starts |
 | | `n19_validate(source, type)` | The rules for one form, applied before anything is written |
 | | `nip19_encode_checked`, `nip19_decode_checked` | Encode a payload, or decode a string, with caller buffers |
 | | `nip21_decode_checked` | Decode a `nostr:` URI; refuses `nsec` |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `b32_inspect`, `bech32_encode_checked` | Bitcoin chapter 27's checks and encoder |
-| [bech32-memory.coax](../../../coax/lib/nostr/bech32-memory.coax) | `nip19_encode`, `nip19_decode` | The exported entry points; they add the buffer-overlap check |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `b32_inspect`, `bech32_encode_checked` | Bitcoin chapter 27's checks and encoder |
+| [bech32-memory.coax](../../../vendor/coax/coax/lib/nostr/bech32-memory.coax) | `nip19_encode`, `nip19_decode` | The exported entry points; they add the buffer-overlap check |
 
 Every call takes caller-owned buffers. On an error it returns a code from
-[codecs-common.coax](../../../coax/lib/nostr/codecs-common.coax) (`NC_INVALID`,
+[codecs-common.coax](../../../vendor/coax/coax/lib/nostr/codecs-common.coax) (`NC_INVALID`,
 `NC_CAPACITY`, `NC_LIMIT` or `NC_ALIAS`) and writes nothing. A decode also
 returns an `N19_Result` that says where the fields are: `special_at` and
 `special_length`, `author_at`, `kind` and the number of relays, each with a
@@ -83,7 +83,7 @@ types are:
 for the type and length, or when the length runs past the end of the
 payload:
 
-<!-- source: coax/lib/nostr/nip19-core.coax validate -->
+<!-- source: vendor/coax/coax/lib/nostr/nip19-core.coax validate -->
 ```jai
 n19_field :: (source: N19_Source, at: int) -> N19_Field #effects(all) {
   if at < 0 || at > source.count { return N19_Field.{error = NC_INVALID}; }
@@ -197,7 +197,7 @@ relays, 34 + 15 + 23 = 72 bytes.
 
 `nip19_decode_checked` checks the whole string before it writes a byte:
 
-<!-- source: coax/lib/nostr/nip19-core.coax decode -->
+<!-- source: vendor/coax/coax/lib/nostr/nip19-core.coax decode -->
 ```jai
 // Decodes one NIP-19 string. `secret` false refuses nsec from its HRP alone,
 // before any byte is decoded or written.
@@ -241,7 +241,7 @@ NIP-21 defines the URI scheme `nostr:`. What follows the scheme is a NIP-19
 string, "except `nsec`". A secret key in a link would be sent to whatever
 handles the link, so this code refuses it:
 
-<!-- source: coax/lib/nostr/nip19-core.coax uri -->
+<!-- source: vendor/coax/coax/lib/nostr/nip19-core.coax uri -->
 ```jai
 // NIP-21: the scheme "nostr:" (in any case) and one NIP-19 string other than
 // nsec, which a URI must never carry.
@@ -270,8 +270,8 @@ refusals.
 
 <!-- source: protocols/nostr/examples/nip19.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip19-core.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -408,7 +408,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/nip19.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/nip19.coax
 ```
 
 The keys are the ones NIP-19 states, and the nprofile's words, bytes and
@@ -628,8 +628,8 @@ RELAYS :: [5] int.[0, 2, 2, 1, 2];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/nip19.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/nip19.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/nip19.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/nip19.coax --root-only
 ```
 
 `coax test` runs 20 checks, including the loaded files' own checks, in
@@ -647,7 +647,7 @@ gives the results on 2026-10-28:
 
 - `coax mutate` killed 511 of 511 mutants in `nip19-core.coax` with the
   Bech32 core loaded.
-- [nostr_bech32.py](../../../coax/tests/nostr_bech32.py) ran vector and native
+- [nostr_bech32.py](../../../vendor/coax/coax/tests/nostr_bech32.py) ran vector and native
   span records through checked and optimized emitted C under clang
   ASan/UBSan, with no sanitizer errors.
 - 10,000 generated NIP-19 entities agreed with `nostr-effect 0.0.13` and
@@ -683,6 +683,6 @@ repeated.
 ## Sources
 
 - [NIP-19](../../../protocols/nostr/nips/official/19.md), also pinned in
-  [coax/tests/vectors/upstream/nips/19.md](../../../coax/tests/vectors/upstream/nips/19.md).
+  [vendor/coax/coax/tests/vectors/upstream/nips/19.md](../../../vendor/coax/coax/tests/vectors/upstream/nips/19.md).
 - [NIP-21](../../../protocols/nostr/nips/official/21.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

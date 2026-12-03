@@ -3,7 +3,7 @@
 // nip59_unwrap_checked, then show what the reader refuses.
 // Run: coax/bin/coax run protocols/nostr/examples/gift-wrap.coax --run-steps 250000000
 // book:begin example
-#load "../../../coax/lib/nostr/nip59.coax";
+#load "@coax/nostr/nip59.coax";
 #import "Basic";
 
 print_hex :: (label: string, bytes: [] u8) {

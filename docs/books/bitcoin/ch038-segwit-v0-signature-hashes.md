@@ -41,13 +41,13 @@ this way, whether the program is native or wrapped in P2SH.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_v0_hashes_vartime(sp)` | the three hashes of a transaction, Core's `PrecomputedTransactionData` |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_v0_hashes_vartime(sp)` | the three hashes of a transaction, Core's `PrecomputedTransactionData` |
 | | `script_v0_select_vartime(sp, pre, hashtype)` | the three a hash type signs |
 | | `script_sighash_v0_from_vartime(sp, pre, code, hashtype, out)` | the hash from them |
 | | `script_sighash_v0_vartime(sp, code, hashtype, out)` | all of it for one signature, as the interpreter calls it |
 | | `script_p2wpkh_code_vartime(program, out)` | the P2WPKH scriptCode |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | a second BIP-143 hash over unsigned transactions, for Nostr chapter 104's signer |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_absorb` | the transaction's fields and piecewise SHA-256 (chapter 34) |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | a second BIP-143 hash over unsigned transactions, for Nostr chapter 104's signer |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_absorb` | the transaction's fields and piecewise SHA-256 (chapter 34) |
 
 `sighash.coax` keeps its own hash because its reader takes unsigned
 transactions of at most 16 inputs into fixed room, for a signer with no
@@ -75,7 +75,7 @@ sequence and every output, serialized as in the transaction. None of them
 depends on the input being signed or on the hash type, so the code
 computes them once:
 
-<!-- source: coax/lib/bitcoin/script.coax bip143 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax bip143 -->
 ```jai
 // The three hashes of BIP-143, Core's PrecomputedTransactionData: the
 // SHA-256d of every input's outpoint, of every input's sequence, and of
@@ -164,7 +164,7 @@ same hash, which is also the scriptCode its signature hashes: BIP-143's
 `0x1976a914{20-byte-pubkey-hash}88ac`. The interpreter builds it with this
 procedure:
 
-<!-- source: coax/lib/bitcoin/script.coax p2wpkh -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax p2wpkh -->
 ```jai
 // The script a P2WPKH program runs, and the scriptCode its signature
 // hashes (BIP-143): DUP HASH160 <program> EQUALVERIFY CHECKSIG, the P2PKH
@@ -296,7 +296,7 @@ The example is
 
 <!-- source: protocols/bitcoin/examples/segwit-sighash.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/script.coax";
+#load "@coax/bitcoin/script.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with witnesses.
@@ -472,7 +472,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/segwit-sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/segwit-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -687,7 +687,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/segwit-sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/segwit-sighash.coax --run-steps 250000000
 ```
 
 `coax test` runs 180 checks, including the loaded files' own checks, in about
@@ -701,17 +701,17 @@ out, and this chapter adds a check of the native P2WPKH example's three
 published hashes and its scriptCode.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/script.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/script.coax --run-steps 250000000
 ```
 
 On 2026-11-03 `coax test` runs 175 checks, all passing.
 
 ### Core in Python, natively and in Wasm
 
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py)
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py)
 transliterates Core's `SignatureHash` for `WITNESS_V0` without sharing
 code with Coax.
-[sighash_examples.py](../../../coax/tests/bitcoin/sighash_examples.py)
+[sighash_examples.py](../../../vendor/coax/coax/tests/bitcoin/sighash_examples.py)
 recomputes the example's output with it: each of the thirteen hashes and
 its three intermediate hashes, taken from the preimage the reference
 hashes, the amount hashes, both signed spends through the reference's
@@ -720,17 +720,17 @@ example copies from BIP-143, and every non-zero intermediate hash it
 prints, appears in the pinned BIP text.
 
 ```shell
-python3 coax/tests/bitcoin/sighash_examples.py v0 protocols/bitcoin/fixtures/segwit-sighash.out
+python3 vendor/coax/coax/tests/bitcoin/sighash_examples.py v0 protocols/bitcoin/fixtures/segwit-sighash.out
 ```
 
 On 2026-11-03 it reports 104 values that agree with the reference.
 
-[script.py](../../../coax/tests/bitcoin/script.py) runs the interpreter's
+[script.py](../../../vendor/coax/coax/tests/bitcoin/script.py) runs the interpreter's
 cases, BIP-143 hashes among them, natively and in Wasm, in checked and
 release builds, against the same reference:
 
 ```shell
-python3 coax/tests/bitcoin/script.py
+python3 vendor/coax/coax/tests/bitcoin/script.py
 ```
 
 On 2026-11-03 it reports 16,178 cases that agree with Python in all four
@@ -771,14 +771,14 @@ Mutation testing was not run for this chapter (owner speed order).
 
 - [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki),
   pinned at
-  [coax/tests/vectors/upstream/bip143/bip-0143.mediawiki](../../../coax/tests/vectors/upstream/bip143/bip-0143.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip143/bip-0143.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip143/bip-0143.mediawiki).
 - Bitcoin Core at revision `ddea9196`: `script/interpreter.cpp`
   (`SignatureHash`, `PrecomputedTransactionData`) and
   `script/interpreter.h`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.cpp).
 - [BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)
   (witness programs) and
   [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)
   (Taproot's hash).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

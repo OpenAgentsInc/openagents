@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/proxy.coax";
+#load "@coax/bitcoin/proxy.coax";
 #import "Basic";
 
 hex :: (b: [] u8) { for x: b { print("%", "0123456789abcdef"[cast(int) (x >> 4)..<cast(int) (x >> 4) + 1]); print("%", "0123456789abcdef"[cast(int) (x & 15)..<cast(int) (x & 15) + 1]); } }

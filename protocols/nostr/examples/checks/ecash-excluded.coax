@@ -5,8 +5,8 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/ecash-excluded.coax
 #load "../ecash-excluded.coax";
-#load "../../../../coax/lib/nostr/nip15.coax";
-#load "../../../../coax/lib/nostr/nipa3.coax";
+#load "@coax/nostr/nip15.coax";
+#load "@coax/nostr/nipa3.coax";
 
 // The rows of protocols/nostr/nips/official/README.md's kind table whose NIP column
 // is 60, 61 or 87, copied by hand on 2026-11-01 (README lines 191-193,

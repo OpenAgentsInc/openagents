@@ -16,9 +16,9 @@
 
 Claude Code is Anthropic's coding agent: a terminal program, `claude`, that
 also runs headless and behind the Claude Agent SDK. Coder already drives it.
-The client in `coax/lib/claude/` speaks the CLI's stream-json protocol
+The client in `vendor/coax/coax/lib/claude/` speaks the CLI's stream-json protocol
 and is checked against Claude Code 2.1.312
-([PARITY.md](../../../coax/lib/claude/PARITY.md)), and the Coder TUI runs
+([PARITY.md](../../../vendor/coax/coax/lib/claude/PARITY.md)), and the Coder TUI runs
 it as the `claude` engine (`coder/tui/coder.coax`).
 
 This chapter reads two sources. The first is `AtlantisPleb/cc`, a private
@@ -152,7 +152,7 @@ travel both ways over stream-json: `initialize`, `interrupt`,
 `can_use_tool`, `set_permission_mode`, `set_model`, `hook_callback`,
 `mcp_message`, `rewind_files`, `stop_task`, `elicitation` and others. These
 are the frames Coder's client classifies and answers
-([PARITY.md](../../../coax/lib/claude/PARITY.md), "Control protocol").
+([PARITY.md](../../../vendor/coax/coax/lib/claude/PARITY.md), "Control protocol").
 
 ## What Coder takes
 
@@ -236,7 +236,7 @@ are the frames Coder's client classifies and answers
   [plugins](https://code.claude.com/docs/en/plugins),
   [headless](https://code.claude.com/docs/en/headless),
   [settings](https://code.claude.com/docs/en/settings).
-- Coder's client: [PARITY.md](../../../coax/lib/claude/PARITY.md); the TUI
+- Coder's client: [PARITY.md](../../../vendor/coax/coax/lib/claude/PARITY.md); the TUI
   engine in `coder/tui/coder.coax` and desktop delegated worker in
   `coder/tui/claudeworker.coax`.
 - Full 25-chapter architecture teardown:

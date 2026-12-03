@@ -13,7 +13,7 @@ from pathlib import Path
 from aggregate import AggregateAudit
 from check import ROOT, metadata_sha
 
-SIGNER = ROOT/'coax/lib/crypto/schnorr_sign.coax'
+SIGNER = ROOT/'vendor/coax/coax/lib/crypto/schnorr_sign.coax'
 PUBLIC_FIELDS = [['SignWork','stage'],['SignWork','challenge'],['SignWork','message'],['SignPrepare','public_key'],
                  ['SignNoncePoint','r'],['SsvWork','stage'],['SsvWork','bound'],['SsvWork','peer'],
                  ['ShaOwned','used'],['ShaOwned','phase'],['ShaOwned','total']]

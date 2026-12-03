@@ -462,7 +462,7 @@ The whole program:
 <!-- source: protocols/nostr/examples/count-events.coax example -->
 ```jai
 #load "../relay/nip45.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -719,7 +719,7 @@ NIP45_REACTIONS :: "[\"COUNT\",\"s\",{\"count\": 2044, \"hll\": \"01ef0705050608
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/count-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/count-events.coax --run-steps 250000000
 ```
 
 The output, in debug and in release:
@@ -946,7 +946,7 @@ U_REGISTERS_SHA256 :: "e36391be961d85e585019ffa4f26d5c765392b80bb7e4d33b81b01891
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/count-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/count-events.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 471 checks, including the loaded units' own
@@ -1011,4 +1011,4 @@ change, and their records were not rerun for this chapter:
   estimate: <https://github.com/nbd-wtf/go-nostr/tree/master/nip45/hyperloglog>
 - P. Flajolet, É. Fusy, O. Gandouet and F. Meunier, "HyperLogLog: the
   analysis of a near-optimal cardinality estimation algorithm", 2007.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

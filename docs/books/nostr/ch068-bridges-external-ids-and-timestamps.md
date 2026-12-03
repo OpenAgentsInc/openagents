@@ -31,16 +31,16 @@ geohashes), and NIP-03 kind 1040 OpenTimestamps attestations.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads and checks an `e` tag (chapter 22) |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (Bitcoin chapter 4) |
-| [base64.coax](../../../coax/lib/nostr/base64.coax) | `base64_decode_checked` | Base64 (Bitcoin chapter 1) |
-| [nip73.coax](../../../coax/lib/nostr/nip73.coax) | `n73_type(s)`, `n73_normalize(raw)` | An identifier's type, and its normal form |
-| [nip73.coax](../../../coax/lib/nostr/nip73.coax) | `n73_tags(e)` | An event's `i` and `k` tags |
-| [nip48.coax](../../../coax/lib/nostr/nip48.coax) | `n48_id_ok(protocol, id)`, `n48_read(e)` | A proxy id's form, and an event's proxy tags |
-| [nip03.coax](../../../coax/lib/nostr/nip03.coax) | `n03_varuint(r)`, `n03_apply(m, op, arg)` | A number in a proof, and one operation on a message |
-| [nip03.coax](../../../coax/lib/nostr/nip03.coax) | `n03_parse(proof)` | An `.ots` file: header, operations replayed, attestations |
-| [nip03.coax](../../../coax/lib/nostr/nip03.coax) | `n03_event(e, buf)` | A kind 1040 event: its `e` tag, its `k` tag and its proof |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads and checks an `e` tag (chapter 22) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (Bitcoin chapter 4) |
+| [base64.coax](../../../vendor/coax/coax/lib/nostr/base64.coax) | `base64_decode_checked` | Base64 (Bitcoin chapter 1) |
+| [nip73.coax](../../../vendor/coax/coax/lib/nostr/nip73.coax) | `n73_type(s)`, `n73_normalize(raw)` | An identifier's type, and its normal form |
+| [nip73.coax](../../../vendor/coax/coax/lib/nostr/nip73.coax) | `n73_tags(e)` | An event's `i` and `k` tags |
+| [nip48.coax](../../../vendor/coax/coax/lib/nostr/nip48.coax) | `n48_id_ok(protocol, id)`, `n48_read(e)` | A proxy id's form, and an event's proxy tags |
+| [nip03.coax](../../../vendor/coax/coax/lib/nostr/nip03.coax) | `n03_varuint(r)`, `n03_apply(m, op, arg)` | A number in a proof, and one operation on a message |
+| [nip03.coax](../../../vendor/coax/coax/lib/nostr/nip03.coax) | `n03_parse(proof)` | An `.ots` file: header, operations replayed, attestations |
+| [nip03.coax](../../../vendor/coax/coax/lib/nostr/nip03.coax) | `n03_event(e, buf)` | A kind 1040 event: its `e` tag, its `k` tag and its proof |
 
 The three library files are new with this chapter. None is an `#authority`
 file: none decides money, admission or policy. Each reads and reports, and
@@ -55,7 +55,7 @@ Each reader returns a record with a status, the tag or byte where it
 refused, and what it read. `N32Text` is chapter 55's decoded string of at
 most 256 bytes.
 
-<!-- source: coax/lib/nostr/nip73.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax record -->
 ```jai
 N73Id :: struct {status:int=N73_SHAPE; type:int; value:N32Text;}   // value: the normal form
 N73Tags :: struct {
@@ -68,7 +68,7 @@ N73Tags :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip48.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip48.coax record -->
 ```jai
 N48Proxy :: struct {
   status:int=N48_EVENT; at:int=-1;   // the refusing tag
@@ -77,7 +77,7 @@ N48Proxy :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip03.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax record -->
 ```jai
 N03Attestation :: struct {
   type:int;                  // N03_BITCOIN, N03_PENDING or N03_UNKNOWN
@@ -114,7 +114,7 @@ relay compares strings. So NIP-73 gives each type one normal form.
 These are the types this chapter reads, with the `i` tag's prefix and the
 `k` tag:
 
-<!-- source: coax/lib/nostr/nip73.coax table -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax table -->
 ```jai
 // The i tag's prefix and the k tag of each type. A web URL has no prefix:
 // its scheme, http or https, says what it is.
@@ -146,7 +146,7 @@ chains, with examples on Ethereum. This repository is Bitcoin-only, so
 any chain but Bitcoin is refused with its own status, `N73_CHAIN`, and
 never read as a type. The type comes from the prefix:
 
-<!-- source: coax/lib/nostr/nip73.coax type -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax type -->
 ```jai
 // The type an identifier's prefix names, or N73_NONE.
 n73_type :: (s:string)->int {
@@ -161,7 +161,7 @@ n73_type :: (s:string)->int {
 `n73_normalize` writes the prefix, then the body in its normal form, and
 refuses a body that has the wrong shape:
 
-<!-- source: coax/lib/nostr/nip73.coax normalize -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax normalize -->
 ```jai
 // An identifier in its type's normal form, or the reason it has none.
 n73_normalize :: (raw:string)->N73Id {
@@ -218,7 +218,7 @@ brings the sum to a multiple of 11; a check digit of 10 is written `X`.
 For `0-8044-2957-X` the nine digits give 199, `199 mod 11 = 1`, and
 `(11 - 1) mod 11 = 10`, so the last character must be `X`:
 
-<!-- source: coax/lib/nostr/nip73.coax isbn -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax isbn -->
 ```jai
 // An ISBN without hyphens, its check digit checked: ISBN-13 digits weighted
 // 1, 3, 1, 3, ... sum to a multiple of 10; ISBN-10 digits weighted 10, 9,
@@ -254,7 +254,7 @@ because a server may treat `/Post` and `/post` as different pages.
 Percent-encoding (`%7E` and `~`) and default ports (`:443`) are not
 normalized.
 
-<!-- source: coax/lib/nostr/nip73.coax web -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax web -->
 ```jai
 // A URL: the scheme and host in lower case, a / for an empty path, and no
 // fragment.
@@ -286,7 +286,7 @@ counts URL hints, the optional second value, and reports in `missing_k`
 the types that have an `i` tag but no `k` tag, since NIP-73 pairs them but
 NIP-84 highlights, for one, carry an `i` tag alone.
 
-<!-- source: coax/lib/nostr/nip73.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/nip73.coax tags -->
 ```jai
 // An event's i and k tags: every i tag in normal form and of a known type,
 // every k tag a known type, and the i types that have no k tag.
@@ -338,7 +338,7 @@ NIP-48 lists four protocols. The id's form depends on the protocol:
 | `rss` | a URL with the item's guid as the fragment | `https://soapbox.pub/rss/feed.xml#https%3A%2F%2Fsoapbox.pub%2Fblog%2Fmostr-fediverse-nostr-bridge` |
 | `web` | an `http` or `https` URL | `https://twitter.com/jack/status/20` |
 
-<!-- source: coax/lib/nostr/nip48.coax id -->
+<!-- source: vendor/coax/coax/lib/nostr/nip48.coax id -->
 ```jai
 // Whether id has the form NIP-48 gives its protocol: an http or https URL
 // with a host for activitypub and web, the same with a fragment (the item's
@@ -369,7 +369,7 @@ interpret as a link. A proxy tag is the signer's claim. It does not prove
 that the source post exists or that it says what the event says, and
 nothing here fetches it.
 
-<!-- source: coax/lib/nostr/nip48.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip48.coax read -->
 ```jai
 // An event's proxy tags: each with an id and a protocol NIP-48 lists, the
 // id in that protocol's form.
@@ -424,7 +424,7 @@ that event's id, which is itself a SHA-256 hash of the event (chapter
 
 An `.ots` file is a header and a tree. The constants:
 
-<!-- source: coax/lib/nostr/nip03.coax format -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax format -->
 ```jai
 // The magic: a zero byte, "OpenTimestamps", two zeros, "Proof", a zero
 // and eight random bytes.
@@ -452,7 +452,7 @@ LEB128: seven bits a byte, low bits first, with the top bit set on every
 byte but the last. 810391 is `0xc5d97`; its seven-bit groups from the
 bottom are `0x17`, `0x3b` and `0x31`, so it is written `97 bb 31`.
 
-<!-- source: coax/lib/nostr/nip03.coax varuint -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax varuint -->
 ```jai
 // An unsigned LEB128 number: seven bits a byte, low bits first, the high
 // bit set on every byte but the last. At most five bytes and 32 bits.
@@ -512,7 +512,7 @@ block's merkle tree. The example's long proof does one level.
 
 `n03_apply` is one step:
 
-<!-- source: coax/lib/nostr/nip03.coax apply -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax apply -->
 ```jai
 // One operation on the message m: sha256, or append or prepend arg. False
 // when the result would be too long.
@@ -537,7 +537,7 @@ n03_apply :: (m:[]N03Msg,op:int,arg:string)->bool {
 message at each open fork, at most eight at once, and reports each
 attestation with the message it reached:
 
-<!-- source: coax/lib/nostr/nip03.coax parse -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax parse -->
 ```jai
 // An .ots file: its header, then every branch of its tree replayed from the
 // digest, each ending at an attestation.
@@ -621,7 +621,7 @@ decodes the content from base64 and parses the proof. Done means: a proof
 that does not start from the `e` tag's id is refused with `N03_DIGEST`,
 and a proof with no Bitcoin attestation with `N03_NO_BITCOIN`.
 
-<!-- source: coax/lib/nostr/nip03.coax event -->
+<!-- source: vendor/coax/coax/lib/nostr/nip03.coax event -->
 ```jai
 // A kind 1040 event: its e tag, its k tag, and its content decoded into buf
 // and parsed. The proof must be about the e tag's event and hold at least
@@ -698,10 +698,10 @@ other refusals use unsigned events and edited proofs.
 
 <!-- source: protocols/nostr/examples/bridges-timestamps.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip73.coax";
-#load "../../../coax/lib/nostr/nip48.coax";
-#load "../../../coax/lib/nostr/nip03.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip73.coax";
+#load "@coax/nostr/nip48.coax";
+#load "@coax/nostr/nip03.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 IDS :: [9] string.["ok", "event", "unknown type", "bad shape", "bad check digit", "not Bitcoin", "not in normal form", "unknown k", "limit"];
@@ -901,7 +901,7 @@ attest_tags :: (id: string, out: [] u8) -> int {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/bridges-timestamps.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/bridges-timestamps.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release
@@ -1099,13 +1099,13 @@ limit, eight open forks against nine, 16 attestations against 17, and the
 kind 1040 event's refusals.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip73.coax
-coax/bin/coax test coax/lib/nostr/nip48.coax
-coax/bin/coax test coax/lib/nostr/nip03.coax
-coax/bin/coax test protocols/nostr/examples/checks/bridges-timestamps.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nip73.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip48.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip03.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip73.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip48.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip03.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/bridges-timestamps.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip73.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip48.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip03.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 208, 205 and 215 checks of the
@@ -1164,4 +1164,4 @@ of the example were not run.
 - The OpenTimestamps format, as `python-opentimestamps` serializes it
   (header magic, LEB128 numbers, operation and attestation tags):
   <https://github.com/opentimestamps/python-opentimestamps>.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

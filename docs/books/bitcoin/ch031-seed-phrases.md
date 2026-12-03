@@ -48,13 +48,13 @@ from a BIP-39 phrase at the path `m/44'/1237'/0'/0/0`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bip39.coax](../../../coax/lib/crypto/bip39.coax) | `bip39_encode_ct(entropy, work, out)` | 16, 20, 24, 28 or 32 bytes to 12, 15, 18, 21 or 24 words |
+| [bip39.coax](../../../vendor/coax/coax/lib/crypto/bip39.coax) | `bip39_encode_ct(entropy, work, out)` | 16, 20, 24, 28 or 32 bytes to 12, 15, 18, 21 or 24 words |
 | | `bip39_decode_ct(phrase, work, out)` | the words back to their entropy, checking each word and the checksum |
 | | `bip39_seed_ct(phrase, passphrase, work, out)` | the 64-byte seed of a checked phrase |
 | | `bip39_word(i)`, `bip39_index(w)` | a word and its index, in variable time, for public data |
 | | `bip39_words`, `bip39_entropy_len`, `bip39_entropy`, `bip39_seed_with`, `bip39_seed` | the older `bool` and `-1` interface that NIP-06, the website log-in and the CLI use; they call the three above |
-| [sha512.coax](../../../coax/lib/crypto/sha512.coax) | `pbkdf2_hmac_sha512(password, salt, rounds, out)` | one 64-byte PBKDF2 block (chapter 7) |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | the checksum's hash (chapter 4) |
+| [sha512.coax](../../../vendor/coax/coax/lib/crypto/sha512.coax) | `pbkdf2_hmac_sha512(password, salt, rounds, out)` | one 64-byte PBKDF2 block (chapter 7) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | the checksum's hash (chapter 4) |
 
 Each of the three `_ct` procedures takes a caller-owned work buffer of
 `BIP39_WORK_BYTES` (1,520) bytes. The secret intermediates live there: the
@@ -65,7 +65,7 @@ after it starts using it, so the caller can register it for erasure
 characters written, or one of seven negative refusals, and writes its
 output only on success:
 
-<!-- source: coax/lib/crypto/bip39.coax codes -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax codes -->
 ```jai
 BIP39_LIST_SHA256 :: "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda";
 BIP39_MAX_PHRASE :: 1024;      // the longest phrase accepted, spaces included
@@ -137,7 +137,7 @@ it is not a strong integrity check.
 The English list comes from BIP-39's repository. This chapter pins the copy
 in trezor/python-mnemonic, the reference implementation that BIP-39 names,
 as
-[coax/tests/vectors/upstream/bip39/english.txt](../../../coax/tests/vectors/upstream/bip39/english.txt).
+[vendor/coax/coax/tests/vectors/upstream/bip39/english.txt](../../../vendor/coax/coax/tests/vectors/upstream/bip39/english.txt).
 Its SHA-256 is `2f5eed53…3b24dbda`. `bip39.coax` holds the same 13,116
 bytes as the string `BIP39_ENGLISH`, and a check hashes the string and
 compares it with that digest. The list has three properties that this
@@ -155,7 +155,7 @@ list packed this way. A library can't raise the compile-time step budget, so
 the table is written out in the source, and a check builds it again from
 the list with `b39_make_table` and compares the two:
 
-<!-- source: coax/lib/crypto/bip39.coax table -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax table -->
 ```jai
 // The list packed for lookup: word k as a u64 whose
 // byte c is its letter c, with zeros after the last letter. Every English
@@ -187,7 +187,7 @@ times each lookup learns roughly where each word is in the list. The
 constant-time lookups read all 2,048 entries for every word and keep the
 match with a mask:
 
-<!-- source: coax/lib/crypto/bip39.coax ct -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax ct -->
 ```jai
 B39_ALL :: CB_MAX64;                               // all ones (bytes.coax)
 // All ones when a == b, else 0, without a branch: x | -x has its top bit
@@ -246,7 +246,7 @@ branch tells an observer where each word ends: the length of every word.
 mask decide which slot keeps it. The running word number and column are
 values computed with masks, never branches:
 
-<!-- source: coax/lib/crypto/bip39.coax split -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax split -->
 ```jai
 // Splits a phrase at its spaces into work's 24 slots, which must be zero.
 // No branch or address depends on the text: every character is offered to
@@ -291,7 +291,7 @@ word's position in the text depends on the lengths of the words before
 it, so each letter is offered to every position, and the one position
 where the mask is all ones takes it:
 
-<!-- source: coax/lib/crypto/bip39.coax join -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax join -->
 ```jai
 // Writes the first count slots into work's text with single spaces between
 // them and returns its length. Where a word goes depends on the lengths of
@@ -352,7 +352,7 @@ particular CPU or compiler.
 appends the hash's first byte (only its top `n / 4` bits are read), reads
 11 bits at a time and looks up each word:
 
-<!-- source: coax/lib/crypto/bip39.coax encode -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax encode -->
 ```jai
 // 16, 20, 24, 28 or 32 bytes of entropy into 12, 15, 18, 21 or 24 words
 // with single spaces. Returns the number of characters written, or
@@ -396,7 +396,7 @@ phrase is 24 words of 8 letters and 23 spaces, 215 characters
 back into bits and compares the checksum. `bip39_decode_ct` calls it and
 copies the entropy out:
 
-<!-- source: coax/lib/crypto/bip39.coax decode -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax decode -->
 ```jai
 // Reads a phrase into work: its words in the slots, and their 11-bit
 // indexes packed into the bits, entropy first and checksum after. Returns
@@ -494,7 +494,7 @@ HMAC. The 2,048 rounds make each guess of a phrase or passphrase cost an
 attacker 2,048 HMAC calls, while a wallet that runs it once barely notices
 the cost.
 
-<!-- source: coax/lib/crypto/bip39.coax seed -->
+<!-- source: vendor/coax/coax/lib/crypto/bip39.coax seed -->
 ```jai
 // The 64-byte seed of a checked phrase and a passphrase:
 // PBKDF2-HMAC-SHA512 of the words joined by single spaces, with the salt
@@ -626,9 +626,9 @@ language in the file, and prints each refusal.
 
 <!-- source: protocols/bitcoin/examples/seed-phrases.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/bip39.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/bip39_vectors.coax";
+#load "@coax/crypto/bip39.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/bip39_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -780,7 +780,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/seed-phrases.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/seed-phrases.coax
 ```
 
 The output:
@@ -965,8 +965,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/seed-phrases.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/seed-phrases.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/seed-phrases.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/seed-phrases.coax --root-only
 ```
 
 `coax test` runs 85 checks, including the loaded files' own checks, in about 100 seconds on 2026-11-02 on a loaded machine. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's own procedures were not mutated for this chapter.
@@ -993,15 +993,15 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/seed-phrases.coax --root-
 - the older interface's answers.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/bip39.coax
-coax/bin/coax mutate coax/lib/crypto/bip39.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/bip39.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/bip39.coax --root-only
 ```
 
 `coax test` runs 75 checks, including those of the SHA-256 and SHA-512 files it loads, in about 30 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 481 mutants: it kills 460, and 21 are marked equivalent in the source, each with its reason, such as a slice one byte longer than the bytes it holds. None survives.
 
 ### Python and OpenSSL, natively and in Wasm
 
-[bip39.py](../../../coax/tests/bitcoin/bip39.py) compiles `bip39.coax` to C in
+[bip39.py](../../../vendor/coax/coax/tests/bitcoin/bip39.py) compiles `bip39.coax` to C in
 checked and release builds and runs the three `_ct` procedures against a
 separate Python implementation that reads the pinned `english.txt` and uses
 `hashlib.sha256` and `hashlib.pbkdf2_hmac`. It shares no code with Coax.
@@ -1024,7 +1024,7 @@ and a sample of the others again, as a second PBKDF2. Then the harness
 builds the same C for wasm32 and runs every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/bip39.py
+python3 vendor/coax/coax/tests/bitcoin/bip39.py
 ```
 
 On 2026-11-02, 1,830 cases agree with Python in native checked and release builds and in Wasm checked and release builds, and OpenSSL agrees on 44 seeds. The run takes about 70 seconds.
@@ -1066,11 +1066,11 @@ On 2026-11-02, 1,830 cases agree with Python in native checked and release build
 
 - [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip39/](../../../coax/tests/vectors/upstream/bip39/bip-0039.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip39/](../../../vendor/coax/coax/tests/vectors/upstream/bip39/bip-0039.mediawiki).
 - trezor/python-mnemonic's `vectors.json` and `english.txt` at revision
   `b57a5ad7`, pinned in
-  [coax/tests/vectors/upstream/bip39/](../../../coax/tests/vectors/upstream/bip39/vectors.json)
-  and listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bip39/](../../../vendor/coax/coax/tests/vectors/upstream/bip39/vectors.json)
+  and listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018) (PBKDF2).
 - [Unicode Standard Annex #15](https://unicode.org/reports/tr15/)
   (normalization forms, NFKD).

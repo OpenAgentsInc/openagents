@@ -242,4 +242,4 @@ engine. See [the shared contract](CONTRACT.md).
 - [website/docs/developer-guide/agent-loop.md](https://github.com/NousResearch/hermes-agent/blob/4d26e0cceaed0a08ede833caec0ec6d6ca77a4b8/website/docs/developer-guide/agent-loop.md)
 - [website/docs/developer-guide/trajectory-format.md](https://github.com/NousResearch/hermes-agent/blob/4d26e0cceaed0a08ede833caec0ec6d6ca77a4b8/website/docs/developer-guide/trajectory-format.md)
 - [website/docs/getting-started/learning-path.md](https://github.com/NousResearch/hermes-agent/blob/4d26e0cceaed0a08ede833caec0ec6d6ca77a4b8/website/docs/getting-started/learning-path.md)
-- [Chapter plan](PLAN.md), Part VII; [DeepSeek Harness notes](../../../psionic/docs/harness.md) for the shape of this survey.
+- [Chapter plan](PLAN.md), Part VII; [DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md) for the shape of this survey.

@@ -75,7 +75,7 @@ not build. Chapters 101 and 102 compose offline examples; their label does
 not claim live Metaverse presence, wallet payment or a migrated hosted agent.
 The [completion route](COMPLETION.md) keeps those exits separate.
 
-The code is under `coax/lib/crypto/`, `coax/lib/nostr/` and `coax/lib/net/`,
+The code is under `vendor/coax/coax/lib/crypto/`, `vendor/coax/coax/lib/nostr/` and `vendor/coax/coax/lib/net/`,
 with checks and dated evidence in `docs/verification/`. The registry claims
 native CPU qualification for all 89 chapters and Wasm qualification for 8;
 81 remain native-only. These are claims about each chapter's stated profile,
@@ -87,7 +87,7 @@ profile, its dependencies and three separate facts: its implemented source
 (`source`), the targets with recorded evidence for its profile
 (`qualified_targets`), and the code outside the book that uses it today
 (`adopted_by`). The status table below, the contents and each chapter's
-status marker must agree with it; `python3 psionic/tests/book.py --book nostr`
+status marker must agree with it; `python3 vendor/psionic/psionic/tests/book.py --book nostr`
 fails when they don't.
 
 `adopted_by` lists reviewed direct consumers of a source component outside
@@ -105,7 +105,7 @@ current registry.
 | `services/api/nostr.c` | Chapter 49's Coax NIP-98 verification through its generated C | Route-specific replay, sessions and account admission; other signers |
 | `coax-libs/project/landing-nostr.coax` | Public event verification, messages, filters, names and beacon checks | Complete relay history or trust in provider declarations |
 | `apps/cli/main.coax`, `relay.coax`, `api.coax` | Identity derivation, event signing, relay and NIP-98 requests | The hosted runner's migration and rollback |
-| `psionic/lib/pylon/run.coax` | NIP-42, signed events, NIP-44 and the Pylon queue | Production key custody and every deployment target |
+| `vendor/psionic/psionic/lib/pylon/run.coax` | NIP-42, signed events, NIP-44 and the Pylon queue | Production key custody and every deployment target |
 | `apps/shared/host/apple/SparkWallet.swift`, `apps/openagents-desktop/Window+Wallet.swift` | Chapter 101's existing wallet rules and desktop Bitcoin Spark + NIP-06 wallet pane | NIP-MV presence, Metaverse zaps and Spark-backed Wallet Connect |
 
 ### What remains
@@ -159,8 +159,8 @@ Write chapters to the
 Commands run from the repository root.
 
 ```shell
-python3 psionic/tests/book.py --book nostr
-python3 psionic/tests/book.py --book nostr --coax coax/bin/coax
+python3 vendor/psionic/psionic/tests/book.py --book nostr
+python3 vendor/psionic/psionic/tests/book.py --book nostr --coax vendor/coax/coax/bin/coax
 ```
 
 The first checks structure: chapter files and headings, the contents, local
@@ -168,7 +168,7 @@ links, status markers, the chapter registry and the example inventory in
 [examples.json](examples.json). The second also runs every example in
 `protocols/nostr/examples/` in debug and release and compares its output and exit
 status. It is the same checker as the Psionic and Metaverse Engine books'; build the
-compiler once with `coax/build.sh`.
+compiler once with `vendor/coax/coax/build.sh`.
 
 Coax listings, equations and short illustrative blocks use `jai` fences;
 commands use `shell`.

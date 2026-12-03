@@ -107,7 +107,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/query-loop.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/query-loop.coax
 ```
 
 ```text
@@ -125,7 +125,7 @@ byte-for-byte across debug and release builds.
 
 - `#authority` unit & mutation checks in
   [`coax-libs/agent/core/query_loop.coax`](../../../coax-libs/agent/core/query_loop.coax)
-  (`coax/bin/coax test coax-libs/agent/core/query_loop.coax --library`).
+  (`vendor/coax/coax/bin/coax test coax-libs/agent/core/query_loop.coax --library`).
 - End-to-end integration test in
   [`coax-libs/agent/core/core.coax`](../../../coax-libs/agent/core/core.coax) and live
   runtime adoption in [`coax-libs/agent/runtime/oa-worker.coax`](../../../coax-libs/agent/runtime/oa-worker.coax).

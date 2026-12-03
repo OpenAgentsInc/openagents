@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/verse-and-wallet.coax --run-steps 250000000
 #load "../verse-and-wallet.coax";
-#load "../../../../coax/tests/nostr/verse_wallet_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/verse_wallet_vectors.coax";
 
 // book:begin check
 // The event ids, the lnurl and the invoice come from

@@ -15,7 +15,7 @@ from pathlib import Path
 import z3
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCE = ROOT / 'coax/lib/crypto/bytes.coax'
+SOURCE = ROOT / 'vendor/coax/coax/lib/crypto/bytes.coax'
 # Exact source lines the models stand for; any change refuses the proof.
 NEEDLES = [
     'cb_load_word :: (data: [] u8, at: int, width: int, big: bool) -> CbU64 {',
@@ -99,7 +99,7 @@ def main():
         checks.append(solve(f'{tag}_control_uninitialized_width3_differs', three_started != three_zero, 'sat'))
         swapped, _ = new_load(b, not big)
         checks.append(solve(f'{tag}_control_swapped_order_differs', swapped != z3.Extract(31, 0, old), 'sat'))
-    report = {'schema': 'coax.load32-proof.v1', 'source': 'coax/lib/crypto/bytes.coax',
+    report = {'schema': 'coax.load32-proof.v1', 'source': 'vendor/coax/coax/lib/crypto/bytes.coax',
               'source_sha256': hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
               'driver_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'z3': z3.get_version_string(), 'needles': NEEDLES, 'checks': checks,

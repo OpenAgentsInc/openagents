@@ -1,5 +1,5 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/mempool.coax";
+#load "@coax/bitcoin/mempool.coax";
 #import "Basic";
 main :: () {
   d: [1] MpDemo; mp_demo_setup(d[..]); w := mp_demo_work(d[..]);

@@ -28,12 +28,12 @@ BIP-173 vector and against BIP-350's reference Python implementation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `b32_scan(input, extended)` | Checks length, characters, case and separator; returns the polymod result as `residue` |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `b32_scan(input, extended)` | Checks length, characters, case and separator; returns the polymod result as `residue` |
 | | `b32_check(input, extended, constant)` | `b32_scan`, then refuses a residue other than `constant` |
 | | `b32_encode`, `b32_decode` | Encode and decode with a given constant |
 | | `bech32m_encode_checked`, `bech32m_decode_checked` | Bech32m only; the `bech32_` procedures stay Bech32 only |
 | | `b32_encode_words(hrp, words, out, constant)` | 5-bit words under the 90-character limit, for the segwit encoder |
-| [segwit.coax](../../../coax/lib/bitcoin/segwit.coax) | `segwit_variant_vartime(text)` | `SW_BECH32`, `SW_BECH32M`, or why the string is neither |
+| [segwit.coax](../../../vendor/coax/coax/lib/bitcoin/segwit.coax) | `segwit_variant_vartime(text)` | `SW_BECH32`, `SW_BECH32M`, or why the string is neither |
 | | `segwit_decode_vartime(text, program_out)` | The network, the witness version and the program of an address |
 | | `segwit_encode_vartime(network, version, program, out)` | The address for a network, a version and a program |
 
@@ -172,7 +172,7 @@ A segwit address is a Bech32 or Bech32m string with these rules:
 
 The networks, the variants and the refusals:
 
-<!-- source: coax/lib/bitcoin/segwit.coax networks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax networks -->
 ```jai
 // The networks and their human-readable parts. Testnet, testnet4 and
 // signet share "tb". Network 0 is unused.
@@ -182,7 +182,7 @@ SW_HRPS :: [4] string.["", "bc", "tb", "bcrt"];
 SW_BECH32 :: 1; SW_BECH32M :: 2;
 ```
 
-<!-- source: coax/lib/bitcoin/segwit.coax refusals -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax refusals -->
 ```jai
 SW_TOO_LONG :: -1;       // over 90 characters
 SW_MIXED_CASE :: -2;     // upper and lower case letters together
@@ -203,7 +203,7 @@ SW_CAPACITY :: -12;      // the output buffer is too small
 
 `segwit_variant_vartime` gives the string's variant, or why it has none:
 
-<!-- source: coax/lib/bitcoin/segwit.coax variant -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax variant -->
 ```jai
 // A scanned string: its variant (SW_BECH32 or SW_BECH32M) or a refusal,
 // and the HRP length and data word count that b32_scan found.
@@ -239,7 +239,7 @@ returns.
 
 ### The rules
 
-<!-- source: coax/lib/bitcoin/segwit.coax rules -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax rules -->
 ```jai
 // The network for an HRP, compared without case, or SW_UNKNOWN_HRP.
 sw_network :: (hrp: string) -> int #effects(all) {
@@ -264,7 +264,7 @@ sw_program_rule :: (version: int, length: int) -> int #effects(all) {
 
 ### Decoding
 
-<!-- source: coax/lib/bitcoin/segwit.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax decode -->
 ```jai
 segwit_decode_vartime :: (text: string, program_out: [] u8) -> Segwit_Address #export_c #effects(all) {
   h := sw_scan(text);
@@ -309,7 +309,7 @@ characters after the HRP, past the separator and the version word.
 
 ### Encoding
 
-<!-- source: coax/lib/bitcoin/segwit.coax encode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/segwit.coax encode -->
 ```jai
 segwit_encode_vartime :: (network: int, version: int, program: [] u8, out: [] u8) -> int #export_c #effects(all) {
   if network < SW_MAINNET || network > SW_REGTEST { return SW_UNKNOWN_HRP; }
@@ -342,8 +342,8 @@ refusal for each code.
 
 <!-- source: protocols/bitcoin/examples/bech32m.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/segwit.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/segwit.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -507,7 +507,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/bech32m.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/bech32m.coax
 ```
 
 The states, checksums and address are the ones worked out by hand above,
@@ -592,8 +592,8 @@ the output with [protocols/bitcoin/fixtures/bech32m.out](../../../protocols/bitc
 The checks are in
 [protocols/bitcoin/examples/checks/bech32m.coax](../../../protocols/bitcoin/examples/checks/bech32m.coax),
 which loads the example and
-[bech32m_vectors.coax](../../../coax/tests/bitcoin/bech32m_vectors.coax).
-[make_bech32m_vectors.py](../../../coax/tests/bitcoin/make_bech32m_vectors.py)
+[bech32m_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/bech32m_vectors.coax).
+[make_bech32m_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_bech32m_vectors.py)
 writes that file by copying strings, scriptPubKeys and reasons from the
 pinned BIP-350 and BIP-173 texts and Bitcoin Core's `key_io_valid.json`
 and `key_io_invalid.json`, after checking each file's SHA-256. The checks:
@@ -726,8 +726,8 @@ and `key_io_invalid.json`, after checking each file's SHA-256. The checks:
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/bech32m.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32m.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/bech32m.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32m.coax --root-only
 ```
 
 `coax test` runs 29 checks, including the loaded files' own checks, in
@@ -753,9 +753,9 @@ re-encoded with the other constant, and `b32_encode_words` at the
 90-character limit. Its existing BIP-173 checks pass unchanged.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/segwit.coax
-coax/bin/coax mutate coax/lib/bitcoin/segwit.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/bech32-core.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/segwit.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/segwit.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/bech32-core.coax --root-only
 ```
 
 On 2026-11-02, root-only mutation kills all 200 mutants in `segwit.coax`
@@ -763,7 +763,7 @@ and all 248 in `bech32-core.coax`, with no survivor.
 
 ### BIP-350's reference implementation, natively and in Wasm
 
-[segwit.py](../../../coax/tests/bitcoin/segwit.py) compiles `segwit.coax` to
+[segwit.py](../../../vendor/coax/coax/tests/bitcoin/segwit.py) compiles `segwit.coax` to
 C in checked and release builds and runs its three exported procedures
 against BIP-350's reference Python implementation, `segwit_addr.py`,
 pinned byte for byte and loaded only after its SHA-256 matches. The
@@ -792,7 +792,7 @@ every case again in Node. On 2026-11-02, all 23,338 cases agree natively
 and in Wasm, in checked and release builds, in about 16 seconds.
 
 ```shell
-python3 coax/tests/bitcoin/segwit.py
+python3 vendor/coax/coax/tests/bitcoin/segwit.py
 ```
 
 ## What this chapter leaves out
@@ -829,15 +829,15 @@ python3 coax/tests/bitcoin/segwit.py
 
 - [BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip350/](../../../coax/tests/vectors/upstream/bip350/bip-0350.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip350/](../../../vendor/coax/coax/tests/vectors/upstream/bip350/bip-0350.mediawiki).
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip173/](../../../coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip173/](../../../vendor/coax/coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
 - BIP-350's reference Python implementation, `ref/python/segwit_addr.py`
   in [sipa/bech32](https://github.com/sipa/bech32), pinned in
-  [coax/tests/vectors/upstream/sipa-bech32/](../../../coax/tests/vectors/upstream/sipa-bech32/segwit_addr.py.txt).
+  [vendor/coax/coax/tests/vectors/upstream/sipa-bech32/](../../../vendor/coax/coax/tests/vectors/upstream/sipa-bech32/segwit_addr.py.txt).
 - Bitcoin Core `key_io_valid.json` and `key_io_invalid.json`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/key_io_valid.json).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/key_io_valid.json).
 - [BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki),
   for the version 0 program lengths, and
   [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),

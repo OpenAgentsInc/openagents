@@ -1,7 +1,7 @@
 // Chapter 97: a per-NIP, per-profile conformance report computed from
 // chapter registry rows and the records that back each claimed target.
 // A claim without a record refuses the whole report.
-#load "../../../coax/lib/nostr/profiles.coax";
+#load "@coax/nostr/profiles.coax";
 #import "Basic";
 
 // book:begin registry

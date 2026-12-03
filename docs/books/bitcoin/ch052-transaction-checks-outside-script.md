@@ -40,19 +40,19 @@ passes.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [txcheck.coax](../../../coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | Core's `CheckTransaction` |
+| [txcheck.coax](../../../vendor/coax/coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | Core's `CheckTransaction` |
 | | `txc_null_vartime`, `txc_same_vartime` | `COutPoint::IsNull` and equality |
 | | `TxcCoin`, `txcheck_inputs_vartime` | Core's `Coin` and `CheckTxInputs` |
 | | `txcheck_final_vartime` | the lock-time rule of `ContextualCheckBlock` |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_coinbase_vartime` | chapter 34's reader and `IsCoinBase` |
-| [fees.coax](../../../coax/lib/bitcoin/fees.coax) | `FEE_MAX_MONEY`, `fee_vartime` | chapter 40's `MAX_MONEY` and fee |
-| [locktime.coax](../../../coax/lib/bitcoin/locktime.coax) | `locktime_final_vartime` | chapter 39's `IsFinalTx` |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_read_vartime`, `tx_coinbase_vartime` | chapter 34's reader and `IsCoinBase` |
+| [fees.coax](../../../vendor/coax/coax/lib/bitcoin/fees.coax) | `FEE_MAX_MONEY`, `fee_vartime` | chapter 40's `MAX_MONEY` and fee |
+| [locktime.coax](../../../vendor/coax/coax/lib/bitcoin/locktime.coax) | `locktime_final_vartime` | chapter 39's `IsFinalTx` |
 
 ## Result codes
 
 Each code is one of Core's reject reasons:
 
-<!-- source: coax/lib/bitcoin/txcheck.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax codes -->
 ```jai
 // Result codes, with Core's reject reason.
 TXC_OK :: 0;
@@ -92,7 +92,7 @@ bitcoin, 2,100,000,000,000,000 satoshis. It is not the supply: it is a
 bound that no amount, and no sum of amounts, may pass. Chapter 40 defined
 it; this chapter adds the range test Core calls `MoneyRange`:
 
-<!-- source: coax/lib/bitcoin/txcheck.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax limits -->
 ```jai
 TXC_COINBASE_MATURITY :: 100;   // consensus.h COINBASE_MATURITY
 TXC_CB_MIN :: 2;                // a coinbase scriptSig's bounds in CheckTransaction
@@ -108,7 +108,7 @@ An input names the coin it spends by an outpoint: a transaction ID and an
 output index, 36 bytes. A coinbase spends nothing, so its single input
 has the null outpoint: 32 zero bytes and index `0xffffffff`.
 
-<!-- source: coax/lib/bitcoin/txcheck.coax outpoints -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax outpoints -->
 ```jai
 // An outpoint is 36 bytes: the txid, then the output index. It is null
 // when the txid is zero and the index is 0xffffffff.
@@ -126,7 +126,7 @@ txc_same_vartime :: (b: [] u8, x: int, y: int) -> bool #export_c #effects(all) {
 
 `txcheck_vartime` applies Core's rules in Core's order:
 
-<!-- source: coax/lib/bitcoin/txcheck.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax check -->
 ```jai
 // Core's CheckTransaction, its rules in its order, on a transaction read
 // by tx_read_vartime. The size is the stripped size: the witness is not
@@ -213,7 +213,7 @@ the coins it spends. The UTXO set (chapter 56) holds each coin's value, the
 height of the block that created it, and whether it came from a coinbase.
 `TxcCoin` holds the same:
 
-<!-- source: coax/lib/bitcoin/txcheck.coax inputs -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax inputs -->
 ```jai
 // The coin an input spends, as the UTXO set holds it (chapter 56): found
 // is false when it is missing or spent.
@@ -271,7 +271,7 @@ block's own time, which the miner chooses. From CSV's height (BIP-113), it
 is compared with the median time past of the 11 blocks before (chapter
 51), which no single miner controls:
 
-<!-- source: coax/lib/bitcoin/txcheck.coax final -->
+<!-- source: vendor/coax/coax/lib/bitcoin/txcheck.coax final -->
 ```jai
 // ContextualCheckBlock's lock-time rule: every transaction of a block at
 // height must be final. Before CSV, IsFinalTx compares time lock times
@@ -317,7 +317,7 @@ rule on both sides of CSV's height.
 
 <!-- source: protocols/bitcoin/examples/tx-checks.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/txcheck.coax";
+#load "@coax/bitcoin/txcheck.coax";
 #import "Basic";
 
 reason :: (code: int) -> string { return TXC_REASONS[code]; }
@@ -478,7 +478,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/tx-checks.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/tx-checks.coax
 ```
 
 `coax test` runs 297 checks, including the loaded files' own checks, in
@@ -496,7 +496,7 @@ sides of CSV's height, and the outpoint helpers on null and equal
 outpoints.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/txcheck.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/txcheck.coax
 ```
 
 `coax test` runs 293 checks, including those of the files it loads, in
@@ -505,7 +505,7 @@ chapters' own checks. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[txcheck.py](../../../coax/tests/bitcoin/txcheck.py) reads the reject
+[txcheck.py](../../../vendor/coax/coax/tests/bitcoin/txcheck.py) reads the reject
 reasons of `CheckTransaction` and `CheckTxInputs` from the pinned
 `consensus/tx_check.cpp` and `consensus/tx_verify.cpp` in their order,
 checks the rules' text, and reads `COINBASE_MATURITY`,
@@ -513,13 +513,13 @@ checks the rules' text, and reads `COINBASE_MATURITY`,
 height. It checks that `txcheck.coax`'s codes, reasons and constants are
 Core's, then runs transliterations of `CheckTransaction`, `CheckTxInputs`
 and `IsFinalTx` with chapter 34's reader,
-[tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py), and writes
+[tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py), and writes
 the transcript the example must print.
-[make_txcheck_vectors.py](../../../coax/tests/bitcoin/make_txcheck_vectors.py)
+[make_txcheck_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_txcheck_vectors.py)
 writes the vectors file from Core's two JSON files.
 
 ```shell
-python3 -I coax/tests/bitcoin/txcheck.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/txcheck.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 35 lines agree with Python, and the example's
@@ -565,11 +565,11 @@ output in native debug and release builds equals them. Wasm was not run.
   `IsFinalTx`), `consensus/amount.h`, `consensus/consensus.h`,
   `validation.cpp` (`ContextualCheckBlock`), `test/transaction_tests.cpp`
   and `test/data/tx_valid.json` and `tx_invalid.json`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/tx_check.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/tx_check.cpp).
 - [BIP-113](https://github.com/bitcoin/bips/blob/master/bip-0113.mediawiki)
   (median time past as the lock-time cutoff) and
   [BIP-68](https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki)
   (relative lock times).
 - CVE-2010-5139 and CVE-2018-17144, as Core's comments in `tx_check.cpp`
   name them.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

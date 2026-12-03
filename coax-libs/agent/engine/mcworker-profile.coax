@@ -14,10 +14,10 @@
 //   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json
 #import "Basic";
 #load "mcworker-wire.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 MP_FILE :: 524288;
 MP_LINE :: 16384;

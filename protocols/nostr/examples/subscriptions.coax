@@ -2,8 +2,8 @@
 // hashes at compile time in about 90,000 steps, near the default 100,000.
 #run_steps 1000000;
 // book:begin setup
-#load "../../../coax/lib/nostr/relay_read.coax";
-#load "../../../coax/lib/nostr/fixtures/coax_relay.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/nostr/fixtures/coax_relay.coax";
 #import "Basic";
 
 sx_input_name :: (d: int) -> string {

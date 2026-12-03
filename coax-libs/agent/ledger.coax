@@ -21,9 +21,9 @@
 //   d := gy_write_decision(GyDecision.{...}, out[..]);
 
 #import_proto "../../protocols/proto/descriptors/golemancy.pb" as GY;
-#load "../../coax/lib/proto/json.coax";
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/proto/json.coax";
+#load "@coax/json/json.coax";
+#load "@coax/sys/fs.coax";
 #load "tier.coax";
 
 GY_AI_CALL :: "openagents.ai-call.v1";

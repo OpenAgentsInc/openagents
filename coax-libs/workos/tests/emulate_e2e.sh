@@ -48,4 +48,4 @@ if [[ "$ready" != 1 ]]; then
 fi
 
 cd "$repo"
-coax/web/tool.sh coax-libs/workos/tests/emulate_e2e.coax "$base" "$(date +%s)"
+vendor/coax/coax/web/tool.sh coax-libs/workos/tests/emulate_e2e.coax "$base" "$(date +%s)"

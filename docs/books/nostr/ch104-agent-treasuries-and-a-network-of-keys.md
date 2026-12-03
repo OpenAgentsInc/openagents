@@ -75,19 +75,19 @@ checked, for the `tr` wallets that come next.
 
 | File | What |
 | --- | --- |
-| [coax/lib/nostr/nipkeys.coax](../../../coax/lib/nostr/nipkeys.coax) | NIP-KEYS: the checksum, the readers, xpub decoding and public derivation, admission, scripts, the PSBT reader and the signer's checks. `#authority` |
-| [coax/lib/nostr/nipkeys_possess.coax](../../../coax/lib/nostr/nipkeys_possess.coax) | Possession proofs, the rules: the message, the challenge, which answer counts, and admission with the answers. `#authority` |
-| [coax/lib/nostr/nipkeys_proof.coax](../../../coax/lib/nostr/nipkeys_proof.coax) | Possession proofs verified: the rules joined to BIP-322's verifier, with no decisions of its own |
-| [coax/lib/bitcoin/bip322.coax](../../../coax/lib/bitcoin/bip322.coax) | BIP-322 (Bitcoin chapter 96): the verifier possession proofs go through, and the signer a key agent makes one with. `#authority` |
-| [coax/lib/nostr/nipkeys_sign.coax](../../../coax/lib/nostr/nipkeys_sign.coax) | The key agent's signatures, its PSBT, and the coordinator's transaction. `#authority` |
-| [coax/lib/crypto/ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | ECDSA: RFC 6979, low-S, DER. `#authority` |
-| [coax/lib/bitcoin/sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | The transaction reader, the BIP-143 and BIP-341 digests, the Taproot key path. `#authority` |
-| [coax/tests/nostr/keys_fixtures.coax](../../../coax/tests/nostr/keys_fixtures.coax) | The treasury's records, written by an independent Python reference |
-| [coax/tests/nostr/keys_sign_fixtures.coax](../../../coax/tests/nostr/keys_sign_fixtures.coax) | The treasury's signed spend, written by [keys_sign_reference.py](../../../coax/tests/nostr/keys_sign_reference.py) |
-| [coax/tests/bitcoin/sighash_vectors.coax](../../../coax/tests/bitcoin/sighash_vectors.coax) | BIP-143's examples and BIP-341's wallet vectors, copied by [make_sighash_vectors.py](../../../coax/tests/bitcoin/make_sighash_vectors.py) |
-| [coax/lib/nostr/nipkeys_carry.coax](../../../coax/lib/nostr/nipkeys_carry.coax) | KEYS records sealed into, and opened from, 3188 private artifacts. `#authority` |
+| [vendor/coax/coax/lib/nostr/nipkeys.coax](../../../vendor/coax/coax/lib/nostr/nipkeys.coax) | NIP-KEYS: the checksum, the readers, xpub decoding and public derivation, admission, scripts, the PSBT reader and the signer's checks. `#authority` |
+| [vendor/coax/coax/lib/nostr/nipkeys_possess.coax](../../../vendor/coax/coax/lib/nostr/nipkeys_possess.coax) | Possession proofs, the rules: the message, the challenge, which answer counts, and admission with the answers. `#authority` |
+| [vendor/coax/coax/lib/nostr/nipkeys_proof.coax](../../../vendor/coax/coax/lib/nostr/nipkeys_proof.coax) | Possession proofs verified: the rules joined to BIP-322's verifier, with no decisions of its own |
+| [vendor/coax/coax/lib/bitcoin/bip322.coax](../../../vendor/coax/coax/lib/bitcoin/bip322.coax) | BIP-322 (Bitcoin chapter 96): the verifier possession proofs go through, and the signer a key agent makes one with. `#authority` |
+| [vendor/coax/coax/lib/nostr/nipkeys_sign.coax](../../../vendor/coax/coax/lib/nostr/nipkeys_sign.coax) | The key agent's signatures, its PSBT, and the coordinator's transaction. `#authority` |
+| [vendor/coax/coax/lib/crypto/ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | ECDSA: RFC 6979, low-S, DER. `#authority` |
+| [vendor/coax/coax/lib/bitcoin/sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | The transaction reader, the BIP-143 and BIP-341 digests, the Taproot key path. `#authority` |
+| [vendor/coax/coax/tests/nostr/keys_fixtures.coax](../../../vendor/coax/coax/tests/nostr/keys_fixtures.coax) | The treasury's records, written by an independent Python reference |
+| [vendor/coax/coax/tests/nostr/keys_sign_fixtures.coax](../../../vendor/coax/coax/tests/nostr/keys_sign_fixtures.coax) | The treasury's signed spend, written by [keys_sign_reference.py](../../../vendor/coax/coax/tests/nostr/keys_sign_reference.py) |
+| [vendor/coax/coax/tests/bitcoin/sighash_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/sighash_vectors.coax) | BIP-143's examples and BIP-341's wallet vectors, copied by [make_sighash_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_sighash_vectors.py) |
+| [vendor/coax/coax/lib/nostr/nipkeys_carry.coax](../../../vendor/coax/coax/lib/nostr/nipkeys_carry.coax) | KEYS records sealed into, and opened from, 3188 private artifacts. `#authority` |
 | [protocols/nostr/tools/treasury.coax](../../../protocols/nostr/tools/treasury.coax) | The key agent and the coordinator as a command-line tool over a relay |
-| [coax/tests/nostr/treasury_regtest.py](../../../coax/tests/nostr/treasury_regtest.py) | The network run against Bitcoin Core, in regtest or on a private signet, and the public signet path through Esplora |
+| [vendor/coax/coax/tests/nostr/treasury_regtest.py](../../../vendor/coax/coax/tests/nostr/treasury_regtest.py) | The network run against Bitcoin Core, in regtest or on a private signet, and the public signet path through Esplora |
 | [protocols/nostr/examples/agent-treasury.coax](../../../protocols/nostr/examples/agent-treasury.coax) | The example |
 | [protocols/nostr/examples/checks/agent-treasury.coax](../../../protocols/nostr/examples/checks/agent-treasury.coax) | Its independent checks |
 
@@ -123,7 +123,7 @@ BCH code over the descriptor's characters: each character's position in a
 95-character input set gives a 5-bit symbol (`pos & 31`), and every three
 characters also contribute a group symbol from their high bits (`pos >> 5`).
 
-<!-- source: coax/lib/nostr/nipkeys.coax checksum -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax checksum -->
 ```jai
 KY_INPUT :: "0123456789()[],'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#\"\\ ";
 KY_CHECK :: "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -156,7 +156,7 @@ the `paths` and the enrollments, in enrollment order, each key as the
 enrollment's `[fingerprint/path]xpub` followed by `/<0;1>/*` (receive and
 change):
 
-<!-- source: coax/lib/nostr/nipkeys.coax descriptor -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax descriptor -->
 ```jai
 // The descriptor the paths and enrollments describe, with its checksum,
 // into out; its length, or -1. One path: wsh(sortedmulti(...)). A primary
@@ -216,7 +216,7 @@ A wallet path is `{name, threshold, keys, timelock}`, the keys being
 enrollment ArtifactRefs and the timelock `null`, `{older: blocks}` or
 `{after: height}`:
 
-<!-- source: coax/lib/nostr/nipkeys.coax path -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax path -->
 ```jai
 // One spending path: name, threshold, keys (enrollment ArtifactRefs) and
 // timelock (null, {older: blocks} or {after: height}).
@@ -251,7 +251,7 @@ predecessor), the network (`mainnet`, `testnet4` or `signet`), the
 checksum, one to eight paths with distinct names, and exactly one path with
 no timelock: the primary path.
 
-<!-- source: coax/lib/nostr/nipkeys.coax wallet -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax wallet -->
 ```jai
 ky_wallet_read :: (content:string)->KyWallet #effects(all) {
   w:=[1]KyWallet.[KyWallet.{}];names:=KY_WALLET_FIELDS;
@@ -313,7 +313,7 @@ breaks the wallet. The `possession` field is a BIP-322 signature. The
 reader keeps it, and admission verifies it
 ([Possession](#possession-proving-the-key-is-held)).
 
-<!-- source: coax/lib/nostr/nipkeys.coax enrollment -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax enrollment -->
 ```jai
 ky_enrollment_read :: (signer:string,content:string)->KyEnrollment #effects(all) {
   e:KyEnrollment;cls:string;att:=false;names:=KY_ENR_FIELDS;
@@ -366,7 +366,7 @@ is every rule except the possession proofs, which need the wallet's keys
 derived first and come in
 [Possession](#possession-proving-the-key-is-held):
 
-<!-- source: coax/lib/nostr/nipkeys.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax admit -->
 ```jai
 // Admission of one wallet revision at now (unix seconds) and height (the
 // chain tip). e and ind are the enrollments in the wallet's order and each
@@ -424,7 +424,7 @@ ky_admit :: (w:KyWallet,e:[]KyEnrollment,ind:[]KyIndependence,sov:bool,min_lock:
    from a primary quorum of the previous revision (`ky_successor`). The POL
    approvals themselves are verified by the caller.
 
-<!-- source: coax/lib/nostr/nipkeys.coax compose -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax compose -->
 ```jai
 ky_operator :: (w:KyWallet,e:[]KyEnrollment,ind:[]KyIndependence,i:int)->string #effects(all) {
   if e[i].agent!=w.holder {return ind[i].op;}
@@ -489,7 +489,7 @@ chain code `I_R`. The code computes `I_L·G + K` as one variable-time sum,
 since nothing here is secret. It reads and writes the 33-byte key with
 [Bitcoin chapter 17](../bitcoin/ch017-point-encodings-compressed-uncompressed-and-x-only.md)'s codec:
 
-<!-- source: coax/lib/nostr/nipkeys.coax xpub -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax xpub -->
 ```jai
 // A base58check extended public key: 78 bytes, version, depth, parent
 // fingerprint, child number, chain code and a compressed public key.
@@ -532,7 +532,7 @@ The witness script of `sortedmulti(2, A, B, C)` at an index is
 `OP_2 <33-byte keys in byte order> OP_3 OP_CHECKMULTISIG`, and the P2WSH
 scriptPubKey is `0x00 0x20` followed by the script's SHA-256:
 
-<!-- source: coax/lib/nostr/nipkeys.coax scripts -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax scripts -->
 ```jai
 // The P2WSH scriptPubKey of a one-path wallet at one index, from each
 // key's branch key (account/0 for receive, account/1 for change):
@@ -594,7 +594,7 @@ implementation enrolls a key:
   and the signature is BIP-322's simple form: `smp` and the Base64 of the
   witness stack, a signature and the public key.
 
-<!-- source: coax/lib/nostr/nipkeys_possess.coax message -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_possess.coax message -->
 ```jai
 // What the key signs: "sha256:" and the hex SHA-256 of the canonical JSON
 // {"agent":A,"wallet":W,"xpub":X}, written into out (at least
@@ -613,7 +613,7 @@ ky_possession_message :: (e:KyEnrollment,out:[]u8)->string #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipkeys_possess.coax script -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_possess.coax script -->
 ```jai
 // The challenge: the P2WPKH scriptPubKey of the key at the enrollment's
 // xpub/0/0, the wallet's first receive derivation for this key. n is 0
@@ -636,7 +636,7 @@ the `tb1` form on signet. Only `valid` counts. BIP-322 also has an
 `inconclusive` answer, for scripts a verifier can't judge, and here that
 is a refusal.
 
-<!-- source: coax/lib/nostr/nipkeys_possess.coax address -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_possess.coax address -->
 ```jai
 // The challenge as the address chapter 96's signer and verifier take: the
 // script's mainnet form (42 characters, bc1q...), whatever the wallet's
@@ -649,7 +649,7 @@ ky_possession_address :: (e:KyEnrollment,out:[]u8)->string #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipkeys_possess.coax holds -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_possess.coax holds -->
 ```jai
 // Does BIP-322's answer for an enrollment's possession field prove its
 // key? Only "valid" does, and only for a challenge and a message that
@@ -663,7 +663,7 @@ The rules above are in `nipkeys_possess.coax`, which is `#authority` and
 doesn't run BIP-322. `nipkeys_proof.coax` joins them to the verifier and
 decides nothing itself:
 
-<!-- source: coax/lib/nostr/nipkeys_proof.coax possession -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_proof.coax possession -->
 ```jai
 // Does the enrollment's possession field prove its key? Chapter 96's
 // verification of the field as a signature of the message under the
@@ -682,7 +682,7 @@ all of it holds. A bad proof refuses as `possession`. `ky_admit_proofs`
 holds that rule: one answer for each of the wallet's enrollments, all of
 them yes.
 
-<!-- source: coax/lib/nostr/nipkeys_possess.coax admit_proofs -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_possess.coax admit_proofs -->
 ```jai
 // How many proofs ky_admit's result asks for: none after a refusal, else
 // one for each enrollment. More enrollments than a wallet has keys get
@@ -706,7 +706,7 @@ ky_admit_proofs :: (a:KyAdmit,w:KyWallet,proven:[]bool)->KyAdmit #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipkeys_proof.coax admit_proven -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_proof.coax admit_proven -->
 ```jai
 // NIP-KEYS admission, whole: every rule of ky_admit, then every
 // enrollment's possession proof. ky_admit_proofs judges the answers.
@@ -770,7 +770,7 @@ which doesn't hash to keyco's challenge. Both are in the example.
 A signing request states every output (`address`, `amount_sat`, `change`),
 the fee and a nonce, and names the wallet revision and the PSBT by digest:
 
-<!-- source: coax/lib/nostr/nipkeys.coax request -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax request -->
 ```jai
 ky_request_read :: (content:string)->KyRequest #effects(all) {
   r:=[1]KyRequest.[KyRequest.{}];names:=KY_REQ_FIELDS;
@@ -814,7 +814,7 @@ requires every scriptSig empty, and requires a witness UTXO for every input,
 which is what lets the fee be computed. PSBT v2 (global version 2) refuses
 as `not_built`:
 
-<!-- source: coax/lib/nostr/nipkeys.coax psbt -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax psbt -->
 ```jai
 ky_psbt_read :: (b:[]u8)->KyPsbt #effects(all) {
   r:=[1]KyPsbt.[KyPsbt.{}];bad:=KyPsbt.{code=KyCode.psbt};
@@ -854,7 +854,7 @@ ky_psbt_read :: (b:[]u8)->KyPsbt #effects(all) {
 
 The signer never trusts `outputs` or `fee_sat`:
 
-<!-- source: coax/lib/nostr/nipkeys.coax sign -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax sign -->
 ```jai
 // The signer's checks before it signs one request. wallet_digest is the
 // admitted wallet revision's digest, all its scripts (ky_scripts, derived
@@ -914,7 +914,7 @@ refuses with `outputs`.
 
 ### Idempotency
 
-<!-- source: coax/lib/nostr/nipkeys.coax ledger -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys.coax ledger -->
 ```jai
 // (agent, requester, nonce) with the request digest. A new triple is
 // recorded with its outcome before any partial signature leaves; an exact
@@ -943,7 +943,7 @@ retained outcome; the same nonce with different bytes refuses.
 
 The ledger keeps its own copy of each agent, requester and nonce in a
 `Kept(8)`, the standard library's owned text of up to 64 bytes
-([`coax/lib/kept.coax`](../../../coax/lib/kept.coax)). A string argument only
+([`vendor/coax/coax/lib/kept.coax`](../../../vendor/coax/coax/lib/kept.coax)). A string argument only
 borrows the caller's bytes. A signer that reads each request into one buffer
 would otherwise find its retained nonce rewritten by the next request: the
 next request would refuse as `nonce`, and the old nonce, no longer on file,
@@ -972,8 +972,8 @@ segwit version 0 spend: its signature is ECDSA over the BIP-143 digest.
 A `tr` key-path input is a version 1 spend: a BIP-340 Schnorr signature
 over the BIP-341 digest, by a key tweaked with the output's script tree.
 The generic Bitcoin code is in two files: the signer in
-`coax/lib/crypto/ecdsa_sign.coax` and the digests, the transaction reader
-and the Taproot key path in `coax/lib/bitcoin/sighash.coax`. Both are
+`vendor/coax/coax/lib/crypto/ecdsa_sign.coax` and the digests, the transaction reader
+and the Taproot key path in `vendor/coax/coax/lib/bitcoin/sighash.coax`. Both are
 `#authority`.
 
 ### ECDSA with a deterministic nonce
@@ -988,7 +988,7 @@ V = HMAC_K(V) is a candidate, kept when it lies in [1, *n*−1].
 [Bitcoin chapter 20](../bitcoin/ch020-sign-with-ecdsa.md) teaches
 this signer in full, with its vectors and its secret-flow probe.
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax rfc6979 -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax rfc6979 -->
 ```jai
 // RFC 6979 section 3.2 for SHA-256 and secp256k1's 256-bit order: the
 // first two candidates for key and hash, into w.first and w.second.
@@ -1022,7 +1022,7 @@ refuses instead of looping. *k*G is the comb from Bitcoin chapter 16 (`sp_base`)
 the inverse is a fixed power of *k* (Bitcoin chapter 14), and BIP-146's low-S rule
 replaces *s* by *n* − *s* with a mask when 2*s* ≥ *n*:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax ecdsa -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax ecdsa -->
 ```jai
 // The signature of a 32-byte message hash under a 32-byte key, with RFC
 // 6979's nonce (with data as extra data when it isn't empty), into out:
@@ -1079,7 +1079,7 @@ The input's own outpoint, script code, amount and sequence follow. Signing
 the amount is what lets a hardware signer, or a key agent, trust the fee
 it computed: a lie about an input's value changes the digest.
 
-<!-- source: coax/lib/bitcoin/sighash.coax bip143 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sighash.coax bip143 -->
 ```jai
 // The BIP-143 signature hash of input index, spending amount satoshis
 // under script code (for P2WSH the witness script, for P2WPKH the P2PKH
@@ -1136,7 +1136,7 @@ with Bitcoin chapter 24's `schnorr_sign_step`. The digest is a tagged hash over
 the transaction's parts, and unlike BIP-143 it commits to every input's
 amount and scriptPubKey, so a signer can't be lied to about any of them.
 
-<!-- source: coax/lib/bitcoin/sighash.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sighash.coax tweak -->
 ```jai
 // The internal key P = dG (public, into w.internal), then the tweak hash
 // TapTweak(P || merkle) into th.
@@ -1172,7 +1172,7 @@ each branch key once) must hash to the input's program, and
 the child key comes from BIP-32 private derivation on the comb
 (`ky_child_priv`):
 
-<!-- source: coax/lib/nostr/nipkeys_sign.coax ky_sign -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_sign.coax ky_sign -->
 ```jai
 // One key agent's answer to one request: the checks (ky_sign_check), the
 // account key against its enrollment me, the outcome recorded in the
@@ -1211,7 +1211,7 @@ signatures for the PSBT (matched by its digest) and writes each input's
 witness: an empty item (CHECKMULTISIG pops one extra), the signatures in
 the witness script's key order, then the witness script:
 
-<!-- source: coax/lib/nostr/nipkeys_sign.coax combine -->
+<!-- source: vendor/coax/coax/lib/nostr/nipkeys_sign.coax combine -->
 ```jai
 // The coordinator: the final transaction from the signers' results for
 // this PSBT (matched by digest), with the wallet's scripts and witness
@@ -1282,7 +1282,7 @@ signature per input, and a rebuild from the original PSBT that must give the
 same bytes, so a signer can't change anything but its own signatures. Then
 `ky_combine` builds the transaction.
 
-[treasury_regtest.py](../../../coax/tests/nostr/treasury_regtest.py) runs it
+[treasury_regtest.py](../../../vendor/coax/coax/tests/nostr/treasury_regtest.py) runs it
 against Bitcoin Core 32.1 in regtest, on 127.0.0.1:
 
 ```text
@@ -1637,10 +1637,10 @@ combine into the 675-byte transaction Python built; alice alone can't.
 
 ### Checks in the library
 
-`coax/lib/nostr/nipkeys.coax` is `#authority`: every procedure is exercised
+`vendor/coax/coax/lib/nostr/nipkeys.coax` is `#authority`: every procedure is exercised
 by a `#test`, and `coax mutate --root-only` must leave no survivors. Eight
 shards hit the 14-minute limit, so the run is split 40 ways
-(`coax mutate coax/lib/nostr/nipkeys.coax --root-only --shard I/40`), each
+(`coax mutate vendor/coax/coax/lib/nostr/nipkeys.coax --root-only --shard I/40`), each
 shard about a minute with `--jobs 8`. On 2026-11-01 the first pass over all
 40 shards, on the file as this chapter first shipped, left 179 of 2054
 mutants alive. They were killed with sharper checks or by removing the code
@@ -1675,7 +1675,7 @@ equivalent. `nipkeys_sign.coax` (525 checks) and `nipkeys_carry.coax`
 (456 checks) were not edited and pass with the new fixtures; their
 mutation runs were not repeated.
 
-`coax/lib/nostr/nipkeys_possess.coax` holds the possession rules and is
+`vendor/coax/coax/lib/nostr/nipkeys_possess.coax` holds the possession rules and is
 `#authority`. It passed 394 checks (its own five and `nipkeys.coax`'s), and
 on 2026-11-12 six root-only shards merged to 84 mutants, 84 killed, 0
 survived, none marked equivalent. The pass before left 6 of 81 alive, each
@@ -1690,7 +1690,7 @@ and at both buffer boundaries, the script against Python's key, the address
 against Python's bech32, BIP-322's three answers, and admission with one
 answer missing, one too many, and each one false.
 
-`coax/lib/nostr/nipkeys_proof.coax` joins those rules to BIP-322's verifier
+`vendor/coax/coax/lib/nostr/nipkeys_proof.coax` joins those rules to BIP-322's verifier
 and is not `#authority`: it has no rule of its own, and a mutation run that
 loads `bip322.coax` did not finish a sixth of its mutants in 15 minutes
 here (Bitcoin chapter 96 records that `bip322.coax` itself has had no
@@ -1700,12 +1700,12 @@ proof, another agent's name, one changed character, and the whole
 admission.
 
 The signing files are `#authority` too. On 2026-11-01 root-only mutation
-left zero survivors in `coax/lib/crypto/ecdsa_sign.coax` (224 mutants,
+left zero survivors in `vendor/coax/coax/lib/crypto/ecdsa_sign.coax` (224 mutants,
 153 checks; rerun after the shared test helpers changed, 224 of 224
-again, in 2 shards) and `coax/lib/bitcoin/sighash.coax` (406 mutants, 287
-checks). `coax/lib/nostr/nipkeys_sign.coax` (331 mutants, 415 checks with
+again, in 2 shards) and `vendor/coax/coax/lib/bitcoin/sighash.coax` (406 mutants, 287
+checks). `vendor/coax/coax/lib/nostr/nipkeys_sign.coax` (331 mutants, 415 checks with
 nipkeys.coax's) ran in 8 shards
-(`coax mutate coax/lib/nostr/nipkeys_sign.coax --root-only --run-steps 250000000 --shard I/8 --jobs 4`,
+(`coax mutate vendor/coax/coax/lib/nostr/nipkeys_sign.coax --root-only --run-steps 250000000 --shard I/8 --jobs 4`,
 11 to 12 minutes each on a loaded machine) and its merged records report
 331 mutants, 331 killed, 0 survived. Getting there took three changes to
 how the checks run, none weaker. The file allocates strings, so every
@@ -1757,7 +1757,7 @@ compare the code with values it didn't produce:
   hashes, all seven inputs' sighashes, internal keys, tweaks, tweaked keys
   and witness signatures;
 - libsecp256k1 v0.8.0, the pinned oracle of Bitcoin chapter 13:
-  `coax/tests/bitcoin/ecdsa_sign_libsecp.py` sends it 1,200 Coax ECDSA
+  `vendor/coax/coax/tests/bitcoin/ecdsa_sign_libsecp.py` sends it 1,200 Coax ECDSA
   signatures (release) and 200 more (checked build under ASan/UBSan), and
   every one parses as DER, is low-S, verifies, and equals libsecp256k1's own
   `secp256k1_ecdsa_sign` byte for byte (0 failures, 2026-11-01);
@@ -1770,7 +1770,7 @@ compare the code with values it didn't produce:
 - the possession proofs from `keys_reference.py`: Python derives each
   agent's private key at `account/0/0`, builds the message and the P2WPKH
   challenge, and signs and verifies with
-  [bip322_reference.py](../../../coax/tests/bitcoin/bip322_reference.py), a
+  [bip322_reference.py](../../../vendor/coax/coax/tests/bitcoin/bip322_reference.py), a
   pure-Python BIP-322 with its own script interpreter. Coax verifies those
   proofs, and Coax's signer, given the same keys, writes the same 147
   characters;
@@ -1863,7 +1863,7 @@ come from the Python reference.
   with Bitcoin Core:
 
   ```shell
-  protocols/nostr/relay/build.sh && { coax/web/tool.sh protocols/nostr/tools/treasury.coax >/dev/null 2>&1; nix shell nixpkgs#bitcoind -c env CHAIN=public-signet OUT=$HOME/.openagents/ch104-public-signet python3 coax/tests/nostr/treasury_regtest.py; }
+  protocols/nostr/relay/build.sh && { vendor/coax/coax/web/tool.sh protocols/nostr/tools/treasury.coax >/dev/null 2>&1; nix shell nixpkgs#bitcoind -c env CHAIN=public-signet OUT=$HOME/.openagents/ch104-public-signet python3 vendor/coax/coax/tests/nostr/treasury_regtest.py; }
   ```
 - **Miniscript spends.** Wallets with a recovery path are admitted (their
   descriptor is recomputed), but the signer refuses their spends as
@@ -1886,9 +1886,9 @@ in [Possession](#possession-proving-the-key-is-held) are this chapter's
 reading, and the NIP doesn't state them yet.
 
 Adding `NIP-KEYS.md` changed the OpenAgents NIP folder digest pinned in
-`coax/lib/nostr/profiles.coax` and `profiles.json` (`2fb1f51f…`), and other
+`vendor/coax/coax/lib/nostr/profiles.coax` and `profiles.json` (`2fb1f51f…`), and other
 NIPs in the folder have changed since, so the pin test in
-`coax/tests/nostr/profiles.py` fails. The owner reviews the NIP before it
+`vendor/coax/coax/tests/nostr/profiles.py` fails. The owner reviews the NIP before it
 is re-pinned; this chapter doesn't re-pin it.
 
 ## Summary
@@ -1937,4 +1937,4 @@ is re-pinned; this chapter doesn't re-pin it.
   [BIP-380](https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki)
   and [BIP-383](https://github.com/bitcoin/bips/blob/master/bip-0383.mediawiki).
 - Research: [A network of keys](../../research/2026-11-01-network-of-keys.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

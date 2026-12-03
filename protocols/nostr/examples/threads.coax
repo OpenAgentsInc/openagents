@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip10.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip10.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [9] string.["ok", "event", "kind", "tag", "two roots", "two replies", "itself", "limit", "output"];

@@ -56,7 +56,7 @@
 // took: a member of another type reads as absent.
 //   coax/bin/coax test coax-libs/agent/engine/mcworker-wire.coax --library
 //   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json
-#load "../../../coax/lib/claude/fields.coax";
+#load "@coax/claude/fields.coax";
 #load "../session/stream.coax";
 
 MWW_NONE :: 0;

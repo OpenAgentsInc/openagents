@@ -11,9 +11,9 @@ that builds them in Coax.
 The book is published at https://openagents.gitbook.io/nostr-from-scratch.
 
 The code the book teaches lives in the Coax library, not here:
-[`coax/lib/crypto/`](../../coax/lib/crypto/), [`coax/lib/nostr/`](../../coax/lib/nostr/),
-[`coax/lib/net/`](../../coax/lib/net/) and the relay in [`protocols/nostr/relay/`](../../protocols/nostr/relay/).
-The plan for that code is [coax/nostr.md](../../coax/nostr.md). A chapter is
+[`coax/lib/crypto/`](../../vendor/coax/coax/lib/crypto/), [`coax/lib/nostr/`](../../vendor/coax/coax/lib/nostr/),
+[`coax/lib/net/`](../../vendor/coax/coax/lib/net/) and the relay in [`protocols/nostr/relay/`](../../protocols/nostr/relay/).
+The plan for that code is [coax/nostr.md](../../vendor/coax/coax/nostr.md). A chapter is
 filled in as its code and checks land.
 
 ```sh

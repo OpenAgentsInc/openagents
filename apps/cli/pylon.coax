@@ -1,8 +1,8 @@
 // The pylon domain: starts, stops and watches this computer's Pylon around
 // scripts/join-pylon.sh, links it to your identity (NIP-XP 13195 and 13193),
 // and lists the network's Pylons from their NIP-PYLON beacons.
-#load "../../coax/lib/nostr/xp_keys.coax";
-#load "../../psionic/lib/pylon/beacon.coax";
+#load "@coax/nostr/xp_keys.coax";
+#load "@psionic/pylon/beacon.coax";
 #load "pylon-executor.coax";
 #load "pylon-settle.coax";
 #load "pylon-onboard.coax";

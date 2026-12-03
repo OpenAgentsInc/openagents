@@ -28,18 +28,18 @@ virtual member privileges and revocation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nipoa.coax](../../../coax/lib/nostr/nipoa.coax) | `noa_conditions(text, facts)` | Reads the conditions and says which kinds of clause hold (`#authority`) |
+| [nipoa.coax](../../../vendor/coax/coax/lib/nostr/nipoa.coax) | `noa_conditions(text, facts)` | Reads the conditions and says which kinds of clause hold (`#authority`) |
 | | `noa_preimage`, `noa_hash`, `noa_write_tag` | The owner's side: the signed message and the tag |
 | | `noa_read(e)`, `noa_decide`, `noa_signed` | The tag read up to the signature, then decided with the signature's verdict |
 | | `noa_check(e)`, `noa_attribute(e)` | The whole NIP-OA check on one verified event, and the author with an optional "authorized by" |
-| [nipaa.coax](../../../coax/lib/nostr/nipaa.coax) | `naa_auth(conn, m, n, gen, now, text, scratch)` | One AUTH event's JSON through NIP-AA's six steps (`#authority`) |
+| [nipaa.coax](../../../vendor/coax/coax/lib/nostr/nipaa.coax) | `naa_auth(conn, m, n, gen, now, text, scratch)` | One AUTH event's JSON through NIP-AA's six steps (`#authority`) |
 | | `naa_auth_fields`, `naa_reply` | The steps on a verified event and a signature verdict; the `OK` message |
 | | `naa_add`, `naa_remove`, `naa_member` | The relay's active member list |
 | | `naa_event`, `naa_read`, `naa_admin`, `naa_end` | Virtual member privileges, and ending sessions by owner |
-| [nip42.coax](../../../coax/lib/nostr/nip42.coax) | `nip42_admit_fields` | Chapter 38's check, which step 1 calls unchanged |
+| [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax) | `nip42_admit_fields` | Chapter 38's check, which step 1 calls unchanged |
 
 The helpers and data for the checks are in
-`coax/tests/nostr/nipoa_fixtures.coax` and `nipaa_fixtures.coax`, so that
+`vendor/coax/coax/tests/nostr/nipoa_fixtures.coax` and `nipaa_fixtures.coax`, so that
 mutation changes the library and not the checks.
 
 ## The owner's attestation (NIP-OA)
@@ -63,7 +63,7 @@ conditions as signed, and the hash the signature must cover. `noa_attribute`
 returns the event's author, which is always `event.pubkey`, and the owner
 only when the tag verifies.
 
-<!-- source: coax/lib/nostr/nipoa.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax record -->
 ```jai
 NoaClaim :: struct {
   status:int=NOA_EVENT;
@@ -95,7 +95,7 @@ kind clauses held and whether the time clauses held. The caller decides
 which count. NIP-OA evaluates both; NIP-AA's admission evaluates only the
 time clauses.
 
-<!-- source: coax/lib/nostr/nipoa.coax conditions -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax conditions -->
 ```jai
 // s as a canonical decimal number from 0 to max, or -1.
 noa_number :: (s:string,max:int)->int #effects(all) {
@@ -139,7 +139,7 @@ string of digits can never overflow into a small value.
 
 ### The preimage
 
-<!-- source: coax/lib/nostr/nipoa.coax preimage -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax preimage -->
 ```jai
 // "nostr:agent-auth:<agent hex>:<conditions>" into out: its length, or -1.
 noa_preimage :: (agent:[32]u8,conditions:string,out:[]u8)->int #effects(all) {
@@ -180,7 +180,7 @@ another hash, so the owner's signature no longer verifies.
 5. The owner is not the event's own key: no self-attestation.
 6. The conditions read, in at most 256 bytes.
 
-<!-- source: coax/lib/nostr/nipoa.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax read -->
 ```jai
 // A tag value unescaped and read as lowercase hex of out.count bytes.
 noa_hex :: (raw:string,out:[]u8)->bool #effects(all) {
@@ -216,7 +216,7 @@ noa_read :: (e:NostrEvent)->NoaClaim #effects(all) {
 expensive Schnorr verification is done once by `noa_signed` and the
 decision stays cheap to check:
 
-<!-- source: coax/lib/nostr/nipoa.coax decide -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax decide -->
 ```jai
 // A read claim decided with the signature's verdict (signed) against an
 // event of this kind and time; kinds and times say which clauses count.
@@ -257,7 +257,7 @@ The owner writes the tag after signing `noa_hash`'s message. The writer
 refuses conditions that don't read, so an owner can't publish a tag every
 verifier must reject:
 
-<!-- source: coax/lib/nostr/nipoa.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nipoa.coax write -->
 ```jai
 // ["auth",owner,conditions,sig] into out at n, for an owner who signed
 // noa_hash's message: the new length, or -1 when the conditions don't read
@@ -289,7 +289,7 @@ entry keeps the owner and the conditions of the tag that admitted it, for
 ending sessions by owner and for optional kind enforcement. Nothing about
 the agent outlives the connection.
 
-<!-- source: coax/lib/nostr/nipaa.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipaa.coax record -->
 ```jai
 // The relay's active members: its authoritative state.
 NaaMembers :: struct {keys:[NAA_MAX_MEMBERS][32]u8; n:int;}
@@ -301,7 +301,7 @@ NaaConnection :: struct {k:[NAA_MAX_KEYS]NaaKey; n:int;}
 NaaAuth :: struct {code:int; detail:int; agent:[32]u8; owner:[32]u8;}
 ```
 
-<!-- source: coax/lib/nostr/nipaa.coax members -->
+<!-- source: vendor/coax/coax/lib/nostr/nipaa.coax members -->
 ```jai
 naa_find_member :: (m:NaaMembers,key:[32]u8)->int #effects(all) {
   c:=m;for i:0..<c.n {if ns_equal32(c.keys[i],key) {return i;}}
@@ -344,7 +344,7 @@ and a failed AUTH changes nothing on the connection.
    AUTH by the same key replaces its entry; it never merges two
    credentials.
 
-<!-- source: coax/lib/nostr/nipaa.coax auth -->
+<!-- source: vendor/coax/coax/lib/nostr/nipaa.coax auth -->
 ```jai
 naa_find :: (c:NaaConnection,key:[32]u8)->int #effects(all) {
   d:=c;for i:0..<d.n {if ns_equal32(d.k[i].key,key) {return i;}}
@@ -404,7 +404,7 @@ only while the relay's clock is before `T + 120`.
 
 ### What a virtual member may do
 
-<!-- source: coax/lib/nostr/nipaa.coax privileges -->
+<!-- source: vendor/coax/coax/lib/nostr/nipaa.coax privileges -->
 ```jai
 // An EVENT whose pubkey is key, of this kind: the key must be authenticated
 // on the connection (as a member or a virtual member). With enforce, a
@@ -539,8 +539,8 @@ signature verify and only the `auth` tag is wrong.
 
 <!-- source: protocols/nostr/examples/agent-auth.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nipaa.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipaa.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.
@@ -712,7 +712,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/agent-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/agent-auth.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 110-byte preimage with hash
@@ -798,7 +798,7 @@ the output with
 The checks are in
 [protocols/nostr/examples/checks/agent-auth.coax](../../../protocols/nostr/examples/checks/agent-auth.coax),
 which loads the example. The independent values come from
-[nipoa_reference.py](../../../coax/tests/nostr/nipoa_reference.py), which uses
+[nipoa_reference.py](../../../vendor/coax/coax/tests/nostr/nipoa_reference.py), which uses
 the pure-Python BIP-340 signer and NIP-01 serializer of
 `nip59_reference.py` and shares no code with Coax.
 
@@ -863,7 +863,7 @@ PY_OTHER_SIG :: "c3e7657e3886b13a00b61f97549aeff0fee7df532fab8ed9d3f6769e9f1defd
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/agent-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/agent-auth.coax --run-steps 250000000
 ```
 
 `coax test` runs 436 checks, including the loaded files' own checks.
@@ -935,4 +935,4 @@ rerun.
 
 - [Block NIP-OA](../../../protocols/nostr/nips/block/NIP-OA.md)
 - [Block NIP-AA](../../../protocols/nostr/nips/block/NIP-AA.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

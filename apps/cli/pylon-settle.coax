@@ -7,9 +7,9 @@
 // real Breez Spark wallet bridge (`spark-settle-helper.sh` / Desktop Wallet RPC / dry-run) ->
 // append-only W2.1 SettlementReceipt ledger -> #authority reconciled settled feed &
 // NIP-PYLON kind 30201 pool aggregate (`psionic/lib/peer/settled-feed.coax`).
-#load "../../psionic/lib/peer/pay.coax";
-#load "../../psionic/lib/peer/author-royalty-wire.coax";
-#load "../../psionic/lib/peer/settled-feed.coax";
+#load "@psionic/peer/pay.coax";
+#load "@psionic/peer/author-royalty-wire.coax";
+#load "@psionic/peer/settled-feed.coax";
 
 PS_MAX_LEDGER_BYTES :: 262144;
 PS_MAX_EVENTS :: 32;

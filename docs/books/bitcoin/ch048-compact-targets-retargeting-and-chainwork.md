@@ -50,7 +50,7 @@ natively and in Wasm.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [retarget.coax](../../../coax/lib/bitcoin/retarget.coax) | `RetargetParams`, `RETARGET_MAINNET`, `RETARGET_TESTNET3`, `RETARGET_TESTNET4`, `RETARGET_REGTEST` | the fields of Core's `Consensus::Params` that retargeting reads |
+| [retarget.coax](../../../vendor/coax/coax/lib/bitcoin/retarget.coax) | `RetargetParams`, `RETARGET_MAINNET`, `RETARGET_TESTNET3`, `RETARGET_TESTNET4`, `RETARGET_REGTEST` | the fields of Core's `Consensus::Params` that retargeting reads |
 | | `u256_mul32`, `u256_div32_vartime` | Core's `operator*=(uint32_t)`, and division by a word |
 | | `retarget_params_check_vartime`, `retarget_interval` | the parameters' sanity checks, and `DifficultyAdjustmentInterval` |
 | | `retarget_calculate_vartime(p, last, first)` | Core's `CalculateNextWorkRequired` |
@@ -58,14 +58,14 @@ natively and in Wasm.
 | | `retarget_check_vartime(p, period, last_height, header)` | the "bad-diffbits" rule of `ContextualCheckBlockHeader` |
 | | `retarget_permitted_vartime(p, height, old_bits, new_bits)` | Core's `PermittedDifficultyTransition` |
 | | `retarget_chain_work_vartime(total, bits, count)` | chainwork: `count` more blocks of one `nBits` |
-| [pow.coax](../../../coax/lib/bitcoin/pow.coax) | `U256`, `u256_div_vartime`, `pow_compact_decode_vartime`, `pow_compact_encode_vartime`, `pow_work_vartime` | chapter 47's numbers, compact form and work |
+| [pow.coax](../../../vendor/coax/coax/lib/bitcoin/pow.coax) | `U256`, `u256_div_vartime`, `pow_compact_decode_vartime`, `pow_compact_encode_vartime`, `pow_work_vartime` | chapter 47's numbers, compact form and work |
 
 Targets and timestamps are public, so every procedure that decides runs in
 variable time and its name ends in `_vartime` (chapter 3).
 
 Every procedure that checks returns one of these codes:
 
-<!-- source: coax/lib/bitcoin/retarget.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax codes -->
 ```jai
 // Result codes.
 RETARGET_OK :: 0;
@@ -83,7 +83,7 @@ retargeting fields of mainnet, testnet3, testnet4 and regtest so that the
 rules can be tested. The interval is the timespan over the spacing:
 1,209,600 / 600 = 2,016 blocks.
 
-<!-- source: coax/lib/bitcoin/retarget.coax params -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax params -->
 ```jai
 // The fields of Core's Consensus::Params that retargeting reads.
 RetargetParams :: struct {
@@ -109,7 +109,7 @@ word, so this chapter divides limb by limb, as by hand, instead of using
 chapter 47's shift-and-subtract division. The quotient is the same; the
 Python harness checks both against Python's integers.
 
-<!-- source: coax/lib/bitcoin/retarget.coax mul -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax mul -->
 ```jai
 // Core's operator*=(uint32_t): each limb times the word plus the carry.
 // The carry out of the top limb is lost, so the product wraps at 2^256.
@@ -147,7 +147,7 @@ a whole number of blocks, and `powLimit` times four timespans still fits in
 256 bits. Core multiplies by a `uint32_t`, so four timespans must fit one.
 Any failure is `RETARGET_PARAMS`.
 
-<!-- source: coax/lib/bitcoin/retarget.coax sanity -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax sanity -->
 ```jai
 // The checks Core's test/pow_tests.cpp makes on every network's parameters
 // (sanity_check_chainparams) that concern retargeting: the timespan is a
@@ -188,7 +188,7 @@ of its first block:
    drops the rest. The encoding rounds down, so the new target is never
    easier than the exact one.
 
-<!-- source: coax/lib/bitcoin/retarget.coax calculate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax calculate -->
 ```jai
 // The time and nBits of one block: what retargeting reads of a header.
 BlockStamp :: struct { time: u32; bits: u32; }
@@ -225,7 +225,7 @@ that is a multiple of 2,016 to the last block, oldest first. In both cases
 that view has `last_height % 2016 + 1` blocks; any other length is
 `RETARGET_PERIOD`.
 
-<!-- source: coax/lib/bitcoin/retarget.coax next -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax next -->
 ```jai
 // The nBits a block must have: Core's GetNextWorkRequired. period holds
 // the blocks of the current period, oldest first: from the last height
@@ -430,7 +430,7 @@ capped at `powLimit` and rounded through the compact form the way the
 retarget rounds. Testnet allows any transition. A transition outside the
 range is `RETARGET_NOT_PERMITTED`.
 
-<!-- source: coax/lib/bitcoin/retarget.coax permitted -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax permitted -->
 ```jai
 // Core's PermittedDifficultyTransition, used while headers are presynced
 // (chapter 72), before the timestamps of a whole period are known. At a
@@ -485,7 +485,7 @@ genesis block to it: Core's `nChainWork`, and the `chainwork` field of
 longest. On mainnet every block of a period has the same `nBits`, so a
 period adds 2,016 times one header's work.
 
-<!-- source: coax/lib/bitcoin/retarget.coax chainwork -->
+<!-- source: vendor/coax/coax/lib/bitcoin/retarget.coax chainwork -->
 ```jai
 // Chainwork: the work of every header from genesis, Core's nChainWork and
 // the chainwork getblockheader prints. Each block adds GetBitsProof of its
@@ -553,8 +553,8 @@ refusals.
 
 <!-- source: protocols/bitcoin/examples/retargeting.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/retarget.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/retarget.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // A 256-bit number as 64 hex digits, most significant first, the way
@@ -923,7 +923,7 @@ stamp_first :: (k: int) -> BlockStamp { return BlockStamp.{time=cast(u32) RT_FIR
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/retargeting.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/retargeting.coax
 ```
 
 `coax test` runs 88 checks, including those of the files it loads, in about 13 seconds on 2026-11-03. Mutation of this file was not run (owner speed order).
@@ -946,24 +946,24 @@ coax/bin/coax test protocols/bitcoin/examples/checks/retargeting.coax
   pinned boundaries and block 966,143's header.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/retarget.coax
-coax/bin/coax mutate coax/lib/bitcoin/retarget.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/retarget.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/retarget.coax --root-only
 ```
 
 `coax test` runs 81 checks, including chapter 47's, in about 16 seconds on 2026-11-03. Root-only mutation on 2026-11-02 made 176 mutants: it killed 171, and five are marked equivalent in the source with their reason (the clamps and the caps at their bounds assign the same value, and the target read back from an encoding ignores the sign bit). None survived.
 
 ### Core in Python, natively and in Wasm
 
-[retarget_reference.py](../../../coax/tests/bitcoin/retarget_reference.py)
+[retarget_reference.py](../../../vendor/coax/coax/tests/bitcoin/retarget_reference.py)
 is a transliteration of the pinned `pow.cpp`: `GetNextWorkRequired` on a
 linked list of block index entries walked through `pprev`,
 `CalculateNextWorkRequired` and `PermittedDifficultyTransition`, with
 `operator*=(uint32_t)` on chapter 47's
-[pow_reference.py](../../../coax/tests/bitcoin/pow_reference.py) limbs. It
-shares no code with Coax. [retarget.py](../../../coax/tests/bitcoin/retarget.py)
+[pow_reference.py](../../../vendor/coax/coax/tests/bitcoin/pow_reference.py) limbs. It
+shares no code with Coax. [retarget.py](../../../vendor/coax/coax/tests/bitcoin/retarget.py)
 compiles `retarget.coax` to C in checked and release builds, through a
 flat test entry point
-([retarget_report.coax](../../../coax/tests/bitcoin/retarget_report.coax)).
+([retarget_report.coax](../../../vendor/coax/coax/tests/bitcoin/retarget_report.coax)).
 Its cases are:
 
 - every mainnet retarget in the pinned headers, through
@@ -986,13 +986,13 @@ output buffer past it must be untouched. Then the harness builds the same
 C for wasm32 and runs every case in Node with chapter 47's loader.
 
 ```shell
-python3 coax/tests/bitcoin/retarget.py
+python3 vendor/coax/coax/tests/bitcoin/retarget.py
 ```
 
 On 2026-11-03, 3,982 cases agree with Python in native checked and release builds and in Wasm checked and release builds. The run takes about 85 seconds.
 
 The vectors come from
-[make_retarget_vectors.py](../../../coax/tests/bitcoin/make_retarget_vectors.py),
+[make_retarget_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_retarget_vectors.py),
 which checks each pinned file's SHA-256; that each of the 968 headers
 hashes to its hash and meets its target; that each block at a boundary
 names the block before it; that a period's first and last blocks share
@@ -1001,7 +1001,7 @@ next period's `nBits`; that the times in Core's tests are the real
 blocks'; that block 966,143 is `defaultAssumeValid` and its chainwork is
 `nMinimumChainWork`; and that each Core case it copies appears in Core's
 test file. It writes
-[retarget_vectors.coax](../../../coax/tests/bitcoin/retarget_vectors.coax).
+[retarget_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/retarget_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -1038,11 +1038,11 @@ test file. It writes
 
 - Bitcoin Core at revision `ddea9196`: `pow.cpp`, `arith_uint256.cpp`,
   `test/pow_tests.cpp` and `kernel/chainparams.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/pow.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/pow.cpp)
   by chapters 5 and 47, and `consensus/consensus.h` and `validation.cpp`
   from earlier chapters.
 - Mainnet headers from mempool.space: the genesis block, both sides of
   every boundary from 2,016 to 973,728, and block 966,143, pinned in
-  [coax/tests/vectors/upstream/mainnet/retarget-boundaries.txt](../../../coax/tests/vectors/upstream/mainnet/retarget-boundaries.txt).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/retarget-boundaries.txt](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/retarget-boundaries.txt).
 - BIP-54 (Consensus Cleanup) and BIP-94 (Testnet 4).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

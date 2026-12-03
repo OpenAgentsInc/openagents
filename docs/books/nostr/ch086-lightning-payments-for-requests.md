@@ -32,10 +32,10 @@ and the `openagents:spark-receiver:1` settlement profile.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [x402.coax](../../../coax/lib/x402/x402.coax) | `x402_read_required(header, o, scratch)` | Reads `PAYMENT-REQUIRED` (or the same JSON in a 402 body) into an `X402Offer`: the msat amount, `maxTimeoutSeconds`, the invoice, the payment hash and the accepted entry byte for byte. Any other term refuses, with its reason |
+| [x402.coax](../../../vendor/coax/coax/lib/x402/x402.coax) | `x402_read_required(header, o, scratch)` | Reads `PAYMENT-REQUIRED` (or the same JSON in a 402 body) into an `X402Offer`: the msat amount, `maxTimeoutSeconds`, the invoice, the payment hash and the accepted entry byte for byte. Any other term refuses, with its reason |
 | | `x402_signature(o, preimage, out)` | Writes `PAYMENT-SIGNATURE`: the accepted entry as sent, the payment hash and, when the wallet gave one, the preimage |
 | | `x402_read_response(header, o, scratch)` | Whether `PAYMENT-RESPONSE` says success for this payment hash |
-| [settle.coax](../../../coax/lib/x402/settle.coax) | `x402_bolt11_msat(invoice)` | The amount in a mainnet invoice's human-readable part, in msat (`#authority`) |
+| [settle.coax](../../../vendor/coax/coax/lib/x402/settle.coax) | `x402_bolt11_msat(invoice)` | The amount in a mainnet invoice's human-readable part, in msat (`#authority`) |
 | | `x402_check_invoice(o)` | The invoice's amount equals the terms' amount |
 | | `x402_preimage_matches(preimage, hash)` | SHA-256 of the 32-byte preimage is the payment hash |
 | | `x402_settle(o, rec, payer, issued_s, now_s)` | The settlement decision, in the receiver profile's order |
@@ -130,7 +130,7 @@ NIP-X402 says that the invoice's face amount is the amount settled. So
 `x402_check_invoice` refuses an offer whose invoice amount is not the
 terms' `amount`: `the invoice's amount is not the terms' amount`.
 
-<!-- source: coax/lib/x402/settle.coax amount -->
+<!-- source: vendor/coax/coax/lib/x402/settle.coax amount -->
 ```jai
 // Where a bolt11 invoice's human-readable part ends: the index of its last
 // '1', the separator, when that is past "lnbc" and at least one more
@@ -205,7 +205,7 @@ and adds the credit in the same transaction. A second settlement of the same
 hash is `duplicate_settlement` and adds nothing. That step is a database
 row, so it is not in `settle.coax`.
 
-<!-- source: coax/lib/x402/settle.coax settle -->
+<!-- source: vendor/coax/coax/lib/x402/settle.coax settle -->
 ```jai
 // The offer's invoice states exactly the terms' amount: "" or why not.
 x402_check_invoice :: (o: [] X402Offer) -> string #effects(all) {
@@ -346,8 +346,8 @@ with one changed term each.
 
 <!-- source: protocols/nostr/examples/lightning-requests.coax example -->
 ```jai
-#load "../../../coax/lib/x402/x402.coax";
-#load "../../../coax/lib/x402/settle.coax";
+#load "@coax/x402/x402.coax";
+#load "@coax/x402/settle.coax";
 #import "Basic";
 
 // Fixture values only: no real invoice, payment or wallet. The preimage is
@@ -487,7 +487,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/lightning-requests.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/lightning-requests.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 425-byte entry, a 736-byte
@@ -637,8 +637,8 @@ sha_hex :: (text: string, out: [] u8) -> string {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/lightning-requests.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/lightning-requests.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/lightning-requests.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/lightning-requests.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks. On
@@ -647,8 +647,8 @@ coax/bin/coax mutate protocols/nostr/examples/checks/lightning-requests.coax --r
 ### The library's own checks
 
 ```shell
-coax/bin/coax test coax/lib/x402/settle.coax --library
-coax/bin/coax mutate coax/lib/x402/settle.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/x402/settle.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/x402/settle.coax --root-only --library
 ```
 
 `settle.coax` carries four checks: every multiplier and each unit's
@@ -693,4 +693,4 @@ they were not run for this chapter.
   at the commit the NIP pins.
 - [BOLT #11: Invoice Protocol for Lightning Payments](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)
 - [The Breez Spark wallet plan](../../lightning/README.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

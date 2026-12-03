@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nip34-pr.coax";
-#load "../../../coax/lib/nostr/nipc0.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nip34-pr.coax";
+#load "@coax/nostr/nipc0.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [6] string.["ok", "event", "kind", "missing", "malformed", "output"];

@@ -46,7 +46,7 @@ Wasm.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [pow.coax](../../../coax/lib/bitcoin/pow.coax) | `U256`, `u256_small`, `u256_from_hash_vartime`, `u256_to_hash_vartime` | Core's `arith_uint256`, and the bytes of a hash as a number |
+| [pow.coax](../../../vendor/coax/coax/lib/bitcoin/pow.coax) | `U256`, `u256_small`, `u256_from_hash_vartime`, `u256_to_hash_vartime` | Core's `arith_uint256`, and the bytes of a hash as a number |
 | | `u256_compare_vartime`, `u256_is_zero`, `u256_bits_vartime` | comparison, zero and the bit length |
 | | `u256_shl_vartime`, `u256_shr_vartime`, `u256_add`, `u256_sub`, `u256_not` | shifts, wrapping addition and subtraction, complement |
 | | `u256_div_vartime(a, b)` | Core's `operator/=` |
@@ -56,7 +56,7 @@ Wasm.
 | | `pow_work_vartime(bits)` | Core's `GetBitsProof`: the work of one header |
 | | `pow_header_read_vartime`, `pow_header_write_vartime` | the 80 bytes and the six fields |
 | | `pow_block_hash_vartime`, `pow_header_check_vartime`, `pow_links_vartime` | the hash, Core's `CheckBlockHeader`, and whether one header follows another |
-| [hash.coax](../../../coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
+| [hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
 
 Headers, targets and work are public, so every procedure that decides
 runs in variable time and its name ends in `_vartime` (chapter 3). The
@@ -65,7 +65,7 @@ plain name.
 
 Every procedure that checks returns one of these codes:
 
-<!-- source: coax/lib/bitcoin/pow.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax codes -->
 ```jai
 // Result codes. Core refuses every failure of the check, 1 to 5, with one
 // reject reason: "high-hash", "proof of work failed".
@@ -101,7 +101,7 @@ must write them back unchanged. The reader returns `POW_CAPACITY` for
 anything other than 80 bytes; the writer refuses a version outside the
 signed 32-bit range.
 
-<!-- source: coax/lib/bitcoin/pow.coax header -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax header -->
 ```jai
 // An 80-byte header: version (a signed 32-bit number), the previous
 // block's hash and the Merkle root (hash order), then time, nBits and
@@ -160,7 +160,7 @@ transactions reach the hash only through the Merkle root. Explorers and
 RPCs print the 32 bytes reversed, so the zeros a miner worked for appear
 at the front (chapter 5).
 
-<!-- source: coax/lib/bitcoin/pow.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax hash -->
 ```jai
 // The block hash: SHA-256d of the 80 bytes, in hash order. Explorers show
 // it reversed (chapter 5).
@@ -213,7 +213,7 @@ A hash becomes a number by reading its 32 bytes as one little-endian
 integer, Core's `UintToArith256`. That is why a hash with many zero bytes
 at the *end*, in hash order, is a small number.
 
-<!-- source: coax/lib/bitcoin/pow.coax u256 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax u256 -->
 ```jai
 // A 256-bit unsigned number: Core's arith_uint256, eight 32-bit limbs,
 // limb[0] lowest.
@@ -278,7 +278,7 @@ top or the bottom are lost, so a shift by 256 or more gives zero. The
 compact decoder relies on this: an `nBits` with a size byte of 255 asks
 for a shift of 2,016 bits.
 
-<!-- source: coax/lib/bitcoin/pow.coax shift -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax shift -->
 ```jai
 // Core's operator<<= and operator>>=: bits that leave the 256 are lost, so
 // a shift of 256 or more gives zero. A negative shift is zero as well.
@@ -310,7 +310,7 @@ Addition and subtraction carry and borrow through the limbs and wrap at
 `2^256`, as Core's do. The complement flips every bit, which is
 `2^256 - 1 - a`.
 
-<!-- source: coax/lib/bitcoin/pow.coax arith -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax arith -->
 ```jai
 // a + b and a - b, wrapping at 2^256 as Core's do.
 u256_add :: (a: U256, b: U256) -> U256 #export_c #effects(all) {
@@ -343,7 +343,7 @@ for each position from there down to zero, subtract the divisor if it
 fits and set that bit of the quotient, and shift the divisor right by one.
 It takes at most 256 steps.
 
-<!-- source: coax/lib/bitcoin/pow.coax divide -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax divide -->
 ```jai
 // Core's operator/=, shift and subtract: align the divisor's top bit with
 // the dividend's, then take one quotient bit per step. A zero divisor is
@@ -396,7 +396,7 @@ three bytes. If the mantissa's top bit is set it would read as the sign,
 so the encoder shifts the mantissa right by one byte and adds one to the
 size. `0x80` encodes as `02008000`, not `01800000`.
 
-<!-- source: coax/lib/bitcoin/pow.coax compact -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax compact -->
 ```jai
 // nBits decoded: the target and Core's two flags. negative: the sign bit
 // (0x00800000) is set over a nonzero mantissa. overflow: the number needs
@@ -502,14 +502,14 @@ the genesis block's `1d00ffff`, which names the slightly smaller
 `0xffff × 256^26`, because the encoding keeps only three bytes.
 Chapter 50 gives the limits of testnet4, signet and regtest.
 
-<!-- source: coax/lib/bitcoin/pow.coax limit -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax limit -->
 ```jai
 // The mainnet powLimit (chainparams.cpp): 2^224 - 1, the easiest target a
 // mainnet header may claim. Chapter 50 gives the other networks'.
 POW_LIMIT_MAINNET :: U256.{limb=[8]u32.[0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0]};
 ```
 
-<!-- source: coax/lib/bitcoin/pow.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/pow.coax check -->
 ```jai
 // A target from nBits, or the reason it is refused: Core's DeriveTarget,
 // which tests negative, zero, overflow and the limit in that order.
@@ -688,7 +688,7 @@ A refusal writes nothing to the caller's output.
 
 Two places in the library already touched block headers or work:
 
-- [nip03.coax](../../../coax/lib/nostr/nip03.coax) (Nostr's OpenTimestamps
+- [nip03.coax](../../../vendor/coax/coax/lib/nostr/nip03.coax) (Nostr's OpenTimestamps
   attestations) replays a proof up to a Merkle root and leaves the
   comparison with a block header to the caller, because this stack does
   not fetch headers. With this chapter the caller can check the header's
@@ -711,8 +711,8 @@ three later mainnet headers.
 
 <!-- source: protocols/bitcoin/examples/block-headers.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/pow.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/pow.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -1071,8 +1071,8 @@ id_text_is :: (digest: [] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/block-headers.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/block-headers.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/block-headers.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/block-headers.coax --root-only
 ```
 
 `coax test` runs 75 checks, including those of the files it loads, in about 9 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 14 mutants and kills all 14.
@@ -1095,15 +1095,15 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/block-headers.coax --root
   header.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/pow.coax
-coax/bin/coax mutate coax/lib/bitcoin/pow.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/pow.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/pow.coax --root-only
 ```
 
 `coax test` runs 67 checks in about 5 seconds on 2026-11-02; the 640 one-bit changes take most of it. Root-only mutation on 2026-11-02 makes 499 mutants: it kills 497, and two are marked equivalent in the source with their reason (`size <= 3` and `size < 3` differ only at size 3, where both branches shift by zero bytes). None survives.
 
 ### Core in Python, natively and in Wasm
 
-[pow_reference.py](../../../coax/tests/bitcoin/pow_reference.py) is a
+[pow_reference.py](../../../vendor/coax/coax/tests/bitcoin/pow_reference.py) is a
 transliteration of the pinned Core sources: `base_uint<256>`'s shifts,
 `bits()` and `operator/=` from `arith_uint256.h` and `arith_uint256.cpp`,
 `SetCompact` and `GetCompact`, `DeriveTarget` and `CheckProofOfWorkImpl`
@@ -1111,9 +1111,9 @@ from `pow.cpp`, `GetBitsProof` from `chain.cpp`, and the header layout
 from `primitives/block.h`. Its numbers are lists of 32-bit limbs, so each
 shift and carry happens as in Core. It shares no code with Coax, and its
 own test compares it with Python's big integers.
-[pow.py](../../../coax/tests/bitcoin/pow.py) compiles `pow.coax` to C in
+[pow.py](../../../vendor/coax/coax/tests/bitcoin/pow.py) compiles `pow.coax` to C in
 checked and release builds, through a flat test entry point
-([pow_report.coax](../../../coax/tests/bitcoin/pow_report.coax)). Its cases
+([pow_report.coax](../../../vendor/coax/coax/tests/bitcoin/pow_report.coax)). Its cases
 are:
 
 - `nBits`: Core's cases, every size byte from 0 to 255 with eight
@@ -1133,19 +1133,19 @@ output buffer past it must be untouched. Then the harness builds the same
 C for wasm32 and runs every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/pow.py
+python3 vendor/coax/coax/tests/bitcoin/pow.py
 ```
 
 On 2026-11-02, 7,317 cases agree with Python in native checked and release builds and in Wasm checked and release builds. The run takes about 20 seconds.
 
 The vectors come from
-[make_pow_vectors.py](../../../coax/tests/bitcoin/make_pow_vectors.py),
+[make_pow_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_pow_vectors.py),
 which checks each pinned file's SHA-256, that each header hashes to the
 hash in its file name, that the eleven headers link, that the genesis
 fields are `chainparams.cpp`'s, that every Core case it copies appears in
 Core's test file, and that the difficulty mempool.space publishes for
 blocks 100,000 and 514,999 matches their targets. It writes
-[pow_vectors.coax](../../../coax/tests/bitcoin/pow_vectors.coax).
+[pow_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/pow_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -1187,11 +1187,11 @@ blocks 100,000 and 514,999 matches their targets. It writes
 - Bitcoin Core at revision `ddea9196`: `pow.cpp`, `arith_uint256.h`,
   `arith_uint256.cpp`, `chain.cpp`, `primitives/block.h`,
   `test/pow_tests.cpp` and `test/arith_uint256_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/pow.cpp),
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/pow.cpp),
   with `kernel/chainparams.cpp` and `validation.cpp` from chapters 5
   and 46.
 - Mainnet headers from mempool.space: the genesis block, blocks 32,250 to
   32,260 and block 900,000, each pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f.header)
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f.header)
   under its block hash, and blocks 100,000 and 514,999 from chapter 46.
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

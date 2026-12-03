@@ -80,12 +80,12 @@ class SecretSource(unittest.TestCase):
         cases.append(('expression_depth_boundary','candidate :: (x:bool)->bool {return '+'!('*15+'x'+')'*15+';}'))
         for name,text in cases:self.case(name,text,0)
         for entry in ['cb_ct_select32','cb_ct_select64']:
-            report=self.tool.audit(ROOT/'coax/lib/crypto/bytes.coax',entry);self.assertTrue(report['accepted'],report);self.assertFalse(report['object_timing_approved']);self.observations.append({'case':entry,'report':report})
+            report=self.tool.audit(ROOT/'vendor/coax/coax/lib/crypto/bytes.coax',entry);self.assertTrue(report['accepted'],report);self.assertFalse(report['object_timing_approved']);self.observations.append({'case':entry,'report':report})
         # cb_mask multiplies with mul_wrap (7ca28e856e), so no checked multiply
         # touches the secret bit and the helper is accepted again.
-        report=self.tool.audit(ROOT/'coax/lib/crypto/bytes.coax','cb_mask');self.assertTrue(report['accepted'],report);self.assertFalse(report['object_timing_approved']);self.observations.append({'case':'cb_mask','report':report})
+        report=self.tool.audit(ROOT/'vendor/coax/coax/lib/crypto/bytes.coax','cb_mask');self.assertTrue(report['accepted'],report);self.assertFalse(report['object_timing_approved']);self.observations.append({'case':'cb_mask','report':report})
         # Real scalar/field loops are explicitly outside this first profile.
-        report=self.tool.audit(ROOT/'coax/lib/crypto/secp_scalar.coax','sc_mul');self.assertFalse(report['accepted']);self.observations.append({'case':'actual_scalar_not_admitted','report':report})
+        report=self.tool.audit(ROOT/'vendor/coax/coax/lib/crypto/secp_scalar.coax','sc_mul');self.assertFalse(report['accepted']);self.observations.append({'case':'actual_scalar_not_admitted','report':report})
     def test_loaded_closure_hashes_helper_changes_and_postcompile_drift(self):
         directory=self.directory/'spaces in paths';directory.mkdir();helper=directory/'part.coax';source=directory/'root.coax'
         helper.write_text('safe :: (x:u64)->u64 {return value_barrier(x);}')
@@ -99,7 +99,7 @@ class SecretSource(unittest.TestCase):
         self.assertEqual(drift['error'],13);self.assertFalse(drift['accepted'])
         self.observations.extend([{'case':'loaded_closure','report':first},{'case':'changed_helper','report':changed},{'case':'postcompile_source_drift','report':drift}])
     def test_accepted_masking_executes_checked_and_optimized_against_independent_bits(self):
-        path=self.directory/'execute.coax';path.write_text('#load "'+str(ROOT/'coax/lib/crypto/bytes.coax')+'"; candidate :: (m:u64,a:u64,b:u64)->u64 #export_c #effects(all) {return cb_ct_select64(m,a,b);}')
+        path=self.directory/'execute.coax';path.write_text('#load "'+str(ROOT/'vendor/coax/coax/lib/crypto/bytes.coax')+'"; candidate :: (m:u64,a:u64,b:u64)->u64 #export_c #effects(all) {return cb_ct_select64(m,a,b);}')
         self.assertTrue(self.tool.audit(path,'candidate')['accepted'])
         rng=random.Random(1751)
         for mode,flags in [('checked',[]),('release',['--release'])]:

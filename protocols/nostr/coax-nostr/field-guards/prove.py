@@ -12,16 +12,16 @@ import z3
 
 ROOT = Path(__file__).resolve().parents[3]
 PINS = {
-    'coax/lib/crypto/secp_field.coax':'8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484',
-    'coax/lib/crypto/secp_field32.coax':'98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b',
-    'coax/lib/crypto/secp_group.coax':'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c',
-    'coax/lib/crypto/secp_group32.coax':'b4e11a4626ba2b7be823078dc8495b800ecd9f579366d706cdd4e421b18f437b',
-    'coax/lib/crypto/secp_mult_base.coax':'a82d9737aee8f0c45d6827880042e9b9ad22cd18bedde1ed6dad7b956fc1fe71',
-    'coax/lib/crypto/secp_mult_base_web.coax':'3ca9989b48ff368d1511fe9d81e4f91ec9f8f93d4099c6cf4cf0aa31fd391220',
-    'coax/lib/crypto/secp_mult_base_native.coax':'5aa9f59a44265e5e812d3081dbd663f1690eaea3482221c7584a90e76adfb8c6',
-    'coax/lib/crypto/secp_mult_const.coax':'d3eaa65e81815c69069549224a66bb8f2962228482963060c3ef0f4de3ff6b2e',
-    'coax/lib/crypto/secp_scalar.coax':'daede6b4ab97c9565594adac71ca7abd8311ce1c18bcd3091a3bb8af21b0185a',
-    'coax/lib/crypto/bytes.coax':'af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd',
+    'vendor/coax/coax/lib/crypto/secp_field.coax':'8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484',
+    'vendor/coax/coax/lib/crypto/secp_field32.coax':'98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b',
+    'vendor/coax/coax/lib/crypto/secp_group.coax':'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c',
+    'vendor/coax/coax/lib/crypto/secp_group32.coax':'b4e11a4626ba2b7be823078dc8495b800ecd9f579366d706cdd4e421b18f437b',
+    'vendor/coax/coax/lib/crypto/secp_mult_base.coax':'a82d9737aee8f0c45d6827880042e9b9ad22cd18bedde1ed6dad7b956fc1fe71',
+    'vendor/coax/coax/lib/crypto/secp_mult_base_web.coax':'3ca9989b48ff368d1511fe9d81e4f91ec9f8f93d4099c6cf4cf0aa31fd391220',
+    'vendor/coax/coax/lib/crypto/secp_mult_base_native.coax':'5aa9f59a44265e5e812d3081dbd663f1690eaea3482221c7584a90e76adfb8c6',
+    'vendor/coax/coax/lib/crypto/secp_mult_const.coax':'d3eaa65e81815c69069549224a66bb8f2962228482963060c3ef0f4de3ff6b2e',
+    'vendor/coax/coax/lib/crypto/secp_scalar.coax':'daede6b4ab97c9565594adac71ca7abd8311ce1c18bcd3091a3bb8af21b0185a',
+    'vendor/coax/coax/lib/crypto/bytes.coax':'af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd',
 }
 B=1<<32; N=1<<256; C=B+977; P=N-C; U=1<<64
 

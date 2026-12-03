@@ -18,7 +18,7 @@ REFERENCE_MODEL=ROOT/'protocols/nostr/coax-nostr/field-guards/prove.py'
 REFERENCE_MODEL_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
 PROOF=ROOT/'docs/verification/2026-10-29-secp-field-guard-reproof.json'
 REVIEW=ROOT/'docs/verification/2026-10-29-total-secret-field.json'
-COMPILER=ROOT/'coax/bin/coax'
+COMPILER=ROOT/'vendor/coax/coax/bin/coax'
 POLICY_SHA='e6b8072df64db0f14e47a95dab86693fdefdb7d0a56e20bf0802013305cf3706'
 REVIEW_SHA='d975f7f2f186461b97a9eee8164fc4f3d0e64f9f0f90cef866a4bcd73aa06279'
 COMPILER_SHA='9857663bf2c87462d9acdd09b118c9a3e298a3a9caa43ab842dfeabedcce0cd7'
@@ -143,7 +143,7 @@ def verify(context=None):
  manifest={'schema':'coax.secret-classification.v1','entry':'smc_multiply','sources':sources,'parameters':review['classified_parameters']}
  with tempfile.TemporaryDirectory(prefix='coax-guard-binding-') as td:
   directory=Path(td);lib,build=build_policy(directory);tool=AggregateAudit(compiler=COMPILER)
-  try:audit=tool.audit(ROOT/'coax/lib/crypto/secp_mult_const.coax','smc_multiply',classification=manifest)
+  try:audit=tool.audit(ROOT/'vendor/coax/coax/lib/crypto/secp_mult_const.coax','smc_multiply',classification=manifest)
   finally:tool.close()
   if context is not None:context['raw_audit']=audit
   proof_result=directory/'proof.json'

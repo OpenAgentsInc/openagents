@@ -11,7 +11,7 @@
 // Goldens: protocols/proto/coder/repo-v1alpha1.json, held here by wire-goldens.coax:
 //   coax/web/tool.sh coax-libs/repo/wire-goldens.coax
 #import_proto "../../protocols/proto/descriptors/repo.pb" as RW;
-#load "../../coax/lib/proto/json.coax";
+#load "@coax/proto/json.coax";
 #load "repo.coax";
 
 RW_REQUEST_MAX :: 16384;               // a request's JSON and wire: 16 paths of 400 bytes and a pattern fit

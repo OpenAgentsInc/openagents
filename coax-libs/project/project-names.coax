@@ -11,8 +11,8 @@
 // project.coax: its #authority codecs would make every compile of the page run
 // all of the page's checks. project-names-face.h calls it from the face and
 // puts the names in the page's buffers before each frame.
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/hex.coax";
 KIND_ISSUE_EVENT :: 1621; KIND_PROJECT_EVENT :: 30621;
 NAME_ROOM :: 320;
 NAME_RELAY :: "wss://relay.openagents.com";   // the relay hint the tests use

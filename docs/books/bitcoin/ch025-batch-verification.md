@@ -39,18 +39,18 @@ unless the signature also carries the y coordinate of `R`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [schnorr_batch.coax](../../../coax/lib/crypto/schnorr_batch.coax) | `sb_seed`, `sb_randomizers` | the seed and the randomizers `a_1 .. a_u` |
+| [schnorr_batch.coax](../../../vendor/coax/coax/lib/crypto/schnorr_batch.coax) | `sb_seed`, `sb_randomizers` | the seed and the randomizers `a_1 .. a_u` |
 | | `sb_term`, `sb_multiply` | Strauss's multi-scalar multiplication with the endomorphism |
 | | `sb_verify_with_vartime` | BIP-340's `BatchVerify` with given randomizers |
 | | `schnorr_batch_check_vartime`, `schnorr_batch_verify_vartime` | the whole algorithm |
-| [schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `sv_challenge_vartime`, `schnorr_verify_vartime` | chapter 23's challenge and single verification |
-| [secp_glv.coax](../../../coax/lib/crypto/secp_glv.coax) | `glv_split_vartime`, `glv_odd_table_vartime`, `glv_lambda_table` | chapter 77's split and tables |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | RFC 8439's ChaCha20 block |
+| [schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `sv_challenge_vartime`, `schnorr_verify_vartime` | chapter 23's challenge and single verification |
+| [secp_glv.coax](../../../vendor/coax/coax/lib/crypto/secp_glv.coax) | `glv_split_vartime`, `glv_odd_table_vartime`, `glv_lambda_table` | chapter 77's split and tables |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | RFC 8439's ChaCha20 block |
 
 Signatures, keys and messages are public, so all of this runs in
 variable time.
 
-<!-- source: coax/lib/crypto/schnorr_batch.coax constants -->
+<!-- source: vendor/coax/coax/lib/crypto/schnorr_batch.coax constants -->
 ```jai
 // Signatures in one call: R and P for each, plus G, share one chain of
 // doublings. A caller with more splits them into several batches.
@@ -117,7 +117,7 @@ and reads each 64-byte block as two 32-byte big-endian integers. BIP-340
 doesn't fix these details, and needn't: the verifier alone chooses the
 randomizers, and any unpredictable choice gives the same answer.
 
-<!-- source: coax/lib/crypto/schnorr_batch.coax randomizers -->
+<!-- source: vendor/coax/coax/lib/crypto/schnorr_batch.coax randomizers -->
 ```jai
 SbRandom :: struct { a: [SB_MAX] ScScalar; drawn: int; ok: bool; }
 // seed = SHA-256(pk_1 .. pk_u || m_1 .. m_u || sig_1 .. sig_u), BIP-340's
@@ -177,7 +177,7 @@ Each point other than `G` needs its own table of odd multiples, `P, 3P,
 one doubling and seven additions per point. `G`'s tables are computed
 once, at compile time.
 
-<!-- source: coax/lib/crypto/schnorr_batch.coax msm -->
+<!-- source: vendor/coax/coax/lib/crypto/schnorr_batch.coax msm -->
 ```jai
 // One point of the sum and its scalar: odd multiples P, 3P, .., 15P and
 // λ times each, and the scalar split into two signed halves of about 128
@@ -257,7 +257,7 @@ and lift `R` from `r`. Any failure there names the signature. Then it
 adds the signature's terms to the sum. After the last one, a single
 multiplication decides the rest, and a failure there names nobody.
 
-<!-- source: coax/lib/crypto/schnorr_batch.coax batch -->
+<!-- source: vendor/coax/coax/lib/crypto/schnorr_batch.coax batch -->
 ```jai
 SbResult :: struct { ok: bool; error: int; index: int; doubles: int; additions: int; roots: int; }
 // The inputs describe u signatures: u keys of 32 bytes, u signatures of 64
@@ -336,8 +336,8 @@ and counts point operations per signature as the batch grows from 1 to
 
 <!-- source: protocols/bitcoin/examples/schnorr-batch.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/schnorr_batch.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/schnorr_batch.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {
@@ -528,7 +528,7 @@ compare the output with
 ## Measured speed
 
 `batch.py --native` times the release build of
-[batch_bench.coax](../../../coax/tests/bitcoin/batch_bench.coax) against
+[batch_bench.coax](../../../vendor/coax/coax/tests/bitcoin/batch_bench.coax) against
 chapter 77's `schnorr_verify_vartime` on the same seeded signatures, best
 of seven runs, on 2026-11-03:
 
@@ -631,7 +631,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-batch.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-batch.coax --run-steps 250000000
 ```
 
 `coax test` runs 151 checks, including the loaded files' own checks, on
@@ -649,7 +649,7 @@ with SHA-256; and refuse every shape of input that doesn't describe a
 batch.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/schnorr_batch.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/schnorr_batch.coax --run-steps 250000000
 ```
 
 `coax test` runs 146 checks, including those of the files it loads, on
@@ -657,7 +657,7 @@ coax/bin/coax test coax/lib/crypto/schnorr_batch.coax --run-steps 250000000
 
 ### An independent model
 
-[batch.py](../../../coax/tests/bitcoin/batch.py) computes every line the
+[batch.py](../../../vendor/coax/coax/tests/bitcoin/batch.py) computes every line the
 example prints with Python integers: BIP-340's `Verify` and `BatchVerify`
 as the pinned `bip-0340.mediawiki` states them, ChaCha20 written from RFC
 8439 and checked against its example block, and the point-operation
@@ -665,12 +665,12 @@ counts from chapter 77's Python split and wNAF. It checks that the pinned
 BIP says what it assumes, and shares no code with Coax.
 
 ```shell
-python3 -I coax/tests/bitcoin/batch.py --coax coax/bin/coax --native
+python3 -I vendor/coax/coax/tests/bitcoin/batch.py --coax vendor/coax/coax/bin/coax --native
 ```
 
 On 2026-11-03 all 37 lines agree, and the example's output in native
 debug and release builds equals them. `--native` compiles
-[batch_bench.coax](../../../coax/tests/bitcoin/batch_bench.coax) to C in
+[batch_bench.coax](../../../vendor/coax/coax/tests/bitcoin/batch_bench.coax) to C in
 checked and release builds and runs 300 seeded batches of 1 to 64
 signatures each, a third with one changed bit: the batch's answer equals
 Python's single verification of every signature, in both builds. Wasm
@@ -716,22 +716,22 @@ It also uses chapter 77's split and tables
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki),
   "Batch Verification" and its design notes, and its `test-vectors.csv`,
   at bips revision `5aadddb5`, pinned in
-  [coax/tests/vectors/upstream/bip340/](../../../coax/tests/vectors/upstream/bip340/bip-0340.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip340/](../../../vendor/coax/coax/tests/vectors/upstream/bip340/bip-0340.mediawiki).
 - [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki),
   the rules for signature opcodes in tapscript, at the same revision,
   pinned in
-  [coax/tests/vectors/upstream/bip342/](../../../coax/tests/vectors/upstream/bip342/bip-0342.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip342/](../../../vendor/coax/coax/tests/vectors/upstream/bip342/bip-0342.mediawiki).
 - libsecp256k1 at revision `6e2c8bc4`: `src/ecmult_impl.h`
   (`secp256k1_ecmult_multi_var`, Strauss and Pippenger) and
   `include/secp256k1_schnorrsig.h`, pinned in
-  [coax/tests/vectors/upstream/secp256k1/](../../../coax/tests/vectors/upstream/secp256k1/ecmult_impl.h).
+  [vendor/coax/coax/tests/vectors/upstream/secp256k1/](../../../vendor/coax/coax/tests/vectors/upstream/secp256k1/ecmult_impl.h).
 - Bitcoin Core at revision `ddea9196`: `pubkey.cpp`
   (`XOnlyPubKey::VerifySchnorr`), `script/interpreter.cpp`
   (`CheckSchnorrSignature`) and `validation.cpp` (the signature cache and
   script checks), pinned by earlier chapters.
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), ChaCha20, pinned
-  in [coax/tests/vectors/upstream/rfc/](../../../coax/tests/vectors/upstream/rfc/rfc8439.txt).
+  in [vendor/coax/coax/tests/vectors/upstream/rfc/](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc8439.txt).
 - E. G. Straus, "Addition chains of vectors", American Mathematical
   Monthly, 1964; N. Pippenger, "On the evaluation of powers and related
   problems", FOCS 1976.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

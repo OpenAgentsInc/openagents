@@ -2,7 +2,7 @@
 // the resident holds its existing service lock across all effects here.
 #load "transcript-wire.coax";
 #load "../session/log.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 XhUsage :: struct {readers:int;grant_readers:int;bytes:int;incomplete:bool;}
 xh_reader_dir :: (root:string,grant:string,reader:string,out:[]u8)->string #effects(all) {
  if !ea_id(grant,64) || !ea_id(reader,32) {return "";}g:[FS_PATH_MAX]u8;return fs_join(fs_join(root,grant,g[..]),reader,out);

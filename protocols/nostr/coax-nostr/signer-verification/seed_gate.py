@@ -51,13 +51,13 @@ def main():
                   injection=INJECTION, gate_rejects_seed=False, runs=[])
     for case, source in [('baseline', baseline), ('seeded-key-branch', mutant)]:
         directory = out/case
-        (directory/'coax/bin').mkdir(parents=True)
-        test = directory/'coax/tests/nostr'; test.mkdir(parents=True)
+        (directory/'vendor/coax/coax/bin').mkdir(parents=True)
+        test = directory/'vendor/coax/coax/tests/nostr'; test.mkdir(parents=True)
         script = test/'schnorr_sign_secret_probe.sh'; script.write_bytes(args.gate_script.read_bytes())
         (test/'schnorr_sign_secret_probe.c').write_bytes(args.gate_probe.read_bytes())
         c = directory/'injected.c'; c.write_text(source)
         header = directory/'injected.h'; header.write_bytes(args.header.read_bytes())
-        wrapper = directory/'coax/bin/coax'
+        wrapper = directory/'vendor/coax/coax/bin/coax'
         wrapper.write_text('#!/usr/bin/env python3\nimport sys,shutil\na=sys.argv[1:]\n'
                            'assert a[0]=="c"\nshutil.copyfile('+repr(str(header))+',a[a.index("--header")+1])\n'
                            'sys.stdout.buffer.write(open('+repr(str(c))+',"rb").read())\n')

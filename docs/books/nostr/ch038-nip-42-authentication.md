@@ -28,12 +28,12 @@ part between them: the challenge, the signed answer and the relay's check.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip42.coax](../../../coax/lib/nostr/nip42.coax) (`#authority`) | `nip42_url` | the canonical form of a relay URL (chapter 28) |
+| [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax) (`#authority`) | `nip42_url` | the canonical form of a relay URL (chapter 28) |
 | | `nip42_init`, `nip42_issue`, `nip42_challenge` | the per-connection `Nip42` record: the relay's canonical URL, the current challenge and the connection generation it belongs to; the relay writes the challenge frame, the client reads it |
 | | `nip42_template` | the client's unsigned kind 22242 event: `created_at`, kind, tags and content, the inputs of chapter 21's signer |
 | | `nip42_judge`, `nip42_admit_fields` | the relay's check of an AUTH event's fields; the key is returned only on `N42_OK` |
 | | `nip42_input`, `nip42_send_fields` | the adapter to chapter 29's `relay.coax`: the challenge is kept only when `relay.coax` takes it, and the answer is sent only when the relay would admit it |
-| [nip42-event.coax](../../../coax/lib/nostr/nip42-event.coax) | `nip42_admit`, `nip42_send` | the same two calls on whole event JSON: `nostr_event_verify_vartime` (relay) or `nostr_event_read` (client) first, then the field check. It decides nothing itself, so it is not `#authority` |
+| [nip42-event.coax](../../../vendor/coax/coax/lib/nostr/nip42-event.coax) | `nip42_admit`, `nip42_send` | the same two calls on whole event JSON: `nostr_event_verify_vartime` (relay) or `nostr_event_read` (client) first, then the field check. It decides nothing itself, so it is not `#authority` |
 | [relay_route.coax](../../../protocols/nostr/relay/relay_route.coax) (`#authority`) | `rr_challenge`, `rr_auth`, `rr_authed`, `rr_auth_prefix`, `rr_auth_text` | the challenge's hex, the connection's admitted keys (at most 8, each once) and the `OK` text for each result |
 | [relay.coax](../../../protocols/nostr/relay/relay.coax) | `ry_challenge`, `ry_auth` | the relay program: a challenge after the 101, and each client `AUTH` through the procedures above |
 
@@ -190,7 +190,7 @@ The relay was started as `wss://relay.example.com/`. The client dialed
 `WSS://Relay.Example.COM:443`. Both clocks read 1793214821
 (2026-10-28T19:13:41Z). The test key is BIP-340 test vector 0's secret key,
 the scalar 3, with zero aux, the same key and aux that
-`coax/lib/nostr/fixtures/nip42_events.ts` uses with `@noble/curves`.
+`vendor/coax/coax/lib/nostr/fixtures/nip42_events.ts` uses with `@noble/curves`.
 
 1. **The relay's URL.** `wss://` is the scheme, `relay.example.com` the
    host, there is no port, and the path `/` loses its trailing slash:
@@ -286,8 +286,8 @@ The whole program:
 ```jai
 #load "../relay/relay_server.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/nip42-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip42-event.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Both clocks are fixed: the relay's and the client's read this Unix time
@@ -540,7 +540,7 @@ relay_open_again :: (c: [] RelayConn, challenge: string) -> string {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/nip42-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/nip42-auth.coax --run-steps 250000000
 ```
 
 Its output, which `book.py` compares in debug and release:
@@ -663,7 +663,7 @@ which loads the example, so running the example doesn't run them:
 - the canonical URLs, the challenge frame, the template's 73-byte tags and
   the 426-byte frame are the values worked out by hand;
 - the client's signed answer is byte for byte `N42_FX_TEMPLATE` from
-  `coax/lib/nostr/fixtures/nip42_events.coax`, which
+  `vendor/coax/coax/lib/nostr/fixtures/nip42_events.coax`, which
   `nip42_events.ts` signed with `@noble/curves`, an implementation that
   shares no code with Coax;
 - `@noble/curves`-signed events get the `OK` frames written by hand: the
@@ -767,7 +767,7 @@ open_conn :: (c: [] RelayConn) { f := relay_open(c, 1, CHALLENGE); }
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/nip42-auth.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/nip42-auth.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 451 checks, including the loaded units' own
@@ -790,14 +790,14 @@ rerun:
   bytes of frame, ±600/±601 s, and the adapter through challenge, `AUTH`,
   `OK`, retry and reconnect); `coax mutate` killed 1,940 of 1,940 mutants.
   `nip42-event.coax`'s 214 checks, and
-  `coax/tests/nostr/nip42_signed_checks.coax` (219 checks with real
+  `vendor/coax/coax/tests/nostr/nip42_signed_checks.coax` (219 checks with real
   signatures: wrong kind, two challenges, two relays, no relay tag, short
   and long challenge tags, an old challenge, another relay, another
   generation and 601 s of drift).
 - [2026-10-29-coax-relay-r1.md](../../verification/2026-10-29-coax-relay-r1.md):
   `relay_route.coax`'s `rr_auth` checks (admitted keys only, each once, at
   most 8) and the signed-AUTH sessions over sockets in
-  `coax/tests/nostr/relay_session.py`, signed with two test-only keys
+  `vendor/coax/coax/tests/nostr/relay_session.py`, signed with two test-only keys
   through `@noble/curves`.
 - [2026-10-30-coax-relay-r1-tailnet-flood.md](../../verification/2026-10-30-coax-relay-r1-tailnet-flood.md):
   the Psionic chapter 24 Pylon authenticated to the Coax relay over the
@@ -827,4 +827,4 @@ rerun:
 
 - [NIP-42](../../../protocols/nostr/nips/official/42.md), Authentication of clients to relays.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md): the event id, `OK` and its prefixes.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17.
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17.

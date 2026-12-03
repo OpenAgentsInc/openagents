@@ -5,7 +5,7 @@ adds a new file; no report is edited after it is written. Chapter 97's
 report is a separate, frozen teaching example from `73966b6359`.
 
 A report reads the consumer registry,
-[coax/lib/nostr/consumers.coax](../../../../coax/lib/nostr/consumers.coax), against
+[vendor/coax/coax/lib/nostr/consumers.coax](../../../../vendor/coax/coax/lib/nostr/consumers.coax), against
 the tree. For each real consumer (the CLI, the Pylon, the API's NIP-98
 check, the homepage, the project page, web sign-in, the hosted runner, the
 unlock opener, the iOS app and the coder host) and each of its four axes
@@ -18,8 +18,8 @@ platform with a record.
 Make one from the repository root:
 
 ```sh
-coax/web/tool.sh coax/tests/nostr/consumer_report.coax > nostr/book/reports/consumers-YYYY-MM-DD.md
-coax/web/tool.sh coax/tests/nostr/consumer_report.coax --json > nostr/book/reports/consumers-YYYY-MM-DD.json
+vendor/coax/coax/web/tool.sh vendor/coax/coax/tests/nostr/consumer_report.coax > nostr/book/reports/consumers-YYYY-MM-DD.md
+vendor/coax/coax/web/tool.sh vendor/coax/coax/tests/nostr/consumer_report.coax --json > nostr/book/reports/consumers-YYYY-MM-DD.json
 ```
 
 The tool exits 1 when the registry is stale: a source or its symbol is gone,

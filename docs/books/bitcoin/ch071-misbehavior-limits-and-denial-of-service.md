@@ -47,7 +47,7 @@ memory, and the limits on transaction announcements.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [dos.coax](../../../coax/lib/bitcoin/dos.coax) | `ds_check` | each message's size limit |
+| [dos.coax](../../../vendor/coax/coax/lib/bitcoin/dos.coax) | `ds_check` | each message's size limit |
 | | `ds_punish` | `MaybeDiscourageAndDisconnect` |
 | | `ds_punish_block` | `MaybePunishNodeForBlock` |
 | | `ds_murmur3` | `MurmurHash3` |
@@ -56,9 +56,9 @@ memory, and the limits on transaction announcements.
 | | `ds_getheaders_due`, `ds_threshold`, `ds_headers_route`, `ds_presync_bound` | headers from a peer |
 | | `ds_read`, `ds_take`, `ds_push`, `ds_sent`, `ds_note`, `ds_recv_bound`, `ds_send_bound` | flood control |
 | | `ds_tx_delay` | `AddTxAnnouncement`'s limits |
-| [connman.coax](../../../coax/lib/bitcoin/connman.coax) | `cn_ln` | the natural logarithm (chapter 70) |
-| [addrman.coax](../../../coax/lib/bitcoin/addrman.coax) | `am_addr_bytes` | `GetAddrBytes` (chapter 69) |
-| [pow.coax](../../../coax/lib/bitcoin/pow.coax) | `pow_work_vartime` | `GetBlockProof` |
+| [connman.coax](../../../vendor/coax/coax/lib/bitcoin/connman.coax) | `cn_ln` | the natural logarithm (chapter 70) |
+| [addrman.coax](../../../vendor/coax/coax/lib/bitcoin/addrman.coax) | `am_addr_bytes` | `GetAddrBytes` (chapter 69) |
+| [pow.coax](../../../vendor/coax/coax/lib/bitcoin/pow.coax) | `pow_work_vartime` | `GetBlockProof` |
 
 Everything here is pure. The caller says what arrived and when; the
 procedures say what Core would do. Peers here are simulated.
@@ -70,7 +70,7 @@ v1 payload over 4,000,000 bytes, or a v2 message whose contents are
 longer than a type and that payload, disconnects the peer at once.
 After parsing, each message type has its own limit:
 
-<!-- source: coax/lib/bitcoin/dos.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax limits -->
 ```jai
 // What Core does with a message by its size: nothing, disconnect, or
 // Misbehaving (which then discourages and disconnects). n is the payload
@@ -121,7 +121,7 @@ Older versions of Core added points to a ban score and banned a peer at
 100. Core now has no score: `Misbehaving` marks the peer, and the next
 pass of `MaybeDiscourageAndDisconnect` decides what that costs.
 
-<!-- source: coax/lib/bitcoin/dos.coax punish -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax punish -->
 ```jai
 // MaybeDiscourageAndDisconnect, once Misbehaving has marked a peer.
 // Noban and manual peers are kept: the operator chose them. A private
@@ -178,7 +178,7 @@ Core's bloom filters hash with MurmurHash3, a fast non-cryptographic
 hash. The filter seeds it with a random tweak, so an attacker can't
 choose entries that collide.
 
-<!-- source: coax/lib/bitcoin/dos.coax murmur -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax murmur -->
 ```jai
 // MurmurHash3 (x86, 32 bits), as Core's hash.cpp: 4-byte little-endian
 // blocks mixed into h1, the tail, then the length and a final mix.
@@ -209,7 +209,7 @@ many addresses it uses. A set would grow without limit; a
 `CRollingBloomFilter` has a fixed size. It remembers at least its last
 `n` entries, with a small false-positive rate, and forgets older ones.
 
-<!-- source: coax/lib/bitcoin/dos.coax rolling -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax rolling -->
 ```jai
 // CRollingBloomFilter: remembers at least the last n entries, with a
 // false-positive rate near fp. Three generations of n/2 entries share
@@ -319,7 +319,7 @@ it can't make the filter larger.
 
 ## Discouraged and banned
 
-<!-- source: coax/lib/bitcoin/dos.coax banman -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax banman -->
 ```jai
 // BanMan: discouraged addresses go into a (50000, 0.000001) rolling
 // filter, keyed by GetAddrBytes, so a discouraged address is forgotten
@@ -367,7 +367,7 @@ that keeps only a commitment bit per period headers; the headers are
 downloaded again and stored only if the chain turns out to have enough
 work.
 
-<!-- source: coax/lib/bitcoin/dos.coax headers -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax headers -->
 ```jai
 // Headers that don't connect cost the peer nothing: they may announce a
 // block on a chain we haven't seen. Core answers with getheaders, at
@@ -418,7 +418,7 @@ the peer sends.
 
 ## Floods
 
-<!-- source: coax/lib/bitcoin/dos.coax flood -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax flood -->
 ```jai
 // Flood control for one peer's stream of messages of one size (with the
 // 24-byte header). The network thread reads at most 64 KiB at a time,
@@ -465,7 +465,7 @@ ds_send_bound :: () -> int #effects(all) { return DS_SEND_MAX + DS_MAX_MESSAGE +
 
 ## Transaction announcements
 
-<!-- source: coax/lib/bitcoin/dos.coax tx -->
+<!-- source: vendor/coax/coax/lib/bitcoin/dos.coax tx -->
 ```jai
 // AddTxAnnouncement's limits: a peer without the relay permission gets
 // at most 5,000 announcements tracked; the rest are dropped (-1). The
@@ -503,7 +503,7 @@ transcript in this chapter:
 
 <!-- source: protocols/bitcoin/examples/dos.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/dos.coax";
+#load "@coax/bitcoin/dos.coax";
 #import "Basic";
 
 NOW :: 1793664000;             // 2026-11-03
@@ -706,7 +706,7 @@ main :: () { limits(); costs(); blocks(); filters(); headers(); floods(); }
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/dos.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/dos.coax
 ```
 
 Its output, 55 lines, is
@@ -760,7 +760,7 @@ refuses one more:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/dos.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/dos.coax
 ```
 
 `coax test` runs 322 checks, including the loaded files' own checks, in
@@ -780,7 +780,7 @@ limit, `MaybePunishNodeForBlock`, the getheaders interval, the work
 threshold, presync's bound, flood control and the announcement limits.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/dos.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/dos.coax
 ```
 
 `coax test` runs 319 checks, including those of the files it loads, in
@@ -789,7 +789,7 @@ order).
 
 ### Bitcoin Core's code
 
-[dos.py](../../../coax/tests/bitcoin/dos.py) computes every line the
+[dos.py](../../../vendor/coax/coax/tests/bitcoin/dos.py) computes every line the
 example prints. It transliterates `MurmurHash3` from the pinned
 `hash.cpp`, `CRollingBloomFilter` from `common/bloom.cpp` with
 `FastRange32` from `util/fastrange.h`, `BanMan` from `banman.cpp`, the
@@ -802,7 +802,7 @@ constants from the pinned sources, checks Core's 14 MurmurHash3
 vectors, and compares its transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/dos.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/dos.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 55 lines agree, and the example's output equals them.
@@ -843,8 +843,8 @@ On 2026-11-03 all 55 lines agree, and the example's output equals them.
   `node/txdownloadman_impl.cpp`, `net_permissions.h`,
   `util/fastrange.h`, `test/denialofservice_tests.cpp` and
   `test/bloom_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/banman.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/banman.cpp)
   by this chapter; `net.cpp`, `net.h`, `net_processing.cpp`,
   `chainparams.cpp`, `chain.h`, `serialize.h`, `script.h` and
   `test/hash_tests.cpp`, pinned there by earlier chapters.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

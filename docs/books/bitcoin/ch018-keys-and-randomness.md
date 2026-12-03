@@ -20,11 +20,11 @@ stack asks a signer for a signature without ever holding the key.
 
 | File | What it holds |
 | --- | --- |
-| [entropy.coax](../../../coax/lib/crypto/entropy.coax) | The request and completion policy every host runs: `entropy_admit`, `entropy_completed`, `entropy_finish` (`#authority`) |
-| [entropy-native.c](../../../coax/platform/entropy-native.c) | The native host effect: `SecRandomCopyBytes` on Apple, `getrandom` on Linux |
-| [entropy.js](../../../coax/web/entropy.js) and [entropy-wasm.c](../../../coax/platform/entropy-wasm.c) | The browser host effect: WebCrypto `getRandomValues` in chunks of 65,536 bytes |
-| [secp_scalar.coax](../../../coax/lib/crypto/secp_scalar.coax) | `sc_load`, which refuses 32 bytes that are `n` or more, and `sc_is_zero` (chapter 14) |
-| [keys.coax](../../../coax/lib/nostr/keys.coax) | Signer requests: one lifecycle for the local slot, a NIP-07 browser signer and, later, a phone over NIP-46 (`#authority`) |
+| [entropy.coax](../../../vendor/coax/coax/lib/crypto/entropy.coax) | The request and completion policy every host runs: `entropy_admit`, `entropy_completed`, `entropy_finish` (`#authority`) |
+| [entropy-native.c](../../../vendor/coax/coax/platform/entropy-native.c) | The native host effect: `SecRandomCopyBytes` on Apple, `getrandom` on Linux |
+| [entropy.js](../../../vendor/coax/coax/web/entropy.js) and [entropy-wasm.c](../../../vendor/coax/coax/platform/entropy-wasm.c) | The browser host effect: WebCrypto `getRandomValues` in chunks of 65,536 bytes |
+| [secp_scalar.coax](../../../vendor/coax/coax/lib/crypto/secp_scalar.coax) | `sc_load`, which refuses 32 bytes that are `n` or more, and `sc_is_zero` (chapter 14) |
+| [keys.coax](../../../vendor/coax/coax/lib/nostr/keys.coax) | Signer requests: one lifecycle for the local slot, a NIP-07 browser signer and, later, a phone over NIP-46 (`#authority`) |
 | [protocols/bitcoin/examples/keys.coax](../../../protocols/bitcoin/examples/keys.coax) | This chapter's test host, `draw_key` and `derive_public_key` |
 
 The library has no `draw_key`: each app draws through its host and checks
@@ -234,9 +234,9 @@ come from the host and are never printed.
 
 <!-- source: protocols/bitcoin/examples/keys.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/entropy.coax";
-#load "../../../coax/lib/crypto/secp_mult_base_native.coax";
-#load "../../../coax/lib/nostr/keys.coax";
+#load "@coax/crypto/entropy.coax";
+#load "@coax/crypto/secp_mult_base_native.coax";
+#load "@coax/nostr/keys.coax";
 #import "Basic";
 
 // A test host. It hands out fixed 32-byte draws in order, through the same
@@ -628,7 +628,7 @@ bytes_of :: (limbs: [8] u32, out: [] u8) {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/keys.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/keys.coax --run-steps 250000000
 ```
 
 `coax test` runs 353 checks, including the loaded files' own checks, in
@@ -643,13 +643,13 @@ default status and a comment.
 
 ### The library's own checks
 
-- [entropy.coax](../../../coax/lib/crypto/entropy.coax) checks every admission
+- [entropy.coax](../../../vendor/coax/coax/lib/crypto/entropy.coax) checks every admission
   boundary and every completion failure, including that a failed draw leaves
   the output untouched and the scratch prefix zeroed.
-- [keys.coax](../../../coax/lib/nostr/keys.coax) checks the scopes, the
+- [keys.coax](../../../vendor/coax/coax/lib/nostr/keys.coax) checks the scopes, the
   lifecycle, table reuse, and the malformed, tampered, other-identity and
   other-body replies.
-  [signer_checks.coax](../../../coax/tests/nostr/signer_checks.coax) checks
+  [signer_checks.coax](../../../vendor/coax/coax/tests/nostr/signer_checks.coax) checks
   them against the pure-Python signer's event, with real signatures.
 
 ### On each host
@@ -665,7 +665,7 @@ records the browser host's `coaxial_random` import.
 Those records left the Linux `getrandom` branch unexecuted. On 2026-11-01
 it ran on x86_64 Linux 6.18 with GCC 15.2 under ASan and UBSan:
 
-- `coax/tests/entropy_native.c`, linked with the real `entropy-native.c`,
+- `vendor/coax/coax/tests/entropy_native.c`, linked with the real `entropy-native.c`,
   passed its requests of 0 to 1,048,576 bytes and its boundary cases, and
   the test-provider build passed its failure cases. The production object's
   only random-source symbol is `getrandom`.
@@ -675,7 +675,7 @@ it ran on x86_64 Linux 6.18 with GCC 15.2 under ASan and UBSan:
   was zero after every draw. It prints no key bytes.
 
 The browser case ran on the same Linux host on 2026-11-01.
-`coax/tests/entropy.py` built `entropy.coax` and `entropy-wasm.c` to Wasm
+`vendor/coax/coax/tests/entropy.py` built `entropy.coax` and `entropy-wasm.c` to Wasm
 with clang 21.1.8. It served the module from 127.0.0.1 to headless, muted
 Chromium 152.0.7977.82 (`--headless=new --mute-audio`, no window). All 21
 browser and Wasm cases passed with real WebCrypto `getRandomValues`:
@@ -716,7 +716,7 @@ and NIP-01's event serialization from the Nostr book.
 
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its pinned
-  [test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
+  [test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv),
   for the keys and public keys.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md), for the event ID, and
   [NIP-07](../../../protocols/nostr/nips/official/07.md), for the browser signer.
@@ -724,4 +724,4 @@ and NIP-01's event serialization from the Nostr book.
   [Apple SecRandomCopyBytes](https://developer.apple.com/documentation/security/secrandomcopybytes(_:_:_:))
   and [Web Cryptography getRandomValues](https://www.w3.org/TR/webcrypto/#Crypto-method-getRandomValues).
 - Primary sources are pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

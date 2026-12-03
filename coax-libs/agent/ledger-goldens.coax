@@ -13,8 +13,8 @@
 //   coax/web/tool.sh coax-libs/agent/ledger-goldens.coax --read ~/.openagents/usage/ai-calls.jsonl
 #import "Basic";
 #load "ledger.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 
 LGG_FIXTURE :: "protocols/proto/coder/golemancy-v1alpha1.json";
 

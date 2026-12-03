@@ -29,12 +29,12 @@ relay's whole stored set when the relay sends it in pages. Publishing and
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [relay.coax](../../../coax/lib/nostr/relay.coax) | `rl_subscribe`, `rl_unsubscribe` | open a subscription in a free slot; end one (`#authority`) |
+| [relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax) | `rl_subscribe`, `rl_unsubscribe` | open a subscription in a free slot; end one (`#authority`) |
 | | `rl_sub_text(slot, serial, out)`, `rl_sub_find(r, text)` | a slot's wire id, and the slot a wire id names |
 | | `rl_next`, `rl_input` | the `REQ` and `CLOSE` frames to send; what each `EVENT`, `EOSE` and `CLOSED` does |
-| [relay_read.coax](../../../coax/lib/nostr/relay_read.coax) | `rl_read` | one relay text frame into `RlIn`, with the event's id and signature checked (`#authority`) |
-| [message.coax](../../../coax/lib/nostr/message.coax) | `nostr_message_read` | reads `EOSE` with up to 4 trailing values (`NM_MAX_EOSE_EXTRA`), and refuses a fifth |
-| [filter.coax](../../../coax/lib/nostr/filter.coax) | `nf_write` | chapter 23's filter writer, for the `since`, `until` and `limit` fields |
+| [relay_read.coax](../../../vendor/coax/coax/lib/nostr/relay_read.coax) | `rl_read` | one relay text frame into `RlIn`, with the event's id and signature checked (`#authority`) |
+| [message.coax](../../../vendor/coax/coax/lib/nostr/message.coax) | `nostr_message_read` | reads `EOSE` with up to 4 trailing values (`NM_MAX_EOSE_EXTRA`), and refuses a fifth |
+| [filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) | `nf_write` | chapter 23's filter writer, for the `since`, `until` and `limit` fields |
 | [subscriptions.coax](../../../protocols/nostr/examples/subscriptions.coax) | `sx_hint`, `sx_complete` | the NIP-67 hint on an `EOSE` frame, and whether it says the stored set is complete |
 | | `sx_catch_up` | paging backward with `until` through a relay that caps its pages |
 
@@ -133,7 +133,7 @@ NIP-67 adds an optional third element to `EOSE`: an array of hint strings.
 Unknown hints are ignored. The NIP says a hint's presence is definitive and
 its absence is not: with no hint, the client pages as usual. The deployed
 relay at relay.openagents.com sends `["EOSE","repo",["finish"]]`; the
-fixture `coax/lib/nostr/fixtures/coax_relay.coax`, captured on 2026-10-28,
+fixture `vendor/coax/coax/lib/nostr/fixtures/coax_relay.coax`, captured on 2026-10-28,
 holds such frames.
 
 `sx_hint` reads the hint from a frame that `nostr_message_read` accepted. It
@@ -519,8 +519,8 @@ the captured relay transcript. It feeds relay frames as text straight to
 
 <!-- source: protocols/nostr/examples/subscriptions.coax setup -->
 ```jai
-#load "../../../coax/lib/nostr/relay_read.coax";
-#load "../../../coax/lib/nostr/fixtures/coax_relay.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/nostr/fixtures/coax_relay.coax";
 #import "Basic";
 
 sx_input_name :: (d: int) -> string {
@@ -698,7 +698,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/subscriptions.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/subscriptions.coax
 ```
 
 The program prints:
@@ -907,7 +907,7 @@ HAND_PHASES :: "ssl";
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/subscriptions.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/subscriptions.coax
 ```
 
 On 2026-11-01 this reported 271 of 271 checks passed, including the checks
@@ -916,14 +916,14 @@ signatures at compile time and carries `#steps 2000000000`.
 
 ### The library's own checks
 
-[relay.coax](../../../coax/lib/nostr/relay.coax)'s checks cover the
+[relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax)'s checks cover the
 subscription side used here: the connect-subscribe-`EOSE` path with
 out-of-order `created_at`, unknown ids (`s0.2`, `s1.1`, `s9.1`, `x`), an
 unsubscribed id that is unknown at once and its `CLOSE`, the slot's next
 serial, the 8-slot limit, `CLOSED` with and without `auth-required:` and the
 single retry, refused subscriptions staying refused across a reconnect,
 the 64-id window forgetting its oldest id, and `rl_sub_text` and
-`rl_sub_find` on edge ids. [message.coax](../../../coax/lib/nostr/message.coax)
+`rl_sub_find` on edge ids. [message.coax](../../../vendor/coax/coax/lib/nostr/message.coax)
 checks `EOSE` with zero and four trailing values and refuses five.
 
 The [2026-10-29 relay client record](../../verification/2026-10-29-nostr-relay-client.md)
@@ -965,4 +965,4 @@ mutated.
 - [NIP-67](../../../protocols/nostr/nips/official/67.md), the `EOSE` completeness hints and the
   `created_at` tie rule.
 - [NIP-42](../../../protocols/nostr/nips/official/42.md), the `auth-required:` prefix.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

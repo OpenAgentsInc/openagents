@@ -36,14 +36,14 @@ CPU_BUDGET = 60
 WALL_FACTOR = 10
 # A number in a transcript, for fixtures that differ by platform.
 NUMBER = re.compile(r"-?(?:\d+\.\d*|\.\d+|\d+)(?:e[-+]?\d+)?")
-# coax/src/main.cpp capacity_text: the one stderr line a clean run may print.
+# vendor/coax/coax/src/main.cpp capacity_text: the one stderr line a clean run may print.
 # Only the source-graph note (E0603) is accepted: its limits are fixed, so a
 # deep load chain can only be restructured. A compile-time step note (E0400)
 # fails, because the entry file can declare its budget with #run_steps N;.
 NEAR_LIMIT = re.compile(r"coax: note\[E0603\]: [a-z -]+: [0-9]+ of [0-9]+ used \([0-9]+%\), above three quarters of the limit; more than [0-9]+ fails with E0603")
 BOOKS = {
     # book directory, example programs, project README, least source listings
-    "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
+    "psionic": ("books/psionic", "vendor/psionic/psionic/examples", "vendor/psionic/psionic/README.md", 3),
     "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
     "nostr": ("docs/books/nostr", "protocols/nostr/examples", "protocols/nostr/README.md", 0),
     "coder": ("docs/books/coder", "docs/books/coder/examples", None, 1),
@@ -76,8 +76,8 @@ SUPERSEDED = {
     "openagents/wallet": "coax-libs/pay/ and apps/ios/OpenAgents/Wallet",
     "openagents/pay": "coax-libs/pay/",
     "openagents/api": "coax/web/api/",
-    "openagents/release": "coax/remote/ and coax/native-updates.md",
-    "openagents/registry/identity": "coax/web/api/ and coax/lib/nostr/",
+    "openagents/release": "vendor/coax/coax/remote/ and vendor/coax/coax/native-updates.md",
+    "openagents/registry/identity": "coax/web/api/ and vendor/coax/coax/lib/nostr/",
 }
 # Kinds a book's library must never build (Nostr chapter 74: Cashu and
 # Fedimint, excluded by AGENTS.md's Bitcoin-only rule). The table file holds
@@ -86,14 +86,14 @@ SUPERSEDED = {
 # A file is added here only with an owner decision recorded in NEEDS_OWNER.md.
 EXCLUDED = {
     "nostr": {
-        "table": "coax/lib/nostr/ecash.coax",
+        "table": "vendor/coax/coax/lib/nostr/ecash.coax",
         "readme": "protocols/nostr/nips/official/README.md",
         "nips": ("60", "61", "87"),
         "other": {0: "NIP-01 metadata", 5: "NIP-09 deletion"},
-        "scan": ("coax/lib/nostr", "protocols/nostr/examples"),
+        "scan": ("vendor/coax/coax/lib/nostr", "protocols/nostr/examples"),
         "allowed": {
-            "coax/lib/nostr/ecash.coax": "chapter 74: recognizes the kinds, builds nothing",
-            "coax/lib/nostr/nip15.coax": "chapter 66: refuses cashu payment options",
+            "vendor/coax/coax/lib/nostr/ecash.coax": "chapter 74: recognizes the kinds, builds nothing",
+            "vendor/coax/coax/lib/nostr/nip15.coax": "chapter 66: refuses cashu payment options",
             "protocols/nostr/examples/ecash-excluded.coax": "chapter 74's example",
             "protocols/nostr/examples/checks/ecash-excluded.coax": "chapter 74's checks",
             "protocols/nostr/examples/markets-orders.coax": "chapter 66's example: shows the cashu refusal",
@@ -159,7 +159,7 @@ def check(name="psionic"):
     assert not errors, f"chapter registry ({book}/chapters.json): " + "; ".join(errors)
     if name == "psionic":
         # Chapter 250's capability matrix is generated from the registry; its prose claims are bound to it.
-        spec = importlib.util.spec_from_file_location("psionic_pytorch_matrix", ROOT / "psionic/tests/pytorch_matrix.py")
+        spec = importlib.util.spec_from_file_location("psionic_pytorch_matrix", ROOT / "vendor/psionic/psionic/tests/pytorch_matrix.py")
         matrix = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(matrix)
         errors = matrix.problems()
@@ -295,7 +295,7 @@ def execute(cmd, budget):
         # A process over the whole run's budget fails it: stop it there.
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_CPU, (budget, budget + 5))   # lowering a limit works on macOS too
-    # The shared build-worker pool (coax/src/jobs.cpp) says on stderr when a
+    # The shared build-worker pool (vendor/coax/coax/src/jobs.cpp) says on stderr when a
     # busy machine holds back its workers. That notice reports the machine,
     # not the program, and never changes a result, so a run is quiet about it.
     env = dict(os.environ, COAX_JOBS_QUIET="1")

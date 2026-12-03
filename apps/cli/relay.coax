@@ -20,10 +20,10 @@
 //     }
 //     cr_close(c[..]);
 //   }
-#load "../../coax/lib/net/relay_conn.coax";
-#load "../../coax/lib/nostr/relay.coax";
-#load "../../coax/lib/nostr/relay_read.coax";
-#load "../../coax/lib/nostr/nip42.coax";
+#load "@coax/net/relay_conn.coax";
+#load "@coax/nostr/relay.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/nostr/nip42.coax";
 
 CR_CHALLENGE_MS :: 1200;   // how long a keyed session waits for an AUTH challenge before its first request
 CR_AUTH_MS :: 8000;        // how long it waits for the relay's OK on its AUTH

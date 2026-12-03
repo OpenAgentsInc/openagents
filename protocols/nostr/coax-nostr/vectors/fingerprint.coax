@@ -1,6 +1,6 @@
 // A test-only adapter for the existing compiler fingerprint hash. This is not
 // the production crypto-sha256 suite or a signing/admission implementation.
-#load "../../../../coax/lib/proto/fingerprint.coax";
+#load "@coax/proto/fingerprint.coax";
 #authority;
 VECTOR_MAX :: 65536;
 #test "vector adapter bounds reject before output and hash binary bytes" {

@@ -1,7 +1,7 @@
 // Account-owned native task observation and controls over the shared NIP-98
 // transport. Persist the primary TaskRequest before sending any control.
 #load "../../coax-libs/agent/environment/task-client-policy.coax";
-#load "../../coax/lib/sys/clock.coax";
+#load "@coax/sys/clock.coax";
 #load "task-transcript.coax";
 #load "task-models.coax";
 

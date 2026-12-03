@@ -37,9 +37,9 @@ NIP-59.
 | --- | --- |
 | [protocols/nostr/examples/differential.coax](../../../protocols/nostr/examples/differential.coax) | The method in Coax: the relay's query against NIP-01's filter text over 500 generated cases, a seeded fault and its minimization |
 | [protocols/nostr/relay/store.coax](../../../protocols/nostr/relay/store.coax) | `rsd_query`, the query that `protocols/nostr/relay/relay.coax` answers a REQ with |
-| [protocols/nostr/relay/filter_read.coax](../../../protocols/nostr/relay/filter_read.coax), [filter.coax](../../../coax/lib/nostr/filter.coax) | The REQ filter reader and `nf_match` (chapter 23) |
-| [coax/tests/nostr/relay_rust_differential.py](../../../coax/tests/nostr/relay_rust_differential.py) | The Coax relay against the Rust relay, 114 observations, run by `rust_relay_differential.sh` in the sandbox `rust_relay_sandbox.sh` builds |
-| [coax/tests/nostr/relay_differential.py](../../../coax/tests/nostr/relay_differential.py) | The Coax relay against relay.openagents.com's recorded answers to the project page's five REQs |
+| [protocols/nostr/relay/filter_read.coax](../../../protocols/nostr/relay/filter_read.coax), [filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) | The REQ filter reader and `nf_match` (chapter 23) |
+| [vendor/coax/coax/tests/nostr/relay_rust_differential.py](../../../vendor/coax/coax/tests/nostr/relay_rust_differential.py) | The Coax relay against the Rust relay, 114 observations, run by `rust_relay_differential.sh` in the sandbox `rust_relay_sandbox.sh` builds |
+| [vendor/coax/coax/tests/nostr/relay_differential.py](../../../vendor/coax/coax/tests/nostr/relay_differential.py) | The Coax relay against relay.openagents.com's recorded answers to the project page's five REQs |
 
 The Python files are test tooling: they start the relays, play a script
 and compare frames. Nothing ships them. The book's example is Coax and runs
@@ -496,7 +496,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/differential.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/differential.coax
 ```
 
 The output (the same in debug and release):
@@ -828,7 +828,7 @@ RULE_WANT :: [12] int.[1, 0, 0, -1, 1, 1, -1, -1, -1, 1, 1, -1];
 Run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/differential.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/differential.coax
 ```
 
 All 17 of this file's checks pass, with the 302 library checks the file
@@ -928,5 +928,5 @@ versions, and nothing ships them.
   [2026-10-30-coax-relay-r1-rust-differential.md](../../verification/2026-10-30-coax-relay-r1-rust-differential.md)
   and [2026-10-29-coax-relay-r1.md](../../verification/2026-10-29-coax-relay-r1.md).
 - The pinned vectors and libraries:
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17.
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17.

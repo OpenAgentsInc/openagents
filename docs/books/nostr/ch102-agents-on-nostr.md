@@ -37,14 +37,14 @@ these units:
 
 | File | Procedure | What it decides | Chapter |
 | --- | --- | --- | --- |
-| [event_sign.coax](../../../coax/lib/nostr/event_sign.coax), [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events | 13, 21 |
-| [nipoa.coax](../../../coax/lib/nostr/nipoa.coax) | `noa_preimage`, `noa_hash`, `noa_write_tag` | the owner's attestation and its tag | 87 |
-| [nipaa.coax](../../../coax/lib/nostr/nipaa.coax), [nip42.coax](../../../coax/lib/nostr/nip42.coax) | `naa_auth`, `naa_event` | whether the relay admits the agent's key, and its events | 87, 38 |
-| [mkt/order.coax](../../../coax/lib/nostr/mkt/order.coax) | `mkt_rfq` ... `mkt_result` | the order, delivery, acceptance and payment | 80 |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax), [nip44.coax](../../../coax/lib/nostr/nip44.coax) | `nip44_conversation_key_from_keys_checked`, `nip44_encrypt_checked`, `nip44_decrypt_checked` | the sealed job and answers | 20 |
-| [cj/result.coax](../../../coax/lib/nostr/cj/result.coax) | `cj_answer`, `cj_tags` | whether an answer answers the request | 80 |
-| [coord/claim.coax](../../../coax/lib/nostr/coord/claim.coax) | `coord_claim`, `coord_fence` | the one claim on the job, and the write fence | 76 |
-| [run/journal.coax](../../../coax/lib/nostr/run/journal.coax) | `run_digest`, `run_replay` | the run's hash-chained records | 78 |
+| [event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax), [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events | 13, 21 |
+| [nipoa.coax](../../../vendor/coax/coax/lib/nostr/nipoa.coax) | `noa_preimage`, `noa_hash`, `noa_write_tag` | the owner's attestation and its tag | 87 |
+| [nipaa.coax](../../../vendor/coax/coax/lib/nostr/nipaa.coax), [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax) | `naa_auth`, `naa_event` | whether the relay admits the agent's key, and its events | 87, 38 |
+| [mkt/order.coax](../../../vendor/coax/coax/lib/nostr/mkt/order.coax) | `mkt_rfq` ... `mkt_result` | the order, delivery, acceptance and payment | 80 |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax), [nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | `nip44_conversation_key_from_keys_checked`, `nip44_encrypt_checked`, `nip44_decrypt_checked` | the sealed job and answers | 20 |
+| [cj/result.coax](../../../vendor/coax/coax/lib/nostr/cj/result.coax) | `cj_answer`, `cj_tags` | whether an answer answers the request | 80 |
+| [coord/claim.coax](../../../vendor/coax/coax/lib/nostr/coord/claim.coax) | `coord_claim`, `coord_fence` | the one claim on the job, and the write fence | 76 |
+| [run/journal.coax](../../../vendor/coax/coax/lib/nostr/run/journal.coax) | `run_digest`, `run_replay` | the run's hash-chained records | 78 |
 
 Every file in the table that decides admission, policy or money is an
 `#authority` file whose checks came first and whose mutation record has no
@@ -64,9 +64,9 @@ chapter's whole path:
   [coax-libs/cloud/nip98.coax](../../../coax-libs/cloud/nip98.coax) is compiled into
   the API and checks every NIP-98 header (chapter 49).
 - **The `openagents` command line** signs its NIP-98 requests with
-  [nip98_sign.coax](../../../coax/lib/nostr/nip98_sign.coax).
+  [nip98_sign.coax](../../../vendor/coax/coax/lib/nostr/nip98_sign.coax).
 - **Pylons** run this book's stack against a relay:
-  `scripts/join-pylon.sh` builds `psionic/lib/pylon/run.coax`, which
+  `scripts/join-pylon.sh` builds `vendor/psionic/psionic/lib/pylon/run.coax`, which
   authenticates with NIP-42, signs, and seals and opens NIP-44 jobs and
   answers against `wss://relay.openagents.com` (chapter 100). That relay is
   not yet the Coax relay (chapter 103).
@@ -245,13 +245,13 @@ helpers come first:
 // reviews the delivery; key 7 is attested by nobody. Published test keys,
 // zero BIP-340 aux and fixed NIP-44 nonces, so every byte is the same on
 // every run: TEST ONLY. Never sign with a real key in an example.
-#load "../../../coax/lib/nostr/nipaa.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/cj/result.coax";
-#load "../../../coax/lib/nostr/mkt/order.coax";
-#load "../../../coax/lib/nostr/coord/claim.coax";
-#load "../../../coax/lib/nostr/run/journal.coax";
+#load "@coax/nostr/nipaa.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/cj/result.coax";
+#load "@coax/nostr/mkt/order.coax";
+#load "@coax/nostr/coord/claim.coax";
+#load "@coax/nostr/run/journal.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -554,7 +554,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/agents-on-nostr.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/agents-on-nostr.coax --run-steps 250000000
 ```
 
 The output shows the values worked out by hand: the 103-byte preimage and
@@ -645,9 +645,9 @@ The checks are in
 [protocols/nostr/examples/checks/agents-on-nostr.coax](../../../protocols/nostr/examples/checks/agents-on-nostr.coax),
 which loads the example, so running the example doesn't run them. The
 values they compare with come from
-[coax/tests/nostr/agents_on_nostr_vectors.py](../../../coax/tests/nostr/agents_on_nostr_vectors.py),
+[vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.py](../../../vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.py),
 which writes
-[agents_on_nostr_vectors.coax](../../../coax/tests/nostr/agents_on_nostr_vectors.coax).
+[agents_on_nostr_vectors.coax](../../../vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.coax).
 It computes the sequence with Python integers and `hashlib`, and with
 BIP-340, NIP-44 v2 and NIP-01 written from the specifications in
 `nip59_reference.py`. It shares no code with Coax.
@@ -669,8 +669,8 @@ BIP-340, NIP-44 v2 and NIP-01 written from the specifications in
   paid.
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/agents-on-nostr.coax --run-steps 250000000
-python3 coax/tests/nostr/agents_on_nostr_vectors.py | diff - coax/tests/nostr/agents_on_nostr_vectors.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/agents-on-nostr.coax --run-steps 250000000
+python3 vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.py | diff - vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.coax
 ```
 
 On 2026-11-01, `coax test` ran 601 checks, the loaded units' own checks included, and all passed. The checks spent about 190 seconds of compute; the two that sign and verify the most events take 25 and 36 seconds. The Python program's output equals the committed constants. The example's output was the same in debug and release. Root-only mutation of the checks file was started, but it had not finished at the 15-minute limit for one command, so it was stopped and has no result.
@@ -748,4 +748,4 @@ equivalent:
 - [NIP-OA](../../../protocols/nostr/nips/block/NIP-OA.md) and [NIP-AA](../../../protocols/nostr/nips/block/NIP-AA.md)
 - [NIP-42](../../../protocols/nostr/nips/official/42.md), [NIP-44](../../../protocols/nostr/nips/official/44.md),
   [NIP-98](../../../protocols/nostr/nips/official/98.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -35,12 +35,12 @@ the ones before it. This chapter builds the generator and the store.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [shachain.coax](../../../coax/lib/lightning/shachain.coax) | `shachain_generate(seed, index, out)` | the sender's secret for an index |
+| [shachain.coax](../../../vendor/coax/coax/lib/lightning/shachain.coax) | `shachain_generate(seed, index, out)` | the sender's secret for an index |
 | | `shachain_derive(base, bits, index, out)` | the low `bits` bits of an index from a prefix's secret |
 | | `shachain_insert(store, index, secret)` | the receiver's checked insert |
 | | `shachain_lookup(store, index, out)` | any secret received so far |
 | | `shachain_slot`, `shachain_used` | where a secret goes, and which slots hold one |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (chapter 4) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (chapter 4) |
 
 The seed is secret, and so is every secret until its commitment is
 revoked. The receiver's slots hold secrets the peer has revealed only to
@@ -51,7 +51,7 @@ code branches on its bits.
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/shachain.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/shachain.coax codes -->
 ```jai
 SHACHAIN_OK :: 0;
 SHACHAIN_WRONG_SECRET :: 1;  // the secret does not derive one already stored: another seed
@@ -78,7 +78,7 @@ would, so `derive(secret(P), b, I)` is I's secret. Going the other way
 needs a preimage of SHA-256, so a secret reveals nothing about indices
 with a shorter prefix.
 
-<!-- source: coax/lib/lightning/shachain.coax generate -->
+<!-- source: vendor/coax/coax/lib/lightning/shachain.coax generate -->
 ```jai
 // derive(base, bits, I): for each bit B of I below `bits`, from the top,
 // flip bit B of P and hash. Bit B is bit B mod 8 of byte B div 8.
@@ -118,7 +118,7 @@ it with the same prefix, all of which arrived before it, so it replaces
 the secrets in the slots below. Index 0 ends in 48 zero bits and goes in slot
 48, which makes 49 slots.
 
-<!-- source: coax/lib/lightning/shachain.coax store -->
+<!-- source: vendor/coax/coax/lib/lightning/shachain.coax store -->
 ```jai
 // The receiver's store. Slot b holds the last secret received whose
 // index ends in exactly b zero bits; from it, every index that shares its
@@ -154,7 +154,7 @@ receiver refuses the secret and fails the channel.
 The store also checks the order. Secrets arrive one at a time, counting
 down from 2^48 - 1, so any other index is refused.
 
-<!-- source: coax/lib/lightning/shachain.coax insert -->
+<!-- source: vendor/coax/coax/lib/lightning/shachain.coax insert -->
 ```jai
 // insert_secret: the new secret must derive every secret in the slots
 // below its own. If one does not, the peer's secrets do not come from one
@@ -190,7 +190,7 @@ the slot whose index is a prefix of it: the slot b where the two indices
 agree once their low b bits are dropped. Then it derives the low b bits
 from that slot's secret.
 
-<!-- source: coax/lib/lightning/shachain.coax lookup -->
+<!-- source: vendor/coax/coax/lib/lightning/shachain.coax lookup -->
 ```jai
 // derive_old_secret: the slot whose index is the top bits of I, then the
 // remaining low bits from there. Secrets from the next index up to the
@@ -221,8 +221,8 @@ catches a peer that sends a wrong one.
 
 <!-- source: protocols/bitcoin/examples/lightning-shachain.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/shachain.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/shachain.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -301,7 +301,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-shachain.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-shachain.coax
 ```
 
 The output:
@@ -423,7 +423,7 @@ CHECK_SEED :: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-shachain.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-shachain.coax
 ```
 
 `coax test` runs 51 checks, including the loaded files' own checks, in
@@ -438,7 +438,7 @@ whose every lookup is the sender's secret, and refusals for order,
 range, an empty store and an index not yet received.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/shachain.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/shachain.coax
 ```
 
 `coax test` runs 45 checks, including those of the files it loads, in
@@ -447,7 +447,7 @@ order).
 
 ### BOLT 3 and an independent store
 
-[shachain.py](../../../coax/tests/lightning/shachain.py) computes every line
+[shachain.py](../../../vendor/coax/coax/tests/lightning/shachain.py) computes every line
 the example prints with its own Python generator and store, written from
 BOLT 3's "Per-commitment Secret Requirements" and "Efficient
 Per-commitment Secret Storage" on Python's `hashlib`, sharing no code
@@ -456,15 +456,15 @@ storage vector must refuse at BOLT 3's insert before the transcript is
 compared with the fixture.
 
 ```shell
-python3 -I coax/tests/lightning/shachain.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/shachain.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 31 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_shachain_vectors.py](../../../coax/tests/lightning/make_shachain_vectors.py)
+[make_shachain_vectors.py](../../../vendor/coax/coax/tests/lightning/make_shachain_vectors.py)
 reads the pinned BOLT 3 into
-[shachain_vectors.coax](../../../coax/tests/lightning/shachain_vectors.coax).
+[shachain_vectors.coax](../../../vendor/coax/coax/tests/lightning/shachain_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -498,5 +498,5 @@ reads the pinned BOLT 3 into
   "Per-commitment Secret Requirements", "Efficient Per-commitment Secret
   Storage" and "Appendix D: Per-commitment Secret Generation Test
   Vectors", at lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/03-transactions.md).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/03-transactions.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

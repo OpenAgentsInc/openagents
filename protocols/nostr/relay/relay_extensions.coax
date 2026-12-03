@@ -1,12 +1,12 @@
 // Host orchestration for Block's extensions. Shared NIP modules own every
 // credential, route and consent decision. No decrypted payload is inspected.
-#load "../../../coax/lib/nostr/nipoa.coax";
-#load "../../../coax/lib/nostr/nipaa.coax";
+#load "@coax/nostr/nipoa.coax";
+#load "@coax/nostr/nipaa.coax";
 #load "nipao.coax";
-#load "../../../coax/lib/nostr/nipam.coax";
-#load "../../../coax/lib/nostr/nipia.coax";
-#load "../../../coax/lib/nostr/nipdv.coax";
-#load "../../../coax/lib/nostr/nipcl.coax";
+#load "@coax/nostr/nipam.coax";
+#load "@coax/nostr/nipia.coax";
+#load "@coax/nostr/nipdv.coax";
+#load "@coax/nostr/nipcl.coax";
 #load "relay_extension_policy.coax";
 // This relay has open membership. NIP-AA's direct-auth path remains NIP-42;
 // an optional valid owner attestation records only this connection's pair.

@@ -15,12 +15,12 @@
 // public label, so these runs never hold or show a real key.
 // tool.sh: tls
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/crypto/bip32.coax";
-#load "../../../coax/lib/nostr/nipmv.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/crypto/bip32.coax";
+#load "@coax/nostr/nipmv.coax";
+#load "@coax/json/json.coax";
 #load "../../../apps/cli/relay.coax";
 #run_steps 250000000;
 

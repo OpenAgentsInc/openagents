@@ -4,7 +4,7 @@
 // book:begin example
 #load "../relay/relay_server.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/nip77.coax";
+#load "@coax/nostr/nip77.coax";
 #import "Basic";
 
 // The relay's clock for the policy probes: relay_server_fixtures.coax's

@@ -10,9 +10,9 @@
 //       a scratch tree, real files, a real command, the folder opened again: prints "workmem selftest: ok"
 #import "Basic";
 #load "git.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/proc.coax";
 
 // ------------------------------------------------------------------ replay
 

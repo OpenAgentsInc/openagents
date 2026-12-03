@@ -12,9 +12,9 @@ spent transactions and transactions from branches that have become stale.
 
 This chapter implements the transaction-index step of
 [#12704](https://github.com/OpenAgentsInc/openagents/issues/12704). Its source
-is [txindex.coax](../../../coax/lib/bitcoin/txindex.coax),
-[txindex-store.coax](../../../coax/lib/bitcoin/txindex-store.coax) and
-[txindex-files.coax](../../../coax/lib/bitcoin/txindex-files.coax).
+is [txindex.coax](../../../vendor/coax/coax/lib/bitcoin/txindex.coax),
+[txindex-store.coax](../../../vendor/coax/coax/lib/bitcoin/txindex-store.coax) and
+[txindex-files.coax](../../../vendor/coax/coax/lib/bitcoin/txindex-files.coax).
 The [verification record](../../verification/bitcoin-txindex-2026-11-03.md)
 gives the exact checked versions and qualified scope.
 
@@ -44,10 +44,10 @@ teaching file adapter explicitly supports one unmasked block file, file 0.
 ## Active and stale are separate answers
 
 The book targets Core revision `ddea9196`, whose
-[transaction index](../../../coax/tests/vectors/upstream/bitcoin-core/txindex.cpp)
+[transaction index](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/txindex.cpp)
 keeps stale entries, excludes genesis, preserves a block's original sequence
 on replay, and prefers an active-chain candidate before later-indexed stale
-candidates. Its [reorg test](../../../coax/tests/vectors/upstream/bitcoin-core/txindex_tests.cpp)
+candidates. Its [reorg test](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/txindex_tests.cpp)
 mines the same transaction into two branches and returns to the older one.
 Our independent oracle exercises that ordering too.
 
@@ -64,7 +64,7 @@ If the transaction occurs only in A, an archival query still finds it while
 B is active, but an active-only query misses.
 
 This implementation has its own versioned KV schema. It uses full txid keys,
-unlike pinned Core's [hashed bucket format](../../../coax/tests/vectors/upstream/bitcoin-core/txindex_key.h).
+unlike pinned Core's [hashed bucket format](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/txindex_key.h).
 It neither reads Core's index database nor implements its legacy fallback.
 
 ## Keep the index and chain cursor together
@@ -141,12 +141,12 @@ the light connector admitted the immutable block body. Revalidating a
 modified block body is a separate operation, not part of each point lookup.
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax init regtest ./index.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax apply regtest ./index.kv ./blk00000.dat ./headers.bin 2000000000 ./block1.bin ./block2.bin
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX --active
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax disconnect regtest ./index.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax recover regtest ./index.kv ./blk00000.dat
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax init regtest ./index.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax apply regtest ./index.kv ./blk00000.dat ./headers.bin 2000000000 ./block1.bin ./block2.bin
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX --active
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax disconnect regtest ./index.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax recover regtest ./index.kv ./blk00000.dat
 ```
 
 `TXID_HEX` uses the usual displayed hash order. Header input is concatenated
@@ -157,10 +157,10 @@ contains exactly the fork's children through the requested target.
 ## Run the trace
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/tx-index.coax
-coax/bin/coax mutate coax/lib/bitcoin/txindex.coax --library --root-only --jobs 4
-python3 -I coax/tests/bitcoin/txindex.py --coax coax/bin/coax --mode debug
-python3 -I coax/tests/bitcoin/txindex.py --coax coax/bin/coax --mode release
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/tx-index.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/txindex.coax --library --root-only --jobs 4
+python3 -I vendor/coax/coax/tests/bitcoin/txindex.py --coax vendor/coax/coax/bin/coax --mode debug
+python3 -I vendor/coax/coax/tests/bitcoin/txindex.py --coax vendor/coax/coax/bin/coax --mode release
 ```
 
 The [example](../../../protocols/bitcoin/examples/tx-index.coax) indexes 100 mined blocks, follows A,

@@ -2,15 +2,15 @@
 // does not relay or validate them. The native explorer derives their fees.
 // tool.sh: release
 #run_steps 250000000;
-#load "../../../../coax/lib/bitcoin/p2p.coax";
-#load "../../../../coax/lib/bitcoin/chainparams.coax";
-#load "../../../../coax/lib/bitcoin/explorer-request.coax";
-#load "../../../../coax/lib/bitcoin/mempool-feed.coax";
-#load "../../../../coax/lib/bitcoin/lightstore.coax";
-#load "../../../../coax/lib/json/json.coax";
-#load "../../../../coax/lib/net/socket_foreign.coax";
-#load "../../../../coax/lib/sys/fs.coax";
-#load "../../../../coax/lib/sys/tool.coax";
+#load "@coax/bitcoin/p2p.coax";
+#load "@coax/bitcoin/chainparams.coax";
+#load "@coax/bitcoin/explorer-request.coax";
+#load "@coax/bitcoin/mempool-feed.coax";
+#load "@coax/bitcoin/lightstore.coax";
+#load "@coax/json/json.coax";
+#load "@coax/net/socket_foreign.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/tool.coax";
 cxtool_out_flush :: () -> int #foreign #effects(all);
 MpPeer :: struct {
   rx: [4065560] u8; n: int; frame: [65536] u8; message: [65512] u8;

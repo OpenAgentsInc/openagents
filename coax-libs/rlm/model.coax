@@ -10,7 +10,7 @@
 
 #load "../gateway/plan.coax";
 #load "policy.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/proc.coax";
 
 RLM_SLOTS :: 8;                  // sub-calls in flight at once in a batch
 RLM_REPLY_MAX :: 65536;          // bytes a live slot keeps of one answer (reply's size / RLM_SLOTS; the rest is cut, and the answer says so)

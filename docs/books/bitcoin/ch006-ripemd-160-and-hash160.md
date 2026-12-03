@@ -33,11 +33,11 @@ fingerprints in BIP-32.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ripemd160.coax](../../../coax/lib/crypto/ripemd160.coax) | `R_rol`, `R_sum2`–`R_sum4`, `R_f` | Rotation, sums modulo 2^32 and the five boolean functions |
+| [ripemd160.coax](../../../vendor/coax/coax/lib/crypto/ripemd160.coax) | `R_rol`, `R_sum2`–`R_sum4`, `R_f` | Rotation, sums modulo 2^32 and the five boolean functions |
 | | `R_compress(h, block)` | One 64-byte block into the five chaining words |
 | | `ripemd160_init`, `ripemd160_update_checked`, `ripemd160_final_checked` | The streaming hash over a 100-byte state |
 | | `ripemd160_hash_checked` | The one-shot hash |
-| [hash160.coax](../../../coax/lib/bitcoin/hash160.coax) | `hash160_checked` | RIPEMD-160 of the SHA-256 of the input |
+| [hash160.coax](../../../vendor/coax/coax/lib/bitcoin/hash160.coax) | `hash160_checked` | RIPEMD-160 of the SHA-256 of the input |
 
 The tables come from the paper's Appendix A and live at the top of
 `ripemd160.coax`: `RMD_IV` is the initial chaining value, `RMD_R` and
@@ -88,7 +88,7 @@ left, and apply one of five boolean functions of three words:
 
 The code writes `~x` as `x ^ RMD_ONES`, which flips every bit:
 
-<!-- source: coax/lib/crypto/ripemd160.coax words -->
+<!-- source: vendor/coax/coax/lib/crypto/ripemd160.coax words -->
 ```jai
 // Word arithmetic. Sums widen to u64 and keep the low 32 bits, so they wrap
 // the same way in checked and native builds. `x ^ RMD_ONES` is NOT x.
@@ -148,7 +148,7 @@ h3 = h4 + A + B'; h4 = h0 + B + C'; h0 = T
 
 The code names the primed variables `ap` to `ep`:
 
-<!-- source: coax/lib/crypto/ripemd160.coax compress -->
+<!-- source: vendor/coax/coax/lib/crypto/ripemd160.coax compress -->
 ```jai
 // One 64-byte block into the five chaining words `h`. The left and right
 // lines run the same 80 steps with different tables, then cross-combine.
@@ -248,7 +248,7 @@ The calls are the same as chapter 4's:
    compresses the last one or two blocks and writes 20 bytes to `out`.
    Calling it again returns the same digest.
 
-<!-- source: coax/lib/crypto/ripemd160.coax stream -->
+<!-- source: vendor/coax/coax/lib/crypto/ripemd160.coax stream -->
 ```jai
 ripemd160_update_checked :: (state: [] u8, input: [] u8, overlap: bool) -> u32 #effects(all) {
   w := ripemd160_unpack(state);
@@ -311,7 +311,7 @@ procedures take the overlap fact as a `bool`, as in chapter 4.
 
 HASH160 runs SHA-256 and then RIPEMD-160 on the 32-byte result:
 
-<!-- source: coax/lib/bitcoin/hash160.coax hash160 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/hash160.coax hash160 -->
 ```jai
 // HASH160(x) = RIPEMD160(SHA256(x)). The checks run before either hash, so
 // a refusal writes nothing.
@@ -370,7 +370,7 @@ BIP-32 fingerprint, shows a broken key and shows five refusals.
 
 <!-- source: protocols/bitcoin/examples/ripemd160.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/hash160.coax";
+#load "@coax/bitcoin/hash160.coax";
 #import "Basic";
 
 // Print a label and a 20-byte digest as lowercase hex.
@@ -513,7 +513,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/ripemd160.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/ripemd160.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -580,10 +580,10 @@ the output with [protocols/bitcoin/fixtures/ripemd160.out](../../../protocols/bi
 ### Published vectors and another implementation
 
 The paper is pinned byte for byte as
-[coax/tests/vectors/upstream/ripemd160/AB-9601.pdf](../../../coax/tests/vectors/upstream/ripemd160/AB-9601.pdf),
+[vendor/coax/coax/tests/vectors/upstream/ripemd160/AB-9601.pdf](../../../vendor/coax/coax/tests/vectors/upstream/ripemd160/AB-9601.pdf),
 and BIP-32 as
-[coax/tests/vectors/upstream/bip32/bip-0032.mediawiki](../../../coax/tests/vectors/upstream/bip32/bip-0032.mediawiki).
-[coax/tests/bitcoin/ripemd160.py](../../../coax/tests/bitcoin/ripemd160.py)
+[vendor/coax/coax/tests/vectors/upstream/bip32/bip-0032.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip32/bip-0032.mediawiki).
+[vendor/coax/coax/tests/bitcoin/ripemd160.py](../../../vendor/coax/coax/tests/bitcoin/ripemd160.py)
 compiles `hash160.coax` to C in checked and release builds and checks:
 
 - The nine RIPEMD-160 values of Appendix B, which it reads from the PDF's
@@ -597,7 +597,7 @@ compiles `hash160.coax` to C in checked and release builds and checks:
   HASH160 is compared for the same 301 lengths.
 
 ```shell
-python3 coax/tests/bitcoin/ripemd160.py
+python3 vendor/coax/coax/tests/bitcoin/ripemd160.py
 ```
 
 ```text
@@ -676,11 +676,11 @@ by Python's `hashlib`:
 To run all the checks:
 
 ```shell
-coax/bin/coax test coax/lib/crypto/ripemd160.coax
-coax/bin/coax test coax/lib/bitcoin/hash160.coax
-coax/bin/coax test protocols/bitcoin/examples/checks/ripemd160.coax
-coax/bin/coax mutate coax/lib/crypto/ripemd160.coax --root-only
-coax/bin/coax mutate coax/lib/bitcoin/hash160.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/ripemd160.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/hash160.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/ripemd160.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/ripemd160.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/hash160.coax --root-only
 ```
 
 `coax mutate --root-only` leaves zero survivors: 358 mutants in
@@ -711,4 +711,4 @@ coax/bin/coax mutate coax/lib/bitcoin/hash160.coax --root-only
 - [BIP-32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki),
   "Key identifiers" and test vectors 1 to 3.
 - Both files are pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

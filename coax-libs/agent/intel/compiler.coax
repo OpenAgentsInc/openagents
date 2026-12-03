@@ -37,8 +37,8 @@
 //   coax/bin/coax test coax-libs/agent/intel/compiler.coax --only unique
 
 #load "answers.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 #load "../../microcoder/tools.coax";
 
 IX_RAW :: 8388608;               // bytes of one compiler answer kept

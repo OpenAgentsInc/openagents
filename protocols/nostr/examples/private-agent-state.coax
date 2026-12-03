@@ -8,7 +8,7 @@
 // log. Keys are the scalars 1 (the agent), 2 (the owner) and 3 (a
 // stranger), NIP-AE's own test keys: TEST ONLY. The frames were signed in
 // Python (coax/tests/nostr/private_state_vectors.coax).
-#load "../../../coax/lib/nostr/nipae.coax";
+#load "@coax/nostr/nipae.coax";
 #load "../relay/nipao.coax";
 #import "Basic";
 

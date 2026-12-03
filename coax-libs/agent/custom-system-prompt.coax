@@ -15,8 +15,8 @@
 //
 //   coax/bin/coax test coax-libs/agent/custom-system-prompt.coax --library
 
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 CSYS_ENV :: "OPENAGENTS_CUSTOM_SYSTEM_PROMPT_PATH";
 CSYS_DIR :: ".openagents";

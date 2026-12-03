@@ -16,8 +16,8 @@ import unittest
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[2]
-PLATFORM=ROOT/'coax/lib/crypto/platform'
-COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax'))
+PLATFORM=ROOT/'vendor/coax/coax/lib/crypto/platform'
+COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'vendor/coax/coax/bin/coax'))
 def run(*args,**kwargs):
     result=subprocess.run([str(x) for x in args],capture_output=True,text=True,**kwargs)
     if result.returncode:raise RuntimeError(f'{args[0]} failed ({result.returncode}): {result.stderr or result.stdout}')
@@ -28,7 +28,7 @@ class Progress(C.Structure):_fields_=[('error',C.c_uint32),('phase',C.c_uint32),
 def array(data):return(C.c_uint8*len(data))(*data)
 def view(data,at=0,count=None):return View(C.cast(C.byref(data,at),C.POINTER(C.c_uint8)),len(data)-at if count is None else count)
 def vectors():
-    text=(ROOT/'coax/tests/vectors/upstream/rfc/rfc7914.txt').read_text()
+    text=(ROOT/'vendor/coax/coax/tests/vectors/upstream/rfc/rfc7914.txt').read_text()
     start=text.index('\n11.  Test Vectors for PBKDF2 with HMAC-SHA-256\n')
     pattern=r'PBKDF2-HMAC-SHA-256 \(P="([^"]*)", S="([^"]*)",\s+c=(\d+), dkLen=(\d+)\) =\s*((?:[0-9a-f]{2}\s+){63}[0-9a-f]{2})'
     rows=re.findall(pattern,text[start:]);assert len(rows)==2
@@ -39,7 +39,7 @@ class Pbkdf2(unittest.TestCase):
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory(prefix='coax-pbkdf2-');cls.directory=Path(cls.temp.name);cls.libs=[];cls.browser=[]
         for mode,flags in [('checked',[]),('release',['--release'])]:
-            c=cls.directory/(mode+'.c');c.write_text(run(COMPILER,'c',ROOT/'coax/lib/crypto/pbkdf2-worker.coax','--library','--header',cls.directory/'zeroize-policy.h',*flags).stdout)
+            c=cls.directory/(mode+'.c');c.write_text(run(COMPILER,'c',ROOT/'vendor/coax/coax/lib/crypto/pbkdf2-worker.coax','--library','--header',cls.directory/'zeroize-policy.h',*flags).stdout)
             artifact=cls.directory/(mode+'.dylib')
             run('cc','-std=c11','-O2','-DCOAX_PBKDF2_TEST_OBSERVE','-I'+str(cls.directory),'-I'+str(PLATFORM),'-shared','-fPIC',c,PLATFORM/'zeroize.c',PLATFORM/'pbkdf2-worker.c','-lm','-o',artifact)
             lib=C.CDLL(str(artifact))
@@ -52,7 +52,7 @@ class Pbkdf2(unittest.TestCase):
             cls.libs.append(lib)
     @classmethod
     def tearDownClass(cls):
-        paths=[ROOT/'coax/lib/crypto/pbkdf2.coax',ROOT/'coax/lib/crypto/pbkdf2-memory.coax',ROOT/'coax/lib/crypto/pbkdf2-worker.coax',ROOT/'coax/tests/nostr/pbkdf2_rfc.coax',PLATFORM/'pbkdf2-worker.c',PLATFORM/'pbkdf2-worker.js',PLATFORM/'zeroize.c',PLATFORM/'zeroize.h',ROOT/'coax/lib/crypto/zeroize.coax',ROOT/'coax/lib/crypto/hmac.coax',ROOT/'coax/lib/crypto/sha256.coax',ROOT/'coax/lib/crypto/bytes.coax',ROOT/'coax/lib/proto/fingerprint.coax',ROOT/'coax/web/unlock/gate.ts',ROOT/'coax/tests/vectors/upstream/rfc/rfc7914.txt',Path(__file__),HERE/'browser.html',HERE/'browser.ts',HERE/'rejection-worker.js']
+        paths=[ROOT/'vendor/coax/coax/lib/crypto/pbkdf2.coax',ROOT/'vendor/coax/coax/lib/crypto/pbkdf2-memory.coax',ROOT/'vendor/coax/coax/lib/crypto/pbkdf2-worker.coax',ROOT/'vendor/coax/coax/tests/nostr/pbkdf2_rfc.coax',PLATFORM/'pbkdf2-worker.c',PLATFORM/'pbkdf2-worker.js',PLATFORM/'zeroize.c',PLATFORM/'zeroize.h',ROOT/'vendor/coax/coax/lib/crypto/zeroize.coax',ROOT/'vendor/coax/coax/lib/crypto/hmac.coax',ROOT/'vendor/coax/coax/lib/crypto/sha256.coax',ROOT/'vendor/coax/coax/lib/crypto/bytes.coax',ROOT/'vendor/coax/coax/lib/proto/fingerprint.coax',ROOT/'coax/web/unlock/gate.ts',ROOT/'vendor/coax/coax/tests/vectors/upstream/rfc/rfc7914.txt',Path(__file__),HERE/'browser.html',HERE/'browser.ts',HERE/'rejection-worker.js']
         report={'schema':'coax.pbkdf2-conformance.v1','compiler':run(COMPILER,'--version').stdout.strip(),'compiler_sha256':sha(COMPILER),'host':platform.platform(),'native_compiler':run('cc','--version').stdout.splitlines()[0],'wasm_compiler':run('/opt/homebrew/opt/llvm/bin/clang','--version').stdout.splitlines()[0],'flags':['-std=c11','-O2','checked and --release','COAX_PBKDF2_TEST_OBSERVE (fixture only)'],'legacy_profile':{'KDF':'PBKDF2-HMAC-SHA256','rounds':210000,'salt_bytes':16,'key_bytes':32,'phrase':'already normalized lowercase ASCII alphanumeric','phrase_bytes':[4,40],'envelope':'existing AES-GCM 256 / 12-byte IV unchanged'},'source_sha256':{str(p.relative_to(ROOT)):sha(p) for p in paths},'native_artifacts':{mode:sha(cls.directory/(mode+'.dylib')) for mode in ['checked','release']},'browser':cls.browser,'scope':'primitive and dedicated-worker fixture; legacy gate/envelope unchanged; identified caller-buffer cleanup only'}
         Path(os.environ.get('COAX_PBKDF2_REPORT','/tmp/coax-pbkdf2-conformance.json')).write_text(json.dumps(report,indent=2)+'\n');cls.temp.cleanup()
     def derive(self,lib,password,salt,rounds,length,budget=256):
@@ -108,7 +108,7 @@ class Pbkdf2(unittest.TestCase):
             self.assertEqual(lib.pb_worker_advance(256),0);self.assertEqual(lib.pb_worker_completed(),256)
             self.assertEqual(lib.pb_worker_cancel(),0);self.assertEqual(lib.pb_worker_clean(),1);self.assertNotEqual(lib.pb_worker_finish(),0)
     def test_fixture_pins_and_legacy_parameter_source(self):
-        base=ROOT/'coax/tests/vectors';manifest=json.loads((base/'manifest.json').read_text());row=next(x for x in manifest['files'] if x['path']=='upstream/rfc/rfc7914.txt')
+        base=ROOT/'vendor/coax/coax/tests/vectors';manifest=json.loads((base/'manifest.json').read_text());row=next(x for x in manifest['files'] if x['path']=='upstream/rfc/rfc7914.txt')
         self.assertEqual(sha(base/row['path']),row['sha256'])
         gate=(ROOT/'coax/web/unlock/gate.ts').read_text()
         for expected in ['export const ROUNDS = 210_000','const MIN = 4, MAX = 40','new Uint8Array(16)','new Uint8Array(12)','hash: "SHA-256"','{ name: "AES-GCM", length: 256 }','phrase.toLowerCase().replace(/[^a-z0-9]/g, "")']:

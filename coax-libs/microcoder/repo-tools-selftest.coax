@@ -7,7 +7,7 @@
 //   coax/web/tool.sh coax-libs/microcoder/repo-tools-selftest.coax
 #import "Basic";
 #load "repo-tools.coax";
-#load "../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 
 check :: (ok: bool, what: string) -> int {
   if ok { print("  ok   %\n", what); return 0; }

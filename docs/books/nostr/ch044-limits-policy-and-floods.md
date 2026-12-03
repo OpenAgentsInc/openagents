@@ -37,7 +37,7 @@ once and shows what the relay does when each budget runs out.
 | [relay_server.coax](../../../protocols/nostr/relay/relay_server.coax) | `RS_MAX_*`, `rs_req`, `rs_sub_open`, `rs_admit_policy` | the R1 limits: frames, subscriptions, filters, query cost, tags, `created_at` (`#authority`) |
 | [relay_route.coax](../../../protocols/nostr/relay/relay_route.coax) | `rr_free_slot`, `rr_deadline`, `rr_frame_read`, `rr_message` | connection slots, deadlines, frame refusals and the `NOTICE` or `CLOSED` choice (`#authority`) |
 | [store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `RSD_MAX`, `RSD_ARENA`, `ns_store_admit` | the store's record and byte caps (`#authority`) |
-| [relay_poll_budget.coax](../../../coax/lib/net/relay_poll_budget.coax) | `rcp_step` | the client side: a bound on the work one poll may do (`#authority`) |
+| [relay_poll_budget.coax](../../../vendor/coax/coax/lib/net/relay_poll_budget.coax) | `rcp_step` | the client side: a bound on the work one poll may do (`#authority`) |
 | [relay.coax](../../../protocols/nostr/relay/relay.coax) | `ry_serve`, `ry_req`, `ry_event` | the R1 relay program, which calls the procedures above |
 
 `relay.coax` calls `relay_rate.coax`: each connection has an `RtConn`, the
@@ -542,7 +542,7 @@ advertise :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-limits.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-limits.coax
 ```
 
 Its output after the trace, in full (the book's checks compare it in debug
@@ -716,7 +716,7 @@ HAND_DOC :: "{\"name\":\"OpenAgents Relay\",\"description\":\"OpenAgents-owned N
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-limits.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-limits.coax
 ```
 
 On 2026-11-01 `coax test` ran 323 checks, including the loaded units' own
@@ -795,4 +795,4 @@ this chapter, because `relay.coax`, `relay_route.coax` and
   rates). Read with `git show 0b401561a0^:<path>`.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455) section 7.4.1: close
   codes 1008 and 1009.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17.
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17.

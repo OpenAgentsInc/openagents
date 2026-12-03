@@ -27,19 +27,19 @@ tagged hashes against published bytes.
 
 ## Where the code is
 
-- [coax/lib/bitcoin/hash.coax](../../../coax/lib/bitcoin/hash.coax) has
+- [vendor/coax/coax/lib/bitcoin/hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) has
   `sha256d_checked`, `bitcoin_reverse32`, the checksum procedures and the
   tag IDs with `bitcoin_tagged_checked` and `bitcoin_tagged_init`.
-- [coax/lib/crypto/sha256.coax](../../../coax/lib/crypto/sha256.coax) has the
+- [vendor/coax/coax/lib/crypto/sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) has the
   tagged hash itself, `sha256_tagged_checked`, and since this chapter
   `sha256_tagged_init`, which both the tagged hash and `hash.coax` use.
 
 `hash.coax` adds no SHA-256 code. Every hash in it calls the streaming
 interface of chapter 4. The BIP-143 and BIP-341 signature hashes in
-[coax/lib/bitcoin/sighash.coax](../../../coax/lib/bitcoin/sighash.coax) had
+[vendor/coax/coax/lib/bitcoin/sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) had
 their own double hash and tagged hash; they now call `sha256d_checked` and
 `bitcoin_tagged_checked`. The BIP-340 verifier in
-[coax/lib/crypto/schnorr.coax](../../../coax/lib/crypto/schnorr.coax) keeps
+[vendor/coax/coax/lib/crypto/schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) keeps
 its own path: it computes `SHA256("BIP0340/challenge")` at compile time and
 streams R, P and the message after it. The check at the end of this chapter
 compares the two paths.
@@ -54,7 +54,7 @@ SHA256d(x) = SHA256(SHA256(x))
 
 The second hash always reads exactly 32 bytes, so it is always one block.
 
-<!-- source: coax/lib/bitcoin/hash.coax sha256d -->
+<!-- source: vendor/coax/coax/lib/bitcoin/hash.coax sha256d -->
 ```jai
 // SHA-256d: SHA-256 of the SHA-256 of the input, into the first 32 bytes
 // of out. The first digest stays in a local buffer, so input and out are
@@ -128,7 +128,7 @@ Every message header in the original (v1) P2P transport carries the first 4
 bytes of SHA-256d of the payload. A `verack` message has an empty payload,
 so its checksum is the first 4 bytes of SHA-256d of nothing: `5df6e0e2`.
 
-<!-- source: coax/lib/bitcoin/hash.coax checksum -->
+<!-- source: vendor/coax/coax/lib/bitcoin/hash.coax checksum -->
 ```jai
 // The P2P message checksum: the first 4 bytes of SHA-256d of the payload,
 // into out[0..<4].
@@ -174,7 +174,7 @@ eight hash words and nothing buffered. That state, the tag's midstate, is
 the same for every message under the tag, so a caller can compute it once
 and stream each message after it. `sha256_tagged_init` returns that state:
 
-<!-- source: coax/lib/crypto/sha256.coax tagged-init -->
+<!-- source: vendor/coax/coax/lib/crypto/sha256.coax tagged-init -->
 ```jai
 // A fresh state that has absorbed SHA256(tag) || SHA256(tag): one full block,
 // so the state holds the tag's midstate and nothing buffered.
@@ -202,7 +202,7 @@ own (chapters 66, 100 and 97). `hash.coax` names the seven with an ID:
 | 5 | `TapTweak` | The internal key, then the Merkle root if there is one | Chapter 41 |
 | 6 | `TapSighash` | The signature message | Chapter 43 |
 
-<!-- source: coax/lib/bitcoin/hash.coax tagged -->
+<!-- source: vendor/coax/coax/lib/bitcoin/hash.coax tagged -->
 ```jai
 // The tag string for a tag ID, or "" for an unknown ID.
 bitcoin_tag_name :: (tag: int) -> string #effects(all) {
@@ -257,7 +257,7 @@ comes first. The branch hash is the tree's Merkle root, `6c2dc106…`.
 
 The example is [protocols/bitcoin/examples/sha-256d.coax](../../../protocols/bitcoin/examples/sha-256d.coax).
 It loads its vectors from
-[coax/tests/bitcoin/sha256d_vectors.coax](../../../coax/tests/bitcoin/sha256d_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/sha256d_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/sha256d_vectors.coax),
 which `make_sha256d_vectors.py` copies from the pinned files. It hashes the
 genesis header in two steps, computes the genesis block hash and coinbase
 txid and three more txids, the empty-payload checksum, the tag hashes and
@@ -266,10 +266,10 @@ challenge this chapter computed, and shows eight broken cases.
 
 <!-- source: protocols/bitcoin/examples/sha-256d.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/hash.coax";
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/sha256d_vectors.coax";
+#load "@coax/bitcoin/hash.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/sha256d_vectors.coax";
 #import "Basic";
 
 // Print bytes as lowercase hex and end the line.
@@ -426,7 +426,7 @@ verifies_with :: (challenge: [] u8, key: [] u8, sig: [] u8) -> bool {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/sha-256d.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/sha-256d.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -519,9 +519,9 @@ wrong:
 
 ### Published vectors
 
-The vectors are pinned byte for byte in `coax/tests/vectors/upstream/`, with
+The vectors are pinned byte for byte in `vendor/coax/coax/tests/vectors/upstream/`, with
 their source, Git revision, license and SHA-256 in
-[coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md):
+[vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md):
 
 | File | What it gives |
 | --- | --- |
@@ -536,8 +536,8 @@ two independent implementations. To regenerate the Coax table from the
 pinned files, and to check the pins:
 
 ```shell
-python3 -I coax/tests/bitcoin/make_sha256d_vectors.py
-python3 coax/tests/vectors/check_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/make_sha256d_vectors.py
+python3 vendor/coax/coax/tests/vectors/check_vectors.py
 ```
 
 The generator refuses a file whose SHA-256 differs from its pin. It copies
@@ -651,9 +651,9 @@ branch :: (a: [] u8, b: [] u8, out: [] u8) {
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/sha-256d.coax
-coax/bin/coax test coax/lib/bitcoin/hash.coax
-coax/bin/coax mutate coax/lib/bitcoin/hash.coax --library --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/sha-256d.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/hash.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/hash.coax --library --root-only
 ```
 
 ## Summary
@@ -680,4 +680,4 @@ coax/bin/coax mutate coax/lib/bitcoin/hash.coax --library --root-only
   "Specification" and its `wallet-test-vectors.json`.
 - Bitcoin Core `src/kernel/chainparams.cpp` and `src/test/data/tx_valid.json`,
   and btcd `chaincfg/genesis_test.go`, pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

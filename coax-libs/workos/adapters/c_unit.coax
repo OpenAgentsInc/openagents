@@ -4,11 +4,11 @@
 // request-builder wrappers for server-side WorkOS endpoints (Magic Auth, OAuth/SSO
 // code exchange, org selection, session revocation, Events API mirror, users,
 // connections, webhooks, and AuthKit Actions).
-#load "../../../coax/lib/net/pkce.coax";
-#load "../../../coax/lib/net/url.coax";
+#load "@coax/net/pkce.coax";
+#load "@coax/net/url.coax";
 #load "../webhook.coax";
 #load "../seal.coax";
-#load "../../../coax/lib/net/jwt.coax";
+#load "@coax/net/jwt.coax";
 #load "../error.coax";
 #load "../retry.coax";
 #load "../flow.coax";

@@ -62,15 +62,15 @@ case "$ARCH_TAG" in
   x86_64|amd64) ARCH_TAG="x64" ;;
 esac
 
-COAX_BIN="${COAX:-$REPO/coax/bin/coax}"
+COAX_BIN="${COAX:-$REPO/vendor/coax/coax/bin/coax}"
 COAX_HASH="$(shasum -a 256 "$COAX_BIN" | cut -d ' ' -f 1)"
-HOST_BIN="$REPO/coax/web/build/tools/host-$COAX_HASH"
+HOST_BIN="$REPO/vendor/coax/coax/web/build/tools/host-$COAX_HASH"
 
 if [[ -z "$PREBUILT_BIN" ]]; then
-  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/vendor/coax/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
   PREBUILT_BIN="$HOST_BIN"
 elif [[ ! -x "$HOST_BIN" ]]; then
-  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/vendor/coax/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
 fi
 
 WORK="$(mktemp -d)"

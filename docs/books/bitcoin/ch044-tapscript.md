@@ -46,7 +46,7 @@ transliteration of Core.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `si_taproot` | BIP-341's checks: annex, key path, control block, leaf version, budget |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `si_taproot` | BIP-341's checks: annex, key path, control block, leaf version, budget |
 | | `si_witness_size` | the witness's serialized size, the start of the budget |
 | | `si_execute_witness` | tapscript's pre-scan for `OP_SUCCESSx` and its stack limit |
 | | `si_eval` | chapter 36's EvalScript, with tapscript's changes |
@@ -54,8 +54,8 @@ transliteration of Core.
 | | `si_schnorr` | a 64- or 65-byte signature against a 32-byte key |
 | | `si_tap_hashes`, `si_sighash_schnorr` | chapter 43's signature hash for this input, cached per spend |
 | | `script_op_success_vartime` | the `OP_SUCCESSx` opcodes |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sigmsg_taproot_parts` | SigMsg from its parts, so the interpreter can reuse its hashes |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_commitment_vartime`, `taproot_leaf_hash_vartime` | chapter 42's commitment check and leaf hash |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sigmsg_taproot_parts` | SigMsg from its parts, so the interpreter can reuse its hashes |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_commitment_vartime`, `taproot_leaf_hash_vartime` | chapter 42's commitment check and leaf hash |
 
 The transaction and its witness are public, so none of this needs
 constant time.
@@ -66,7 +66,7 @@ A Taproot scriptPubKey is `OP_1` followed by a 32-byte x-only key, the
 output key. With the `TAPROOT` flag, chapter 36's `si_witness_program`
 sends such a program, outside P2SH, to `si_taproot`.
 
-<!-- source: coax/lib/bitcoin/script.coax taproot -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax taproot -->
 ```jai
 // VerifyWitnessProgram for a Taproot output (BIP-341), with the TAPROOT
 // flag set: a last witness item starting 0x50, with at least one before
@@ -136,7 +136,7 @@ whole tapscript. A push that runs past the end is `BAD_OPCODE`. An
 never runs, makes the spend valid at once, before any element limit. The
 stack may then start with at most 1,000 elements, each at most 520 bytes.
 
-<!-- source: coax/lib/bitcoin/script.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax witness -->
 ```jai
 // ExecuteWitnessScript: the witness items (count of them) become the
 // stack, none may exceed 520 bytes, the script runs, and it must leave
@@ -206,7 +206,7 @@ The `OP_SUCCESSx` opcodes are those that were disabled or never
 assigned. A soft fork can give any of them a meaning, since a script
 that uses one is valid today whatever follows.
 
-<!-- source: coax/lib/bitcoin/script.coax success -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax success -->
 ```jai
 // IsOpSuccess (script/script.cpp): the opcodes BIP-342 reserves for
 // upgrades. In tapscript any of them, anywhere in the script, makes the
@@ -229,7 +229,7 @@ It counts every opcode it reads, and `OP_CODESEPARATOR` records that
 count as `codesep_pos`. A signature after it signs that position, not
 the script after it as in legacy script.
 
-<!-- source: coax/lib/bitcoin/script.coax eval -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax eval -->
 ```jai
 // EvalScript: runs the script (an element, so its pushes are views into
 // the same bytes) on the workspace's stack, with an empty alt stack. Each
@@ -303,7 +303,7 @@ pushes the number plus one when the signature is valid. A k-of-n
 multisig is `<key1> OP_CHECKSIG <key2> OP_CHECKSIGADD ... <k>
 OP_NUMEQUAL`, with an empty signature for each key that doesn't sign.
 
-<!-- source: coax/lib/bitcoin/script.coax tapchecksig -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax tapchecksig -->
 ```jai
 // OP_CHECKSIG, OP_CHECKSIGVERIFY and OP_CHECKSIGADD in tapscript
 // (EvalChecksigTapscript). An empty signature is a false check that the
@@ -359,7 +359,7 @@ A signature of 64 bytes signs with `SIGHASH_DEFAULT`. One of 65 bytes
 carries its hash type last, which may not be `0x00`, since that would be
 a second encoding of the same signature.
 
-<!-- source: coax/lib/bitcoin/script.coax schnorr -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax schnorr -->
 ```jai
 // CheckSchnorrSignature: a signature of 64 bytes signs with
 // SIGHASH_DEFAULT, one of 65 carries its hash type last, which must not
@@ -391,7 +391,7 @@ per `VerifyScript` and keeps them in the workspace, as Core's
 just this input's. `ScriptSpend` now carries them in `spent`; a
 transaction of one input may leave it empty and use `amount` and `spk`.
 
-<!-- source: coax/lib/bitcoin/script.coax taphashes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax taphashes -->
 ```jai
 // BIP-341's five hashes over the whole transaction (Core's
 // PrecomputedTransactionData), single SHA-256 each, computed once per
@@ -456,8 +456,8 @@ cases and counts the `OP_SUCCESSx` opcodes.
 
 <!-- source: protocols/bitcoin/examples/tapscript.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/script.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // The transaction, its inputs, outputs and witness items, and the bytes of
@@ -539,7 +539,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/tapscript.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/tapscript.coax --run-steps 250000000
 ```
 
 It prints:
@@ -672,7 +672,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/tapscript.coax --run-steps 250000000 --only tapscript:
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/tapscript.coax --run-steps 250000000 --only tapscript:
 ```
 
 On 2026-11-03 both checks pass.
@@ -683,10 +683,10 @@ On 2026-11-03 both checks pass.
 list, the new error and flag names against Core's, and runs the 83
 Taproot cases in four parts, each with a library case beside it. The
 cases come from
-[make_script_vectors.py](../../../coax/tests/bitcoin/make_script_vectors.py),
+[make_script_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_script_vectors.py),
 which builds each spend, signs it with BIP-340 after the transaction is
 known, and records the result of
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py). They
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py). They
 cover:
 
 - the key path with valid and undefined hash types, a spoiled signature,
@@ -707,9 +707,9 @@ cover:
 builder split in two.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/script.coax --run-steps 250000000
-coax/bin/coax test coax/lib/bitcoin/sighash.coax --run-steps 250000000
-coax/bin/coax test coax/lib/bitcoin/taproot.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/script.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/sighash.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/taproot.coax --run-steps 250000000
 ```
 
 On 2026-11-03 `script.coax` runs 439 checks, with those of the files it
@@ -723,14 +723,14 @@ branch, `ExecuteWitnessScript`'s tapscript pre-scan,
 `EvalChecksigTapscript`, `CheckSchnorrSignature` and `IsOpSuccess`. It
 takes the signature message from Core's own `TaprootSignatureMsg`,
 through chapter 43's
-[taproot_reference.py](../../../coax/tests/bitcoin/taproot_reference.py),
+[taproot_reference.py](../../../vendor/coax/coax/tests/bitcoin/taproot_reference.py),
 and builds the seven rows' `#SCRIPT#`, `#CONTROLBLOCK#` and
 `#TAPROOTOUTPUT#` as Core's `script_tests.cpp` does: a single leaf
 under the internal key of secret 1. `make_script_vectors.py` refuses to
 write the vectors unless every row gives Core's result.
 
 ```shell
-python3 coax/tests/bitcoin/make_script_vectors.py
+python3 vendor/coax/coax/tests/bitcoin/make_script_vectors.py
 ```
 
 On 2026-11-03 it prints "1263 script rows, 7 of them Taproot, 206
@@ -777,7 +777,7 @@ speed order).
 
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   "Script validation rules", pinned at
-  [coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../coax/tests/vectors/upstream/bip341/bip-0341.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki).
 - [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki),
   "Validating Tapscript" and "Resource limits".
 - Bitcoin Core at `ddea9196`: `VerifyWitnessProgram`,
@@ -785,6 +785,6 @@ speed order).
   `CheckSchnorrSignature` in `script/interpreter.cpp`, `IsOpSuccess` in
   `script/script.cpp`, and the Taproot rows of `script_tests.json` with
   `script_tests.cpp`, all pinned under
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

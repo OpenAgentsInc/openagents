@@ -36,7 +36,7 @@
 #load "wire.coax";
 #load "../observe/processes-host.coax";
 #load "../engine/route.coax";             // agr_on_path
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 
 RTRS_DISK_FLOOR_MB :: 20480;     // a computer takes no new work under 20 GB free, unless the person says otherwise
 RTRS_STORE :: 1024;              // the bytes a report's strings need

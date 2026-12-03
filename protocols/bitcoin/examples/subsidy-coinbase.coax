@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/subsidy.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/subsidy.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {

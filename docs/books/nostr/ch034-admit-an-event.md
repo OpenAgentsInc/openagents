@@ -32,7 +32,7 @@ prefixes, and route each frame from one connection.
 | [relay_server.coax](../../../protocols/nostr/relay/relay_server.coax) | `rs_admit_read`, `rs_admit_policy`, `rs_admit_verified` | reads the event, recomputes its id and applies the policy; then admits only a verified result for the same id (`#authority`) |
 | | `rs_prefix`, `rs_text`, `rs_accepted` | each reason's prefix, text and verdict |
 | [store.coax](../../../protocols/nostr/relay/store.coax), [store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `rsd_admit` | the in-memory store's verdict: new, duplicate, superseded or full (store_core is `#authority`) |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_read`, `nostr_event_verify_vartime` | chapter 21's reader and BIP-340 verifier |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_read`, `nostr_event_verify_vartime` | chapter 21's reader and BIP-340 verifier |
 | [store_admit.coax](../../../protocols/nostr/relay/store_admit.coax) | `ns_admit_one` | exact-byte verification and single-event snapshot staging for the durable store (chapter 35) |
 | [relay.coax](../../../protocols/nostr/relay/relay.coax) | `ry_message`, `ry_event` | the relay program: moves bytes and calls the procedures above |
 
@@ -231,7 +231,7 @@ The whole program:
 ```jai
 #load "../relay/store.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole session: 2026-11-01T00:00:00Z.
@@ -402,7 +402,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-admit.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-admit.coax --run-steps 250000000
 ```
 
 `--run-steps` gives the compile-time tables of the signer and verifier
@@ -499,7 +499,7 @@ The checks are in
 which loads the example, so running the example doesn't run them:
 
 - the worked event signed by Coax is byte for byte the event that
-  `coax/tests/nostr/nip59_reference.py` writes and signs. That script is
+  `vendor/coax/coax/tests/nostr/nip59_reference.py` writes and signs. That script is
   pure Python (BIP-340 from the BIP, `hashlib`, `json`) and shares no code
   with Coax. The event's public key is BIP-340 `test-vectors.csv` row 1's;
 - the worked preimage is the 100 bytes written by hand above;
@@ -610,7 +610,7 @@ TIME :: "invalid: the event's created_at timestamp is too far in the past or the
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-admit.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-admit.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 467 checks, including the loaded units' own
@@ -624,7 +624,7 @@ zeros, so the zero signature is now a constant.
 ### The library's own checks
 
 `relay_server.coax`'s checks cover each refusal on fixtures with correct ids
-and an all-f signature (`coax/tests/nostr/relay_server_fixtures.coax`), so
+and an all-f signature (`vendor/coax/coax/tests/nostr/relay_server_fixtures.coax`), so
 they never run a full verify: malformed JSON, a bad id, kind 22242, created_at
 1901 against a clock of 1000 (900 is the edge), an expiration of 1000 and
 1001, 257 and 256 tags, AUTH required and given, `d` tags, and the signature
@@ -690,4 +690,4 @@ sessions over sockets, `relay_session.py` (72 of 72) and the wss:// run in
   kind 22242 and `auth-required:`.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455) section 7.4.1: close
   code 1009, message too big.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17.
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17.

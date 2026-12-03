@@ -1,5 +1,5 @@
 // Public deterministic timing fixtures; no real identities or secrets.
-#load "../../../coax/lib/crypto/secp_mult_const.coax";
+#load "@coax/crypto/secp_mult_const.coax";
 #load "../coax-nostr/timing/fixtures.coax";
 smc_timing :: (input: ScScalar) -> SgPoint #export_c #effects(all) { return smc_multiply(input,sg_generator()).value; }
 smc_control_fixed :: (input: ScScalar) -> SgPoint #export_c #effects(all) {

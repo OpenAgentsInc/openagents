@@ -6,7 +6,7 @@ from pathlib import Path
 import z3
 ROOT=Path(__file__).resolve().parents[3]
 BASE=ROOT/'protocols/nostr/coax-nostr/field-guards/prove.py';BASE_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
-PINS={'coax/lib/crypto/ecdh.coax': '2f6509d0bb427fa811c274838ad19aa6d1a22550663b62720d2cd595e4d35c39', 'coax/lib/crypto/ecdh_fast.coax': '3c7d7949f2b69677c199faa3ee85b253c9281f9e24f4a1e762728417acc88915', 'coax/lib/crypto/secp_field.coax': '8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484', 'coax/lib/crypto/secp_field32_total.coax': '961e5da4378a23e1227fbc6e13308914aa310f2660107c05ac1775e8221ffccf', 'coax/lib/crypto/secp_field32.coax': '98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b', 'coax/lib/crypto/secp_group32.coax': '699f3ddb109dd26acfb7f0162edd9a5f1d7dfc44e353c0b2964b56fadc1f403a', 'coax/lib/crypto/secp_group.coax': 'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c', 'coax/lib/crypto/secp_mult_const.coax': '948b31ef93663792305347ca5f65e22259c5777e783edf7b9502b09033de622b', 'coax/lib/crypto/secp_scalar.coax': 'daede6b4ab97c9565594adac71ca7abd8311ce1c18bcd3091a3bb8af21b0185a', 'coax/lib/crypto/bytes.coax': 'af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd'}
+PINS={'vendor/coax/coax/lib/crypto/ecdh.coax': '2f6509d0bb427fa811c274838ad19aa6d1a22550663b62720d2cd595e4d35c39', 'vendor/coax/coax/lib/crypto/ecdh_fast.coax': '3c7d7949f2b69677c199faa3ee85b253c9281f9e24f4a1e762728417acc88915', 'vendor/coax/coax/lib/crypto/secp_field.coax': '8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484', 'vendor/coax/coax/lib/crypto/secp_field32_total.coax': '961e5da4378a23e1227fbc6e13308914aa310f2660107c05ac1775e8221ffccf', 'vendor/coax/coax/lib/crypto/secp_field32.coax': '98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b', 'vendor/coax/coax/lib/crypto/secp_group32.coax': '699f3ddb109dd26acfb7f0162edd9a5f1d7dfc44e353c0b2964b56fadc1f403a', 'vendor/coax/coax/lib/crypto/secp_group.coax': 'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c', 'vendor/coax/coax/lib/crypto/secp_mult_const.coax': '948b31ef93663792305347ca5f65e22259c5777e783edf7b9502b09033de622b', 'vendor/coax/coax/lib/crypto/secp_scalar.coax': 'daede6b4ab97c9565594adac71ca7abd8311ce1c18bcd3091a3bb8af21b0185a', 'vendor/coax/coax/lib/crypto/bytes.coax': 'af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd'}
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--report',type=Path,required=True);args=ap.parse_args()
@@ -26,7 +26,7 @@ def main():
  for i in range(8):
   w=low[i]+977*high[i]+previous+carry;wides.append(w);digits.append(w%B);carry=w/B;previous=high[i]
  top=previous+carry;checks.append(m.solve('product_high_fold_identity',m.domain(low+high,B),z3.Or(m.as_int(digits)+top*M!=m.as_int(low)+m.as_int(high)*C,top>C,*[w>=m.U for w in wides])))
- text=(ROOT/'coax/lib/crypto/secp_field.coax').read_text();part=text.split('SF_FIELD_CHAIN ::',1)[1].split('];',1)[0]
+ text=(ROOT/'vendor/coax/coax/lib/crypto/secp_field.coax').read_text();part=text.split('SF_FIELD_CHAIN ::',1)[1].split('];',1)[0]
  steps=[tuple(map(int,x)) for x in re.findall(r'left\s*=\s*(\d+),\s*squares\s*=\s*(\d+),\s*right\s*=\s*(\d+)',part)]
  if len(steps)!=12:raise ValueError('chain shape changed')
  powers=[1]

@@ -1,4 +1,4 @@
-#load "../../coax/lib/json/fixture-checks.coax" #test;
+#load "@coax/json/fixture-checks.coax" #test;
 #forall "sync command identity checks every byte and length" byte:0..<256 {
  b:[33]u8;for i:0..<33 {b[i]='0';}for index:[3]int.[0,15,31] {b[index]=cast(u8)byte;#assert cls_hex(cast(string)b[0..<32])==(byte>=48 && byte<=57 || byte>=97 && byte<=102);b[index]='0';}#assert !cls_hex(cast(string)b[0..<31]) && !cls_hex(cast(string)b[..]);
 }

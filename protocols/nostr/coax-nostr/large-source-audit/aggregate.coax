@@ -1,9 +1,9 @@
 // Separate aggregate source analysis. It never upgrades the scalar-v1 profile.
 #load "inventory.coax";
-#load "../../../../coax/tests/nostr/secret_aggregate.coax";
-#load "../../../../coax/tests/nostr/secret_aggregate_cases.coax";
-#load "../../../../coax/tests/nostr/secret_range_cases.coax";
-#load "../../../../coax/tests/nostr/secret_field_cases.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/secret_aggregate.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/secret_aggregate_cases.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/secret_range_cases.coax";
+#load "../../../../vendor/coax/coax/tests/nostr/secret_field_cases.coax";
 #authority;
 AG_GUARDS :: 14;
 AgValue :: struct {mask:u64;type:int;literal:int;lo:int;hi:int;known:bool;region:int;extent:int;view:bool;ranged:bool;rlo:u64;rhi:u64;}

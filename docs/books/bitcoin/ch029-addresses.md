@@ -31,7 +31,7 @@ key I/O tests, BIP-86's Taproot vectors and a Python implementation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [address.coax](../../../coax/lib/bitcoin/address.coax) | `p2pkh_script_vartime(key, out)` | P2PKH from a 33- or 65-byte public key |
+| [address.coax](../../../vendor/coax/coax/lib/bitcoin/address.coax) | `p2pkh_script_vartime(key, out)` | P2PKH from a 33- or 65-byte public key |
 | | `p2wpkh_script_vartime(key, out)` | P2WPKH from a 33-byte public key |
 | | `p2sh_script_vartime(redeem, out)` | P2SH from a redeem script of up to 520 bytes |
 | | `p2wsh_script_vartime(witness_script, out)` | P2WSH from a witness script of up to 10,000 bytes |
@@ -90,7 +90,7 @@ between P2SH's, and a witness program. A witness version is one opcode:
 `OP_0` (`0x00`) for version 0, and `OP_1` to `OP_16` (`0x51` to `0x60`)
 for versions 1 to 16. The program follows as one push.
 
-<!-- source: coax/lib/bitcoin/address.coax templates -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax templates -->
 ```jai
 // The two legacy templates around a 20-byte hash, and a witness program:
 // the version as one opcode (OP_0, or OP_1 to OP_16 as 0x51 to 0x60), then
@@ -130,7 +130,7 @@ A wallet must remember which form it hashed. Before compressed keys became
 the default in 2012, wallets used the uncompressed form, and recovering
 their coins needs that form, not the compressed one.
 
-<!-- source: coax/lib/bitcoin/address.coax keys -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax keys -->
 ```jai
 // P2PKH commits to HASH160 of the key as given, compressed (33 bytes) or
 // uncompressed (65): the two forms of one key are two different addresses.
@@ -173,7 +173,7 @@ coordinates.
 
 ## From a script: P2SH and P2WSH
 
-<!-- source: coax/lib/bitcoin/address.coax scripts -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax scripts -->
 ```jai
 // P2SH commits to HASH160 of a redeem script; the spender reveals the
 // script, so it must fit in one 520-byte push.
@@ -251,9 +251,9 @@ Q's y may be odd. The scriptPubKey keeps only x, and a script-path spend
 reveals the parity in its control block, so `taproot_tweak_vartime`
 returns it. A key-path signature uses the private key tweaked the same way
 (chapter 24's signer, through the tweak in
-[sighash.coax](../../../coax/lib/bitcoin/sighash.coax)).
+[sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax)).
 
-<!-- source: coax/lib/bitcoin/address.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax tweak -->
 ```jai
 // BIP-341's key-path tweak with no script tree: P = lift_x(internal),
 // t = H_TapTweak(internal) and Q = P + tG, chapter 41's output key with an
@@ -315,7 +315,7 @@ and the witness program pattern from BIP-141: a version opcode, then one
 push of 2 to 40 bytes that ends the script. Anything else, such as a P2PK
 output (`<key> OP_CHECKSIG`) or an `OP_RETURN` output, has no address.
 
-<!-- source: coax/lib/bitcoin/address.coax classify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax classify -->
 ```jai
 // The output type of a scriptPubKey, or AD_NO_ADDRESS. A witness program is
 // a version opcode then one push of 2 to 40 bytes that ends the script;
@@ -336,7 +336,7 @@ script_kind_vartime :: (s: [] u8) -> int #export_c #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/address.coax encode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax encode -->
 ```jai
 // The address of a scriptPubKey on a network. Testnet and regtest share
 // the Base58 versions; segwit gives each its own HRP.
@@ -376,7 +376,7 @@ Base58 address with one of the four versions starts with `1`, `3`, `m`,
 and then Bech32; the two orders accept and refuse the same strings and
 differ only in which reason a refusal gives.
 
-<!-- source: coax/lib/bitcoin/address.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax decode -->
 ```jai
 // Whether text is read as segwit: the part before its last '1' is bc, tb
 // or bcrt in either case. A Base58 address with a known version starts
@@ -414,7 +414,7 @@ address_decode_vartime :: (network: int, text: string, script_out: [] u8) -> Add
 
 ## Refusals
 
-<!-- source: coax/lib/bitcoin/address.coax kinds -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax kinds -->
 ```jai
 // The output types. A witness program of version 1 to 16 that is not
 // Taproot's has an address but no meaning yet: AD_WITNESS.
@@ -424,7 +424,7 @@ AD_REDEEM_MAX :: 520;       // the largest push, so the largest P2SH redeem scri
 AD_WITNESS_MAX :: 10000;    // the largest P2WSH witness script (BIP-141)
 ```
 
-<!-- source: coax/lib/bitcoin/address.coax refusals -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax refusals -->
 ```jai
 AD_BAD_NETWORK :: -1;       // a network outside 1-3
 AD_WRONG_NETWORK :: -2;     // a valid address for another network
@@ -454,8 +454,8 @@ decodes addresses back and prints one refusal of each common kind.
 
 <!-- source: protocols/bitcoin/examples/addresses.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/address.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/address.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -608,7 +608,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/addresses.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/addresses.coax
 ```
 
 ```text
@@ -727,9 +727,9 @@ the output with [protocols/bitcoin/fixtures/addresses.out](../../../protocols/bi
 The checks are in
 [protocols/bitcoin/examples/checks/addresses.coax](../../../protocols/bitcoin/examples/checks/addresses.coax),
 which loads the example, chapter 28's
-[bech32m_vectors.coax](../../../coax/tests/bitcoin/bech32m_vectors.coax) and
-[address_vectors.coax](../../../coax/tests/bitcoin/address_vectors.coax).
-[make_address_vectors.py](../../../coax/tests/bitcoin/make_address_vectors.py)
+[bech32m_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/bech32m_vectors.coax) and
+[address_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/address_vectors.coax).
+[make_address_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_address_vectors.py)
 writes the last by copying keys, scripts and addresses from Bitcoin Core's
 `key_io_valid.json`, BIP-86, BIP-341's `wallet-test-vectors.json`, BIP-84
 and BIP-49, after checking each file's SHA-256. The checks:
@@ -855,8 +855,8 @@ and BIP-49, after checking each file's SHA-256. The checks:
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/addresses.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/addresses.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/addresses.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/addresses.coax --root-only
 ```
 
 `coax test` runs 174 checks, including the loaded files' own checks, in about 46 seconds of CPU time on 2026-11-02; the four Taproot tweaks at compile time take most of it. The checks file has no procedures of its own, so root-only mutation finds no sites in it; the example's procedures were not mutated.
@@ -875,15 +875,15 @@ to 16 with every program length from 0 to 41 on each network, decoded
 back and refused on the next network.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/address.coax
-coax/bin/coax mutate coax/lib/bitcoin/address.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/address.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/address.coax --root-only
 ```
 
 On 2026-11-02, root-only mutation of `address.coax` kills 427 of its 432 mutants with no survivor. The other 5 are on lines marked `// mutant: equivalent`: the two `AD_BAD_TWEAK` returns, which no known key reaches; the backward scan in `ad_is_segwit`, where stopping at index 0 or 1 leaves no HRP either way; and the segwit refusal test in `address_decode_vartime`, where a decoded program is never 0 bytes, so `< 0` and `< 1` agree.
 
 ### A Python implementation, natively and in Wasm
 
-[address.py](../../../coax/tests/bitcoin/address.py) compiles `address.coax`
+[address.py](../../../vendor/coax/coax/tests/bitcoin/address.py) compiles `address.coax`
 to C in checked and release builds and runs its ten exported procedures
 against a Python implementation that shares no code with Coax. It uses
 hashlib for SHA-256, RIPEMD-160 and the tagged hash, Python integers for
@@ -914,13 +914,13 @@ the output. It then builds the same C for wasm32 and runs every case again
 in Node. On 2026-11-02, all 50,725 cases agree natively and in Wasm, in checked and release builds.
 
 ```shell
-python3 coax/tests/bitcoin/address.py
+python3 vendor/coax/coax/tests/bitcoin/address.py
 ```
 
 ## Nostr's own address reader
 
 Nostr's NIP-A3 reader,
-[nipa3.coax](../../../coax/lib/nostr/nipa3.coax), decodes the Bitcoin
+[nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax), decodes the Bitcoin
 addresses in a payment-target event with code of its own: Bech32 and
 Bech32m on top of `bech32-core.coax`, and Base58Check for versions `0x00`
 and `0x05`. It answers a narrower question than this chapter, whether a
@@ -977,19 +977,19 @@ leaves that file and its behavior as they are; moving it onto
   for witness programs, P2WPKH, P2WSH and the compressed-key policy.
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   for the Taproot tweak; its `wallet-test-vectors.json` is pinned in
-  [coax/tests/vectors/upstream/bip341/](../../../coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
+  [vendor/coax/coax/tests/vectors/upstream/bip341/](../../../vendor/coax/coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
 - [BIP-86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip86/](../../../coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip86/](../../../vendor/coax/coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
 - [BIP-84](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki)
   and [BIP-49](https://github.com/bitcoin/bips/blob/master/bip-0049.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip84/](../../../coax/tests/vectors/upstream/bip84/bip-0084.mediawiki)
+  [vendor/coax/coax/tests/vectors/upstream/bip84/](../../../vendor/coax/coax/tests/vectors/upstream/bip84/bip-0084.mediawiki)
   and
-  [coax/tests/vectors/upstream/bip49/](../../../coax/tests/vectors/upstream/bip49/bip-0049.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip49/](../../../vendor/coax/coax/tests/vectors/upstream/bip49/bip-0049.mediawiki).
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki)
   and [BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki),
   pinned for chapters 27 and 28.
 - Bitcoin Core `key_io_valid.json` and `key_io_invalid.json`, pinned for
   chapter 26 in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/key_io_valid.json).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/key_io_valid.json).

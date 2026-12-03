@@ -38,9 +38,9 @@
 #import "Basic";
 #load "eval.coax";
 #load "station.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 RTRC_STATIONS :: "coax-libs/agent/router/fixtures/stations.json";
 RTRC_USAGE :: "usage: router.coax decide \"TASK\" [--stations FILE] [--door mock|google|replay] [--mock SCRIPT] [--seed N] [--answer FILE] [--save FILE] [--url URL] [--repo NAME] [--on ID] [--with NAME] [--summary TEXT] [--now MS] [--json] [--show]\n       router.coax stations [--stations FILE | --here] [--now MS]\n       router.coax report [--keep-clear] [--nothing-heavy] [--max-agents N]\n       router.coax sweep \"TASK\" [--seeds N] [--mock SCRIPT] [--stations FILE]\n       router.coax eval [--labels FILE] [--door replay --answers DIR | --door google [--save DIR] | --requests DIR]";

@@ -24,10 +24,10 @@ with `emoji` tags, and hashtags with lowercase `t` tags.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip19-core.coax](../../../coax/lib/nostr/nip19-core.coax) | `nip21_decode_checked(input, out, overlap)` | Decodes one `nostr:` URI and refuses `nsec` (chapter 16) |
-| [nip27.coax](../../../coax/lib/nostr/nip27.coax) | `n27_scan(content, refs)` | Every reference in the content, in order, with its byte range |
-| [nip27.coax](../../../coax/lib/nostr/nip27.coax) | `n27_tags(content, set, out)` | The `p`, `q`, `t` and `emoji` tags the content asks for, each once |
-| [nip27.coax](../../../coax/lib/nostr/nip27.coax) | `n27_check(e, text, refs)` | Each reference in an event's content with the index of the tag that names it |
+| [nip19-core.coax](../../../vendor/coax/coax/lib/nostr/nip19-core.coax) | `nip21_decode_checked(input, out, overlap)` | Decodes one `nostr:` URI and refuses `nsec` (chapter 16) |
+| [nip27.coax](../../../vendor/coax/coax/lib/nostr/nip27.coax) | `n27_scan(content, refs)` | Every reference in the content, in order, with its byte range |
+| [nip27.coax](../../../vendor/coax/coax/lib/nostr/nip27.coax) | `n27_tags(content, set, out)` | The `p`, `q`, `t` and `emoji` tags the content asks for, each once |
+| [nip27.coax](../../../vendor/coax/coax/lib/nostr/nip27.coax) | `n27_check(e, text, refs)` | Each reference in an event's content with the index of the tag that names it |
 
 `nip27.coax` is new with this chapter. It builds on chapter 16's decoder,
 chapter 22's tag reader and chapter 50's tags, and changes no existing
@@ -65,7 +65,7 @@ apart, so this chapter uses one rule for every form: a reference starts at
 the start of the content or after a byte that is not an ASCII letter, digit
 or `/`.
 
-<!-- source: coax/lib/nostr/nip27.coax edge -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax edge -->
 ```jai
 // A reference starts at the start or after a byte that can't end a word or
 // a URL path: not an ASCII letter, digit or "/".
@@ -78,7 +78,7 @@ n27_edge :: (s:string,i:int)->bool {
 The four forms each return the end of a reference that starts at `i`, or
 `-1`:
 
-<!-- source: coax/lib/nostr/nip27.coax forms -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax forms -->
 ```jai
 n27_uri_end :: (s:string,i:int)->int {
   scheme:="nostr:";
@@ -162,7 +162,7 @@ prints the same ranges and tags.
 
 `n27_scan` fills one record per reference:
 
-<!-- source: coax/lib/nostr/nip27.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax record -->
 ```jai
 N27Ref :: struct {
   type:int; from:int; to:int;            // the bytes content[from..<to]
@@ -193,7 +193,7 @@ malformed fields gets `bech32`.
 
 ## Scanning
 
-<!-- source: coax/lib/nostr/nip27.coax scan -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax scan -->
 ```jai
 // Every reference in content, in order, with its byte range.
 n27_scan :: (content:string,refs:[]N27Ref)->N27Scan {
@@ -255,7 +255,7 @@ writes nothing for `#[n]`: new content uses `nostr:` URIs.
 
 `n27_want` says which tag a reference asks for and its first value:
 
-<!-- source: coax/lib/nostr/nip27.coax want -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax want -->
 ```jai
 // The tag a reference asks for and its first value, written into value.
 n27_want :: (content:string,ref:N27Ref,value:[]u8)->N27Want {
@@ -280,7 +280,7 @@ n27_want :: (content:string,ref:N27Ref,value:[]u8)->N27Want {
 An address's value is `kind:pubkey:identifier`, as NIP-01 writes it.
 `n27_tags` writes each tag once, at the reference that first asks for it:
 
-<!-- source: coax/lib/nostr/nip27.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax tags -->
 ```jai
 // The tags a new event's content asks for, in the order of first mention,
 // each once: p for a profile, q for an event or an address (NIP-18), t for
@@ -331,7 +331,7 @@ n27_tags :: (content:string,set:[]N27Emoji,out:[]u8)->N27Tags {
 `n27_find` looks for the first tag with the wanted name, or the other name
 it accepts, and the wanted first value. An `emoji` tag also needs a URL:
 
-<!-- source: coax/lib/nostr/nip27.coax find -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax find -->
 ```jai
 // The index of the first tag named name (or alt) whose first value is value;
 // an emoji tag also needs a URL. -1 when there is none.
@@ -364,7 +364,7 @@ n27_find :: (e:NostrEvent,w:N27Want,value:string)->int {
 `n27_check` unescapes the event's content, scans it and finds each
 reference's tag:
 
-<!-- source: coax/lib/nostr/nip27.coax check -->
+<!-- source: vendor/coax/coax/lib/nostr/nip27.coax check -->
 ```jai
 // The references in e's content, each with the tag that names it: a
 // mention without its p, q, e or a tag, a hashtag without its t tag or a
@@ -423,8 +423,8 @@ The `shown:` lines replace each reference that has a tag: a profile with
 
 <!-- source: protocols/nostr/examples/references.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip27.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip27.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [7] string.["ok", "event", "nsec", "bech32", "limit", "shortcode", "output"];
@@ -566,7 +566,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/references.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/references.coax --run-steps 250000000
 ```
 
 It prints:
@@ -751,7 +751,7 @@ same_tags :: (content: string, set: [] N27Emoji, want: string) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/references.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/references.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 386 checks, including the loaded files'
@@ -768,8 +768,8 @@ and `n27_check` with missing tags, wrong tag names, `#[n]` on `e`, `p` and
 `t` tags, forged content spans and unreadable tags.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip27.coax
-coax/bin/coax mutate coax/lib/nostr/nip27.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip27.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip27.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 234 checks (with the loaded files'),
@@ -809,4 +809,4 @@ files was not repeated; their records are in their own chapters.
   for the Python check's decoder.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   test vector 0, for the example's key.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -21,8 +21,8 @@
 // tool.sh: stack-gib 3
 
 #load "live.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/json/json.coax";
 
 RT_CTX_BYTES :: 33554432;        // 32 MiB of context
 RT_FILES :: 4096;

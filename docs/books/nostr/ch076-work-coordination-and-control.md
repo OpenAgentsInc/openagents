@@ -38,13 +38,13 @@ receipts are described here and not built; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [claim.coax](../../../coax/lib/nostr/coord/claim.coax) | `coord_claim(s, claims, holds, q, want, now)` | The coordinator's atomic claim: revision compare, lease bounds, all resources or none, the next token |
-| [claim.coax](../../../coax/lib/nostr/coord/claim.coax) | `coord_control(s, claims, holds, token, action, actor, expected_revision, requested_until, now)` | Renew, release or cancel one claim |
-| [claim.coax](../../../coax/lib/nostr/coord/claim.coax) | `coord_fence(s, claims, holds, worker, resource, epoch, token, now)` | The dispatcher's check before one write |
-| [command.coax](../../../coax/lib/nostr/ctrl/command.coax) | `ctrl_pair(invitations, grants, count, p, current, owner_admitted, grant, until, now)` | Consumes an invitation and creates a grant |
-| [command.coax](../../../coax/lib/nostr/ctrl/command.coax) | `ctrl_revoke(grants, grant, actor, owner)` | Moves a grant's epoch from 0 to 1 |
-| [command.coax](../../../coax/lib/nostr/ctrl/command.coax) | `ctrl_command_admit(grants, retained, c, current, revision, now)` | The controller's decision on one steer or cancel command |
-| [fingerprint.coax](../../../coax/lib/nostr/ctrl/fingerprint.coax) | `ctrl_fingerprint(text, canon, out)` | The `sha256:` Digest of a command's JCS form |
+| [claim.coax](../../../vendor/coax/coax/lib/nostr/coord/claim.coax) | `coord_claim(s, claims, holds, q, want, now)` | The coordinator's atomic claim: revision compare, lease bounds, all resources or none, the next token |
+| [claim.coax](../../../vendor/coax/coax/lib/nostr/coord/claim.coax) | `coord_control(s, claims, holds, token, action, actor, expected_revision, requested_until, now)` | Renew, release or cancel one claim |
+| [claim.coax](../../../vendor/coax/coax/lib/nostr/coord/claim.coax) | `coord_fence(s, claims, holds, worker, resource, epoch, token, now)` | The dispatcher's check before one write |
+| [command.coax](../../../vendor/coax/coax/lib/nostr/ctrl/command.coax) | `ctrl_pair(invitations, grants, count, p, current, owner_admitted, grant, until, now)` | Consumes an invitation and creates a grant |
+| [command.coax](../../../vendor/coax/coax/lib/nostr/ctrl/command.coax) | `ctrl_revoke(grants, grant, actor, owner)` | Moves a grant's epoch from 0 to 1 |
+| [command.coax](../../../vendor/coax/coax/lib/nostr/ctrl/command.coax) | `ctrl_command_admit(grants, retained, c, current, revision, now)` | The controller's decision on one steer or cancel command |
+| [fingerprint.coax](../../../vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax) | `ctrl_fingerprint(text, canon, out)` | The `sha256:` Digest of a command's JCS form |
 
 All three files are new with this chapter. `claim.coax` and `command.coax`
 decide admission, so both are `#authority` files: their checks came first,
@@ -87,7 +87,7 @@ moves on every accepted change, an epoch for the controller generation,
 and a claim-token counter that only grows. Restart cannot reset any of
 them. The record in `claim.coax`:
 
-<!-- source: coax/lib/nostr/coord/claim.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax record -->
 ```jai
 // The record keeps its own copy of each claim's proposal and worker and each
 // hold's resource and snapshot. A string argument only borrows the caller's
@@ -106,7 +106,7 @@ CoordRequest :: struct {proposal:string;worker:string;expected_revision:int;requ
 
 A request arrives as strings. The claims and holds that outlive it keep
 their own copies, each a `Kept(16)` of up to 128 bytes from the standard
-library's owned text ([`coax/lib/kept.coax`](../../../coax/lib/kept.coax)),
+library's owned text ([`vendor/coax/coax/lib/kept.coax`](../../../vendor/coax/coax/lib/kept.coax)),
 made with `kept128` and compared with `kept_is`. A string only borrows the
 caller's bytes: without the copy, a coordinator that reads each request into
 one buffer would move an existing hold onto whatever resource the next
@@ -122,7 +122,7 @@ are independent cannot override overlap.
 
 The outcomes, and the NIP refusal code each one reports:
 
-<!-- source: coax/lib/nostr/coord/claim.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax codes -->
 ```jai
 CO_OK :: cast(u32)0;           // accepted
 CO_MALFORMED :: cast(u32)1;    // no resources, a resource named twice, or a lease that ends by now
@@ -155,7 +155,7 @@ resource conflict. Written out for one resource:
 | snapshot read | share | share | share |
 | write | conflict | share | conflict |
 
-<!-- source: coax/lib/nostr/coord/claim.coax conflict -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax conflict -->
 ```jai
 // Two entries on one resource conflict unless both read, or the reader holds
 // an immutable snapshot.
@@ -173,7 +173,7 @@ The coordinator "atomically compares expected revision ... and grants all
 resources or none". `coord_claim` checks the request, the revision and
 every resource before it writes anything:
 
-<!-- source: coax/lib/nostr/coord/claim.coax claim -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax claim -->
 ```jai
 coord_claim :: (s:[]CoordState,claims:[]CoordClaim,holds:[]CoordHold,q:CoordRequest,want:[]CoordWant,now:int)->u32 #effects(all) {
   st:=s[0];
@@ -219,7 +219,7 @@ action and the expected revision. NIP-COORD fixes who may send each one:
 the named worker or the owner may renew or release, and only the owner (or
 a separately admitted controller) may cancel.
 
-<!-- source: coax/lib/nostr/coord/claim.coax control -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax control -->
 ```jai
 // Renew moves the lease end to requested_until; release frees the holds
 // (the caller has fenced the old dispatchers); cancel, by the owner only,
@@ -265,7 +265,7 @@ write can refuse an old one. NIP-COORD: "A dispatcher accepts work only
 from the named worker, for the exact task/resource grant, and under the
 latest token registered in its trusted coordinator connection."
 
-<!-- source: coax/lib/nostr/coord/claim.coax fence -->
+<!-- source: vendor/coax/coax/lib/nostr/coord/claim.coax fence -->
 ```jai
 // The dispatcher's check before one write on resource under (epoch, token).
 coord_fence :: (s:[]CoordState,claims:[]CoordClaim,holds:[]CoordHold,worker:string,resource:string,epoch:int,token:int,now:int)->u32 #effects(all) {
@@ -339,7 +339,7 @@ Every grant is scoped to `{task, controller, generation}`. When a task is
 handed to another controller generation, old grants stop working: grant
 bytes do not follow a task to a new machine.
 
-<!-- source: coax/lib/nostr/ctrl/command.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/command.coax record -->
 ```jai
 CtrlScope :: struct {task:string;controller:string;generation:int;}
 CtrlInvitation :: struct {invitation:string;challenge:string;client:string;scope:CtrlScope;rights:int;expires_at:int;pairing:string;}
@@ -349,7 +349,7 @@ CtrlCommand :: struct {command:string;fingerprint:string;signer:string;grant:str
 CtrlRetained :: struct {grant:string;command:string;fingerprint:string;}
 ```
 
-<!-- source: coax/lib/nostr/ctrl/command.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/command.coax codes -->
 ```jai
 CT_ACCEPTED :: cast(u32)0;
 CT_DUPLICATE :: cast(u32)1;     // an identical repeat: the retained result, no new effect
@@ -384,7 +384,7 @@ Proof that the client holds its key is necessary but not enough: the host
 also needs the owner's admission of this pairing. Then it consumes the
 invitation and persists the grant atomically, before it answers.
 
-<!-- source: coax/lib/nostr/ctrl/command.coax pair -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/command.coax pair -->
 ```jai
 // Consumes the invitation a pairing response answers. On acceptance the new
 // grant goes to grants[count] and count grows by one.
@@ -421,7 +421,7 @@ Only the owner (or a separately admitted access administrator, not built
 here) may revoke. Revocation moves the grant's epoch from 0 to 1, and 1 is
 terminal for that grant ID. Re-enrolling creates a new grant ID.
 
-<!-- source: coax/lib/nostr/ctrl/command.coax revoke -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/command.coax revoke -->
 ```jai
 ctrl_revoke :: (grants:[]CtrlGrant,grant:string,actor:string,owner:string)->u32 #effects(all) {
   if actor!=owner {return CT_NOT_ADMITTED;}
@@ -456,7 +456,7 @@ this order:
 6. The expected frame revision equals the current one. A stale revision is
    a `conflict` and changes nothing. No last-writer-wins rule applies.
 
-<!-- source: coax/lib/nostr/ctrl/command.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/command.coax admit -->
 ```jai
 ctrl_command_admit :: (grants:[]CtrlGrant,retained:[]CtrlRetained,c:CtrlCommand,current:CtrlScope,revision:int,now:int)->u32 #effects(all) {
   // 1. The grant, and the key it was paired with.
@@ -499,7 +499,7 @@ That needs RUN evidence.
 
 ### The fingerprint
 
-<!-- source: coax/lib/nostr/ctrl/fingerprint.coax print -->
+<!-- source: vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax print -->
 ```jai
 CF_OK :: cast(u32)0;
 CF_JSON :: cast(u32)1;  // not canonical JSON: jcs.coax refused it
@@ -637,9 +637,9 @@ client 3 and admits the commands of the second table.
 // and 7 race for one document. The controller (key 1) pairs client 3 and
 // admits its commands; client 7 was never paired. Keys are the x-only
 // public keys of the scalars 1, 2, 3 and 7: TEST ONLY.
-#load "../../../coax/lib/nostr/coord/claim.coax";
-#load "../../../coax/lib/nostr/ctrl/command.coax";
-#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
+#load "@coax/nostr/coord/claim.coax";
+#load "@coax/nostr/ctrl/command.coax";
+#load "@coax/nostr/ctrl/fingerprint.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -777,7 +777,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/work-control.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/work-control.coax
 ```
 
 Its output, in debug and release builds alike
@@ -931,7 +931,7 @@ PY_JCS_BYTES :: 612;
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/work-control.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/work-control.coax
 ```
 
 `coax test` runs 123 checks, including the loaded files' own checks; all
@@ -957,12 +957,12 @@ only. `fingerprint.coax` checks the example command's digest against
 Python's and its refusals.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/coord/claim.coax --library
-coax/bin/coax mutate coax/lib/nostr/coord/claim.coax --library --root-only
-coax/bin/coax test coax/lib/nostr/ctrl/command.coax --library
-coax/bin/coax mutate coax/lib/nostr/ctrl/command.coax --library --root-only
-coax/bin/coax test coax/lib/nostr/ctrl/fingerprint.coax --library
-coax/bin/coax mutate coax/lib/nostr/ctrl/fingerprint.coax --library --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/coord/claim.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/coord/claim.coax --library --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/ctrl/command.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/ctrl/command.coax --library --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax --library --root-only
 ```
 
 On 2026-11-01, `claim.coax` passed its 12 checks and `coax mutate
@@ -1006,4 +1006,4 @@ none marked equivalent. `kept.coax`'s own run killed all 173.
 - [OpenAgents NIP-CTX](../../../protocols/nostr/nips/openagents/NIP-CTX.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

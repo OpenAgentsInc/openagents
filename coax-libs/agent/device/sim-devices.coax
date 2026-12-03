@@ -6,7 +6,7 @@
 //   ds: [1] SdList; sd_parse(list, ds[..]);           // ds[0].d[0..<ds[0].n]: udid, name, runtime, state
 //   s := sd_sim_find(text, "Coax Native Starter");    // `xcrun simctl list devices` (text), by exact name
 //   if sd_targets(ps_line, name, s.udid, s.booted) { ... }   // a build or install from elsewhere holds it
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 sd_starts :: (s: string, p: string) -> bool { return s.count >= p.count && s[0..<p.count] == p; }
 sd_find :: (s: string, part: string, from: int) -> int {

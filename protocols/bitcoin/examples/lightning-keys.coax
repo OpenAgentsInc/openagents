@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/lightning/keys.coax";
-#load "../../../coax/lib/lightning/shachain.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/keys.coax";
+#load "@coax/lightning/shachain.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.

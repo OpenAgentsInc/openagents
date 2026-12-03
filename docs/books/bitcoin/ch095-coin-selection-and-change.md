@@ -37,7 +37,7 @@ gives Core's result here.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [coinselect.coax](../../../coax/lib/bitcoin/coinselect.coax) | `cs_coin`, `cs_amount` | A coin's fees, weight and effective value |
+| [coinselect.coax](../../../vendor/coax/coax/lib/bitcoin/coinselect.coax) | `cs_coin`, `cs_amount` | A coin's fees, weight and effective value |
 | | `cs_group_by_owner` | Avoid-reuse groups of at most 100 coins per address |
 | | `cs_rng`, `cs_randrange`, `cs_shuffle` | Core's `FastRandomContext`, seeded |
 | | `cs_dust_threshold_vartime`, `cs_change_target`, `cs_params` | Dust, the random change target and the cost of change |
@@ -47,8 +47,8 @@ gives Core's result here.
 | | `cs_srd` | Core's `SelectCoinsSRD` |
 | | `cs_knapsack`, `cs_approximate` | Core's `KnapsackSolver` and `ApproximateBestSubset` |
 | | `cs_choose` | Core's `ChooseSelectionResult` |
-| [fees.coax](../../../coax/lib/bitcoin/fees.coax) | `fee_for_rate_vartime`, `fee_output_size_vartime` | Chapter 40's fee for a feerate, rounded up, and an output's size |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | Chapter 11's ChaCha20 block, the random stream |
+| [fees.coax](../../../vendor/coax/coax/lib/bitcoin/fees.coax) | `fee_for_rate_vartime`, `fee_output_size_vartime` | Chapter 40's fee for a feerate, rounded up, and an output's size |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `chacha20_block_checked` | Chapter 11's ChaCha20 block, the random stream |
 
 ## The parameters
 
@@ -57,7 +57,7 @@ failures: insufficient funds, or every input set that would do is too
 heavy. Each algorithm has its own bit in the marks array, so one array
 can hold all four results.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax params -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax params -->
 ```jai
 CS_COIN :: 100000000;           // amount.h COIN
 CS_CENT :: 1000000;             // a hundredth of a bitcoin, the tests' unit
@@ -100,7 +100,7 @@ address goes in one group of up to 100 coins, so spending one of them
 spends all of them. A coin spent alone would link the address to the
 transaction, and the next spend of its siblings would link them again.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax group -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax group -->
 ```jai
 // An output group: the summed amount, fee at the effective feerate, fee
 // at the long-term feerate and weight of its coins. A single coin is a
@@ -157,7 +157,7 @@ from 50,000 satoshis up to twice the payment or 1,000,000, whichever is
 smaller. A fixed change amount would tell an observer which output is
 the change.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax change -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax change -->
 ```jai
 // What a transaction's change costs, from CoinSelectionParams: the fee
 // for the change output now, the cost of change (that fee plus spending
@@ -225,7 +225,7 @@ The second part depends on the change. With change, it is the cost of
 change. Without change, it is the excess: the effective value above the
 target, which goes to the miners.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax result -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax result -->
 ```jai
 // A selection: the algorithm, its groups (marked in the caller's marks,
 // bit 1 << algo per group), their sums, the search steps it evaluated,
@@ -276,7 +276,7 @@ first, and CoinGrinder puts the lighter one first. Either way, a second
 group with the same effective value is never better than the first, which
 lets the searches skip it.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax sort -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax sort -->
 ```jai
 // The groups to search, in pool order: all of them, or (positive) only
 // those with a positive effective value. Returns how many.
@@ -325,7 +325,7 @@ The search stops after 100,000 steps. Core's test of 18 nearly equal
 coins takes 87,957 steps to find the one window that fits; with 19 it
 gives up.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax bnb -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax bnb -->
 ```jai
 // SelectCoinsBnB: a depth-first search over the groups, largest first,
 // that tries including each before omitting it, for an input set whose
@@ -408,7 +408,7 @@ branch can't be lighter than the best.
 Core runs CoinGrinder only when the feerate is above three times the
 long-term feerate: 30 sat/vB by default.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax cg -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax cg -->
 ```jai
 // CoinGrinder: the same search, ordered lightest first among equal
 // values, for the input set of least weight whose effective value covers
@@ -504,7 +504,7 @@ depends on the C++ standard library. No shuffle matches every Core
 build, and Core's tests check only results that hold for every
 shuffle. This code uses a Fisher-Yates shuffle over `randrange`.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax rng -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax rng -->
 ```jai
 // FastRandomContext (random.h): a ChaCha20 keystream with the seed as
 // key and a zero nonce, read 8 bytes at a time, with RandomMixin's
@@ -570,7 +570,7 @@ target, the change fee and 50,000 satoshis, so its change is never
 tiny. If the drawn groups get too heavy, it drops the least valuable
 ones first.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax srd -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax srd -->
 ```jai
 // SelectCoinsSRD: draw groups in a random order until their effective
 // value covers target + change_fee + CHANGE_LOWER, so the change is at
@@ -624,7 +624,7 @@ still wins when it is as close.
 Unlike the others, Knapsack also considers groups whose effective value
 is zero or negative.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax knapsack -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax knapsack -->
 ```jai
 // ApproximateBestSubset: up to 1,000 random passes. Each includes each
 // group with probability 1/2, then (second pass) the rest, and on
@@ -722,7 +722,7 @@ tie it keeps the result with more inputs. Branch and Bound may use all
 the weight the outputs leave; the others must also leave room for the
 change output.
 
-<!-- source: coax/lib/bitcoin/coinselect.coax choose -->
+<!-- source: vendor/coax/coax/lib/bitcoin/coinselect.coax choose -->
 ```jai
 // ChooseSelectionResult: run every algorithm on the groups and keep the
 // result with the least waste, the one with more inputs on a tie. BnB
@@ -773,8 +773,8 @@ and the transaction it pays for. Last, it runs all of Core's cases.
 
 <!-- source: protocols/bitcoin/examples/coinselect.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/coinselect.coax";
-#load "../../../coax/tests/bitcoin/coinselect_cases.coax";
+#load "@coax/bitcoin/coinselect.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/coinselect_cases.coax";
 #import "Basic";
 
 // The wallet: ten coins, each with what spending it costs in virtual
@@ -874,7 +874,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/coinselect.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/coinselect.coax
 ```
 
 The output:
@@ -1031,7 +1031,7 @@ random_pool :: (s: int, pool: [] CsGroup) -> [2] int {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/coinselect.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/coinselect.coax
 ```
 
 `coax test` runs 86 checks, including the loaded files' own checks, on 2026-11-03.
@@ -1039,10 +1039,10 @@ coax/bin/coax test protocols/bitcoin/examples/checks/coinselect.coax
 ### The library's own checks
 
 `coinselect.coax` is an `#authority` file. Its checks live in
-[coinselect_checks.coax](../../../coax/tests/bitcoin/coinselect_checks.coax),
+[coinselect_checks.coax](../../../vendor/coax/coax/tests/bitcoin/coinselect_checks.coax),
 a check unit it loads with `#test`, so that `coax mutate` breaks the
 selectors and the compiled code leaves the checks out;
-[coinselect_cases.coax](../../../coax/tests/bitcoin/coinselect_cases.coax)
+[coinselect_cases.coax](../../../vendor/coax/coax/tests/bitcoin/coinselect_cases.coax)
 runs Core's cases for the checks and for the example. Each comparison is
 itself checked: a result one off in any field it compares, or one mark
 bit wrong, must disagree. They run all 344 of
@@ -1068,7 +1068,7 @@ their fee, equal values, equal effective values at other weights, coins
 of unknown size, targets at and one past BnB's window, weight limits at a
 subset's weight and below. Some of the wallets were found by search: for
 a one-character change to Core's code that the other wallets missed,
-[make_coinselect_random.py](../../../coax/tests/bitcoin/make_coinselect_random.py)
+[make_coinselect_random.py](../../../vendor/coax/coax/tests/bitcoin/make_coinselect_random.py)
 draws wallets until the changed code disagrees with Core's, and keeps
 them with Core's answer. The thresholds are checked at, below and above:
 the 25,000-satoshi small payment, a change target draw of exactly
@@ -1077,7 +1077,7 @@ that leaves nothing for inputs or for change, CoinGrinder's 100,000
 attempts with no solution, and the MAX_MONEY starting bests.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/coinselect.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/coinselect.coax
 ```
 
 `coax test` runs 104 checks, including those of the files it loads, on 2026-11-14.
@@ -1087,24 +1087,24 @@ line above.
 
 ### Python
 
-[coinselect_reference.py](../../../coax/tests/bitcoin/coinselect_reference.py)
+[coinselect_reference.py](../../../vendor/coax/coax/tests/bitcoin/coinselect_reference.py)
 transliterates Core's `coinselection.cpp` into Python, and checks that
 the lines it follows still read that way in the pinned sources.
-[make_coinselect_vectors.py](../../../coax/tests/bitcoin/make_coinselect_vectors.py)
+[make_coinselect_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_coinselect_vectors.py)
 copies each case from the pinned tests, checks that its title is there,
 recomputes Core's published result with the Python transliteration, and
 writes `coinselect_vectors.coax`.
-[make_coinselect_random.py](../../../coax/tests/bitcoin/make_coinselect_random.py)
+[make_coinselect_random.py](../../../vendor/coax/coax/tests/bitcoin/make_coinselect_random.py)
 writes `coinselect_random.coax`, the drawn and searched-for wallets with
 the transliteration's results.
-[coinselect.py](../../../coax/tests/bitcoin/coinselect.py) writes the
+[coinselect.py](../../../vendor/coax/coax/tests/bitcoin/coinselect.py) writes the
 transcript the example must print, with the same seeds and the random
 stream of chapter 69's `addrman.py`.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_coinselect_vectors.py
-python3 -I coax/tests/bitcoin/make_coinselect_random.py
-python3 -I coax/tests/bitcoin/coinselect.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/make_coinselect_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/make_coinselect_random.py
+python3 -I vendor/coax/coax/tests/bitcoin/coinselect.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 every case recomputes, all 50 lines of the transcript agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1149,9 +1149,9 @@ On 2026-11-03 every case recomputes, all 50 lines of the transcript agree with P
   (`ChooseSelectionResult`, `CreateTransactionInternal`'s change
   parameters) and `policy/feerate.cpp`, with the tests
   `wallet/test/coinselection_tests.cpp` and `coinselector_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/coinselection.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/coinselection.cpp).
 - `policy/policy.cpp` (`GetDustThreshold`) and `random.h`
   (`FastRandomContext`), pinned for chapters 40 and 69.
 - Mark Erhardt, [An Evaluation of Coin Selection Strategies](https://murch.one/wp-content/uploads/2016/11/erhardt2016coinselection.pdf)
   (2016), which introduced Branch and Bound and the waste metric.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

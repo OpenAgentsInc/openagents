@@ -32,14 +32,14 @@ Bitcoin and Lightning target types acted on under the repository rule.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `b32_prefix`, `b32_step`, `b32_digit` | The Bech32 checksum polymod and alphabet (Bitcoin chapter 27) |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (Bitcoin chapter 4) |
-| [nipa3.coax](../../../coax/lib/nostr/nipa3.coax) | `a3_list(e)` | A kind 10133 event's `payto` targets, each with a status |
-| [nipa3.coax](../../../coax/lib/nostr/nipa3.coax) | `a3_target(type, address)` | One target: its type sorted, its address checked |
-| [nipa3.coax](../../../coax/lib/nostr/nipa3.coax) | `a3_segwit(s)`, `a3_base58(s)` | A Bitcoin address: version, program, form, network |
-| [nipa3.coax](../../../coax/lib/nostr/nipa3.coax) | `a3_pay_uri(t, out)` | The `bitcoin:` or `lightning:` link for a target that may be offered |
-| [nipa3.coax](../../../coax/lib/nostr/nipa3.coax) | `a3_weights(texts, out)`, `a3_split(total, weights, out)` | NIP-57 zap split weights, and the shares of a total |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `b32_prefix`, `b32_step`, `b32_digit` | The Bech32 checksum polymod and alphabet (Bitcoin chapter 27) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_hash_checked` | SHA-256 (Bitcoin chapter 4) |
+| [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax) | `a3_list(e)` | A kind 10133 event's `payto` targets, each with a status |
+| [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax) | `a3_target(type, address)` | One target: its type sorted, its address checked |
+| [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax) | `a3_segwit(s)`, `a3_base58(s)` | A Bitcoin address: version, program, form, network |
+| [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax) | `a3_pay_uri(t, out)` | The `bitcoin:` or `lightning:` link for a target that may be offered |
+| [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax) | `a3_weights(texts, out)`, `a3_split(total, weights, out)` | NIP-57 zap split weights, and the shares of a total |
 
 `nipa3.coax` is new with this chapter. It is an `#authority` file: it
 decides where money may go. It does not fetch anything, resolve a
@@ -50,7 +50,7 @@ Bitcoin chapter 27's `b32_inspect` reads Bech32 only. `a3_segwit` calls its
 polymod (`b32_prefix`, `b32_step`) and compares the residue with both
 constants itself. Bitcoin chapter 28, written later, added Bech32m and a
 segwit address decoder to the library
-([segwit.coax](../../../coax/lib/bitcoin/segwit.coax)); `a3_segwit` predates
+([segwit.coax](../../../vendor/coax/coax/lib/bitcoin/segwit.coax)); `a3_segwit` predates
 it and keeps its own checks and its own `A3_*` refusals.
 
 ## The record
@@ -59,7 +59,7 @@ it and keeps its own checks and its own `A3_*` refusals.
 `A3_OK` only for a target that may be offered. A refused target keeps its
 type and address as written, so that a client can still show it.
 
-<!-- source: coax/lib/nostr/nipa3.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax record -->
 ```jai
 A3Target :: struct {
   status:int=A3_SHAPE; at:int;             // at: its tag's index
@@ -78,7 +78,7 @@ segwit address, or the 20-byte hash of a base58 address.
 NIP-A3 lists 16 commonly used types. The reader sorts them into three
 groups:
 
-<!-- source: coax/lib/nostr/nipa3.coax types -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax types -->
 ```jai
 // The types NIP-A3 lists as commonly used, sorted by what this reader does.
 A3_ACTED :: [2] string.["bitcoin", "lightning"];
@@ -103,7 +103,7 @@ An unknown type is not offered even when its address looks like Bitcoin.
 Spark and Taproot Assets have no NIP-A3 type; a `spark` target reads as
 unknown until a type is defined and a reader is built for it.
 
-<!-- source: coax/lib/nostr/nipa3.coax target -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax target -->
 ```jai
 // One payto target: its type sorted, and a bitcoin or lightning address
 // checked. Only status A3_OK may be offered as a way to pay.
@@ -127,7 +127,7 @@ a3_target :: (type:N32Text,address:N32Text)->A3Target #effects(all) {
 bad target does not refuse the list; only an unreadable event, a kind other
 than 10133 or more than 16 targets does.
 
-<!-- source: coax/lib/nostr/nipa3.coax list -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax list -->
 ```jai
 // The payto tags of a kind 10133 event, in tag order. A bad target is kept
 // with its status; only an unreadable event, the wrong kind or more than
@@ -210,7 +210,7 @@ The BIP-350 mainnet Taproot address
 decodes the same way to version 1 and the 32 bytes `79be667e...16f81798`,
 the x coordinate of the generator `G` (Bitcoin chapter 15). That one is offered.
 
-<!-- source: coax/lib/nostr/nipa3.coax segwit -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax segwit -->
 ```jai
 // A segwit address (BIP-173, BIP-350). The checksum residue is 1 for
 // Bech32 and A3_BECH32M for Bech32m; version 0 needs the first, versions 1
@@ -274,7 +274,7 @@ checksum, the first four bytes of `SHA-256(SHA-256(version and hash))`.
 Each leading zero byte is written as a leading `1`. Version `0x00` is
 P2PKH and `0x05` is P2SH on mainnet; `0x6f` and `0xc4` are testnet.
 
-<!-- source: coax/lib/nostr/nipa3.coax base58 -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax base58 -->
 ```jai
 // A base58check address: 25 bytes, version, 20-byte hash and checksum,
 // with one leading "1" per leading zero byte.
@@ -327,7 +327,7 @@ nothing, so a client that builds its buttons from `a3_pay_uri` cannot offer
 a non-Bitcoin target. NIP-A3 suggests a `payto://type/address` link for
 other types; a client may show that text, but not as a way to pay.
 
-<!-- source: coax/lib/nostr/nipa3.coax uri -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax uri -->
 ```jai
 // The URI a client may offer as a payment link: bitcoin:<address> (bech32
 // in lower case) or lightning:<address>. -1 when the target must not be
@@ -353,7 +353,7 @@ gets an equal share; when some tags have a weight, a tag without one gets
 nothing. Chapter 71 reads `zap` tags. This chapter does the arithmetic:
 `a3_weights` reads the weight strings and `a3_split` divides the amount.
 
-<!-- source: coax/lib/nostr/nipa3.coax weights -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax weights -->
 ```jai
 // NIP-57 appendix G's weights, one string per zap tag ("" when the tag has
 // no weight). No weights at all: equal shares. Some weights: a tag without
@@ -395,7 +395,7 @@ millisatoshi. The code computes `total × w` as `q × w + r × w / W`, with
 `q` and `r` the quotient and remainder of `total / W`, so no product
 exceeds 64 bits for any total up to 21 million bitcoin.
 
-<!-- source: coax/lib/nostr/nipa3.coax split -->
+<!-- source: vendor/coax/coax/lib/nostr/nipa3.coax split -->
 ```jai
 // total millisatoshis shared by weight. Each share is the exact share
 // total·w/W rounded down; the msat left over (fewer than the number of
@@ -455,7 +455,7 @@ reads them from relays and verifies them first.
 
 <!-- source: protocols/nostr/examples/payment-targets.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nipa3.coax";
+#load "@coax/nostr/nipa3.coax";
 #import "Basic";
 
 STATUS :: [16] string.["ok", "event", "not kind 10133", "bad payto tag", "not Bitcoin",
@@ -544,7 +544,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/payment-targets.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/payment-targets.coax
 ```
 
 The output matches the values worked out by hand: the words
@@ -641,7 +641,7 @@ produce:
 - BIP-350's 7 generic Bech32m strings, whose residue through Bitcoin chapter 27's
   polymod is `0x2bc830a3`;
 - BIP-173's segwit vectors from the pinned
-  `coax/tests/vectors/upstream/bip173/bip-0173.mediawiki`: its v0
+  `vendor/coax/coax/tests/vectors/upstream/bip173/bip-0173.mediawiki`: its v0
   addresses decode, and its v1 to v16 addresses, which carry Bech32
   checksums, refuse as BIP-350 requires;
 - four base58 addresses against a Python script's decoding (arbitrary-
@@ -765,7 +765,7 @@ BECH32M_VALID :: [7] string.["A1LQFN3A", "a1lqfn3a",
 The BIP-350 vectors are copied from `bip-0350.mediawiki` at bitcoin/bips
 commit `24e96e870fffaa257b465ce1f0370c14aac588e8` (SHA-256
 `63634b06aa8bae88b31929674736e74964c4598684269ac2b0b140c43a7a0dec`). The
-file is not yet pinned in `coax/tests/vectors/upstream/`.
+file is not yet pinned in `vendor/coax/coax/tests/vectors/upstream/`.
 
 ### Checks in the library
 
@@ -781,9 +781,9 @@ that the shares sum to the total and each is within 1 msat of the exact
 share.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nipa3.coax
-coax/bin/coax test protocols/nostr/examples/checks/payment-targets.coax
-coax/bin/coax mutate coax/lib/nostr/nipa3.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipa3.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/payment-targets.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipa3.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 219 checks of `nipa3.coax` (with the
@@ -839,11 +839,11 @@ example were not run.
 - [NIP-57](../../../protocols/nostr/nips/official/57.md), appendix G (zap splits).
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki)
   and its pinned copy in
-  [coax/tests/vectors/upstream/bip173/](../../../coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip173/](../../../vendor/coax/coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
 - [BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki),
   Bech32m and its test vectors.
 - [LUD-16](https://github.com/lnurl/luds/blob/luds/16.md), Lightning
   addresses.
 - [RFC 8905](https://www.rfc-editor.org/rfc/rfc8905.html), the `payto:`
   URI scheme.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

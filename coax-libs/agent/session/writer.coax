@@ -25,9 +25,9 @@
 // in every line. A line that cannot be stored stops the session: failed
 // is set, and lost tells the owner once (sw_lost) to stop its engines.
 
-#load "../../../coax/lib/claude/fields.coax";
-#load "../../../coax/lib/claude/transport.coax";       // cl_getenv
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/claude/fields.coax";
+#load "@coax/claude/transport.coax";       // cl_getenv
+#load "@coax/sys/fs.coax";
 #load "log.coax";                       // the lines themselves
 #load "../engine/route.coax";           // cxproc_wall_us (availability.coax)
 #load "reply-stream-policy.coax";

@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/profiles-follows.coax --run-steps 250000000
 #load "../profiles-follows.coax";
-#load "../../../../coax/lib/nostr/nip19-core.coax";
+#load "@coax/nostr/nip19-core.coax";
 
 // book:begin check
 // NIP-05's example, as the NIP prints it: the kind 0 content, the URL the

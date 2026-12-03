@@ -167,8 +167,8 @@ pull request starts an evaluation of that many instances
   versioned formats with readers for old ones.
 - **The fast and slow split, enforced by the trigger.** Checks that run on
   every change use scripted models and recorded fixtures, as Microcoder's
-  `McScript` does in [loop.coax](../../../coax/lib/microcoder/loop.coax) and the
-  Codex driver's recorded sessions do in [`coax/lib/codex/`](../../../coax/lib/codex/tests.coax).
+  `McScript` does in [loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax) and the
+  Codex driver's recorded sessions do in [`vendor/coax/coax/lib/codex/`](../../../vendor/coax/coax/lib/codex/tests.coax).
   Runs against real models are measurements: they run when asked and report
   numbers, and never block an unrelated change. Coder keeps them in
   `coder bench SUITE` ([chapter 23](ch023-openagents-coder.md)).
@@ -256,9 +256,9 @@ Benchmarks at `542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2`:
 - [`benchmarks/utils/iterative.py`](https://github.com/OpenHands/benchmarks/blob/542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2/benchmarks/utils/iterative.py)
 - [`benchmarks/utils/failure_classifier.py`](https://github.com/OpenHands/benchmarks/blob/542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2/benchmarks/utils/failure_classifier.py)
 
-Coder: [`coax/lib/microcoder/loop.coax`](../../../coax/lib/microcoder/loop.coax),
+Coder: [`vendor/coax/coax/lib/microcoder/loop.coax`](../../../vendor/coax/coax/lib/microcoder/loop.coax),
 [`tools.coax`](../../../coax-libs/microcoder/tools.coax),
-[`coax/lib/codex/tests.coax`](../../../coax/lib/codex/tests.coax),
+[`vendor/coax/coax/lib/codex/tests.coax`](../../../vendor/coax/coax/lib/codex/tests.coax),
 [docs/coder/microcoder.md](../../coder/microcoder.md).
 [Chapter plan](PLAN.md), Part VII; the shape follows the
-[DeepSeek Harness notes](../../../psionic/docs/harness.md).
+[DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md).

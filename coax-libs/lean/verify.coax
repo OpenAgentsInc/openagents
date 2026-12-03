@@ -6,11 +6,11 @@
 // Loaded by coder/tui/lean-run.coax (pure imperative shell over policy.coax and wire.coax).
 #load "policy.coax";
 #load "wire.coax";
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/sys/clock.coax";
-#load "../../coax/lib/crypto/sha256.coax";
-#load "../../coax/lib/image/jpeg_enc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/sys/clock.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/image/jpeg_enc.coax";
 
 LV_READ_CHUNK :: 65536;
 LV_TIMEOUT_MS :: 60000;

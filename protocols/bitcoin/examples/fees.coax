@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/fees.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/spent_vectors.coax";
+#load "@coax/bitcoin/fees.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 decode :: (text: string, out: [] u8) -> [] u8 {

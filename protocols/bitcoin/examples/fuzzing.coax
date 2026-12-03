@@ -2,9 +2,9 @@
 // hashes at compile time, above the default limit of 100,000 steps.
 #run_steps 250000000;
 // book:begin example
-#load "../../../coax/tests/bitcoin/fuzz_targets.coax";
-#load "../../../coax/tests/bitcoin/fuzz_seeds.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/fuzz_targets.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/fuzz_seeds.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 FZ_BUDGET :: 1000;   // inputs per parser: the run's fixed budget

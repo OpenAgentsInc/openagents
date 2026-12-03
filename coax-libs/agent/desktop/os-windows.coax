@@ -13,8 +13,8 @@
 //     the POSIX tools Microcoder's commands use live; it also gets HOME, which Windows lacks.
 //   coax/bin/coax test coax-libs/agent/desktop/os-windows.coax --library
 #load "paths.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 // Windows, from what is on disk and in the environment: SystemRoot names the Windows folder.
 dcwin_is :: () -> bool {

@@ -10,7 +10,7 @@
 //
 // Run with: coax/web/tool.sh coax-libs/microcoder/executor-bench.coax
 #import "Basic";
-#load "../../coax/lib/sys/clock.coax";
+#load "@coax/sys/clock.coax";
 #load "tools.coax";
 
 eb_cat :: (dst: [] u8, at: int, s: string) -> int {

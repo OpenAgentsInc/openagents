@@ -36,21 +36,21 @@ Part VI, Every NIP. Result: NIP-47 Nostr Wallet Connect:
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_uri(text)`, `n47_forget(u)` | Reads a connection URI; wipes it |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_info(e)`, `n47_encryption(info)` | Reads a wallet's info event; decides whether new requests may be sent |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_request(text)`, `n47_response(text)` | Read a request's or a response's plaintext JSON |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_request_json(c, out)`, `n47_response_json(r, out)` | Write them |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_request_tags`, `n47_response_tags`, `n47_request_event` | The events' tags, and the wallet's reading of a request event |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_key`, `n47_seal`, `n47_open` | The conversation key; NIP-44 v2 encryption and decryption |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_match(request, response, wallet, method, reply)` | Decides whether a response answers a request |
-| [nip47.coax](../../../coax/lib/nostr/nip47.coax) | `n47_roll`, `n47_spend`, `n47_code` | The budget: periods, the payment decision, the error code to answer with |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH and HKDF-extract (chapter 20) |
-| [settle.coax](../../../coax/lib/x402/settle.coax) | `x402_bolt11_msat(invoice)` | The amount in a mainnet BOLT11 invoice's human-readable part (chapter 86) |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_uri(text)`, `n47_forget(u)` | Reads a connection URI; wipes it |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_info(e)`, `n47_encryption(info)` | Reads a wallet's info event; decides whether new requests may be sent |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_request(text)`, `n47_response(text)` | Read a request's or a response's plaintext JSON |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_request_json(c, out)`, `n47_response_json(r, out)` | Write them |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_request_tags`, `n47_response_tags`, `n47_request_event` | The events' tags, and the wallet's reading of a request event |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_key`, `n47_seal`, `n47_open` | The conversation key; NIP-44 v2 encryption and decryption |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_match(request, response, wallet, method, reply)` | Decides whether a response answers a request |
+| [nip47.coax](../../../vendor/coax/coax/lib/nostr/nip47.coax) | `n47_roll`, `n47_spend`, `n47_code` | The budget: periods, the payment decision, the error code to answer with |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH and HKDF-extract (chapter 20) |
+| [settle.coax](../../../vendor/coax/coax/lib/x402/settle.coax) | `x402_bolt11_msat(invoice)` | The amount in a mainnet BOLT11 invoice's human-readable part (chapter 86) |
 
 `nip47.coax` is new with this chapter. It is an `#authority` file, because
 `n47_spend` decides whether a payment goes ahead. Every procedure runs in a
 check, and `coax mutate --root-only` leaves no survivors.
-`coax/tests/nostr/nip47_fixtures.coax` holds the checks' test records, so
+`vendor/coax/coax/tests/nostr/nip47_fixtures.coax` holds the checks' test records, so
 that mutation changes the library and not the checks. The BOLT11 amount
 comes from chapter 86's `x402_bolt11_msat`; chapter 71's zap code was not
 yet on `main` when this chapter was written.
@@ -89,7 +89,7 @@ order). It derives the client's public key from the secret, because that is
 the key the wallet will see on every request. Parameters it doesn't know
 are skipped.
 
-<!-- source: coax/lib/nostr/nip47.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax record -->
 ```jai
 N47Str :: struct {b:[N47_MAX_STR]u8; n:int;}
 // A connection: the wallet service's public key, its relays, the client's
@@ -125,7 +125,7 @@ The URI holds a secret key. The record keeps it, nothing in `nip47.coax`
 writes it anywhere, and the example never prints it. `n47_forget` zeroes
 the record when the user removes the connection.
 
-<!-- source: coax/lib/nostr/nip47.coax uri -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax uri -->
 ```jai
 // The value of one query parameter with its %XX escapes decoded into out:
 // its length, or -1 for a broken escape, -2 when it doesn't fit.
@@ -213,7 +213,7 @@ refuses a wallet whose info event has no tag, or a tag without
 `nip44_v2`, with `N47_ENCRYPTION`. The app tells the user that the wallet
 must be updated, and sends nothing.
 
-<!-- source: coax/lib/nostr/nip47.coax info -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax info -->
 ```jai
 // The wallet's info event: the commands its content lists (space
 // separated; unknown ones counted) and the encryption tag's schemes.
@@ -307,7 +307,7 @@ absent. Then `n47_allowed` checks the fields against the command's two
 masks: a field the command doesn't take is `N47_FIELD`, a required field
 that is missing is `N47_MISSING`.
 
-<!-- source: coax/lib/nostr/nip47.coax names -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax names -->
 ```jai
 // The commands this file reads and writes. The pinned NIP-47 defines the
 // first five; list_transactions comes from the earlier NIP-47 text, now an
@@ -347,7 +347,7 @@ N47_RESULTS :: [6] int.[F_PREIMAGE | F_FEES, N47_TX, N47_TX | F_PREIMAGE | F_SET
 N47_RESULTS_NEED :: [6] int.[F_PREIMAGE, N47_TX_NEEDS, N47_TX_NEEDS, F_BALANCE, F_LIST_METHODS, F_TRANSACTIONS];
 ```
 
-<!-- source: coax/lib/nostr/nip47.coax fields -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax fields -->
 ```jai
 // One params or result object, its { already read: every field this file
 // knows, read by its kind; other keys skipped; null as absent.
@@ -422,7 +422,7 @@ A repeated `method`, `params`, `result_type`, `error` or `result` is
 refused, not resolved. An error code that NIP-47 doesn't list reads as
 `OTHER`, so a newer wallet's code still reads as a failure.
 
-<!-- source: coax/lib/nostr/nip47.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax read -->
 ```jai
 // A request's plaintext: {"method": ..., "params": {...}}.
 n47_request :: (text:string)->N47Call #effects(all) {
@@ -509,7 +509,7 @@ refuse a record that the readers would refuse. The same bytes come from
 Python's `json.dumps(..., separators=(",", ":"))` with keys in that order,
 which is how the checks compare this code with an independent client.
 
-<!-- source: coax/lib/nostr/nip47.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax write -->
 ```jai
 // The present fields as a JSON object, in N47_KEYS order.
 n47_write_fields :: (f:N47Fields,out:[]u8,at:int)->int #effects(all) {
@@ -577,7 +577,7 @@ carries a `p` tag naming the client and an `e` tag naming the request.
 Without an `encryption` tag the request is NIP-04, and the service answers
 `UNSUPPORTED_ENCRYPTION`.
 
-<!-- source: coax/lib/nostr/nip47.coax events -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax events -->
 ```jai
 // A request's tags: the encryption it uses, the wallet, and an optional
 // expiration (0: none).
@@ -625,7 +625,7 @@ secret and the client's public key, which it reads from the request's
 author. `n47_open` refuses a payload with NIP-04's `?iv=` suffix before
 it tries anything, and NIP-44 checks the MAC before it decrypts.
 
-<!-- source: coax/lib/nostr/nip47.coax crypt -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax crypt -->
 ```jai
 // The conversation key of this side's secret and the other side's public
 // key: the client uses the URI's secret and wallet, the wallet its own
@@ -671,7 +671,7 @@ wallet. `n47_match` checks five things:
 5. The opened plaintext reads, and its `result_type` is the method the
    client sent.
 
-<!-- source: coax/lib/nostr/nip47.coax match -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax match -->
 ```jai
 // Whether a response event and its opened plaintext answer a request the
 // client sent with method: kind 23195, written by the wallet, p naming the
@@ -727,7 +727,7 @@ reserves the amount when the request is accepted. If the payment then
 fails, the amount stays counted until the period ends; giving it back is
 not built.
 
-<!-- source: coax/lib/nostr/nip47.coax budget -->
+<!-- source: vendor/coax/coax/lib/nostr/nip47.coax budget -->
 ```jai
 // The budget at time now: whole periods since start roll it over, so
 // spent starts again at 0 at each period's start.
@@ -831,8 +831,8 @@ refusals.
 
 <!-- source: protocols/nostr/examples/wallet-connect.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip47.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip47.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 E47 :: [27] string.["ok", "not a nostr+walletconnect:// URI", "bad wallet key", "no relay", "bad relay",
@@ -1026,7 +1026,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/wallet-connect.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/wallet-connect.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release:
@@ -1103,7 +1103,7 @@ amount. The secret never appears in the output.
 
 ## How the code is checked
 
-`coax test coax/lib/nostr/nip47.coax` runs the library's checks:
+`coax test vendor/coax/coax/lib/nostr/nip47.coax` runs the library's checks:
 
 - NIP-47's example URI reads, and its client key is the one Python
   derives from its example secret. Every URI refusal has its own case.
@@ -1237,6 +1237,6 @@ wallet service over a relay.
 
 - [NIP-47](../../../protocols/nostr/nips/official/47.md)
 - [NIP-44](../../../protocols/nostr/nips/official/44.md)
-- The BOLT11 amount reader: [settle.coax](../../../coax/lib/x402/settle.coax), from
+- The BOLT11 amount reader: [settle.coax](../../../vendor/coax/coax/lib/x402/settle.coax), from
   [86. Lightning payments for requests](ch086-lightning-payments-for-requests.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

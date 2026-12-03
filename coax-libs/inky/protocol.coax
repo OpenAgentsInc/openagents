@@ -6,7 +6,7 @@
 //
 // Checks: coax/bin/coax test coax-libs/inky/protocol.coax --library
 
-#load "../../coax/lib/gateway/tool-step.coax";
+#load "@coax/gateway/tool-step.coax";
 
 IK_MAX_MSGS :: 128;              // matches GW_TOOL_MESSAGES
 IK_MAX_CALLS :: 64;              // matches GW_TOOL_HISTORY

@@ -78,7 +78,7 @@ not appear in error responses.
 First create and populate a chapter-125 indexed state. Then:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/explorer-api.coax regtest STATE BLOCKFILE 8822
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/explorer-api.coax regtest STATE BLOCKFILE 8822
 ```
 
 Use `signet` for signet state. `BLOCKFILE` may instead be a directory of
@@ -99,18 +99,18 @@ below uses bounded replay and indexed storage for the full signet chain.
 
 ## Check both envelopes and real files
 
-[explorer-request.coax](../../../coax/lib/bitcoin/explorer-request.coax),
-[explorer-rpc.coax](../../../coax/lib/bitcoin/explorer-rpc.coax),
-[explorer-store.coax](../../../coax/lib/bitcoin/explorer-store.coax) and
-[explorer-body.coax](../../../coax/lib/bitcoin/explorer-body.coax) own request
+[explorer-request.coax](../../../vendor/coax/coax/lib/bitcoin/explorer-request.coax),
+[explorer-rpc.coax](../../../vendor/coax/coax/lib/bitcoin/explorer-rpc.coax),
+[explorer-store.coax](../../../vendor/coax/coax/lib/bitcoin/explorer-store.coax) and
+[explorer-body.coax](../../../vendor/coax/coax/lib/bitcoin/explorer-body.coax) own request
 and stored-data admission. Together their root mutation gates kill 549
-mutants with zero survivors. [explorer-json.coax](../../../coax/lib/bitcoin/explorer-json.coax)
+mutants with zero survivors. [explorer-json.coax](../../../vendor/coax/coax/lib/bitcoin/explorer-json.coax)
 formats those admitted values into caller-owned buffers.
 
 The [worked program](../../../protocols/bitcoin/examples/explorer-api.coax) prints the genesis tip
 and block, then refuses a changed expected header hash. Its
 [exact transcript](../../../protocols/bitcoin/fixtures/explorer-api.out) is the golden result.
-[explorer.py](../../../coax/tests/bitcoin/explorer.py) drives the real HTTP
+[explorer.py](../../../vendor/coax/coax/tests/bitcoin/explorer.py) drives the real HTTP
 process and the real durable writer. Independent raw-transaction replay
 computes every expected block, transaction, address balance and spend link.
 It checks both reorg directions, shared/stale transactions, same-block

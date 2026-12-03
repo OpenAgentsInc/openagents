@@ -33,10 +33,10 @@ that check an envelope against its original. What is not built is listed in
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [gs-projection.coax](../../../coax/lib/nostr/adapters/gs-projection.coax) | `gsa_read(wire)`, `gsa_put`, `gsa_hex`, `gsa_decimal`, `gsa_base64` | Rebuilds the canonical NIP-GS armor from a protobuf projection and compares it byte for byte with the retained armor |
-| [mp-projection.coax](../../../coax/lib/nostr/adapters/mp-projection.coax) | `mpa_read(wire)` | Checks that a `kind:30621` projection agrees with its signed original |
-| [pl-projection.coax](../../../coax/lib/nostr/adapters/pl-projection.coax) | `pla_read(wire)` | Checks a `kind:30350` envelope: exactly `d`, `expiration`, `exec` and at most one `alt` |
-| [rs-projection.coax](../../../coax/lib/nostr/adapters/rs-projection.coax) | `rsa_read(wire)` | Checks a `kind:30078` envelope: one `d` of `read-state:` and 32 lowercase hex, one `["t", "read-state"]` |
+| [gs-projection.coax](../../../vendor/coax/coax/lib/nostr/adapters/gs-projection.coax) | `gsa_read(wire)`, `gsa_put`, `gsa_hex`, `gsa_decimal`, `gsa_base64` | Rebuilds the canonical NIP-GS armor from a protobuf projection and compares it byte for byte with the retained armor |
+| [mp-projection.coax](../../../vendor/coax/coax/lib/nostr/adapters/mp-projection.coax) | `mpa_read(wire)` | Checks that a `kind:30621` projection agrees with its signed original |
+| [pl-projection.coax](../../../vendor/coax/coax/lib/nostr/adapters/pl-projection.coax) | `pla_read(wire)` | Checks a `kind:30350` envelope: exactly `d`, `expiration`, `exec` and at most one `alt` |
+| [rs-projection.coax](../../../vendor/coax/coax/lib/nostr/adapters/rs-projection.coax) | `rsa_read(wire)` | Checks a `kind:30078` envelope: one `d` of `read-state:` and 32 lowercase hex, one `["t", "read-state"]` |
 | [dev-nips.coax](../../../protocols/nostr/examples/dev-nips.coax) | `gs_hash`, `oa_hash`, `gs_armor`, `gs_status` | The NIP-GS signing hash, the NIP-OA hash, the envelope and the status lines |
 | [dev-nips.coax](../../../protocols/nostr/examples/dev-nips.coax) | `mp_ingest`, `mp_fold`, `mp_page`, `mp_enumerate` | The NIP-MP ingest rules, the fold and the two paging cursors |
 | [dev-nips.coax](../../../protocols/nostr/examples/dev-nips.coax) | `pl_window`, `pl_replace` | The NIP-PL expiration window and replacement order |
@@ -47,7 +47,7 @@ mutation records (see [How the code is checked](#how-the-code-is-checked)).
 Signing and verification are Bitcoin chapter 24's and Bitcoin chapter 23's; SHA-256 is
 Bitcoin chapter 4's; the NIP-44 decryption is chapter 20's. The procedures in
 `dev-nips.coax` are this chapter's code: no program outside the book calls
-them, so they stay in the example rather than in `coax/lib/`. This chapter
+them, so they stay in the example rather than in `vendor/coax/coax/lib/`. This chapter
 changes no library code.
 
 ## Git signing (NIP-GS)
@@ -576,13 +576,13 @@ matching envelope and refusing broken ones.
 
 <!-- source: protocols/nostr/examples/dev-nips.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/adapters/gs-projection.coax";
-#load "../../../coax/lib/nostr/adapters/mp-projection.coax";
-#load "../../../coax/lib/nostr/adapters/pl-projection.coax";
-#load "../../../coax/lib/nostr/adapters/rs-projection.coax";
-#load "../../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/adapters/gs-projection.coax";
+#load "@coax/nostr/adapters/mp-projection.coax";
+#load "@coax/nostr/adapters/pl-projection.coax";
+#load "@coax/nostr/adapters/rs-projection.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -1111,8 +1111,8 @@ paged :: (repos: [] MpRepo, projects: [] MpProject, size: int) -> Seen {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/dev-nips.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/dev-nips.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/dev-nips.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/dev-nips.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed 501 checks, including the loaded files'
@@ -1169,4 +1169,4 @@ not been run for GS, PL or RS.
   [NIP-MP.fold-fixtures.json](../../../protocols/nostr/nips/block/NIP-MP.fold-fixtures.json)
 - [Block NIP-PL](../../../protocols/nostr/nips/block/NIP-PL.md)
 - [Block NIP-RS](../../../protocols/nostr/nips/block/NIP-RS.md), Test Vectors
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -45,7 +45,7 @@ mode.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [cmpctblock.coax](../../../coax/lib/bitcoin/cmpctblock.coax) | `cmpct_keys(header, nonce)`, `cmpct_short_id(k, wtxid)` | the SipHash keys and a short ID |
+| [cmpctblock.coax](../../../vendor/coax/coax/lib/bitcoin/cmpctblock.coax) | `cmpct_keys(header, nonce)`, `cmpct_short_id(k, wtxid)` | the SipHash keys and a short ID |
 | | `cmpct_write_vartime`, `cmpct_read_vartime` | the `cmpctblock` message |
 | | `cmpct_init_vartime` | `PartiallyDownloadedBlock::InitData`: match short IDs |
 | | `cmpct_missing_vartime` | the indexes to ask for |
@@ -54,9 +54,9 @@ mode.
 | | `cmpct_fill_vartime` | `PartiallyDownloadedBlock::FillBlock` |
 | | `cmpct_hb_choose_vartime` | `MaybeSetPeerAsAnnouncingHeaderAndIDs` |
 | | `cmpct_getdata_reply`, `cmpct_getblocktxn_reply` | which reply a request gets, by depth |
-| [siphash.coax](../../../coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
-| [witness.coax](../../../coax/lib/bitcoin/witness.coax) | `witness_mutated_vartime` | `IsBlockMutated` (chapter 49) |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_wtxid_vartime` | transactions and wtxids (chapters 34 and 35) |
+| [siphash.coax](../../../vendor/coax/coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
+| [witness.coax](../../../vendor/coax/coax/lib/bitcoin/witness.coax) | `witness_mutated_vartime` | `IsBlockMutated` (chapter 49) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_wtxid_vartime` | transactions and wtxids (chapters 34 and 35) |
 
 Blocks and the messages about them are public, so every procedure runs
 in variable time and those that decide end in `_vartime` (chapter 3).
@@ -66,7 +66,7 @@ and a rebuilt block is written into the caller's buffer.
 The constants come from Core's `blockencodings.h` and
 `net_processing.cpp`:
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax constants -->
 ```jai
 CMPCT_VERSION :: 2;              // CMPCTBLOCKS_VERSION: wtxids and witnesses (BIP-152 version 2)
 CMPCT_SHORT_ID :: 6;             // SHORTTXIDS_LENGTH: bytes in a short ID
@@ -80,7 +80,7 @@ CMPCT_MAX_BLOCKTXN_DEPTH :: 10;  // MAX_BLOCKTXN_DEPTH: answer getblocktxn with 
 The result codes are Core's `ReadStatus` followed by the refusals of the
 readers, and the five places a transaction of the block can come from:
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax codes -->
 ```jai
 // ReadStatus, then the refusals of the readers and writers. Core's words
 // are in quotes.
@@ -148,7 +148,7 @@ of time, because the keys depend on the header of a block that doesn't
 exist yet and on the nonce. A failure only means the node falls back to
 fetching the whole block.
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax keys -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax keys -->
 ```jai
 // The SipHash-2-4 keys of one cmpctblock: SHA-256 of the 80-byte header
 // and the nonce (8 bytes, little-endian), whose first two 8-byte words,
@@ -214,7 +214,7 @@ each later one is the distance from the previous one, minus one. Indexes
 that ascend become small numbers, each a single CompactSize byte. Indexes
 0, 5, 6 and 18 are sent as 0, 4, 0 and 11:
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax write -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax write -->
 ```jai
 // A transaction's bytes: n at at in some buffer.
 CmpctTx :: struct { at: int; n: int; }
@@ -285,7 +285,7 @@ block of more than 0xffff transactions in all is refused after the read,
 as "indexes overflowed 16 bits". Each prefilled transaction is read with
 its witness:
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax read -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax read -->
 ```jai
 // A read cmpctblock: the nonce, nshort short IDs of 6 bytes from byte
 // ids_at, and nprefilled prefilled transactions in the caller's array.
@@ -368,7 +368,7 @@ orphans and transactions replaced by fee (chapters 83 and 84). A miner may still
 include them. Its keys can differ from the wtxids of the transactions
 stored under them, which is how the example below tests a collision.
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax init -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax init -->
 ```jai
 // Where each transaction of the block is: source (CMPCT_MISSING to
 // CMPCT_COLLIDED) and its index in the prefilled list, the mempool or the
@@ -503,7 +503,7 @@ that passes 0xffff with "differential value overflow". The deltas
 0x7000, 0x8ffe and 0 reach 0x7000, then 0xffff, then 0x10000, which is one
 too many.
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax request -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax request -->
 ```jai
 // getblocktxn: the block hash, a count, then each index as the difference
 // from the previous one, minus one. Returns the length, or -1 if out is too
@@ -547,7 +547,7 @@ The reply is `blocktxn`: the block hash, a count, and the requested
 transactions, with witnesses, in the order requested. An index past the
 block is misbehavior, and the sender answers nothing:
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax respond -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax respond -->
 ```jai
 // What a blocktxn writer did: code and the length.
 CmpctWrite :: struct { code: int; n: int; }
@@ -604,7 +604,7 @@ the right txid and a different witness keeps the root and breaks the
 witness commitment. Either way the result is `failed`, not invalid: the
 peer did nothing wrong, and the node fetches the whole block.
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax fill -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax fill -->
 ```jai
 // FillBlock's result: the status, the block's length in out, and for
 // CMPCT_FAILED the WITNESS_ code IsBlockMutated gave.
@@ -686,7 +686,7 @@ whole block deeper, so that a few bytes of request can't make a node read
 old blocks from disk piece by piece. A `getblocktxn` with no indexes
 disconnects the peer.
 
-<!-- source: coax/lib/bitcoin/cmpctblock.coax modes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/cmpctblock.coax modes -->
 ```jai
 // MaybeSetPeerAsAnnouncingHeaderAndIDs: after peer delivers a new block,
 // ask it for high-bandwidth mode. list[0..<n] are the high-bandwidth peers,
@@ -747,8 +747,8 @@ the high-bandwidth peer choice and the replies.
 
 <!-- source: protocols/bitcoin/examples/compact-blocks.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/cmpctblock.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/cmpctblock.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -991,7 +991,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/compact-blocks.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/compact-blocks.coax
 ```
 
 It prints:
@@ -1128,7 +1128,7 @@ change with the nonce:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/compact-blocks.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/compact-blocks.coax
 ```
 
 `coax test` runs 137 checks, including the loaded files' own checks, on
@@ -1137,7 +1137,7 @@ coax/bin/coax test protocols/bitcoin/examples/checks/compact-blocks.coax
 ### The library's own checks
 
 `cmpctblock.coax` is an `#authority` file. Its checks, in
-[cmpct_checks.coax](../../../coax/tests/bitcoin/cmpct_checks.coax), port the
+[cmpct_checks.coax](../../../vendor/coax/coax/tests/bitcoin/cmpct_checks.coax), port the
 cases of Bitcoin Core's `src/test/blockencodings_tests.cpp`:
 `SimpleRoundTripTest`, `NonCoinbasePreforwardRTTest`,
 `SufficientPreforwardRTTest`, `EmptyBlockRoundTripTest`,
@@ -1163,8 +1163,8 @@ stops once every short ID is found; prefilled indexes of 0xffff and
 0x10000; and 100,000 and 0xffff transactions.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/cmpctblock.coax
-coax/bin/coax mutate coax/lib/bitcoin/cmpctblock.coax --library --unit coax/lib/bitcoin/cmpctblock.coax --native
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/cmpctblock.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/cmpctblock.coax --library --unit vendor/coax/coax/lib/bitcoin/cmpctblock.coax --native
 ```
 
 `coax test` runs 131 checks, including those of the files it loads, on
@@ -1177,16 +1177,16 @@ scan).
 
 ### Bitcoin Core's code and functional-test framework
 
-[make_cmpct_vectors.py](../../../coax/tests/bitcoin/make_cmpct_vectors.py)
+[make_cmpct_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_cmpct_vectors.py)
 builds the vectors with Bitcoin Core's `test_framework/messages.py`:
 `HeaderAndShortIDs` computes the keys and short IDs, with `siphash256`
 from the pinned `test_framework/crypto/siphash.py`, and
 `P2PHeaderAndShortWitnessIDs`, `BlockTransactionsRequest` and
 `BlockTransactions` write the messages. It builds Core's test blocks as
 `blockencodings_tests.cpp` builds them, and writes everything into
-[cmpct_vectors.coax](../../../coax/tests/bitcoin/cmpct_vectors.coax).
+[cmpct_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/cmpct_vectors.coax).
 
-[cmpct.py](../../../coax/tests/bitcoin/cmpct.py) computes every line the
+[cmpct.py](../../../vendor/coax/coax/tests/bitcoin/cmpct.py) computes every line the
 example prints. It transliterates `InitData` and `FillBlock` from the
 pinned `blockencodings.cpp`, with chapter 49's `IsBlockMutated`, and
 `MaybeSetPeerAsAnnouncingHeaderAndIDs` and the depth limits from
@@ -1194,7 +1194,7 @@ pinned `blockencodings.cpp`, with chapter 49's `IsBlockMutated`, and
 compares the transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/cmpct.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/cmpct.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 43 lines agree, and the example's output in native
@@ -1242,18 +1242,18 @@ debug and release builds equals them. Wasm was not run.
 
 - [BIP-152](https://github.com/bitcoin/bips/blob/master/bip-0152.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip152/](../../../coax/tests/vectors/upstream/bip152/bip-0152.mediawiki)
+  [vendor/coax/coax/tests/vectors/upstream/bip152/](../../../vendor/coax/coax/tests/vectors/upstream/bip152/bip-0152.mediawiki)
   at revision `927b6de9`.
 - Bitcoin Core at revision `ddea9196`: `blockencodings.h`,
   `blockencodings.cpp` (`PartiallyDownloadedBlock`),
   `test/blockencodings_tests.cpp` and
   `test_framework/crypto/siphash.py`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/blockencodings.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/blockencodings.cpp)
   by this chapter; `net_processing.cpp`
   (`MaybeSetPeerAsAnnouncingHeaderAndIDs`, `MAX_CMPCTBLOCK_DEPTH`,
   `MAX_BLOCKTXN_DEPTH`), `test_framework/messages.py` and
   `src/bench/data/block413567.raw`, pinned there by earlier chapters.
 - Mainnet block 514,999, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/)
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/)
   by chapter 46.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

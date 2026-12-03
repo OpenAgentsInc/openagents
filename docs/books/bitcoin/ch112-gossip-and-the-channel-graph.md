@@ -46,7 +46,7 @@ in a channel graph.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [gossip.coax](../../../coax/lib/lightning/gossip.coax) | `gossip_scid`, `gossip_scid_text`, `gossip_scid_parse_vartime` | short channel IDs and their text |
+| [gossip.coax](../../../vendor/coax/coax/lib/lightning/gossip.coax) | `gossip_scid`, `gossip_scid_text`, `gossip_scid_parse_vartime` | short channel IDs and their text |
 | | `gossip_hash`, `gossip_verify_vartime` | the double SHA-256 every gossip signature signs, and ECDSA verification |
 | | `gossip_announcement_read_vartime` | reads and verifies a `channel_announcement` |
 | | `gossip_node_read_vartime`, `gossip_text_ok_vartime` | reads and verifies a `node_announcement`, and BOLT 1's text rule |
@@ -55,8 +55,8 @@ in a channel graph.
 | | `gossip_read_vartime` | any of the eight messages, as a code |
 | | `gossip_announcement_write_vartime`, `gossip_node_write_vartime`, `gossip_update_write_vartime`, and the query writers | the writers, signing with chapter 20's ECDSA |
 | | `gossip_graph_begin`, `gossip_graph_add_vartime`, `gossip_reply_range_vartime` | the channel graph and its answer to a range query |
-| [bolt1.coax](../../../coax/lib/lightning/bolt1.coax) | `tlv_next_vartime`, `bigsize_read_vartime`, `ln_feature_refuse_vartime` | TLVs, BigSize and feature bits (chapter 104) |
-| [ecdsa_verify.coax](../../../coax/lib/crypto/ecdsa_verify.coax), [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_verify_vartime`, `ecdsa_sign` | ECDSA (chapters 19 and 20) |
+| [bolt1.coax](../../../vendor/coax/coax/lib/lightning/bolt1.coax) | `tlv_next_vartime`, `bigsize_read_vartime`, `ln_feature_refuse_vartime` | TLVs, BigSize and feature bits (chapter 104) |
+| [ecdsa_verify.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_verify.coax), [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_verify_vartime`, `ecdsa_sign` | ECDSA (chapters 19 and 20) |
 
 Gossip is public: anyone can read it and anyone can send it. So every
 reader branches on the message's bytes and ends in `_vartime`. Only the
@@ -65,7 +65,7 @@ constant-time signer.
 
 The library's codes:
 
-<!-- source: coax/lib/lightning/gossip.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax codes -->
 ```jai
 GSP_OK :: 0;
 GSP_TRUNCATED :: 1;        // the bytes end inside a field
@@ -114,7 +114,7 @@ themselves, and the rule "everything after" means a field that a later
 BOLT appends to the message is signed too, even by a reader that does not
 know what it means.
 
-<!-- source: coax/lib/lightning/gossip.coax hash -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax hash -->
 ```jai
 // Every gossip signature signs the double SHA-256 of the message after
 // its signatures: the type and the signatures themselves are left out,
@@ -145,7 +145,7 @@ and its index in the transaction. Three, three and two bytes make 8, and
 the text joins the three numbers with `x`, a letter that a double click
 selects with the digits.
 
-<!-- source: coax/lib/lightning/gossip.coax scid -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax scid -->
 ```jai
 // A short channel ID names the funding output: 3 bytes of block height,
 // 3 of the transaction's index in the block, 2 of the output's index.
@@ -202,7 +202,7 @@ four keys signs the same hash, so one message carries all four proofs.
 by byte. With the order fixed, a channel has one announcement, and a
 `channel_update` can name its end with one bit.
 
-<!-- source: coax/lib/lightning/gossip.coax announcement -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax announcement -->
 ```jai
 // channel_announcement: four signatures, then the features, the chain,
 // the short channel ID, the two node IDs and the two funding keys. Its
@@ -254,7 +254,7 @@ paragraph separator. A map that shows aliases would otherwise show
 invisible characters, or text that reverses its direction. The forbidden
 code points are the ranges of those Unicode categories:
 
-<!-- source: coax/lib/lightning/gossip.coax text -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax text -->
 ```jai
 // BOLT 1's text: valid UTF-8 with no character of the Unicode categories
 // Cc, Cf, Cs and Co, and neither U+2028 nor U+2029. The ranges are those
@@ -298,7 +298,7 @@ list. A port of 0, a Tor v2 address, a hostname that is not ASCII, and a
 second hostname are skipped. A descriptor that runs past `addrlen` is an
 error.
 
-<!-- source: coax/lib/lightning/gossip.coax node -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax node -->
 ```jai
 // node_announcement: a signature, features, a timestamp, the node ID, a
 // color, a 32-byte alias padded with zeros, and address descriptors. An
@@ -386,7 +386,7 @@ update is current without fetching it. BOLT 7's answer is a checksum:
 CRC32C of the update without its signature and timestamp. Two updates
 with the same policy have the same checksum, whenever they were signed.
 
-<!-- source: coax/lib/lightning/gossip.coax crc -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax crc -->
 ```jai
 // CRC32C (RFC 3720, appendix B.4): the reflected polynomial 0x82F63B78,
 // started at all ones and finished by inverting.
@@ -401,7 +401,7 @@ gsp_crc :: (c: u32, data: [] u8) -> u32 #effects(all) {
 gossip_crc32c :: (data: [] u8) -> u32 #effects(all) { return gsp_crc(0xffffffff, data) ^ 0xffffffff; }
 ```
 
-<!-- source: coax/lib/lightning/gossip.coax update -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax update -->
 ```jai
 // channel_update: a signature, the chain, the short channel ID, a
 // timestamp, two flag bytes and the relay policy. Bit 0 of channel_flags
@@ -455,7 +455,7 @@ Lists of IDs, timestamps and flags start with an encoding byte. Encoding
 1 was zlib; BOLT 7 now says it "MUST NOT be used", so 0, the plain list
 in ascending order, is the only one left, and a reader refuses 1.
 
-<!-- source: coax/lib/lightning/gossip.coax queries -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax queries -->
 ```jai
 // encoded_short_ids: an encoding byte, then the IDs. Only 0, plain 8-byte
 // IDs in ascending order, is left: BOLT 7 now forbids 1, zlib.
@@ -584,7 +584,7 @@ gossip_filter_passes :: (f: GspFilter, timestamp: u64) -> bool #effects(all) { r
 
 `gossip_read_vartime` reads any of the eight messages:
 
-<!-- source: coax/lib/lightning/gossip.coax read -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax read -->
 ```jai
 // Any of the eight messages, as a code.
 gossip_read_vartime :: (m: [] u8) -> int #effects(all) {
@@ -607,7 +607,7 @@ The writers lay out the fields and sign. The channel announcement writer
 orders the two nodes, and their funding keys with them, so that
 `node_id_1` is the lesser key.
 
-<!-- source: coax/lib/lightning/gossip.coax writer -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax writer -->
 ```jai
 // The writers return the message's length, or -1 when out is too small.
 gsp_sign :: (key: [] u8, signed: [] u8, out: [] u8) #effects(all) {
@@ -716,7 +716,7 @@ announcement must come from a node that has a channel, which stops anyone
 from filling the graph with nodes for free, and must be newer than the
 last.
 
-<!-- source: coax/lib/lightning/gossip.coax graph -->
+<!-- source: vendor/coax/coax/lib/lightning/gossip.coax graph -->
 ```jai
 // The channel graph: channels from verified announcements, each end's
 // latest policy, and the nodes those channels name.
@@ -856,8 +856,8 @@ regtest, and the cross-check below computes every line again in Python.
 
 <!-- source: protocols/bitcoin/examples/lightning-gossip.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/gossip.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/gossip.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1231,7 +1231,7 @@ update :: (out: [] u8) -> int {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-gossip.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-gossip.coax --run-steps 250000000
 ```
 
 `coax test` runs 229 checks, including the loaded files' own checks, in
@@ -1247,7 +1247,7 @@ and TLVs), an announced channel with its updates and nodes in a graph,
 address descriptors, the timestamp filter and range replies.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/gossip.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/gossip.coax --run-steps 250000000
 ```
 
 `coax test` runs 218 checks, including those of the files it loads, on
@@ -1255,26 +1255,26 @@ coax/bin/coax test coax/lib/lightning/gossip.coax --run-steps 250000000
 
 ### BOLT 7 and an independent reader
 
-[gossip.py](../../../coax/tests/lightning/gossip.py) computes every line
-the example prints with [bolt7.py](../../../coax/tests/lightning/bolt7.py),
+[gossip.py](../../../vendor/coax/coax/tests/lightning/gossip.py) computes every line
+the example prints with [bolt7.py](../../../vendor/coax/coax/tests/lightning/bolt7.py),
 its own BOLT 7 reader and writer, CRC32C and channel graph, written from
 BOLT 7 and BOLT 1 on
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py)'s secp256k1 and
-[bolt11.py](../../../coax/tests/lightning/bolt11.py)'s ECDSA, sharing no
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py)'s secp256k1 and
+[bolt11.py](../../../vendor/coax/coax/tests/lightning/bolt11.py)'s ECDSA, sharing no
 code with Coax. It also checks the library's table of forbidden code
 points against Python's own Unicode database.
 
 ```shell
-python3 -I coax/tests/lightning/gossip.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/gossip.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 every vector passes, the table matches Unicode 17.0.0, all
 51 lines agree, and the example's output in native debug and release
 builds equals them. Wasm was not run.
 
-[make_gossip_vectors.py](../../../coax/tests/lightning/make_gossip_vectors.py)
+[make_gossip_vectors.py](../../../vendor/coax/coax/tests/lightning/make_gossip_vectors.py)
 reads the pinned BOLT 7 vectors into
-[gossip_vectors.coax](../../../coax/tests/lightning/gossip_vectors.coax).
+[gossip_vectors.coax](../../../vendor/coax/coax/tests/lightning/gossip_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -1318,10 +1318,10 @@ reads the pinned BOLT 7 vectors into
   `channel_update` Message" and "Query Messages", and
   `bolt07/extended-queries.json`, at lightning/bolts revision `19146282`,
   pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/07-routing-gossip.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/07-routing-gossip.md).
 - [BOLT 1](https://github.com/lightning/bolts/blob/master/01-messaging.md)'s
   "Unicode characters validation", at the same revision, pinned since
   chapter 104.
 - [RFC 3720](https://www.rfc-editor.org/rfc/rfc3720), appendix B.4, for
   CRC32C and its examples.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -28,12 +28,12 @@ from `73966b6359`, not a report generated from the current registry.
 
 - **Settlement expiry:** the live API calls SQL
   `inference.topup_settle`, which has no expiry check at settlement.
-  `coax/lib/x402/settle.coax` checks expiry, but the route does not call it.
+  `vendor/coax/coax/lib/x402/settle.coax` checks expiry, but the route does not call it.
   Resolve the implementation choice recorded in [NEEDS_OWNER.md](../../../NEEDS_OWNER.md)
   and check the actual paid retry path, including the expiry boundary.
 - **NIP-KEYS source pin:** review the added spec before re-pinning the
   OpenAgents folder. The current folder digest begins `fb7563e7`; the pin in
-  `coax/lib/nostr/profiles.coax` and `profiles.json` begins `2fb1f51f`.
+  `vendor/coax/coax/lib/nostr/profiles.coax` and `profiles.json` begins `2fb1f51f`.
   The pin check remains failing until that review and update. A teaching
   chapter's completion does not bless a new protocol pin.
 - **Consumer regressions: done 2026-11-03.** With generated project inputs,
@@ -67,11 +67,11 @@ still uses `nostr-effect` for the presentation opener by default; each has a
 Coax path behind a switch (`OA_RUNNER_SIGNER=coax`, `COAXIAL_UNLOCK_SIGNER=coax`)
 whose production use is the owner's. Migrate those actual consumers
 with their existing identities, privacy behavior and rehearsed rollback.
-The [web inventory](../../../coax/nostr.md#live-web-surface-migration-inventory-2026-11-01)
+The [web inventory](../../../vendor/coax/coax/nostr.md#live-web-surface-migration-inventory-2026-11-01)
 separates the completed verification cutover from these remaining signers.
 
 Qualify complete named consumer profiles on the native and browser targets
-they will use. `coax/lib/nostr/consumers.coax` now names ten consumers and,
+they will use. `vendor/coax/coax/lib/nostr/consumers.coax` now names ten consumers and,
 for each, how it signs, verifies, keeps keys and carries events, in which
 file and with which record; dated reports generated from it are in
 [reports/](reports/README.md). The latest, consumers-2026-11-03-4, finds 3 of
@@ -92,7 +92,7 @@ It was generated with a compiler bootstrapped from this tree.
 A Wasm arithmetic run, an iOS compile or an external NIP-07
 signer does not qualify the complete phone-signer or browser client profile.
 The signer source audit has completed, but real Pylon keys still require the
-owner decision and a safe host key-file path: `psionic/lib/pylon/run.coax`
+owner decision and a safe host key-file path: `vendor/psionic/psionic/lib/pylon/run.coax`
 continues to refuse `--key-file`. Do not turn test-key evidence into approval
 for production secrets.
 
@@ -185,5 +185,5 @@ Bitcoin Core wallet recovery in regtest and on a private signet. Two exits
 remain before promoting chapter 104 from *partly implemented* to *implemented*:
 claiming public signet faucet coins to run the rehearsed `CHAIN=public-signet`
 spend and recovery, and owner review of `NIP-KEYS.md` before re-pinning
-`coax/lib/nostr/profiles.coax`. Miniscript spending, `tr(...)` wallets, PSBT v2
+`vendor/coax/coax/lib/nostr/profiles.coax`. Miniscript spending, `tr(...)` wallets, PSBT v2
 and other declared omissions remain separate scope.

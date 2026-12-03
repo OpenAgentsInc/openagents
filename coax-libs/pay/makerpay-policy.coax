@@ -29,7 +29,7 @@
 //
 //   coax/bin/coax test coax-libs/pay/makerpay-policy.coax
 //   coax/bin/coax mutate coax-libs/pay/makerpay-policy.coax --root-only
-#load "../../coax/lib/lnaddr/lnurl.coax";
+#load "@coax/lnaddr/lnurl.coax";
 #authority;
 #run_steps 250000000;
 

@@ -3,9 +3,9 @@
 #run_steps 1000000;
 // book:begin example
 #load "../relay/filter_read.coax";
-#load "../../../coax/lib/nostr/nip19-core.coax";
-#load "../../../coax/lib/nostr/nip44.coax";
-#load "../../../coax/lib/net/ws.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/nip44.coax";
+#load "@coax/net/ws.coax";
 #import "Basic";
 
 // book:begin prng

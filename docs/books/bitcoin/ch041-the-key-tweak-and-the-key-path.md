@@ -42,12 +42,12 @@ line.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [address.coax](../../../coax/lib/bitcoin/address.coax) | `taproot_output_key_vartime(internal, merkle, out)` | t = H_TapTweak(P ‖ root), then Q's x and parity |
+| [address.coax](../../../vendor/coax/coax/lib/bitcoin/address.coax) | `taproot_output_key_vartime(internal, merkle, out)` | t = H_TapTweak(P ‖ root), then Q's x and parity |
 | | `taproot_add_tweak_vartime(internal, t, out)` | Q = P + tG for a given t, with BIP-341's refusals |
 | | `taproot_tweak_vartime(internal, out)` | the case with no script tree (chapter 29) |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_internal`, `bt_tweak` | P = dG and the tweaked secret key d + t, in constant time |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_internal`, `bt_tweak` | P = dG and the tweaked secret key d + t, in constant time |
 | | `bt_taproot_sign` | a key-path signature through chapter 24's signer |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_sig_hashtype_vartime(sig)` | the hash type a key-path signature carries |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_sig_hashtype_vartime(sig)` | the hash type a key-path signature carries |
 | | `taproot_key_path_verify_vartime(q, sig, sighash)` | the key-path check against Q (chapter 23's verifier) |
 
 The public tweak runs in variable time: P, the root, t and Q are public.
@@ -68,7 +68,7 @@ BIP-341 builds Q in three steps:
 3. Q = P + tG. The output key is Q's x, and the scriptPubKey is `OP_1`,
    a push of 32 bytes, and that x: `5120` and 64 hex digits.
 
-<!-- source: coax/lib/bitcoin/address.coax commit -->
+<!-- source: vendor/coax/coax/lib/bitcoin/address.coax commit -->
 ```jai
 // BIP-341's output key (chapter 41): P = lift_x(internal),
 // t = H_TapTweak(internal || merkle) and Q = P + tG. merkle is empty for a
@@ -186,7 +186,7 @@ P = −dG, whose secret key is n − d. So:
 BIP-340 signing negates d′ again if Q has an odd y; chapter 24's signer
 does that step, so the tweak doesn't have to.
 
-<!-- source: coax/lib/bitcoin/sighash.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sighash.coax tweak -->
 ```jai
 // The internal key P = dG (public, into w.internal), then the tweak hash
 // TapTweak(P || merkle) into th.
@@ -237,7 +237,7 @@ signature hash and refuses the hash types BIP-341 doesn't define.
 
 The signer computes the signature hash, then signs it with d′:
 
-<!-- source: coax/lib/bitcoin/sighash.coax taproot -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sighash.coax taproot -->
 ```jai
 // The BIP-340 signature of a key-path sighash by the key tweaked with
 // merkle (empty for a key with no script tree, else 32 bytes), with aux
@@ -260,7 +260,7 @@ The verifier reads the hash type, computes the signature hash with it,
 and checks the BIP-340 signature against Q, the 32 bytes after `5120` in
 the spent scriptPubKey:
 
-<!-- source: coax/lib/bitcoin/taproot.coax keypath -->
+<!-- source: vendor/coax/coax/lib/bitcoin/taproot.coax keypath -->
 ```jai
 TR_BAD_SIZE :: -1;          // a key-path signature that is neither 64 nor 65 bytes
 TR_BAD_HASHTYPE :: -2;      // 65 bytes ending in 0x00
@@ -320,8 +320,8 @@ shows the refusals.
 
 <!-- source: protocols/bitcoin/examples/taproot-key-path.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/taproot.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/taproot.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -451,7 +451,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/taproot-key-path.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/taproot-key-path.coax --run-steps 250000000
 ```
 
 It prints:
@@ -567,7 +567,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/taproot-key-path.coax --run-steps 250000000 --only key-path:
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/taproot-key-path.coax --run-steps 250000000 --only key-path:
 ```
 
 On 2026-11-03 the three checks pass: 7 tweaked keys whose public key is
@@ -587,24 +587,24 @@ each signature against BIP-341's intermediate values, and the signer's
 refusals.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/taproot.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/taproot.coax --run-steps 250000000
 ```
 
 ### BIP-341's own Python
 
-[taproot_reference.py](../../../coax/tests/bitcoin/taproot_reference.py)
+[taproot_reference.py](../../../vendor/coax/coax/tests/bitcoin/taproot_reference.py)
 loads BIP-340's `reference.py` and the Python functions in BIP-341's text
 (`taproot_tweak_pubkey`, `taproot_tweak_seckey`, `taproot_tree_helper`,
 `taproot_output_script`, `taproot_sign_key` and `taproot_sign_script`),
 both pinned, and runs them as written. Run alone, it checks itself against
 all 14 wallet test vectors.
-[taproot_examples.py](../../../coax/tests/bitcoin/taproot_examples.py)
+[taproot_examples.py](../../../vendor/coax/coax/tests/bitcoin/taproot_examples.py)
 writes the example's whole output from that code and compares it with the
 fixture:
 
 ```shell
-python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py key-path protocols/bitcoin/fixtures/taproot-key-path.out
+python3 vendor/coax/coax/tests/bitcoin/taproot_reference.py
+python3 vendor/coax/coax/tests/bitcoin/taproot_examples.py key-path protocols/bitcoin/fixtures/taproot-key-path.out
 ```
 
 On 2026-11-03 all 46 lines agree. Mutation testing was not run for this
@@ -642,15 +642,15 @@ chapter (owner speed order).
 
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   pinned at
-  [coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
+  [vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
   with its wallet test vectors at
-  [wallet-test-vectors.json](../../../coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
+  [wallet-test-vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
   Bitcoin Core's `src/test/data/bip341_wallet_vectors.json` at `ddea9196`
   is the same file, byte for byte.
 - BIP-340's reference code, pinned at
-  [coax/tests/vectors/upstream/bip340/reference.py](../../../coax/tests/vectors/upstream/bip340/reference.py).
+  [vendor/coax/coax/tests/vectors/upstream/bip340/reference.py](../../../vendor/coax/coax/tests/vectors/upstream/bip340/reference.py).
 - [BIP-86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki),
   pinned at
-  [coax/tests/vectors/upstream/bip86/bip-0086.mediawiki](../../../coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip86/bip-0086.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

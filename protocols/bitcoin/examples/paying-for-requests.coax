@@ -1,5 +1,5 @@
 #import "Basic";
-#load "../../../psionic/lib/peer/executor-settlement.coax";
+#load "@psionic/peer/executor-settlement.coax";
 
 es_name :: (code: int) -> string {
   if code == ES_RELEASE { return "release"; }

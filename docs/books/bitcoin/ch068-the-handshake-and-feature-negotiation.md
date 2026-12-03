@@ -48,7 +48,7 @@ memory.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [handshake.coax](../../../coax/lib/bitcoin/handshake.coax) | `hs_open(p, cfg, now)` | a connection opens; an outbound one sends `version` |
+| [handshake.coax](../../../vendor/coax/coax/lib/bitcoin/handshake.coax) | `hs_open(p, cfg, now)` | a connection opens; an outbound one sends `version` |
 | | `hs_receive_vartime(p, command, payload, now, pending)` | one message from the peer |
 | | `hs_tick(p, now, detecting)` | the inactivity timeouts |
 | | `hs_payload_write_vartime(p, kind, out)` | the payload of a message the handshake sends |
@@ -56,9 +56,9 @@ memory.
 | | `hs_wire_init`, `hs_wire_read_vartime` | the transport: v1 frames, or the v2 handshake and packets |
 | | `hs_wire_key_write_vartime`, `hs_wire_ready_write_vartime`, `hs_wire_write_vartime` | what the transport sends |
 | | `hs_wire_reconnect_v1(w, received)` | whether to retry a failed v2 connection in v1 |
-| [p2p.coax](../../../coax/lib/bitcoin/p2p.coax) | `p2p_frame_read_vartime`, `p2p_version_read_vartime` | v1 frames and the `version` payload (chapter 65) |
-| [v2transport.coax](../../../coax/lib/bitcoin/v2transport.coax) | `v2_cipher_init`, `v2_packet_seal`, `v2_garbage_vartime` | the v2 ciphers, packets and garbage (chapter 67) |
-| [ellswift.coax](../../../coax/lib/bitcoin/ellswift.coax) | `ellswift_create`, `ellswift_xdh` | the v2 keys (chapter 66) |
+| [p2p.coax](../../../vendor/coax/coax/lib/bitcoin/p2p.coax) | `p2p_frame_read_vartime`, `p2p_version_read_vartime` | v1 frames and the `version` payload (chapter 65) |
+| [v2transport.coax](../../../vendor/coax/coax/lib/bitcoin/v2transport.coax) | `v2_cipher_init`, `v2_packet_seal`, `v2_garbage_vartime` | the v2 ciphers, packets and garbage (chapter 67) |
+| [ellswift.coax](../../../vendor/coax/coax/lib/bitcoin/ellswift.coax) | `ellswift_create`, `ellswift_xdh` | the v2 keys (chapter 66) |
 
 Messages, and the bytes that carry them, are public, so the readers run in
 variable time and end in `_vartime` (chapter 3). The wire holds one secret,
@@ -67,7 +67,7 @@ its private key, and wipes it as soon as the shared secret is derived.
 The numbers come from Bitcoin Core's `node/protocol_version.h`,
 `protocol.h` and `net.h`:
 
-<!-- source: coax/lib/bitcoin/handshake.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax constants -->
 ```jai
 HS_PROTOCOL_VERSION :: 70017;   // node/protocol_version.h PROTOCOL_VERSION
 HS_MIN_PEER_VERSION :: 31800;   // MIN_PEER_PROTO_VERSION: older peers are disconnected
@@ -98,7 +98,7 @@ HS_MAX_FEATURE_DATA :: 512;     // protocol.h MAX_FEATUREDATA_LENGTH
 Each event answers with a verdict and a reason. The reasons are Core's
 log messages:
 
-<!-- source: coax/lib/bitcoin/handshake.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax codes -->
 ```jai
 // Connection types (net.h ConnectionType).
 HS_INBOUND :: 0; HS_OUTBOUND :: 1; HS_BLOCK_RELAY :: 2; HS_MANUAL :: 3; HS_FEELER :: 4; HS_ADDR_FETCH :: 5;
@@ -166,7 +166,7 @@ The peer state follows Core's `CNode` and `Peer`. `their_version` stays 0
 until a `version` is accepted, as `pfrom.nVersion` does; `connected` is
 Core's `fSuccessfullyConnected`, set by `verack`:
 
-<!-- source: coax/lib/bitcoin/handshake.coax peer -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax peer -->
 ```jai
 // What the node is and what it wants from this connection.
 HsConfig :: struct {
@@ -230,7 +230,7 @@ is enough while our tip is within 144 blocks of the present, because the
 blocks we still need are recent. Inbound, manual and feeler connections
 don't check.
 
-<!-- source: coax/lib/bitcoin/handshake.coax services -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax services -->
 ```jai
 // GetDesirableServiceFlags: a full node with witnesses, or near the tip a
 // limited one. HasAllDesirableServiceFlags: every desirable bit is offered.
@@ -297,7 +297,7 @@ don't, so they leak nothing about our address book. A feeler exists only
 to test that an address is up, and disconnects as soon as the `version`
 is in.
 
-<!-- source: coax/lib/bitcoin/handshake.coax version -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax version -->
 ```jai
 // ProcessMessage for "version", check by check in Core's order.
 hs_version_vartime :: (p: [] HsPeer, payload: [] u8, now: int, pending: [] u64) -> HsStep #effects(all) {
@@ -358,7 +358,7 @@ connection itself. A `ping` gets a `pong` with the same nonce, and a
 rate is inside Bitcoin's money range. Everything else after `verack` is
 `HS_DELIVER`: later chapters handle it.
 
-<!-- source: coax/lib/bitcoin/handshake.coax receive -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax receive -->
 ```jai
 // One message from the peer. pending holds the nonces of our outbound
 // connections whose handshake hasn't finished, for self-connection.
@@ -439,7 +439,7 @@ last receive, or if the handshake still hasn't finished. The last case has
 two names in Core's log: "V2 handshake timeout" while a v2 responder still
 can't tell v1 from v2, and "version handshake timeout" otherwise.
 
-<!-- source: coax/lib/bitcoin/handshake.coax tick -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax tick -->
 ```jai
 // InactivityCheck, run as the clock moves. Nothing is checked in the
 // first 60 seconds. After them: a side that never spoke, 20 minutes of
@@ -465,7 +465,7 @@ address is always 16 zero bytes. The rest are our nonce, user agent,
 height and relay flag. `sendcmpct` is 0 (low bandwidth) and version 2.
 `verack`, `wtxidrelay`, `sendaddrv2` and `getaddr` are empty.
 
-<!-- source: coax/lib/bitcoin/handshake.coax payloads -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax payloads -->
 ```jai
 // The payload of a message the handshake sends, into out: its size, or -1
 // if out is too small. version is PushNodeVersion's: the peer's services
@@ -527,7 +527,7 @@ AAD is the garbage it sent. Application messages can follow at once. The
 receiver looks for the peer's terminator, then opens the first packet with
 the garbage as AAD. Decoys may come before the version packet.
 
-<!-- source: coax/lib/bitcoin/handshake.coax wire -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax wire -->
 ```jai
 // The transport under the handshake, as V2Transport's receive states.
 HS_W_V1 :: 0;       // v1 frames (chapter 65)
@@ -628,7 +628,7 @@ packet whose length has been decrypted but whose body hasn't arrived keeps
 its length in `pending`: the length cipher must not run twice over the same
 three bytes.
 
-<!-- source: coax/lib/bitcoin/handshake.coax read -->
+<!-- source: vendor/coax/coax/lib/bitcoin/handshake.coax read -->
 ```jai
 // What the bytes received so far, b, hold. used is how many the caller
 // drops before the next call. v2 packets are decrypted in place; garbage
@@ -738,8 +738,8 @@ test the version checks, the messages around `verack` and the timeouts.
 
 <!-- source: protocols/bitcoin/examples/handshake.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/handshake.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/handshake.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 show :: (b: [] u8) {
@@ -1101,7 +1101,7 @@ quiet :: (me: [] Side, them: [] Side) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/handshake.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/handshake.coax
 ```
 
 `coax test` runs 270 checks, including the loaded files' own checks, in
@@ -1123,7 +1123,7 @@ and the v1 retry, v1 frames with a bad checksum and a bad message start,
 and v2 garbage with no terminator and a changed packet.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/handshake.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/handshake.coax
 ```
 
 `coax test` runs 263 checks, including those of the files it loads, in
@@ -1132,7 +1132,7 @@ order).
 
 ### Bitcoin Core's sources and BIP-324's reference
 
-[handshake.py](../../../coax/tests/bitcoin/handshake.py) computes every line
+[handshake.py](../../../vendor/coax/coax/tests/bitcoin/handshake.py) computes every line
 the example prints in Python that shares no code with Coax. It
 transliterates `ProcessMessage` from `version` to `sendtxrcncl`,
 `CheckIncomingNonce` and `InactivityCheck` from the pinned
@@ -1142,16 +1142,16 @@ pinned `protocol_version.h`, `protocol.h`, `net.h` and
 keys and packets, with `V2Transport`'s receive states transliterated: the
 v1 prefix, the key, the garbage search and the first packet's AAD.
 
-[make_handshake_vectors.py](../../../coax/tests/bitcoin/make_handshake_vectors.py)
+[make_handshake_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_handshake_vectors.py)
 writes Core's bytes for the handshake's payloads into
-[handshake_vectors.coax](../../../coax/tests/bitcoin/handshake_vectors.coax):
+[handshake_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/handshake_vectors.coax):
 a peer's `version` from Core's `messages.py`, our `version` from
 `PushNodeVersion` read back by `messages.py`, the empty messages and
 `sendcmpct` from `messages.py`, and the final alert from
 `net_processing.cpp`.
 
 ```shell
-python3 -I coax/tests/bitcoin/handshake.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/handshake.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 102 lines agree, and the example's output in native
@@ -1206,13 +1206,13 @@ Python stand in for it. Chapter 118 runs Core's own functional tests, which driv
   [BIP-339](https://github.com/bitcoin/bips/blob/master/bip-0339.mediawiki)
   (`wtxidrelay`).
 - Bitcoin Core at revision `ddea9196`: `node/protocol_version.h`, pinned
-  in [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/protocol_version.h),
+  in [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/protocol_version.h),
   and `net_processing.cpp` (`ProcessMessage`, `PushNodeVersion`,
   `GetDesirableServiceFlags`, `SetupAddressRelay`), `net.cpp`
   (`CheckIncomingNonce`, `InactivityCheck`, `V2Transport`), `net.h`,
   `protocol.h` and `test_framework/messages.py`, pinned there by chapter
   65.
 - BIP-324's `reference.py`, pinned in
-  [coax/tests/vectors/upstream/bip324/](../../../coax/tests/vectors/upstream/bip324/reference.py)
+  [vendor/coax/coax/tests/vectors/upstream/bip324/](../../../vendor/coax/coax/tests/vectors/upstream/bip324/reference.py)
   by chapter 66.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

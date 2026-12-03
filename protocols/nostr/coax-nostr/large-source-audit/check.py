@@ -12,7 +12,7 @@ import tempfile
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[2]
 LEGACY=ROOT/'protocols/nostr/coax-nostr/secret-check'
-COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax')).resolve()
+COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'vendor/coax/coax/bin/coax')).resolve()
 class String(C.Structure):_fields_=[('data',C.c_void_p),('count',C.c_int64)]
 class Type(C.Structure):_fields_=[('unit',C.c_int64),('procedure',String),('procedure_line',C.c_int64),('name',String),('line',C.c_int64),('role',String),('type',String)]
 class Result(C.Structure):_fields_=[('error',C.c_uint32),('unit',C.c_int64),('line',C.c_int64),('column',C.c_int64),('reached',C.c_int64),('visits',C.c_int64),('return_mask',C.c_uint64)]
@@ -37,7 +37,7 @@ class Audit:
         self.compiler=Path(compiler).resolve();self.temporary=tempfile.TemporaryDirectory(prefix='coax-secret-check-') if directory is None else None
         self.directory=Path(self.temporary.name) if self.temporary else Path(directory);self.directory.mkdir(parents=True,exist_ok=True)
         self.compiler_fingerprint=metadata_sha(self.compiler);self.compiler_version=run(self.compiler,'--version').stdout.strip()
-        self.policy_source=_policy_source or ROOT/'coax/lib/crypto/secret-flow.coax';self.bridge_source=_bridge_source or LEGACY/'bridge.cpp'
+        self.policy_source=_policy_source or ROOT/'vendor/coax/coax/lib/crypto/secret-flow.coax';self.bridge_source=_bridge_source or LEGACY/'bridge.cpp'
         compiled_maps=[]
         bridge_bytes=self.bridge_source.read_bytes();bridge_copy=self.directory/'bridge-build.cpp';bridge_copy.write_bytes(bridge_bytes)
         for name,source in [('frontend',LEGACY/'frontend.coax'),('policy',self.policy_source)]:

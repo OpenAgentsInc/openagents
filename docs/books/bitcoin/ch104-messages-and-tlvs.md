@@ -41,7 +41,7 @@ Lightning chapter reads and writes messages through it.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bolt1.coax](../../../coax/lib/lightning/bolt1.coax) | `bigsize_read_vartime`, `bigsize_write_vartime` | BigSize |
+| [bolt1.coax](../../../vendor/coax/coax/lib/lightning/bolt1.coax) | `bigsize_read_vartime`, `bigsize_write_vartime` | BigSize |
 | | `tlv_next_vartime(b, at, previous, first)` | one TLV record, in order |
 | | `tlv_check_vartime(b, known)` | a whole stream against its known types |
 | | `tu_read_vartime`, `tu_write_vartime` | truncated integers |
@@ -50,7 +50,7 @@ Lightning chapter reads and writes messages through it.
 | | `ln_init_read_vartime`, `ln_init_write_vartime` | `init` |
 | | `ln_error_read_vartime`, `ln_error_write_vartime` | `error` and `warning` |
 | | `ln_ping_read_vartime`, `ln_pong_reply_vartime` | `ping` and `pong` |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | `se_decode` | a compressed point, for BOLT 1's test namespace (chapter 17) |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | `se_decode` | a compressed point, for BOLT 1's test namespace (chapter 17) |
 
 The transport of chapter 105 decrypts messages before this code sees
 them, and a message's bytes are then public. Every procedure here runs in
@@ -60,7 +60,7 @@ chapters 34 and 65.
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/bolt1.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax codes -->
 ```jai
 LN_OK :: 0;
 LN_TRUNCATED :: 1;     // the bytes end inside a field: "unexpected EOF"
@@ -96,7 +96,7 @@ cover the other.
 Unlike CompactSize in a transaction, BigSize has no upper limit below
 2^64: a TLV type can use all 64 bits.
 
-<!-- source: coax/lib/lightning/bolt1.coax bigsize -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax bigsize -->
 ```jai
 // BigSize is Bitcoin's CompactSize (chapter 34) in big-endian: one byte
 // below 0xfd, else 0xfd, 0xfe or 0xff and then 2, 4 or 8 bytes. Every value
@@ -149,7 +149,7 @@ previous type. The caller then decides what each type means.
 `tlv_check_vartime` checks a whole stream's framing against a list of
 known types.
 
-<!-- source: coax/lib/lightning/bolt1.coax tlv -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax tlv -->
 ```jai
 // One record of a TLV stream: type, length, then the value at
 // b[start..<start+length]. A stream is records in strictly increasing type
@@ -206,7 +206,7 @@ The last field of a record can be a truncated integer: `tu16`, `tu32` or
 0 is no bytes at all. A leading zero byte is not minimal and is refused,
 and more bytes than the type's width is a length error.
 
-<!-- source: coax/lib/lightning/bolt1.coax truncated -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax truncated -->
 ```jai
 // tu16, tu32 and tu64: the last value of a record may drop its leading
 // zero bytes, and must. Zero is no bytes at all.
@@ -239,7 +239,7 @@ channel messages, 128 to 255 commitment messages, 256 to 511 routing, and
 receiver ignores an unknown odd type and closes the connection on an
 unknown even one.
 
-<!-- source: coax/lib/lightning/bolt1.coax message -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax message -->
 ```jai
 // A message is a 2-byte big-endian type, then its payload. The receiver
 // ignores an unknown odd type and closes the connection on an unknown
@@ -278,7 +278,7 @@ The odd rule decides compatibility. A peer that sets an even bit the
 reader does not know requires something the reader cannot do, so the
 reader closes the connection. An unknown odd bit is ignored.
 
-<!-- source: coax/lib/lightning/bolt1.coax features -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax features -->
 ```jai
 // BOLT 9's feature bits, numbered from the least significant bit of the
 // last byte. Each feature is a pair: the even bit says "required", the
@@ -339,7 +339,7 @@ bytes. Then comes `init_tlvs`, a TLV stream with `networks` (type 1, the
 chain hashes the node cares about, 32 bytes each) and `remote_addr`
 (type 3).
 
-<!-- source: coax/lib/lightning/bolt1.coax init -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax init -->
 ```jai
 // init: globalfeatures and features, each a u16 length and bytes, then
 // init_tlvs: networks (type 1, chain hashes) and remote_addr (type 3).
@@ -414,7 +414,7 @@ incompatible peer is found before any channel work starts.
 `error` fails the channel; a `warning` does not. The data may come from a
 hostile peer, so a reader prints it only when it is printable ASCII.
 
-<!-- source: coax/lib/lightning/bolt1.coax error -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax error -->
 ```jai
 // error (17) and warning (1): a channel_id, all zeros for every channel,
 // then a u16 length and that much data, which should be printable ASCII.
@@ -450,7 +450,7 @@ memory that might hold a secret. A `num_pong_bytes` of 65,532 or more asks
 for no reply: 65,531 is the largest padding that fits in a 65,535-byte
 `pong` with its type and length.
 
-<!-- source: coax/lib/lightning/bolt1.coax ping -->
+<!-- source: vendor/coax/coax/lib/lightning/bolt1.coax ping -->
 ```jai
 // ping (18): num_pong_bytes, then byteslen bytes to ignore. pong (19):
 // byteslen bytes to ignore. Both pads should be zeros, never secrets.
@@ -502,8 +502,8 @@ answers a `ping`.
 
 <!-- source: protocols/bitcoin/examples/lightning-messages.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/bolt1.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/bolt1.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -625,7 +625,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-messages.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-messages.coax
 ```
 
 The output:
@@ -820,7 +820,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-messages.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-messages.coax
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks, in
@@ -838,7 +838,7 @@ across both bitmaps and refused by the odd rule, message dispatch and the
 refusals.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/bolt1.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/bolt1.coax
 ```
 
 `coax test` runs 66 checks, including those of the files it loads, in
@@ -847,7 +847,7 @@ order).
 
 ### BOLT 1 and an independent reader
 
-[bolt1.py](../../../coax/tests/lightning/bolt1.py) computes every line the
+[bolt1.py](../../../vendor/coax/coax/tests/lightning/bolt1.py) computes every line the
 example prints with its own Python reader for BigSize, TLV streams, BOLT
 1's test namespaces, `init`, `ping`, `pong` and `error`, written from
 BOLT 1's requirements and sharing no code with Coax. Its verdict on each
@@ -856,15 +856,15 @@ the feature names from the pinned BOLT 9. The transcript must equal the
 fixture.
 
 ```shell
-python3 -I coax/tests/lightning/bolt1.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/bolt1.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 98 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_bolt1_vectors.py](../../../coax/tests/lightning/make_bolt1_vectors.py)
+[make_bolt1_vectors.py](../../../vendor/coax/coax/tests/lightning/make_bolt1_vectors.py)
 reads the pinned BOLT 1 into
-[bolt1_vectors.coax](../../../coax/tests/lightning/bolt1_vectors.coax).
+[bolt1_vectors.coax](../../../vendor/coax/coax/tests/lightning/bolt1_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -901,5 +901,5 @@ reads the pinned BOLT 1 into
   Types", "Setup Messages", "Control Messages" and Appendices A to C, and
   [BOLT 9](https://github.com/lightning/bolts/blob/master/09-features.md),
   at lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/01-messaging.md).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/01-messaging.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

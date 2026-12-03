@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/net/relay_uri.coax";
-#load "../../../coax/lib/net/relay_conn_rules.coax";
-#load "../../../coax/lib/nostr/nip42.coax";
+#load "@coax/net/relay_uri.coax";
+#load "@coax/net/relay_conn_rules.coax";
+#load "@coax/nostr/nip42.coax";
 #import "Basic";
 
 // The name of a nip42_url result.

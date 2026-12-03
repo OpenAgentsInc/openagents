@@ -35,22 +35,22 @@ and NIP-75 zap goals (9041).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [settle.coax](../../../coax/lib/x402/settle.coax) | `x402_bolt11_msat`, `x402_preimage_matches` | An invoice's amount; a preimage against a payment hash (chapter 86) |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked`, `bech32_encode_checked` | Bech32 (Bitcoin chapter 27) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax), [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `nostr_tag`, `n32_tag` | Read `p`, `e`, `a` and other tags (chapters 22 and 55) |
-| [event.coax](../../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Read an event and check its id and signature (chapter 21) |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_lnurlp`, `n57_lnurl` | A lightning address's LNURL-pay URL, and that URL as an `lnurl` |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_pay` | The LNURL-pay response, read for a zap |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_request_tags`, `n57_callback` | A zap request's tags, and the GET URL that sends it |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_request` | A zap request read as Appendix D says |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_invoice` | A bolt11 invoice: checksum, amount, timestamp, `p` and `h` |
-| [nip57.coax](../../../coax/lib/nostr/nip57.coax) | `n57_receipt` | A zap receipt checked as Appendix F says |
-| [nip75.coax](../../../coax/lib/nostr/nip75.coax) | `n75_goal`, `n75_tally` | A goal, and its progress from receipts |
+| [settle.coax](../../../vendor/coax/coax/lib/x402/settle.coax) | `x402_bolt11_msat`, `x402_preimage_matches` | An invoice's amount; a preimage against a payment hash (chapter 86) |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `bech32_decode_checked`, `bech32_encode_checked` | Bech32 (Bitcoin chapter 27) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax), [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `nostr_tag`, `n32_tag` | Read `p`, `e`, `a` and other tags (chapters 22 and 55) |
+| [event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Read an event and check its id and signature (chapter 21) |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_lnurlp`, `n57_lnurl` | A lightning address's LNURL-pay URL, and that URL as an `lnurl` |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_pay` | The LNURL-pay response, read for a zap |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_request_tags`, `n57_callback` | A zap request's tags, and the GET URL that sends it |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_request` | A zap request read as Appendix D says |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_invoice` | A bolt11 invoice: checksum, amount, timestamp, `p` and `h` |
+| [nip57.coax](../../../vendor/coax/coax/lib/nostr/nip57.coax) | `n57_receipt` | A zap receipt checked as Appendix F says |
+| [nip75.coax](../../../vendor/coax/coax/lib/nostr/nip75.coax) | `n75_goal`, `n75_tally` | A goal, and its progress from receipts |
 
 `nip57.coax` and `nip75.coax` are new with this chapter, and both are
 `#authority` files: they decide whether a payment counts. Their fixtures
 and test helpers are in
-[coax/tests/nostr/nip57_fixtures.coax](../../../coax/tests/nostr/nip57_fixtures.coax),
+[vendor/coax/coax/tests/nostr/nip57_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip57_fixtures.coax),
 outside the authority files. The invoice amount and the preimage rule are
 chapter 86's, reused, not copied. Nothing here fetches a URL, verifies an
 invoice's signature or pays anything. The caller verifies the events it
@@ -58,7 +58,7 @@ passes in (chapter 21).
 
 ## The records
 
-<!-- source: coax/lib/nostr/nip57.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax record -->
 ```jai
 N57Pay :: struct {
   status:int=N57P_JSON;
@@ -92,7 +92,7 @@ N57Zap :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip75.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip75.coax record -->
 ```jai
 N75Goal :: struct {
   status:int=N75_EVENT; at:int=-1;   // the refusing tag
@@ -125,7 +125,7 @@ domain: `https://zaps.example.com/.well-known/lnurlp/bob`, or `http://`
 for a Tor `.onion` domain. NIP-57 also carries that URL in bech32 with the
 prefix `lnurl`, its bytes as 5-bit words, in the request's `lnurl` tag.
 
-<!-- source: coax/lib/nostr/nip57.coax address -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax address -->
 ```jai
 // The LNURL-pay URL of a lightning address (LUD-16): name@domain becomes
 // https://domain/.well-known/lnurlp/name, or http:// for an .onion domain.
@@ -172,7 +172,7 @@ needs four things from it: `tag` is `payRequest`, `allowsNostr` is `true`,
 `nostrPubkey` is a 64-digit hex key, and `callback` is where the zap
 request goes, with `minSendable` and `maxSendable` around the amount.
 
-<!-- source: coax/lib/nostr/nip57.coax pay -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax pay -->
 ```jai
 N57_PAY_KEYS :: [6] string.["tag", "callback", "minSendable", "maxSendable", "allowsNostr", "nostrPubkey"];
 // The LNURL-pay response, read for a zap: tag payRequest, allowsNostr true,
@@ -221,7 +221,7 @@ relays the receipt goes to, the amount in millisats, the recipient's
 client sends it to the callback in the `nostr` query parameter,
 percent-encoded, next to `amount` and `lnurl`.
 
-<!-- source: coax/lib/nostr/nip57.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax write -->
 ```jai
 // A zap request's tags in NIP-57's order: relays, amount, lnurl (when not
 // ""), p, then e and k when event is not "". Its length in out, or -1 for a
@@ -272,7 +272,7 @@ what it must hold: a valid signature, exactly one `p`, at most one `e`, a
 `relays` tag, an `amount` equal to the query's when present, a valid `a`
 coordinate, and at most one `P`.
 
-<!-- source: coax/lib/nostr/nip57.coax request -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax request -->
 ```jai
 // A zap request read as Appendix D says the server must: kind 9734, exactly
 // one p, at most one e, one relays tag with a ws:// or wss:// relay first,
@@ -332,7 +332,7 @@ bits) of length, and that many words of data. The payment hash `p` is type
 1 and `h` is type 23; both are 52 words, 260 bits, of which 256 are the
 hash and 4 are padding.
 
-<!-- source: coax/lib/nostr/nip57.coax invoice -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax invoice -->
 ```jai
 // 52 five-bit words from at as 32 bytes; the last 4 bits are padding.
 n57_bytes32 :: (w:[]u8,at:int)->[32]u8 #effects(all) {
@@ -386,7 +386,7 @@ with the `nostrPubkey` key. It carries the recipient's `p`, the request's
 than the 256 bytes `n32_tag` decodes, so a reader of long values comes
 first:
 
-<!-- source: coax/lib/nostr/nip57.coax long -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax long -->
 ```jai
 // How many tags are named name, and the first one's value unescaped into
 // out: n is its length, or 0 when it has none or it does not fit. Unlike
@@ -418,7 +418,7 @@ the invoice's amount equals the request's `amount`, and the request's
 `description` matches the invoice's description hash. `n57_receipt` does
 all of them, in this order, and the ones that follow from them:
 
-<!-- source: coax/lib/nostr/nip57.coax receipt -->
+<!-- source: vendor/coax/coax/lib/nostr/nip57.coax receipt -->
 ```jai
 // A zap receipt checked as Appendix F says a client must, against the
 // nostrPubkey of the recipient's LNURL server and, when not "", the
@@ -514,7 +514,7 @@ A goal is a kind 9041 event: a target `amount` in millisats, the `relays`
 its zaps go to and are counted from, and an optional `closed_at`. NIP-75
 says receipts published after `closed_at` should not count.
 
-<!-- source: coax/lib/nostr/nip75.coax goal -->
+<!-- source: vendor/coax/coax/lib/nostr/nip75.coax goal -->
 ```jai
 n75_refuse :: (g:N75Goal,status:int,at:int)->N75Goal #effects(all) {o:=g;o.status=status;o.at=at;return o;}
 // A goal: kind 9041, one amount tag with a positive msat number, one relays
@@ -558,7 +558,7 @@ events give the same answer on every run. A receipt dated after
 counts once: the same payment hash published in a second receipt is a
 duplicate.
 
-<!-- source: coax/lib/nostr/nip75.coax tally -->
+<!-- source: vendor/coax/coax/lib/nostr/nip75.coax tally -->
 ```jai
 // One valid receipt z added to the progress p of goal g at time now.
 n75_add :: (p:N75Progress,g:N75Goal,z:N57Zap,now:int)->N75Progress #effects(all) {
@@ -604,8 +604,8 @@ NIP-57's own example receipt.
 
 <!-- source: protocols/nostr/examples/lightning-zaps.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip75.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip75.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // BIP-340 test vectors 0 to 3's public keys, then the public keys of the
@@ -991,12 +991,12 @@ the goal's refusals, and the tally's bounds: `closed_at` and `now`
 inclusive, order independence, duplicates, and the 64-receipt bound.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip57.coax --library
-coax/bin/coax test coax/lib/nostr/nip75.coax --library
-coax/bin/coax test protocols/nostr/examples/checks/lightning-zaps.coax
-coax/bin/coax mutate coax/lib/nostr/nip57.coax --root-only --shard I/48 > I.rec
-coax/bin/coax mutate coax/lib/nostr/nip57.coax --root-only --merge 1.rec ... --merge 48.rec
-coax/bin/coax mutate coax/lib/nostr/nip75.coax --root-only --shard I/8 > I.rec
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip57.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip75.coax --library
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/lightning-zaps.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip57.coax --root-only --shard I/48 > I.rec
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip57.coax --root-only --merge 1.rec ... --merge 48.rec
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip75.coax --root-only --shard I/8 > I.rec
 ```
 
 On 2026-11-01, `coax test` passed all 233 checks of `nip57.coax` and all
@@ -1058,4 +1058,4 @@ that a field header fits before the signature, removed because
   <https://github.com/lightning/bolts/blob/master/11-payment-encoding.md>.
 - LUD-06 and LUD-16, LNURL-pay and lightning addresses:
   <https://github.com/lnurl/luds>.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

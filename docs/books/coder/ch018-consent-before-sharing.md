@@ -18,7 +18,7 @@ hash-chained ledger before any bytes move.
 OpenAgents implements consent enforcement across two production layers:
 
 1. **Hash-chained consent gate (`coax-libs/agent/engine/consent-gate.coax`,
-   `coder/tui/gate.coax`, backed by `coax/lib/consent.coax`):**
+   `coder/tui/gate.coax`, backed by `vendor/coax/coax/lib/consent.coax`):**
    - Stores `~/.openagents/coder/consent/events.jsonl` via one canonical JSONL
      codec (`gt_line` / `gt_unline`, checked by
      [`coax-libs/agent/engine/ledger-profile.coax`](../../../coax-libs/agent/engine/ledger-profile.coax)
@@ -126,7 +126,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/consent-gate.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/consent-gate.coax
 ```
 
 ```text
@@ -147,7 +147,7 @@ To verify the on-disk JSONL codec (`gt_line` / `gt_unline`) against real
 recorded CLI ledgers and refused malformed lines:
 
 ```shell
-coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
+vendor/coax/coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
 ```
 
 ## What remains

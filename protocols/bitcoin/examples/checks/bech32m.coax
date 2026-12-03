@@ -2,7 +2,7 @@
 // doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/bech32m.coax
 #load "../bech32m.coax";
-#load "../../../../coax/tests/bitcoin/bech32m_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/bitcoin/bech32m_vectors.coax";
 
 // book:begin check
 // BIP-350's valid Bech32m strings decode as Bech32m, re-encode in

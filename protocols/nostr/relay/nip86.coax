@@ -29,9 +29,9 @@
 // The relay URL compared with the u tag, the clock and the admin keys are
 // the caller's. Storing the policy and wiring n86_admit into the relay's
 // EVENT path are the relay's.
-#load "../../../coax/lib/nostr/event.coax";
+#load "@coax/nostr/event.coax";
 #load "../../../coax-libs/cloud/nip98.coax";
-#load "../../../coax/tests/nostr/nip86_fixtures.coax";
+#load "../../../vendor/coax/coax/tests/nostr/nip86_fixtures.coax";
 #authority;
 
 N86_OK :: 0; N86_CONTENT_TYPE :: 1; N86_HTTP_METHOD :: 2; N86_AUTH :: 3; N86_NO_PAYLOAD :: 4;

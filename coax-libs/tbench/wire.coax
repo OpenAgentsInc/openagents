@@ -8,8 +8,8 @@
 //   - tbench-hillclimb.v1   Append-only #authority hillclimbing round ledger row
 //
 //   coax/bin/coax test coax-libs/tbench/wire.coax --library
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/crypto/sha256.coax";
+#load "@coax/json/json.coax";
+#load "@coax/crypto/sha256.coax";
 #load "policy.coax";
 
 TB_SCHEMA_POLICY :: "tbench-policy.v1";

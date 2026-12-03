@@ -41,12 +41,12 @@ interpreter print the example's 42 lines, the witness bytes among them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_script_sighash_vartime` | BIP-342's signature hash for a tapscript leaf |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_script_sighash_vartime` | BIP-342's signature hash for a tapscript leaf |
 | | `taproot_script_sign` | a BIP-340 signature by the leaf's key, with its hash type |
 | | `taproot_script_witness_vartime` | the serialized witness: stack, script, control block, annex |
 | | `taproot_control_block_vartime` | the leaf's control block (chapter 42) |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 44's `VerifyScript`, which checks the spend |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_taproot_sign` | the key path's signature by the tweaked key (chapter 41) |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 44's `VerifyScript`, which checks the spend |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_taproot_sign` | the key path's signature by the tweaked key (chapter 41) |
 
 The signer's key is secret, and BIP-340 signing runs in constant time
 (chapter 24). Everything else here is public and runs in variable time.
@@ -68,7 +68,7 @@ compact size. It refuses a control block of the wrong size and an annex
 that doesn't start with `0x50`, the two things a verifier would read
 differently from what the wallet meant.
 
-<!-- source: coax/lib/bitcoin/taproot.coax spend -->
+<!-- source: vendor/coax/coax/lib/bitcoin/taproot.coax spend -->
 ```jai
 TR_BAD_ANNEX :: -8;         // an annex that doesn't start with 0x50
 // BIP-342's signature hash for a tapscript leaf (version 0xc0) of input
@@ -163,10 +163,10 @@ of 100,000 satoshis from the output under test, one output of 90,000.
 
 <!-- source: protocols/bitcoin/examples/script-path-spend.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/lib/bitcoin/malleability.coax";
-#load "../../../coax/lib/crypto/bip32.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/script.coax";
+#load "@coax/bitcoin/malleability.coax";
+#load "@coax/crypto/bip32.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // The unsigned transaction every spend here completes: version 2, one
@@ -380,7 +380,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/script-path-spend.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/script-path-spend.coax --run-steps 250000000
 ```
 
 It prints:
@@ -520,7 +520,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/script-path-spend.coax --run-steps 250000000 --only "script path:"
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/script-path-spend.coax --run-steps 250000000 --only "script path:"
 ```
 
 On 2026-11-03 both checks pass.
@@ -540,7 +540,7 @@ and a short buffer refuse. Chapter 42's checks of BIP-341's control
 blocks still pass.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/taproot.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/taproot.coax --run-steps 250000000
 ```
 
 On 2026-11-03 it runs 403 checks, with those of the files it loads, all
@@ -548,17 +548,17 @@ passing.
 
 ### BIP-341's and Core's code in Python
 
-[script_path_examples.py](../../../coax/tests/bitcoin/script_path_examples.py)
+[script_path_examples.py](../../../vendor/coax/coax/tests/bitcoin/script_path_examples.py)
 writes the example's output from code that shares nothing with Coax:
 BIP-341's own `taproot_tree_helper` and `taproot_sign_script` build each
 tree, control block and witness stack, BIP-340's reference signs,
 Bitcoin Core's `TaprootSignatureMsg` gives each message, and chapter 36's
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py),
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py),
 with chapter 44's Taproot rules, verifies each spend. It compares the
 result with the fixture line by line.
 
 ```shell
-python3 coax/tests/bitcoin/script_path_examples.py protocols/bitcoin/fixtures/script-path-spend.out
+python3 vendor/coax/coax/tests/bitcoin/script_path_examples.py protocols/bitcoin/fixtures/script-path-spend.out
 ```
 
 On 2026-11-03 all 42 lines agree, the 167-byte witness included, so the
@@ -599,16 +599,16 @@ chapter (owner speed order).
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki),
   "Script validation rules", "Constructing and spending Taproot outputs"
   and its Python, pinned at
-  [coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
+  [vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki](../../../vendor/coax/coax/tests/vectors/upstream/bip341/bip-0341.mediawiki),
   with its wallet test vectors at
-  [wallet-test-vectors.json](../../../coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
+  [wallet-test-vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/bip341/wallet-test-vectors.json).
 - [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki),
   "Signature validation".
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)'s
   reference code, pinned at
-  [coax/tests/vectors/upstream/bip340/reference.py](../../../coax/tests/vectors/upstream/bip340/reference.py).
+  [vendor/coax/coax/tests/vectors/upstream/bip340/reference.py](../../../vendor/coax/coax/tests/vectors/upstream/bip340/reference.py).
 - Bitcoin Core at `ddea9196`: `TaprootSignatureMsg` in
   `test/functional/test_framework/script.py`, pinned at
-  [coax/tests/vectors/upstream/bitcoin-core/script.py](../../../coax/tests/vectors/upstream/bitcoin-core/script.py).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/script.py](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/script.py).
 - The pinned files are listed in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

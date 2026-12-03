@@ -28,11 +28,11 @@ chapter uses these functions.
 
 The codecs are in three files:
 
-- [coax/lib/nostr/codecs-common.coax](../../../coax/lib/nostr/codecs-common.coax)
+- [vendor/coax/coax/lib/nostr/codecs-common.coax](../../../vendor/coax/coax/lib/nostr/codecs-common.coax)
   defines the result type and the error codes.
-- [coax/lib/nostr/hex.coax](../../../coax/lib/nostr/hex.coax) is RFC 4648
+- [vendor/coax/coax/lib/nostr/hex.coax](../../../vendor/coax/coax/lib/nostr/hex.coax) is RFC 4648
   base16.
-- [coax/lib/nostr/base64.coax](../../../coax/lib/nostr/base64.coax) is RFC 4648
+- [vendor/coax/coax/lib/nostr/base64.coax](../../../vendor/coax/coax/lib/nostr/base64.coax) is RFC 4648
   base64 with the standard alphabet and required padding.
 
 Each encode and decode function takes the input, an output slice that you
@@ -57,7 +57,7 @@ Two rules hold for every function:
 ## Endian loads and stores
 
 SHA-256 reads big-endian words, and ChaCha20 reads little-endian words.
-[coax/lib/crypto/bytes.coax](../../../coax/lib/crypto/bytes.coax) has one
+[vendor/coax/coax/lib/crypto/bytes.coax](../../../vendor/coax/coax/lib/crypto/bytes.coax) has one
 function for each width and order: `cb_load_be32`, `cb_load_le32`,
 `cb_load_be64`, `cb_load_le64` and the matching `cb_store_*` functions.
 
@@ -83,7 +83,7 @@ relay that accepted uppercase would store two spellings of the same key, and
 filters that match on the text would miss one of them.
 
 The example in this chapter adds the Nostr rule on top of the RFC decoder.
-The event parser in [coax/lib/nostr/event.coax](../../../coax/lib/nostr/event.coax)
+The event parser in [vendor/coax/coax/lib/nostr/event.coax](../../../vendor/coax/coax/lib/nostr/event.coax)
 uses the same check in `ne_lower_hex`:
 
 1. Refuse the text unless it has exactly twice as many characters as the
@@ -154,9 +154,9 @@ and decodes four non-canonical strings.
 
 <!-- source: protocols/bitcoin/examples/bytes-hex-base64.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/bytes.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/crypto/bytes.coax";
+#load "@coax/nostr/hex.coax";
+#load "@coax/nostr/base64.coax";
 #import "Basic";
 
 // Nostr IDs, public keys and signatures are lowercase hex of a fixed size.
@@ -209,7 +209,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/bytes-hex-base64.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/bytes-hex-base64.coax
 ```
 
 The output matches the values worked out by hand above, and the base64
@@ -288,9 +288,9 @@ and refuse one byte more.
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/bytes-hex-base64.coax
-coax/bin/coax mutate coax/lib/nostr/hex.coax
-coax/bin/coax mutate coax/lib/nostr/base64.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/bytes-hex-base64.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/hex.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/base64.coax
 ```
 
 `coax test` runs 19 checks, including the checks in the loaded files.
@@ -321,4 +321,4 @@ survivor. The codec files have zero survivors.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md), the event fields `id`, `pubkey` and `sig`.
 - [NIP-44](../../../protocols/nostr/nips/official/44.md) and [NIP-98](../../../protocols/nostr/nips/official/98.md), which use base64.
 - The pinned vector sources:
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

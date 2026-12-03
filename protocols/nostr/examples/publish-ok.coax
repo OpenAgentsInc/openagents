@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/nostr/relay_read.coax";
-#load "../../../coax/lib/nostr/nip42.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/nostr/nip42.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // BIP-340 test vector 1's published key and aux, as in chapter 21. Never

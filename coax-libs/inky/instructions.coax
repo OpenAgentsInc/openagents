@@ -7,7 +7,7 @@
 // Checks: coax/bin/coax test coax-libs/inky/instructions.coax --library
 
 #load "format.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
 IK_WS_MAX_DIRS :: 32;
 IK_WS_INSTR_MAX :: 4096;

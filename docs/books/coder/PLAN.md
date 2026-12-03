@@ -9,7 +9,7 @@ from the harness chapters that began as Part XXI of
 
 Part XXI of the Psionic book ("A harness for Psionic models", chapters
 200–214, 251 and 252) built an agent harness on Psionic's API, from the
-[DeepSeek Harness notes](../../../psionic/docs/harness.md). Most of that part is
+[DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md). Most of that part is
 not machine learning: session logs, tools, sandboxes, subagents, plugins,
 protocols, routing many tasks and staying online. Coder also drives harnesses
 that Psionic does not serve, such as Claude Code and Codex. So the harness
@@ -19,10 +19,10 @@ together (see [What stays in Psionic](#what-stays-in-psionic)).
 The chapters moved here on 2026-11-01, renumbered: Psionic 200–207 are
 chapters 1–8, 208–210 are 14–16, 251 is 17, 213 and 214 are 18 and 19, 252 is
 20, and 211 and 212 are 21 and 22. On 2026-11-27, the chapters retired their
-borrowed `psionic/examples/` detours and moved to Coder's own independent
+borrowed `vendor/psionic/psionic/examples/` detours and moved to Coder's own independent
 `docs/books/coder/examples/` suite (`docs/books/coder/examples.json`) exercising the live
 product runtime (`coax-libs/agent/core/`, `coder/tui/`, `coax-libs/agent/`,
-`coax/lib/nostr/atif/`, and `coax-libs/gbench/`).
+`vendor/coax/coax/lib/nostr/atif/`, and `coax-libs/gbench/`).
 
 ## OpenAgents and Coder
 
@@ -81,11 +81,11 @@ grow together:
 
 ## II. Engines
 
-> **2026-11-26 unified runtime & desktop status:** Primary agent turns now run on the pure-Coax 24-layer **`coax-libs/agent/core/`** runtime (`coax-libs/agent/runtime/oa-worker.coax`, `#14050`–`#14057`), superseding Inky (`coax-libs/inky/`, `#13979`–`#13982`) and deprecated Microcoder (`#13983`). External CLIs (Claude Code, Codex, Cursor, Antigravity `coax-libs/agent/workers/agyworker.coax`) are opt-in delegated subagents (`#14053`, `#14071`). Also shipped: local Metal 4 / CUDA `psionic-inkling-serve` with 21-quant/LoRA (`#14028`) and `$0` local tier (`#14072`, `#14087`), `openagents.router.v2alpha1` `RoutePlan` (`#14056`), CC-parity subagents (`coax-libs/agent/runtime/oa-subagent.coax`, `coax-libs/agent/core/agents.coax`, `#14096`), `/goal` parity (`apps/openagents-desktop/page/goal.coax`, `#14086`), Git-backed Checkpoints (`#14026`), Full Auto (`#14063`), Usage HUD (`#14064`), Voice (`#14065`), File Viewer (`#13992`), Embedded Metaverse & Browser panes (`#14040`, `#14105`), and ATIF-v1.8 evals (`coax/lib/nostr/atif/`, `#13830`).
+> **2026-11-26 unified runtime & desktop status:** Primary agent turns now run on the pure-Coax 24-layer **`coax-libs/agent/core/`** runtime (`coax-libs/agent/runtime/oa-worker.coax`, `#14050`–`#14057`), superseding Inky (`coax-libs/inky/`, `#13979`–`#13982`) and deprecated Microcoder (`#13983`). External CLIs (Claude Code, Codex, Cursor, Antigravity `coax-libs/agent/workers/agyworker.coax`) are opt-in delegated subagents (`#14053`, `#14071`). Also shipped: local Metal 4 / CUDA `psionic-inkling-serve` with 21-quant/LoRA (`#14028`) and `$0` local tier (`#14072`, `#14087`), `openagents.router.v2alpha1` `RoutePlan` (`#14056`), CC-parity subagents (`coax-libs/agent/runtime/oa-subagent.coax`, `coax-libs/agent/core/agents.coax`, `#14096`), `/goal` parity (`apps/openagents-desktop/page/goal.coax`, `#14086`), Git-backed Checkpoints (`#14026`), Full Auto (`#14063`), Usage HUD (`#14064`), Voice (`#14065`), File Viewer (`#13992`), Embedded Metaverse & Browser panes (`#14040`, `#14105`), and ATIF-v1.8 evals (`vendor/coax/coax/lib/nostr/atif/`, `#13830`).
 
 | Chapter | What we build and check |
 | --- | --- |
-| [9. Microcoder](ch009-microcoder.md) — implemented | Our own loop: originally `coax/lib/microcoder/` (now deprecated, `#13983`), superseded by `coax-libs/inky/` and the unified 24-layer pure-Coax `coax-libs/agent/core/` runtime (`coax-libs/agent/runtime/oa-worker.coax`). |
+| [9. Microcoder](ch009-microcoder.md) — implemented | Our own loop: originally `vendor/coax/coax/lib/microcoder/` (now deprecated, `#13983`), superseded by `coax-libs/inky/` and the unified 24-layer pure-Coax `coax-libs/agent/core/` runtime (`coax-libs/agent/runtime/oa-worker.coax`). |
 | [10. Drive Claude Code](ch010-drive-claude-code.md) — implemented | The `claude` CLI's stream-json protocol as a Coax state machine: queries, control frames, in-process MCP servers and approvals, checked against recorded fixtures. |
 | [11. Drive Codex](ch011-drive-codex.md) — partly implemented | `codex app-server` over JSON-RPC as a pull-based client: requests, server requests, approvals and recorded sessions replayed byte for byte. |
 | [12. A Psionic-served model as an engine](ch012-a-psionic-served-model.md) — partly implemented | Local and hybrid Psionic serving (`psionic-inkling-serve` on Metal 4 and CUDA, 32K KV, 21-quant/LoRA, `hybrid-exec-v1`, `$0` local tier) plus `--engine psionic` and Pylon routing. |
@@ -126,7 +126,7 @@ grow together:
 One chapter per agent. Each reads a pinned revision's source (cloned by
 `projects/sync.sh`, read only) and records what it does, what Coder takes,
 what it leaves and why, in the shape of the
-[DeepSeek Harness notes](../../../psionic/docs/harness.md). A claim about an
+[DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md). A claim about an
 agent names the file and revision it came from. Where a design is worth
 testing, the chapter names the chapter in Parts I–V that measures it.
 
@@ -176,7 +176,7 @@ served model in tokens. Those chapters link here for the harness itself.
 ## Rules for every chapter
 
 - Harness logic is Coax; the host does processes, files and network
-  ([tools in Coax](../../../coax/tools-in-coax.md)).
+  ([tools in Coax](../../../vendor/coax/coax/tools-in-coax.md)).
 - The default is the simplest loop that works. An addition stays only with a
   measured gain in chapter 21 on tasks it was not built from.
 - Correctness, authority and privacy boundaries are requirements regardless

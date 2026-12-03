@@ -7,8 +7,8 @@
 // signed by an independent BIP-340 in Python
 // (coax/tests/nostr/kb_vectors.coax). Keys are the scalars 1 (the author)
 // and 2 (another author): TEST ONLY.
-#load "../../../coax/lib/nostr/kb/current.coax";
-#load "../../../coax/lib/nostr/ws/change.coax";
+#load "@coax/nostr/kb/current.coax";
+#load "@coax/nostr/ws/change.coax";
 #import "Basic";
 
 T0 :: 1790000000;

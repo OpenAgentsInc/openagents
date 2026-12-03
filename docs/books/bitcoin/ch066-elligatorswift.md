@@ -36,16 +36,16 @@ whose hash is the v2 transport's shared secret.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ellswift.coax](../../../coax/lib/bitcoin/ellswift.coax) | `ellswift_xswiftec(u, t)` | `XSwiftEC`: a pair of field elements to a valid x |
+| [ellswift.coax](../../../vendor/coax/coax/lib/bitcoin/ellswift.coax) | `ellswift_xswiftec(u, t)` | `XSwiftEC`: a pair of field elements to a valid x |
 | | `ellswift_decode(ell, out)` | 64 bytes to a 32-byte x |
 | | `ellswift_xswiftec_inv(x, u, case)` | `XSwiftECInv`: a `t`, or none |
 | | `ellswift_encode(x, rnd, out)` | an x to 64 bytes, drawn from 32 random bytes |
 | | `ellswift_create(secret, rnd, out, work)` | a private key's encoding |
 | | `ellswift_xdh(ours, theirs, secret, initiating, out, work)` | BIP-324's shared secret |
 | | `es_sqrt`, `es_valid_x` | BIP-324's square root, and the curve test |
-| [secp_field.coax](../../../coax/lib/crypto/secp_field.coax) | `sf_multiply`, `sf_inverse`, `sf_chain_prefix` | field arithmetic mod p (chapter 13) |
-| [ecdh.coax](../../../coax/lib/crypto/ecdh.coax) | `ecdh_stage` | x-only ECDH with a secret scalar (Nostr chapter 14, on chapter 16's ladder) |
-| [sha256.coax](../../../coax/lib/crypto/sha256.coax) | `sha256_tagged_checked` | the tagged hash (chapter 5) |
+| [secp_field.coax](../../../vendor/coax/coax/lib/crypto/secp_field.coax) | `sf_multiply`, `sf_inverse`, `sf_chain_prefix` | field arithmetic mod p (chapter 13) |
+| [ecdh.coax](../../../vendor/coax/coax/lib/crypto/ecdh.coax) | `ecdh_stage` | x-only ECDH with a secret scalar (Nostr chapter 14, on chapter 16's ladder) |
+| [sha256.coax](../../../vendor/coax/coax/lib/crypto/sha256.coax) | `sha256_tagged_checked` | the tagged hash (chapter 5) |
 
 The encoding is sent in the clear, so BIP-324 treats encoding and
 decoding as public work. The secrets are the private key and the shared
@@ -71,7 +71,7 @@ one change, described below.
 
 ## The constants
 
-<!-- source: coax/lib/bitcoin/ellswift.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax constants -->
 ```jai
 // c, the square root of -3 that BIP-324 picks: the one that is itself a
 // square, (-3)^((p+1)/4) mod p. Its sign matters: it decides which of two
@@ -109,7 +109,7 @@ square, this is one of its two roots, and it is itself a square, because
 returns the even root, which is the other one half the time. The inverse
 below multiplies by roots, so it needs BIP-324's:
 
-<!-- source: coax/lib/bitcoin/ellswift.coax sqrt -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax sqrt -->
 ```jai
 // A square root and whether it exists. BIP-324 defines "the" square root
 // of a as a^((p+1)/4), which is itself a square. Chapter 13's sf_sqrt
@@ -152,7 +152,7 @@ The paper's map sends about 3 in 2^256 inputs to the point at infinity.
 BIP-324 changes those inputs first, so that no peer can craft one: `u = 0`
 becomes 1, `t = 0` becomes 1, and when `u^3 + t^2 + 7 = 0`, `t` doubles.
 
-<!-- source: coax/lib/bitcoin/ellswift.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax decode -->
 ```jai
 // xswiftec: any (u, t) gives a valid x. One of three candidates is always
 // on the curve; the first valid one wins.
@@ -208,7 +208,7 @@ inverse's refusals are: `-x - u` valid, `s` not a square, `s = 0`, `r`
 not a square, and `r = 0` in an odd case, where it would repeat the even
 case's `t`.
 
-<!-- source: coax/lib/bitcoin/ellswift.coax inverse -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax inverse -->
 ```jai
 // xswiftec_inv: a t with xswiftec(u, t) = x, or ok = 0. Bit 1 of the case
 // picks which candidate of xswiftec produces x; bits 0 and 2 pick the
@@ -259,7 +259,7 @@ draws attempt `i`'s `u` and case from two SHA-256 hashes. The same bytes
 always give the same encoding, which makes the encoder testable; a caller
 that passes fresh random bytes gets a uniform encoding.
 
-<!-- source: coax/lib/bitcoin/ellswift.coax encode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax encode -->
 ```jai
 // Encode x as 64 bytes from 32 random bytes. Attempt i draws u from
 // SHA-256(rnd || i || 0) and the case from SHA-256(rnd || i || 1), until
@@ -324,7 +324,7 @@ Hashing the encodings binds the secret to the exact bytes on the wire. A
 man in the middle who re-encodes a key, which decodes to the same x, still
 gets a different secret.
 
-<!-- source: coax/lib/bitcoin/ellswift.coax xdh -->
+<!-- source: vendor/coax/coax/lib/bitcoin/ellswift.coax xdh -->
 ```jai
 // BIP-324's shared secret: x(secret * decode(theirs)), hashed with both
 // encodings in the order initiator, responder, under the tag
@@ -364,8 +364,8 @@ secret.
 
 <!-- source: protocols/bitcoin/examples/ellswift.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/ellswift.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/ellswift.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -462,7 +462,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/ellswift.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/ellswift.coax
 ```
 
 The output:
@@ -593,7 +593,7 @@ EB :: "1a1c89a939043a07b4c54d717e77b4d293d4665cd18c8428d2f3ae2ab12a47ae5c698447e
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/ellswift.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/ellswift.coax
 ```
 
 `coax test` runs 161 checks, including the loaded files' own checks, in
@@ -612,7 +612,7 @@ refusals (wrong lengths, a zero key), and an encoding that decodes to its
 key's x.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/ellswift.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/ellswift.coax
 ```
 
 `coax test` runs 153 checks, including those of the files it loads, in
@@ -621,7 +621,7 @@ order).
 
 ### BIP-324's reference implementation
 
-[ellswift.py](../../../coax/tests/bitcoin/ellswift.py) computes every line
+[ellswift.py](../../../vendor/coax/coax/tests/bitcoin/ellswift.py) computes every line
 the example prints with BIP-324's own `reference.py`, pinned, which shares
 no code with Coax: its `xswiftec`, `xswiftec_inv`, `ellswift_ecdh_xonly`
 and `v2_ecdh`. The encoder's draws are this chapter's choice, so the
@@ -629,15 +629,15 @@ script transcribes them from the text above. The transcript must equal the
 fixture.
 
 ```shell
-python3 -I coax/tests/bitcoin/ellswift.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/ellswift.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 31 lines agree with `reference.py`, and the example's
 output in native debug and release builds equals them. Wasm was not run.
 
-[make_ellswift_vectors.py](../../../coax/tests/bitcoin/make_ellswift_vectors.py)
+[make_ellswift_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_ellswift_vectors.py)
 reads the three pinned CSV files into
-[ellswift_vectors.coax](../../../coax/tests/bitcoin/ellswift_vectors.coax).
+[ellswift_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/ellswift_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -679,7 +679,7 @@ reads the three pinned CSV files into
   `ellswift_decode_test_vectors.csv`, `xswiftec_inv_test_vectors.csv` and
   `packet_encoding_test_vectors.csv` and its `reference.py`, at bips
   revision `927b6de9`, pinned in
-  [coax/tests/vectors/upstream/bip324/](../../../coax/tests/vectors/upstream/bip324/bip-0324.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip324/](../../../vendor/coax/coax/tests/vectors/upstream/bip324/bip-0324.mediawiki).
 - The SwiftEC paper that BIP-324 cites,
   [IACR ePrint 2022/759](https://eprint.iacr.org/2022/759.pdf).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

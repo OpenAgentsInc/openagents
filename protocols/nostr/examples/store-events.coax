@@ -2,8 +2,8 @@
 #load "../relay/store.coax";
 #load "../relay/store_file.coax";
 #load "../relay/store_recover.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/event_verify_fast.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/event_verify_fast.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.

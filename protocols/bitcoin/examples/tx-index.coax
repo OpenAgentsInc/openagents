@@ -1,5 +1,5 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/txindex.coax";
+#load "@coax/bitcoin/txindex.coax";
 #import "Basic";
 main :: () {
   d: [1] LcDemo; lc_demo_tree(d[..]); txi_demo_init(d[..]);

@@ -1,7 +1,7 @@
 // Public presentation preferences, never a session grant or a transcript store.
 // The platform selects a separate partition for each account (and for guests).
 #authority;
-#load "../../coax/lib/json/shape.coax";
+#load "@coax/json/shape.coax";
 CHLIB_MAX :: 128; CHLIB_KEY :: 200; CHLIB_TITLE :: 160; CHLIB_BYTES :: 49152;
 ClEntry :: struct {key:[CHLIB_KEY]u8;nk:int;title:[CHLIB_TITLE]u8;nt:int;pinned:bool;archived:bool;}
 ChatLibrary :: struct {rows:[CHLIB_MAX]ClEntry;n:int;revision:int;}

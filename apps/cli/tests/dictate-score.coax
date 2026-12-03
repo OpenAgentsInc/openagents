@@ -1,16 +1,16 @@
 // Dictation evaluation (GitHub #12665): corpus check, runs, scores and gates.
 // Run from the repository root after apps/cli/build.sh (and
 // metaverse/worlds/voice-host/build.sh for the voice host's latency):
-//   coax/web/tool.sh apps/cli/tests/dictate-score.coax corpus
+//   vendor/coax/coax/web/tool.sh apps/cli/tests/dictate-score.coax corpus
 //       verify the frozen corpus against its pinned hashes
-//   coax/web/tool.sh apps/cli/tests/dictate-score.coax run DIR STEP...
+//   vendor/coax/coax/web/tool.sh apps/cli/tests/dictate-score.coax run DIR STEP...
 //       build the runner and run steps into DIR: gen release press noise seam snr
 //       startup (3 processes x 3 opens) voicehost (the voice host's
 //       turn-end latency, 10 turns per fixture)
-//   coax/web/tool.sh apps/cli/tests/dictate-score.coax score DIR
+//   vendor/coax/coax/web/tool.sh apps/cli/tests/dictate-score.coax score DIR
 //       score DIR's raw records, print the tables, write DIR/record.json and
 //       exit 1 when a gate is crossed
-//   coax/web/tool.sh apps/cli/tests/dictate-score.coax vocab OFF ON
+//   vendor/coax/coax/web/tool.sh apps/cli/tests/dictate-score.coax vocab OFF ON
 //       vocabulary rescoring (GitHub #12670): OFF and ON are `gen` runs over
 //       the vocabulary manifest (OPENAGENTS_DICTATION_MANIFEST=VOCAB_TSV) without
 //       and with OPENAGENTS_DICTATION_TERMS=apps/shared/dictation-terms.tsv
@@ -21,10 +21,10 @@
 // libpsionic-parakeet.a (default psionic/build/parakeet/, from
 // apps/cli/build.sh). Recorded audio only: no microphone, no sound.
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/crypto/sha256-kernel.coax";
 
 RELS :: [6] int.[-300, -200, -100, 0, 100, 200];
 PRES :: [6] int.[0, 100, 200, 300, 450, 600];
@@ -270,7 +270,7 @@ gen_c :: (args: [] string, path: string) -> bool {
 cat2 :: (p: [] Text, a: string, b: string) -> string { p[0].n = 0; t_add(p, a); t_add(p, b); return t_str(p); }
 build_runner :: (dir: string) -> bool {
   p: [8] [1] Text;
-  cb: [1024] u8; coax := proc_getenv("COAX", cb[..]); if coax == "" { coax = "coax/bin/coax"; }
+  cb: [1024] u8; coax := proc_getenv("COAX", cb[..]); if coax == "" { coax = "vendor/coax/coax/bin/coax"; }
   lb: [1024] u8; lib := proc_getenv("PSIONIC_PARAKEET_LIB", lb[..]); if lib == "" { lib = "psionic/build/parakeet/libpsionic-parakeet.a"; }
   eval_c := cat2(p[0][..], dir, "/dictate-eval.c"); dct_c := cat2(p[1][..], dir, "/dictation.c"); dct_h := cat2(p[2][..], dir, "/dictation.h");
   ent_c := cat2(p[3][..], dir, "/entropy.c"); ent_h := cat2(p[4][..], dir, "/entropy-policy.h"); bin := cat2(p[5][..], dir, "/dictate-eval");
@@ -281,7 +281,7 @@ build_runner :: (dir: string) -> bool {
   if !gen_c(a1[..], eval_c) || !gen_c(a2[..], dct_c) || !gen_c(a3[..], ent_c) { return false; }
   cc := [26] string.["cc", "-std=c11", "-O2", "-D_DEFAULT_SOURCE", "-DPSIONIC_PARAKEET_CUDA", inc, "-Icoax/platform", "-Ipsionic/platform", "-o", bin,
     eval_c, "apps/cli/cli-native.c", "apps/cli/tests/dictate-eval-native.c", dct_c,
-    "coax/platform/tool-native.c", "coax/platform/process-native.c", "coax/platform/store-file-native.c", "coax/platform/entropy-native.c", "coax/platform/entropy-foreign.c", ent_c,
+    "vendor/coax/coax/platform/tool-native.c", "vendor/coax/coax/platform/process-native.c", "vendor/coax/coax/platform/store-file-native.c", "vendor/coax/coax/platform/entropy-native.c", "vendor/coax/coax/platform/entropy-foreign.c", ent_c,
     lib, "-Wl,--wrap=pkrt_open", "-ldl", "-lpthread", "-lm", "-w"];
   return run_step(cc[..], "build the runner", 600000);
 }

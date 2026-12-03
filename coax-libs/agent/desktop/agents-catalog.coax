@@ -12,7 +12,7 @@
 //   coax/web/tool.sh coax-libs/agent/desktop/agents-catalog.coax selftest
 #load "../registry/wire.coax";
 #load "../tester/schema.coax";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 
 ac_builtin_defs :: () -> [4] ArDefRecord {
   return [4] ArDefRecord.[

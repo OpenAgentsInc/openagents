@@ -4,8 +4,8 @@
 // via coax/lib/nostr/atif/log.coax and computes exact verified `steps_digest`.
 //
 //   coax/bin/coax test coax-libs/gbench/atif.coax --library
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/nostr/atif/log.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/nostr/atif/log.coax";
 #load "wire.coax";
 
 GbAtifWork :: struct {

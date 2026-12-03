@@ -39,8 +39,8 @@
 // every file whose content the run has seen change. A run row keeps the
 // digest it ran on, and finish.coax compares it with the digest now.
 #load "finish.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
+#load "@coax/json/json.coax";
+#load "@coax/crypto/sha256.coax";
 
 WM_SCHEMA :: "openagents.workmem.v1";
 WM_FILES :: 1024; WM_READS :: 4096; WM_FINDINGS :: 1024; WM_SOURCES :: 4096;

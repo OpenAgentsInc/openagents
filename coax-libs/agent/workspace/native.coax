@@ -3,7 +3,7 @@
 #load "wire.coax";
 #load "policy.coax";
 #load "../../repo/worktree.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
+#load "@coax/crypto/sha256-kernel.coax";
 ws_digest :: (text:string,out:[]u8)->bool #effects(all) {return S_hex(S_hash(text),out);}
 ws_line_end :: (s:string,at:int)->int {end:=at;while end<s.count && s[end]!=10 {end+=1;}return end;}
 // A full registry scan, with only one page retained. The selected path is

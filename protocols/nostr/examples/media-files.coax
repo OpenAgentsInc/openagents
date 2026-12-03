@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nipb7.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipb7.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 FILE_STATUS :: [18] string.["ok", "event", "not an imeta tag", "entry is not a key and a value", "no url",

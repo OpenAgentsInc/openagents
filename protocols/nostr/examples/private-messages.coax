@@ -4,8 +4,8 @@
 // and fixed stand-ins for host entropy, so the output repeats.
 // Run: coax/bin/coax run protocols/nostr/examples/private-messages.coax
 // book:begin example
-#load "../../../coax/lib/nostr/nip17.coax";
-#load "../../../coax/lib/nostr/nip04.coax";
+#load "@coax/nostr/nip17.coax";
+#load "@coax/nostr/nip04.coax";
 #import "Basic";
 
 print_hex :: (label: string, bytes: [] u8) {

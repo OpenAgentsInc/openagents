@@ -10,9 +10,9 @@
 //
 // Usage:
 //   coax/web/tool.sh examples/mcp/verify.coax [--live] [--port 18493]
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/args.coax";
-#load "../../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/proc.coax";
 
 V_OUT_CAP :: 65536;
 V_ERR_CAP :: 16384;

@@ -56,12 +56,12 @@ out of scope here; a later chapter can build it on them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ecdsa_recover.coax](../../../coax/lib/crypto/ecdsa_recover.coax) | `ecdsa_recover_vartime(hash, signature, id, form, out)` | the key a signature and ID recover to, compressed or uncompressed |
+| [ecdsa_recover.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_recover.coax) | `ecdsa_recover_vartime(hash, signature, id, form, out)` | the key a signature and ID recover to, compressed or uncompressed |
 | | `er_recover_vartime` | `Q = u1·G + u2·R` with `u1 = -z/r`, `u2 = s/r` |
 | | `er_x_vartime`, `er_below_vartime` | `R`'s compressed encoding from `r` and the ID |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_recoverable(key, hash, w, out, overlap)` | chapter 20's signer, with the recovery ID in a 65th byte |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign_recoverable(key, hash, w, out, overlap)` | chapter 20's signer, with the recovery ID in a 65th byte |
 | | `ec_sign`, `ec_high`, `ec_over`, `ec_recid` | the shared signer body and the ID's three bits, all masks |
-| [signmessage.coax](../../../coax/lib/bitcoin/signmessage.coax) | `signed_message_hash(message, out)` | the hash a signed message signs |
+| [signmessage.coax](../../../vendor/coax/coax/lib/bitcoin/signmessage.coax) | `signed_message_hash(message, out)` | the hash a signed message signs |
 | | `signed_message_sign(key, compressed, message, w, out)` | `signmessage`: 88 characters of base64 |
 | | `signed_message_recover_vartime(signature, message, out)` | the key a base64 signature recovers to |
 | | `verify_message_vartime(address, signature, message, testnet)` | `verifymessage` for a P2PKH address |
@@ -128,7 +128,7 @@ Recovering the key from the hash `h`, the signature `(r, s)` and the ID:
 `er_x_vartime` does steps 4 and 5's encoding. The bound is a 32-byte
 comparison with `p - n`, and the addition carries byte by byte:
 
-<!-- source: coax/lib/crypto/ecdsa_recover.coax x -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_recover.coax x -->
 ```jai
 // R in compressed form into x (33 bytes): the prefix 02 or 03 from bit 0
 // of the ID, then x(R), which is r, or r + n when bit 1 is set. False when
@@ -159,7 +159,7 @@ er_below_vartime :: (a: [] u8, b: [32] u8) -> bool {
 
 `er_recover_vartime` is the whole algorithm, one refusal code per step:
 
-<!-- source: coax/lib/crypto/ecdsa_recover.coax recover -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_recover.coax recover -->
 ```jai
 // The key Q with s·R = z·G + r·Q, for the hash z and the R that the ID
 // names: Q = r^-1 · (s·R - z·G) = u1·G + u2·R with u1 = -z/r, u2 = s/r.
@@ -184,7 +184,7 @@ er_recover_vartime :: (hash: [] u8, signature: [] u8, id: int) -> ErResult {
 The entry encodes the key in the caller's form. Each refusal has its own
 negative code, and a refusal writes nothing:
 
-<!-- source: coax/lib/crypto/ecdsa_recover.coax entry -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_recover.coax entry -->
 ```jai
 // The public key that the compact signature r || s of a 32-byte hash
 // recovers to with the ID, written to out in form (SE_COMPRESSED, 33
@@ -249,7 +249,7 @@ Both entries check their views and call one body, `ec_sign`, so there is
 one signer, not two. The body now keeps the low-S decision in the
 workspace as a bit, `high`:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax low -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax low -->
 ```jai
 // 1 when s > (n-1)/2, else 0. For s < n, that holds exactly when 2s >= n,
 // so compute 2s in nine limbs, subtract n, and read the borrow.
@@ -265,7 +265,7 @@ ec_low :: (s: ScScalar) -> ScScalar #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax ecdsa -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax ecdsa -->
 ```jai
 // The signature of a 32-byte message hash under a 32-byte key, with RFC
 // 6979's nonce (with data as extra data when it isn't empty), into out:
@@ -311,7 +311,7 @@ the nonce. Chapter 3's rules apply until the call returns, so each is a
 - **`x(R) >= n`.** `ec_over` loads the 32 bytes of `x(R)` into nine limbs,
   subtracts `n` and keeps the borrow, the same way `ec_high` tests `2s`.
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax recoverable -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax recoverable -->
 ```jai
 // 1 when the 32 bytes of x(R) are at least n, else 0: the borrow of x - n.
 ec_over :: (x: [] u8) -> u64 #effects(all) {
@@ -357,7 +357,7 @@ size is one byte for values below `0xfd`; otherwise it is the byte `fd`,
 magic exists so that a signed message can never be a transaction's
 signature hash: no transaction serializes to bytes that start this way.
 
-<!-- source: coax/lib/bitcoin/signmessage.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/signmessage.coax hash -->
 ```jai
 // Bitcoin's compact size: n in one byte below 0xfd, else the byte fd, fe
 // or ff and n in 2, 4 or 8 little-endian bytes. Returns the bytes written.
@@ -411,7 +411,7 @@ one. The compressed flag matters because a P2PKH address is the HASH160 of
 the key's encoding: the compressed and uncompressed forms of one key give
 two different addresses. The signer must say which one it signs for.
 
-<!-- source: coax/lib/bitcoin/signmessage.coax sign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/signmessage.coax sign -->
 ```jai
 // signmessage: the base64 signature (88 characters) of message under a
 // 32-byte key, into out. compressed says which form of the key the
@@ -443,7 +443,7 @@ step, and returns the first refusal in Core's order:
 4. Compare the key's HASH160 (chapter 6) with the address's hash:
    `SM_NOT_SIGNED` or `SM_OK`.
 
-<!-- source: coax/lib/bitcoin/signmessage.coax recover -->
+<!-- source: vendor/coax/coax/lib/bitcoin/signmessage.coax recover -->
 ```jai
 // The key a base64 signature recovers for message, in the form its header
 // names (33 bytes compressed, 65 uncompressed), into out. Returns the
@@ -465,7 +465,7 @@ signed_message_recover_vartime :: (signature: string, message: string, out: [] u
 }
 ```
 
-<!-- source: coax/lib/bitcoin/signmessage.coax verify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/signmessage.coax verify -->
 ```jai
 // verifymessage: does signature sign message under the key of address, a
 // P2PKH address of mainnet, or of the test networks when testnet is set?
@@ -526,18 +526,18 @@ It recovers every key on the toy curve, recovers chapter 20's worked
 example by hand with each ID, checks every 20th pinned row, shows the
 refusals and libsecp256k1's edge cases, and runs Bitcoin Core's
 signed-message cases. Its vector table,
-[coax/tests/bitcoin/ecdsa_recover_vectors.coax](../../../coax/tests/bitcoin/ecdsa_recover_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/ecdsa_recover_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/ecdsa_recover_vectors.coax),
 is copied from the pinned tiny-secp256k1 and Bitcoin Core files by
-[make_ecdsa_recover_vectors.py](../../../coax/tests/bitcoin/make_ecdsa_recover_vectors.py),
+[make_ecdsa_recover_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_ecdsa_recover_vectors.py),
 which refuses a file whose SHA-256 differs from its pin. The keys are
 published test keys.
 
 <!-- source: protocols/bitcoin/examples/signed-messages.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/signmessage.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_recover_vectors.coax";
+#load "@coax/bitcoin/signmessage.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_vectors.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_recover_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -764,7 +764,7 @@ computed at compile time and need more than the default compile-time
 budget:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/signed-messages.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/signed-messages.coax --run-steps 250000000
 ```
 
 The output:
@@ -929,8 +929,8 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/signed-messages.coax --run-steps 250000000
-coax/bin/coax mutate protocols/bitcoin/examples/checks/signed-messages.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/signed-messages.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/signed-messages.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 228 checks, including the loaded files'
@@ -952,11 +952,11 @@ Python's `hashlib`, every compact-size boundary, Core's cases, both
 networks, every header boundary and the recovered key's form.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/ecdsa_recover.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/crypto/ecdsa_recover.coax --root-only --run-steps 250000000
-coax/bin/coax test coax/lib/bitcoin/signmessage.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/bitcoin/signmessage.coax --root-only --run-steps 250000000
-coax/bin/coax mutate coax/lib/crypto/ecdsa_sign.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/ecdsa_recover.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/ecdsa_recover.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/signmessage.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/signmessage.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/ecdsa_sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` passed all 90 checks of `ecdsa_recover.coax`,
@@ -972,7 +972,7 @@ changed nothing, and the headers 27 and 31, which no check had accepted.
 
 ### libsecp256k1, Bitcoin Core's rules and Python, natively and in Wasm
 
-[ecdsa_recover.py](../../../coax/tests/bitcoin/ecdsa_recover.py) compiles
+[ecdsa_recover.py](../../../vendor/coax/coax/tests/bitcoin/ecdsa_recover.py) compiles
 `signmessage.coax`, with the recovery and the signer, to C in checked and
 release builds and runs:
 
@@ -998,7 +998,7 @@ enables:
 
 ```shell
 python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
-python3 coax/tests/bitcoin/ecdsa_recover.py
+python3 vendor/coax/coax/tests/bitcoin/ecdsa_recover.py
 ```
 
 On 2026-11-02 its 6 tests passed in 25 minutes on a loaded machine,
@@ -1013,14 +1013,14 @@ and release builds.
 ### Secret flow
 
 Chapter 20's Memcheck probe,
-[ecdsa_sign_secret_probe.sh](../../../coax/tests/bitcoin/ecdsa_sign_secret_probe.sh),
+[ecdsa_sign_secret_probe.sh](../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh),
 now signs with both `ecdsa_sign` and `ecdsa_sign_recoverable`, with the
 key marked undefined, and checks that the two signatures agree and that
 the ID is 0 to 3:
 
 ```shell
-coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST
-PLANT=1 coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST   # must FAIL
+vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST
+PLANT=1 vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST   # must FAIL
 ```
 
 The first run on 2026-11-02 failed, as it should have: it reported a
@@ -1070,16 +1070,16 @@ probed.
   `src/test/util_tests.cpp` and
   `test/functional/rpc_signmessagewithprivkey.py`, pinned at revision
   `ddea9196` in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/util_tests.cpp),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/util_tests.cpp),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - libsecp256k1's recovery module, release `v0.8.0`: its tests,
   `src/modules/recovery/tests_impl.h`, pinned in
-  [coax/tests/vectors/upstream/secp256k1/](../../../coax/tests/vectors/upstream/secp256k1/recovery/tests_impl.h);
+  [vendor/coax/coax/tests/vectors/upstream/secp256k1/](../../../vendor/coax/coax/tests/vectors/upstream/secp256k1/recovery/tests_impl.h);
   the library itself, pinned in
   [UPSTREAM.json](../../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json), in tests only.
 - tiny-secp256k1's `tests/fixtures/ecdsa.json` (MIT), pinned at revision
   `e1fd7a77` in
-  [coax/tests/vectors/upstream/tiny-secp256k1/](../../../coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).
+  [vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/](../../../vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).
 - Wycheproof `ecdsa_secp256k1_sha256_bitcoin_test.json`, tcId 346
   (chapter 19's pin).
 - [BIP-137](https://github.com/bitcoin/bips/blob/master/bip-0137.mediawiki)

@@ -2,10 +2,10 @@
 // hashes at compile time in about 90,000 steps, near the default 100,000.
 #run_steps 1000000;
 // book:begin example
-#load "../../../coax/lib/bitcoin/hash.coax";
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/sha256d_vectors.coax";
+#load "@coax/bitcoin/hash.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/sha256d_vectors.coax";
 #import "Basic";
 
 // Print bytes as lowercase hex and end the line.

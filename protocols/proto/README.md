@@ -8,7 +8,7 @@ web ([glossary](../../docs/books/glossary.md)).
 
 - [Protocol specification and implementation plan](../../docs/protocol/openagents-protocol-spec.md)
 - [Metaverse protocol chapter](../../docs/metaverse/openagents-verse-protocol.md)
-- [Coax language and compiler](../../coax/README.md)
+- [Coax language and compiler](../../vendor/coax/coax/README.md)
 - [Engine names and ID migration](migrations/README.md)
 - [Registry of wire shapes](registry.json), checked by `coax/web/tool.sh wire-check`
   ([how to register a shape](#register-a-wire-shape))
@@ -113,7 +113,7 @@ To add a shape:
    file to a profile in `modules.json` and run `scripts/proto.sh generate`),
    or a JSON profile under `verse/`, `coder/`, `aethyrforge/`, `aethyr/`, `world/` or `psionic/`.
 2. Write the one codec file. Import the descriptor with `#import_proto`
-   where you can ([coax/proto.md](../../coax/proto.md)).
+   where you can ([coax/proto.md](../../vendor/coax/coax/proto.md)).
 3. Add the fixture and the check that compares the codec's bytes with it.
 4. Add the row to `registry.json`:
 
@@ -310,7 +310,7 @@ vendor module, avoiding import-name collisions.
 
 ## Coax adoption
 
-Coax has supported [`#import_proto`](../../coax/proto.md) for selected proto3
+Coax has supported [`#import_proto`](../../vendor/coax/coax/proto.md) for selected proto3
 descriptor closures since 0.4.0. It generates actual Coax typed wire views, presence,
 oneofs, repeated iterators and bounded caller-buffer codecs. The
 [Nostr alpha profiles](protocols/nostr/README.md) are exercised against real fixture
@@ -333,9 +333,9 @@ code needs Python/protobuf libraries. Explicit test/reference and schema
 maintenance tooling remains separate.
 
 Further domain adapters, platform consumers and live service parity remain
-separate work. See the [importer contract](../../coax/proto.md) for strict
+separate work. See the [importer contract](../../vendor/coax/coax/proto.md) for strict
 duplicate/oneof policy, unsupported shapes and memory budgets, and the
-[Coax Nostr plan](../../coax/nostr.md) for crypto/client/authority integration.
+[Coax Nostr plan](../../vendor/coax/coax/nostr.md) for crypto/client/authority integration.
 No generated Nostr view substitutes for signed-original verification or
 domain admission.
 

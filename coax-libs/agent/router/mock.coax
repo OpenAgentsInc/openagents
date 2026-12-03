@@ -24,8 +24,8 @@
 // two options (400). coax/lib/systemone/gemini_fake.py is the stand-in over
 // HTTP that holds the client's exact bytes and its key header; this one holds
 // the router's handling of answers.
-#load "../../../coax/lib/systemone/google.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/systemone/google.coax";
+#load "@coax/json/json.coax";
 
 RTRM_P :: 900;
 RTRM_INVALID :: "{\"error\":{\"message\":\"* CreateDecisionRequest.questions[k].choice.criteria: must have between 2 and 255 options\\n\",\"code\":\"invalid_request\"}}";

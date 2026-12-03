@@ -13,9 +13,9 @@
 //   coax/bin/coax test coax-libs/pay/wallet-vault.coax
 //   coax/bin/coax mutate coax-libs/pay/wallet-vault.coax --root-only
 #run_steps 250000000;
-#load "../../coax/lib/nostr/vault-wallet.coax";
-#load "../../coax/lib/bitcoin/oneseed.coax";
-#load "../../coax/lib/nostr/nip98_sign.coax";
+#load "@coax/nostr/vault-wallet.coax";
+#load "@coax/bitcoin/oneseed.coax";
+#load "@coax/nostr/nip98_sign.coax";
 #authority;
 
 // The words, the seed and the key on their way to metaverse_wallet_nostr_key: zero again when it returns.

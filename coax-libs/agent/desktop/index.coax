@@ -12,7 +12,7 @@
 // at most 120 bytes, a budget below the cost clears an approval, approving
 // above budget resumes a budget-limited goal, and a goal is saved only with
 // an objective. A chat file is rewritten with its other members as they were.
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 DK_FOREMAN_ID :: "foreman";            // Foreman.chatID: the Foreman's own chat, never listed
 DK_BUDGET_DEFAULT :: 50000000;         // CP_BUDGET_DEFAULT: $50 a chat

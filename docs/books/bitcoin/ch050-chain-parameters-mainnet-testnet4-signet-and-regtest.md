@@ -52,7 +52,7 @@ reads Core's text.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [chainparams.coax](../../../coax/lib/bitcoin/chainparams.coax) | `ChainParams`, `ChainGenesis` | the fields of Core's `CChainParams` and `Consensus::Params` a node reads |
+| [chainparams.coax](../../../vendor/coax/coax/lib/bitcoin/chainparams.coax) | `ChainParams`, `ChainGenesis` | the fields of Core's `CChainParams` and `Consensus::Params` a node reads |
 | | `CHAIN_MAINNET_PARAMS`, `CHAIN_TESTNET3_PARAMS`, `CHAIN_TESTNET4_PARAMS`, `CHAIN_SIGNET_PARAMS`, `CHAIN_REGTEST_PARAMS`, `chain_params` | the five networks |
 | | `chain_deployment_height`, `chain_deployment_active` | Core's `DeploymentHeight` and `DeploymentActiveAt` |
 | | `chain_push_vartime` | `CScript`'s `operator<<` for bytes |
@@ -60,9 +60,9 @@ reads Core's text.
 | | `chain_signet_magic_vartime`, `chain_from_magic_vartime`, `chain_signet_custom_vartime` | `GetSignetMessageStart`, `GetNetworkForMagic`, and a signet with another challenge |
 | | `chain_script_exception_vartime`, `chain_bip30_repeat_vartime`, `chain_bip30_unspendable_vartime` | the exception blocks |
 | | `chain_commitment_index_vartime`, `chain_signet_fetch_vartime`, `chain_signet_check_vartime` | `GetWitnessCommitmentIndex`, `FetchAndClearCommitmentSection` and `CheckSignetBlockSolution` |
-| [retarget.coax](../../../coax/lib/bitcoin/retarget.coax) | `RetargetParams`, `RETARGET_MAINNET`, `RETARGET_TESTNET3`, `RETARGET_TESTNET4`, `RETARGET_REGTEST` | chapter 48's retargeting fields, which `ChainParams` holds |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 36's `VerifyScript`, which checks a signet solution |
-| [merkle.coax](../../../coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_root_vartime` | chapter 46's block reader and Merkle root |
+| [retarget.coax](../../../vendor/coax/coax/lib/bitcoin/retarget.coax) | `RetargetParams`, `RETARGET_MAINNET`, `RETARGET_TESTNET3`, `RETARGET_TESTNET4`, `RETARGET_REGTEST` | chapter 48's retargeting fields, which `ChainParams` holds |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 36's `VerifyScript`, which checks a signet solution |
+| [merkle.coax](../../../vendor/coax/coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_root_vartime` | chapter 46's block reader and Merkle root |
 
 Parameters, blocks and signet solutions are public, so every procedure
 that decides runs in variable time and its name ends in `_vartime`
@@ -75,7 +75,7 @@ holds what consensus reads. `ChainParams` keeps the fields a node uses from
 both. Hashes are text, as explorers and Core's source show them; an empty
 string is Core's null `uint256`.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax chains -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax chains -->
 ```jai
 // The networks, in the order of Core's ChainType. Testnet3 is still in
 // the pinned Core; it is reset from time to time and testnet4 replaces it.
@@ -87,7 +87,7 @@ CHAIN_NAMES :: [6] string.["", "main", "test", "testnet4", "signet", "regtest"];
 DEP_HEIGHTINCB :: 1; DEP_CLTV :: 2; DEP_DERSIG :: 3; DEP_CSV :: 4; DEP_SEGWIT :: 5;
 ```
 
-<!-- source: coax/lib/bitcoin/chainparams.coax params -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax params -->
 ```jai
 // A genesis block's fields: CreateGenesisBlock's arguments, and the two
 // hashes Core asserts, as explorers show them.
@@ -136,7 +136,7 @@ BIP-9 test deployment `testdummy`. None of them is consensus.
 
 Each network is one constant. The values are Core's, field for field.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax networks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax networks -->
 ```jai
 CHAIN_MAINNET_PARAMS :: ChainParams.{
   chain=CHAIN_MAIN, magic=[4]u8.[0xf9, 0xbe, 0xb4, 0xd9], port=8333,
@@ -237,7 +237,7 @@ A few things stand out:
 `chain_deployment_height` is Core's `DeploymentHeight`: the height from
 which a buried deployment applies.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax lookup -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax lookup -->
 ```jai
 // The parameters of a network, 1 to 5; anything else is mainnet's with
 // chain 0, which no procedure accepts as a network.
@@ -272,7 +272,7 @@ Every chain starts at a block whose previous hash is null. A node does not
 download it; it builds it. Core's `CreateGenesisBlock` makes one
 transaction and a header over it:
 
-<!-- source: coax/lib/bitcoin/chainparams.coax genesis -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax genesis -->
 ```jai
 // The first two pushes of every genesis coinbase's scriptSig: Core writes
 // CScript() << 486604799 << CScriptNum(4). 486,604,799 is 0x1d00ffff,
@@ -288,7 +288,7 @@ The scriptSig is built with `CScript`'s `operator<<`, which pushes bytes
 with the shortest length prefix. It never turns one byte into `OP_1` to
 `OP_16`: those are opcodes, and `operator<<` for bytes always pushes data.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax push -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax push -->
 ```jai
 // CScript's operator<< for bytes: the shortest of a direct push (to 75
 // bytes), OP_PUSHDATA1, OP_PUSHDATA2 and OP_PUSHDATA4. It never uses OP_0
@@ -308,7 +308,7 @@ chain_push_vartime :: (out: [] u8, at: int, data: [] u8) -> int #export_c #effec
 The block is the 80-byte header, a transaction count of one, and the
 coinbase. The Merkle root of a single transaction is its txid (chapter 46).
 
-<!-- source: coax/lib/bitcoin/chainparams.coax build -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax build -->
 ```jai
 // CreateGenesisBlock: the 80-byte header, a count of one, and the coinbase:
 // version 1, one input with the null outpoint (32 zero bytes, index
@@ -419,7 +419,7 @@ the script every block must satisfy: the first four bytes of SHA-256d of
 the challenge serialized with its length. A signet with another challenge
 gets other magic bytes, so its nodes find each other and no one else.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax magic -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax magic -->
 ```jai
 // GetSignetMessageStart (BIP-325): the first four bytes of SHA-256d of
 // the challenge serialized as a script, its length first. Every signet
@@ -498,7 +498,7 @@ unknown version bits: Taproot's activation plus one period on mainnet,
 
 ## Exception blocks
 
-<!-- source: coax/lib/bitcoin/chainparams.coax exceptions -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax exceptions -->
 ```jai
 // script_flag_exceptions: the flags a block's scripts are verified with
 // when Core's default would refuse it, or -1 for every other block. The
@@ -578,7 +578,7 @@ The signature, called the solution, lives in the coinbase's witness
 commitment output (chapter 49), as a push that starts with the four bytes
 `ecc7daa2`.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax commitment -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax commitment -->
 ```jai
 // GetWitnessCommitmentIndex: the last coinbase output whose scriptPubKey
 // has at least 38 bytes and starts OP_RETURN, a push of 36 and aa21a9ed.
@@ -603,7 +603,7 @@ op by op. The push that holds the solution keeps only `ecc7daa2`, and
 every other push is rewritten with `operator<<`, so a push written with a
 longer prefix than needed changes too.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax fetch -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax fetch -->
 ```jai
 // FetchAndClearCommitmentSection: the first push in the commitment script
 // longer than four bytes that starts ecc7daa2 holds the solution after
@@ -666,7 +666,7 @@ commits to the header fields and to every transaction. The nonce and
 `nBits` are left out: a miner grinds the nonce after the signer has
 signed.
 
-<!-- source: coax/lib/bitcoin/chainparams.coax signet -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax signet -->
 ```jai
 // What CheckSignetBlockSolution decided: a SIGNET_ code and, for
 // SIGNET_INVALID, the script interpreter's error.
@@ -825,7 +825,7 @@ coinbase's txid and their three txids.
 
 ## The result codes
 
-<!-- source: coax/lib/bitcoin/chainparams.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainparams.coax codes -->
 ```jai
 // Result codes. Core's reject reason, where there is one, is in quotes.
 CHAIN_OK :: 0;
@@ -874,8 +874,8 @@ network for each magic, and the BIP-30 blocks.
 
 <!-- source: protocols/bitcoin/examples/chain-params.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/chainparams.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/chainparams.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1113,7 +1113,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/chain-params.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/chain-params.coax
 ```
 
 `coax test` runs 346 checks, including the loaded files' own checks, in
@@ -1132,7 +1132,7 @@ a non-minimal push, a four-byte header with no data, an empty
 the genesis block and every refusal.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/chainparams.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/chainparams.coax
 ```
 
 `coax test` runs 277 checks, including those of the files it loads, in
@@ -1142,7 +1142,7 @@ order).
 
 ### Python
 
-[chainparams.py](../../../coax/tests/bitcoin/chainparams.py) reads every
+[chainparams.py](../../../vendor/coax/coax/tests/bitcoin/chainparams.py) reads every
 parameter from the pinned `chainparams.cpp` with regular expressions,
 the default challenge from `kernel/signet.h`, the BIP-30 blocks from
 `validation.cpp` and the buried deployments from `consensus/params.h`.
@@ -1150,12 +1150,12 @@ It compares each one with the fields of the five constants in
 `chainparams.coax` and the retargeting constants in `retarget.coax`. It
 builds each genesis block in Python, transliterates `signet.cpp` over
 chapters 34 and 36's Python references
-([tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py),
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py)),
+([tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py),
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py)),
 and writes the transcript the example must print.
 
 ```shell
-python3 -I coax/tests/bitcoin/chainparams.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/chainparams.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 84 lines agree with Python, and the example's output in
@@ -1201,13 +1201,13 @@ run.
   `kernel/signet.h`, `signet.cpp`, `consensus/params.h` and
   `validation.cpp` (`IsBIP30Repeat`, `IsBIP30Unspendable`,
   `BIP34_IMPLIES_BIP30_LIMIT`, "bad-signet-blksig"), pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/chainparams.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/chainparams.cpp).
 - [BIP-325](https://github.com/bitcoin/bips/blob/master/bip-0325.mediawiki)
   (signet), [BIP-90](https://github.com/bitcoin/bips/blob/master/bip-0090.mediawiki)
   (buried deployments), [BIP-94](https://github.com/bitcoin/bips/blob/master/bip-0094.mediawiki)
   (testnet4) and [BIP-30](https://github.com/bitcoin/bips/blob/master/bip-0030.mediawiki).
 - Signet blocks 1 and 19,990 from mempool.space, pinned in
-  [coax/tests/vectors/upstream/signet/](../../../coax/tests/vectors/upstream/signet/00000086d6b2636cb2a392d45edc4ec544a10024d30141c9adf4bfd9de533b53.raw)
+  [vendor/coax/coax/tests/vectors/upstream/signet/](../../../vendor/coax/coax/tests/vectors/upstream/signet/00000086d6b2636cb2a392d45edc4ec544a10024d30141c9adf4bfd9de533b53.raw)
   and copied into
-  [chainparams_vectors.coax](../../../coax/tests/bitcoin/chainparams_vectors.coax).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [chainparams_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/chainparams_vectors.coax).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

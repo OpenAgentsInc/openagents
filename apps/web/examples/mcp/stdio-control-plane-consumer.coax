@@ -12,9 +12,9 @@
 //     [--legacy-2025] [--call TOOL --args JSON] [--resource URI] [--prompt NAME --prompt-args JSON] \
 //     -- CMD [ARGS...]
 #load "probe_policy.coax";
-#load "../../../../coax/lib/mcp/stdio_client.coax";
-#load "../../../../coax/lib/mcp/cache_store.coax";
-#load "../../../../coax/lib/sys/tool.coax";
+#load "@coax/mcp/stdio_client.coax";
+#load "@coax/mcp/cache_store.coax";
+#load "@coax/sys/tool.coax";
 
 STDIO_WIRE_MAX :: 262144;
 STDIO_NODES :: 8192;

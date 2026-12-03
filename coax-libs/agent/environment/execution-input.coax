@@ -3,7 +3,7 @@
 // engine only on complete. Upload retries never themselves execute anything.
 // coax/bin/coax test coax-libs/agent/environment/execution-input.coax --library
 #load "execution-wire.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
+#load "@coax/crypto/sha256-kernel.coax";
 #authority;
 ExPrepared :: struct {ok:bool;complete:bool;replay:bool;bytes:int;}
 

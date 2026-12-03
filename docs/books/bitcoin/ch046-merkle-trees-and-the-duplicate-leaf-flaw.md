@@ -51,7 +51,7 @@ to them.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [merkle.coax](../../../coax/lib/bitcoin/merkle.coax) | `merkle_parent_vartime(left, right, out)` | one inner node: SHA-256d of 64 bytes |
+| [merkle.coax](../../../vendor/coax/coax/lib/bitcoin/merkle.coax) | `merkle_parent_vartime(left, right, out)` | one inner node: SHA-256d of 64 bytes |
 | | `merkle_root_vartime(leaves, work, out)` | Core's `ComputeMerkleRoot`: the root and the `mutated` flag |
 | | `merkle_pairs_equal_vartime`, `merkle_level_vartime` | the two halves of one level: the mutation test and the hashing |
 | | `merkle_check_vartime(leaves, work, header_root)` | Core's `CheckMerkleRoot`, its two refusals in its order |
@@ -60,8 +60,8 @@ to them.
 | | `merkle_branch_root_vartime(leaf, branch, index, out)` | the root a branch gives |
 | | `merkle_verify_vartime(leaf, branch, index, count, root)` | an SPV proof against a block of `count` transactions |
 | | `merkle_block_ids_vartime(b, bip54, ...)` | the txids and wtxids of a serialized block |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_txid_vartime`, `tx_wtxid_vartime` | each transaction in the block, and its IDs (chapter 34) |
-| [hash.coax](../../../coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_txid_vartime`, `tx_wtxid_vartime` | each transaction in the block, and its IDs (chapter 34) |
+| [hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
 
 Every hash here is public, so every procedure runs in variable time and its
 name ends in `_vartime` (chapter 3). Leaves are 32-byte hashes in hash
@@ -71,7 +71,7 @@ place there, so nothing is allocated.
 
 Every procedure returns one of these codes:
 
-<!-- source: coax/lib/bitcoin/merkle.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax codes -->
 ```jai
 // Result codes. Core's reject reason, where there is one, is in quotes.
 MERKLE_OK :: 0;
@@ -95,7 +95,7 @@ show). Each level pairs hashes 0 and 1, 2 and 3, and so on, and replaces
 each pair with SHA-256d of the 64 bytes `left || right`. The level above has
 half as many hashes. The last level has one hash: the root.
 
-<!-- source: coax/lib/bitcoin/merkle.coax parent -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax parent -->
 ```jai
 // One inner node: SHA-256d of the left child's 32 bytes, then the right's,
 // into out. out may be either child: both are copied first.
@@ -114,7 +114,7 @@ twice. Core does this by appending a copy of the last hash before it
 hashes the level. A tree of one transaction has no levels above it, and
 its root is the txid itself.
 
-<!-- source: coax/lib/bitcoin/merkle.coax root -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax root -->
 ```jai
 // A root and whether two equal hashes were paired on the way up.
 MerkleRoot :: struct { code: int; mutated: bool; }
@@ -280,7 +280,7 @@ non-trailing case.
 `CheckMerkleRoot` in `validation.cpp` uses the root and the flag in this
 order:
 
-<!-- source: coax/lib/bitcoin/merkle.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax check -->
 ```jai
 // CheckMerkleRoot: the leaves (a block's txids) against the root in the
 // block's header, in Core's order: a different root is "bad-txnmrklroot",
@@ -431,7 +431,7 @@ rebuild the root. Bit `d` of the index says whether the node at level `d`
 is a right child (1) or a left one (0). At the end of an odd level, the
 sibling is the node itself.
 
-<!-- source: coax/lib/bitcoin/merkle.coax branch -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax branch -->
 ```jai
 // The number of levels above n leaves: how long a branch is.
 merkle_depth_vartime :: (n: int) -> int #export_c #effects(all) {
@@ -471,7 +471,7 @@ algorithms are checked against each other on every branch.
 
 Verifying is the reverse walk, followed by the checks a light client needs:
 
-<!-- source: coax/lib/bitcoin/merkle.coax proof -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax proof -->
 ```jai
 // ComputeMerkleRootFromBranch: the root a branch gives for a leaf at
 // index. Each bit of index, from the lowest, says whether the node is a
@@ -547,7 +547,7 @@ Segwit adds a second tree over the wtxids. The coinbase's wtxid can't be
 in it: the coinbase holds the commitment to this tree, so its wtxid
 depends on the root. BIP-141 takes the coinbase's wtxid as 32 zero bytes.
 
-<!-- source: coax/lib/bitcoin/merkle.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax witness -->
 ```jai
 // BlockWitnessMerkleRoot: the root of a block's wtxids, with the
 // coinbase's (the first) taken as 32 zero bytes. Core ignores the mutated
@@ -580,7 +580,7 @@ A serialized block is the 80-byte header, a CompactSize count, and the
 transactions, each in chapter 34's form with its witness. Chapter 47
 reads the header. This chapter needs only the IDs:
 
-<!-- source: coax/lib/bitcoin/merkle.coax block -->
+<!-- source: vendor/coax/coax/lib/bitcoin/merkle.coax block -->
 ```jai
 // The transactions of a block. code is MERKLE_OK or a refusal at byte at;
 // a refusal from the transaction reader keeps its TX_ code in tx_code.
@@ -650,7 +650,7 @@ writes a root of 32 zero bytes, as Core returns.
 
 Two places in the library already touched Merkle trees:
 
-- [nip03.coax](../../../coax/lib/nostr/nip03.coax) (Nostr's OpenTimestamps
+- [nip03.coax](../../../vendor/coax/coax/lib/nostr/nip03.coax) (Nostr's OpenTimestamps
   attestations) replays a proof's operations: SHA-256, append and
   prepend. A Merkle step in such a proof is a prepend or append of the
   sibling and two SHA-256 operations, so the file has no tree code to
@@ -659,7 +659,7 @@ Two places in the library already touched Merkle trees:
   that doesn't know the tree's depth, an OpenTimestamps proof is open to
   the 64-byte ambiguity above; the file is left as it is and the note is
   recorded here for the Nostr book.
-- [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) takes a Taproot
+- [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) takes a Taproot
   script tree's Merkle root as an input to the key tweak. Taproot's trees
   are chapter 42's subject and work differently.
 
@@ -678,9 +678,9 @@ and a mutated mainnet block, builds and verifies branches, and shows the
 
 <!-- source: protocols/bitcoin/examples/merkle-trees.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/merkle.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/merkle_block413567.coax";
+#load "@coax/bitcoin/merkle.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/merkle_block413567.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -1075,8 +1075,8 @@ ROUNDS :: [17] int.[0, 0, 0, 1, 0, 2, 1, 1, 0, 3, 2, 2, 1, 2, 1, 1, 0];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/merkle-trees.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/merkle-trees.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/merkle-trees.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/merkle-trees.coax --root-only
 ```
 
 `coax test` runs 91 checks, including those of the files it loads, in about 50 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 27 mutants and kills all 27.
@@ -1104,24 +1104,24 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/merkle-trees.coax --root-
   one.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/merkle.coax
-coax/bin/coax mutate coax/lib/bitcoin/merkle.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/merkle.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/merkle.coax --root-only
 ```
 
 `coax test` runs 82 checks, including those of the files it loads, in about 9 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 445 mutants: it kills 444, and one is marked equivalent in the source with its reason (a test helper reads a coinbase, which has an input, so the witness flag reads it the same way). None survives.
 
 ### Core in Python, natively and in Wasm
 
-[merkle_reference.py](../../../coax/tests/bitcoin/merkle_reference.py) is a
+[merkle_reference.py](../../../vendor/coax/coax/tests/bitcoin/merkle_reference.py) is a
 transliteration of the pinned Core sources: `ComputeMerkleRoot`,
 `BlockWitnessMerkleRoot` and `MerkleComputation` from
 `consensus/merkle.cpp`, `ComputeMerkleRootFromBranch` and the older
 `BlockBuildMerkleTree` and `BlockGetMerkleBranch` from `merkle_tests.cpp`,
 and `CheckMerkleRoot`'s order from `validation.cpp`. It reads blocks with
 chapter 34's `tx_reference.py`. It shares no code with Coax.
-[merkle.py](../../../coax/tests/bitcoin/merkle.py) compiles `merkle.coax` to C
+[merkle.py](../../../vendor/coax/coax/tests/bitcoin/merkle.py) compiles `merkle.coax` to C
 in checked and release builds, through a flat test entry point
-([merkle_report.coax](../../../coax/tests/bitcoin/merkle_report.coax)). Its
+([merkle_report.coax](../../../vendor/coax/coax/tests/bitcoin/merkle_report.coax)). Its
 cases are:
 
 - trees: `merkle_test`'s construction for 0 to 16 transactions and six
@@ -1141,19 +1141,19 @@ output buffer past it must be untouched. Then the harness builds the same
 C for wasm32 and runs every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/merkle.py
+python3 vendor/coax/coax/tests/bitcoin/merkle.py
 ```
 
 On 2026-11-02, 498 cases agree with Python in native checked and release builds and in Wasm checked and release builds. The check returns ok, empty, mutated and mismatch among them, and the block reader returns ok, capacity, bad block and 64-byte transaction. The run takes about 20 seconds.
 
 The vectors come from
-[make_merkle_vectors.py](../../../coax/tests/bitcoin/make_merkle_vectors.py),
+[make_merkle_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_merkle_vectors.py),
 which checks each pinned file's SHA-256, that each block's header hashes
 to its block hash, that its txids give the root in its header and the
 published one, and that block 514,999's witness root gives its coinbase
 commitment. It writes
-[merkle_vectors.coax](../../../coax/tests/bitcoin/merkle_vectors.coax) and
-[merkle_block413567.coax](../../../coax/tests/bitcoin/merkle_block413567.coax).
+[merkle_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/merkle_vectors.coax) and
+[merkle_block413567.coax](../../../vendor/coax/coax/tests/bitcoin/merkle_block413567.coax).
 
 ## What this chapter leaves out
 
@@ -1193,12 +1193,12 @@ commitment. It writes
 - Bitcoin Core at revision `ddea9196`: `consensus/merkle.cpp`,
   `consensus/merkle.h`, `test/merkle_tests.cpp`, `validation.cpp` and
   `policy/policy.h`, and `src/bench/data/block413567.raw`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/merkle.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/merkle.cpp).
   `net_processing.cpp`, `merkleblock.cpp` and `node/miner.cpp` at the same
   revision are cited, not pinned.
 - [BIP-54](https://github.com/bitcoin/bips/blob/927b6de9915c9262615a6399de51b200f81e5aa4/bip-0054.md)
   (Consensus Cleanup) at bips commit `927b6de9`, pinned in
-  [coax/tests/vectors/upstream/bip54/](../../../coax/tests/vectors/upstream/bip54/bip-0054.md).
+  [vendor/coax/coax/tests/vectors/upstream/bip54/](../../../vendor/coax/coax/tests/vectors/upstream/bip54/bip-0054.md).
 - [BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)
   (the witness root and commitment) and
   [BIP-37](https://github.com/bitcoin/bips/blob/master/bip-0037.mediawiki)
@@ -1207,5 +1207,5 @@ commitment. It writes
   [35793](https://github.com/bitcoin/bitcoin/pull/35793), "Implement BIP 54
   (Consensus Cleanup) without mainnet activation", open on 2026-11-02.
 - Mainnet blocks 100,000 and 514,999 from mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506.json).
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506.json).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

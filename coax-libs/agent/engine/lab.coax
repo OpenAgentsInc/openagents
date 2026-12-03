@@ -29,7 +29,7 @@
 
 #load "gpu.coax";
 #load "microcoder.coax";
-#load "../../../coax/lib/systemone/systemone.coax";
+#load "@coax/systemone/systemone.coax";
 
 LAB_TUNNEL :: "ssh -N -L 8790:127.0.0.1:8790 coderos-4080";
 LAB_START :: "systemctl --user start psionic-gpu-switch";   // the GPU switch (gpu.coax) starts Elephant

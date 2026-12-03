@@ -6,9 +6,9 @@
 #import "Basic";
 #load "wire.coax";
 #load "atif.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 LwcWork :: struct {
   file: [1048576] u8;

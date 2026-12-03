@@ -8,12 +8,12 @@
 // os-windows.coax's.
 #load "paths.coax";
 #load "os-windows.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/sys/clock.coax";
-#load "../../../coax/lib/net/socket_foreign.coax";
-#load "../../../coax/lib/crypto/rand_foreign.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/sys/clock.coax";
+#load "@coax/net/socket_foreign.coax";
+#load "@coax/crypto/rand_foreign.coax";
+#load "@coax/json/json.coax";
 
 DcRun :: struct { started: int; status: int = -1; n: int; cut: bool; }
 DC_RUN_MS :: 120000;          // a git or cp call that takes longer than this is killed

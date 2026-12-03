@@ -45,7 +45,7 @@ against a Python implementation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [descriptor.coax](../../../coax/lib/bitcoin/descriptor.coax) | `descriptor_checksum_vartime(body, out)` | the eight checksum characters of a descriptor without its `#` |
+| [descriptor.coax](../../../vendor/coax/coax/lib/bitcoin/descriptor.coax) | `descriptor_checksum_vartime(body, out)` | the eight checksum characters of a descriptor without its `#` |
 | | `descriptor_info_vartime(text, network)` | whether a descriptor parses, and its shape: ranged, branches, outputs |
 | | `descriptor_script_vartime(text, network, branch, index, nth, out)` | the scriptPubKey of one branch, one index and one output |
 
@@ -64,7 +64,7 @@ Each procedure returns a count or one negative `DS_*` refusal, and a
 refusal writes nothing. Refusals from chapters 32 and 29 keep their codes,
 offset by -40 and -60:
 
-<!-- source: coax/lib/bitcoin/descriptor.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax codes -->
 ```jai
 DS_CHECKSUM_CHARS :: 8;       // the characters after '#'
 DS_SCRIPT_MAX :: 10000;       // the longest raw() script: BIP-141's witness script limit
@@ -135,7 +135,7 @@ characters, so swapping one of them for another changes one symbol. The
 groups line up the letters so that a case error, such as `A` for `a`,
 changes only the group symbol: one symbol error.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax checksum -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax checksum -->
 ```jai
 DS_INPUT :: "0123456789()[],'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#\"\\ ";
 DS_CHECK :: "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -201,7 +201,7 @@ one, the eight characters after the `#` must be the body's checksum.
 reads.
 
 The Nostr book's chapter 104 uses the same checksum, as `ky_checksum` in
-[nipkeys.coax](../../../coax/lib/nostr/nipkeys.coax), for the wallet
+[nipkeys.coax](../../../vendor/coax/coax/lib/nostr/nipkeys.coax), for the wallet
 descriptors that its key agents sign for. This chapter's version adds the
 refusals and the exported entry point.
 
@@ -225,7 +225,7 @@ The helpers find the `)` that closes a `(`, the end of one argument (the
 next comma outside parentheses), and read hex the way Bitcoin Core's
 `IsHex` does: an even number of digits, in either case.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax text -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax text -->
 ```jai
 // The first c at or after from, or -1.
 ds_find :: (s: string, c: u8, from: int) -> int #effects(all) {
@@ -288,7 +288,7 @@ which of its keys to sign with, so the code only checks it: the
 fingerprint, each step with chapter 33's rules, at most 255 steps, and no
 multipath step.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax origin -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax origin -->
 ```jai
 // A key origin's text between '[' and ']': 8 hex characters of fingerprint,
 // then /steps. It names where the key came from and changes no script, so
@@ -324,7 +324,7 @@ An uncompressed key works only in legacy scripts: segwit rejects it as
 nonstandard, so `wpkh()`, `wsh()` and `tr()` refuse one with
 `DS_UNCOMPRESSED`.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax hexkey -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax hexkey -->
 ```jai
 // A key written in hex, or a WIF. In tr() a key is its 32-byte x
 // coordinate. Returns the key's length or a refusal.
@@ -373,7 +373,7 @@ a wallet asks for the script at index 0, 1, 2 and so on. One step may
 be a multipath list `<a;b;...>` (BIP-389), which puts several chains in
 one descriptor: `<0;1>` is the receiving chain and the change chain.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax extkey -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax extkey -->
 ```jai
 // An xpub or tpub, then /steps, an optional <a;b> step and an optional
 // final /*. Returns the child's key length or a refusal; with expand false
@@ -465,7 +465,7 @@ index for `*`, and derives the child with chapter 32's
 `ds_key` reads the origin and then tries the key as a hex key or a WIF
 before trying it as an extended key:
 
-<!-- source: coax/lib/bitcoin/descriptor.coax key -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax key -->
 ```jai
 // A key expression: an optional [origin], then a hex key, a WIF or an
 // extended key. Returns the key's length or a refusal.
@@ -504,7 +504,7 @@ top, which is the most a standard bare multisig output may have. Inside
 `sh()` the script must fit in 520 bytes, the limit for a pushed redeem
 script, which allows 15 compressed keys.
 
-<!-- source: coax/lib/bitcoin/descriptor.coax multi -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax multi -->
 ```jai
 // A push of a small number: OP_1 to OP_16, or one byte pushed.
 ds_number :: (n: int, out: [] u8, at: int) -> int #effects(all) {
@@ -592,7 +592,7 @@ key.
 | `raw(HEX)` | the bytes as given, up to 10,000 | top |
 | `tr(KEY)` | P2TR with the key-path tweak (BIP-86) | top |
 
-<!-- source: coax/lib/bitcoin/descriptor.coax script -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax script -->
 ```jai
 // A chapter 29 script builder's refusal, offset.
 ds_address :: (n: int) -> int #effects(all) { return ifx n < 0 then DS_ADDRESS + n else n; }
@@ -701,7 +701,7 @@ gives (1 without one), and how many outputs each branch and index gives
 checks the branch, index and output against that shape before it
 derives anything, then runs the second pass:
 
-<!-- source: coax/lib/bitcoin/descriptor.coax entry -->
+<!-- source: vendor/coax/coax/lib/bitcoin/descriptor.coax entry -->
 ```jai
 // Whether text parses on network, and its shape. Keys aren't derived.
 descriptor_info_vartime :: (text: string, network: int) -> Ds_Info #export_c #effects(all) {
@@ -781,8 +781,8 @@ nine refusals.
 
 <!-- source: protocols/bitcoin/examples/descriptors.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/descriptor.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/descriptor.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 REFUSALS :: [25] string.["bad character", "checksum length", "bad checksum", "syntax", "unknown function",
@@ -882,7 +882,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/descriptors.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/descriptors.coax
 ```
 
 ```text
@@ -952,9 +952,9 @@ the output with
 The checks are in
 [protocols/bitcoin/examples/checks/descriptors.coax](../../../protocols/bitcoin/examples/checks/descriptors.coax),
 which loads the example and
-[descriptor_vectors.coax](../../../coax/tests/bitcoin/descriptor_vectors.coax).
+[descriptor_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/descriptor_vectors.coax).
 That file holds the vectors of BIP-380 to BIP-386 and BIP-389, which
-[descriptor.py](../../../coax/tests/bitcoin/descriptor.py) generates from the
+[descriptor.py](../../../vendor/coax/coax/tests/bitcoin/descriptor.py) generates from the
 pinned files and checks are current. A published descriptor with a private
 key appears as published, where it must refuse with `DS_PRIVATE_KEY`; its
 scripts are checked from the public twin that the Python implementation
@@ -1031,7 +1031,7 @@ dsc_script_ok :: (i: int) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/descriptors.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/descriptors.coax
 ```
 
 `coax test` runs 262 checks, including the loaded files' own checks, and all pass. On 2026-11-03, on a loaded machine, they took about 7.5 minutes of test time; the published scripts, each derived from its `xpub`s in the evaluator, take most of it. They run in groups so that each check stays inside the evaluator's limits.
@@ -1054,14 +1054,14 @@ Each refusal is checked through both entry points, with nothing written
 to the output.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/descriptor.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/descriptor.coax
 ```
 
 `coax test` runs 245 checks, including those of the files it loads, and all pass. On 2026-11-03, on a loaded machine, they took about 6 minutes of test time.
 
 ### A Python implementation
 
-[descriptor.py](../../../coax/tests/bitcoin/descriptor.py) compiles
+[descriptor.py](../../../vendor/coax/coax/tests/bitcoin/descriptor.py) compiles
 `descriptor.coax` to C in checked and release builds and runs its three
 exported procedures against a Python implementation that shares no code
 with Coax: Python's `str` and `int` for the text, and the `bip32.py`,
@@ -1089,7 +1089,7 @@ written past the output, every refusal code must occur, and the checksum
 of every case must match BIP-380's Python code.
 
 ```shell
-python3 coax/tests/bitcoin/descriptor.py
+python3 vendor/coax/coax/tests/bitcoin/descriptor.py
 ```
 
 On 2026-11-03, on a loaded machine, all 3,817 cases agree with Python in the checked and release native builds, in about 6 minutes. The reference reproduces 100 scripts from BIP-381 to BIP-386 and BIP-389, and 104 of the 202 calls in Core's `descriptor_test` case: 215 descriptors, with 96 sets of scripts; the other 98 calls are out of scope. The chapter is qualified on native CPU only; the Wasm builds were not run.
@@ -1139,7 +1139,7 @@ Mutation testing was not run for this chapter (owner speed order,
 
 - [BIP-380](https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki),
   for the language, key expressions and checksum, pinned in
-  [coax/tests/vectors/upstream/bip380/](../../../coax/tests/vectors/upstream/bip380/bip-0380.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip380/](../../../vendor/coax/coax/tests/vectors/upstream/bip380/bip-0380.mediawiki).
 - [BIP-381](https://github.com/bitcoin/bips/blob/master/bip-0381.mediawiki)
   to [BIP-386](https://github.com/bitcoin/bips/blob/master/bip-0386.mediawiki),
   for `pk`, `pkh`, `sh`, `wpkh`, `wsh`, `multi`, `sortedmulti`, `combo`,
@@ -1147,7 +1147,7 @@ Mutation testing was not run for this chapter (owner speed order,
   [BIP-389](https://github.com/bitcoin/bips/blob/master/bip-0389.mediawiki),
   for multipath steps, pinned beside BIP-380.
 - Bitcoin Core's
-  [descriptor_tests.cpp](../../../coax/tests/vectors/upstream/bitcoin-core/descriptor_tests.cpp),
+  [descriptor_tests.cpp](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/descriptor_tests.cpp),
   pinned at revision `ddea9196493d3b8fd841a36a6c53efd85dac7a05`, and its
   `src/script/descriptor.cpp` at the same revision, for the rules the BIPs
   leave to the implementation: the multisig limits, hybrid keys and the

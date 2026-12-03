@@ -1,6 +1,6 @@
 // Pure #authority Convex sync timestamp (LE-u64 base64), UUIDv4 session ID,
 // WebSocket sync URL normalization, and reconnect backoff policy (#14160).
-#load "../../coax/lib/encoding/base64.coax";
+#load "@coax/encoding/base64.coax";
 #authority;
 
 CXS_TS_B64_LEN :: 12;

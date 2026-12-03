@@ -10,10 +10,10 @@ that check them, and what those tools don't prove.
 - The three rules: a secret never decides a branch, never selects a memory
   address and never reaches a variable-time routine.
 - Constant-time equality, masks and selection in
-  [coax/lib/crypto/bytes.coax](../../../coax/lib/crypto/bytes.coax), and why
+  [vendor/coax/coax/lib/crypto/bytes.coax](../../../vendor/coax/coax/lib/crypto/bytes.coax), and why
   each mask passes through `value_barrier`.
 - Explicit erasure: the bookkeeping in
-  [coax/lib/crypto/zeroize.coax](../../../coax/lib/crypto/zeroize.coax) and the
+  [vendor/coax/coax/lib/crypto/zeroize.coax](../../../vendor/coax/coax/lib/crypto/zeroize.coax) and the
   C host's volatile writes.
 - Three checks: a source audit that refuses a branch on a secret, a check of
   the emitted machine code, and timing measurements with deliberately leaky
@@ -105,7 +105,7 @@ A C compiler can see that a mask is either 0 or all ones and turn
 `b ^ ((a ^ b) & mask)` back into a branch. `value_barrier(x)` returns `x`
 unchanged, but the optimizer can't see through it. In native C it's an empty
 `asm` statement, and in wasm it's a call through a `volatile` that is never
-inlined ([spec](../../../coax/spec.md)). It stops this one transformation. It
+inlined ([spec](../../../vendor/coax/coax/spec.md)). It stops this one transformation. It
 doesn't prove that a whole program runs in constant time.
 
 ## Erasing secrets
@@ -125,7 +125,7 @@ Erasure has two parts:
   acknowledges each wipe. A failed wipe makes the scope report
   `ZERO_EFFECT`, and it can't report success until a retry succeeds.
 - **The effect in C.** `coax_secure_zero` in
-  [coax/lib/crypto/platform/zeroize.c](../../../coax/lib/crypto/platform/zeroize.c)
+  [vendor/coax/coax/lib/crypto/platform/zeroize.c](../../../vendor/coax/coax/lib/crypto/platform/zeroize.c)
   checks the range with the Coax function `zero_admit`, then writes zeros
   through a `volatile` pointer followed by a memory fence. A compiler can't
   remove volatile writes as dead stores.
@@ -154,7 +154,7 @@ carry/gift-wrap cleanup helpers use the same primitive. Cleanup boundaries
 check zeroed-storage postconditions before completing. Caller-owned keys,
 plaintext inputs and successful outputs retain their own lifetimes.
 
-The optimized-code check in `coax/tests/constant_time.py` compares a dead
+The optimized-code check in `vendor/coax/coax/tests/constant_time.py` compares a dead
 local wipe with a deliberately broken ordinary-store control. The NIP-44
 fixture checks actual plaintext-workspace bytes and guards on success and
 an authenticated capacity refusal, in checked/release native, ASan/UBSan
@@ -162,7 +162,7 @@ and Wasm execution. These are explicit-storage guarantees, separate from
 constant-time approval or erasure of compiler and operating-system copies.
 See [Nostr chapter 20](../nostr/ch020-nip-44-encrypted-payloads.md#secret-storage-and-cleanup).
 
-The native [ECDH host](../../../coax/lib/crypto/platform/ecdh_host.c) also supports
+The native [ECDH host](../../../vendor/coax/coax/lib/crypto/platform/ecdh_host.c) also supports
 caller-owned registered buffers whose wipe effect can fail. Its lifecycle
 reports pending cleanup until each wipe is acknowledged; a local intrinsic
 has no asynchronous acknowledgement or retry phase.
@@ -178,8 +178,8 @@ below.
 
 <!-- source: protocols/bitcoin/examples/constant-time-rules.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/bytes.coax";
-#load "../../../coax/lib/crypto/zeroize.coax";
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/zeroize.coax";
 #import "Basic";
 
 // A leaky comparison. It stops at the first byte that differs, so the
@@ -250,7 +250,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/constant-time-rules.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/constant-time-rules.coax
 ```
 
 ```text
@@ -360,7 +360,7 @@ supports only `u32`, `u64` and `bool` values, not arrays or loops.
 
 ### The machine code has no conditional branch
 
-[coax/tests/constant_time.py](../../../coax/tests/constant_time.py) compiles a
+[vendor/coax/coax/tests/constant_time.py](../../../vendor/coax/coax/tests/constant_time.py) compiles a
 masked select in debug and release modes, disassembles it, and checks that it
 contains no conditional branch instruction (`b.cond`, `cbz`, `cbnz`, `tbz` or
 `tbnz` on arm64, `jcc` on x86-64). It also checks the wasm build.
@@ -394,10 +394,10 @@ difference. It isn't a proof of constant time.
 To run the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/constant-time-rules.coax
-coax/bin/coax mutate protocols/bitcoin/examples/constant-time-rules.coax
-coax/bin/coax mutate coax/lib/crypto/zeroize.coax
-python3 coax/tests/constant_time.py
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/constant-time-rules.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/constant-time-rules.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/zeroize.coax
+python3 vendor/coax/coax/tests/constant_time.py
 python3 protocols/nostr/coax-nostr/secret-check/test_secret.py
 python3 protocols/nostr/coax-nostr/timing/run.py
 ```
@@ -443,6 +443,6 @@ files. `coax mutate` kills every mutant: 7 in the example, 145 in
   against side-channel attacks.
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), which requires a constant-time MAC
   comparison.
-- The Coax specification on `value_barrier`: [coax/spec.md](../../../coax/spec.md).
+- The Coax specification on `value_barrier`: [vendor/coax/coax/spec.md](../../../vendor/coax/coax/spec.md).
 - The timing harness: [protocols/nostr/coax-nostr/timing/README.md](../../../protocols/nostr/coax-nostr/timing/README.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

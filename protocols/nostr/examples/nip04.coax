@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip04.coax";
+#load "@coax/nostr/nip04.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

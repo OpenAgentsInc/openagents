@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/dos.coax";
+#load "@coax/bitcoin/dos.coax";
 #import "Basic";
 
 NOW :: 1793664000;             // 2026-11-03

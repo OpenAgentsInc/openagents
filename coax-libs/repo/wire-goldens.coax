@@ -7,9 +7,9 @@
 //   coax/web/tool.sh coax-libs/repo/wire-goldens.coax [protocols/proto/coder/repo-v1alpha1.json]
 #import "Basic";
 #load "wire.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/args.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 RWG_FIXTURE :: "protocols/proto/coder/repo-v1alpha1.json";
 

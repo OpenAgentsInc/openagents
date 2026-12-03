@@ -79,7 +79,7 @@ coder run "$ printf '10%%\r100%%\n\033[32mok\033[0m\n'" --engine echo --json
 
 A `$ ` command runs on a pseudo-terminal, not on pipes. `cxproc_pty(h,
 cols, rows)` in
-[process-native.c](../../../coax/platform/process-native.c) asks for one
+[process-native.c](../../../vendor/coax/coax/platform/process-native.c) asks for one
 before the spawn:
 
 - The child starts a session of its own, with the terminal's slave side as

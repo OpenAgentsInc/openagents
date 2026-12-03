@@ -3,7 +3,7 @@
 // (`coax/lib/nostr/atif/log.coax`), and #authority gBench scoring / Wilson 95%
 // CI / distillation license gating (`coax-libs/gbench/policy.coax`).
 #import "Basic";
-#load "../../../../coax/lib/nostr/atif/log.coax";
+#load "@coax/nostr/atif/log.coax";
 #load "../../../../coax-libs/gbench/policy.coax";
 
 // book:begin example

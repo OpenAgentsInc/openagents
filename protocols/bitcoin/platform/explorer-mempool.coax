@@ -1,7 +1,7 @@
 // Rebuild ephemeral observations against the current committed own-node coins.
 #load "explorer-http.coax";
-#load "../../../coax/lib/bitcoin/mempool.coax";
-#load "../../../coax/lib/bitcoin/mempool-feed.coax";
+#load "@coax/bitcoin/mempool.coax";
+#load "@coax/bitcoin/mempool-feed.coax";
 MpNative :: struct {
   raw: [MP_FEED_BYTES] u8; table: [16777216] u8; batch: [1048576] u8;
   coins: [4096] int; slices: [MP_FEED_COUNT] MpSlice;

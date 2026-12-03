@@ -1,6 +1,6 @@
 // Validation claims come from the original committed representation, before
 // any disposable query view exists. Even empty foreign metadata is foreign.
-#load "../../../coax/lib/bitcoin/validated-index-meta.coax";
+#load "@coax/bitcoin/validated-index-meta.coax";
 #authority;
 #test "Lab profiles bind original V/X or L/I/E metadata to the configured network" {
   table:[8192]u8;batch:[8192]u8;c:=[1]LcCursor.[LcCursor.{n=kv_batch_new(batch[..])}];g:[32]u8;g[0]=7;

@@ -68,7 +68,7 @@ and [retained qualification](../verification/book-routes-2026-11-01/README.md)
 re-executions; all nine routes are checked via `scripts/book_routes.py --check`).
 Publication identity tracking is implemented and tested; all nine books publish
 via native Coax Web static SSR (`/books/<slug>`), and six also publish to
-GitBook spaces (see [`coax/book-maintenance.md`](../../coax/book-maintenance.md)).
+GitBook spaces (see [`vendor/coax/coax/book-maintenance.md`](../../vendor/coax/coax/book-maintenance.md)).
 
 The [Coax issue execution map](coax-outcomes-request-ownership.md) preserves
 R2, analysis-cost, B2 and B3 identities and the independent R0 owner/reviewer
@@ -157,14 +157,14 @@ differential-verification gates:
 
 | Order | Existing chapters | Completion gate |
 | --- | --- | --- |
-| 1. Keep the current-language guide exact | 5–10, 13–14, 16–20, 24–28 | Results/error handling, supported generic forms, memory/borrow boundaries, effects, build drivers (`coax/build.sh`, `tool.sh`, `wasm.sh`, `serve.sh`) and target contracts match the compiler. |
+| 1. Keep the current-language guide exact | 5–10, 13–14, 16–20, 24–28 | Results/error handling, supported generic forms, memory/borrow boundaries, effects, build drivers (`vendor/coax/coax/build.sh`, `tool.sh`, `wasm.sh`, `serve.sh`) and target contracts match the compiler. |
 | 2. Close ownership & development-loop gaps | 6, 14–16, 19–20, 41, 46 and roadmap R0 | Real fallible asynchronous consumer lifetime/cleanup, analysis headroom, R22 startup/kernel budgets, and physical-device/development-loop evidence. |
 | 3. Deliver physical-world language through consumers | 29–39 (planned: 31, 33–39) | Bounded control, replay/snapshots, robot model import, stamped sensors/actuators, fault replay, provenance, and robot/freighter capstones driven by Metaverse Engine and Psionic consumers. |
 | 4. Deliver simulation compute through a real solver | 40–43 (planned: 40, 42–43) | Logical tensors, device graphs/zero-copy buffers, and kernel derivatives serving a measured workload. |
 | 5. Finish the toolchain route | 44–47 (planned: 44–45, 47) | Self-hosted clean-machine bootstrap, live procedure-body replacement and state migration atop `coax serve` (Ch 46), and profiling-driven backends. |
 
 Retained-store B1/B2/B3 boundaries are recorded in
-[`coax/verification-retained-stores.md`](../../coax/verification-retained-stores.md).
+[`vendor/coax/coax/verification-retained-stores.md`](../../vendor/coax/coax/verification-retained-stores.md).
 
 #### 5. Psionic: ML From Scratch (7 design drafts; 147 implemented, 113 partly implemented, 17 moved)
 
@@ -172,7 +172,7 @@ All Core ML, Decision/Pylon, Inkling 2 Mini Metal 4/CUDA + Desktop (Ch
 266–271), Exact Compiled Weight Executors (Ch 226–238), Byzantine-safe
 DiLoCo/Quarantine Optimizer (Ch 272–274), and Part XXIX Olmicro (Ch 275
 implemented, Ch 276–284 partly implemented with zero-survivor `#authority`
-CPU + M5 Max Metal code, [Olmicro target spec](../../psionic/docs/targets/olmicro.md))
+CPU + M5 Max Metal code, [Olmicro target spec](../../vendor/psionic/psionic/docs/targets/olmicro.md))
 chapters now have runnable implementations. Only **7 design drafts** remain,
 all in the physical robotics capstone (**Ch 256, 260–265**):
 

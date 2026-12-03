@@ -17,7 +17,7 @@
 //
 //   coax/web/tool.sh coder/tui/lean-run.coax doctor --json
 #import "Basic";
-#load "../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "rh-index.coax";
 #load "gym.coax";
 #load "host.coax";

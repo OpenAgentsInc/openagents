@@ -29,18 +29,18 @@ NIP-84 highlights (9802).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads an `e`, `p` or `a` tag and checks its values (chapter 22) |
-| [nip52.coax](../../../coax/lib/nostr/nip52.coax) | `n52_date(s)` | An ISO date as a day number counted from 1970-01-01 |
-| [nip52.coax](../../../coax/lib/nostr/nip52.coax) | `n52_read(e)` | A date or time calendar event: title, start, end, time zones, `D` tags |
-| [nip52.coax](../../../coax/lib/nostr/nip52.coax) | `n52_calendar(e)` | A calendar and the events it lists |
-| [nip52.coax](../../../coax/lib/nostr/nip52.coax) | `n52_rsvp(e)` | An RSVP: the event it answers, the answer and `fb` |
-| [nip52.coax](../../../coax/lib/nostr/nip52.coax) | `n52_rsvp_tags(address, d, answer, fb, out)` | Writes an RSVP's tags |
-| [nip88.coax](../../../coax/lib/nostr/nip88.coax) | `n88_poll(e)` | A poll's options, type and end time |
-| [nip88.coax](../../../coax/lib/nostr/nip88.coax) | `n88_response(e)` | A response: the poll it names and the option ids it chooses |
-| [nip88.coax](../../../coax/lib/nostr/nip88.coax) | `n88_response_tags(poll, choices, out)` | Writes a response's tags |
-| [nip88.coax](../../../coax/lib/nostr/nip88.coax) | `n88_tally(poll, set)` | The poll's result over a set of events |
-| [nip84.coax](../../../coax/lib/nostr/nip84.coax) | `n84_read(e)` | A highlight's source, authors, mentions, context and comment |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads an `e`, `p` or `a` tag and checks its values (chapter 22) |
+| [nip52.coax](../../../vendor/coax/coax/lib/nostr/nip52.coax) | `n52_date(s)` | An ISO date as a day number counted from 1970-01-01 |
+| [nip52.coax](../../../vendor/coax/coax/lib/nostr/nip52.coax) | `n52_read(e)` | A date or time calendar event: title, start, end, time zones, `D` tags |
+| [nip52.coax](../../../vendor/coax/coax/lib/nostr/nip52.coax) | `n52_calendar(e)` | A calendar and the events it lists |
+| [nip52.coax](../../../vendor/coax/coax/lib/nostr/nip52.coax) | `n52_rsvp(e)` | An RSVP: the event it answers, the answer and `fb` |
+| [nip52.coax](../../../vendor/coax/coax/lib/nostr/nip52.coax) | `n52_rsvp_tags(address, d, answer, fb, out)` | Writes an RSVP's tags |
+| [nip88.coax](../../../vendor/coax/coax/lib/nostr/nip88.coax) | `n88_poll(e)` | A poll's options, type and end time |
+| [nip88.coax](../../../vendor/coax/coax/lib/nostr/nip88.coax) | `n88_response(e)` | A response: the poll it names and the option ids it chooses |
+| [nip88.coax](../../../vendor/coax/coax/lib/nostr/nip88.coax) | `n88_response_tags(poll, choices, out)` | Writes a response's tags |
+| [nip88.coax](../../../vendor/coax/coax/lib/nostr/nip88.coax) | `n88_tally(poll, set)` | The poll's result over a set of events |
+| [nip84.coax](../../../vendor/coax/coax/lib/nostr/nip84.coax) | `n84_read(e)` | A highlight's source, authors, mentions, context and comment |
 
 All three library files are new with this chapter. `nip88.coax` is an
 `#authority` file, because its tally decides which votes count. The other
@@ -62,7 +62,7 @@ The reader returns a record whose `start` and `end` are day numbers for a
 date event and seconds for a time event, so one comparison checks both
 kinds.
 
-<!-- source: coax/lib/nostr/nip52.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax record -->
 ```jai
 N52Date :: struct {ok:bool; day:int;}        // days since 1970-01-01
 // A calendar event, kind 31922 or 31923. start and end are day numbers for
@@ -105,7 +105,7 @@ starts each year on 1 March, so the leap day falls at the end of the year
 and the month lengths before it are fixed. Shifting the year by 400 keeps
 every number positive: 400 Gregorian years are exactly 146097 days.
 
-<!-- source: coax/lib/nostr/nip52.coax date -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax date -->
 ```jai
 n52_digits :: (s:string,from:int,to:int)->int {
   v:=0;
@@ -165,7 +165,7 @@ of them to be the start's day. A `p` tag names a participant. An `a` tag
 must point at a calendar (kind 31924): that is a request to be added to
 it.
 
-<!-- source: coax/lib/nostr/nip52.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax read -->
 ```jai
 // A calendar event of kind 31922 (dates) or 31923 (times).
 n52_read :: (e:NostrEvent)->N52Event {
@@ -250,7 +250,7 @@ The refusals and the tag index they report:
 A calendar (31924) has a `d`, a `title` and `a` tags that list calendar
 events. Each `a` tag must point at a kind 31922 or 31923 event.
 
-<!-- source: coax/lib/nostr/nip52.coax calendar -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax calendar -->
 ```jai
 // A calendar, kind 31924: its d, its title and the events it lists.
 n52_calendar :: (e:NostrEvent)->N52Calendar {
@@ -284,7 +284,7 @@ answers, and a `p` tag the event's author. `status` must be `accepted`,
 it must be omitted or ignored when the status is `declined`. This reader
 ignores it then, even when its value is not `free` or `busy`.
 
-<!-- source: coax/lib/nostr/nip52.coax rsvp -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax rsvp -->
 ```jai
 // An RSVP, kind 31925: the calendar event it answers, and the answer.
 n52_rsvp :: (e:NostrEvent)->N52Rsvp {
@@ -330,7 +330,7 @@ The writer produces an RSVP's tags. It refuses an address that is not a
 calendar event's and an answer or `fb` out of range. It leaves `fb` out for
 a declined answer, so a reader never has a value to ignore.
 
-<!-- source: coax/lib/nostr/nip52.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip52.coax write -->
 ```jai
 // The tags of an RSVP to the calendar event at address: its a, d, status
 // and, unless declined or fb is -1, fb. The bytes written, or -1 when the
@@ -357,7 +357,7 @@ would be ambiguous. A poll without `polltype` is singlechoice. `endsAt` is
 Unix seconds. `relay` tags name where to send responses; the reader counts
 them.
 
-<!-- source: coax/lib/nostr/nip88.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip88.coax record -->
 ```jai
 N88Option :: struct {id:N32Text; label:N32Text;}
 N88Poll :: struct {
@@ -385,7 +385,7 @@ N88Tally :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip88.coax poll -->
+<!-- source: vendor/coax/coax/lib/nostr/nip88.coax poll -->
 ```jai
 // A poll: its options in order, its type and its end time.
 n88_poll :: (e:NostrEvent)->N88Poll #effects(all) {
@@ -428,7 +428,7 @@ A response (1018) names the poll in its first `e` tag and lists option ids
 in `response` tags, in order. It needs both. The reader keeps every
 `response` value, valid or not: only the poll knows which ids are valid.
 
-<!-- source: coax/lib/nostr/nip88.coax response -->
+<!-- source: vendor/coax/coax/lib/nostr/nip88.coax response -->
 ```jai
 // A response: the poll its first e tag names and the option ids it chooses.
 n88_response :: (e:NostrEvent)->N88Response #effects(all) {
@@ -454,7 +454,7 @@ n88_response :: (e:NostrEvent)->N88Response #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip88.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip88.coax write -->
 ```jai
 // The tags of a response to the poll with this id choosing these option
 // ids, in order. The bytes written, or -1 for no choices, more than
@@ -495,7 +495,7 @@ The same event delivered twice counts once (`repeated`). A response that
 doesn't read is counted as `refused`; a response to another poll is passed
 over.
 
-<!-- source: coax/lib/nostr/nip88.coax tally -->
+<!-- source: vendor/coax/coax/lib/nostr/nip88.coax tally -->
 ```jai
 // Whether a response counts toward the poll: it reads, names the poll, and
 // is not after endsAt.
@@ -591,7 +591,7 @@ highlight, which has a `comment` tag, a `p` tag with role `mention` and an
 `r` tag marked `mention` belong to the comment, not to the highlighted
 work. The reader counts those as mentions.
 
-<!-- source: coax/lib/nostr/nip84.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip84.coax record -->
 ```jai
 N84Highlight :: struct {
   status:int=N84_EVENT; at:int=-1; tag_error:int;
@@ -607,7 +607,7 @@ N84Highlight :: struct {
 `n32_tag` decodes only a tag's first two values. A `p` tag's role is its
 fourth, so `n84_last` reads a tag's last value.
 
-<!-- source: coax/lib/nostr/nip84.coax last -->
+<!-- source: vendor/coax/coax/lib/nostr/nip84.coax last -->
 ```jai
 // The last value of the index'th tag, decoded, or empty when the tag is
 // missing, malformed or the value too long.
@@ -627,7 +627,7 @@ n84_last :: (e:NostrEvent,index:int)->N32Text {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip84.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip84.coax read -->
 ```jai
 // A highlight: its source, the authors it credits, its context and comment.
 n84_read :: (e:NostrEvent)->N84Highlight {
@@ -696,10 +696,10 @@ The refusals use unsigned events, because no signer here would write them.
 
 <!-- source: protocols/nostr/examples/calendars-polls.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip52.coax";
-#load "../../../coax/lib/nostr/nip88.coax";
-#load "../../../coax/lib/nostr/nip84.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip52.coax";
+#load "@coax/nostr/nip88.coax";
+#load "@coax/nostr/nip84.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 CALENDAR :: [14] string.["ok", "event", "kind", "bad tag", "missing", "bad date", "bad time", "end not after start", "bad time zone", "bad day", "not a calendar event", "unknown status", "unknown fb", "limit"];
@@ -907,7 +907,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/calendars-polls.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/calendars-polls.coax --run-steps 250000000
 ```
 
 It prints this transcript, which `protocols/nostr/fixtures/calendars-polls.out` holds
@@ -1119,13 +1119,13 @@ ties, rivals at exactly `endsAt`, repeated events, blank votes and ids that
 differ only in their first or last byte.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip52.coax
-coax/bin/coax test coax/lib/nostr/nip88.coax
-coax/bin/coax test coax/lib/nostr/nip84.coax
-coax/bin/coax test protocols/nostr/examples/checks/calendars-polls.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nip52.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip88.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip84.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip52.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip88.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip84.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/calendars-polls.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip52.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip88.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip84.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 211, 209 and 206 checks of the three
@@ -1157,4 +1157,4 @@ mutation run of the example were not run.
 - [NIP-52](../../../protocols/nostr/nips/official/52.md)
 - [NIP-88](../../../protocols/nostr/nips/official/88.md)
 - [NIP-84](../../../protocols/nostr/nips/official/84.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

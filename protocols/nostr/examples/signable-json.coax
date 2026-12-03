@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/adapters/json-admission.coax";
-#load "../../../coax/lib/nostr/jcs.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/adapters/json-admission.coax";
+#load "@coax/nostr/jcs.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

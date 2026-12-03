@@ -7,8 +7,8 @@
 #import "Basic";
 #load "run.coax";
 #load "../gateway/plan.coax";
-#load "../../coax/lib/gateway/vertex.coax";
-#load "../../coax/lib/gateway/openrouter.coax";
+#load "@coax/gateway/vertex.coax";
+#load "@coax/gateway/openrouter.coax";
 
 // Runs the loop to its end through the plan, tools in cwd; the model calls made.
 live_task :: (l: [] McLoop, p: [] GwPlan, bench: [] GwBench, cwd: string, tb: [] McToolBuffers) -> int {

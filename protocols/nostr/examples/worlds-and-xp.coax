@@ -4,8 +4,8 @@
 // quest's awards, one revoked, folded into a ledger. Keys are the x-only
 // public keys of the scalars 1, 2, 4 and 7: TEST ONLY. Every event text and
 // id comes from coax/tests/nostr/xp_mv_vectors.py.
-#load "../../../coax/lib/nostr/nipmv.coax";
-#load "../../../coax/lib/nostr/xp_ledger.coax";
+#load "@coax/nostr/nipmv.coax";
+#load "@coax/nostr/xp_ledger.coax";
 #import "Basic";
 
 MV_WORDS :: [24]string.["admitted","another kind","tags","address","not this world","malformed","version",

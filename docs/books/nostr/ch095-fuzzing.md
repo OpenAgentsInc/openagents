@@ -29,12 +29,12 @@ counts as a finding, and turns each finding into a short regression input.
 | --- | --- |
 | [protocols/nostr/examples/fuzzing.coax](../../../protocols/nostr/examples/fuzzing.coax) | The generator, the mutator, one target per reader, the toy reader with two planted bugs, the guided fuzzer and the shrinker |
 | [protocols/nostr/examples/checks/fuzzing.coax](../../../protocols/nostr/examples/checks/fuzzing.coax) | Checks against Python integers and hand-derived values |
-| [coax/lib/nostr/json.coax](../../../coax/lib/nostr/json.coax) | The JSON reader (chapter 17) |
+| [vendor/coax/coax/lib/nostr/json.coax](../../../vendor/coax/coax/lib/nostr/json.coax) | The JSON reader (chapter 17) |
 | [protocols/nostr/relay/filter_read.coax](../../../protocols/nostr/relay/filter_read.coax) | The filter reader (chapter 23) |
-| [coax/lib/nostr/event.coax](../../../coax/lib/nostr/event.coax) | The event reader (chapter 21) |
-| [coax/lib/net/ws.coax](../../../coax/lib/net/ws.coax) | The frame reader (chapter 26) |
-| [coax/lib/nostr/nip19-core.coax](../../../coax/lib/nostr/nip19-core.coax) | NIP-19 TLV encoding and decoding (chapter 16) |
-| [coax/lib/nostr/nip44.coax](../../../coax/lib/nostr/nip44.coax) | NIP-44 decryption (chapter 20) |
+| [vendor/coax/coax/lib/nostr/event.coax](../../../vendor/coax/coax/lib/nostr/event.coax) | The event reader (chapter 21) |
+| [vendor/coax/coax/lib/net/ws.coax](../../../vendor/coax/coax/lib/net/ws.coax) | The frame reader (chapter 26) |
+| [vendor/coax/coax/lib/nostr/nip19-core.coax](../../../vendor/coax/coax/lib/nostr/nip19-core.coax) | NIP-19 TLV encoding and decoding (chapter 16) |
+| [vendor/coax/coax/lib/nostr/nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | NIP-44 decryption (chapter 20) |
 | [protocols/nostr/coax-nostr/fuzz/](../../../protocols/nostr/coax-nostr/fuzz/README.md) | The secp256k1 differential harness, whose records this chapter cites |
 
 The fuzzer is in the example, not in the library. No library code changed
@@ -768,7 +768,7 @@ under AddressSanitizer and UndefinedBehaviorSanitizer on 2026-11-01
 (x86_64, GCC 15.2, `coax0 0.46.0`):
 
 ```shell
-coax/bin/coax c protocols/nostr/examples/fuzzing.coax > /tmp/fuzz.c
+vendor/coax/coax/bin/coax c protocols/nostr/examples/fuzzing.coax > /tmp/fuzz.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/fuzz.c -o /tmp/fuzz-asan -lm
 /tmp/fuzz-asan
@@ -784,7 +784,7 @@ These records exist in the repository. None was rerun for this chapter.
 
 - Chapter 26's example reads 20,000 fuzzed frame streams on every run of
   the book's checks, with 0 reads past the buffer.
-- [schnorr-hour-2026-10-28.json](../../../coax/tests/nostr/data/schnorr-hour-2026-10-28.json):
+- [schnorr-hour-2026-10-28.json](../../../vendor/coax/coax/tests/nostr/data/schnorr-hour-2026-10-28.json):
   a one-hour run of BIP-340 verification on 2026-10-29 from 01:48 to 02:48
   UTC, seed 202610290340, 1,743,107 generated cases (102,536 of them Nostr
   events), 0 failures. It covers verification correctness, not signing or
@@ -847,5 +847,5 @@ library parser needs a clang build of the emitted C with
   minimization.
 - [NIP-19](../../../protocols/nostr/nips/official/19.md) for the `nprofile` seed and
   [NIP-44](../../../protocols/nostr/nips/official/44.md) for the payload seed; the vectors are
-  pinned in [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+  pinned in [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

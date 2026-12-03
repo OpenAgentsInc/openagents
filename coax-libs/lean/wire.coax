@@ -11,7 +11,7 @@
 //   - rh-note.v1           persistent user/agent study note attached to an RH module/declaration
 //
 //   coax/bin/coax test coax-libs/lean/wire.coax --library
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 LW_SCHEMA_DOCTOR :: "lean-doctor.v1";
 LW_SCHEMA_VERIFY :: "lean-verify.v1";

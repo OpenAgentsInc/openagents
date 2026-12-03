@@ -31,15 +31,15 @@ Part V, A relay. Result: NIP-77's `NEG-OPEN`, `NEG-MSG`, `NEG-CLOSE` and
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip77.coax](../../../coax/lib/nostr/nip77.coax) | `neg_put_varint`, `neg_get_varint` | Varints |
+| [nip77.coax](../../../vendor/coax/coax/lib/nostr/nip77.coax) | `neg_put_varint`, `neg_get_varint` | Varints |
 | | `neg_put_bound`, `neg_get_bound`, `neg_between` | Bounds, and the shortest bound between two neighbouring items |
 | | `neg_add`, `neg_fingerprint` | The 256-bit sum and the fingerprint of a range |
 | | `neg_sort`, `neg_lower`, `neg_init` | Sorting items, finding a bound, and one side's state |
 | | `neg_initiate`, `neg_split` | The client's first message, and a range split into buckets |
 | | `neg_reconcile`, `neg_compare`, `neg_text` | One round for either side, the client's reading of an IdList, and what each refusal means |
 | | `n77_read`, `n77_write_open`, `n77_write_msg`, `n77_write_close`, `n77_write_err` | The NIP-77 frames |
-| [nip77_fixtures.coax](../../../coax/tests/nostr/nip77_fixtures.coax) | | Items, whole syncs and the Python transcription's values, for the library's checks |
-| [negentropy_ref.py](../../../coax/tests/nostr/negentropy_ref.py) | | A Python transcription of the protocol, the independent check |
+| [nip77_fixtures.coax](../../../vendor/coax/coax/tests/nostr/nip77_fixtures.coax) | | Items, whole syncs and the Python transcription's values, for the library's checks |
+| [negentropy_ref.py](../../../vendor/coax/coax/tests/nostr/negentropy_ref.py) | | A Python transcription of the protocol, the independent check |
 
 `nip77.coax` is new. It loads only `json.coax`, `hex.coax` and Bitcoin chapter 4's
 SHA-256, so it carries none of the relay's code. It decides neither money
@@ -48,7 +48,7 @@ and `coax mutate --root-only` on it kills 751 of 751 mutants.
 
 The protocol's types and error codes:
 
-<!-- source: coax/lib/nostr/nip77.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax codes -->
 ```jai
 NEG_V1 :: 0x61;
 NEG_SKIP :: 0; NEG_FINGERPRINT :: 1; NEG_IDLIST :: 2;
@@ -102,7 +102,7 @@ ascending order, so one message walks the items once. `neg_init` refuses
 items that are not strictly ascending (a duplicate included) and
 timestamps outside `0` to `2^63 - 2`.
 
-<!-- source: coax/lib/nostr/nip77.coax items -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax items -->
 ```jai
 neg_less :: (a: NegItem, b: NegItem) -> bool {
   if a.created < b.created { return true; }
@@ -169,7 +169,7 @@ The example prints the same bytes. `neg_get_varint` refuses a value of
 2^63 − 1 or more (`NEG_VARINT`), since this file keeps 2^63 − 1 for
 infinity. Nostr timestamps are far below that.
 
-<!-- source: coax/lib/nostr/nip77.coax varint -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax varint -->
 ```jai
 neg_put_byte :: (w: [] NegOut, b: int) {
   if w[0].n >= w[0].buf.count { w[0].full = true; return; }
@@ -217,7 +217,7 @@ The protocol's infinity is the timestamp 2^64 − 1. This file uses ints, so
 it is refused (`NEG_BOUND`). After an infinite bound, every later bound in
 the message reads as infinity, as the reference implementation reads it.
 
-<!-- source: coax/lib/nostr/nip77.coax bound -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax bound -->
 ```jai
 // A bound: 0 for infinity, else 1 + the step from the last timestamp
 // written; then the prefix's length and bytes.
@@ -282,7 +282,7 @@ with count 2 the fingerprint is `58cc2f44d3a27866874701fbad573da9`. The
 empty range's fingerprint is that of 32 zero bytes and `00`:
 `7f9c9e31ac8256ca2f258583df262dbc`. The checks hold all three values.
 
-<!-- source: coax/lib/nostr/nip77.coax fingerprint -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax fingerprint -->
 ```jai
 // sum += id, both 32-byte little-endian integers, mod 2^256.
 neg_add :: (sum: [] u8, id: [32] u8) {
@@ -313,7 +313,7 @@ nearly equal size, each sent as its fingerprint and the bound that ends it.
 NIP-77 doesn't fix these numbers; they are the reference implementation's
 (hoytech/negentropy).
 
-<!-- source: coax/lib/nostr/nip77.coax split -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax split -->
 ```jai
 // Items [lo, hi) up to bound ub: an IdList under 32 items, otherwise 16
 // buckets, each with its fingerprint and the bound that ends it.
@@ -365,7 +365,7 @@ trailing run is left out: the implied `Skip` to infinity covers it. A
 client whose answer would be the version byte alone is done, and
 `neg_reconcile` returns 0.
 
-<!-- source: coax/lib/nostr/nip77.coax reconcile -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax reconcile -->
 ```jai
 // Answers one message into out: its length; 0 when the client is done; -1
 // with n.error set on a refusal. The client collects have and need.
@@ -449,7 +449,7 @@ The client reads the server's `IdList` with `neg_compare`. Its own IDs in
 the range that the list lacks are `have`; the list's IDs it lacks are
 `need`. An ID listed twice is recorded once.
 
-<!-- source: coax/lib/nostr/nip77.coax idlist -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax idlist -->
 ```jai
 // The client's reading of the server's IdList for items [lo, hi): ours not
 // in theirs are have, theirs not in ours are need (each once).
@@ -526,7 +526,7 @@ subscription ID has 1 to 64 characters, as in `REQ`. The filter of a
 element, the relay's record limit. Hex must be plain digits, so a string
 with escapes is refused (`N77_HEX`); either case is accepted.
 
-<!-- source: coax/lib/nostr/nip77.coax frames -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax frames -->
 ```jai
 N77_OPEN :: 1; N77_MSG :: 2; N77_CLOSE :: 3; N77_ERR :: 4;
 // What n77_read refuses.
@@ -545,7 +545,7 @@ N77Frame :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip77.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax read -->
 ```jai
 // One NEG-* frame. max is the largest binary message this side accepts.
 n77_read :: (text: string, msg: [] u8, max: int) -> N77Frame {
@@ -587,7 +587,7 @@ n77_read :: (text: string, msg: [] u8, max: int) -> N77Frame {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip77.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip77.coax write -->
 ```jai
 n77_head :: (out: [] u8, verb: string, sub: string) -> int {
   n := json_raw(out, 0, "[\""); n = json_raw(out, n, verb); n = json_raw(out, n, "\",");
@@ -625,9 +625,9 @@ strings. Each side selects its items with the sync's filter through
 
 <!-- source: protocols/nostr/examples/negentropy-sync.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip77.coax";
+#load "@coax/nostr/nip77.coax";
 #load "../relay/store_index.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The relays' clock for the whole run: 2026-11-01T00:00:00Z.
@@ -990,7 +990,7 @@ limit, here a relay that takes messages of at most 4 bytes.
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/negentropy-sync.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/negentropy-sync.coax --run-steps 250000000
 ```
 
 The output:
@@ -1113,8 +1113,8 @@ refusals: NIP-77 frames (a relay that takes messages of at most 4 bytes for the 
 - the NIP-77 frames written and read back, and their refusals.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip77.coax
-coax/bin/coax mutate coax/lib/nostr/nip77.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip77.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip77.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 78 checks, including the loaded files' own, in about 6 seconds. Root-only mutation killed 751 of 751 mutants in about 2 minutes on 28 cores. The first run's survivors were rewritten or checked: comparisons that could not tell `<` from `<=` (rewritten), a binary search whose midpoint did not matter (a linear walk now), a timestamp restored before an infinite bound that ignores it (removed), and paths no check reached (the cut after a skip, the empty server range, exact fits), which now have checks.
@@ -1126,7 +1126,7 @@ The checks are in
 which loads the example, so running the example doesn't run them. No
 published Negentropy test vectors are pinned in this repository, and NIP-77
 gives none. The independent check is
-[negentropy_ref.py](../../../coax/tests/nostr/negentropy_ref.py), a Python
+[negentropy_ref.py](../../../vendor/coax/coax/tests/nostr/negentropy_ref.py), a Python
 transcription of NIP-77's appendix and of the reference implementation's
 choices, written for this chapter from `js/Negentropy.js` (read, not run)
 with the cut fixed as above. It shares no code with `nip77.coax`. For six
@@ -1218,8 +1218,8 @@ Run :: struct { a: [1200] NegItem; b: [1200] NegItem; have: [600] NegId; need: [
 ```
 
 ```shell
-python3 -I coax/tests/nostr/negentropy_ref.py
-coax/bin/coax test protocols/nostr/examples/checks/negentropy-sync.coax --run-steps 250000000
+python3 -I vendor/coax/coax/tests/nostr/negentropy_ref.py
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/negentropy-sync.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 477 checks, including the loaded files' own, in about 33 seconds, and the Python script ran in under a second. Root-only mutation of the checks file killed 58 of 58 mutants. Mutation of the example's own `main` was not run; its output is pinned by the fixture.
@@ -1289,4 +1289,4 @@ record limit and the idle timeout, which `relay_route.coax`'s and
   technique NIP-77 cites.
 - [hoytech/negentropy](https://github.com/hoytech/negentropy), the
   reference implementation, `js/Negentropy.js` as read on 2026-11-01.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

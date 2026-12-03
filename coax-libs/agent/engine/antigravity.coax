@@ -24,7 +24,7 @@
 // and commands are asked; a resumed session in another mode is set back.
 
 #load "cursor.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
 AGY_INSTALL :: "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 AGY_MISSING :: "The Antigravity CLI (agy) was not found. Install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash";

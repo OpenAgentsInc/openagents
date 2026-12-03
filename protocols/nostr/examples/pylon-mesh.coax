@@ -1,10 +1,10 @@
 // book:begin example
-#load "../../../psionic/lib/pylon/host.coax";
-#load "../../../psionic/lib/pylon/queue.coax";
-#load "../../../psionic/lib/mesh/opening.coax";
-#load "../../../coax/lib/nostr/nip42-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "@psionic/pylon/host.coax";
+#load "@psionic/pylon/queue.coax";
+#load "@psionic/mesh/opening.coax";
+#load "@coax/nostr/nip42-event.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
 #import "Basic";
 
 // The clock is fixed at the time of decision.coax's fixtures

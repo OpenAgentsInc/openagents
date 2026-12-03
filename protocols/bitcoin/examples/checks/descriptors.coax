@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/descriptors.coax
 #load "../descriptors.coax";
-#load "../../../../coax/tests/bitcoin/descriptor_vectors.coax";
+#load "../../../../vendor/coax/coax/tests/bitcoin/descriptor_vectors.coax";
 
 // book:begin check
 // One script of a descriptor, as hex, or the refusal code.

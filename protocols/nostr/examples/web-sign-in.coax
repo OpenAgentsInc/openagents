@@ -7,12 +7,12 @@
 // Postgres (challenges, used event IDs, keys, sessions, device requests) is
 // written here in memory, with a fixed clock and fixed tokens.
 // book:begin client
-#load "../../../coax/lib/nostr/nip06.coax";
-#load "../../../coax/lib/nostr/nip98_sign.coax";
+#load "@coax/nostr/nip06.coax";
+#load "@coax/nostr/nip98_sign.coax";
 #load "../../../coax-libs/cloud/nip98.coax";
 #load "../../../coax-libs/cloud/auth-policy.coax";
 #load "../../../coax-libs/cloud/agent-policy.coax";
-#load "../../../coax/lib/nostr/account_rules.coax";
+#load "@coax/nostr/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";

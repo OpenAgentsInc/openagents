@@ -9,7 +9,7 @@
 // spent and the clock.
 #authority;
 
-#load "../../coax/lib/gateway/card.coax";
+#load "@coax/gateway/card.coax";
 
 // Verdicts.
 RLM_OK :: 0;

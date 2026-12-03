@@ -24,13 +24,13 @@ spend or an event relies on it.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `schnorr_verify_vartime(message, public_key, signature)` | the reference verifier, for messages of 0 to 1,048,576 bytes |
+| [schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `schnorr_verify_vartime(message, public_key, signature)` | the reference verifier, for messages of 0 to 1,048,576 bytes |
 | | `nostr_verify_vartime(event_id, public_key, signature)` | the same, for exactly 32 bytes of event ID |
 | | `sv_prepare_vartime` | checks lengths, `r`, `s` and the key, and hashes `e` |
 | | `sv_prepared_matches_vartime` | computes `R` and makes the final comparison |
-| [schnorr_fast.coax](../../../coax/lib/crypto/schnorr_fast.coax) | `schnorr_fast_verify_vartime`, `nostr_fast_verify_vartime` | the names Nostr's code calls; since 2026-11-13 they run the same fast path as `schnorr_verify_vartime` |
+| [schnorr_fast.coax](../../../vendor/coax/coax/lib/crypto/schnorr_fast.coax) | `schnorr_fast_verify_vartime`, `nostr_fast_verify_vartime` | the names Nostr's code calls; since 2026-11-13 they run the same fast path as `schnorr_verify_vartime` |
 | | `sfv_verify_vartime` | the earlier verifier on eight 32-bit limbs, kept as a second reference |
-| [schnorr_admission.coax](../../../coax/lib/crypto/schnorr_admission.coax) | `sig_admit` | the host-memory admission for a C caller's signing views |
+| [schnorr_admission.coax](../../../vendor/coax/coax/lib/crypto/schnorr_admission.coax) | `sig_admit` | the host-memory admission for a C caller's signing views |
 
 All inputs are raw bytes. The public key is 32 bytes of x coordinate, the
 signature is 64 bytes, `r` then `s`. Decoding the hex of an event is the
@@ -126,7 +126,7 @@ with the code's.
 
 ### The 19 vectors
 
-[test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv)
+[test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv)
 has 19 rows. Rows 0 to 4 and 15 to 18 are valid, rows 15 to 18 with messages
 of 0, 1, 17 and 100 bytes. Each failing row targets one step:
 
@@ -177,9 +177,9 @@ listing.
 
 <!-- source: protocols/bitcoin/examples/schnorr-verify.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/crypto/schnorr_fast.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/crypto/schnorr_fast.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -311,7 +311,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/schnorr-verify.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/schnorr-verify.coax
 ```
 
 The output shows the values worked out by hand: `P.y`, the tag hash, `e`
@@ -485,8 +485,8 @@ both :: (m: [] u8, key: [] u8, sig: [] u8, want: bool) {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-verify.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-verify.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-verify.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-verify.coax --root-only
 ```
 
 `coax test` runs 177 checks, including the loaded files' own checks and
@@ -498,8 +498,8 @@ the example's own procedures were not mutated for this chapter.
 
 ### The library's own checks
 
-[schnorr_checks.coax](../../../coax/tests/nostr/schnorr_checks.coax) and
-[schnorr_fixtures.coax](../../../coax/tests/nostr/schnorr_fixtures.coax) check
+[schnorr_checks.coax](../../../vendor/coax/coax/tests/nostr/schnorr_checks.coax) and
+[schnorr_fixtures.coax](../../../vendor/coax/coax/tests/nostr/schnorr_fixtures.coax) check
 the lengths, the challenge's refusals, the comparison's handling of
 infinity, parity and `x`, and the preparation of all 19 rows against
 independently computed `s`, `-e`, `r` and `P`. `schnorr.coax` and
@@ -509,13 +509,13 @@ of 2,535 for the fast path on 2026-10-29.
 
 ### libsecp256k1 and long runs
 
-[schnorr.py](../../../coax/tests/nostr/schnorr.py) and
-[schnorr_fast.py](../../../coax/tests/nostr/schnorr_fast.py) compile both paths
+[schnorr.py](../../../vendor/coax/coax/tests/nostr/schnorr.py) and
+[schnorr_fast.py](../../../vendor/coax/coax/tests/nostr/schnorr_fast.py) compile both paths
 to native C and wasm and compare them with libsecp256k1 `v0.8.0` and an
 independent Python affine reference: every vector, seeded valid and changed
 signatures, `r` and `s` at their bounds, messages at and over the limit,
 and inputs that must stay unchanged. The fast path's differential covers
-790 cases per build. [schnorr_hour.py](../../../coax/tests/nostr/schnorr_hour.py)
+790 cases per build. [schnorr_hour.py](../../../vendor/coax/coax/tests/nostr/schnorr_hour.py)
 ran the reference path for one hour on 2026-10-28: 1,743,107 cases per
 native profile and 102,536 Nostr cases, with no mismatch. `schnorr.py` and
 `schnorr_fast.py` were rerun against libsecp256k1 on 2026-11-01, with no
@@ -550,8 +550,8 @@ and [2026-10-29-schnorr-fast.md](../../verification/2026-10-29-schnorr-fast.md).
 
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its pinned
-  [test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [NIP-01](../../../protocols/nostr/nips/official/01.md), which requires the `sig` to be a
   BIP-340 signature of the event ID.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release

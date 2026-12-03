@@ -4,9 +4,9 @@
 
 Codex is OpenAI's coding agent. Its core, terminal UI, sandbox helpers and
 servers are a Rust workspace in `codex-rs/`, licensed Apache-2.0
-(`LICENSE`). Coder already drives it: the client in `coax/lib/codex/`
+(`LICENSE`). Coder already drives it: the client in `vendor/coax/coax/lib/codex/`
 speaks `codex app-server` over JSON-RPC and tracks codex-cli 0.163.0
-([PARITY.md](../../../coax/lib/codex/PARITY.md)), and the Coder TUI runs
+([PARITY.md](../../../vendor/coax/coax/lib/codex/PARITY.md)), and the Coder TUI runs
 it as the `codex` engine (`coder/tui/codex.coax`).
 
 The source was cloned read only into `projects/repos/codex` at `a098129`
@@ -167,7 +167,7 @@ directory, concatenates them in that order, and does not walk past the root
 - **Refuse when a kind of prompt is off.** `granular` rejects instead of
   showing a prompt that nobody will answer. Coder's TUI client already
   declines unanswered approvals rather than allowing them
-  ([PARITY.md](../../../coax/lib/codex/PARITY.md), "The wire").
+  ([PARITY.md](../../../vendor/coax/coax/lib/codex/PARITY.md), "The wire").
 - **Items with a lifecycle** ([chapter 2](ch002-model-visible-means-logged.md)).
   Started, deltas, completed: Coder's log records the started and completed
   events and keeps deltas out of the durable log, so a replay is short and
@@ -212,7 +212,7 @@ directory, concatenates them in that order, and does not walk past the root
   ceiling; the real-process checks remain to be written.
 - Recorded sessions replayed byte for byte: [chapter 11](ch011-drive-codex.md)
   runs Coder's client against two scrubbed 0.163.0 recordings
-  (`coax/lib/codex/fixtures/`). A new recording at a release built
+  (`vendor/coax/coax/lib/codex/fixtures/`). A new recording at a release built
   from this revision is the check that the client still holds.
 - A structured edit format against edits through commands:
   [chapter 21](ch021-measure-the-harness.md).
@@ -243,6 +243,6 @@ Apache-2.0 (`LICENSE`, `NOTICE`). Coder ports designs and copies no code.
 - [codex-rs/exec/src/cli.rs](https://github.com/openai/codex/blob/a09812981de703f18f38015cd5d500ab373f616c/codex-rs/exec/src/cli.rs)
 - [codex-rs/exec/src/exec_events.rs](https://github.com/openai/codex/blob/a09812981de703f18f38015cd5d500ab373f616c/codex-rs/exec/src/exec_events.rs)
 - [sdk/typescript/README.md](https://github.com/openai/codex/blob/a09812981de703f18f38015cd5d500ab373f616c/sdk/typescript/README.md)
-- Coder's client: [PARITY.md](../../../coax/lib/codex/PARITY.md); the TUI
+- Coder's client: [PARITY.md](../../../vendor/coax/coax/lib/codex/PARITY.md); the TUI
   engine in `coder/tui/codex.coax`.
 - [Chapter plan](PLAN.md), Part VII.

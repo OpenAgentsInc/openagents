@@ -4,8 +4,8 @@
 // the worker key 3, the reviewer key 4; key 7 belongs to none of them. Keys
 // are the x-only public keys of those scalars: TEST ONLY. The CJ events were
 // signed and encrypted by coax/tests/nostr/cj_result_vectors.py.
-#load "../../../coax/lib/nostr/cj/result.coax";
-#load "../../../coax/lib/nostr/mkt/order.coax";
+#load "@coax/nostr/cj/result.coax";
+#load "@coax/nostr/mkt/order.coax";
 #import "Basic";
 
 T0 :: 1790000000;

@@ -4,8 +4,8 @@
 // live RS256 JWKS verification (jwt.coax), transient 503 refresh preservation, Events API
 // cursor polling, and user lifecycle (external_id round-trip + delete).
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/net/jwt.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/net/jwt.coax";
 #load "../seal.coax";
 #load "../webhook.coax";
 #load "../flow.coax";

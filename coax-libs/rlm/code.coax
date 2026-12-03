@@ -28,8 +28,8 @@
 
 #load "live.coax";
 #load "../microcoder/tools.coax";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/json/json.coax";
 #load "../agent/intel/compiler.coax";
 #load "../agent/workmem/git.coax";
 

@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip90.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip90.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 E90 :: [25] string.["ok", "event", "kind", "bad input", "bad param", "bad bid", "bad tag", "bad encrypted request",

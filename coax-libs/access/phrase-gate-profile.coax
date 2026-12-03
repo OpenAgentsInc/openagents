@@ -1,9 +1,9 @@
 // Experimental reviewed v2 framing and selected DNS-only URL profile.
 // No effects, legacy rewrite, signing authority or production format switch.
-#load "../../coax/lib/encoding/json.coax";
-#load "../../coax/lib/crypto/sha256.coax";
-#load "../../coax/lib/net/uri.coax";
-#load "../../coax/tests/nostr/phrase_gate_vectors.coax";
+#load "@coax/encoding/json.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/net/uri.coax";
+#load "../../vendor/coax/coax/tests/nostr/phrase_gate_vectors.coax";
 #authority;
 PG_OK :: cast(u32)0;PG_LIMIT :: cast(u32)1;PG_PHRASE :: cast(u32)2;PG_FORMAT :: cast(u32)3;
 PG_CONTEXT :: cast(u32)4;PG_POINTER :: cast(u32)5;PG_CAPACITY :: cast(u32)6;PG_ALIAS :: cast(u32)7;

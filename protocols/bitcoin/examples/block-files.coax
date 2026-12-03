@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/blockfiles.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/blockfiles.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // The serialized regtest genesis, also captured from Core in

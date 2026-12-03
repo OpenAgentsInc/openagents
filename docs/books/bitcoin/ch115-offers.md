@@ -52,7 +52,7 @@ builds the reader, the writer and the checks for all four.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [offers.coax](../../../coax/lib/lightning/offers.coax) | `offer_decode_vartime(text, b)` | reads and checks any of the four kinds |
+| [offers.coax](../../../vendor/coax/coax/lib/lightning/offers.coax) | `offer_decode_vartime(text, b)` | reads and checks any of the four kinds |
 | | `offer_text_decode_vartime`, `offer_text_encode_vartime` | the text without a checksum, with `+` joins |
 | | `ofr_stream_vartime(b)`, `ofr_record_vartime(kind, type, value)` | the stream's framing, ranges, odd rule and formats |
 | | `ofr_paths_vartime(v, which)`, `ofr_payinfo_vartime(v)` | blinded paths and their payinfo |
@@ -61,9 +61,9 @@ builds the reader, the writer and the checks for all four.
 | | `offer_begin`, `offer_put_vartime`, `offer_sign_vartime`, `offer_write_vartime` | the writer |
 | | `offer_request_vartime`, `offer_invoice_vartime`, `offer_proof_vartime` | a request for an offer, an invoice for a request, a payer proof |
 | | `offer_matches_vartime`, `offer_invoice_expired_vartime` | the payer's checks of an invoice |
-| [bolt1.coax](../../../coax/lib/lightning/bolt1.coax) | `tlv_next_vartime`, `bigsize_*`, `tu_*`, `ln_feature_refuse_vartime` | TLVs, BigSize, truncated numbers and the odd rule (chapter 104) |
-| [schnorr_sign.coax](../../../coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step`, `schnorr_fast_verify_vartime` | BIP-340 signing and verifying (chapters 23 and 24) |
-| [onion.coax](../../../coax/lib/lightning/onion.coax) | `onion_blind_hop`, `onion_blinded_secret` | a blinded path, and a hop's key on it (chapter 111) |
+| [bolt1.coax](../../../vendor/coax/coax/lib/lightning/bolt1.coax) | `tlv_next_vartime`, `bigsize_*`, `tu_*`, `ln_feature_refuse_vartime` | TLVs, BigSize, truncated numbers and the odd rule (chapter 104) |
+| [schnorr_sign.coax](../../../vendor/coax/coax/lib/crypto/schnorr_sign.coax) | `schnorr_sign_step`, `schnorr_fast_verify_vartime` | BIP-340 signing and verifying (chapters 23 and 24) |
+| [onion.coax](../../../vendor/coax/coax/lib/lightning/onion.coax) | `onion_blind_hop`, `onion_blinded_secret` | a blinded path, and a hop's key on it (chapter 111) |
 
 An offer is meant to be public, and a request or invoice is shown to the
 other side, so the readers branch on their bytes and end in `_vartime`.
@@ -72,7 +72,7 @@ straight to chapter 24's constant-time signer.
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/offers.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax codes -->
 ```jai
 OFR_OK :: 0;
 OFR_BAD_TEXT :: 1;       // mixed case, a stray '+' or character, no '1', or more than 4 bits of padding
@@ -119,7 +119,7 @@ field, so the ranges cannot overlap: an invoice can hold an offer's,
 a request's and its own fields side by side, and a reader can tell
 which is which by its number.
 
-<!-- source: coax/lib/lightning/offers.coax types -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax types -->
 ```jai
 // The fields. An offer has types 1 to 79; a request copies them and adds
 // 0 and 80 to 159; an invoice copies those and adds 160 to 239. Each
@@ -149,7 +149,7 @@ its bytes are. The rules ask "is this field there?" and "what number does
 it hold?", and the Merkle tree needs each record whole, type and length
 included.
 
-<!-- source: coax/lib/lightning/offers.coax bolt12 -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax bolt12 -->
 ```jai
 // A stream as read: the bytes, and each record's type and where its
 // bytes are. at is where the record starts; its value is
@@ -196,7 +196,7 @@ Long text may be split with `+`, and whitespace may follow the `+`, so
 an offer can be broken over lines or posts. The `+` must sit between two
 characters of the text.
 
-<!-- source: coax/lib/lightning/offers.coax text -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax text -->
 ```jai
 // The text is the prefix, '1', then the stream's bits five at a time in
 // Bech32's characters, with no checksum: a QR code has its own, and a
@@ -277,7 +277,7 @@ blinded node ID with its encrypted data. An invoice gives a
 `blinded_payinfo` for each path: the fees and CLTV delta of the whole
 path, so a payer can route to it without learning the hops.
 
-<!-- source: coax/lib/lightning/offers.coax paths -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax paths -->
 ```jai
 // BOLT 4's blinded paths, one after another: first_node_id (a 33-byte
 // key, or 0 or 1 and an 8-byte short channel ID), first_path_key, then
@@ -343,7 +343,7 @@ minimal numbers, minimal feature bitmaps, points on the curve, blinded
 paths that parse, and so on. The reader frames the whole stream first,
 so a stream cut short reports that before any record's format.
 
-<!-- source: coax/lib/lightning/offers.coax record -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax record -->
 ```jai
 // The ranges of types each kind of stream allows, and the types it knows.
 ofr_in_range :: (kind: int, t: u64) -> bool #effects(all) {
@@ -462,7 +462,7 @@ neighbors, then neighbors of neighbors, and a branch without a neighbor
 waits for the next level. The root then joins the first 2^k branches,
 the largest power of two below the count, with the rest.
 
-<!-- source: coax/lib/lightning/offers.coax merkle -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax merkle -->
 ```jai
 // H(tag, msg) is BIP-340's tagged hash: SHA256(SHA256(tag) ||
 // SHA256(tag) || msg). Each field outside the signature range is a leaf
@@ -570,7 +570,7 @@ of the path can compute that key, from its own secret and the path key
 (chapter 111's `onion_blinded_secret`), so the payer still knows the
 invoice came from the offer's issuer.
 
-<!-- source: coax/lib/lightning/offers.coax offer -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax offer -->
 ```jai
 // An offer: an amount needs a description and must be above zero, a
 // currency needs an amount, and a payer must have somewhere to send a
@@ -593,7 +593,7 @@ request, so requests cannot be linked. A request without an offer is an
 offer to send money, as a refund or an ATM would make: it names its own
 amount and must not carry the fields only an offer has.
 
-<!-- source: coax/lib/lightning/offers.coax request -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax request -->
 ```jai
 // An invoice request: invreq_metadata, invreq_payer_id and a signature by
 // that key. Answering an offer, it keeps the offer's quantity rule and
@@ -638,7 +638,7 @@ that the invoice answers its request: every field of the request's
 ranges must be the same, with nothing added. A seller that changed the
 description or the quantity would be caught there.
 
-<!-- source: coax/lib/lightning/offers.coax invoice -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax invoice -->
 ```jai
 // An invoice: an amount, a creation time, a payment hash and a node ID,
 // blinded paths with one payinfo each and at least one a payer can use,
@@ -689,7 +689,7 @@ offer_matches_vartime :: (request: [] Bolt12, invoice: [] Bolt12) -> bool #effec
 `offer_decode_vartime` reads the text, frames and checks the stream, then
 applies the rules of its kind.
 
-<!-- source: coax/lib/lightning/offers.coax decode -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax decode -->
 ```jai
 // Reads text into b[0]: the text, the stream, then the kind's rules.
 // Returns OFR_OK or the first refusal.
@@ -717,7 +717,7 @@ stream must be. Signing builds the stream, takes its Merkle root and puts
 the signature as one more record. BIP-340 with zero auxiliary randomness
 gives the same signature every time, which is what BOLT 12's vectors use.
 
-<!-- source: coax/lib/lightning/offers.coax writer -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax writer -->
 ```jai
 // A stream being written. Records may be put in any order; the writer
 // keeps them sorted by type and refuses a type twice.
@@ -787,7 +787,7 @@ offer_public :: (key: [] u8) -> [33] u8 #effects(all) {
 
 The payer's and the seller's steps:
 
-<!-- source: coax/lib/lightning/offers.coax flow -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax flow -->
 ```jai
 // A payer's request for an offer: every field of the offer, then
 // invreq_metadata, invreq_payer_id, and the amount and quantity when the
@@ -848,7 +848,7 @@ hidden subtree next to a kept one, it gives that subtree's hash
 `invreq_metadata` is always hidden: it seeds every nonce, and showing it
 would let anyone guess the hidden fields.
 
-<!-- source: coax/lib/lightning/offers.coax proof -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax proof -->
 ```jai
 // A payer proof keeps some fields of a paid invoice and hides the rest.
 // It carries the invoice's signature, the preimage, a nonce leaf for each
@@ -971,7 +971,7 @@ ofr_check_proof_vartime :: (b: [] Bolt12) -> int #effects(all) {
 The writer walks the same tree with every leaf known, and records the
 hashes the reader will need:
 
-<!-- source: coax/lib/lightning/offers.coax prove -->
+<!-- source: vendor/coax/coax/lib/lightning/offers.coax prove -->
 ```jai
 // A payer proof of a paid invoice: the fields of keep (never 0), the
 // invoice's signature, the preimage, the markers, missing hashes and
@@ -1029,9 +1029,9 @@ request, Dave's invoice and Erin's payer proof, and then each is changed.
 
 <!-- source: protocols/bitcoin/examples/lightning-offers.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/offers.coax";
-#load "../../../coax/lib/lightning/onion.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/offers.coax";
+#load "@coax/lightning/onion.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1457,7 +1457,7 @@ proves :: (mask: int) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-offers.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-offers.coax --run-steps 250000000
 ```
 
 `coax test` runs 342 checks, including the loaded files' own checks, in
@@ -1477,7 +1477,7 @@ flow from offer to proof with its refusals, the text, the field formats,
 and the tree's shape, markers and writer order.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/offers.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/offers.coax --run-steps 250000000
 ```
 
 `coax test` runs 286 checks, including those of the files it loads, on
@@ -1485,28 +1485,28 @@ coax/bin/coax test coax/lib/lightning/offers.coax --run-steps 250000000
 
 ### BOLT 12 and an independent reader
 
-[offers.py](../../../coax/tests/lightning/offers.py) computes every line
+[offers.py](../../../vendor/coax/coax/tests/lightning/offers.py) computes every line
 the example prints with
-[bolt12.py](../../../coax/tests/lightning/bolt12.py), its own BOLT 12
+[bolt12.py](../../../vendor/coax/coax/tests/lightning/bolt12.py), its own BOLT 12
 reader and writer, Merkle tree and BIP-340 signer and verifier, written
 from BOLT 12 and BIP-340 on
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py)'s secp256k1,
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py)'s secp256k1,
 sharing no code with Coax, and
-[sphinx.py](../../../coax/tests/lightning/sphinx.py)'s route blinding. All
+[sphinx.py](../../../vendor/coax/coax/tests/lightning/sphinx.py)'s route blinding. All
 four `bolt12/*.json` files must pass, each invalid offer and payer proof
 for its reason, and each payer proof must be written again byte for byte,
 before the transcript is compared.
 
 ```shell
-python3 -I coax/tests/lightning/offers.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/offers.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 every vector passes, all 76 lines agree, and the example's
 output in native debug and release builds equals them. Wasm was not run.
 
-[make_offer_vectors.py](../../../coax/tests/lightning/make_offer_vectors.py)
+[make_offer_vectors.py](../../../vendor/coax/coax/tests/lightning/make_offer_vectors.py)
 reads the pinned BOLT 12 vectors into
-[offer_vectors.coax](../../../coax/tests/lightning/offer_vectors.coax).
+[offer_vectors.coax](../../../vendor/coax/coax/tests/lightning/offer_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -1552,9 +1552,9 @@ reads the pinned BOLT 12 vectors into
   "Invoices" and "Payer Proofs", and `bolt12/format-string-test.json`,
   `offers-test.json`, `signature-test.json` and `payer-proof-test.json`,
   at lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/12-offer-encoding.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/12-offer-encoding.md).
 - [BOLT 4](https://github.com/lightning/bolts/blob/master/04-onion-routing.md)'s
   blinded paths, at the same revision, pinned since chapter 111.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)'s
   tagged hashes and Schnorr signatures (chapters 5, 23 and 24).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

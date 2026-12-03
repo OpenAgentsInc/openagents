@@ -2,7 +2,7 @@
 // No static catalog or catalog order can supply a model identity.
 // coax/bin/coax test coax-libs/agent/router/native-choice.coax --library --traversal 1000000000
 #load "../environment/offer-wire.coax";
-#load "../../../coax/lib/systemone/gemini.coax";
+#load "@coax/systemone/gemini.coax";
 #authority;
 CtnIntent :: struct {body:[1]GdBody;buf:[32768]u8;}
 CtnSelect :: struct {offer:[1]XoOffer;arena:[XO_ARENA]u8;body:[1]GdBody;buf:[262144]u8;keys:[255][6]u8;labels:[255][320]u8;model:[255]int;level:[255]int;n:int;selected:int= -1;}

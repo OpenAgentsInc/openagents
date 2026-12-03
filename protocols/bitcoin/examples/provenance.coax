@@ -2,9 +2,9 @@
 // compile time, near the default limit of 100,000 steps.
 #run_steps 1000000;
 // book:begin example
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/provenance_vectors.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/provenance_vectors.coax";
 #import "Basic";
 
 PV_ROOM :: 8192;

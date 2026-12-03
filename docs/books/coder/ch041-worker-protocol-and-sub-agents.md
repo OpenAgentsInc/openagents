@@ -100,9 +100,9 @@ with the parent—without duplicating UI plumbing inside the worker.
 ## Checks
 
 ```sh
-coax/bin/coax test coax-libs/agent/engine/mcworker-wire.coax --library
-coax/bin/coax test coax-libs/agent/core/agents.coax --library
-coax/bin/coax test apps/openagents-desktop/page.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/engine/mcworker-wire.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/core/agents.coax --library
+vendor/coax/coax/bin/coax test apps/openagents-desktop/page.coax --library
 ```
 
 The wire and subagent checks verify every owner and worker frame, embedding

@@ -16,7 +16,7 @@
 // its public key must be project.json's pubkey.
 #load "../../coax-libs/project/project-fold.coax";
 #load "../../coax-libs/project/project-names.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "project-rules.coax";
 #load "project-write.coax";
 #load "../../coax-libs/project/project-publish.coax";

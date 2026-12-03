@@ -3,7 +3,7 @@
 // Mutation, Action) and all Server -> Client frames (Transition,
 // TransitionChunk, MutationResponse, ActionResponse, AuthError, FatalError,
 // Ping) matching convex-js/src/browser/sync/protocol.ts and convex-backend.
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "ts.coax";
 #authority;
 

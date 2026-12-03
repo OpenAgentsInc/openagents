@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/signmessage.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_recover_vectors.coax";
+#load "@coax/bitcoin/signmessage.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_vectors.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_recover_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

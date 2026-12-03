@@ -1,7 +1,7 @@
 // File effects around the checked bounded v1 replay. A caller may publish
 // this private table only after code==KV_OK and application context checks.
-#load "../../../coax/lib/bitcoin/kvstream.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/bitcoin/kvstream.coax";
+#load "@coax/sys/fs.coax";
 bf_native_read_at :: (path: [] u8, offset: int, out: [] u8) -> int #foreign #effects(all);
 bf_native_lock :: (path: [] u8) -> int #foreign #effects(all);
 bf_native_append_sync :: (path: [] u8, data: [] u8) -> bool #foreign #effects(all);

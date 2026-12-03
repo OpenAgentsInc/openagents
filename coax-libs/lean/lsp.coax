@@ -6,7 +6,7 @@
 // textDocument/hover, and publishDiagnostics decoders.
 //
 //   coax/bin/coax test coax-libs/lean/lsp.coax --library
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "goal.coax";
 
 LLSP_FRAME_MORE :: 0;

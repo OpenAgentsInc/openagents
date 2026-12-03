@@ -174,7 +174,7 @@ candidate :: (x:u64)->u64 #export_c #effects(all) {p:=Pair.{value=0};p.value=1;r
         self.observations.append({'case':'compiled_run_source_map_controls','variants':['missing','malformed','hash'],'all_refused':True})
     def test_actual_crypto_closures_and_public_only_exclusion(self):
         for file,entry,error in [('secp_scalar.coax','sc_mul',0),('secp_field.coax','sf_multiply',14),('secp_field.coax','sf_inverse',14),('secp_group.coax','sg_choose',0),('secp_field.coax','sf_inverse_vartime',8),('secp_group.coax','sg_decode_public',8)]:
-            r=self.tool.audit(ROOT/'coax/lib/crypto'/file,entry);self.assertEqual(r['error'],error,(entry,r));self.assertFalse(r['production_crypto_approved']);self.assertTrue(r['source_sha256']);canonical=json.dumps(r['resolved_type_inventory'],sort_keys=True,separators=(',',':')).encode();self.assertEqual(r['resolved_type_sha256'],hashlib.sha256(canonical).hexdigest());self.observations.append({'case':entry,'report':r})
+            r=self.tool.audit(ROOT/'vendor/coax/coax/lib/crypto'/file,entry);self.assertEqual(r['error'],error,(entry,r));self.assertFalse(r['production_crypto_approved']);self.assertTrue(r['source_sha256']);canonical=json.dumps(r['resolved_type_inventory'],sort_keys=True,separators=(',',':')).encode();self.assertEqual(r['resolved_type_sha256'],hashlib.sha256(canonical).hexdigest());self.observations.append({'case':entry,'report':r})
     def test_masked_aggregate_executes_checked_and_optimized(self):
         text='''Pair :: struct {words:[2]u64;}
 pick :: (mask:u64,a:Pair,b:Pair)->Pair {r:Pair;for i:0..<2 {r.words[i]=b.words[i]^((a.words[i]^b.words[i])&value_barrier(mask));}return r;}

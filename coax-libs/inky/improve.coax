@@ -12,11 +12,11 @@
 //
 // Checks:
 //   coax/bin/coax test coax-libs/inky/improve.coax --library
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/json/json.coax";
 #load "../agent/redact-trajectory.coax";
-#load "../../coax/lib/nostr/atif/log.coax";
-#load "../../psionic/lib/hybrid-lora.coax";
+#load "@coax/nostr/atif/log.coax";
+#load "@psionic/hybrid-lora.coax";
 #load "improve-policy.coax";
 
 IK_IMP_MAX_TRACES :: 128;

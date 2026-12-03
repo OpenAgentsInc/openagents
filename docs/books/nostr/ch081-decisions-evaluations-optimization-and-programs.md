@@ -42,18 +42,18 @@ records are described and not built; see [What is not built](#what-is-not-built)
 
 | File | What |
 | --- | --- |
-| [coax/lib/nostr/dec/answer.coax](../../../coax/lib/nostr/dec/answer.coax) | `dec_body` (a decision body's bounds) and `dec_answer` (an answer against its question set), `#authority` |
-| [coax/lib/nostr/eval/report.coax](../../../coax/lib/nostr/eval/report.coax) | `eval_report` (what a reader may show of a report) and `eval_admit` (an eval-admission record against the reports read), `#authority` |
-| [coax/lib/nostr/opt/plan.coax](../../../coax/lib/nostr/opt/plan.coax) | `opt_partition`, `opt_plan` and `opt_trial`: an EVAL partition, a study's data plan, a trial's phase, `#authority` |
-| [coax/lib/nostr/ctrl/fingerprint.coax](../../../coax/lib/nostr/ctrl/fingerprint.coax) | `ctrl_fingerprint`, reused for the decision-call record's state and question digests (chapter 76) |
-| [coax/lib/claude/fields.coax](../../../coax/lib/claude/fields.coax) | The JSON field reader all three files use, over [json.coax](../../../coax/lib/nostr/json.coax) |
-| [coax/tests/nostr/dec_eval_vectors.py](../../../coax/tests/nostr/dec_eval_vectors.py) | The Python generator of the bodies, reports, admissions and digests |
-| [coax/tests/nostr/data/decisions/](../../../coax/tests/nostr/data/decisions/) | The retired Rust crate's own decision fixtures, kept as an independent check |
+| [vendor/coax/coax/lib/nostr/dec/answer.coax](../../../vendor/coax/coax/lib/nostr/dec/answer.coax) | `dec_body` (a decision body's bounds) and `dec_answer` (an answer against its question set), `#authority` |
+| [vendor/coax/coax/lib/nostr/eval/report.coax](../../../vendor/coax/coax/lib/nostr/eval/report.coax) | `eval_report` (what a reader may show of a report) and `eval_admit` (an eval-admission record against the reports read), `#authority` |
+| [vendor/coax/coax/lib/nostr/opt/plan.coax](../../../vendor/coax/coax/lib/nostr/opt/plan.coax) | `opt_partition`, `opt_plan` and `opt_trial`: an EVAL partition, a study's data plan, a trial's phase, `#authority` |
+| [vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax](../../../vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax) | `ctrl_fingerprint`, reused for the decision-call record's state and question digests (chapter 76) |
+| [vendor/coax/coax/lib/claude/fields.coax](../../../vendor/coax/coax/lib/claude/fields.coax) | The JSON field reader all three files use, over [json.coax](../../../vendor/coax/coax/lib/nostr/json.coax) |
+| [vendor/coax/coax/tests/nostr/dec_eval_vectors.py](../../../vendor/coax/coax/tests/nostr/dec_eval_vectors.py) | The Python generator of the bodies, reports, admissions and digests |
+| [vendor/coax/coax/tests/nostr/data/decisions/](../../../vendor/coax/coax/tests/nostr/data/decisions/) | The retired Rust crate's own decision fixtures, kept as an independent check |
 | [protocols/nostr/examples/decisions-evals.coax](../../../protocols/nostr/examples/decisions-evals.coax) | The worked example |
 | [protocols/nostr/examples/checks/decisions-evals.coax](../../../protocols/nostr/examples/checks/decisions-evals.coax) | Its checks |
 
 The repository already had decision code before this chapter:
-`coax/lib/systemone/` builds System One request bodies and reads served
+`vendor/coax/coax/lib/systemone/` builds System One request bodies and reads served
 answers for Coder, and `psionic/lib/decision-*.coax` computes answers
 inside Psionic's own model. Both serve a particular door. The files here
 are the protocol's side: what any reader of a NIP-DEC answer or NIP-EVAL
@@ -94,7 +94,7 @@ refuses a body past its bounds before any model sees it, with the NIP's
 codes: `invalid_request`, `too_many_questions` above 64,
 `too_many_options` above 255 options or 10 levels.
 
-<!-- source: coax/lib/nostr/dec/answer.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/dec/answer.coax codes -->
 ```jai
 DEC_OK :: cast(u32)0;
 DEC_MALFORMED :: cast(u32)1;          // not a JSON object, or no questions or answers object
@@ -123,7 +123,7 @@ The helpers read keys decoded, so an ID written with a `\u` escape is the
 same ID; `dec_keys` checks every key of an object in one pass, which
 keeps a 255-option choice linear to read.
 
-<!-- source: coax/lib/nostr/dec/answer.coax helpers -->
+<!-- source: vendor/coax/coax/lib/nostr/dec/answer.coax helpers -->
 ```jai
 // Within DEC_SLACK of b.
 dec_near :: (a:f64,b:f64)->bool #effects(all) {return a>=b-DEC_SLACK && a<=b+DEC_SLACK;}
@@ -185,7 +185,7 @@ dec_keys :: (text:string,v:ClSlice,most:int)->bool #effects(all) {
 `dec_question` checks one question by its type and `dec_body` the whole
 body. A refusal names the question it found at fault.
 
-<!-- source: coax/lib/nostr/dec/answer.coax question -->
+<!-- source: vendor/coax/coax/lib/nostr/dec/answer.coax question -->
 ```jai
 // What is wrong with question q, or DEC_OK.
 dec_question :: (text:string,q:ClSlice)->u32 #effects(all) {
@@ -263,7 +263,7 @@ least ID, and its confidence is that option's probability; a score is
 the probability-weighted level index, its confidence the largest level
 probability, and its legend maps the same indexes.
 
-<!-- source: coax/lib/nostr/dec/answer.coax answer -->
+<!-- source: vendor/coax/coax/lib/nostr/dec/answer.coax answer -->
 ```jai
 // What is wrong with answer a (in at) to question q (in qt), or DEC_OK.
 dec_one :: (qt:string,q:ClSlice,at:string,a:ClSlice)->u32 #effects(all) {
@@ -333,7 +333,7 @@ keys, their sum, and only then the choice, score and confidence. An
 answer to a question nobody asked is found last, once every asked
 question has been answered.
 
-One finding from writing this. `coax/lib/systemone/answers.coax` reads
+One finding from writing this. `vendor/coax/coax/lib/systemone/answers.coax` reads
 the answers a System One door serves today, and documents a choice's
 confidence as `(max p - 1/k) / (1 - 1/k)`, a concentration. NIP-DEC says
 the confidence is the chosen option's probability. `dec_answer` follows
@@ -371,7 +371,7 @@ independently reproduced evidence." Users also choose their evaluators;
 universally best model." So `eval_report` answers one of three ways to
 show a well-formed report, and refuses an ill-formed one.
 
-<!-- source: coax/lib/nostr/eval/report.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/eval/report.coax codes -->
 ```jai
 EV_VERIFIED :: cast(u32)0;     // shown: suite and partition held, evaluator trusted
 EV_UNVERIFIABLE :: cast(u32)1; // shown as unverifiable: a suite or partition digest not held
@@ -397,7 +397,7 @@ EA_SUBJECT :: cast(u32)7;      // an admit citing a report about another subject
 EA_VERDICT :: cast(u32)8;      // an admit citing a report whose verdict is not pass
 ```
 
-<!-- source: coax/lib/nostr/eval/report.coax helpers -->
+<!-- source: vendor/coax/coax/lib/nostr/eval/report.coax helpers -->
 ```jai
 // "sha256:" and 64 lowercase hex digits.
 ev_digest :: (s:string)->bool #effects(all) {
@@ -431,7 +431,7 @@ ev_arm :: (text:string,arm:ClSlice)->bool #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/eval/report.coax report -->
+<!-- source: vendor/coax/coax/lib/nostr/eval/report.coax report -->
 ```jai
 // What this reader may show of the report: held are the digests of the
 // artifacts it holds, trusted the evaluators it has chosen.
@@ -495,7 +495,7 @@ independently trusted issuer and at least one validation for an `admit`.
 as such in the source: every report an `admit` cites must be one the
 reader read, verified, about the admitted subject, with verdict `pass`.
 
-<!-- source: coax/lib/nostr/eval/report.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/eval/report.coax admit -->
 ```jai
 // A report the reader has read: the digest of its exact bytes and its view.
 EvalSeen :: struct {digest:string;view:EvalView;}
@@ -553,7 +553,7 @@ development, confirmation exactly its held-out cases, excluded exactly
 excluded. A trial runs one case in one phase, and the case must belong
 to that phase.
 
-<!-- source: coax/lib/nostr/opt/plan.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/opt/plan.coax codes -->
 ```jai
 OP_OK :: cast(u32)0;
 OP_DUPLICATE :: cast(u32)1;  // an ID twice, within one array or across two
@@ -566,7 +566,7 @@ OptPartition :: struct {development:[]string;held_out:[]string;excluded:[]string
 OptPlan :: struct {search:[]string;selection:[]string;confirmation:[]string;excluded:[]string;}
 ```
 
-<!-- source: coax/lib/nostr/opt/plan.coax plan -->
+<!-- source: vendor/coax/coax/lib/nostr/opt/plan.coax plan -->
 ```jai
 op_in :: (s:string,set:[]string)->bool #effects(all) {for x:set {if x==s {return true;}}return false;}
 // Whether every ID of a is in b.
@@ -734,11 +734,11 @@ report's Digest from the bytes at run time.
 // weighed by one admission, then an optimization study's case split. Keys
 // are the x-only public keys of the scalars 1, 2, 4 and 7: TEST ONLY. The
 // JSON texts and their digests come from coax/tests/nostr/dec_eval_vectors.py.
-#load "../../../coax/lib/nostr/dec/answer.coax";
-#load "../../../coax/lib/nostr/eval/report.coax";
-#load "../../../coax/lib/nostr/opt/plan.coax";
-#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
-#load "../../../coax/tests/nostr/dec_eval_vectors.coax";
+#load "@coax/nostr/dec/answer.coax";
+#load "@coax/nostr/eval/report.coax";
+#load "@coax/nostr/opt/plan.coax";
+#load "@coax/nostr/ctrl/fingerprint.coax";
+#load "../../../vendor/coax/coax/tests/nostr/dec_eval_vectors.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -835,7 +835,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/decisions-evals.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/decisions-evals.coax
 ```
 
 Its output, in debug and release builds alike
@@ -951,7 +951,7 @@ case and a trial outside its phase.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/decisions-evals.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/decisions-evals.coax
 ```
 
 `coax test` runs 131 checks, including the loaded files' own checks; all
@@ -961,7 +961,7 @@ The independent checks are two. Python's `json` and `hashlib` compute
 every digest the example prints, sharing no code with `jcs.coax` or
 `sha256.coax`. And the retired Rust implementation's own decision
 fixtures (`crates/nostr/fixtures/decisions` at `0b401561a0^`, kept in
-`coax/tests/nostr/data/decisions/`) were written against the same NIP by
+`vendor/coax/coax/tests/nostr/data/decisions/`) were written against the same NIP by
 other code: all seven bodies it admitted admit here and all seven it
 refused refuse. NIP-DEC, NIP-EVAL and NIP-OPT publish no signed wire
 examples with event ids, so no published id could be compared or found
@@ -970,7 +970,7 @@ wrong; NIP-DEC's examples are those same fixtures' fragments.
 To regenerate the vectors:
 
 ```shell
-python3 coax/tests/nostr/dec_eval_vectors.py > coax/tests/nostr/dec_eval_vectors.coax
+python3 vendor/coax/coax/tests/nostr/dec_eval_vectors.py > vendor/coax/coax/tests/nostr/dec_eval_vectors.coax
 ```
 
 ### The library's own checks
@@ -988,12 +988,12 @@ within and across arrays, unknown and missing cases, each array outside
 its partition array, and each phase.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/dec/answer.coax --library
-coax/bin/coax mutate coax/lib/nostr/dec/answer.coax --root-only --library
-coax/bin/coax test coax/lib/nostr/eval/report.coax --library
-coax/bin/coax mutate coax/lib/nostr/eval/report.coax --root-only --library
-coax/bin/coax test coax/lib/nostr/opt/plan.coax --library
-coax/bin/coax mutate coax/lib/nostr/opt/plan.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/dec/answer.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/dec/answer.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/eval/report.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/eval/report.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/opt/plan.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/opt/plan.coax --root-only --library
 ```
 
 On 2026-11-01, `answer.coax` passed its checks (39 with `fields.coax`'s
@@ -1042,4 +1042,4 @@ Live network publication of `NIP-EVAL` scorecards alongside `NIP-REG` and
 - [OpenAgents NIP-OPT](../../../protocols/nostr/nips/openagents/NIP-OPT.md)
 - [OpenAgents NIP-PRG](../../../protocols/nostr/nips/openagents/NIP-PRG.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

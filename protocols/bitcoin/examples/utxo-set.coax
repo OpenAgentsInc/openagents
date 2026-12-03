@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/coins.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/coins.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "end of data", "size too large", "capacity", "bad amount", "bad height", "bad key"];

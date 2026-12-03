@@ -29,7 +29,7 @@
 //
 // Checks: `coax test coax-libs/rlm/run.coax` (the checks are there, beside the driver).
 
-#load "../../coax/lib/text/regex.coax";
+#load "@coax/text/regex.coax";
 
 RS_NONE :: 0;
 RS_BOOL :: 1;

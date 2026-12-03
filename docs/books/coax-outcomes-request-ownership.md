@@ -52,7 +52,7 @@ integration resumes that work without restoring the removed Reason workflow.
 The typed native transcript is literal and independently checked:
 
 ```shell
-python3 coax/tests/systemone-outcomes.py --compiler coax/bin/coax --out /tmp/book-systemone
+python3 vendor/coax/coax/tests/systemone-outcomes.py --compiler vendor/coax/coax/bin/coax --out /tmp/book-systemone
 cat /tmp/book-systemone/O0-run.stdout
 ```
 

@@ -122,7 +122,7 @@ cannot run. Microcoder's commands work the same way, with a 30-second limit
 and the head and tail of the output kept (`coax-libs/microcoder/tools.coax`).
 
 Coder drives its engines through each engine's own protocol: Claude Code
-through `coax/lib/claude/` and Codex through `coax/lib/codex/`.
+through `vendor/coax/coax/lib/claude/` and Codex through `vendor/coax/coax/lib/codex/`.
 Chapter 16 implements an ACP server for editor clients and checks it with
 an editor-shaped smoke; qualification with a real named editor remains.
 

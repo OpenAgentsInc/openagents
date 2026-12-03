@@ -55,7 +55,7 @@ refactors and one-line edits near 50/50.
 Each key comes from its variable (`GEMINI_API_KEY`, `BASETEN_API_KEY`), or
 from its file under `~/work/.secrets/` (`openagents-gemini-provider.env`,
 `baseten.env`), into curl's environment only (`SoClient.key_value` in
-`coax/lib/systemone/transport.coax`). It never appears in Coder's own
+`vendor/coax/coax/lib/systemone/transport.coax`). It never appears in Coder's own
 environment, curl's arguments or a process listing.
 
 ## What runs
@@ -156,7 +156,7 @@ of 2026-11-02, the path didn't answer:
   to elephant-1 Pylon providers (`services/api/mesh-client.sh`). With the
   accelerators off, it has no providers to answer.
 
-Coder calls the doors directly through `coax/lib/systemone`, the same
+Coder calls the doors directly through `vendor/coax/coax/lib/systemone`, the same
 request the desktop Lab sends.
 
 ## System One Front v2 (`RoutePlan`)
@@ -267,4 +267,4 @@ No message in it needs the psionic engine, so that answer has no check yet.
   `availability-policy.coax` (the CLI router); `coder/tui/route.coax`
   (Coder's consent gate around it), `coder/tui/route-labels.tsv`,
   `coder/tui/route_eval.py`.
-- `coax/lib/systemone/` (`request.coax`, `answers.coax`, `transport.coax`).
+- `vendor/coax/coax/lib/systemone/` (`request.coax`, `answers.coax`, `transport.coax`).

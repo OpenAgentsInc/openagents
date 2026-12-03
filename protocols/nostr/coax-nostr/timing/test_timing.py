@@ -21,7 +21,7 @@ class Timing(unittest.TestCase):
  def setUpClass(cls):
   cls.temp=tempfile.TemporaryDirectory(prefix='coax-timing-check-');cls.directory=Path(cls.temp.name);cls.libs=[]
   for name,mode in [('checked',[]),('release',['--release'])]:
-   source=cls.directory/(name+'.c');source.write_text(harness.run(harness.ROOT/'coax/bin/coax','c',harness.HERE/'model.coax','--library',*mode))
+   source=cls.directory/(name+'.c');source.write_text(harness.run(harness.ROOT/'vendor/coax/coax/bin/coax','c',harness.HERE/'model.coax','--library',*mode))
    target=cls.directory/(name+'.dylib');harness.run('cc','-std=c11','-O2','-shared','-fPIC',source,'-lm','-o',target)
    lib=C.CDLL(str(target));lib.ct_result.argtypes=[Stats];lib.ct_result.restype=Result
    lib.ct_observe.argtypes=[View,C.c_int64,C.c_double];lib.ct_observe.restype=C.c_bool;cls.libs.append(lib)

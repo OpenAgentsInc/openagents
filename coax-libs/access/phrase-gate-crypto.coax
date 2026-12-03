@@ -1,9 +1,9 @@
 // Experimental v2 composition; all buffers are caller-owned and are erased
 // by the worker's identified-buffer effect boundary before a terminal result.
 #load "phrase-gate-profile.coax";
-#load "../../coax/lib/crypto/pbkdf2.coax";
-#load "../../coax/lib/crypto/hkdf.coax";
-#load "../../coax/lib/crypto/chacha20.coax";
+#load "@coax/crypto/pbkdf2.coax";
+#load "@coax/crypto/hkdf.coax";
+#load "@coax/crypto/chacha20.coax";
 #authority;
 PG_KDF_LABEL :: "openagents.phrase-gate.v2/kdf\0";
 PG_KEYS_LABEL :: "openagents.phrase-gate.v2/keys\0";

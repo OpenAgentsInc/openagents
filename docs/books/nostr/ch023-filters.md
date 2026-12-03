@@ -21,7 +21,7 @@ list, inclusive times, and absent lists distinct from empty ones.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [filter.coax](../../../coax/lib/nostr/filter.coax) | `nf_valid(f)` | Whether a `NostrFilter` is inside the bounded profile: lowercase hex, kinds 0–65535, at most 64 entries per list, one ASCII letter per tag name with no repeats, tag values at most 256 UTF-8 bytes, times and limit within 2^53 (`#authority`) |
+| [filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) | `nf_valid(f)` | Whether a `NostrFilter` is inside the bounded profile: lowercase hex, kinds 0–65535, at most 64 entries per list, one ASCII letter per tag name with no repeats, tag values at most 256 UTF-8 bytes, times and limit within 2^53 (`#authority`) |
 | | `nf_match(f, event)` | Whether a parsed event passes every condition of one valid filter |
 | | `nf_write(f, out, overlap)` | The filter as JSON, in the field order `ids`, `authors`, `kinds`, tags, `since`, `until`, `limit` |
 | [filter_read.coax](../../../protocols/nostr/relay/filter_read.coax) | `filter_read(text, f, space)` | One filter object's JSON into a `NostrFilter` whose lists point into caller storage (`FrSpace`); returns `FR_OK` or a refusal (`#authority`) |
@@ -210,7 +210,7 @@ initial query: it keeps the events `nf_match` accepts, inserts each in
 <!-- source: protocols/nostr/examples/filters.coax example -->
 ```jai
 #load "../relay/filter_read.coax";
-#load "../../../coax/lib/nostr/store_policy.coax";
+#load "@coax/nostr/store_policy.coax";
 #import "Basic";
 
 READ :: [6] string.["ok", "json", "field", "type", "space", "invalid"];
@@ -391,7 +391,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/filters.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/filters.coax
 ```
 
 The program prints:
@@ -634,8 +634,8 @@ ETAGS :: [4] string.["[]", TAGS1,
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/filters.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/filters.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/filters.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/filters.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 213 checks, including the loaded files' own
@@ -646,17 +646,17 @@ the library were not mutated for this chapter.
 
 ### The library's own checks
 
-[filter.coax](../../../coax/lib/nostr/filter.coax) checks absent against empty
+[filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) checks absent against empty
 lists, AND across fields and inclusive times, the first tag value with JSON
 escapes, every byte value as a hex digit and as a tag name, the 64-entry and
 256-byte bounds, all 52 tag names, forged tag spans, and a parsed fixture
 event. [filter_read.coax](../../../protocols/nostr/relay/filter_read.coax) checks the
 round trip through `nf_write`, every refusal status and the storage limits.
 
-[coax/tests/nostr/FILTER.md](../../../coax/tests/nostr/FILTER.md) records, for
+[vendor/coax/coax/tests/nostr/FILTER.md](../../../vendor/coax/coax/tests/nostr/FILTER.md) records, for
 `filter.coax` at SHA-256 `e3642586...04cf2` (the file is unchanged today),
 199 of 199 checks and 3,891 of 3,891 mutants killed, and a native comparison
-(`coax/tests/nostr/filter_native.py`) of 4,096 match cases against separate
+(`vendor/coax/coax/tests/nostr/filter_native.py`) of 4,096 match cases against separate
 Boolean formulas in checked, release, ASan/UBSan and WASI builds. The
 [2026-10-29 relay record](../../verification/2026-10-29-coax-relay-r1.md)
 reports 4,131 of 4,131 mutants killed for `filter_read.coax` with
@@ -687,4 +687,4 @@ runs were not repeated for this chapter.
   rule, the tag index, `since` and `until`, `limit` and the `REQ` message.
 - [NIP-12](../../../protocols/nostr/nips/official/12.md), where generic tag queries were first
   defined (now merged into NIP-01).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

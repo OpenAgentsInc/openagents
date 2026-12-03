@@ -3,11 +3,11 @@
 // tool.sh: run-steps 250000000
 #import "Basic";
 #load "client.coax";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "model.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/bitcoin/kvstore.coax";
-#load "../../../coax/lib/bitcoin/addrindex.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/bitcoin/kvstore.coax";
+#load "@coax/bitcoin/addrindex.coax";
 lc_publish :: (path:string,bytes:[]u8)->bool {
   b:[4096]u8;o:[1]Jo;jo_start(o[..],b[..]);jo_put(o[..],path);jo_put(o[..],".new");return fs_write(jo_text(o[..]),cast(string)bytes) && fs_rename(jo_text(o[..]),path);
 }

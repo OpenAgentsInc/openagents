@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[3]
 BASE=ROOT/'protocols/nostr/coax-nostr/field-guards/prove.py'
 BASE_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
 # Populated from the frozen candidate; changed inputs refuse.
-PINS={'coax/lib/crypto/secp_field32.coax': '98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b', 'coax/lib/crypto/secp_field32_total.coax': '961e5da4378a23e1227fbc6e13308914aa310f2660107c05ac1775e8221ffccf', 'coax/lib/crypto/secp_group32.coax': '699f3ddb109dd26acfb7f0162edd9a5f1d7dfc44e353c0b2964b56fadc1f403a', 'coax/lib/crypto/secp_mult_const.coax': '948b31ef93663792305347ca5f65e22259c5777e783edf7b9502b09033de622b', 'coax/lib/crypto/secp_group.coax': 'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c', 'coax/lib/crypto/secp_field.coax': '8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484'}
+PINS={'vendor/coax/coax/lib/crypto/secp_field32.coax': '98702d76f5c7fa69e62d2628df4eadd0c5344b7ca7a85772bff70c493cd7869b', 'vendor/coax/coax/lib/crypto/secp_field32_total.coax': '961e5da4378a23e1227fbc6e13308914aa310f2660107c05ac1775e8221ffccf', 'vendor/coax/coax/lib/crypto/secp_group32.coax': '699f3ddb109dd26acfb7f0162edd9a5f1d7dfc44e353c0b2964b56fadc1f403a', 'vendor/coax/coax/lib/crypto/secp_mult_const.coax': '948b31ef93663792305347ca5f65e22259c5777e783edf7b9502b09033de622b', 'vendor/coax/coax/lib/crypto/secp_group.coax': 'b80d001e7f03a15c6dd7951c2b2c016305653c7755636b53cbc69b0cc00a1b1c', 'vendor/coax/coax/lib/crypto/secp_field.coax': '8420f6a9ad21054a1f0d37a1721f2bc79c0db8bc489803c9dd985fef9ac38484'}
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def run():
  if sha(BASE)!=BASE_SHA:raise ValueError('base arithmetic model changed')

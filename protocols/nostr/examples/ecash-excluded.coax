@@ -2,7 +2,7 @@
 // hashes at compile time in about 90,000 steps, near the default 100,000.
 #run_steps 1000000;
 // book:begin example
-#load "../../../coax/lib/nostr/ecash.coax";
+#load "@coax/nostr/ecash.coax";
 #import "Basic";
 
 STATUS :: [4] string.["not ecash", "excluded: not built", "refers to an excluded kind", "tags don't read"];

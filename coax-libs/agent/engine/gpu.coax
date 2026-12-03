@@ -28,7 +28,7 @@
 //                           with PSIONIC_URL=http://127.0.0.1:8794): no tunnel and no swap for it
 
 #load "psionic.coax";
-#load "../../../coax/lib/systemone/systemone.coax";   // SO_PSIONIC_URL, Elephant's door on the RTX 4080
+#load "@coax/systemone/systemone.coax";   // SO_PSIONIC_URL, Elephant's door on the RTX 4080
 
 GS_ELEPHANT :: 0; GS_GPTOSS :: 1;
 GS_IDS :: [2] string.["elephant", "gptoss"];

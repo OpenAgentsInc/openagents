@@ -6,7 +6,7 @@
 #load "../relay/relay_route.coax";
 #load "../relay/relay_rate.coax";
 #load "../relay/store_core.coax";
-#load "../../../coax/lib/net/relay_poll_budget.coax";
+#load "@coax/net/relay_poll_budget.coax";
 #import "Basic";
 
 // Every clock here is fixed: the floods happen at NOW, and windows are

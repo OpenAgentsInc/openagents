@@ -5,7 +5,7 @@ exits and find them again without reading every earlier block. This chapter
 builds that storage boundary: Bitcoin Core's `blk*.dat` and `rev*.dat` record
 formats, reads by position, and recovery after an interrupted append.
 
-The implementation is [blockfiles.coax](../../../coax/lib/bitcoin/blockfiles.coax).
+The implementation is [blockfiles.coax](../../../vendor/coax/coax/lib/bitcoin/blockfiles.coax).
 It works over caller-owned bytes. The
 [file tool](../../../protocols/bitcoin/examples/live/block-files.coax) performs the file effects in
 Coax through the existing native file bindings. The only new C effect is
@@ -49,7 +49,7 @@ rolls block files at a 128 MiB target; choosing file numbers, scheduling
 rollover and coupling the block index to durable files belong to the node's
 storage manager. The tool operates on one explicitly named file at a time.
 
-<!-- source: coax/lib/bitcoin/blockfiles.coax layout -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfiles.coax layout -->
 ```jai
 BF_OK :: 0; BF_END :: 1; BF_TORN :: 2; BF_MAGIC :: 3;
 BF_SIZE :: 4; BF_CHECKSUM :: 5; BF_ARGUMENT :: 6; BF_CAPACITY :: 7;
@@ -92,7 +92,7 @@ genesis hash. It then stores the one-byte serialization of an empty
 the undo read and leaves the destination sentinel intact.
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/block-files.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/block-files.coax
 ```
 
 ```text
@@ -128,8 +128,8 @@ bytes long.
 Scan and import one existing Core regtest file:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax scan block /data/regtest/blocks/blk00000.dat fabfb5da --xor /data/regtest/blocks/xor.dat
-coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax import block /data/regtest/blocks/blk00000.dat fabfb5da ./imported-blk00000.dat --xor /data/regtest/blocks/xor.dat
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax scan block /data/regtest/blocks/blk00000.dat fabfb5da --xor /data/regtest/blocks/xor.dat
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax import block /data/regtest/blocks/blk00000.dat fabfb5da ./imported-blk00000.dat --xor /data/regtest/blocks/xor.dat
 ```
 
 Import writes a new, plain Core-format file, retaining each record's offset.
@@ -141,8 +141,8 @@ tail or zero preallocation. The report identifies that omitted tail.
 Read its first block by position, or durably append a serialized block:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax read block ./imported-blk00000.dat fabfb5da 8 ./genesis.bin
-coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax append block ./ours-blk00000.dat fabfb5da ./genesis.bin
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax read block ./imported-blk00000.dat fabfb5da 8 ./genesis.bin
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax append block ./ours-blk00000.dat fabfb5da ./genesis.bin
 ```
 
 An undo append or read uses `undo` instead of `block` and requires
@@ -165,7 +165,7 @@ the size and modification time across its scan, and refuses a changing
 snapshot. Short I/O reads are errors, not evidence of an incomplete append.
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax recover block ./ours-blk00000.dat fabfb5da
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax recover block ./ours-blk00000.dat fabfb5da
 ```
 
 The tool truncates to `keep` and syncs before reporting success. It requires
@@ -190,11 +190,11 @@ for bytes that were never durably acknowledged.
 
 The specification here is Core's `WriteBlock`, `WriteBlockUndo` and
 `ReadRawBlock` in the repository's pinned
-[blockstorage.cpp](../../../coax/tests/vectors/upstream/bitcoin-core/blockstorage.cpp),
+[blockstorage.cpp](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/blockstorage.cpp),
 revision `ddea9196`. These are local disk formats, not a BIP or a versioned
 OpenAgents network contract.
 
-The [independent oracle](../../../coax/tests/bitcoin/blockfiles.py) uses Python
+The [independent oracle](../../../vendor/coax/coax/tests/bitcoin/blockfiles.py) uses Python
 `struct` and `hashlib`, with no Coax codec calls in its expected answers.
 It authenticates the pinned source against the vector manifest. The
 [Core fixture](../../../protocols/bitcoin/fixtures/block-files-core.json) captures three original
@@ -202,10 +202,10 @@ XOR-masked records from Core 32.1's chapter-72 regtest run. Its first block
 has the published regtest genesis hash. No upstream scripts run.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/blockfiles.coax
-coax/bin/coax mutate coax/lib/bitcoin/blockfiles.coax --root-only --jobs 4
-python3 -I coax/tests/bitcoin/blockfiles.py
-python3 -I coax/tests/bitcoin/blockfiles.py --core-dir /data/regtest/blocks
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/blockfiles.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/blockfiles.coax --root-only --jobs 4
+python3 -I vendor/coax/coax/tests/bitcoin/blockfiles.py
+python3 -I vendor/coax/coax/tests/bitcoin/blockfiles.py --core-dir /data/regtest/blocks
 ```
 
 Recorded on macOS arm64, 2026-11-03, with `coax0 0.48.0`:

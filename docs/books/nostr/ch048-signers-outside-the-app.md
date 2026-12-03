@@ -32,20 +32,20 @@ Android signer intents.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_uri(text)`, `n46_forget(u)` | Reads a `bunker://` or `nostrconnect://` URI; wipes it |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_perms(text)`, `n46_allow`, `n46_meet` | Reads a perms list; checks one call against it; intersects what is offered and asked |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_request(text)`, `n46_response(text)`, `n46_template(text)`, `n46_auth(r)` | Read a request's and a response's plaintext, `sign_event`'s template, and an auth challenge |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_request_json`, `n46_response_json`, `n46_sign_params` | Write them |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_tags`, `n46_event`, `n46_key`, `n46_seal`, `n46_open` | The `p` tag, the reading of an event, the conversation key, NIP-44 v2 encryption and decryption |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_client`, `n46_ask`, `n46_take`, `n46_expire` | The client's state and its table of waiting requests |
-| [nip46.coax](../../../coax/lib/nostr/nip46.coax) | `n46_admit`, `n46_accept`, `n46_session` | The remote signer's decision on each request, and the session of a pasted `nostrconnect://` URI |
-| [keys.coax](../../../coax/lib/nostr/keys.coax) | `signer_ask`, `signer_approve`, `signer_reply` | Bitcoin chapter 18's signer-request contract: the expected event id, and the check of a signer's reply |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH and HKDF-extract (chapter 20) |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_uri(text)`, `n46_forget(u)` | Reads a `bunker://` or `nostrconnect://` URI; wipes it |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_perms(text)`, `n46_allow`, `n46_meet` | Reads a perms list; checks one call against it; intersects what is offered and asked |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_request(text)`, `n46_response(text)`, `n46_template(text)`, `n46_auth(r)` | Read a request's and a response's plaintext, `sign_event`'s template, and an auth challenge |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_request_json`, `n46_response_json`, `n46_sign_params` | Write them |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_tags`, `n46_event`, `n46_key`, `n46_seal`, `n46_open` | The `p` tag, the reading of an event, the conversation key, NIP-44 v2 encryption and decryption |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_client`, `n46_ask`, `n46_take`, `n46_expire` | The client's state and its table of waiting requests |
+| [nip46.coax](../../../vendor/coax/coax/lib/nostr/nip46.coax) | `n46_admit`, `n46_accept`, `n46_session` | The remote signer's decision on each request, and the session of a pasted `nostrconnect://` URI |
+| [keys.coax](../../../vendor/coax/coax/lib/nostr/keys.coax) | `signer_ask`, `signer_approve`, `signer_reply` | Bitcoin chapter 18's signer-request contract: the expected event id, and the check of a signer's reply |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH and HKDF-extract (chapter 20) |
 
 `nip46.coax` is new with this chapter. It is an `#authority` file, because
 `n46_admit` decides what a client may have signed or encrypted with the
 user's key. Every procedure runs in a check, and `coax mutate --root-only`
-leaves no survivors. `coax/tests/nostr/nip46_fixtures.coax` holds the
+leaves no survivors. `vendor/coax/coax/tests/nostr/nip46_fixtures.coax` holds the
 checks' test records, so that mutation changes the library and not the
 checks.
 
@@ -62,7 +62,7 @@ the user's key. They differ in the transport.
 
 | Interface | Transport | Who builds it here |
 | --- | --- | --- |
-| NIP-07 | A JavaScript object, `window.nostr`, injected by a browser extension | The host: `coax/web/host.js` calls it; Bitcoin chapter 18's `signer_template` writes its input and `signer_reply` checks its output |
+| NIP-07 | A JavaScript object, `window.nostr`, injected by a browser extension | The host: `vendor/coax/coax/web/host.js` calls it; Bitcoin chapter 18's `signer_template` writes its input and `signer_reply` checks its output |
 | NIP-55 | Android intents and content-resolver queries to a signer app | Not built. Described below |
 | NIP-46 | Encrypted kind 24133 events over relays | This chapter, in Coax |
 
@@ -83,7 +83,7 @@ async window.nostr.signEvent(event: {created_at, kind, tags, content}): Event
 Calling a JavaScript object is a host effect, so the Coax side is only the
 contract. Bitcoin chapter 18's `signer_template` writes the
 `{"kind","created_at","tags","content"}` object that
-`coaxial_nip07_sign` in `coax/web/host.js` passes to `signEvent`. When the
+`coaxial_nip07_sign` in `vendor/coax/coax/web/host.js` passes to `signEvent`. When the
 extension answers, `signer_reply` accepts the event only if its id is the
 one the request fixed, its pubkey is the requested identity and its
 signature verifies. An extension that changed the content or signed with
@@ -150,7 +150,7 @@ The methods, their params (an array of strings) and results:
 
 The names, the param counts and the client's states as the code keeps them:
 
-<!-- source: coax/lib/nostr/nip46.coax names -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax names -->
 ```jai
 // The methods, in the NIP's table order.
 M_CONNECT :: 0; M_SIGN :: 1; M_PING :: 2; M_PUBKEY :: 3; M_NIP04_ENC :: 4; M_NIP04_DEC :: 5;
@@ -172,7 +172,7 @@ P_FREE :: 0; P_WAIT :: 1; P_AUTH :: 2;
 
 And the records: a URI, a request, a response, the client and the bunker.
 
-<!-- source: coax/lib/nostr/nip46.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax record -->
 ```jai
 N46Str :: struct {b:[N46_MAX_STR]u8; n:int;}
 N46Id :: struct {b:[N46_MAX_ID]u8; n:int;}
@@ -241,7 +241,7 @@ The secret is kept in the record and written only into the `connect`
 message. The example prints its length, never its value; `n46_forget`
 wipes the record.
 
-<!-- source: coax/lib/nostr/nip46.coax uri -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax uri -->
 ```jai
 // One query value with %XX escapes and + (a space) decoded: its length,
 // -1 for a broken escape, -2 when it doesn't fit.
@@ -343,7 +343,7 @@ failed. Two details:
 `{"kind","created_at","tags","content"}` in any order. `n46_template`
 reads it into spans of its text.
 
-<!-- source: coax/lib/nostr/nip46.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax read -->
 ```jai
 // A request's plaintext. The id is read even when the method is unknown,
 // so that the remote signer can answer with an error under that id.
@@ -464,7 +464,7 @@ The writers emit the same bytes as Python's `json.dumps` with compact
 separators and the keys in the order shown. `n46_sign_params` writes the
 template in the order Bitcoin chapter 18's `signer_template` uses for NIP-07.
 
-<!-- source: coax/lib/nostr/nip46.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax write -->
 ```jai
 // A request's plaintext, or -1 when it isn't one n46_request would accept
 // or out is too small.
@@ -509,7 +509,7 @@ NIP-44's: the client's secret with the remote signer key, or the remote
 signer's secret with the client key, which gives the same 32 bytes. A
 NIP-04 payload (one with `?iv=`) is refused before anything is decrypted.
 
-<!-- source: coax/lib/nostr/nip46.coax events -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax events -->
 ```jai
 // Both directions carry one p tag: the key the event is for.
 n46_tags :: (peer:[32]u8,out:[]u8)->int #effects(all) {
@@ -584,7 +584,7 @@ For its own `nostrconnect://` token the client sends nothing first. It
 waits until its deadline for a response from any key whose result is the
 token's secret. That response's author becomes the remote signer key.
 
-<!-- source: coax/lib/nostr/nip46.coax client -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax client -->
 ```jai
 // A client for a token: for bunker:// it knows the signer and sends
 // connect; for its own nostrconnect:// it waits, until now + wait, for the
@@ -698,7 +698,7 @@ it with any params. Unknown methods, and params on methods other than
 `sign_event`, are counted and not granted. The NIP-46 metadata (`name`,
 `url`, `image`) is a display hint only; nothing here authorizes by it.
 
-<!-- source: coax/lib/nostr/nip46.coax perms -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax perms -->
 ```jai
 // A comma-separated perms list, "method[:param]": sign_event:<kind> grants
 // one kind, a bare method grants it for any params. Unknown methods and
@@ -754,7 +754,7 @@ n46_meet :: (offer:N46Perms,asked:N46Perms)->N46Perms #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip46.coax signer -->
+<!-- source: vendor/coax/coax/lib/nostr/nip46.coax signer -->
 ```jai
 // The session of a client key, or -1.
 n46_session :: (b:N46Bunker,client:[32]u8)->int #effects(all) {
@@ -893,8 +893,8 @@ the refusals.
 
 <!-- source: protocols/nostr/examples/remote-signer.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip46.coax";
-#load "../../../coax/lib/nostr/keys.coax";
+#load "@coax/nostr/nip46.coax";
+#load "@coax/nostr/keys.coax";
 #import "Basic";
 
 E46 :: [32] string.["ok", "not a bunker:// or nostrconnect:// URI", "bad key", "no relay", "bad relay",
@@ -1145,7 +1145,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/remote-signer.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/remote-signer.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release:
@@ -1225,7 +1225,7 @@ output: the `connect` request's plaintext is described, not printed.
 
 ## How the code is checked
 
-`coax test coax/lib/nostr/nip46.coax` runs the library's checks:
+`coax test vendor/coax/coax/lib/nostr/nip46.coax` runs the library's checks:
 
 - NIP-46's `nostrconnect://` example reads: two relays, the perms
   `nip44_encrypt`, `nip44_decrypt` and kinds 13, 14 and 1059, the name `My
@@ -1358,7 +1358,7 @@ ready :: (c: [] N46Client, b: [] N46Bunker) {
 }
 ```
 
-Run on 2026-11-01: `coax test coax/lib/nostr/nip46.coax` (337 checks with
+Run on 2026-11-01: `coax test vendor/coax/coax/lib/nostr/nip46.coax` (337 checks with
 the loaded files) and the checks file (462); `coax mutate --root-only` on
 `nip46.coax`, which killed 1110 of 1110 mutants, none marked equivalent
 (code that gave equivalent mutants was restructured); the example in debug
@@ -1396,4 +1396,4 @@ nsecBunker or Amber.
 - [NIP-46](../../../protocols/nostr/nips/official/46.md)
 - [NIP-55](../../../protocols/nostr/nips/official/55.md)
 - [NIP-44](../../../protocols/nostr/nips/official/44.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

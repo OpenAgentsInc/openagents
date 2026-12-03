@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/locktime.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/locktime.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with the scriptPubKey its input

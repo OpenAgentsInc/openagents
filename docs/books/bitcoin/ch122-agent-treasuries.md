@@ -51,16 +51,16 @@ about 30 days.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [treasury.coax](../../../coax/lib/bitcoin/treasury.coax) | `treasury_wsh_script_vartime(agent, owner, recovery, delay, out)` | the P2WSH witness script |
+| [treasury.coax](../../../vendor/coax/coax/lib/bitcoin/treasury.coax) | `treasury_wsh_script_vartime(agent, owner, recovery, delay, out)` | the P2WSH witness script |
 | | `treasury_wsh_spk_vartime(script, out)` | its P2WSH scriptPubKey |
 | | `treasury_tr_vartime(agent, owner, recovery, delay, t)` | the Taproot form: MuSig2 internal key, two leaves, tree and output key |
 | | `treasury_check_vartime(m, treasury, hot, policy, w)` | what a treasury PSBT does, and whether the agent may sign it |
 | | `treasury_agent_sign_vartime(m, key, treasury, hot, policy, w)` | that check, then chapter 94's signer |
 | | `treasury_finalize_vartime(m, script, w)` | the witness of a treasury input, by the primary or the recovery path |
-| [psbt.coax](../../../coax/lib/bitcoin/psbt.coax) | `psbt_create_vartime`, `psbt_set1_vartime`, `psbt_sign_vartime`, `psbt_extract_vartime` | chapter 94: the PSBT roles |
-| [musig.coax](../../../coax/lib/bitcoin/musig.coax) | `ms_key_agg_vartime`, `ms_nonce_gen`, `ms_sign`, `ms_partial_agg_vartime` | chapter 101: MuSig2 |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime`, `taproot_tree_vartime`, `taproot_output_key_vartime`, `taproot_control_block_vartime` | chapters 41 and 42: leaves, trees and output keys |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 36: the interpreter that runs each spend |
+| [psbt.coax](../../../vendor/coax/coax/lib/bitcoin/psbt.coax) | `psbt_create_vartime`, `psbt_set1_vartime`, `psbt_sign_vartime`, `psbt_extract_vartime` | chapter 94: the PSBT roles |
+| [musig.coax](../../../vendor/coax/coax/lib/bitcoin/musig.coax) | `ms_key_agg_vartime`, `ms_nonce_gen`, `ms_sign`, `ms_partial_agg_vartime` | chapter 101: MuSig2 |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime`, `taproot_tree_vartime`, `taproot_output_key_vartime`, `taproot_control_block_vartime` | chapters 41 and 42: leaves, trees and output keys |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_verify_vartime` | chapter 36: the interpreter that runs each spend |
 
 Keys, scripts and PSBTs are public, so the treasury code runs in
 variable time. Private keys go only to chapter 94's signer and chapter
@@ -68,7 +68,7 @@ variable time. Private keys go only to chapter 94's signer and chapter
 
 ## Refusals
 
-<!-- source: coax/lib/bitcoin/treasury.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/treasury.coax codes -->
 ```jai
 TY_OK :: 0;
 TY_KEY :: -1;              // a key that isn't a valid 33-byte compressed public key
@@ -99,7 +99,7 @@ OP_IFDUP OP_NOTIF
 OP_ENDIF
 ```
 
-<!-- source: coax/lib/bitcoin/treasury.coax wsh -->
+<!-- source: vendor/coax/coax/lib/bitcoin/treasury.coax wsh -->
 ```jai
 // A push of d as a script number: OP_1 to OP_16, or its minimal bytes.
 ty_number :: (d: int, out: [] u8, at: int) -> int #effects(all) {
@@ -163,7 +163,7 @@ other fields, so `TY_DELAY` refuses it.
 
 ## The Taproot form
 
-<!-- source: coax/lib/bitcoin/treasury.coax tr -->
+<!-- source: vendor/coax/coax/lib/bitcoin/treasury.coax tr -->
 ```jai
 // The Taproot form of a treasury: the MuSig2 keys in KeySort order and
 // their aggregate (the internal key), the two leaves and their tree, and
@@ -275,7 +275,7 @@ is one the owner can check against the same three numbers.
 
 ## The agent's check
 
-<!-- source: coax/lib/bitcoin/treasury.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/treasury.coax check -->
 ```jai
 // The hot wallet's state and the limits the owner set.
 TreasuryPolicy :: struct { hot_balance: int; ceiling: int; fee_cap: int; }
@@ -356,7 +356,7 @@ A refill moves through chapter 94's roles:
 5. Either side runs the **Input Finalizer** below and the **Transaction
    Extractor**, and broadcasts the transaction.
 
-<!-- source: coax/lib/bitcoin/treasury.coax finalize -->
+<!-- source: vendor/coax/coax/lib/bitcoin/treasury.coax finalize -->
 ```jai
 // Chapter 94's finalizer knows multisig scripts; this one knows the
 // treasury's. For each input whose witness script is script: with two of
@@ -449,7 +449,7 @@ key path with MuSig2 and the `multi_a` leaf with two keys:
 
 <!-- source: protocols/bitcoin/examples/treasury.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/treasury.coax";
+#load "@coax/bitcoin/treasury.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -674,7 +674,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/treasury.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/treasury.coax --run-steps 250000000
 ```
 
 It prints:
@@ -834,7 +834,7 @@ treasury_with :: (delay: int, script: [] u8, wsh: [] u8, hot: [] u8) -> int {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/treasury.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/treasury.coax --run-steps 250000000
 ```
 
 `coax test` runs 512 checks, including the loaded files' own checks,
@@ -850,7 +850,7 @@ and one block before, and one signature that isn't R's finalizing
 nothing.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/treasury.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/treasury.coax --run-steps 250000000
 ```
 
 `coax test` runs 508 checks, including the loaded files' own checks, in
@@ -859,7 +859,7 @@ about 265 CPU seconds on 2026-11-03. Mutation testing: not run
 
 ### A Python implementation
 
-[treasury.py](../../../coax/tests/bitcoin/treasury.py) writes the example's
+[treasury.py](../../../vendor/coax/coax/tests/bitcoin/treasury.py) writes the example's
 transcript with code that shares nothing with Coax:
 
 - the script, the leaves, the tree, the control blocks and the output
@@ -874,7 +874,7 @@ transcript with code that shares nothing with Coax:
 - the addresses from the pinned `segwit_addr.py`.
 
 ```shell
-python3 -I coax/tests/bitcoin/treasury.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/treasury.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 its transcript and the fixture agree on all 56 lines, and
@@ -930,7 +930,7 @@ the example prints them in debug and release builds.
   (PSBT).
 - [BIP-327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)
   (MuSig2), pinned with its reference in
-  [coax/tests/vectors/upstream/bip327/](../../../coax/tests/vectors/upstream/bip327/reference.py).
+  [vendor/coax/coax/tests/vectors/upstream/bip327/](../../../vendor/coax/coax/tests/vectors/upstream/bip327/reference.py).
 - [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)
   and [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki)
   (Taproot and tapscript).
@@ -938,4 +938,4 @@ the example prints them in debug and release builds.
   (miniscript) and
   [BIP-387](https://github.com/bitcoin/bips/blob/master/bip-0387.mediawiki)
   (`multi_a`).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

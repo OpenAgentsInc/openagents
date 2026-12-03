@@ -42,10 +42,10 @@
 
 // (Loaded by lab.coax, whose names it uses: it is not a unit of its own. Check it with `coax test lab.coax`.)
 #load "../../microcoder/run.coax";
-#load "../../../coax/lib/gateway/vertex.coax";
-#load "../../../coax/lib/gateway/openrouter.coax";
-#load "../../../coax/lib/gateway/ours.coax";
-#load "../../../coax/lib/x402/x402.coax";
+#load "@coax/gateway/vertex.coax";
+#load "@coax/gateway/openrouter.coax";
+#load "@coax/gateway/ours.coax";
+#load "@coax/x402/x402.coax";
 #load "mcworker-client.coax";
 
 zr_random_u64 :: () -> int #foreign #effects(all);

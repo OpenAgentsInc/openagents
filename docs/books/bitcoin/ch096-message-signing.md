@@ -33,7 +33,7 @@ sign for.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bip322.coax](../../../coax/lib/bitcoin/bip322.coax) | `bip322_message_hash` | The tagged hash of the message |
+| [bip322.coax](../../../vendor/coax/coax/lib/bitcoin/bip322.coax) | `bip322_message_hash` | The tagged hash of the message |
 | | `bip322_to_spend`, `bip322_to_sign` | The two virtual transactions |
 | | `b322_decode` | A signature's bytes as `to_sign` |
 | | `b322_input` | One input's script, under the required and the upgradeable rules |
@@ -41,11 +41,11 @@ sign for.
 | | `b322_pof_spent` | A proof of funds input's spent output |
 | | `bip322_verify_vartime` | BIP-322's verification |
 | | `bip322_sign_vartime`, `b322_else_branch`, `b322_sign_leaf` | Signing through the PSBT roles |
-| [psbt.coax](../../../coax/lib/bitcoin/psbt.coax) | `psbt_sign_vartime`, `psbt_finalize_input_vartime`, `psbt_extract_vartime` | Chapter 94's roles |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_verify_vartime`, `si_run` | Chapter 36's interpreter |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_commitment_vartime` | Chapter 42's control-block check |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot_ext` | Chapter 43's BIP-341 and BIP-342 signature hash |
-| [signmessage.coax](../../../coax/lib/bitcoin/signmessage.coax) | `signed_message_sign`, `verify_message_vartime` | Chapter 22's legacy format |
+| [psbt.coax](../../../vendor/coax/coax/lib/bitcoin/psbt.coax) | `psbt_sign_vartime`, `psbt_finalize_input_vartime`, `psbt_extract_vartime` | Chapter 94's roles |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_verify_vartime`, `si_run` | Chapter 36's interpreter |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_commitment_vartime` | Chapter 42's control-block check |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot_ext` | Chapter 43's BIP-341 and BIP-342 signature hash |
+| [signmessage.coax](../../../vendor/coax/coax/lib/bitcoin/signmessage.coax) | `signed_message_sign`, `verify_message_vartime` | Chapter 22's legacy format |
 
 ## Results
 
@@ -55,7 +55,7 @@ the format the signature's prefix named. A valid signature also carries
 valid at time T and age S, because a signature can promise that coins
 stay locked until then.
 
-<!-- source: coax/lib/bitcoin/bip322.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax codes -->
 ```jai
 // The three states BIP-322's verification outputs.
 B322_VALID :: 0; B322_INVALID :: 1; B322_INCONCLUSIVE :: 2;
@@ -82,7 +82,7 @@ The message is hashed as it is, without a length or a terminator, under
 the tag `BIP0322-signed-message`. The tag keeps the hash apart from
 every other use of SHA-256 in Bitcoin.
 
-<!-- source: coax/lib/bitcoin/bip322.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax hash -->
 ```jai
 // message_hash: the BIP-340 tagged hash of the message as it is, with
 // the tag BIP0322-signed-message.
@@ -101,7 +101,7 @@ output pays 0 to the address's scriptPubKey, which BIP-322 calls the
 message challenge. `to_sign` spends that output and pays 0 to
 `OP_RETURN`, so even if both were broadcast, no coin would move.
 
-<!-- source: coax/lib/bitcoin/bip322.coax tospend -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax tospend -->
 ```jai
 // to_spend: version 0, one input from 000...000:FFFFFFFF with sequence 0
 // and the scriptSig OP_0 PUSH32[message_hash], one output of 0 to the
@@ -143,7 +143,7 @@ bytes over doesn't parse. A full signature is `to_sign` itself. A proof
 of funds is a PSBT, read by chapter 94's reader, whose finalized
 transaction is `to_sign`.
 
-<!-- source: coax/lib/bitcoin/bip322.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax decode -->
 ```jai
 // The signature's bytes into x.tx: a simple signature's witness stack
 // becomes to_sign with that witness; a full one is to_sign; a proof of
@@ -198,7 +198,7 @@ versions, `OP_SUCCESSx`, unknown key types and the annex. A signature
 that relies on one of them may be valid under rules the verifier
 doesn't know, so it is inconclusive.
 
-<!-- source: coax/lib/bitcoin/bip322.coax flags -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax flags -->
 ```jai
 // The required rules: consensus, plus LOW_S, STRICTENC, NULLFAIL,
 // MINIMALDATA, CLEANSTACK and MINIMALIF, and CONST_SCRIPTCODE, which
@@ -216,7 +216,7 @@ Chapter 36's `CONST_SCRIPTCODE` flag refuses `OP_CODESEPARATOR` only in
 legacy script, as Core does. BIP-322 forbids it everywhere, so
 `b322_codesep` scans a P2WSH witness script for it too.
 
-<!-- source: coax/lib/bitcoin/bip322.coax input -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax input -->
 ```jai
 // A P2WSH witnessScript, bare or under P2SH, with OP_CODESEPARATOR:
 // BIP-322 forbids it, and CONST_SCRIPTCODE refuses it only in legacy
@@ -267,7 +267,7 @@ the control block commits the script to the output key. Only then does
 the leaf version matter: tapscript is 0xc0, and anything else is an
 upgrade, so inconclusive.
 
-<!-- source: coax/lib/bitcoin/bip322.coax taproot -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax taproot -->
 ```jai
 // A P2TR input spending program: an empty scriptSig and a witness. An
 // annex is an upgrade mechanism: inconclusive. One item is a key-path
@@ -318,7 +318,7 @@ consensus, `CHECKMULTISIG` is gone, and there is no limit of 201
 opcodes. Everything except the signature opcodes runs in chapter 36's
 `si_run`. Any other opcode is inconclusive.
 
-<!-- source: coax/lib/bitcoin/bip322.coax tapscript -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax tapscript -->
 ```jai
 // A tapscript leaf on the stack the witness left: first a scan, in which
 // any OP_SUCCESSx makes the script inconclusive; then the opcodes, with
@@ -386,7 +386,7 @@ the validation weight, a budget of the witness's size plus 50.
 `CHECKSIGADD` replaces `CHECKMULTISIG`: it adds 1 to a counter for each
 good signature, and the script compares the counter with the threshold.
 
-<!-- source: coax/lib/bitcoin/bip322.coax tapsig -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax tapsig -->
 ```jai
 // OP_SUCCESSx (BIP-342): opcodes a future soft fork may give any meaning.
 b322_success :: (op: int) -> bool #effects(all) {
@@ -454,7 +454,7 @@ its one output. Then every input runs. The first spends the challenge
 with an amount of 0. The others spend the outputs their PSBT fields
 give. Last, a version other than 0 or 2 is an upgradeable rule.
 
-<!-- source: coax/lib/bitcoin/bip322.coax verify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax verify -->
 ```jai
 // BIP-322's verification of signature for message under address: the
 // legacy format for a P2PKH address and an unprefixed 88-character
@@ -525,7 +525,7 @@ satoshis". The input's UTXO is `to_spend`: the whole transaction for a
 legacy script, its output for a segwit one. The redeem script and
 witness script go in their fields.
 
-<!-- source: coax/lib/bitcoin/bip322.coax sign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax sign -->
 ```jai
 // A signature of message for address by keys (32 bytes each, in the
 // script's order), into out as text: legacy, simple (smp) or full (ful).
@@ -604,7 +604,7 @@ byte.
 BIP-174's finalizer knows standard templates only. A time lock's ELSE
 branch, `<signature> <empty> <script>`, needs one more case.
 
-<!-- source: coax/lib/bitcoin/bip322.coax else -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax else -->
 ```jai
 // A script the Input Finalizer has no template for: the time lock's ELSE
 // branch, <signature> <empty> <witnessScript>, from input 0's one partial
@@ -628,7 +628,7 @@ script path, so `b322_sign_leaf` signs BIP-342's signature hash with
 the untweaked key. It also writes the control block of a tree with one
 leaf and checks that the result is the address's output key.
 
-<!-- source: coax/lib/bitcoin/bip322.coax tapleaf -->
+<!-- source: vendor/coax/coax/lib/bitcoin/bip322.coax tapleaf -->
 ```jai
 // A P2TR script-path signature by key for the leaf script, whose time
 // lock's ELSE branch it takes: BIP-342's signature hash, a BIP-340
@@ -671,8 +671,8 @@ published proof of funds, and runs every vector.
 
 <!-- source: protocols/bitcoin/examples/bip322.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/bip322.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/bip322.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -775,7 +775,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/bip322.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/bip322.coax
 ```
 
 It prints:
@@ -875,7 +875,7 @@ signs_alone :: (s: int, taproot: bool) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/bip322.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/bip322.coax
 ```
 
 `coax test` runs 500 checks, including the loaded files' own checks, on 2026-11-03.
@@ -904,27 +904,27 @@ The checks also round-trip a legacy signature and cover the signer's
 refusals.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/bip322.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/bip322.coax
 ```
 
 `coax test` runs 496 checks, including those of the files it loads, on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[bip322_reference.py](../../../coax/tests/bitcoin/bip322_reference.py) is
+[bip322_reference.py](../../../vendor/coax/coax/tests/bitcoin/bip322_reference.py) is
 BIP-322's signer and verifier in Python, written from the specification.
 It runs scripts through chapter 36's `script_reference.py` and has its
 own Taproot checks and tapscript evaluator.
-[make_bip322_vectors.py](../../../coax/tests/bitcoin/make_bip322_vectors.py)
+[make_bip322_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_bip322_vectors.py)
 decides every published vector with it, checks each verdict against the
 published one, signs from the published keys, builds the constructed
 cases, and writes `bip322_vectors.coax`.
-[bip322.py](../../../coax/tests/bitcoin/bip322.py) writes the transcript
+[bip322.py](../../../vendor/coax/coax/tests/bitcoin/bip322.py) writes the transcript
 the example must print.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_bip322_vectors.py
-python3 -I coax/tests/bitcoin/bip322.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/make_bip322_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/bip322.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 every vector agrees, all 28 lines of the transcript agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -962,7 +962,7 @@ On 2026-11-03 every vector agrees, all 28 lines of the transcript agree with Pyt
 
 - BIP-322, Generic Signed Message Format, version 2.1.0, with its
   `basic-test-vectors.json` and `generated-test-vectors.json`, pinned in
-  [coax/tests/vectors/upstream/bip322/](../../../coax/tests/vectors/upstream/bip322/bip-0322.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip322/](../../../vendor/coax/coax/tests/vectors/upstream/bip322/bip-0322.mediawiki).
 - BIP-340, BIP-341 and BIP-342, pinned for chapters 23, 41 and 43.
 - BIP-174, pinned for chapter 94.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

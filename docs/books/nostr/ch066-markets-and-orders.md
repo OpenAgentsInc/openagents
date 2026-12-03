@@ -32,16 +32,16 @@ products (30018), its three checkout messages and an order's total in sats.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
-| [nip99.coax](../../../coax/lib/nostr/nip99.coax) | `n99_decimal(s)`, `n99_unit(t)`, `n99_sats(d, unit)` | A decimal string, a currency code, and the amount in sats when the code is BTC or sats |
-| [nip99.coax](../../../coax/lib/nostr/nip99.coax) | `n99_price(e, i)` | A `price` tag: amount, currency, frequency and sats |
-| [nip99.coax](../../../coax/lib/nostr/nip99.coax) | `n99_listing(e)`, `n99_due(l)` | A classified listing, and what a buyer could be asked to pay for it |
-| [nip69.coax](../../../coax/lib/nostr/nip69.coax) | `n69_order(e)`, `n69_settle(o)` | A peer-to-peer order, and whether this stack may settle it |
-| [nip15.coax](../../../coax/lib/nostr/nip15.coax) | `n15_stall(e, buf)`, `n15_product(e, buf)` | A stall or product event: its JSON content, with the `d` tag equal to the id |
-| [nip15.coax](../../../coax/lib/nostr/nip15.coax) | `n15_type`, `n15_order_parse`, `n15_request_parse`, `n15_update_parse` | The three checkout messages read |
-| [nip15.coax](../../../coax/lib/nostr/nip15.coax) | `n15_write_order`, `n15_write_request`, `n15_write_update` | The three checkout messages written |
-| [nip15.coax](../../../coax/lib/nostr/nip15.coax) | `n15_choice(r)`, `n15_total(s, products, o)` | The first Bitcoin payment option, and an order's total in sats |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads a tag of any name: the name and its first two values (chapter 55) |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)`, `nostr_tag_d(e)` | Reads and checks an `a`, `e`, `p` or `d` tag (chapter 22) |
+| [nip99.coax](../../../vendor/coax/coax/lib/nostr/nip99.coax) | `n99_decimal(s)`, `n99_unit(t)`, `n99_sats(d, unit)` | A decimal string, a currency code, and the amount in sats when the code is BTC or sats |
+| [nip99.coax](../../../vendor/coax/coax/lib/nostr/nip99.coax) | `n99_price(e, i)` | A `price` tag: amount, currency, frequency and sats |
+| [nip99.coax](../../../vendor/coax/coax/lib/nostr/nip99.coax) | `n99_listing(e)`, `n99_due(l)` | A classified listing, and what a buyer could be asked to pay for it |
+| [nip69.coax](../../../vendor/coax/coax/lib/nostr/nip69.coax) | `n69_order(e)`, `n69_settle(o)` | A peer-to-peer order, and whether this stack may settle it |
+| [nip15.coax](../../../vendor/coax/coax/lib/nostr/nip15.coax) | `n15_stall(e, buf)`, `n15_product(e, buf)` | A stall or product event: its JSON content, with the `d` tag equal to the id |
+| [nip15.coax](../../../vendor/coax/coax/lib/nostr/nip15.coax) | `n15_type`, `n15_order_parse`, `n15_request_parse`, `n15_update_parse` | The three checkout messages read |
+| [nip15.coax](../../../vendor/coax/coax/lib/nostr/nip15.coax) | `n15_write_order`, `n15_write_request`, `n15_write_update` | The three checkout messages written |
+| [nip15.coax](../../../vendor/coax/coax/lib/nostr/nip15.coax) | `n15_choice(r)`, `n15_total(s, products, o)` | The first Bitcoin payment option, and an order's total in sats |
 
 The three library files are new with this chapter. Each is an `#authority`
 file, because each decides money: what a listing costs in sats, whether an
@@ -55,7 +55,7 @@ verifies the events (chapter 21) and passes them in.
 Each reader returns a record with a status and what it read. `N32Text` is
 chapter 55's decoded string of at most 256 bytes.
 
-<!-- source: coax/lib/nostr/nip99.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip99.coax record -->
 ```jai
 // A decimal string: whole.frac, with frac_digits digits after the point.
 N99Decimal :: struct {ok:bool; whole:int; frac:int; frac_digits:int;}
@@ -78,7 +78,7 @@ N99Listing :: struct {
 N99Due :: struct {status:int=N99_DUE_LISTING; sats:int=-1;}
 ```
 
-<!-- source: coax/lib/nostr/nip69.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip69.coax record -->
 ```jai
 N69Order :: struct {
   status:int=N69_EVENT; at:int=-1;    // the refusing tag
@@ -93,7 +93,7 @@ N69Order :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip15.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax record -->
 ```jai
 N15Zone :: struct {id:N32Text; cost:N32Text; decimal:N99Decimal;}   // cost as written
 N15Stall :: struct {
@@ -155,7 +155,7 @@ The code reads every one of them, and these rules decide the rest:
   (2,100,000,000,000,000 sats).
 - A frequency, when present, is not empty.
 
-<!-- source: coax/lib/nostr/nip99.coax price -->
+<!-- source: vendor/coax/coax/lib/nostr/nip99.coax price -->
 ```jai
 // A decimal string: one to 16 digits, then optionally a point and one to
 // 16 more. Anything else is refused.
@@ -265,7 +265,7 @@ the listing's price. `published_at` is whole Unix seconds. `status` is
 `active`, `sold` or another word. `e`, `p` and `a` tags must be valid
 references.
 
-<!-- source: coax/lib/nostr/nip99.coax listing -->
+<!-- source: vendor/coax/coax/lib/nostr/nip99.coax listing -->
 ```jai
 // A classified listing. The first d, title, summary, location, status,
 // published_at and price tags are read; later ones are counted or ignored.
@@ -317,7 +317,7 @@ nothing to pay. A price in another currency is shown and never converted.
 A recurring price is shown, but recurring payments are not built here, so
 it is not settled.
 
-<!-- source: coax/lib/nostr/nip99.coax due -->
+<!-- source: vendor/coax/coax/lib/nostr/nip99.coax due -->
 ```jai
 // What a buyer could be asked to pay for a listing, in sats. A price in
 // another currency is shown as written and never converted; a recurring
@@ -350,7 +350,7 @@ value must be non-empty, `k` is `buy` or `sell`, `s` is one of the five
 statuses, `amt` is whole sats, `fa` is one or two decimals, and `premium`
 is a decimal with an optional minus sign.
 
-<!-- source: coax/lib/nostr/nip69.coax order -->
+<!-- source: vendor/coax/coax/lib/nostr/nip69.coax order -->
 ```jai
 // A peer-to-peer order. The first of each tag is read; later ones are
 // ignored.
@@ -417,7 +417,7 @@ says an `amt` of 0 means the sats come from a public exchange rate when
 the taker accepts. This stack has no exchange rate, so it does not settle
 such an order.
 
-<!-- source: coax/lib/nostr/nip69.coax settle -->
+<!-- source: vendor/coax/coax/lib/nostr/nip69.coax settle -->
 ```jai
 // Whether this stack may settle an order: on Bitcoin's chain, Lightning or
 // Spark, on mainnet, still pending, with its amount in sats. The layer is
@@ -455,7 +455,7 @@ refuses a duplicate key anywhere. A product with two `price` keys is
 refused rather than read either way. Prices and costs are JSON numbers;
 they must be plain decimals, so a sign or an exponent is refused.
 
-<!-- source: coax/lib/nostr/nip15.coax stall -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax stall -->
 ```jai
 // A stall's content: id, name and currency, and its shipping zones.
 n15_stall_parse :: (text:string)->N15Stall #effects(all) {
@@ -490,7 +490,7 @@ n15_stall :: (e:NostrEvent,buf:[]u8)->N15Stall #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip15.coax product -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax product -->
 ```jai
 // A product's content: id, stall, name, currency, price, quantity (null:
 // unlimited) and extra shipping costs per zone.
@@ -556,7 +556,7 @@ type, such as `cashu`. The reader keeps every option and marks its rail.
 `n15_choice` returns the first option on a Bitcoin rail, and the writer
 refuses to write any other.
 
-<!-- source: coax/lib/nostr/nip15.coax checkout -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax checkout -->
 ```jai
 // A checkout message's type: 0, 1 or 2, or -1.
 n15_type :: (text:string)->int #effects(all) {
@@ -710,7 +710,7 @@ n15_update_parse :: (text:string)->N15Update #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip15.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax write -->
 ```jai
 n15_put :: (out:[]u8,at:int,t:N32Text)->int #effects(all) {own:=t;return json_write_string(out,at,cast(string)own.b[0..<own.n]);}
 // A new order from a record that reads: N15_W_SHAPE when it doesn't,
@@ -765,7 +765,7 @@ exactly. Shipping costs are in the stall's currency, as NIP-15 says. Each
 product must be in the stall and in stock. Each step is checked against 21
 million bitcoin before it is added, so no multiplication overflows.
 
-<!-- source: coax/lib/nostr/nip15.coax total -->
+<!-- source: vendor/coax/coax/lib/nostr/nip15.coax total -->
 ```jai
 // An order's total in sats: each item's price times its quantity, the
 // zone's base shipping cost, and each item's extra cost for that zone
@@ -841,9 +841,9 @@ because no signer here would write them.
 
 <!-- source: protocols/nostr/examples/markets-orders.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip15.coax";
-#load "../../../coax/lib/nostr/nip69.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip15.coax";
+#load "@coax/nostr/nip69.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS15 :: [10] string.["ok", "event", "kind", "not JSON", "bad field", "missing field", "d tag is not the id", "limit", "wrong type", "duplicate"];
@@ -1062,7 +1062,7 @@ unsigned_content :: (kind: int, tags: string, content: string, out: [] u8) -> No
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/markets-orders.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/markets-orders.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
@@ -1267,7 +1267,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/markets-orders.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/markets-orders.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 382 checks, including the loaded files'
@@ -1287,12 +1287,12 @@ mixed rails, and the total at the 21-million-bitcoin bound with one sat
 per unit.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip99.coax
-coax/bin/coax test coax/lib/nostr/nip69.coax
-coax/bin/coax test coax/lib/nostr/nip15.coax
-coax/bin/coax mutate coax/lib/nostr/nip99.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip69.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip15.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip99.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip69.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip15.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip99.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip69.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip15.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 213, 217 and 225 checks (with the
@@ -1341,4 +1341,4 @@ none surviving and none marked equivalent. The full mutation run
 - [NIP-99](../../../protocols/nostr/nips/official/99.md)
 - [NIP-69](../../../protocols/nostr/nips/official/69.md)
 - [NIP-15](../../../protocols/nostr/nips/official/15.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -31,7 +31,7 @@ application/nostr+json`: name, pubkey, `supported_nips`, software, version and
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ws_server.coax](../../../coax/lib/net/ws_server.coax) | `wss_request`, `wss_media` | reads the request head: `WSS_OK` for a valid upgrade, `WSS_NIP11` for a plain `GET` whose `Accept` names `application/nostr+json`, a refusal code otherwise (chapter 27) |
+| [ws_server.coax](../../../vendor/coax/coax/lib/net/ws_server.coax) | `wss_request`, `wss_media` | reads the request head: `WSS_OK` for a valid upgrade, `WSS_NIP11` for a plain `GET` whose `Accept` names `application/nostr+json`, a refusal code otherwise (chapter 27) |
 | | `wss_http_write` | one HTTP/1.1 response with the CORS headers, then the connection closes |
 | [relay_route.coax](../../../protocols/nostr/relay/relay_route.coax) | `rr_http` | the action for a head: wait, upgrade, NIP-11 or 400 (`#authority`) |
 | | `RR_NIP11` | the document `relay.coax` serves |
@@ -41,7 +41,7 @@ application/nostr+json`: name, pubkey, `supported_nips`, software, version and
 | [message_server.coax](../../../protocols/nostr/relay/message_server.coax) | `MS_SUB_MAX`, `ms_sub_ok` | subscription ids of 1 to 64 characters |
 | [relay.coax](../../../protocols/nostr/relay/relay.coax) | `ry_http` | the relay program: reads the head and writes the answer |
 
-There is no client-side NIP-11 reader in `coax/lib/nostr/`. The example
+There is no client-side NIP-11 reader in `vendor/coax/coax/lib/nostr/`. The example
 defines a small one, `info_read`, with its checks; it isn't library code yet.
 
 ## One URL, three answers
@@ -425,7 +425,7 @@ The whole program:
 ```jai
 #load "../relay/relay_server.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/nip77.coax";
+#load "@coax/nostr/nip77.coax";
 #import "Basic";
 
 // The relay's clock for the policy probes: relay_server_fixtures.coax's
@@ -812,7 +812,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-info.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-info.coax
 ```
 
 The output (booleans print as 0 and 1):
@@ -1079,7 +1079,7 @@ HAND_HEAD :: "HTTP/1.1 200 OK\r\nContent-Type: application/nostr+json\r\nContent
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-info.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-info.coax
 ```
 
 On 2026-11-01 `coax test` ran 311 checks, including the loaded units' own
@@ -1167,4 +1167,4 @@ was not rerun.
   accept value) and section 7.4.1 (close code 1009).
 - The Fetch standard's CORS-safelisted request headers:
   <https://fetch.spec.whatwg.org/#cors-safelisted-request-header>.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md), section 17.
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 17.

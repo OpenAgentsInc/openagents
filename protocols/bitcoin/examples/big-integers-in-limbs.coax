@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/crypto/secp_field.coax";
-#load "../../../coax/lib/crypto/secp_scalar.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_field.coax";
+#load "@coax/crypto/secp_scalar.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print the ten limbs of a field element, lowest first.

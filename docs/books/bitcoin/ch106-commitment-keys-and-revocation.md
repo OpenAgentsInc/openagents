@@ -36,16 +36,16 @@ which neither peer can sign for until the other reveals its secret.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [keys.coax](../../../coax/lib/lightning/keys.coax) | `lnk_point(secret)` | a secret times G, in constant time |
+| [keys.coax](../../../vendor/coax/coax/lib/lightning/keys.coax) | `lnk_point(secret)` | a secret times G, in constant time |
 | | `lnk_tweak(a, b)` | SHA-256 of two points, as a scalar |
 | | `lnk_pubkey_vartime(basepoint, point)` | `localpubkey` and the HTLC and delayed keys |
 | | `lnk_privkey(base_secret, point, out)` | their private keys |
 | | `lnk_remotepubkey_vartime(payment_basepoint)` | `remotepubkey` |
 | | `lnk_revocation_pubkey_vartime(revocation_basepoint, point)` | `revocationpubkey` |
 | | `lnk_revocation_privkey(revocation_secret, commitment_secret, out)` | `revocationprivkey` |
-| [secp_mult_const.coax](../../../coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
-| [secp_mult.coax](../../../coax/lib/crypto/secp_mult.coax) | `ecmult_vartime` | public-input multiplication (chapter 16) |
-| [shachain.coax](../../../coax/lib/lightning/shachain.coax) | `shachain_generate`, `shachain_lookup` | per-commitment secrets (chapter 107) |
+| [secp_mult_const.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
+| [secp_mult.coax](../../../vendor/coax/coax/lib/crypto/secp_mult.coax) | `ecmult_vartime` | public-input multiplication (chapter 16) |
+| [shachain.coax](../../../vendor/coax/coax/lib/lightning/shachain.coax) | `shachain_generate`, `shachain_lookup` | per-commitment secrets (chapter 107) |
 
 Basepoints and per-commitment points are public: peers send them in
 `open_channel`, `accept_channel` and `revoke_and_ack`. The procedures that
@@ -57,7 +57,7 @@ the stack.
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/keys.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/keys.coax codes -->
 ```jai
 LNK_OK :: 0;
 LNK_BAD_POINT :: 1;   // a basepoint or per-commitment point that is not a compressed point
@@ -76,7 +76,7 @@ Every derivation hashes two compressed points together and uses the
 than reduced. That happens with probability about 2^-128, so it never
 happens in practice, but the code still says what it does.
 
-<!-- source: coax/lib/lightning/keys.coax tweak -->
+<!-- source: vendor/coax/coax/lib/lightning/keys.coax tweak -->
 ```jai
 // SHA256(a || b) for two compressed points, as a scalar.
 LnkTweak :: struct { code: int; value: ScScalar; }
@@ -97,7 +97,7 @@ A node sends its next per-commitment point to its peer ahead of time, so
 the peer can build that commitment's keys, and keeps the secret until
 the commitment is revoked.
 
-<!-- source: coax/lib/lightning/keys.coax point -->
+<!-- source: vendor/coax/coax/lib/lightning/keys.coax point -->
 ```jai
 // per_commitment_point = per_commitment_secret * G. The secret is the
 // shachain secret of chapter 107; the point goes to the peer.
@@ -129,7 +129,7 @@ node's payment basepoint with no tweak. A node that loses its channel
 state can still find and spend that output without knowing any
 per-commitment point.
 
-<!-- source: coax/lib/lightning/keys.coax derive -->
+<!-- source: vendor/coax/coax/lib/lightning/keys.coax derive -->
 ```jai
 // pubkey = basepoint + SHA256(per_commitment_point || basepoint) * G.
 // localpubkey, local_htlcpubkey, remote_htlcpubkey, local_delayedpubkey
@@ -191,7 +191,7 @@ Bob could pick P = Q - R for a Q he controls, and the sum would be Q.
 Multiplying each point by a hash of both makes the result depend on the
 pair in a way neither side can steer.
 
-<!-- source: coax/lib/lightning/keys.coax revocation -->
+<!-- source: vendor/coax/coax/lib/lightning/keys.coax revocation -->
 ```jai
 // revocationpubkey = R * SHA256(R || P) + P * SHA256(P || R), with R this
 // node's revocation_basepoint and P the peer's per_commitment_point.
@@ -233,9 +233,9 @@ chapter 107's shachain and makes the revocation private key.
 
 <!-- source: protocols/bitcoin/examples/lightning-keys.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/keys.coax";
-#load "../../../coax/lib/lightning/shachain.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/keys.coax";
+#load "@coax/lightning/shachain.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -333,7 +333,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-keys.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-keys.coax
 ```
 
 The output:
@@ -433,7 +433,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-keys.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-keys.coax
 ```
 
 `coax test` runs 153 checks, including the loaded files' own checks, in
@@ -448,7 +448,7 @@ comments, `remotepubkey`, and refusals for bad points, short inputs and
 zero or out-of-range secrets.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/keys.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/keys.coax
 ```
 
 `coax test` runs 142 checks, including those of the files it loads, in
@@ -457,24 +457,24 @@ order).
 
 ### BOLT 3 and an independent derivation
 
-[keys.py](../../../coax/tests/lightning/keys.py) computes every line the
+[keys.py](../../../vendor/coax/coax/tests/lightning/keys.py) computes every line the
 example prints with its own Python derivation, written from BOLT 3's "Key
 Derivation" on
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py)'s secp256k1 and
-[shachain.py](../../../coax/tests/lightning/shachain.py)'s generator and
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py)'s secp256k1 and
+[shachain.py](../../../vendor/coax/coax/tests/lightning/shachain.py)'s generator and
 store, sharing no code with Coax. Appendix E's keys must come out before
 the transcript is compared with the fixture.
 
 ```shell
-python3 -I coax/tests/lightning/keys.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/keys.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 25 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_keys_vectors.py](../../../coax/tests/lightning/make_keys_vectors.py)
+[make_keys_vectors.py](../../../vendor/coax/coax/tests/lightning/make_keys_vectors.py)
 reads the pinned BOLT 3 into
-[keys_vectors.coax](../../../coax/tests/lightning/keys_vectors.coax).
+[keys_vectors.coax](../../../vendor/coax/coax/tests/lightning/keys_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -506,5 +506,5 @@ reads the pinned BOLT 3 into
 - [BOLT 3](https://github.com/lightning/bolts/blob/master/03-transactions.md),
   "Key Derivation" and "Appendix E: Key Derivation Test Vectors", at
   lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/03-transactions.md).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/03-transactions.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

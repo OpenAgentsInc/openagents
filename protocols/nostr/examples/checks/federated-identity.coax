@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/federated-identity.coax
 #load "../federated-identity.coax";
-#load "../../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/hex.coax";
 
 // book:begin check
 // RFC 7515 Appendix A.2: the published RS256 example, its modulus and its

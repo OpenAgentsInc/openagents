@@ -73,7 +73,7 @@ admission/read policy, bounded pagination and transactional storage. No decoded
 owner claim, channel label, revision or command is authority by itself. HOST
 grants and REACH freshness stay independent of relay membership and routing.
 
-The [Coax Nostr plan](../../../coax/nostr.md) and its
+The [Coax Nostr plan](../../../vendor/coax/coax/nostr.md) and its
 [task seed](../../metaverse/web/projects/coax/work/nostr.json) cover the
 shared stack and later runtime adapters. Keep schema coverage, codec support,
 cryptographic verification and product conformance as separate status fields.

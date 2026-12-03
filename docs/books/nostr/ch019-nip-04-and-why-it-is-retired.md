@@ -28,13 +28,13 @@ NIST SP 800-38A and OpenSSL.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [aes.coax](../../../coax/lib/crypto/aes.coax) | `aes_gf_mul`, `aes_gf_inverse` | multiply and invert in GF(2^8) with masks, no tables |
+| [aes.coax](../../../vendor/coax/coax/lib/crypto/aes.coax) | `aes_gf_mul`, `aes_gf_inverse` | multiply and invert in GF(2^8) with masks, no tables |
 | | `aes_sbox`, `aes_inv_sbox` | the S-box and its inverse, computed |
 | | `aes256_expand` | the AES-256 key schedule, 15 round keys |
 | | `aes_add_round_key`, `aes_inv_shift_rows`, `aes_inv_sub_bytes`, `aes_inv_mix_columns` | the four inverse steps |
 | | `aes256_decrypt_block` | the FIPS-197 inverse cipher, 14 rounds |
 | | `aes256_cbc_decrypt_checked`, `aes256_cbc_decrypt_in_place_checked` | CBC decryption, no padding removed |
-| [nip04.coax](../../../coax/lib/nostr/nip04.coax) | `nip04_split` | split the content at `?iv=` |
+| [nip04.coax](../../../vendor/coax/coax/lib/nostr/nip04.coax) | `nip04_split` | split the content at `?iv=` |
 | | `nip04_unpad` | check and remove PKCS#7 padding |
 | | `nip04_decrypt_checked` | decrypt a message with the shared x |
 | | `nip04_decrypt_from_keys_checked` | the same, from your secret and the other side's public key |
@@ -79,7 +79,7 @@ sample.
 `nip04_split` takes the first `?` and requires it to start `?iv=`. Base64
 never contains `?`, so anything else is a format error:
 
-<!-- source: coax/lib/nostr/nip04.coax nip04_split -->
+<!-- source: vendor/coax/coax/lib/nostr/nip04.coax nip04_split -->
 ```jai
 // "<cipher>?iv=<iv>": the first '?' must start "?iv=". An empty cipher
 // text splits; it is refused later as a bad length.
@@ -104,7 +104,7 @@ the FIPS-197 *inverse cipher*, undoes the rounds in reverse order:
    InvMixColumns.
 3. InvShiftRows, InvSubBytes, add round key 0.
 
-<!-- source: coax/lib/crypto/aes.coax aes256_decrypt_block -->
+<!-- source: vendor/coax/coax/lib/crypto/aes.coax aes256_decrypt_block -->
 ```jai
 // FIPS-197 5.3, the inverse cipher with Nr = 14 rounds.
 aes256_decrypt_block :: (s:AesSchedule,input:AesBlock)->AesBlock {
@@ -128,7 +128,7 @@ multiply by `x` (`aes_xtime`), shift left; if bit 7 was set, the `x^8` term
 is replaced by `x^4 + x^3 + x + 1`, which is the byte `1b`. FIPS-197 section
 4.2 gives `{57} x {83} = {c1}`; the checks confirm it.
 
-<!-- source: coax/lib/crypto/aes.coax aes_gf_mul -->
+<!-- source: vendor/coax/coax/lib/crypto/aes.coax aes_gf_mul -->
 ```jai
 // Multiply by x in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1: shift left, and
 // if bit 7 fell off, exclusive-or with 1b. The "if" is a multiply by the bit.
@@ -163,7 +163,7 @@ This file computes every S-box value instead. The inverse is `x^254`, since
 multiplications per byte, slow but with no table and no branch on the
 data.
 
-<!-- source: coax/lib/crypto/aes.coax aes_sbox -->
+<!-- source: vendor/coax/coax/lib/crypto/aes.coax aes_sbox -->
 ```jai
 // x^254 = x^-1 for x != 0, and 0 for 0: x^127 = x^(2^7 - 1) by six
 // square-and-multiply steps, then one more squaring.
@@ -208,7 +208,7 @@ So `S(53) = ed`, the value in FIPS-197. `aes_inv_sbox` undoes the affine map
 
 ### The inverse round steps
 
-<!-- source: coax/lib/crypto/aes.coax aes_inverse_steps -->
+<!-- source: vendor/coax/coax/lib/crypto/aes.coax aes_inverse_steps -->
 ```jai
 // The state is column-major: byte r + 4c is row r of column c.
 aes_add_round_key :: (st:AesBlock,s:AesSchedule,round:int)->AesBlock {
@@ -274,7 +274,7 @@ Decryption is `P_i = D(C_i) ^ C_(i-1)`. Each plaintext block needs only two
 ciphertext blocks, so decryption can run in place from the last block back
 to the first, while `C_(i-1)` is still intact:
 
-<!-- source: coax/lib/crypto/aes.coax aes256_cbc_decrypt_in_place_checked -->
+<!-- source: vendor/coax/coax/lib/crypto/aes.coax aes256_cbc_decrypt_in_place_checked -->
 ```jai
 // SP 800-38A 6.2: P_i = D(C_i) ^ C_(i-1), with C_(-1) the iv. Working from
 // the last block back to the first keeps C_(i-1) intact until it is used.
@@ -310,7 +310,7 @@ is cleared before return.
 `nip04_decrypt_checked` checks the whole request, decodes the iv and the
 ciphertext, decrypts in place, then removes the padding:
 
-<!-- source: coax/lib/nostr/nip04.coax nip04_decrypt_checked -->
+<!-- source: vendor/coax/coax/lib/nostr/nip04.coax nip04_decrypt_checked -->
 ```jai
 nip04_decrypt_checked :: (shared_x:[]u8,content:string,out:[]u8,work:[]Nip04Work,overlap:bool)->Nip04Result #effects(all) {
   if shared_x.count!=32 {return Nip04Result.{error=NIP04_KEY};}
@@ -340,7 +340,7 @@ Every refusal but one happens before a byte is written. A bad padding is
 found only after decryption, so then the decrypted bytes are set to zero
 before the refusal returns. PKCS#7 is checked like this:
 
-<!-- source: coax/lib/nostr/nip04.coax nip04_unpad -->
+<!-- source: vendor/coax/coax/lib/nostr/nip04.coax nip04_unpad -->
 ```jai
 // PKCS#7: the last byte p is 1 to 16 and the last p bytes all equal p.
 // Returns the plaintext length, or -1.
@@ -356,7 +356,7 @@ nip04_unpad :: (data:[]u8)->int #effects(all) {
 `ecdh_stage`, decrypts, and clears the ECDH work. Either side can read the
 message: `x(a·B) = x(b·A)`.
 
-<!-- source: coax/lib/nostr/nip04.coax nip04_decrypt_from_keys_checked -->
+<!-- source: vendor/coax/coax/lib/nostr/nip04.coax nip04_decrypt_from_keys_checked -->
 ```jai
 // The shared x from your secret and the other side's x-only key (chapter
 // 14), used unhashed, as NIP-04 requires. It is cleared before return.
@@ -471,7 +471,7 @@ encrypted. A reader can't check how an iv was chosen.
 ## What this stack does
 
 The Coax Nostr plan says no AES is needed for core Nostr, and its NIP-46
-section says ([coax/nostr.md](../../../coax/nostr.md), section 12):
+section says ([vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md), section 12):
 
 > Unsupported legacy NIP-04 methods return an explicit error; this profile
 > does not add NIP-04.
@@ -481,7 +481,7 @@ can be read, for example by a client importing a history. New messages use
 NIP-17. There is no AES encryption anywhere in the library, and the one
 procedure named for encryption refuses:
 
-<!-- source: coax/lib/nostr/nip04.coax nip04_encrypt -->
+<!-- source: vendor/coax/coax/lib/nostr/nip04.coax nip04_encrypt -->
 ```jai
 // NIP-04 is retired. This takes the arguments an encrypter would and
 // refuses; new direct messages use NIP-17 (NIP-44 inside NIP-59).
@@ -504,7 +504,7 @@ with the other side's keys, flips an iv bit, and shows the refusals.
 
 <!-- source: protocols/nostr/examples/nip04.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip04.coax";
+#load "@coax/nostr/nip04.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -630,7 +630,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/nip04.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/nip04.coax
 ```
 
 The output matches the values worked out by hand: `ca` and `ed`, the
@@ -850,4 +850,4 @@ OPENSSL_PLAIN :: [5] string.["", "fifteen bytes!!", "sixteen bytes!!!", "sevente
 - D. J. Bernstein, *Cache-timing attacks on AES* (2005); D. A. Osvik,
   A. Shamir and E. Tromer, *Cache Attacks and Countermeasures: the Case of
   AES* (2005); S. Vaudenay, *Security Flaws Induced by CBC Padding* (2002).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

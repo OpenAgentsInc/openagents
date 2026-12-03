@@ -43,7 +43,7 @@ def main():
  bad=[z3.UGT(limb,z3.BitVecVal((1<<(22 if i==9 else 26))-1,64)) for i,limb in enumerate(limbs)]
  checks.append(solve('byte_load_is_bounded_and_exact',[],z3.Or(packed!=z3.Concat(*b),*bad)))
  witness=z3.BitVec('unmasked_byte',8);checks.append(solve('omitted_load_mask_breaks_bound',[],z3.UGT(z3.ZeroExt(56,witness)<<24,z3.BitVecVal((1<<26)-1,64)),'sat'))
- source=(ROOT/'coax/lib/crypto/secp_field.coax').read_text();part=source.split('SF_FIELD_CHAIN ::',1)[1].split('];',1)[0];steps=[tuple(map(int,x)) for x in re.findall(r'left\s*=\s*(\d+),\s*squares\s*=\s*(\d+),\s*right\s*=\s*(\d+)',part)]
+ source=(ROOT/'vendor/coax/coax/lib/crypto/secp_field.coax').read_text();part=source.split('SF_FIELD_CHAIN ::',1)[1].split('];',1)[0];steps=[tuple(map(int,x)) for x in re.findall(r'left\s*=\s*(\d+),\s*squares\s*=\s*(\d+),\s*right\s*=\s*(\d+)',part)]
  if len(steps)!=12 or any(not (0<=left<=i and 0<=right<=i and 0<=squares<=256) for i,(left,squares,right) in enumerate(steps)):raise ValueError('invalid field chain')
  i,left,right,squares=z3.Ints('chain_index chain_left chain_right chain_squares');constraints=[i>=0,i<12,z3.Or(*[z3.And(i==k,left==a,squares==b,right==c) for k,(a,b,c) in enumerate(steps)])]
  checks.append(solve('all_chain_steps_admitted',constraints,z3.Or(left<0,left>i,right<0,right>i,squares<0,squares>256)))

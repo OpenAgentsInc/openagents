@@ -36,12 +36,12 @@ directory, hint selection and the direct channel are not built yet; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [grant.coax](../../../coax/lib/nostr/host/grant.coax) | `host_access_bind_checked(wire, secret, x, work, overlap)` | Binds a saved access record's grant to its original signed 3188 envelope for this device |
-| [admit.coax](../../../coax/lib/nostr/host/admit.coax) | `host_admit(grants, epochs, retained, q, now)` | The host's decision on one request: admitted, an exact retry, or the refusal |
-| [admit.coax](../../../coax/lib/nostr/host/admit.coax) | `host_revoke(grants, epochs, device)` | Revokes every grant of a device and advances its epoch |
-| [fresh.coax](../../../coax/lib/nostr/reach/fresh.coax) | `reach_presence_accept(held, have, s)` | Whether a device keeps a presence sample |
-| [fresh.coax](../../../coax/lib/nostr/reach/fresh.coax) | `reach_presence_fresh(s, now)` | Whether a kept sample is still fresh |
-| [fresh.coax](../../../coax/lib/nostr/reach/fresh.coax) | `reach_hints_usable(generation, expires_at, presence, have, now)` | Whether a hint set may be tried at all |
+| [grant.coax](../../../vendor/coax/coax/lib/nostr/host/grant.coax) | `host_access_bind_checked(wire, secret, x, work, overlap)` | Binds a saved access record's grant to its original signed 3188 envelope for this device |
+| [admit.coax](../../../vendor/coax/coax/lib/nostr/host/admit.coax) | `host_admit(grants, epochs, retained, q, now)` | The host's decision on one request: admitted, an exact retry, or the refusal |
+| [admit.coax](../../../vendor/coax/coax/lib/nostr/host/admit.coax) | `host_revoke(grants, epochs, device)` | Revokes every grant of a device and advances its epoch |
+| [fresh.coax](../../../vendor/coax/coax/lib/nostr/reach/fresh.coax) | `reach_presence_accept(held, have, s)` | Whether a device keeps a presence sample |
+| [fresh.coax](../../../vendor/coax/coax/lib/nostr/reach/fresh.coax) | `reach_presence_fresh(s, now)` | Whether a kept sample is still fresh |
+| [fresh.coax](../../../vendor/coax/coax/lib/nostr/reach/fresh.coax) | `reach_hints_usable(generation, expires_at, presence, have, now)` | Whether a hint set may be tried at all |
 
 `grant.coax` existed before this chapter, with its checks and its
 cross-target runner. It gains only two listing markers (comments).
@@ -126,7 +126,7 @@ bytes, and compares every projected field with the decrypted one.
 The grant in this chapter is NIP-HOST's fixture grant, sealed by an
 independent implementation (nostr-effect's NIP-44 and signing, and the
 unlock sealer's JCS, in
-[host_grant_fixtures.ts](../../../coax/tests/nostr/host_grant_fixtures.ts)).
+[host_grant_fixtures.ts](../../../vendor/coax/coax/tests/nostr/host_grant_fixtures.ts)).
 Its signed body, in JCS key order:
 
 ```text
@@ -171,7 +171,7 @@ tombstone window below.
 `host_access_bind_checked` follows that table top to bottom. Each step has
 its own refusal, so a test can tell where a bad record stops:
 
-<!-- source: coax/lib/nostr/host/grant.coax bind -->
+<!-- source: vendor/coax/coax/lib/nostr/host/grant.coax bind -->
 ```jai
 // Binds Access.grant to Access.authorization for the device whose secret
 // and x-only public key are given. On HG_OK, original is the exact signed
@@ -245,7 +245,7 @@ The host keeps three records:
 - one revocation epoch per device key, starting at 0;
 - the signed replies it retains, by request ID, until the request expires.
 
-<!-- source: coax/lib/nostr/host/admit.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/host/admit.coax record -->
 ```jai
 HostGrantRecord :: struct {grant:string;device:string;epoch:int;issued_at:int;expires_at:int;rights:int;revoked:bool;}
 HostEpoch :: struct {device:string;epoch:int;}
@@ -255,7 +255,7 @@ HostRequest :: struct {request:string;event:string;signer:string;grant:string;ep
 
 The outcomes, in the order the host checks them:
 
-<!-- source: coax/lib/nostr/host/admit.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/host/admit.coax codes -->
 ```jai
 HA_OK :: cast(u32)0;           // admit and act
 HA_RETRY :: cast(u32)1;        // an exact retry: answer the retained reply, act again never
@@ -280,7 +280,7 @@ replies, where the same request ID with the same event is a retry (the
 host answers the same bytes and does nothing again) and with different
 bytes is a `conflict`.
 
-<!-- source: coax/lib/nostr/host/admit.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/host/admit.coax admit -->
 ```jai
 host_admit :: (grants:[]HostGrantRecord,epochs:[]HostEpoch,retained:[]HostRetained,q:HostRequest,now:int)->u32 #effects(all) {
   // 1. The request: at most 60 s long, not yet expired, not from the future.
@@ -319,7 +319,7 @@ grant's, or a grant whose epoch differs from the device's current one, as
 `stale`. The second rule is what makes the epoch useful: a grant from
 before a revocation is refused even when its tombstone is gone.
 
-<!-- source: coax/lib/nostr/host/admit.coax revoke -->
+<!-- source: vendor/coax/coax/lib/nostr/host/admit.coax revoke -->
 ```jai
 // Marks every grant of device revoked and advances its epoch, together.
 // Returns the new epoch, or -1 when the device has no epoch entry (its
@@ -399,7 +399,7 @@ replayed late. The device keeps the newest sample per host: a lower
 generation would roll the host back to an earlier process, and within one
 generation a sample that is not newer is no news.
 
-<!-- source: coax/lib/nostr/reach/fresh.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/reach/fresh.coax codes -->
 ```jai
 RF_OK :: cast(u32)0;
 RF_FUTURE :: cast(u32)1;    // observed after receipt plus the skew
@@ -411,14 +411,14 @@ RF_SKEW :: 30;     // NIP-REACH's reference skew, seconds
 RF_MAX_AGE :: 180; // NIP-REACH's reference maximum age, seconds
 ```
 
-<!-- source: coax/lib/nostr/reach/fresh.coax sample -->
+<!-- source: vendor/coax/coax/lib/nostr/reach/fresh.coax sample -->
 ```jai
 // A presence sample as kept: the host's generation and observed_at, and the
 // reader's own clock when the event arrived.
 ReachSample :: struct {generation:int;observed_at:int;received_at:int;}
 ```
 
-<!-- source: coax/lib/nostr/reach/fresh.coax presence -->
+<!-- source: vendor/coax/coax/lib/nostr/reach/fresh.coax presence -->
 ```jai
 // Whether to keep sample s, given the sample held for that host (have
 // says whether there is one).
@@ -443,7 +443,7 @@ step refuses the whole set as `stale` when it names another generation than
 the current presence, or when it has expired. A device without fresh
 presence cannot tell which generation is current, so it uses no hints.
 
-<!-- source: coax/lib/nostr/reach/fresh.coax hints -->
+<!-- source: vendor/coax/coax/lib/nostr/reach/fresh.coax hints -->
 ```jai
 // Whether a hint set of this generation and expiry may be tried at now,
 // against the presence sample held for its host.
@@ -521,9 +521,9 @@ refuses presence samples and judges four hint sets.
 // The sealed grants are coax/tests/nostr/host_grant_vectors.coax, made by an
 // independent implementation. Keys are the scalars 1 (host), 2 (owner),
 // 3 (device) and 7 (another device): TEST ONLY.
-#load "../../../coax/lib/nostr/host/grant.coax";
-#load "../../../coax/lib/nostr/host/admit.coax";
-#load "../../../coax/lib/nostr/reach/fresh.coax";
+#load "@coax/nostr/host/grant.coax";
+#load "@coax/nostr/host/admit.coax";
+#load "@coax/nostr/reach/fresh.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -632,7 +632,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/hosts-reach.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/hosts-reach.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
@@ -699,7 +699,7 @@ which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
 - The fixture grant opened by
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py), a
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py), a
   pure-Python NIP-01, BIP-340 and NIP-44 v2 written from the specifications
   with only `hashlib`, `hmac` and integers. It recomputed the event's id,
   verified its signature, derived the conversation key of device 3 and the
@@ -780,7 +780,7 @@ grant_one :: (g:[]HostGrantRecord,revoked:bool) {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/hosts-reach.coax --steps 2000000000 --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/hosts-reach.coax --steps 2000000000 --run-steps 250000000
 ```
 
 `coax test` runs 381 checks, including the loaded files' own checks; all
@@ -801,12 +801,12 @@ field changed, tags in shapes the reader would not produce, and the sealed
 fixtures for each refusal.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/host/admit.coax --library
-coax/bin/coax mutate coax/lib/nostr/host/admit.coax --library
-coax/bin/coax test coax/lib/nostr/reach/fresh.coax --library
-coax/bin/coax mutate coax/lib/nostr/reach/fresh.coax --library
-coax/bin/coax test coax/lib/nostr/host/grant.coax --run-steps 250000000
-coax/tests/nostr/host_grant_targets.sh
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/host/admit.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/host/admit.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/reach/fresh.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/reach/fresh.coax --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/host/grant.coax --run-steps 250000000
+vendor/coax/coax/tests/nostr/host_grant_targets.sh
 ```
 
 On 2026-11-01, `admit.coax` passed its 10 checks and `coax mutate` killed
@@ -851,4 +851,4 @@ full mutation run (`COAX_MUTATION_FULL=1`).
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
 - [NIP-44](../../../protocols/nostr/nips/official/44.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

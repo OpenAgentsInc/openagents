@@ -35,7 +35,7 @@ line.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [policy.coax](../../../coax/lib/bitcoin/policy.coax) | `pol_solver_vartime` | `Solver` |
+| [policy.coax](../../../vendor/coax/coax/lib/bitcoin/policy.coax) | `pol_solver_vartime` | `Solver` |
 | | `pol_standard_output_vartime` | `IsStandard` for one scriptPubKey |
 | | `pol_dust_threshold_vartime` | `GetDustThreshold` |
 | | `pol_standard_tx_vartime` | `IsStandardTx` |
@@ -44,10 +44,10 @@ line.
 | | `pol_check_vartime` | the standardness steps of `PreChecks`, in order |
 | | `pol_consensus_vartime` | what a block checks of the same transaction |
 | | `pol_case`, `pol_run` | the example's transactions, and both checks of each |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_verify_vartime`, `script_push_only_vartime` | chapter 36's `VerifyScript` and `IsPushOnly` |
-| [sigops.coax](../../../coax/lib/bitcoin/sigops.coax) | `sigop_count_vartime`, `sigop_cost_vartime` | chapter 53's sigop counts |
-| [txcheck.coax](../../../coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | chapter 52's `CheckTransaction` |
-| [fees.coax](../../../coax/lib/bitcoin/fees.coax) | `fee_for_rate_vartime` | chapter 40's fee for a rate, rounded up |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_verify_vartime`, `script_push_only_vartime` | chapter 36's `VerifyScript` and `IsPushOnly` |
+| [sigops.coax](../../../vendor/coax/coax/lib/bitcoin/sigops.coax) | `sigop_count_vartime`, `sigop_cost_vartime` | chapter 53's sigop counts |
+| [txcheck.coax](../../../vendor/coax/coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | chapter 52's `CheckTransaction` |
+| [fees.coax](../../../vendor/coax/coax/lib/bitcoin/fees.coax) | `fee_for_rate_vartime` | chapter 40's fee for a rate, rounded up |
 
 ## The limits
 
@@ -57,7 +57,7 @@ The numbers come from Core's `policy/policy.h`. Each has a reason:
 that cannot be mistaken for an inner node of a Merkle tree
 (CVE-2017-12842).
 
-<!-- source: coax/lib/bitcoin/policy.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax limits -->
 ```jai
 // policy/policy.h at the pinned release.
 POL_MIN_VERSION :: 1;               // TX_MIN_STANDARD_VERSION
@@ -90,7 +90,7 @@ standard transaction can hold anyway. `-permitbaremultisig=0` refuses
 bare multisig outputs, and `-dustrelayfee` sets the rate dust is measured
 at:
 
-<!-- source: coax/lib/bitcoin/policy.coax options -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax options -->
 ```jai
 // The node's settings: -datacarriersize (the OP_RETURN bytes one
 // transaction may carry; -datacarrier=0 makes it 0), -permitbaremultisig
@@ -105,7 +105,7 @@ Each rule refuses with a short reason, the string Core returns from
 `testmempoolaccept` and logs. The reasons about spent outputs also carry a
 longer message:
 
-<!-- source: coax/lib/bitcoin/policy.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax codes -->
 ```jai
 // The result of a check: a code with Core's reject reason, the input or
 // output it is about (-1 for the transaction), and for
@@ -149,7 +149,7 @@ with fixed shapes first: P2SH, then a witness program by version and
 length, then `OP_RETURN` followed only by pushes, then pay-to-public-key,
 pay-to-public-key-hash and bare multisig. Anything else is nonstandard.
 
-<!-- source: coax/lib/bitcoin/policy.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax types -->
 ```jai
 // TxoutType (script/solver.h), with GetTxnOutputType's names.
 POL_NONSTANDARD :: 0; POL_ANCHOR :: 1; POL_PUBKEY :: 2; POL_PUBKEYHASH :: 3; POL_SCRIPTHASH :: 4;
@@ -165,7 +165,7 @@ The shapes it matches are byte patterns. A public key must have a size
 its first byte allows. A multisig script's counts must be minimal pushes,
 and the key count must match the keys:
 
-<!-- source: coax/lib/bitcoin/policy.coax shapes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax shapes -->
 ```jai
 // CScript::IsPayToAnchor: OP_1 and the two bytes 4e73 (P2A).
 pol_anchor_vartime :: (s: [] u8) -> bool #export_c #effects(all) {
@@ -214,7 +214,7 @@ pol_multisig :: (s: [] u8) -> PolSolved #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/policy.coax solver -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax solver -->
 ```jai
 // Solver: P2SH first, then witness programs by version and length, then
 // OP_RETURN followed only by pushes, then P2PK, P2PKH and bare multisig.
@@ -266,7 +266,7 @@ bytes for a legacy output and 67 bytes for a witness output, whose
 107-byte signature and key weigh a quarter. An output that cannot be
 spent, `OP_RETURN` or a script over 10,000 bytes, is never dust.
 
-<!-- source: coax/lib/bitcoin/policy.coax dust -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax dust -->
 ```jai
 // GetDustThreshold: what spending the output would cost at rate sat/kvB,
 // rounded up: the output's size plus the input that spends it, 148 bytes,
@@ -309,7 +309,7 @@ output types, and dust at -dustrelayfee=3000 sat/kvB
 version, then the weight, then each input's scriptSig, then each output,
 then dust:
 
-<!-- source: coax/lib/bitcoin/policy.coax standard -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax standard -->
 ```jai
 // IsStandardTx, its rules in its order. One dust output is allowed: it is
 // ephemeral dust, which the mempool accepts only from a transaction that
@@ -365,7 +365,7 @@ evaluation only pushes, but it can still fail: `OP_RESERVED` counts as a
 push for `IsPushOnly` but stops the script, and pushes are limited to 520
 bytes and the stack to 1,000 elements.
 
-<!-- source: coax/lib/bitcoin/policy.coax redeem -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax redeem -->
 ```jai
 // What EvalScript leaves from a push-only scriptSig: how many elements,
 // with the last copied to out (at most 520 bytes), or a script error.
@@ -400,7 +400,7 @@ refuses a spent output of a nonstandard type and an undefined witness
 program, whose spending rules a soft fork may still define, and a P2SH
 redeem script with more than 15 signature operations:
 
-<!-- source: coax/lib/bitcoin/policy.coax inputs -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax inputs -->
 ```jai
 // ValidateInputsStandardness: BIP-54's limit on the scriptSigs' and spent
 // scriptPubKeys' sigops across the whole transaction, counted the
@@ -444,7 +444,7 @@ witness script may have at most 3,600 bytes, under at most 100 items of at
 most 80 bytes each. A Taproot spend may not have an annex, which has no
 meaning yet, and a tapscript spend's items may have at most 80 bytes:
 
-<!-- source: coax/lib/bitcoin/policy.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax witness -->
 ```jai
 // IsWitnessStandard, for each input with a witness: a P2A output may not
 // have one (witness stuffing); under P2SH the redeem script takes the
@@ -501,7 +501,7 @@ chain: finality, the spent outputs, the fee. Those belong to chapter 82;
 `pol_check_vartime` runs the standardness steps alone. The last one
 caps the sigop cost at 16,000, a fifth of a block's:
 
-<!-- source: coax/lib/bitcoin/policy.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax check -->
 ```jai
 // The standardness steps of PreChecks, in its order. prev holds the spent
 // outputs' scriptPubKeys, spent[k] the one input k spends.
@@ -528,7 +528,7 @@ that the inputs pay for the outputs, each input's script under the
 consensus flags with chapter 36's interpreter, and chapter 53's weight
 and sigop cost:
 
-<!-- source: coax/lib/bitcoin/policy.coax consensus -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax consensus -->
 ```jai
 // What a block would check of the same transaction: CheckTransaction
 // (check, chapter 52's code), that the inputs pay for the outputs, each
@@ -560,7 +560,7 @@ The example's transactions spend outputs that need no signature: P2WSH
 and P2SH outputs whose script is `OP_1`, a bare `OP_1`, a version 2
 program and a P2A output. Each one breaks one rule:
 
-<!-- source: coax/lib/bitcoin/policy.coax cases -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax cases -->
 ```jai
 // The example's transactions, one per rule, by number: what each is, the
 // options it runs under, and the reason Core gives it. Each one spends
@@ -590,7 +590,7 @@ pol_case_options :: (k: int) -> PolOptions #effects(all) {
 
 They are written field by field:
 
-<!-- source: coax/lib/bitcoin/policy.coax build -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax build -->
 ```jai
 // A transaction written field by field: the version, BIP-144's marker
 // and flag when segwit, the input count; each input spends output index
@@ -636,7 +636,7 @@ pol_spent :: (prev: [] u8, at: int, spent: [] SigopSpent, k: int, value: int, sp
 }
 ```
 
-<!-- source: coax/lib/bitcoin/policy.coax run -->
+<!-- source: vendor/coax/coax/lib/bitcoin/policy.coax run -->
 ```jai
 // Case k checked both ways: the policy result under its options, and
 // what a block checks; and its wtxid.
@@ -753,7 +753,7 @@ transaction both ways:
 
 <!-- source: protocols/bitcoin/examples/standardness.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/policy.coax";
+#load "@coax/bitcoin/policy.coax";
 #import "Basic";
 
 hex_digit :: (x: int) -> string { return "0123456789abcdef"[x..<x + 1]; }
@@ -818,7 +818,7 @@ main :: () { outputs(); cases(); }
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/standardness.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/standardness.coax
 ```
 
 ```text
@@ -953,7 +953,7 @@ block must take every one of the transactions:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/standardness.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/standardness.coax
 ```
 
 `coax test` runs 312 checks, including the loaded files' own checks, in about 30 seconds on 2026-11-03.
@@ -974,14 +974,14 @@ Taproot witness limits, the example's transactions, and a refusal of each
 kind by `pol_consensus_vartime`.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/policy.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/policy.coax
 ```
 
 `coax test` runs 311 checks, including those of the files it loads, in about 30 seconds on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[policy.py](../../../coax/tests/bitcoin/policy.py) builds the example's
+[policy.py](../../../vendor/coax/coax/tests/bitcoin/policy.py) builds the example's
 transactions again and transliterates `Solver` from `solver.cpp`,
 `GetDustThreshold`, `IsStandardTx`, `ValidateInputsStandardness` and
 `IsWitnessStandard` from `policy.cpp`, the order of `PreChecks` from
@@ -993,7 +993,7 @@ the opcodes these transactions use. It reads the limits from the pinned
 included.
 
 ```shell
-python3 -I coax/tests/bitcoin/policy.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/policy.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 78 lines agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1037,5 +1037,5 @@ On 2026-11-03 all 78 lines agree with Python, and the example's output in native
   `policy/policy.h`, `script/solver.cpp`, `validation.cpp`
   (`MemPoolAccept::PreChecks`), `script/script.cpp` and `script/script.h`,
   and `test/transaction_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/policy.cpp).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/policy.cpp).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

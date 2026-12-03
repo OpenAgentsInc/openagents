@@ -3,7 +3,7 @@
 // inspects real NIP-06 key custody, installed ~/.openagents/modules/ artifacts,
 // real settled ledger rows (real_bitcoin_moved == true only), and evaluates
 // #authority psionic/lib/pylon/onboard.coax without ever faking readiness.
-#load "../../psionic/lib/pylon/onboard.coax";
+#load "@psionic/pylon/onboard.coax";
 
 po_count_modules :: () -> int {
   hb: [1024] u8; h := home(hb[..]);

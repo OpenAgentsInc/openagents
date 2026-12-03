@@ -49,13 +49,13 @@ blocks.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [witness.coax](../../../coax/lib/bitcoin/witness.coax) | `witness_commitment_index_vartime(b, t, outs)` | `GetWitnessCommitmentIndex`: which coinbase output commits |
+| [witness.coax](../../../vendor/coax/coax/lib/bitcoin/witness.coax) | `witness_commitment_index_vartime(b, t, outs)` | `GetWitnessCommitmentIndex`: which coinbase output commits |
 | | `witness_commitment_hash_vartime(root, reserved, out)` | SHA-256d(witness root, reserved value) |
 | | `witness_commitment_script_vartime(root, reserved, out)` | the 38-byte script `GenerateCoinbaseCommitment` writes |
 | | `witness_check_vartime(b, segwit, ins, outs, items, wtxids, work)` | `CheckWitnessMalleation` |
 | | `witness_mutated_vartime(b, segwit, ins, outs, items, txids, wtxids, work)` | `IsBlockMutated` |
-| [merkle.coax](../../../coax/lib/bitcoin/merkle.coax) | `merkle_witness_root_vartime`, `merkle_check_vartime` | the witness root and the header's root (chapter 46) |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_wtxid_vartime` | transactions and their wtxids (chapters 34 and 35) |
+| [merkle.coax](../../../vendor/coax/coax/lib/bitcoin/merkle.coax) | `merkle_witness_root_vartime`, `merkle_check_vartime` | the witness root and the header's root (chapter 46) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_wtxid_vartime` | transactions and their wtxids (chapters 34 and 35) |
 
 Blocks are public, so every procedure runs in variable time and ends in
 `_vartime` (chapter 3). The procedures copy nothing: they read positions
@@ -63,7 +63,7 @@ in the caller's bytes and write hashes into the caller's views.
 
 The result codes carry Core's reject reasons:
 
-<!-- source: coax/lib/bitcoin/witness.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax codes -->
 ```jai
 // Result codes. Core's reject reason, where there is one, is in quotes.
 WITNESS_OK :: 0;
@@ -105,7 +105,7 @@ than one. Core's `GetWitnessCommitmentIndex` in `consensus/validation.h`
 looks at every output and keeps the last one whose script is at least 38
 bytes and starts with those six bytes:
 
-<!-- source: coax/lib/bitcoin/witness.coax index -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax index -->
 ```jai
 // GetWitnessCommitmentIndex: the last output of the coinbase b (read as
 // t) whose scriptPubKey has at least 38 bytes and starts with the six
@@ -136,7 +136,7 @@ is not a commitment at all.
 
 The hash covers 64 bytes: the witness root, then the reserved value.
 
-<!-- source: coax/lib/bitcoin/witness.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax hash -->
 ```jai
 // The commitment: SHA-256d of the witness root (32 bytes, hash order)
 // and then the witness reserved value (32 bytes), into out.
@@ -206,7 +206,7 @@ is the one in the block, byte for byte.
 is, from height 481,824 on mainnet. The checker walks the block once,
 writing each wtxid and noting the first transaction with a witness:
 
-<!-- source: coax/lib/bitcoin/witness.coax walk -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax walk -->
 ```jai
 // What a check found. code is WITNESS_OK or a refusal; a block that
 // doesn't read keeps the transaction reader's code in tx_code and the
@@ -255,7 +255,7 @@ witness_walk_vartime :: (b: [] u8, ins: [] TxIn, outs: [] TxOut, items: [] TxIte
 
 The rules then run in Core's order:
 
-<!-- source: coax/lib/bitcoin/witness.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax check -->
 ```jai
 // CheckWitnessMalleation, for a block b. With segwit (the deployment is
 // active, so the block must commit) and a commitment in the coinbase, the
@@ -384,7 +384,7 @@ root, changed, so only the commitment can tell the two blocks apart.
 
 `IsBlockMutated` checks the Merkle root first, then the witness rules:
 
-<!-- source: coax/lib/bitcoin/witness.coax mutated -->
+<!-- source: vendor/coax/coax/lib/bitcoin/witness.coax mutated -->
 ```jai
 // IsBlockMutated: CheckMerkleRoot first ("bad-txnmrklroot", then
 // "bad-txns-duplicate"). A block whose first transaction is not a coinbase
@@ -453,8 +453,8 @@ byte changed against the original, and runs `IsBlockMutated`.
 
 <!-- source: protocols/bitcoin/examples/witness-commitment.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/witness.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/witness.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -571,7 +571,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/witness-commitment.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/witness-commitment.coax
 ```
 
 The output, which the example's fixture
@@ -642,7 +642,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/witness-commitment.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/witness-commitment.coax
 ```
 
 `coax test` runs 93 checks, including the loaded files' own checks, in
@@ -659,7 +659,7 @@ block, and find a block that starts with a 64-byte transaction instead of
 a coinbase mutated, and one with a 65-byte transaction not mutated.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/witness.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/witness.coax
 ```
 
 `coax test` runs 87 checks, including those of the files it loads, in
@@ -668,7 +668,7 @@ order).
 
 ### Bitcoin Core's rules and functional-test framework
 
-[make_witness_vectors.py](../../../coax/tests/bitcoin/make_witness_vectors.py)
+[make_witness_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_witness_vectors.py)
 builds every case with Bitcoin Core's `test_framework/messages.py`, which
 reads and writes the blocks, and `add_witness_commitment` and
 `get_witness_script`, read out of the pinned
@@ -677,14 +677,14 @@ with `GetWitnessCommitmentIndex`, `CheckWitnessMalleation` and
 `IsBlockMutated` transliterated from the pinned `consensus/validation.h`
 and `validation.cpp`, with chapter 46's `merkle_reference.py` for the
 mutated flag, and writes the blocks and verdicts into
-[witness_vectors.coax](../../../coax/tests/bitcoin/witness_vectors.coax).
+[witness_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/witness_vectors.coax).
 
-[witness.py](../../../coax/tests/bitcoin/witness.py) computes every line the
+[witness.py](../../../vendor/coax/coax/tests/bitcoin/witness.py) computes every line the
 example prints from those blocks, read back with `messages.py`, and
 compares the transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/witness.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/witness.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 39 lines agree, and the example's output in native
@@ -725,18 +725,18 @@ debug and release builds equals them. Wasm was not run.
 
 - [BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip141/](../../../coax/tests/vectors/upstream/bip141/bip-0141.mediawiki)
+  [vendor/coax/coax/tests/vectors/upstream/bip141/](../../../vendor/coax/coax/tests/vectors/upstream/bip141/bip-0141.mediawiki)
   at revision `927b6de9`.
 - Bitcoin Core at revision `ddea9196`: `consensus/validation.h`
   (`GetWitnessCommitmentIndex`, `MINIMUM_WITNESS_COMMITMENT`) and
   `test_framework/blocktools.py` (`add_witness_commitment`,
   `get_witness_script`), pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/consensus_validation.h)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/consensus_validation.h)
   by this chapter; `validation.cpp` (`CheckWitnessMalleation`,
   `IsBlockMutated`, `GenerateCoinbaseCommitment`,
   `UpdateUncommittedBlockStructures`, `ContextualCheckBlock`) and
   `test_framework/messages.py`, pinned there by chapters 46 and 65.
 - Mainnet blocks 100,000 and 514,999, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/)
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/)
   by chapter 46.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -17,9 +17,9 @@
 //
 //   coax/bin/coax test coax-libs/agent/desktop/capability-author.coax --library
 #load "capability-gate.coax";
-#load "../../../coax/lib/nostr/atif/log.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/nostr/atif/log.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 CE_BUF :: 131072;
 CE_LINE :: 16384;

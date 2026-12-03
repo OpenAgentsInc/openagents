@@ -13,7 +13,7 @@
 // The type and constant names are the relay's store interface (rsd_, from
 // coax/tests/nostr/relay_store_double.coax), so the relay swaps its test
 // double for this store by changing one #load.
-#load "../../../coax/lib/nostr/store_policy.coax";
+#load "@coax/nostr/store_policy.coax";
 #load "store_dedup_policy.coax";
 #load "group_read_policy.coax";
 #authority;

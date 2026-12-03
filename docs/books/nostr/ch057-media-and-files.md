@@ -34,12 +34,12 @@ reader. NIP-96 is read only.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip94.coax](../../../coax/lib/nostr/nip94.coax) | `n94_imeta(e, index)` | Reads the index'th tag as an `imeta` tag into an `N94File` (`#authority`) |
+| [nip94.coax](../../../vendor/coax/coax/lib/nostr/nip94.coax) | `n94_imeta(e, index)` | Reads the index'th tag as an `imeta` tag into an `N94File` (`#authority`) |
 | | `n94_file(e)` | Reads a kind 1063 event's tags into an `N94File` |
 | | `n94_field(f, key, value)` | Checks and keeps one field; both readers use it |
 | | `n94_check(f, bytes, original)` | Refuses bytes whose SHA-256 is not `x` (or `ox`), or whose count is not `size` |
 | | `n94_write(f, out, at, imeta)` | Writes the fields as an `imeta` tag or as kind 1063 tags |
-| [nipb7.coax](../../../coax/lib/nostr/nipb7.coax) | `nb7_address(url)`, `nb7_fetch(url, bytes)` | The SHA-256 a Blossom URL names, and the check that fetched bytes hash to it (`#authority`) |
+| [nipb7.coax](../../../vendor/coax/coax/lib/nostr/nipb7.coax) | `nb7_address(url)`, `nb7_fetch(url, bytes)` | The SHA-256 a Blossom URL names, and the check that fetched bytes hash to it (`#authority`) |
 | | `nb7_blob_url(server, hash, ext, out)` | The same blob's URL on another server |
 | | `nb7_servers(e, list)` | A kind 10063 event's `server` tags |
 | | `nb7_auth_tags(verb, blob, expiration, out)` | The tags of a kind 24242 authorization |
@@ -83,7 +83,7 @@ one other field, and MAY have any field NIP-94 defines.
 
 The reader keeps the fields this book uses in an `N94File`:
 
-<!-- source: coax/lib/nostr/nip94.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax record -->
 ```jai
 N94File :: struct {
   status:int=N94_EVENT;
@@ -120,7 +120,7 @@ places:
 - A kept value holds at most 256 bytes. A whole entry holds at most 1,024,
   so NIP-71's 304-byte `waveform` entry reads.
 
-<!-- source: coax/lib/nostr/nip94.coax field -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax field -->
 ```jai
 N94_KEYS :: [9] string.["url", "m", "x", "ox", "size", "dim", "blurhash", "alt", "fallback"];
 n94_key :: (s:string)->int #effects(all) {
@@ -183,7 +183,7 @@ value, which `n94_field` refuses, so the reader needs no separate case for
 it. The `url` check and the "one other field" check come after the last
 entry.
 
-<!-- source: coax/lib/nostr/nip94.coax imeta -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax imeta -->
 ```jai
 // The index'th tag read as an imeta tag.
 n94_imeta :: (e:NostrEvent,index:int)->N94File #effects(all) {
@@ -244,7 +244,7 @@ optional: a server that didn't change the file has nothing to put there.
 Tags with other names (`thumb`, `image`, `summary`, `magnet`, `t`) pass
 without a check.
 
-<!-- source: coax/lib/nostr/nip94.coax file -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax file -->
 ```jai
 // A kind 1063 event's file metadata: url, m and x are required.
 n94_file :: (e:NostrEvent)->N94File #effects(all) {
@@ -277,7 +277,7 @@ n94_file :: (e:NostrEvent)->N94File #effects(all) {
 fields as the tags of a kind 1063 event. Values go through chapter 20's
 `json_write_string`, so a quote in `alt` is escaped.
 
-<!-- source: coax/lib/nostr/nip94.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax write -->
 ```jai
 // One field after sep: "key value" in an imeta tag, or ["key","value"] as
 // a tag.
@@ -322,7 +322,7 @@ must hash to `ox` instead: a server may resize or re-encode an upload, and
 `ox` names the file the author sent. `size` describes the served file, so
 it isn't checked against the original.
 
-<!-- source: coax/lib/nostr/nip94.coax check -->
+<!-- source: vendor/coax/coax/lib/nostr/nip94.coax check -->
 ```jai
 // Whether bytes are the file: the SHA-256 of the bytes must equal x, then
 // their count must equal size when there is one. With original, they must
@@ -403,7 +403,7 @@ hashes the bytes with `n94_digest`, the streaming hash from the NIP-94
 section, so a blob of any size checks. `nb7_blob_url` builds the URL on
 another server.
 
-<!-- source: coax/lib/nostr/nipb7.coax address -->
+<!-- source: vendor/coax/coax/lib/nostr/nipb7.coax address -->
 ```jai
 // The blob a URL names: its last path segment is 64 lowercase hex digits,
 // then nothing or an extension starting with a dot.
@@ -439,7 +439,7 @@ A kind 10063 event lists a user's Blossom servers as `server` tags.
 `nb7_servers` reads them in order and refuses a server that is not an
 `http://` or `https://` URL.
 
-<!-- source: coax/lib/nostr/nipb7.coax servers -->
+<!-- source: vendor/coax/coax/lib/nostr/nipb7.coax servers -->
 ```jai
 // A kind 10063 event's server tags, in order, into list.
 nb7_servers :: (e:NostrEvent,list:[]N32Text)->NB7Servers #effects(all) {
@@ -492,7 +492,7 @@ reaches the rules. `nb7_upload` hashes the body first, streamed through
 `n94_digest` so a body of any size checks, so the blob the event must name
 is the one the server would store.
 
-<!-- source: coax/lib/nostr/nipb7.coax auth -->
+<!-- source: vendor/coax/coax/lib/nostr/nipb7.coax auth -->
 ```jai
 // The tags of an authorization for verb on blob until expiration: t, then
 // x (not for list), then expiration. The new length, or -1.
@@ -655,8 +655,8 @@ and runs the server's check at five moments, then shows four refusals.
 
 <!-- source: protocols/nostr/examples/media-files.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nipb7.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipb7.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 FILE_STATUS :: [18] string.["ok", "event", "not an imeta tag", "entry is not a key and a value", "no url",
@@ -788,7 +788,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/media-files.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/media-files.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare byte for byte in debug and
@@ -1002,7 +1002,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/media-files.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/media-files.coax --run-steps 250000000
 ```
 
 `coax test` runs 372 checks, including the loaded files' own checks; all
@@ -1023,10 +1023,10 @@ extensions, server lists, and the authorization rules at each edge of the
 window, for each verb, with one and several `x` tags.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip94.coax
-coax/bin/coax test coax/lib/nostr/nipb7.coax
-coax/bin/coax mutate coax/lib/nostr/nip94.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nipb7.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip94.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipb7.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip94.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipb7.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 209 and 217 checks (with the loaded
@@ -1070,4 +1070,4 @@ run of the example were not run.
 - [NIP-B7](../../../protocols/nostr/nips/official/B7.md)
 - [NIP-96](../../../protocols/nostr/nips/official/96.md)
 - The kinds table: [protocols/nostr/nips/official/README.md](../../../protocols/nostr/nips/official/README.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

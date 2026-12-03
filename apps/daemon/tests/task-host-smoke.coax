@@ -68,9 +68,9 @@ sm_task_input :: (v:[]ExInput,last:string) #effects(all) {
 }
 sm_task_provider :: (s:[]Sm,rp:[]Rp,engine:string)->bool #effects(all) {
  name:[128]u8;n:=sm_cat(name[..],sm_cat(name[..],0,"bin/"),engine);p:[1200]u8;executable:=sm_in_tmp(s,cast(string)name[0..<n],p[..]);wrapper:[4096]u8;
- n=sm_cat(wrapper[..],0,"#!/bin/sh\n# Firm reason: 5 (thin fixture launcher with no logic)\nexec ");n=sm_cat(wrapper[..],n,sm_repo(s));n=sm_cat(wrapper[..],n,"/coax/web/tool.sh ");n=sm_cat(wrapper[..],n,sm_repo(s));n=sm_cat(wrapper[..],n,"/coax/lib/agent/workers/tests/");n=sm_cat(wrapper[..],n,engine);n=sm_cat(wrapper[..],n,"_standin.coax \"$@\"\n");
+ n=sm_cat(wrapper[..],0,"#!/bin/sh\n# Firm reason: 5 (thin fixture launcher with no logic)\nexec ");n=sm_cat(wrapper[..],n,sm_repo(s));n=sm_cat(wrapper[..],n,"/vendor/coax/coax/web/tool.sh ");n=sm_cat(wrapper[..],n,sm_repo(s));n=sm_cat(wrapper[..],n,"/coax/lib/agent/workers/tests/");n=sm_cat(wrapper[..],n,engine);n=sm_cat(wrapper[..],n,"_standin.coax \"$@\"\n");
  if !fs_write(executable,cast(string)wrapper[0..<n]) {return false;}chmod:=[3]string.["chmod","755",executable];sm_exec(s,rp,chmod[..],10000);if rp[0].status!=0 {return false;}
- source:[128]u8;n=sm_cat(source[..],sm_cat(source[..],0,"coax/lib/agent/workers/tests/"),engine);n=sm_cat(source[..],n,"_standin.coax");compile:=[3]string.["coax/web/tool.sh",cast(string)source[0..<n],"--version"];sm_exec(s,rp,compile[..],600000);return rp[0].status==0;
+ source:[128]u8;n=sm_cat(source[..],sm_cat(source[..],0,"coax/lib/agent/workers/tests/"),engine);n=sm_cat(source[..],n,"_standin.coax");compile:=[3]string.["vendor/coax/coax/web/tool.sh",cast(string)source[0..<n],"--version"];sm_exec(s,rp,compile[..],600000);return rp[0].status==0;
 }
 sm_task_count :: (raw:string,needle:string)->int #effects(all) {
  count:=0;for i:0..<raw.count-needle.count+1 {if raw[i..<i+needle.count]==needle {count+=1;}}return count;
@@ -78,7 +78,7 @@ sm_task_count :: (raw:string,needle:string)->int #effects(all) {
 
 tool_main :: ()->int #export_c #effects(all) {
  state:[1]Sm;s:=state[..];rp:[1]Rp;cwd:[1024]u8;s[0].nrepo=js_copy(s[0].repo[..],fs_cwd(cwd[..]));
- s[0].ncoder=sm_cat(s[0].coder[..],sm_cat(s[0].coder[..],0,sm_repo(s)),"/coax/web/tool.sh");
+ s[0].ncoder=sm_cat(s[0].coder[..],sm_cat(s[0].coder[..],0,sm_repo(s)),"/vendor/coax/coax/web/tool.sh");
  s[0].nhost_src=sm_cat(s[0].host_src[..],sm_cat(s[0].host_src[..],0,sm_repo(s)),"/apps/daemon/host.coax");
  tmp:[1024]u8;s[0].ntmp=js_copy(s[0].tmp[..],fs_temp("coder-task-host-",tmp[..]));home_path:[1200]u8;home:=sm_in_tmp(s,"home",home_path[..]);s[0].nhome=js_copy(s[0].home[..],home);
  bin_path:[1200]u8;bin:=sm_in_tmp(s,"bin",bin_path[..]);workspace_path:[1200]u8;workspace:=sm_in_tmp(s,"workspace",workspace_path[..]);

@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip72.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip72.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [15] string.["admitted", "refused: event does not verify", "refused: bad tags", "refused: over a limit",

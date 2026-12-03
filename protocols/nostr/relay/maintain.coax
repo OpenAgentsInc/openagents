@@ -2,9 +2,9 @@
 // and a checkpoint on the boot disk; one atomic current link selects all
 // three. Old generations remain available for a deliberate rollback.
 // coax/web/tool.sh protocols/nostr/relay/maintain.coax --help
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 #load "store_compact.coax";
 
 #test "served-set comparison accepts only a complete unambiguous digest" {

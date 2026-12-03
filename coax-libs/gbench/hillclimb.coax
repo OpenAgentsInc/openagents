@@ -10,7 +10,7 @@
 //     (refuses CC-BY-NC, GPL-3.0, canary, undeclared, and secret-bearing trajectories).
 //
 //   coax/bin/coax test coax-libs/gbench/hillclimb.coax --library
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 #load "../agent/redact-trajectory.coax";
 #load "suites.coax";
 #load "wire.coax";

@@ -27,15 +27,15 @@ survive a reconnect.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [relay.coax](../../../coax/lib/nostr/relay.coax) | `rl_start`, `rl_opened`, `rl_dropped`, `rl_shutdown` | the connection's lifecycle, one generation per connection (`#authority`) |
+| [relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax) | `rl_start`, `rl_opened`, `rl_dropped`, `rl_shutdown` | the connection's lifecycle, one generation per connection (`#authority`) |
 | | `rl_tick(r, now)` | the deadlines: a connect that took too long, a backoff that ended, an `OK` that is overdue |
 | | `rl_next(r, now)` | the next frame to send on the open connection: `CLOSE`, `REQ`, `EVENT`, then the `AUTH` request |
 | | `rl_input(r, gen, m)` | one decoded relay message for generation `gen`: what it means and what changes |
 | | `rl_backoff(r, attempt, jitter)` | the reconnect delay |
 | | `rl_subscribe`, `rl_unsubscribe`, `rl_publish`, `rl_auth_sent` | what the caller asks for |
-| [relay_read.coax](../../../coax/lib/nostr/relay_read.coax) | `rl_read(text, scratch, overlap)` | one relay text frame into the machine's input, `RlIn`: chapter 24's `nostr_message_read` reads it, and an `EVENT`'s id and signature are checked before `verified` is set (`#authority`) |
-| [relay_conn_rules.coax](../../../coax/lib/net/relay_conn_rules.coax) | `rc_scan` | chapter 28's frame step, used here to take the scripted relay's frames |
-| [ws.coax](../../../coax/lib/net/ws.coax) | `ws_response` | chapter 26's check of the handshake answer |
+| [relay_read.coax](../../../vendor/coax/coax/lib/nostr/relay_read.coax) | `rl_read(text, scratch, overlap)` | one relay text frame into the machine's input, `RlIn`: chapter 24's `nostr_message_read` reads it, and an `EVENT`'s id and signature are checked before `verified` is set (`#authority`) |
+| [relay_conn_rules.coax](../../../vendor/coax/coax/lib/net/relay_conn_rules.coax) | `rc_scan` | chapter 28's frame step, used here to take the scripted relay's frames |
+| [ws.coax](../../../vendor/coax/coax/lib/net/ws.coax) | `ws_response` | chapter 26's check of the handshake answer |
 
 `relay.coax` is pure. It reads no clock, draws no randomness and touches no
 socket. Every procedure takes the time as `now`, in milliseconds, and the
@@ -84,7 +84,7 @@ The host drives the machine in a loop. One turn is:
    call `rl_dropped`.
 
 The Pylon's `py_step` in
-[psionic/lib/pylon/run.coax](../../../psionic/lib/pylon/run.coax) is this loop
+[vendor/psionic/psionic/lib/pylon/run.coax](../../../vendor/psionic/psionic/lib/pylon/run.coax) is this loop
 over a real socket.
 
 `rl_start` refuses with -1 unless the state is `RL_IDLE` or `RL_BACKOFF`, so
@@ -293,14 +293,14 @@ chapter 28's `relay_conn_rules.coax`. It plays the host:
   hand values.
 
 The events are the captured relay.openagents.com repository announcement,
-`RLR_REAL` in `coax/tests/nostr/relay_read_fixtures.coax`, and its copy with
+`RLR_REAL` in `vendor/coax/coax/tests/nostr/relay_read_fixtures.coax`, and its copy with
 one signature bit changed, `RLR_BAD_SIG`. Each `EVENT` frame is 698 bytes,
 so `cx_frame` writes the 16-bit length form for it.
 
 <!-- source: protocols/nostr/examples/relay-connection.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/relay_read.coax";
-#load "../../../coax/lib/net/relay_conn_rules.coax";
+#load "@coax/nostr/relay_read.coax";
+#load "@coax/net/relay_conn_rules.coax";
 #import "Basic";
 
 // The example host's message limit. relay_conn.coax takes 128 KiB; a small
@@ -539,7 +539,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-connection.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-connection.coax
 ```
 
 The program prints:
@@ -690,7 +690,7 @@ HAND_DECISIONS :: "kkcaebfidlbghd";
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-connection.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-connection.coax
 ```
 
 On 2026-11-01 this reported 298 of 298 checks passed, including the checks
@@ -700,7 +700,7 @@ so it carries `#steps 2000000000`.
 
 ### The library's own checks
 
-[relay.coax](../../../coax/lib/nostr/relay.coax) has 14 checks: the
+[relay.coax](../../../vendor/coax/coax/lib/nostr/relay.coax) has 14 checks: the
 connect-subscribe-EOSE path, stale generations, unknown and forged input,
 publishes with `OK true`, `OK false`, a timeout and a late `OK`, queue
 overflow, drop and reconnect with `since`, the backoff bounds (including a
@@ -708,7 +708,7 @@ small base that shows the 16-doubling limit), the `AUTH` hook and its
 re-arming on reconnect, a publish refused with `auth-required:` and sent
 again after `AUTH` (chapter 31), shutdown, and the duplicate window forgetting its
 oldest id, the subscription ids, and the exported state reader.
-[relay_read.coax](../../../coax/lib/nostr/relay_read.coax) checks a real and a
+[relay_read.coax](../../../vendor/coax/coax/lib/nostr/relay_read.coax) checks a real and a
 forged event through `rl_input`, scratch too small or aliased, every relay
 frame kind with and without `auth-required:`, and refused frames as kind 0.
 
@@ -752,4 +752,4 @@ it holds tests and constants only.
   `auth-required:` prefix.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455), section 1.3 (the
   sample key and accept value) and section 7.4 (close codes 1001 and 1009).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

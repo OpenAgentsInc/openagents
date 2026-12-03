@@ -128,7 +128,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/candidate-eval.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/candidate-eval.coax
 ```
 
 ```text
@@ -152,7 +152,7 @@ To run the real two-arm shell execution, ATIF-v1.8 logging, promotion, and
 rejection evidence pipeline end-to-end:
 
 ```shell
-coax/web/tool.sh coax-libs/agent/desktop/capability-eval.coax selftest
+vendor/coax/coax/web/tool.sh coax-libs/agent/desktop/capability-eval.coax selftest
 ```
 
 ## What remains

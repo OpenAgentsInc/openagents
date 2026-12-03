@@ -41,7 +41,7 @@ of an extended key.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [base58.coax](../../../coax/lib/bitcoin/base58.coax) | `base58_encode_vartime(data, out)` | bytes to Base58 text |
+| [base58.coax](../../../vendor/coax/coax/lib/bitcoin/base58.coax) | `base58_encode_vartime(data, out)` | bytes to Base58 text |
 | | `base58_decode_vartime(text, out)` | Base58 text to bytes |
 | | `base58check_encode_vartime(payload, out)` | adds the checksum and encodes |
 | | `base58check_decode_vartime(text, out)` | decodes and checks the checksum |
@@ -49,7 +49,7 @@ of an extended key.
 | | `base58_address_decode_vartime(text, hash_out)` | the kind and hash of an address |
 | | `wif_encode_ct(key, compressed, testnet, work, out)` | a WIF key, in constant time |
 | | `wif_decode_ct(text, work, key_out)` | the key and kind of a WIF, in constant time |
-| [hash.coax](../../../coax/lib/bitcoin/hash.coax) | `bitcoin_checksum_checked`, `bitcoin_checksum_matches` | the first 4 bytes of SHA-256d (chapter 5) |
+| [hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) | `bitcoin_checksum_checked`, `bitcoin_checksum_matches` | the first 4 bytes of SHA-256d (chapter 5) |
 
 Every procedure writes into a caller-owned buffer and returns the number of
 bytes or characters written, a kind, or one negative refusal:
@@ -109,7 +109,7 @@ far by 256, adds the byte, and carries in base 58. This is the method
 Bitcoin Core's `EncodeBase58` uses, and it takes time proportional to the
 square of the length.
 
-<!-- source: coax/lib/bitcoin/base58.coax encode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax encode -->
 ```jai
 // Base58 of data into out: one '1' for each leading zero byte, then the
 // rest of data as a base-58 number, most significant digit first. Returns
@@ -142,7 +142,7 @@ then for each remaining character it multiplies the bytes so far by 58 and
 adds the digit. It refuses a character outside the alphabet as soon as it
 reaches one, and stops as soon as the value passes 1,024 bytes.
 
-<!-- source: coax/lib/bitcoin/base58.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax decode -->
 ```jai
 // The bytes that the Base58 text names into out: one zero byte for each
 // leading '1', then the rest of text as a base-58 number in as few bytes
@@ -193,7 +193,7 @@ before encoding, and the decoder checks them before it returns the
 payload. A text shorter than 4 bytes has no room for a checksum and
 refuses as `B58_BAD_LENGTH`.
 
-<!-- source: coax/lib/bitcoin/base58.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax check -->
 ```jai
 // Base58Check: payload, then the first 4 bytes of its SHA-256d, in Base58.
 base58check_encode_vartime :: (payload: [] u8, out: [] u8) -> int #export_c #effects(all) {
@@ -266,7 +266,7 @@ BIP-32 extended keys use 4 version bytes and a 78-byte payload: `0488b21e`
 strings only as Base58Check payloads; chapter 32 reads their fields and
 handles the private ones under the rules below.
 
-<!-- source: coax/lib/bitcoin/base58.coax versions -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax versions -->
 ```jai
 // The kinds of Base58Check payload, with their version byte and payload
 // size (the version byte included). Testnet, signet and regtest share the
@@ -287,7 +287,7 @@ payload with version `0x80` refuses as an unknown version, and a 22-byte
 payload with version `0x00` refuses as a bad length. An empty payload has
 no version byte and refuses as an unknown version.
 
-<!-- source: coax/lib/bitcoin/base58.coax address -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax address -->
 ```jai
 // A P2PKH or P2SH address of kind 1 to 4 for a 20-byte hash. Returns the
 // number of characters written.
@@ -336,7 +336,7 @@ reveal the key.
 The building blocks compare without branching, as chapter 3's
 `cb_ct_equal` does, and read every alphabet entry for every character:
 
-<!-- source: coax/lib/bitcoin/base58.coax ct -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax ct -->
 ```jai
 // All ones when a == b, else 0. a and b are below 256, so a ^ b is at most
 // 255 and (x + 255) >> 8 is 1 exactly when x is not 0.
@@ -372,7 +372,7 @@ over every byte, for every character, and records a bad character, an
 overflow, a checksum mismatch, a wrong version and a bad flag as masks. It
 branches once, at the end, on the result.
 
-<!-- source: coax/lib/bitcoin/base58.coax wif -->
+<!-- source: vendor/coax/coax/lib/bitcoin/base58.coax wif -->
 ```jai
 // A WIF private key: Base58Check of a version byte (0x80 mainnet, 0xef the
 // test networks), the 32-byte key and, for a key whose public key is
@@ -492,17 +492,17 @@ It works the two small numbers and the address by hand, prints the version
 table, runs Bitcoin Core's three vector files and BIP-32's extended public
 keys, changes each character of the address in turn, and then shows the
 refusals. Its vector table,
-[coax/tests/bitcoin/base58_vectors.coax](../../../coax/tests/bitcoin/base58_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/base58_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/base58_vectors.coax),
 is copied from the pinned files by
-[make_base58_vectors.py](../../../coax/tests/bitcoin/make_base58_vectors.py),
+[make_base58_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_base58_vectors.py),
 which refuses a file whose SHA-256 differs from its pin. The WIF keys in
 those files are published test keys.
 
 <!-- source: protocols/bitcoin/examples/base58check.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/base58.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/base58_vectors.coax";
+#load "@coax/bitcoin/base58.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/base58_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -666,7 +666,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/base58check.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/base58check.coax
 ```
 
 The output:
@@ -887,8 +887,8 @@ expected_kind :: (v: B58Valid, script_bytes: int) -> int {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/base58check.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/base58check.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/base58check.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/base58check.coax --root-only
 ```
 
 `coax test` runs 71 checks, including the loaded files' own checks, in
@@ -907,15 +907,15 @@ in all four forms, for the key 1 and the key `n - 1`, with every refusal
 and the work buffer checked after each call.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/base58.coax
-coax/bin/coax mutate coax/lib/bitcoin/base58.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/base58.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/base58.coax --root-only
 ```
 
 Root-only mutation kills all 428 mutants on 2026-11-02, with no survivor.
 
 ### Python, natively and in Wasm
 
-[base58.py](../../../coax/tests/bitcoin/base58.py) compiles `base58.coax` to C
+[base58.py](../../../vendor/coax/coax/tests/bitcoin/base58.py) compiles `base58.coax` to C
 in checked and release builds and runs every procedure it exports against
 a separate Python implementation, which uses Python integers and
 `hashlib` and shares no code with Coax. Its 11,942 cases are:
@@ -939,7 +939,7 @@ agreed in the native checked and release builds and the Wasm checked and
 release builds; the run took 31 seconds.
 
 ```shell
-python3 coax/tests/bitcoin/base58.py
+python3 vendor/coax/coax/tests/bitcoin/base58.py
 ```
 
 ## What this chapter leaves out
@@ -951,9 +951,9 @@ python3 coax/tests/bitcoin/base58.py
 - The key range check, which is chapter 18's.
 - Two older decoders in the Nostr library read Base58Check for their own
   purposes: `a3_base58` in
-  [nipa3.coax](../../../coax/lib/nostr/nipa3.coax), for a 25-byte address in
+  [nipa3.coax](../../../vendor/coax/coax/lib/nostr/nipa3.coax), for a 25-byte address in
   a NIP-A3 payment target, and the extended-key reader in
-  [nipkeys.coax](../../../coax/lib/nostr/nipkeys.coax). Both use the same
+  [nipkeys.coax](../../../vendor/coax/coax/lib/nostr/nipkeys.coax). Both use the same
   carry method as this chapter's decoder, refuse a bad character and check
   that the count of `1`s equals the count of zero bytes. They are not
   changed here; moving them onto `base58.coax` is later work.
@@ -984,13 +984,13 @@ python3 coax/tests/bitcoin/base58.py
   Base58Check pair) and `src/key_io.cpp` (`EncodeSecret`, `DecodeSecret`
   and the address encoders), and the version bytes in
   `src/kernel/chainparams.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/chainparams.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/chainparams.cpp).
 - Bitcoin Core `base58_encode_decode.json`, `key_io_valid.json` and
   `key_io_invalid.json` at revision `ddea9196`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/base58_encode_decode.json)
-  and listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/base58_encode_decode.json)
+  and listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [BIP-13](https://github.com/bitcoin/bips/blob/master/bip-0013.mediawiki)
   (P2SH addresses) and
   [BIP-32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki)
   (extended keys and their version bytes), pinned in
-  [coax/tests/vectors/upstream/bip32/](../../../coax/tests/vectors/upstream/bip32/bip-0032.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip32/](../../../vendor/coax/coax/tests/vectors/upstream/bip32/bip-0032.mediawiki).

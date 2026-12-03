@@ -13,10 +13,10 @@
         "coax:6"
       ],
       "source": [
-        "coax/lib/crypto/bytes.coax",
-        "coax/lib/nostr/base64.coax",
-        "coax/lib/nostr/codecs-common.coax",
-        "coax/lib/nostr/hex.coax",
+        "vendor/coax/coax/lib/crypto/bytes.coax",
+        "vendor/coax/coax/lib/nostr/base64.coax",
+        "vendor/coax/coax/lib/nostr/codecs-common.coax",
+        "vendor/coax/coax/lib/nostr/hex.coax",
         "protocols/bitcoin/examples/bytes-hex-base64.coax"
       ],
       "qualified_targets": [
@@ -38,8 +38,8 @@
         "coax:13"
       ],
       "source": [
-        "coax/lib/crypto/secp_field.coax",
-        "coax/lib/crypto/secp_scalar.coax",
+        "vendor/coax/coax/lib/crypto/secp_field.coax",
+        "vendor/coax/coax/lib/crypto/secp_scalar.coax",
         "protocols/bitcoin/examples/big-integers-in-limbs.coax"
       ],
       "qualified_targets": [
@@ -47,8 +47,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/secp_group.coax",
-        "coax/lib/crypto/secp_mult_const.coax"
+        "vendor/coax/coax/lib/crypto/secp_group.coax",
+        "vendor/coax/coax/lib/crypto/secp_mult_const.coax"
       ]
     },
     {
@@ -63,10 +63,10 @@
         "coax:23"
       ],
       "source": [
-        "coax/lib/crypto/bytes.coax",
-        "coax/lib/crypto/secret-flow.coax",
-        "coax/lib/crypto/secret-types.coax",
-        "coax/lib/crypto/zeroize.coax",
+        "vendor/coax/coax/lib/crypto/bytes.coax",
+        "vendor/coax/coax/lib/crypto/secret-flow.coax",
+        "vendor/coax/coax/lib/crypto/secret-types.coax",
+        "vendor/coax/coax/lib/crypto/zeroize.coax",
         "protocols/bitcoin/examples/constant-time-rules.coax"
       ],
       "qualified_targets": [
@@ -85,9 +85,9 @@
         1
       ],
       "source": [
-        "coax/lib/crypto/sha256-kernel.coax",
-        "coax/lib/crypto/sha256.coax",
-        "coax/lib/crypto/sha256_workspace.coax",
+        "vendor/coax/coax/lib/crypto/sha256-kernel.coax",
+        "vendor/coax/coax/lib/crypto/sha256.coax",
+        "vendor/coax/coax/lib/crypto/sha256_workspace.coax",
         "protocols/bitcoin/examples/sha-256.coax"
       ],
       "qualified_targets": [
@@ -95,8 +95,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "psionic/lib/model-io/identity.coax",
-        "psionic/lib/pylon/host.coax"
+        "vendor/psionic/psionic/lib/model-io/identity.coax",
+        "vendor/psionic/psionic/lib/pylon/host.coax"
       ]
     },
     {
@@ -109,8 +109,8 @@
         4
       ],
       "source": [
-        "coax/lib/bitcoin/hash.coax",
-        "coax/lib/crypto/sha256.coax",
+        "vendor/coax/coax/lib/bitcoin/hash.coax",
+        "vendor/coax/coax/lib/crypto/sha256.coax",
         "protocols/bitcoin/examples/sha-256d.coax",
         "protocols/bitcoin/examples/checks/sha-256d.coax"
       ],
@@ -118,7 +118,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/bitcoin/sighash.coax"
+        "vendor/coax/coax/lib/bitcoin/sighash.coax"
       ]
     },
     {
@@ -132,8 +132,8 @@
         4
       ],
       "source": [
-        "coax/lib/crypto/ripemd160.coax",
-        "coax/lib/bitcoin/hash160.coax",
+        "vendor/coax/coax/lib/crypto/ripemd160.coax",
+        "vendor/coax/coax/lib/bitcoin/hash160.coax",
         "protocols/bitcoin/examples/ripemd160.coax",
         "protocols/bitcoin/examples/checks/ripemd160.coax"
       ],
@@ -153,9 +153,9 @@
         4
       ],
       "source": [
-        "coax/lib/crypto/sha512-kernel.coax",
-        "coax/lib/crypto/sha512.coax",
-        "coax/lib/crypto/sha512-memory.coax",
+        "vendor/coax/coax/lib/crypto/sha512-kernel.coax",
+        "vendor/coax/coax/lib/crypto/sha512.coax",
+        "vendor/coax/coax/lib/crypto/sha512-memory.coax",
         "protocols/bitcoin/examples/sha-512.coax"
       ],
       "qualified_targets": [
@@ -163,8 +163,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/bip32.coax",
-        "coax/lib/crypto/bip39.coax"
+        "vendor/coax/coax/lib/crypto/bip32.coax",
+        "vendor/coax/coax/lib/crypto/bip39.coax"
       ]
     },
     {
@@ -177,9 +177,9 @@
         4
       ],
       "source": [
-        "coax/lib/crypto/hmac.coax",
-        "coax/lib/crypto/hmac_workspace.coax",
-        "coax/lib/crypto/hmac-memory.coax",
+        "vendor/coax/coax/lib/crypto/hmac.coax",
+        "vendor/coax/coax/lib/crypto/hmac_workspace.coax",
+        "vendor/coax/coax/lib/crypto/hmac-memory.coax",
         "protocols/bitcoin/examples/hmac-sha256.coax"
       ],
       "qualified_targets": [
@@ -187,7 +187,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/hkdf.coax"
+        "vendor/coax/coax/lib/crypto/hkdf.coax"
       ]
     },
     {
@@ -200,8 +200,8 @@
         8
       ],
       "source": [
-        "coax/lib/crypto/hkdf.coax",
-        "coax/lib/crypto/hkdf-memory.coax",
+        "vendor/coax/coax/lib/crypto/hkdf.coax",
+        "vendor/coax/coax/lib/crypto/hkdf-memory.coax",
         "protocols/bitcoin/examples/hkdf.coax"
       ],
       "qualified_targets": [
@@ -209,7 +209,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/nostr/nip44.coax"
+        "vendor/coax/coax/lib/nostr/nip44.coax"
       ]
     },
     {
@@ -224,7 +224,7 @@
         5
       ],
       "source": [
-        "coax/lib/crypto/siphash.coax",
+        "vendor/coax/coax/lib/crypto/siphash.coax",
         "protocols/bitcoin/examples/siphash.coax",
         "protocols/bitcoin/examples/checks/siphash.coax"
       ],
@@ -244,8 +244,8 @@
         1
       ],
       "source": [
-        "coax/lib/crypto/chacha20.coax",
-        "coax/lib/crypto/hchacha20.coax",
+        "vendor/coax/coax/lib/crypto/chacha20.coax",
+        "vendor/coax/coax/lib/crypto/hchacha20.coax",
         "protocols/bitcoin/examples/chacha20.coax",
         "protocols/bitcoin/examples/checks/chacha20.coax"
       ],
@@ -254,7 +254,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/nostr/nip44.coax"
+        "vendor/coax/coax/lib/nostr/nip44.coax"
       ]
     },
     {
@@ -268,9 +268,9 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/poly1305.coax",
-        "coax/lib/crypto/chacha20_poly1305.coax",
-        "coax/lib/crypto/xchacha20_poly1305.coax",
+        "vendor/coax/coax/lib/crypto/poly1305.coax",
+        "vendor/coax/coax/lib/crypto/chacha20_poly1305.coax",
+        "vendor/coax/coax/lib/crypto/xchacha20_poly1305.coax",
         "protocols/bitcoin/examples/chacha20-poly1305.coax",
         "protocols/bitcoin/examples/checks/chacha20-poly1305.coax"
       ],
@@ -279,8 +279,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/aead_workspace.coax",
-        "psionic/lib/peer/link.coax"
+        "vendor/coax/coax/lib/crypto/aead_workspace.coax",
+        "vendor/psionic/psionic/lib/peer/link.coax"
       ]
     },
     {
@@ -294,9 +294,9 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/secp_field.coax",
-        "coax/lib/crypto/secp_field32.coax",
-        "coax/lib/crypto/secp_field32_total.coax",
+        "vendor/coax/coax/lib/crypto/secp_field.coax",
+        "vendor/coax/coax/lib/crypto/secp_field32.coax",
+        "vendor/coax/coax/lib/crypto/secp_field32_total.coax",
         "protocols/bitcoin/examples/field-arithmetic.coax"
       ],
       "qualified_targets": [
@@ -304,8 +304,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/secp_group.coax",
-        "coax/lib/crypto/secp_group32.coax"
+        "vendor/coax/coax/lib/crypto/secp_group.coax",
+        "vendor/coax/coax/lib/crypto/secp_group32.coax"
       ]
     },
     {
@@ -319,7 +319,7 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/secp_scalar.coax",
+        "vendor/coax/coax/lib/crypto/secp_scalar.coax",
         "protocols/bitcoin/examples/scalars.coax"
       ],
       "qualified_targets": [
@@ -327,7 +327,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/secp_mult_const.coax"
+        "vendor/coax/coax/lib/crypto/secp_mult_const.coax"
       ]
     },
     {
@@ -340,8 +340,8 @@
         13
       ],
       "source": [
-        "coax/lib/crypto/secp_group.coax",
-        "coax/lib/crypto/secp_group32.coax",
+        "vendor/coax/coax/lib/crypto/secp_group.coax",
+        "vendor/coax/coax/lib/crypto/secp_group32.coax",
         "protocols/bitcoin/examples/group-law.coax"
       ],
       "qualified_targets": [
@@ -349,7 +349,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/secp_mult_const.coax"
+        "vendor/coax/coax/lib/crypto/secp_mult_const.coax"
       ]
     },
     {
@@ -364,9 +364,9 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/secp_mult.coax",
-        "coax/lib/crypto/secp_mult_base.coax",
-        "coax/lib/crypto/secp_mult_const.coax",
+        "vendor/coax/coax/lib/crypto/secp_mult.coax",
+        "vendor/coax/coax/lib/crypto/secp_mult_base.coax",
+        "vendor/coax/coax/lib/crypto/secp_mult_const.coax",
         "protocols/bitcoin/examples/scalar-mult.coax",
         "protocols/bitcoin/examples/checks/scalar-mult.coax"
       ],
@@ -375,7 +375,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/crypto/ecdh.coax"
+        "vendor/coax/coax/lib/crypto/ecdh.coax"
       ]
     },
     {
@@ -388,7 +388,7 @@
         15
       ],
       "source": [
-        "coax/lib/crypto/secp_encode.coax",
+        "vendor/coax/coax/lib/crypto/secp_encode.coax",
         "protocols/bitcoin/examples/point-encodings.coax",
         "protocols/bitcoin/examples/checks/point-encodings.coax"
       ],
@@ -396,8 +396,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/crypto/bip32.coax",
-        "coax/lib/nostr/nipkeys.coax"
+        "vendor/coax/coax/lib/crypto/bip32.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys.coax"
       ]
     },
     {
@@ -412,8 +412,8 @@
         16
       ],
       "source": [
-        "coax/lib/crypto/entropy.coax",
-        "coax/lib/nostr/keys.coax",
+        "vendor/coax/coax/lib/crypto/entropy.coax",
+        "vendor/coax/coax/lib/nostr/keys.coax",
         "protocols/bitcoin/examples/keys.coax",
         "protocols/bitcoin/examples/checks/keys.coax"
       ],
@@ -422,8 +422,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "psionic/lib/fleet/runtime.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/fleet/runtime.coax",
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -439,10 +439,10 @@
         17
       ],
       "source": [
-        "coax/lib/crypto/ecdsa_verify.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_verify.coax",
         "protocols/bitcoin/examples/ecdsa-verify.coax",
         "protocols/bitcoin/examples/checks/ecdsa-verify.coax",
-        "coax/lib/crypto/secp_glv.coax"
+        "vendor/coax/coax/lib/crypto/secp_glv.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -463,7 +463,7 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/ecdsa_sign.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_sign.coax",
         "protocols/bitcoin/examples/ecdsa-sign.coax",
         "protocols/bitcoin/examples/checks/ecdsa-sign.coax"
       ],
@@ -472,8 +472,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/bitcoin/sighash.coax",
-        "coax/lib/nostr/nipkeys_sign.coax"
+        "vendor/coax/coax/lib/bitcoin/sighash.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys_sign.coax"
       ]
     },
     {
@@ -487,8 +487,8 @@
         20
       ],
       "source": [
-        "coax/lib/bitcoin/der.coax",
-        "coax/lib/crypto/ecdsa_sign.coax",
+        "vendor/coax/coax/lib/bitcoin/der.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_sign.coax",
         "protocols/bitcoin/examples/strict-der.coax",
         "protocols/bitcoin/examples/checks/strict-der.coax"
       ],
@@ -513,9 +513,9 @@
         1
       ],
       "source": [
-        "coax/lib/crypto/ecdsa_recover.coax",
-        "coax/lib/crypto/ecdsa_sign.coax",
-        "coax/lib/bitcoin/signmessage.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_recover.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_sign.coax",
+        "vendor/coax/coax/lib/bitcoin/signmessage.coax",
         "protocols/bitcoin/examples/signed-messages.coax",
         "protocols/bitcoin/examples/checks/signed-messages.coax"
       ],
@@ -537,12 +537,12 @@
         16
       ],
       "source": [
-        "coax/lib/crypto/schnorr.coax",
-        "coax/lib/crypto/schnorr_admission.coax",
-        "coax/lib/crypto/schnorr_fast.coax",
+        "vendor/coax/coax/lib/crypto/schnorr.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_admission.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_fast.coax",
         "protocols/bitcoin/examples/schnorr-verify.coax",
         "protocols/bitcoin/examples/checks/schnorr-verify.coax",
-        "coax/lib/crypto/secp_glv.coax"
+        "vendor/coax/coax/lib/crypto/secp_glv.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -566,8 +566,8 @@
         3
       ],
       "source": [
-        "coax/lib/crypto/schnorr_self_verify.coax",
-        "coax/lib/crypto/schnorr_sign.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_self_verify.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_sign.coax",
         "protocols/bitcoin/examples/schnorr-sign.coax",
         "protocols/bitcoin/examples/checks/schnorr-sign.coax"
       ],
@@ -576,7 +576,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/nostr/event_sign.coax"
+        "vendor/coax/coax/lib/nostr/event_sign.coax"
       ]
     },
     {
@@ -589,11 +589,11 @@
         23
       ],
       "source": [
-        "coax/lib/crypto/schnorr_batch.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_batch.coax",
         "protocols/bitcoin/examples/schnorr-batch.coax",
         "protocols/bitcoin/examples/checks/schnorr-batch.coax",
-        "coax/tests/bitcoin/batch.py",
-        "coax/tests/bitcoin/batch_bench.coax"
+        "vendor/coax/coax/tests/bitcoin/batch.py",
+        "vendor/coax/coax/tests/bitcoin/batch_bench.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -610,7 +610,7 @@
         5
       ],
       "source": [
-        "coax/lib/bitcoin/base58.coax",
+        "vendor/coax/coax/lib/bitcoin/base58.coax",
         "protocols/bitcoin/examples/base58check.coax",
         "protocols/bitcoin/examples/checks/base58check.coax"
       ],
@@ -630,8 +630,8 @@
         1
       ],
       "source": [
-        "coax/lib/nostr/bech32-core.coax",
-        "coax/lib/nostr/nip19-core.coax",
+        "vendor/coax/coax/lib/nostr/bech32-core.coax",
+        "vendor/coax/coax/lib/nostr/nip19-core.coax",
         "protocols/bitcoin/examples/bech32.coax",
         "protocols/bitcoin/examples/checks/bech32.coax"
       ],
@@ -640,7 +640,7 @@
       ],
       "adopted_by": [
         "coax-libs/project/project-names.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -653,8 +653,8 @@
         27
       ],
       "source": [
-        "coax/lib/nostr/bech32-core.coax",
-        "coax/lib/bitcoin/segwit.coax",
+        "vendor/coax/coax/lib/nostr/bech32-core.coax",
+        "vendor/coax/coax/lib/bitcoin/segwit.coax",
         "protocols/bitcoin/examples/bech32m.coax",
         "protocols/bitcoin/examples/checks/bech32m.coax"
       ],
@@ -677,7 +677,7 @@
         28
       ],
       "source": [
-        "coax/lib/bitcoin/address.coax",
+        "vendor/coax/coax/lib/bitcoin/address.coax",
         "protocols/bitcoin/examples/addresses.coax",
         "protocols/bitcoin/examples/checks/addresses.coax"
       ],
@@ -699,7 +699,7 @@
         33
       ],
       "source": [
-        "coax/lib/bitcoin/descriptor.coax",
+        "vendor/coax/coax/lib/bitcoin/descriptor.coax",
         "protocols/bitcoin/examples/descriptors.coax",
         "protocols/bitcoin/examples/checks/descriptors.coax"
       ],
@@ -720,7 +720,7 @@
         8
       ],
       "source": [
-        "coax/lib/crypto/bip39.coax",
+        "vendor/coax/coax/lib/crypto/bip39.coax",
         "protocols/bitcoin/examples/seed-phrases.coax",
         "protocols/bitcoin/examples/checks/seed-phrases.coax"
       ],
@@ -742,7 +742,7 @@
         31
       ],
       "source": [
-        "coax/lib/crypto/bip32.coax",
+        "vendor/coax/coax/lib/crypto/bip32.coax",
         "protocols/bitcoin/examples/hd-keys.coax",
         "protocols/bitcoin/examples/checks/hd-keys.coax"
       ],
@@ -764,7 +764,7 @@
         32
       ],
       "source": [
-        "coax/lib/bitcoin/path.coax",
+        "vendor/coax/coax/lib/bitcoin/path.coax",
         "protocols/bitcoin/examples/derivation-paths.coax",
         "protocols/bitcoin/examples/checks/derivation-paths.coax"
       ],
@@ -785,7 +785,7 @@
         5
       ],
       "source": [
-        "coax/lib/bitcoin/tx.coax",
+        "vendor/coax/coax/lib/bitcoin/tx.coax",
         "protocols/bitcoin/examples/transactions.coax",
         "protocols/bitcoin/examples/checks/transactions.coax"
       ],
@@ -794,7 +794,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/bitcoin/sighash.coax"
+        "vendor/coax/coax/lib/bitcoin/sighash.coax"
       ]
     },
     {
@@ -807,7 +807,7 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/malleability.coax",
+        "vendor/coax/coax/lib/bitcoin/malleability.coax",
         "protocols/bitcoin/examples/malleability.coax",
         "protocols/bitcoin/examples/checks/malleability.coax"
       ],
@@ -829,7 +829,7 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax",
         "protocols/bitcoin/examples/script-interpreter.coax",
         "protocols/bitcoin/examples/checks/script-interpreter.coax"
       ],
@@ -850,7 +850,7 @@
         36
       ],
       "source": [
-        "coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax",
         "protocols/bitcoin/examples/legacy-sighash.coax",
         "protocols/bitcoin/examples/checks/legacy-sighash.coax"
       ],
@@ -872,7 +872,7 @@
         36
       ],
       "source": [
-        "coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax",
         "protocols/bitcoin/examples/segwit-sighash.coax",
         "protocols/bitcoin/examples/checks/segwit-sighash.coax"
       ],
@@ -892,8 +892,8 @@
         36
       ],
       "source": [
-        "coax/lib/bitcoin/locktime.coax",
-        "coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/locktime.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax",
         "protocols/bitcoin/examples/timelocks.coax",
         "protocols/bitcoin/examples/checks/timelocks.coax"
       ],
@@ -912,7 +912,7 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/fees.coax",
+        "vendor/coax/coax/lib/bitcoin/fees.coax",
         "protocols/bitcoin/examples/fees.coax",
         "protocols/bitcoin/examples/checks/fees.coax"
       ],
@@ -932,9 +932,9 @@
         24
       ],
       "source": [
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/lib/bitcoin/address.coax",
-        "coax/lib/bitcoin/sighash.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/lib/bitcoin/address.coax",
+        "vendor/coax/coax/lib/bitcoin/sighash.coax",
         "protocols/bitcoin/examples/taproot-key-path.coax",
         "protocols/bitcoin/examples/checks/taproot-key-path.coax"
       ],
@@ -953,8 +953,8 @@
         41
       ],
       "source": [
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/lib/bitcoin/address.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/lib/bitcoin/address.coax",
         "protocols/bitcoin/examples/taproot-script-trees.coax",
         "protocols/bitcoin/examples/checks/taproot-script-trees.coax"
       ],
@@ -976,8 +976,8 @@
       "source": [
         "protocols/bitcoin/examples/taproot-sighash.coax",
         "protocols/bitcoin/examples/checks/taproot-sighash.coax",
-        "coax/lib/bitcoin/sighash.coax",
-        "coax/lib/bitcoin/taproot.coax"
+        "vendor/coax/coax/lib/bitcoin/sighash.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -997,8 +997,8 @@
       "source": [
         "protocols/bitcoin/examples/tapscript.coax",
         "protocols/bitcoin/examples/checks/tapscript.coax",
-        "coax/lib/bitcoin/script.coax",
-        "coax/lib/bitcoin/sighash.coax"
+        "vendor/coax/coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/sighash.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1018,8 +1018,8 @@
       "source": [
         "protocols/bitcoin/examples/script-path-spend.coax",
         "protocols/bitcoin/examples/checks/script-path-spend.coax",
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/lib/bitcoin/script.coax"
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1038,7 +1038,7 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/merkle.coax",
+        "vendor/coax/coax/lib/bitcoin/merkle.coax",
         "protocols/bitcoin/examples/merkle-trees.coax",
         "protocols/bitcoin/examples/checks/merkle-trees.coax"
       ],
@@ -1060,7 +1060,7 @@
         5
       ],
       "source": [
-        "coax/lib/bitcoin/pow.coax",
+        "vendor/coax/coax/lib/bitcoin/pow.coax",
         "protocols/bitcoin/examples/block-headers.coax",
         "protocols/bitcoin/examples/checks/block-headers.coax"
       ],
@@ -1080,7 +1080,7 @@
         47
       ],
       "source": [
-        "coax/lib/bitcoin/retarget.coax",
+        "vendor/coax/coax/lib/bitcoin/retarget.coax",
         "protocols/bitcoin/examples/retargeting.coax",
         "protocols/bitcoin/examples/checks/retargeting.coax"
       ],
@@ -1101,7 +1101,7 @@
         46
       ],
       "source": [
-        "coax/lib/bitcoin/witness.coax",
+        "vendor/coax/coax/lib/bitcoin/witness.coax",
         "protocols/bitcoin/examples/witness-commitment.coax",
         "protocols/bitcoin/examples/checks/witness-commitment.coax"
       ],
@@ -1123,7 +1123,7 @@
         48
       ],
       "source": [
-        "coax/lib/bitcoin/chainparams.coax",
+        "vendor/coax/coax/lib/bitcoin/chainparams.coax",
         "protocols/bitcoin/examples/chain-params.coax",
         "protocols/bitcoin/examples/checks/chain-params.coax"
       ],
@@ -1146,10 +1146,10 @@
       "source": [
         "protocols/bitcoin/examples/header-rules.coax",
         "protocols/bitcoin/examples/checks/header-rules.coax",
-        "coax/lib/bitcoin/header.coax",
-        "coax/lib/bitcoin/locktime.coax",
-        "coax/tests/bitcoin/header_vectors.coax",
-        "coax/tests/bitcoin/header.py"
+        "vendor/coax/coax/lib/bitcoin/header.coax",
+        "vendor/coax/coax/lib/bitcoin/locktime.coax",
+        "vendor/coax/coax/tests/bitcoin/header_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/header.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1171,12 +1171,12 @@
       "source": [
         "protocols/bitcoin/examples/tx-checks.coax",
         "protocols/bitcoin/examples/checks/tx-checks.coax",
-        "coax/lib/bitcoin/txcheck.coax",
-        "coax/lib/bitcoin/fees.coax",
-        "coax/lib/bitcoin/locktime.coax",
-        "coax/tests/bitcoin/txcheck_vectors.coax",
-        "coax/tests/bitcoin/make_txcheck_vectors.py",
-        "coax/tests/bitcoin/txcheck.py"
+        "vendor/coax/coax/lib/bitcoin/txcheck.coax",
+        "vendor/coax/coax/lib/bitcoin/fees.coax",
+        "vendor/coax/coax/lib/bitcoin/locktime.coax",
+        "vendor/coax/coax/tests/bitcoin/txcheck_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_txcheck_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/txcheck.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1196,13 +1196,13 @@
       "source": [
         "protocols/bitcoin/examples/sigop-limits.coax",
         "protocols/bitcoin/examples/checks/sigop-limits.coax",
-        "coax/lib/bitcoin/sigops.coax",
-        "coax/lib/bitcoin/script.coax",
-        "coax/lib/bitcoin/merkle.coax",
-        "coax/lib/bitcoin/txcheck.coax",
-        "coax/tests/bitcoin/sigops_vectors.coax",
-        "coax/tests/bitcoin/make_sigops_vectors.py",
-        "coax/tests/bitcoin/sigops.py"
+        "vendor/coax/coax/lib/bitcoin/sigops.coax",
+        "vendor/coax/coax/lib/bitcoin/script.coax",
+        "vendor/coax/coax/lib/bitcoin/merkle.coax",
+        "vendor/coax/coax/lib/bitcoin/txcheck.coax",
+        "vendor/coax/coax/tests/bitcoin/sigops_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_sigops_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/sigops.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1222,12 +1222,12 @@
       "source": [
         "protocols/bitcoin/examples/subsidy-coinbase.coax",
         "protocols/bitcoin/examples/checks/subsidy-coinbase.coax",
-        "coax/lib/bitcoin/subsidy.coax",
-        "coax/lib/bitcoin/chainparams.coax",
-        "coax/lib/bitcoin/txcheck.coax",
-        "coax/tests/bitcoin/subsidy_vectors.coax",
-        "coax/tests/bitcoin/make_subsidy_vectors.py",
-        "coax/tests/bitcoin/subsidy.py"
+        "vendor/coax/coax/lib/bitcoin/subsidy.coax",
+        "vendor/coax/coax/lib/bitcoin/chainparams.coax",
+        "vendor/coax/coax/lib/bitcoin/txcheck.coax",
+        "vendor/coax/coax/tests/bitcoin/subsidy_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_subsidy_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/subsidy.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1247,12 +1247,12 @@
         51
       ],
       "source": [
-        "coax/lib/bitcoin/scriptflags.coax",
-        "coax/lib/bitcoin/chainparams.coax",
+        "vendor/coax/coax/lib/bitcoin/scriptflags.coax",
+        "vendor/coax/coax/lib/bitcoin/chainparams.coax",
         "protocols/bitcoin/examples/script-flags.coax",
         "protocols/bitcoin/examples/script-flags-refused.coax",
-        "coax/tests/bitcoin/scriptflags-native.coax",
-        "coax/tests/bitcoin/scriptflags.py"
+        "vendor/coax/coax/tests/bitcoin/scriptflags-native.coax",
+        "vendor/coax/coax/tests/bitcoin/scriptflags.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1273,8 +1273,8 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/muhash.coax",
-        "coax/lib/bitcoin/coins.coax",
+        "vendor/coax/coax/lib/bitcoin/muhash.coax",
+        "vendor/coax/coax/lib/bitcoin/coins.coax",
         "protocols/bitcoin/examples/utxo-set.coax",
         "protocols/bitcoin/examples/checks/utxo-set.coax"
       ],
@@ -1302,14 +1302,14 @@
         56
       ],
       "source": [
-        "coax/lib/bitcoin/validation.coax",
+        "vendor/coax/coax/lib/bitcoin/validation.coax",
         "protocols/bitcoin/examples/validate-block.coax",
-        "coax/tests/bitcoin/validation_checks.coax",
-        "coax/tests/bitcoin/validation_edges.coax",
-        "coax/tests/bitcoin/validation-native.coax",
-        "coax/tests/bitcoin/validation.py",
-        "coax/tests/bitcoin/validation-corpus.py",
-        "coax/tests/bitcoin/validation_sanitized.c"
+        "vendor/coax/coax/tests/bitcoin/validation_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/validation_edges.coax",
+        "vendor/coax/coax/tests/bitcoin/validation-native.coax",
+        "vendor/coax/coax/tests/bitcoin/validation.py",
+        "vendor/coax/coax/tests/bitcoin/validation-corpus.py",
+        "vendor/coax/coax/tests/bitcoin/validation_sanitized.c"
       ],
       "qualified_targets": [
         "cpu"
@@ -1331,24 +1331,24 @@
         62
       ],
       "source": [
-        "coax/lib/bitcoin/lightstore.coax",
-        "coax/lib/bitcoin/lightpolicy.coax",
-        "coax/lib/bitcoin/lightchain.coax",
-        "coax/lib/bitcoin/kvhash.coax",
+        "vendor/coax/coax/lib/bitcoin/lightstore.coax",
+        "vendor/coax/coax/lib/bitcoin/lightpolicy.coax",
+        "vendor/coax/coax/lib/bitcoin/lightchain.coax",
+        "vendor/coax/coax/lib/bitcoin/kvhash.coax",
         "protocols/bitcoin/examples/light-chain.coax",
         "protocols/bitcoin/examples/live/light-chain.coax",
-        "coax/tests/bitcoin/lightchain_cases.coax",
-        "coax/tests/bitcoin/lightchain_vectors.coax",
-        "coax/tests/bitcoin/lightchain-native.coax",
-        "coax/tests/bitcoin/lightchain.py",
-        "coax/lib/bitcoin/chainstate.coax",
-        "coax/lib/bitcoin/chainstate-store.coax",
-        "coax/lib/bitcoin/blockundo.coax",
-        "coax/tests/bitcoin/chainstate_checks.coax",
-        "coax/tests/bitcoin/chainstate_store_checks.coax",
-        "coax/tests/bitcoin/chainstate-native.coax",
-        "coax/tests/bitcoin/chainstate.py",
-        "coax/tests/bitcoin/chainstate_sanitized.c",
+        "vendor/coax/coax/tests/bitcoin/lightchain_cases.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain-native.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain.py",
+        "vendor/coax/coax/lib/bitcoin/chainstate.coax",
+        "vendor/coax/coax/lib/bitcoin/chainstate-store.coax",
+        "vendor/coax/coax/lib/bitcoin/blockundo.coax",
+        "vendor/coax/coax/tests/bitcoin/chainstate_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/chainstate_store_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/chainstate-native.coax",
+        "vendor/coax/coax/tests/bitcoin/chainstate.py",
+        "vendor/coax/coax/tests/bitcoin/chainstate_sanitized.c",
         "protocols/bitcoin/examples/validated-chain.coax",
         "protocols/bitcoin/examples/live/validated-chain.coax"
       ],
@@ -1368,12 +1368,12 @@
         51
       ],
       "source": [
-        "coax/lib/bitcoin/blockindex.coax",
+        "vendor/coax/coax/lib/bitcoin/blockindex.coax",
         "protocols/bitcoin/examples/block-index.coax",
         "protocols/bitcoin/examples/checks/block-index.coax",
-        "coax/tests/bitcoin/blockindex_vectors.coax",
-        "coax/tests/bitcoin/make_blockindex_vectors.py",
-        "coax/tests/bitcoin/blockindex.py"
+        "vendor/coax/coax/tests/bitcoin/blockindex_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_blockindex_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/blockindex.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1393,23 +1393,23 @@
         62
       ],
       "source": [
-        "coax/lib/bitcoin/lightstore.coax",
-        "coax/lib/bitcoin/lightpolicy.coax",
-        "coax/lib/bitcoin/lightchain.coax",
-        "coax/lib/bitcoin/kvhash.coax",
+        "vendor/coax/coax/lib/bitcoin/lightstore.coax",
+        "vendor/coax/coax/lib/bitcoin/lightpolicy.coax",
+        "vendor/coax/coax/lib/bitcoin/lightchain.coax",
+        "vendor/coax/coax/lib/bitcoin/kvhash.coax",
         "protocols/bitcoin/examples/light-chain.coax",
         "protocols/bitcoin/examples/live/light-chain.coax",
-        "coax/tests/bitcoin/lightchain_cases.coax",
-        "coax/tests/bitcoin/lightchain_vectors.coax",
-        "coax/tests/bitcoin/lightchain-native.coax",
-        "coax/tests/bitcoin/lightchain.py",
-        "coax/lib/bitcoin/chainbatch.coax",
-        "coax/lib/bitcoin/chainreorg.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain_cases.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain-native.coax",
+        "vendor/coax/coax/tests/bitcoin/lightchain.py",
+        "vendor/coax/coax/lib/bitcoin/chainbatch.coax",
+        "vendor/coax/coax/lib/bitcoin/chainreorg.coax",
         "protocols/bitcoin/examples/validated-reorg.coax",
-        "coax/tests/bitcoin/chainreorg_checks.coax",
-        "coax/tests/bitcoin/chainreorg_vectors.coax",
-        "coax/tests/bitcoin/chainreorg-native.coax",
-        "coax/tests/bitcoin/chainreorg.py"
+        "vendor/coax/coax/tests/bitcoin/chainreorg_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/chainreorg_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/chainreorg-native.coax",
+        "vendor/coax/coax/tests/bitcoin/chainreorg.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1427,10 +1427,10 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/blockfiles.coax",
+        "vendor/coax/coax/lib/bitcoin/blockfiles.coax",
         "protocols/bitcoin/examples/block-files.coax",
         "protocols/bitcoin/examples/live/block-files.coax",
-        "coax/tests/bitcoin/blockfiles.py"
+        "vendor/coax/coax/tests/bitcoin/blockfiles.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1448,20 +1448,20 @@
         5
       ],
       "source": [
-        "coax/lib/bitcoin/kvstore.coax",
+        "vendor/coax/coax/lib/bitcoin/kvstore.coax",
         "protocols/bitcoin/examples/chainstate-store.coax",
         "protocols/bitcoin/examples/checks/chainstate-store.coax",
-        "coax/lib/bitcoin/kvhash.coax",
-        "coax/lib/bitcoin/kvskip.coax",
-        "coax/tests/bitcoin/kvskip_checks.coax",
-        "coax/tests/bitcoin/kvskip_store_checks.coax",
-        "coax/tests/bitcoin/kv_bounds_checks.coax",
-        "coax/tests/bitcoin/kvskip.py",
-        "coax/tests/bitcoin/kvskip-store.py",
-        "coax/lib/bitcoin/kvstream.coax",
+        "vendor/coax/coax/lib/bitcoin/kvhash.coax",
+        "vendor/coax/coax/lib/bitcoin/kvskip.coax",
+        "vendor/coax/coax/tests/bitcoin/kvskip_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/kvskip_store_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/kv_bounds_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/kvskip.py",
+        "vendor/coax/coax/tests/bitcoin/kvskip-store.py",
+        "vendor/coax/coax/lib/bitcoin/kvstream.coax",
         "protocols/bitcoin/platform/kvstream-file.coax",
         "protocols/bitcoin/tests/kvstream-native.coax",
-        "coax/tests/bitcoin/kvstream.py"
+        "vendor/coax/coax/tests/bitcoin/kvstream.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1481,11 +1481,11 @@
         62
       ],
       "source": [
-        "coax/lib/bitcoin/kvwriteback.coax",
-        "coax/lib/bitcoin/coinscache.coax",
-        "coax/tests/bitcoin/coinscache_checks.coax",
-        "coax/tests/bitcoin/coinscache-native.coax",
-        "coax/tests/bitcoin/coinscache.py",
+        "vendor/coax/coax/lib/bitcoin/kvwriteback.coax",
+        "vendor/coax/coax/lib/bitcoin/coinscache.coax",
+        "vendor/coax/coax/tests/bitcoin/coinscache_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/coinscache-native.coax",
+        "vendor/coax/coax/tests/bitcoin/coinscache.py",
         "protocols/bitcoin/examples/coins-cache.coax",
         "protocols/bitcoin/examples/live/cached-chain.coax"
       ],
@@ -1519,12 +1519,12 @@
         34
       ],
       "source": [
-        "coax/lib/bitcoin/p2p.coax",
+        "vendor/coax/coax/lib/bitcoin/p2p.coax",
         "protocols/bitcoin/examples/p2p-messages.coax",
         "protocols/bitcoin/examples/checks/p2p-messages.coax",
-        "coax/tests/bitcoin/p2p_checks.coax",
-        "coax/tests/bitcoin/p2p-large.coax",
-        "coax/tests/bitcoin/p2p-large.py"
+        "vendor/coax/coax/tests/bitcoin/p2p_checks.coax",
+        "vendor/coax/coax/tests/bitcoin/p2p-large.coax",
+        "vendor/coax/coax/tests/bitcoin/p2p-large.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1542,7 +1542,7 @@
         17
       ],
       "source": [
-        "coax/lib/bitcoin/ellswift.coax",
+        "vendor/coax/coax/lib/bitcoin/ellswift.coax",
         "protocols/bitcoin/examples/ellswift.coax",
         "protocols/bitcoin/examples/checks/ellswift.coax"
       ],
@@ -1564,7 +1564,7 @@
         66
       ],
       "source": [
-        "coax/lib/bitcoin/v2transport.coax",
+        "vendor/coax/coax/lib/bitcoin/v2transport.coax",
         "protocols/bitcoin/examples/v2-transport.coax",
         "protocols/bitcoin/examples/checks/v2-transport.coax"
       ],
@@ -1584,7 +1584,7 @@
         67
       ],
       "source": [
-        "coax/lib/bitcoin/handshake.coax",
+        "vendor/coax/coax/lib/bitcoin/handshake.coax",
         "protocols/bitcoin/examples/handshake.coax",
         "protocols/bitcoin/examples/checks/handshake.coax"
       ],
@@ -1606,7 +1606,7 @@
         68
       ],
       "source": [
-        "coax/lib/bitcoin/addrman.coax",
+        "vendor/coax/coax/lib/bitcoin/addrman.coax",
         "protocols/bitcoin/examples/addrman.coax",
         "protocols/bitcoin/examples/checks/addrman.coax"
       ],
@@ -1626,7 +1626,7 @@
         69
       ],
       "source": [
-        "coax/lib/bitcoin/connman.coax",
+        "vendor/coax/coax/lib/bitcoin/connman.coax",
         "protocols/bitcoin/examples/connman.coax",
         "protocols/bitcoin/examples/checks/connman.coax"
       ],
@@ -1646,7 +1646,7 @@
         70
       ],
       "source": [
-        "coax/lib/bitcoin/dos.coax",
+        "vendor/coax/coax/lib/bitcoin/dos.coax",
         "protocols/bitcoin/examples/dos.coax",
         "protocols/bitcoin/examples/checks/dos.coax"
       ],
@@ -1669,7 +1669,7 @@
         71
       ],
       "source": [
-        "coax/lib/bitcoin/sync.coax",
+        "vendor/coax/coax/lib/bitcoin/sync.coax",
         "protocols/bitcoin/examples/headers-sync.coax",
         "protocols/bitcoin/examples/checks/headers-sync.coax",
         "protocols/bitcoin/examples/live/sync-node.coax"
@@ -1693,7 +1693,7 @@
         68
       ],
       "source": [
-        "coax/lib/bitcoin/cmpctblock.coax",
+        "vendor/coax/coax/lib/bitcoin/cmpctblock.coax",
         "protocols/bitcoin/examples/compact-blocks.coax",
         "protocols/bitcoin/examples/checks/compact-blocks.coax"
       ],
@@ -1713,7 +1713,7 @@
         46
       ],
       "source": [
-        "coax/lib/bitcoin/blockfilter.coax",
+        "vendor/coax/coax/lib/bitcoin/blockfilter.coax",
         "protocols/bitcoin/examples/block-filters.coax",
         "protocols/bitcoin/examples/checks/block-filters.coax"
       ],
@@ -1733,8 +1733,8 @@
         70
       ],
       "source": [
-        "coax/lib/bitcoin/proxy.coax",
-        "coax/lib/crypto/sha3.coax",
+        "vendor/coax/coax/lib/bitcoin/proxy.coax",
+        "vendor/coax/coax/lib/crypto/sha3.coax",
         "protocols/bitcoin/examples/proxy.coax",
         "protocols/bitcoin/examples/checks/proxy.coax"
       ],
@@ -1768,11 +1768,11 @@
         23
       ],
       "source": [
-        "coax/lib/crypto/secp_glv.coax",
+        "vendor/coax/coax/lib/crypto/secp_glv.coax",
         "protocols/bitcoin/examples/glv.coax",
         "protocols/bitcoin/examples/checks/glv.coax",
-        "coax/tests/bitcoin/glv.py",
-        "coax/tests/bitcoin/glv_bench.coax"
+        "vendor/coax/coax/tests/bitcoin/glv.py",
+        "vendor/coax/coax/tests/bitcoin/glv_bench.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1838,10 +1838,10 @@
         53
       ],
       "source": [
-        "coax/lib/bitcoin/policy.coax",
+        "vendor/coax/coax/lib/bitcoin/policy.coax",
         "protocols/bitcoin/examples/standardness.coax",
         "protocols/bitcoin/examples/checks/standardness.coax",
-        "coax/tests/bitcoin/policy.py"
+        "vendor/coax/coax/tests/bitcoin/policy.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -1859,13 +1859,13 @@
         81
       ],
       "source": [
-        "coax/lib/bitcoin/mempool.coax",
-        "coax/lib/bitcoin/mempool-feed.coax",
+        "vendor/coax/coax/lib/bitcoin/mempool.coax",
+        "vendor/coax/coax/lib/bitcoin/mempool-feed.coax",
         "protocols/bitcoin/platform/explorer-mempool.coax",
         "protocols/bitcoin/examples/mempool-observations.coax",
         "protocols/bitcoin/examples/live/mempool-peer.coax",
         "protocols/bitcoin/explorer/mempool-check.coax",
-        "coax/tests/bitcoin/mempool.py",
+        "vendor/coax/coax/tests/bitcoin/mempool.py",
         "protocols/proto/openagents/bitcoin/mempool/v1alpha1/mempool.proto",
         "docs/protocol/bitcoin-mempool-v1.md"
       ],
@@ -1986,22 +1986,22 @@
       "source": [
         "protocols/proto/openagents/bitcoin/explorer/v1alpha1/explorer.proto",
         "docs/protocol/bitcoin-explorer-v1.md",
-        "coax/lib/bitcoin/explorer-request.coax",
-        "coax/lib/bitcoin/explorer-rpc.coax",
-        "coax/lib/bitcoin/explorer-store.coax",
-        "coax/lib/bitcoin/explorer-body.coax",
-        "coax/lib/bitcoin/explorer-json.coax",
+        "vendor/coax/coax/lib/bitcoin/explorer-request.coax",
+        "vendor/coax/coax/lib/bitcoin/explorer-rpc.coax",
+        "vendor/coax/coax/lib/bitcoin/explorer-store.coax",
+        "vendor/coax/coax/lib/bitcoin/explorer-body.coax",
+        "vendor/coax/coax/lib/bitcoin/explorer-json.coax",
         "protocols/bitcoin/examples/explorer-api.coax",
         "protocols/bitcoin/examples/live/explorer-api.coax",
-        "coax/tests/bitcoin/explorer.py",
+        "vendor/coax/coax/tests/bitcoin/explorer.py",
         "protocols/bitcoin/platform/explorer-http.coax",
         "protocols/bitcoin/platform/explorer-node.coax",
         "protocols/bitcoin/platform/explorer-native.c",
         "protocols/bitcoin/platform/explorer-files-native.c",
-        "coax/tests/bitcoin/explorer-node.py",
-        "coax/tests/bitcoin/explorer-reference.py",
-        "coax/tests/bitcoin/explorer-core-reorg.py",
-        "coax/tests/bitcoin/explorer-core-browser.py",
+        "vendor/coax/coax/tests/bitcoin/explorer-node.py",
+        "vendor/coax/coax/tests/bitcoin/explorer-reference.py",
+        "vendor/coax/coax/tests/bitcoin/explorer-core-reorg.py",
+        "vendor/coax/coax/tests/bitcoin/explorer-core-browser.py",
         "protocols/bitcoin/explorer/node-check.coax",
         "protocols/bitcoin/explorer/signet-check.coax"
       ],
@@ -2025,13 +2025,13 @@
         62
       ],
       "source": [
-        "coax/lib/bitcoin/txindex.coax",
-        "coax/lib/bitcoin/txindex-store.coax",
-        "coax/lib/bitcoin/txindex-files.coax",
+        "vendor/coax/coax/lib/bitcoin/txindex.coax",
+        "vendor/coax/coax/lib/bitcoin/txindex-store.coax",
+        "vendor/coax/coax/lib/bitcoin/txindex-files.coax",
         "protocols/bitcoin/examples/tx-index.coax",
         "protocols/bitcoin/examples/live/tx-index.coax",
-        "coax/tests/bitcoin/txindex-native.coax",
-        "coax/tests/bitcoin/txindex.py"
+        "vendor/coax/coax/tests/bitcoin/txindex-native.coax",
+        "vendor/coax/coax/tests/bitcoin/txindex.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2080,13 +2080,13 @@
       "source": [
         "protocols/bitcoin/examples/psbt.coax",
         "protocols/bitcoin/examples/checks/psbt.coax",
-        "coax/lib/bitcoin/psbt.coax",
-        "coax/lib/crypto/ecdsa_sign.coax",
-        "coax/tests/bitcoin/psbt_vectors.coax",
-        "coax/tests/bitcoin/make_psbt_vectors.py",
-        "coax/tests/bitcoin/psbt_cases.py",
-        "coax/tests/bitcoin/psbt_reference.py",
-        "coax/tests/bitcoin/psbt.py"
+        "vendor/coax/coax/lib/bitcoin/psbt.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_sign.coax",
+        "vendor/coax/coax/tests/bitcoin/psbt_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_psbt_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/psbt_cases.py",
+        "vendor/coax/coax/tests/bitcoin/psbt_reference.py",
+        "vendor/coax/coax/tests/bitcoin/psbt.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2106,13 +2106,13 @@
       "source": [
         "protocols/bitcoin/examples/coinselect.coax",
         "protocols/bitcoin/examples/checks/coinselect.coax",
-        "coax/lib/bitcoin/coinselect.coax",
-        "coax/lib/bitcoin/fees.coax",
-        "coax/lib/crypto/chacha20.coax",
-        "coax/tests/bitcoin/coinselect_vectors.coax",
-        "coax/tests/bitcoin/make_coinselect_vectors.py",
-        "coax/tests/bitcoin/coinselect_reference.py",
-        "coax/tests/bitcoin/coinselect.py"
+        "vendor/coax/coax/lib/bitcoin/coinselect.coax",
+        "vendor/coax/coax/lib/bitcoin/fees.coax",
+        "vendor/coax/coax/lib/crypto/chacha20.coax",
+        "vendor/coax/coax/tests/bitcoin/coinselect_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_coinselect_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/coinselect_reference.py",
+        "vendor/coax/coax/tests/bitcoin/coinselect.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2135,13 +2135,13 @@
       "source": [
         "protocols/bitcoin/examples/bip322.coax",
         "protocols/bitcoin/examples/checks/bip322.coax",
-        "coax/lib/bitcoin/bip322.coax",
-        "coax/lib/bitcoin/psbt.coax",
-        "coax/lib/bitcoin/signmessage.coax",
-        "coax/tests/bitcoin/bip322_vectors.coax",
-        "coax/tests/bitcoin/make_bip322_vectors.py",
-        "coax/tests/bitcoin/bip322_reference.py",
-        "coax/tests/bitcoin/bip322.py"
+        "vendor/coax/coax/lib/bitcoin/bip322.coax",
+        "vendor/coax/coax/lib/bitcoin/psbt.coax",
+        "vendor/coax/coax/lib/bitcoin/signmessage.coax",
+        "vendor/coax/coax/tests/bitcoin/bip322_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_bip322_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/bip322_reference.py",
+        "vendor/coax/coax/tests/bitcoin/bip322.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2165,11 +2165,11 @@
       "source": [
         "protocols/bitcoin/examples/silent.coax",
         "protocols/bitcoin/examples/checks/silent.coax",
-        "coax/lib/bitcoin/silent.coax",
-        "coax/tests/bitcoin/silent_vectors.coax",
-        "coax/tests/bitcoin/make_silent_vectors.py",
-        "coax/tests/bitcoin/silent_reference.py",
-        "coax/tests/bitcoin/silent.py"
+        "vendor/coax/coax/lib/bitcoin/silent.coax",
+        "vendor/coax/coax/tests/bitcoin/silent_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_silent_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/silent_reference.py",
+        "vendor/coax/coax/tests/bitcoin/silent.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2221,10 +2221,10 @@
       "source": [
         "protocols/bitcoin/examples/multisig.coax",
         "protocols/bitcoin/examples/checks/multisig.coax",
-        "coax/lib/bitcoin/multisig.coax",
-        "coax/tests/bitcoin/multisig_vectors.coax",
-        "coax/tests/bitcoin/make_multisig_vectors.py",
-        "coax/tests/bitcoin/multisig.py"
+        "vendor/coax/coax/lib/bitcoin/multisig.coax",
+        "vendor/coax/coax/tests/bitcoin/multisig_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_multisig_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/multisig.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2244,13 +2244,13 @@
       "source": [
         "protocols/bitcoin/examples/musig2.coax",
         "protocols/bitcoin/examples/checks/musig2.coax",
-        "coax/lib/bitcoin/musig.coax",
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/lib/crypto/secp_mult.coax",
-        "coax/lib/crypto/schnorr_point_workspace.coax",
-        "coax/tests/bitcoin/musig_vectors.coax",
-        "coax/tests/bitcoin/make_musig_vectors.py",
-        "coax/tests/bitcoin/musig.py"
+        "vendor/coax/coax/lib/bitcoin/musig.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/lib/crypto/secp_mult.coax",
+        "vendor/coax/coax/lib/crypto/schnorr_point_workspace.coax",
+        "vendor/coax/coax/tests/bitcoin/musig_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_musig_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/musig.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2269,12 +2269,12 @@
       "source": [
         "protocols/bitcoin/examples/frost.coax",
         "protocols/bitcoin/examples/checks/frost.coax",
-        "coax/lib/bitcoin/frost.coax",
-        "coax/lib/bitcoin/musig.coax",
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/tests/bitcoin/frost_vectors.coax",
-        "coax/tests/bitcoin/make_frost_vectors.py",
-        "coax/tests/bitcoin/frost.py"
+        "vendor/coax/coax/lib/bitcoin/frost.coax",
+        "vendor/coax/coax/lib/bitcoin/musig.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/tests/bitcoin/frost_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/make_frost_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/frost.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2291,11 +2291,11 @@
         24
       ],
       "source": [
-        "coax/lib/bitcoin/adaptor.coax",
+        "vendor/coax/coax/lib/bitcoin/adaptor.coax",
         "protocols/bitcoin/examples/adaptor-signatures.coax",
         "protocols/bitcoin/examples/checks/adaptor-signatures.coax",
-        "coax/tests/bitcoin/adaptor_vectors.coax",
-        "coax/tests/bitcoin/adaptor.py"
+        "vendor/coax/coax/tests/bitcoin/adaptor_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/adaptor.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2312,7 +2312,7 @@
         1
       ],
       "source": [
-        "coax/lib/lightning/bolt1.coax",
+        "vendor/coax/coax/lib/lightning/bolt1.coax",
         "protocols/bitcoin/examples/lightning-messages.coax",
         "protocols/bitcoin/examples/checks/lightning-messages.coax"
       ],
@@ -2333,7 +2333,7 @@
         16
       ],
       "source": [
-        "coax/lib/lightning/noise.coax",
+        "vendor/coax/coax/lib/lightning/noise.coax",
         "protocols/bitcoin/examples/lightning-noise.coax",
         "protocols/bitcoin/examples/checks/lightning-noise.coax"
       ],
@@ -2353,7 +2353,7 @@
         16
       ],
       "source": [
-        "coax/lib/lightning/keys.coax",
+        "vendor/coax/coax/lib/lightning/keys.coax",
         "protocols/bitcoin/examples/lightning-keys.coax",
         "protocols/bitcoin/examples/checks/lightning-keys.coax"
       ],
@@ -2372,7 +2372,7 @@
         4
       ],
       "source": [
-        "coax/lib/lightning/shachain.coax",
+        "vendor/coax/coax/lib/lightning/shachain.coax",
         "protocols/bitcoin/examples/lightning-shachain.coax",
         "protocols/bitcoin/examples/checks/lightning-shachain.coax"
       ],
@@ -2393,13 +2393,13 @@
         106
       ],
       "source": [
-        "coax/lib/lightning/commitment.coax",
+        "vendor/coax/coax/lib/lightning/commitment.coax",
         "protocols/bitcoin/examples/lightning-commitment.coax",
         "protocols/bitcoin/examples/checks/lightning-commitment.coax",
-        "coax/tests/lightning/commitment_vectors.coax",
-        "coax/tests/lightning/make_commitment_vectors.py",
-        "coax/tests/lightning/bolt3_tx.py",
-        "coax/tests/lightning/commitment.py"
+        "vendor/coax/coax/tests/lightning/commitment_vectors.coax",
+        "vendor/coax/coax/tests/lightning/make_commitment_vectors.py",
+        "vendor/coax/coax/tests/lightning/bolt3_tx.py",
+        "vendor/coax/coax/tests/lightning/commitment.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2419,10 +2419,10 @@
         108
       ],
       "source": [
-        "coax/lib/lightning/channel.coax",
+        "vendor/coax/coax/lib/lightning/channel.coax",
         "protocols/bitcoin/examples/lightning-channel.coax",
         "protocols/bitcoin/examples/checks/lightning-channel.coax",
-        "coax/tests/lightning/channel.py"
+        "vendor/coax/coax/tests/lightning/channel.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2455,7 +2455,7 @@
         16
       ],
       "source": [
-        "coax/lib/lightning/onion.coax",
+        "vendor/coax/coax/lib/lightning/onion.coax",
         "protocols/bitcoin/examples/lightning-onion.coax",
         "protocols/bitcoin/examples/checks/lightning-onion.coax"
       ],
@@ -2475,7 +2475,7 @@
         104
       ],
       "source": [
-        "coax/lib/lightning/gossip.coax",
+        "vendor/coax/coax/lib/lightning/gossip.coax",
         "protocols/bitcoin/examples/lightning-gossip.coax",
         "protocols/bitcoin/examples/checks/lightning-gossip.coax"
       ],
@@ -2497,7 +2497,7 @@
         114
       ],
       "source": [
-        "coax/lib/lightning/pay.coax",
+        "vendor/coax/coax/lib/lightning/pay.coax",
         "protocols/bitcoin/examples/lightning-pay.coax",
         "protocols/bitcoin/examples/checks/lightning-pay.coax"
       ],
@@ -2517,7 +2517,7 @@
         27
       ],
       "source": [
-        "coax/lib/lightning/invoice.coax",
+        "vendor/coax/coax/lib/lightning/invoice.coax",
         "protocols/bitcoin/examples/lightning-invoice.coax",
         "protocols/bitcoin/examples/checks/lightning-invoice.coax"
       ],
@@ -2538,7 +2538,7 @@
         104
       ],
       "source": [
-        "coax/lib/lightning/offers.coax",
+        "vendor/coax/coax/lib/lightning/offers.coax",
         "protocols/bitcoin/examples/lightning-offers.coax",
         "protocols/bitcoin/examples/checks/lightning-offers.coax"
       ],
@@ -2555,14 +2555,14 @@
       "profile": "native C",
       "depends_on": [],
       "source": [
-        "coax/tests/vectors/manifest.json",
-        "coax/tests/vectors/pins.json",
-        "coax/tests/vectors/check_vectors.py",
-        "coax/tests/vectors/check_pins.py",
-        "coax/tests/vectors/test_pins.py",
-        "coax/tests/bitcoin/make_provenance_vectors.py",
-        "coax/tests/bitcoin/provenance_vectors.coax",
-        "coax/tests/bitcoin/provenance.py",
+        "vendor/coax/coax/tests/vectors/manifest.json",
+        "vendor/coax/coax/tests/vectors/pins.json",
+        "vendor/coax/coax/tests/vectors/check_vectors.py",
+        "vendor/coax/coax/tests/vectors/check_pins.py",
+        "vendor/coax/coax/tests/vectors/test_pins.py",
+        "vendor/coax/coax/tests/bitcoin/make_provenance_vectors.py",
+        "vendor/coax/coax/tests/bitcoin/provenance_vectors.coax",
+        "vendor/coax/coax/tests/bitcoin/provenance.py",
         "protocols/bitcoin/examples/provenance.coax",
         "protocols/bitcoin/examples/checks/provenance.coax"
       ],
@@ -2616,12 +2616,12 @@
         116
       ],
       "source": [
-        "coax/tests/bitcoin/fuzz_targets.coax",
-        "coax/tests/bitcoin/fuzz.py",
-        "coax/tests/bitcoin/fuzz_regressions.json",
-        "coax/tests/bitcoin/make_fuzz_seeds.py",
-        "coax/tests/bitcoin/fuzz_seeds.coax",
-        "coax/tests/bitcoin/p2p.py",
+        "vendor/coax/coax/tests/bitcoin/fuzz_targets.coax",
+        "vendor/coax/coax/tests/bitcoin/fuzz.py",
+        "vendor/coax/coax/tests/bitcoin/fuzz_regressions.json",
+        "vendor/coax/coax/tests/bitcoin/make_fuzz_seeds.py",
+        "vendor/coax/coax/tests/bitcoin/fuzz_seeds.coax",
+        "vendor/coax/coax/tests/bitcoin/p2p.py",
         "protocols/bitcoin/examples/fuzzing.coax",
         "protocols/bitcoin/examples/checks/fuzzing.coax"
       ],
@@ -2656,11 +2656,11 @@
       "source": [
         "protocols/bitcoin/examples/one-seed.coax",
         "protocols/bitcoin/examples/checks/one-seed.coax",
-        "coax/lib/bitcoin/oneseed.coax",
-        "coax/lib/bitcoin/descriptor.coax",
-        "coax/lib/bitcoin/path.coax",
-        "coax/lib/nostr/nip06.coax",
-        "coax/tests/bitcoin/oneseed.py"
+        "vendor/coax/coax/lib/bitcoin/oneseed.coax",
+        "vendor/coax/coax/lib/bitcoin/descriptor.coax",
+        "vendor/coax/coax/lib/bitcoin/path.coax",
+        "vendor/coax/coax/lib/nostr/nip06.coax",
+        "vendor/coax/coax/tests/bitcoin/oneseed.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2681,11 +2681,11 @@
       "source": [
         "protocols/bitcoin/examples/treasury.coax",
         "protocols/bitcoin/examples/checks/treasury.coax",
-        "coax/lib/bitcoin/treasury.coax",
-        "coax/lib/bitcoin/psbt.coax",
-        "coax/lib/bitcoin/musig.coax",
-        "coax/lib/bitcoin/taproot.coax",
-        "coax/tests/bitcoin/treasury.py"
+        "vendor/coax/coax/lib/bitcoin/treasury.coax",
+        "vendor/coax/coax/lib/bitcoin/psbt.coax",
+        "vendor/coax/coax/lib/bitcoin/musig.coax",
+        "vendor/coax/coax/lib/bitcoin/taproot.coax",
+        "vendor/coax/coax/tests/bitcoin/treasury.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2705,7 +2705,7 @@
       ],
       "source": [
         "protocols/bitcoin/examples/paying-for-requests.coax",
-        "psionic/lib/peer/executor-settlement.coax"
+        "vendor/psionic/psionic/lib/peer/executor-settlement.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2742,15 +2742,15 @@
         91
       ],
       "source": [
-        "coax/lib/bitcoin/addrindex.coax",
-        "coax/lib/bitcoin/addrindex-stage.coax",
-        "coax/lib/bitcoin/addrindex-store.coax",
+        "vendor/coax/coax/lib/bitcoin/addrindex.coax",
+        "vendor/coax/coax/lib/bitcoin/addrindex-stage.coax",
+        "vendor/coax/coax/lib/bitcoin/addrindex-store.coax",
         "protocols/bitcoin/platform/index-file.coax",
         "protocols/bitcoin/examples/address-index.coax",
         "protocols/bitcoin/examples/live/address-index.coax",
-        "coax/tests/bitcoin/addrindex-native.coax",
-        "coax/tests/bitcoin/addrindex.py",
-        "coax/lib/bitcoin/addrindex-private.coax"
+        "vendor/coax/coax/tests/bitcoin/addrindex-native.coax",
+        "vendor/coax/coax/tests/bitcoin/addrindex.py",
+        "vendor/coax/coax/lib/bitcoin/addrindex-private.coax"
       ],
       "qualified_targets": [
         "cpu"

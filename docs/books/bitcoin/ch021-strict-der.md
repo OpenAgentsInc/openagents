@@ -96,14 +96,14 @@ refused everything else. This chapter builds both.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [der.coax](../../../coax/lib/bitcoin/der.coax) | `der_check_vartime(sig)` | `IsValidSignatureEncoding`: `DER_OK` or the code of the first rule that refuses |
+| [der.coax](../../../vendor/coax/coax/lib/bitcoin/der.coax) | `der_check_vartime(sig)` | `IsValidSignatureEncoding`: `DER_OK` or the code of the first rule that refuses |
 | | `der_low_s_vartime(sig)` | the low-S test of `IsLowDERSignature` |
 | | `der_hashtype_defined_vartime(sig)` | `IsDefinedHashtypeSignature` |
 | | `der_signature_check_vartime(sig, flags)` | `CheckSignatureEncoding`: `SIG_OK`, `SIG_DER`, `SIG_HIGH_S` or `SIG_HASHTYPE` |
 | | `der_checksig_vartime(hash, public_key, sig)` | `CHECKSIG`'s verification: lax read, either half of `s` |
 | | `der_read_lax_vartime(der, out)` | Core's lax DER parser |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_der(sig, out)` | chapter 20's DER encoder |
-| [ecdsa_verify.coax](../../../coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_der_read_vartime(der, out)` | chapter 19's strict reader, without the sighash byte |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_der(sig, out)` | chapter 20's DER encoder |
+| [ecdsa_verify.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_der_read_vartime(der, out)` | chapter 19's strict reader, without the sighash byte |
 
 Every input is public, so every procedure runs in variable time
 (chapter 3).
@@ -112,7 +112,7 @@ Every input is public, so every procedure runs in variable time
 
 `der_check_vartime` returns one of fifteen codes:
 
-<!-- source: coax/lib/bitcoin/der.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/der.coax codes -->
 ```jai
 // Refusal codes of der_check_vartime, one per rule of Bitcoin Core's
 // IsValidSignatureEncoding, in the order Core tests them.
@@ -148,7 +148,7 @@ first checks the size, the sequence tag and the sequence length. It then
 reads both lengths and requires that they account for every byte. Only
 then does it look at the tags and values, R before S:
 
-<!-- source: coax/lib/bitcoin/der.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/der.coax check -->
 ```jai
 // The four rules for one INTEGER: its tag at sig[at], its length at
 // sig[at+1], its value from sig[at+2]. Returns DER_OK, or first plus the
@@ -234,7 +234,7 @@ integer drops its leading zero bytes and gets one `0x00` in front when its
 first remaining byte has the top bit set, which is the only encoding rules
 9, 10, 13 and 14 allow:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax der -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax der -->
 ```jai
 // The DER encoding of a compact r || s, into out (72 bytes are always
 // enough); its length, or -1 when r or s is not in [1, n-1] or out is short.
@@ -271,7 +271,7 @@ bytes.
 
 Two policy checks follow BIP-66 in `CheckSignatureEncoding`:
 
-<!-- source: coax/lib/bitcoin/der.coax policy -->
+<!-- source: vendor/coax/coax/lib/bitcoin/der.coax policy -->
 ```jai
 // IsLowDERSignature after the encoding check: s, read by the lax parser
 // without the sighash byte, is at most (n-1)/2. A value of s at least n
@@ -316,7 +316,7 @@ undefined types as `SIGHASH_ALL` but still hashes the byte itself
 `CHECKSIG` and `CHECKMULTISIG` call one function for each signature before
 they verify it:
 
-<!-- source: coax/lib/bitcoin/der.coax script -->
+<!-- source: vendor/coax/coax/lib/bitcoin/der.coax script -->
 ```jai
 // CheckSignatureEncoding: what CHECKSIG and CHECKMULTISIG check before they
 // verify a signature, under the script flags. An empty signature passes:
@@ -357,7 +357,7 @@ is how blocks before 363,725 are checked.
 
 ## The lax parser
 
-<!-- source: coax/lib/bitcoin/der.coax lax -->
+<!-- source: vendor/coax/coax/lib/bitcoin/der.coax lax -->
 ```jai
 // One INTEGER length at der[at]: below 0x80 it is the length; 0x80 + k is
 // followed by k bytes, big-endian. Core skips their leading zeros and
@@ -463,9 +463,9 @@ policy, runs all 89 pinned rows of `script_tests.json`, and runs the
 bitcoinjs/bip66 fixtures.
 
 Its table,
-[coax/tests/bitcoin/der_vectors.coax](../../../coax/tests/bitcoin/der_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/der_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/der_vectors.coax),
 is written by
-[make_der_vectors.py](../../../coax/tests/bitcoin/make_der_vectors.py) from
+[make_der_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_der_vectors.py) from
 the pinned `script_tests.json` and bip66 `fixtures.json`, and refuses a
 file whose SHA-256 differs from its pin. It takes every row whose
 scriptSig is only pushes and whose scriptPubKey is pushes followed by
@@ -484,10 +484,10 @@ verification, `NULLFAIL` and `NULLDUMMY`. The full interpreter is chapter
 
 <!-- source: protocols/bitcoin/examples/strict-der.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/der.coax";
-#load "../../../coax/lib/crypto/ecdsa_sign.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/der_vectors.coax";
+#load "@coax/bitcoin/der.coax";
+#load "@coax/crypto/ecdsa_sign.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/der_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -715,7 +715,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/strict-der.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/strict-der.coax --run-steps 250000000
 ```
 
 The output:
@@ -939,8 +939,8 @@ CHEAP :: [68] int.[0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/strict-der.coax --run-steps 250000000
-coax/bin/coax mutate protocols/bitcoin/examples/checks/strict-der.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/strict-der.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/strict-der.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 195 checks, including the loaded files' own
@@ -964,8 +964,8 @@ through `der_checksig_vartime`: Wycheproof case 346 as is, with a padded
 sequence tag.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/der.coax
-coax/bin/coax mutate coax/lib/bitcoin/der.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/der.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/der.coax --root-only
 ```
 
 On 2026-11-02, `coax test` ran 94 checks, including the loaded files', in
@@ -991,9 +991,9 @@ survivors:
 
 ### Python and libsecp256k1, natively and in Wasm
 
-[der.py](../../../coax/tests/bitcoin/der.py) compiles `der.coax` to C in
+[der.py](../../../vendor/coax/coax/tests/bitcoin/der.py) compiles `der.coax` to C in
 checked and release builds and compares it with
-[der_reference.py](../../../coax/tests/bitcoin/der_reference.py), a Python
+[der_reference.py](../../../vendor/coax/coax/tests/bitcoin/der_reference.py), a Python
 transliteration of Core's functions, and with libsecp256k1 `v0.8.0`, on
 38,095 inputs: every stack item of the 89 rows, the bip66 fixtures with a
 sighash byte, the library's own check vectors, every one-byte change,
@@ -1021,7 +1021,7 @@ both builds. The run takes about 4 minutes.
 
 ```shell
 python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
-python3 coax/tests/bitcoin/der.py
+python3 vendor/coax/coax/tests/bitcoin/der.py
 ```
 
 ## Summary
@@ -1057,10 +1057,10 @@ python3 coax/tests/bitcoin/der.py
   `CheckSignatureEncoding`) and `src/pubkey.cpp`
   (`ecdsa_signature_parse_der_lax`, `CheckLowS`), pinned with the
   `script_tests.json` revision `ddea9196` in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - bitcoinjs/bip66 `test/fixtures.json`, pinned at `08169640` in
-  [coax/tests/vectors/upstream/bip66/](../../../coax/tests/vectors/upstream/bip66/fixtures.json).
+  [vendor/coax/coax/tests/vectors/upstream/bip66/](../../../vendor/coax/coax/tests/vectors/upstream/bip66/fixtures.json).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, and its `contrib/lax_der_parsing.c`, pinned in
   [UPSTREAM.json](../../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.

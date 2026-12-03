@@ -31,7 +31,7 @@
 #load "relay_route.coax";
 #load "nip45.coax";
 #load "nip50.coax";
-#load "../../../coax/lib/nostr/nip77.coax";
+#load "@coax/nostr/nip77.coax";
 
 RD_TOMBS_EXTRA :: 8192;       // tombstones beyond the input's, for new requests (--tombstones)
 RD_WORK :: RS_MAX_TAGS;       // one request's tombstones (one per tag at most)

@@ -1,7 +1,7 @@
 // One codec for the explicit shared-user bootstrap profile. Every client uses
 // these typed bounded records. HOST envelope/signature verification is separate.
 #load "policy.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 EA_SCHEMA :: "openagents.environment.runtime.v1alpha1";
 EA_CONFIG :: "openagents.environment.configuration.v1alpha1";

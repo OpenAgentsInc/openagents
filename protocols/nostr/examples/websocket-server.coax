@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/net/ws_server.coax";
+#load "@coax/net/ws_server.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // The largest frame payload this example's server admits. The Coax relay

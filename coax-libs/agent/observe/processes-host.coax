@@ -1,6 +1,6 @@
 // Native command transport for the shared read-only inventory.
 #load "processes.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/proc.coax";
 // The agents running on this computer, into r (complete is false when ps could not be read whole).
 la_collect :: (r: [] LaInventory) {
   output: [1048576] u8; err: [4096] u8;

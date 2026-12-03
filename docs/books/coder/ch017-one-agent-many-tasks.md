@@ -23,7 +23,7 @@ not the model. This chapter turns the harness into one continuous agent that
 takes work from chat rooms, issues, pull requests and CI, runs many tasks at
 once, and acts on events without waiting to be asked. The design follows the
 DeepSeek Harness team's Super-agent article
-([notes](../../../psionic/docs/harness.md#one-agent-across-many-tasks)).
+([notes](../../../vendor/psionic/psionic/docs/harness.md#one-agent-across-many-tasks)).
 
 The person never picks a session. Sessions become an implementation detail of
 the harness, and the agent they talk to is the same agent in every channel.
@@ -399,7 +399,7 @@ references.
 ## Sources
 
 - [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
-- [Harness notes from DeepSeek Harness](../../../psionic/docs/harness.md).
+- [Harness notes from DeepSeek Harness](../../../vendor/psionic/psionic/docs/harness.md).
 - DeepSeek Harness team, "Exploring Super-agent Design: Towards a More
   Autonomous Agent System" (Yujia Qiao et al.), and its
   `dsh-superagent-prototype` plugin.

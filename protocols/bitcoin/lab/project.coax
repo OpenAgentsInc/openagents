@@ -2,9 +2,9 @@
 // This tool grants no validation: record.coax creates the input; the independent
 // raw-block/Core oracle checks it before publication. No network effects.
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/json/json.coax";
 LabText :: struct {data:[2097152]u8;n:int;bad:bool;}
 lp_add :: (b:[]LabText,text:string) {if text.count>b[0].data.count-b[0].n {b[0].bad=true;return;}for c:text {b[0].data[b[0].n]=c;b[0].n+=1;}}
 lp_num :: (b:[]LabText,n:int) {buf:[64]u8;o:[1]Jo;jo_start(o[..],buf[..]);jo_int(o[..],n);lp_add(b,jo_text(o[..]));}

@@ -14,7 +14,7 @@
 // Checks:
 //   coax/bin/coax test coax-libs/inky/improve-policy.coax --library
 //   coax/bin/coax mutate coax-libs/inky/improve-policy.coax --root-only
-#load "../../coax/lib/crypto/sha256.coax";
+#load "@coax/crypto/sha256.coax";
 #authority;
 
 IK_PROMOTE_OK :: 0;

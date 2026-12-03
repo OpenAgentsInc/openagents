@@ -18,7 +18,7 @@
 // then Codex by date, then Coder, then Antigravity, then OpenCode. A caller keeps what it wants: the newest
 // few (ob_add), or only those written since some time.
 
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
 OB_CLAUDE :: 0; OB_CODEX :: 1; OB_CODER :: 2; OB_AGY :: 3; OB_OPENCODE :: 4;
 OB_KINDS :: [5] string.["claude", "codex", "coder", "antigravity", "opencode"];

@@ -4,10 +4,10 @@
 // a three-chunk trajectory with one chunk missing; and a terminal's frames
 // after a reconnect. Keys are the x-only public keys of the scalars 1, 2
 // and 7; conversation keys and nonces are fixed bytes: TEST ONLY.
-#load "../../../coax/lib/nostr/run/journal.coax";
-#load "../../../coax/lib/nostr/atif/chunks.coax";
-#load "../../../coax/lib/nostr/term/frames.coax";
-#load "../../../coax/lib/nostr/nip44.coax";
+#load "@coax/nostr/run/journal.coax";
+#load "@coax/nostr/atif/chunks.coax";
+#load "@coax/nostr/term/frames.coax";
+#load "@coax/nostr/nip44.coax";
 #import "Basic";
 
 T0 :: 1790000000;

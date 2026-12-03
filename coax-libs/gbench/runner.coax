@@ -16,9 +16,9 @@
 //     #authority hillclimbing ledger (~/.openagents/gbench/hillclimb/{champion.json,ledger.jsonl}).
 //
 //   coax/bin/coax test coax-libs/gbench/runner.coax --library
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/net/http.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/net/http.coax";
 #load "suites.coax";
 #load "atif.coax";
 #load "hillclimb.coax";

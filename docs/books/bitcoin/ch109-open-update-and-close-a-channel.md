@@ -42,17 +42,17 @@ sign is built and checked with chapter 108's code.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [channel.coax](../../../coax/lib/lightning/channel.coax) | `lnh_init(node, funder, seed, config)` | a node with its secrets and settings |
+| [channel.coax](../../../vendor/coax/coax/lib/lightning/channel.coax) | `lnh_init(node, funder, seed, config)` | a node with its secrets and settings |
 | | `lnh_receive(node, message)` | applies one message from the peer, or refuses it |
 | | `lnh_open`, `lnh_fund`, `lnh_confirmed` | the opener's commands, and the chain's signal |
 | | `lnh_add`, `lnh_fulfill`, `lnh_fail`, `lnh_commit` | updates and signing |
 | | `lnh_shutdown` | starts a mutual close |
 | | `lnh_disconnect`, `lnh_reestablish` | a lost connection, and the reconnection |
 | | `lnh_take`, `lnh_deliver` | moves a message out of a node's outbox |
-| [commitment.coax](../../../coax/lib/lightning/commitment.coax) | `lnc_commitment_vartime`, `lnc_sighash_vartime`, `lnc_htlc_sighash_vartime` | each commitment and HTLC transaction (chapter 108) |
-| [keys.coax](../../../coax/lib/lightning/keys.coax) | `lnk_tweak`, `lnk_encode` | the commitment keys (chapter 106) |
-| [shachain.coax](../../../coax/lib/lightning/shachain.coax) | `shachain_generate`, `shachain_insert` | the per-commitment secrets (chapter 107) |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign` | RFC 6979 signatures (chapter 20) |
+| [commitment.coax](../../../vendor/coax/coax/lib/lightning/commitment.coax) | `lnc_commitment_vartime`, `lnc_sighash_vartime`, `lnc_htlc_sighash_vartime` | each commitment and HTLC transaction (chapter 108) |
+| [keys.coax](../../../vendor/coax/coax/lib/lightning/keys.coax) | `lnk_tweak`, `lnk_encode` | the commitment keys (chapter 106) |
+| [shachain.coax](../../../vendor/coax/coax/lib/lightning/shachain.coax) | `shachain_generate`, `shachain_insert` | the per-commitment secrets (chapter 107) |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign` | RFC 6979 signatures (chapter 20) |
 
 Messages are public, and the procedures that read and write them branch
 on their contents. The node's secrets go only to chapter 20's
@@ -60,7 +60,7 @@ constant-time signer and to chapter 106's key arithmetic.
 
 The library's codes, limits and message types:
 
-<!-- source: coax/lib/lightning/channel.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax codes -->
 ```jai
 LNH_OK :: 0;
 LNH_UNKNOWN :: 1;          // an even message type this node does not handle
@@ -119,7 +119,7 @@ An update the peer proposed goes the other way: acked first, when the
 peer's `commitment_signed` arrives and this node revokes, then signed,
 then done.
 
-<!-- source: coax/lib/lightning/channel.coax state -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax state -->
 ```jai
 // The channel's life: v1 establishment, normal operation, then closing.
 LNH_INIT :: 0;             // nothing sent
@@ -203,7 +203,7 @@ LnhNode :: struct {
 A node derives all its secrets from one 32-byte seed: SHA256(seed || i)
 for i from 1 to 7.
 
-<!-- source: coax/lib/lightning/channel.coax init -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax init -->
 ```jai
 // A node with its secrets from seed and its own configuration.
 lnh_init :: (n: [] LnhNode, funder: bool, seed: [] u8, cfg: LnhConfig) #effects(all) {
@@ -232,7 +232,7 @@ new HTLC must be checked against. `lnh_spec` turns the node's HTLC table
 into chapter 108's balances and HTLC list, for this node's commitment or
 the peer's.
 
-<!-- source: coax/lib/lightning/channel.coax spec -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax spec -->
 ```jai
 // Whether an update at stage, proposed by this node (mine) or the peer,
 // is in this node's commitment (local) or the peer's. now: the latest
@@ -292,7 +292,7 @@ peer, a node only ever needs two points: the one for the peer's oldest
 unrevoked commitment, and the next. `channel_ready` and each
 `revoke_and_ack` bring the next one.
 
-<!-- source: coax/lib/lightning/channel.coax points -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax points -->
 ```jai
 // This node's per-commitment secret and point for commitment number:
 // chapter 107's shachain counts down from 2^48 - 1.
@@ -324,7 +324,7 @@ need fewer steps. A multiple of G uses the signer's precomputed table,
 and the revocation key uses whichever of its two secrets the node holds.
 A check compares every key with chapter 106's procedures.
 
-<!-- source: coax/lib/lightning/channel.coax derive -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax derive -->
 ```jai
 // Chapter 106's derivations, computed another way. A multiple of G uses
 // the signer's precomputed comb table, and any other point the
@@ -392,7 +392,7 @@ owner's `to_local` waits the delay the *other* side asked for, and the
 owner's own dust limit trims its outputs. Under `option_static_remotekey`
 the other side's balance goes straight to its `payment_basepoint`.
 
-<!-- source: coax/lib/lightning/channel.coax view -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax view -->
 ```jai
 // Chapter 108's channel for one commitment: this node's (local) or the
 // peer's, with that owner's per-commitment point. The owner's to_local
@@ -429,7 +429,7 @@ receiver rebuilds the commitment itself and checks every signature, so
 a wrong amount, a missing HTLC or a stray one all show up as a bad
 signature or a wrong count.
 
-<!-- source: coax/lib/lightning/channel.coax sigs -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax sigs -->
 ```jai
 // Signs one side's commitment and its HTLC transactions: out gets the
 // commitment signature, then one per HTLC output in output order. The
@@ -481,7 +481,7 @@ basepoints and its first per-commitment point. A `channel_type` TLV
 names the channel's features; here only `option_static_remotekey`
 (feature bit 12) is supported.
 
-<!-- source: coax/lib/lightning/channel.coax open -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax open -->
 ```jai
 LNH_CHAIN :: "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f";   // regtest's genesis hash
 LNH_CHANNEL_TYPE :: cast(u64) 1;       // TLV: the channel type's feature bits
@@ -566,7 +566,7 @@ The accepter checks the values against BOLT 2's limits and answers with
 it wants. It also checks that the opener can pay for the first
 commitment and still keep the reserve.
 
-<!-- source: coax/lib/lightning/channel.coax accept -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax accept -->
 ```jai
 // The accepter checks open_channel and answers with accept_channel.
 lnh_on_open :: (n: [] LnhNode, m: [] u8) -> int #effects(all) {
@@ -618,7 +618,7 @@ leave the funds locked in a 2-of-2 with no way out. From here the
 channel id is the funding txid with the output index XORed into its
 last two bytes.
 
-<!-- source: coax/lib/lightning/channel.coax funding -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax funding -->
 ```jai
 // channel_id: the funding txid with the output index XORed into its last
 // two bytes.
@@ -686,7 +686,7 @@ When the funding transaction is deep enough, each side sends
 `channel_ready` with its point for commitment 1, and the channel is
 open.
 
-<!-- source: coax/lib/lightning/channel.coax ready -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax ready -->
 ```jai
 // The chain says the funding transaction is deep enough: channel_ready
 // carries the point for commitment 1.
@@ -729,7 +729,7 @@ afford it. The offerer's balance, less the amount and, for the funder,
 the fee of a commitment with one more HTLC, must keep the reserve the
 other side asked for.
 
-<!-- source: coax/lib/lightning/channel.coax add -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax add -->
 ```jai
 lnh_find :: (n: [] LnhNode, id: int, mine: bool) -> int #effects(all) {
   for i: 0..<n[0].n_htlcs { if n[0].htlcs[i].id == id && n[0].htlcs[i].mine == mine { return i; } }
@@ -798,7 +798,7 @@ the amount goes to the receiver. `update_fail_htlc` carries an
 encrypted reason for the payer (chapter 111; empty here), and the
 amount goes back.
 
-<!-- source: coax/lib/lightning/channel.coax remove -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax remove -->
 ```jai
 // The receiver of an HTLC removes it, once both commitments hold it:
 // fulfilled with the preimage, or failed.
@@ -852,7 +852,7 @@ node proposed, and every update of the peer's this node has acked. A
 node signs again only after the peer revoked the commitment before, so
 at most two of the peer's commitments are ever unrevoked.
 
-<!-- source: coax/lib/lightning/channel.coax commit -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax commit -->
 ```jai
 // Whether the peer's next commitment would differ from its last: an
 // update of this node's not yet signed, or one of the peer's this node
@@ -931,7 +931,7 @@ that it can broadcast it, and revokes its previous commitment:
 `revoke_and_ack` carries that commitment's per-commitment secret and the
 point for the commitment after next.
 
-<!-- source: coax/lib/lightning/channel.coax receive_commit -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax receive_commit -->
 ```jai
 lnh_write_revoke :: (n: [] LnhNode) -> int #effects(all) {
   m: [LNH_MSG] u8; s: [32] u8;
@@ -981,7 +981,7 @@ must fit chapter 107's store, which can then hand back any old secret.
 That is what lets chapter 110 take the whole balance of a peer that
 broadcasts a revoked commitment.
 
-<!-- source: coax/lib/lightning/channel.coax receive_revoke -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax receive_revoke -->
 ```jai
 // The peer revoked its previous commitment. Its secret must make the
 // point this node used for it, and must fit chapter 107's store: keeping
@@ -1012,7 +1012,7 @@ lnh_on_revoke :: (n: [] LnhNode, m: [] u8) -> int #effects(all) {
 on neither side adds an HTLC. A node sends it only when none of its
 own updates is still unsigned.
 
-<!-- source: coax/lib/lightning/channel.coax shutdown -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax shutdown -->
 ```jai
 // A closing script must be one BOLT 2 allows; here P2WPKH or P2WSH.
 lnh_spk_ok :: (s: [] u8) -> bool #effects(all) {
@@ -1067,7 +1067,7 @@ that accepts the fee signs it back and the channel is closed. Otherwise
 it counters with a fee strictly between the last two offers, so the
 offers always converge.
 
-<!-- source: coax/lib/lightning/channel.coax closing -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax closing -->
 ```jai
 // The closing transaction for a fee: version 2, the funding outpoint with
 // sequence 0xFFFFFFFF, each side's balance to its shutdown script with
@@ -1199,7 +1199,7 @@ peer asks for a revocation this node never sent, and proves it with a
 correct secret, this node has lost state. It must not broadcast its own
 commitment, which is revoked, and it refuses with `LNH_BEHIND`.
 
-<!-- source: coax/lib/lightning/channel.coax reestablish -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax reestablish -->
 ```jai
 // On disconnection a node forgets every update no commitment_signed has
 // covered: the peer's, which BOLT 2 says to reverse, and its own, which
@@ -1291,7 +1291,7 @@ lnh_on_reestablish :: (n: [] LnhNode, m: [] u8) -> int #effects(all) {
 reconnecting, only `channel_reestablish` is allowed. An unknown odd
 type is ignored and an unknown even one is refused, as BOLT 1 says.
 
-<!-- source: coax/lib/lightning/channel.coax dispatch -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax dispatch -->
 ```jai
 // One message from the peer. A refusal changes nothing: the caller sends
 // an error and fails the channel, or drops the connection.
@@ -1327,7 +1327,7 @@ lnh_deliver :: (from: [] LnhNode, to: [] LnhNode, buffer: [] u8) -> LnhDelivery 
 The two test nodes, Alice and Bob, and the funding outpoint Alice's
 wallet makes:
 
-<!-- source: coax/lib/lightning/channel.coax pair -->
+<!-- source: vendor/coax/coax/lib/lightning/channel.coax pair -->
 ```jai
 // Alice opens 1,000,000 satoshis and pushes 200,000,000 msat to Bob.
 lnh_config :: (alice: bool) -> LnhConfig #effects(all) {
@@ -1385,8 +1385,8 @@ commitment after each round.
 
 <!-- source: protocols/bitcoin/examples/lightning-channel.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/channel.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/channel.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, and a txid in its usual reversed order.
@@ -1731,7 +1731,7 @@ forged :: (k: int) {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-channel.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-channel.coax
 ```
 
 `coax test` runs 531 checks, including the loaded files' own checks, in
@@ -1748,7 +1748,7 @@ messages out of order at every stage; stop new HTLCs after `shutdown`;
 and negotiate a closing fee.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/channel.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/channel.coax
 ```
 
 `coax test` runs 523 checks, including those of the files it loads, in
@@ -1757,19 +1757,19 @@ about four and a half minutes on 2026-11-03. Mutation testing: not run
 
 ### An independent model
 
-[channel.py](../../../coax/tests/lightning/channel.py) computes every line
+[channel.py](../../../vendor/coax/coax/tests/lightning/channel.py) computes every line
 the example prints with two Python nodes. It follows BOLT 2's rules
 with a different design: each node keeps lists of changes (its own
 proposed, signed and acked; the peer's proposed, acked and signed), and
 each new commitment is the previous one with those changes applied. Its
 messages are written from BOLT 2's field lists. Commitments and
 signatures come from chapter 108's Python builder,
-[bolt3_tx.py](../../../coax/tests/lightning/bolt3_tx.py), and the two
+[bolt3_tx.py](../../../vendor/coax/coax/tests/lightning/bolt3_tx.py), and the two
 transactions run under chapter 36's Python transliteration of Bitcoin
 Core's interpreter. None of it shares code with Coax.
 
 ```shell
-python3 -I coax/tests/lightning/channel.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/channel.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 79 lines agree, and the example's output in native debug
@@ -1817,7 +1817,7 @@ and release builds equals them. Wasm was not run.
   "Channel Establishment v1", "Channel Close", "Normal Operation" and
   "Message Retransmission", at lightning/bolts revision `19146282`,
   pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/02-peer-protocol.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/02-peer-protocol.md).
 - [BOLT 3](https://github.com/lightning/bolts/blob/master/03-transactions.md),
   "Closing Transaction", at the same revision.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

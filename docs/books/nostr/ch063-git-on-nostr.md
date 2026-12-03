@@ -38,18 +38,18 @@ and a pull request's status are not built yet; see
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip34.coax](../../../coax/lib/nostr/nip34.coax) | `n34_repo(e)` | A repository announcement's `d`, `name`, `description`, `web`, `clone`, `relays` and `euc` |
-| [nip34.coax](../../../coax/lib/nostr/nip34.coax) | `n34_issue(e)` | An issue's `a` coordinates (the first repository and project), slug and fields |
-| [nip34.coax](../../../coax/lib/nostr/nip34.coax) | `n34_status(e)` | A status's state and the root it is about |
-| [nip34.coax](../../../coax/lib/nostr/nip34.coax) | `nt_coord(raw)` | Splits `kind:pubkey:d` into its kind and where `d` starts |
-| [nip34-patch.coax](../../../coax/lib/nostr/nip34-patch.coax) | `n34_patch(e)` | A patch's repository, `commit`, `parent-commit` and `t root` marks |
-| [nip34-patch.coax](../../../coax/lib/nostr/nip34-patch.coax) | `n34_maintainer(repo, key)` | Whether a key is in the announcement's `maintainers` tags |
-| [nip34-patch.coax](../../../coax/lib/nostr/nip34-patch.coax) | `n34_resolve(repo, root, set)` | The state the newest authorized status gives an issue or patch |
-| [nip34-event.coax](../../../coax/lib/nostr/nip34-event.coax) | `nt_event_of(e)`, `nt_signed_of(e)` | A parsed `NostrEvent` as the readers' `NtEvent`, and as the resolver's `N34Signed` |
-| [nip34-pr.coax](../../../coax/lib/nostr/nip34-pr.coax) | `n34_pull(e)`, `n34_pull_update(e)` | A pull request's and an update's repository, tip commit, clone URLs and merge base; an update's `E` and `P` |
-| [nip34-pr.coax](../../../coax/lib/nostr/nip34-pr.coax) | `n34_head(pull, set)` | The pull request's tip after the updates its author signed |
-| [nip34-pr.coax](../../../coax/lib/nostr/nip34-pr.coax) | `n34_pull_tags`, `n34_pull_update_tags` | The tags of a pull request and of an update |
-| [nipc0.coax](../../../coax/lib/nostr/nipc0.coax) | `nc0_snippet(e)`, `nc0_tags(t, out)` | A code snippet's tags, read and written |
+| [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) | `n34_repo(e)` | A repository announcement's `d`, `name`, `description`, `web`, `clone`, `relays` and `euc` |
+| [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) | `n34_issue(e)` | An issue's `a` coordinates (the first repository and project), slug and fields |
+| [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) | `n34_status(e)` | A status's state and the root it is about |
+| [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax) | `nt_coord(raw)` | Splits `kind:pubkey:d` into its kind and where `d` starts |
+| [nip34-patch.coax](../../../vendor/coax/coax/lib/nostr/nip34-patch.coax) | `n34_patch(e)` | A patch's repository, `commit`, `parent-commit` and `t root` marks |
+| [nip34-patch.coax](../../../vendor/coax/coax/lib/nostr/nip34-patch.coax) | `n34_maintainer(repo, key)` | Whether a key is in the announcement's `maintainers` tags |
+| [nip34-patch.coax](../../../vendor/coax/coax/lib/nostr/nip34-patch.coax) | `n34_resolve(repo, root, set)` | The state the newest authorized status gives an issue or patch |
+| [nip34-event.coax](../../../vendor/coax/coax/lib/nostr/nip34-event.coax) | `nt_event_of(e)`, `nt_signed_of(e)` | A parsed `NostrEvent` as the readers' `NtEvent`, and as the resolver's `N34Signed` |
+| [nip34-pr.coax](../../../vendor/coax/coax/lib/nostr/nip34-pr.coax) | `n34_pull(e)`, `n34_pull_update(e)` | A pull request's and an update's repository, tip commit, clone URLs and merge base; an update's `E` and `P` |
+| [nip34-pr.coax](../../../vendor/coax/coax/lib/nostr/nip34-pr.coax) | `n34_head(pull, set)` | The pull request's tip after the updates its author signed |
+| [nip34-pr.coax](../../../vendor/coax/coax/lib/nostr/nip34-pr.coax) | `n34_pull_tags`, `n34_pull_update_tags` | The tags of a pull request and of an update |
+| [nipc0.coax](../../../vendor/coax/coax/lib/nostr/nipc0.coax) | `nc0_snippet(e)`, `nc0_tags(t, out)` | A code snippet's tags, read and written |
 
 `nip34.coax` existed before this chapter. OpenAgents' project pages
 ([project-fold.coax](../../../coax-libs/project/project-fold.coax)) read
@@ -99,7 +99,7 @@ repository. The `maintainers` tag adds others.
 selected tag has no value or the `euc` commit is not 40 lowercase hex
 digits (a SHA-1 commit id).
 
-<!-- source: coax/lib/nostr/nip34.coax repo -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34.coax repo -->
 ```jai
 // ---- 30617: a NIP-34 repository announcement. d is required; euc is the
 // first r tag marked "euc", whose commit is 40 hex digits.
@@ -122,7 +122,7 @@ the question the resolver needs instead: is this key one of the values?
 is `marker`, so trying every position of every `maintainers` tag finds a
 key wherever it is:
 
-<!-- source: coax/lib/nostr/nip34-patch.coax maintainer -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-patch.coax maintainer -->
 ```jai
 // Whether key is a value of a maintainers tag of the repository (any tag,
 // any position), as 64 lowercase hex digits. The announcement's author is a
@@ -186,7 +186,7 @@ and the first of kind 30621 as the OpenAgents project (chapter 98). It also
 reads the fields OpenAgents writes on issues (`subject`, `t` labels,
 `size`, `reward`, `parent`, `blocked-by` and `needs`) through `n34_fields`.
 
-<!-- source: coax/lib/nostr/nip34.coax issue -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34.coax issue -->
 ```jai
 // ---- 1621: a NIP-34 issue. At least one a tag is required and every a is
 // a coordinate; repo and project are the first of kinds 30617 and 30621
@@ -215,7 +215,7 @@ patch with the commit id the proposer had, must be 40 hex digits when
 present. `t root` marks the first patch of a series and `t root-revision`
 the first patch of a revised series.
 
-<!-- source: coax/lib/nostr/nip34-patch.coax patch -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-patch.coax patch -->
 ```jai
 // ---- 1617: a NIP-34 patch. At least one a tag is required, every a is a
 // coordinate, and repo is the first of kind 30617 (required). commit and
@@ -271,7 +271,7 @@ names it. `n34_status` takes the `e` tag marked `root`, else the first
 `e`, and refuses one whose id isn't 64 lowercase hex digits. The state is
 the kind less 1630.
 
-<!-- source: coax/lib/nostr/nip34.coax status -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34.coax status -->
 ```jai
 // ---- 1630-1633: a NIP-34 status. root is the first e tag marked "root",
 // else the first e tag; it is required and is an event id.
@@ -313,7 +313,7 @@ address, byte for byte. Otherwise a maintainer of Bob's `tea-tools` could
 decide issues filed against Alice's. A root that names another repository
 refuses with `N34_ELSEWHERE`.
 
-<!-- source: coax/lib/nostr/nip34-patch.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-patch.coax record -->
 ```jai
 // An event as the resolver reads it: its tags, and the author, id and time
 // its signature covers.
@@ -328,7 +328,7 @@ N34State :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip34-patch.coax resolve -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-patch.coax resolve -->
 ```jai
 // The repository's address, "30617:<its author>:<its d>", is the root's
 // first 30617 coordinate, byte for byte.
@@ -460,7 +460,7 @@ pull request replaces a patch, that root patch's id (`e`).
 A pull request and an update share two readings: which repository they
 are for, and the tip.
 
-<!-- source: coax/lib/nostr/nip34-pr.coax target -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-pr.coax target -->
 ```jai
 // The repository an event is for: the first a tag of kind 30617. Every a
 // tag must be a coordinate.
@@ -485,7 +485,7 @@ n34_tip :: (e:NtEvent)->N34Tip #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip34-pr.coax pull -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-pr.coax pull -->
 ```jai
 // ---- 1618: a pull request.
 n34_pull :: (e:NtEvent)->N34Pull #effects(all) {
@@ -533,7 +533,7 @@ Of the updates that count, the newest decides. A tie in `created_at` goes
 to the lower id, as it does in `n34_resolve`. With none, the tip is the
 pull request's own `c`.
 
-<!-- source: coax/lib/nostr/nip34-pr.coax head -->
+<!-- source: vendor/coax/coax/lib/nostr/nip34-pr.coax head -->
 ```jai
 // The pull request's tip after the updates in set.
 n34_head :: (pull:N34Signed,set:[]N34Signed)->N34Head #effects(all) {
@@ -598,7 +598,7 @@ The `repo` tag is the link to the rest of this chapter. NIP-C0: "This MUST
 be either a standard URL or, alternatively, the address of a NIP-34 Git
 repository announcement event", `30617:<pubkey>:<d>`.
 
-<!-- source: coax/lib/nostr/nipc0.coax snippet -->
+<!-- source: vendor/coax/coax/lib/nostr/nipc0.coax snippet -->
 ```jai
 // A kind 1337 code snippet.
 nc0_snippet :: (e:NtEvent)->NC0Snippet #effects(all) {
@@ -633,7 +633,7 @@ to open a link or to look up an announcement with `n34_repo`.
 `nc0_url` is a shape check, not a URL parser: a scheme, `://` and
 something after it.
 
-<!-- source: coax/lib/nostr/nipc0.coax url -->
+<!-- source: vendor/coax/coax/lib/nostr/nipc0.coax url -->
 ```jai
 // Whether raw is a URL as this file reads one: a scheme (a letter, then
 // letters, digits, '+', '-' or '.'), "://" and at least one more byte.
@@ -687,8 +687,8 @@ that names only a project, and statuses without `e` or with a short id.
 
 <!-- source: protocols/nostr/examples/repositories.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [7] string.["ok", "event", "kind", "missing", "malformed", "output", "elsewhere"];
@@ -861,7 +861,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/repositories.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/repositories.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
@@ -927,10 +927,10 @@ each one back, works out the tip three ways, and then shows the refusals.
 
 <!-- source: protocols/nostr/examples/snippets-pull-requests.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nip34-pr.coax";
-#load "../../../coax/lib/nostr/nipc0.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nip34-pr.coax";
+#load "@coax/nostr/nipc0.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [6] string.["ok", "event", "kind", "missing", "malformed", "output"];
@@ -1081,7 +1081,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/snippets-pull-requests.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/snippets-pull-requests.coax --run-steps 250000000
 ```
 
 It prints
@@ -1257,7 +1257,7 @@ py_key :: (k: int) -> [32] u8 { out: [32] u8; decode_hex(PUB[k], out[..]); retur
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/repositories.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/repositories.coax --run-steps 250000000
 ```
 
 `coax test` runs 371 checks, including the loaded files' own checks; all
@@ -1373,7 +1373,7 @@ PY_REPO :: "30617:f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/snippets-pull-requests.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/snippets-pull-requests.coax --run-steps 250000000
 ```
 
 `coax test` runs 393 checks, including the loaded files' own checks; all
@@ -1391,10 +1391,10 @@ another repository by author, by `d` or only by project. `nip34.coax`'s
 checks cover the other readers.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip34-patch.coax
-coax/bin/coax test coax/lib/nostr/nip34-event.coax
-coax/bin/coax test coax/lib/nostr/nip34.coax
-coax/bin/coax mutate coax/lib/nostr/nip34-patch.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip34-patch.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip34-event.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip34.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip34-patch.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 218 checks of `nip34-patch.coax`
@@ -1417,10 +1417,10 @@ byte, a snippet with no tags, repeated licences and deps, every refusal,
 and the URL shape with the bytes just outside each allowed range.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip34-pr.coax
-coax/bin/coax test coax/lib/nostr/nipc0.coax
-coax/bin/coax mutate coax/lib/nostr/nip34-pr.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nipc0.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip34-pr.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nipc0.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip34-pr.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nipc0.coax --root-only
 ```
 
 On 2026-11-12, `coax test` passed all 56 checks of `nip34-pr.coax` and all
@@ -1464,4 +1464,4 @@ mutation run (`COAX_MUTATION_FULL=1`) was not run.
 - [NIP-C0](../../../protocols/nostr/nips/official/C0.md)
 - [NIP-01](../../../protocols/nostr/nips/official/01.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

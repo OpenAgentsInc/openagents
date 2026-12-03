@@ -40,20 +40,20 @@ login are not built; see [What is not built](#what-is-not-built).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [rsa_verify.coax](../../../coax/lib/crypto/rsa_verify.coax) | `rsa_verify_sha256(modulus, signature, message)` | RSASSA-PKCS1-v1_5 with SHA-256 and `e = 65537`, for 2048- to 4096-bit moduli |
-| [fi-base64url.coax](../../../coax/lib/nostr/block/fi-base64url.coax) | `fi_b64url_decode`, `fi_b64url_uint` | Canonical unpadded base64url; minimal big-endian integers for JWK `n` and `e` |
-| [fi-compact.coax](../../../coax/lib/nostr/block/fi-compact.coax) | `fi_compact_parse(token)` | Splits `header.payload.signature` and keeps the original signing span |
-| [fi-protected.coax](../../../coax/lib/nostr/block/fi-protected.coax) | `fi_protected_parse(text)` | The closed protected header: exactly `alg`, `typ`, `kid` |
-| [fi-jwks-parse.coax](../../../coax/lib/nostr/block/fi-jwks-parse.coax) | `fi_jwks_parse(text)` | The closed public RSA key set, 1 to 16 keys, unique `kid` |
-| [fi-jws-signature.coax](../../../coax/lib/nostr/block/fi-jws-signature.coax) | `fi_jws_signature(token, modulus)` | One token against one modulus |
-| [fi-jws-jwks.coax](../../../coax/lib/nostr/block/fi-jws-jwks.coax) | `fi_jws_document_signature(token, jwks)` | Exact `kid` lookup, then `fi_jws_signature` |
-| [fi-policy.coax](../../../coax/lib/nostr/block/fi-policy.coax) | `fi_select`, `fi_token_class`, `fi_time_bounds`, `fi_claims_candidate` | Community and issuer selection, token class, claims and clock |
-| [fi-claims-parse.coax](../../../coax/lib/nostr/block/fi-claims-parse.coax) | `fi_claims_profile(text, marker, mode)` | The strict claims projection: duplicates, types, sizes |
-| [fi-claims-select.coax](../../../coax/lib/nostr/block/fi-claims-select.coax) | `fi_claims_select` | Reads `iss` first, selects the policy, then projects the rest |
-| [fi-claims-candidate.coax](../../../coax/lib/nostr/block/fi-claims-candidate.coax) | `fi_claims_semantic_candidate` | Every claim rule, as `candidate`, `unavailable` or `rejected` |
-| [fi-local-jws-candidate.coax](../../../coax/lib/nostr/block/fi-local-jws-candidate.coax) | `fi_local_jws_candidate(token, jwks, communities, issuers, host, now)` | The whole local chain |
-| [fi-jwks.coax](../../../coax/lib/nostr/block/fi-jwks.coax) | `fi_fetch_candidate`, `fi_snapshot_key` | Fetch-observation and snapshot rules for a future key provider |
-| [fi-projection.coax](../../../coax/lib/nostr/adapters/fi-projection.coax) | `fpa_read(wire)` | Checks that a protobuf projection of an assertion agrees with its original compact bytes |
+| [rsa_verify.coax](../../../vendor/coax/coax/lib/crypto/rsa_verify.coax) | `rsa_verify_sha256(modulus, signature, message)` | RSASSA-PKCS1-v1_5 with SHA-256 and `e = 65537`, for 2048- to 4096-bit moduli |
+| [fi-base64url.coax](../../../vendor/coax/coax/lib/nostr/block/fi-base64url.coax) | `fi_b64url_decode`, `fi_b64url_uint` | Canonical unpadded base64url; minimal big-endian integers for JWK `n` and `e` |
+| [fi-compact.coax](../../../vendor/coax/coax/lib/nostr/block/fi-compact.coax) | `fi_compact_parse(token)` | Splits `header.payload.signature` and keeps the original signing span |
+| [fi-protected.coax](../../../vendor/coax/coax/lib/nostr/block/fi-protected.coax) | `fi_protected_parse(text)` | The closed protected header: exactly `alg`, `typ`, `kid` |
+| [fi-jwks-parse.coax](../../../vendor/coax/coax/lib/nostr/block/fi-jwks-parse.coax) | `fi_jwks_parse(text)` | The closed public RSA key set, 1 to 16 keys, unique `kid` |
+| [fi-jws-signature.coax](../../../vendor/coax/coax/lib/nostr/block/fi-jws-signature.coax) | `fi_jws_signature(token, modulus)` | One token against one modulus |
+| [fi-jws-jwks.coax](../../../vendor/coax/coax/lib/nostr/block/fi-jws-jwks.coax) | `fi_jws_document_signature(token, jwks)` | Exact `kid` lookup, then `fi_jws_signature` |
+| [fi-policy.coax](../../../vendor/coax/coax/lib/nostr/block/fi-policy.coax) | `fi_select`, `fi_token_class`, `fi_time_bounds`, `fi_claims_candidate` | Community and issuer selection, token class, claims and clock |
+| [fi-claims-parse.coax](../../../vendor/coax/coax/lib/nostr/block/fi-claims-parse.coax) | `fi_claims_profile(text, marker, mode)` | The strict claims projection: duplicates, types, sizes |
+| [fi-claims-select.coax](../../../vendor/coax/coax/lib/nostr/block/fi-claims-select.coax) | `fi_claims_select` | Reads `iss` first, selects the policy, then projects the rest |
+| [fi-claims-candidate.coax](../../../vendor/coax/coax/lib/nostr/block/fi-claims-candidate.coax) | `fi_claims_semantic_candidate` | Every claim rule, as `candidate`, `unavailable` or `rejected` |
+| [fi-local-jws-candidate.coax](../../../vendor/coax/coax/lib/nostr/block/fi-local-jws-candidate.coax) | `fi_local_jws_candidate(token, jwks, communities, issuers, host, now)` | The whole local chain |
+| [fi-jwks.coax](../../../vendor/coax/coax/lib/nostr/block/fi-jwks.coax) | `fi_fetch_candidate`, `fi_snapshot_key` | Fetch-observation and snapshot rules for a future key provider |
+| [fi-projection.coax](../../../vendor/coax/coax/lib/nostr/adapters/fi-projection.coax) | `fpa_read(wire)` | Checks that a protobuf projection of an assertion agrees with its original compact bytes |
 
 Every file is an `#authority` file: its checks came before its code, and a
 mutation run kills every mutant (see [How the code is
@@ -311,7 +311,7 @@ in unreadable memory to show that.
 
 [protocols/nostr/examples/federated-identity.coax](../../../protocols/nostr/examples/federated-identity.coax)
 verifies the test token from
-[coax/tests/nostr/data/fi-jws](../../../coax/tests/nostr/data/fi-jws/). Its key
+[vendor/coax/coax/tests/nostr/data/fi-jws](../../../vendor/coax/coax/tests/nostr/data/fi-jws/). Its key
 is a throwaway 2048-bit key whose private half was deleted after signing; the
 example has only the public JWKS. It runs the worked RSA example, opens the
 token, raises its signature to 65537 and shows the PKCS#1 encoding, then
@@ -322,8 +322,8 @@ the claims result, the signature result and the final answer of
 
 <!-- source: protocols/nostr/examples/federated-identity.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/block/fi-local-jws-candidate.coax";
-#load "../../../coax/lib/text/base64.coax";
+#load "@coax/nostr/block/fi-local-jws-candidate.coax";
+#load "@coax/text/base64.coax";
 #import "Basic";
 
 // A test token signed with a throwaway 2048-bit key whose private half was
@@ -523,7 +523,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/federated-identity.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/federated-identity.coax
 ```
 
 The squarings and `2790` are the worked example's. The digest inside the
@@ -709,8 +709,8 @@ ALGS :: [9] string.["none", "HS256", "HS384", "HS512", "RS384", "RS512", "PS256"
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/federated-identity.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/federated-identity.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/federated-identity.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/federated-identity.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed 268 checks, including the loaded files' own
@@ -722,25 +722,25 @@ mutants.
 These ran when the library files were written and were not repeated for this
 chapter, because the library files did not change:
 
-- [rsa_verify.py](../../../coax/tests/nostr/rsa_verify.py) compares
+- [rsa_verify.py](../../../vendor/coax/coax/tests/nostr/rsa_verify.py) compares
   `rsa_verify_sha256` in checked and release native and wasm builds with
   Python integer exponentiation and an exact PKCS#1 encoder on the C2SP
   Wycheproof RSA PKCS#1 SHA-256 vectors (2048, 3072, 4096 and 8192 bits;
   1031 comparisons per mode) and 300 Montgomery products per mode from 1 to
   128 limbs. `coax mutate` killed 1018 of 1018 mutants. The record is
-  [CURRENT-EVIDENCE.md](../../../coax/tests/nostr/data/rsa/CURRENT-EVIDENCE.md)
+  [CURRENT-EVIDENCE.md](../../../vendor/coax/coax/tests/nostr/data/rsa/CURRENT-EVIDENCE.md)
   (2026-10-28).
-- [fi_policy.py](../../../coax/tests/nostr/fi_policy.py) covers community,
+- [fi_policy.py](../../../vendor/coax/coax/tests/nostr/fi_policy.py) covers community,
   class, time, fetch observations and snapshots (add, remove, duplicate,
   revoked, stale, relabeled) in native, ASan/UBSan and wasm builds; the
   `fi-jwks.coax` closure killed 782 of 782 mutants. The record is
   [2026-10-28-fi-rs256-policy-v1.md](../../protocol/2026-10-28-fi-rs256-policy-v1.md).
-- [fi_local_jws_candidate.py](../../../coax/tests/nostr/fi_local_jws_candidate.py)
+- [fi_local_jws_candidate.py](../../../vendor/coax/coax/tests/nostr/fi_local_jws_candidate.py)
   signs fresh tokens with a temporary key and OpenSSL, deletes the key, and
   runs 33 signed, malformed and tampered cases through the whole chain in
   native, wasm and ASan/UBSan builds. The closure mutation run killed 3397 of
   3397 mutants. The record is
-  [LOCAL-CANDIDATE-EVIDENCE.md](../../../coax/tests/nostr/data/fi-jws/LOCAL-CANDIDATE-EVIDENCE.md).
+  [LOCAL-CANDIDATE-EVIDENCE.md](../../../vendor/coax/coax/tests/nostr/data/fi-jws/LOCAL-CANDIDATE-EVIDENCE.md).
 
 These are correctness and refusal checks on fixtures. They are not a
 security audit, a constant-time measurement (RSA verification handles only
@@ -774,9 +774,9 @@ public values) or a trace of a real provider.
   [2026-10-28-fi-rs256-policy-v1.md](../../protocol/2026-10-28-fi-rs256-policy-v1.md).
 - [RFC 7515, JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515),
   Appendix A.2, pinned in
-  [rfc7515-a2.json](../../../coax/tests/nostr/data/fi-jws/rfc7515-a2.json).
+  [rfc7515-a2.json](../../../vendor/coax/coax/tests/nostr/data/fi-jws/rfc7515-a2.json).
 - [RFC 7517, JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517) and
   [RFC 7518 §3.3, RS256](https://www.rfc-editor.org/rfc/rfc7518#section-3.3).
 - [RFC 8017 §8.2 and §9.2, RSASSA-PKCS1-v1_5](https://www.rfc-editor.org/rfc/rfc8017).
 - [RFC 8725, JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

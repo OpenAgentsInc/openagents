@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/metadata.coax";
-#load "../../../coax/lib/nostr/follows.coax";
-#load "../../../coax/lib/nostr/nip05.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/metadata.coax";
+#load "@coax/nostr/follows.coax";
+#load "@coax/nostr/nip05.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "../relay/store_core.coax";
 #import "Basic";
 

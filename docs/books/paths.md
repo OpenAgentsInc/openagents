@@ -184,7 +184,7 @@ integrations; a CPU replay pass does not promote them.
 | --- | --- |
 | Revision | `main` with compiler `coax0 0.45.0` or later. |
 | Hardware | The CPU path. The slice check reads an 18.8 GB file. A full decision needs about 18 GiB of memory. |
-| Downloads | The four original Elephant files, 18.8 GB in all, from revision `b3f8a93462fb1051a9de031e94a7ff380e254072` of `baselabs/elephant-1` (see [the original bundle record](../../psionic/docs/original-bundles.md)). |
+| Downloads | The four original Elephant files, 18.8 GB in all, from revision `b3f8a93462fb1051a9de031e94a7ff380e254072` of `baselabs/elephant-1` (see [the original bundle record](../../vendor/psionic/psionic/docs/original-bundles.md)). |
 
 Download the files into one directory:
 
@@ -203,7 +203,7 @@ against the pinned digests.
 First successful command, which needs no download:
 
 ```shell
-coax/bin/coax run psionic/examples/elephant-target.coax
+vendor/coax/coax/bin/coax run vendor/psionic/psionic/examples/elephant-target.coax
 ```
 
 It prints the model's pinned shape, starting with `model: baselabs/elephant-1`.
@@ -211,12 +211,12 @@ Then check the original weights against recorded references, in about
 11 seconds:
 
 ```shell
-psionic/tests/check_elephant_slices.sh ~/models/elephant-1
+vendor/psionic/psionic/tests/check_elephant_slices.sh ~/models/elephant-1
 ```
 
 It ends with `Elephant original-weight slices match the recorded CPU
 references`. A whole decision on the CPU,
-`psionic/tests/run_elephant.sh ~/models/elephant-1`, takes about 30 minutes;
+`vendor/psionic/psionic/tests/run_elephant.sh ~/models/elephant-1`, takes about 30 minutes;
 it wasn't rerun for this page. Chapter 14 has its record.
 
 Chapters, in order:
@@ -236,7 +236,7 @@ Route: `psionic-public-models`. Its first example actually trains a tiny
 deterministic dropout, then resumes from step 200. It compares all 400 losses
 and every saved float with its reference loop, and refuses a mismatched
 configuration and stale checkpoint pointer. Its
-[exact transcript](../../psionic/fixtures/one-trainer-module.out) records both
+[exact transcript](../../vendor/psionic/psionic/fixtures/one-trainer-module.out) records both
 the successful resume and those refusals.
 
 ```shell
@@ -245,10 +245,10 @@ python3 scripts/book_routes.py --route psionic-public-models \
 ```
 
 The next two steps construct and execute the public
-[MLP](../../psionic/examples/mnist-classifier.coax) and
-[CNN](../../psionic/examples/cnn-classifier.coax) models. Their fixtures
-([MLP](../../psionic/fixtures/mnist-classifier.out),
-[CNN](../../psionic/fixtures/cnn-classifier.out)) show 3,322 and 2,910 parameters,
+[MLP](../../vendor/psionic/psionic/examples/mnist-classifier.coax) and
+[CNN](../../vendor/psionic/psionic/examples/cnn-classifier.coax) models. Their fixtures
+([MLP](../../vendor/psionic/psionic/fixtures/mnist-classifier.out),
+[CNN](../../vendor/psionic/psionic/fixtures/cnn-classifier.out)) show 3,322 and 2,910 parameters,
 a synthetic zero-model loss of 1, a bias derivative of -2, and numerical
 refusal preserving the published gradient. These two steps use no dataset and
 perform no MNIST learning experiment.
@@ -292,7 +292,7 @@ scripted in memory, and signing material is a committed public test vector.
 
 Read Coax chapters 1–4, 11 and 18, then Bitcoin chapters 1–4, 8, 13–16, 18, 23
 and 24, then Nostr chapters 17, 21–24 and 29. The cryptographic and client components have actual consumers, including
-[the Pylon](../../psionic/lib/pylon/run.coax), whose real transports and
+[the Pylon](../../vendor/psionic/psionic/lib/pylon/run.coax), whose real transports and
 admission paths retain their own evidence. This offline route does not qualify
 native TLS, browser secret handling, durable storage, live interoperability or
 production relay operation. Chapters 103–104 and the

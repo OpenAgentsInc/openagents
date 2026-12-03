@@ -1,7 +1,7 @@
 // Read-only projections of the relay's authenticated NIP-29 state. A
 // projection itself grants no membership; relay.coax fills it only after
 // g29_admit accepts a verified control event and the store commits it.
-#load "../../../coax/lib/crypto/bytes.coax";
+#load "@coax/crypto/bytes.coax";
 #authority;
 NgGroup :: struct { id: string; is_private: bool; hidden: bool; deleted: bool; members: [] u8; }
 #test "private messages and hidden metadata require current membership" {

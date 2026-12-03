@@ -15,7 +15,7 @@
 // files (they hold the tokens), and an error's `message` (vendor text; we
 // keep its code, status, request id and wait).
 
-#load "../../coax/lib/claude/transport.coax";
+#load "@coax/claude/transport.coax";
 
 BT_BASE :: "https://boat.dev/api/v1";
 BT_KEY_ENV :: "BOAT_API_KEY";

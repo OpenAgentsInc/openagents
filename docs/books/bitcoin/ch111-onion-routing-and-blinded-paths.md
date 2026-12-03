@@ -43,7 +43,7 @@ recipient hide its own node behind keys the payer cannot link to it.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [onion.coax](../../../coax/lib/lightning/onion.coax) | `onion_key(kind, secret, out)` | `rho`, `mu`, `um`, `pad`, `ammag` and `blinded_node_id` |
+| [onion.coax](../../../vendor/coax/coax/lib/lightning/onion.coax) | `onion_key(kind, secret, out)` | `rho`, `mu`, `um`, `pad`, `ammag` and `blinded_node_id` |
 | | `onion_xor(key, data)` | the ChaCha20 stream, XORed in place |
 | | `onion_route(session, pubkeys, route)` | each hop's ephemeral key and shared secret |
 | | `onion_add_hop_vartime(hops, pubkey, payload)` | a hop and its TLV payload |
@@ -52,10 +52,10 @@ recipient hide its own node behind keys the payer cannot link to it.
 | | `onion_error_create`, `onion_error_forward`, `onion_error_open` | error onions |
 | | `onion_blind_hop(e, node_id, data, box)` | one hop of a blinded path |
 | | `onion_blinded_secret`, `onion_unblind` | a hop's side of a blinded path |
-| [bolt1.coax](../../../coax/lib/lightning/bolt1.coax) | `bigsize_read_vartime`, `tlv_next_vartime` | BigSize and TLV records (chapter 104) |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `chacha20_xor_checked` | the stream (chapter 11) |
-| [hmac.coax](../../../coax/lib/crypto/hmac.coax) | `hmac_sha256_checked` | keys and HMACs (chapter 8) |
-| [secp_mult_const.coax](../../../coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
+| [bolt1.coax](../../../vendor/coax/coax/lib/lightning/bolt1.coax) | `bigsize_read_vartime`, `tlv_next_vartime` | BigSize and TLV records (chapter 104) |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `chacha20_xor_checked` | the stream (chapter 11) |
+| [hmac.coax](../../../vendor/coax/coax/lib/crypto/hmac.coax) | `hmac_sha256_checked` | keys and HMACs (chapter 8) |
+| [secp_mult_const.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | constant-time scalar multiplication (chapter 16) |
 
 Session keys, ephemeral keys, node secret keys, shared secrets and the
 keys made from them are secret. Scalar multiplication uses chapter 16's
@@ -67,7 +67,7 @@ end in `_vartime` (chapter 3).
 
 The library's codes and sizes:
 
-<!-- source: coax/lib/lightning/onion.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax codes -->
 ```jai
 ONION_OK :: 0;
 ONION_BAD_POINT :: 1;     // a public key that is not a compressed point
@@ -100,7 +100,7 @@ A fixed nonce is safe because no key is used twice.
 
 The shared secret is SHA-256 of the compressed point k·P, as in BOLT 8.
 
-<!-- source: coax/lib/lightning/onion.coax primitives -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax primitives -->
 ```jai
 // Keys from a shared secret: HMAC-SHA256 with the key type's name as the
 // HMAC key, "rho", "mu", "um", "pad", "ammag" or "blinded_node_id", and
@@ -179,7 +179,7 @@ knows how they relate. A hop computes the same secret from its node
 secret and the key it sees, and the next key as that key times the same
 factor.
 
-<!-- source: coax/lib/lightning/onion.coax route -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax route -->
 ```jai
 // The payer's view of a route. The first hop sees the session key's
 // public key. Each next ephemeral key is the last times the blinding
@@ -216,7 +216,7 @@ forwarding hop's stream usually holds `amt_to_forward` (2),
 `outgoing_cltv_value` (4) and `short_channel_id` (6). The payer adds the
 hops in route order.
 
-<!-- source: coax/lib/lightning/onion.coax hops -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax hops -->
 ```jai
 // A route as the payer builds it: each hop's node key, and its payload, a
 // TLV stream, with the stream's BigSize length in front.
@@ -239,7 +239,7 @@ payloads holds bytes made by every earlier hop's stream. The payer needs
 those bytes to compute the last hop's HMAC, so it computes them first:
 the filler.
 
-<!-- source: coax/lib/lightning/onion.coax filler -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax filler -->
 ```jai
 // The filler. Each hop shifts the payloads left by its own payload and
 // HMAC and appends that many stream bytes, so the last hop's payloads end
@@ -271,7 +271,7 @@ data. For a payment, the associated data is the payment hash, so the
 onion only works with its HTLC. The last hop gets the filler and an
 all-zero next HMAC.
 
-<!-- source: coax/lib/lightning/onion.coax wrap -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax wrap -->
 ```jai
 // Build an onion. pubkeys holds the hops' node keys, 33 bytes each;
 // payloads holds each hop's payload with its BigSize length in front, one
@@ -332,7 +332,7 @@ the next HMAC. The next 1,300 bytes are the next hop's payloads. The zero
 bytes it appended have become stream bytes, so the packet stays 1,366
 bytes and the next hop cannot tell how far along the route it is.
 
-<!-- source: coax/lib/lightning/onion.coax peel -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax peel -->
 ```jai
 // One hop's layer. The hop checks the HMAC, decrypts the payloads with
 // 1,300 zero bytes appended, reads its own payload and the next HMAC, and
@@ -397,7 +397,7 @@ every shared secret. It removes the layers in route order and, after
 each, checks that hop's `um` HMAC. The first that checks is the hop that
 failed.
 
-<!-- source: coax/lib/lightning/onion.coax errors -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax errors -->
 ```jai
 // The erring node's return packet: an HMAC under um, then failure_len,
 // the failure message, pad_len and zero padding, so that failure_len plus
@@ -462,7 +462,7 @@ The payer sees only the introduction node's real ID, the first path key,
 and the blinded node IDs with their encrypted data. It wraps the onion to
 the introduction node's real key and to the blinded IDs after it.
 
-<!-- source: coax/lib/lightning/onion.coax blind -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax blind -->
 ```jai
 // Making a blinded path. The recipient picks a path secret e for the
 // first hop; for each hop, E = e * G is the path key that hop is given,
@@ -504,7 +504,7 @@ its blinded node ID, so it can peel the onion. It opens its
 When its data holds `next_path_key_override`, the path joins another one,
 and the override is the next path key instead.
 
-<!-- source: coax/lib/lightning/onion.coax unblind -->
+<!-- source: vendor/coax/coax/lib/lightning/onion.coax unblind -->
 ```jai
 // A hop on a blinded path is given the path key E. Its blinded secret is
 // its node secret times HMAC("blinded_node_id", ss), with ss the ECDH of
@@ -576,8 +576,8 @@ blinded path that starts at Carol.
 
 <!-- source: protocols/bitcoin/examples/lightning-onion.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/onion.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/onion.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -747,7 +747,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/lightning-onion.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/lightning-onion.coax
 ```
 
 The output:
@@ -877,7 +877,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-onion.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-onion.coax
 ```
 
 `coax test` runs 184 checks, including the loaded files' own checks, in about four and a half minutes on 2026-11-03.
@@ -905,30 +905,30 @@ above 1,300 bytes, an empty or overrunning payload, an error from another
 route, and changed `encrypted_recipient_data`.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/onion.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/onion.coax
 ```
 
 `coax test` runs 178 checks, including those of the files it loads, in about three minutes on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### BOLT 4 and an independent Sphinx
 
-[onion.py](../../../coax/tests/lightning/onion.py) runs every BOLT 4 vector
-on [sphinx.py](../../../coax/tests/lightning/sphinx.py), a separate Sphinx,
+[onion.py](../../../vendor/coax/coax/tests/lightning/onion.py) runs every BOLT 4 vector
+on [sphinx.py](../../../vendor/coax/coax/tests/lightning/sphinx.py), a separate Sphinx,
 error onion and route blinding written from BOLT 4 on
-[ln_crypto.py](../../../coax/tests/lightning/ln_crypto.py)'s secp256k1 and
+[ln_crypto.py](../../../vendor/coax/coax/tests/lightning/ln_crypto.py)'s secp256k1 and
 ChaCha20, sharing no code with Coax. It then computes every line the
 example prints and compares the transcript with the fixture.
 
 ```shell
-python3 -I coax/tests/lightning/onion.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/onion.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 every vector passes, all 30 lines agree, and the example's
 output in native debug and release builds equals them. Wasm was not run.
 
-[make_onion_vectors.py](../../../coax/tests/lightning/make_onion_vectors.py)
+[make_onion_vectors.py](../../../vendor/coax/coax/tests/lightning/make_onion_vectors.py)
 reads the pinned BOLT 4 files into
-[onion_vectors.coax](../../../coax/tests/lightning/onion_vectors.coax).
+[onion_vectors.coax](../../../vendor/coax/coax/tests/lightning/onion_vectors.coax).
 
 ## What this chapter leaves out
 
@@ -979,7 +979,7 @@ reads the pinned BOLT 4 files into
   "Packet Construction", "Onion Decryption", "Filler Generation",
   "Returning Errors" and "Test Vector", at lightning/bolts revision
   `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/04-onion-routing.md)
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/04-onion-routing.md)
   with its five vector files in
-  [`bolt04/`](../../../coax/tests/vectors/upstream/bolts/bolt04/onion-test.json).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [`bolt04/`](../../../vendor/coax/coax/tests/vectors/upstream/bolts/bolt04/onion-test.json).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

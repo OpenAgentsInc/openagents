@@ -26,15 +26,15 @@ from declared providers (kind 10040).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e`, `p` or `a` tag's values (chapter 22) |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_labels(e)` | An event's labels, their namespaces and their targets |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_group(set, trusted, target, out)` | The labels about one target from trusted signers, sorted by namespace, signer and value |
-| [nip56.coax](../../../coax/lib/nostr/nip56.coax) | `n56_report(e)` | A report's subject, its type, and the user, note or blob it names |
-| [nip56.coax](../../../coax/lib/nostr/nip56.coax) | `n56_tally(set, trusted, target)` | The reports about one target from trusted reporters, by type |
-| [nip85.coax](../../../coax/lib/nostr/nip85.coax) | `n85_providers(e)` | The providers a kind 10040 names, per kind and result |
-| [nip85.coax](../../../coax/lib/nostr/nip85.coax) | `n85_assertion(e)` | An assertion's kind, subject and provider |
-| [nip85.coax](../../../coax/lib/nostr/nip85.coax) | `n85_result(e, providers, name)` | One result of an assertion, and whether the user named its provider for it |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e`, `p` or `a` tag's values (chapter 22) |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_labels(e)` | An event's labels, their namespaces and their targets |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_group(set, trusted, target, out)` | The labels about one target from trusted signers, sorted by namespace, signer and value |
+| [nip56.coax](../../../vendor/coax/coax/lib/nostr/nip56.coax) | `n56_report(e)` | A report's subject, its type, and the user, note or blob it names |
+| [nip56.coax](../../../vendor/coax/coax/lib/nostr/nip56.coax) | `n56_tally(set, trusted, target)` | The reports about one target from trusted reporters, by type |
+| [nip85.coax](../../../vendor/coax/coax/lib/nostr/nip85.coax) | `n85_providers(e)` | The providers a kind 10040 names, per kind and result |
+| [nip85.coax](../../../vendor/coax/coax/lib/nostr/nip85.coax) | `n85_assertion(e)` | An assertion's kind, subject and provider |
+| [nip85.coax](../../../vendor/coax/coax/lib/nostr/nip85.coax) | `n85_result(e, providers, name)` | One result of an assertion, and whether the user named its provider for it |
 
 All three library files are new with this chapter. Each one is an
 `#authority` file: it decides which statements count, so every procedure
@@ -50,7 +50,7 @@ and a report puts something other than a relay hint in an `e` or `p` tag's
 third position. `n32_tag` reads a tag of any name. It decodes the name and
 the first two values, and counts the rest without reading them.
 
-<!-- source: coax/lib/nostr/nip32.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip32.coax record -->
 ```jai
 N32Text :: struct {b:[NT_MAX_VALUE]u8; n:int;}         // a decoded string
 // A tag's name and its first two values, decoded; values counts them all.
@@ -67,7 +67,7 @@ N32Labels :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip32.coax tag -->
+<!-- source: vendor/coax/coax/lib/nostr/nip32.coax tag -->
 ```jai
 // The index'th tag of any name: its name and first two values decoded, and
 // how many values it has. Later values are counted, not read.
@@ -143,7 +143,7 @@ one that the event declared.
 
 The refusing tag's index is in `at`, or `-1` when the refusal names no tag.
 
-<!-- source: coax/lib/nostr/nip32.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip32.coax read -->
 ```jai
 // The labels an event carries. Kind 1985 labels the targets its e, p, a, r
 // and t tags name; any other kind labels itself.
@@ -256,7 +256,7 @@ A report's third entry is where NIP-01 puts a relay hint, so
 `["p", key, "spam"]` would fail chapter 22's relay check. That is why
 `n56_report` reads its tags with `n32_tag`, not `nostr_tag`.
 
-<!-- source: coax/lib/nostr/nip56.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip56.coax record -->
 ```jai
 N56Report :: struct {
   status:int=N56_EVENT; at:int=-1;            // the refusing tag
@@ -274,7 +274,7 @@ N56Tally :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip56.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip56.coax read -->
 ```jai
 N56_TYPES :: [7] string.["nudity", "malware", "profanity", "illegal", "spam", "impersonation", "other"];
 // The report type a string names, or -1: the set is closed.
@@ -340,7 +340,7 @@ target. A report is about the target when its `p` key, `e` id or `x` hash
 equals it. One reporter counts once per type: a second spam report from the
 same person is a duplicate.
 
-<!-- source: coax/lib/nostr/nip56.coax tally -->
+<!-- source: vendor/coax/coax/lib/nostr/nip56.coax tally -->
 ```jai
 // Whether the report names target as its user, note or blob.
 n56_about :: (r:N56Report,target:[32]u8)->bool #effects(all) {
@@ -401,7 +401,7 @@ namespace, then signer, then value, so each namespace's labels sit
 together, signer by signer. A self-label is about the event that carries
 it, and its signer is that event's author.
 
-<!-- source: coax/lib/nostr/nip32.coax entry -->
+<!-- source: vendor/coax/coax/lib/nostr/nip32.coax entry -->
 ```jai
 // One label about the target: its namespace, its signer and its value.
 N32Entry :: struct {ns:N32Text; signer:[32]u8; value:N32Text;}
@@ -413,7 +413,7 @@ N32Tally :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip32.coax group -->
+<!-- source: vendor/coax/coax/lib/nostr/nip32.coax group -->
 ```jai
 // Whether key is one of the signers the caller trusts.
 n32_trusted :: (trusted:[][32]u8,key:[32]u8)->bool #effects(all) {
@@ -507,7 +507,7 @@ with `N85_MISSING` when there is no `d` tag or it is empty, and with
 isn't 64 lowercase hex digits, or an address that chapter 22's
 `nt_read_address` refuses.
 
-<!-- source: coax/lib/nostr/nip85.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip85.coax record -->
 ```jai
 N85Provider :: struct {kind:int; result:N32Text; key:[32]u8; relay:N32Text;}
 N85Providers :: struct {
@@ -527,7 +527,7 @@ N85Result :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/nip85.coax assertion -->
+<!-- source: vendor/coax/coax/lib/nostr/nip85.coax assertion -->
 ```jai
 // An assertion's kind, subject and provider. The subject is the first d
 // tag's value, read by the kind: a pubkey, an event id, an address, or any
@@ -570,7 +570,7 @@ over. A tag whose name has a colon must have a kind from 30382 to 30385, a
 result name after the colon, a 64-digit key and, when present, a `ws://` or
 `wss://` relay. Otherwise the list refuses with `N85_TAG` at that tag.
 
-<!-- source: coax/lib/nostr/nip85.coax providers -->
+<!-- source: vendor/coax/coax/lib/nostr/nip85.coax providers -->
 ```jai
 // The providers a user names in kind 10040: each "kind:result" tag gives
 // the provider's key and a relay hint. Tags of other names are passed over.
@@ -611,7 +611,7 @@ that the user named for `30382:rank` is not trusted for
 `30382:followers`, or for `30383:rank`. A provider list that doesn't read
 trusts no one.
 
-<!-- source: coax/lib/nostr/nip85.coax result -->
+<!-- source: vendor/coax/coax/lib/nostr/nip85.coax result -->
 ```jai
 // The result named name in an assertion, and whether the user's providers
 // name its signer for this kind and result. A provider list that doesn't
@@ -677,9 +677,9 @@ here would write them.
 
 <!-- source: protocols/nostr/examples/labels-reports.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip56.coax";
-#load "../../../coax/lib/nostr/nip85.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip56.coax";
+#load "@coax/nostr/nip85.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 LABEL :: [8] string.["ok", "event", "tag", "shape", "no matching L", "label on nothing", "no label", "limit"];
@@ -873,7 +873,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/labels-reports.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/labels-reports.coax --run-steps 250000000
 ```
 
 It prints this transcript, which `protocols/nostr/fixtures/labels-reports.out` holds
@@ -1106,7 +1106,7 @@ read_all :: (ev: [] NostrEvent, buf: [][2048] u8) {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/labels-reports.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/labels-reports.coax --run-steps 250000000
 ```
 
 `coax test` runs 367 checks, including the loaded files' own checks; all
@@ -1121,12 +1121,12 @@ first-of-each-tag rules, the ordering of entries, duplicates and other
 targets in the tally and the grouping, and trust by kind, result and key.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip32.coax
-coax/bin/coax test coax/lib/nostr/nip56.coax
-coax/bin/coax test coax/lib/nostr/nip85.coax
-coax/bin/coax mutate coax/lib/nostr/nip32.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip56.coax --root-only
-coax/bin/coax mutate coax/lib/nostr/nip85.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip32.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip56.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip85.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip32.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip56.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip85.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 202, 207 and 206 checks (with the
@@ -1156,4 +1156,4 @@ none surviving and none marked equivalent. The full mutation run
 - [NIP-32](../../../protocols/nostr/nips/official/32.md)
 - [NIP-56](../../../protocols/nostr/nips/official/56.md)
 - [NIP-85](../../../protocols/nostr/nips/official/85.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

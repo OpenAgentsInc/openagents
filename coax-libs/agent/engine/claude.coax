@@ -32,8 +32,8 @@
 #load "../session/session.coax";
 #load "catalog.coax";
 #load "claude_fixture.coax";
-#load "../../../coax/lib/claude/claude.coax";
-#load "../../../coax/lib/sys/fs.coax";            // e_login_shell asks whether /bin/zsh is there
+#load "@coax/claude/claude.coax";
+#load "@coax/sys/fs.coax";            // e_login_shell asks whether /bin/zsh is there
 
 
 // A tool call (decode_tool_use), its input decoded into the pool.

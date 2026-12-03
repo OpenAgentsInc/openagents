@@ -33,9 +33,9 @@
 // protocols/proto/coder/cli-json-v1.json holds outputs as the built CLI printed them; cli-json-goldens.coax
 // reads each through this file and writes it back for the same bytes.
 //   coax/bin/coax test coax-libs/agent/cli/json-output.coax --library
-#load "../../../coax/lib/nostr/json.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/claude/fields.coax";
+#load "@coax/nostr/json.coax";
+#load "@coax/json/json.coax";
+#load "@coax/claude/fields.coax";
 
 // An array of rows is "[", rows with "," between them, "]". ls and plugins print it piece by piece.
 CJ_LIST_OPEN :: "[";

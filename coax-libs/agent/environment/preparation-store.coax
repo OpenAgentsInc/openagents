@@ -4,7 +4,7 @@
 // Policy and complete-input admission remain in the checked pure units.
 #load "preparation-wire.coax";
 #load "execution-input.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 ExStageCount :: struct {count:int;incomplete:bool;}
 
 exp_task_dir :: (root:string,grant:string,task:string,out:[]u8)->string #effects(all) {

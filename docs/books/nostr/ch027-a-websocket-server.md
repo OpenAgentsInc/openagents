@@ -25,14 +25,14 @@ socket. Chapter 28 covers sockets and TLS, and the Coax relay in
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ws_server.coax](../../../coax/lib/net/ws_server.coax) | `wss_request(bytes)` | admits or refuses a client's request head; gives the key's offsets |
+| [ws_server.coax](../../../vendor/coax/coax/lib/net/ws_server.coax) | `wss_request(bytes)` | admits or refuses a client's request head; gives the key's offsets |
 | | `wss_accept_write(key, out)` | the 101 response with `Sec-WebSocket-Accept` |
 | | `wss_http_write(status, type, body, out)` | a complete HTTP response that closes the connection |
 | | `wss_frame_read(bytes, limit)` | one client frame's header and status |
 | | `wss_unmask(bytes, f, out)` | the admitted frame's payload, unmasked |
 | | `wss_frame_write(op, payload, out)` | one unmasked, final server frame |
 | | `wss_close_write(code, out)` | a server close frame |
-| [ws.coax](../../../coax/lib/net/ws.coax) | `ws_accept_of`, `ws_take`, `ws_close_code`, `ws_error_code` | shared with the client: the accept value, message assembly, close payloads and the close code for a refusal |
+| [ws.coax](../../../vendor/coax/coax/lib/net/ws.coax) | `ws_accept_of`, `ws_take`, `ws_close_code`, `ws_error_code` | shared with the client: the accept value, message assembly, close payloads and the close code for a refusal |
 | [relay_route.coax](../../../protocols/nostr/relay/relay_route.coax) | `rr_http`, `rr_frame_read`, `rr_frame_event` | the relay's decision for each status and event |
 
 `ws_server.coax` is `#authority`: it decides what the relay admits. It
@@ -240,9 +240,9 @@ The example:
 
 <!-- source: protocols/nostr/examples/websocket-server.coax example -->
 ```jai
-#load "../../../coax/lib/net/ws_server.coax";
+#load "@coax/net/ws_server.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // The largest frame payload this example's server admits. The Coax relay
@@ -514,7 +514,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/websocket-server.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/websocket-server.coax
 ```
 
 The output:
@@ -781,7 +781,7 @@ LENGTHS :: [8] int.[0, 1, 125, 126, 127, 255, 65535, 65536];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/websocket-server.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/websocket-server.coax
 ```
 
 On 2026-11-01 `coax test` ran 55 checks, including the loaded files' own
@@ -798,7 +798,7 @@ HTTP responses with exact lengths, the RFC 6455 masked "Hello", every
 length form and its boundaries, every client frame refusal, and server
 frames in each length form.
 
-On 2026-11-01, `coax mutate coax/lib/net/ws_server.coax --root-only` killed
+On 2026-11-01, `coax mutate vendor/coax/coax/lib/net/ws_server.coax --root-only` killed
 390 of 390 mutants in `ws_server.coax`'s own procedures. The full run with
 `ws.coax` and `sha1.coax` mutated as well, 1414 of 1414 killed in 3 shards,
 is in the record
@@ -814,7 +814,7 @@ The example was built as C under AddressSanitizer and
 UndefinedBehaviorSanitizer on 2026-11-01 (x86_64, GCC 15.2):
 
 ```shell
-coax/bin/coax c protocols/nostr/examples/websocket-server.coax > /tmp/wss.c
+vendor/coax/coax/bin/coax c protocols/nostr/examples/websocket-server.coax > /tmp/wss.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/wss.c -o /tmp/wss-asan -lm
 /tmp/wss-asan
@@ -859,4 +859,4 @@ this chapter.
 - [NIP-11](../../../protocols/nostr/nips/official/11.md), Relay Information Document.
 - [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), HTTP Semantics:
   header fields and the `Connection` and `Upgrade` headers.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

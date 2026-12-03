@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/retarget.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/retarget.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // A 256-bit number as 64 hex digits, most significant first, the way

@@ -73,14 +73,14 @@ nonce, and follows the constant-time rules.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ecdsa_verify.coax](../../../coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_verify_vartime(hash, public_key, signature, low_s)` | verifies a compact `r \|\| s` under a SEC1 public key |
+| [ecdsa_verify.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_verify_vartime(hash, public_key, signature, low_s)` | verifies a compact `r \|\| s` under a SEC1 public key |
 | | `ecdsa_verify_der_vartime(hash, public_key, der, low_s)` | the same, for one strict DER signature |
 | | `ecdsa_der_read_vartime(der, out)` | reads a strict DER signature into `r \|\| s` |
 | | `ev_scalars_vartime`, `ev_high_s_vartime` | the range checks and the low-S test |
 | | `ev_prepare_vartime` | checks the scalars and computes `u1` and `u2` |
 | | `ev_prepared_matches_vartime` | computes `R` and makes the final comparison |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | `se_decode(bytes)` | reads a SEC1 public key (chapter 17) |
-| [secp_mult.coax](../../../coax/lib/crypto/secp_mult.coax) | `ecmult_vartime(a, P, b)` | computes `a·G + b·P` as one sum (chapter 16) |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | `se_decode(bytes)` | reads a SEC1 public key (chapter 17) |
+| [secp_mult.coax](../../../vendor/coax/coax/lib/crypto/secp_mult.coax) | `ecmult_vartime(a, P, b)` | computes `a·G + b·P` as one sum (chapter 16) |
 
 All inputs are byte views. The hash is 32 bytes, the compact signature is
 64 bytes (`r` then `s`, each big-endian), and the public key is 33 or 65
@@ -116,7 +116,7 @@ with `fg_ecmult_vartime`, and compares without a division. A check in the
 file confirms that the entry decides as `ev_prepared_matches_vartime`
 does.
 
-<!-- source: coax/lib/crypto/ecdsa_verify.coax prepare -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_verify.coax prepare -->
 ```jai
 // u1 = z/s and u2 = r/s for the hash z, after the range and low-S checks.
 // ready means only that preparation succeeded, not that the signature is valid.
@@ -132,7 +132,7 @@ ev_prepare_vartime :: (hash: [] u8, point: SgPoint, signature: [] u8, low_s: boo
 }
 ```
 
-<!-- source: coax/lib/crypto/ecdsa_verify.coax matches -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_verify.coax matches -->
 ```jai
 // R = u1·G + u2·Q. Accept only a finite R with x(R) mod n = r. Q must not
 // be infinity: then R = u1·G, which anyone can match without a key.
@@ -152,7 +152,7 @@ ev_prepared_matches_vartime :: (prepared: EvPrepared) -> bool {
 
 The entries put the steps together:
 
-<!-- source: coax/lib/crypto/ecdsa_verify.coax verify -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_verify.coax verify -->
 ```jai
 // The signature r || s (32 bytes each) of a 32-byte hash under a public key
 // in SEC 1 form (33 bytes compressed or 65 uncompressed; chapter 17). With
@@ -280,7 +280,7 @@ is `0x80` or more gets a `0x00` in front, so a 32-byte `r` can take 33
 bytes, and no other leading zero is allowed. `ecdsa_der_read_vartime`
 accepts exactly one encoding for each `(r, s)`:
 
-<!-- source: coax/lib/crypto/ecdsa_verify.coax der -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_verify.coax der -->
 ```jai
 // One INTEGER at der[at..]: 0x02, a length from 1 to 33, then the value,
 // big-endian, not negative and with no needless leading zero. It is copied
@@ -332,17 +332,17 @@ The example is [protocols/bitcoin/examples/ecdsa-verify.coax](../../../protocols
 It works the toy curve, walks the real signature one step at a time, runs
 all 464 Wycheproof cases and says which stage decides each one, and then
 shows eleven refusals. Its vector table,
-[coax/tests/bitcoin/ecdsa_vectors.coax](../../../coax/tests/bitcoin/ecdsa_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/ecdsa_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/ecdsa_vectors.coax),
 is copied from the pinned Wycheproof file by
-[make_ecdsa_vectors.py](../../../coax/tests/bitcoin/make_ecdsa_vectors.py),
+[make_ecdsa_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_ecdsa_vectors.py),
 which refuses a file whose SHA-256 differs from its pin.
 
 <!-- source: protocols/bitcoin/examples/ecdsa-verify.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_vectors.coax";
+#load "@coax/crypto/ecdsa_verify.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -511,7 +511,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/ecdsa-verify.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/ecdsa-verify.coax
 ```
 
 The output shows the toy numbers worked out by hand, the real
@@ -716,8 +716,8 @@ SIGNED :: [12] string.[
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-verify.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-verify.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-verify.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-verify.coax --root-only
 ```
 
 `coax test` runs 130 checks, including the loaded files' own checks and
@@ -730,7 +730,7 @@ the example's own procedures were not mutated for this chapter.
 `ecdsa_verify.coax` has its own checks: the range of `r` and `s` at 0, 1,
 `n - 1` and `n`, the low-S boundary at `(n - 1) / 2`, and the DER reader on
 the canonical form and on each fault alone, with the output unwritten
-after a refusal. `coax mutate coax/lib/crypto/ecdsa_verify.coax --root-only` kills all 149
+after a refusal. `coax mutate vendor/coax/coax/lib/crypto/ecdsa_verify.coax --root-only` kills all 149
 mutants on 2026-11-02. The checks there include five full verifications:
 the real signature, the same with one hash bit changed and with `s` high,
 Wycheproof case 346 (valid, with `x(R)` at least `n`) and case 386 (`R` at
@@ -741,7 +741,7 @@ infinity check refuses.
 
 The interpreter runs a full verification in tens of millions of steps, so
 the complete runs use native code.
-[ecdsa_verify.py](../../../coax/tests/bitcoin/ecdsa_verify.py) compiles
+[ecdsa_verify.py](../../../vendor/coax/coax/tests/bitcoin/ecdsa_verify.py) compiles
 `ecdsa_verify.coax` to C in checked and release builds and compares every
 decision with two independent verifiers: a Python one with affine
 integers and its own strict DER reader, and libsecp256k1 `v0.8.0`
@@ -768,7 +768,7 @@ path, the same run agreed on every case again.
 
 ```shell
 python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
-python3 coax/tests/bitcoin/ecdsa_verify.py
+python3 vendor/coax/coax/tests/bitcoin/ecdsa_verify.py
 ```
 
 ## Summary
@@ -803,8 +803,8 @@ python3 coax/tests/bitcoin/ecdsa_verify.py
   for chapter 21.
 - Wycheproof `ecdsa_secp256k1_sha256_bitcoin_test.json`, pinned at
   revision `d17cc89f` in
-  [coax/tests/vectors/upstream/wycheproof/](../../../coax/tests/vectors/upstream/wycheproof/ecdsa_secp256k1_sha256_bitcoin_test.json),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/wycheproof/](../../../vendor/coax/coax/tests/vectors/upstream/wycheproof/ecdsa_secp256k1_sha256_bitcoin_test.json),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
   [UPSTREAM.json](../../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.

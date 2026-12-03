@@ -46,7 +46,7 @@ costs: three signatures give the secret key away.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [musig.coax](../../../coax/lib/bitcoin/musig.coax) | `ms_key_agg_vartime(keys)` | KeyAgg: Q and the context a tweak changes |
+| [musig.coax](../../../vendor/coax/coax/lib/bitcoin/musig.coax) | `ms_key_agg_vartime(keys)` | KeyAgg: Q and the context a tweak changes |
 | | `ms_key_sort_vartime(keys)` | KeySort: the keys in byte order |
 | | `ms_tweak_vartime(ctx, tweak, xonly)` | ApplyTweak, plain or x-only |
 | | `ms_taproot_tweak_vartime(keys, merkle, out)` | the TapTweak of the aggregate key (chapter 41) |
@@ -75,7 +75,7 @@ names a signer (or none, for the aggregate nonce) and what it sent:
 `ValueError` carries a message. Each has a code here, and `MsResult`
 carries the code and the signer it blames, -1 for none.
 
-<!-- source: coax/lib/bitcoin/musig.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax codes -->
 ```jai
 // Result codes. BIP-327's reference raises InvalidContributionError
 // naming a signer and what they sent, or ValueError with a message.
@@ -114,7 +114,7 @@ MuSig2 uses BIP-340's tagged hash with seven tags of its own:
 this file writes the construction for any tag over chapter 24's
 erasable state. `ms_reduce` ends a hash as a scalar mod n.
 
-<!-- source: coax/lib/bitcoin/musig.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax hash -->
 ```jai
 // BIP-340's tagged hash, SHA-256(SHA-256(tag) || SHA-256(tag) || data),
 // for any tag: ms_tag starts it, ms_add adds data, and ms_reduce ends it
@@ -143,7 +143,7 @@ aggregate nonce may hold the point at infinity, which BIP-327 writes as
 33 zero bytes (`cbytes_ext`). The aggregate key is published as its
 x-coordinate alone, and its parity decides a sign later.
 
-<!-- source: coax/lib/bitcoin/musig.coax points -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax points -->
 ```jai
 // cpoint: a 33-byte compressed point, 02 or 03 then x below p on the
 // curve. cpoint_ext also reads 33 zero bytes as the point at infinity.
@@ -195,7 +195,7 @@ The order of the keys is part of L, so the same keys in another order
 give another Q. KeySort sorts them by their 33 bytes first, so that
 signers who agree on a set agree on a key.
 
-<!-- source: coax/lib/bitcoin/musig.coax keyagg -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax keyagg -->
 ```jai
 // KeySort: the keys in lexicographic byte order, in place.
 ms_key_sort_vartime :: (keys: [] u8) #effects(all) {
@@ -275,7 +275,7 @@ signer multiplies its secret key by gacc, and the aggregator adds
 e·g·tacc to the signature for the tweak part no signer owns. A tweak
 of n or more refuses, and so does a tweak that makes the key infinity.
 
-<!-- source: coax/lib/bitcoin/musig.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax tweak -->
 ```jai
 // ApplyTweak: Q' = g Q + t G, where g is n - 1 for an x-only tweak of a
 // Q with an odd y and 1 otherwise. gacc and tacc record what was done,
@@ -355,7 +355,7 @@ The secret nonce follows chapter 3's rules:
 The lengths of the optional inputs and whether they are present are
 public, so the hash may branch on them.
 
-<!-- source: coax/lib/bitcoin/musig.coax noncegen -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax noncegen -->
 ```jai
 // The workspace of NonceGen and DeterministicSign. Each return clears it.
 MsNonceWork :: struct { sha: [1] ShaOwned; aux: [32] u8; rand: [32] u8; h: [32] u8; k: [2] ScScalar; valid: u64; point: [1] SignPoint; }
@@ -452,7 +452,7 @@ The nonce aggregator, any party, adds the signers' j-th nonces. A sum
 may be infinity, which is written as 33 zero bytes. A nonce that does not
 decode refuses and names its signer.
 
-<!-- source: coax/lib/bitcoin/musig.coax nonceagg -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax nonceagg -->
 ```jai
 // NonceAgg: R_j is the sum of every signer's j-th nonce point, written
 // with cbytes_ext, so the sum may be infinity. Into out (66 bytes). A
@@ -482,7 +482,7 @@ event that no honest session reaches) and BIP-340's challenge e. The
 coefficient of a signer's key is looked up in the session's keys; a key
 that is not there refuses.
 
-<!-- source: coax/lib/bitcoin/musig.coax session -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax session -->
 ```jai
 // GetSessionValues: the tweaked key, b = hash_MuSig/noncecoef(aggnonce ||
 // xbytes(Q) || msg), the final nonce R = R_1 + b R_2 (G if that is
@@ -532,7 +532,7 @@ refused session leaves the secnonce untouched; then the nonces are read
 and zeroed; then the checks run. The last 33 bytes of a secnonce are the
 public key it was made for, and a different key refuses.
 
-<!-- source: coax/lib/bitcoin/musig.coax sign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax sign -->
 ```jai
 // The workspace of Sign. Each return clears it.
 MsSignWork :: struct { k: [2] SignScalar; d: [1] SignScalar; point: [1] SignPoint; pk: [33] u8; s: ScScalar; }
@@ -576,7 +576,7 @@ public nonce and key: s·G must equal Re + e·a·g·gacc·P, where Re is that
 signer's R_1 + b·R_2, negated when R has an odd y. A signer that checks
 everyone's shares before aggregating can name the one who misbehaved.
 
-<!-- source: coax/lib/bitcoin/musig.coax verify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax verify -->
 ```jai
 // PartialSigVerifyInternal: s G = Re + e a g gacc P, where Re = R_1 + b R_2
 // from this signer's nonce, negated when R has an odd y. g is Q's sign.
@@ -619,7 +619,7 @@ The signature is R's x-coordinate and s = s_1 + … + s_n + e·g·tacc. The
 last term signs for the tweaks, which no signer's share included. Any
 s_i of n or more refuses and names its signer.
 
-<!-- source: coax/lib/bitcoin/musig.coax aggregate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax aggregate -->
 ```jai
 // PartialSigAgg: s = s_1 + ... + s_u + e g tacc mod n, and the BIP-340
 // signature xbytes(R) || s into out (64 bytes). The e g tacc term signs
@@ -653,7 +653,7 @@ sign two different sessions with one nonce. If it went first, a
 co-signer could replay its nonce in a second session with a different
 nonce of its own, which is exactly the reuse above.
 
-<!-- source: coax/lib/bitcoin/musig.coax detsign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax detsign -->
 ```jai
 // The workspace of DeterministicSign. Each return clears it.
 MsDetWork :: struct { nonce: [1] MsNonceWork; sk: [32] u8; secnonce: [97] u8; sign: [1] MsSignWork; }
@@ -719,7 +719,7 @@ also checks that the same secnonce then refuses, and every deterministic
 partial signature is verified, and every aggregate signature passes
 chapter 23's verifier.
 
-<!-- source: coax/lib/bitcoin/musig.coax vectors -->
+<!-- source: vendor/coax/coax/lib/bitcoin/musig.coax vectors -->
 ```jai
 // Each BIP-327 vector file: every case gives its stated result, a value
 // or the refusal with the signer it blames. Each asserts every fact on
@@ -880,8 +880,8 @@ and counts every vector file.
 
 <!-- source: protocols/bitcoin/examples/musig2.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/musig.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/musig.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1082,7 +1082,7 @@ solve :: (rows: [3][4] ScScalar) -> ScScalar {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/musig2.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/musig2.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1223,7 +1223,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/musig2.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/musig2.coax --run-steps 250000000
 ```
 
 `coax test` runs 420 checks, including the loaded files' own checks, in about 480 CPU seconds on 2026-11-03.
@@ -1238,25 +1238,25 @@ workspace, and a 2-of-2 session whose signature verifies under chapter
 41's output key.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/musig.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/musig.coax --run-steps 250000000
 ```
 
 `coax test` runs 535 checks, including those of the files it loads, on 2026-11-15. Each vector check runs a few cases, so that it stays inside the compile-time work limit. Mutation testing: 869 mutants, 849 killed, 20 marked equivalent, 0 survived.
 
 ### BIP-327's own Python
 
-[musig.py](../../../coax/tests/bitcoin/musig.py) loads BIP-327's
+[musig.py](../../../vendor/coax/coax/tests/bitcoin/musig.py) loads BIP-327's
 `reference.py` from the pinned bytes and runs its own tests over the
 pinned vector files, and six random sessions. It checks that
 `musig.coax`'s reasons are the reference's error messages and
 contribution names, and that `musig_vectors.coax` is what
-[make_musig_vectors.py](../../../coax/tests/bitcoin/make_musig_vectors.py)
+[make_musig_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_musig_vectors.py)
 writes. Then it writes, with the reference's functions, the transcript
 the example must print, including the address with BIP-350's pinned
 reference encoder.
 
 ```shell
-python3 -I coax/tests/bitcoin/musig.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/musig.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 the reference passes every pinned vector file and six random sessions, all 75 lines agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1296,7 +1296,7 @@ On 2026-11-03 the reference passes every pinned vector file and six random sessi
 - [BIP-327](https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki)
   (MuSig2 for BIP-340-compatible multi-signatures), with its
   `reference.py` and its vector files, pinned at revision `ada34196` in
-  [coax/tests/vectors/upstream/bip327/](../../../coax/tests/vectors/upstream/bip327/bip-0327.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip327/](../../../vendor/coax/coax/tests/vectors/upstream/bip327/bip-0327.mediawiki).
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   (Schnorr signatures) and
   [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)
@@ -1304,4 +1304,4 @@ On 2026-11-03 the reference passes every pinned vector file and six random sessi
 - Jonas Nick, Tim Ruffing and Yannick Seurin, "MuSig2: Simple Two-Round
   Schnorr Multi-Signatures", CRYPTO 2021,
   [eprint 2020/1261](https://eprint.iacr.org/2020/1261).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

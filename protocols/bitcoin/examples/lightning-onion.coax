@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/lightning/onion.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/onion.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.

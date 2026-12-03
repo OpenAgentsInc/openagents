@@ -1,6 +1,6 @@
 // Shared native store observations, outside product admission policy.
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 ExpOracle :: struct {checks:int;failed:int;}
 exp_o_check :: (o:[]ExpOracle,ok:bool,name:string) #effects(all) {o[0].checks+=1;if !ok {o[0].failed+=1;}print("% %\n",ifx ok then "ok" else "FAIL",name);}
 exp_o_mode :: (path:string,out:[]u8)->string #effects(all) {

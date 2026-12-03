@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/script.coax";
+#load "@coax/bitcoin/script.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with witnesses.

@@ -26,7 +26,7 @@ additions.
 
 ## Where the code is
 
-[coax/lib/crypto/secp_group.coax](../../../coax/lib/crypto/secp_group.coax)
+[vendor/coax/coax/lib/crypto/secp_group.coax](../../../vendor/coax/coax/lib/crypto/secp_group.coax)
 has the group. Its field elements are the `SecpField` values of chapter 13.
 
 | Procedure | Result |
@@ -41,7 +41,7 @@ has the group. Its field elements are the `SecpField` values of chapter 13.
 | `sg_decode_public`, `sg_encode_public` | the 33-byte compressed form, prefix `02` or `03` |
 | `sg_pick` | one entry of a table of points, reading every entry (chapter 16) |
 
-[coax/lib/crypto/secp_group32.coax](../../../coax/lib/crypto/secp_group32.coax)
+[vendor/coax/coax/lib/crypto/secp_group32.coax](../../../vendor/coax/coax/lib/crypto/secp_group32.coax)
 has the same addition and doubling on eight 32-bit limbs. It is an
 experimental kernel that the scalar multiplications of chapter 16 and the
 fast ECDH path load; its checks compare it with `secp_group.coax`.
@@ -227,8 +227,8 @@ lifts `x = 1` and shows five refusals.
 
 <!-- source: protocols/bitcoin/examples/group-law.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/secp_group.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_group.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -320,7 +320,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/group-law.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/group-law.coax
 ```
 
 The output matches the values worked out by hand: `-G.y` ends in `...2777`,
@@ -380,7 +380,7 @@ the output with [protocols/bitcoin/fixtures/group-law.out](../../../protocols/bi
 
 ### libsecp256k1 and an affine oracle
 
-[coax/tests/nostr/secp_group.py](../../../coax/tests/nostr/secp_group.py)
+[vendor/coax/coax/tests/nostr/secp_group.py](../../../vendor/coax/coax/tests/nostr/secp_group.py)
 compiles the group to C in debug and release builds and compares it with
 two independent implementations: Python's integers running the affine
 formulas, and libsecp256k1, Bitcoin Core's secp256k1 library.
@@ -402,7 +402,7 @@ The libsecp256k1 tests need the native oracle in
 as chapter 13 describes, then run:
 
 ```shell
-cd coax/tests/nostr
+cd vendor/coax/coax/tests/nostr
 python3 secp_group.py
 ```
 
@@ -523,8 +523,8 @@ euler :: (a: SecpField) -> SecpField {
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/group-law.coax
-coax/bin/coax mutate protocols/bitcoin/examples/group-law.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/group-law.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/group-law.coax
 ```
 
 `coax mutate` on the example leaves zero survivors. The full run made 987

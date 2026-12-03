@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/crypto/entropy.coax";
-#load "../../../coax/lib/crypto/secp_mult_base_native.coax";
-#load "../../../coax/lib/nostr/keys.coax";
+#load "@coax/crypto/entropy.coax";
+#load "@coax/crypto/secp_mult_base_native.coax";
+#load "@coax/nostr/keys.coax";
 #import "Basic";
 
 // A test host. It hands out fixed 32-byte draws in order, through the same

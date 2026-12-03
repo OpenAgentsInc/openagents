@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nipaa.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipaa.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.

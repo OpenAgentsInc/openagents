@@ -2,14 +2,14 @@
 // authentication, permission, production approval or a relay conformance gate.
 // The renderer is compiled separately to keep its names out of the crypto unit.
 #load "nip01-verify.coax";
-#load "../../../coax/lib/nostr/nip19-core.coax";
-#load "../../../coax/lib/nostr/tags.coax";
-#load "../../../coax/lib/nostr/nip22.coax";
-#load "../../../coax/lib/nostr/nip42.coax";
-#load "../../../coax/lib/nostr/nip44.coax";
-#load "../../../coax/lib/nostr/nip98-observe.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/tags.coax";
+#load "@coax/nostr/nip22.coax";
+#load "@coax/nostr/nip42.coax";
+#load "@coax/nostr/nip44.coax";
+#load "@coax/nostr/nip98-observe.coax";
 #load "../relay/relay_server.coax";
-#load "../../../coax/lib/crypto/scrypt_admission.coax";
+#load "@coax/crypto/scrypt_admission.coax";
 
 // Frozen public production NIP-11 observation, 2026-10-30. A declaration
 // establishes only what that document says, not implementation conformance.

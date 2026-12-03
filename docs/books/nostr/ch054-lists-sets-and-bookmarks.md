@@ -28,12 +28,12 @@ kind 39701 web bookmarks.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip51.coax](../../../coax/lib/nostr/nip51.coax) | `nl_allowed(kind)` | the tag names a kind holds, as bits |
+| [nip51.coax](../../../vendor/coax/coax/lib/nostr/nip51.coax) | `nl_allowed(kind)` | the tag names a kind holds, as bits |
 | | `nl_check(e, allowed, is_private)` | every tag of a tags array against those names |
 | | `nl_read(e)` | a list's public items and how its content is encrypted |
 | | `nl_item(l, e, index)` | item `index`, public ones first |
 | | `nl_muted(l, e, what, value)` | the first item that mutes `value`, or -1 |
-| [nip51-private.coax](../../../coax/lib/nostr/nip51-private.coax) | `nl_self(secret, work, out)` | the owner's public key and both keys to self |
+| [nip51-private.coax](../../../vendor/coax/coax/lib/nostr/nip51-private.coax) | `nl_self(secret, work, out)` | the owner's public key and both keys to self |
 | | `nl_open(l, e, me, allow_legacy, work, plain)` | the private items, decrypted and checked |
 | | `nl_seal(kind, me, public, private, nonce, work, out)` | a list's content: private items checked and encrypted |
 
@@ -54,7 +54,7 @@ items.
 
 `nl_allowed` is the two tables as code. Each tag name is one bit:
 
-<!-- source: coax/lib/nostr/nip51.coax table -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51.coax table -->
 ```jai
 // The tag names each kind holds: NIP-51's tables of standard lists and sets,
 // and NIP-B0. 0 is not a list kind.
@@ -99,7 +99,7 @@ value, a `word` is lowercase ("lowercase string" in NIP-51's table), and a
 `relay` is a `ws://` or `wss://` URL. A `d` tag is refused among private
 items, because a set's address must stay readable by everyone.
 
-<!-- source: coax/lib/nostr/nip51.coax check -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51.coax check -->
 ```jai
 // Every tag of a tags array (e's) against the kind's names. Private items
 // may not hold a d tag: the address must stay readable by everyone.
@@ -130,7 +130,7 @@ nl_check :: (e: NostrEvent, allowed: int, is_private: bool) -> NlCheck #effects(
 `nl_read` runs the check over the public tags, requires a set's `d`, and
 records how the content is encrypted:
 
-<!-- source: coax/lib/nostr/nip51.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51.coax read -->
 ```jai
 // A list event's public items, checked against its kind, and how its
 // private items are encrypted. nl_open (nip51-private.coax) reads those.
@@ -172,7 +172,7 @@ conversation key from one secret. One ECDH gives both keys: the unhashed
 shared x is NIP-04's AES key, and HKDF-extract of it is NIP-44's
 conversation key.
 
-<!-- source: coax/lib/nostr/nip51-private.coax self -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51-private.coax self -->
 ```jai
 // The owner's public key and the two keys to self from their secret: the
 // unhashed shared x (NIP-04's AES key) and the NIP-44 conversation key.
@@ -237,7 +237,7 @@ wrong key almost always leaves bad PKCS#7 padding, reported the same way.
 The opened items go through the same `nl_check` as public ones, numbered
 after them.
 
-<!-- source: coax/lib/nostr/nip51-private.coax open -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51-private.coax open -->
 ```jai
 // The private items of a list nl_read returned, decrypted into plain with
 // the owner's keys. NIP-04 content is refused unless allow_legacy.
@@ -281,7 +281,7 @@ a list read with `allow_legacy` moves to NIP-44 on its next write. The
 caller owns the `NlWork` record; `nl_open` and `nl_seal` leave it zero,
 because it held the plaintext.
 
-<!-- source: coax/lib/nostr/nip51-private.coax seal -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51-private.coax seal -->
 ```jai
 // A list's content: private_tags (a JSON tags array, "[]" for none)
 // checked against kind and encrypted with NIP-44 to the owner. public_tags
@@ -324,7 +324,7 @@ contains a `word` item, folded the same way. A list that is not opened
 answers `NL_NOT_MUTE_LIST`, so a caller cannot mistake "I could not read
 the private items" for "nothing is muted".
 
-<!-- source: coax/lib/nostr/nip51.coax muted -->
+<!-- source: vendor/coax/coax/lib/nostr/nip51.coax muted -->
 ```jai
 // The first item of a read mute list that mutes value, or -1. A pubkey or
 // event id is its lowercase hex and must match exactly; a hashtag (without
@@ -367,8 +367,8 @@ broken lists.
 
 <!-- source: protocols/nostr/examples/lists-sets.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip51-private.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip51-private.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 3 is BIP-340 test vector 0's secret and
@@ -525,7 +525,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/lists-sets.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/lists-sets.coax --run-steps 250000000
 ```
 
 It prints this, and exits with status 0:
@@ -722,7 +722,7 @@ key3 :: (me: [] NlSelf) {
 Run them with:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/lists-sets.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/lists-sets.coax --run-steps 250000000
 ```
 
 ### What is not built
@@ -764,4 +764,4 @@ coax/bin/coax test protocols/nostr/examples/checks/lists-sets.coax --run-steps 2
 - [NIP-B0](../../../protocols/nostr/nips/official/B0.md), pinned.
 - [NIP-44](../../../protocols/nostr/nips/official/44.md) and [NIP-04](../../../protocols/nostr/nips/official/04.md)
   for the two encryptions.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

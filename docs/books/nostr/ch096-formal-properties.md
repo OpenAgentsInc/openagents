@@ -40,12 +40,12 @@ a count you can work out by hand.
 | --- | --- |
 | [protocols/nostr/examples/formal-properties.coax](../../../protocols/nostr/examples/formal-properties.coax) | The alphabet, the specification, the five property checks with their planted bugs, and the output |
 | [protocols/nostr/examples/checks/formal-properties.coax](../../../protocols/nostr/examples/checks/formal-properties.coax) | The worked table, the domain counts, every property as `#forall` on a slice of its domain, and every counterexample as a regression test |
-| [coax/lib/nostr/filter.coax](../../../coax/lib/nostr/filter.coax) | `nf_match` and `nf_write` (chapter 23) |
+| [vendor/coax/coax/lib/nostr/filter.coax](../../../vendor/coax/coax/lib/nostr/filter.coax) | `nf_match` and `nf_write` (chapter 23) |
 | [protocols/nostr/relay/relay_server.coax](../../../protocols/nostr/relay/relay_server.coax) | `rs_sub_open` and `rs_sub_matches`: a subscription's filters |
 | [protocols/nostr/relay/store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `ns_store_admit`: replacement (chapter 35) |
 | [protocols/nostr/relay/store.coax](../../../protocols/nostr/relay/store.coax), [store_index.coax](../../../protocols/nostr/relay/store_index.coax) | `rsd_query`, the scan, and `nsi_query`, the indexed query (chapter 36) |
-| [coax/lib/crypto/schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` (Bitcoin chapter 23) |
-| [coax/lib/nostr/event_sign.coax](../../../coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` and the event reader's verification (Bitcoin chapter 24) |
+| [vendor/coax/coax/lib/crypto/schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` (Bitcoin chapter 23) |
+| [vendor/coax/coax/lib/nostr/event_sign.coax](../../../vendor/coax/coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` and the event reader's verification (Bitcoin chapter 24) |
 
 The properties, domains and planted bugs are in the example. The library
 is unchanged: every property held on the first run.
@@ -583,7 +583,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/formal-properties.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/formal-properties.coax --run-steps 250000000
 ```
 
 `--run-steps` raises the compile-time budget for the signing tables that
@@ -925,9 +925,9 @@ each one is caught inside the domain.
   replaceable events and the tie rule.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its test vectors, pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
-- Coax's checks: [coax/spec.md](../../../coax/spec.md) section 10.1.1, and
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
+- Coax's checks: [vendor/coax/coax/spec.md](../../../vendor/coax/coax/spec.md) section 10.1.1, and
   [what the gates don't prove](../../../vendor/coax/books/coax/ch23-verification-boundaries.md).
 - The verification plan:
   [2026-10-27-formal-verification-brainstorm.md](../../verification/2026-10-27-formal-verification-brainstorm.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

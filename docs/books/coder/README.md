@@ -68,7 +68,7 @@ checks from measurements of real coding outcomes.
 Written 2026-11-01; updated 2026-12-02. Coder maintains its runnable example
 suite in `docs/books/coder/examples/` (`docs/books/coder/examples.json`) exercising the
 Coax runtime libraries (`coax-libs/agent/core/`, `coax-libs/agent/`,
-`coax/lib/nostr/atif/`, and `coax-libs/gbench/`); the retired Coax TUI
+`vendor/coax/coax/lib/nostr/atif/`, and `coax-libs/gbench/`); the retired Coax TUI
 (`coder/tui/`) has been replaced by the Effect coding agent (`apps/desktop/`,
 `apps/web/`, `packages/agent/`). The [registry](chapters.json) names
 each chapter’s sources, qualified targets, and production adopters.

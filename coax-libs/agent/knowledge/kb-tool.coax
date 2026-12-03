@@ -6,7 +6,7 @@
 //   coax/web/tool.sh openagents/knowledge/kb-tool.coax get --target docs/transcripts/289.md [--start 1] [--lines 80] [--root DIR]
 //   coax/web/tool.sh openagents/knowledge/kb-tool.coax eval [--root DIR]
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "index.coax";
 
 KbEvalCase :: struct {

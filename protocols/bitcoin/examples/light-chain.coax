@@ -1,6 +1,6 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/lightchain.coax";
-#load "../../../coax/lib/bitcoin/coins.coax";
+#load "@coax/bitcoin/lightchain.coax";
+#load "@coax/bitcoin/coins.coax";
 #import "Basic";
 
 // This example uses the independently generated regtest fixtures. It never

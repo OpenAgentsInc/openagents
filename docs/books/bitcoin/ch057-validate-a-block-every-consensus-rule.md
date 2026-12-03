@@ -5,7 +5,7 @@ in order, against the coins of its parent. A transaction may spend an
 earlier transaction in the same block. A second spend sees that coin as
 spent. Every input executes its script with chapter 55's consensus flags.
 
-The implementation is [validation.coax](../../../coax/lib/bitcoin/validation.coax).
+The implementation is [validation.coax](../../../vendor/coax/coax/lib/bitcoin/validation.coax).
 It follows `CheckBlock`, `ContextualCheckBlock` and `ConnectBlock` in
 [pinned Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/ddea9196493d3b8fd841a36a6c53efd85dac7a05/src/validation.cpp).
 It performs all script checks. There is no assumevalid shortcut here.
@@ -32,7 +32,7 @@ the interpreter's exact error in `detail`. Header errors retain chapter
 59's reasons. A capacity or context refusal is a local failure, not evidence
 that a block violates consensus.
 
-<!-- source: coax/lib/bitcoin/validation.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/validation.coax types -->
 ```jai
 VALIDATE_OK :: 0; VALIDATE_CONTEXT :: 1; VALIDATE_CAPACITY :: 2;
 VALIDATE_BLOCK :: 3; VALIDATE_TX :: 4; VALIDATE_WITNESS :: 5;
@@ -110,13 +110,13 @@ satoshis, so the coinbase ceiling is 5,000,000,002.
 The [example](../../../protocols/bitcoin/examples/validate-block.coax) runs this bounded coin model,
 then prints six distinct refusals and checks real ECDSA and two-input
 Taproot spends. It uses the checked fixture builders in
-[validation_checks.coax](../../../coax/tests/bitcoin/validation_checks.coax) and
-[validation_edges.coax](../../../coax/tests/bitcoin/validation_edges.coax).
+[validation_checks.coax](../../../vendor/coax/coax/tests/bitcoin/validation_checks.coax) and
+[validation_edges.coax](../../../vendor/coax/coax/tests/bitcoin/validation_edges.coax).
 The expected output is [validate-block.out](../../../protocols/bitcoin/fixtures/validate-block.out).
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/validate-block.coax
-coax/bin/coax run protocols/bitcoin/examples/validate-block.coax --release
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/validate-block.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/validate-block.coax --release
 ```
 
 For a broken case, the same parent cannot be spent twice. The second
@@ -172,7 +172,7 @@ set can arise on the valid main chain.
 
 ## Check against independent state
 
-[validation.py](../../../coax/tests/bitcoin/validation.py) mines and crafts an
+[validation.py](../../../vendor/coax/coax/tests/bitcoin/validation.py) mines and crafts an
 isolated regtest prefix, then asks a running Bitcoin Core 32.1 for 35 block
 verdicts. It runs with no peers or wallet. Core and the own header loader
 agree on header failures; the block validator agrees on the body failures.
@@ -187,7 +187,7 @@ changed body fails the challenge before the Merkle root; on testnet4 it
 fails the Merkle root. Each node then accepts the original valid body,
 showing that the refusal did not poison that header.
 
-[validation-corpus.py](../../../coax/tests/bitcoin/validation-corpus.py) records
+[validation-corpus.py](../../../vendor/coax/coax/tests/bitcoin/validation-corpus.py) records
 historical raw blocks and Core's spent coins, checks every serialized txid
 and the Merkle root independently, and pins the result. The
 [fixture directory](../../../protocols/bitcoin/fixtures/validation/) contains mainnet heights

@@ -27,7 +27,7 @@
 //
 // Checked by `coax/web/tool.sh coax-libs/agent/workmem/workmem.coax selftest`.
 #load "file.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/proc.coax";
 
 WMG_LIST :: 1048576;             // bytes of git's list of changed files
 WMG_MS :: 30000;                 // one git command's time, at most

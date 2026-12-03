@@ -1,7 +1,7 @@
 // OpenAgents Cloud Tier 1 tool wire codecs, OpenAI/Gemini tool schema catalog,
 // and Exa / GitHub REST response sanitizers (#14127).
 #load "tool-policy.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 
 CLD_TOOL_REQ_SCHEMA :: "openagents.cloud.tool.req.v1alpha1";
 CLD_TOOL_RES_SCHEMA :: "openagents.cloud.tool.res.v1alpha1";

@@ -39,15 +39,15 @@ they share.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [adaptor.coax](../../../coax/lib/bitcoin/adaptor.coax) | `ads_pubkey(sk, px, w)` | the x-only key a pre-signature verifies under |
+| [adaptor.coax](../../../vendor/coax/coax/lib/bitcoin/adaptor.coax) | `ads_pubkey(sk, px, w)` | the x-only key a pre-signature verifies under |
 | | `ads_presign(sk, msg, adaptor, aux, presig, w)` | a pre-signature for the point T |
 | | `ads_preverify_vartime(px, msg, adaptor, presig)` | checks a pre-signature |
 | | `ads_adapt(presig, secret, sig)` | completes it with t |
 | | `ads_extract_vartime(presig, sig, adaptor, secret)` | reads t back from the signature |
 | | `ads_presign_with_nonce`, `ads_recover_key_vartime` | only to show what nonce reuse does |
-| [musig.coax](../../../coax/lib/bitcoin/musig.coax) | `ms_tag`, `ms_nonce_point`, `ms_cpoint_vartime` | tagged hashes and points (chapter 101) |
-| [schnorr_scalar_workspace.coax](../../../coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key`, `ss_even`, `ss_write` | secret scalars (chapter 24) |
-| [schnorr.coax](../../../coax/lib/crypto/schnorr.coax) | `schnorr_verify_vartime` | BIP-340 verification (chapter 23) |
+| [musig.coax](../../../vendor/coax/coax/lib/bitcoin/musig.coax) | `ms_tag`, `ms_nonce_point`, `ms_cpoint_vartime` | tagged hashes and points (chapter 101) |
+| [schnorr_scalar_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key`, `ss_even`, `ss_write` | secret scalars (chapter 24) |
+| [schnorr.coax](../../../vendor/coax/coax/lib/crypto/schnorr.coax) | `schnorr_verify_vartime` | BIP-340 verification (chapter 23) |
 
 The secret key, the nonce and t are secret. They go through chapter
 24's constant-time scalar code and fixed-base multiplication. Keys,
@@ -56,7 +56,7 @@ that only read them end in `_vartime`.
 
 The library's codes:
 
-<!-- source: coax/lib/bitcoin/adaptor.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax codes -->
 ```jai
 ADS_OK :: 0;
 ADS_BAD_KEY :: 1;           // a secret key of 0 or at least n
@@ -98,7 +98,7 @@ first byte is that parity. With s', it is 65 bytes.
 
 ## The challenge
 
-<!-- source: coax/lib/bitcoin/adaptor.coax challenge -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax challenge -->
 ```jai
 // BIP-340's challenge e = hash_BIP0340/challenge(x(R) || x(P) || m) mod n.
 ads_challenge :: (rx: [] u8, px: [] u8, msg: [] u8) -> ScScalar #effects(all) {
@@ -121,7 +121,7 @@ own tag `SchnorrAdaptor/nonce`. Pre-signing one message for two
 different points then never uses one nonce twice. A nonce of 0 has a
 probability of about 2^-256 and stops the program.
 
-<!-- source: coax/lib/bitcoin/adaptor.coax presign -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax presign -->
 ```jai
 // The secret workspace of a pre-signature. Each return clears it.
 AdsWork :: struct { sha: [1] ShaOwned; aux: [32] u8; rand: [32] u8; h: [32] u8; d: [1] SignScalar; point: [1] SignPoint; pk: [33] u8; r: [33] u8; }
@@ -182,7 +182,7 @@ odd y. A pre-signature that passes guarantees two things: adapting it
 with the discrete logarithm of T gives a valid signature, and that
 signature reveals the discrete logarithm.
 
-<!-- source: coax/lib/bitcoin/adaptor.coax preverify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax preverify -->
 ```jai
 // Checks a pre-signature against the x-only key, the message and T:
 // s' G - e P must be R - T, or T - R when R has an odd y.
@@ -206,7 +206,7 @@ Adapting adds t to s', or subtracts it when R is odd. It checks neither
 that t belongs to T nor that the pre-signature is valid; the caller
 pre-verifies first and verifies the signature afterwards.
 
-<!-- source: coax/lib/bitcoin/adaptor.coax adapt -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax adapt -->
 ```jai
 // Completes a pre-signature with the adaptor secret t: the BIP-340
 // signature x(R) || s' + t (s' - t when R is odd) into sig (64 bytes).
@@ -236,7 +236,7 @@ Extraction subtracts the other way and checks the result against T, so a
 signature of some other nonce, or one made from a different
 pre-signature, is refused.
 
-<!-- source: coax/lib/bitcoin/adaptor.coax extract -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax extract -->
 ```jai
 // Recovers t from a pre-signature and the signature made from it: t = s -
 // s' (s' - s when R is odd), checked against T. Into secret (32 bytes).
@@ -267,7 +267,7 @@ because it hashes the key, T and the message. To show the danger, the
 library also has a variant that takes the nonce from the caller, and the
 equation that recovers the key.
 
-<!-- source: coax/lib/bitcoin/adaptor.coax danger -->
+<!-- source: vendor/coax/coax/lib/bitcoin/adaptor.coax danger -->
 ```jai
 // Only to show why a nonce must never be reused: a pre-signature with a
 // nonce the caller chooses (32 bytes). ads_presign never reuses one,
@@ -317,8 +317,8 @@ dangers and the refusals.
 
 <!-- source: protocols/bitcoin/examples/adaptor-signatures.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/adaptor.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/adaptor.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -510,7 +510,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/adaptor-signatures.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/adaptor-signatures.coax
 ```
 
 `coax test` runs 425 checks, including the loaded files' own checks, in
@@ -525,7 +525,7 @@ nonce; complete a second pre-signature from a reused point; and refuse
 bad keys, points, secrets, lengths, pre-signatures and signatures.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/adaptor.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/adaptor.coax
 ```
 
 `coax test` runs 421 checks, including those of the files it loads, in
@@ -535,16 +535,16 @@ order).
 ### Vectors from an independent implementation
 
 No BIP publishes adaptor signature vectors. So
-[adaptor.py](../../../coax/tests/bitcoin/adaptor.py) makes them: it
+[adaptor.py](../../../vendor/coax/coax/tests/bitcoin/adaptor.py) makes them: it
 implements pre-signing, pre-verification, adapting and extraction on
 the point and hash functions of BIP-340's pinned `reference.py`, checks
 every final signature with that file's `schnorr_verify`, and writes
-[adaptor_vectors.coax](../../../coax/tests/bitcoin/adaptor_vectors.coax).
+[adaptor_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/adaptor_vectors.coax).
 It shares no code with Coax. The script also computes every line the
 example prints.
 
 ```shell
-python3 -I coax/tests/bitcoin/adaptor.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/adaptor.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 6 vectors and all 40 lines agree, and the example's
@@ -583,7 +583,7 @@ output in native debug and release builds equals them. Wasm was not run.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki),
   Schnorr signatures, and its `reference.py`, at bitcoin/bips revision
   `5aadddb5`, pinned in
-  [coax/tests/vectors/upstream/bip340/](../../../coax/tests/vectors/upstream/bip340/reference.py).
+  [vendor/coax/coax/tests/vectors/upstream/bip340/](../../../vendor/coax/coax/tests/vectors/upstream/bip340/reference.py).
 - Andrew Poelstra, "Scriptless Scripts", 2017, which introduced adaptor
   signatures.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -32,7 +32,7 @@ filter headers of BIP-157 that chain the filters together.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [blockfilter.coax](../../../coax/lib/bitcoin/blockfilter.coax) | `bf_key`, `bf_range`, `bf_hash_vartime` | the SipHash key and the range map |
+| [blockfilter.coax](../../../vendor/coax/coax/lib/bitcoin/blockfilter.coax) | `bf_key`, `bf_range`, `bf_hash_vartime` | the SipHash key and the range map |
 | | `bf_sort` | heapsort of the hashes, with their element indices |
 | | `bf_put_bits`, `bf_get_bit`, `bf_golomb_put`, `bf_golomb_get` | the bit stream and Golomb-Rice codes |
 | | `bf_build_vartime` | a GCS filter of a set of elements |
@@ -40,12 +40,12 @@ filter headers of BIP-157 that chain the filters together.
 | | `bf_gather_vartime`, `bf_block_hash` | a block's basic-filter elements |
 | | `bf_filter_header` | BIP-157's filter header |
 | | `bf_basic_vartime` | the whole pipeline for one block |
-| [siphash.coax](../../../coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_compact_read_vartime` | reading the block's transactions |
+| [siphash.coax](../../../vendor/coax/coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_parse_vartime`, `tx_compact_read_vartime` | reading the block's transactions |
 
 Every input is public chain data, so everything runs in variable time.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax codes -->
 ```jai
 BF_OK :: 0;
 BF_CAPACITY :: 1;    // a caller's buffer is too small
@@ -59,7 +59,7 @@ BF_HEADER :: 80;
 BF_LOW :: cast(u64) 0x7ffff;         // the low P bits
 ```
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax types -->
 ```jai
 // The SipHash key: the first 16 bytes of the block hash, as two
 // little-endian words.
@@ -93,7 +93,7 @@ multiply by F as a 128-bit product and keep the high 64 bits. That is
 `floor(h * F / 2^64)`, which spreads [0, 2^64) evenly over [0, F) with no
 division and no bias worth counting.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax hash -->
 ```jai
 // The key from a block hash in hash order (the bytes SHA-256d produced).
 bf_key :: (block_hash: [] u8) -> BfKey #effects(all) {
@@ -114,7 +114,7 @@ them. Heapsort needs no extra memory and no recursion. It carries an
 index array along so that each sorted value still knows which element it
 came from: the builder needs that to drop duplicates.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax sort -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax sort -->
 ```jai
 // Heapsort of values, carrying idx along: n log n with no extra memory.
 bf_sift :: (v: [] u64, idx: [] int, start: int, end: int) #effects(all) {
@@ -166,7 +166,7 @@ A difference below 2^19 takes 20 bits; one between 2^19 and 2^20 takes
 
 Bits go most significant first, and the last byte is padded with zeros.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax bits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax bits -->
 ```jai
 // Bits are written and read most significant first, as Core's
 // BitStreamWriter and BitStreamReader do; the last byte is padded with
@@ -221,7 +221,7 @@ The filter is CompactSize(N) followed by the codes. N counts distinct
 elements, and the range is N * M, so the builder learns N before it maps
 any value.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax build -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax build -->
 ```jai
 // A GCS filter of the elements spans[0..<n] (bytes in pool). Equal
 // elements count once, as Core's ElementSet does. values and idx are
@@ -285,7 +285,7 @@ filter's values and the queries together, as Core's `MatchInternal`
 does. One pass answers any number of queries: a wallet tests all its
 scripts against a filter at once.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax read -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax read -->
 ```jai
 // Core's GCSFilter from encoded bytes, with its decode check: N below 2^32
 // and exactly N codes, with nothing after the byte the last one ends in.
@@ -352,7 +352,7 @@ scripts as `prevouts`: one CompactSize-prefixed script per non-coinbase
 input, in block order. If their number does not match the block's inputs,
 the result is `BF_BAD_PREVOUTS`.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax basic -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax basic -->
 ```jai
 // The basic filter's elements (BIP-158, Core's BasicFilterElements): every
 // output script that is not empty and does not start with OP_RETURN, then
@@ -422,7 +422,7 @@ which peer lied.
 
 The genesis block's previous filter header is 32 zero bytes.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax header -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax header -->
 ```jai
 // BIP-157's filter header: SHA-256d of the filter's hash and the previous
 // filter header, both in hash order. The genesis block's previous header
@@ -440,7 +440,7 @@ bf_filter_header :: (filter: [] u8, prev: [] u8, out: [] u8) #effects(all) {
 `bf_basic_vartime` puts the steps together: gather the elements, hash
 the header to get the key, build the filter and chain its header.
 
-<!-- source: coax/lib/bitcoin/blockfilter.coax filter -->
+<!-- source: vendor/coax/coax/lib/bitcoin/blockfilter.coax filter -->
 ```jai
 // The basic filter of a block and its filter header, from the block, its
 // spent scripts and the previous filter header. The arrays are the
@@ -480,8 +480,8 @@ check, and chains the genesis filter header.
 
 <!-- source: protocols/bitcoin/examples/block-filters.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/blockfilter.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/blockfilter.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [5] string.["ok", "buffer too small", "bad block", "bad spent scripts", "bad filter"];
@@ -638,7 +638,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/block-filters.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/block-filters.coax
 ```
 
 On 2026-11-03 `coax test` runs 88 checks, including those of the files it
@@ -647,7 +647,7 @@ loads. Mutation testing: not run (owner speed order).
 ### The library's own checks
 
 `blockfilter.coax` is an `#authority` file. It loads
-[blockfilter_vectors.coax](../../../coax/tests/bitcoin/blockfilter_vectors.coax),
+[blockfilter_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/blockfilter_vectors.coax),
 the ten blocks of BIP-158's `testnet-19.json` with their spent scripts,
 generated by `blockfilter.py --write`. Its checks cover:
 
@@ -666,14 +666,14 @@ generated by `blockfilter.py --write`. Its checks cover:
 - the genesis filter header, chained from zeros; and the C interface.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/blockfilter.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/blockfilter.coax
 ```
 
 On 2026-11-03 it runs 83 checks, including those of the files it loads.
 
 ### Against Bitcoin Core and BIP-158, natively
 
-[blockfilter.py](../../../coax/tests/bitcoin/blockfilter.py) first checks
+[blockfilter.py](../../../vendor/coax/coax/tests/bitcoin/blockfilter.py) first checks
 its own reference. It reads each BIP-158 block's scripts, hashes them
 with Bitcoin Core's `test_framework/blockfilter.py` and
 `crypto/siphash.py` (pinned), codes them with a transliteration of
@@ -694,7 +694,7 @@ and compares against the reference:
   decodes, matched.
 
 ```shell
-COAX_TEST_COMPILER=coax/bin/coax python3 coax/tests/bitcoin/blockfilter.py
+COAX_TEST_COMPILER=vendor/coax/coax/bin/coax python3 vendor/coax/coax/tests/bitcoin/blockfilter.py
 ```
 
 On 2026-11-03 the three tests pass in about 3 seconds, with 20 BIP-158
@@ -738,10 +738,10 @@ damaged filters across the two builds.
 - [BIP-157](https://github.com/bitcoin/bips/blob/master/bip-0157.mediawiki)
   and [BIP-158](https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki),
   with BIP-158's `testnet-19.json`, at bips revision `5aadddb5`, pinned in
-  [coax/tests/vectors/upstream/bip158/](../../../coax/tests/vectors/upstream/bip158/testnet-19.json).
+  [vendor/coax/coax/tests/vectors/upstream/bip158/](../../../vendor/coax/coax/tests/vectors/upstream/bip158/testnet-19.json).
 - Bitcoin Core at revision `ddea9196`: `blockfilter.cpp`,
   `util/golombrice.h`, `test/blockfilter_tests.cpp`,
   `test/data/blockfilters.json`, and `test_framework/blockfilter.py` and
   `crypto/siphash.py`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/blockfilter.cpp).
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/blockfilter.cpp).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

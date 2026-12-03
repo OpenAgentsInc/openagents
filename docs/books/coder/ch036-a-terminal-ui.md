@@ -23,7 +23,7 @@ coder/tui/coder.sh --engine microcoder   # or codex, psionic, echo (offline)
 coder/tui/coder.sh --theme light         # for a light background; or CODER_THEME=light, or NO_COLOR=1 for none
 coder/tui/coder.sh resume                # this folder's newest session, to continue it; resume claude for Claude Code's
 python3 coder/tui/tests/smoke.py               # the offline smoke, in a pseudo-terminal and then without one
-coax/web/tool.sh coder/tui/resize_check.coax   # narrow, shorten and widen a working session; no stale rows
+vendor/coax/coax/web/tool.sh coder/tui/resize_check.coax   # narrow, shorten and widen a working session; no stale rows
 ```
 
 When Shift-Tab selects Codex, its model and reasoning level sit at the right
@@ -200,7 +200,7 @@ agent is doing, in place of "Working":
 ```
 
 Apple's on-device model writes the line through the bridge in
-[psionic/apple-fm](../../../psionic/apple-fm/README.md), so nothing leaves the
+[vendor/psionic/psionic/apple-fm](../../../vendor/psionic/psionic/apple-fm/README.md), so nothing leaves the
 Mac. Every 4 seconds while the agent works, if something changed, Coder
 sends the task, the last six steps and the last 400 bytes of the reply. It
 asks for 3 to 8 words in the present tense, then strips quotes, Markdown
@@ -209,7 +209,7 @@ background (`afm_ask`, `afm_poll`), so the UI never waits for the model. A
 recap that arrives after its turn ended is dropped.
 
 With `CODER_RECAPS=1`, recaps start when the bridge is built
-(`psionic/apple-fm/build.sh`) and the model is available. On any other machine the status bar says "Working" as
+(`vendor/psionic/psionic/apple-fm/build.sh`) and the model is available. On any other machine the status bar says "Working" as
 before. `CODER_APPLE_FM=0` turns recaps off. `coder apple-fm` says whether
 they can run, and `coder apple-fm "PROMPT"` prints the model's answer. The smoke points Coder
 at a stand-in bridge whose every answer is `"Waiting on the sleep

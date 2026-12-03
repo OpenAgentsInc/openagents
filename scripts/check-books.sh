@@ -8,7 +8,7 @@ if [[ $# -gt 0 && $1 != --check ]]; then
     exec python3 scripts/book_routes.py "$@"
 fi
 [[ $# -eq 0 || ( $# -eq 1 && $1 == --check ) ]] || exit 2
-python3 coax/tests/book_registry.py
+python3 vendor/coax/coax/tests/book_registry.py
 python3 vendor/coax/books/coax/check-structure.py
 python3 scripts/check-book.py --book nostr
 python3 scripts/check-book.py --book coder

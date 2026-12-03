@@ -12,9 +12,9 @@ import time
 import unittest
 
 HERE=Path(__file__).resolve().parent;ROOT=HERE.parents[2]
-COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax'))
-PURE=ROOT/'coax-libs/access/phrase-gate-worker.coax';PLATFORM=ROOT/'coax-libs/access/platform';ZERO=ROOT/'coax/lib/crypto/platform'
-FIXTURE=ROOT/'coax/tests/nostr/data/phrase-gate-draft-2026-10-28.json'
+COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'vendor/coax/coax/bin/coax'))
+PURE=ROOT/'coax-libs/access/phrase-gate-worker.coax';PLATFORM=ROOT/'coax-libs/access/platform';ZERO=ROOT/'vendor/coax/coax/lib/crypto/platform'
+FIXTURE=ROOT/'vendor/coax/coax/tests/nostr/data/phrase-gate-draft-2026-10-28.json'
 def run(*args,**kwargs):
  r=subprocess.run([str(a) for a in args],capture_output=True,text=True,**kwargs)
  if r.returncode:raise RuntimeError(f'{args[0]} failed ({r.returncode}): {r.stderr or r.stdout}')

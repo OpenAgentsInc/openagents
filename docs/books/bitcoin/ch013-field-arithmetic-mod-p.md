@@ -29,7 +29,7 @@ x-only public key into a point.
 
 ## Where the code is
 
-[coax/lib/crypto/secp_field.coax](../../../coax/lib/crypto/secp_field.coax)
+[vendor/coax/coax/lib/crypto/secp_field.coax](../../../vendor/coax/coax/lib/crypto/secp_field.coax)
 has the field. A `SecpField` is ten `u64` limbs, and a `SecpFieldResult`
 pairs a value with an `ok` flag for the operations that can fail.
 
@@ -46,8 +46,8 @@ pairs a value with an `ok` flag for the operations that can fail.
 
 Every procedure accepts limbs up to 8 times their mask (magnitude 8,
 chapter 2) and returns a canonical value of magnitude 1.
-[secp_field32.coax](../../../coax/lib/crypto/secp_field32.coax) and
-[secp_field32_total.coax](../../../coax/lib/crypto/secp_field32_total.coax)
+[secp_field32.coax](../../../vendor/coax/coax/lib/crypto/secp_field32.coax) and
+[secp_field32_total.coax](../../../vendor/coax/coax/lib/crypto/secp_field32_total.coax)
 hold a 32-bit-limb form of the same field for targets without a fast
 64-bit multiply.
 
@@ -213,8 +213,8 @@ shows four refusals.
 
 <!-- source: protocols/bitcoin/examples/field-arithmetic.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/secp_field.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_field.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -316,7 +316,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/field-arithmetic.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/field-arithmetic.coax
 ```
 
 The output matches the values worked out by hand: `2^256 - 1` reduces to
@@ -377,18 +377,18 @@ the output with
 Three Python harnesses compile the field to C and to wasm32 and compare
 every operation with Python's arbitrary-precision integers:
 
-- [coax/tests/nostr/secp_field.py](../../../coax/tests/nostr/secp_field.py)
+- [vendor/coax/coax/tests/nostr/secp_field.py](../../../vendor/coax/coax/tests/nostr/secp_field.py)
   checks loading, storing, normalization, addition and negation on edge
   values and raw limbs up to magnitude 8, and that a planted wrong
   reduction is detected.
-- [coax/tests/nostr/secp_field_mul.py](../../../coax/tests/nostr/secp_field_mul.py)
+- [vendor/coax/coax/tests/nostr/secp_field_mul.py](../../../vendor/coax/coax/tests/nostr/secp_field_mul.py)
   checks a seeded stream of products and squares, and carry edges.
-- [coax/tests/nostr/secp_field_inv.py](../../../coax/tests/nostr/secp_field_inv.py)
+- [vendor/coax/coax/tests/nostr/secp_field_inv.py](../../../vendor/coax/coax/tests/nostr/secp_field_inv.py)
   checks a seeded stream of inverses and square roots, zero, non-squares,
   aliases of `p` and magnitude edges.
 
 ```shell
-cd coax/tests/nostr
+cd vendor/coax/coax/tests/nostr
 python3 secp_field.py
 python3 secp_field_mul.py
 python3 secp_field_inv.py
@@ -466,8 +466,8 @@ two full exponentiation chains in the compile-time interpreter.
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/field-arithmetic.coax
-coax/bin/coax mutate coax/lib/crypto/secp_field.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/field-arithmetic.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_field.coax
 ```
 
 `coax mutate` leaves zero survivors: 686 mutants in `secp_field.coax` with the

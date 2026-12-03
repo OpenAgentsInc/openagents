@@ -35,11 +35,11 @@ Wycheproof cases and OpenSSL.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [poly1305.coax](../../../coax/lib/crypto/poly1305.coax) | `poly1305_init`, `poly1305_update`, `poly1305_final` | Poly1305 over a `Poly1305State` that you own |
+| [poly1305.coax](../../../vendor/coax/coax/lib/crypto/poly1305.coax) | `poly1305_init`, `poly1305_update`, `poly1305_final` | Poly1305 over a `Poly1305State` that you own |
 | | `poly1305_checked(key, msg, out, overlap)` | the one-shot MAC, for NIP-49 and the AEAD |
-| [chacha20_poly1305.coax](../../../coax/lib/crypto/chacha20_poly1305.coax) | `chacha20_poly1305_seal`, `chacha20_poly1305_open` | the RFC 8439 AEAD with a 12-byte nonce |
+| [chacha20_poly1305.coax](../../../vendor/coax/coax/lib/crypto/chacha20_poly1305.coax) | `chacha20_poly1305_seal`, `chacha20_poly1305_open` | the RFC 8439 AEAD with a 12-byte nonce |
 | | `ccp_admit(...)` | every size and overlap check, before any write |
-| [xchacha20_poly1305.coax](../../../coax/lib/crypto/xchacha20_poly1305.coax) | `xcp_seal`, `xcp_open` | XChaCha20-Poly1305 for NIP-49, now the RFC 8439 AEAD under an HChaCha20 subkey |
+| [xchacha20_poly1305.coax](../../../vendor/coax/coax/lib/crypto/xchacha20_poly1305.coax) | `xcp_seal`, `xcp_open` | XChaCha20-Poly1305 for NIP-49, now the RFC 8439 AEAD under an HChaCha20 subkey |
 
 All three files are `#authority`: they decide what a caller may
 authenticate, encrypt and release, so their checks must kill every mutant.
@@ -99,7 +99,7 @@ of `r`'s 128, which the security proof accounts for.
 
 The code clamps the two 64-bit halves of `r` with two masks:
 
-<!-- source: coax/lib/crypto/poly1305.coax state -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax state -->
 ```jai
 // The caller owns every byte of a MAC in progress: r and the accumulator h
 // in 26-bit limbs, s, the partial block, and the product the multiplication
@@ -161,7 +161,7 @@ chapter 2: limb `i` holds bits `26i` to `26i + 25`. `poly_split` cuts a
 straddle the halves, so limb 2 takes the top 12 bits of the low half and the
 bottom 14 of the high half:
 
-<!-- source: coax/lib/crypto/poly1305.coax start -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax start -->
 ```jai
 // Add a 128-bit number, given as its low and high 64 bits, to five 26-bit
 // limbs: bits 0-25, 26-51, 52-77, 78-103 and 104-127.
@@ -196,7 +196,7 @@ terms. A limb of `h` is below `2^27` after a block is added, and a limb of
 `r` is below `2^26`, so each sum is below `25 * 2^27 * 2^26 < 2^58`: it fits
 in `u64` with room to spare.
 
-<!-- source: coax/lib/crypto/poly1305.coax block -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax block -->
 ```jai
 // One block: h = (h + block + 2^(8 * length)) * r mod 2^130 - 5. The block's
 // first `length` bytes are the message; the rest are zero. Adding 2^(8 *
@@ -220,11 +220,11 @@ which lands in limb 4 at bit 24.
 
 The products are then carried back into 26-bit limbs. A carry out of
 limb 4 is worth `2^130`, so it comes back into limb 0 times 5. Three passes
-bring every limb below `2^26`; `coax/tests/nostr/poly1305_bounds.py`
+bring every limb below `2^26`; `vendor/coax/coax/tests/nostr/poly1305_bounds.py`
 proves that with Z3 for every input below `2^58`, and that two passes are
 not enough:
 
-<!-- source: coax/lib/crypto/poly1305.coax carry -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax carry -->
 ```jai
 // One carry pass: each limb keeps its low 26 bits and passes the rest up.
 // What passes out of limb 4 is a multiple of 2^130, and 2^130 = 5 mod p, so
@@ -290,7 +290,7 @@ without a branch: `h + 5` reaches `2^130` exactly when `h >= p`, and the bit
 above 130 bits becomes an all-ones or all-zeros mask that picks `h + 5 -
 2^130` or `h`:
 
-<!-- source: coax/lib/crypto/poly1305.coax reduce -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax reduce -->
 ```jai
 // h is below 2^130 in canonical limbs, so h mod p is h or h - p. h + 5
 // reaches 2^130 exactly when h >= p, and then its low 130 bits are h - p.
@@ -316,7 +316,7 @@ fill and keeps a partial block in the state. A full block always gets its
 `01` at bit 128, so it can be processed before the caller says whether more
 bytes follow:
 
-<!-- source: coax/lib/crypto/poly1305.coax absorb -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax absorb -->
 ```jai
 // Full blocks are taken as soon as they fill; a partial one waits in the
 // state for more bytes or for final.
@@ -334,7 +334,7 @@ poly_absorb :: (state:[]Poly1305State,msg:[]u8) #effects(all) {
 pieces so that each carry is just the bits above 32, writes the tag and
 then erases the whole state:
 
-<!-- source: coax/lib/crypto/poly1305.coax finish -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax finish -->
 ```jai
 // The tag is (h mod p + s) mod 2^128, little-endian. Every field of the
 // state is erased afterwards.
@@ -370,7 +370,7 @@ write anything:
 | 5 | `POLY_PHASE` | An update or final before init or after final |
 | 6 | `POLY_ALIAS` | The key, input or output overlaps the state |
 
-<!-- source: coax/lib/crypto/poly1305.coax check -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax check -->
 ```jai
 // A state is usable only if it is active, its partial block is in range and
 // zero past `used`, every limb is below 2^26 and the product is zero (each
@@ -434,7 +434,7 @@ registers. To be sure, wipe the whole state afterwards with
 The one-shot `poly1305_checked`, which NIP-49 calls, runs the same three
 steps over a local state:
 
-<!-- source: coax/lib/crypto/poly1305.coax oneshot -->
+<!-- source: vendor/coax/coax/lib/crypto/poly1305.coax oneshot -->
 ```jai
 // One-shot MAC for NIP-49 and the AEADs: the same steps over a local state,
 // which poly_finish erases.
@@ -469,7 +469,7 @@ the end stop trailing zero bytes from hiding in the padding. Without them,
 same 16 bytes `01 00 … 00` and would get the same tag. The lengths 1 and 2
 make the MAC inputs differ.
 
-<!-- source: coax/lib/crypto/chacha20_poly1305.coax tag -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20_poly1305.coax tag -->
 ```jai
 // The one-time Poly1305 key is the first 32 bytes of the ChaCha20 block at
 // counter 0. The rest of that block is never used.
@@ -507,7 +507,7 @@ so the MAC input is 160 bytes: the AAD and 4 zero bytes, the ciphertext and
 
 ### Seal and open
 
-<!-- source: coax/lib/crypto/chacha20_poly1305.coax seal -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20_poly1305.coax seal -->
 ```jai
 // Encrypt from counter 1 into the output, then tag the ciphertext there.
 // Admission has already made every ChaCha20 check pass: the key and nonce
@@ -526,7 +526,7 @@ Open recomputes the tag over the ciphertext it received and compares the
 two tags with `cb_ct_equal`, which reads all 16 bytes whatever they hold
 (chapter 3). Only then does it decrypt:
 
-<!-- source: coax/lib/crypto/chacha20_poly1305.coax open -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20_poly1305.coax open -->
 ```jai
 // Recompute the tag over the received ciphertext and compare all 16 bytes
 // without a branch. Only a match decrypts; a mismatch writes nothing.
@@ -562,7 +562,7 @@ The statuses:
 | 6 | `CCP_ALIAS` | The output overlaps an input |
 | 7 | `CCP_TAG` | Open: the tag doesn't match |
 
-<!-- source: coax/lib/crypto/chacha20_poly1305.coax admit -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20_poly1305.coax admit -->
 ```jai
 // Every size and overlap check, before anything is written. To seal, text
 // is the plaintext and the output needs 16 more bytes for the tag. To open,
@@ -625,9 +625,9 @@ refusals, and seals the XChaCha draft's message.
 
 <!-- source: protocols/bitcoin/examples/chacha20-poly1305.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/chacha20_poly1305.coax";
-#load "../../../coax/lib/crypto/xchacha20_poly1305.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/chacha20_poly1305.coax";
+#load "@coax/crypto/xchacha20_poly1305.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -769,7 +769,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/chacha20-poly1305.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/chacha20-poly1305.coax
 ```
 
 The output matches the values worked out by hand: the clamped `r`, its
@@ -836,16 +836,16 @@ The other refusals happen before any write:
 
 ### Published vectors, Wycheproof and OpenSSL
 
-[coax/tests/bitcoin/chacha20_poly1305.py](../../../coax/tests/bitcoin/chacha20_poly1305.py)
+[vendor/coax/coax/tests/bitcoin/chacha20_poly1305.py](../../../vendor/coax/coax/tests/bitcoin/chacha20_poly1305.py)
 reads its vectors from pinned files after checking their SHA-256:
 
-- From [rfc8439.txt](../../../coax/tests/vectors/upstream/rfc/rfc8439.txt):
+- From [rfc8439.txt](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc8439.txt):
   section 2.5.2 and the eleven appendix A.3 Poly1305 tags, the section 2.6.2
   and three appendix A.4 one-time keys, the section 2.8.2 seal and the
   appendix A.5 decryption. A one-time key is checked through the AEAD: with
   no AAD and no message, the tag is Poly1305 of 16 zero bytes under it.
 - All 325 cases of Wycheproof's
-  [chacha20_poly1305_test.json](../../../coax/tests/vectors/upstream/wycheproof/chacha20_poly1305_test.json),
+  [chacha20_poly1305_test.json](../../../vendor/coax/coax/tests/vectors/upstream/wycheproof/chacha20_poly1305_test.json),
   pinned for this chapter: 256 valid, 60 with a 12-byte nonce that must
   fail the tag, and 9 with another nonce size that must refuse it.
 - 100 random Poly1305 tags from a model in Python's arbitrary-precision
@@ -863,7 +863,7 @@ and leave the output unwritten. Then it compiles the same C to wasm32 and
 runs every case again in Node:
 
 ```shell
-python3 coax/tests/bitcoin/chacha20_poly1305.py
+python3 vendor/coax/coax/tests/bitcoin/chacha20_poly1305.py
 ```
 
 On 2026-11-02 it passed 112 Poly1305 tags and 451 AEAD cases natively in
@@ -1007,11 +1007,11 @@ A5_MSG :: "496e7465726e65742d4472616674732061726520647261667420646f63756d656e747
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/chacha20-poly1305.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20-poly1305.coax
-coax/bin/coax mutate coax/lib/crypto/poly1305.coax --root-only
-coax/bin/coax mutate coax/lib/crypto/chacha20_poly1305.coax --root-only
-coax/bin/coax mutate coax/lib/crypto/xchacha20_poly1305.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/chacha20-poly1305.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20-poly1305.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/poly1305.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/chacha20_poly1305.coax --root-only
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/xchacha20_poly1305.coax --root-only
 ```
 
 `coax test` runs 52 checks, including the loaded files' own. On 2026-11-02,
@@ -1026,10 +1026,10 @@ from chapter 3, not a result, so no check can see it.
 ### The users' checks
 
 The existing users pass unchanged: `coax test` on
-`coax/lib/crypto/aead_workspace.coax`, `poly1305_workspace.coax`,
-`protocols/nostr/examples/checks/ncryptsec.coax`, `coax/tests/nostr/ncryptsec_vector.coax`
-and `psionic/lib/peer/link.coax`, and the native, sanitizer and Wasm runs of
-`coax/tests/nostr/poly1305.py`, `xchacha20_poly1305.py`,
+`vendor/coax/coax/lib/crypto/aead_workspace.coax`, `poly1305_workspace.coax`,
+`protocols/nostr/examples/checks/ncryptsec.coax`, `vendor/coax/coax/tests/nostr/ncryptsec_vector.coax`
+and `vendor/psionic/psionic/lib/peer/link.coax`, and the native, sanitizer and Wasm runs of
+`vendor/coax/coax/tests/nostr/poly1305.py`, `xchacha20_poly1305.py`,
 `poly1305_workspace.py`, `aead_workspace.py`, `aead_host.py` and
 `ncryptsec_vector.sh`, which compare with OpenSSL and NIP-49's published
 vector.
@@ -1060,11 +1060,11 @@ vector.
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), *ChaCha20 and Poly1305
   for IETF Protocols*, sections 2.5 to 2.8 and appendices A.3 to A.5,
   pinned as
-  [rfc8439.txt](../../../coax/tests/vectors/upstream/rfc/rfc8439.txt).
+  [rfc8439.txt](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc8439.txt).
 - D. J. Bernstein, *The Poly1305-AES message-authentication code* (2005),
   for the clamping and the security bound.
 - [draft-irtf-cfrg-xchacha-03](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03),
   section A.3.1, for the XChaCha20-Poly1305 example.
 - Wycheproof `chacha20_poly1305_test.json`, pinned at revision `d17cc89f`
-  in [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  in [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - BIP-324, BOLT 8 and BOLT 4, for the uses in chapters 67, 105 and 111.

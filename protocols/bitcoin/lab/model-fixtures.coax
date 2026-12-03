@@ -1,5 +1,5 @@
 // Deliberately malformed protocol observations for client authority checks.
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 lm_wire :: (which:int,chain:string,out:[]u8)->string {
   o:[1]Jo;jo_start(o[..],out);jo_put(o[..],"200\n");jo_obj(o[..]);jo_key(o[..],"ticket");jo_str(o[..],ifx which==21 then "0" else ifx which==22 then "9223372036854775808" else ifx which==28 then "9223372036854775807" else "1");
   jo_key(o[..],"snapshot");jo_obj(o[..]);

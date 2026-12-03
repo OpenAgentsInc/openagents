@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/hash160.coax";
+#load "@coax/bitcoin/hash160.coax";
 #import "Basic";
 
 // Print a label and a 20-byte digest as lowercase hex.

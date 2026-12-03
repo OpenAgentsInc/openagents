@@ -1,6 +1,6 @@
 // Client response ownership and coherent explorer snapshots. No wallet actions.
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/bitcoin/explorer-request.coax";
+#load "@coax/json/json.coax";
+#load "@coax/bitcoin/explorer-request.coax";
 #authority;
 UX_CHAINS :: [6] string.["","main","test","testnet4","signet","regtest"];
 UxSnapshot :: struct { code: int; chain: int; height: int; hash: [64] u8; }

@@ -15,7 +15,7 @@
 // Not built: NIP-62's deletion of gift wraps (kind 1059) that p-tag the
 // pubkey, and the relay (protocols/nostr/relay/relay.coax) does not call this file yet.
 #load "store_core.coax";
-#load "../../../coax/lib/nostr/json.coax";
+#load "@coax/nostr/json.coax";
 #authority;
 
 // What a tombstone covers.

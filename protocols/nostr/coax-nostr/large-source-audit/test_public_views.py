@@ -193,7 +193,7 @@ class PublicViews(unittest.TestCase):
         finally:replace(original)
         self.assertEqual(self.audit(p,m,0)['return_dependency_mask'],1)
     def test_real_ecdh_entry_reaches_only_public_guard_obligations(self):
-        p=ROOT/'coax/lib/crypto/ecdh.coax';base=self.tool.audit(p,'ecdh_stage')
+        p=ROOT/'vendor/coax/coax/lib/crypto/ecdh.coax';base=self.tool.audit(p,'ecdh_stage')
         self.assertFalse(base['accepted']);self.assertEqual(base['error_name'],'unsupported')
         rows=[{'name':'secret','type':'[] u8','classification':'secret','view':{'element_type':'u8','extent':32,'access':'read'}},{'name':'peer','type':'[] u8','classification':'public','view':{'element_type':'u8','extent':32,'access':'read'}},{'name':'work','type':'[] EcdhScratch','classification':'public','view':{'element_type':'EcdhScratch','extent':1,'access':'write'}}]
         m={'schema':'coax.secret-large-classification-views.v3','entry':'ecdh_stage','sources':base['source_sha256'],'parameters':rows,'views_disjoint':True,'live_aligned_exclusive':True,'public_only':True,'compiler_sha256':self.tool.compiler_fingerprint,'audit_inputs':self.tool.inputs,'audit_artifact_sha256':metadata_sha(self.tool.artifact),'profile':'native-c-checked-library'}

@@ -80,11 +80,11 @@
 //   coax/web/tool.sh coder/tui/mcworker.coax
 
 #import "Basic";
-#load "../../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "../../../microcoder/keys.coax";
 #load "../../engine/mcworker-wire.coax";
 #load "../../engine/mcworker-queue.coax";
-#load "../../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 cxproc_wall_us :: ()->int #foreign #effects(all);
 
 cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);

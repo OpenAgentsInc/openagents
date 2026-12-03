@@ -25,11 +25,11 @@ Part I, Shared secrets, encodings and encryption.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ecdh.coax](../../../coax/lib/crypto/ecdh.coax) | `ecdh_stage(secret, peer, work)` | validates both keys, multiplies, writes the raw x to `work[0].staged` |
-| [ecdh_fast.coax](../../../coax/lib/crypto/ecdh_fast.coax) | `ef_add`, `ef_double`, `ef_inverse` | the 32-bit-limb field and group code the ladder runs on |
-| [ecdh_lifecycle.coax](../../../coax/lib/crypto/ecdh_lifecycle.coax) | `el_open` ... `el_close` | the state rules a host follows to own and wipe the scratch |
-| [nip44-key.coax](../../../coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH, then HKDF-extract, then wipes the scratch |
-| [nip44.coax](../../../coax/lib/nostr/nip44.coax) | `nip44_conversation_key_checked(shared_x, out)` | HKDF-extract with salt `nip44-v2` |
+| [ecdh.coax](../../../vendor/coax/coax/lib/crypto/ecdh.coax) | `ecdh_stage(secret, peer, work)` | validates both keys, multiplies, writes the raw x to `work[0].staged` |
+| [ecdh_fast.coax](../../../vendor/coax/coax/lib/crypto/ecdh_fast.coax) | `ef_add`, `ef_double`, `ef_inverse` | the 32-bit-limb field and group code the ladder runs on |
+| [ecdh_lifecycle.coax](../../../vendor/coax/coax/lib/crypto/ecdh_lifecycle.coax) | `el_open` ... `el_close` | the state rules a host follows to own and wipe the scratch |
+| [nip44-key.coax](../../../vendor/coax/coax/lib/nostr/nip44-key.coax) | `nip44_conversation_key_from_keys_checked` | ECDH, then HKDF-extract, then wipes the scratch |
+| [nip44.coax](../../../vendor/coax/coax/lib/nostr/nip44.coax) | `nip44_conversation_key_checked(shared_x, out)` | HKDF-extract with salt `nip44-v2` |
 
 `ecdh.coax`, `ecdh_lifecycle.coax` and `nip44-key.coax` are marked
 `#authority`: they decide what is admitted, so every mutation of them must
@@ -167,8 +167,8 @@ real messages.
 
 <!-- source: protocols/nostr/examples/ecdh.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -289,7 +289,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/ecdh.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/ecdh.coax
 ```
 
 The first six lines are the worked example: both sides reach the x of
@@ -343,7 +343,7 @@ the output with [protocols/nostr/fixtures/ecdh.out](../../../protocols/nostr/fix
 ### Wycheproof adapted to x-only keys
 
 Wycheproof's
-[ecdh_secp256k1_test.json](../../../coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json)
+[ecdh_secp256k1_test.json](../../../vendor/coax/coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json)
 has 752 cases, each a DER `SubjectPublicKeyInfo` public key, a private key
 and the expected raw shared x. An x-only API takes 32 bytes of x, so each
 case is adapted by taking the x out of the SEC1 point, when there is one:
@@ -524,8 +524,8 @@ PAIRS :: [6] u8.[2, 3, 3, 5, 4, 7];
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/ecdh.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/ecdh.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/ecdh.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/ecdh.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 222 checks, including the loaded files' own
@@ -536,7 +536,7 @@ the ECDH stage in the record below stands for the unchanged source.
 
 ### All the NIP-44 vectors
 
-[coax/tests/nostr/nip44_key_vectors.coax](../../../coax/tests/nostr/nip44_key_vectors.coax),
+[vendor/coax/coax/tests/nostr/nip44_key_vectors.coax](../../../vendor/coax/coax/tests/nostr/nip44_key_vectors.coax),
 generated from the pinned `nip44.vectors.json`, runs all 35 valid
 `get_conversation_key` rows and all 8 invalid rows through
 `nip44_conversation_key_from_keys_checked`, and checks that the scratch
@@ -544,7 +544,7 @@ reads zero afterwards. Each row costs about 20 million evaluation steps, so it r
 budget:
 
 ```shell
-coax/bin/coax test coax/tests/nostr/nip44_key_vectors.coax --library --steps 400000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/tests/nostr/nip44_key_vectors.coax --library --steps 400000000
 ```
 
 On 2026-11-01 it passed 238 of 238 checks. The record is
@@ -552,7 +552,7 @@ On 2026-11-01 it passed 238 of 238 checks. The record is
 
 ### Every Wycheproof case and libsecp256k1
 
-[ecdh_vectors.py](../../../coax/tests/nostr/ecdh_vectors.py) compiles the
+[ecdh_vectors.py](../../../vendor/coax/coax/tests/nostr/ecdh_vectors.py) compiles the
 public ECDH entry point to C and wasm, in checked and release builds, and
 runs 783 cases through each: the 35 NIP-44 rows, the 473 valid and 13
 uncompressed off-curve Wycheproof cases, 256 seeded random cases, four
@@ -590,11 +590,11 @@ production secrets.
 ## Sources
 
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), `get_conversation_key`, and its pinned
-  [nip44.vectors.json](../../../coax/tests/vectors/upstream/nip44/nip44.vectors.json).
+  [nip44.vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/nip44/nip44.vectors.json).
 - Wycheproof
-  [ecdh_secp256k1_test.json](../../../coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json),
-  pinned in [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [ecdh_secp256k1_test.json](../../../vendor/coax/coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json),
+  pinned in [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
   [UPSTREAM.json](../../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

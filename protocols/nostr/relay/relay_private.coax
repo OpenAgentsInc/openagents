@@ -50,9 +50,9 @@
 //
 // Current NIP-29 private and hidden group membership additionally gates
 // every stored, live and synchronization read through rp_group_visible.
-#load "../../../coax/lib/nostr/filter.coax";
-#load "../../../coax/lib/nostr/nip29.coax";
-#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "@coax/nostr/filter.coax";
+#load "@coax/nostr/nip29.coax";
+#load "@coax/nostr/nip34-event.coax";
 #load "group_read_policy.coax";
 #authority;
 

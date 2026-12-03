@@ -5,11 +5,11 @@
 // events were signed by an independent BIP-340 in Python
 // (coax/tests/nostr/channels_vectors.coax). Keys are the scalars 1 (Alice),
 // 2 (Bob) and 3 (the relay): TEST ONLY.
-#load "../../../coax/lib/nostr/nipcl.coax";
-#load "../../../coax/lib/nostr/nipcw.coax";
-#load "../../../coax/lib/nostr/nipdv.coax";
-#load "../../../coax/lib/nostr/nipwp.coax";
-#load "../../../coax/tests/nostr/channels_vectors.coax";
+#load "@coax/nostr/nipcl.coax";
+#load "@coax/nostr/nipcw.coax";
+#load "@coax/nostr/nipdv.coax";
+#load "@coax/nostr/nipwp.coax";
+#load "../../../vendor/coax/coax/tests/nostr/channels_vectors.coax";
 #import "Basic";
 
 T0 :: 1790000000;

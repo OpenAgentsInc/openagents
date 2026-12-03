@@ -1,7 +1,7 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/oneseed.coax";
-#load "../../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/oneseed.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

@@ -24,7 +24,7 @@
 //   coax/bin/coax test coder/tui/host_grants.coax --library
 //   coax/bin/coax mutate coder/tui/host_grants.coax --library
 #authority;
-#load "../../coax/lib/nostr/host/admit.coax";
+#load "@coax/nostr/host/admit.coax";
 
 HG_WAIT :: 600;             // a pairing request waits ten minutes (browser.coax HB_PAIRING_WAIT)
 HG_WAITING_MAX :: 8;        // at most eight wait (HB_PAIRING_MAX)

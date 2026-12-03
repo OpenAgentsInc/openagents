@@ -4,9 +4,9 @@
 // apply CHAIN STATE HEADERS_80_BYTES NOW_UNIX_SECONDS BLOCK...
 // tool.sh: run-steps 250000000
 #run_steps 250000000;
-#load "../../../../coax/lib/bitcoin/lightchain.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/fs.coax";
+#load "@coax/bitcoin/lightchain.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
 #import "Basic";
 
 LC_TOOL_HEADERS :: 4096; LC_TOOL_TABLE :: 8388608; LC_TOOL_BATCH :: 8388608;

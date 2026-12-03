@@ -69,7 +69,7 @@ source-derived protobuf fixture. It scans wire data, skips supported unknown
 fields and declines groups, duplicate kind fields, malformed lengths and
 oversized inputs. It deliberately accepts a kind-only projection and does not
 validate the full Event, signed JSON or authentication. Coax now has initial structs and byte views, which this proof uses directly.
-[`#import_proto`](../../../coax/proto.md) now imports all five descriptor profiles
+[`#import_proto`](../../../vendor/coax/coax/proto.md) now imports all five descriptor profiles
 into typed Coax wire views, presence/oneof accessors, repeated iterators and
 bounded caller-buffer codecs. `coax/tests/proto_import.py` exercises the real
 Event fixture, external types, unknown preservation, strict duplicate policy and

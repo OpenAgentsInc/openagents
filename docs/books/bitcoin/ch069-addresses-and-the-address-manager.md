@@ -56,7 +56,7 @@ asks DNS seeds.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [addrman.coax](../../../coax/lib/bitcoin/addrman.coax) | `am_group`, `am_routable`, `am_network` | `CNetAddr` classification and `NetGroupManager::GetGroup` |
+| [addrman.coax](../../../vendor/coax/coax/lib/bitcoin/addrman.coax) | `am_group`, `am_routable`, `am_network` | `CNetAddr` classification and `NetGroupManager::GetGroup` |
 | | `am_tried_bucket`, `am_new_bucket`, `am_position` | bucket and slot of an address |
 | | `am_rng`, `am_randrange`, `am_randbits` | `FastRandomContext` (ChaCha20) |
 | | `am_init`, `am_add`, `am_good`, `am_attempt`, `am_connected`, `am_set_services` | `AddrMan`'s updates |
@@ -67,9 +67,9 @@ asks DNS seeds.
 | | `am_wire_write_vartime`, `am_from_wire` | `addr` and `addrv2` entries |
 | | `am_process_addrs`, `am_relay_targets` | `ProcessAddrs` and `RelayAddress` |
 | | `am_getaddr_reply`, `am_seed_plan` | the `getaddr` answer and DNS seed timing |
-| [p2p.coax](../../../coax/lib/bitcoin/p2p.coax) | `p2p_addr_read_vartime` | the `addr` and `addrv2` messages (chapter 65) |
-| [handshake.coax](../../../coax/lib/bitcoin/handshake.coax) | `hs_has_desirable` | the service flags a node wants (chapter 68) |
-| [siphash.coax](../../../coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
+| [p2p.coax](../../../vendor/coax/coax/lib/bitcoin/p2p.coax) | `p2p_addr_read_vartime` | the `addr` and `addrv2` messages (chapter 65) |
+| [handshake.coax](../../../vendor/coax/coax/lib/bitcoin/handshake.coax) | `hs_has_desirable` | the service flags a node wants (chapter 68) |
+| [siphash.coax](../../../vendor/coax/coax/lib/crypto/siphash.coax) | `siphash24` | SipHash-2-4 (chapter 10) |
 
 Everything here is pure. The caller passes the time, the memory for the
 tables, and the bytes of files and messages. Nothing opens a socket,
@@ -79,7 +79,7 @@ which runs in constant time.
 
 The limits come from Core's sources:
 
-<!-- source: coax/lib/bitcoin/addrman.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax constants -->
 ```jai
 AM_TRIED_BUCKETS :: 256;          // ADDRMAN_TRIED_BUCKET_COUNT (1 << 8)
 AM_NEW_BUCKETS :: 1024;           // ADDRMAN_NEW_BUCKET_COUNT (1 << 10)
@@ -116,7 +116,7 @@ Core keeps a `CNetAddr` as a network and its bytes: 4 for IPv4, 16 for
 IPv6 and CJDNS, 32 for Tor v3 and I2P. A `CService` adds a port. Here
 both are one struct, with port 0 for a source address.
 
-<!-- source: coax/lib/bitcoin/addrman.coax networks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax networks -->
 ```jai
 // Core's enum Network, which GetGroup writes as a group's first byte. BIP-155
 // numbers the same networks differently on the wire.
@@ -137,7 +137,7 @@ network ID and the address's own length, which is the only way to send
 a Tor v3, I2P or CJDNS address. Reading the 16-byte form undoes the
 mapping; a Tor v2 address, no longer valid, becomes `::`:
 
-<!-- source: coax/lib/bitcoin/addrman.coax legacy -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax legacy -->
 ```jai
 // SetLegacyIPv6: the 16-byte form of addr v1 and of old peers.dat files.
 // IPv4 travels mapped into IPv6; a Tor v2 address is no longer valid and
@@ -178,7 +178,7 @@ those leading bits, with its network first. Addresses that tunnel IPv4
 addresses are hashes of keys, which anyone can make, so their group is
 only 4 bits: they all fall into 16 groups.
 
-<!-- source: coax/lib/bitcoin/addrman.coax group -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax group -->
 ```jai
 // GetAddrBytes: the 16-byte v1 form where one exists, else the raw bytes.
 am_addr_bytes :: (a: AmAddr, out: [] u8) -> [] u8 #effects(all) {
@@ -261,7 +261,7 @@ The bucket comes from SHA-256d keyed with a 256-bit secret, `nKey`, that
 each node draws once and keeps in `peers.dat`. Core's `GetCheapHash`
 takes the first 8 bytes of the digest:
 
-<!-- source: coax/lib/bitcoin/addrman.coax buckets -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax buckets -->
 ```jai
 // GetCheapHash: the first 8 bytes of SHA-256d, little-endian. Core's
 // HashWriter writes a vector with its CompactSize length first.
@@ -343,7 +343,7 @@ draws as many bits as `n - 1` needs and tries again when the draw is too
 large. Core's tests use seed 0 and the key 1 (one byte 1, then zeros);
 so does this chapter, so a run is the same every time.
 
-<!-- source: coax/lib/bitcoin/addrman.coax rng -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax rng -->
 ```jai
 // FastRandomContext: ChaCha20 with the seed as key, nonce 0, blocks from
 // counter 0, read 8 bytes at a time; RandomMixin keeps leftover bits for
@@ -398,7 +398,7 @@ services it claims, `nTime` (the last time anyone said it was online),
 the last try and the last success, and how many attempts failed since.
 Two rules use this:
 
-<!-- source: coax/lib/bitcoin/addrman.coax entry -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax entry -->
 ```jai
 // AddrInfo: an address with what the node learned about it. time is the
 // address's nTime, the last time someone said it was online.
@@ -440,7 +440,7 @@ The address manager itself is the two tables, the entries, a random
 order of the entries (for `GetAddr` and serialization), and per-network
 counts. The caller owns all the memory:
 
-<!-- source: coax/lib/bitcoin/addrman.coax state -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax state -->
 ```jai
 // The address manager. The caller owns the memory: new_t holds 1,024 x 64
 // slots, tried_t 256 x 64, info the entries, random as many positions, and
@@ -478,7 +478,7 @@ picks. An address announced by someone else is made 2 hours older (the
 time penalty) so that relayed addresses rank below ones a peer announced
 for itself.
 
-<!-- source: coax/lib/bitcoin/addrman.coax add -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax add -->
 ```jai
 // One address in an addr message, or from a DNS seed.
 AmRecord :: struct { addr: AmAddr; services: u64; time: int; }
@@ -574,7 +574,7 @@ bucket. With a newer time each time, it reaches the limit of 8.
 leaves all its new buckets and goes to its tried slot. If another entry
 holds that slot, the old one goes back to the new table.
 
-<!-- source: coax/lib/bitcoin/addrman.coax maketried -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax maketried -->
 ```jai
 // MakeTried: take an entry out of every new bucket and put it in its tried
 // slot. An entry already there goes back to the new table, to the slot its
@@ -621,7 +621,7 @@ doesn't move a colliding entry. It records it in a set of at most 10
 collisions, and the node tests the entry in the way: chapter 70's feeler
 connections do this.
 
-<!-- source: coax/lib/bitcoin/addrman.coax good -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax good -->
 ```jai
 // Good_: a connection to this address finished its handshake. It moves
 // to its tried slot, unless that slot is taken and test_before_evict is
@@ -699,7 +699,7 @@ the times a node shares don't reveal its current connections.
 
 `ResolveCollisions` decides each waiting collision:
 
-<!-- source: coax/lib/bitcoin/addrman.coax collisions -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax collisions -->
 ```jai
 // ResolveCollisions_: for each waiting entry, by id: keep the tried entry
 // if it succeeded in the last 4 hours; replace it if a try in the last 4
@@ -776,7 +776,7 @@ replaces it. Then 19 collides with 36, nobody tests 36 for 4 hours, and
 
 `Select` picks an address to connect to:
 
-<!-- source: coax/lib/bitcoin/addrman.coax select -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax select -->
 ```jai
 // Select_: an address to connect to, or -1. Tried or new with even odds
 // (unless one is empty or new_only), then a random bucket and a random
@@ -877,7 +877,7 @@ of the table's entries.
 `GetAddr` returns up to a maximum number of addresses and at most a
 percentage of the table, in random order, leaving out terrible ones:
 
-<!-- source: coax/lib/bitcoin/addrman.coax getaddr -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax getaddr -->
 ```jai
 // GetAddr_: up to max addresses (0: no limit), at most pct percent of the
 // table (0: no limit), in random order, of class net (-1: any), leaving
@@ -930,7 +930,7 @@ file and we can read Core's:
 Core walks a hash map for the entries, so its order isn't specified; we
 write them in the random order.
 
-<!-- source: coax/lib/bitcoin/addrman.coax write -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax write -->
 ```jai
 // peers.dat as Core writes it: the network's magic, AddrMan::Serialize in
 // format 4 (V4_MULTIPORT, lowest compatible 4), and SHA-256d of both. The
@@ -1003,7 +1003,7 @@ bucket its own source picks instead. A tried entry whose slot is taken
 is lost, and a new entry left in no bucket is deleted. Finally
 `CheckAddrman` must pass.
 
-<!-- source: coax/lib/bitcoin/addrman.coax read -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax read -->
 ```jai
 // AddrManImpl::Unserialize behind DeserializeDB's magic and checksum, into
 // a manager fresh from am_init. Formats 0 to 4 read; each entry is in the
@@ -1155,7 +1155,7 @@ Each entry of an `addr` or `addrv2` message (chapter 65) becomes a
 record. A peer that didn't send `sendaddrv2` in the handshake only gets
 addresses the 16-byte form can carry:
 
-<!-- source: coax/lib/bitcoin/addrman.coax wire -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax wire -->
 ```jai
 // IsAddrCompatible: a peer that didn't send sendaddrv2 only gets
 // addresses the 16-byte v1 form can carry.
@@ -1189,7 +1189,7 @@ am_wire_write_vartime :: (records: [] AmRecord, v2: bool, out: [] u8) -> int #ef
 
 `ProcessAddrs` decides what happens to the records:
 
-<!-- source: coax/lib/bitcoin/addrman.coax relay -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax relay -->
 ```jai
 // What a node keeps per peer for address relay (net_processing.cpp Peer).
 AmPeer :: struct { tokens: f64 = 1.0; stamp: int; getaddr_recvd: bool; }
@@ -1329,7 +1329,7 @@ which networks the node reaches.
 
 ## Answering getaddr
 
-<!-- source: coax/lib/bitcoin/addrman.coax reply -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax reply -->
 ```jai
 // The getaddr answer, one per inbound connection and none to outbound
 // ones (a fingerprinting defence). Every requester on the same local
@@ -1375,7 +1375,7 @@ A new node knows no addresses. It asks DNS seeds: hostnames run by
 people Core trusts to return the addresses of working nodes. When it
 already has addresses, it waits to see whether they work first.
 
-<!-- source: coax/lib/bitcoin/addrman.coax seeds -->
+<!-- source: vendor/coax/coax/lib/bitcoin/addrman.coax seeds -->
 ```jai
 // ThreadDNSAddressSeed's first decision. With no known address (or
 // -forcednsseed) every seed is asked at once. Otherwise the node first
@@ -1412,8 +1412,8 @@ transcript in this chapter:
 
 <!-- source: protocols/bitcoin/examples/addrman.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/addrman.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/addrman.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 NOW :: 1700000000;
@@ -1843,7 +1843,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/addrman.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/addrman.coax
 ```
 
 Its output, 82 lines, is
@@ -1931,7 +1931,7 @@ networks asked for; and the `getaddr` cache lives 21 to 27 hours:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/addrman.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/addrman.coax
 ```
 
 `coax test` runs 293 checks, including the loaded files' own checks, in
@@ -1958,7 +1958,7 @@ network through chapter 65's reader, `ProcessAddrs`, `RelayAddress`, the
 `getaddr` answer and the DNS seed plan.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/addrman.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/addrman.coax
 ```
 
 `coax test` runs 286 checks, including those of the files it loads, in
@@ -1967,7 +1967,7 @@ order).
 
 ### Bitcoin Core's code
 
-[addrman.py](../../../coax/tests/bitcoin/addrman.py) computes every line
+[addrman.py](../../../vendor/coax/coax/tests/bitcoin/addrman.py) computes every line
 the example prints. It transliterates `AddrManImpl` from the pinned
 `addrman.cpp` and `addrman_impl.h`, `GetGroup` from `netgroup.cpp`,
 `FastRandomContext` from `random.h` with the pinned `chacha20.py`, and
@@ -1976,7 +1976,7 @@ the example prints. It transliterates `AddrManImpl` from the pinned
 pinned sources, and compares its transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/addrman.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/addrman.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 82 lines agree, and the example's output in native
@@ -2025,10 +2025,10 @@ debug and release builds equals them. Wasm was not run.
 - Bitcoin Core at revision `ddea9196`: `addrman.h`, `addrman_impl.h`,
   `addrman.cpp`, `netgroup.h`, `netgroup.cpp`, `random.h` and
   `test/addrman_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/addrman.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/addrman.cpp)
   by this chapter; `net_processing.cpp` (`ProcessAddrs`,
   `RelayAddress`, the `getaddr` handler), `net.cpp` (`GetAddresses`'
   cache, `ThreadDNSAddressSeed`), `netaddress.h`, `netaddress.cpp`,
   `protocol.h` and `test_framework/crypto/chacha20.py`, pinned there by
   earlier chapters.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

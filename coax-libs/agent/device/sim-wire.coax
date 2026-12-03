@@ -11,7 +11,7 @@
 //   if sw_read(line, m[..], why[..]) { op := sw_str(m[..], SW_F_OP); x := sw_num(m[..], SW_F_X); }
 //   sw_clear(m[..]); sw_set_int(m[..], SW_F_ID, 2); sw_set_bool(m[..], SW_F_OK, true);
 //   out: [SW_LINE] u8; n := sw_write(m[..], out[..]);      // -1 when out is too small
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "sim-devices.coax";
 
 SW_LINE :: 262144;        // the longest line either side writes or reads

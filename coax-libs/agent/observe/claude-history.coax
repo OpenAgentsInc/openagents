@@ -2,8 +2,8 @@
 // Own the source text until rendering ends. IDs and records borrow its bytes;
 // escaped metadata is decoded into the graph's own pool. No foreign system or
 // thinking block is rendered. Coder's filesystem/CLI adapter is separate.
-#load "../../../coax/lib/claude/fields.coax";
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/claude/fields.coax";
+#load "@coax/json/json.coax";
 
 CSR_SCHEMA :: "coder.session-reader.v1";
 CSR_FILE_MAX :: 33554432;

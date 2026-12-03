@@ -1,7 +1,7 @@
 // Working-tree effects alongside the shared mirror reader. No shell, no hooks,
 // no optional network lookup, no unbounded output or credential prompting.
 #load "repo.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 wt_git :: (root:string,args:[]string,out:[]u8)->ProcRun #effects(all) {
  argv:[64]string;fixed:=[19]string.["git","--no-pager","--literal-pathspecs","-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","core.quotePath=true","-c","credential.interactive=false","-c","protocol.ext.allow=never","-c","core.sshCommand=ssh -oBatchMode=yes","-C",root,"-c","diff.external="];
  n:=0;for a:fixed {argv[n]=a;n+=1;}for a:args {if n>=64 {return ProcRun.{started= -1};}argv[n]=a;n+=1;}

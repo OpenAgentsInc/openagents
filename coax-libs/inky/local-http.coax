@@ -7,8 +7,8 @@
 //
 // Checks: coax/bin/coax test coax-libs/inky/local-http.coax --library
 
-#load "../../coax/lib/net/socket_foreign.coax";
-#load "../../coax/lib/gateway/psionic.coax";
+#load "@coax/net/socket_foreign.coax";
+#load "@coax/gateway/psionic.coax";
 
 IK_LHTTP_MAX_BODY :: 900000;     // stay comfortably below CXSOCK_MAX_OUT (1 MiB)
 IK_LHTTP_CONNECT_MS :: 3000;

@@ -10,10 +10,10 @@
 //   - Exports and self-verifies canonical Harbor ATIF-v1.8 trajectories via coax/lib/nostr/atif/.
 //
 //   coax/bin/coax test coax-libs/tbench/agent.coax --library
-#load "../../coax/lib/net/http.coax";
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/nostr/atif/log.coax";
+#load "@coax/net/http.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/nostr/atif/log.coax";
 #load "../microcoder/executor-guard.coax";
 #load "wire.coax";
 

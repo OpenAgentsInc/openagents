@@ -52,7 +52,7 @@ rules that drop an extra outbound peer.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [connman.coax](../../../coax/lib/bitcoin/connman.coax) | `cn_limits` | the slots for `-maxconnections` |
+| [connman.coax](../../../vendor/coax/coax/lib/bitcoin/connman.coax) | `cn_limits` | the slots for `-maxconnections` |
 | | `cn_exp_delay`, `cn_ln` | `rand_exp_duration` |
 | | `cn_bad_port` | `IsBadPort` |
 | | `cn_start`, `cn_choose`, `cn_pick`, `cn_step`, `cn_result`, `cn_disconnect` | `ThreadOpenConnections` |
@@ -61,8 +61,8 @@ rules that drop an extra outbound peer.
 | | `cn_protect_by_ratio`, `cn_select_to_evict` | `ProtectEvictionCandidatesByRatio` and `SelectNodeToEvict` |
 | | `cn_accept` | `CreateNodeFromAcceptedSocket`'s decision |
 | | `cn_random_candidates` | Core's test candidates |
-| [addrman.coax](../../../coax/lib/bitcoin/addrman.coax) | `am_select`, `am_attempt`, `am_good`, `am_group` | the address manager (chapter 69) |
-| [handshake.coax](../../../coax/lib/bitcoin/handshake.coax) | `hs_has_desirable` | the services a node wants (chapter 68) |
+| [addrman.coax](../../../vendor/coax/coax/lib/bitcoin/addrman.coax) | `am_select`, `am_attempt`, `am_good`, `am_group` | the address manager (chapter 69) |
+| [handshake.coax](../../../vendor/coax/coax/lib/bitcoin/handshake.coax) | `hs_has_desirable` | the services a node wants (chapter 68) |
 
 Everything here is pure and event-driven. The caller says what time it
 is and whether a connection succeeded; the procedures say what Core would
@@ -73,7 +73,7 @@ do next. Nothing opens a socket. Peers here are simulated.
 `CConnman::Init` divides `-maxconnections` (default 200 at this
 revision) into slots:
 
-<!-- source: coax/lib/bitcoin/connman.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax limits -->
 ```jai
 // The slots for -maxconnections=max (CConnman::Init): 8 full-relay and 2
 // block-relay-only outbound connections as far as max allows, 1 feeler
@@ -107,7 +107,7 @@ predict it. `rand_exp_duration` takes the top 53 bits of a 64-bit draw as
 `x` in [0, 1) and returns `-ln(1 - x)` times the mean. Coax has no
 logarithm in its library, so this chapter writes one:
 
-<!-- source: coax/lib/bitcoin/connman.coax timers -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax timers -->
 ```jai
 // The natural logarithm of y > 0: y = m * 2^e with m near 1, then
 // ln m = 2 atanh((m - 1) / (m + 1)) by its series. Doubling and halving
@@ -151,7 +151,7 @@ else's mail or SSH server, and turn the network into a port scanner.
 Core avoids ports that browsers block and services that answer stray
 connections:
 
-<!-- source: coax/lib/bitcoin/connman.coax badport -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax badport -->
 ```jai
 // IsBadPort (netbase.cpp): ports browsers block and services that answer
 // a stray connection, such as 22 (SSH), 6667 (IRC) and 10080 (Amanda).
@@ -180,7 +180,7 @@ block-relay-only peers Core saves to `anchors.dat` at shutdown and tries
 first at the next start, so that a restart doesn't hand an attacker a
 fresh chance to take every slot:
 
-<!-- source: coax/lib/bitcoin/connman.coax node -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax node -->
 ```jai
 // An outbound peer: its id (Core's NodeId, in connection order), its kind
 // (HS_OUTBOUND, HS_BLOCK_RELAY), when it connected, when it last gave us
@@ -250,7 +250,7 @@ cn_connected_to :: (node: [] CnNode, a: AmAddr) -> bool #effects(all) {
 
 Every half second, `ThreadOpenConnections` decides what to open next:
 
-<!-- source: coax/lib/bitcoin/connman.coax choose -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax choose -->
 ```jai
 // Which connection to open next, checked every half second. Anchors come
 // first, then the 8 full-relay and 2 block-relay-only slots. With those
@@ -288,7 +288,7 @@ may show a better one. The stale peer is dropped later, by
 
 Then the address loop:
 
-<!-- source: coax/lib/bitcoin/connman.coax pick -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax pick -->
 ```jai
 // The address loop. Anchors are taken first while asked for. Then up to
 // 100 draws from the address manager: a feeler tests a tried collision
@@ -347,7 +347,7 @@ for the full-relay slots.
 
 ## One step
 
-<!-- source: coax/lib/bitcoin/connman.coax step -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax step -->
 ```jai
 // One pass of ThreadOpenConnections: choose, resolve test-before-evict
 // collisions, pick an address. A feeler first sleeps a random part of a
@@ -437,7 +437,7 @@ the feelers have moved addresses into the tried table:
 Every 45 seconds, `CheckForStaleTipAndEvictPeers` calls
 `EvictExtraOutboundPeers`:
 
-<!-- source: coax/lib/bitcoin/connman.coax extra -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax extra -->
 ```jai
 // EvictExtraOutboundPeers, every 45 seconds. With a block-relay-only peer
 // too many, take the two youngest (highest ids, in connection order): the
@@ -503,7 +503,7 @@ rules protect peers by qualities that are expensive to fake in bulk: a
 distinct network group, low latency, recent useful transactions and
 blocks, and a long uptime. Each candidate carries what eviction knows:
 
-<!-- source: coax/lib/bitcoin/connman.coax candidate -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax candidate -->
 ```jai
 // NodeEvictionCandidate: what eviction knows of an inbound peer. Times
 // are seconds (ping in microseconds); group is the keyed netgroup; net is
@@ -529,7 +529,7 @@ pick addresses whose groups sort last and get protected.
 
 Each rule sorts the candidates and protects the last few of an order:
 
-<!-- source: coax/lib/bitcoin/connman.coax order -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax order -->
 ```jai
 // Eviction's orders, each "a sorts before b". The peers at the end of an
 // order are the ones it protects.
@@ -588,7 +588,7 @@ cn_sort :: (c: [] CnCand, code: int, local: bool, net: int) #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/connman.coax erase -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax erase -->
 ```jai
 // EraseLastKElements: sort, then protect (remove from the candidates) the
 // last k that match: everyone (CN_ALL), non-relaying peers with the
@@ -614,7 +614,7 @@ After the fixed protections, half of the rest are protected: up to a
 quarter for peers on networks that connect slowly, so they don't lose
 every comparison on uptime, and the rest by uptime:
 
-<!-- source: coax/lib/bitcoin/connman.coax ratio -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax ratio -->
 ```jai
 // ProtectEvictionCandidatesByRatio: half of what is left. Up to a quarter
 // goes to peers on networks that are slow to connect from, so they don't
@@ -674,7 +674,7 @@ each round gives each network an equal share of what is left.
 
 Then the choice:
 
-<!-- source: coax/lib/bitcoin/connman.coax select -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax select -->
 ```jai
 // SelectNodeToEvict: the inbound peer to drop for a new one, or -1. The
 // candidates are rearranged. Noban and outbound peers are never chosen;
@@ -743,7 +743,7 @@ an attacker fills the inbound slots
 
 Before eviction, Core checks bans and discouragement (chapter 71):
 
-<!-- source: coax/lib/bitcoin/connman.coax accept -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax accept -->
 ```jai
 // CreateNodeFromAcceptedSocket's decision on a new inbound connection.
 // A banned address is dropped and a discouraged one too when at most one
@@ -775,7 +775,7 @@ accepting an inbound connection
 
 Core's tests draw random candidates the same way:
 
-<!-- source: coax/lib/bitcoin/connman.coax random -->
+<!-- source: vendor/coax/coax/lib/bitcoin/connman.coax random -->
 ```jai
 // GetRandomNodeEvictionCandidates (test/util/net.cpp): ids 0 to n - 1,
 // every other field drawn from rng in Core's order.
@@ -799,7 +799,7 @@ transcript in this chapter:
 
 <!-- source: protocols/bitcoin/examples/connman.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/connman.coax";
+#load "@coax/bitcoin/connman.coax";
 #import "Basic";
 
 NOW :: 1700000000;
@@ -1029,7 +1029,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/connman.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/connman.coax
 ```
 
 Its output, 67 lines, is
@@ -1086,7 +1086,7 @@ banned address gets in only with noban:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/connman.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/connman.coax
 ```
 
 `coax test` runs 300 checks, including the loaded files' own checks, in
@@ -1110,7 +1110,7 @@ prefer-evict, accepting inbound peers, the keyed netgroup,
 anchor, takes a feeler and an extra block-relay-only peer, and drops it.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/connman.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/connman.coax
 ```
 
 `coax test` runs 296 checks, including those of the files it loads, in
@@ -1119,7 +1119,7 @@ order).
 
 ### Bitcoin Core's code
 
-[connman.py](../../../coax/tests/bitcoin/connman.py) computes every line
+[connman.py](../../../vendor/coax/coax/tests/bitcoin/connman.py) computes every line
 the example prints. It transliterates `SelectNodeToEvict` and
 `ProtectEvictionCandidatesByRatio` from the pinned `node/eviction.cpp`,
 the connection choice and address loop of `ThreadOpenConnections` from
@@ -1131,7 +1131,7 @@ It reads the constants and the bad ports from the pinned sources, and
 compares its transcript with the fixture:
 
 ```shell
-python3 -I coax/tests/bitcoin/connman.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/connman.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 67 lines agree, and the example's output in native
@@ -1174,9 +1174,9 @@ debug and release builds equals them. Wasm was not run.
 - Bitcoin Core at revision `ddea9196`: `node/eviction.cpp`,
   `node/eviction.h`, `netbase.cpp`, `random.cpp`, `test/util/net.cpp`
   and `test/net_peer_eviction_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/eviction.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/eviction.cpp)
   by this chapter; `net.cpp` (`ThreadOpenConnections`,
   `CreateNodeFromAcceptedSocket`), `net.h`, `net_processing.cpp`
   (`EvictExtraOutboundPeers`), `random.h`, `addrman.cpp` and
   `netgroup.cpp`, pinned there by earlier chapters.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

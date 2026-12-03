@@ -1,12 +1,12 @@
 // Real owner-only Unix socket, isolated files and the ordinary resident CLI.
 // No owner credentials, Keychain, browser, provider login or agent turn.
-// TMPDIR=/tmp coax/web/tool.sh coder/tui/local-provider-smoke.coax
+// TMPDIR=/tmp vendor/coax/coax/web/tool.sh coder/tui/local-provider-smoke.coax
 // The short temporary root fits the macOS Unix socket path limit.
 #load "host-smoke-driver.coax";
 #load "../../../coax-libs/agent/environment/local-request.coax";
 tool_main :: ()->int #export_c #effects(all) {
  s:[1]Sm;rp:[1]Rp;cwd:[1024]u8;repo:=fs_cwd(cwd[..]);s[0].nrepo=sm_cat(s[0].repo[..],0,repo);
- s[0].ncoder=sm_cat(s[0].coder[..],0,repo);s[0].ncoder=sm_cat(s[0].coder[..],s[0].ncoder,"/coax/web/tool.sh");
+ s[0].ncoder=sm_cat(s[0].coder[..],0,repo);s[0].ncoder=sm_cat(s[0].coder[..],s[0].ncoder,"/vendor/coax/coax/web/tool.sh");
  s[0].nhost_src=sm_cat(s[0].host_src[..],0,repo);s[0].nhost_src=sm_cat(s[0].host_src[..],s[0].nhost_src,"/apps/daemon/host.coax");
  t:[1024]u8;tmp:=fs_temp("oa-local-provider.",t[..]);if tmp.count==0 {return 2;}s[0].ntmp=sm_cat(s[0].tmp[..],0,tmp);s[0].nhome=sm_cat(s[0].home[..],0,tmp);
  defer {cleanup:=[3]string.["rm","-rf",tmp];sm_exec(s[..],rp[..],cleanup[..],10000);}

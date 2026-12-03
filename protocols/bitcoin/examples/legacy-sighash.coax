@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/script.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, and the view the signature hash

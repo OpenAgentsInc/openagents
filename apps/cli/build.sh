@@ -11,21 +11,21 @@
 # 0: none) under what it is made from: the compiler's bytes, every file main.coax loads, the
 # native C, and the C compiler with its flags. A fresh tree with the same CLI sources (each
 # release builds in one) takes it in a second instead of compiling it again (#13154).
-# Links sockets and TLS for the relay client (coax/platform/tls-env.sh:
+# Links sockets and TLS for the relay client (vendor/coax/coax/platform/tls-env.sh:
 # Network.framework on macOS; on Linux the system's OpenSSL 3, else OpenSSL from Nix).
 # The dictation host links the shared dictation controller
 # (apps/shared/dictation.coax, its own C unit) and Psionic's resident Parakeet
-# (psionic/platform/parakeet-build.sh: Metal on macOS; on Linux CUDA, whose
+# (vendor/psionic/psionic/platform/parakeet-build.sh: Metal on macOS; on Linux CUDA, whose
 # driver and NVRTC it opens at run time, or the CPU), plus
 # CoreAudio and AVFoundation on macOS. It is its own program because the
 # engine's generated C and the CLI's signing code export the same names.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"; p="$repo/coax/platform"
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"; p="$repo/vendor/coax/coax/platform"
 only_cli=false; [[ "${1:-}" != --cli ]] || only_cli=true
 emit_c=false; [[ "${1:-}" != --emit-c ]] || emit_c=true
 link_c=false; [[ "${1:-}" != --link-c ]] || link_c=true
-coax="${COAX:-$repo/coax/bin/coax}"
-[[ -x "$coax" ]] || { echo "build the compiler first: coax/build.sh" >&2; exit 2; }
+coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
+[[ -x "$coax" ]] || { echo "build the compiler first: vendor/coax/coax/build.sh" >&2; exit 2; }
 if [[ "$(uname -s)" == Darwin ]]; then
   cc=(/usr/bin/clang -D_DARWIN_C_SOURCE); libs=(-framework Security -framework CoreFoundation)
   dlibs=(-framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework Metal -framework Foundation); dmac=("$here/dictate-mac.m" -fobjc-arc)
@@ -35,7 +35,7 @@ cli_units=("$here/cli-native.c" "$p/tool-native.c" "$p/process-native.c" "$p/sto
 # Emit on a build host; link those portable C sources with the local platform SDK.
 if $emit_c; then
   mkdir -p "$here/build/generated"
-  "$coax" c "$repo/coax/lib/crypto/entropy.coax" --library --header "$here/build/generated/entropy-policy.h" > "$here/build/generated/entropy.c"
+  "$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$here/build/generated/entropy-policy.h" > "$here/build/generated/entropy.c"
   (cd "$repo" && "$coax" c apps/cli/main.coax --library) > "$here/build/generated/openagents.c"
   exit 0
 fi
@@ -48,7 +48,7 @@ fi
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 if $only_cli; then
   cache="${COAX_TOOL_CACHE:-$HOME/.cache/coax-tools}"; key=""
-  if [[ "$cache" != 0 ]] && loads="$(cd "$repo" && { COAX="$coax" coax/web/tool.sh wasm-size sources apps/cli/main.coax && COAX="$coax" coax/web/tool.sh wasm-size sources coax/lib/crypto/entropy.coax; })" && [[ -n "$loads" ]]; then
+  if [[ "$cache" != 0 ]] && loads="$(cd "$repo" && { COAX="$coax" vendor/coax/coax/web/tool.sh wasm-size sources apps/cli/main.coax && COAX="$coax" vendor/coax/coax/web/tool.sh wasm-size sources vendor/coax/coax/lib/crypto/entropy.coax; })" && [[ -n "$loads" ]]; then
     # shellcheck disable=SC2086
     key="$({ echo openagents-cli-1; shasum -a 256 < "$coax"; (cd "$repo" && shasum -a 256 $loads) || echo unreadable "$RANDOM$RANDOM"
              shasum -a 256 "$here/cli-native.c" "$p"/*.c "$p"/*.h "$p"/*.inc "$p/tls-env.sh" | sed "s|  $repo/|  |"
@@ -58,7 +58,7 @@ if $only_cli; then
   if [[ -n "$key" && -x "$cache/cli-$key" ]] && cp "$cache/cli-$key" "$work/openagents" 2> /dev/null; then
     touch "$cache/cli-$key" 2> /dev/null || true
   else
-    "$coax" c "$repo/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
+    "$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
     # By its path in the repository, so the kept CLI's messages name no one checkout.
     (cd "$repo" && "$coax" c apps/cli/main.coax --library) > "$work/openagents.c"   # main.coax declares its #run_steps
     # shellcheck disable=SC2086
@@ -71,21 +71,21 @@ if $only_cli; then
   echo "$here/build/openagents"
   exit 0
 fi
-"$coax" c "$repo/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
+"$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
 "$coax" c "$here/main.coax" --library > "$work/openagents.c"   # main.coax declares its #run_steps
 "$coax" c "$here/dictate-host.coax" --library > "$work/dictate-host.c"
 "$coax" c "$repo/coax-libs/dictation/dictation.coax" --library --header "$work/dictation.h" > "$work/dictation.c"
-COAX="$coax" COAX_CC="${cc[0]}" "$repo/psionic/platform/parakeet-build.sh" "$repo/psionic/build/parakeet" "$repo" > /dev/null
+COAX="$coax" COAX_CC="${cc[0]}" "$repo/vendor/psionic/psionic/platform/parakeet-build.sh" "$repo/vendor/psionic/psionic/build/parakeet" "$repo" > /dev/null
 mkdir -p "$here/build"
 # shellcheck disable=SC2086
 "${cc[@]}" -std=c11 -O2 $CXTLS_CFLAGS -I"$work" -I"$p" -o "$work/openagents" "$work/openagents.c" "${cli_units[@]}" "$work/entropy.c" "${libs[@]}" $CXTLS_LIBS -lm
-"${cc[@]}" -std=c11 -O2 -I"$work" -I"$p" -I"$repo/psionic/platform" -o "$work/openagents-dictate" "$work/dictate-host.c" \
+"${cc[@]}" -std=c11 -O2 -I"$work" -I"$p" -I"$repo/vendor/psionic/psionic/platform" -o "$work/openagents-dictate" "$work/dictate-host.c" \
   "$here/cli-native.c" "$here/dictate-native.c" "$work/dictation.c" ${dmac[@]+"${dmac[@]}"} \
   "$p/tool-native.c" "$p/process-native.c" "$p/store-file-native.c" "$p/entropy-native.c" "$p/entropy-foreign.c" "$work/entropy.c" \
-  "$repo/psionic/build/parakeet/libpsionic-parakeet.a" "${libs[@]}" ${dlibs[@]+"${dlibs[@]}"} -lpthread -lm
+  "$repo/vendor/psionic/psionic/build/parakeet/libpsionic-parakeet.a" "${libs[@]}" ${dlibs[@]+"${dlibs[@]}"} -lpthread -lm
 mv -f "$work/openagents" "$here/build/openagents"
 mv -f "$work/openagents-dictate" "$here/build/openagents-dictate"
 if [[ "$(uname -s)" == Linux ]]; then
-  (cd "$repo" && COAX="$coax" coax/web/tool.sh apps/cli/dictate-stream-build.coax) > /dev/null
+  (cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh apps/cli/dictate-stream-build.coax) > /dev/null
 fi
 echo "$here/build/openagents"

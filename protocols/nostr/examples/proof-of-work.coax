@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip13.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip13.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

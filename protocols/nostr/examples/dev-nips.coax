@@ -1,11 +1,11 @@
 // book:begin example
-#load "../../../coax/lib/nostr/adapters/gs-projection.coax";
-#load "../../../coax/lib/nostr/adapters/mp-projection.coax";
-#load "../../../coax/lib/nostr/adapters/pl-projection.coax";
-#load "../../../coax/lib/nostr/adapters/rs-projection.coax";
-#load "../../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/adapters/gs-projection.coax";
+#load "@coax/nostr/adapters/mp-projection.coax";
+#load "@coax/nostr/adapters/pl-projection.coax";
+#load "@coax/nostr/adapters/rs-projection.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.

@@ -2,7 +2,7 @@
 // state, exact retries retain mtime, and failed/conflicting inputs stay inert.
 #import "Basic";
 #load "preparation-store.coax";
-#load "../../../coax/lib/sys/tool.coax";
+#load "@coax/sys/tool.coax";
 #load "store-oracle.coax";
 tool_main :: ()->int #export_c #effects(all) {
  o:[1]ExpOracle;fixture:[16384]u8;fn:=fs_read("protocols/proto/coder/environment-execution-v1alpha1.json",fixture[..]);d:[1]Jv;nodes:[256]JvNode;

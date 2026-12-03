@@ -7,16 +7,16 @@
 // (AJR1 & UI chat JSON), Antigravity (all 5 brain roots), and OpenCode into
 // canonical Harbor ATIF-v1.8 `.atif.jsonl` logs while hashing exact artifact
 // SHA-256 and sorted-key `steps_digest`.
-#load "../../../coax/lib/nostr/atif/log.coax";
+#load "@coax/nostr/atif/log.coax";
 #load "claude-history.coax";
 #load "antigravity.coax";
 #load "../journal.coax";
 #load "../redact-trajectory.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/openagents-paths.coax";
-#load "../../../coax/lib/sys/clock.coax";
-#load "../../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/openagents-paths.coax";
+#load "@coax/sys/clock.coax";
+#load "@coax/sys/proc.coax";
 
 
 SRC_CLAUDE :: 0;

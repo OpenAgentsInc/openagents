@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip46.coax";
-#load "../../../coax/lib/nostr/keys.coax";
+#load "@coax/nostr/nip46.coax";
+#load "@coax/nostr/keys.coax";
 #import "Basic";
 
 E46 :: [32] string.["ok", "not a bunker:// or nostrconnect:// URI", "bad key", "no relay", "bad relay",

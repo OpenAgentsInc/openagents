@@ -144,10 +144,10 @@ and cost per run. This chapter did not rerun these numbers.
 ## What Coder takes
 
 - **MCP as the extension boundary.** Coder already speaks MCP in
-  [`coax/lib/mcp/`](../../../coax/lib/mcp/README.md) and
+  [`vendor/coax/coax/lib/mcp/`](../../../vendor/coax/coax/lib/mcp/README.md) and
   `coder/tui/mcp.coax`
   and serves in-process MCP tools to Claude Code in
-  [`coax/lib/claude/mcp.coax`](../../../coax/lib/claude/mcp.coax).
+  [`vendor/coax/coax/lib/claude/mcp.coax`](../../../vendor/coax/coax/lib/claude/mcp.coax).
   Goose shows the rest of the shape: one typed config per transport, built-in
   servers that use the same protocol as third-party ones, and a short list of
   in-process extensions for what needs the agent's own state.
@@ -163,7 +163,7 @@ and cost per run. This chapter did not rerun these numbers.
   instructions, parameters, a response schema and checks.
 - **Recorded protocol sessions as tests.** Goose's MCP replays match how Coder
   tests its Codex driver against recorded sessions
-  ([`coax/lib/codex/fixtures`](../../../coax/lib/codex/fixtures/)).
+  ([`vendor/coax/coax/lib/codex/fixtures`](../../../vendor/coax/coax/lib/codex/fixtures/)).
   Coder records MCP servers the same way for chapter 16's live transports.
 - **Two test tiers for models.** A small per-change smoke test on every
   available provider, and a broader sweep on a schedule that never blocks a
@@ -203,7 +203,7 @@ and cost per run. This chapter did not rerun these numbers.
   and [chapter 21](ch021-measure-the-harness.md) measures them as one change
   against the simplest loop, on tasks not used to build them.
 - **Large tool results to a file.** Chapter 21 can compare Microcoder's head
-  and tail cut ([`state.coax`](../../../coax/lib/microcoder/state.coax)) with
+  and tail cut ([`state.coax`](../../../vendor/coax/coax/lib/microcoder/state.coax)) with
   Goose's approach of moving large output to a file the model can read in
   parts, measured in steps and input tokens per task.
 - **A compaction cap tied to price.** [Chapter 7](ch007-condense-the-history.md)
@@ -235,9 +235,9 @@ and cost per run. This chapter did not rerun these numbers.
 - [`.github/workflows/model-toolcall-conformance.yml`](https://github.com/block/goose/blob/0909288ed4a2053b10540bfcf6dbee3b0de66126/.github/workflows/model-toolcall-conformance.yml)
 - [`goose-self-test.yaml`](https://github.com/block/goose/blob/0909288ed4a2053b10540bfcf6dbee3b0de66126/goose-self-test.yaml)
 - [`evals/harbor/README.md`](https://github.com/block/goose/blob/0909288ed4a2053b10540bfcf6dbee3b0de66126/evals/harbor/README.md)
-- Coder: [`coax/lib/mcp/`](../../../coax/lib/mcp/README.md),
+- Coder: [`vendor/coax/coax/lib/mcp/`](../../../vendor/coax/coax/lib/mcp/README.md),
   `coder/tui/mcp.coax`,
-  [`coax/lib/claude/mcp.coax`](../../../coax/lib/claude/mcp.coax),
-  [`coax/lib/microcoder/state.coax`](../../../coax/lib/microcoder/state.coax).
+  [`vendor/coax/coax/lib/claude/mcp.coax`](../../../vendor/coax/coax/lib/claude/mcp.coax),
+  [`vendor/coax/coax/lib/microcoder/state.coax`](../../../vendor/coax/coax/lib/microcoder/state.coax).
 - [Chapter plan](PLAN.md), Part VII; the shape follows the
-  [DeepSeek Harness notes](../../../psionic/docs/harness.md).
+  [DeepSeek Harness notes](../../../vendor/psionic/psionic/docs/harness.md).

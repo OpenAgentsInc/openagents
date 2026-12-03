@@ -25,7 +25,7 @@ running in isolated Git worktrees backed by resident `coder-host`.
 ```sh
 apps/openagents-desktop/build.sh --minimal --open       # build minimal OpenAgents.app and launch it
 apps/openagents-desktop/build.sh --full                 # build full feature-flagged bundle
-coax/bin/coax test apps/openagents-desktop/page.coax --library
+vendor/coax/coax/bin/coax test apps/openagents-desktop/page.coax --library
 ```
 
 `build.sh` compiles the Coax UI to C (`coax c app.coax --library` or
@@ -80,7 +80,7 @@ and policy stay in pure Coax testable without a window server:
 ## Checks
 
 ```sh
-coax/bin/coax test apps/openagents-desktop/page.coax --library
+vendor/coax/coax/bin/coax test apps/openagents-desktop/page.coax --library
 apps/openagents-desktop/check.sh
 apps/openagents-desktop/build.sh --minimal
 ```
@@ -102,7 +102,7 @@ apps/openagents-desktop/build.sh --minimal
   bundle (`--minimal` and `--full`) with Metal shaders, `oa-worker`,
   `psionic-inkling-serve`, and optional external workers; Linux and Windows
   Vulkan hosts compile the same Coax UI.
-- [x] `coax/bin/coax test apps/openagents-desktop/page.coax --library` passes
+- [x] `vendor/coax/coax/bin/coax test apps/openagents-desktop/page.coax --library` passes
   without a window server.
 - [x] Running replies continue in headless pages or resident `coder-host` when
   switching chats, and saved chats reload from disk with worktrees and

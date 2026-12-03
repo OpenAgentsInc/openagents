@@ -2,9 +2,9 @@
 
 Chapter 57 decides whether a block obeys consensus against its parent's
 coins. This chapter makes that decision durable and reversible. The
-implementation is [chainstate.coax](../../../coax/lib/bitcoin/chainstate.coax),
-with [chainstate-store.coax](../../../coax/lib/bitcoin/chainstate-store.coax) for
-the profile, chunked undo and disconnects, and [blockundo.coax](../../../coax/lib/bitcoin/blockundo.coax) for Core's undo
+implementation is [chainstate.coax](../../../vendor/coax/coax/lib/bitcoin/chainstate.coax),
+with [chainstate-store.coax](../../../vendor/coax/coax/lib/bitcoin/chainstate-store.coax) for
+the profile, chunked undo and disconnects, and [blockundo.coax](../../../vendor/coax/coax/lib/bitcoin/blockundo.coax) for Core's undo
 coin serialization. It uses chapter 59's admitted header tree and chapter
 62's atomic store. Chapter 63 adds a cache; no cache is needed to understand
 or run this connector.
@@ -32,7 +32,7 @@ its chunks, the inverse receipt and the final tip in one KV batch. The caller
 appends and syncs the complete frame before publishing scratch. The function
 never moves the header tree's active tip or raises its validity flags.
 
-<!-- source: coax/lib/bitcoin/chainstate-store.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainstate-store.coax types -->
 ```jai
 CS_OK :: 0; CS_CONTEXT :: 1; CS_CAPACITY :: 2; CS_CONSENSUS :: 3; CS_UNDO :: 4;
 CS_META :: [1] u8.['V']; CS_VERSION :: 1; CS_UNDO_CHUNK :: 65536;
@@ -101,9 +101,9 @@ and `00` undo, then disconnects to the exact genesis state. Its checked
 transcript is [validated-chain.out](../../../protocols/bitcoin/fixtures/validated-chain.out).
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax
-coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax --release
-coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest /tmp/validated.kv
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax --release
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest /tmp/validated.kv
 ```
 
 The [file tool](../../../protocols/bitcoin/examples/live/validated-chain.coax) supports `init`, `tip`,
@@ -120,7 +120,7 @@ accepts caller-sized views; chapter 63 owns cache/flush policy, and chapter
 
 ## Independent qualification
 
-[chainstate.py](../../../coax/tests/bitcoin/chainstate.py) builds the mature
+[chainstate.py](../../../vendor/coax/coax/tests/bitcoin/chainstate.py) builds the mature
 regtest journey below independently. A live, isolated Core 32.1 has no wallet
 or peers. Both nodes start at genesis and connect 102 blocks. At heights
 100, 101 and 102, their entire UTXO set's MuHash matches. Both disconnect
@@ -208,7 +208,7 @@ includes those metadata bytes, so an amount-only restoration is insufficient.
 
 ## The stored profile
 
-[lightstore.coax](../../../coax/lib/bitcoin/lightstore.coax) owns a versioned
+[lightstore.coax](../../../vendor/coax/coax/lib/bitcoin/lightstore.coax) owns a versioned
 schema over the chapter-62 table. It is not Core's chainstate or `CBlockUndo`
 serialization. Do not mix these records with a validated chainstate.
 
@@ -228,7 +228,7 @@ bytes, changed keys, missing inverses and wrong parent bindings refuse.
 These digests detect damage; an attacker who can rewrite storage can
 recompute them.
 
-[lightpolicy.coax](../../../coax/lib/bitcoin/lightpolicy.coax) owns the extent,
+[lightpolicy.coax](../../../vendor/coax/coax/lib/bitcoin/lightpolicy.coax) owns the extent,
 transaction-shape, amount, weight and unspendable-script predicates. Their
 boundary checks run independently of block traversal. The stored weight is
 also compared with each legacy fixture's serialized size, and the file tool
@@ -267,11 +267,11 @@ For example, with a binary file of admitted candidate headers in parent-first
 order and raw block bodies read from chapter 61:
 
 ```shell
-coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax init regtest ./light.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax apply regtest ./light.kv ./headers.bin 2000000000 ./block1.bin ./block2.bin
-coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax tip regtest ./light.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax disconnect regtest ./light.kv
-coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax recover regtest ./light.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax init regtest ./light.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax apply regtest ./light.kv ./headers.bin 2000000000 ./block1.bin ./block2.bin
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax tip regtest ./light.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax disconnect regtest ./light.kv
+vendor/coax/coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax recover regtest ./light.kv
 ```
 
 `2000000000` is the fixture's explicit Unix-time observation. Pass your
@@ -284,7 +284,7 @@ light data as validated. A refused preparation leaves the log byte-identical.
 If an append fails, reopen and recover before retrying: a completed frame
 can have reached storage even when its caller did not receive success.
 
-Large batches use [kvhash.coax](../../../coax/lib/bitcoin/kvhash.coax)'s streamed
+Large batches use [kvhash.coax](../../../vendor/coax/coax/lib/bitcoin/kvhash.coax)'s streamed
 SHA-256d checksum. This preserves the existing log format and allows frames
 above the one-shot SHA input limit; a 5,000-output test block exercises a
 batch larger than 1 MiB through real append and reopen.
@@ -295,7 +295,7 @@ The [verification record](../../verification/bitcoin-light-connect-2026-11-03.md
 states the checked source versions, commands, results and profile limits.
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/light-chain.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/light-chain.coax
 ```
 
 The [example](../../../protocols/bitcoin/examples/light-chain.coax) prints the exact common, A and B
@@ -314,7 +314,7 @@ ASan/UBSan run of the file adapter.
 
 ## Verification and remaining work
 
-The [independent oracle](../../../coax/tests/bitcoin/lightchain.py) builds the
+The [independent oracle](../../../vendor/coax/coax/tests/bitcoin/lightchain.py) builds the
 regtest blocks with Python's hashes and a separate transaction writer, then
 models coins with a dictionary. It checks every connected snapshot against
 the native Coax table and independently computes MuHash3072 from each coin's

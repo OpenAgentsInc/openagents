@@ -6,9 +6,9 @@
 // The sealed grants are coax/tests/nostr/host_grant_vectors.coax, made by an
 // independent implementation. Keys are the scalars 1 (host), 2 (owner),
 // 3 (device) and 7 (another device): TEST ONLY.
-#load "../../../coax/lib/nostr/host/grant.coax";
-#load "../../../coax/lib/nostr/host/admit.coax";
-#load "../../../coax/lib/nostr/reach/fresh.coax";
+#load "@coax/nostr/host/grant.coax";
+#load "@coax/nostr/host/admit.coax";
+#load "@coax/nostr/reach/fresh.coax";
 #import "Basic";
 
 T0 :: 1790000000;

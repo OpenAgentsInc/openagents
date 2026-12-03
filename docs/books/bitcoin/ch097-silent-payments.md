@@ -46,7 +46,7 @@ result.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [silent.coax](../../../coax/lib/bitcoin/silent.coax) | `silent_keys` | The scan and spend keys from a seed |
+| [silent.coax](../../../vendor/coax/coax/lib/bitcoin/silent.coax) | `silent_keys` | The scan and spend keys from a seed |
 | | `silent_address_vartime`, `silent_decode_vartime` | The address, both ways |
 | | `silent_label`, `silent_labeled_spend_vartime` | A label's tweak and point, and the labeled spend key |
 | | `silent_input_key_vartime`, `silent_future_witness_vartime`, `silent_outpoint_vartime` | Which inputs count and their keys |
@@ -55,11 +55,11 @@ result.
 | | `silent_tweak_vartime`, `silent_shared` | The receiver's tweak input_hash·A, and the shared secret |
 | | `silent_scan` | Scanning a transaction's outputs |
 | | `silent_spend_key` | The key that spends a found output |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `b32_encode`, `b32_decode` | Chapter 27's Bech32, with chapter 28's constant |
-| [secp_mult_base_web.coax](../../../coax/lib/crypto/secp_mult_base_web.coax) | `smb_multiply_web` | Chapter 16's fixed-base k·G |
-| [secp_mult_const.coax](../../../coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | Chapter 16's constant-time k·P |
-| [bip32.coax](../../../coax/lib/crypto/bip32.coax) | `bip32_path` | Chapter 32's derivation |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_witness_vartime` | Chapter 34's witness reader |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `b32_encode`, `b32_decode` | Chapter 27's Bech32, with chapter 28's constant |
+| [secp_mult_base_web.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_base_web.coax) | `smb_multiply_web` | Chapter 16's fixed-base k·G |
+| [secp_mult_const.coax](../../../vendor/coax/coax/lib/crypto/secp_mult_const.coax) | `smc_multiply` | Chapter 16's constant-time k·P |
+| [bip32.coax](../../../vendor/coax/coax/lib/crypto/bip32.coax) | `bip32_path` | Chapter 32's derivation |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_witness_vartime` | Chapter 34's witness reader |
 
 ## Results
 
@@ -67,7 +67,7 @@ Sending and scanning return an `SL_*` code. Decoding an address
 returns an `SLA_*` reason. An input's kind is `SL_IN_NONE` when it
 doesn't count.
 
-<!-- source: coax/lib/bitcoin/silent.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax codes -->
 ```jai
 SL_OK :: 0;
 SL_NO_INPUTS :: 1;     // no input from BIP-352's list: send nothing, scan nothing
@@ -106,7 +106,7 @@ BIP-352 gives them BIP-32 paths under purpose 352. Both are hardened
 below the account, so the scan key's extended key doesn't reveal the
 spend key:
 
-<!-- source: coax/lib/bitcoin/silent.coax keys -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax keys -->
 ```jai
 // BIP-352's BIP-32 paths: b_scan at m/352'/coin'/account'/1'/0 and b_spend
 // at m/352'/coin'/account'/0'/0, hardened so that the scan key can be
@@ -132,7 +132,7 @@ groups, so an address is 116 characters: longer than BIP-173's limit
 of 90, which BIP-352 lifts to the 1,023 that Bech32's checksum is
 designed for. `b32_encode` with `extended` set allows that.
 
-<!-- source: coax/lib/bitcoin/silent.coax address -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax address -->
 ```jai
 // An address: Bech32m with the human-readable part sp (mainnet) or tsp
 // (testnets and signet), then the version (0, the character q) and the
@@ -157,7 +157,7 @@ sender can pay versions 1 to 30: it reads the first 66 bytes and
 ignores the rest. Version 31 is kept for a change that a version 0
 sender couldn't follow, so it refuses it.
 
-<!-- source: coax/lib/bitcoin/silent.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax decode -->
 ```jai
 SlAddress :: struct { reason: int; testnet: bool; version: int; scan: [33] u8; spend: [33] u8; }
 // Decoding, by BIP-352's version rules: version 0 holds exactly 66 bytes;
@@ -205,7 +205,7 @@ label 0, and every BIP-352 wallet scans for label 0. The change is then
 found from the seed alone, even if the wallet forgot which labels it
 used.
 
-<!-- source: coax/lib/bitcoin/silent.coax label -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax label -->
 ```jai
 // A label: the tweak hash_BIP0352/Label(ser_256(b_scan) || ser_32(m)) and
 // its point, tweak G. The labeled address uses B_m = B_spend + tweak G.
@@ -247,7 +247,7 @@ sums the matching public keys. Both must agree on which inputs, and the
 receiver must be able to read each key from the chain. BIP-352 counts
 four kinds of input, each with one public key in a known place:
 
-<!-- source: coax/lib/bitcoin/silent.coax inputs -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax inputs -->
 ```jai
 // The public key an input contributes, into out (33 bytes), and its kind;
 // SL_IN_NONE when it is not one of BIP-352's inputs or its key can't be
@@ -365,7 +365,7 @@ so would anyone else spending coins with those keys. `input_hash` mixes
 in the transaction. It hashes the smallest outpoint of all its inputs,
 compared byte by byte as serialized, and the key sum A:
 
-<!-- source: coax/lib/bitcoin/silent.coax hash -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax hash -->
 ```jai
 // input_hash = hash_BIP0352/Inputs(outpoint_L || ser_P(A)), outpoint_L
 // the smallest outpoint, byte by byte, of all the transaction's inputs
@@ -407,7 +407,7 @@ an even y. The receiver sums that even point, so the sender negates each
 P2TR key whose point has an odd y. The negation is a masked select on
 the parity, not a branch:
 
-<!-- source: coax/lib/bitcoin/silent.coax sum -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax sum -->
 ```jai
 // a = a_1 + ... + a_n, each a P2TR input's key negated when its point has
 // an odd y (the receiver reads that key as x-only, so as the even one).
@@ -445,7 +445,7 @@ key. For each group, ecdh_shared_secret = (input_hash·a)·B_scan, by the
 constant-time ladder, since a is secret. Each recipient in the group
 takes the next k:
 
-<!-- source: coax/lib/bitcoin/silent.coax tk -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax tk -->
 ```jai
 // t_k = hash_BIP0352/SharedSecret(ser_P(ecdh_shared_secret) || ser_32(k)),
 // from the shared secret in w.shared; false when it is 0 or not below n.
@@ -463,7 +463,7 @@ sl_output :: (b_m: SgPoint, t: ScScalar, out: [] u8) -> bool #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/silent.coax send -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax send -->
 ```jai
 SlSent :: struct { code: int; count: int; }
 // Whether every group of recipients (66 bytes each) that share a scan key
@@ -564,7 +564,7 @@ compute it for every transaction once and send it to light clients:
 anything. The shared secret is then b_scan·tweak, the same point as the
 sender's (input_hash·a)·B_scan.
 
-<!-- source: coax/lib/bitcoin/silent.coax tweak -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax tweak -->
 ```jai
 // What a receiver needs from a transaction's inputs: A = A_1 + ... + A_n,
 // the keys BIP-352's inputs give (33 bytes each), and the tweak
@@ -615,7 +615,7 @@ ends the scan. Whether a wallet keeps an output (it may ignore dust,
 say) mustn't affect this: the scan continues on any match, or it would
 miss the outputs after it.
 
-<!-- source: coax/lib/bitcoin/silent.coax scan -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax scan -->
 ```jai
 // An output found: its index, its x-only key, the label it was paid to
 // (its m, or -1 for none) and the secret tweak that spends it (t_k, plus
@@ -699,7 +699,7 @@ is b_spend + t_k (+ the label tweak). It spends the output by the key
 path, signed as chapter 24 signs. There is no TapTweak: the output key
 is d·G itself.
 
-<!-- source: coax/lib/bitcoin/silent.coax spend -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax spend -->
 ```jai
 // The key that spends a found output: d = b_spend + tweak mod n, into out
 // (32 bytes). It signs a BIP-341 key-path spend as it is, with no
@@ -735,7 +735,7 @@ follows chapter 3's rules for all of them:
 - Each procedure that handles a secret keeps it in a caller-owned
   `SlWork` and clears it before returning.
 
-<!-- source: coax/lib/bitcoin/silent.coax work -->
+<!-- source: vendor/coax/coax/lib/bitcoin/silent.coax work -->
 ```jai
 // Every procedure that touches a secret takes one SlWork and clears it
 // before it returns.
@@ -778,8 +778,8 @@ scans the three outputs. Last, it runs every vector.
 
 <!-- source: protocols/bitcoin/examples/silent.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/silent.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/silent.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -913,7 +913,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/silent.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/silent.coax
 ```
 
 It prints:
@@ -1037,7 +1037,7 @@ pays :: (s: int, taproot: bool) -> bool {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/silent.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/silent.coax
 ```
 
 `coax test` runs 446 checks, including the loaded files' own checks, on 2026-11-03.
@@ -1093,27 +1093,27 @@ Every mutant of the file is killed or marked equivalent, with its
 reason on the line above.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/silent.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/silent.coax
 ```
 
 `coax test` runs 566 checks, including those of the files it loads, on 2026-11-15. Mutation testing: 1,289 mutants, 1,227 killed, 62 marked equivalent, 0 survived.
 
 ### Python
 
-[silent_reference.py](../../../coax/tests/bitcoin/silent_reference.py)
+[silent_reference.py](../../../vendor/coax/coax/tests/bitcoin/silent_reference.py)
 is BIP-352 in Python, written from the specification with its own
 curve arithmetic and Bech32m.
-[make_silent_vectors.py](../../../coax/tests/bitcoin/make_silent_vectors.py)
+[make_silent_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_silent_vectors.py)
 decides every published case with it, checks each result against the
 published one, builds the constructed addresses and writes
-`silent_vectors.coax`. [silent.py](../../../coax/tests/bitcoin/silent.py)
+`silent_vectors.coax`. [silent.py](../../../vendor/coax/coax/tests/bitcoin/silent.py)
 runs BIP-352's own `reference.py` on the pinned vectors, with the
 secp256k1lab it vendors, after checking every file's hash. It then
 writes the transcript the example must print.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_silent_vectors.py
-python3 -I coax/tests/bitcoin/silent.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/make_silent_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/silent.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 BIP-352's reference passes all 29 cases, every case agrees with `silent_reference.py`, all 26 lines of the transcript agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -1158,7 +1158,7 @@ On 2026-11-03 BIP-352's reference passes all 29 cases, every case agrees with `s
   (Silent Payments), version 1.1.2, with its
   `send_and_receive_test_vectors.json`, its `reference.py` and the
   secp256k1lab 1.0.0 it vendors, pinned at revision `5aadddb5` in
-  [coax/tests/vectors/upstream/bip352/](../../../coax/tests/vectors/upstream/bip352/bip-0352.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip352/](../../../vendor/coax/coax/tests/vectors/upstream/bip352/bip-0352.mediawiki).
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   (Schnorr signatures),
   [BIP-341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)

@@ -50,7 +50,7 @@ Every place a transaction moves or is named uses these bytes:
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_compact_read_vartime(b, at)` | one CompactSize, or a refusal |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_compact_read_vartime(b, at)` | one CompactSize, or a refusal |
 | | `tx_compact_size_vartime(value)`, `tx_compact_write_vartime(out, at, value)` | the shortest encoding of a value |
 | | `tx_parse_vartime(b, witness, ins, outs, items)` | one transaction at the start of `b`, with or without the witness form |
 | | `tx_read_vartime(b, witness, ins, outs, items)` | the same, and the transaction must use every byte |
@@ -59,7 +59,7 @@ Every place a transaction moves or is named uses these bytes:
 | | `tx_txid_vartime`, `tx_wtxid_vartime` | the two IDs, in hash order |
 | | `tx_weight_vartime`, `tx_vsize_vartime` | BIP-141's weight and virtual size |
 | | `tx_scripts_sane_vartime`, `tx_ops_valid_vartime`, `tx_coinbase_vartime` | Core's `CheckTxScriptsSanity` and what it uses |
-| [hash.coax](../../../coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
+| [hash.coax](../../../vendor/coax/coax/lib/bitcoin/hash.coax) | `sha256d_checked`, `bitcoin_reverse32` | SHA-256d and the display order (chapter 5) |
 
 Transactions are public, so every procedure here runs in variable time
 and its name ends in `_vartime` (chapter 3).
@@ -69,7 +69,7 @@ arrays of `TxIn`, `TxOut` and `TxItem` with positions in the bytes it
 read. Every result is `TX_OK` or a refusal, with the byte where reading
 stopped:
 
-<!-- source: coax/lib/bitcoin/tx.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax codes -->
 ```jai
 // Refusal codes of the reader. Core throws std::ios_base::failure with the
 // message in quotes; the trailing-bytes check is DecodeTx's.
@@ -109,7 +109,7 @@ The locktime is still last.
 
 The reader's types hold the positions of these fields:
 
-<!-- source: coax/lib/bitcoin/tx.coax layout -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax layout -->
 ```jai
 // One input: the outpoint (a txid in hash order, then a 4-byte output
 // index), the scriptSig and the sequence, as positions in the bytes; and
@@ -178,7 +178,7 @@ needs 8 bytes is above the limit. The reader refuses a 9-byte form as
 non-canonical when its value fits in 4 bytes, and as too large otherwise,
 the same order Core checks in.
 
-<!-- source: coax/lib/bitcoin/tx.coax compact -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax compact -->
 ```jai
 // ReadCompactSize at b[at]: one byte below 0xfd; 0xfd, 0xfe or 0xff and
 // then 2, 4 or 8 bytes, little-endian. Each value has one encoding, the
@@ -234,7 +234,7 @@ outputs or witness items than they hold, the reader returns
 `TX_CAPACITY` at the entry that didn't fit. That limit is the caller's,
 not Core's.
 
-<!-- source: coax/lib/bitcoin/tx.coax inputs -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax inputs -->
 ```jai
 // A count of inputs at b[start], then each input: 36 bytes of outpoint,
 // the scriptSig with its length, 4 bytes of sequence. Like Core, it reads
@@ -311,7 +311,7 @@ A flag of zero reads nothing in step 1. That is what Core does for a
 legacy transaction with no inputs and no outputs, whose output count
 sits where the flag would be: it reads the same either way.
 
-<!-- source: coax/lib/bitcoin/tx.coax read -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax read -->
 ```jai
 // UnserializeTransaction. With witness false it reads the legacy form:
 // version, inputs, outputs, locktime. With witness true, an input count of
@@ -426,7 +426,7 @@ bytes. A coinbase's scriptSig isn't checked. This is a guess about
 intent, not a validity check: a reading that produced nonsense scripts is
 probably the wrong reading. Chapter 36 parses scripts fully.
 
-<!-- source: coax/lib/bitcoin/tx.coax sanity -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax sanity -->
 ```jai
 // CScript::HasValidOps: every op parses, a push's length fits in the
 // script, no push is longer than 520 bytes, and no opcode is above
@@ -470,7 +470,7 @@ tx_scripts_sane_vartime :: (b: [] u8, t: Tx, ins: [] TxIn, outs: [] TxOut) -> bo
 }
 ```
 
-<!-- source: coax/lib/bitcoin/tx.coax decode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax decode -->
 ```jai
 // Core's DecodeTx, as decoderawtransaction runs it: read with witnesses
 // and without, keep only readings that use every byte, and when both do,
@@ -516,7 +516,7 @@ the input count to the end of the outputs (6 to `witness`), and the
 locktime. A large transaction is hashed in pieces of at most one
 SHA-256 update (chapter 4's `CB_MAX_BYTES`, 1 MiB).
 
-<!-- source: coax/lib/bitcoin/tx.coax ids -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax ids -->
 ```jai
 // The txid: SHA-256d of the stripped serialization. For a segwit
 // transaction that is the bytes without the marker and flag (4 and 5) and
@@ -568,7 +568,7 @@ The P2WPKH spend above has stripped size 83 and total size 193:
 83 × 3 + 193 = 442, and 442 / 4 = 110.5, rounded up to 111. rust-bitcoin
 publishes the same weight and vsize, and mempool.space the same weight.
 
-<!-- source: coax/lib/bitcoin/tx.coax weight -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax weight -->
 ```jai
 // BIP-141: weight = stripped size × 3 + total size, so a byte outside the
 // witness weighs 4 and a witness byte 1. The virtual size is weight / 4,
@@ -587,7 +587,7 @@ written back is the same bytes. Written without witnesses, it is the
 stripped form, which reads back as a legacy transaction with the same
 txid.
 
-<!-- source: coax/lib/bitcoin/tx.coax write -->
+<!-- source: vendor/coax/coax/lib/bitcoin/tx.coax write -->
 ```jai
 // SerializeTransaction of a read transaction into out: the extended form
 // when witness is true and some input has a witness, else the legacy form.
@@ -681,9 +681,9 @@ transaction in Core's two test files.
 
 <!-- source: protocols/bitcoin/examples/transactions.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/tx.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/tx_core_vectors.coax";
+#load "@coax/bitcoin/tx.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/tx_core_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -857,7 +857,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/transactions.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/transactions.coax
 ```
 
 The output:
@@ -1082,8 +1082,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/transactions.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/transactions.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/transactions.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/transactions.coax --root-only
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks, in about 10 seconds on 2026-11-02. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's helpers are checked by the output comparison.
@@ -1108,21 +1108,21 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/transactions.coax --root-
 - the coinbase rule and the 10,000-byte script limit.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/tx.coax
-coax/bin/coax mutate coax/lib/bitcoin/tx.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/tx.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/tx.coax --root-only
 ```
 
 `coax test` runs 66 checks, including those of the hash files it loads, in about 2 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 525 mutants: it kills 524, and one is marked equivalent in the source with its reason (a piece size of `remaining` or `limit` when the two are equal). None survives.
 
 ### Core in Python, natively and in Wasm
 
-[tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py) is a
+[tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py) is a
 transliteration of the pinned Core sources: `ReadCompactSize`,
 `UnserializeTransaction`, `SerializeTransaction`, `DecodeTx`,
 `CheckTxScriptsSanity` and `HasValidOps`. It shares no code with Coax.
-[tx.py](../../../coax/tests/bitcoin/tx.py) compiles `tx.coax` to C in checked
+[tx.py](../../../vendor/coax/coax/tests/bitcoin/tx.py) compiles `tx.coax` to C in checked
 and release builds, through a flat test entry point
-([tx_report.coax](../../../coax/tests/bitcoin/tx_report.coax)), and reads each
+([tx_report.coax](../../../vendor/coax/coax/tests/bitcoin/tx_report.coax)), and reads each
 case with witnesses, without them and as `DecodeTx`. Its cases are:
 
 - Core's 215 transactions, the six mainnet ones and the ambiguous ones;
@@ -1144,13 +1144,13 @@ must be untouched. Then the harness builds the same C for wasm32 and runs
 every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/tx.py
+python3 vendor/coax/coax/tests/bitcoin/tx.py
 ```
 
 On 2026-11-02, 6,976 cases agree with Python in native checked and release builds and in Wasm checked and release builds, and every result code appears among them. The run takes about 15 seconds.
 
 The vectors come from
-[make_tx_vectors.py](../../../coax/tests/bitcoin/make_tx_vectors.py), which
+[make_tx_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_tx_vectors.py), which
 checks each pinned file's SHA-256, checks that each mainnet transaction's
 bytes hash to its txid and that its weight is mempool.space's, and checks
 the P2WPKH spend against rust-bitcoin's published txid, wtxid, weight 442
@@ -1208,9 +1208,9 @@ and vsize 111.
   `primitives/transaction.h`, `serialize.h`, `core_io.cpp`,
   `script/script.cpp`, `script/script.h` and `consensus/consensus.h`,
   pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/transaction.h).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/transaction.h).
 - rust-bitcoin 0.32.5's `transaction.rs`, pinned in
-  [coax/tests/vectors/upstream/rust-bitcoin/](../../../coax/tests/vectors/upstream/rust-bitcoin/transaction.rs).
+  [vendor/coax/coax/tests/vectors/upstream/rust-bitcoin/](../../../vendor/coax/coax/tests/vectors/upstream/rust-bitcoin/transaction.rs).
 - Three mainnet transactions from mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/f5864806e3565c34d1b41e716f72609d00b55ea5eac5b924c9719a842ef42206.hex).
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/f5864806e3565c34d1b41e716f72609d00b55ea5eac5b924c9719a842ef42206.hex).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

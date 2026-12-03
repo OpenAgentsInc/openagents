@@ -11,7 +11,7 @@
 // message.coax reads as another word). And each side reads what the other
 // writes: OK, EOSE, CLOSED, NOTICE and EVENT from the relay, REQ, CLOSE and
 // EVENT from a client.
-#load "../../../coax/lib/nostr/message.coax";
+#load "@coax/nostr/message.coax";
 #load "message_server.coax";
 
 #assert MS_MAX_FRAME == NM_MAX_FRAME && MS_MAX_FILTERS == NM_MAX_FILTERS && MS_SUB_MAX == NM_MAX_SUB;

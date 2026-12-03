@@ -30,8 +30,8 @@
 #load "view.coax";
 #load "task.coax";
 #load "weak.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/openagents-paths.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/openagents-paths.coax";
 
 WMF_TEXT :: 4194304;          // bytes of one file's content or one command's output kept (RC_FILE_MOST)
 

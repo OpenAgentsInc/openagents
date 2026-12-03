@@ -10,7 +10,7 @@
 //   cg_route           System One's pick for a task (route.coax), its question gated
 //   gt_open, gt_save   the ledger read and replayed, and new events appended
 
-#load "../../../coax/lib/consent.coax";
+#load "@coax/consent.coax";
 #load "route.coax";
 
 cg_cat :: (out: [] u8, n: int, s: string) -> int { m := n; for c: s { if m < out.count { out[m] = c; m += 1; } } return m; }

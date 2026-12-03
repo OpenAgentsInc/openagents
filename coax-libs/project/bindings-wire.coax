@@ -1,7 +1,7 @@
 // Project-to-repository and Project-to-computer workspace bindings codec.
 // Merges explicit bindings (projects.environment_bindings_v1) with automatic
 // repo-normalized workspace matches from enrolled computers.
-#load "../../coax/lib/json/shape.coax";
+#load "@coax/json/shape.coax";
 #load "repo-match.coax";
 
 PR_BINDINGS_SCHEMA :: "openagents.projects.bindings.v1alpha1";

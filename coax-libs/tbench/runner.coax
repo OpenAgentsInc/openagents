@@ -14,9 +14,9 @@
 //     and #authority hillclimb promotion (~/.openagents/tbench/hillclimb/{champion.json,ledger.jsonl}).
 //
 //   coax/bin/coax test coax-libs/tbench/runner.coax --library
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/net/http.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/net/http.coax";
 #load "suites.coax";
 #load "hillclimb.coax";
 

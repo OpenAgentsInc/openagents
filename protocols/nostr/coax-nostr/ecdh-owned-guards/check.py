@@ -14,7 +14,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[3]
 POLICY=ROOT/'protocols/nostr/coax-nostr/ecdh-owned-guards/policy.coax'
 MODEL=ROOT/'protocols/nostr/coax-nostr/ecdh-owned-guards/prove.py'
-ADAPTER=ROOT/'coax/lib/crypto/ecdh_owned_adapter.coax'
+ADAPTER=ROOT/'vendor/coax/coax/lib/crypto/ecdh_owned_adapter.coax'
 ADAPTER_SHA='e52c179ee19e4b038fe924e3ea25c0b7c05bb940f7f6555e82bc564dcefc0d55'
 REFERENCE_MODEL=ROOT/'protocols/nostr/coax-nostr/field-guards/prove.py'
 REFERENCE_MODEL_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
@@ -22,7 +22,7 @@ REFERENCE_REPORT=ROOT/'docs/verification/2026-10-29-secp-field-guard-reproof.jso
 REFERENCE_REPORT_SHA='90ce9200475505374f53c9e5315f1125e6193ac7f4514a67418ac222081a0410'
 PROOF=ROOT/'docs/verification/2026-10-29-ecdh-owned-migration-proof.json'
 REVIEW=ROOT/'docs/verification/2026-10-29-ecdh-owned-migration-audit.json'
-COMPILER=ROOT/'coax/bin/coax'
+COMPILER=ROOT/'vendor/coax/coax/bin/coax'
 POLICY_SHA='5829577cc9d7786d4170c19a5fdd4f151eee4767a6c02728635a4b58ff5b04e1'
 REVIEW_SHA='8c9071dc55ac70e9a82142b1e8b832ca29cf8805fbd1d5be5532eac1053741d2'
 COMPILER_SHA='9857663bf2c87462d9acdd09b118c9a3e298a3a9caa43ab842dfeabedcce0cd7'
@@ -152,7 +152,7 @@ def verify(context=None):
   directory=Path(td);lib,build=build_policy(directory);tool=AggregateAudit(compiler=COMPILER)
   try:
    manifest={'schema':'coax.secret-classification-views.v2','entry':'ecdh_stage','sources':sources,'parameters':review['classified_parameters'],'views_disjoint':True,'live_aligned_exclusive':True,'public_only':True,'compiler_sha256':tool.compiler_fingerprint,'audit_inputs':tool.inputs,'audit_artifact_sha256':tool.artifact_fingerprint,'profile':'native-c-checked-library'}
-   audit=tool.audit(ROOT/'coax/lib/crypto/ecdh.coax','ecdh_stage',classification=manifest)
+   audit=tool.audit(ROOT/'vendor/coax/coax/lib/crypto/ecdh.coax','ecdh_stage',classification=manifest)
   finally:tool.close()
   if context is not None:context['raw_audit']=audit
   proof_result=directory/'proof.json'

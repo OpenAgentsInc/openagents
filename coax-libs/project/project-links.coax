@@ -153,7 +153,7 @@ before_text :: (a: string, b: string) -> bool {
   return a.count < b.count;
 }
 
-#load "../../coax/lib/nostr/fixtures/links.coax";
+#load "@coax/nostr/fixtures/links.coax";
 
 // Every frame of a transcript into a store, kept for key.
 read_frames :: (s: [] Store, text: string, key: string) {

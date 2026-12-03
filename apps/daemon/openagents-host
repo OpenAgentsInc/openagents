@@ -27,8 +27,8 @@ run_native() {
   if bin="$(resolve_bin)"; then
     exec "$bin" "$@"
   fi
-  if [[ -x "$HERE/../../coax/web/tool.sh" ]]; then
-    exec "$HERE/../../coax/web/tool.sh" "$HERE/host.coax" "$@"
+  if [[ -x "$HERE/../../vendor/coax/coax/web/tool.sh" ]]; then
+    exec "$HERE/../../vendor/coax/coax/web/tool.sh" "$HERE/host.coax" "$@"
   fi
   echo "openagents-host: no compiled host binary found (set OPENAGENTS_HOST_BIN or run install)" >&2
   exit 1

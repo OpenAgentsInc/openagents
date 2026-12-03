@@ -6,11 +6,11 @@
 // receipts from a distinct identity + `device_ref` via Ch 234 replay, publishing
 // signed W2.1 `ReplayVerdict` + NIP-32 kind 1985 label events and promoting
 // verified traces out of quarantine (`EaQuarantine`).
-#load "../../psionic/lib/wasm-benchmarks.coax";
-#load "../../psionic/lib/wasm-exec.coax";
-#load "../../psionic/lib/pylon/executor-selfcheck.coax";
-#load "../../psionic/lib/pylon/window-producer.coax";
-#load "../../psionic/lib/peer/executor-audit.coax";
+#load "@psionic/wasm-benchmarks.coax";
+#load "@psionic/wasm-exec.coax";
+#load "@psionic/pylon/executor-selfcheck.coax";
+#load "@psionic/pylon/window-producer.coax";
+#load "@psionic/peer/executor-audit.coax";
 
 PE_KIND_RECEIPT :: 30210;
 PE_KIND_VERDICT :: 30211;

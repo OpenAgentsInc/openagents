@@ -5,9 +5,9 @@
 // and 7 race for one document. The controller (key 1) pairs client 3 and
 // admits its commands; client 7 was never paired. Keys are the x-only
 // public keys of the scalars 1, 2, 3 and 7: TEST ONLY.
-#load "../../../coax/lib/nostr/coord/claim.coax";
-#load "../../../coax/lib/nostr/ctrl/command.coax";
-#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
+#load "@coax/nostr/coord/claim.coax";
+#load "@coax/nostr/ctrl/command.coax";
+#load "@coax/nostr/ctrl/fingerprint.coax";
 #import "Basic";
 
 T0 :: 1790000000;

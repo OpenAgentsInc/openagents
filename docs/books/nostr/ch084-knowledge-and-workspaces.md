@@ -46,11 +46,11 @@ projections are not built yet; see [What is not built](#what-is-not-built).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [entry.coax](../../../coax/lib/nostr/kb/entry.coax) | `kb_read(text, out, a)` | Verifies a KB event's id and signature, then `kb_admit` |
-| [entry.coax](../../../coax/lib/nostr/kb/entry.coax) | `kb_admit(e, a)` | Checks the kind, body, tags, digest, front matter and signer of a verified event |
-| [current.coax](../../../coax/lib/nostr/kb/current.coax) | `kb_current(records, author, id)` | Chooses the version to show: head or highest, never withdrawn or in conflict |
-| [current.coax](../../../coax/lib/nostr/kb/current.coax) | `kb_status(record, reader, trusted)` | The status a reader shows: the document's, or at most `candidate` |
-| [change.coax](../../../coax/lib/nostr/ws/change.coax) | `ws_change(binding, resources, grants, kept, n, change, now)` | The host's decision on one conditional text replacement |
+| [entry.coax](../../../vendor/coax/coax/lib/nostr/kb/entry.coax) | `kb_read(text, out, a)` | Verifies a KB event's id and signature, then `kb_admit` |
+| [entry.coax](../../../vendor/coax/coax/lib/nostr/kb/entry.coax) | `kb_admit(e, a)` | Checks the kind, body, tags, digest, front matter and signer of a verified event |
+| [current.coax](../../../vendor/coax/coax/lib/nostr/kb/current.coax) | `kb_current(records, author, id)` | Chooses the version to show: head or highest, never withdrawn or in conflict |
+| [current.coax](../../../vendor/coax/coax/lib/nostr/kb/current.coax) | `kb_status(record, reader, trusted)` | The status a reader shows: the document's, or at most `candidate` |
+| [change.coax](../../../vendor/coax/coax/lib/nostr/ws/change.coax) | `ws_change(binding, resources, grants, kept, n, change, now)` | The host's decision on one conditional text replacement |
 
 All three files are new with this chapter, and each is an `#authority`
 file: `entry.coax` decides which records a reader admits, `current.coax`
@@ -86,7 +86,7 @@ and a withdrawal's `reason`. Their tags are one `d`, one `e` naming that
 The reader returns one record for all three types. Every string is
 written into the caller's arena:
 
-<!-- source: coax/lib/nostr/kb/entry.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax record -->
 ```jai
 KbText :: struct {buf:[]u8;at:int;}
 KbRecord :: struct {
@@ -99,7 +99,7 @@ KbRecord :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/kb/entry.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax codes -->
 ```jai
 KB_OK :: cast(u32)0;
 KB_EVENT :: cast(u32)1;      // not a NIP-01 event with its own id
@@ -129,7 +129,7 @@ lowercase letters, digits, `.` and `-`. It never holds `_`, so the
 qualified component ID `<pubkey>:kb/<slug>`, where the slug replaces each
 `.` with `_`, maps back to exactly one entry:
 
-<!-- source: coax/lib/nostr/kb/entry.coax id -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax id -->
 ```jai
 // ^[a-z][a-z0-9.-]{0,127}$: no '_', so the qualified slug mapping reverses.
 kb_id_ok :: (s:string)->bool #effects(all) {
@@ -148,7 +148,7 @@ on an entry, a `document` on a head or a missing `version` all refuse
 there. `v` must be the number `1`, `requires` the empty list, and `type`
 the word the kind names:
 
-<!-- source: coax/lib/nostr/kb/entry.coax body -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax body -->
 ```jai
 // The fields each type has, as bits of KB_FIELDS' order.
 KB_FIELDS :: [9]string.["v","requires","type","id","version","kind","document","entry","reason"];
@@ -225,7 +225,7 @@ that starts with `oa:kb:` must be the record's own marker or, on an entry,
 the kind tag; any other `oa:kb:` value, such as a head marker on an entry,
 refuses:
 
-<!-- source: coax/lib/nostr/kb/entry.coax tags -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax tags -->
 ```jai
 kb_prefix :: (s:string,p:string)->bool #effects(all) {return s.count>=p.count && s[0..<p.count]==p;}
 kb_find :: (s:string,from:int,c:u8)->int #effects(all) {for i:from..<s.count {if s[i]==c {return i;}}return -1;}
@@ -271,7 +271,7 @@ entry is, and it must say the same as the body. `kb_front` reads only the
 four keys it needs and skips every other line, so a title, a folded
 summary or a list of citations doesn't confuse it:
 
-<!-- source: coax/lib/nostr/kb/entry.coax front -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax front -->
 ```jai
 // The document's YAML front matter: "---" alone on the first line, then
 // lines up to "---" alone again. A line that starts with "id:",
@@ -326,7 +326,7 @@ then for an entry the digest and the front matter, and for a head or
 withdrawal the signer. Only the author binds a head or a withdrawal to a
 version, so `entry.pubkey` must be the event's signer:
 
-<!-- source: coax/lib/nostr/kb/entry.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/entry.coax read -->
 ```jai
 kb_fail :: (r:KbRecord,error:u32)->KbRecord #effects(all) {out:=r;out.error=error;return out;}
 // out is the event reader's scratch (at least the event's serialized size);
@@ -381,7 +381,7 @@ rules, and `current.coax` applies them:
    conflict.
 4. Otherwise the reader takes the highest version that is neither.
 
-<!-- source: coax/lib/nostr/kb/current.coax rules -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/current.coax rules -->
 ```jai
 kb_less :: (a:string,b:string)->bool #effects(all) {
   for i:0..<a.count {if i>=b.count {return false;}if a[i]<b[i] {return true;}if a[i]>b[i] {return false;}}
@@ -402,7 +402,7 @@ kb_conflict :: (rs:[]KbRecord,v:KbRecord)->bool #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/kb/current.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/current.coax codes -->
 ```jai
 KC_CURRENT :: cast(u32)0;  // event and version are the one to show
 KC_NONE :: cast(u32)1;     // none held, or every version withdrawn or in conflict
@@ -413,7 +413,7 @@ KbCurrent :: struct {
 }
 ```
 
-<!-- source: coax/lib/nostr/kb/current.coax current -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/current.coax current -->
 ```jai
 kb_current :: (rs:[]KbRecord,author:string,id:string)->KbCurrent #effects(all) {
   c:KbCurrent;
@@ -455,7 +455,7 @@ key or a trusted author keep the status their document states; any other
 author's entries are at most `candidate`, whatever the document says. A
 reader must not show them as admitted:
 
-<!-- source: coax/lib/nostr/kb/current.coax status -->
+<!-- source: vendor/coax/coax/lib/nostr/kb/current.coax status -->
 ```jai
 kb_status :: (r:KbRecord,reader:string,trusted:[]string)->int #effects(all) {
   if r.author==reader {return r.status;}
@@ -478,7 +478,7 @@ observation, the grants it established independently, and the commands it
 has retained. Here a document's observation is reduced to its version and
 the SHA-256 of its exact bytes:
 
-<!-- source: coax/lib/nostr/ws/change.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/ws/change.coax record -->
 ```jai
 WsBinding :: struct {authority:string;workspace:string;generation:int;revision:int;}
 WsResource :: struct {resource:string;lifecycle:int;editable:bool;version:int;digest:string;}
@@ -500,7 +500,7 @@ the replacement's snapshot, which must be that same observation, and
 carries the new bytes' digest. The codes are NIP-WS's common refusal
 codes, plus `expired` for the request's own window:
 
-<!-- source: coax/lib/nostr/ws/change.coax codes -->
+<!-- source: vendor/coax/coax/lib/nostr/ws/change.coax codes -->
 ```jai
 WS_COMPLETED :: cast(u32)0;    // the version moved: before and after are returned
 WS_DUPLICATE :: cast(u32)1;    // an identical retransmission: the retained result, no new effect
@@ -539,7 +539,7 @@ The host decides in a fixed order:
 9. Last, at the mutation boundary, the expected observation must be the
    current one, or the change refuses as `stale`.
 
-<!-- source: coax/lib/nostr/ws/change.coax admit -->
+<!-- source: vendor/coax/coax/lib/nostr/ws/change.coax admit -->
 ```jai
 ws_out :: (code:u32)->WsResult #effects(all) {r:WsResult;r.code=code;return r;}
 ws_change :: (b:WsBinding,res:[]WsResource,grants:[]WsGrant,kept:[]WsRetained,n:[]int,c:WsChange,now:int)->WsResult #effects(all) {
@@ -640,7 +640,7 @@ refuses.
 runs the worked example at a fixed clock. The workspace digests are
 computed by Coax's SHA-256; the KB events were signed by an independent
 BIP-340 in Python
-([kb_vectors.py](../../../coax/tests/nostr/kb_vectors.py)).
+([kb_vectors.py](../../../vendor/coax/coax/tests/nostr/kb_vectors.py)).
 
 The digest helper and the host's workspace:
 
@@ -759,7 +759,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/knowledge-workspaces.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/knowledge-workspaces.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
@@ -833,8 +833,8 @@ The checks are in
 which loads the example:
 
 - The event ids and document digests from
-  [kb_vectors.py](../../../coax/tests/nostr/kb_vectors.py), which signs with
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s
+  [kb_vectors.py](../../../vendor/coax/coax/tests/nostr/kb_vectors.py), which signs with
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s
   integer secp256k1 and BIP-340 and hashes with `hashlib`. Coax must
   verify the Python events, recompute their ids and find the same digests.
 - NIP-KB's own body examples, as printed. They are illustrative: the
@@ -903,7 +903,7 @@ kbh_w :: ()->KbRecord {r:=kbh_v(2,KBV_WITHDRAW2_ID,"");r.type=KB_WITHDRAWAL;r.en
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/knowledge-workspaces.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/knowledge-workspaces.coax --run-steps 250000000
 ```
 
 `coax test` runs 208 checks, including the loaded files' own checks; all
@@ -927,15 +927,15 @@ equivocation, the byte order of event ids and the trust rule.
 retransmission and idempotency, and a full retained table.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/kb/entry.coax --library --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/kb/entry.coax --root-only --library --run-steps 250000000
-coax/bin/coax test coax/lib/nostr/kb/current.coax --library --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/kb/current.coax --root-only --library --run-steps 250000000
-coax/bin/coax test coax/lib/nostr/ws/change.coax --library
-coax/bin/coax mutate coax/lib/nostr/ws/change.coax --root-only --library
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/kb/entry.coax --library --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/kb/entry.coax --root-only --library --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/kb/current.coax --library --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/kb/current.coax --root-only --library --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/ws/change.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/ws/change.coax --root-only --library
 ```
 
-On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 190 for `entry.coax`, 198 for `current.coax`, 7 for `change.coax`), and root-only `coax mutate` killed every mutant: 531 of 531 in `entry.coax`, 89 of 89 in `current.coax` and 75 of 75 in `change.coax`. None survived and none is marked equivalent. Earlier runs left survivors where two tests decided the same thing (a field-of-another-type check that `seen==mask` repeats, front matter skip rules that the key match repeats, a `< 0` test on an index that is never 0); the code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `coax/tests/nostr/kb_entry_fixtures.coax`, `kb_current_fixtures.coax` and `ws_change_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
+On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 190 for `entry.coax`, 198 for `current.coax`, 7 for `change.coax`), and root-only `coax mutate` killed every mutant: 531 of 531 in `entry.coax`, 89 of 89 in `current.coax` and 75 of 75 in `change.coax`. None survived and none is marked equivalent. Earlier runs left survivors where two tests decided the same thing (a field-of-another-type check that `seen==mask` repeats, front matter skip rules that the key match repeats, a `< 0` test on an index that is never 0); the code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `vendor/coax/coax/tests/nostr/kb_entry_fixtures.coax`, `kb_current_fixtures.coax` and `ws_change_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
 
 ## Summary
 
@@ -963,4 +963,4 @@ On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' che
 - [OpenAgents NIP-KB](../../../protocols/nostr/nips/openagents/NIP-KB.md)
 - [OpenAgents NIP-WS](../../../protocols/nostr/nips/openagents/NIP-WS.md)
 - [OpenAgents shared contracts](../../../protocols/nostr/nips/openagents/contracts.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

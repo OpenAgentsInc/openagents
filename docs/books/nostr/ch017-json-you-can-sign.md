@@ -28,14 +28,14 @@ kind, tags, content]` with its escape rules, distinct from RFC 8785 JCS.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [json.coax](../../../coax/lib/nostr/json.coax) | `json_start`, `json_next` | Starts a parser over a byte view; returns the next token and its byte range |
+| [json.coax](../../../vendor/coax/coax/lib/nostr/json.coax) | `json_start`, `json_next` | Starts a parser over a byte view; returns the next token and its byte range |
 | | `json_text`, `json_unescape` | The token's raw bytes; a string's raw bytes decoded into a caller buffer |
 | | `json_valid` | True when the whole text is one JSON value |
 | | `json_int` | A number token as an integer within `±2^53` |
 | | `json_raw`, `json_write_string`, `json_write_int` | Append raw text, an escaped string or an integer to a caller buffer |
-| [json-admission.coax](../../../coax/lib/nostr/adapters/json-admission.coax) | `ja_admit(text, policy, frame, proto)` | Runs the parser and feeds every token to the admission policy |
-| [json-policy.coax](../../../coax/lib/nostr/adapters/json-policy.coax) | `ja_policy`, `ja_feed`, `ja_integer` | The `#authority` admission rules: budgets, duplicate keys, Unicode scalars, safe integers |
-| [jcs.coax](../../../coax/lib/nostr/jcs.coax) | `jcs_canonicalize_checked` | The integer-only RFC 8785 profile, `#authority` |
+| [json-admission.coax](../../../vendor/coax/coax/lib/nostr/adapters/json-admission.coax) | `ja_admit(text, policy, frame, proto)` | Runs the parser and feeds every token to the admission policy |
+| [json-policy.coax](../../../vendor/coax/coax/lib/nostr/adapters/json-policy.coax) | `ja_policy`, `ja_feed`, `ja_integer` | The `#authority` admission rules: budgets, duplicate keys, Unicode scalars, safe integers |
+| [jcs.coax](../../../vendor/coax/coax/lib/nostr/jcs.coax) | `jcs_canonicalize_checked` | The integer-only RFC 8785 profile, `#authority` |
 
 Nothing allocates. The parser state is a `Json` struct that the caller
 owns, and every writer appends to a caller buffer and returns the new
@@ -79,7 +79,7 @@ written as they are; nothing is written as a `\u` escape above `0x1f`.
 
 `json_write_string` applies that table:
 
-<!-- source: coax/lib/encoding/json.coax write-string -->
+<!-- source: vendor/coax/coax/lib/encoding/json.coax write-string -->
 ```jai
 // s as a JSON string, escaped the way NIP-01 serializes an event: \" \\ \n
 // \r \t \b \f, other control bytes as \u00XX, everything else as it is.
@@ -207,7 +207,7 @@ IEEE doubles, which hold every integer only up to `2^53`. `json_int` reads
 an integer token and refuses fractions, exponents, leading zeros and values
 beyond `±2^53`:
 
-<!-- source: coax/lib/encoding/json.coax int -->
+<!-- source: vendor/coax/coax/lib/encoding/json.coax int -->
 ```jai
 // A number token's text as an integer: no fraction or exponent, |n| <= 2^53.
 JsonInt :: struct { ok: bool; value: int; }
@@ -269,7 +269,7 @@ original.
 RFC 8785, the JSON Canonicalization Scheme, turns any JSON object into one
 canonical text: no whitespace, object members sorted by their UTF-16 code
 units, shortest escapes and a fixed number format. OpenAgents envelopes
-hash JCS text ([envelope.coax](../../../coax/lib/nostr/envelope.coax)).
+hash JCS text ([envelope.coax](../../../vendor/coax/coax/lib/nostr/envelope.coax)).
 
 `jcs_canonicalize_checked` implements a profile of it: integers within
 `±(2^53 - 1)` only, with duplicates, lone surrogates and every fraction or
@@ -291,10 +291,10 @@ refusals of the parser and of event admission, then two JCS calls.
 
 <!-- source: protocols/nostr/examples/signable-json.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/adapters/json-admission.coax";
-#load "../../../coax/lib/nostr/jcs.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/adapters/json-admission.coax";
+#load "@coax/nostr/jcs.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -440,7 +440,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/signable-json.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/signable-json.coax
 ```
 
 The output matches the hand calculation: 119 bytes, the same text and the
@@ -514,9 +514,9 @@ compare the code with independent values:
   `hashlib` produced, recorded as hex. One byte less of output must refuse.
 - the content string of each preimage must read back to the original bytes.
 - the nine JSONTestSuite files pinned in
-  [coax/tests/vectors/upstream/json/](../../../coax/tests/vectors/upstream/json/LICENSE)
+  [vendor/coax/coax/tests/vectors/upstream/json/](../../../vendor/coax/coax/tests/vectors/upstream/json/LICENSE)
   are embedded as hex, must hash to the SHA-256 pinned in
-  [SOURCES.md](../../../coax/tests/vectors/SOURCES.md), and must give their
+  [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md), and must give their
   expected result: the three `y_` files parse, the four `n_` files refuse.
   The two `i_` files leave the choice to the parser; Coax refuses both,
   because a UTF-16 byte order mark is not UTF-8 and 500 nested arrays
@@ -653,8 +653,8 @@ SUITE_VALID :: [9] bool.[false, false, false, false, false, false, true, true, t
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/signable-json.coax
-coax/bin/coax mutate protocols/nostr/examples/checks/signable-json.coax --root-only
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/signable-json.coax
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/signable-json.coax --root-only
 ```
 
 `coax test` runs 96 checks, including the loaded files' own checks, in
@@ -668,17 +668,17 @@ instead.
 
 `json.coax` carries 20 checks, including a `#test` over 267 JSONTestSuite
 cases (every `y_` parses, every `n_` refuses) generated into
-[json_suite.coax](../../../coax/lib/nostr/fixtures/json_suite.coax) from the
+[json_suite.coax](../../../vendor/coax/coax/lib/nostr/fixtures/json_suite.coax) from the
 pinned commit `1ef36fa0`. The records give the results on 2026-10-28:
 
 - [coax-json-decoder-checks-2026-10-28.md](../../verification/coax-json-decoder-checks-2026-10-28.md):
   `coax mutate` killed 971 of 971 mutants in the parser and writer, and
-  [json_parser.py](../../../coax/tests/nostr/json_parser.py) compared token
+  [json_parser.py](../../../vendor/coax/coax/tests/nostr/json_parser.py) compared token
   kinds, ranges, error offsets, decoded strings and writer output with a
   reference on 42,328 cases per build mode under ASan and UBSan.
 - [coax-nostr-json-admission-2026-10-28.md](../../verification/coax-nostr-json-admission-2026-10-28.md):
   `coax mutate` killed 336 of 336 mutants in `json-policy.coax`, and
-  [json_admission.py](../../../coax/tests/nostr/json_admission.py) compared
+  [json_admission.py](../../../vendor/coax/coax/tests/nostr/json_admission.py) compared
   admission with Python's JSON handling on 3,363 cases per build mode.
 
 Those runs were not repeated for this chapter. Since then `json.coax`
@@ -714,5 +714,5 @@ use.
   Scheme (JCS).
 - [JSONTestSuite](https://github.com/nst/JSONTestSuite) at commit
   `1ef36fa01286573e846ac449e8683f8833c5b26a`, pinned in
-  [coax/tests/vectors/upstream/json/](../../../coax/tests/vectors/upstream/json/LICENSE).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+  [vendor/coax/coax/tests/vectors/upstream/json/](../../../vendor/coax/coax/tests/vectors/upstream/json/LICENSE).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

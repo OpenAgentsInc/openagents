@@ -29,21 +29,21 @@ what an audit of all 316 pins found and fixed.
 
 | File | What it does |
 | --- | --- |
-| [upstream/](../../../coax/tests/vectors/upstream/) | the pinned files, byte for byte as published |
-| [manifest.json](../../../coax/tests/vectors/manifest.json) | one entry for each pinned file: path, URL, revision, license, coverage, date, byte count and SHA-256 |
-| [SOURCES.md](../../../coax/tests/vectors/SOURCES.md) | the same inventory for people, the reader rules for each source, the Core target and the pins by chapter |
-| [check_vectors.py](../../../coax/tests/vectors/check_vectors.py) | checks every file against its entry; `--fetch` re-reads the URLs |
-| [test_integrity.py](../../../coax/tests/vectors/test_integrity.py) | shows that `check_vectors.py` refuses each kind of damage |
-| [pins.json](../../../coax/tests/vectors/pins.json) | the Bitcoin Core revision the book targets, and the one exception |
-| [check-pins.coax](../../../coax/tests/vectors/check-pins.coax) | checks the Core target, the inventory, the citations, the chapter index and, with `--regenerate`, every generator |
-| [test_pins.py](../../../coax/tests/vectors/test_pins.py) | independently checks the Python reference and shows that `check_pins.py` refuses each kind of disagreement |
-| [make_provenance_vectors.py](../../../coax/tests/bitcoin/make_provenance_vectors.py) | copies one pinned file and its entry into the example's table |
+| [upstream/](../../../vendor/coax/coax/tests/vectors/upstream/) | the pinned files, byte for byte as published |
+| [manifest.json](../../../vendor/coax/coax/tests/vectors/manifest.json) | one entry for each pinned file: path, URL, revision, license, coverage, date, byte count and SHA-256 |
+| [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md) | the same inventory for people, the reader rules for each source, the Core target and the pins by chapter |
+| [check_vectors.py](../../../vendor/coax/coax/tests/vectors/check_vectors.py) | checks every file against its entry; `--fetch` re-reads the URLs |
+| [test_integrity.py](../../../vendor/coax/coax/tests/vectors/test_integrity.py) | shows that `check_vectors.py` refuses each kind of damage |
+| [pins.json](../../../vendor/coax/coax/tests/vectors/pins.json) | the Bitcoin Core revision the book targets, and the one exception |
+| [check-pins.coax](../../../vendor/coax/coax/tests/vectors/check-pins.coax) | checks the Core target, the inventory, the citations, the chapter index and, with `--regenerate`, every generator |
+| [test_pins.py](../../../vendor/coax/coax/tests/vectors/test_pins.py) | independently checks the Python reference and shows that `check_pins.py` refuses each kind of disagreement |
+| [make_provenance_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_provenance_vectors.py) | copies one pinned file and its entry into the example's table |
 | [provenance.coax](../../../protocols/bitcoin/examples/provenance.coax) | the example: hash the bytes, compare with the pin, then use the rows |
 
 ## What a pin records
 
 Every file a chapter reads as expected data lives under
-`coax/tests/vectors/upstream/` and has one entry in `manifest.json`. This
+`vendor/coax/coax/tests/vectors/upstream/` and has one entry in `manifest.json`. This
 is the entry for BIP-340's test vectors, which chapter 23 and this
 chapter's example read:
 
@@ -98,7 +98,7 @@ license and coverage are present; and every file under `upstream/` has an
 entry. It needs no network and only Python's standard library.
 
 ```shell
-python3 coax/tests/vectors/check_vectors.py
+python3 vendor/coax/coax/tests/vectors/check_vectors.py
 ```
 
 ```text
@@ -110,7 +110,7 @@ It never rewrites a file: a changed upstream is a finding, and changing a
 pin is a reviewed commit of its own.
 
 ```shell
-python3 coax/tests/vectors/check_vectors.py --fetch
+python3 vendor/coax/coax/tests/vectors/check_vectors.py --fetch
 ```
 
 `test_integrity.py` damages a copy of the corpus in each way the checker
@@ -120,7 +120,7 @@ escapes the folder, a duplicate, a link, and a derived file whose inputs
 changed) and confirms that each one fails.
 
 ```shell
-python3 coax/tests/vectors/test_integrity.py
+python3 vendor/coax/coax/tests/vectors/test_integrity.py
 ```
 
 The checks protect the bytes, not the manifest itself. Someone who
@@ -140,20 +140,20 @@ uses three kinds of generator:
 
 - **Transliterated from Core.** Core tests timelocks by building a chain
   in memory and publishes no vectors for them. Chapter 39's
-  [make_locktime_vectors.py](../../../coax/tests/bitcoin/make_locktime_vectors.py)
+  [make_locktime_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_locktime_vectors.py)
   transliterates `IsFinalTx` and the sequence-lock functions from the
   pinned `consensus/tx_verify.cpp` into Python and writes the vectors with
   its own verdicts.
 - **Run from Core's own Python.** BIP-341's vectors cover only key-path
   spends without an annex. Chapter 43's
-  [make_taproot_sighash_vectors.py](../../../coax/tests/bitcoin/make_taproot_sighash_vectors.py)
+  [make_taproot_sighash_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_taproot_sighash_vectors.py)
   runs `TaprootSignatureMsg` from Core's pinned `test_framework/script.py`
   as written, first on BIP-341's own transaction, where it must give the
   seven published messages, then on 30 cases the BIP does not cover.
 - **Made by an independent implementation.** No BIP publishes adaptor
   signature vectors, and BOLT 7 publishes none for `channel_announcement`
   or `channel_update`. Chapter 103's
-  [adaptor.py](../../../coax/tests/bitcoin/adaptor.py) builds them on the
+  [adaptor.py](../../../vendor/coax/coax/tests/bitcoin/adaptor.py) builds them on the
   point and hash functions of BIP-340's pinned `reference.py`. Chapter 112
   makes its gossip messages with keys of its own and recomputes every line
   in Python.
@@ -175,7 +175,7 @@ it when either changes.
 The book reads 142 files from Bitcoin Core: unit test data, functional
 test framework code and the C++ sources that chapters transliterate. They
 are pinned at one revision, recorded in
-[pins.json](../../../coax/tests/vectors/pins.json):
+[pins.json](../../../vendor/coax/coax/tests/vectors/pins.json):
 
 ```text
 ddea9196493d3b8fd841a36a6c53efd85dac7a05
@@ -200,7 +200,7 @@ bury Taproot at a fixed height and no longer list those parameters.
 ## Checking that the pins agree
 
 `check_vectors.py` checks each pin on its own. The new
-[check_pins.py](../../../coax/tests/vectors/check_pins.py) checks that they
+[check_pins.py](../../../vendor/coax/coax/tests/vectors/check_pins.py) checks that they
 agree with each other and with the book:
 
 1. Every Bitcoin Core file is pinned at the target revision, or
@@ -208,17 +208,17 @@ agree with each other and with the book:
    name a pinned file that is not at the target.
 2. Every manifest entry has exactly one row in `SOURCES.md`'s inventory,
    with the same URL and SHA-256, and every row has an entry.
-3. Every path under `coax/tests/vectors/upstream/` that a chapter, example,
+3. Every path under `vendor/coax/coax/tests/vectors/upstream/` that a chapter, example,
    library or test names is pinned.
 4. `SOURCES.md` lists, for each chapter, the pinned files the chapter
    cites. `--write` rebuilds the list, and the check fails when it is
    stale.
-5. With `--regenerate`, it copies `coax/tests/` to a scratch folder, runs
+5. With `--regenerate`, it copies `vendor/coax/coax/tests/` to a scratch folder, runs
    every `make_*.py` generator there and compares each file with the
    committed one byte for byte.
 
 ```shell
-coax/web/tool.sh coax/tests/vectors/check-pins.coax --regenerate
+vendor/coax/coax/web/tool.sh vendor/coax/coax/tests/vectors/check-pins.coax --regenerate
 ```
 
 ```text
@@ -235,14 +235,14 @@ documents, and each file is pinned at the commit it was fetched from;
 moving one BIP never changes another's text. Only Core is held to one
 revision, because its files describe one program.
 
-[test_pins.py](../../../coax/tests/vectors/test_pins.py) changes a copy of
+[test_pins.py](../../../vendor/coax/coax/tests/vectors/test_pins.py) changes a copy of
 the pins in each way the check must refuse: a Core file at another
 revision, an exception with no reason, for a missing file or for a file at
 the target, an inventory row removed, repeated or with another hash, a
 citation of an unpinned file, and a stale or missing index.
 
 ```shell
-python3 coax/tests/vectors/test_pins.py
+python3 vendor/coax/coax/tests/vectors/test_pins.py
 ```
 
 ## What the audit found
@@ -271,16 +271,16 @@ does what every chapter's checks rely on: it hashes the bytes in Coax,
 compares the hash with the pin, and only then reads the rows and verifies
 each signature with chapter 23's `schnorr_verify_vartime`. Then it edits
 one byte, and strips the carriage returns, to show what the pin refuses.
-[make_provenance_vectors.py](../../../coax/tests/bitcoin/make_provenance_vectors.py)
+[make_provenance_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_provenance_vectors.py)
 copies the file's bytes and its manifest entry into
-[provenance_vectors.coax](../../../coax/tests/bitcoin/provenance_vectors.coax),
+[provenance_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/provenance_vectors.coax),
 and refuses if the file does not match its entry.
 
 <!-- source: protocols/bitcoin/examples/provenance.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/schnorr.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/provenance_vectors.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/provenance_vectors.coax";
 #import "Basic";
 
 PV_ROOM :: 8192;
@@ -413,7 +413,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/provenance.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/provenance.coax
 ```
 
 ```text
@@ -504,7 +504,7 @@ published result:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/provenance.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/provenance.coax
 ```
 
 `coax test` runs 140 checks, including those of the files it loads, in
@@ -513,7 +513,7 @@ order).
 
 ### Python
 
-[provenance.py](../../../coax/tests/bitcoin/provenance.py) computes every
+[provenance.py](../../../vendor/coax/coax/tests/bitcoin/provenance.py) computes every
 line of the example without the generated table: it reads the pinned file,
 hashes it with `hashlib`, parses it with Python's `csv` module and
 verifies each row with BIP-340's own `reference.py`, which is pinned
@@ -521,7 +521,7 @@ beside the CSV and checked against its hash before it runs. It also
 confirms that the generated table holds the file's exact bytes.
 
 ```shell
-python3 -I coax/tests/bitcoin/provenance.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/provenance.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 32 lines agreed, and the example's output in native
@@ -563,15 +563,15 @@ None. Every chapter that reads a pinned file depends on this one.
 
 ## Sources
 
-- [SOURCES.md](../../../coax/tests/vectors/SOURCES.md) and
-  [manifest.json](../../../coax/tests/vectors/manifest.json): the inventory,
+- [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md) and
+  [manifest.json](../../../vendor/coax/coax/tests/vectors/manifest.json): the inventory,
   the reader rules for each source and the pins by chapter.
 - BIP-340, "Schnorr Signatures for secp256k1", with its test vectors at
-  [coax/tests/vectors/upstream/bip340/test-vectors.csv](../../../coax/tests/vectors/upstream/bip340/test-vectors.csv)
+  [vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv](../../../vendor/coax/coax/tests/vectors/upstream/bip340/test-vectors.csv)
   and its reference implementation at
-  [reference.py](../../../coax/tests/vectors/upstream/bip340/reference.py).
+  [reference.py](../../../vendor/coax/coax/tests/vectors/upstream/bip340/reference.py).
 - Bitcoin Core at `ddea9196493d3b8fd841a36a6c53efd85dac7a05`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/chainparams_v22.cpp),
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/chainparams_v22.cpp),
   and the v32.1 release notes for the relation to the latest release.
 
 The production provenance checker is Coax (`check-pins.coax` and `pin-policy.coax`).

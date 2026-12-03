@@ -1,8 +1,8 @@
 // Independent exact bytes for the optional environment HOST projection.
 #run_steps 250000000;
 #load "host-wire.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
   args:[1]Args;if !args_load(args[..]) {return 1;}file:[32768]u8;n:=fs_read(args_at(args[..],0),file[..]);nodes:[32]JvNode;d:[1]Jv;
   if n<1 || !jv_parse(d[..],cast(string)file[0..<n],nodes[..]) {return 1;}j:=d[0];body:[16384]u8;out:[16384]u8;

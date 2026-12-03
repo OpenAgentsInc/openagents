@@ -37,12 +37,12 @@ and BIP-32, BIP-340 and BIP-341.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [secp_encode.coax](../../../coax/lib/crypto/secp_encode.coax) | `se_decode(bytes)` | A 33- or 65-byte SEC 1 key to a point |
+| [secp_encode.coax](../../../vendor/coax/coax/lib/crypto/secp_encode.coax) | `se_decode(bytes)` | A 33- or 65-byte SEC 1 key to a point |
 | | `se_decode_xonly(bytes)` | A 32-byte BIP-340 key to the point with even y |
 | | `se_encode(P, form, out)` | A point to 32, 33 or 65 bytes |
 | | `se_parity(P)` | 1 when y is odd, 0 when it is even |
 | | `se_recode(bytes, form, out)` | Decode, then encode in another form |
-| [secp_group.coax](../../../coax/lib/crypto/secp_group.coax) | `sg_lift_x_public`, `sg_decode_public`, `sg_encode_public` | Chapter 15's `lift_x` and compressed form, which the codec builds on |
+| [secp_group.coax](../../../vendor/coax/coax/lib/crypto/secp_group.coax) | `sg_lift_x_public`, `sg_decode_public`, `sg_encode_public` | Chapter 15's `lift_x` and compressed form, which the codec builds on |
 
 `secp_encode.coax` is the one codec. Chapter 15's `sg_lift_x_public` is
 the x-only decoder, and `sg_decode_public` and `sg_encode_public` are the
@@ -51,9 +51,9 @@ prefix rules, and refuses infinity.
 
 Before this chapter, the BIP-32 code wrote compressed keys with
 `sg_encode_public` and then checked the length itself, and the Nostr wallet
-code (`coax/lib/nostr/nipkeys.coax`) did the same to read and write extended
+code (`vendor/coax/coax/lib/nostr/nipkeys.coax`) did the same to read and write extended
 public keys. Both now call `se_encode` and `se_decode`. One caller stays as
-it was: the signer in `coax/lib/nostr/nipkeys_sign.coax` writes the prefix
+it was: the signer in `vendor/coax/coax/lib/nostr/nipkeys_sign.coax` writes the prefix
 from its constant-time point type, which keeps the key out of the general
 point code.
 
@@ -139,7 +139,7 @@ with `02`. `03 || x` decodes to `−G`, whose y is `p` minus G's y and ends in
 
 ## Decoding
 
-<!-- source: coax/lib/crypto/secp_encode.coax decode -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_encode.coax decode -->
 ```jai
 // A SEC 1 public key: 33 bytes with prefix 02 or 03, or 65 bytes with
 // prefix 04. Anything else, including infinity's one-byte 00 and the hybrid
@@ -181,7 +181,7 @@ The explicit check stays because it states the rule.
 
 ## Encoding
 
-<!-- source: coax/lib/crypto/secp_encode.coax encode -->
+<!-- source: vendor/coax/coax/lib/crypto/secp_encode.coax encode -->
 ```jai
 // Writes a in one of the three forms (SE_XONLY, SE_COMPRESSED or
 // SE_UNCOMPRESSED) to out[0..<form] and returns form. Returns 0, and writes
@@ -256,8 +256,8 @@ and shows eleven refusals.
 
 <!-- source: protocols/bitcoin/examples/point-encodings.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/secp_encode.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_encode.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -385,7 +385,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/point-encodings.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/point-encodings.coax
 ```
 
 The output:
@@ -458,7 +458,7 @@ a secret key (Wycheproof calls this an invalid-curve attack).
 
 ### Published keys and a Python reference
 
-[coax/tests/bitcoin/points.py](../../../coax/tests/bitcoin/points.py) reads
+[vendor/coax/coax/tests/bitcoin/points.py](../../../vendor/coax/coax/tests/bitcoin/points.py) reads
 public keys from five pinned files, after checking each file's SHA-256:
 
 - Bitcoin Core's `script_tests.json` (newly pinned): G and the `0382…`
@@ -487,7 +487,7 @@ keys, a flipped bit of y, the other y, random x (about half have a point),
 x or y equal to p, x above p, and truncated and extended keys:
 
 ```shell
-python3 coax/tests/bitcoin/points.py
+python3 vendor/coax/coax/tests/bitcoin/points.py
 ```
 
 It prints, for each build:
@@ -510,7 +510,7 @@ above, and that each refusal writes nothing.
 
 [protocols/bitcoin/examples/checks/point-encodings.coax](../../../protocols/bitcoin/examples/checks/point-encodings.coax)
 runs the published keys in Coax. `points.py --write` copies them into
-[coax/tests/bitcoin/point_vectors.coax](../../../coax/tests/bitcoin/point_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/point_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/point_vectors.coax),
 and `points.py` fails when that file is out of date. Wycheproof's valid
 points stay in the Python check, apart from its first two, to keep the
 Coax check fast.
@@ -555,16 +555,16 @@ Coax check fast.
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/point-encodings.coax
-coax/bin/coax test coax/lib/crypto/secp_encode.coax
-coax/bin/coax mutate coax/lib/crypto/secp_encode.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/point-encodings.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/secp_encode.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_encode.coax --root-only
 ```
 
 `coax mutate` leaves zero survivors: 132 mutants, 131 killed and the one
 marked equivalent above.
 
 The callers' checks pass unchanged: `coax test` on `bip32.coax`,
-`coax/lib/nostr/nipkeys.coax`, `coax/lib/nostr/nipkeys_sign.coax` and
+`vendor/coax/coax/lib/nostr/nipkeys.coax`, `vendor/coax/coax/lib/nostr/nipkeys_sign.coax` and
 `protocols/nostr/examples/checks/seed-phrase.coax`.
 
 ## Summary
@@ -599,4 +599,4 @@ The callers' checks pass unchanged: `coax test` on `bip32.coax`,
 - Bitcoin Core's `script_tests.json`, Wycheproof's
   `ecdh_secp256k1_test.json`, and the BIP-32, BIP-340 and BIP-341 vector
   files, pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

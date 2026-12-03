@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** OpenAgents implements canonical ATIF-v1.8
 > trajectory logging and SHA-256 `steps_digest` verification
-> (`coax/lib/nostr/atif/log.coax`), `#authority` gBench scoring, exact integer
+> (`vendor/coax/coax/lib/nostr/atif/log.coax`), `#authority` gBench scoring, exact integer
 > Wilson 95% confidence intervals, scaffold-lock comparability, and dataset
 > distillation license gating (`coax-libs/gbench/policy.coax`), plus live
 > repository pilot (`coder/tests/repository.coax`), gBench, Terminal-Bench 4.1,
@@ -15,7 +15,7 @@ harness evaluation—whether a local capability eval inside Desktop, a gBench
 local-model run, a Terminal-Bench 4.1 suite, or a repository pilot—to rest on
 three verifiable pillars:
 
-1. **Canonical ATIF-v1.8 trajectory logs (`coax/lib/nostr/atif/log.coax`,
+1. **Canonical ATIF-v1.8 trajectory logs (`vendor/coax/coax/lib/nostr/atif/log.coax`,
    `#13830`):**
    - Every run writes append-only `.atif.jsonl` lines (`session` -> 1-based
      `step` records -> `end`) where unreported metric counts stay absent rather
@@ -61,7 +61,7 @@ This chapter's profile is `openagents-atif-gbench-v1, coder-repository-pilot-v1,
 ## Worked example
 
 The runnable example [measure-atif.coax](examples/measure-atif.coax) drives
-`coax/lib/nostr/atif/log.coax` and `coax-libs/gbench/policy.coax` directly.
+`vendor/coax/coax/lib/nostr/atif/log.coax` and `coax-libs/gbench/policy.coax` directly.
 
 <!-- source: docs/books/coder/examples/measure-atif.coax example -->
 ```jai
@@ -150,7 +150,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/measure-atif.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/measure-atif.coax
 ```
 
 ```text

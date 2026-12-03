@@ -40,23 +40,23 @@ low.
 
 [Nostr chapter 104](../nostr/ch104-agent-treasuries-and-a-network-of-keys.md)
 wrote this signer for its agent treasuries, and
-`coax/lib/bitcoin/sighash.coax` and `coax/lib/nostr/nipkeys_sign.coax` use
+`vendor/coax/coax/lib/bitcoin/sighash.coax` and `vendor/coax/coax/lib/nostr/nipkeys_sign.coax` use
 it. This chapter audits it, teaches it and adds its vectors and checks.
 
 ## Where the code is
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign(key, hash, w, out, overlap)` | signs a 32-byte hash into the compact `r \|\| s` (`#authority`) |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign(key, hash, w, out, overlap)` | signs a 32-byte hash into the compact `r \|\| s` (`#authority`) |
 | | `ec_candidates`, `ec_seed`, `ec_step`, `ec_next`, `ec_hmac` | RFC 6979's HMAC-SHA256 generator: the first two nonce candidates |
 | | `ec_pick` | the first candidate in `[1, n-1]`, chosen with a mask |
 | | `ec_sign` | the signer body that `ecdsa_sign` and chapter 22's `ecdsa_sign_recoverable` share |
 | | `ec_high`, `ec_low` | whether `s` is in the high half, and `n - s` then, chosen with a mask |
 | | `ec_declassify`, `ec_clear` | the one revealed fact, and the workspace erasure |
 | | `ecdsa_der(sig, out)` | a minimal DER encoder for the public result |
-| [hmac.coax](../../../coax/lib/crypto/hmac.coax) | `hmac_sha256_checked` | HMAC-SHA256 (chapter 8) |
-| [schnorr_scalar_workspace.coax](../../../coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key` | loads a secret scalar without a branch (chapter 24) |
-| [schnorr_point_workspace.coax](../../../coax/lib/crypto/schnorr_point_workspace.coax) | `sp_base`, `sp_x` | `k·G` with the fixed-base comb (chapter 16) and its `x` |
+| [hmac.coax](../../../vendor/coax/coax/lib/crypto/hmac.coax) | `hmac_sha256_checked` | HMAC-SHA256 (chapter 8) |
+| [schnorr_scalar_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_scalar_workspace.coax) | `ss_key` | loads a secret scalar without a branch (chapter 24) |
+| [schnorr_point_workspace.coax](../../../vendor/coax/coax/lib/crypto/schnorr_point_workspace.coax) | `sp_base`, `sp_x` | `k·G` with the fixed-base comb (chapter 16) and its `x` |
 
 The caller owns one `EcdsaWork`, a struct that holds every secret value the
 signer keeps: RFC 6979's `K` and `V`, both candidates, the key, the nonce,
@@ -106,7 +106,7 @@ Section 3.2's steps are:
 The generator's three moves are small procedures over the workspace. `buf`
 holds `V || tag || x || h`, so one HMAC call covers both lengths:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax drbg -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax drbg -->
 ```jai
 // One HMAC-SHA256 under K over buf[0..<n], into out (never K itself).
 ec_hmac :: (w: [] EcdsaWork, n: int, out: [] u8) #effects(all) {
@@ -131,7 +131,7 @@ ec_step :: (w: [] EcdsaWork, tag: u8, n: int) #effects(all) {
 `ec_seed` runs the steps and keeps the first two candidates. `ec_candidates`
 is `ec_seed` with no extra data:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax rfc6979 -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax rfc6979 -->
 ```jai
 // RFC 6979 section 3.2 for SHA-256 and secp256k1's 256-bit order: the
 // first two candidates for key and hash, into w.first and w.second.
@@ -170,7 +170,7 @@ keep the borrow, test for zero by ORing the limbs. Its `valid` bit is a
 mask, and `sc_select` picks the first candidate when it is valid and the
 second otherwise:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax pick -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax pick -->
 ```jai
 // k = the first candidate in [1, n-1], chosen with a mask; valid is 0 when
 // neither is. ss_key loads a candidate without a branch (chapter 24).
@@ -197,7 +197,7 @@ For `s < n` and odd `n`, `s > (n - 1) / 2` exactly when `2s >= n`. `ec_low`
 doubles `s` into nine 32-bit limbs, subtracts `n`, and reads the borrow: no
 borrow means `2s >= n`. It computes `n - s` either way and selects:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax low -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax low -->
 ```jai
 // 1 when s > (n-1)/2, else 0. For s < n, that holds exactly when 2s >= n,
 // so compute 2s in nine limbs, subtract n, and read the borrow.
@@ -220,7 +220,7 @@ example below is high.
 
 `ecdsa_sign` puts the steps together:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax ecdsa -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax ecdsa -->
 ```jai
 // The signature of a 32-byte message hash under a 32-byte key, with RFC
 // 6979's nonce (with data as extra data when it isn't empty), into out:
@@ -396,7 +396,7 @@ The attacker has the key.
 s`, each integer without leading zeros and with `00` in front when its top
 bit is set. It refuses `r` or `s` equal to 0 or at least `n`:
 
-<!-- source: coax/lib/crypto/ecdsa_sign.coax der -->
+<!-- source: vendor/coax/coax/lib/crypto/ecdsa_sign.coax der -->
 ```jai
 // The DER encoding of a compact r || s, into out (72 bytes are always
 // enough); its length, or -1 when r or s is not in [1, n-1] or out is short.
@@ -422,9 +422,9 @@ It recovers the key from a reused nonce on the toy curve, runs RFC 6979 one
 step at a time for the worked example, recovers a key on secp256k1 from a
 reused nonce and from a 12-bit nonce, signs all 2,020 pinned rows, and
 shows the refusals. Its vector table,
-[coax/tests/bitcoin/ecdsa_sign_vectors.coax](../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax),
+[vendor/coax/coax/tests/bitcoin/ecdsa_sign_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_vectors.coax),
 is copied from the pinned tiny-secp256k1 file by
-[make_ecdsa_sign_vectors.py](../../../coax/tests/bitcoin/make_ecdsa_sign_vectors.py),
+[make_ecdsa_sign_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_ecdsa_sign_vectors.py),
 which refuses a file whose SHA-256 differs from its pin. The keys there and
 in the example are published test keys, which is the only reason the
 example may print intermediate secrets.
@@ -435,11 +435,11 @@ anywhere but its nonce rule.
 
 <!-- source: protocols/bitcoin/examples/ecdsa-sign.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/ecdsa_sign.coax";
-#load "../../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
+#load "@coax/crypto/ecdsa_sign.coax";
+#load "@coax/crypto/ecdsa_verify.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -627,7 +627,7 @@ computed at compile time and need more than the default compile-time
 budget:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/ecdsa-sign.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/ecdsa-sign.coax --run-steps 250000000
 ```
 
 The output shows the toy key recovered, the generator's `K` and `V` after
@@ -791,8 +791,8 @@ scalar_hex :: (s: ScScalar, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-sign.coax --run-steps 250000000
-coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-sign.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-sign.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 185 checks, including the loaded files'
@@ -814,8 +814,8 @@ candidate taken when the first is 0 or `n`; the low-S boundary at
 the refusals, with `out` unwritten and the workspace cleared.
 
 ```shell
-coax/bin/coax test coax/lib/crypto/ecdsa_sign.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/crypto/ecdsa_sign.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/ecdsa_sign.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/ecdsa_sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 157 checks, including the loaded files',
@@ -825,7 +825,7 @@ signer and its checks.
 
 ### tiny-secp256k1, libsecp256k1 and Python, natively and in Wasm
 
-[ecdsa_sign.py](../../../coax/tests/bitcoin/ecdsa_sign.py) compiles
+[ecdsa_sign.py](../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign.py) compiles
 `ecdsa_sign.coax` to C in checked and release builds and signs:
 
 - all 2,020 rows of the pinned `ecdsa.json` and its four bad keys;
@@ -843,7 +843,7 @@ rows and the four bad keys again in Node.
 
 ```shell
 python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
-python3 coax/tests/bitcoin/ecdsa_sign.py
+python3 vendor/coax/coax/tests/bitcoin/ecdsa_sign.py
 ```
 
 On 2026-11-02 all of it passed: the 2,020 rows and 400 random signatures
@@ -854,9 +854,9 @@ seconds on a loaded machine, most of it in the Python verifier.
 
 ### Secret flow
 
-[ecdsa_sign_secret_probe.sh](../../../coax/tests/bitcoin/ecdsa_sign_secret_probe.sh)
+[ecdsa_sign_secret_probe.sh](../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh)
 compiles the release C of `ecdsa_sign.coax` and runs
-[ecdsa_sign_secret_probe.c](../../../coax/tests/bitcoin/ecdsa_sign_secret_probe.c)
+[ecdsa_sign_secret_probe.c](../../../vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.c)
 under Valgrind's Memcheck with the key marked undefined, in the style of
 ctgrind. Memcheck then reports every branch and every memory address that
 depends on the key, through HMAC, the scalar arithmetic and the comb. The
@@ -870,8 +870,8 @@ Memcheck runs on Linux. `--host HOST` generates the C on this machine and
 runs Memcheck on a Linux host over ssh:
 
 ```shell
-coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST
-PLANT=1 coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST   # must FAIL
+vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST
+PLANT=1 vendor/coax/coax/tests/bitcoin/ecdsa_sign_secret_probe.sh --host HOST   # must FAIL
 ```
 
 On 2026-11-02, on a NixOS x86-64 host with Valgrind 3.26.0 and GCC
@@ -929,8 +929,8 @@ owner approves real keys, the same rule as chapter 24's.
   (low-S).
 - tiny-secp256k1's `tests/fixtures/ecdsa.json` (MIT), pinned at revision
   `e1fd7a77` in
-  [coax/tests/vectors/upstream/tiny-secp256k1/](../../../coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json),
-  listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md). Its signing
+  [vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/](../../../vendor/coax/coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json),
+  listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md). Its signing
   rows are libsecp256k1 signatures; the bitcoinjs project generated them.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in

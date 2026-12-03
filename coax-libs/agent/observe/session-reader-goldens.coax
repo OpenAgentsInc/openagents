@@ -11,11 +11,11 @@
 //   coax/web/tool.sh coax-libs/agent/observe/session-reader-goldens.coax protocols/proto/coder/session-reader-v1.json
 #import "Basic";
 #load "claude-history.coax";
-#load "../../../coax/lib/proto/importer.coax";
-#load "../../../coax/lib/proto/golden-keys.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/proto/importer.coax";
+#load "@coax/proto/golden-keys.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
 
 SG_DESCRIPTOR :: "protocols/proto/descriptors/coder-session-reader.pb";
 SG_N :: 6;

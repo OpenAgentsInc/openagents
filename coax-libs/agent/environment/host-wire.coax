@@ -1,7 +1,7 @@
 // The Coder environment profile above frozen NIP-HOST carriage.
 // Its inherited HOST fixtures build tables at compile time, as host-profile does.
 // coax/bin/coax test coax-libs/agent/environment/host-wire.coax --library --run-steps 250000000
-#load "../../../coax/lib/nostr/host/browser.coax";
+#load "@coax/nostr/host/browser.coax";
 #load "wire.coax";
 
 // Negotiated environment bootstrap app.rpc projection. The original browser

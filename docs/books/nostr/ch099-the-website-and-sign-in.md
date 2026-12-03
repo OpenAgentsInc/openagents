@@ -33,7 +33,7 @@ and `openagents login` joins a computer's key to an account.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip98_sign.coax](../../../coax/lib/nostr/nip98_sign.coax) | `n98s_header(key, aux, nonce, created_at, url, method, body, bind, out)` | The signer: the `Authorization` value for one request, for any URL, method and body (`#authority`) |
+| [nip98_sign.coax](../../../vendor/coax/coax/lib/nostr/nip98_sign.coax) | `n98s_header(key, aux, nonce, created_at, url, method, body, bind, out)` | The signer: the `Authorization` value for one request, for any URL, method and body (`#authority`) |
 | [nip98.coax](../../../coax-libs/cloud/nip98.coax), nostr.c | `nip98_check_coax`, `nip98_check` | The API's NIP-98 check (chapter 49) and the C shim the routes call |
 | auth.c | `resolve`, `auth_gate` | Who is asking, from the request's one credential, and whether the route's rule admits them |
 | | `nostr_challenge`, `nostr_login`, `auth_logged_in` | `POST /api/auth/nostr/challenge`, `POST /api/auth/nostr`, and the session and cookie every login ends in |
@@ -41,7 +41,7 @@ and `openagents login` joins a computer's key to an account.
 | 0146_auth_login.sql | `auth.nostr_challenge`, `auth.nostr_spend` | The challenge row, and spending a challenge and an event ID together |
 | `login.coax`, `key.js` | `lg_key`, `lg_signed`; `sign` | The `/login` page's key login, and the page JavaScript that asks the NIP-07 extension to sign |
 | [account.coax](../../../apps/cli/account.coax) | `acct_call`, `cli_login`, `cli_logout` | The CLI: every request signed with `n98s_header`, and the device login |
-| [account_rules.coax](../../../coax/lib/nostr/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
+| [account_rules.coax](../../../vendor/coax/coax/lib/nostr/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
 | agents.c | `device` | The API's `/api/auth/device/` routes |
 | [agent-policy.coax](../../../coax-libs/cloud/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
 | 0098_cli_callers.sql, 0147_auth_agents.sql | `auth.device_start`, `auth.device_poll`, `auth.device_look`; `auth.device_link` | The device request's table and its rules |
@@ -201,7 +201,7 @@ checks the event as it checks any other. An extension that signs something
 else fails the NIP-98 check.
 
 `host.js` has a second bridge, `coaxial_nip07_sign`, for the signer
-requests of [keys.coax](../../../coax/lib/nostr/keys.coax): it passes an event
+requests of [keys.coax](../../../vendor/coax/coax/lib/nostr/keys.coax): it passes an event
 template to the extension and returns the signed event for Coax to check.
 The login page does not use it.
 
@@ -367,12 +367,12 @@ The client. `sign` makes a header the way the CLI's `acct_call` does:
 
 <!-- source: protocols/nostr/examples/web-sign-in.coax client -->
 ```jai
-#load "../../../coax/lib/nostr/nip06.coax";
-#load "../../../coax/lib/nostr/nip98_sign.coax";
+#load "@coax/nostr/nip06.coax";
+#load "@coax/nostr/nip98_sign.coax";
 #load "../../../coax-libs/cloud/nip98.coax";
 #load "../../../coax-libs/cloud/auth-policy.coax";
 #load "../../../coax-libs/cloud/agent-policy.coax";
-#load "../../../coax/lib/nostr/account_rules.coax";
+#load "@coax/nostr/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";
@@ -766,7 +766,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/web-sign-in.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/web-sign-in.coax --run-steps 250000000
 ```
 
 It prints:
@@ -882,7 +882,7 @@ which loads the example. The independent values:
   words.
 - The whole login header from Python, which shares no code with Coax: the
   payload with `hashlib.sha256`, then
-  [nip59_reference.py](../../../coax/tests/nostr/nip59_reference.py)'s NIP-01
+  [nip59_reference.py](../../../vendor/coax/coax/tests/nostr/nip59_reference.py)'s NIP-01
   serializer and BIP-340 signer on NIP-06's published key with zero aux,
   and `base64`. The Coax header equals it byte for byte.
 
@@ -1014,8 +1014,8 @@ once :: (s: [] Server, now_ms: int, age_ms: int) -> Answer {
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/web-sign-in.coax --run-steps 250000000
-coax/bin/coax mutate protocols/nostr/examples/checks/web-sign-in.coax --root-only --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/web-sign-in.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate protocols/nostr/examples/checks/web-sign-in.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-12 this ran 526 checks, the loaded files' own included, in about
@@ -1097,4 +1097,4 @@ taught in this chapter (`#14097`–`#14103`,
   OpenAgents' authentication design and hybrid WorkOS Coax SDK specification.
 - [docs/cli/2026-11-01-openagents-cli-v1.md](../../cli/2026-11-01-openagents-cli-v1.md),
   the CLI's plan.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -3,7 +3,7 @@
 // ({error, error_description}) error shapes, multi-step 403 auth codes
 // (organization_selection_required, sso_required), and Retry-After parsing.
 // Pure caller-buffer #authority module.
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #authority;
 
 WOS_ERR_CODE_MAX :: 96;

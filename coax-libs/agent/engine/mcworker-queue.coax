@@ -23,7 +23,7 @@
 //
 // Checks: coax/bin/coax test coax-libs/agent/engine/mcworker-queue.coax --library
 #load "mcworker-wire.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
 MWQ_ITEMS :: 16;                 // follow-ups held at once (the owner says so at the limit)
 MWQ_TEXT :: 16384;               // bytes of an item's text (the composer's EB_TEXT)

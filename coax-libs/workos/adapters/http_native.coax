@@ -5,7 +5,7 @@
 #load "../error.coax";
 #load "../retry.coax";
 #load "../gen/runtime.coax";
-#load "../../../coax/lib/net/http.coax";
+#load "@coax/net/http.coax";
 
 WOS_HTTP_DEFAULT_TIMEOUT_MS :: 15000;
 WOS_HTTP_DEFAULT_MAX_RETRIES :: 2;

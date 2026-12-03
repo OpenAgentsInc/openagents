@@ -35,7 +35,7 @@
 //
 // nip70_protect is the client's side: it appends ["-"] to a tags array
 // (unchanged when one is there) before the event is signed.
-#load "../../../coax/lib/nostr/tags.coax";
+#load "@coax/nostr/tags.coax";
 #load "relay_route.coax";
 #authority;
 
@@ -57,7 +57,7 @@ N70Admit :: struct { decision:int=N70_INVALID; tagged:bool; id:[32]u8; author:[3
 N70Tags :: struct { error:int=N70P_TAGS; n:int; }
 // book:end codes
 
-#load "../../../coax/tests/nostr/nip70_fixtures.coax";
+#load "../../../vendor/coax/coax/tests/nostr/nip70_fixtures.coax";
 
 // ---- the tag ------------------------------------------------------------------
 #test "the tag: [\"-\"] anywhere among the tags, its name escaped or not" {

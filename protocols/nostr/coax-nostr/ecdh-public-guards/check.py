@@ -20,7 +20,7 @@ REFERENCE_REPORT=ROOT/'docs/verification/2026-10-29-secp-field-guard-reproof.jso
 REFERENCE_REPORT_SHA='90ce9200475505374f53c9e5315f1125e6193ac7f4514a67418ac222081a0410'
 PROOF=ROOT/'docs/verification/2026-10-29-ecdh-public-guards-proof.json'
 REVIEW=ROOT/'docs/verification/2026-10-29-public-view-audit.json'
-COMPILER=ROOT/'coax/bin/coax'
+COMPILER=ROOT/'vendor/coax/coax/bin/coax'
 POLICY_SHA='f6d655997411d9f04dfb69a20d4cda8e5a7f2ef07a8a724f3830363ee2b67c3a'
 REVIEW_SHA='b98824f262a5b11d11bb13852b75e3de6c2bc56fee6b1db100a5edfa64b06e5e'
 COMPILER_SHA='9857663bf2c87462d9acdd09b118c9a3e298a3a9caa43ab842dfeabedcce0cd7'
@@ -150,7 +150,7 @@ def verify(context=None):
   directory=Path(td);lib,build=build_policy(directory);tool=AggregateAudit(compiler=COMPILER)
   try:
    manifest={'schema':'coax.secret-classification-views.v2','entry':'ecdh_stage','sources':sources,'parameters':review['classified_parameters'],'views_disjoint':True,'live_aligned_exclusive':True,'public_only':True,'compiler_sha256':tool.compiler_fingerprint,'audit_inputs':tool.inputs,'audit_artifact_sha256':tool.artifact_fingerprint,'profile':'native-c-checked-library'}
-   audit=tool.audit(ROOT/'coax/lib/crypto/ecdh.coax','ecdh_stage',classification=manifest)
+   audit=tool.audit(ROOT/'vendor/coax/coax/lib/crypto/ecdh.coax','ecdh_stage',classification=manifest)
   finally:tool.close()
   if context is not None:context['raw_audit']=audit
   proof_result=directory/'proof.json'

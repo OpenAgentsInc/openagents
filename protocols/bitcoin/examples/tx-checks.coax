@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/txcheck.coax";
+#load "@coax/bitcoin/txcheck.coax";
 #import "Basic";
 
 reason :: (code: int) -> string { return TXC_REASONS[code]; }

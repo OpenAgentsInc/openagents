@@ -34,7 +34,7 @@ implementation.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [path.coax](../../../coax/lib/bitcoin/path.coax) | `path_step_vartime(step)` | one step, `5`, `84'` or `84h`, as a BIP-32 index |
+| [path.coax](../../../vendor/coax/coax/lib/bitcoin/path.coax) | `path_step_vartime(step)` | one step, `5`, `84'` or `84h`, as a BIP-32 index |
 | | `path_parse_vartime(text, indexes)` | a path string to its list of indexes |
 | | `path_format_vartime(indexes, marker, out)` | a list of indexes back to a path string, with `h` or `'` |
 | | `path_purpose_kind(purpose)` | the output type a purpose gives, as chapter 29's `AD_*` kind |
@@ -57,7 +57,7 @@ chapter 32's constant-time procedures, which leave their work buffer as
 zeros. Each procedure returns a count or one negative `DP_*` refusal, and
 a refusal writes nothing:
 
-<!-- source: coax/lib/bitcoin/path.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax codes -->
 ```jai
 DP_MAX_DEPTH :: 255;          // a node's depth is one byte, so a path has at most 255 steps
 DP_ACCOUNT_DEPTH :: 3;        // m / purpose' / coin_type' / account'
@@ -87,7 +87,7 @@ use `'`, and descriptors (chapter 30) added `h` because `'` needs quoting
 in a shell. Bitcoin Core reads `'` and `h`, and so does this code; it
 refuses `H`, as BIP-380 does.
 
-<!-- source: coax/lib/bitcoin/path.coax step -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax step -->
 ```jai
 // One step: decimal digits, then h or ' for a hardened step. The number
 // must be below 2^31 either way; a hardened step adds 2^31 to it. Returns
@@ -117,7 +117,7 @@ computes the value, and it stops as soon as the value reaches `2^31`, so a
 long run of digits can't overflow a 64-bit integer. Leading zeros are
 allowed, because Bitcoin Core allows them; `m/007` is `m/7`.
 
-<!-- source: coax/lib/bitcoin/path.coax parse -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax parse -->
 ```jai
 // A path string, "m" then zero to 255 steps each after a "/", into
 // indexes. Returns the number of steps or a refusal, and writes indexes
@@ -148,7 +148,7 @@ derivation runs. A refusal leaves the caller's index buffer as it was.
 
 Writing a path back is the reverse. The caller chooses the mark:
 
-<!-- source: coax/lib/bitcoin/path.coax format -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax format -->
 ```jai
 // A list of indexes as a path string, with marker ('h' or '\'') after each
 // hardened step. Returns the text's length or a refusal.
@@ -226,7 +226,7 @@ Each purpose names the output type its keys pay:
 | 84 | BIP-84 | P2WPKH | `bc1q…` | `zprv`, `zpub` (testnet `vprv`, `vpub`) |
 | 86 | BIP-86 | P2TR, key path only | `bc1p…` | `xprv`, `xpub` |
 
-<!-- source: coax/lib/bitcoin/path.coax standard -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax standard -->
 ```jai
 // The output type a BIP-43 purpose gives: BIP-44 is P2PKH, BIP-49 is
 // P2SH-P2WPKH (a P2SH output), BIP-84 is P2WPKH and BIP-86 is key-path
@@ -260,7 +260,7 @@ The scripts come from chapter 29's builders. BIP-86 takes the 33-byte key
 and uses its x coordinate as the Taproot internal key; the parity byte is
 dropped, as BIP-340 keys do.
 
-<!-- source: coax/lib/bitcoin/path.coax script -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax script -->
 ```jai
 // The scriptPubKey a purpose gives a 33-byte compressed public key. BIP-86
 // uses the key's x coordinate as the Taproot internal key.
@@ -302,7 +302,7 @@ an account node and makes the scriptPubKey of one change and index below
 it. Both steps below an account are normal, so the account node may be
 private or public:
 
-<!-- source: coax/lib/bitcoin/path.coax derive -->
+<!-- source: vendor/coax/coax/lib/bitcoin/path.coax derive -->
 ```jai
 // The node at a path string below a seed's master, into node: an xprv, or
 // a tprv for the test networks. Returns 78 or a refusal, and writes node
@@ -410,7 +410,7 @@ descriptor wallets (chapter 99) keep the limit per descriptor.
 
 The Nostr book's chapter 46 takes a Nostr key from BIP-39 words at
 `m/44'/1237'/0'/0/0`: purpose 44 with SLIP-44's coin type 1237 for Nostr.
-Its code, [nip06.coax](../../../coax/lib/nostr/nip06.coax), keeps the path
+Its code, [nip06.coax](../../../vendor/coax/coax/lib/nostr/nip06.coax), keeps the path
 as five integers. `path_parse_vartime` reads the string to the same five,
 and the seed of NIP-06's first phrase gives its private key
 `7f7ff03d…ccba9a` there. Nostr uses only the key, not an address.
@@ -445,9 +445,9 @@ scan and prints a refusal of each kind.
 
 <!-- source: protocols/bitcoin/examples/derivation-paths.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/path.coax";
-#load "../../../coax/lib/crypto/bip39.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/path.coax";
+#load "@coax/crypto/bip39.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -605,7 +605,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/derivation-paths.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/derivation-paths.coax
 ```
 
 ```text
@@ -682,9 +682,9 @@ the output with
 
 The checks are in
 [protocols/bitcoin/examples/checks/derivation-paths.coax](../../../protocols/bitcoin/examples/checks/derivation-paths.coax),
-which loads the example and [nip06.coax](../../../coax/lib/nostr/nip06.coax).
+which loads the example and [nip06.coax](../../../vendor/coax/coax/lib/nostr/nip06.coax).
 They copy the published values from BIP-86, BIP-84, BIP-49, BIP-44 and
-NIP-06; [path.py](../../../coax/tests/bitcoin/path.py) checks each copy
+NIP-06; [path.py](../../../vendor/coax/coax/tests/bitcoin/path.py) checks each copy
 against its pinned file.
 
 <!-- source: protocols/bitcoin/examples/checks/derivation-paths.coax check -->
@@ -768,7 +768,7 @@ against its pinned file.
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/derivation-paths.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/derivation-paths.coax
 ```
 
 `coax test` runs 260 checks, including the loaded files' own checks, and all pass. On 2026-11-03, on a loaded machine, they took about 7.5 minutes of test time; BIP-86's four nodes, each derived from the seed, take most of it.
@@ -787,14 +787,14 @@ buffer zero; and BIP-86's first address from an account `xprv` and `xpub`,
 with every refusal of `path_account_script_ct`.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/path.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/path.coax
 ```
 
 `coax test` runs 237 checks, including those of the files it loads, and all pass. On 2026-11-03, on a loaded machine, they took about 3 minutes of test time.
 
 ### A Python implementation
 
-[path.py](../../../coax/tests/bitcoin/path.py) compiles `path.coax` to C in
+[path.py](../../../vendor/coax/coax/tests/bitcoin/path.py) compiles `path.coax` to C in
 checked and release builds and runs its eight exported procedures against
 a Python implementation that shares no code with Coax: Python's `str` and
 `int` for paths, and chapter 32's `bip32.py` and chapter 29's `address.py`
@@ -819,7 +819,7 @@ Every result and output must match, nothing may be written past the
 output, and the work buffer must come back as zeros.
 
 ```shell
-python3 coax/tests/bitcoin/path.py
+python3 vendor/coax/coax/tests/bitcoin/path.py
 ```
 
 On 2026-11-03, on a loaded machine, all 20,311 cases agree with Python in the checked and release native builds, in about 3.5 minutes. The chapter is qualified on native CPU only; the Wasm builds were not run.
@@ -869,12 +869,12 @@ Mutation testing was not run for this chapter (owner speed order,
   for the purpose field.
 - [BIP-44](https://github.com/bitcoin/bips/blob/master/bip-0044.mediawiki),
   for the levels, the gap limit and account discovery, pinned in
-  [coax/tests/vectors/upstream/bip44/](../../../coax/tests/vectors/upstream/bip44/bip-0044.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip44/](../../../vendor/coax/coax/tests/vectors/upstream/bip44/bip-0044.mediawiki).
 - [BIP-49](https://github.com/bitcoin/bips/blob/master/bip-0049.mediawiki),
   [BIP-84](https://github.com/bitcoin/bips/blob/master/bip-0084.mediawiki)
   and [BIP-86](https://github.com/bitcoin/bips/blob/master/bip-0086.mediawiki),
   pinned for chapter 29 in
-  [coax/tests/vectors/upstream/](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [SLIP-44](https://github.com/satoshilabs/slips/blob/master/slip-0044.md),
   for coin types 0, 1 and 1237, and
   [SLIP-132](https://github.com/satoshilabs/slips/blob/master/slip-0132.md),

@@ -31,14 +31,14 @@ signature, and the caller hands this layer what each connection delivered.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip65.coax](../../../coax/lib/nostr/nip65.coax) | `nip65_read(e)` | a parsed kind 10002 event's `r` tags as a `Nip65List`: each relay's URL and its read and write flags (`#authority`) |
-| [outbox.coax](../../../coax/lib/nostr/outbox.coax) | `ob_relay(o, url)`, `ob_author(o, pubkey, l)` | a pool of up to 64 relays and a table of up to 64 authors with their read and write relays (`#authority`) |
+| [nip65.coax](../../../vendor/coax/coax/lib/nostr/nip65.coax) | `nip65_read(e)` | a parsed kind 10002 event's `r` tags as a `Nip65List`: each relay's URL and its read and write flags (`#authority`) |
+| [outbox.coax](../../../vendor/coax/coax/lib/nostr/outbox.coax) | `ob_relay(o, url)`, `ob_author(o, pubkey, l)` | a pool of up to 64 relays and a table of up to 64 authors with their read and write relays (`#authority`) |
 | | `ob_publish(o, me, tagged, per_author, most)` | where to send an event: your write relays and each tagged user's read relays |
 | | `ob_inbox(o, a, per_author)` | where to look for events that mention user `a`: `a`'s read relays |
 | | `ob_cover(o, follows, per_author, most)` | which relays to ask for the follows' events, and which follows to ask each one for |
 | | `ob_sub_start`, `ob_sub_event`, `ob_sub_eose`, `ob_sub_closed`, `ob_sub_tick`, `ob_caught_up` | one subscription sent to several relays: one copy per event id, and caught up when every relay has ended |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nt_start` | chapter 22's walk to an event's tag array |
-| [relay_uri.coax](../../../coax/lib/net/relay_uri.coax) | `relay_uri(url)` | chapter 28's relay URL decision, which every listed URL must pass |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nt_start` | chapter 22's walk to an event's tag array |
+| [relay_uri.coax](../../../vendor/coax/coax/lib/net/relay_uri.coax) | `relay_uri(url)` | chapter 28's relay URL decision, which every listed URL must pass |
 
 Both new files carry `#authority;`. `nip65.coax` decides which lists are
 admitted, and `outbox.coax` decides where events go and which delivered
@@ -95,7 +95,7 @@ Each refusal names the tag it stopped at in `l.tag`:
 `relay.coax`, which drops forged events (chapter 30), or through the store
 (chapter 35), which keeps only verified ones.
 
-<!-- source: coax/lib/nostr/nip65.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip65.coax read -->
 ```jai
 // The r tags of a parsed kind 10002 event. The signature is not checked
 // here: relay.coax refuses forged events before they reach a reader.
@@ -211,7 +211,7 @@ NP-hard. The checks compare the greedy level-1 result with the smallest
 cover found by trying every subset of the pool, for both fixtures below,
 and they agree.
 
-<!-- source: coax/lib/nostr/outbox.coax cover -->
+<!-- source: vendor/coax/coax/lib/nostr/outbox.coax cover -->
 ```jai
 // The follows in `want` that still need a relay at this level, write to
 // relay r, and are not yet asked of r.
@@ -295,7 +295,7 @@ Caught up means the client has heard from every relay or stopped waiting
 for it. It does not mean the client has every stored event: a timed-out or
 closed relay may hold events the others don't.
 
-<!-- source: coax/lib/nostr/outbox.coax merge -->
+<!-- source: vendor/coax/coax/lib/nostr/outbox.coax merge -->
 ```jai
 // An event (by id) that relay `relay` delivered for this subscription: OB_NEW
 // the first time any relay delivers the id, OB_DUP after, OB_NOT_ASKED from
@@ -581,7 +581,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/outbox.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/outbox.coax --run-steps 250000000
 ```
 
 The output, identical in debug and release:
@@ -827,7 +827,7 @@ HAND_TRACE :: "n.n.n.e.d.e.d.n.e.n.e.0.1c-cdcnc";
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/outbox.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/outbox.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 383 of 383 checks passed, including the
@@ -835,10 +835,10 @@ checks of every file the example loads.
 
 ### The library's own checks
 
-[nip65.coax](../../../coax/lib/nostr/nip65.coax) checks NIP-65's example list
+[nip65.coax](../../../vendor/coax/coax/lib/nostr/nip65.coax) checks NIP-65's example list
 byte for byte, skipped tags, duplicate URLs, escapes, the kind, every
 refusal with its tag index, the 256-byte URL bound and the 16-relay bound.
-[outbox.coax](../../../coax/lib/nostr/outbox.coax) checks the pool and table
+[outbox.coax](../../../vendor/coax/coax/lib/nostr/outbox.coax) checks the pool and table
 bounds, list replacement, publish and inbox sets, the cover on the
 four-follow fixture and on small cases where a relay picked second gains
 an author at level 2, and the merge: duplicates, unasked relays, late
@@ -881,4 +881,4 @@ was not rerun: none of them changed.
   markers, where to read and where to publish.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md), `REQ`, `EOSE`, `CLOSED` and replaceable
   events.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

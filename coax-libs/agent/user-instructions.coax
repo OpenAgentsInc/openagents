@@ -16,8 +16,8 @@
 //   coax/bin/coax test coax-libs/agent/user-instructions.coax --library
 //   coax/web/tool.sh coax-libs/agent/user-instructions-selftest.coax   (the file rules, in a temp HOME)
 
-#load "../../coax/lib/sys/fs.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
 
 UINSTR_ENV :: "OPENAGENTS_USER_INSTRUCTIONS_PATH";
 UINSTR_DIR :: ".openagents";

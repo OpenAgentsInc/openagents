@@ -4,7 +4,7 @@
 // (../claude/transport.coax: cxproc_*, cl_push, ClProcess).
 
 #load "client.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
 CU_ENV :: 48;
 CU_ARGS :: 16;

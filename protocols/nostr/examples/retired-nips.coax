@@ -1,8 +1,8 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip26.coax";
-#load "../../../coax/lib/nostr/nip31.coax";
-#load "../../../coax/lib/nostr/retired.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip26.coax";
+#load "@coax/nostr/nip31.coax";
+#load "@coax/nostr/retired.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 CLAIM :: [11] string.["token verifies, conditions hold", "event", "no delegation tag", "repeated delegation tag",

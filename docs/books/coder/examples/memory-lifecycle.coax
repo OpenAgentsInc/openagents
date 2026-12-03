@@ -5,7 +5,7 @@
 #import "Basic";
 #load "../../../../coax-libs/agent/core/memory.coax";
 #load "../../../../coax-libs/agent/engine/memory.coax";
-#load "../../../../psionic/tests/harness-memory-checks.coax";
+#load "../../../../vendor/psionic/psionic/tests/harness-memory-checks.coax";
 
 mm_st :: (s: MmStatus) -> string {
   names := [13] string.["ok", "capacity", "shape", "reason", "source", "same", "missing", "sequence", "link", "content", "digest", "redacted", "exposed"];

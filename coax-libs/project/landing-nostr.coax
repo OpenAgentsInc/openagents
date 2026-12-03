@@ -1,11 +1,11 @@
 // Public, read-only Nostr for new-land. The host moves bytes; this unit
 // admits original signed events, matches filters and bounds pagination.
-#load "../../coax/lib/nostr/event.coax";
-#load "../../coax/lib/crypto/schnorr_fast.coax";
-#load "../../coax/lib/nostr/message.coax";
+#load "@coax/nostr/event.coax";
+#load "@coax/crypto/schnorr_fast.coax";
+#load "@coax/nostr/message.coax";
 #load "../../protocols/nostr/relay/filter_read.coax";
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../psionic/lib/pylon/beacon.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@psionic/pylon/beacon.coax";
 #authority;
 
 #test "history refuses ambiguous cohorts and exhausted budgets" {

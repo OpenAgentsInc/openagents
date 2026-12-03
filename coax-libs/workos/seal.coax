@@ -6,11 +6,11 @@
 //      "workos-ios/session-seal/wos2"), per-seal key via HKDF-SHA256
 //      (salt, info "wos2.aes-256-gcm").
 // Pure caller-buffer #authority module.
-#load "../../coax/lib/crypto/aes_gcm.coax";
-#load "../../coax/lib/crypto/hkdf.coax";
-#load "../../coax/lib/crypto/pbkdf2.coax";
-#load "../../coax/lib/encoding/base64.coax";
-#load "../../coax/lib/encoding/hex.coax";
+#load "@coax/crypto/aes_gcm.coax";
+#load "@coax/crypto/hkdf.coax";
+#load "@coax/crypto/pbkdf2.coax";
+#load "@coax/encoding/base64.coax";
+#load "@coax/encoding/hex.coax";
 #authority;
 
 WOS_SEAL_KEY_LEN :: 32;

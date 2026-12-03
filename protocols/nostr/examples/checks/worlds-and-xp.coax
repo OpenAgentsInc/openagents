@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/nostr/examples/checks/worlds-and-xp.coax
 #load "../worlds-and-xp.coax";
-#load "../../../../coax/lib/nostr/event.coax";
+#load "@coax/nostr/event.coax";
 
 // book:begin check
 // The event ids, from coax/tests/nostr/xp_mv_vectors.py: Python's json

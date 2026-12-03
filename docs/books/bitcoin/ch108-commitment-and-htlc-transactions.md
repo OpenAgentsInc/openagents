@@ -43,7 +43,7 @@ comes out byte for byte, signed by both peers.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [commitment.coax](../../../coax/lib/lightning/commitment.coax) | `lnc_funding_script_vartime(a, b, out)` | the 2-of-2 funding script |
+| [commitment.coax](../../../vendor/coax/coax/lib/lightning/commitment.coax) | `lnc_funding_script_vartime(a, b, out)` | the 2-of-2 funding script |
 | | `lnc_obscured_vartime(number, opener, accepter)` | the obscured commitment number |
 | | `lnc_to_local_script_vartime`, `lnc_to_remote_script_vartime`, `lnc_anchor_script_vartime` | the balance and anchor scripts |
 | | `lnc_offered_script_vartime`, `lnc_received_script_vartime` | the HTLC scripts |
@@ -51,10 +51,10 @@ comes out byte for byte, signed by both peers.
 | | `lnc_commitment_vartime(channel, to_local_msat, to_remote_msat, feerate, htlcs)` | a commitment's outputs, sorted |
 | | `lnc_unsigned_vartime`, `lnc_sighash_vartime`, `lnc_signed_vartime` | the commitment, its hash and its witness |
 | | `lnc_htlc_unsigned_vartime`, `lnc_htlc_sighash_vartime`, `lnc_htlc_signed_vartime` | the HTLC transactions |
-| [keys.coax](../../../coax/lib/lightning/keys.coax) | `lnk_pubkey_vartime`, `lnk_revocation_pubkey_vartime` | the commitment's keys (chapter 106) |
-| [multisig.coax](../../../coax/lib/bitcoin/multisig.coax) | `multisig_script_vartime`, `ms_number` | the sorted 2-of-2 and script numbers (chapter 100) |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | BIP-143 signature hashes (chapter 38) |
-| [ecdsa_sign.coax](../../../coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign`, `ecdsa_der` | RFC 6979 signatures in DER (chapters 20 and 21) |
+| [keys.coax](../../../vendor/coax/coax/lib/lightning/keys.coax) | `lnk_pubkey_vartime`, `lnk_revocation_pubkey_vartime` | the commitment's keys (chapter 106) |
+| [multisig.coax](../../../vendor/coax/coax/lib/bitcoin/multisig.coax) | `multisig_script_vartime`, `ms_number` | the sorted 2-of-2 and script numbers (chapter 100) |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | BIP-143 signature hashes (chapter 38) |
+| [ecdsa_sign.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_sign.coax) | `ecdsa_sign`, `ecdsa_der` | RFC 6979 signatures in DER (chapters 20 and 21) |
 
 Keys, amounts, scripts and transactions are public: peers exchange them,
 and a commitment is published when it is broadcast. The procedures that
@@ -64,7 +64,7 @@ signer.
 
 The library's codes, limits and output kinds:
 
-<!-- source: coax/lib/lightning/commitment.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax codes -->
 ```jai
 LNC_OK :: 0;
 LNC_BAD_KEY :: 1;          // a key that is not a compressed point
@@ -100,7 +100,7 @@ Alice's offered HTLC is a received HTLC on Bob's commitment.
 keys chapter 106 derives for this commitment, the owner's delay and dust
 limit, the obscured commitment number and the channel type.
 
-<!-- source: coax/lib/lightning/commitment.coax channel -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax channel -->
 ```jai
 // An HTLC as the commitment's owner sees it: offered by the owner, or
 // received from the peer.
@@ -144,7 +144,7 @@ sequence with the top bit set turns off relative locktimes. Only the two
 peers know the mask, so only they can read the number of a commitment
 broadcast on chain and find which one it was.
 
-<!-- source: coax/lib/lightning/commitment.coax funding -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax funding -->
 ```jai
 // 2 <pubkey1> <pubkey2> 2 OP_CHECKMULTISIG with the lesser key first:
 // chapter 100's sorted 2-of-2. Its P2WSH is the funding output.
@@ -190,7 +190,7 @@ peer signed in advance, so the owner's funds still pass through the
 32-byte item is a preimage. With `option_anchors`, both HTLC scripts end
 with `1 OP_CHECKSEQUENCEVERIFY OP_DROP` on the peer's branches.
 
-<!-- source: coax/lib/lightning/commitment.coax scripts -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax scripts -->
 ```jai
 // to_local and the output of an HTLC transaction:
 //   OP_IF <revocationpubkey> OP_ELSE <to_self_delay> OP_CHECKSEQUENCEVERIFY
@@ -286,7 +286,7 @@ transaction would pay out: the amount less that transaction's fee at
 the smaller HTLCs drop out one by one. With `option_anchors` the HTLC
 transactions pay no fee of their own, so only the dust limit decides.
 
-<!-- source: coax/lib/lightning/commitment.coax fees -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax fees -->
 ```jai
 // BOLT 3's expected weights: 724 for a commitment (1,124 with anchors)
 // plus 172 per untrimmed HTLC; 663 for HTLC-timeout and 703 for
@@ -314,7 +314,7 @@ the same script, but they can differ in `cltv_expiry`, and their
 HTLC-timeout transactions differ in locktime. The peers send HTLC
 signatures in output order, so BOLT 3 breaks that tie by expiry.
 
-<!-- source: coax/lib/lightning/commitment.coax order -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax order -->
 ```jai
 // BIP-69 with BOLT 3's tiebreak: by amount, then scriptPubKey as bytes (a
 // prefix first), then cltv_expiry. Two offered HTLCs of one amount and
@@ -345,7 +345,7 @@ satoshis. It refuses a key that is not a point, more HTLCs than it has
 room for, and amounts that are negative or add up to more than the
 funding output.
 
-<!-- source: coax/lib/lightning/commitment.coax commitment -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax commitment -->
 ```jai
 // The outputs of a commitment, by BOLT 3's "Commitment Transaction
 // Construction": trim the HTLCs, take the base fee (and both anchors)
@@ -386,7 +386,7 @@ lnc_commitment_vartime :: (ch: LncChannel, to_local_msat: int, to_remote_msat: i
 The unsigned commitment is version 2, with one input and the sorted
 outputs:
 
-<!-- source: coax/lib/lightning/commitment.coax unsigned -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax unsigned -->
 ```jai
 // The commitment without its witness: version 2, the funding outpoint
 // with sequence 0x80 and the obscured number's upper 24 bits, the
@@ -417,7 +417,7 @@ them. The witness is `0 <sig1> <sig2> <script>`: the empty item is the
 one `OP_CHECKMULTISIG` pops by mistake, and the signatures follow the
 script's key order, not local then remote.
 
-<!-- source: coax/lib/lightning/commitment.coax sign -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax sign -->
 ```jai
 // A transaction's txid in hash order: SHA-256d of the unsigned form.
 lnc_txid_vartime :: (unsigned: [] u8, out: [] u8) #effects(all) { bt_sha2(unsigned, out); }
@@ -489,7 +489,7 @@ owner can add an input and a change output to pay the fee when the HTLC
 transaction is broadcast. The input's sequence is then 1, for the
 `1 OP_CHECKSEQUENCEVERIFY` in the HTLC scripts.
 
-<!-- source: coax/lib/lightning/commitment.coax htlc -->
+<!-- source: vendor/coax/coax/lib/lightning/commitment.coax htlc -->
 ```jai
 // The hash type of the remote node's HTLC signature: SIGHASH_ALL, or with
 // anchors SIGHASH_SINGLE|SIGHASH_ANYONECANPAY, so the owner can add inputs
@@ -556,8 +556,8 @@ without anchors, then spends the outputs under chapter 36's interpreter.
 
 <!-- source: protocols/bitcoin/examples/lightning-commitment.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/commitment.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/commitment.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -878,7 +878,7 @@ FEERATES :: [12] int.[0, 253, 647, 648, 2069, 2070, 2194, 3702, 3703, 4914, 9651
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-commitment.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-commitment.coax
 ```
 
 `coax test` runs 501 checks, including the loaded files' own checks, in
@@ -894,7 +894,7 @@ Appendices C and F, signed and compared byte for byte; BOLT 3's fee
 example; the obscured number; and refusals.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/commitment.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/commitment.coax
 ```
 
 `coax test` runs 496 checks, including those of the files it loads, in
@@ -903,9 +903,9 @@ order).
 
 ### BOLT 3 and an independent builder
 
-[commitment.py](../../../coax/tests/lightning/commitment.py) computes every
+[commitment.py](../../../vendor/coax/coax/tests/lightning/commitment.py) computes every
 line the example prints. Its transactions come from
-[bolt3_tx.py](../../../coax/tests/lightning/bolt3_tx.py), a separate Python
+[bolt3_tx.py](../../../vendor/coax/coax/tests/lightning/bolt3_tx.py), a separate Python
 builder and RFC 6979 signer written from BOLT 3 and BIP-143, and its
 spends run under chapter 36's Python transliteration of Bitcoin Core's
 interpreter. Neither shares code with Coax. Every vector of Appendices
@@ -913,15 +913,15 @@ B, C and F must come out byte for byte before the transcript is compared
 with the fixture.
 
 ```shell
-python3 -I coax/tests/lightning/commitment.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/commitment.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 65 lines agree, and the example's output in native debug
 and release builds equals them. Wasm was not run.
 
-[make_commitment_vectors.py](../../../coax/tests/lightning/make_commitment_vectors.py)
+[make_commitment_vectors.py](../../../vendor/coax/coax/tests/lightning/make_commitment_vectors.py)
 reads the pinned BOLT 3 into
-[commitment_vectors.coax](../../../coax/tests/lightning/commitment_vectors.coax).
+[commitment_vectors.coax](../../../vendor/coax/coax/tests/lightning/commitment_vectors.coax).
 BOLT 3 names the HTLCs each test uses in prose, so the script records
 them as a bit mask, and `bolt3_tx.py` must rebuild every vector before
 the file is written.
@@ -965,7 +965,7 @@ the file is written.
 - [BOLT 3](https://github.com/lightning/bolts/blob/master/03-transactions.md),
   "Transactions", "Fees", "Commitment Transaction Construction" and
   Appendices B, C and F, at lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/03-transactions.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/03-transactions.md).
 - [BIP-69](https://github.com/bitcoin/bips/blob/master/bip-0069.mediawiki),
   lexicographical ordering of transaction outputs.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

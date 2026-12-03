@@ -109,7 +109,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run docs/books/coder/examples/tool-capabilities.coax
+vendor/coax/coax/bin/coax run docs/books/coder/examples/tool-capabilities.coax
 ```
 
 ```text

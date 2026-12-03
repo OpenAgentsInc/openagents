@@ -2,7 +2,7 @@
 // custody on 2026-11-13 (#13382). No key is generated or replaced at startup.
 // The host erases the complete authored signing workspace, including padding.
 #load "relay_key_policy.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/event_sign.coax";
 ry_key_on :: () -> int #foreign #effects(all);
 ry_key_load :: (out: [] u8) -> int #foreign #effects(all);
 ry_key_end :: (key: [] u8) -> int #foreign #effects(all);

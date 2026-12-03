@@ -8,8 +8,8 @@
 // coax/lib/nostr/event_sign.coax (aux 0, so the signatures are reproducible)
 // from what pb_content and mr_body/mr_tags write, and are copied here as a
 // relay would send them; main shows the writers still produce their bytes.
-#load "../../../psionic/lib/mesh/receipt.coax";
-#load "../../../coax/lib/nostr/event.coax";
+#load "@psionic/mesh/receipt.coax";
+#load "@coax/nostr/event.coax";
 #import "Basic";
 
 BEACON :: "{\"id\":\"5e8c454542809f9066eb59e6f944b697b6a57008230eefb3b70812bc6a4a057f\",\"pubkey\":\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\",\"created_at\":1791400000,\"kind\":30200,\"tags\":[[\"d\",\"studio-gpu\"],[\"t\",\"oa:pylon-beacon:v1\"],[\"x\",\"a200d2649d0fdabc548e70175b18b0f274674b21f587fae8bc4c5d1be9797664\"],[\"expiration\",\"1791400300\"]],\"content\":\"{\\\"class\\\":{\\\"family\\\":\\\"gpu\\\",\\\"memory_gb\\\":16,\\\"tier\\\":\\\"medium\\\"},\\\"generation\\\":7,\\\"label\\\":\\\"Studio GPU\\\",\\\"observed_at\\\":1791400000,\\\"pools\\\":[],\\\"provider\\\":\\\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\\\",\\\"pylon\\\":\\\"studio-gpu\\\",\\\"requires\\\":[],\\\"services\\\":[{\\\"capability\\\":\\\"f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9:pylon/decision\\\",\\\"lanes\\\":[\\\"cj-decision\\\"],\\\"model\\\":\\\"elephant-1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\\\",\\\"offering\\\":null,\\\"price_hint_msat\\\":null}],\\\"settlement\\\":[\\\"free-v1\\\"],\\\"since\\\":1791380000,\\\"slots\\\":{\\\"free\\\":1,\\\"total\\\":1},\\\"status\\\":\\\"online\\\",\\\"v\\\":\\\"openagents.pylon-beacon.v1\\\",\\\"valid_until\\\":1791400300}\",\"sig\":\"c9c6479ccb9ed5d93a202f27f1e1dfa236b1f82ee6b32ab22de0ad477c0e32cb27e7be15ae55aaa47398187dccf4f9b60092de91434adfef991ffab5a0e759fe\"}";

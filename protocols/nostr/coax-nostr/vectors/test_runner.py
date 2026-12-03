@@ -23,7 +23,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(self.cases),129)
         self.assertEqual(v.execute(self.driver,self.cases),129)
         self.assertTrue(self.evidence['sanitized'])
-        self.assertIn('coax/lib/proto/fingerprint.coax',self.evidence['dependencies'])
+        self.assertIn('vendor/coax/coax/lib/proto/fingerprint.coax',self.evidence['dependencies'])
     def test_empty_vector_is_zero_bytes_not_zero_byte(self):
         self.assertEqual(self.cases[0][1],b'')
         self.assertEqual(self.cases[0][2].hex(),'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')

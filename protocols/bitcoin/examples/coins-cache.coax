@@ -1,5 +1,5 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/coinscache.coax";
+#load "@coax/bitcoin/coinscache.coax";
 #import "Basic";
 
 main :: () {

@@ -9,10 +9,10 @@ it runs.
 Two representations are in use:
 
 - Field elements mod p, in ten limbs of 26 bits or less, in
-  [coax/lib/crypto/secp_field.coax](../../../coax/lib/crypto/secp_field.coax).
+  [vendor/coax/coax/lib/crypto/secp_field.coax](../../../vendor/coax/coax/lib/crypto/secp_field.coax).
   Chapter 13 builds the field arithmetic on them.
 - Scalars mod the group order n, in eight 32-bit limbs, in
-  [coax/lib/crypto/secp_scalar.coax](../../../coax/lib/crypto/secp_scalar.coax).
+  [vendor/coax/coax/lib/crypto/secp_scalar.coax](../../../vendor/coax/coax/lib/crypto/secp_scalar.coax).
   Chapter 14 builds the scalar arithmetic on them.
 
 ## What this chapter teaches
@@ -186,9 +186,9 @@ the scalar bound, and four refusals.
 
 <!-- source: protocols/bitcoin/examples/big-integers-in-limbs.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/secp_field.coax";
-#load "../../../coax/lib/crypto/secp_scalar.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_field.coax";
+#load "@coax/crypto/secp_scalar.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print the ten limbs of a field element, lowest first.
@@ -269,7 +269,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/big-integers-in-limbs.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/big-integers-in-limbs.coax
 ```
 
 ```text
@@ -369,23 +369,23 @@ integers, an implementation that shares nothing with the limbs. The
 reference is
 [protocols/nostr/coax-nostr/fuzz/oracle.py](../../../protocols/nostr/coax-nostr/fuzz/oracle.py):
 
-- [coax/tests/nostr/secp_field.py](../../../coax/tests/nostr/secp_field.py)
+- [vendor/coax/coax/tests/nostr/secp_field.py](../../../vendor/coax/coax/tests/nostr/secp_field.py)
   builds `secp_field.coax` as a native library and as wasm. It checks
   normalize, load, store, strict load, add, subtract, negate and equality on
   0, 1, 2, p − 2, p − 1, p, p + 1, 2^256 − 1, every 2^i − 1, 2^i and 2^i + 1,
   1,024 random values, and raw limbs at every magnitude bound. Native and
   wasm results must be the same bytes.
-- [coax/tests/nostr/scalar.py](../../../coax/tests/nostr/scalar.py) does the
+- [vendor/coax/coax/tests/nostr/scalar.py](../../../vendor/coax/coax/tests/nostr/scalar.py) does the
   same for the scalar functions mod n.
 
 To run the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/big-integers-in-limbs.coax
-coax/bin/coax mutate coax/lib/crypto/secp_field.coax
-coax/bin/coax mutate coax/lib/crypto/secp_scalar.coax
-python3 coax/tests/nostr/secp_field.py
-python3 coax/tests/nostr/scalar.py
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/big-integers-in-limbs.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_field.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_scalar.coax
+python3 vendor/coax/coax/tests/nostr/secp_field.py
+python3 vendor/coax/coax/tests/nostr/scalar.py
 ```
 
 `coax test` on the example runs 57 checks, including the checks in the loaded
@@ -423,4 +423,4 @@ harnesses pass, and the native and wasm builds agree.
   [coax-secp-field-2026-10-28.md](../../verification/coax-secp-field-2026-10-28.md)
   and
   [coax-secp-field-mul-2026-10-28.md](../../verification/coax-secp-field-mul-2026-10-28.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

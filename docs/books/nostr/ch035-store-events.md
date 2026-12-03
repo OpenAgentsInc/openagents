@@ -34,7 +34,7 @@ before `OK`, and crash recovery that cuts only a partial last write.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [store_policy.coax](../../../coax/lib/nostr/store_policy.coax) | `ns_class`, `ns_before`, `ns_expired` | chapter 22's kind classes, the byte order of two IDs, and NIP-40 expiry (`#authority`) |
+| [store_policy.coax](../../../vendor/coax/coax/lib/nostr/store_policy.coax) | `ns_class`, `ns_before`, `ns_expired` | chapter 22's kind classes, the byte order of two IDs, and NIP-40 expiry (`#authority`) |
 | [store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `ns_store_plan`, `ns_store_apply`, `ns_store_admit` | every decision: verified only, one record per ID, replacement, ephemeral, room; split into a plan and its application so a file can record the plan first (`#authority`) |
 | | `ns_store_duplicate`, `ns_store_compact`, `ns_store_room` | the same ID again; dropping replaced records and expired regular events when the table or arena is full |
 | [store_dedup_policy.coax](../../../protocols/nostr/relay/store_dedup_policy.coax) | `ns_original_before` | the order of two exact originals: byte by byte, then the shorter first (`#authority`) |
@@ -42,7 +42,7 @@ before `OK`, and crash recovery that cuts only a partial last write.
 | [store_file.coax](../../../protocols/nostr/relay/store_file.coax) | `ns_file_header`, `ns_file_next`, `ns_file_replay_reason` | the file's framing and replay's reading rule (`#authority`) |
 | [store_recover.coax](../../../protocols/nostr/relay/store_recover.coax) | `nsr_region`, `nsr_frame`, `nsr_replayed` | what replay does at each frame: read on, stop, cut or refuse (`#authority`) |
 | [store_saved.coax](../../../protocols/nostr/relay/store_saved.coax) | `rsd_admit_saved`, `rsd_replay` | the glue: save before apply, and the replay loop over the host's file |
-| [store-file-native.c](../../../coax/platform/store-file-native.c) | `cxstore_load`, `cxstore_commit`, `cxstore_truncate` | the C host: read, append with `pwrite` and `fsync`, truncate |
+| [store-file-native.c](../../../vendor/coax/coax/platform/store-file-native.c) | `cxstore_load`, `cxstore_commit`, `cxstore_truncate` | the C host: read, append with `pwrite` and `fsync`, truncate |
 
 The registry also lists
 [store_snapshot.coax](../../../protocols/nostr/relay/store_snapshot.coax) and
@@ -142,7 +142,7 @@ admit_saved :: (st: [] Store, r: RsAdmit, text: string) -> int {
 On start, `rsd_replay` reads the file frame by frame and, for each whole
 frame, reads the event as admission does, verifies its signature again and
 re-admits it. Nothing in the file is trusted. The signature check is
-`ne_signed_fast` ([event_verify_fast.coax](../../../coax/lib/nostr/event_verify_fast.coax),
+`ne_signed_fast` ([event_verify_fast.coax](../../../vendor/coax/coax/lib/nostr/event_verify_fast.coax),
 `#authority`): it checks the read admission already made (its id
 recomputed from the text) with Bitcoin chapter 23's fast verifier instead of
 reading the text a second time for the reference verifier. Built at -O2,
@@ -351,8 +351,8 @@ The whole program:
 #load "../relay/store.coax";
 #load "../relay/store_file.coax";
 #load "../relay/store_recover.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/event_verify_fast.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/event_verify_fast.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -647,7 +647,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/store-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/store-events.coax --run-steps 250000000
 ```
 
 The output has the store's records after every step; the full transcript is
@@ -739,7 +739,7 @@ The checks are in
 which loads the example, so running the example doesn't run them:
 
 - the note and the two tie events signed by Coax are byte for byte the
-  events that `coax/tests/nostr/nip59_reference.py` writes and signs, and
+  events that `vendor/coax/coax/tests/nostr/nip59_reference.py` writes and signs, and
   the content-first note is the one Python's `json` writes. That script is
   pure Python (BIP-340 from the BIP, `hashlib`, `json`) and shares no code
   with Coax;
@@ -857,7 +857,7 @@ holds_all :: (st: [] Store) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/store-events.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/store-events.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 471 checks, including the loaded units' own
@@ -890,9 +890,9 @@ unchanged since:
   `store_file.coax` 242 of 242.
 - [2026-10-30-nostr-store-recovery.md](../../verification/2026-10-30-nostr-store-recovery.md)
   (files at `092c3e44a4`): `store_recover.coax` 72 of 72;
-  `coax/tests/nostr/store_file.py`, the real file under ASan and UBSan, 38 of
+  `vendor/coax/coax/tests/nostr/store_file.py`, the real file under ASan and UBSan, 38 of
   38, including eight kinds of committed damage refused with the file
-  unchanged; and `coax/tests/nostr/store_crash.py`, 27 of 27.
+  unchanged; and `vendor/coax/coax/tests/nostr/store_crash.py`, 27 of 27.
 
 ### The SIGKILL test
 
@@ -946,4 +946,4 @@ and are replayed on every start.
   kinds, the same-timestamp lowest-ID rule, and `OK` with `duplicate:` and
   `error:`.
 - [NIP-40](../../../protocols/nostr/nips/official/40.md), Expiration Timestamp.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

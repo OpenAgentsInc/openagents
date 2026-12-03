@@ -4,7 +4,7 @@ Chapter 36 runs a script with a flag mask. This chapter chooses that mask for
 a block. You also select the BIP-30 duplicate-output check that chapter 58
 will apply when it connects a block.
 
-The code is [scriptflags.coax](../../../coax/lib/bitcoin/scriptflags.coax).
+The code is [scriptflags.coax](../../../vendor/coax/coax/lib/bitcoin/scriptflags.coax).
 It follows `GetBlockScriptFlags` and `ConnectBlock` in Bitcoin Core's
 [`validation.cpp` at ddea9196](https://github.com/bitcoin/bitcoin/blob/ddea9196493d3b8fd841a36a6c53efd85dac7a05/src/validation.cpp).
 Chapter 50 supplies the network parameters, exception hashes and BIP-30
@@ -48,7 +48,7 @@ Block 363,725 adds strict DER, giving `133121 + 4 = 133125`. At height
 Policy flags such as `LOW_S`, `STRICTENC` and `CLEANSTACK` are absent. Chapter
 81's standardness rules are a separate decision.
 
-<!-- source: coax/lib/bitcoin/scriptflags.coax flags -->
+<!-- source: vendor/coax/coax/lib/bitcoin/scriptflags.coax flags -->
 ```jai
 SCRIPTFLAGS_BASE :: SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT;
 // Returns a mask, or -1 for an invalid network, height or hash extent.
@@ -127,7 +127,7 @@ Pinned Core resumes BIP-30 checking at height 1,983,702, even on the known
 chain. Thus the last optimized height is 1,983,701. Networks whose pinned
 `BIP34Hash` is null cannot use this known-anchor optimization.
 
-<!-- source: coax/lib/bitcoin/scriptflags.coax bip30 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/scriptflags.coax bip30 -->
 ```jai
 // Whether ConnectBlock must check for unspent outputs with a repeated txid:
 // 1 checks, 0 skips, -1 refuses malformed context. ancestor is the previous
@@ -155,7 +155,7 @@ The [example](../../../protocols/bitcoin/examples/script-flags.coax) prints the 
 and the historical exemptions:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/script-flags.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/script-flags.coax
 ```
 
 ```text
@@ -190,7 +190,7 @@ The [refused example](../../../protocols/bitcoin/examples/script-flags-refused.c
 31-byte block hash:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/script-flags-refused.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/script-flags-refused.coax
 ```
 
 ```text
@@ -206,10 +206,10 @@ Never pass a negative result to the script interpreter as a flag mask.
 ## Check it independently
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/scriptflags.coax --library
-coax/bin/coax mutate coax/lib/bitcoin/scriptflags.coax --library --root-only --jobs 4
-python3 -I coax/tests/bitcoin/scriptflags.py --coax coax/bin/coax
-python3 psionic/tests/book.py --book bitcoin
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/scriptflags.coax --library
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/scriptflags.coax --library --root-only --jobs 4
+python3 -I vendor/coax/coax/tests/bitcoin/scriptflags.py --coax vendor/coax/coax/bin/coax
+python3 vendor/psionic/psionic/tests/book.py --book bitcoin
 ```
 
 The Coax checks cover every buried boundary on all five networks, both
@@ -218,11 +218,11 @@ mainnet exceptions, both BIP-30 repeat blocks, the ancestor boundary and
 the height where BIP-30 checking resumes. Mutation checks cover this new
 module; loaded prerequisites retain their own qualification scope.
 
-The [Python oracle](../../../coax/tests/bitcoin/scriptflags.py) verifies the
+The [Python oracle](../../../vendor/coax/coax/tests/bitcoin/scriptflags.py) verifies the
 manifest hashes of Core's source files before reading their rules. It derives
 flag bits from Core's enum, network heights and exemptions from its parameter
 classes, and BIP-30's conditions from `validation.cpp`. It compiles the
-[Coax adapter](../../../coax/tests/bitcoin/scriptflags-native.coax) to a native
+[Coax adapter](../../../vendor/coax/coax/tests/bitcoin/scriptflags-native.coax) to a native
 library in each profile, then compares its answers with Python's independent
 decisions. It also verifies the hashes and links of every pinned mainnet
 header from genesis through 2,016 and compares the selector at each height.

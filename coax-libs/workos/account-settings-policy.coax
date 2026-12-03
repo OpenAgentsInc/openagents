@@ -1,5 +1,5 @@
 // Account settings admission and bounded public profile/relay validation.
-#load "../../coax/lib/net/uri.coax";
+#load "@coax/net/uri.coax";
 #authority;
 #test "only a live unrestricted human session changes account settings" {
  #assert asp_write(2,true,false,0);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build one experimental owner-only ECDH library, refusing exposed internals."""
 import argparse,ctypes,hashlib,json,os,pathlib,platform,shutil,subprocess,tempfile
-ROOT=pathlib.Path(__file__).resolve().parents[3];COMPILER=ROOT/'coax/bin/coax';P=ROOT/'coax/lib/crypto/platform'
+ROOT=pathlib.Path(__file__).resolve().parents[3];COMPILER=ROOT/'vendor/coax/coax/bin/coax';P=ROOT/'vendor/coax/coax/lib/crypto/platform'
 API=['coax_ecdh_owned_'+name for name in ('acquire','start','collect','retry','cancel','close')]
 def sha(p):return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
 def run(*args):
@@ -21,13 +21,13 @@ def main():
  out=args.out.absolute()
  if out.exists() or not out.parent.is_dir():raise ValueError('output must be a new directory in an existing parent')
  if platform.system()!='Darwin':raise ValueError('exclusive publication and export verification are currently supported on macOS only')
- run(ROOT/'coax/provenance.sh','verify',ROOT,COMPILER,ROOT/'coax/bin/provenance-check',ROOT/'coax/bin/provenance.record')
- headers=[P/'ecdh_owned.h'];inputs=[COMPILER,ROOT/'coax/provenance.sh',P/'ecdh_owned.c',P/'zeroize.c',*headers,pathlib.Path(__file__).resolve()];hashes={str(p):sha(p) for p in inputs}
+ run(ROOT/'vendor/coax/coax/provenance.sh','verify',ROOT,COMPILER,ROOT/'vendor/coax/coax/bin/provenance-check',ROOT/'vendor/coax/coax/bin/provenance.record')
+ headers=[P/'ecdh_owned.h'];inputs=[COMPILER,ROOT/'vendor/coax/coax/provenance.sh',P/'ecdh_owned.c',P/'zeroize.c',*headers,pathlib.Path(__file__).resolve()];hashes={str(p):sha(p) for p in inputs}
  with tempfile.TemporaryDirectory(prefix='.coax-ecdh-build-',dir=out.parent) as td:
   tmp=pathlib.Path(td);work=tmp/'work';work.mkdir();artifact=tmp/'artifact';artifact.mkdir();sources=[]
   for name,src in [('ecdh','ecdh_owned_adapter.coax'),('zeroize-policy','zeroize.coax'),('ecdh_lifecycle','ecdh_lifecycle.coax')]:
    c=work/(name+'.c');m=work/(name+'.map.json');options=['--release'] if args.release else []
-   run(COMPILER,'c',ROOT/'coax/lib/crypto'/src,'--library','--header',work/(name+'.h'),'--source-map',m,'-o',c,*options);sources.append(c)
+   run(COMPILER,'c',ROOT/'vendor/coax/coax/lib/crypto'/src,'--library','--header',work/(name+'.h'),'--source-map',m,'-o',c,*options);sources.append(c)
    for path,digest in json.loads(m.read_text())['source_hashes'].items():
     if sha(path)!=digest or path in hashes and hashes[path]!=digest:raise ValueError('source-map mismatch')
     hashes[path]=digest

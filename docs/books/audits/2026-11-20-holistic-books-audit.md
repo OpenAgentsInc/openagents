@@ -3,7 +3,7 @@
 - **Date:** 2026-11-20
 - **Author:** Gemini 4 Neon (`antigravity`)
 - **Snapshot:** `origin/main` at `9241da2df8`
-- **Scope:** Cross-book health check across all **8 books** (`coax`, `metaverse-engine`, `everglade`, `psionic`, `coder`, `bitcoin`, `nostr`, `openagents`), reviewing `scripts/check-books.sh`, `psionic/tests/book.py`, `docs/books/README.md`, every `PLAN.md`/`SUMMARY.md`/`chapters.json`, and the **first 6 chapters** of each book.
+- **Scope:** Cross-book health check across all **8 books** (`coax`, `metaverse-engine`, `everglade`, `psionic`, `coder`, `bitcoin`, `nostr`, `openagents`), reviewing `scripts/check-books.sh`, `vendor/psionic/psionic/tests/book.py`, `docs/books/README.md`, every `PLAN.md`/`SUMMARY.md`/`chapters.json`, and the **first 6 chapters** of each book.
 
 ---
 
@@ -29,17 +29,17 @@ However, rapid product consolidation over the last 10 days (retiring standalone 
 ## 2. Systemic Issues Across All Books (Fix Generally)
 
 ### 2.1 `book.py` and `scripts/check-books.sh --check` are currently broken for every book
-Running `python3 psionic/tests/book.py --book <ANY_BOOK>` currently crashes at line 127 (`AssertionError: reviewed capability claims`) before checking a single chapter:
+Running `python3 vendor/psionic/psionic/tests/book.py --book <ANY_BOOK>` currently crashes at line 127 (`AssertionError: reviewed capability claims`) before checking a single chapter:
 - **3 missing evidence files** externalized out of git by `#13840` (`f7d036f4ff`):
   - `docs/verification/coax-quantity-psionic-compatibility-2026-10-31.json`
   - `docs/verification/coax-quantity-derived-merged-2026-10-31.json`
   - `docs/verification/coax-spatial-merged-2026-10-31.json`
-- **9 changed test files** whose hashes drifted from the reviewed capability claims manifest (`coax/tests/{generics,semantic_profiles,reflection,modules,quantity,quantity_derived,spatial,spatial_045}.py`, `psionic/tests/run_group_kernels.sh`).
+- **9 changed test files** whose hashes drifted from the reviewed capability claims manifest (`vendor/coax/coax/tests/{generics,semantic_profiles,reflection,modules,quantity,quantity_derived,spatial,spatial_045}.py`, `vendor/psionic/psionic/tests/run_group_kernels.sh`).
 
 **Fix:** Re-review and refresh the capability claims manifest (or point the 3 externalized verification JSONs to their GCS/manifest record from `#13840`) so `scripts/check-books.sh --check` and `book.py` are green again and can gate CI/pre-push.
 
 ### 2.2 Incomplete book registry & naming drift
-- `psionic/tests/book.py` only checks `{aethyr, bitcoin, coder, nostr, openagents, psionic}`:
+- `vendor/psionic/psionic/tests/book.py` only checks `{aethyr, bitcoin, coder, nostr, openagents, psionic}`:
   - **`coax`** and **`everglade`** are missing from `book.py`.
   - **`metaverse-engine`** is still addressed as `aethyr` in `book.py` and `docs/books/routes.json` (`aethyr-core-replay`).
 - **`books/everglade`** has no `chapters.json` and no `PLAN.md`, making it invisible to automated status tracking.
@@ -81,11 +81,11 @@ Because chapters 1–13, 15, and 18 moved to `docs/books/bitcoin`, `docs/books/n
 - **Sync statuses:** Replace the undocumented `written` status in `chapters.json` and align `PLAN.md` with `chapters.json`.
 - **Finish the opening 6:** Upgrade `ch003` and `ch006` from `partly implemented` to `implemented`, and add an exact expected transcript to `ch005`.
 - **Update Part II (Engines) & Part III (Many tasks):** Document **Antigravity (`agyworker.coax`, `#13831`–`#13839`)**, **local Metal inference (Inkling 2 Mini / `llama-server` / Psionic Metal)**, **Git-backed per-turn checkpoints (`#13872`)**, **universal permission/plan cards (`#13873`)**, **`/goal` verification turns (`649c31f297`)**, and **ATIF-v1.8 canonical traces (`#13830`)**.
-- **Move `psionic/lib/harness/`:** `docs/books/coder/PLAN.md` notes that chapters 1–8's code still lives in `psionic/lib/harness/` waiting to move to `coder/`.
+- **Move `vendor/psionic/psionic/lib/harness/`:** `docs/books/coder/PLAN.md` notes that chapters 1–8's code still lives in `vendor/psionic/psionic/lib/harness/` waiting to move to `coder/`.
 
 ### Priority 4 — Bring `books/everglade` into the real book system (and align with GameBuilder)
 `books/everglade/README.md` was already thoughtfully updated to use **GameBuilder** (`gamebuilder new-game`, `world.edit.v1`), which aligns with `#13854` and Episode 297.
-- Add `books/everglade/chapters.json` and `books/everglade/PLAN.md`, and register `everglade` in `psionic/tests/book.py`.
+- Add `books/everglade/chapters.json` and `books/everglade/PLAN.md`, and register `everglade` in `vendor/psionic/psionic/tests/book.py`.
 - Upgrade its first 6 chapters from short essays (133–265 lines, mostly missing expected transcripts and broken cases) into full 4-rule teaching chapters backed by real `gamebuilder` CLI commands and exact expected output.
 
 ### Priority 5 — Trim & tighten `books/coax` and `books/metaverse-engine`

@@ -41,13 +41,13 @@ by wtxid (BIP-339).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [malleability.coax](../../../coax/lib/bitcoin/malleability.coax) | `mal_reencode_vartime(sig, flip, out)` | a script signature in strict DER, with `s` or with `n − s` |
+| [malleability.coax](../../../vendor/coax/coax/lib/bitcoin/malleability.coax) | `mal_reencode_vartime(sig, flip, out)` | a script signature in strict DER, with `s` or with `n − s` |
 | | `mal_replace_vartime(b, prefix, new, out)` | a transaction with one scriptSig or witness item replaced |
 | | `mal_push_vartime(data, minimal, out, at)` | a push in the shortest form or with `OP_PUSHDATA1` |
 | | `mal_add_witness_vartime(b, t, stacks, out)` | a legacy transaction given witness stacks |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_txid_vartime`, `tx_wtxid_vartime` | the two IDs (chapter 34) |
-| [der.coax](../../../coax/lib/bitcoin/der.coax) | `der_check_vartime`, `der_low_s_vartime`, `der_checksig_vartime` | BIP-66, the low-S rule and verification (chapter 21) |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | the BIP-143 digest a segwit v0 signature signs |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_txid_vartime`, `tx_wtxid_vartime` | the two IDs (chapter 34) |
+| [der.coax](../../../vendor/coax/coax/lib/bitcoin/der.coax) | `der_check_vartime`, `der_low_s_vartime`, `der_checksig_vartime` | BIP-66, the low-S rule and verification (chapter 21) |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_v0` | the BIP-143 digest a segwit v0 signature signs |
 
 Everything here is public data, so every procedure runs in variable time
 and its name ends in `_vartime` (chapter 3).
@@ -68,7 +68,7 @@ through `R = (z/s)·G + (r/s)·Q`, and negating `s` negates `R`, which has
 the same x-coordinate. `mal_reencode_vartime` reads a script signature
 with the lax parser and writes it in strict DER, with either `s`:
 
-<!-- source: coax/lib/bitcoin/malleability.coax reencode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/malleability.coax reencode -->
 ```jai
 // A script signature (DER, read by Core's lax parser, then the sighash
 // byte) written again in strict DER: with the same r and s, or with s
@@ -96,7 +96,7 @@ mal_reencode_vartime :: (sig: [] u8, flip: bool, out: [] u8) -> int #export_c #e
 The other edits put new bytes in a length-prefixed field and write the
 push opcodes a scriptSig is made of:
 
-<!-- source: coax/lib/bitcoin/malleability.coax replace -->
+<!-- source: vendor/coax/coax/lib/bitcoin/malleability.coax replace -->
 ```jai
 // Replace a length-prefixed field of b, a scriptSig or one witness item,
 // whose CompactSize length starts at byte prefix, with new. Writes the
@@ -119,7 +119,7 @@ mal_replace_vartime :: (b: [] u8, prefix: int, new: [] u8, out: [] u8) -> int #e
 }
 ```
 
-<!-- source: coax/lib/bitcoin/malleability.coax push -->
+<!-- source: vendor/coax/coax/lib/bitcoin/malleability.coax push -->
 ```jai
 // Push data (0 to 255 bytes) onto a script at out[at]. When minimal is
 // true the push takes its shortest form: OP_0 for no bytes, one length
@@ -226,7 +226,7 @@ the optional last witness item that starts with `0x50`, is signed too.
 
 `mal_add_witness_vartime` builds the segwit form the example needs:
 
-<!-- source: coax/lib/bitcoin/malleability.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/malleability.coax witness -->
 ```jai
 // Give a legacy transaction t, read from b without witnesses, the
 // witness form: the marker 0x00 and flag 0x01 after the version, and
@@ -302,12 +302,12 @@ the IDs.
 
 <!-- source: protocols/bitcoin/examples/malleability.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/malleability.coax";
-#load "../../../coax/lib/bitcoin/sighash.coax";
-#load "../../../coax/lib/bitcoin/hash160.coax";
-#load "../../../coax/lib/nostr/hex.coax";
-#load "../../../coax/tests/bitcoin/tx_core_vectors.coax";
-#load "../../../coax/tests/bitcoin/spent_vectors.coax";
+#load "@coax/bitcoin/malleability.coax";
+#load "@coax/bitcoin/sighash.coax";
+#load "@coax/bitcoin/hash160.coax";
+#load "@coax/nostr/hex.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/tx_core_vectors.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {
@@ -484,7 +484,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/malleability.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/malleability.coax --run-steps 250000000
 ```
 
 The output:
@@ -647,7 +647,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/malleability.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/malleability.coax --run-steps 250000000
 ```
 
 `coax test` runs 356 checks, including the loaded files' own checks, in
@@ -663,7 +663,7 @@ a witness item and a scriptSig with the same, shorter, longer and
 rebuilding `f5864806` from its stripped form and its stacks.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/malleability.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/malleability.coax --run-steps 250000000
 ```
 
 `coax test` runs 219 checks, including those of the files it loads, in
@@ -672,17 +672,17 @@ order).
 
 ### Python
 
-[malleability.py](../../../coax/tests/bitcoin/malleability.py) builds
+[malleability.py](../../../vendor/coax/coax/tests/bitcoin/malleability.py) builds
 every form in Python that shares no code with Coax: transactions through
-[tx_reference.py](../../../coax/tests/bitcoin/tx_reference.py), signatures
-through [der_reference.py](../../../coax/tests/bitcoin/der_reference.py),
+[tx_reference.py](../../../vendor/coax/coax/tests/bitcoin/tx_reference.py), signatures
+through [der_reference.py](../../../vendor/coax/coax/tests/bitcoin/der_reference.py),
 and its own BIP-143 digest and RFC 6979 signer. It reads the pinned
 `tx_valid.json` and mainnet files, checks that Core's four rows are the
 mined form with the scriptSigs the chapter names, and writes the whole
 transcript. The transcript must equal the fixture.
 
 ```shell
-python3 -I coax/tests/bitcoin/malleability.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/malleability.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 52 lines agree with Python, and the example's output
@@ -731,16 +731,16 @@ and [21. Strict DER](ch021-strict-der.md).
   and [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki).
 - Bitcoin Core at revision `ddea9196`: `tx_valid.json` and
   `script/interpreter.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/tx_valid.json).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/tx_valid.json).
 - The mainnet transaction `f5864806` and the coin it spends, from
   mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/f5864806e3565c34d1b41e716f72609d00b55ea5eac5b924c9719a842ef42206.json)
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/f5864806e3565c34d1b41e716f72609d00b55ea5eac5b924c9719a842ef42206.json)
   and copied into
-  [spent_vectors.coax](../../../coax/tests/bitcoin/spent_vectors.coax) by
-  [make_spent_vectors.py](../../../coax/tests/bitcoin/make_spent_vectors.py).
+  [spent_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/spent_vectors.coax) by
+  [make_spent_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_spent_vectors.py).
 - Christian Decker and Roger Wattenhofer,
   [Bitcoin Transaction Malleability and MtGox](https://arxiv.org/abs/1403.6676),
   ESORICS 2014.
 - Russell O'Connor on `23b397ed`'s signature:
   <https://r6.ca/blog/20111119T211504Z.html>.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

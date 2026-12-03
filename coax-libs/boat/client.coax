@@ -18,7 +18,7 @@
 
 #load "wire.coax";
 #load "policy.coax";
-#load "../../coax/lib/gateway/transport.coax";
+#load "@coax/gateway/transport.coax";
 
 BtFake :: struct {
   answers: [] string;    // whole responses: status line, headers, blank line, body

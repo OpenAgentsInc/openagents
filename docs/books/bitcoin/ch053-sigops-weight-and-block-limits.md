@@ -43,23 +43,23 @@ and a crafted block for each rule refuses with Core's reason.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [sigops.coax](../../../coax/lib/bitcoin/sigops.coax) | `sigop_count_vartime` | Core's `CScript::GetSigOpCount(fAccurate)` |
+| [sigops.coax](../../../vendor/coax/coax/lib/bitcoin/sigops.coax) | `sigop_count_vartime` | Core's `CScript::GetSigOpCount(fAccurate)` |
 | | `sigop_p2sh_vartime` | `CScript::GetSigOpCount(scriptSig)`: the redeem script's count |
 | | `sigop_witness_vartime` | `CountWitnessSigOps` |
 | | `sigop_legacy_vartime`, `sigop_cost_vartime` | `GetLegacySigOpCount`, `GetTransactionSigOpCost` |
 | | `block_check_vartime` | `CheckBlock` after the header checks |
 | | `block_weight_check_vartime` | `ContextualCheckBlock`'s weight rule |
 | | `block_sigops_vartime` | `ConnectBlock`'s sigop limit |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_op_vartime`, `script_p2sh_vartime`, `script_witness_version_vartime` | chapter 36's opcode reader and output shapes |
-| [merkle.coax](../../../coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_check_vartime` | chapter 46's block reader and `CheckMerkleRoot` |
-| [txcheck.coax](../../../coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | chapter 52's `CheckTransaction` |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_op_vartime`, `script_p2sh_vartime`, `script_witness_version_vartime` | chapter 36's opcode reader and output shapes |
+| [merkle.coax](../../../vendor/coax/coax/lib/bitcoin/merkle.coax) | `merkle_block_ids_vartime`, `merkle_check_vartime` | chapter 46's block reader and `CheckMerkleRoot` |
+| [txcheck.coax](../../../vendor/coax/coax/lib/bitcoin/txcheck.coax) | `txcheck_vartime` | chapter 52's `CheckTransaction` |
 
 ## Result codes
 
 Each code is one of Core's reject reasons. A transaction that fails its
 own checks inside a block refuses the block with chapter 52's reason:
 
-<!-- source: coax/lib/bitcoin/sigops.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax codes -->
 ```jai
 // Result codes of the block checks, with Core's reject reason. A
 // transaction that fails CheckTransaction is BLOCK_TX, with chapter 52's
@@ -82,7 +82,7 @@ BLOCK_REASONS :: [11] string.["ok", "bad block", "bad-txnmrklroot", "bad-txns-du
 The limit is Core's `MAX_BLOCK_SIGOPS_COST`; the others are constants that
 earlier chapters defined:
 
-<!-- source: coax/lib/bitcoin/sigops.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax limits -->
 ```jai
 BLOCK_MAX_SIGOPS_COST :: 80000;   // consensus.h MAX_BLOCK_SIGOPS_COST
 // MAX_BLOCK_WEIGHT is chapter 40's FEE_MAX_BLOCK_WEIGHT, 4,000,000;
@@ -99,7 +99,7 @@ given. The count is not the number of checks a script makes when it runs.
 It is read from the script's bytes without running them, so that a node
 can bound a block's work before it does that work.
 
-<!-- source: coax/lib/bitcoin/sigops.coax count -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax count -->
 ```jai
 // CScript::GetSigOpCount(fAccurate): OP_CHECKSIG and OP_CHECKSIGVERIFY
 // count 1. OP_CHECKMULTISIG and OP_CHECKMULTISIGVERIFY count 20, or, when
@@ -147,7 +147,7 @@ script's sigops are not in the output. The spend reveals it as the last
 push of the scriptSig. Core counts that script accurately, because by
 2012 the inaccurate count had no reason to stay:
 
-<!-- source: coax/lib/bitcoin/sigops.coax p2sh -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax p2sh -->
 ```jai
 // CScript::GetSigOpCount(scriptSig) on a scriptPubKey: for a P2SH output,
 // the accurate count of the redeem script, the last push of a push-only
@@ -175,7 +175,7 @@ is the witness program. Every other witness version counts 0: Taproot's
 script path (chapter 44) gives each input a signature budget of 50 plus
 its witness size instead, so tapscript never adds to this count.
 
-<!-- source: coax/lib/bitcoin/sigops.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax witness -->
 ```jai
 // WitnessSigOps: a v0 program of 20 bytes (P2WPKH) is 1; of 32 bytes
 // (P2WSH) the accurate count of the witness script, the last witness item.
@@ -214,7 +214,7 @@ P2SH sigops cost 4 each, as a byte outside the witness weighs 4; witness
 sigops cost 1, as a witness byte weighs 1. The 20,000 sigops a block could
 hold before segwit became 80,000 units of cost:
 
-<!-- source: coax/lib/bitcoin/sigops.coax cost -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax cost -->
 ```jai
 // GetLegacySigOpCount: the inaccurate count of every scriptSig and every
 // scriptPubKey of t.
@@ -270,7 +270,7 @@ transaction that created the output paid 20 × 4 = 80 for it.
 `block_check_vartime` runs Core's `CheckBlock` after the header checks
 (chapters 47 and 50):
 
-<!-- source: coax/lib/bitcoin/sigops.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax check -->
 ```jai
 // What CheckBlock found: the code, the transaction it stopped at (-1 for
 // the block), chapter 52's code for BLOCK_TX, and the block's size
@@ -357,7 +357,7 @@ valid block's witness cannot get the block marked invalid for good.
 When a block is connected, the outputs it spends are known, and the full
 cost is counted transaction by transaction:
 
-<!-- source: coax/lib/bitcoin/sigops.coax connect -->
+<!-- source: vendor/coax/coax/lib/bitcoin/sigops.coax connect -->
 ```jai
 // ConnectBlock's sigop limit: the sigop cost of each transaction in turn,
 // refused as soon as the total passes 80,000. spent holds the outputs the
@@ -465,7 +465,7 @@ and its sigop cost, and refuses each crafted block.
 
 <!-- source: protocols/bitcoin/examples/sigop-limits.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/sigops.coax";
+#load "@coax/bitcoin/sigops.coax";
 #import "Basic";
 
 reason :: (c: BlockCheck) -> string {
@@ -659,7 +659,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/sigop-limits.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/sigop-limits.coax
 ```
 
 `coax test` runs 305 checks, including the loaded files' own checks, in about 125 seconds on 2026-11-03.
@@ -675,14 +675,14 @@ refusal, Core's sigop cluster on both sides of the limit, the weight
 bound, and blocks that do not read or do not fit the caller's arrays.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/sigops.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/sigops.coax
 ```
 
 `coax test` runs 302 checks, including those of the files it loads, in about 120 seconds on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[sigops.py](../../../coax/tests/bitcoin/sigops.py) reads the counting rules
+[sigops.py](../../../vendor/coax/coax/tests/bitcoin/sigops.py) reads the counting rules
 from the pinned `script.cpp`, `interpreter.cpp` and `tx_verify.cpp`, the
 order and reasons of `CheckBlock`, `CheckMerkleRoot`,
 `ContextualCheckBlock`'s weight rule and `ConnectBlock`'s sigop limit from
@@ -692,12 +692,12 @@ checks that `sigops.coax`'s reasons and constants are Core's, then runs
 transliterations of the counts and the block checks, with chapter 34's
 reader and chapter 46's Merkle root, builds the same crafted blocks, and
 writes the transcript the example must print.
-[make_sigops_vectors.py](../../../coax/tests/bitcoin/make_sigops_vectors.py)
+[make_sigops_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_sigops_vectors.py)
 writes the spent outputs of block 514,999 from the pinned JSON and checks
 them against the block.
 
 ```shell
-python3 -I coax/tests/bitcoin/sigops.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/sigops.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 31 lines agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -743,12 +743,12 @@ On 2026-11-03 all 31 lines agree with Python, and the example's output in native
   `ContextualCheckBlock`, `ConnectBlock`), `consensus/consensus.h`,
   `script/script.h`, `test/sigopcount_tests.cpp` and
   `test/miner_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/sigopcount_tests.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/sigopcount_tests.cpp).
 - [BIP-16](https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki)
   (P2SH and its sigop count) and
   [BIP-141](https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki)
   (weight and the sigop cost).
 - Mainnet block 514,999 and the outputs it spends, from mempool.space,
   pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/00000000000000000008fda0e5bb3105dab72605332085684c42dceb0ea61097.spent.json).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/00000000000000000008fda0e5bb3105dab72605332085684c42dceb0ea61097.spent.json).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/nostr/nip51-private.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip51-private.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 3 is BIP-340 test vector 0's secret and

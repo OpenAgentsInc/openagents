@@ -3,10 +3,10 @@
 // durable before this command. Private blocks publish only at a synced flush.
 // tool.sh: run-steps 250000000
 #run_steps 250000000;
-#load "../../../../coax/lib/bitcoin/chainreorg.coax";
-#load "../../../../coax/lib/bitcoin/coinscache.coax";
-#load "../../../../coax/lib/sys/tool.coax";
-#load "../../../../coax/lib/sys/fs.coax";
+#load "@coax/bitcoin/chainreorg.coax";
+#load "@coax/bitcoin/coinscache.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
 #import "Basic";
 
 CcFile :: struct {

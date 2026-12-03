@@ -16,12 +16,12 @@
 // Checks: coax test coax-libs/microcoder/run.coax --library (no main of its own).
 
 #load "tools.coax";
-#load "../../coax/lib/microcoder/instructions.coax";
+#load "@coax/microcoder/instructions.coax";
 #load "../agent/user-instructions.coax";
 #load "../agent/custom-system-prompt.coax";
 #load "image.coax";
 #load "aware.coax";
-#load "../../coax/lib/microcoder/steer.coax";
+#load "@coax/microcoder/steer.coax";
 #load "../gateway/plan.coax";
 
 // ---------------------------------------------------------------- the reply as it streams

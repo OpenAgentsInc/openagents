@@ -56,7 +56,7 @@ is a real one.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [pay.coax](../../../coax/lib/lightning/pay.coax) | `pay_map_graph`, `pay_map_hints`, `pay_map_local` | the payer's map: the graph, an invoice's hints, its own balances |
+| [pay.coax](../../../vendor/coax/coax/lib/lightning/pay.coax) | `pay_map_graph`, `pay_map_hints`, `pay_map_local` | the payer's map: the graph, an invoice's hints, its own balances |
 | | `pay_fee`, `pay_usable`, `pay_risk` | BOLT 7's fee, the limits, and the failure penalty |
 | | `pay_find_route` | Dijkstra from the payee back to the payer |
 | | `pay_payload`, `pay_onion`, `pay_read_payload` | BOLT 4's hop payloads and the onion |
@@ -64,10 +64,10 @@ is a real one.
 | | `pay_step`, `pay_run` | moving messages between the nodes |
 | | `pay_begin`, `pay_round`, `pay_invoice`, `pay_learn` | the payer: parts, retries and what errors teach |
 | | `pay_open`, `pay_announce`, `pay_write_invoice` | building a network for the checks and the example |
-| [channel.coax](../../../coax/lib/lightning/channel.coax) | `lnh_add`, `lnh_fulfill`, `lnh_fail`, `lnh_receive`, `lnh_commit` | each channel's BOLT 2 state machine (chapter 109) |
-| [onion.coax](../../../coax/lib/lightning/onion.coax) | `onion_wrap`, `onion_peel`, `onion_error_create`, `onion_error_open` | Sphinx (chapter 111) |
-| [gossip.coax](../../../coax/lib/lightning/gossip.coax) | `gossip_graph_add_vartime` and the writers | the channel graph (chapter 112) |
-| [invoice.coax](../../../coax/lib/lightning/invoice.coax) | `invoice_decode_vartime`, `invoice_sign_vartime` | BOLT 11 invoices (chapter 114) |
+| [channel.coax](../../../vendor/coax/coax/lib/lightning/channel.coax) | `lnh_add`, `lnh_fulfill`, `lnh_fail`, `lnh_receive`, `lnh_commit` | each channel's BOLT 2 state machine (chapter 109) |
+| [onion.coax](../../../vendor/coax/coax/lib/lightning/onion.coax) | `onion_wrap`, `onion_peel`, `onion_error_create`, `onion_error_open` | Sphinx (chapter 111) |
+| [gossip.coax](../../../vendor/coax/coax/lib/lightning/gossip.coax) | `gossip_graph_add_vartime` and the writers | the channel graph (chapter 112) |
+| [invoice.coax](../../../vendor/coax/coax/lib/lightning/invoice.coax) | `invoice_decode_vartime`, `invoice_sign_vartime` | BOLT 11 invoices (chapter 114) |
 
 Routes, onions and messages are public, so these procedures branch on
 them. The secrets they touch, the nodes' keys and the session keys, go
@@ -75,7 +75,7 @@ only to chapter 111's onion code and to chapter 109's signer.
 
 The library's codes and limits:
 
-<!-- source: coax/lib/lightning/pay.coax codes -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax codes -->
 ```jai
 PAY_OK :: 0;
 PAY_PENDING :: 1;        // parts are in flight or waiting: run another round
@@ -135,7 +135,7 @@ cost that adds up along a route is `-log P`. For a probability near 1,
 `-log P` is close to `1 - P`, and `1 - P` is what the code charges: whole
 millisatoshis that Coax and Python compute the same.
 
-<!-- source: coax/lib/lightning/pay.coax risk -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax risk -->
 ```jai
 // BOLT 7's fee: fee_base_msat + amount * fee_proportional_millionths / 1,000,000.
 pay_fee :: (base: int, ppm: int, amount: int) -> int #effects(all) { return base + amount * ppm / 1000000; }
@@ -174,7 +174,7 @@ how much the channel carries, so its `hi` is left unbounded. The payer's
 own channels are known exactly: their `lo` and `hi` are the balance it
 can spend.
 
-<!-- source: coax/lib/lightning/pay.coax map -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax map -->
 ```jai
 // One direction of a channel: from pays to. The policy is from's, out
 // of its channel_update or a route hint. lo and hi bound what the payer
@@ -261,7 +261,7 @@ label points to, from the payer to the payee. The search also stops a
 route at 20 hops and at an expiry more than 2,016 blocks after the
 current height, as LND and Core Lightning do by default.
 
-<!-- source: coax/lib/lightning/pay.coax search -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax search -->
 ```jai
 // A route from the payer: channel i ends at hop i, the last hop is the
 // payee. amount[i] and cltv[i] are the HTLC's amount and expiry on
@@ -339,7 +339,7 @@ The onion wraps the payloads in hop order under the node keys of the
 route, with the payment hash as associated data (chapter 111). A hop
 that changes the hash breaks every HMAC after it.
 
-<!-- source: coax/lib/lightning/pay.coax payloads -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax payloads -->
 ```jai
 // BOLT 4's hop payloads. A forwarding hop gets amt_to_forward,
 // outgoing_cltv_value and the short_channel_id of its next channel: what
@@ -408,7 +408,7 @@ its channels do not: the HTLCs it was offered, with their onions and,
 after peeling, the shared secret it needs to wrap a failure; the HTLCs
 it offered, with what became of them; and the invoices it wrote.
 
-<!-- source: coax/lib/lightning/pay.coax network -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax network -->
 ```jai
 // A node forwards out of a channel at the policy it announced for it.
 PayPolicy :: struct { fee_base: int; fee_ppm: int; cltv: int; htlc_min: int; htlc_max: int; }
@@ -448,7 +448,7 @@ queued. When a message arrives, the node reads the same fields back: an
 onion, a preimage or a reason. A preimage is passed back at once: it
 already lets the node claim the HTLC it was offered.
 
-<!-- source: coax/lib/lightning/pay.coax wire -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax wire -->
 ```jai
 // Chapter 109's channel writes update_add_htlc's onion_routing_packet as
 // zeros and update_fail_htlc's reason empty: they mean nothing to the
@@ -543,7 +543,7 @@ the UPDATE failures carry is left out, with a length of zero, as BOLT 4
 now recommends: a payer that applied updates from errors to its map
 could be told a different map from anyone else.
 
-<!-- source: coax/lib/lightning/pay.coax failures -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax failures -->
 ```jai
 // BOLT 4's failure codes: the top bits are flags.
 PAY_BADONION :: 0x8000; PAY_PERM :: 0x4000; PAY_NODE :: 0x2000; PAY_UPDATE :: 0x1000;
@@ -573,7 +573,7 @@ pay_failure :: (code: int, value: int, height: int, out: [] u8) -> int #effects(
 }
 ```
 
-<!-- source: coax/lib/lightning/pay.coax forward -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax forward -->
 ```jai
 // Fails an incoming HTLC with an error packet as it goes back.
 pay_fail_in :: (net: [] PayNet, k: int, j: int, packet: [] u8) -> int #effects(all) {
@@ -635,7 +635,7 @@ add up to `total_msat`; then it fulfills all of them. BOLT 4 says a
 payee that fulfills any part must fulfill every part, and fails held
 parts with `mpp_timeout` after at least 60 seconds without the rest.
 
-<!-- source: coax/lib/lightning/pay.coax final -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax final -->
 ```jai
 // The payee. Every failure here is incorrect_or_unknown_payment_details,
 // so a prober cannot tell an unknown hash from a wrong amount, except the
@@ -685,7 +685,7 @@ the HTLC with the preimage. Passing it back, the node adds its layer to
 the error onion. Then every channel end with updates to sign signs them.
 `pay_run` repeats the pass until nothing moves.
 
-<!-- source: coax/lib/lightning/pay.coax run -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax run -->
 ```jai
 // One pass over the network: every outbox delivers one message; every
 // node acts on HTLCs that became irrevocable and on failures whose
@@ -763,7 +763,7 @@ Each part has its own session key, so every onion is new. The part's
 amounts go into the map as `inflight`, so the next part's search sees
 the liquidity the first one uses.
 
-<!-- source: coax/lib/lightning/pay.coax payment -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax payment -->
 ```jai
 PAY_PART_FLYING :: 1; PAY_PART_SETTLED :: 2; PAY_PART_FAILED :: 3;
 PayPart :: struct {
@@ -855,7 +855,7 @@ payer's copy of the policy is out of date; the payer stops using the
 channel, since it does not apply the update the error might carry. A
 failure from the payee ends the payment, except `mpp_timeout`.
 
-<!-- source: coax/lib/lightning/pay.coax learn -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax learn -->
 ```jai
 // What a failure teaches. The erring hop's index comes from the error
 // onion; the channel at fault is the one out of it. A NODE error rules
@@ -899,7 +899,7 @@ waits again, unless the payment was refused. The payment ends when every
 part has settled, when it was refused and nothing is in flight, or when
 a round changes nothing.
 
-<!-- source: coax/lib/lightning/pay.coax round -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax round -->
 ```jai
 // One round: place every waiting amount on a route, splitting what no
 // route carries into halves when the invoice allows it; run the network;
@@ -967,7 +967,7 @@ through chapter 112's graph, which keeps it only if every signature
 verifies. The payee's invoice is a real BOLT 11 invoice, signed with the
 payee's key.
 
-<!-- source: coax/lib/lightning/pay.coax setup -->
+<!-- source: vendor/coax/coax/lib/lightning/pay.coax setup -->
 ```jai
 // A node's identity key, and an invoice it can be paid with.
 pay_node :: (net: [] PayNet, secret: [] u8) -> int #effects(all) {
@@ -1061,8 +1061,8 @@ gossip of the other four and pays five invoices.
 
 <!-- source: protocols/bitcoin/examples/lightning-pay.coax example -->
 ```jai
-#load "../../../coax/lib/lightning/pay.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/lightning/pay.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1374,7 +1374,7 @@ learned :: (k: int) {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/lightning-pay.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/lightning-pay.coax --run-steps 250000000
 ```
 
 `coax test` runs 594 checks, including the loaded files' own checks,
@@ -1400,7 +1400,7 @@ payee give the node an HTLC its channel already holds irrevocably, and
 the payments through several channels run in the example, natively.
 
 ```shell
-coax/bin/coax test coax/lib/lightning/pay.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/lightning/pay.coax --run-steps 250000000
 ```
 
 `coax test` runs 590 checks, including those of the files it loads, on
@@ -1408,20 +1408,20 @@ coax/bin/coax test coax/lib/lightning/pay.coax --run-steps 250000000
 
 ### An independent model
 
-[pay.py](../../../coax/tests/lightning/pay.py) computes every line the
+[pay.py](../../../vendor/coax/coax/tests/lightning/pay.py) computes every line the
 example prints. Its payer is written from BOLT 4, BOLT 7 and BOLT 11 and
 this chapter's model; its graph is
-[bolt7.py](../../../coax/tests/lightning/bolt7.py)'s, fed with gossip that
+[bolt7.py](../../../vendor/coax/coax/tests/lightning/bolt7.py)'s, fed with gossip that
 bolt7.py writes and signs; its invoices come from
-[bolt11.py](../../../coax/tests/lightning/bolt11.py) and its onions from
-[sphinx.py](../../../coax/tests/lightning/sphinx.py). Its network is a
+[bolt11.py](../../../vendor/coax/coax/tests/lightning/bolt11.py) and its onions from
+[sphinx.py](../../../vendor/coax/coax/tests/lightning/sphinx.py). Its network is a
 model of balances: each channel keeps both sides' balances and its
 HTLCs, and refuses an HTLC the offerer could not pay while keeping its
 reserve and, as opener, BOLT 3's commitment fee. None of it shares code
 with Coax.
 
 ```shell
-python3 -I coax/tests/lightning/pay.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/lightning/pay.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 the BOLT 4, BOLT 7 and BOLT 11 pins check, all 65 lines
@@ -1472,7 +1472,7 @@ equals them. Wasm was not run.
   "Packet Structure" (the payload TLVs and `payment_data`), "Basic
   Multi-Part Payments", "Failure Messages" and "Receiving Failure
   Codes", at lightning/bolts revision `19146282`, pinned in
-  [coax/tests/vectors/upstream/bolts/](../../../coax/tests/vectors/upstream/bolts/04-onion-routing.md).
+  [vendor/coax/coax/tests/vectors/upstream/bolts/](../../../vendor/coax/coax/tests/vectors/upstream/bolts/04-onion-routing.md).
 - [BOLT 7](https://github.com/lightning/bolts/blob/master/07-routing-gossip.md),
   "HTLC Fees" and "Recommendations for Routing", at the same revision.
 - [BOLT 2](https://github.com/lightning/bolts/blob/master/02-peer-protocol.md),
@@ -1482,4 +1482,4 @@ equals them. Wasm was not run.
 - René Pickhardt and Stefan Richter,
   [Optimally Reliable & Cheap Payment Flows on the Lightning Network](https://arxiv.org/abs/2107.05322),
   2021, for the uniform liquidity model.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

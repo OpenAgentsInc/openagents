@@ -1,9 +1,9 @@
 // The agents running on this machine, from the process list (the other half of observation:
 // transcripts.coax finds what they have written). Read-only observations of local agent processes. Never reads argv, prompts,
 // credentials or transcripts; a running process is not a grant to use it.
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/encoding/inventory-wire.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/json/json.coax";
+#load "@coax/encoding/inventory-wire.coax";
 
 LA_MAX :: 128;
 LaAgent :: struct { pid: int; parent: int; engine: int; }

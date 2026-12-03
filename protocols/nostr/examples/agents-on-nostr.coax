@@ -7,13 +7,13 @@
 // reviews the delivery; key 7 is attested by nobody. Published test keys,
 // zero BIP-340 aux and fixed NIP-44 nonces, so every byte is the same on
 // every run: TEST ONLY. Never sign with a real key in an example.
-#load "../../../coax/lib/nostr/nipaa.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
-#load "../../../coax/lib/nostr/nip44-key.coax";
-#load "../../../coax/lib/nostr/cj/result.coax";
-#load "../../../coax/lib/nostr/mkt/order.coax";
-#load "../../../coax/lib/nostr/coord/claim.coax";
-#load "../../../coax/lib/nostr/run/journal.coax";
+#load "@coax/nostr/nipaa.coax";
+#load "@coax/nostr/event_sign.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/cj/result.coax";
+#load "@coax/nostr/mkt/order.coax";
+#load "@coax/nostr/coord/claim.coax";
+#load "@coax/nostr/run/journal.coax";
 #import "Basic";
 
 T0 :: 1790000000;

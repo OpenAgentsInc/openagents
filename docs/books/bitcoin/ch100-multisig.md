@@ -37,16 +37,16 @@ on the script path.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [multisig.coax](../../../coax/lib/bitcoin/multisig.coax) | `multisig_script_vartime` | Core's `GetScriptForMultisig`, in the given order or BIP-67's |
+| [multisig.coax](../../../vendor/coax/coax/lib/bitcoin/multisig.coax) | `multisig_script_vartime` | Core's `GetScriptForMultisig`, in the given order or BIP-67's |
 | | `multisig_output_vartime` | The scriptPubKey of each of the four kinds |
 | | `multisig_match_vartime`, `multisig_a_match_vartime` | Core's `MatchMultisig` and `MatchMultiA` |
 | | `multisig_a_script_vartime` | BIP-387's `multi_a` and `sortedmulti_a` leaf |
 | | `multisig_a_sighash_vartime`, `multisig_a_sign` | BIP-342's script-path signature hash, and a BIP-340 signature of it |
 | | `multisig_a_check_vartime` | A `multi_a` witness, decided as BIP-342's interpreter runs it |
-| [psbt.coax](../../../coax/lib/bitcoin/psbt.coax) | `psbt_sign_vartime`, `psbt_finalize_vartime`, `psbt_extract_vartime` | Chapter 94's Signer, Input Finalizer and Transaction Extractor |
-| [descriptor.coax](../../../coax/lib/bitcoin/descriptor.coax) | `ds_multi` | Chapter 30's `multi()` and `sortedmulti()` descriptors |
-| [taproot.coax](../../../coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime`, `taproot_control_block_vartime` | Chapter 42's leaf hash and control block |
-| [sighash.coax](../../../coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot_ext` | Chapter 43's BIP-341 signature hash with BIP-342's extension |
+| [psbt.coax](../../../vendor/coax/coax/lib/bitcoin/psbt.coax) | `psbt_sign_vartime`, `psbt_finalize_vartime`, `psbt_extract_vartime` | Chapter 94's Signer, Input Finalizer and Transaction Extractor |
+| [descriptor.coax](../../../vendor/coax/coax/lib/bitcoin/descriptor.coax) | `ds_multi` | Chapter 30's `multi()` and `sortedmulti()` descriptors |
+| [taproot.coax](../../../vendor/coax/coax/lib/bitcoin/taproot.coax) | `taproot_leaf_hash_vartime`, `taproot_control_block_vartime` | Chapter 42's leaf hash and control block |
+| [sighash.coax](../../../vendor/coax/coax/lib/bitcoin/sighash.coax) | `bt_sighash_taproot_ext` | Chapter 43's BIP-341 signature hash with BIP-342's extension |
 
 ## The codes
 
@@ -54,7 +54,7 @@ A builder returns a script length, or one of these codes. The limits
 are Core's: at most 20 keys in an `OP_CHECKMULTISIG` and at most 999 in
 a `multi_a` leaf. Policy relays bare multisig with at most 3 keys.
 
-<!-- source: coax/lib/bitcoin/multisig.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/multisig.coax codes -->
 ```jai
 // Results: a length, or one of these.
 MS_THRESHOLD :: -1;     // m is not from 1 to n
@@ -97,7 +97,7 @@ The leading `OP_0`, or empty witness item, feeds a bug:
 P2SH limits the redeem script to 520 bytes, the largest push, so a P2SH
 multisig holds at most 15 keys. P2WSH has no such limit up to 20 keys.
 
-<!-- source: coax/lib/bitcoin/multisig.coax build -->
+<!-- source: vendor/coax/coax/lib/bitcoin/multisig.coax build -->
 ```jai
 // CScript() << n for a count: OP_1 to OP_16, else the minimal CScriptNum
 // pushed. Returns the next position.
@@ -170,7 +170,7 @@ of a minimal number, from 1 to 20. Each key must have a valid size: 33
 bytes after `02` or `03`, or 65 after `04`, `06` or `07`. The count must
 equal the number of keys, and `OP_CHECKMULTISIG` must be the last byte.
 
-<!-- source: coax/lib/bitcoin/multisig.coax match -->
+<!-- source: vendor/coax/coax/lib/bitcoin/multisig.coax match -->
 ```jai
 // Core's CPubKey::ValidSize: 33 bytes after 02 or 03, 65 after 04, 06 or 07.
 ms_valid_size :: (s: [] u8, at: int, n: int) -> bool #effects(all) {
@@ -246,7 +246,7 @@ hash, key version 0 and the position of the last `OP_CODESEPARATOR`
 witness as BIP-342's interpreter runs the leaf. Chapter 44's tapscript
 interpreter runs it in full.
 
-<!-- source: coax/lib/bitcoin/multisig.coax multia -->
+<!-- source: vendor/coax/coax/lib/bitcoin/multisig.coax multia -->
 ```jai
 // BIP-387's multi_a: <key 1> OP_CHECKSIG <key 2> OP_CHECKSIGADD ...
 // <key n> OP_CHECKSIGADD m OP_NUMEQUAL, for n x-only keys (32 bytes
@@ -336,8 +336,8 @@ A, B and C have secret keys `0x11...11`, `0x22...22` and `0x33...33`.
 
 <!-- source: protocols/bitcoin/examples/multisig.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/multisig.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/multisig.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -411,7 +411,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/multisig.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/multisig.coax
 ```
 
 ```text
@@ -711,7 +711,7 @@ ORDERS :: [18] int.[0,1,2, 0,2,1, 1,0,2, 1,2,0, 2,0,1, 2,1,0];
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/multisig.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/multisig.coax
 ```
 
 `coax test` runs 485 checks, including the loaded files' own checks, on 2026-11-03.
@@ -727,14 +727,14 @@ witness with two, one, a bad and a wrong number of signatures, and a
 script-path signature hash that changes with the leaf.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/multisig.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/multisig.coax
 ```
 
 `coax test` runs 481 checks, including those of the files it loads, on 2026-11-03. Mutation testing: not run (owner speed order).
 
 ### Python
 
-[make_multisig_vectors.py](../../../coax/tests/bitcoin/make_multisig_vectors.py)
+[make_multisig_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_multisig_vectors.py)
 copies BIP-67's vectors and BIP-387's descriptors from the pinned texts.
 It recomputes each BIP-67 script and address, and resolves each BIP-387
 key from its WIF, hex or BIP-32 form, builds the leaf and checks the
@@ -742,15 +742,15 @@ published scriptPubKey. It transliterates Core's `MatchMultisig` and
 `MatchMultiA`, checks the lines it follows against the pinned
 `solver.cpp`, decides the twenty cases, and writes
 `multisig_vectors.coax`.
-[multisig.py](../../../coax/tests/bitcoin/multisig.py) writes the
+[multisig.py](../../../vendor/coax/coax/tests/bitcoin/multisig.py) writes the
 transcript the example must print from Python: chapter 94's
 `psbt_reference.py` signs and finalizes the four inputs,
 `script_reference.py`'s interpreter checks them, and Python's BIP-340
 and BIP-342 signature hash sign and check the `multi_a` spend.
 
 ```shell
-python3 -I coax/tests/bitcoin/make_multisig_vectors.py
-python3 -I coax/tests/bitcoin/multisig.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/make_multisig_vectors.py
+python3 -I vendor/coax/coax/tests/bitcoin/multisig.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all four BIP-67 vectors and all ten BIP-387 scripts recompute, all 58 lines of the transcript agree with Python, and the example's output in native debug and release builds equals them. Wasm was not run.
@@ -792,14 +792,14 @@ On 2026-11-03 all four BIP-67 vectors and all ten BIP-387 scripts recompute, all
   (sorted multisig keys) and
   [BIP-387](https://github.com/bitcoin/bips/blob/master/bip-0387.mediawiki)
   (`multi_a` descriptors), pinned in
-  [coax/tests/vectors/upstream/](../../../coax/tests/vectors/upstream/bip67/bip-0067.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/](../../../vendor/coax/coax/tests/vectors/upstream/bip67/bip-0067.mediawiki).
 - Bitcoin Core's `script/solver.cpp` (`MatchMultisig`, `MatchMultiA`,
   `GetScriptForMultisig`), pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/solver.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/solver.cpp).
 - [BIP-11](https://github.com/bitcoin/bips/blob/master/bip-0011.mediawiki)
   (m-of-n standard transactions),
   [BIP-147](https://github.com/bitcoin/bips/blob/master/bip-0147.mediawiki)
   (`NULLDUMMY`) and
   [BIP-342](https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki)
   (`OP_CHECKSIGADD`).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

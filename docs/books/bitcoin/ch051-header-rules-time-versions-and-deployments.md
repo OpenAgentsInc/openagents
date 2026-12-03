@@ -43,16 +43,16 @@ from defined to active. Taproot activated through that state machine in
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [header.coax](../../../coax/lib/bitcoin/header.coax) | `header_times_fit` | checks that the previous times fit the previous height |
+| [header.coax](../../../vendor/coax/coax/lib/bitcoin/header.coax) | `header_times_fit` | checks that the previous times fit the previous height |
 | | `header_min_version` | the lowest version allowed at a height |
 | | `header_check_vartime` | Core's `ContextualCheckBlockHeader` |
 | | `Bip9Deployment`, `header_testdummy`, `TAPROOT_SPEEDY_TRIAL` | Core's `BIP9Deployment`, each network's test deployment, and Taproot's |
 | | `header_signals`, `header_bip9_count_vartime` | `VersionBitsConditionChecker::Condition`, and a count over a period |
 | | `header_bip9_version` | `ComputeBlockVersion` for one deployment |
 | | `header_bip9_state_vartime` | `GetStateFor` |
-| [locktime.coax](../../../coax/lib/bitcoin/locktime.coax) | `locktime_median_time_past_vartime` | `GetMedianTimePast`, chapter 39's |
-| [retarget.coax](../../../coax/lib/bitcoin/retarget.coax) | `retarget_next_bits_vartime`, `retarget_calculate_vartime` | the `nBits` a header needs, chapter 48's |
-| [chainparams.coax](../../../coax/lib/bitcoin/chainparams.coax) | `chain_deployment_active` | the deployment heights, chapter 50's |
+| [locktime.coax](../../../vendor/coax/coax/lib/bitcoin/locktime.coax) | `locktime_median_time_past_vartime` | `GetMedianTimePast`, chapter 39's |
+| [retarget.coax](../../../vendor/coax/coax/lib/bitcoin/retarget.coax) | `retarget_next_bits_vartime`, `retarget_calculate_vartime` | the `nBits` a header needs, chapter 48's |
+| [chainparams.coax](../../../vendor/coax/coax/lib/bitcoin/chainparams.coax) | `chain_deployment_active` | the deployment heights, chapter 50's |
 
 ## The context of a header
 
@@ -61,7 +61,7 @@ time, and the times of the 10 blocks before that. The check takes those
 times, oldest first, as `prev_times`. There are always 11 of them, except
 within 11 blocks of genesis, where there are as many as there are blocks.
 
-<!-- source: coax/lib/bitcoin/header.coax context -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax context -->
 ```jai
 // prev_times holds the times of the previous block and the up to 10
 // before it, oldest first: 11 of them, or prev_height + 1 near genesis,
@@ -87,7 +87,7 @@ with an even count it takes the upper of the two middle times. Chapter 39
 built it for BIP-113, which uses the same median as the cutoff for lock
 times. This chapter reuses it:
 
-<!-- source: coax/lib/bitcoin/locktime.coax mtp -->
+<!-- source: vendor/coax/coax/lib/bitcoin/locktime.coax mtp -->
 ```jai
 // GetMedianTimePast: the median of the times of a block and the up to 10
 // before it (times holds 1 to 11 of them, in any order). With an even
@@ -125,7 +125,7 @@ header more than two hours ahead of it is refused. The rule keeps a miner
 from setting times far ahead, which would raise the median for everyone
 after it.
 
-<!-- source: coax/lib/bitcoin/header.coax limits -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax limits -->
 ```jai
 HEADER_MAX_FUTURE :: 2 * 60 * 60;   // MAX_FUTURE_BLOCK_TIME (chain.h): two hours
 HEADER_MAX_TIMEWARP :: 600;         // MAX_TIMEWARP (consensus.h): ten minutes
@@ -190,7 +190,7 @@ below 4 once BIP-65 is. The minimum at a height is the highest of these.
 On testnet3, BIP-66 activated before BIP-65, so the three steps come in
 the same order there too:
 
-<!-- source: coax/lib/bitcoin/header.coax version -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax version -->
 ```jai
 // The lowest version a header at this height may have. Core refuses a
 // version below 2 once BIP-34 is active, below 3 once BIP-66 is, and below
@@ -216,7 +216,7 @@ bit is set is refused once BIP-34 is active.
 decides which reason a header is refused with when it breaks several
 rules:
 
-<!-- source: coax/lib/bitcoin/header.coax check -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax check -->
 ```jai
 // Core's ContextualCheckBlockHeader, its rules in its order. The previous
 // block is at prev_height; required_bits is the nBits chapter 48's
@@ -245,7 +245,7 @@ period it already holds.
 
 ## Result codes
 
-<!-- source: coax/lib/bitcoin/header.coax codes -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax codes -->
 ```jai
 // Result codes, with Core's reject reason in quotes.
 HEADER_OK :: 0;
@@ -275,7 +275,7 @@ numbers. A version that starts with the three bits `001` (`0x20000000` to
 block signals for the deployment by setting it. Versions with other top
 bits signal nothing, so the old versions 1 to 4 do not count:
 
-<!-- source: coax/lib/bitcoin/header.coax bip9 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax bip9 -->
 ```jai
 // BIP-9's states, and the special start times of Core's BIP9Deployment.
 BIP9_DEFINED :: 0;
@@ -315,7 +315,7 @@ Only regtest starts it; on the other networks it is never active. Taproot
 was the last deployment that used version bits on mainnet. Its
 parameters come from Core v22.0, before it was buried.
 
-<!-- source: coax/lib/bitcoin/header.coax signal -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax signal -->
 ```jai
 // A version signals a deployment when its top three bits are 001 and the
 // deployment's bit is set. A negative version never signals.
@@ -368,7 +368,7 @@ added the minimum activation height. Taproot locked in in June 2021 but
 activated only at block 709,632, giving node operators five months to
 upgrade.
 
-<!-- source: coax/lib/bitcoin/header.coax state -->
+<!-- source: vendor/coax/coax/lib/bitcoin/header.coax state -->
 ```jai
 // One period, heights k * period to k * period + period - 1: the median
 // time past at its last block, and how many of its blocks signal.
@@ -460,7 +460,7 @@ headers and a made-up history.
 
 <!-- source: protocols/bitcoin/examples/header-rules.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/header.coax";
+#load "@coax/bitcoin/header.coax";
 #import "Basic";
 
 // A 32-bit word as 0x and eight hex places; a negative version as its
@@ -698,7 +698,7 @@ core_state :: (d: Bip9Deployment, periods: [] Bip9Period) -> int {
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/header-rules.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/header-rules.coax
 ```
 
 `coax test` runs 295 checks, including the loaded files' own checks, in
@@ -718,7 +718,7 @@ history with and without the minimum height, a timeout, a lock-in at the
 timeout, and a median time past before the start.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/header.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/header.coax
 ```
 
 `coax test` runs 290 checks, including those of the files it loads, in
@@ -728,7 +728,7 @@ speed order).
 
 ### Python
 
-[header.py](../../../coax/tests/bitcoin/header.py) reads the rules from the
+[header.py](../../../vendor/coax/coax/tests/bitcoin/header.py) reads the rules from the
 pinned Core sources with regular expressions: the reject reasons of
 `ContextualCheckBlockHeader` in their order, the three version minimums,
 `MAX_FUTURE_BLOCK_TIME`, `MAX_TIMEWARP`, the median's index, the version
@@ -738,11 +738,11 @@ test deployment from `chainparams.cpp`, and Taproot's deployment from
 against them. It then replays the example with transliterations of
 `GetMedianTimePast`, `ContextualCheckBlockHeader` and `GetStateFor` (with
 Core's backward walk and cache), using chapter 48's
-[retarget_reference.py](../../../coax/tests/bitcoin/retarget_reference.py)
+[retarget_reference.py](../../../vendor/coax/coax/tests/bitcoin/retarget_reference.py)
 for testnet4's target, and writes the transcript the example must print.
 
 ```shell
-python3 -I coax/tests/bitcoin/header.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/header.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 68 lines agree with Python, and the example's
@@ -792,7 +792,7 @@ Wasm was not run.
   `consensus/params.h`, `versionbits.h`, `versionbits_impl.h`,
   `versionbits.cpp` and `kernel/chainparams.cpp`; and
   `chainparams.cpp` at v22.0 for Taproot's deployment. Pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/versionbits.cpp).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/versionbits.cpp).
 - [BIP-9](https://github.com/bitcoin/bips/blob/master/bip-0009.mediawiki)
   (version bits), [BIP-90](https://github.com/bitcoin/bips/blob/master/bip-0090.mediawiki)
   (buried deployments), [BIP-94](https://github.com/bitcoin/bips/blob/master/bip-0094.mediawiki)
@@ -802,7 +802,7 @@ Wasm was not run.
   (Taproot).
 - Mainnet headers 840,102 to 840,113 and testnet4's genesis and headers
   2,005 to 2,016 from mempool.space, pinned in
-  [coax/tests/vectors/upstream/mainnet/](../../../coax/tests/vectors/upstream/mainnet/mainnet-840102-840113.headers)
-  and [upstream/testnet4/](../../../coax/tests/vectors/upstream/testnet4/testnet4-0-2005-2016.headers),
-  and copied into [header_vectors.coax](../../../coax/tests/bitcoin/header_vectors.coax).
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/upstream/mainnet/](../../../vendor/coax/coax/tests/vectors/upstream/mainnet/mainnet-840102-840113.headers)
+  and [upstream/testnet4/](../../../vendor/coax/coax/tests/vectors/upstream/testnet4/testnet4-0-2005-2016.headers),
+  and copied into [header_vectors.coax](../../../vendor/coax/coax/tests/bitcoin/header_vectors.coax).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

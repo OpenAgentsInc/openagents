@@ -1,9 +1,9 @@
 // Pin the registered records to independent, hand-specified golden bytes.
 #import "Basic";
 #load "wire.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/sys/args.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/args.coax";
 tool_main :: ()->int #export_c #effects(all) {
   args:[1]Args;if !args_load(args[..]) {return 1;}file:[32768]u8;n:=fs_read(args_at(args[..],0),file[..]);nodes:[128]JvNode;d:[1]Jv;
   if n<1 || !jv_parse(d[..],cast(string)file[0..<n],nodes[..]) {return 1;}j:=d[0];rows:=jv_get(j,0,"fixtures");

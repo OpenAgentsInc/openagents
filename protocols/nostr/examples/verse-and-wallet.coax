@@ -4,13 +4,13 @@
 // rules to the counted receipt, and the same payment over Wallet Connect.
 // Offline: test keys, fixture invoices and a fixed clock. The event ids and
 // the invoice come out the same in coax/tests/nostr/verse_wallet_vectors.py.
-#load "../../../coax/lib/nostr/nipmv.coax";
-#load "../../../coax/lib/nostr/nip75.coax";
-#load "../../../coax/lib/nostr/nip47.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nipmv.coax";
+#load "@coax/nostr/nip75.coax";
+#load "@coax/nostr/nip47.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "../relay/store.coax";
 #load "../relay/relay_route.coax";
-#load "../../../coax/lib/nostr/filter.coax";
+#load "@coax/nostr/filter.coax";
 #load "../../../coax-libs/pay/wallet.coax";
 
 // Test keys only, the secp256k1 scalars 2 (Ana), 3 (Mallory), 4 (Ben) and

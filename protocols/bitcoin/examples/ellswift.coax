@@ -1,6 +1,6 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/ellswift.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/bitcoin/ellswift.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.

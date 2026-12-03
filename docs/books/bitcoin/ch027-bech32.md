@@ -18,17 +18,17 @@ addresses, and Nostr chapter 16 builds the NIP-19 entities on top of it.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [bech32-core.coax](../../../coax/lib/nostr/bech32-core.coax) | `b32_word(data, eight, at)` | One 5-bit word, from bytes (`eight` true) or from words |
+| [bech32-core.coax](../../../vendor/coax/coax/lib/nostr/bech32-core.coax) | `b32_word(data, eight, at)` | One 5-bit word, from bytes (`eight` true) or from words |
 | | `b32_step`, `b32_prefix` | One polymod step; the polymod state after the HRP |
 | | `b32_scan(input, extended)` | Checks length, characters, case and separator and returns the polymod result, without writing anything |
 | | `b32_inspect(input, extended)` | `b32_scan`, then refuses any result other than 1 |
 | | `bech32_encode_checked`, `bech32_decode_checked` | Encode to and decode from caller buffers |
-| [nip19-core.coax](../../../coax/lib/nostr/nip19-core.coax) | `n19_byte_count(words, last)` | The byte count of `words` 5-bit words, or -1 when the padding is wrong |
-| [bech32-memory.coax](../../../coax/lib/nostr/bech32-memory.coax) | `bech32_encode`, `bech32_decode` | The exported entry points; they add the buffer-overlap check |
+| [nip19-core.coax](../../../vendor/coax/coax/lib/nostr/nip19-core.coax) | `n19_byte_count(words, last)` | The byte count of `words` 5-bit words, or -1 when the padding is wrong |
+| [bech32-memory.coax](../../../vendor/coax/coax/lib/nostr/bech32-memory.coax) | `bech32_encode`, `bech32_decode` | The exported entry points; they add the buffer-overlap check |
 
 Every procedure that writes takes caller-owned buffers. On any error it
 returns a code (`NC_INVALID`, `NC_CAPACITY`, `NC_LIMIT` or `NC_ALIAS`, from
-[codecs-common.coax](../../../coax/lib/nostr/codecs-common.coax)) and writes
+[codecs-common.coax](../../../vendor/coax/coax/lib/nostr/codecs-common.coax)) and writes
 nothing. `extended` raises the length limit from 90 to NIP-19's 5,000
 characters; this chapter uses the BIP-173 limit.
 
@@ -59,7 +59,7 @@ bytes as one bit string, most significant bit first, and cuts it into
 groups of 5. If the last group is short, zero bits fill it. `b32_word`
 computes word `at` directly from the bits it covers:
 
-<!-- source: coax/lib/nostr/bech32-core.coax word -->
+<!-- source: vendor/coax/coax/lib/nostr/bech32-core.coax word -->
 ```jai
 b32_word :: (data: string, eight: bool, at: int) -> u8 #effects(all) {
   if !eight { return data[at]; }
@@ -101,7 +101,7 @@ bits, and they are zero. BIP-173's invalid vectors include a string for
 each case.
 `n19_byte_count` applies them:
 
-<!-- source: coax/lib/nostr/nip19-core.coax padding -->
+<!-- source: vendor/coax/coax/lib/nostr/nip19-core.coax padding -->
 ```jai
 n19_byte_count :: (words: int, last: int) -> int #effects(all) {
   if !n19_word_count(words) || last < 0 || last > 31 { return -1; }
@@ -123,7 +123,7 @@ that starts at 1. Each step shifts the state left by 5 bits, adds the next
 word, and folds the 5 bits that left the top back in with five fixed
 generator values:
 
-<!-- source: coax/lib/nostr/bech32-core.coax polymod -->
+<!-- source: vendor/coax/coax/lib/nostr/bech32-core.coax polymod -->
 ```jai
 b32_step :: (state: u32, value: u8) -> u32 #effects(all) {
   top := state >> 25;
@@ -206,7 +206,7 @@ anything, and returns the polymod result as `residue`. `b32_check`
 refuses a residue other than the constant it is given, and `b32_inspect`
 gives it 1:
 
-<!-- source: coax/lib/nostr/bech32-core.coax inspect -->
+<!-- source: vendor/coax/coax/lib/nostr/bech32-core.coax inspect -->
 ```jai
 b32_scan :: (input: string, extended: bool) -> B32_Header #effects(all) {
   if !b32_text_count(input.count, extended) { return B32_Header.{error = NC_INVALID}; }
@@ -258,8 +258,8 @@ refusals.
 
 <!-- source: protocols/bitcoin/examples/bech32.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip19-core.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -366,7 +366,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/bech32.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/bech32.coax
 ```
 
 The states and checksum words are the ones worked out by hand, and the npub
@@ -550,8 +550,8 @@ NPUBS :: [4] string.[
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/bech32.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/bech32.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32.coax --root-only
 ```
 
 `coax test` runs 19 checks, including the loaded files' own checks, in
@@ -570,7 +570,7 @@ gives the results on 2026-10-28:
 
 - `coax mutate` killed 259 of 259 mutants in `bech32-core.coax` and 511 of
   511 in `nip19-core.coax` with the core loaded.
-- [nostr_bech32.py](../../../coax/tests/nostr_bech32.py) ran 57,214 vector and
+- [nostr_bech32.py](../../../vendor/coax/coax/tests/nostr_bech32.py) ran 57,214 vector and
   native span records through checked and optimized emitted C under clang
   ASan/UBSan, with no sanitizer errors.
 - 10,000 generated NIP-19 entities agreed with `nostr-effect 0.0.13` and
@@ -601,10 +601,10 @@ checks it ran on the changed file.
 
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki),
   pinned in
-  [coax/tests/vectors/upstream/bip173/](../../../coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
+  [vendor/coax/coax/tests/vectors/upstream/bip173/](../../../vendor/coax/coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).
 - [BIP-350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki),
   for the Bech32m constant and its valid test strings.
 - [NIP-19](https://github.com/nostr-protocol/nips/blob/master/19.md),
   pinned in
-  [coax/tests/vectors/upstream/nips/19.md](../../../coax/tests/vectors/upstream/nips/19.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+  [vendor/coax/coax/tests/vectors/upstream/nips/19.md](../../../vendor/coax/coax/tests/vectors/upstream/nips/19.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

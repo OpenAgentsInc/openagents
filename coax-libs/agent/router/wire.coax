@@ -18,7 +18,7 @@
 //   coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax
 #import_proto "../../../protocols/proto/descriptors/router.pb" as RTP;
 #import_proto "../../../protocols/proto/descriptors/router-v2.pb" as RTP2;
-#load "../../../coax/lib/proto/json.coax";
+#load "@coax/proto/json.coax";
 #load "../engine/availability-policy.coax";   // ca_index: an engine's place in claude, codex, micro, psionic
 
 RTR_REQUEST_SCHEMA :: "openagents.router.request.v1alpha1";

@@ -21,14 +21,14 @@ and no branches on the key or the data.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [chacha20.coax](../../../coax/lib/crypto/chacha20.coax) | `cc_quarter(a, b, c, d)` | one quarter round |
+| [chacha20.coax](../../../vendor/coax/coax/lib/crypto/chacha20.coax) | `cc_quarter(a, b, c, d)` | one quarter round |
 | | `cc_initial(key, nonce, counter)` | the 16-word starting state |
 | | `cc_block_words(state)` | 20 rounds, then add the starting state |
 | | `cc_admit(...)` | every size, counter and overlap check, before any write |
 | | `chacha20_block_checked` | one 64-byte block of key stream |
 | | `chacha20_xor_checked` | encrypt or decrypt any length up to 1 MiB |
-| [chacha20-memory.coax](../../../coax/lib/crypto/chacha20-memory.coax) | `chacha20_block`, `chacha20_xor` | the same, with overlap found from the buffers' addresses |
-| [hchacha20.coax](../../../coax/lib/crypto/hchacha20.coax) | `hchacha20_checked` | a 32-byte subkey from a key and a 16-byte nonce |
+| [chacha20-memory.coax](../../../vendor/coax/coax/lib/crypto/chacha20-memory.coax) | `chacha20_block`, `chacha20_xor` | the same, with overlap found from the buffers' addresses |
+| [hchacha20.coax](../../../vendor/coax/coax/lib/crypto/hchacha20.coax) | `hchacha20_checked` | a 32-byte subkey from a key and a 16-byte nonce |
 
 The file is `#authority`: it decides what a caller may encrypt, so its
 checks must kill every mutant. Each `_checked` procedure takes an `overlap`
@@ -66,7 +66,7 @@ This is the IETF layout of RFC 8439. Bernstein's original ChaCha20 used a
 counter for a longer nonce, so one key and nonce can encrypt at most
 `2^32` blocks of 64 bytes, 256 GiB. The code refuses an 8-byte nonce.
 
-<!-- source: coax/lib/crypto/chacha20.coax cc_initial -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20.coax cc_initial -->
 ```jai
 cc_initial :: (key:[]u8,nonce:[]u8,counter:u32)->CcWords #effects(all) {
   state:CcWords;
@@ -85,7 +85,7 @@ cc_initial :: (key:[]u8,nonce:[]u8,counter:u32)->CcWords #effects(all) {
 A quarter round changes four words `a`, `b`, `c`, `d`. Each of its four
 lines adds, exclusive-ors, then rotates left:
 
-<!-- source: coax/lib/crypto/chacha20.coax cc_quarter -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20.coax cc_quarter -->
 ```jai
 cc_quarter :: (a_in:u32,b_in:u32,c_in:u32,d_in:u32)->CcQuarter #effects(all) {
   a:=a_in;b:=b_in;c:=c_in;d:=d_in;
@@ -136,7 +136,7 @@ The rounds alone can be run backwards, so the block function then adds the
 starting state to the result, word by word. Without that addition, anyone
 holding a block could undo the rounds and read the key out of words 4 to 11.
 
-<!-- source: coax/lib/crypto/chacha20.coax cc_block_words -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20.coax cc_block_words -->
 ```jai
 cc_block_words :: (initial:CcWords)->CcWords #effects(all) {
   x:=initial;
@@ -191,7 +191,7 @@ lay them end to end as a key stream, and exclusive-or it with the plaintext.
 The last block is cut to the length of the message. Decryption is the same
 operation, because `(p ^ s) ^ s = p`.
 
-<!-- source: coax/lib/crypto/chacha20.coax chacha20_xor_checked -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20.coax chacha20_xor_checked -->
 ```jai
 chacha20_xor_checked :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
   error:=cc_admit(key.count,nonce.count,counter,input.count,out.count,overlap);
@@ -238,7 +238,7 @@ plaintexts: no key needed. So:
 of `n` bytes needs `ceil(n / 64)` blocks, and from counter `c` only
 `2^32 - c` blocks are left:
 
-<!-- source: coax/lib/crypto/chacha20.coax cc_admit -->
+<!-- source: vendor/coax/coax/lib/crypto/chacha20.coax cc_admit -->
 ```jai
 cc_admit :: (key_count:int,nonce_count:int,counter:u32,n:int,capacity:int,overlap:bool)->u32 #export_c #effects(all) {
   if key_count!=32 {return CC_KEY;}
@@ -284,7 +284,7 @@ starting state back out of `cc_block_words`' result. XChaCha20 then runs
 ordinary ChaCha20 with the subkey and the last 8 nonce bytes. Nostr chapter 47
 uses it for NIP-49 key backups.
 
-<!-- source: coax/lib/crypto/hchacha20.coax hchacha20_checked -->
+<!-- source: vendor/coax/coax/lib/crypto/hchacha20.coax hchacha20_checked -->
 ```jai
 hchacha20_checked :: (key:[]u8,nonce:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
   error:=hc_admit(key.count,nonce.count,out.count,overlap);
@@ -310,9 +310,9 @@ and shows the counter and size refusals.
 
 <!-- source: protocols/bitcoin/examples/chacha20.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/chacha20.coax";
-#load "../../../coax/lib/crypto/hchacha20.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/chacha20.coax";
+#load "@coax/crypto/hchacha20.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -433,7 +433,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/chacha20.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/chacha20.coax
 ```
 
 The output matches the values worked out by hand: the quarter round
@@ -502,7 +502,7 @@ length from 0 to 65, every short capacity and overlap, the counter endpoints
 The checks in
 [protocols/bitcoin/examples/checks/chacha20.coax](../../../protocols/bitcoin/examples/checks/chacha20.coax)
 load the example and compare it with bytes copied from the pinned RFC 8439
-text, [rfc8439.txt](../../../coax/tests/vectors/upstream/rfc/rfc8439.txt):
+text, [rfc8439.txt](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc8439.txt):
 
 - the section 2.3.2 serialized block and the section 2.4.2 ciphertext, with
   the decryption back to the plaintext;
@@ -603,22 +603,22 @@ A23_CIPHER :: "62e6347f95ed87a45ffae7426f27a1df5fb69110044c0d73118effa95b01e5cf1
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/chacha20.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/chacha20.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20.coax
 ```
 
 `coax test` runs 31 checks, including the loaded files' own checks, in under a second. `coax mutate` without `--root-only` mutates the example and every loaded file, ChaCha20 and HChaCha20 included: on 2026-11-01 it killed 493 of 493 mutants. The checks file has no procedures of its own, so `--root-only` finds no mutation sites.
 
 ### OpenSSL and the native and wasm builds
 
-[chacha20.py](../../../coax/tests/nostr/chacha20.py) reads all 10 block and
+[chacha20.py](../../../vendor/coax/coax/tests/nostr/chacha20.py) reads all 10 block and
 cipher outputs of RFC 8439 (sections 2.3.2 and 2.4.2, appendices A.1 and
 A.2) from the pinned RFC text after checking its SHA-256, and compares the
 compiled C and wasm builds with them and with OpenSSL's ChaCha20, through
 Node, on 269 records, under ASan and UBSan. Its run on 2026-10-28 passed,
 and mutation of `chacha20.coax` killed 351 of 351 mutants; the record is
 [coax-chacha20-2026-10-28.md](../../verification/coax-chacha20-2026-10-28.md).
-[hchacha20.py](../../../coax/tests/nostr/hchacha20.py) compared HChaCha20 with
+[hchacha20.py](../../../vendor/coax/coax/tests/nostr/hchacha20.py) compared HChaCha20 with
 an independent model on 1,002 cases per profile on 2026-10-29, with all 378
 mutants killed:
 [2026-10-29-hchacha20.md](../../verification/2026-10-29-hchacha20.md).
@@ -646,7 +646,7 @@ unchanged since them.
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), *ChaCha20 and Poly1305
   for IETF Protocols*, sections 2.1 to 2.4 and appendices A.1 and A.2,
   pinned as
-  [rfc8439.txt](../../../coax/tests/vectors/upstream/rfc/rfc8439.txt).
+  [rfc8439.txt](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc8439.txt).
 - [draft-irtf-cfrg-xchacha-03](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03),
   section 2.2, for HChaCha20.
-- The primary sources are pinned in [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- The primary sources are pinned in [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

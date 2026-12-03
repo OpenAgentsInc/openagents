@@ -213,7 +213,7 @@ describes the remaining coverage.
 
 **Default retry budgets and timeouts.** Flue settles a submission after 10
 attempts or one hour by default. Coder adds no step or time limit of its own
-(`coax/lib/microcoder/loop.coax`, the endings comment); limits are the
+(`vendor/coax/coax/lib/microcoder/loop.coax`, the endings comment); limits are the
 person's to set.
 
 **Skill fields that are not enforced.** Flue carries `allowed-tools` without
@@ -280,4 +280,4 @@ Agent OS:
 - [packages/core/src/agent-os.ts](https://github.com/rivet-dev/agent-os/blob/c7462927ec452bbd5def5c0fc50a3fd74574d13a/packages/core/src/agent-os.ts)
 - [crates/kernel/src/](https://github.com/rivet-dev/agent-os/tree/c7462927ec452bbd5def5c0fc50a3fd74574d13a/crates/kernel/src)
 
-Coder's side: [coax/lib/microcoder/loop.coax](../../../coax/lib/microcoder/loop.coax), [psionic/lib/harness/sandbox.coax](../../../psionic/lib/harness/sandbox.coax), [psionic/lib/harness/program.coax](../../../psionic/lib/harness/program.coax). [Chapter plan](PLAN.md), Part VII.
+Coder's side: [vendor/coax/coax/lib/microcoder/loop.coax](../../../vendor/coax/coax/lib/microcoder/loop.coax), [vendor/psionic/psionic/lib/harness/sandbox.coax](../../../vendor/psionic/psionic/lib/harness/sandbox.coax), [vendor/psionic/psionic/lib/harness/program.coax](../../../vendor/psionic/psionic/lib/harness/program.coax). [Chapter plan](PLAN.md), Part VII.

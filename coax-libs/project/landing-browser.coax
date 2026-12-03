@@ -3,7 +3,7 @@
 #load "landing-nostr.coax";
 #load "landing-xp.coax";
 #load "landing-cache.coax";
-#load "../../coax/lib/nostr/fixtures/nip42_events.coax";
+#load "@coax/nostr/fixtures/nip42_events.coax";
 #authority;
 LbMessage :: struct {code:int;written:int;}
 LbSeen :: struct {n:int;start:int;started:bool;ids:[LR_EVENTS*32]u8;}

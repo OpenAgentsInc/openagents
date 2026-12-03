@@ -2,7 +2,7 @@
 // example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/chain-params.coax
 #load "../chain-params.coax";
-#load "../../../../coax/lib/crypto/bip32.coax";
+#load "@coax/crypto/bip32.coax";
 
 // book:begin check
 // Each network's prefixes are the ones chapters 26, 28, 29 and 32 encode:

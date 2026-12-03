@@ -1,6 +1,6 @@
 // One owned Projects JSON codec, shared by API, native app and checks.
-#load "../../coax/lib/json/shape.coax";
-#load "../../coax/lib/crypto/sha256.coax";
+#load "@coax/json/shape.coax";
+#load "@coax/crypto/sha256.coax";
 #load "repo-match.coax";
 PR_SCHEMA :: "openagents.projects.api.v1alpha1";
 PrProject :: struct {id:[36]u8;ni:int;owner:[80]u8;no:int;name:[160]u8;nn:int;description:[4096]u8;nd:int;instructions:[65536]u8;nt:int;revision:int;instructions_revision:int;instructions_updated:int;created:int;updated:int;knowledge:int;chats:int;repo_url:[256]u8;nru:int;repo_canonical:[256]u8;nrc:int;repos_count:int;envs_count:int;}

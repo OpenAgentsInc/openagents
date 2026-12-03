@@ -3,7 +3,7 @@
 // shared with the relay store or another worker. A failed writer cannot
 // start more effects; recovery reads records and never retries an intent.
 #load "journal-flow.coax";
-#load "../../coax/lib/nostr/json.coax";
+#load "@coax/nostr/json.coax";
 
 cxjournal_path_push :: (byte:int)->int #foreign #effects(all);
 cxjournal_open :: ()->int #foreign #effects(all);

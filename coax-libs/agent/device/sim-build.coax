@@ -3,7 +3,7 @@
 // from its log. `oasim build` runs it detached and keeps its state as a build_status reply line
 // (sim-wire.coax) in ~/.openagents/sim/builds/ID.state; `oasim build_status` reads that back.
 // No private API: xcodebuild and simctl only. -skipMacroValidation is never passed here.
-#load "../../../coax/lib/crypto/sha256-memory.coax";
+#load "@coax/crypto/sha256-memory.coax";
 #load "sim-wire.coax";
 
 SB_ARGS :: 24;

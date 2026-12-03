@@ -6,9 +6,9 @@
 // "Connect Google Antigravity").
 
 #load "antigravity.coax";
-#load "../../../coax/lib/sys/proc.coax";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/crypto/sha512.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/crypto/sha512.coax";
 
 // Stream-hash a file on disk with SHA-512 (64 KiB chunks) into 128 lowercase hex chars.
 agy_sha512_file_hex :: (path: string, out_hex: [] u8) -> string {

@@ -156,9 +156,9 @@
         "bitcoin:18"
       ],
       "source": [
-        "coax/lib/crypto/ecdh.coax",
-        "coax/lib/crypto/ecdh_fast.coax",
-        "coax/lib/crypto/ecdh_lifecycle.coax",
+        "vendor/coax/coax/lib/crypto/ecdh.coax",
+        "vendor/coax/coax/lib/crypto/ecdh_fast.coax",
+        "vendor/coax/coax/lib/crypto/ecdh_lifecycle.coax",
         "protocols/nostr/examples/ecdh.coax",
         "protocols/nostr/examples/checks/ecdh.coax"
       ],
@@ -167,7 +167,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/lib/nostr/nip44-key.coax"
+        "vendor/coax/coax/lib/nostr/nip44-key.coax"
       ]
     },
     {
@@ -191,7 +191,7 @@
         "bitcoin:27"
       ],
       "source": [
-        "coax/lib/nostr/nip19-core.coax",
+        "vendor/coax/coax/lib/nostr/nip19-core.coax",
         "protocols/nostr/examples/nip19.coax",
         "protocols/nostr/examples/checks/nip19.coax"
       ],
@@ -200,7 +200,7 @@
       ],
       "adopted_by": [
         "coax-libs/project/project-names.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -215,20 +215,20 @@
         "coax:18"
       ],
       "source": [
-        "coax/lib/nostr/adapters/json-admission.coax",
-        "coax/lib/nostr/jcs.coax",
-        "coax/lib/nostr/json.coax",
+        "vendor/coax/coax/lib/nostr/adapters/json-admission.coax",
+        "vendor/coax/coax/lib/nostr/jcs.coax",
+        "vendor/coax/coax/lib/nostr/json.coax",
         "protocols/nostr/examples/checks/signable-json.coax",
         "protocols/nostr/examples/signable-json.coax",
-        "coax/lib/encoding/json.coax"
+        "vendor/coax/coax/lib/encoding/json.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
         "coax-libs/project/project-fold.coax",
-        "psionic/lib/model-io/reader.coax",
-        "psionic/lib/pylon/selfcheck.coax"
+        "vendor/psionic/psionic/lib/model-io/reader.coax",
+        "vendor/psionic/psionic/lib/pylon/selfcheck.coax"
       ]
     },
     {
@@ -253,8 +253,8 @@
         "bitcoin:1"
       ],
       "source": [
-        "coax/lib/crypto/aes.coax",
-        "coax/lib/nostr/nip04.coax",
+        "vendor/coax/coax/lib/crypto/aes.coax",
+        "vendor/coax/coax/lib/nostr/nip04.coax",
         "protocols/nostr/examples/nip04.coax",
         "protocols/nostr/examples/checks/nip04.coax"
       ],
@@ -277,8 +277,8 @@
         "bitcoin:1"
       ],
       "source": [
-        "coax/lib/nostr/nip44-key.coax",
-        "coax/lib/nostr/nip44.coax",
+        "vendor/coax/coax/lib/nostr/nip44-key.coax",
+        "vendor/coax/coax/lib/nostr/nip44.coax",
         "protocols/nostr/examples/nip44.coax",
         "protocols/nostr/examples/checks/nip44.coax"
       ],
@@ -286,9 +286,9 @@
         "cpu"
       ],
       "adopted_by": [
-        "psionic/lib/fleet/runtime.coax",
-        "psionic/lib/mesh/opening.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/fleet/runtime.coax",
+        "vendor/psionic/psionic/lib/mesh/opening.coax",
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -304,8 +304,8 @@
         "coax:18"
       ],
       "source": [
-        "coax/lib/nostr/event.coax",
-        "coax/lib/nostr/event_sign.coax",
+        "vendor/coax/coax/lib/nostr/event.coax",
+        "vendor/coax/coax/lib/nostr/event_sign.coax",
         "protocols/nostr/examples/checks/events.coax",
         "protocols/nostr/examples/events.coax"
       ],
@@ -316,7 +316,7 @@
       "adopted_by": [
         "apps/cli/main.coax",
         "coax-libs/project/landing-nostr.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -329,9 +329,9 @@
         21
       ],
       "source": [
-        "coax/lib/nostr/metadata.coax",
-        "coax/lib/nostr/store_policy.coax",
-        "coax/lib/nostr/tags.coax",
+        "vendor/coax/coax/lib/nostr/metadata.coax",
+        "vendor/coax/coax/lib/nostr/store_policy.coax",
+        "vendor/coax/coax/lib/nostr/tags.coax",
         "protocols/nostr/examples/checks/kinds-tags.coax",
         "protocols/nostr/examples/kinds-tags.coax"
       ],
@@ -350,7 +350,7 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/filter.coax",
+        "vendor/coax/coax/lib/nostr/filter.coax",
         "protocols/nostr/relay/filter_read.coax",
         "protocols/nostr/examples/checks/filters.coax",
         "protocols/nostr/examples/filters.coax"
@@ -374,7 +374,7 @@
         23
       ],
       "source": [
-        "coax/lib/nostr/message.coax",
+        "vendor/coax/coax/lib/nostr/message.coax",
         "protocols/nostr/relay/message_agree.coax",
         "protocols/nostr/relay/message_server.coax",
         "protocols/nostr/examples/relay-messages.coax",
@@ -400,7 +400,7 @@
         "bitcoin:24"
       ],
       "source": [
-        "coax/lib/nostr/nip59.coax",
+        "vendor/coax/coax/lib/nostr/nip59.coax",
         "protocols/nostr/examples/checks/gift-wrap.coax",
         "protocols/nostr/examples/gift-wrap.coax"
       ],
@@ -420,8 +420,8 @@
         "bitcoin:1"
       ],
       "source": [
-        "coax/lib/crypto/sha1.coax",
-        "coax/lib/net/ws.coax",
+        "vendor/coax/coax/lib/crypto/sha1.coax",
+        "vendor/coax/coax/lib/net/ws.coax",
         "protocols/nostr/examples/websocket-frames.coax",
         "protocols/nostr/examples/checks/websocket-frames.coax"
       ],
@@ -429,7 +429,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/net/relay_conn_rules.coax"
+        "vendor/coax/coax/lib/net/relay_conn_rules.coax"
       ]
     },
     {
@@ -442,7 +442,7 @@
         26
       ],
       "source": [
-        "coax/lib/net/ws_server.coax",
+        "vendor/coax/coax/lib/net/ws_server.coax",
         "protocols/nostr/examples/websocket-server.coax",
         "protocols/nostr/examples/checks/websocket-server.coax"
       ],
@@ -464,11 +464,11 @@
         "coax:20"
       ],
       "source": [
-        "coax/lib/net/relay_conn.coax",
-        "coax/lib/net/relay_conn_rules.coax",
-        "coax/lib/net/relay_uri.coax",
-        "coax/lib/net/uri.coax",
-        "coax/platform/tls-native.c",
+        "vendor/coax/coax/lib/net/relay_conn.coax",
+        "vendor/coax/coax/lib/net/relay_conn_rules.coax",
+        "vendor/coax/coax/lib/net/relay_uri.coax",
+        "vendor/coax/coax/lib/net/uri.coax",
+        "vendor/coax/coax/platform/tls-native.c",
         "protocols/nostr/examples/relay-urls.coax",
         "protocols/nostr/examples/checks/relay-urls.coax"
       ],
@@ -477,8 +477,8 @@
       ],
       "adopted_by": [
         "apps/cli/relay.coax",
-        "psionic/lib/fleet/runtime.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/fleet/runtime.coax",
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -492,8 +492,8 @@
         28
       ],
       "source": [
-        "coax/lib/nostr/relay.coax",
-        "coax/lib/nostr/relay_read.coax",
+        "vendor/coax/coax/lib/nostr/relay.coax",
+        "vendor/coax/coax/lib/nostr/relay_read.coax",
         "protocols/nostr/examples/relay-connection.coax",
         "protocols/nostr/examples/checks/relay-connection.coax"
       ],
@@ -502,7 +502,7 @@
       ],
       "adopted_by": [
         "apps/cli/relay.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -516,8 +516,8 @@
         23
       ],
       "source": [
-        "coax/lib/nostr/relay.coax",
-        "coax/lib/nostr/relay_read.coax",
+        "vendor/coax/coax/lib/nostr/relay.coax",
+        "vendor/coax/coax/lib/nostr/relay_read.coax",
         "protocols/nostr/examples/subscriptions.coax",
         "protocols/nostr/examples/checks/subscriptions.coax"
       ],
@@ -526,7 +526,7 @@
       ],
       "adopted_by": [
         "apps/cli/relay.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -540,8 +540,8 @@
         21
       ],
       "source": [
-        "coax/lib/nostr/relay.coax",
-        "coax/lib/nostr/relay_read.coax",
+        "vendor/coax/coax/lib/nostr/relay.coax",
+        "vendor/coax/coax/lib/nostr/relay_read.coax",
         "protocols/nostr/examples/publish-ok.coax",
         "protocols/nostr/examples/checks/publish-ok.coax"
       ],
@@ -550,7 +550,7 @@
       ],
       "adopted_by": [
         "apps/cli/relay.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -564,8 +564,8 @@
         31
       ],
       "source": [
-        "coax/lib/nostr/nip65.coax",
-        "coax/lib/nostr/outbox.coax",
+        "vendor/coax/coax/lib/nostr/nip65.coax",
+        "vendor/coax/coax/lib/nostr/outbox.coax",
         "protocols/nostr/examples/outbox.coax",
         "protocols/nostr/examples/checks/outbox.coax"
       ],
@@ -585,7 +585,7 @@
         31
       ],
       "source": [
-        "coax/lib/nostr/client_journal.coax",
+        "vendor/coax/coax/lib/nostr/client_journal.coax",
         "protocols/nostr/examples/restarts.coax",
         "protocols/nostr/examples/checks/restarts.coax"
       ],
@@ -660,7 +660,7 @@
         35
       ],
       "source": [
-        "coax/lib/nostr/filter.coax",
+        "vendor/coax/coax/lib/nostr/filter.coax",
         "protocols/nostr/relay/store.coax",
         "protocols/nostr/relay/store_index.coax",
         "protocols/nostr/examples/match-indexes.coax",
@@ -707,8 +707,8 @@
         34
       ],
       "source": [
-        "coax/lib/nostr/nip42-event.coax",
-        "coax/lib/nostr/nip42.coax",
+        "vendor/coax/coax/lib/nostr/nip42-event.coax",
+        "vendor/coax/coax/lib/nostr/nip42.coax",
         "protocols/nostr/examples/checks/nip42-auth.coax",
         "protocols/nostr/examples/nip42-auth.coax"
       ],
@@ -718,7 +718,7 @@
       "adopted_by": [
         "apps/cli/relay.coax",
         "protocols/nostr/relay/relay.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -733,7 +733,7 @@
       "source": [
         "protocols/nostr/relay/relay_server.coax",
         "protocols/nostr/relay/store_core.coax",
-        "coax/lib/nostr/store_policy.coax",
+        "vendor/coax/coax/lib/nostr/store_policy.coax",
         "protocols/nostr/relay/store_delete.coax",
         "protocols/nostr/examples/delete-expire-vanish.coax",
         "protocols/nostr/examples/checks/delete-expire-vanish.coax"
@@ -802,7 +802,7 @@
       ],
       "source": [
         "protocols/nostr/relay/nip70.coax",
-        "coax/tests/nostr/nip70_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nip70_fixtures.coax",
         "protocols/nostr/examples/protected-events.coax",
         "protocols/nostr/examples/checks/protected-events.coax"
       ],
@@ -824,9 +824,9 @@
         "bitcoin:4"
       ],
       "source": [
-        "coax/lib/nostr/nip77.coax",
-        "coax/tests/nostr/nip77_fixtures.coax",
-        "coax/tests/nostr/negentropy_ref.py",
+        "vendor/coax/coax/lib/nostr/nip77.coax",
+        "vendor/coax/coax/tests/nostr/nip77_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/negentropy_ref.py",
         "protocols/nostr/examples/negentropy-sync.coax",
         "protocols/nostr/examples/checks/negentropy-sync.coax"
       ],
@@ -846,7 +846,7 @@
         36
       ],
       "source": [
-        "coax/lib/net/relay_poll_budget.coax",
+        "vendor/coax/coax/lib/net/relay_poll_budget.coax",
         "protocols/nostr/relay/relay_server.coax",
         "protocols/nostr/relay/relay_rate.coax",
         "protocols/nostr/relay/relay_route.coax",
@@ -872,10 +872,10 @@
         28
       ],
       "source": [
-        "coax/lib/nostr/follows.coax",
-        "coax/lib/nostr/metadata.coax",
-        "coax/lib/nostr/nip05.coax",
-        "coax/lib/nostr/nip39.coax",
+        "vendor/coax/coax/lib/nostr/follows.coax",
+        "vendor/coax/coax/lib/nostr/metadata.coax",
+        "vendor/coax/coax/lib/nostr/nip05.coax",
+        "vendor/coax/coax/lib/nostr/nip39.coax",
         "protocols/nostr/relay/store_core.coax",
         "protocols/nostr/examples/checks/external-identities.coax",
         "protocols/nostr/examples/external-identities.coax",
@@ -898,11 +898,11 @@
         "bitcoin:8"
       ],
       "source": [
-        "coax/lib/crypto/bip32.coax",
-        "coax/lib/crypto/bip39.coax",
-        "coax/lib/crypto/pbkdf2.coax",
-        "coax/lib/crypto/sha512.coax",
-        "coax/lib/nostr/nip06.coax",
+        "vendor/coax/coax/lib/crypto/bip32.coax",
+        "vendor/coax/coax/lib/crypto/bip39.coax",
+        "vendor/coax/coax/lib/crypto/pbkdf2.coax",
+        "vendor/coax/coax/lib/crypto/sha512.coax",
+        "vendor/coax/coax/lib/nostr/nip06.coax",
         "protocols/nostr/examples/seed-phrase.coax",
         "protocols/nostr/examples/checks/seed-phrase.coax"
       ],
@@ -925,10 +925,10 @@
         "bitcoin:27"
       ],
       "source": [
-        "coax/lib/crypto/poly1305.coax",
-        "coax/lib/crypto/scrypt_nip49.coax",
-        "coax/lib/crypto/xchacha20_poly1305.coax",
-        "coax/lib/text/nfkc.coax",
+        "vendor/coax/coax/lib/crypto/poly1305.coax",
+        "vendor/coax/coax/lib/crypto/scrypt_nip49.coax",
+        "vendor/coax/coax/lib/crypto/xchacha20_poly1305.coax",
+        "vendor/coax/coax/lib/text/nfkc.coax",
         "protocols/nostr/examples/ncryptsec.coax",
         "protocols/nostr/examples/checks/ncryptsec.coax"
       ],
@@ -950,8 +950,8 @@
         31
       ],
       "source": [
-        "coax/lib/nostr/nip46.coax",
-        "coax/tests/nostr/nip46_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/nip46.coax",
+        "vendor/coax/coax/tests/nostr/nip46_fixtures.coax",
         "protocols/nostr/examples/remote-signer.coax",
         "protocols/nostr/examples/checks/remote-signer.coax"
       ],
@@ -971,9 +971,9 @@
         "bitcoin:4"
       ],
       "source": [
-        "coax/lib/nostr/nip98-observe.coax",
-        "coax/lib/nostr/nip98-tags.coax",
-        "coax/lib/nostr/nip98_sign.coax",
+        "vendor/coax/coax/lib/nostr/nip98-observe.coax",
+        "vendor/coax/coax/lib/nostr/nip98-tags.coax",
+        "vendor/coax/coax/lib/nostr/nip98_sign.coax",
         "coax-libs/cloud/nip98.coax",
         "protocols/nostr/examples/checks/http-auth.coax",
         "protocols/nostr/examples/http-auth.coax"
@@ -996,8 +996,8 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/tags.coax",
-        "coax/lib/nostr/nip10.coax",
+        "vendor/coax/coax/lib/nostr/tags.coax",
+        "vendor/coax/coax/lib/nostr/nip10.coax",
         "protocols/nostr/examples/threads.coax",
         "protocols/nostr/examples/checks/threads.coax"
       ],
@@ -1017,8 +1017,8 @@
         50
       ],
       "source": [
-        "coax/lib/nostr/nip19-core.coax",
-        "coax/lib/nostr/nip27.coax",
+        "vendor/coax/coax/lib/nostr/nip19-core.coax",
+        "vendor/coax/coax/lib/nostr/nip27.coax",
         "protocols/nostr/examples/references.coax",
         "protocols/nostr/examples/checks/references.coax"
       ],
@@ -1038,9 +1038,9 @@
         50
       ],
       "source": [
-        "coax/lib/nostr/nip22.coax",
-        "coax/lib/nostr/nip18.coax",
-        "coax/lib/nostr/nip25.coax",
+        "vendor/coax/coax/lib/nostr/nip22.coax",
+        "vendor/coax/coax/lib/nostr/nip18.coax",
+        "vendor/coax/coax/lib/nostr/nip25.coax",
         "protocols/nostr/examples/responses.coax",
         "protocols/nostr/examples/checks/responses.coax"
       ],
@@ -1062,12 +1062,12 @@
         20
       ],
       "source": [
-        "coax/lib/nostr/nip23.coax",
-        "coax/lib/nostr/nip37.coax",
-        "coax/lib/nostr/nip54.coax",
-        "coax/tests/nostr/nip23_fixtures.coax",
-        "coax/tests/nostr/nip37_fixtures.coax",
-        "coax/tests/nostr/nip54_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/nip23.coax",
+        "vendor/coax/coax/lib/nostr/nip37.coax",
+        "vendor/coax/coax/lib/nostr/nip54.coax",
+        "vendor/coax/coax/tests/nostr/nip23_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nip37_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nip54_fixtures.coax",
         "protocols/nostr/examples/long-form.coax",
         "protocols/nostr/examples/checks/long-form.coax"
       ],
@@ -1087,8 +1087,8 @@
         20
       ],
       "source": [
-        "coax/lib/nostr/nip51.coax",
-        "coax/lib/nostr/nip51-private.coax",
+        "vendor/coax/coax/lib/nostr/nip51.coax",
+        "vendor/coax/coax/lib/nostr/nip51-private.coax",
         "protocols/nostr/examples/lists-sets.coax",
         "protocols/nostr/examples/checks/lists-sets.coax"
       ],
@@ -1107,9 +1107,9 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip32.coax",
-        "coax/lib/nostr/nip56.coax",
-        "coax/lib/nostr/nip85.coax",
+        "vendor/coax/coax/lib/nostr/nip32.coax",
+        "vendor/coax/coax/lib/nostr/nip56.coax",
+        "vendor/coax/coax/lib/nostr/nip85.coax",
         "protocols/nostr/examples/labels-reports.coax",
         "protocols/nostr/examples/checks/labels-reports.coax"
       ],
@@ -1128,7 +1128,7 @@
         21
       ],
       "source": [
-        "coax/lib/nostr/nip13.coax",
+        "vendor/coax/coax/lib/nostr/nip13.coax",
         "protocols/nostr/examples/proof-of-work.coax",
         "protocols/nostr/examples/checks/proof-of-work.coax"
       ],
@@ -1150,8 +1150,8 @@
         49
       ],
       "source": [
-        "coax/lib/nostr/nip94.coax",
-        "coax/lib/nostr/nipb7.coax",
+        "vendor/coax/coax/lib/nostr/nip94.coax",
+        "vendor/coax/coax/lib/nostr/nipb7.coax",
         "protocols/nostr/examples/media-files.coax",
         "protocols/nostr/examples/checks/media-files.coax"
       ],
@@ -1170,9 +1170,9 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip52.coax",
-        "coax/lib/nostr/nip88.coax",
-        "coax/lib/nostr/nip84.coax",
+        "vendor/coax/coax/lib/nostr/nip52.coax",
+        "vendor/coax/coax/lib/nostr/nip88.coax",
+        "vendor/coax/coax/lib/nostr/nip84.coax",
         "protocols/nostr/examples/calendars-polls.coax",
         "protocols/nostr/examples/checks/calendars-polls.coax"
       ],
@@ -1193,10 +1193,10 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip29.coax",
-        "coax/lib/nostr/nip7d.coax",
-        "coax/lib/nostr/nip72.coax",
-        "coax/lib/nostr/nipc7.coax",
+        "vendor/coax/coax/lib/nostr/nip29.coax",
+        "vendor/coax/coax/lib/nostr/nip7d.coax",
+        "vendor/coax/coax/lib/nostr/nip72.coax",
+        "vendor/coax/coax/lib/nostr/nipc7.coax",
         "protocols/nostr/examples/chats-threads.coax",
         "protocols/nostr/examples/checks/chats-threads.coax",
         "protocols/nostr/examples/groups-communities.coax",
@@ -1218,11 +1218,11 @@
         32
       ],
       "source": [
-        "coax/lib/nostr/nip17.coax",
-        "coax/lib/nostr/nip17-relays.coax",
-        "coax/lib/nostr/nip17-message.coax",
-        "coax/lib/nostr/nipa4.coax",
-        "coax/tests/nostr/nip17_reference.py",
+        "vendor/coax/coax/lib/nostr/nip17.coax",
+        "vendor/coax/coax/lib/nostr/nip17-relays.coax",
+        "vendor/coax/coax/lib/nostr/nip17-message.coax",
+        "vendor/coax/coax/lib/nostr/nipa4.coax",
+        "vendor/coax/coax/tests/nostr/nip17_reference.py",
         "protocols/nostr/examples/checks/public-messages.coax",
         "protocols/nostr/examples/checks/private-messages.coax",
         "protocols/nostr/examples/public-messages.coax",
@@ -1243,7 +1243,7 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip53.coax",
+        "vendor/coax/coax/lib/nostr/nip53.coax",
         "protocols/nostr/examples/live-activities.coax",
         "protocols/nostr/examples/checks/live-activities.coax"
       ],
@@ -1262,8 +1262,8 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip58.coax",
-        "coax/lib/nostr/nip38.coax",
+        "vendor/coax/coax/lib/nostr/nip58.coax",
+        "vendor/coax/coax/lib/nostr/nip38.coax",
         "protocols/nostr/examples/badges-statuses.coax",
         "protocols/nostr/examples/checks/badges-statuses.coax"
       ],
@@ -1283,11 +1283,11 @@
         52
       ],
       "source": [
-        "coax/lib/nostr/nip34-event.coax",
-        "coax/lib/nostr/nip34-patch.coax",
-        "coax/lib/nostr/nip34-pr.coax",
-        "coax/lib/nostr/nip34.coax",
-        "coax/lib/nostr/nipc0.coax",
+        "vendor/coax/coax/lib/nostr/nip34-event.coax",
+        "vendor/coax/coax/lib/nostr/nip34-patch.coax",
+        "vendor/coax/coax/lib/nostr/nip34-pr.coax",
+        "vendor/coax/coax/lib/nostr/nip34.coax",
+        "vendor/coax/coax/lib/nostr/nipc0.coax",
         "protocols/nostr/examples/checks/repositories.coax",
         "protocols/nostr/examples/checks/snippets-pull-requests.coax",
         "protocols/nostr/examples/repositories.coax",
@@ -1308,9 +1308,9 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip78.coax",
-        "coax/lib/nostr/nip89.coax",
-        "coax/lib/nostr/nip5a.coax",
+        "vendor/coax/coax/lib/nostr/nip78.coax",
+        "vendor/coax/coax/lib/nostr/nip89.coax",
+        "vendor/coax/coax/lib/nostr/nip5a.coax",
         "protocols/nostr/examples/app-handlers.coax",
         "protocols/nostr/examples/checks/app-handlers.coax"
       ],
@@ -1330,8 +1330,8 @@
         20
       ],
       "source": [
-        "coax/lib/nostr/nip90.coax",
-        "coax/tests/nostr/nip90_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/nip90.coax",
+        "vendor/coax/coax/tests/nostr/nip90_fixtures.coax",
         "protocols/nostr/examples/data-vending.coax",
         "protocols/nostr/examples/checks/data-vending.coax"
       ],
@@ -1350,9 +1350,9 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip99.coax",
-        "coax/lib/nostr/nip69.coax",
-        "coax/lib/nostr/nip15.coax",
+        "vendor/coax/coax/lib/nostr/nip99.coax",
+        "vendor/coax/coax/lib/nostr/nip69.coax",
+        "vendor/coax/coax/lib/nostr/nip15.coax",
         "protocols/nostr/examples/markets-orders.coax",
         "protocols/nostr/examples/checks/markets-orders.coax"
       ],
@@ -1374,8 +1374,8 @@
       ],
       "source": [
         "protocols/nostr/relay/nip86.coax",
-        "coax/lib/nostr/nip66.coax",
-        "coax/lib/nostr/nip43.coax",
+        "vendor/coax/coax/lib/nostr/nip66.coax",
+        "vendor/coax/coax/lib/nostr/nip43.coax",
         "protocols/nostr/examples/relay-management.coax",
         "protocols/nostr/examples/checks/relay-management.coax"
       ],
@@ -1395,9 +1395,9 @@
         "bitcoin:4"
       ],
       "source": [
-        "coax/lib/nostr/nip73.coax",
-        "coax/lib/nostr/nip48.coax",
-        "coax/lib/nostr/nip03.coax",
+        "vendor/coax/coax/lib/nostr/nip73.coax",
+        "vendor/coax/coax/lib/nostr/nip48.coax",
+        "vendor/coax/coax/lib/nostr/nip03.coax",
         "protocols/nostr/examples/bridges-timestamps.coax",
         "protocols/nostr/examples/checks/bridges-timestamps.coax"
       ],
@@ -1416,10 +1416,10 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/nip35.coax",
-        "coax/lib/nostr/nip64.coax",
-        "coax/lib/nostr/nipcc.coax",
-        "coax/lib/nostr/nipf4.coax",
+        "vendor/coax/coax/lib/nostr/nip35.coax",
+        "vendor/coax/coax/lib/nostr/nip64.coax",
+        "vendor/coax/coax/lib/nostr/nipcc.coax",
+        "vendor/coax/coax/lib/nostr/nipf4.coax",
         "protocols/nostr/examples/small-content.coax",
         "protocols/nostr/examples/checks/small-content.coax"
       ],
@@ -1438,9 +1438,9 @@
         21
       ],
       "source": [
-        "coax/lib/nostr/nip26.coax",
-        "coax/lib/nostr/nip31.coax",
-        "coax/lib/nostr/retired.coax",
+        "vendor/coax/coax/lib/nostr/nip26.coax",
+        "vendor/coax/coax/lib/nostr/nip31.coax",
+        "vendor/coax/coax/lib/nostr/retired.coax",
         "protocols/nostr/examples/retired-nips.coax",
         "protocols/nostr/examples/checks/retired-nips.coax"
       ],
@@ -1460,9 +1460,9 @@
         45
       ],
       "source": [
-        "coax/lib/nostr/nip57.coax",
-        "coax/lib/nostr/nip75.coax",
-        "coax/tests/nostr/nip57_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/nip57.coax",
+        "vendor/coax/coax/lib/nostr/nip75.coax",
+        "vendor/coax/coax/tests/nostr/nip57_fixtures.coax",
         "protocols/nostr/examples/lightning-zaps.coax",
         "protocols/nostr/examples/checks/lightning-zaps.coax"
       ],
@@ -1482,8 +1482,8 @@
         31
       ],
       "source": [
-        "coax/lib/nostr/nip47.coax",
-        "coax/tests/nostr/nip47_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/nip47.coax",
+        "vendor/coax/coax/tests/nostr/nip47_fixtures.coax",
         "protocols/nostr/examples/wallet-connect.coax",
         "protocols/nostr/examples/checks/wallet-connect.coax"
       ],
@@ -1504,7 +1504,7 @@
         "bitcoin:4"
       ],
       "source": [
-        "coax/lib/nostr/nipa3.coax",
+        "vendor/coax/coax/lib/nostr/nipa3.coax",
         "protocols/nostr/examples/payment-targets.coax",
         "protocols/nostr/examples/checks/payment-targets.coax"
       ],
@@ -1525,7 +1525,7 @@
         73
       ],
       "source": [
-        "coax/lib/nostr/ecash.coax",
+        "vendor/coax/coax/lib/nostr/ecash.coax",
         "protocols/nostr/examples/ecash-excluded.coax",
         "protocols/nostr/examples/checks/ecash-excluded.coax"
       ],
@@ -1546,9 +1546,9 @@
         49
       ],
       "source": [
-        "coax/lib/nostr/host/admit.coax",
-        "coax/lib/nostr/host/grant.coax",
-        "coax/lib/nostr/reach/fresh.coax",
+        "vendor/coax/coax/lib/nostr/host/admit.coax",
+        "vendor/coax/coax/lib/nostr/host/grant.coax",
+        "vendor/coax/coax/lib/nostr/reach/fresh.coax",
         "protocols/nostr/examples/checks/hosts-reach.coax",
         "protocols/nostr/examples/hosts-reach.coax"
       ],
@@ -1567,9 +1567,9 @@
         75
       ],
       "source": [
-        "coax/lib/nostr/coord/claim.coax",
-        "coax/lib/nostr/ctrl/command.coax",
-        "coax/lib/nostr/ctrl/fingerprint.coax",
+        "vendor/coax/coax/lib/nostr/coord/claim.coax",
+        "vendor/coax/coax/lib/nostr/ctrl/command.coax",
+        "vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax",
         "protocols/nostr/examples/checks/work-control.coax",
         "protocols/nostr/examples/work-control.coax"
       ],
@@ -1588,10 +1588,10 @@
         75
       ],
       "source": [
-        "coax/lib/nostr/cap/dispatch.coax",
-        "coax/lib/nostr/pol/approve.coax",
-        "coax/lib/nostr/ext/install.coax",
-        "coax/tests/nostr/ext_release_vectors.coax",
+        "vendor/coax/coax/lib/nostr/cap/dispatch.coax",
+        "vendor/coax/coax/lib/nostr/pol/approve.coax",
+        "vendor/coax/coax/lib/nostr/ext/install.coax",
+        "vendor/coax/coax/tests/nostr/ext_release_vectors.coax",
         "protocols/nostr/examples/capabilities-policy.coax",
         "protocols/nostr/examples/checks/capabilities-policy.coax"
       ],
@@ -1611,9 +1611,9 @@
         20
       ],
       "source": [
-        "coax/lib/nostr/atif/chunks.coax",
-        "coax/lib/nostr/run/journal.coax",
-        "coax/lib/nostr/term/frames.coax",
+        "vendor/coax/coax/lib/nostr/atif/chunks.coax",
+        "vendor/coax/coax/lib/nostr/run/journal.coax",
+        "vendor/coax/coax/lib/nostr/term/frames.coax",
         "protocols/nostr/examples/checks/run-journal.coax",
         "protocols/nostr/examples/run-journal.coax"
       ],
@@ -1633,13 +1633,13 @@
         77
       ],
       "source": [
-        "coax/lib/nostr/agent/definition.coax",
-        "coax/lib/nostr/agent/carriage.coax",
-        "coax/lib/nostr/auto/schedule.coax",
-        "coax/tests/nostr/agent_carriage_vectors.coax",
-        "coax/tests/nostr/agent_definition_fixtures.coax",
-        "coax/tests/nostr/agent_carriage_fixtures.coax",
-        "coax/tests/nostr/auto_schedule_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/agent/definition.coax",
+        "vendor/coax/coax/lib/nostr/agent/carriage.coax",
+        "vendor/coax/coax/lib/nostr/auto/schedule.coax",
+        "vendor/coax/coax/tests/nostr/agent_carriage_vectors.coax",
+        "vendor/coax/coax/tests/nostr/agent_definition_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/agent_carriage_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/auto_schedule_fixtures.coax",
         "protocols/nostr/examples/agents-automation.coax",
         "protocols/nostr/examples/checks/agents-automation.coax"
       ],
@@ -1659,8 +1659,8 @@
         76
       ],
       "source": [
-        "coax/lib/nostr/cj/result.coax",
-        "coax/lib/nostr/mkt/order.coax",
+        "vendor/coax/coax/lib/nostr/cj/result.coax",
+        "vendor/coax/coax/lib/nostr/mkt/order.coax",
         "protocols/nostr/examples/checks/labor-market.coax",
         "protocols/nostr/examples/labor-market.coax"
       ],
@@ -1679,9 +1679,9 @@
         80
       ],
       "source": [
-        "coax/lib/nostr/dec/answer.coax",
-        "coax/lib/nostr/eval/report.coax",
-        "coax/lib/nostr/opt/plan.coax",
+        "vendor/coax/coax/lib/nostr/dec/answer.coax",
+        "vendor/coax/coax/lib/nostr/eval/report.coax",
+        "vendor/coax/coax/lib/nostr/opt/plan.coax",
         "protocols/nostr/examples/checks/decisions-evals.coax",
         "protocols/nostr/examples/decisions-evals.coax"
       ],
@@ -1701,9 +1701,9 @@
         75
       ],
       "source": [
-        "psionic/lib/mesh/receipt.coax",
-        "psionic/lib/pylon/beacon.coax",
-        "psionic/lib/pylon/host.coax",
+        "vendor/psionic/psionic/lib/mesh/receipt.coax",
+        "vendor/psionic/psionic/lib/pylon/beacon.coax",
+        "vendor/psionic/psionic/lib/pylon/host.coax",
         "protocols/nostr/examples/pylon-receipts.coax",
         "protocols/nostr/examples/checks/pylon-receipts.coax"
       ],
@@ -1713,7 +1713,7 @@
       "adopted_by": [
         "apps/cli/pylon.coax",
         "coax-libs/project/landing-nostr.coax",
-        "psionic/lib/pylon/run.coax"
+        "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
     {
@@ -1727,9 +1727,9 @@
         82
       ],
       "source": [
-        "coax/lib/nostr/att.coax",
-        "coax/lib/nostr/vault.coax",
-        "coax/lib/crypto/aes_gcm.coax",
+        "vendor/coax/coax/lib/nostr/att.coax",
+        "vendor/coax/coax/lib/nostr/vault.coax",
+        "vendor/coax/coax/lib/crypto/aes_gcm.coax",
         "protocols/nostr/examples/attested-vault.coax",
         "protocols/nostr/examples/checks/attested-vault.coax"
       ],
@@ -1748,13 +1748,13 @@
         76
       ],
       "source": [
-        "coax/lib/nostr/kb/entry.coax",
-        "coax/lib/nostr/kb/current.coax",
-        "coax/lib/nostr/ws/change.coax",
-        "coax/tests/nostr/kb_vectors.coax",
-        "coax/tests/nostr/kb_entry_fixtures.coax",
-        "coax/tests/nostr/kb_current_fixtures.coax",
-        "coax/tests/nostr/ws_change_fixtures.coax",
+        "vendor/coax/coax/lib/nostr/kb/entry.coax",
+        "vendor/coax/coax/lib/nostr/kb/current.coax",
+        "vendor/coax/coax/lib/nostr/ws/change.coax",
+        "vendor/coax/coax/tests/nostr/kb_vectors.coax",
+        "vendor/coax/coax/tests/nostr/kb_entry_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/kb_current_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/ws_change_fixtures.coax",
         "protocols/nostr/examples/knowledge-workspaces.coax",
         "protocols/nostr/examples/checks/knowledge-workspaces.coax"
       ],
@@ -1774,8 +1774,8 @@
         20
       ],
       "source": [
-        "coax/lib/nostr/nipmv.coax",
-        "coax/lib/nostr/xp_ledger.coax",
+        "vendor/coax/coax/lib/nostr/nipmv.coax",
+        "vendor/coax/coax/lib/nostr/xp_ledger.coax",
         "protocols/nostr/examples/checks/worlds-and-xp.coax",
         "protocols/nostr/examples/worlds-and-xp.coax"
       ],
@@ -1795,8 +1795,8 @@
         71
       ],
       "source": [
-        "coax/lib/x402/settle.coax",
-        "coax/lib/x402/x402.coax",
+        "vendor/coax/coax/lib/x402/settle.coax",
+        "vendor/coax/coax/lib/x402/x402.coax",
         "protocols/nostr/examples/checks/lightning-requests.coax",
         "protocols/nostr/examples/lightning-requests.coax"
       ],
@@ -1817,8 +1817,8 @@
         38
       ],
       "source": [
-        "coax/lib/nostr/nipoa.coax",
-        "coax/lib/nostr/nipaa.coax",
+        "vendor/coax/coax/lib/nostr/nipoa.coax",
+        "vendor/coax/coax/lib/nostr/nipaa.coax",
         "protocols/nostr/examples/agent-auth.coax",
         "protocols/nostr/examples/checks/agent-auth.coax"
       ],
@@ -1838,12 +1838,12 @@
         "bitcoin:1"
       ],
       "source": [
-        "coax/lib/crypto/rsa_verify.coax",
-        "coax/lib/nostr/adapters/fi-projection.coax",
-        "coax/lib/nostr/block/fi-claims-parse.coax",
-        "coax/lib/nostr/block/fi-jwks.coax",
-        "coax/lib/nostr/block/fi-policy.coax",
-        "coax/lib/nostr/block/fi-local-jws-candidate.coax",
+        "vendor/coax/coax/lib/crypto/rsa_verify.coax",
+        "vendor/coax/coax/lib/nostr/adapters/fi-projection.coax",
+        "vendor/coax/coax/lib/nostr/block/fi-claims-parse.coax",
+        "vendor/coax/coax/lib/nostr/block/fi-jwks.coax",
+        "vendor/coax/coax/lib/nostr/block/fi-policy.coax",
+        "vendor/coax/coax/lib/nostr/block/fi-local-jws-candidate.coax",
         "protocols/nostr/examples/federated-identity.coax",
         "protocols/nostr/examples/checks/federated-identity.coax"
       ],
@@ -1863,14 +1863,14 @@
         59
       ],
       "source": [
-        "coax/lib/nostr/nipcl.coax",
-        "coax/lib/nostr/nipcw.coax",
-        "coax/lib/nostr/nipdv.coax",
-        "coax/lib/nostr/nipwp.coax",
-        "coax/tests/nostr/nipcl_fixtures.coax",
-        "coax/tests/nostr/nipcw_fixtures.coax",
-        "coax/tests/nostr/nipdv_fixtures.coax",
-        "coax/tests/nostr/channels_vectors.coax",
+        "vendor/coax/coax/lib/nostr/nipcl.coax",
+        "vendor/coax/coax/lib/nostr/nipcw.coax",
+        "vendor/coax/coax/lib/nostr/nipdv.coax",
+        "vendor/coax/coax/lib/nostr/nipwp.coax",
+        "vendor/coax/coax/tests/nostr/nipcl_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nipcw_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nipdv_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/channels_vectors.coax",
         "protocols/nostr/examples/channels.coax",
         "protocols/nostr/examples/checks/channels.coax"
       ],
@@ -1889,15 +1889,15 @@
         89
       ],
       "source": [
-        "coax/lib/nostr/nipar.coax",
-        "coax/lib/nostr/nipia.coax",
-        "coax/lib/nostr/niper.coax",
-        "coax/lib/nostr/niper-envelope.coax",
-        "coax/tests/nostr/niper_envelope_fixtures.coax",
-        "coax/tests/nostr/nipar_fixtures.coax",
-        "coax/tests/nostr/nipia_fixtures.coax",
-        "coax/tests/nostr/niper_fixtures.coax",
-        "coax/tests/nostr/artifacts_vectors.coax",
+        "vendor/coax/coax/lib/nostr/nipar.coax",
+        "vendor/coax/coax/lib/nostr/nipia.coax",
+        "vendor/coax/coax/lib/nostr/niper.coax",
+        "vendor/coax/coax/lib/nostr/niper-envelope.coax",
+        "vendor/coax/coax/tests/nostr/niper_envelope_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nipar_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nipia_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/niper_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/artifacts_vectors.coax",
         "protocols/nostr/examples/artifacts.coax",
         "protocols/nostr/examples/checks/artifacts.coax"
       ],
@@ -1917,10 +1917,10 @@
         "bitcoin:24"
       ],
       "source": [
-        "coax/lib/nostr/adapters/gs-projection.coax",
-        "coax/lib/nostr/adapters/mp-projection.coax",
-        "coax/lib/nostr/adapters/pl-projection.coax",
-        "coax/lib/nostr/adapters/rs-projection.coax",
+        "vendor/coax/coax/lib/nostr/adapters/gs-projection.coax",
+        "vendor/coax/coax/lib/nostr/adapters/mp-projection.coax",
+        "vendor/coax/coax/lib/nostr/adapters/pl-projection.coax",
+        "vendor/coax/coax/lib/nostr/adapters/rs-projection.coax",
         "protocols/nostr/examples/dev-nips.coax",
         "protocols/nostr/examples/checks/dev-nips.coax"
       ],
@@ -1940,12 +1940,12 @@
         87
       ],
       "source": [
-        "coax/lib/nostr/nipae.coax",
+        "vendor/coax/coax/lib/nostr/nipae.coax",
         "protocols/nostr/relay/nipao.coax",
-        "coax/tests/nostr/private_state_vectors.py",
-        "coax/tests/nostr/private_state_vectors.coax",
-        "coax/tests/nostr/nipae_fixtures.coax",
-        "coax/tests/nostr/nipao_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/private_state_vectors.py",
+        "vendor/coax/coax/tests/nostr/private_state_vectors.coax",
+        "vendor/coax/coax/tests/nostr/nipae_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/nipao_fixtures.coax",
         "protocols/nostr/examples/private-agent-state.coax",
         "protocols/nostr/examples/checks/private-agent-state.coax"
       ],
@@ -1966,10 +1966,10 @@
         20
       ],
       "source": [
-        "coax/tests/vectors/SOURCES.md",
-        "coax/tests/vectors/check_vectors.py",
-        "coax/tests/vectors/test_integrity.py",
-        "coax/tests/vectors/manifest.json",
+        "vendor/coax/coax/tests/vectors/SOURCES.md",
+        "vendor/coax/coax/tests/vectors/check_vectors.py",
+        "vendor/coax/coax/tests/vectors/test_integrity.py",
+        "vendor/coax/coax/tests/vectors/manifest.json",
         "protocols/nostr/examples/vector-provenance.coax",
         "protocols/nostr/examples/checks/vector-provenance.coax"
       ],
@@ -1991,8 +1991,8 @@
       "source": [
         "protocols/nostr/relay/filter_read.coax",
         "protocols/nostr/relay/store.coax",
-        "coax/tests/nostr/relay_differential.py",
-        "coax/tests/nostr/relay_rust_differential.py",
+        "vendor/coax/coax/tests/nostr/relay_differential.py",
+        "vendor/coax/coax/tests/nostr/relay_rust_differential.py",
         "protocols/nostr/examples/differential.coax",
         "protocols/nostr/examples/checks/differential.coax"
       ],
@@ -2056,10 +2056,10 @@
         94
       ],
       "source": [
-        "coax/lib/nostr/profiles.coax",
-        "coax/lib/nostr/profiles.json",
-        "coax/tests/nostr/profiles.py",
-        "coax/tests/nostr/profile_matrix.coax",
+        "vendor/coax/coax/lib/nostr/profiles.coax",
+        "vendor/coax/coax/lib/nostr/profiles.json",
+        "vendor/coax/coax/tests/nostr/profiles.py",
+        "vendor/coax/coax/tests/nostr/profile_matrix.coax",
         "protocols/nostr/examples/conformance.coax",
         "protocols/nostr/examples/checks/conformance.coax"
       ],
@@ -2106,10 +2106,10 @@
         49
       ],
       "source": [
-        "coax/lib/nostr/account_rules.coax",
+        "vendor/coax/coax/lib/nostr/account_rules.coax",
         "protocols/nostr/nip/nip01-verify.coax",
-        "coax/lib/nostr/nip06.coax",
-        "coax/lib/nostr/nip98_sign.coax",
+        "vendor/coax/coax/lib/nostr/nip06.coax",
+        "vendor/coax/coax/lib/nostr/nip98_sign.coax",
         "coax-libs/cloud/agent-policy.coax",
         "coax-libs/cloud/auth-policy.coax",
         "coax-libs/cloud/nip98.coax",
@@ -2137,9 +2137,9 @@
         "psionic:24"
       ],
       "source": [
-        "psionic/lib/mesh/opening.coax",
-        "psionic/lib/pylon/queue.coax",
-        "psionic/lib/pylon/run.coax",
+        "vendor/psionic/psionic/lib/mesh/opening.coax",
+        "vendor/psionic/psionic/lib/pylon/queue.coax",
+        "vendor/psionic/psionic/lib/pylon/run.coax",
         "protocols/nostr/examples/pylon-mesh.coax",
         "protocols/nostr/examples/checks/pylon-mesh.coax"
       ],
@@ -2147,8 +2147,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "psionic/lib/mesh/hooks.coax",
-        "psionic/platform/pylon-build.sh"
+        "vendor/psionic/psionic/lib/mesh/hooks.coax",
+        "vendor/psionic/psionic/platform/pylon-build.sh"
       ]
     },
     {
@@ -2164,11 +2164,11 @@
       ],
       "source": [
         "coax-libs/pay/wallet.coax",
-        "coax/lib/nostr/nipmv.coax",
-        "coax/lib/nostr/nip57.coax",
-        "coax/lib/nostr/nip75.coax",
-        "coax/lib/nostr/nip47.coax",
-        "coax/tests/nostr/verse_wallet_vectors.py",
+        "vendor/coax/coax/lib/nostr/nipmv.coax",
+        "vendor/coax/coax/lib/nostr/nip57.coax",
+        "vendor/coax/coax/lib/nostr/nip75.coax",
+        "vendor/coax/coax/lib/nostr/nip47.coax",
+        "vendor/coax/coax/tests/nostr/verse_wallet_vectors.py",
         "protocols/nostr/examples/verse-and-wallet.coax",
         "protocols/nostr/examples/checks/verse-and-wallet.coax"
       ],
@@ -2192,12 +2192,12 @@
         76
       ],
       "source": [
-        "coax/lib/nostr/nipaa.coax",
-        "coax/lib/nostr/cj/result.coax",
-        "coax/lib/nostr/mkt/order.coax",
-        "coax/lib/nostr/coord/claim.coax",
-        "coax/lib/nostr/run/journal.coax",
-        "coax/tests/nostr/agents_on_nostr_vectors.py",
+        "vendor/coax/coax/lib/nostr/nipaa.coax",
+        "vendor/coax/coax/lib/nostr/cj/result.coax",
+        "vendor/coax/coax/lib/nostr/mkt/order.coax",
+        "vendor/coax/coax/lib/nostr/coord/claim.coax",
+        "vendor/coax/coax/lib/nostr/run/journal.coax",
+        "vendor/coax/coax/tests/nostr/agents_on_nostr_vectors.py",
         "protocols/nostr/examples/agents-on-nostr.coax",
         "protocols/nostr/examples/checks/agents-on-nostr.coax"
       ],
@@ -2230,12 +2230,12 @@
         "protocols/nostr/relay/relay_import_run.coax",
         "protocols/nostr/relay/relay_equal.coax",
         "protocols/nostr/relay/relay_shadow.coax",
-        "coax/lib/nostr/fixtures/relay_export.coax",
-        "coax/tests/nostr/relay_export_fixture.py",
+        "vendor/coax/coax/lib/nostr/fixtures/relay_export.coax",
+        "vendor/coax/coax/tests/nostr/relay_export_fixture.py",
         "protocols/nostr/examples/relay-cutover.coax",
         "protocols/nostr/examples/checks/relay-cutover.coax",
-        "coax/tests/nostr/relay_live_cutover.py",
-        "coax/tests/nostr/relay_rollback_rehearsal.py"
+        "vendor/coax/coax/tests/nostr/relay_live_cutover.py",
+        "vendor/coax/coax/tests/nostr/relay_rollback_rehearsal.py"
       ],
       "qualified_targets": [
         "cpu"
@@ -2255,24 +2255,24 @@
         83
       ],
       "source": [
-        "coax/lib/nostr/nipkeys.coax",
-        "coax/lib/nostr/nipkeys_possess.coax",
-        "coax/lib/nostr/nipkeys_proof.coax",
-        "coax/lib/bitcoin/bip322.coax",
-        "coax/lib/nostr/nipkeys_sign.coax",
-        "coax/lib/crypto/ecdsa_sign.coax",
-        "coax/lib/bitcoin/sighash.coax",
-        "coax/tests/nostr/keys_fixtures.coax",
-        "coax/tests/nostr/keys_sign_fixtures.coax",
-        "coax/tests/nostr/keys_sign_support.coax",
-        "coax/tests/bitcoin/support.coax",
-        "coax/tests/bitcoin/support_tx.coax",
-        "coax/tests/bitcoin/sighash_vectors.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys_possess.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys_proof.coax",
+        "vendor/coax/coax/lib/bitcoin/bip322.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys_sign.coax",
+        "vendor/coax/coax/lib/crypto/ecdsa_sign.coax",
+        "vendor/coax/coax/lib/bitcoin/sighash.coax",
+        "vendor/coax/coax/tests/nostr/keys_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/keys_sign_fixtures.coax",
+        "vendor/coax/coax/tests/nostr/keys_sign_support.coax",
+        "vendor/coax/coax/tests/bitcoin/support.coax",
+        "vendor/coax/coax/tests/bitcoin/support_tx.coax",
+        "vendor/coax/coax/tests/bitcoin/sighash_vectors.coax",
         "protocols/nostr/examples/agent-treasury.coax",
         "protocols/nostr/examples/checks/agent-treasury.coax",
-        "coax/lib/nostr/nipkeys_carry.coax",
+        "vendor/coax/coax/lib/nostr/nipkeys_carry.coax",
         "protocols/nostr/tools/treasury.coax",
-        "coax/tests/nostr/treasury_regtest.py"
+        "vendor/coax/coax/tests/nostr/treasury_regtest.py"
       ],
       "qualified_targets": [
         "cpu"

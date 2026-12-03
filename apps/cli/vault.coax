@@ -22,8 +22,8 @@
 // The bucket is OPENAGENTS_VAULT_BUCKET, else openagentsgemini-openagents-vault;
 // gcloud runs on CLOUDSDK_CONFIG, else ~/work/.secrets/gcloud-sa-config.
 // Not built: sharing with other keys, and a server API (this needs gcloud).
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/nip44.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/nip44.coax";
 
 VT_FORMAT :: "openagents.sealed-file.v1";
 VT_BUCKET :: "openagentsgemini-openagents-vault";

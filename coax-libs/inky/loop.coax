@@ -7,7 +7,7 @@
 
 #load "compact.coax";
 #load "guard.coax";
-#load "../../coax/lib/gateway/psionic.coax";
+#load "@coax/gateway/psionic.coax";
 
 IK_PH_IDLE :: 0;
 IK_PH_MODEL :: 1;

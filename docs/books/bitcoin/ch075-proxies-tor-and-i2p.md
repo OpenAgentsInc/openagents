@@ -54,7 +54,7 @@ each reply, and the procedures say what Core would send next.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [proxy.coax](../../../coax/lib/bitcoin/proxy.coax) | `px_b32_encode`, `px_b32_decode` | Core's `EncodeBase32` and `DecodeBase32` |
+| [proxy.coax](../../../vendor/coax/coax/lib/bitcoin/proxy.coax) | `px_b32_encode`, `px_b32_decode` | Core's `EncodeBase32` and `DecodeBase32` |
 | | `px_onion_checksum`, `px_onion_text` | the Tor v3 checksum and `OnionToString` |
 | | `px_set_special`, `px_set_tor`, `px_set_i2p`, `px_addr_text` | `CNetAddr::SetSpecial` and `ToStringAddr` |
 | | `px_socks_begin`, `px_socks_read`, `px_socks_reply_text` | Core's SOCKS5 client, `Socks5` |
@@ -63,9 +63,9 @@ each reply, and the procedures say what Core would send next.
 | | `px_i2p_decode`, `px_i2p_encode`, `px_i2p_dest_len`, `px_i2p_addr` | I2P's base64, `MyDestination` and `DestBinToAddr` |
 | | `px_sam_parse`, `px_sam_get`, `px_sam_begin`, `px_sam_read` | `i2p::sam::Session` |
 | | `px_configure`, `px_configure_text`, `px_route` | `AppInitMain`'s network options and `ConnectNode`'s route |
-| [sha3.coax](../../../coax/lib/crypto/sha3.coax) | `sha3_256` | SHA3-256 (FIPS 202), for the onion checksum |
-| [addrman.coax](../../../coax/lib/bitcoin/addrman.coax) | `am_put_net`, `am_bip155` | BIP-155's network ID and bytes (chapter 69) |
-| [base64.coax](../../../coax/lib/nostr/base64.coax) | `base64_encode_checked`, `base64_decode_checked` | RFC 4648 base64 |
+| [sha3.coax](../../../vendor/coax/coax/lib/crypto/sha3.coax) | `sha3_256` | SHA3-256 (FIPS 202), for the onion checksum |
+| [addrman.coax](../../../vendor/coax/coax/lib/bitcoin/addrman.coax) | `am_put_net`, `am_bip155` | BIP-155's network ID and bytes (chapter 69) |
+| [base64.coax](../../../vendor/coax/coax/lib/nostr/base64.coax) | `base64_encode_checked`, `base64_decode_checked` | RFC 4648 base64 |
 
 Addresses, proxy replies and SAM lines are public, so these procedures
 run in variable time. The credentials for stream isolation are not
@@ -73,7 +73,7 @@ secret either: they only need to differ between connections.
 
 The constants come from Core's sources and the specifications:
 
-<!-- source: coax/lib/bitcoin/proxy.coax constants -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax constants -->
 ```jai
 PX_SOCKS5 :: 0x05;           // SOCKSVersion::SOCKS5
 PX_NOAUTH :: 0x00;           // SOCKS5Method::NOAUTH
@@ -105,7 +105,7 @@ characters, of which up to 6 at the end may be padding. After the
 padding, the bits left over must be fewer than 5 and all zero, so each
 byte string has exactly one spelling in each case.
 
-<!-- source: coax/lib/bitcoin/proxy.coax base32 -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax base32 -->
 ```jai
 // Core's base32 (RFC 4648's alphabet in lower case). EncodeBase32 pads
 // with '=' to a multiple of 8 characters unless told not to.
@@ -179,7 +179,7 @@ of a SHA3-256 hash, so a mistyped character is caught with probability
 1 - 2^-16. SHA3-256 is new to this book; it is Keccak with a 136-byte
 rate and the domain bits `01`:
 
-<!-- source: coax/lib/crypto/sha3.coax keccak -->
+<!-- source: vendor/coax/coax/lib/crypto/sha3.coax keccak -->
 ```jai
 SHA3_RC :: [24] u64.[
   0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
@@ -239,7 +239,7 @@ sha3_256 :: (input: string, out: [] u8) -> bool #export_c #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/proxy.coax onion -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax onion -->
 ```jai
 // torv3::Checksum: the first two bytes of
 // SHA3-256(".onion checksum" | PUBKEY | VERSION).
@@ -280,7 +280,7 @@ which Tor dropped in 2021. An I2P name must be 52 characters and
 `.b32.i2p`, in any case; I2P's 56-character names for encrypted lease
 sets are refused.
 
-<!-- source: coax/lib/bitcoin/proxy.coax special -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax special -->
 ```jai
 // What CNetAddr::SetSpecial made of a name: ok, and the address with port 0.
 PxName :: struct { ok: bool; addr: AmAddr; }
@@ -361,7 +361,7 @@ The client reads each reply in pieces of known size, as Core's
 for the start of the reply, then the bound address, whose length depends
 on its type.
 
-<!-- source: coax/lib/bitcoin/proxy.coax socks -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax socks -->
 ```jai
 // The SOCKS5 client in Socks5 (netbase.cpp). Each reply is read in pieces
 // of known size: need says how many bytes the next read takes.
@@ -494,7 +494,7 @@ it reads whole messages, picks username and password when offered, and
 leaves its answer to the caller. `px_socks_pump` passes bytes between
 the two until the client is connected or has failed.
 
-<!-- source: coax/lib/bitcoin/proxy.coax proxy -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax proxy -->
 ```jai
 // A SOCKS5 proxy, to test the client against: it reads each message
 // whole, prefers username/password when offered, as Tor does, and leaves
@@ -599,7 +599,7 @@ ID 5.
 I2P writes binary data in base64 with `-` and `~` in place of `+` and
 `/`, so that it can appear in URLs and file names.
 
-<!-- source: coax/lib/bitcoin/proxy.coax i2p -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax i2p -->
 ```jai
 // SwapBase64: I2P's base64 uses '-' and '~' where the standard one uses
 // '+' and '/'. The swap goes both ways.
@@ -666,7 +666,7 @@ counts a failed attempt. Anything else is the proxy's, and
 `RESULT=I2P_ERROR` where a peer's destination was expected also means
 the session was closed.
 
-<!-- source: coax/lib/bitcoin/proxy.coax sam -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax sam -->
 ```jai
 // A SAM reply line: Core splits it at each space and reads each word as
 // key=value, or as a key alone. The first of two equal keys counts.
@@ -878,7 +878,7 @@ A `-proxy` without a network applies to IPv4, IPv6, Tor and CJDNS, and to
 name lookups; `-proxy=ADDR=NET` applies to one. I2P has no `-proxy`:
 it goes through the SAM bridge or not at all.
 
-<!-- source: coax/lib/bitcoin/proxy.coax reach -->
+<!-- source: vendor/coax/coax/lib/bitcoin/proxy.coax reach -->
 ```jai
 // Which networks a node reaches and how, after AppInitMain reads
 // -onlynet, -cjdnsreachable, -dnsseed, -proxy, -onion, -listenonion and
@@ -1006,7 +1006,7 @@ specification, and sets up nine combinations of network options.
 
 <!-- source: protocols/bitcoin/examples/proxy.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/proxy.coax";
+#load "@coax/bitcoin/proxy.coax";
 #import "Basic";
 
 hex :: (b: [] u8) { for x: b { print("%", "0123456789abcdef"[cast(int) (x >> 4)..<cast(int) (x >> 4) + 1]); print("%", "0123456789abcdef"[cast(int) (x & 15)..<cast(int) (x & 15) + 1]); } }
@@ -1372,7 +1372,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/proxy.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/proxy.coax --run-steps 250000000
 ```
 
 `coax test` runs 312 checks, including the loaded files' own checks, on
@@ -1394,8 +1394,8 @@ Core distinguishes; and the network options, their errors and the route
 to each network.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/proxy.coax --run-steps 250000000
-coax/bin/coax test coax/lib/crypto/sha3.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/proxy.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/crypto/sha3.coax --run-steps 250000000
 ```
 
 `coax test` runs 308 checks for `proxy.coax`, including those of the
@@ -1404,7 +1404,7 @@ not run (owner speed order).
 
 ### An independent model
 
-[proxy.py](../../../coax/tests/bitcoin/proxy.py) computes every line the
+[proxy.py](../../../vendor/coax/coax/tests/bitcoin/proxy.py) computes every line the
 example prints with Python's own base32, base64, SHA3-256 and SHA-256.
 It follows the pinned rend-spec text for onion names, `netbase.cpp`'s
 `Socks5` against a proxy written from RFC 1928 and RFC 1929, `i2p.cpp`
@@ -1413,7 +1413,7 @@ that the pinned sources say what it assumes. It shares no code with
 Coax.
 
 ```shell
-python3 -I coax/tests/bitcoin/proxy.py --coax coax/bin/coax
+python3 -I vendor/coax/coax/tests/bitcoin/proxy.py --coax vendor/coax/coax/bin/coax
 ```
 
 On 2026-11-03 all 77 lines agree, and the example's output in native
@@ -1458,20 +1458,20 @@ debug and release builds equals them. Wasm was not run.
 - Tor's rend-spec,
   [Encoding onion addresses](https://spec.torproject.org/rend-spec/encoding-onion-addresses.html)
   (rend-spec-v3 section 6), at torspec revision `7391a5fb`, pinned in
-  [coax/tests/vectors/upstream/tor/](../../../coax/tests/vectors/upstream/tor/encoding-onion-addresses.md).
+  [vendor/coax/coax/tests/vectors/upstream/tor/](../../../vendor/coax/coax/tests/vectors/upstream/tor/encoding-onion-addresses.md).
 - I2P's [SAM v3 specification](https://geti2p.net/en/docs/api/samv3), at
   i2p.www revision `3afd7340`, pinned in
-  [coax/tests/vectors/upstream/i2p/](../../../coax/tests/vectors/upstream/i2p/samv3.html).
+  [vendor/coax/coax/tests/vectors/upstream/i2p/](../../../vendor/coax/coax/tests/vectors/upstream/i2p/samv3.html).
 - [RFC 1928](https://www.rfc-editor.org/rfc/rfc1928) (SOCKS5) and
   [RFC 1929](https://www.rfc-editor.org/rfc/rfc1929) (username and
   password), pinned in
-  [coax/tests/vectors/upstream/rfc/](../../../coax/tests/vectors/upstream/rfc/rfc1928.txt).
+  [vendor/coax/coax/tests/vectors/upstream/rfc/](../../../vendor/coax/coax/tests/vectors/upstream/rfc/rfc1928.txt).
 - [BIP-155](https://github.com/bitcoin/bips/blob/master/bip-0155.mediawiki),
   pinned by chapter 65.
 - Bitcoin Core at revision `ddea9196`: `i2p.cpp`, `i2p.h`, `netbase.h`,
   `init.cpp`, `torcontrol.h`, `util/strencodings.cpp`,
   `test/net_tests.cpp` and `test/i2p_tests.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/i2p.cpp)
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/i2p.cpp)
   by this chapter; `netbase.cpp`, `netaddress.cpp`, `netaddress.h` and
   `net.cpp`, pinned there by earlier chapters.
-- All pinned files are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All pinned files are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

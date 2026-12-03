@@ -13,9 +13,9 @@
 // Pinned: protocols/proto/coder/desktop-update-v1.json (signed with CryptoKit, the app's verifier library).
 //   coax/bin/coax test coax-libs/agent/desktop/update.coax --library
 #load "os.coax";
-#load "../../../coax/lib/crypto/ed25519.coax";
-#load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../coax/lib/text/base64.coax";
+#load "@coax/crypto/ed25519.coax";
+#load "@coax/crypto/sha256.coax";
+#load "@coax/text/base64.coax";
 
 DC_UPDATE_SCHEMA :: "openagents.desktop.update.v1";
 DC_UPDATE_BUNDLE :: "com.openagents.desktop";   // UpdateVerifier.pinnedBundleID

@@ -1,8 +1,8 @@
 // One durable-text codec for API, mobile and CLI. Decoded identity/event views
 // borrow an explicit caller arena, as the shared SSE parser does. Keep it alive.
 // coax test coax-libs/cloud/account-chat-turn-wire.coax --library
-#load "../../coax/lib/json/shape.coax";
-#load "../../coax/lib/gateway/sse.coax";
+#load "@coax/json/shape.coax";
+#load "@coax/gateway/sse.coax";
 #load "account-chat-turn-policy.coax";
 CT_SUBMIT_SCHEMA :: "openagents.chat.submit.v2alpha1";
 CT_STOP_SCHEMA :: "openagents.chat.stop.v2alpha1";

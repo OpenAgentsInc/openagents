@@ -5,8 +5,8 @@ Two valid blocks can extend the same parent. Chapter 59 keeps both branches
 and selects by work, transaction-data arrival order and its final tie-break.
 This chapter moves chapter 58's **validated** coins between those branches,
 with every script checked, complete undo and one durable commit for the path.
-The implementation is [chainreorg.coax](../../../coax/lib/bitcoin/chainreorg.coax).
-Its batch concatenator is [chainbatch.coax](../../../coax/lib/bitcoin/chainbatch.coax).
+The implementation is [chainreorg.coax](../../../vendor/coax/coax/lib/bitcoin/chainreorg.coax).
+Its batch concatenator is [chainbatch.coax](../../../vendor/coax/coax/lib/bitcoin/chainbatch.coax).
 
 ## Walk backward, then forward
 
@@ -54,7 +54,7 @@ sequence zero. `cb_join_vartime` checks both bodies and their extents before
 appending their operations; a refusal leaves its destination unchanged.
 Only the final combined body is sealed with the next storage sequence.
 
-<!-- source: coax/lib/bitcoin/chainreorg.coax types -->
+<!-- source: vendor/coax/coax/lib/bitcoin/chainreorg.coax types -->
 ```jai
 CR_NOT_BETTER :: 5;
 CrBlock :: struct { index: int; bytes: [] u8; }
@@ -109,7 +109,7 @@ index. Chapter 90 builds the administrative RPC and reconsideration policy.
 
 ## Recovery and comparison
 
-The independent [oracle](../../../coax/tests/bitcoin/chainreorg.py) starts both
+The independent [oracle](../../../vendor/coax/coax/tests/bitcoin/chainreorg.py) starts both
 implementations from genesis and submits the same fork to an isolated,
 network-disabled Bitcoin Core 32.1.0 node. It compares every native coin
 record and full-set MuHash at A102, B103 and A104; Core independently produces
@@ -126,11 +126,11 @@ and detailed scope are in the
 [verification record](../../verification/bitcoin-ch60-2026-11-04.md).
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/chainreorg.coax
-coax/bin/coax mutate coax/lib/bitcoin/chainreorg.coax --root-only --jobs 256 --shard 1/1
-python3 coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --core-dir coax/bin/validation-core --cut-dir /tmp/reorg-cuts
-python3 coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --cuts /tmp/reorg-cuts/105.json --shard 1/8
-coax/bin/coax run protocols/bitcoin/examples/validated-reorg.coax
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/chainreorg.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/chainreorg.coax --root-only --jobs 256 --shard 1/1
+python3 vendor/coax/coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --core-dir coax/bin/validation-core --cut-dir /tmp/reorg-cuts
+python3 vendor/coax/coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --cuts /tmp/reorg-cuts/105.json --shard 1/8
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/validated-reorg.coax
 ```
 
 Run all eight cut shards for each exported target, 102, 105 and 109. Each

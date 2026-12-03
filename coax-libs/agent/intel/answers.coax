@@ -7,9 +7,9 @@
 // every fact comes from the compiler.
 //   coax/bin/coax test coax-libs/agent/intel/answers.coax
 
-#load "../../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #load "../../repo/lines.coax";
-#load "../../../coax/lib/crypto/sha256-kernel.coax";
+#load "@coax/crypto/sha256-kernel.coax";
 
 IX_HASH :: 64;                   // a SHA-256 in hex
 IX_SEEN_LEAST :: 12;             // hex digits of a hash a caller must name at least

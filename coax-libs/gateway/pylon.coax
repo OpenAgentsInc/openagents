@@ -16,9 +16,9 @@
 //
 // Checks: coax test coax-libs/gateway/pylon.coax --library (no main of its own).
 
-#load "../../coax/lib/gateway/gateway.coax";
-#load "../../psionic/lib/pylon/text-probe-policy.coax";
-#load "../../psionic/lib/pylon/text.coax";
+#load "@coax/gateway/gateway.coax";
+#load "@psionic/pylon/text-probe-policy.coax";
+#load "@psionic/pylon/text.coax";
 #authority;
 
 GW_PYLON_MODEL :: "gpt-oss-20b";

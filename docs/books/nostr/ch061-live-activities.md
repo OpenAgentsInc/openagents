@@ -24,14 +24,14 @@ meeting spaces and rooms with kind 10312 presence.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: a `p` tag's key and relay, an `a` tag's address (chapter 22) |
-| [nip32.coax](../../../coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
-| [nip23.coax](../../../coax/lib/nostr/nip23.coax) | `nip23_address`, `nip23_current` | Writes an `a` coordinate; picks the current version of an addressable event (chapter 53) |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_read(e)` | A kind 30311, 30312 or 30313 activity: its fields, status and participants |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_state(a, updated, now)` | The status to show at time `now`: a live event older than an hour is ended |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_chat(e)`, `n53_chat_in(chat, activity)` | A kind 1311 message's activity and parent; whether it belongs to a given activity |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_presence(e)`, `n53_fresh` | A kind 10312 presence's room and raised hand; whether it is recent enough to show |
-| [nip53.coax](../../../coax/lib/nostr/nip53.coax) | `n53_tags`, `n53_chat_tags` | Write a kind 30311's tags and a kind 1311's tags |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: a `p` tag's key and relay, an `a` tag's address (chapter 22) |
+| [nip32.coax](../../../vendor/coax/coax/lib/nostr/nip32.coax) | `n32_tag(e, i)` | Reads tag `i` of any name: the name and its first two values (chapter 55) |
+| [nip23.coax](../../../vendor/coax/coax/lib/nostr/nip23.coax) | `nip23_address`, `nip23_current` | Writes an `a` coordinate; picks the current version of an addressable event (chapter 53) |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_read(e)` | A kind 30311, 30312 or 30313 activity: its fields, status and participants |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_state(a, updated, now)` | The status to show at time `now`: a live event older than an hour is ended |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_chat(e)`, `n53_chat_in(chat, activity)` | A kind 1311 message's activity and parent; whether it belongs to a given activity |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_presence(e)`, `n53_fresh` | A kind 10312 presence's room and raised hand; whether it is recent enough to show |
+| [nip53.coax](../../../vendor/coax/coax/lib/nostr/nip53.coax) | `n53_tags`, `n53_chat_tags` | Write a kind 30311's tags and a kind 1311's tags |
 
 `nip53.coax` is new with this chapter. It is an `#authority` file: it
 decides which status a client shows and which chat messages belong to a
@@ -46,7 +46,7 @@ fields that a kind doesn't have stay empty: a space has a room and a
 service where a stream has a title and a streaming URL, so the reader puts
 them in the same two fields.
 
-<!-- source: coax/lib/nostr/nip53.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax record -->
 ```jai
 N53Participant :: struct {
   pubkey:[32]u8;
@@ -97,7 +97,7 @@ leave. NIP-53 says every tag but `d` is optional.
 The values are case-sensitive, so `Live` is refused. `starts` and `ends`
 are decimal unix seconds.
 
-<!-- source: coax/lib/nostr/nip53.coax status -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax status -->
 ```jai
 N53_STATUS_NAMES :: [7] string.["none", "planned", "live", "ended", "open", "private", "closed"];
 // The status a string names for this kind, or N53_NONE: planned, live and
@@ -126,7 +126,7 @@ first tag with that name, as chapter 53 does for articles. It reads `p`
 and `a` tags through chapter 22's `nostr_tag`, so their keys, relays and
 addresses get the same checks as everywhere else.
 
-<!-- source: coax/lib/nostr/nip53.coax read -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax read -->
 ```jai
 // A kind 30311, 30312 or 30313 activity: its fields and participants.
 n53_read :: (e:NostrEvent)->N53Activity #effects(all) {
@@ -233,7 +233,7 @@ client crashed never publishes `ended`, so without this rule the stream
 would stay live forever. `n53_state` applies the rule against a clock
 that the caller passes:
 
-<!-- source: coax/lib/nostr/nip53.coax state -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax state -->
 ```jai
 // The status to show at time now for an activity last updated at updated:
 // a live one with no update for more than N53_STALE seconds is ended.
@@ -292,7 +292,7 @@ A kind 1311 message names its stream with an `a` tag, `30311:<host's
 key>:<d>`, and NIP-53 says clients MUST include it. An `e` tag names the
 message it replies to.
 
-<!-- source: coax/lib/nostr/nip53.coax chat -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax chat -->
 ```jai
 // The first a tag of an event, which must name one of two kinds (the
 // second may be the first): its kind, author and d, or the refusal and
@@ -372,7 +372,7 @@ A kind 10312 event says that a listener is in a room. It is replaceable,
 so a user is present in one room at a time. Its `a` tag names a space or a
 meeting, and `["hand", "1"]` raises a hand.
 
-<!-- source: coax/lib/nostr/nip53.coax presence -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax presence -->
 ```jai
 // A kind 10312 presence: the room its first a tag names (a space or a
 // meeting) and whether the first hand tag is "1".
@@ -402,7 +402,7 @@ writer never produces an event that the reader refuses. `n53_chat_tags`
 writes a chat message's `a` tag from the host's key and `d`, with an
 optional `e` tag for the parent.
 
-<!-- source: coax/lib/nostr/nip53.coax write -->
+<!-- source: vendor/coax/coax/lib/nostr/nip53.coax write -->
 ```jai
 // A kind 30311's tags as a JSON array into out: its length, or minus the
 // refusal (N53_NO_D, N53_STATUS, N53_TIME, N53_OUTPUT).
@@ -469,8 +469,8 @@ on an unsigned event, because no signer here would write one.
 
 <!-- source: protocols/nostr/examples/live-activities.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip53.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip53.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 ERROR :: [13] string.["ok", "event", "kind", "no d", "bad status", "bad time", "bad tag", "missing field",
@@ -653,7 +653,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/live-activities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/live-activities.coax --run-steps 250000000
 ```
 
 It prints this transcript, which `protocols/nostr/fixtures/live-activities.out`
@@ -880,7 +880,7 @@ HAND_STATE :: [4] int.[N53_PLANNED, N53_LIVE, N53_ENDED, N53_ENDED];
 ```
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/live-activities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/live-activities.coax --run-steps 250000000
 ```
 
 `coax test` runs 394 checks, including the loaded files' own checks; all
@@ -897,8 +897,8 @@ flag, and both writers, with their output read back and every short
 output buffer refused.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip53.coax
-coax/bin/coax mutate coax/lib/nostr/nip53.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip53.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip53.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 240 checks (with the loaded files').
@@ -926,4 +926,4 @@ none surviving and none marked equivalent. The full mutation run
 ## Sources
 
 - [NIP-53](../../../protocols/nostr/nips/official/53.md)
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

@@ -21,11 +21,11 @@
 //   coax/web/tool.sh coder/tui/oasim.coax list
 // tool.sh: objc coax-libs/agent/device/sim-shim.m Foundation IOSurface CoreGraphics ImageIO
 #import "Basic";
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/args.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
 #load "sim-host.coax";
 #load "sim-build.coax";
-#load "../../../coax/lib/nostr/base64.coax";
+#load "@coax/nostr/base64.coax";
 #load "oasim-mcp.coax";
 
 cxproc_self_pid :: () -> int #foreign #effects(all);

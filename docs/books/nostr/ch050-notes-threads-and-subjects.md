@@ -21,11 +21,11 @@ participants, NIP-14 `subject` and NIP-36 `content-warning`.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [tags.coax](../../../coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e` tag's id, relay, NIP-10 marker and author (chapter 22) |
-| [nip10.coax](../../../coax/lib/nostr/nip10.coax) | `n10_thread(e)` | The root, the parent and the mentions of a kind 1 note |
-| [nip10.coax](../../../coax/lib/nostr/nip10.coax) | `n10_subject(e, out)`, `n10_warning(e, out)` | The first `subject` or `content-warning` tag's value |
-| [nip10.coax](../../../coax/lib/nostr/nip10.coax) | `n10_reply_tags(parent, relay, out)` | The tags of a reply to `parent` |
-| [nip10.coax](../../../coax/lib/nostr/nip10.coax) | `n10_parents(set, parent)` | Each note's parent as an index into the set |
+| [tags.coax](../../../vendor/coax/coax/lib/nostr/tags.coax) | `nostr_tag(e, i)` | Reads tag `i`: an `e` tag's id, relay, NIP-10 marker and author (chapter 22) |
+| [nip10.coax](../../../vendor/coax/coax/lib/nostr/nip10.coax) | `n10_thread(e)` | The root, the parent and the mentions of a kind 1 note |
+| [nip10.coax](../../../vendor/coax/coax/lib/nostr/nip10.coax) | `n10_subject(e, out)`, `n10_warning(e, out)` | The first `subject` or `content-warning` tag's value |
+| [nip10.coax](../../../vendor/coax/coax/lib/nostr/nip10.coax) | `n10_reply_tags(parent, relay, out)` | The tags of a reply to `parent` |
+| [nip10.coax](../../../vendor/coax/coax/lib/nostr/nip10.coax) | `n10_parents(set, parent)` | Each note's parent as an index into the set |
 
 `nip10.coax` is new with this chapter. It builds on `nostr_tag` and changes
 no existing code. Like chapter 22's tags, a thread is a reading of the
@@ -169,7 +169,7 @@ the reply needs it.
 
 Both read the first tag with that name and its first value:
 
-<!-- source: coax/lib/nostr/nip10.coax text -->
+<!-- source: vendor/coax/coax/lib/nostr/nip10.coax text -->
 ```jai
 // The first value of the first tag with this name, unescaped into out.
 // Absent reads as not present; a tag with no value as present and empty.
@@ -203,7 +203,7 @@ n10_warning :: (e:NostrEvent,out:[]u8)->N10Text {return n10_text(e,"content-warn
 
 `n10_thread` returns this record:
 
-<!-- source: coax/lib/nostr/nip10.coax record -->
+<!-- source: vendor/coax/coax/lib/nostr/nip10.coax record -->
 ```jai
 N10Thread :: struct {
   status:int=N10_EVENT; tag_error:int; at:int=-1;  // the refusing tag
@@ -223,7 +223,7 @@ holds chapter 22's status and `at` the tag's index. An `e` tag with the
 note's own id refuses with `N10_SELF`. More than `N10_MAX_MENTIONS` (16)
 mentions refuse with `N10_LIMIT`.
 
-<!-- source: coax/lib/nostr/nip10.coax thread -->
+<!-- source: vendor/coax/coax/lib/nostr/nip10.coax thread -->
 ```jai
 // The thread a kind 1 note says it belongs to. Pass 1 reads every tag
 // (a broken standard tag refuses), finds the markers and counts the
@@ -274,7 +274,7 @@ n10_thread :: (e:NostrEvent)->N10Thread {
 
 ## Writing a reply
 
-<!-- source: coax/lib/nostr/nip10.coax reply -->
+<!-- source: vendor/coax/coax/lib/nostr/nip10.coax reply -->
 ```jai
 // The tags of a reply to parent: a root e tag, a reply e tag when the
 // parent is itself a reply, the parent's author and then its p tags each
@@ -327,7 +327,7 @@ Relays return notes in any order. `n10_parents` gives each note's parent as
 an index into the same set. A note can name a parent that is not in the set,
 because no relay sent it or it was deleted; that note gets `N10_MISSING`.
 
-<!-- source: coax/lib/nostr/nip10.coax parents -->
+<!-- source: vendor/coax/coax/lib/nostr/nip10.coax parents -->
 ```jai
 // Each note's parent as an index into the set: N10_TOP when it answers
 // nothing, N10_MISSING when its parent isn't in the set, N10_BROKEN when
@@ -382,8 +382,8 @@ signer here would write them.
 
 <!-- source: protocols/nostr/examples/threads.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip10.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip10.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [9] string.["ok", "event", "kind", "tag", "two roots", "two replies", "itself", "limit", "output"];
@@ -585,7 +585,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/threads.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/threads.coax --run-steps 250000000
 ```
 
 The output:
@@ -810,7 +810,7 @@ py_note :: (i: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/threads.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/threads.coax --run-steps 250000000
 ```
 
 `coax test` runs 358 checks, including the loaded files' own checks;
@@ -826,8 +826,8 @@ duplicate `p` tags, the 64-pubkey bound and the buffer bound, and
 `n10_parents` with a missing and a broken note.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip10.coax
-coax/bin/coax mutate coax/lib/nostr/nip10.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip10.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip10.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed all 206 checks (with the loaded files'),
@@ -859,4 +859,4 @@ and none marked equivalent.
 - [NIP-36](../../../protocols/nostr/nips/official/36.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   test vectors 0, 1 and 2, for the example's keys.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

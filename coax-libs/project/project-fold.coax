@@ -29,8 +29,8 @@
 // read_frame itself doesn't verify: the fold's checks read a captured
 // transcript, and the snapshot tools read what the CLI's verified client got.
 
-#load "../../coax/lib/nostr/json.coax";
-#load "../../coax/lib/nostr/nip22.coax";
+#load "@coax/nostr/json.coax";
+#load "@coax/nostr/nip22.coax";
 
 STORE_EVENTS :: 8192;
 STORE_BYTES :: 6291456;   // the strings, unescaped, and every event's tags array verbatim
@@ -1209,8 +1209,8 @@ read_frame :: (s: [] Store, text: string, pubkey: string) -> Frame {
   return fr;
 }
 
-#load "../../coax/lib/nostr/fixtures/coax_relay.coax";
-#load "../../coax/lib/nostr/fixtures/coax_relay_tables.coax";
+#load "@coax/nostr/fixtures/coax_relay.coax";
+#load "@coax/nostr/fixtures/coax_relay_tables.coax";
 
 FOLD_TEST_KEY :: "9ef92e341b43ebc5617a75cf7eca7e2e30fae41e08a0614a344d851d98731575";
 

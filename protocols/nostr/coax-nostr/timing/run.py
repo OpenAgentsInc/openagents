@@ -103,7 +103,7 @@ def main():
     parser.add_argument('--ssh-target',help='Existing trusted user@Linux-host; strict noninteractive SSH only')
     parser.add_argument('--skip-local',action='store_true')
     args=parser.parse_args();directory=args.output.resolve();directory.mkdir(parents=True,exist_ok=True)
-    compiler=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax'))
+    compiler=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'vendor/coax/coax/bin/coax'))
     (directory/'timing.c').write_text(run(compiler,'c',HERE/'fixtures.coax','--library','--release'))
     shutil.copyfile(HERE/'native.c',directory/'native.c')
     report={'schema':'coax.public-timing-observations.v1','scope':'Public planted controls only; not production crypto, proof of constant time or secret approval','compiler':run(compiler,'version').strip(),'compiler_sha256':sha(compiler),'seed':20261028,'threshold_abs_t':10,'samples_per_fixture':1000000,'sources':{str(p.relative_to(ROOT)):sha(p) for p in [HERE/'model.coax',HERE/'fixtures.coax',HERE/'native.c',Path(__file__)]},'generated_c_sha256':sha(directory/'timing.c'),'retention':'Raw CT01 files and native objects in ignored local artifact directory; hashes in this committed report; no public secret data','targets':[]}

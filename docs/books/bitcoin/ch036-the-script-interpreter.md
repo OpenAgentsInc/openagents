@@ -51,16 +51,16 @@ mempool.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [script.coax](../../../coax/lib/bitcoin/script.coax) | `script_op_vartime(s, pc)` | Core's `GetScriptOp`: one opcode and its push |
+| [script.coax](../../../vendor/coax/coax/lib/bitcoin/script.coax) | `script_op_vartime(s, pc)` | Core's `GetScriptOp`: one opcode and its push |
 | | `script_push_only_vartime`, `script_minimal_push_vartime` | `IsPushOnly` and `CheckMinimalPush` |
 | | `script_num_vartime`, `script_num_write_vartime`, `script_bool_vartime` | CScriptNum and `CastToBool` |
 | | `script_sighash_legacy_vartime`, `script_sighash_v0_vartime` | the two signature hashes `CHECKSIG` signs |
 | | `script_witness_version_vartime`, `script_p2sh_vartime` | `IsWitnessProgram` and `IsPayToScriptHash` |
 | | `script_verify_vartime(sp, flags, w)` | `VerifyScript` for one input |
-| [tx.coax](../../../coax/lib/bitcoin/tx.coax) | `tx_read_vartime` | the spending transaction (chapter 34) |
-| [der.coax](../../../coax/lib/bitcoin/der.coax) | `der_signature_check_vartime`, `der_read_lax_vartime` | the signature encoding checks and the lax parser (chapter 21) |
-| [ecdsa_verify.coax](../../../coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_verify_vartime` | the verification (chapter 19) |
-| [hash160.coax](../../../coax/lib/bitcoin/hash160.coax), [sha1.coax](../../../coax/lib/crypto/sha1.coax) | `hash160_checked`, `sha1_hash` | the hash opcodes (chapter 6) |
+| [tx.coax](../../../vendor/coax/coax/lib/bitcoin/tx.coax) | `tx_read_vartime` | the spending transaction (chapter 34) |
+| [der.coax](../../../vendor/coax/coax/lib/bitcoin/der.coax) | `der_signature_check_vartime`, `der_read_lax_vartime` | the signature encoding checks and the lax parser (chapter 21) |
+| [ecdsa_verify.coax](../../../vendor/coax/coax/lib/crypto/ecdsa_verify.coax) | `ecdsa_verify_vartime` | the verification (chapter 19) |
+| [hash160.coax](../../../vendor/coax/coax/lib/bitcoin/hash160.coax), [sha1.coax](../../../vendor/coax/coax/lib/crypto/sha1.coax) | `hash160_checked`, `sha1_hash` | the hash opcodes (chapter 6) |
 
 Scripts, stacks and transactions are public, so the interpreter runs in
 variable time and every procedure that decides ends in `_vartime`
@@ -72,7 +72,7 @@ A result is `SCRIPT_ERR_OK` or a failure, numbered as in Core's
 `script_error.h`. Codes 35 to 37 and 45 to 52 are Taproot's and
 tapscript's, which chapter 44 returns. One result is not Core's:
 
-<!-- source: coax/lib/bitcoin/script.coax errors -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax errors -->
 ```jai
 // Bitcoin Core's ScriptError (script/script_error.h), in its order, so
 // each code is Core's number.
@@ -150,7 +150,7 @@ Each flag turns on one rule. The consensus flags are soft forks: `P2SH`
 (BIP-147) and `TAPROOT` (BIP-341). The rest are policy: Core's mempool
 refuses what they refuse, and a block may still contain it.
 
-<!-- source: coax/lib/bitcoin/script.coax flags -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax flags -->
 ```jai
 // The script verification flags (script/interpreter.h), one bit each in
 // Core's order.
@@ -190,7 +190,7 @@ A script is a run of opcodes. Opcodes 1 to 75 push that many bytes;
 the next 1, 2 or 4 bytes, little-endian. Every other byte is an opcode
 with no data. `GetScriptOp` reads one:
 
-<!-- source: coax/lib/bitcoin/script.coax getop -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax getop -->
 ```jai
 // GetScriptOp at s[pc]: one opcode and, for a push, its data at s[at..<at+n].
 // A push whose length bytes or data run past the end refuses, and next is
@@ -217,7 +217,7 @@ the script, stops at the same place.
 it of every scriptSig, and P2SH of its own. `CheckMinimalPush` asks whether
 a push used the shortest form, which `MINIMALDATA` requires:
 
-<!-- source: coax/lib/bitcoin/script.coax pushonly -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax pushonly -->
 ```jai
 // IsPushOnly: every op parses and none is above OP_16. OP_RESERVED (0x50)
 // counts as a push here; running it fails.
@@ -254,7 +254,7 @@ has at most 4 bytes; `CHECKLOCKTIMEVERIFY` and `CHECKSEQUENCEVERIFY` take
 5, so that they can compare against any 32-bit lock time. A result can be
 5 bytes (`0x7fffffff 1ADD`), and no numeric opcode will read it back.
 
-<!-- source: coax/lib/bitcoin/script.coax scriptnum -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax scriptnum -->
 ```jai
 // CScriptNum from a stack element: little-endian, the top bit of the last
 // byte the sign, at most max bytes (4, or 5 for the locktime opcodes).
@@ -322,7 +322,7 @@ branch, and `ENDIF` closes it. An opcode runs only when every open branch
 is running. Core keeps only the size of the stack and the position of the
 first false value, since nothing else changes what runs:
 
-<!-- source: coax/lib/bitcoin/script.coax cond -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax cond -->
 ```jai
 // Core's ConditionStack: IF pushes a value, ELSE flips the top one, ENDIF
 // pops it, and an opcode runs when every value is true. Only the first
@@ -361,7 +361,7 @@ or an arena for the values opcodes compute. `DUP` copies the view, not the
 bytes. The workspace holds the stack, the alt stack, a copy of the stack
 for P2SH, the arena and the scriptCode:
 
-<!-- source: coax/lib/bitcoin/script.coax work -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax work -->
 ```jai
 // A stack element is a view: n bytes at at of one of three sources, the
 // spending transaction's bytes (scriptSigs and witness items), the spent
@@ -416,7 +416,7 @@ opcode, the first one fails `STACK_SIZE` either way.
 `EvalScript` reads each opcode, applies the checks that always apply, and
 runs the opcode if its branch is running:
 
-<!-- source: coax/lib/bitcoin/script.coax eval -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax eval -->
 ```jai
 // EvalScript: runs the script (an element, so its pushes are views into
 // the same bytes) on the workspace's stack, with an empty alt stack. Each
@@ -488,7 +488,7 @@ pop to be empty or exactly `0x01`. Without it, a third party could change
 
 The opcodes that are not pushes, conditionals or `CHECKMULTISIG`:
 
-<!-- source: coax/lib/bitcoin/script.coax run -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax run -->
 ```jai
 // One opcode in a running branch, other than a push, a conditional and
 // CHECKMULTISIG.
@@ -539,7 +539,7 @@ si_run :: (sp: ScriptSpend, w: [] ScriptWork, s: [] u8, begin: int, op: int, fla
 
 The stack opcodes check the depth they need before they touch the stack:
 
-<!-- source: coax/lib/bitcoin/script.coax stackops -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax stackops -->
 ```jai
 // The stack opcodes. Each checks the depth it needs first; OP_PICK and
 // OP_ROLL read their index as a 4-byte number.
@@ -616,7 +616,7 @@ si_pick :: (sp: ScriptSpend, w: [] ScriptWork, op: int, minimal: bool) -> int #e
 The numeric opcodes read 4-byte operands and write results of any
 length:
 
-<!-- source: coax/lib/bitcoin/script.coax numeric -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax numeric -->
 ```jai
 // The numeric opcodes: operands are 4-byte CScriptNums, results are
 // written back however long they are (OP_ADD can make 5 bytes, which no
@@ -661,7 +661,7 @@ si_numeric :: (sp: ScriptSpend, w: [] ScriptWork, op: int, minimal: bool) -> int
 The hash opcodes use chapter 4's SHA-256, chapter 6's RIPEMD-160 and
 HASH160, and SHA-1:
 
-<!-- source: coax/lib/bitcoin/script.coax crypto -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax crypto -->
 ```jai
 // The hash opcodes: RIPEMD-160, SHA-1 and HASH160 give 20 bytes, SHA-256
 // and HASH256 32.
@@ -686,7 +686,7 @@ leave the stack as it was. Without their flags they are the `NOP2` and
 `NOP3` they replaced, and `DISCOURAGE_UPGRADABLE_NOPS` doesn't apply to
 them. [Chapter 39](ch039-timelocks.md) explains both locks:
 
-<!-- source: coax/lib/bitcoin/script.coax locktime -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax locktime -->
 ```jai
 // CheckLockTime and CheckSequence (BIP-65 and BIP-112; chapter 39): the
 // script's number against this input's transaction.
@@ -761,7 +761,7 @@ every push of the signature itself from the scriptCode (FindAndDelete),
 because the signature cannot have signed itself. Then it checks the
 signature's encoding and the key's, and verifies:
 
-<!-- source: coax/lib/bitcoin/script.coax checksig -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax checksig -->
 ```jai
 // OP_CHECKSIG and OP_CHECKSIGVERIFY (EvalChecksigPreTapscript): the
 // scriptCode from the last OP_CODESEPARATOR, with the signature's push
@@ -788,7 +788,7 @@ FindAndDelete removes only whole pushes that start where an opcode
 starts, and every copy of them, including copies made adjacent by an
 earlier removal:
 
-<!-- source: coax/lib/bitcoin/script.coax finddelete -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax finddelete -->
 ```jai
 // FindAndDelete(scriptCode, CScript() << sig) on w.code[0..<w.code_n]:
 // removes every copy of the signature's push that starts where an op
@@ -837,7 +837,7 @@ are shapes only: under `STRICTENC` a key must be 33 bytes with prefix 02
 or 03, or 65 with 04, and under `WITNESS_PUBKEYTYPE` a v0 script's key
 must be compressed.
 
-<!-- source: coax/lib/bitcoin/script.coax keys -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax keys -->
 ```jai
 // IsCompressedOrUncompressedPubKey (STRICTENC) and IsCompressedPubKey
 // (WITNESS_PUBKEYTYPE): shapes only, not points.
@@ -875,7 +875,7 @@ chapter 21, so a signature that `DERSIG` would refuse still verifies
 without it, and it accepts either half of s. A segwit signature commits to
 the amount spent, so the same signature fails for any other amount.
 
-<!-- source: coax/lib/bitcoin/script.coax checker -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax checker -->
 ```jai
 // CheckECDSASignature: a key CPubKey reads (33 bytes with prefix 02 or
 // 03, 65 with 04, or a hybrid 65 with 06 or 07 whose low bit is y's
@@ -920,7 +920,7 @@ bytes. Both give BIP-143's digests, and
 The scriptCode a legacy signature hashes leaves out the
 `OP_CODESEPARATOR`s:
 
-<!-- source: coax/lib/bitcoin/script.coax scriptcode -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax scriptcode -->
 ```jai
 // CTransactionSignatureSerializer::SerializeScriptCode: the scriptCode
 // without its OP_CODESEPARATORs, prefixed by its length minus their
@@ -966,7 +966,7 @@ The first release popped one element more than it used. That element, the
 *dummy*, is still popped, and `NULLDUMMY` (BIP-147) requires it to be
 empty so that nobody can change it.
 
-<!-- source: coax/lib/bitcoin/script.coax multisig -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax multisig -->
 ```jai
 // OP_CHECKMULTISIG and OP_CHECKMULTISIGVERIFY: <dummy> <sigs...> m
 // <keys...> n. Each key counts toward the 201-op limit. Signatures are
@@ -1043,7 +1043,7 @@ in order:
 3. `CLEANSTACK` requires exactly one element at the end.
 4. `WITNESS` refuses an input with witness data that no program used.
 
-<!-- source: coax/lib/bitcoin/script.coax verify -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax verify -->
 ```jai
 // VerifyScript for input sp.index: the scriptSig and the scriptPubKey run
 // in turn on one stack, and the top must be true. A bare witness program
@@ -1120,7 +1120,7 @@ succeeds, so that later soft forks can give them meaning, unless policy's
 `DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM` refuses them. The two-byte
 program `4e73` of version 1 is pay-to-anchor (P2A), which policy keeps.
 
-<!-- source: coax/lib/bitcoin/script.coax program -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax program -->
 ```jai
 // CScript::IsWitnessProgram: a version opcode (OP_0, or OP_1 to OP_16)
 // and one direct push of 2 to 40 bytes, nothing else. Returns the
@@ -1137,7 +1137,7 @@ script_p2sh_vartime :: (s: [] u8) -> bool #export_c #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/bitcoin/script.coax witness -->
+<!-- source: vendor/coax/coax/lib/bitcoin/script.coax witness -->
 ```jai
 // ExecuteWitnessScript: the witness items (count of them) become the
 // stack, none may exceed 520 bytes, the script runs, and it must leave
@@ -1258,8 +1258,8 @@ test gives it, and every row of `sighash.json`.
 
 <!-- source: protocols/bitcoin/examples/script-interpreter.coax example -->
 ```jai
-#load "../../../coax/lib/bitcoin/script.coax";
-#load "../../../coax/tests/bitcoin/script_vectors.coax";
+#load "@coax/bitcoin/script.coax";
+#load "../../../vendor/coax/coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // The transaction, its inputs, outputs and witness items, and the bytes of
@@ -1382,7 +1382,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/script-interpreter.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/script-interpreter.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1566,8 +1566,8 @@ one or two signatures, and every row of `sighash.json`. The example and
 To run them:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/checks/script-interpreter.coax
-coax/bin/coax mutate protocols/bitcoin/examples/checks/script-interpreter.coax --root-only
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/checks/script-interpreter.coax
+vendor/coax/coax/bin/coax mutate protocols/bitcoin/examples/checks/script-interpreter.coax --root-only
 ```
 
 `coax test` runs 179 checks, including the loaded files' own checks, in about 45 seconds of CPU time on 2026-11-03. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's helpers are checked by the output comparison.
@@ -1600,8 +1600,8 @@ coax/bin/coax mutate protocols/bitcoin/examples/checks/script-interpreter.coax -
   fails `NULLFAIL`.
 
 ```shell
-coax/bin/coax test coax/lib/bitcoin/script.coax
-coax/bin/coax mutate coax/lib/bitcoin/script.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/bitcoin/script.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/bitcoin/script.coax --root-only
 ```
 
 On 2026-11-03 `coax test` runs 439 checks, with those of the files `script.coax` loads, all passing, in about 5 minutes of CPU time; chapter 44's 83 Taproot cases take about 2 of them.
@@ -1612,21 +1612,21 @@ Mutation has not been run again on this version.
 
 ### Core in Python, natively and in Wasm
 
-[script_reference.py](../../../coax/tests/bitcoin/script_reference.py) is a
+[script_reference.py](../../../vendor/coax/coax/tests/bitcoin/script_reference.py) is a
 transliteration of the pinned Core sources: `EvalScript`, `VerifyScript`,
 `VerifyWitnessProgram`, `ExecuteWitnessScript`, FindAndDelete, the
 encoding checks, CScriptNum, the condition stack, both signature hashes,
 `CheckLockTime`, `CheckSequence`, CPubKey's parser and `ParseScript`, the
 language `script_tests.json` is written in. It reads the opcode table from
 the pinned `script.h` and `script.cpp`, and shares no code with Coax.
-[make_script_vectors.py](../../../coax/tests/bitcoin/make_script_vectors.py)
+[make_script_vectors.py](../../../vendor/coax/coax/tests/bitcoin/make_script_vectors.py)
 checks each pinned file's SHA-256, runs every row and transaction case
 through the reference and refuses to write the vectors unless every result
 is Core's.
 
-[script.py](../../../coax/tests/bitcoin/script.py) compiles `script.coax` to
+[script.py](../../../vendor/coax/coax/tests/bitcoin/script.py) compiles `script.coax` to
 C in checked and release builds, through a flat test entry point
-([script_report.coax](../../../coax/tests/bitcoin/script_report.coax)), and
+([script_report.coax](../../../vendor/coax/coax/tests/bitcoin/script_report.coax)), and
 runs:
 
 - every runnable row under its flags and under three seeded random flag
@@ -1647,7 +1647,7 @@ Each result must equal the reference's. Then it builds the same C for
 wasm32 and runs every case in Node.
 
 ```shell
-python3 coax/tests/bitcoin/script.py
+python3 vendor/coax/coax/tests/bitcoin/script.py
 ```
 
 On 2026-11-02, 16,178 cases agree with Python in native checked and release builds and in Wasm checked and release builds: 15,350 runs of `VerifyScript` and 828 signature hashes. Among them are 44 different results: every one this chapter could return except `UNKNOWN_ERROR`, which no path returns, and `TAPROOT_UNBUILT`, which the library's checks covered. Chapter 44 removed `TAPROOT_UNBUILT`. 1,370 runs repeat a passing row with flags removed, and all of them pass. The run takes about 2 minutes of CPU time.
@@ -1700,7 +1700,7 @@ On 2026-11-02, 16,178 cases agree with Python in native checked and release buil
   `script/script.cpp`, `script/script_error.h`, `script/script_error.cpp`,
   `test/script_tests.cpp`, `test/transaction_tests.cpp` and
   `test/util/transaction_utils.cpp`, pinned in
-  [coax/tests/vectors/upstream/bitcoin-core/](../../../coax/tests/vectors/upstream/bitcoin-core/interpreter.h).
+  [vendor/coax/coax/tests/vectors/upstream/bitcoin-core/](../../../vendor/coax/coax/tests/vectors/upstream/bitcoin-core/interpreter.h).
 - [BIP-16](https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki)
   (P2SH),
   [BIP-66](https://github.com/bitcoin/bips/blob/master/bip-0066.mediawiki)
@@ -1713,4 +1713,4 @@ On 2026-11-02, 16,178 cases agree with Python in native checked and release buil
   (segwit), and
   [BIP-147](https://github.com/bitcoin/bips/blob/master/bip-0147.mediawiki)
   (NULLDUMMY).
-- All are listed in [SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+- All are listed in [SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).

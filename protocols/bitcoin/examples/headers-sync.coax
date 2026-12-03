@@ -2,7 +2,7 @@
 // hashes at compile time, above the default limit of 100,000 steps.
 #run_steps 250000000;
 // book:begin example
-#load "../../../coax/lib/bitcoin/sync.coax";
+#load "@coax/bitcoin/sync.coax";
 #import "Basic";
 
 SALT :: [3] u64.[0x0123456789abcdef, 0xfedcba9876543210, 7];   // Core draws these at random

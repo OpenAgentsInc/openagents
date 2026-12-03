@@ -3,12 +3,12 @@
 //   openagents login | logout | whoami | account keys | access ...   (below)
 //   openagents http METHOD URL [--header 'K: V']... [--body FILE] [--redirects N] [--timeout MS]
 //       hidden: one request, printing `status N` and the body (a check of the client)
-#load "../../coax/lib/net/http.coax";
-#load "../../coax/lib/nostr/nip98_sign.coax";
-#load "../../coax/lib/qr/qr-memory.coax";
+#load "@coax/net/http.coax";
+#load "@coax/nostr/nip98_sign.coax";
+#load "@coax/qr/qr-memory.coax";
 #load "../../coax-libs/workos/flow.coax";
 #load "../../coax-libs/workos/adapters/http_native.coax";
-#load "../../coax/lib/nostr/account_rules.coax";
+#load "@coax/nostr/account_rules.coax";
 
 CLI_HTTP_MS :: 15000;
 ACCT_QR_GRID :: 6000;    // version 15 is 77 x 77 modules
@@ -733,8 +733,8 @@ cli_access :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
 // method and the body's SHA-256), and the answer read back. Every request gets
 // a fresh event with a nonce, so two requests in the same second are still two
 // events (the server takes each event once).
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/nostr/nip98_sign.coax";
+#load "@coax/json/json.coax";
+#load "@coax/nostr/nip98_sign.coax";
 
 API_OUT :: 262144;       // the most of an answer a command keeps
 API_BODY_MAX :: 16384;   // ordinary command bodies; document uploads have their own bounded buffer

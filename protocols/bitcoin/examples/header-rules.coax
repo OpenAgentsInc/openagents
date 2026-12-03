@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../../coax/lib/bitcoin/header.coax";
+#load "@coax/bitcoin/header.coax";
 #import "Basic";
 
 // A 32-bit word as 0x and eight hex places; a negative version as its

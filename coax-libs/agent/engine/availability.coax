@@ -7,9 +7,9 @@
 // availability-policy.coax (#authority). Moved from coder/tui/availability.coax;
 // the Coder session that failed keeps its own observability line.
 #load "availability-policy.coax";
-#load "../../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 
-#load "../../../coax/lib/sys/clock.coax";
+#load "@coax/sys/clock.coax";
 
 // The engines availability knows, in the policy's bit order: System One's four
 // (AGR_ENGINES), then Antigravity, which routing runs only when allowed and

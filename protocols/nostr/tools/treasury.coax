@@ -23,12 +23,12 @@
 // no clock.
 // tool.sh: tls
 // tool.sh: run-steps 250000000
-#load "../../../coax/lib/sys/tool.coax";
-#load "../../../coax/lib/sys/fs.coax";
-#load "../../../coax/lib/net/relay_conn.coax";
-#load "../../../coax/lib/nostr/message.coax";
-#load "../../../coax/lib/nostr/nipkeys_sign.coax";
-#load "../../../coax/lib/nostr/nipkeys_carry.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/net/relay_conn.coax";
+#load "@coax/nostr/message.coax";
+#load "@coax/nostr/nipkeys_sign.coax";
+#load "@coax/nostr/nipkeys_carry.coax";
 #import "Basic";
 
 TR_NAMES :: [4]string.["alice","keyco","enclave","holder"];

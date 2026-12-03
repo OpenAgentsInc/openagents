@@ -1,5 +1,5 @@
 #run_steps 250000000;
-#load "../../../coax/lib/bitcoin/addrindex.coax";
+#load "@coax/bitcoin/addrindex.coax";
 #import "Basic";
 main :: () {
   d: [1] LcDemo; lc_demo_minimal(d[..]); g := d[0].entries[0].hash;

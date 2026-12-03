@@ -24,7 +24,7 @@
 //
 // gw_plan_decide is the rule, pure, for tests; GwPlan runs it over GwCall.
 
-#load "../../coax/lib/gateway/rates.coax";
+#load "@coax/gateway/rates.coax";
 #load "../agent/journal-file.coax";
 
 GW_PLAN_MAX :: 3;

@@ -31,16 +31,16 @@ allows that one exception: the C host may link one TLS library.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [uri.coax](../../../coax/lib/net/uri.coax) (`#authority`) | `uri_parse(text)` | bounded absolute `https://`, `http://` and `wss://` URIs with DNS hosts |
+| [uri.coax](../../../vendor/coax/coax/lib/net/uri.coax) (`#authority`) | `uri_parse(text)` | bounded absolute `https://`, `http://` and `wss://` URIs with DNS hosts |
 | | `uri_dns(host)` | DNS name syntax: labels of 1 to 63 letters, digits and hyphens, at most 253 bytes |
-| [relay_uri.coax](../../../coax/lib/net/relay_uri.coax) (`#authority`) | `relay_uri(text)` | `ws://` or `wss://`: `tls`, host range, port, request target range |
-| [relay_conn_rules.coax](../../../coax/lib/net/relay_conn_rules.coax) (`#authority`) | `rc_scan(rd, bytes, msg)` | what the next server frame asks for |
+| [relay_uri.coax](../../../vendor/coax/coax/lib/net/relay_uri.coax) (`#authority`) | `relay_uri(text)` | `ws://` or `wss://`: `tls`, host range, port, request target range |
+| [relay_conn_rules.coax](../../../vendor/coax/coax/lib/net/relay_conn_rules.coax) (`#authority`) | `rc_scan(rd, bytes, msg)` | what the next server frame asks for |
 | | `rc_read(n)`, `rc_closed_stream(n, code)` | what a transport read result means |
 | | `rc_target(path, out)`, `rc_close_reply(code)`, `rc_wait(...)` | request target, close echo, time left |
-| [relay_conn.coax](../../../coax/lib/net/relay_conn.coax) | `relay_conn_open`, `_send`, `_poll`, `_ping`, `_close`, `_drop` | the connection: moves bytes through the foreign effects |
-| [socket-native.c](../../../coax/platform/socket-native.c) | `cxsock_*` | TCP: resolve, connect, read, write, close |
-| [tls-native.c](../../../coax/platform/tls-native.c) | `cxtls_*` | TLS: OpenSSL 3 on Linux, Network.framework on Apple |
-| [nip42.coax](../../../coax/lib/nostr/nip42.coax) (`#authority`) | `nip42_url(url, out)` | the canonical form of a relay URL, used by chapter 38 |
+| [relay_conn.coax](../../../vendor/coax/coax/lib/net/relay_conn.coax) | `relay_conn_open`, `_send`, `_poll`, `_ping`, `_close`, `_drop` | the connection: moves bytes through the foreign effects |
+| [socket-native.c](../../../vendor/coax/coax/platform/socket-native.c) | `cxsock_*` | TCP: resolve, connect, read, write, close |
+| [tls-native.c](../../../vendor/coax/coax/platform/tls-native.c) | `cxtls_*` | TLS: OpenSSL 3 on Linux, Network.framework on Apple |
+| [nip42.coax](../../../vendor/coax/coax/lib/nostr/nip42.coax) (`#authority`) | `nip42_url(url, out)` | the canonical form of a relay URL, used by chapter 38 |
 
 ## A relay URL is four decisions
 
@@ -130,7 +130,7 @@ Three things are not refused:
 
 A local test relay is reached as `ws://localhost:PORT`, not
 `ws://127.0.0.1:PORT`, because IP literals are refused. The relay fixture in
-`coax/tests/net/` binds 127.0.0.1 and checks that the `Host` header is
+`vendor/coax/coax/tests/net/` binds 127.0.0.1 and checks that the `Host` header is
 `localhost:PORT`.
 
 ## Normalizing a relay URL: NIP-42's rule
@@ -287,9 +287,9 @@ refuse, the meaning of every read code, and `rc_wait`.
 
 <!-- source: protocols/nostr/examples/relay-urls.coax example -->
 ```jai
-#load "../../../coax/lib/net/relay_uri.coax";
-#load "../../../coax/lib/net/relay_conn_rules.coax";
-#load "../../../coax/lib/nostr/nip42.coax";
+#load "@coax/net/relay_uri.coax";
+#load "@coax/net/relay_conn_rules.coax";
+#load "@coax/nostr/nip42.coax";
 #import "Basic";
 
 // The name of a nip42_url result.
@@ -503,7 +503,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/relay-urls.coax
+vendor/coax/coax/bin/coax run protocols/nostr/examples/relay-urls.coax
 ```
 
 The output matches the values worked out by hand: `Relay.Example`, port
@@ -724,7 +724,7 @@ PORTS :: [12] int.[443, 443, 443, 8443, 7777, 80, 443, 443, 443, 7777, 443, 443]
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/relay-urls.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/relay-urls.coax
 ```
 
 On 2026-11-01 `coax test` ran 94 checks, including the loaded files' own
@@ -743,10 +743,10 @@ ranges, refusals and the 2047- and 2048-byte limits. `relay_conn_rules.coax`
 checks text, fragments, pings, pongs, closes, every refusal and its close
 code, read results, waits, request targets and the -12 rule.
 
-The independent URI oracle `coax/tests/net/uri.py` compares `uri_parse` with
+The independent URI oracle `vendor/coax/coax/tests/net/uri.py` compares `uri_parse` with
 `urlsplit` on 463 cases (256 random valid URIs and every refused form) in
 checked and release builds, under a sanitizer and in Wasm; the evidence is
-`coax/tests/net/uri-evidence-2026-10-28.json`.
+`vendor/coax/coax/tests/net/uri-evidence-2026-10-28.json`.
 
 Mutation results from the records, not rerun today (the files are unchanged
 since):
@@ -763,7 +763,7 @@ since):
 
 ### Against local TLS endpoints
 
-`coax/tests/net/tls.sh` generates a one-run CA and leaf certificates with
+`vendor/coax/coax/tests/net/tls.sh` generates a one-run CA and leaf certificates with
 `openssl`, starts Python `ssl` endpoints on localhost, builds a driver from
 `tls_ws.coax` with `tls-native.c` under AddressSanitizer and
 UndefinedBehaviorSanitizer, and checks TLS 1.3 and 1.2 echoes, a leaf for
@@ -772,7 +772,7 @@ from an untrusted CA (-9), a server capped at TLS 1.1 (-11), `ws://` at a
 TLS port, an `https://` URL refused by `relay_uri`, the production build
 refusing the test CA, and a relay script behind TLS.
 
-On 2026-11-01 `coax/tests/net/tls.sh` ran on Linux 6.18.49 with GCC 15.2.0
+On 2026-11-01 `vendor/coax/coax/tests/net/tls.sh` ran on Linux 6.18.49 with GCC 15.2.0
 and OpenSSL 3.6.3 under ASan and UBSan, and printed
 `tls.sh: all local checks pass`. Its lines included
 `PASS connect wss://localhost:44631/: got -10, want -10` (the wrong-name
@@ -826,4 +826,4 @@ was rerun for this chapter.
 - [RFC 5891](https://www.rfc-editor.org/rfc/rfc5891): internationalized
   names and A-labels.
 - [NIP-01](../../../protocols/nostr/nips/official/01.md) and [NIP-42](../../../protocols/nostr/nips/official/42.md).
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

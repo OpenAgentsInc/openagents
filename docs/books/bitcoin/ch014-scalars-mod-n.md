@@ -32,7 +32,7 @@ in `n` and `ff` in `p`. Don't mix them up: a coordinate is reduced mod
 
 ## Where the code is
 
-[coax/lib/crypto/secp_scalar.coax](../../../coax/lib/crypto/secp_scalar.coax)
+[vendor/coax/coax/lib/crypto/secp_scalar.coax](../../../vendor/coax/coax/lib/crypto/secp_scalar.coax)
 has the scalars. A `ScScalar` is eight little-endian `u32` limbs
 (chapter 2).
 
@@ -158,8 +158,8 @@ and shows three refusals.
 
 <!-- source: protocols/bitcoin/examples/scalars.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/secp_scalar.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/secp_scalar.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -234,7 +234,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/scalars.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/scalars.coax
 ```
 
 The output matches the values worked out by hand: `2^256 - 1` reduces to
@@ -282,7 +282,7 @@ the output with [protocols/bitcoin/fixtures/scalars.out](../../../protocols/bitc
 
 ### An independent big-integer oracle
 
-[coax/tests/nostr/scalar.py](../../../coax/tests/nostr/scalar.py) compiles
+[vendor/coax/coax/tests/nostr/scalar.py](../../../vendor/coax/coax/tests/nostr/scalar.py) compiles
 the scalars to C and to wasm32 and compares them with Python's
 arbitrary-precision integers:
 
@@ -293,7 +293,7 @@ arbitrary-precision integers:
 - a planted lost carry in the high product, which the oracle detects.
 
 ```shell
-python3 coax/tests/nostr/scalar.py
+python3 vendor/coax/coax/tests/nostr/scalar.py
 ```
 
 ### Checks in Coax
@@ -353,8 +353,8 @@ EDGES :: [6] string.[
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/scalars.coax
-coax/bin/coax mutate coax/lib/crypto/secp_scalar.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/scalars.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/secp_scalar.coax
 ```
 
 `coax mutate` leaves zero survivors: 385 mutants in `secp_scalar.coax` with
@@ -384,4 +384,4 @@ random operations in about 30 seconds.
   which defines the key and `s` ranges and reduces `e` mod `n`.
 - Peter L. Montgomery, "Modular Multiplication Without Trial Division",
   Mathematics of Computation 44 (1985).
-- Notes: [coax/tests/nostr/SCALAR.md](../../../coax/tests/nostr/SCALAR.md).
+- Notes: [vendor/coax/coax/tests/nostr/SCALAR.md](../../../vendor/coax/coax/tests/nostr/SCALAR.md).

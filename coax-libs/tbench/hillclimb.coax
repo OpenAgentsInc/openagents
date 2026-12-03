@@ -10,7 +10,7 @@
 //     ATIF-v1.8 export into ~/.openagents/tbench/distill/ for Psionic W3.2 LoRA / W5 DiLoCo.
 //
 //   coax/bin/coax test coax-libs/tbench/hillclimb.coax --library
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 #load "../agent/redact-trajectory.coax";
 #load "wire.coax";
 

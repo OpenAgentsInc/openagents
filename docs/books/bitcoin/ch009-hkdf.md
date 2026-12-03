@@ -34,12 +34,12 @@ a published vector.
 
 ## Where the code is
 
-[coax/lib/crypto/hkdf.coax](../../../coax/lib/crypto/hkdf.coax) has
+[vendor/coax/coax/lib/crypto/hkdf.coax](../../../vendor/coax/coax/lib/crypto/hkdf.coax) has
 `hkdf_extract_checked` and `hkdf_expand_checked`, plus the preflight
 `hkdf_expand_request` and the block count `hkdf_blocks`. They return the
 SHA-256 status codes from chapter 4: `SHA_OK`, `SHA_BAD_INPUT`,
 `SHA_BAD_OUTPUT`, `SHA_ALIAS` and `SHA_LENGTH`.
-[coax/lib/crypto/hkdf-memory.coax](../../../coax/lib/crypto/hkdf-memory.coax)
+[vendor/coax/coax/lib/crypto/hkdf-memory.coax](../../../vendor/coax/coax/lib/crypto/hkdf-memory.coax)
 has the C-exported `hkdf_extract` and `hkdf_expand`, which compute the
 overlap fact from the views' addresses.
 
@@ -147,8 +147,8 @@ five refusals.
 
 <!-- source: protocols/bitcoin/examples/hkdf.coax example -->
 ```jai
-#load "../../../coax/lib/crypto/hkdf.coax";
-#load "../../../coax/lib/nostr/hex.coax";
+#load "@coax/crypto/hkdf.coax";
+#load "@coax/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -251,7 +251,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/bitcoin/examples/hkdf.coax
+vendor/coax/coax/bin/coax run protocols/bitcoin/examples/hkdf.coax
 ```
 
 The output matches the block count worked out by hand, the PRK and output
@@ -285,7 +285,7 @@ output unchanged: true
 The 42-byte output is `T(1)` followed by the first 10 bytes of `T(2)`, as
 the worked example says. The three NIP-44 keys equal the `chacha_key`,
 `chacha_nonce` and `hmac_key` of the first `get_message_keys` vector in
-[nip44.vectors.json](../../../coax/tests/vectors/upstream/nip44/nip44.vectors.json).
+[nip44.vectors.json](../../../vendor/coax/coax/tests/vectors/upstream/nip44/nip44.vectors.json).
 
 The five refusals are an 8,161-byte request, a 31-byte PRK, a 42-byte
 request into a 41-byte output, a 1,025-byte `info` and an output that
@@ -299,7 +299,7 @@ the output with [protocols/bitcoin/fixtures/hkdf.out](../../../protocols/bitcoin
 
 ### Published vectors
 
-- [coax/tests/nostr/hkdf_rfc.coax](../../../coax/tests/nostr/hkdf_rfc.coax)
+- [vendor/coax/coax/tests/nostr/hkdf_rfc.coax](../../../vendor/coax/coax/tests/nostr/hkdf_rfc.coax)
   checks RFC 5869 SHA-256 test cases 1–3: the PRK, the output, and that the
   bytes after the requested length are unchanged.
 - The example checks the NIP-44 v2 message keys against the official
@@ -307,14 +307,14 @@ the output with [protocols/bitcoin/fixtures/hkdf.out](../../../protocols/bitcoin
 
 ### A reference implementation
 
-[coax/tests/nostr/hmac_hkdf.py](../../../coax/tests/nostr/hmac_hkdf.py)
+[vendor/coax/coax/tests/nostr/hmac_hkdf.py](../../../vendor/coax/coax/tests/nostr/hmac_hkdf.py)
 compiles HKDF to C and to wasm32 and compares it with an HKDF built on
 Python's `hmac` module: RFC 5869 cases 1–3, random PRKs and `info` at
 twelve lengths from 0 to 8,160 bytes, and every refusal leaving the output
 unchanged:
 
 ```shell
-python3 coax/tests/nostr/hmac_hkdf.py
+python3 vendor/coax/coax/tests/nostr/hmac_hkdf.py
 ```
 
 ### Checks in Coax
@@ -355,8 +355,8 @@ python3 coax/tests/nostr/hmac_hkdf.py
 To run all the checks:
 
 ```shell
-coax/bin/coax test protocols/bitcoin/examples/hkdf.coax
-coax/bin/coax mutate coax/lib/crypto/hkdf.coax
+vendor/coax/coax/bin/coax test protocols/bitcoin/examples/hkdf.coax
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/crypto/hkdf.coax
 ```
 
 `coax mutate` leaves zero survivors: 882 mutants in `hkdf.coax` with the
@@ -381,6 +381,6 @@ on the example runs 61 checks.
 
 - [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869), sections 2.2, 2.3
   and appendix A, pinned in
-  [coax/tests/vectors/SOURCES.md](../../../coax/tests/vectors/SOURCES.md).
+  [vendor/coax/coax/tests/vectors/SOURCES.md](../../../vendor/coax/coax/tests/vectors/SOURCES.md).
 - [NIP-44](../../../protocols/nostr/nips/official/44.md), which derives its conversation key and
   message keys with HKDF.

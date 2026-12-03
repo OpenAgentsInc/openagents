@@ -18,7 +18,7 @@
 // builds a repository and exercises the rest.
 
 #load "text.coax";
-#load "../../coax/lib/sys/proc.coax";
+#load "@coax/sys/proc.coax";
 
 RP_GIT_MS :: 20000;            // one git command's time at most
 RP_FETCH_MS :: 600000;         // a fetch's

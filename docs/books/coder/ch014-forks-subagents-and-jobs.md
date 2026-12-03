@@ -388,4 +388,4 @@ python3 coder/tui/smoke.py        # fork carries the turns; a Claude Code fork r
   (`cd_detach`, `cd_cmd_stop`, `cd_report_job`, the fork in `tool_main`),
   `coder/tui/mcp.coax` (`cd_claude_tool_call`), `coder/tui/smoke.py`.
 - [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
-- [Harness notes from DeepSeek Harness](../../../psionic/docs/harness.md).
+- [Harness notes from DeepSeek Harness](../../../vendor/psionic/psionic/docs/harness.md).

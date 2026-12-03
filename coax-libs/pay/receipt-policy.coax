@@ -10,7 +10,7 @@
 //   coax/bin/coax test coax-libs/pay/receipt-policy.coax --library
 //   coax/bin/coax mutate coax-libs/pay/receipt-policy.coax --library --root-only
 #load "price-policy.coax";
-#load "../../coax/lib/json/json.coax";
+#load "@coax/json/json.coax";
 #authority;
 
 RC_SCHEMA :: "openagents.capability.receipt.v1";

@@ -5,7 +5,7 @@
 // --on boat:ID (coder/tui/remote.coax) share it.
 
 #load "boat.coax";
-#load "../../coax/lib/sys/fs.coax";
+#load "@coax/sys/fs.coax";
 #load "../agent/session/writer.coax";    // sw_civil and sw_digits for the day, cxproc_wall_us
 
 BT_KEY_FILE :: "/.openagents/boat/api-key";       // under $HOME, mode 0600

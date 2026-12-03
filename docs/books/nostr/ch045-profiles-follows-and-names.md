@@ -29,17 +29,17 @@ platforms, with the URL where each claim's proof is published.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [metadata.coax](../../../coax/lib/nostr/metadata.coax) | `nostr_metadata_parse`, `nostr_metadata_read` | Reads kind 0 `name`, `about` and `picture` (chapter 22) |
-| [nip05.coax](../../../coax/lib/nostr/nip05.coax) | `nip05_parse`, `nip05_url`, `nip05_from_metadata`, `nip05_check` | Splits an identifier, writes its URL, reads `nip05` from kind 0 content, checks a response |
-| [follows.coax](../../../coax/lib/nostr/follows.coax) | `nostr_follow` | Reads one tag of a kind 3 event as a follow |
+| [metadata.coax](../../../vendor/coax/coax/lib/nostr/metadata.coax) | `nostr_metadata_parse`, `nostr_metadata_read` | Reads kind 0 `name`, `about` and `picture` (chapter 22) |
+| [nip05.coax](../../../vendor/coax/coax/lib/nostr/nip05.coax) | `nip05_parse`, `nip05_url`, `nip05_from_metadata`, `nip05_check` | Splits an identifier, writes its URL, reads `nip05` from kind 0 content, checks a response |
+| [follows.coax](../../../vendor/coax/coax/lib/nostr/follows.coax) | `nostr_follow` | Reads one tag of a kind 3 event as a follow |
 | [store_core.coax](../../../protocols/nostr/relay/store_core.coax) | `ns_store_admit` | Stores verified events and replaces replaceable ones by chapter 22's rule |
-| [nip39.coax](../../../coax/lib/nostr/nip39.coax) | `n39_claims(e, out)` | Reads the `i` tags of a kind 10011 event as platform, identity and proof |
-| [nip39.coax](../../../coax/lib/nostr/nip39.coax) | `n39_proof_url(e, c, out)` | The URL where a claim's proof is published, for the six platforms NIP-39 defines |
-| [nip39.coax](../../../coax/lib/nostr/nip39.coax) | `n39_text(npub, out)`, `n39_proves(body, npub)` | The verification text, and whether a fetched proof holds the key's `npub` |
+| [nip39.coax](../../../vendor/coax/coax/lib/nostr/nip39.coax) | `n39_claims(e, out)` | Reads the `i` tags of a kind 10011 event as platform, identity and proof |
+| [nip39.coax](../../../vendor/coax/coax/lib/nostr/nip39.coax) | `n39_proof_url(e, c, out)` | The URL where a claim's proof is published, for the six platforms NIP-39 defines |
+| [nip39.coax](../../../vendor/coax/coax/lib/nostr/nip39.coax) | `n39_text(npub, out)`, `n39_proves(body, npub)` | The verification text, and whether a fetched proof holds the key's `npub` |
 
 `nip05.coax`, `follows.coax` and `nip39.coax` are new in this chapter. All
 three are `#authority` files. `nip39.coax` reads events through chapter
-63's tag readers in [nip34.coax](../../../coax/lib/nostr/nip34.coax).
+63's tag readers in [nip34.coax](../../../vendor/coax/coax/lib/nostr/nip34.coax).
 
 ### What is not built yet
 
@@ -224,7 +224,7 @@ client does three things:
 
 ### Reading the claims
 
-<!-- source: coax/lib/nostr/nip39.coax claims -->
+<!-- source: vendor/coax/coax/lib/nostr/nip39.coax claims -->
 ```jai
 // Whether raw is a platform name: at least one byte, each a-z, 0-9 or one
 // of . _ - /.
@@ -281,7 +281,7 @@ NIP-39 defines six claim types. Each says where the proof is:
 | `bluesky` | A handle | A post's record key | `https://bsky.app/profile/<identity>/post/<proof>` |
 | `discord` | A username | `<server>/<channel>/<message>` | `https://discord.com/channels/<proof>` |
 
-<!-- source: coax/lib/nostr/nip39.coax platforms -->
+<!-- source: vendor/coax/coax/lib/nostr/nip39.coax platforms -->
 ```jai
 // The platforms NIP-39 defines, and each proof's URL: before, then the
 // identity and between when the URL names the identity, then the proof.
@@ -302,7 +302,7 @@ letters, digits, `.`, `_` and `-`, with exactly the slashes that the
 platform's layout has, and no segment made of dots only. A GitHub identity
 of `alice/../bob`, or a tweet id of `1?ref=x`, gives no URL.
 
-<!-- source: coax/lib/nostr/nip39.coax url -->
+<!-- source: vendor/coax/coax/lib/nostr/nip39.coax url -->
 ```jai
 // Which of NIP-39's platforms raw names, or -1.
 n39_platform :: (raw:string)->int #effects(all) {
@@ -354,7 +354,7 @@ NIP-39's verification text is
 used other words, so "Clients verifying a claim SHOULD accept any proof
 published by `<identity>` that contains the user's npub".
 
-<!-- source: coax/lib/nostr/nip39.coax proof -->
+<!-- source: vendor/coax/coax/lib/nostr/nip39.coax proof -->
 ```jai
 // Whether npub has the shape of one: "npub1" and 58 more characters. The
 // Bech32 checksum is chapter 16's check, not made here.
@@ -414,10 +414,10 @@ the three lists to a store, and shows fifteen refusals.
 
 <!-- source: protocols/nostr/examples/profiles-follows.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/metadata.coax";
-#load "../../../coax/lib/nostr/follows.coax";
-#load "../../../coax/lib/nostr/nip05.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/metadata.coax";
+#load "@coax/nostr/follows.coax";
+#load "@coax/nostr/nip05.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "../relay/store_core.coax";
 #import "Basic";
 
@@ -568,7 +568,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/profiles-follows.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/profiles-follows.coax --run-steps 250000000
 ```
 
 Signing needs more compile-time steps than the default, as in chapter 25.
@@ -647,10 +647,10 @@ claim, and then shows the refusals.
 
 <!-- source: protocols/nostr/examples/external-identities.coax example -->
 ```jai
-#load "../../../coax/lib/nostr/nip34-event.coax";
-#load "../../../coax/lib/nostr/nip39.coax";
-#load "../../../coax/lib/nostr/nip19-core.coax";
-#load "../../../coax/lib/nostr/event_sign.coax";
+#load "@coax/nostr/nip34-event.coax";
+#load "@coax/nostr/nip39.coax";
+#load "@coax/nostr/nip19-core.coax";
+#load "@coax/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nip39.coax's 6.
@@ -774,7 +774,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run protocols/nostr/examples/external-identities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax run protocols/nostr/examples/external-identities.coax --run-steps 250000000
 ```
 
 The output matches the hand values:
@@ -962,7 +962,7 @@ same_hex :: (bytes: [32] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test protocols/nostr/examples/checks/profiles-follows.coax --run-steps 250000000
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/profiles-follows.coax --run-steps 250000000
 ```
 
 `coax test` runs 419 checks, including the loaded files' own checks, in
@@ -970,13 +970,13 @@ about 55 seconds.
 
 ### The libraries' own checks
 
-[nip05.coax](../../../coax/lib/nostr/nip05.coax) checks each refusal of the
+[nip05.coax](../../../vendor/coax/coax/lib/nostr/nip05.coax) checks each refusal of the
 identifier (excluded characters next to each allowed range, the 64-byte and
 253-byte bounds), the URL's exact length, the status boundaries (200, 201,
 204, 299, 300, 399, 400), duplicates written with escapes, uppercase, short
 and `npub` keys, a one-bit difference in the first and last key byte, and
 the 65,536-byte body bound.
-[follows.coax](../../../coax/lib/nostr/follows.coax) checks NIP-02's example
+[follows.coax](../../../vendor/coax/coax/lib/nostr/follows.coax) checks NIP-02's example
 list (its abbreviated keys padded to 64 digits), wrong kinds, forged spans,
 each `nostr_tag` refusal and the petname characters.
 
@@ -1081,7 +1081,7 @@ PY_TEXT :: "Verifying that I control the following Nostr public key: npub1lycg5q
 }
 ```
 
-[nip39.coax](../../../coax/lib/nostr/nip39.coax) has `#test` checks written
+[nip39.coax](../../../vendor/coax/coax/lib/nostr/nip39.coax) has `#test` checks written
 with its code: NIP-39's example, the first colon, extra values, an empty
 list, every refusal of a claim, the bytes just outside each allowed range
 of a platform name, the six URLs, claims that give no URL, the
@@ -1089,9 +1089,9 @@ slashes and dots of a URL part, a Mastodon identity's `@`, and proofs with
 the `npub` first, last, cut short by one character and absent.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip39.coax
-coax/bin/coax test protocols/nostr/examples/checks/external-identities.coax --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nip39.coax --root-only
+vendor/coax/coax/bin/coax test vendor/coax/coax/lib/nostr/nip39.coax
+vendor/coax/coax/bin/coax test protocols/nostr/examples/checks/external-identities.coax --run-steps 250000000
+vendor/coax/coax/bin/coax mutate vendor/coax/coax/lib/nostr/nip39.coax --root-only
 ```
 
 On 2026-11-12, `coax test` passed all 51 checks of `nip39.coax` and all
@@ -1134,4 +1134,4 @@ root-only) mutation run and no Wasm or iOS run of the file was made.
 - [NIP-05](../../../protocols/nostr/nips/official/05.md), DNS-based identifiers.
 - [NIP-24](../../../protocols/nostr/nips/official/24.md), the extra kind 0 fields (not read yet).
 - [NIP-39](../../../protocols/nostr/nips/official/39.md), external identities.
-- The Coax Nostr plan: [coax/nostr.md](../../../coax/nostr.md).
+- The Coax Nostr plan: [vendor/coax/coax/nostr.md](../../../vendor/coax/coax/nostr.md).

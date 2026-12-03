@@ -105,14 +105,14 @@ Pure-Coax policy, introspection, capability-authoring, and desktop page checks
 run directly without a window server:
 
 ```sh
-coax/bin/coax test coax-libs/agent/desktop/introspect.coax --library
-coax/bin/coax test coax-libs/agent/desktop/capability-author.coax --library
-coax/bin/coax test coax-libs/agent/desktop/full-auto.coax --library
-coax/bin/coax test coax-libs/agent/desktop/operator-vault.coax --library
-coax/bin/coax test coax-libs/agent/environment/phone-agent-policy.coax --library
-coax/bin/coax test apps/openagents-desktop/page/checks/introspect-checks.coax --library
-coax/bin/coax test apps/openagents-desktop/page/checks/agents-checks.coax --library
-coax/bin/coax test coax-libs/agent/workers/claudeworker.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/desktop/introspect.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/desktop/capability-author.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/desktop/full-auto.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/desktop/operator-vault.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/environment/phone-agent-policy.coax --library
+vendor/coax/coax/bin/coax test apps/openagents-desktop/page/checks/introspect-checks.coax --library
+vendor/coax/coax/bin/coax test apps/openagents-desktop/page/checks/agents-checks.coax --library
+vendor/coax/coax/bin/coax test coax-libs/agent/workers/claudeworker.coax --library
 ```
 
 ## Still open
