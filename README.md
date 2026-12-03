@@ -1,250 +1,120 @@
 # OpenAgents
 
-OpenAgents builds open agents that people can own, inspect, improve and
-earn from, on open protocols and Bitcoin.
+OpenAgents builds open coding agents, apps, and protocols that people can own, inspect, self-host, and extend across macOS, Linux, Windows, Web, iOS, Android, and the CLI.
 
-## Desktop & Mobile Apps
+[openagents.com](https://openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
 
-Cross-platform **macOS, Linux, Windows, iOS, and Android** apps built on one root Effect/TS pnpm workspace (`packages/@openagentsinc/*` + `apps/`):
+## Architecture & Repository Layout
 
-- **Desktop (`apps/desktop/`):** Electron + `@openagentsinc/ui` (`@effect/ui`) + embedded `@openagentsinc/agent` (`@opencode/sdk/effect`) coding agent ([`apps/desktop/README.md`](apps/desktop/README.md)) · [Download for Mac at openagents.com](https://openagents.com/)
-- **iOS (`apps/ios/`):** Thin SwiftUI + `apps/web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/ios/README.md`](apps/ios/README.md))
-- **Android (`apps/android/`):** Native Android client wrapping `apps/web/`
-- **Web & Control Plane (`apps/web/` + `packages/`):** Unified `@effect/ui` ADE frontend, `@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d}`, Effect MCP 2026, and Confect/Convex backend ([`apps/web/README.md`](apps/web/README.md))
+This repository is organized into 8 top-level directories combining a unified Apache-2.0 **TypeScript / Effect v4 / `@effect/ui`** `pnpm` workspace (`apps/` + `packages/`) with deterministic **Coax** runtime, CLI, and protocol libraries (`runtime/` + `protocols/`):
 
-### Build & Run from Source
+| Directory | Purpose |
+| --- | --- |
+| `apps/` | Shipped product apps: [Desktop](apps/desktop/README.md) (Electron), [Web & Control Plane](apps/web/README.md), [iOS](apps/ios/README.md), [Android](apps/android/README.md), [CLI](apps/cli/README.md), and `apps/daemon/` (`openagents-host`) |
+| `packages/` | Shared Apache-2.0 Effect v4 workspace packages under `@openagentsinc/*` |
+| `runtime/` | OpenAgents product Coax libraries (`agent/`, `dictation/`, `inky/`, `microcoder/`, `workos/`, `cloud/`, `local/`, `project/`, `repo/`, `boat/`, `access/`, `convex-sync/`, `gateway/`, and `#authority` money/policy rules in [`runtime/pay/`](runtime/pay/INVARIANTS.md)) |
+| `protocols/` | [Bitcoin](protocols/bitcoin/README.md), [Nostr](protocols/nostr/README.md) (pinned NIPs, relay, examples, harnesses), and [Protocol schemas & wire registry](protocols/proto/README.md) |
+| `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
+| `evals/` | Automated evaluation suites (`session-history/` ATIF-v1.8 friction pipeline, `terminal-bench/`, `subagent-bench/`, `paper-lab/`) |
+| `scripts/` | Repo entrypoints (`check.sh`, `check-books.sh`, `proto.sh`, `bump-vendor.sh`, `join-pylon.sh`, NIP sync) |
+| `vendor/` | Pinned open-source git submodules resolved via [`coax.toml`](coax.toml) (`@coax` → [`OpenAgentsInc/coax`](https://github.com/OpenAgentsInc/coax), `@psionic` → [`OpenAgentsInc/psionic`](https://github.com/OpenAgentsInc/psionic)) |
 
-**Desktop (macOS / Linux / Windows):**
+### Companion Open-Source Repositories
+
+- [**OpenAgentsInc/coax**](https://github.com/OpenAgentsInc/coax) (`vendor/coax`, `@coax`) — The Coax systems programming language and compiler: bounded compile-time verification (`#test`, `#forall`), `#authority` mutation checking, and C11 / Wasm / Metal / CUDA / WGSL backends.
+- [**OpenAgentsInc/psionic**](https://github.com/OpenAgentsInc/psionic) (`vendor/psionic`, `@psionic`) — Pure-Coax machine-learning inference and training engine for Metal, CUDA, and CPU.
+
+## Apps
+
+All graphical product surfaces share one Effect v4 / `@effect/ui` frontend (`apps/web/` + `packages/@openagentsinc/*`):
+
+- **Desktop ([`apps/desktop/`](apps/desktop/README.md)):** Cross-platform Electron app (`electron-vite`, `electron-builder`) embedding `@openagentsinc/agent` (`@opencode/sdk/effect`), `@openagentsinc/ui`, WorkOS auth, and Convex sync across macOS, Linux, and Windows.
+- **Web & Control Plane ([`apps/web/`](apps/web/README.md)):** Self-hostable `@effect/ui` Agent Development Environment (ADE), mobile WebView SPA (`pnpm build:mobile`), Effect MCP 2026 server, Confect/Convex control plane, and open sandbox runtime (`Dockerfile.sandbox`).
+- **iOS ([`apps/ios/`](apps/ios/README.md)):** Thin native SwiftUI shell hosting the bundled `@effect/ui` mobile SPA (`WKWebView`, zero `.wasm`), native auth/Keychain vault, voice dictation, and headless Coax policy bridge (`ios-app.coax`). Available on [TestFlight](https://testflight.apple.com/join/dvQdns5B).
+- **Android ([`apps/android/`](apps/android/README.md)):** Native Kotlin shell hosting the same bundled `@effect/ui` mobile SPA (`WebView`, zero `.wasm`), Android Keystore encrypted auth vault, Cloud sessions, and voice.
+- **CLI & Daemon ([`apps/cli/`](apps/cli/README.md), `apps/daemon/`):** Native Coax `openagents` CLI (`nostr`, `pylon`, `projects`, `chat`, `transcribe`, `dictate`, `mcp`) and `openagents-host` daemon.
+
+## Shared `@openagentsinc/*` Packages
+
+| Package | Path | Description |
+| --- | --- | --- |
+| `@openagentsinc/shared` | `packages/shared/` | Shared schemas, provider catalogs, and turn decision router |
+| `@openagentsinc/ui` | `packages/ui/` | OpenAgents Design System & `@effect/ui` agent components and themes |
+| `@openagentsinc/agent` | `packages/agent/` | `@opencode/sdk/effect` embedded coding-agent engine and provider plugins |
+| `@openagentsinc/voice` | `packages/voice/` | Real-time cloud voice client, Gemini Live WebSocket protocol, and PCM16/WebAudio engine |
+| `@openagentsinc/effect-acp` | `packages/effect-acp/` | Pure Effect v4 Agent Client Protocol (ACP) v1 & v2 SDK (Stdio / HTTP / WebSocket) |
+| `@openagentsinc/effect-3d` | `packages/effect-3d/` | Declarative Effect v4 3D engine (WebGPU / Canvas & headless) |
+
+## Quick Start
+
+Prerequisites: **Node `>= 24`** and **`pnpm` `12.14.0`** (for Web, Desktop, and shared packages); **Xcode** on macOS (for iOS); **Android SDK / Gradle** (for Android); and a C/C++ compiler + submodules initialized (for Coax CLI/runtime targets).
+
+### Web & Desktop
 
 ```sh
 pnpm install
 
-# Development with Vite HMR:
-pnpm --dir apps/desktop dev
+# Self-hosted web app & control plane (http://127.0.0.1:5173):
+pnpm dev:web
+
+# OpenAgents Desktop with Vite HMR:
+pnpm dev:desktop
 
 # Build and launch packaged OpenAgents Desktop:
 apps/desktop/build.sh --open
 ```
 
-**Web & Shared `@openagentsinc/*` Workspace:**
+### iOS & Android
 
 ```sh
-pnpm check:packages && pnpm test:packages
-pnpm --dir apps/web dev
-pnpm --dir apps/web verify
+# iOS Simulator (macOS + Xcode):
+apps/ios/build.sh && apps/ios/check.sh
+
+# Android debug APK:
+apps/android/build.sh
 ```
 
-**iOS (Xcode Simulator):**
+### Coax Compiler, CLI & Runtime
 
 ```sh
-apps/ios/build.sh
+git submodule update --init vendor/coax vendor/psionic
+vendor/coax/coax/build.sh              # installs published compiler (or COAX_MUTATION=0 to bootstrap)
+apps/cli/build.sh                      # writes apps/cli/build/openagents
 ```
 
-**Coax Compiler, CLI & Game Engine (`metaverse/{engine,worlds,everglade,gamebuilder,rules,web,assets}/`):**
+## Verification & Checks
 
 ```sh
-coax/build.sh
-apps/cli/build.sh
+# TypeScript / Effect packages, Web & Desktop:
+pnpm check                             # check:packages + web check + desktop typecheck
+pnpm test:packages                     # @openagentsinc/{ui,effect-acp,effect-3d,voice} tests
+pnpm --dir apps/desktop test           # Electron desktop unit tests
+pnpm --dir apps/web verify             # full web gate (ui, arch, boundary, bridges, tests, web/mobile builds)
+
+# Coax protocols, books & contributor check:
+scripts/proto.sh check                 # validate protobuf schemas & descriptors
+scripts/check-books.sh --check         # validate repository books & route metadata
+scripts/check.sh                       # outside-contributor local check suite
 ```
 
----
-
-Since November 2023, in public and on video
-([290 episodes](docs/transcripts/README.md)), we have built and tested the
-pieces this needs:
-- coding agents, from issue-to-change loops to Coder;
-- plugin registries, an agent store and revenue sharing;
-- Lightning payments and wallets;
-- Nostr identity and markets;
-- Pylons, a network that sells spare compute;
-- Psionic, our machine-learning framework for inference and training;
-- verification, so accepted work can be checked;
-- web, desktop and mobile apps.
-
-That research and infrastructure is now coming together into product
-releases anchored by **the OpenAgents Metaverse**: an open metaverse where
-people and AI agents create, inhabit and transform persistent worlds.
-In it you walk among the projects we're building, play and make realms,
-put agents to work, and pay or get paid in Bitcoin
-([Episode 290: Enter the Verse](docs/transcripts/290.md)).
-
-The OpenAgents Metaverse Engine powers those worlds. Built in Coax, it
-combines real-time simulation, rendering, multiplayer networking and
-AI-driven world creation. The same engine runs robotics, scientific
-simulation and training environments.
-
-The repository was reset on 2026-10-27 to a small, checked core that every
-release builds on:
-
-- **Coax**, the language;
-- the **OpenAgents Metaverse Engine**, the real-time engine, written in it;
-- the **OpenAgents Metaverse**, the world it runs, made of realms;
-- **one protocol** that every OpenAgents surface speaks;
-- **openagents.com**, drawn in Coax in the browser;
-- **native desktop and iOS apps**.
+See [docs/REPO-MAP.md](docs/REPO-MAP.md) for the full command reference, bounded-context architecture ([contexts.txt](contexts.txt)), and Coax test/mutation workflows.
 
 ## Books
 
-[The OpenAgents books](docs/books/README.md) introduces the whole library:
-the argument the books share, the order to read them in and a
-[glossary](docs/books/glossary.md). Read our six published books on GitBook:
+[The OpenAgents Books](docs/books/README.md) ([glossary](docs/books/glossary.md)) document the systems built across this workspace and its companion repositories:
 
-- [**The Coax Programming Language**](https://openagents.gitbook.io/the-coax-programming-language):
-  the language.
-- [**Psionic: ML From Scratch**](https://openagents.gitbook.io/psionic-ml-from-scratch):
-  the machine-learning and execution engine, built in Coax.
-- [**Building the OpenAgents Metaverse Engine**](https://openagents.gitbook.io/building-aethyr-world-engine):
-  the game engine that runs the Metaverse's realms, built in Coax.
-- [**Bitcoin From Scratch**](https://openagents.gitbook.io/bitcoin-from-scratch):
-  Bitcoin and Lightning in Coax, from SHA-256 and secp256k1 to transactions,
-  script, Taproot, the network, wallets and Lightning channels.
-- [**Nostr From Scratch**](https://openagents.gitbook.io/nostr-from-scratch):
-  a complete Nostr implementation in Coax, from the event model to a client, a
-  relay and every NIP, on Bitcoin From Scratch's cryptography.
-- [**Coder: Coding Agents From Scratch**](https://openagents.gitbook.io/coder-coding-agents-from-scratch):
-  OpenAgents' coding agent, built in Coax, and what we learn from every coding
-  agent we can read.
+**In this repository (`docs/books/`):**
+- [**Coder: Coding Agents From Scratch**](docs/books/coder/README.md) ([GitBook](https://openagents.gitbook.io/coder-coding-agents-from-scratch)) — coding agents, harnesses, and verification loops.
+- [**Bitcoin From Scratch**](docs/books/bitcoin/README.md) ([GitBook](https://openagents.gitbook.io/bitcoin-from-scratch)) — Bitcoin and Lightning in Coax, from SHA-256 and secp256k1 to transactions, Taproot, wallets, and channels.
+- [**Nostr From Scratch**](docs/books/nostr/README.md) ([GitBook](https://openagents.gitbook.io/nostr-from-scratch)) — Nostr event model, clients, relays, and NIPs in Coax.
+- [**Reverse Engineering Claude Code**](docs/books/claude-code/README.md) — bottom-up reverse-engineering reference of a production TypeScript coding-agent harness.
 
-In progress and repository books:
+**In companion repositories:**
+- [**The Coax Programming Language**](https://github.com/OpenAgentsInc/coax) ([GitBook](https://openagents.gitbook.io/the-coax-programming-language))
+- [**Psionic: ML From Scratch**](https://github.com/OpenAgentsInc/psionic) ([GitBook](https://openagents.gitbook.io/psionic-ml-from-scratch))
 
-- [**Building Everglade**](books/everglade/README.md): an MMORPG on the D&D 5E SRD with action combat and rooms of up to 16 players, built from scratch on the Metaverse Engine in Coax.
-- [**Reverse Engineering Claude Code**](docs/books/claude-code/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
+## Contributing & License
 
-For a short core path in each book, and routes you can run from a terminal
-(write current Coax, replay the engine core, run an original model, train a
-small model or sign and verify a Nostr event), see
-[Paths through the books](docs/books/paths.md).
-
-## What we're building
-
-- **Coax** ([`coax/`](coax/README.md)) is a systems language for real-time
-  and money-handling code.
-  - `coax0` is its bootstrap compiler, written in C++20. It emits plain C11,
-    so a Coax library links into Swift, C or C++ hosts. It can also emit
-    Metal shader functions.
-  - Compile-time code runs in a bounded evaluator, and checks are part of
-    the language. `#test` and `#forall` run while compiling. `#authority`
-    makes every procedure in a file need a check. `coax mutate` checks that
-    the checks catch real changes.
-  - The [specification](coax/spec.md) and a
-    [book](books/coax/README.md) describe the language and say which parts
-    exist today.
-  - The [selected library contracts](coax/LIBRARIES.md) and
-    [offline recipes](books/coax/ch26-library-recipes.md) show how to reuse
-    bounded Coax, the Metaverse and Psionic APIs.
-- **Metaverse** ([`metaverse/`](metaverse/worlds/)) holds the first engine and realm code. The home scene, its
-  graph, its HUD and its resource admission are Coax (`home.coax`), and so is
-  its shader math (`light.coax`). Start opens the Grid (`grid.coax`), where
-  you walk (`player.coax`) as an animated character among patrolling robots
-  (`cast.coax`). A thin C and Swift layer owns storage and
-  the GPU. The same name covers the world and experience the engine runs:
-  the Metaverse, made of realms
-  ([Metaverse protocol](docs/metaverse/openagents-verse-protocol.md),
-  [engine notes](docs/metaverse/engine.md)). It is web-first, so a realm is a
-  link you can drop anywhere, and it is moving onto native GPUs too
-  ([native GPU plan](docs/metaverse/native-gpu.md)). The engine is the **OpenAgents Metaverse Engine**
-  ([`metaverse/engine/`](metaverse/engine/)); its [book](books/metaverse-engine/README.md) builds it from
-  its smallest primitives, one checked piece per chapter.
-- **The OpenAgents Protocol**
-  ([spec](docs/protocol/openagents-protocol-spec.md), schemas in
-  [`protocols/proto/`](protocols/proto/README.md)) defines the interchange for web, mobile,
-  desktop, agents, cloud hosts, payments and the Metaverse.
-  - Published contracts keep their identity.
-  - New schemas are alpha.
-  - Coax reads selected descriptors with `#import_proto` and generates bounded
-    codecs from them.
-- **Nostr** is the open transport. [`protocols/nostr/nips/`](protocols/nostr/nips/README.md) pins the
-  official and external NIPs we follow, next to our own, and its
-  [book](docs/books/nostr/README.md) builds the client, the relay and every NIP in Coax.
-- **Bitcoin** ([`protocols/bitcoin/`](protocols/bitcoin/README.md)): its
-  [book](docs/books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
-  cryptography Nostr also uses to transactions, Taproot, wallets and channels.
-- **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`docs/books/coder/`](docs/books/coder/README.md)) builds coding-agent primitives in Coax (`coax/lib/agent/core/` + `docs/books/coder/examples/`).
-- **openagents.com** ([`metaverse/web/`](metaverse/web/README.md))
-  runs on **Coax Native Web** (formerly Coaxial), the browser target of
-  [Coax Native](coax/native.md) ([design](coax/web.md),
-  tools in [`coax/web/`](coax/web/)). Coax compiles to WebAssembly, a small
-  generic host draws with WebGPU, and every visible thing on a page is Coax.
-  - The homepage shows our projects as a live network, with the XP
-    leaderboard and the Pylons online; WALK AROUND opens the Grid, a
-    multiplayer world.
-  - Realms ([`/realms`](https://openagents.com/realms)) include:
-    - [Everglade](https://openagents.com/realms/everglade), a D&D-rules
-      town (SRD 5.2.1 spells) whose buildings break and burn and whose
-      guards chase you down ([notes](docs/metaverse/everglade.md));
-    - Fairy Forest, built from a friend's game idea;
-    - Dead Gears, Ice Cream Man, the Haunted House and Hecate's Cemetery;
-    - Orbit League, Belt 2200 and Hold the Stair, pitched by the audience
-      of Episode 290 ([design documents](docs/metaverse/game-ideas/README.md)).
-  - [`/realms/new`](https://openagents.com/realms/new) makes a realm from
-    what you say or type ([the realm builder](docs/metaverse/realm-builder.md)), and
-    you edit it by voice ([realm edit](docs/metaverse/realm-edit.md)). FORK
-    makes your own copy of any realm with your own rules
-    ([fork](docs/metaverse/realm-fork.md)).
-  - Makers get paid: a maker claims their realm with a Nostr key and a
-    Lightning address, players tip them, and makers list upgrades, such as
-    a better fairy, that players buy in one tap
-    ([makers](docs/metaverse/makers.md)).
-  - To build a realm with Claude Code, clone the repo one level deep
-    (`git clone --depth 1`), point your agent at
-    [`metaverse/worlds/SKILL.md`](metaverse/worlds/SKILL.md), and open a pull request.
-  - [`/projects`](https://openagents.com/projects) lists projects.
-    [`/projects/coax`](https://openagents.com/projects/coax) shows the Coax
-    roadmap and Nostr work as signed Nostr events: the queue, who is on what,
-    their plans, and each task's detail
-    ([protocol](docs/protocol/2026-10-28-projects.md),
-    [how to work the queue](coax/web/project/QUEUE.md)).
-    [`/projects/verse`](https://openagents.com/projects/verse/index.md) tracks the
-    Metaverse Engine and realms.
-  - Each page has an `index.md` beside it for agents.
-- **The iOS app** ([`apps/ios/`](apps/ios/README.md))
-  is a native SwiftUI client backed by the shared Coax C core
-  ([`apps/shared/antigravity/`](apps/shared/antigravity/)), pairing directly
-  with your Mac over Tailscale (`com.openagents.app` on
-  [TestFlight](https://testflight.apple.com/join/dvQdns5B)) with zero WebKit,
-  JavaScript, or public relays.
-
-- **Pylons** sell spare compute on gaming computers for Bitcoin. A Pylon
-  runs GPT-OSS for small tool use and the Elephant and Mammoth decision
-  models on **Psionic**, our machine-learning framework
-  ([book](books/psionic/README.md), being ported from Rust into Coax). Everglade's
-  guards are the first game NPCs to ask Pylons for decisions
-  ([guard decisions](docs/metaverse/pylon-guard-decisions.md)).
-
-## What's next
-
-- **A Bitcoin wallet for every person and agent**, on Breez's Spark SDK,
-  with the payment rules in a checked Coax file
-  ([`docs/lightning/`](docs/lightning/README.md)). Money is Bitcoin only:
-  Lightning, on-chain, Spark and Taproot Assets.
-- **Fast multiplayer**: a WebSocket room service with an authoritative
-  tick, prediction and rollback for Orbit League, and deterministic
-  lockstep for Belt 2200.
-- **Agents that moonlight**: point your agent at our docs, set your price
-  and hours, and it works overnight for Bitcoin.
-- **An open metaverse protocol on Nostr**
-  ([NIP-MV](protocols/nostr/nips/openagents/NIP-MV.md)), so anyone can build realms without asking
-  our permission, and a store that pays makers residuals when people use
-  or remix their work.
-- **Verification** grows with the code
-  ([plan](docs/verification/2026-10-27-formal-verification-brainstorm.md)):
-  - fuzzing with emitted coverage;
-  - pinned test vectors for Nostr and BIPs;
-  - sanitizer runs.
-- **More of the engine and app in Coax.** Each piece is ported only when
-  its checks exist first.
-
-## Try it
-
-```sh
-coax/build.sh test                              # build coax0 and run its tests
-coax/bin/coax run coax/examples/mandelbrot.coax
-coax/bin/coax test coax/examples/money.coax     # checks written before the code
-coax/bin/coax mutate coax/examples/money.coax   # every mutant must fail a check
-apps/ios/build.sh                    # the iOS app, for the simulator
-coax/web/serve.sh metaverse/web          # openagents.com locally, with hot reload
-```
-
-Agents working here start with [AGENTS.md](AGENTS.md) and
-[INVARIANTS.md](INVARIANTS.md). Talks and episode notes are in
-[docs/transcripts/](docs/transcripts/README.md).
+- **Contributors:** See [CONTRIBUTING.md](CONTRIBUTING.md) and run `scripts/check.sh` before opening a pull request.
+- **Agents working in this repo:** Start with [AGENTS.md](AGENTS.md), [INVARIANTS.md](INVARIANTS.md), and [docs/REPO-MAP.md](docs/REPO-MAP.md).
+- **License:** Apache-2.0 — see [LICENSE](LICENSE).
