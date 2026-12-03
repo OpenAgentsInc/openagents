@@ -25,8 +25,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
 
     let auth: AppAuth
     let account: AppAccount
-    let syncClient: ConvexSyncClient
-    private let syncCache: LocalSyncCache
 
     @Published var isLoggedIn: Bool = false
     @Published var email: String = ""
@@ -34,8 +32,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
     @Published var creditMsat: Int64?
     @Published var promoMicros: Int64 = 0
     @Published var promoExpiresAt: String = ""
-    @Published var referralStats: CloudReferralStats?
-    @Published var isConvexSyncConnected: Bool = false
     @Published var workosEnabled: Bool = false
     @Published var workosClientID: String = ""
     @Published var githubConnected: Bool = false
@@ -53,24 +49,13 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
 
     private var webAuthSession: ASWebAuthenticationSession?
 
-    init(auth: AppAuth? = nil, syncCache: LocalSyncCache = .shared) {
+    init(auth: AppAuth? = nil) {
         let resolvedAuth = auth ?? Self.defaultAuth()
         self.auth = resolvedAuth
         self.account = AppAccount(auth: resolvedAuth)
-        self.syncClient = ConvexSyncClient(auth: resolvedAuth)
-        self.syncCache = syncCache
         super.init()
         self.isLoggedIn = resolvedAuth.loggedIn
         self.accountID = resolvedAuth.tokens?.account ?? ""
-        if self.isLoggedIn, !self.accountID.isEmpty,
-           let cached = syncCache.load(accountId: self.accountID) {
-            if cached.usageSnapshot.creditMsat > 0 {
-                self.creditMsat = cached.usageSnapshot.creditMsat
-            }
-            self.promoMicros = cached.usageSnapshot.promoMicros
-            self.promoExpiresAt = cached.usageSnapshot.promoExpiresAt
-            self.referralStats = cached.referralStats
-        }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "OADemoPreview") {
             enableDebugDemoSignedIn()
@@ -78,7 +63,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         #endif
         self.account.changed = { [weak self] in
             guard let self else { return }
-            let prevAccountID = self.accountID
             let nowLoggedIn = self.auth.loggedIn
             self.isLoggedIn = nowLoggedIn
             self.accountID = self.auth.tokens?.account ?? ""
@@ -87,44 +71,14 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
                 self.creditMsat = nil
                 self.promoMicros = 0
                 self.promoExpiresAt = ""
-                self.referralStats = nil
-                self.isConvexSyncConnected = false
                 self.githubConnected = false
                 self.githubLogin = ""
                 self.organizations = []
                 self.activeOrgID = ""
                 self.pendingOrgs = []
-                // Wipe synced non-secret account cache; never touch Spark Wallet Keychain.
-                if !prevAccountID.isEmpty { self.syncCache.wipe(accountId: prevAccountID) }
-                self.syncCache.wipeAll()
-                Task { await self.syncClient.disconnect(clearAuth: true) }
             }
             self.onAuthChanged?(nowLoggedIn)
         }
-    }
-
-    func applyConvexAccountMe(_ doc: ConvexAccountMeDoc) {
-        if !doc.accountId.isEmpty {
-            accountID = doc.accountId
-        }
-        if let resolvedEmail = doc.email ?? doc.profile?.email, !resolvedEmail.isEmpty {
-            email = resolvedEmail
-        }
-        if let resolvedOrg = doc.orgId ?? doc.profile?.workosOrgId, !resolvedOrg.isEmpty {
-            activeOrgID = resolvedOrg
-        }
-    }
-
-    func applyConvexBalance(_ doc: ConvexAccountBalanceDoc?) {
-        guard let doc else { return }
-        let fields = doc.toBalanceFields()
-        creditMsat = fields.creditMsat
-        promoMicros = fields.promoMicros
-        promoExpiresAt = fields.promoExpiresAt
-    }
-
-    func applyConvexReferralStats(_ doc: ConvexReferralStatsDoc?) {
-        referralStats = doc?.toCloudReferralStats()
     }
 
     var sidebarLabel: String {
@@ -471,12 +425,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         errorMessage = nil
         statusMessage = nil
         defer { isBusy = false }
-        let prevAccountID = accountID
-        await syncClient.disconnect(clearAuth: true)
-        if !prevAccountID.isEmpty {
-            syncCache.wipe(accountId: prevAccountID)
-        }
-        syncCache.wipeAll()
         await account.logout()
         isLoggedIn = false
         email = ""
@@ -484,8 +432,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         creditMsat = nil
         promoMicros = 0
         promoExpiresAt = ""
-        referralStats = nil
-        isConvexSyncConnected = false
         githubConnected = false
         githubLogin = ""
         organizations = []

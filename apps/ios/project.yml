@@ -3,10 +3,6 @@ options:
   bundleIdPrefix: com.openagents
   deploymentTarget:
     iOS: "18.0"
-packages:
-  ConvexMobile:
-    url: https://github.com/convex/convex-swift
-    revision: 1c69cdd9723ffb5857f48aa360d079ed09d614fd
 settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
@@ -36,9 +32,6 @@ targets:
         type: folder
         buildPhase: resources
       - OpenAgents/Assets.xcassets
-    dependencies:
-      - package: ConvexMobile
-        product: ConvexMobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(OA_IOS_BUNDLE_ID)"

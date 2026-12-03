@@ -21,7 +21,6 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
     private weak var webView: WKWebView?
     private let account: MobileAccountController
-    private let cloudChat: MobileCloudChat
     private let shell: MobileShellState
     let sessionBridge: MobileCloudSessionBridge
     private var eventSeq: Int = 0
@@ -38,12 +37,10 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
     init(
         account: MobileAccountController,
-        cloudChat: MobileCloudChat,
         shell: MobileShellState,
         sessionBridge: MobileCloudSessionBridge? = nil
     ) {
         self.account = account
-        self.cloudChat = cloudChat
         self.shell = shell
         self.sessionBridge = sessionBridge ?? MobileCloudSessionBridge(account: account)
         super.init()
@@ -141,7 +138,6 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         }
         activeSseTasks.removeAll()
         sessionBridge.cancelOnTeardown()
-        cloudChat.cancelBareStreamOnTeardown()
         voice.stopLiveVoice()
         voice.stop()
     }

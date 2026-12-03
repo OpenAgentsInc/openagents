@@ -13,22 +13,17 @@
 		11365140A832F08A371BF42A /* KitPasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23F91E01C98D11F1441234A /* KitPasskey.swift */; };
 		1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF75972EB91F08AA7258E690 /* TurnNotifications.swift */; };
 		1CB465FA16809D46124EE8FB /* MobileCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A57A0784FAE75887DF978AA /* MobileCoreTests.swift */; };
-		2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */; };
-		24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */; };
 		2DA485D5475D62C7827367D5 /* gallery.c in Sources */ = {isa = PBXBuildFile; fileRef = 550581B2872EB638FBFB4619 /* gallery.c */; settings = {COMPILER_FLAGS = "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"; }; };
 		3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */; };
 		3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */; };
 		43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 776F82566A59AA4CF6654437 /* Assets.xcassets */; };
 		56C85340359B060D8BA79CE4 /* WebUI in Resources */ = {isa = PBXBuildFile; fileRef = BF5BDD61084835F510043EFF /* WebUI */; };
-		5EF5B3C074C0073B2BDA8D7C /* ConvexMobile in Frameworks */ = {isa = PBXBuildFile; productRef = AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */; };
-		7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */; };
 		7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */; };
 		9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2055820A908A3ED4ED7700E /* RootView.swift */; };
 		9D277FECD7983C700B492B16 /* OpenAgentsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D220059D60690578918F03F6 /* OpenAgentsUITests.swift */; };
 		AA5CA67DC0A5E60019DF08A1 /* MobileCloudSessionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BA9AF7859A421C3D5D4B25 /* MobileCloudSessionBridge.swift */; };
 		B7534D42EF6007443F2C66E2 /* DeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F408ED81C4E663E2458CEEE /* DeviceKey.swift */; };
 		C4DE63BE0EA9ACA9D5C271FD /* CloudCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */; };
-		C74F1DFC229357201F4185F0 /* AppHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2564D233C8308B3545AC280 /* AppHTTP.swift */; };
 		D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */; };
 		EACCDF372C9B7D3E4A54D946 /* cloud-chat-bridge.c in Sources */ = {isa = PBXBuildFile; fileRef = B9A62D01F6742CC09FE1BA96 /* cloud-chat-bridge.c */; settings = {COMPILER_FLAGS = "-IGenerated"; }; };
 /* End PBXBuildFile section */
@@ -57,11 +52,8 @@
 		2F408ED81C4E663E2458CEEE /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKey.swift; sourceTree = "<group>"; };
 		3B13BEC052F71BC69B51EAF9 /* AppAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAccount.swift; sourceTree = "<group>"; };
 		550581B2872EB638FBFB4619 /* gallery.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = gallery.c; sourceTree = "<group>"; };
-		618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCloudChat.swift; sourceTree = "<group>"; };
-		636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSyncCache.swift; sourceTree = "<group>"; };
 		72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountController.swift; sourceTree = "<group>"; };
 		776F82566A59AA4CF6654437 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvexSyncClient.swift; sourceTree = "<group>"; };
 		8229C5D27BC40A99010E48D9 /* OpenAgents.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OpenAgents.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridgeHost.swift; sourceTree = "<group>"; };
 		910026A6E3B72DD866AF23FD /* OpenAgentsUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -71,7 +63,6 @@
 		BF5BDD61084835F510043EFF /* WebUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebUI; path = Generated/WebUI; sourceTree = SOURCE_ROOT; };
 		C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebViewController.swift; sourceTree = "<group>"; };
 		D220059D60690578918F03F6 /* OpenAgentsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAgentsUITests.swift; sourceTree = "<group>"; };
-		D2564D233C8308B3545AC280 /* AppHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHTTP.swift; sourceTree = "<group>"; };
 		EA582415B707553CC69B42D0 /* VoiceDictationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDictationController.swift; sourceTree = "<group>"; };
 		EF75972EB91F08AA7258E690 /* TurnNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnNotifications.swift; sourceTree = "<group>"; };
 		F23F91E01C98D11F1441234A /* KitPasskey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitPasskey.swift; sourceTree = "<group>"; };
@@ -79,24 +70,12 @@
 		F60A9BF01A6CC4A141DC5BD1 /* AppAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAuth.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
-/* Begin PBXFrameworksBuildPhase section */
-		EAD68FE7753AB46CBC2F55C3 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				5EF5B3C074C0073B2BDA8D7C /* ConvexMobile in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXFrameworksBuildPhase section */
-
 /* Begin PBXGroup section */
 		4E2C40293D294DDACC14A3AA /* Platform */ = {
 			isa = PBXGroup;
 			children = (
 				3B13BEC052F71BC69B51EAF9 /* AppAccount.swift */,
 				F60A9BF01A6CC4A141DC5BD1 /* AppAuth.swift */,
-				D2564D233C8308B3545AC280 /* AppHTTP.swift */,
 				2F408ED81C4E663E2458CEEE /* DeviceKey.swift */,
 				F23F91E01C98D11F1441234A /* KitPasskey.swift */,
 			);
@@ -141,11 +120,8 @@
 			isa = PBXGroup;
 			children = (
 				AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */,
-				79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */,
-				636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */,
 				72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */,
 				898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */,
-				618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */,
 				28BA9AF7859A421C3D5D4B25 /* MobileCloudSessionBridge.swift */,
 				C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */,
 				F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */,
@@ -188,7 +164,6 @@
 			buildPhases = (
 				3021F9601449A7901737DC0B /* Sources */,
 				9EB07DEE9BD5341EBD04A0A2 /* Resources */,
-				EAD68FE7753AB46CBC2F55C3 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -196,7 +171,6 @@
 			);
 			name = OpenAgents;
 			packageProductDependencies = (
-				AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */,
 			);
 			productName = OpenAgents;
 			productReference = 8229C5D27BC40A99010E48D9 /* OpenAgents.app */;
@@ -271,9 +245,6 @@
 			);
 			mainGroup = FBEEA9C0EAC50ADFE9507F40;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A399D11B8F0035506E68EDB0 /* Products */;
 			projectDirPath = "";
@@ -305,15 +276,11 @@
 			files = (
 				081E3A62541047FEE99EB0A7 /* AppAccount.swift in Sources */,
 				0533DBC1E5C459D490A1BF91 /* AppAuth.swift in Sources */,
-				C74F1DFC229357201F4185F0 /* AppHTTP.swift in Sources */,
 				C4DE63BE0EA9ACA9D5C271FD /* CloudCore.swift in Sources */,
-				7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */,
 				B7534D42EF6007443F2C66E2 /* DeviceKey.swift in Sources */,
 				11365140A832F08A371BF42A /* KitPasskey.swift in Sources */,
-				24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */,
 				D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */,
 				3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */,
-				2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */,
 				AA5CA67DC0A5E60019DF08A1 /* MobileCloudSessionBridge.swift in Sources */,
 				7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */,
 				3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */,
@@ -682,25 +649,6 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-		0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/convex/convex-swift";
-			requirement = {
-				kind = revision;
-				revision = 1c69cdd9723ffb5857f48aa360d079ed09d614fd;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */;
-			productName = ConvexMobile;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D73FDB66A38EC188DC701EB0 /* Project object */;
 }

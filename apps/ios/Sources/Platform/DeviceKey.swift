@@ -145,32 +145,3 @@ public final class DeviceKeys: @unchecked Sendable {
         }
     }
 }
-
-#if os(macOS)
-/// A file only the user can read (0600, its folder 0700), for the Mac: `~/.openagents/<app>/device-key`.
-/// Never the Keychain (see `DeviceKeys`).
-public struct FileDeviceKeyStore: DeviceKeyStore {
-    public let url: URL
-
-    public init(url: URL) { self.url = url }
-
-    /// `~/.openagents/<app>/device-key`.
-    public init(app: String) {
-        self.url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".openagents", isDirectory: true)
-            .appendingPathComponent(app, isDirectory: true)
-            .appendingPathComponent("device-key")
-    }
-
-    public func load() -> Data? { try? Data(contentsOf: url) }
-
-    public func save(_ blob: Data) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? fm.removeItem(at: url)
-        fm.createFile(atPath: url.path, contents: blob, attributes: [.posixPermissions: 0o600])
-    }
-
-    public func clear() { try? FileManager.default.removeItem(at: url) }
-}
-#endif

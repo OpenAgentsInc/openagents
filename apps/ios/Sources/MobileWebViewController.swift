@@ -108,11 +108,10 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
 
 struct MobileWebRootView: UIViewControllerRepresentable {
     @ObservedObject var account: MobileAccountController
-    @ObservedObject var cloudChat: MobileCloudChat
     @ObservedObject var shell: MobileShellState
 
     func makeUIViewController(context: Context) -> MobileWebViewController {
-        MobileWebViewController(account: account, cloudChat: cloudChat, shell: shell)
+        MobileWebViewController(account: account, shell: shell)
     }
 
     func updateUIViewController(_ uiViewController: MobileWebViewController, context: Context) {
@@ -130,7 +129,6 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     )
 
     private let account: MobileAccountController
-    private let cloudChat: MobileCloudChat
     private let shell: MobileShellState
     private let bridge: MobileBridgeHost
 
@@ -140,13 +138,11 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     init(
         account: MobileAccountController,
-        cloudChat: MobileCloudChat,
         shell: MobileShellState
     ) {
         self.account = account
-        self.cloudChat = cloudChat
         self.shell = shell
-        self.bridge = MobileBridgeHost(account: account, cloudChat: cloudChat, shell: shell)
+        self.bridge = MobileBridgeHost(account: account, shell: shell)
         self.lastKnownAccountID = account.accountID
         super.init(nibName: nil, bundle: nil)
     }
@@ -260,7 +256,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     private func makeBootstrapScript() -> WKUserScript {
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
         let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "1"
-        let activeConv = (cloudChat.activeConversationID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeConv = (bridge.sessionBridge.activeConversationID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var initMeta: [String: Any] = [
             "os": "ios",
             "appVersion": version,
@@ -283,33 +279,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
           if (window.__OA_IOS_BOOTSTRAPPED__ === true) return;
           window.__OA_IOS_BOOTSTRAPPED__ = true;
           window.__OA_MOBILE_INIT__ = \(initJson);
-          function applyAttrs() {
-            if (document.documentElement) {
-              document.documentElement.setAttribute("data-desktop-os", "ios");
-              document.documentElement.setAttribute("data-mobile-os", "ios");
-              document.documentElement.setAttribute("data-theme", "dark");
-            }
-          }
-          applyAttrs();
-          document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
-          function reportErr(msg) {
-            try {
-              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaMobile) {
-                window.webkit.messageHandlers.oaMobile.postMessage({
-                  v: 1,
-                  id: "jserr_" + Date.now(),
-                  method: "app.logError",
-                  params: { message: String(msg || "Unknown error") }
-                });
-              }
-            } catch (_) {}
-          }
-          window.addEventListener("error", function(ev) {
-            reportErr((ev && ev.message) || "Window error");
-          });
-          window.addEventListener("unhandledrejection", function(ev) {
-            reportErr("Unhandled rejection: " + String(ev && ev.reason));
-          });
+          window.__OA_MOBILE_HANDLER__ = "oaMobile";
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)

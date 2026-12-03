@@ -145,16 +145,6 @@ import Foundation
         return auth.loggedIn
     }
 
-    /// The request with the account session for AppHTTP: nil when nobody is logged in.
-    nonisolated static func authorizer(_ auth: AppAuth) -> AppHTTP.Authorize {
-        { request in
-            guard auth.loggedIn else { return nil }
-            do { return try await auth.authorize(request) }
-            catch AppAuth.Failure.unreachable { throw AppHTTP.Blocked.offline }
-            catch { throw AppHTTP.Blocked.login }
-        }
-    }
-
     nonisolated static func words(_ error: Error) -> String {
         (error as? AppAuth.Failure)?.errorDescription ?? "That didn't work. Try again."
     }

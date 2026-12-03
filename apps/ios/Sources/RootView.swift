@@ -3,7 +3,6 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject var account: MobileAccountController
-    @ObservedObject var cloudChat: MobileCloudChat
     @ObservedObject var shell: MobileShellState
 
     var body: some View {
@@ -11,7 +10,6 @@ struct RootView: View {
         // (1:1 parity with Desktop; zero legacy Coax GPU UI).
         MobileWebRootView(
             account: account,
-            cloudChat: cloudChat,
             shell: shell
         )
         .ignoresSafeArea()

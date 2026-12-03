@@ -481,34 +481,6 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                   }
                 } catch (_) {}
               };
-              function applyAttrs() {
-                if (document.documentElement) {
-                  document.documentElement.setAttribute("data-desktop-os", "android");
-                  document.documentElement.setAttribute("data-mobile-os", "android");
-                  document.documentElement.setAttribute("data-theme", "dark");
-                }
-              }
-              applyAttrs();
-              document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
-              function reportErr(msg) {
-                try {
-                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postMessage === "function") {
-                    window.__oaAndroidBridge.postMessage(JSON.stringify({
-                      v: 1,
-                      id: "jserr_" + Date.now(),
-                      method: "app.logError",
-                      params: { message: String(msg || "Unknown error") }
-                    }));
-                  }
-                } catch (_) {}
-              }
-              window.addEventListener("error", function(ev) {
-                reportErr(ev && (ev.message || (ev.error && ev.error.stack)) || "Window error");
-              });
-              window.addEventListener("unhandledrejection", function(ev) {
-                var r = ev && ev.reason;
-                reportErr((r && (r.stack || r.message)) || String(r || "Unhandled rejection"));
-              });
             })();
         """.trimIndent()
 

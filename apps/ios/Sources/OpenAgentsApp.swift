@@ -12,7 +12,6 @@ final class MobileShellState: ObservableObject {
 @main
 struct OpenAgentsApp: App {
     @StateObject private var account = MobileAccountController.shared
-    @StateObject private var cloudChat = MobileCloudChat.shared
     @StateObject private var shell = MobileShellState()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,21 +19,16 @@ struct OpenAgentsApp: App {
         WindowGroup {
             RootView(
                 account: account,
-                cloudChat: cloudChat,
                 shell: shell
             )
             .preferredColorScheme(.dark)
             .tint(.white)
             .onAppear {
-                cloudChat.onTurnNotificationEvent = { kind, title in
-                    TurnNotifications.shared.notifyBackgroundEvent(kind: kind, title: title)
-                }
                 account.onAuthChanged = { loggedIn in
                     if !loggedIn {
                         shell.isAccountPresented = false
                         shell.isEnvironmentsPresented = false
                         shell.isUsagePresented = false
-                        cloudChat.clearOnSignOut()
                     }
                 }
                 #if DEBUG
@@ -50,7 +44,6 @@ struct OpenAgentsApp: App {
                 TurnNotifications.shared.endBackgroundGracePeriod()
             }
             .onOpenURL { url in
-                cloudChat.handleIncomingURL(url)
                 NotificationCenter.default.post(name: .oaMobileDeepLink, object: url)
             }
             .onChange(of: scenePhase, initial: true) { _, phase in

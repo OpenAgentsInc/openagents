@@ -38,9 +38,55 @@ import {
   DEFAULT_CONVEX_URL
 } from "./services/BareConvexSync.ts"
 import { dispatchDesktopIdeShortcut } from "./components/DesktopIdeWorkbench.ts"
-import { getInitialMobileMeta, subscribeMobileEvents } from "./services/MobileBridge.ts"
+import {
+  getInitialMobileMeta,
+  invokeMobileRpc,
+  isMobileHost,
+  subscribeMobileEvents,
+  type MobileBridgeInitMeta
+} from "./services/MobileBridge.ts"
 import { installMobileIdeBridge } from "./services/MobileIdeBridge.ts"
 import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeyboard.ts"
+
+interface MobileBootstrapWindow extends Window {
+  __OA_MOBILE_INIT__?: MobileBridgeInitMeta
+  __OA_MOBILE_BOOT_NORMALIZED__?: boolean
+  __oaDesktopPostMessage?: (payload: unknown) => void
+  __oaAndroidBridge?: {
+    readonly postMessage?: (jsonStr: string) => void
+    readonly postBareMessage?: (jsonStr: string) => void
+  }
+}
+
+export const normalizeMobileBootstrapInit = (
+  raw: Partial<MobileBridgeInitMeta> | null | undefined,
+  hasAndroidBridge = false
+): MobileBridgeInitMeta => {
+  const os = raw?.os === "android" || (!raw?.os && hasAndroidBridge) ? "android" : "ios"
+  const appVersion =
+    typeof raw?.appVersion === "string" && raw.appVersion.trim().length > 0
+      ? raw.appVersion.trim()
+      : "1.0.0"
+  const buildNumber =
+    typeof raw?.buildNumber === "string" && raw.buildNumber.trim().length > 0
+      ? raw.buildNumber.trim()
+      : "1"
+  const apiOrigin =
+    typeof raw?.apiOrigin === "string" && raw.apiOrigin.trim().length > 0
+      ? raw.apiOrigin.trim().replace(/\/+$/, "")
+      : "https://openagents.com"
+  const initialConversationId =
+    typeof raw?.initialConversationId === "string" && raw.initialConversationId.trim().length > 0
+      ? raw.initialConversationId.trim()
+      : undefined
+  return {
+    os,
+    appVersion,
+    buildNumber,
+    apiOrigin,
+    ...(initialConversationId !== undefined ? { initialConversationId } : {})
+  }
+}
 
 const applyMobileDocumentAttrs = (): void => {
   if (typeof document === "undefined" || !document.documentElement) return
@@ -49,6 +95,57 @@ const applyMobileDocumentAttrs = (): void => {
   document.documentElement.setAttribute("data-mobile-os", os)
   document.documentElement.setAttribute("data-theme", "dark")
 }
+
+const installSharedMobileBootstrap = (): void => {
+  if (typeof window === "undefined") return
+  const win = window as unknown as MobileBootstrapWindow
+  const normalized = normalizeMobileBootstrapInit(
+    win.__OA_MOBILE_INIT__,
+    Boolean(win.__oaAndroidBridge)
+  )
+  if (win.__OA_MOBILE_INIT__ || win.__oaAndroidBridge) {
+    win.__OA_MOBILE_INIT__ = normalized
+  }
+  if (!win.__oaDesktopPostMessage && win.__oaAndroidBridge?.postBareMessage) {
+    const androidBare = win.__oaAndroidBridge
+    win.__oaDesktopPostMessage = (payload: unknown) => {
+      try {
+        androidBare.postBareMessage?.(JSON.stringify(payload))
+      } catch {
+        // ignore serialization errors
+      }
+    }
+  }
+  applyMobileDocumentAttrs()
+  if (win.__OA_MOBILE_BOOT_NORMALIZED__ === true) return
+  win.__OA_MOBILE_BOOT_NORMALIZED__ = true
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", applyMobileDocumentAttrs, { once: true })
+  }
+
+  const reportError = (rawMessage: unknown, fallback: string): void => {
+    if (!isMobileHost()) return
+    const message = String(rawMessage || fallback)
+    void invokeMobileRpc("app.logError", { message }, 5_000).catch(() => {})
+  }
+
+  window.addEventListener("error", (ev) => {
+    const stackOrMsg =
+      ev.message || (ev.error instanceof Error ? ev.error.stack || ev.error.message : "")
+    reportError(stackOrMsg, "Window error")
+  })
+  window.addEventListener("unhandledrejection", (ev) => {
+    const reason = ev.reason
+    const detail =
+      reason instanceof Error
+        ? reason.stack || reason.message
+        : `Unhandled rejection: ${String(reason ?? "Unknown rejection")}`
+    reportError(detail, "Unhandled rejection")
+  })
+}
+
+installSharedMobileBootstrap()
 
 const installEnterSubmitGuard = (): void => {
   if (typeof document === "undefined") return

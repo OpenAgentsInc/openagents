@@ -32,9 +32,7 @@ import Security
 /// happened (`security`) and can cancel a recovery or freeze the account with this login
 /// (`cancelRecovery`, `freeze`). The push carries no link or token; the login is the proof.
 final class AppAuth: @unchecked Sendable {
-    #if os(iOS)
     static let shared = AppAuth()
-    #endif
 
     /// What the server answered for a login or a refresh: the pair and when the access one ends.
     struct Tokens: Codable, Equatable {
@@ -108,7 +106,6 @@ final class AppAuth: @unchecked Sendable {
         return "https://openagents.com"
     }
 
-    #if os(iOS)
     /// The phone's device key: the Secure Enclave's wrapped blob in the Keychain beside the tokens
     /// (a software key where there is no enclave, such as the Simulator).
     static let phoneDevice = DeviceKeys(store: KeychainDeviceKeyStore())
@@ -117,13 +114,6 @@ final class AppAuth: @unchecked Sendable {
     /// The lean iPhone app (GitHub #13645) holds no Nostr key: it logs in with an email code. An app
     /// that has one passes its own signer.
     static let defaultSign: Sign = { _, _, _ in throw Failure.said("This phone has no key to log in with.") }
-    #else
-    /// The Mac's: files under `~/.openagents/desktop/`, never the Keychain. The desktop app passes
-    /// its own key's signer; without one, "Log in with a key" says there is none.
-    static let defaultStore: TokenStore = FileTokenStore(app: "desktop")
-    static let defaultDevice: DeviceKeys? = DeviceKeys(store: FileDeviceKeyStore(app: "desktop"))
-    static let defaultSign: Sign = { _, _, _ in throw Failure.said("This Mac has no key to log in with.") }
-    #endif
 
     init(origin: String = AppAuth.defaultOrigin, send: @escaping Send = AppAuth.network, store: TokenStore = AppAuth.defaultStore, clock: @escaping @Sendable () -> Date = { Date() },
          device: DeviceKeys? = AppAuth.defaultDevice, sign: @escaping Sign = AppAuth.defaultSign) {
@@ -645,25 +635,12 @@ final class AppAuth: @unchecked Sendable {
 
     static let refreshPath = "/api/auth/refresh"
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
-    #if os(iOS)
     static let platform = "ios"
     static var deviceName: String {
         var info = utsname(); uname(&info)
         let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
         return machine.hasPrefix("iPad") ? "iPad" : machine.hasPrefix("iPhone") ? "iPhone" : "iPhone Simulator"
     }
-    #else
-    static let platform = "mac"
-    /// "Mac", or "Mac virtual machine" (hw.model VirtualMac…): never the computer's own name, which
-    /// is the person's and may hold their name.
-    static var deviceName: String {
-        var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return "Mac" }
-        var raw = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("hw.model", &raw, &size, nil, 0) == 0 else { return "Mac" }
-        return String(cString: raw).hasPrefix("VirtualMac") ? "Mac virtual machine" : "Mac"
-    }
-    #endif
 
     /// What a login request tells the server about this phone's key (auth-device.c): the session is
     /// bound to it. Not sent with a refresh (which proves the key instead) or a logout.
@@ -751,7 +728,6 @@ protocol TokenStore: Sendable {
     func clear()
 }
 
-#if os(iOS)
 /// The Keychain item (see AppAuth).
 struct KeychainTokenStore: TokenStore {
     private let base: [String: Any] = [
@@ -783,8 +759,6 @@ struct KeychainTokenStore: TokenStore {
 
 /// The device key's Keychain item (see `DeviceKeys`): the Secure Enclave's wrapped blob, beside the
 /// tokens, this device only, after first unlock, never synced.
-/// `account` names another item of the same kind: the own-computer device key and its pairings
-/// (apps/shared/native/AppDeviceLink.swift).
 struct KeychainDeviceKeyStore: DeviceKeyStore {
     var account = "device-key-v1"
     private var base: [String: Any] {
@@ -812,46 +786,12 @@ struct KeychainDeviceKeyStore: DeviceKeyStore {
     }
     func clear() { SecItemDelete(base as CFDictionary) }
 }
-#else
-/// The Mac's tokens: a file only the user can read (0600, its folder 0700), never the Keychain (see
-/// AppAuth). `~/.openagents/<app>/login.json`.
-struct FileTokenStore: TokenStore {
-    let url: URL
-    init(url: URL) { self.url = url }
-    init(app: String) {
-        url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".openagents", isDirectory: true)
-            .appendingPathComponent(app, isDirectory: true)
-            .appendingPathComponent("login.json")
-    }
-    func load() -> AppAuth.Tokens? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(AppAuth.Tokens.self, from: data)
-    }
-    func save(_ tokens: AppAuth.Tokens) {
-        guard let data = try? JSONEncoder().encode(tokens) else { return }
-        let fm = FileManager.default
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // Written beside, 0600 from the start, then moved over: never a moment readable by others.
-        let next = url.appendingPathExtension("new")
-        try? fm.removeItem(at: next)
-        guard fm.createFile(atPath: next.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
-        if rename(next.path, url.path) != 0 { try? fm.removeItem(at: next) }
-    }
-    func clear() { try? FileManager.default.removeItem(at: url) }
-}
-#endif
 
 @MainActor
 private final class WorkOSWebAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
     private let anchor: ASPresentationAnchor?
     init(anchor: ASPresentationAnchor?) { self.anchor = anchor }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        if let anchor { return anchor }
-        #if os(iOS)
-        return ASPresentationAnchor()
-        #else
-        return NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first ?? ASPresentationAnchor()
-        #endif
+        anchor ?? ASPresentationAnchor()
     }
 }
