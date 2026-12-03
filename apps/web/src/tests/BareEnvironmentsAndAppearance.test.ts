@@ -32,6 +32,7 @@ import { BARE_ENV_PREFS_STORAGE_KEY } from "../client/components/BareEnvironment
 import { COLOR_THEME_STORAGE_KEY } from "@openagentsinc/ui/tokens"
 
 const flushUi = async (ticks = 6) => {
+  // arch-allow-timer: bounded 15ms happy-dom macrotask drain for BareApp fiber dispatch
   for (let i = 0; i < ticks; i++) {
     await new Promise((r) => setTimeout(r, 15))
   }

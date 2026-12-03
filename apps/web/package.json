@@ -48,7 +48,7 @@
     "eval:all": "node scripts/eval-all.mjs",
     "report:client": "node scripts/metrics/client-metrics.mjs",
     "scenarios:prove": "node scripts/prove-scenario.mjs",
-    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm --dir ../../packages/effect-acp test && pnpm --dir ../../packages/effect-3d test && pnpm --dir ../../packages/voice test && pnpm test && pnpm build && pnpm build:mobile"
+    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm build:mobile"
   },
   "dependencies": {
     "@confect/cli": "10.6.0",

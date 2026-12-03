@@ -10,13 +10,6 @@
  *   - Typed Scope-managed `AcpClient` (`client.ts`)
  *   - Lossless `openagents.chat.event.v2` event normalizer (`normalizer.ts`)
  */
-export * from "./_generated/meta.gen.ts"
-export * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts"
-export * as AcpSchemaV2 from "./_generated/schema-v2.gen.ts"
-export * from "./errors.ts"
-export * from "./compat.ts"
-export * from "./rpc.ts"
-export * from "./transports/index.ts"
-export * from "./client.ts"
+export * from "@openagentsinc/effect-acp"
 export * from "./normalizer.ts"
 export * from "./capabilities/index.ts"

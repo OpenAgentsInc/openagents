@@ -24,7 +24,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Schema } from "effect"
 import { computeModelCostWeight, OpenAgentsEngine } from "@openagentsinc/agent"
-import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/inference-compression.ts"
+import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/node/inference-compression.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..")

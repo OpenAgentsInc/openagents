@@ -17,7 +17,8 @@ export default defineConfig({
     }
   },
   test: {
-    include: ["voice.test.ts"],
+    include: ["**/*.test.ts", "**/*.test.tsx"],
+    exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node"
   }
 })

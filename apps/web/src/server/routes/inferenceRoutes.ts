@@ -21,7 +21,7 @@ import {
   MAX_INFERENCE_DECODED_BYTES,
   type DecodeInferenceBodyResult,
   type SupportedInferenceContentEncoding
-} from "@openagentsinc/shared/inference-compression.ts"
+} from "@openagentsinc/shared/node/inference-compression.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages

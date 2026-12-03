@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { redactProviderSecrets } from "./provider-security.ts"
+import { Sha256, sha256Hex, utf8ByteLength, utf8Compare } from "./sha256.ts"
 
 /**
  * Canonical ATIF-v1.8 historical chat archive validator, digest calculator,
@@ -156,8 +156,7 @@ export type AtifTraceStats = typeof AtifTraceStatsSchema.Type
 
 // ---- Canonical ATIF JSON & Digest (bit-exact with coax/lib/nostr/atif/digest.coax) ----
 
-const utf8KeyCompare = (a: string, b: string): number =>
-  Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"))
+const utf8KeyCompare = (a: string, b: string): number => utf8Compare(a, b)
 
 export const canonicalizeAtifJson = (value: unknown): string => {
   if (value === null || value === undefined) return "null"
@@ -188,17 +187,17 @@ export const canonicalizeAtifJson = (value: unknown): string => {
 }
 
 export const computeSha256Hex = (data: string | Uint8Array): string =>
-  createHash("sha256").update(data).digest("hex")
+  sha256Hex(data)
 
 export const computeAtifStepsDigest = (steps: ReadonlyArray<unknown>): string => {
-  const hash = createHash("sha256")
+  const hash = new Sha256()
   hash.update("[")
   for (let i = 0; i < steps.length; i++) {
     if (i > 0) hash.update(",")
     hash.update(canonicalizeAtifJson(steps[i]))
   }
   hash.update("]")
-  return hash.digest("hex")
+  return hash.digestHex()
 }
 
 // ---- Fail-Closed Server-Side Secret Tripwire ----
@@ -560,7 +559,7 @@ export const parseAndValidateAtif = (
   rawInput: string,
   options?: ParseAtifOptions
 ): ParseAtifResult => {
-  const inputBytes = Buffer.byteLength(rawInput, "utf8")
+  const inputBytes = utf8ByteLength(rawInput)
   if (inputBytes === 0) {
     return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
   }
@@ -871,7 +870,7 @@ export const parseAndValidateAtif = (
     : rawInput.endsWith("\n")
       ? rawInput
       : `${rawInput}\n`
-  const byteLength = Buffer.byteLength(canonicalAtifJsonl, "utf8")
+  const byteLength = utf8ByteLength(canonicalAtifJsonl)
   if (byteLength > MAX_ATIF_TRACE_BYTES) {
     return {
       ok: false,

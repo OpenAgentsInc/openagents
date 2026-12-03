@@ -7,7 +7,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   root: here,
   test: {
-    include: ["acp-tck.test.ts"],
+    include: ["**/*.test.ts", "**/*.test.tsx"],
+    exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node"
   }
 })

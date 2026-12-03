@@ -1,10 +1,17 @@
-import { createHash, randomBytes } from "node:crypto"
+import {
+  bytesToHex,
+  concatBytes,
+  hexToBytes,
+  randomBytes32,
+  sha256Bytes,
+  utf8Encode
+} from "./sha256.ts"
 
 /**
  * Pure BIP-340 Schnorr signing & verification over secp256k1, Bech32 (`npub1...`)
  * encoding/decoding (BIP-173), and Nostr NIP-01 event ID / signature primitives.
  *
- * Uses `node:crypto` SHA-256 rather than hand-rolling hash functions.
+ * Strictly browser + Node safe (uses shared FIPS 180-4 SHA-256 & WebCrypto CSPRNG).
  * Strictly zero micropayment / X402 / Lightning primitives.
  */
 
@@ -156,38 +163,28 @@ const liftX = (x: bigint): AffinePoint | null => {
   return { x, y: (y & 1n) === 0n ? y : SECP256K1_P - y }
 }
 
-const bigintToBytes32 = (n: bigint): Buffer => {
+const bigintToBytes32 = (n: bigint): Uint8Array => {
   const hex = n.toString(16).padStart(64, "0")
-  return Buffer.from(hex, "hex")
+  return hexToBytes(hex)
 }
 
 const bytesToBigint = (bytes: Uint8Array): bigint => {
   if (bytes.length === 0) return 0n
-  return BigInt(`0x${Buffer.from(bytes).toString("hex")}`)
+  return BigInt(`0x${bytesToHex(bytes)}`)
 }
 
-const hexToBytes = (hex: string): Buffer => Buffer.from(hex, "hex")
-
-const sha256 = (...chunks: ReadonlyArray<Uint8Array | string>): Buffer => {
-  const hash = createHash("sha256")
-  for (const chunk of chunks) {
-    hash.update(chunk)
-  }
-  return hash.digest()
-}
-
-const TAG_HASH_CACHE = new Map<string, Buffer>()
+const TAG_HASH_CACHE = new Map<string, Uint8Array>()
 
 export const bip340TaggedHash = (
   tag: string,
   ...messages: ReadonlyArray<Uint8Array>
-): Buffer => {
+): Uint8Array => {
   let tagHash = TAG_HASH_CACHE.get(tag)
   if (!tagHash) {
-    tagHash = sha256(Buffer.from(tag, "utf8"))
+    tagHash = sha256Bytes(utf8Encode(tag))
     TAG_HASH_CACHE.set(tag, tagHash)
   }
-  return sha256(tagHash, tagHash, ...messages)
+  return sha256Bytes(tagHash, tagHash, ...messages)
 }
 
 export const isValidHex32 = (value: string): boolean => HEX_64_RE.test(value)
@@ -210,7 +207,7 @@ export const getPublicKeyHex = (privateKeyHex: string): string => {
   if (!pub) {
     throw new Error("Failed to derive secp256k1 public key.")
   }
-  return bigintToBytes32(pub.x).toString("hex")
+  return bytesToHex(bigintToBytes32(pub.x))
 }
 
 /**
@@ -239,7 +236,7 @@ export const signSchnorr = (
     throw new Error("BIP-340 public key derivation failed.")
   }
   const d = hasEvenY(P) ? dPrime : SECP256K1_N - dPrime
-  const aux = auxRand32 !== undefined ? Buffer.from(auxRand32) : randomBytes(32)
+  const aux = auxRand32 !== undefined ? new Uint8Array(auxRand32) : randomBytes32()
   if (aux.length !== 32) {
     throw new Error("BIP-340 auxRand32 must be exactly 32 bytes.")
   }
@@ -248,7 +245,7 @@ export const signSchnorr = (
   const pxBytes = bigintToBytes32(P.x)
   const dBytes = bigintToBytes32(d)
   const auxHash = bip340TaggedHash("BIP0340/aux", aux)
-  const t = Buffer.alloc(32)
+  const t = new Uint8Array(32)
   for (let i = 0; i < 32; i++) {
     t[i] = dBytes[i]! ^ auxHash[i]!
   }
@@ -268,7 +265,7 @@ export const signSchnorr = (
   const eHash = bip340TaggedHash("BIP0340/challenge", rxBytes, pxBytes, msgBytes)
   const e = mod(bytesToBigint(eHash), SECP256K1_N)
   const s = mod(k + e * d, SECP256K1_N)
-  return Buffer.concat([rxBytes, bigintToBytes32(s)]).toString("hex")
+  return bytesToHex(concatBytes(rxBytes, bigintToBytes32(s)))
 }
 
 /**
@@ -434,7 +431,7 @@ export const pubkeyHexToNpub = (pubkeyHex: string): string => {
 export const npubToPubkeyHex = (npub: string): string | null => {
   const decoded = decodeBech32(npub)
   if (!decoded || decoded.hrp !== "npub" || decoded.bytes.length !== 32) return null
-  return Buffer.from(decoded.bytes).toString("hex")
+  return bytesToHex(decoded.bytes)
 }
 
 export interface GeneratedNostrKeypair {
@@ -445,10 +442,10 @@ export interface GeneratedNostrKeypair {
 
 export const generateNostrKeypair = (): GeneratedNostrKeypair => {
   for (let attempt = 0; attempt < 16; attempt++) {
-    const privBytes = randomBytes(32)
+    const privBytes = randomBytes32()
     const d = bytesToBigint(privBytes)
     if (d > 0n && d < SECP256K1_N) {
-      const privateKeyHex = privBytes.toString("hex")
+      const privateKeyHex = bytesToHex(privBytes)
       const pubkeyHex = getPublicKeyHex(privateKeyHex)
       return {
         privateKeyHex,
@@ -488,7 +485,7 @@ export const computeNostrEventId = (event: UnsignedNostrEvent): string => {
     event.tags,
     event.content
   ])
-  return sha256(Buffer.from(serialized, "utf8")).toString("hex")
+  return bytesToHex(sha256Bytes(utf8Encode(serialized)))
 }
 
 export const signNostrEvent = (

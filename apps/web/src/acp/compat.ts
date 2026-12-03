@@ -1,1 +1,1 @@
-export * from "@openagentsinc/effect-acp/src/compat.ts"
+export * from "@openagentsinc/effect-acp"

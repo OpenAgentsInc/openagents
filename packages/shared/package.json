@@ -5,17 +5,21 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./node/*.ts": "./src/node/*.ts",
+    "./node/*": "./src/node/*.ts",
     "./*.ts": "./src/*.ts",
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit -p tsconfig.json"
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "effect": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0"
   }
 }
