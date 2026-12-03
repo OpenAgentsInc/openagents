@@ -9,19 +9,19 @@ if [ "$#" -gt 0 ]; then shift; fi
 
 case "$CMD" in
   ingest)
-    exec "$ROOT/coax/web/tool.sh" "$HERE/tools/ingest.coax" "$@"
+    exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/ingest.coax" "$@"
     ;;
   mine)
-    exec "$ROOT/coax/web/tool.sh" "$HERE/tools/mine.coax" "$@"
+    exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/mine.coax" "$@"
     ;;
   sanitize)
-    exec "$ROOT/coax/web/tool.sh" "$HERE/tools/sanitize.coax" "$@"
+    exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/sanitize.coax" "$@"
     ;;
   compare)
-    exec "$ROOT/coax/web/tool.sh" "$HERE/tools/compare.coax" "$@"
+    exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/compare.coax" "$@"
     ;;
   friction)
-    exec "$ROOT/coax/web/tool.sh" "$HERE/tools/friction.coax" "$@"
+    exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/friction.coax" "$@"
     ;;
   run)
     TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -29,9 +29,9 @@ case "$CMD" in
     RUN_DIR="$HERE/results/sh-${TS}-${SHA}"
     mkdir -p "$RUN_DIR"
     RC=0
-    BROWSER=/usr/bin/true python3 "$ROOT/evals/openagents-desktop/tier2/run_tasks.py" \
+    BROWSER=/usr/bin/true python3 "$ROOT/evals/lib/run_tasks.py" \
       --tasks-dir "$HERE/tasks" --out "$RUN_DIR" "$@" || RC=$?
-    "$ROOT/coax/web/tool.sh" "$HERE/tools/compare.coax" --tasks "$HERE/tasks" --run "$RUN_DIR"
+    "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/compare.coax" --tasks "$HERE/tasks" --run "$RUN_DIR"
     exit "$RC"
     ;;
   *)

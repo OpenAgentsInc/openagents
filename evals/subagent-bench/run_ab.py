@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RUN_TASKS = REPO_ROOT / "evals/openagents-desktop/tier2/run_tasks.py"
+RUN_TASKS = REPO_ROOT / "evals/lib/run_tasks.py"
 DEFAULT_TASKS_DIR = Path(__file__).resolve().parent / "tasks"
 RESULTS_ROOT = Path(__file__).resolve().parent / "results"
 

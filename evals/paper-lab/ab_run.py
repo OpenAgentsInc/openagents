@@ -31,8 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PAPER_LAB_DIR = REPO_ROOT / "evals/paper-lab"
 PROBES_DIR = PAPER_LAB_DIR / "probes"
 PAPERS_OUT_DIR = REPO_ROOT / "evals/papers"
-RUN_TASKS = REPO_ROOT / "evals/openagents-desktop/tier2/run_tasks.py"
-RESULTS_ROOT = REPO_ROOT / "evals/openagents-desktop/results/paper-lab"
+RUN_TASKS = REPO_ROOT / "evals/lib/run_tasks.py"
+RESULTS_ROOT = REPO_ROOT / "evals/paper-lab/results"
 
 
 def parse_kv(items: list[str]) -> dict[str, str]:

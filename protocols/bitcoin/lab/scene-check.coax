@@ -1,6 +1,7 @@
 // Real HTTP pages through the actual shared producer; run natively/sanitized.
+#run_steps 200000000;
 #import "Basic";
-#load "../../../apps/coax-site/labs/bitcoin-lab.coax";
+#load "lab-scene.coax";
 #load "client.coax";
 #load "@coax/sys/tool.coax";
 sc_pump :: (s:[]BitcoinLab,port:int)->bool {

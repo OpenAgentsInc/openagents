@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (thin Docker/musl cross-compile build wrapper around coax c and gcc; holds no agent logic)
-# Build static Linux musl binary of openagents/runtime/oa-worker.coax for native Terminal-Bench execution.
+# Build static Linux musl binary of runtime/agent/runtime/oa-worker.coax for native Terminal-Bench execution.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -10,8 +10,8 @@ mkdir -p "$OUT_DIR"
 export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.colima/oa-agent0/docker.sock}"
 
 echo "[build_flawed_linux] Emitting Coax C..."
-"$REPO/coax/bin/coax" c "$REPO/coax/lib/crypto/entropy.coax" --library --header "$OUT_DIR/entropy-policy.h" > "$OUT_DIR/entropy.c"
-"$REPO/coax/bin/coax" c "$REPO/openagents/runtime/oa-worker.coax" --library --release > "$OUT_DIR/flawedworker.c"
+"$REPO/vendor/coax/coax/bin/coax" c "$REPO/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$OUT_DIR/entropy-policy.h" > "$OUT_DIR/entropy.c"
+"$REPO/vendor/coax/coax/bin/coax" c "$REPO/runtime/agent/runtime/oa-worker.coax" --library --release > "$OUT_DIR/flawedworker.c"
 
 cat > "$OUT_DIR/flawedworker_wrap.c" <<'EOF'
 #include <stdio.h>
@@ -38,7 +38,7 @@ fi
 echo "[build_flawed_linux] Compiling static Linux arm64 binary..."
 docker run --rm \
   -v "$OUT_DIR:/work" \
-  -v "$REPO/coax/platform:/plat:ro" \
+  -v "$REPO/vendor/coax/coax/platform:/plat:ro" \
   oa-flawed-musl-builder sh -c '
     gcc -static -std=c11 -O2 -ffp-contract=off -fno-fast-math -fno-builtin-pow \
       -I/work -I/plat \

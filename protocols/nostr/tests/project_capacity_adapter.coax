@@ -1,6 +1,77 @@
-// Native-only capacity assertions over the real application. The C harness
-// owns these large buffers; the authority kernel is linked as a separate unit.
-#load "../../../apps/coax-site/project.coax";
+// Native-only capacity assertions over the project admission boundary.
+// Decoupled from deleted apps/coax-site/project.coax using runtime/project/.
+#load "../../../runtime/project/project-fold.coax";
+#load "../../../runtime/project/project-capacity.coax";
+
+LIVE_IDLE :: 0;
+LIVE_CONNECTING :: 1;
+LIVE_SYNCING :: 2;
+LIVE_LIVE :: 3;
+LIVE_OFFLINE :: 4;
+MAX_ITEMS :: FOLD_ISSUES;
+
+Baked :: struct {
+  slug:string;pubkey:string;relay:string;naddr:string;
+  name:string;description:string;license:string;path:string;repo:string;owner:string;
+  items:string;log:string;plans:string;plan_info:string;details:string;steps:string;
+  links:string;history:string;commits:int;authors:int;lines:int;
+}
+Tree :: struct {n:int;history:string;}
+Work :: struct {
+  read:bool;n:int;queue:[MAX_ITEMS]int;
+  text:string;plans:string;plan_info:string;details:string;log:string;steps:string;naddr:string;
+  key:string;relay:string;
+  slug:string;name:string;description:string;license:string;path:string;repo:string;owner:string;realm:string;
+  links:string;baked:int;live:int;head:[1024]u8;
+}
+LiveFoldHead :: struct {project:int;repo:int;}
+Live :: struct {
+  state:int;folds:int;dirty:bool;incomplete:int;
+  tables:[1]Tables;candidate:[1]Tables;fold:[1]LiveFoldHead;
+}
+
+same :: (a:string,b:string)->bool {
+  if a.count!=b.count {return false;}
+  for i:0..<a.count {if a[i]!=b[i] {return false;}}
+  return true;
+}
+rows :: (text:string)->int {
+  n:=0;
+  for i:0..<text.count {if text[i]=='\n' {n+=1;}}
+  if text.count>0 && text[text.count-1]!='\n' {n+=1;}
+  return n;
+}
+live_incomplete :: (lv:[]Live,why:int) {lv[0].state=LIVE_OFFLINE;lv[0].incomplete=why;lv[0].dirty=false;}
+read_work :: (w:[]Work,text:string) {#assert rows(text)<=MAX_ITEMS;w[0].read=true;w[0].text=text;w[0].n=rows(text);}
+
+choose_baked :: (t:[]Tree,w:[]Work,lv:[]Live,b:Baked,k:int,seed:bool)->bool {
+  if !project_rows_fit(b.items,MAX_ITEMS) || !project_row_count_fits(rows(b.items),MAX_ITEMS) {
+    live_incomplete(lv,5);w[0].live=LIVE_OFFLINE;return false;
+  }
+  w[0].baked=k;w[0].links=b.links;read_work(w,b.items);
+  w[0].plans=b.plans;w[0].plan_info=b.plan_info;w[0].details=b.details;w[0].log=b.log;w[0].steps=b.steps;w[0].naddr=b.naddr;
+  w[0].slug=b.slug;w[0].name=b.name;w[0].description=b.description;w[0].license=b.license;
+  w[0].path=b.path;w[0].repo=b.repo;w[0].owner=b.owner;w[0].key=b.pubkey;w[0].relay=b.relay;
+  t[0].n=rows(b.history);t[0].history=b.history;
+  return true;
+}
+
+live_apply :: (lv:[]Live,w:[]Work) {
+  count:=lv[0].candidate[0].items_n;
+  if !lv[0].candidate[0].complete || count<0 || count>lv[0].candidate[0].items.count ||
+      !project_rows_fit(cast(string)lv[0].candidate[0].items[0..<count],MAX_ITEMS) ||
+      !project_row_count_fits(rows(cast(string)lv[0].candidate[0].items[0..<count]),MAX_ITEMS) {
+    live_incomplete(lv,5);w[0].live=LIVE_OFFLINE;return;
+  }
+  lv[0].dirty=false;lv[0].folds+=1;
+  tb:=lv[0].tables[..];tb[0]=lv[0].candidate[0];
+  read_work(w,cast(string)tb[0].items[0..<tb[0].items_n]);
+  w[0].log=cast(string)tb[0].log[0..<tb[0].log_n];
+  w[0].plans=cast(string)tb[0].plans[0..<tb[0].plans_n];
+  w[0].plan_info=cast(string)tb[0].info[0..<tb[0].info_n];
+  w[0].details=cast(string)tb[0].details[0..<tb[0].details_n];
+}
+
 project_capacity_choose_refused :: (t:[]Tree,w:[]Work,lv:[]Live,items:string)->bool #export_c #effects(all) {
   w[0].baked=4;w[0].read=true;w[0].n=1;w[0].text="old-items";
   w[0].plans="old-plans";w[0].plan_info="old-info";w[0].details="old-details";w[0].log="old-log";
@@ -44,3 +115,12 @@ project_capacity_live_refused :: (lv:[]Live,w:[]Work,oversized:bool)->bool #expo
   #assert same(w[0].name,"Old project") && same(w[0].slug,"old");
   return true;
 }
+
+#test "choose_baked and live_apply refuse oversized or incomplete candidates without clobbering state" {
+  t:[1]Tree;w:[1]Work;lv:[1]Live;oversized:[MAX_ITEMS+1]u8;
+  for i:0..<oversized.count {oversized[i]='\n';}
+  #assert project_capacity_choose_refused(t[..],w[..],lv[..],cast(string)oversized[..]);
+  #assert project_capacity_live_refused(lv[..],w[..],false);
+  #assert project_capacity_live_refused(lv[..],w[..],true);
+}
+main :: () {}

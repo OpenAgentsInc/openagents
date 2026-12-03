@@ -1,7 +1,8 @@
 // Bounded HTTP projection of the acknowledged validated recording. Values
 // come from the existing validator/index recorder, never a second node.
+#run_steps 200000000;
 #load "request.coax";
-#load "../../../apps/coax-site/labs/bitcoin-lab-blocks.coax";
+#load "blocks.coax";
 #load "@coax/json/json.coax";
 #load "@coax/bitcoin/subsidy.coax";
 lj_cursor :: (phase:int,out:[]u8)->string {

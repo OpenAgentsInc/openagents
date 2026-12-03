@@ -1,0 +1,508 @@
+// Self-contained Lab explorer scene, table, layout, budget, and a11y producer
+// decoupled from removed apps/coax-site and metaverse game-engine hosts.
+#load "remote.coax";
+
+Point :: struct {x:f32;y:f32;z:f32;}
+v3 :: (x:f32,y:f32,z:f32)->Point {return Point.{x=x,y=y,z=z};}
+sub :: (a:Point,b:Point)->Point {return v3(a.x-b.x,a.y-b.y,a.z-b.z);}
+times :: (a:Point,k:f32)->Point {return v3(a.x*k,a.y*k,a.z*k);}
+dot :: (a:Point,b:Point)->f32 {return a.x*b.x+a.y*b.y+a.z*b.z;}
+cross :: (a:Point,b:Point)->Point {return v3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
+lo :: (a:f32,b:f32)->f32 {return ifx a<b then a else b;}
+lab_abs :: (x:f32)->f32 {return ifx x<0 then -x else x;}
+
+HudBox :: struct {x:f32;y:f32;width:f32;height:f32;}
+UI_BUTTON :: 1;
+UiNode :: struct {box:HudBox;role:int;label:int;action:int;}
+HdPen :: struct {d:f32;cyan:bool;top:f32;bottom:f32;quiet:bool=false;sans:bool=true;}
+
+hd_quad :: (out:[]f32,n:int,x0:f32,y0:f32,x1:f32,y1:f32,pen:HdPen,kind:int)->int {
+  if (n+6)*12>out.count {return n;}
+  if pen.bottom>pen.top && (y1<pen.top || y0>pen.bottom) {return n;}
+  d:=ifx pen.d>0 then pen.d else 1.0f32;
+  xs:=[6]f32.[x0,x1,x1,x0,x1,x0];ys:=[6]f32.[y0,y0,y1,y0,y1,y1];
+  for i:0..<6 {
+    at:=(n+i)*12;
+    out[at]=xs[i]*d;out[at+1]=ys[i]*d;out[at+2]=0;out[at+3]=1;
+    out[at+4]=0;out[at+5]=0;out[at+6]=1;out[at+7]=cast(f32)kind;
+    out[at+8]=1;out[at+9]=1;out[at+10]=1;out[at+11]=1;
+  }
+  return n+6;
+}
+hd_line :: (out:[]f32,n:int,x0:f32,y0:f32,x1:f32,y1:f32,pen:HdPen,kind:int,w:f32)->int {
+  lo_x:=ifx x0<x1 then x0 else x1;hi_x:=ifx x0>x1 then x0 else x1;
+  lo_y:=ifx y0<y1 then y0 else y1;hi_y:=ifx y0>y1 then y0 else y1;
+  return hd_quad(out,n,lo_x-w,lo_y-w,hi_x+w,hi_y+w,pen,kind);
+}
+hd_panel :: (out:[]f32,n:int,b:HudBox,pen:HdPen,active:bool)->int {
+  k:=ifx active then 2 else 0;
+  at:=hd_line(out,n,b.x,b.y,b.x+b.width,b.y,pen,k,0.7);
+  at=hd_line(out,at,b.x+b.width,b.y,b.x+b.width,b.y+b.height,pen,k,0.7);
+  at=hd_line(out,at,b.x+b.width,b.y+b.height,b.x,b.y+b.height,pen,k,0.7);
+  return hd_line(out,at,b.x,b.y+b.height,b.x,b.y,pen,k,0.7);
+}
+hd_text :: (out:[]f32,n:int,text:string,x:f32,y:f32,size:f32,pen:HdPen,kind:int)->int {
+  at:=n;cx:=x;step:=size*0.62+1.2;
+  for c:text {if c!=' ' {at=hd_quad(out,at,cx,y-size,cx+size*0.55,y,pen,kind);}cx+=step;}
+  return at;
+}
+hd_text_fit :: (out:[]f32,n:int,text:string,x:f32,y:f32,size:f32,max_w:f32,pen:HdPen,kind:int)->int {
+  if max_w<=0 {return n;}
+  step:=size*0.62+1.2;cap:=cast(int)(max_w/step);if cap<=0 {return n;}
+  shown:=ifx text.count<cap then text.count else cap;
+  return hd_text(out,n,text[0..<shown],x,y,size,pen,kind);
+}
+
+BUDGET_STEPS :: 0;
+BUDGET_VERTICES :: 1;
+BUDGET_DRAWS :: 2;
+BUDGET_BYTES :: 3;
+BUDGET_LIGHTS :: 4;
+BUDGET_MATERIALS :: 5;
+BUDGET_KINDS :: 6;
+BUDGET_NONE :: -1;
+
+FrameBudget :: struct {steps:int;vertices:int;draws:int;bytes:int;lights:int;materials:int;}
+BudgetRefusal :: struct {kind:int=BUDGET_NONE;frame:int;asked:int;used:int;limit:int;}
+BudgetMeter :: struct {
+  limit:FrameBudget;
+  used:[BUDGET_KINDS]int;peak:[BUDGET_KINDS]int;peak_frame:[BUDGET_KINDS]int;
+  frames:int;over_frames:int;refused:int;over:bool;first:BudgetRefusal;
+}
+budget_limit :: (b:FrameBudget,kind:int)->int {
+  if kind==BUDGET_STEPS {return b.steps;}
+  if kind==BUDGET_VERTICES {return b.vertices;}
+  if kind==BUDGET_DRAWS {return b.draws;}
+  if kind==BUDGET_BYTES {return b.bytes;}
+  if kind==BUDGET_LIGHTS {return b.lights;}
+  if kind==BUDGET_MATERIALS {return b.materials;}
+  return -1;
+}
+budget_arena_bytes :: (state_bytes:int,max_vertices:int,vertex_floats:int,uniform_floats:int)->int {
+  return state_bytes+(max_vertices*vertex_floats+uniform_floats)*4;
+}
+budget_meter :: (limit:FrameBudget)->BudgetMeter {return BudgetMeter.{limit=limit};}
+budget_frame :: (m:[]BudgetMeter) {
+  for bk:0..<BUDGET_KINDS {m[0].used[bk]=0;}
+  m[0].over=false;m[0].frames+=1;
+}
+budget_take :: (m:[]BudgetMeter,kind:int,n:int)->bool {
+  bk:=ifx kind>=0 && kind<BUDGET_KINDS then kind else BUDGET_NONE;
+  b_used:=0;b_limit:=-1;
+  if bk!=BUDGET_NONE {b_used=m[0].used[bk];b_limit=budget_limit(m[0].limit,bk);}
+  if bk!=BUDGET_NONE && n>=0 && n<=b_limit-b_used {
+    m[0].used[bk]=b_used+n;
+    if m[0].used[bk]>m[0].peak[bk] {m[0].peak[bk]=m[0].used[bk];m[0].peak_frame[bk]=m[0].frames;}
+    return true;
+  }
+  m[0].refused+=1;
+  if !m[0].over {m[0].over=true;m[0].over_frames+=1;}
+  if m[0].refused==1 {m[0].first=BudgetRefusal.{kind=bk,frame=m[0].frames,asked=n,used=b_used,limit=b_limit};}
+  return false;
+}
+budget_ok :: (m:BudgetMeter)->bool {return m.refused==0;}
+budget_measure :: (m:[]BudgetMeter,vertices:int,draws:int,bytes:int) {
+  budget_frame(m);
+  if !budget_take(m,BUDGET_VERTICES,vertices) {m[0].used[BUDGET_VERTICES]=vertices;}
+  if !budget_take(m,BUDGET_DRAWS,draws) {m[0].used[BUDGET_DRAWS]=draws;}
+  if !budget_take(m,BUDGET_BYTES,bytes) {m[0].used[BUDGET_BYTES]=bytes;}
+}
+
+LAB_VERTICES :: 72000;
+LAB_UNIFORMS :: 88;
+LAB_BUDGET :: FrameBudget.{steps=8,vertices=70000,draws=3,bytes=16000000};
+LAB_NAMES :: [7]string.["Chain","Transactions / UTXOs","Proof / Script","Node","Mempool / Mining","Wallets","Lightning"];
+LAB_SHORT :: [7]string.["Chain","UTXOs","Proof","Node","Mining","Wallets","Lightning"];
+LAB_X :: [7]f32.[0,-8,8,-12,12,-8,8];
+LAB_Z :: [7]f32.[0,7,7,15,15,23,23];
+LAB_NODES :: 160;
+
+BitcoinLab :: struct {
+  ready:bool;
+  w:f32;h:f32;d:f32=1;keys:int;look:f32;
+  selected:int;chapter:int;map:bool=true;focus:int=-1;
+  nodes:[LAB_NODES]UiNode;count:int;
+  pointers:[4]int;press:[4]int;active:[4]bool;
+  action:int;out_n:int;outbox:[1024]u8;
+  eye:Point;forward:Point;right:Point;up:Point;
+  used:int;steps:int;world_vertices:int;
+  meter:[1]BudgetMeter;
+  explorer:[1]LabExplore;
+  remote:[1]LabRemote;
+  mesh:[32768]f32;mesh_n:int;draws:[4]u32;
+  world_top:f32;world_bottom:f32;world_scale:f32;
+  inbox:[LAB_REPLY_MAX]u8;field_box:[4]f32;
+  shown:int;
+  table_rows:int;table_lines:int;table_text:[8192]u8;table_n:int;
+}
+
+lab_start :: (s:[]BitcoinLab) {
+  if s[0].ready {return;}s[0].ready=true;s[0].map=false;s[0].focus=-1;lb_start(s[0].explorer[..]);
+  s[0].eye=v3(0,5.74,-14.94);
+  s[0].forward=v3(0,-0.471,0.882);
+  s[0].right=v3(-1,0,0);
+  s[0].up=v3(0,0.882,0.471);
+  s[0].meter[0]=budget_meter(LAB_BUDGET);
+  s[0].chapter=45;
+}
+lab_out :: (s:[]BitcoinLab)->string {return cast(string)s[0].outbox[0..<s[0].out_n];}
+lab_send :: (s:[]BitcoinLab,text:string) {
+  s[0].out_n=0;for c:text {s[0].outbox[s[0].out_n]=c;s[0].out_n+=1;}s[0].action=1;
+}
+lab_stop :: (s:[]BitcoinLab) {s[0].keys=0;s[0].look=0;}
+lab_node :: (s:[]BitcoinLab,b:HudBox,action:int) {
+  i:=s[0].count;if i>=LAB_NODES {return;}
+  s[0].nodes[i]=UiNode.{box=b,role=UI_BUTTON,label=action,action=action};s[0].count+=1;
+}
+lab_decimal :: (out:[]u8,value:int)->int {
+  digits:[16]u8;v:=ifx value<0 then 0 else value;n:=0;
+  while true {digits[n]=cast(u8)(48+v%10);n+=1;v/=10;if v==0 {break;}}
+  for i:0..<n {out[i]=digits[n-1-i];}return n;
+}
+lab_label :: (action:int)->string {
+  if action>=1 && action<=7 {return LAB_NAMES[action-1];}
+  if action==8 {return "Previous chapter";}if action==9 {return "Next chapter";}
+  if action==10 {return "Read source chapter";}if action==11 {return "Exit to worlds";}
+  if action>=200 && action<=202 {return [3]string.["A:102","B:103","C:104"][action-200];}
+  if action==203 {return "PLAY";}if action==204 {return "STEP";}if action==205 {return "FIND";}
+  if action==206 {return "BLOCK";}if action==207 {return "TXS";}if action==208 {return "< BLK";}if action==209 {return "BLK >";}
+  if action==210 {return "< TX";}if action==211 {return "TX >";}if action==212 {return "OUTPUT";}if action==213 {return "SPEND";}
+  if action==214 {return "LINK";}
+  if action>=220 && action<=230 {return [11]string.["RECORDING","FIXTURE API","OWN NODE","RETRY","< PAGE","PAGE >","WINDOW","< TX","TX >","HISTORY","UTXOS"][action-220];}
+  if action>=231 && action<=244 {return [14]string.["EXPLORER","BACK","LINK","SPEND","INPUTS","OUTPUTS","DETAILS","BLOCK","SCRIPT","MOTION","SCRUB B","SCRUB C","< ROWS","ROWS >"][action-231];}
+  if action>=1000 {return "Select recorded block";}
+  return "Show or hide chapter map";
+}
+lab_text :: (out:[]u8,at:int,text:string)->int {
+  n:=at;for c:text {if n>=out.count {return n;}out[n]=c;n+=1;}return n;
+}
+lab_source_label :: (s:[]BitcoinLab)->string {
+  r:=s[0].remote[..];if !r[0].active {return "RECORDED REGTEST / VALIDATED-V1";}
+  if !r[0].model[0].ready {if r[0].model[0].error!=0 {return ifx r[0].model[0].source==1 then "FIXTURE API / UNAVAILABLE" else "OWN NODE / UNAVAILABLE";}return ifx r[0].model[0].source==1 then "FIXTURE API / WAITING FOR SNAPSHOT" else "OWN NODE / WAITING FOR SNAPSHOT";}
+  return ifx r[0].model[0].source==1 then "FIXTURE API / VALIDATED-V1" else ifx r[0].model[0].identity.profile==2 then "OWN NODE / LIVE / VALIDATED-V1" else ifx r[0].model[0].identity.profile==3 then "OWN NODE / SNAPSHOT / BACKGROUND VALIDATION" else "OWN NODE / LIVE / POW-ONLY";
+}
+lab_remote_do :: (s:[]BitcoinLab,action:int)->bool {
+  r:=s[0].remote[..];if action<200 {return false;}
+  if action==205 {r[0].search=!r[0].search;r[0].qn=0;return true;}
+  if action==240 {r[0].replay[0].reduced=!r[0].replay[0].reduced;if r[0].replay[0].reduced {r[0].replay[0].anim=1;}return true;}
+  if action==231 {r[0].table=!r[0].table;r[0].table_page=0;return true;}
+  if action==232 {lr_back(r);return true;}
+  if action==233 || action==214 {if !r[0].model[0].ready {r[0].notice=503;return true;}p:=lr_exact(r);n:=lsp_write(p,s[0].outbox[..]);if n>0 {s[0].out_n=n;s[0].action=3;}return true;}
+  if action==243 || action==244 {next:=r[0].table_page+(ifx action==243 then -1 else 1);if next>=0 && next*s[0].table_rows<s[0].table_lines {r[0].table_page=next;}return true;}
+  if action==235 || action==236 || action==237 || action==239 {r[0].detail=ifx action==235 then 1 else ifx action==236 then 2 else ifx action==239 then 3 else 0;r[0].table=true;r[0].table_page=0;return true;}
+  if action==223 && r[0].model[0].ready {r[0].info=!r[0].info;r[0].table=true;r[0].table_page=0;return true;}
+  if action==226 {lr_push(r);lr_cancel(r);r[0].info=false;r[0].kind=2;r[0].window_offset=ifx r[0].model[0].source==1 then ((LAB_SNAPSHOTS[r[0].model[0].phase].count-1)/24)*24 else 0;lr_queue(r,1);return true;}
+  if action>=200 && action<=204 {if r[0].model[0].source==1 {if action==203 {r[0].replay[0].playing=!r[0].replay[0].playing;}else {r[0].replay[0].playing=false;lr_phase(r,ifx action<=202 then action-200 else (r[0].model[0].phase+1)%3);}}return true;}
+  if !r[0].model[0].ready {return true;}
+  if action==224 || action==225 {
+    cap:=ifx r[0].kind==2 then 24 else ifx r[0].kind==4 || r[0].kind==6 then 16 else 32;
+    total:=ifx r[0].kind==2 then r[0].window_total else r[0].total;offset:=ifx r[0].kind==2 then r[0].window_offset else r[0].offset;
+    if r[0].kind==4 {tx:=lr_tx(r,0);ip:=jv_get(lr_document(r),tx,"input_page");inputs:=lr_int(r,ip,"total");if inputs>total {total=inputs;}}
+    offset+=ifx action==224 then -cap else cap;if offset<0 {offset=0;}if offset>=total {return true;}
+    if r[0].kind==2 {r[0].window_offset=offset;}else {r[0].offset=offset;}r[0].table_page=0;lr_queue(r,1);return true;
+  }
+  if action>=1000 && action<2000 {i:=action-1000;if i<r[0].wn {b:=r[0].window[i];lr_visit(r,3,cast(string)b.hash[..],0);}return true;}
+  count:=ifx r[0].kind==4 then 1 else ifx r[0].kind==6 then lr_size(r,0,"outputs") else lr_size(r,0,"transactions");
+  if action>=2000 && action<3000 {i:=action-2000;if i<count {tx:=lr_tx(r,i);lr_occurrence(r,lr_text(r,tx,"txid"),lr_text(r,tx,"block"),0);}return true;}
+  if action>=6000 && action<7000 {i:=action-6000;node:=lr_child(r,0,"outputs",i);output:=jv_get(lr_document(r),node,"output");if node>=0 {lr_occurrence(r,lr_text(r,node,"txid"),lr_text(r,node,"block"),lr_int(r,output,"vout"));}return true;}
+  if action==227 || action==228 {if count>0 {r[0].selected=(r[0].selected+(ifx action==227 then count-1 else 1))%count;r[0].output=0;r[0].table_page=0;}return true;}
+  if action==238 {if r[0].kind==3 {r[0].selected= -1;r[0].detail=4;r[0].table=true;r[0].table_page=0;}else if r[0].has_block {b:=r[0].block;lr_visit(r,3,cast(string)b.hash[..],0);}return true;}
+  if (action==229 || action==230) && (r[0].kind==5 || r[0].kind==6) {lr_visit(r,ifx action==229 then 5 else 6,cast(string)r[0].key[0..<r[0].kn],0);return true;}
+  if r[0].selected<0 || r[0].kind==6 {return true;}tx:=lr_tx(r,r[0].selected);
+  if action==212 {count=lr_size(r,tx,"outputs");if count>0 {r[0].output=(r[0].output+1)%count;}return true;}
+  if action>=4000 && action<5000 {i:=action-4000;if i<lr_size(r,tx,"outputs") {r[0].output=i;r[0].detail=2;r[0].table_page=0;}return true;}
+  if action>=3000 && action<4000 {
+    input:=lr_child(r,tx,"inputs",action-3000);d:=lr_document(r);if input>=0 && !jv_bool(d,jv_get(d,input,"coinbase")) {lr_occurrence(r,lr_text(r,input,"txid"),lr_text(r,input,"block"),lr_int(r,input,"vout"));}else {r[0].notice=404;}return true;
+  }
+  output:=lr_child(r,tx,"outputs",r[0].output);
+  if action==213 || action==234 {lr_occurrence(r,lr_text(r,output,"spender"),lr_text(r,output,"spend_block"),0);return true;}
+  if action==229 || action==230 {key:=lr_text(r,output,"script_hex");if key.count==0 || key.count>256 {r[0].notice=413;return true;}lr_visit(r,ifx action==229 then 5 else 6,key,0);return true;}
+  return true;
+}
+lab_do :: (s:[]BitcoinLab,action:int) {
+  lab_stop(s);
+  if action>=220 && action<=222 {lr_select(s[0].remote[..],action-220,s[0].explorer[0].phase);s[0].map=false;return;}
+  if s[0].remote[0].active && lab_remote_do(s,action) {return;}
+  e:=s[0].explorer[..];
+  if action>=4000 && e[0].tx>=0 {index:=action-4000;if index<LAB_TXS[e[0].tx].no {e[0].output=index;}return;}
+  if action>=3000 && e[0].tx>=0 {
+    tx:=LAB_TXS[e[0].tx];i:=action-3000;if i>=tx.ni {return;}input:=LAB_INPUTS[tx.input+i];
+    parent:=lb_parent_tx(e[0].phase,tx.block,input.txid,tx.order);if parent>=0 {lb_select(e,LAB_TXS[parent].block);e[0].tx=parent;e[0].output=input.vout;}return;
+  }
+  if action>=2000 {index:=action-2000;if index>=LAB_TXS.count {return;}b:=LAB_TXS[index].block;snap:=LAB_SNAPSHOTS[e[0].phase];if b<snap.first || b>=snap.first+snap.count {return;}lb_select(e,b);e[0].tx=index;return;}
+  if action>=1000 {lb_select(e,action-1000);s[0].map=false;return;}
+  if action>=200 && action<=202 {lb_phase(e,action-200);e[0].playing=false;return;}
+  if action==203 {e[0].playing=!e[0].playing;return;}
+  if action==204 {lb_phase(e,(e[0].phase+1)%3);return;}
+  if action==205 {e[0].search=!e[0].search;e[0].n=0;e[0].miss=false;return;}
+  if action==11 {lab_send(s,"/worlds");}
+  if action==12 {s[0].map=!s[0].map;}
+}
+lab_layout :: (s:[]BitcoinLab,w:f32,h:f32,d:f32) {
+  s[0].w=w;s[0].h=h;s[0].d=d;s[0].count=0;
+  cols:=ifx w<700 then 3 else 7;cw:=(w-32)/cast(f32)cols;
+  if !s[0].remote[0].active || s[0].map {for i:0..<7 {lab_node(s,HudBox.{x=16+cast(f32)(i%cols)*cw,y=124+cast(f32)(i/cols)*48,width=cw-4,height=44},i+1);}}
+  for i:0..<3 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/3,y=76,width=(w-32)/3-4,height=44},220+i);}
+  if s[0].map {for i:0..<3 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/3,y=h-82,width=(w-32)/3-4,height=44},i+8);}}
+  lab_node(s,HudBox.{x=w-96,y=16,width=80,height=44},11);
+  lab_node(s,HudBox.{x=ifx w<360 then w-96 else w-180,y=ifx w<360 then h-230 else 16,width=76,height=44},12);
+  if !s[0].map {
+    if s[0].remote[0].active {
+      for row:0..<4 {if row==3 && h<700 {continue;}for i:0..<(ifx row==3 then 6 else 5) {action:=ifx i==5 then 240 else [20]int.[232,224,225,205,231,235,236,229,230,234,233,238,237,243,244,200,201,202,203,204][row*5+i];
+        if row==3 && i<5 && s[0].remote[0].model[0].source!=1 {action=[5]int.[226,223,227,228,239][i];}
+        row_cols:=ifx row==3 then 6.0f32 else 5.0f32;lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/row_cols,y=h-76-cast(f32)row*48,width=(w-32)/row_cols-4,height=44},action);
+      }}
+      for i:0..<5 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/5,y=124,width=(w-32)/5-4,height=44},[5]int.[226,223,227,228,239][i]);}
+      return;
+    }
+    for i:0..<5 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/5,y=h-76,width=(w-32)/5-4,height=44},200+i);}
+    for i:0..<5 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/5,y=h-124,width=(w-32)/5-4,height=44},[5]int.[208,209,205,ifx s[0].explorer[0].tx<0 then 207 else 206,214][i]);}
+    if s[0].explorer[0].tx>=0 {for i:0..<4 {lab_node(s,HudBox.{x=16+cast(f32)i*(w-32)/4,y=h-172,width=(w-32)/4-4,height=44},[4]int.[210,211,212,213][i]);}}
+  }
+}
+
+LabPoint :: struct {x:f32;y:f32;depth:f32;}
+lab_project :: (s:[]BitcoinLab,p:Point)->LabPoint {
+  rel:=sub(p,s[0].eye);depth:=dot(rel,s[0].forward);
+  if depth<=0.2 {return LabPoint.{depth=depth};}
+  scale:=s[0].world_scale;
+  return LabPoint.{x=s[0].w*0.5+dot(rel,s[0].right)*scale/depth,y=s[0].world_top*0.3+s[0].world_bottom*0.7-dot(rel,s[0].up)*scale/depth,depth=depth};
+}
+lab_line :: (s:[]BitcoinLab,out:[]f32,n:int,a:Point,b:Point,pen:HdPen,kind:int)->int {
+  p:=lab_project(s,a);q:=lab_project(s,b);
+  if p.depth<=0.2 || q.depth<=0.2 {return n;}
+  if lab_abs(p.x)>s[0].w*4 || lab_abs(q.x)>s[0].w*4 {return n;}
+  return hd_line(out,n,p.x,p.y,q.x,q.y,pen,kind,0.7);
+}
+lab_cube :: (s:[]BitcoinLab,out:[]f32,n:int,x:f32,y:f32,z:f32,r:f32,pen:HdPen,kind:int)->int {
+  at:=n;
+  for i:0..<8 {
+    a:=v3(x+(ifx (i&1)==0 then -r else r),y+(ifx (i&2)==0 then 0.0f32 else r*2),z+(ifx (i&4)==0 then -r else r));
+    for bit:[3]int.[1,2,4] {if (i&bit)==0 {
+      j:=i|bit;b:=v3(x+(ifx (j&1)==0 then -r else r),y+(ifx (j&2)==0 then 0.0f32 else r*2),z+(ifx (j&4)==0 then -r else r));
+      at=lab_line(s,out,at,a,b,pen,kind);
+    }}
+  }
+  return at;
+}
+lab_mesh_vertex :: (s:[]BitcoinLab,p:Point,c:Point) {
+  if s[0].mesh_n>=4096 {return;}rel:=sub(p,s[0].eye);depth:=dot(rel,s[0].forward);at:=s[0].mesh_n*8;
+  s[0].mesh[at]=2*dot(rel,s[0].right)*s[0].world_scale/s[0].w;
+  s[0].mesh[at+1]=2*dot(rel,s[0].up)*s[0].world_scale/s[0].h+(1-(s[0].world_top*0.6+s[0].world_bottom*1.4)/s[0].h)*depth;
+  s[0].mesh[at+2]=160.0/159.8*(depth-0.2);s[0].mesh[at+3]=depth;
+  s[0].mesh[at+4]=c.x;s[0].mesh[at+5]=c.y;s[0].mesh[at+6]=c.z;s[0].mesh[at+7]=1;s[0].mesh_n+=1;
+}
+lab_slab :: (s:[]BitcoinLab,x:f32,y:f32,z:f32,rx:f32,ry:f32,rz:f32,colour:Point) {
+  #assert s[0].mesh_n+36<=4096;
+  corners:[8]Point;for i:0..<8 {corners[i]=v3(x+(ifx (i&1)==0 then -rx else rx),y+(ifx (i&2)==0 then 0.0f32 else ry),z+(ifx (i&4)==0 then -rz else rz));}
+  faces:=[36]int.[0,1,3,0,3,2,4,6,7,4,7,5,0,4,5,0,5,1,2,3,7,2,7,6,0,2,6,0,6,4,1,5,7,1,7,3];
+  for i:0..<36 {light:=[6]f32.[0.70,0.58,0.45,1,0.64,0.82][i/6];lab_mesh_vertex(s,corners[faces[i]],times(colour,light));}
+}
+lab_number_at :: (out:[]f32,n:int,value:int,x:f32,y:f32,size:f32,pen:HdPen,kind:int)->int {
+  b:[32]u8;digits:=lab_decimal(b[..],value);return hd_text(out,n,cast(string)b[0..<digits],x,y,size,pen,kind);
+}
+lab_identifier :: (s:[]BitcoinLab,out:[]f32,n:int,text:string,y:f32,pen:HdPen)->int {
+  if s[0].w>=700 || text.count<=32 {return hd_text_fit(out,n,text,16,y,10,s[0].w-32,pen,0);}
+  at:=hd_text_fit(out,n,text[0..<32],16,y,10,s[0].w-32,pen,0);
+  return hd_text_fit(out,at,text[32..<text.count],16,y+16,10,s[0].w-32,pen,0);
+}
+lab_remote_tile :: (s:[]BitcoinLab,out:[]f32,n:int,x:f32,z:f32,label:string,index:int,action:int,selected:bool,pen:HdPen,colour:Point)->int {
+  at:=n;lab_slab(s,x,0.4,z,0.45,0.35,0.3,colour);p:=lab_project(s,v3(x,1,z));
+  if p.depth>0.2 && p.x>=24 && p.x<s[0].w-24 && p.y>=pen.top+22 && p.y<pen.bottom-22 {
+    box:=HudBox.{x=p.x-23,y=p.y-22,width=46,height=44};lab_node(s,box,action);at=hd_panel(out,at,box,pen,selected);
+    at=hd_text(out,at,label,box.x+5,box.y+27,10,pen,1);at=lab_number_at(out,at,index,box.x+16,box.y+27,10,pen,0);
+  }return at;
+}
+lab_fee_band :: (fee:int,weight:int)->int {
+  if fee<0 || weight<=0 {return 0;}vbytes:=(weight+3)/4;if fee<=vbytes {return 1;}if fee<=10*vbytes {return 2;}return 3;
+}
+lab_remote_draw :: (s:[]BitcoinLab,out:[]f32,n:int,pen:HdPen)->int {
+  at:=n;r:=s[0].remote[..];if !r[0].model[0].ready {return at;}
+  min_height:=999999999;max_height:=0;
+  for i:0..<r[0].wn {height:=r[0].window[i].height;if height<min_height {min_height=height;}if height>max_height {max_height=height;}}
+  for i:0..<r[0].wn {b:=r[0].window[i];z:=ifx b.active then 1.8f32 else 4.8f32;
+    if r[0].model[0].source==1 && r[0].replay[0].anim<1 {old:=ifx lbr_active(r[0].replay[0].from,cast(string)b.hash[..]) then 1.8f32 else 4.8f32;z=old+(z-old)*r[0].replay[0].anim;}
+    at=lab_remote_tile(s,out,at,(cast(f32)b.height-cast(f32)(min_height+max_height)/2)*1.4,z,"",b.height,1000+i,false,pen,ifx b.active then v3(0.1,0.53,0.72) else v3(0.55,0.24,0.08));
+  }
+  if r[0].kind!=3 && r[0].kind!=4 && r[0].kind!=5 {return at;}
+  count:=ifx r[0].kind==4 then 1 else lr_size(r,0,"transactions");largest:=1;for i:0..<count {weight:=lr_int(r,lr_tx(r,i),"weight");if weight>largest {largest=weight;}}
+  for i:0..<count {t:=lr_tx(r,i);ratio:=cast(f32)lr_int(r,t,"weight")/cast(f32)largest;if ratio<0.12 {ratio=0.12;}
+    x:=(cast(f32)(i%16)-cast(f32)(lo(cast(f32)count,16)-1)/2)*1.2;z:= -1.8-cast(f32)(i/16)*1.2;fee:=lr_int(r,t,"fee_sat");weight:=lr_int(r,t,"weight");band:=lab_fee_band(fee,weight);colour:=ifx band==0 then v3(0.36,0.4,0.44) else ifx band==1 then v3(0.1,0.6,0.45) else ifx band==2 then v3(0.65,0.44,0.13) else v3(0.75,0.15,0.1);
+    lab_slab(s,x,0.4,z,0.45*ratio,0.35,0.3,colour);pos:=lab_project(s,v3(x,1,z));
+    if pos.depth>0.2 && pos.x>=24 && pos.x<s[0].w-24 && pos.y>=pen.top+22 && pos.y<pen.bottom-22 {box:=HudBox.{x=pos.x-23,y=pos.y-22,width=46,height=44};lab_node(s,box,2000+i);at=hd_panel(out,at,box,pen,i==r[0].selected);at=lab_number_at(out,at,r[0].offset+i,box.x+5,box.y+27,10,pen,0);}
+  }
+  if r[0].kind!=4 || r[0].selected<0 {return at;}tx:=lr_tx(r,r[0].selected);ni:=lr_size(r,tx,"inputs");no:=lr_size(r,tx,"outputs");
+  for i:0..<ni {x:=(cast(f32)i-cast(f32)(ni-1)/2)*1.4;at=lab_remote_tile(s,out,at,x,0.1,"I",ifx r[0].kind==4 then r[0].offset+i else i,3000+i,false,pen,v3(0.58,0.5,0.24));at=lab_line(s,out,at,v3(x,0.6,0),v3(0,0.6,-1.5),pen,2);}
+  for i:0..<no {x:=(cast(f32)i-cast(f32)(no-1)/2)*1.4;node:=lr_child(r,tx,"outputs",i);status:=lr_text(r,node,"status");colour:=ifx status=="unspent" then v3(0.1,0.65,0.35) else ifx status=="immature" then v3(0.7,0.6,0.15) else ifx status=="unspendable" then v3(0.4,0.4,0.4) else ifx status=="stale" then v3(0.62,0.28,0.08) else ifx status=="replaced" then v3(0.6,0.2,0.6) else v3(0.5,0.25,0.3);
+    at=lab_remote_tile(s,out,at,x,-4.8,"O",lr_int(r,node,"vout"),4000+i,i==r[0].output,pen,colour);at=lab_line(s,out,at,v3(0,0.6,-2.2),v3(x,0.6,-4.5),pen,2);}
+  return at;
+}
+lab_remote_status :: (s:[]BitcoinLab,out:[]f32,n:int,y:f32,pen:HdPen)->int {
+  at:=n;r:=s[0].remote[..];if !r[0].model[0].ready {return hd_text_fit(out,at,"LOADING A COHERENT SNAPSHOT",16,y,10,s[0].w-32,pen,2);}
+  identity:=r[0].model[0].identity;
+  at=hd_text(out,at,"TIP",16,y,10,pen,1);at=lab_number_at(out,at,identity.height,44,y,11,pen,0);
+  return hd_text_fit(out,at,lab_source_label(s),100,y,10,s[0].w-116,pen,1);
+}
+lab_remote_inspector :: (s:[]BitcoinLab,out:[]f32,n:int,input_pen:HdPen)->int {
+  pen:=input_pen;pen.top=0;pen.bottom=s[0].h;at:=n;r:=s[0].remote[..];y:=s[0].world_bottom+20;
+  if !r[0].model[0].ready {return hd_text_fit(out,at,"Waiting for complete acknowledged snapshot.",16,y,11,s[0].w-32,pen,1);}
+  at=hd_text(out,at,"PAGE",16,y,11,pen,1);offset:=ifx r[0].kind==2 then r[0].window_offset else r[0].offset;total:=ifx r[0].kind==2 then r[0].window_total else r[0].total;
+  at=lab_number_at(out,at,offset,60,y,11,pen,0);at=hd_text(out,at,"OF",120,y,11,pen,1);at=lab_number_at(out,at,total,146,y,11,pen,0);y+=24;
+  if r[0].kind==2 {return hd_text_fit(out,at,"One slab per block: blue active lane / amber stale lane. BLOCK shows full facts.",16,y,11,s[0].w-32,pen,1);}
+  if r[0].kind==6 {
+    count:=lr_size(r,0,"outputs");for i:0..<count {if y+22>s[0].h-132 {break;}node:=lr_child(r,0,"outputs",i);o:=jv_get(lr_document(r),node,"output");at=lab_number_at(out,at,lr_int(r,o,"value_sat"),16,y,11,pen,0);at=hd_text(out,at,"SAT",142,y,10,pen,1);at=hd_text(out,at,lr_text(r,o,"status"),180,y,11,pen,2);y+=22;}
+    return at;
+  }
+  if r[0].selected<0 {return hd_text(out,at,"No matching transactions in this page.",16,y,11,pen,1);}
+  tx:=lr_tx(r,r[0].selected);at=lab_identifier(s,out,at,lr_text(r,tx,"txid"),y,pen);y+=ifx s[0].w<700 then 38 else 22;
+  at=hd_text(out,at,"BLOCK",16,y,10,pen,1);at=lab_number_at(out,at,lr_int(r,tx,"height"),68,y,11,pen,0);at=hd_text(out,at,ifx jv_bool(lr_document(r),jv_get(lr_document(r),tx,"active")) then "ACTIVE" else "STALE",150,y,11,pen,2);
+  return at;
+}
+
+LabTablePen :: struct {row:int;first:int;limit:int;y:f32;step:int;}
+lab_table_step :: (width:f32)->int {
+  step:=cast(int)((width-40)/8.4);if step<16 {step=16;}if step>100 {step=100;}return step;
+}
+lab_table_wrap :: (n:int,step:int)->int {return ifx n==0 then 1 else (n+step-1)/step;}
+lab_table_line :: (s:[]BitcoinLab,out:[]f32,n:int,p:[]LabTablePen,text:string,action:int,pen:HdPen)->int {
+  at:=n;rows:=lab_table_wrap(text.count,p[0].step);if action>0 && rows<3 {rows=3;}
+  begin:=p[0].row;end:=begin+rows;lo_row:=ifx begin>p[0].first then begin else p[0].first;hi_row:=ifx end<p[0].first+p[0].limit then end else p[0].first+p[0].limit;
+  if action>0 && hi_row-lo_row>=3 {box:=HudBox.{x=16,y=p[0].y+cast(f32)(lo_row-p[0].first)*20-14,width=s[0].w-32,height=cast(f32)(hi_row-lo_row)*20};lab_node(s,box,action);at=hd_panel(out,at,box,pen,false);}
+  for row:lo_row..<hi_row {i:=(row-begin)*p[0].step;if i<text.count {stop:=i+p[0].step;if stop>text.count {stop=text.count;}chunk:=text[i..<stop];at=hd_text(out,at,chunk,20,p[0].y+cast(f32)(row-p[0].first)*20,10,pen,ifx action>0 then 2 else 0);s[0].table_n=lab_text(s[0].table_text[..],s[0].table_n,chunk);s[0].table_n=lab_text(s[0].table_text[..],s[0].table_n,"\n");}}
+  p[0].row=end;return at;
+}
+lab_table_field :: (s:[]BitcoinLab,out:[]f32,n:int,p:[]LabTablePen,name:string,value:string,pen:HdPen)->int {
+  at:=lab_table_line(s,out,n,p,name,0,pen);return lab_table_line(s,out,at,p,ifx value.count==0 then "UNKNOWN / UNAVAILABLE" else value,0,pen);
+}
+lab_table_number :: (s:[]BitcoinLab,out:[]f32,n:int,p:[]LabTablePen,name:string,value:int,pen:HdPen)->int {
+  b:[64]u8;o:[1]Jo;jo_start(o[..],b[..]);jo_put(o[..],name);jo_put(o[..],": ");if value<0 {jo_put(o[..],"UNKNOWN");}else {jo_int(o[..],value);}return lab_table_line(s,out,n,p,jo_text(o[..]),0,pen);
+}
+lab_table_block :: (s:[]BitcoinLab,out:[]f32,n:int,p:[]LabTablePen,block:LrBlock,pen:HdPen)->int {
+  b:=block;
+  at:=lab_table_field(s,out,n,p,"BLOCK HASH",cast(string)b.hash[..],pen);
+  at=lab_table_field(s,out,at,p,"PREVIOUS BLOCK",cast(string)b.previous[..],pen);
+  at=lab_table_number(s,out,at,p,"HEIGHT",b.height,pen);at=lab_table_line(s,out,at,p,ifx b.active then "ACTIVE BRANCH" else "STALE BRANCH",0,pen);
+  at=lab_table_number(s,out,at,p,"BLOCK HEADER UNIX TIME",b.time,pen);at=lab_table_line(s,out,at,p,"OBSERVATION TIME: UNKNOWN",0,pen);
+  at=lab_table_number(s,out,at,p,"TRANSACTIONS",b.count,pen);at=lab_table_number(s,out,at,p,"BYTES",b.size,pen);at=lab_table_number(s,out,at,p,"WEIGHT UNITS",b.weight,pen);
+  at=lab_table_number(s,out,at,p,"FEES SAT",b.fees,pen);at=lab_table_number(s,out,at,p,"SUBSIDY SAT",b.subsidy,pen);return lab_table_field(s,out,at,p,"CUMULATIVE WORK",cast(string)b.work[0..<b.work_n],pen);
+}
+lab_table :: (s:[]BitcoinLab,out:[]f32,n:int,pen:HdPen)->int {
+  r:=s[0].remote[..];p:[1]LabTablePen;p[0].step=lab_table_step(s[0].w);
+  p[0].y=250;footer:=s[0].h-(ifx s[0].h<700 then 172.0f32 else 220.0f32);p[0].limit=cast(int)((footer-p[0].y)/20);if p[0].limit<3 {p[0].limit=3;}if p[0].limit>24 {p[0].limit=24;}
+  s[0].table_rows=p[0].limit-2;p[0].first=r[0].table_page*s[0].table_rows;s[0].table_n=0;at:=n;
+  if r[0].notice!=0 {at=lab_table_number(s,out,at,p[..],"SELECTION UNAVAILABLE / STATUS",r[0].notice,pen);}
+  if !r[0].model[0].ready {at=lab_table_number(s,out,at,p[..],"SOURCE UNAVAILABLE / STATUS",r[0].model[0].error,pen);s[0].table_lines=p[0].row;return at;}
+  if r[0].info {
+    id:=r[0].model[0].identity;at=lab_table_field(s,out,at,p[..],"SNAPSHOT HASH",cast(string)id.hash[..],pen);
+    at=lab_table_number(s,out,at,p[..],"HEIGHT",id.height,pen);s[0].table_lines=p[0].row;return at;
+  }
+  if r[0].kind==2 {
+    at=lab_table_number(s,out,at,p[..],"TOTAL BLOCKS",r[0].window_total,pen);at=lab_table_number(s,out,at,p[..],"PAGE OFFSET",r[0].window_offset,pen);
+    at=lab_table_number(s,out,at,p[..],"RETURNED (CAP 24)",r[0].wn,pen);at=lab_table_number(s,out,at,p[..],"OMITTED / USE PAGE",r[0].window_total-r[0].wn,pen);
+    for i:0..<r[0].wn {b:=r[0].window[i];at=lab_table_number(s,out,at,p[..],ifx b.active then "ACTIVE HEIGHT" else "STALE HEIGHT",b.height,pen);at=lab_table_line(s,out,at,p[..],cast(string)b.hash[..],1000+i,pen);}
+  }else if r[0].kind==6 {
+    at=lab_table_field(s,out,at,p[..],"EXACT SCRIPT / NO OWNERSHIP INFERENCE",lr_text(r,0,"script_hex"),pen);at=lab_table_number(s,out,at,p[..],"OUTPUT OCCURRENCES",r[0].total,pen);
+    at=lab_table_number(s,out,at,p[..],"EXACT SCRIPT BALANCE SAT (INCLUDES IMMATURE)",lr_int(r,0,"balance_sat"),pen);
+    for group:0..<2 {at=lab_table_line(s,out,at,p[..],ifx group==0 then "UNSPENT / IMMATURE COINS ON THIS PAGE" else "HISTORICAL / UNSPENDABLE OUTPUTS ON THIS PAGE",0,pen);
+    for i:0..<lr_size(r,0,"outputs") {entry:=lr_child(r,0,"outputs",i);o:=jv_get(lr_document(r),entry,"output");status:=lr_text(r,o,"status");coin:=status=="unspent" || status=="immature";if coin!=(group==0) {continue;}at=lab_table_line(s,out,at,p[..],lr_text(r,entry,"txid"),6000+i,pen);at=lab_table_number(s,out,at,p[..],"VOUT",lr_int(r,o,"vout"),pen);at=lab_table_number(s,out,at,p[..],"VALUE SAT",lr_int(r,o,"value_sat"),pen);at=lab_table_line(s,out,at,p[..],lr_text(r,o,"status"),0,pen);at=lab_table_field(s,out,at,p[..],"OCCURRENCE BLOCK",lr_text(r,entry,"block"),pen);}}
+  }else {
+    if r[0].has_block && r[0].detail==4 {at=lab_table_block(s,out,at,p[..],r[0].block,pen);}
+    else {
+      if r[0].kind==5 {at=lab_table_field(s,out,at,p[..],"EXACT SCRIPT / NO OWNERSHIP INFERENCE",lr_text(r,0,"script_hex"),pen);at=lab_table_number(s,out,at,p[..],"balance_sat",lr_int(r,0,"balance_sat"),pen);}
+      if r[0].kind!=4 {at=lab_table_number(s,out,at,p[..],"TRANSACTION OCCURRENCES",r[0].total,pen);at=lab_table_number(s,out,at,p[..],"PAGE OFFSET",r[0].offset,pen);at=lab_table_number(s,out,at,p[..],"RETURNED",r[0].returned,pen);at=lab_table_number(s,out,at,p[..],"OMITTED / USE PAGE",r[0].total-r[0].returned,pen);for i:0..<lr_size(r,0,"transactions") {t:=lr_tx(r,i);at=lab_table_line(s,out,at,p[..],lr_text(r,t,"txid"),2000+i,pen);at=lab_table_number(s,out,at,p[..],"WEIGHT UNITS",lr_int(r,t,"weight"),pen);at=lab_table_number(s,out,at,p[..],"FEE SAT",lr_int(r,t,"fee_sat"),pen);}}
+      else {
+        tx:=lr_tx(r,0);at=lab_table_line(s,out,at,p[..],ifx jv_bool(lr_document(r),jv_get(lr_document(r),tx,"active")) then "ACTIVE OCCURRENCE" else "STALE / RETAINED OCCURRENCE",0,pen);at=lab_table_field(s,out,at,p[..],"TRANSACTION ID",lr_text(r,tx,"txid"),pen);at=lab_table_field(s,out,at,p[..],"EXACT OCCURRENCE BLOCK",lr_text(r,tx,"block"),pen);
+        at=lab_table_number(s,out,at,p[..],"WEIGHT UNITS",lr_int(r,tx,"weight"),pen);at=lab_table_number(s,out,at,p[..],"BYTES",lr_int(r,tx,"size"),pen);at=lab_table_number(s,out,at,p[..],"FEE SAT",lr_int(r,tx,"fee_sat"),pen);
+        for name,side:[2]string.["inputs","outputs"] {
+          if (r[0].detail==1 && side==1) || (r[0].detail==2 && side==0) || r[0].detail==3 {continue;}
+          page:=jv_get(lr_document(r),tx,ifx side==0 then "input_page" else "output_page");at=lab_table_number(s,out,at,p[..],ifx side==0 then "INPUT TOTAL" else "OUTPUT TOTAL",lr_int(r,page,"total"),pen);at=lab_table_number(s,out,at,p[..],"OMITTED / USE PAGE",lr_int(r,page,"omitted"),pen);
+          for i:0..<lr_size(r,tx,name) {o:=lr_child(r,tx,name,i);at=lab_table_number(s,out,at,p[..],ifx side==0 then "INPUT INDEX" else "OUTPUT INDEX",r[0].offset+i,pen);
+            if side==0 {at=lab_table_line(s,out,at,p[..],ifx jv_bool(lr_document(r),jv_get(lr_document(r),o,"coinbase")) then "COINBASE / NO PREVOUT" else lr_text(r,o,"txid"),3000+i,pen);at=lab_table_number(s,out,at,p[..],"PREVIOUS VOUT",lr_int(r,o,"vout"),pen);}else {at=lab_table_line(s,out,at,p[..],lr_text(r,o,"status"),4000+i,pen);}
+            at=lab_table_number(s,out,at,p[..],"VALUE SAT",lr_int(r,o,"value_sat"),pen);at=lab_table_field(s,out,at,p[..],"SCRIPT HEX",lr_text(r,o,"script_hex"),pen);
+          }
+        }
+        if r[0].detail==3 {o:=lr_child(r,tx,"outputs",r[0].output);at=lab_table_number(s,out,at,p[..],"SELECTED VOUT",lr_int(r,o,"vout"),pen);at=lab_table_field(s,out,at,p[..],"EXACT SCRIPT HEX",lr_text(r,o,"script_hex"),pen);at=lab_table_field(s,out,at,p[..],"ADDRESS (WHEN STANDARD)",lr_text(r,o,"address"),pen);at=lab_table_field(s,out,at,p[..],"SPENDING TRANSACTION",lr_text(r,o,"spender"),pen);at=lab_table_field(s,out,at,p[..],"SPENDING OCCURRENCE BLOCK",lr_text(r,o,"spend_block"),pen);at=lab_table_line(s,out,at,p[..],"NO PERSON, OWNERSHIP, CHANGE OR SATOSHI FLOW IS INFERRED",0,pen);}
+      }
+    }
+  }
+  s[0].table_lines=p[0].row;return at;
+}
+
+lab_frame :: (s:[]BitcoinLab,out:[]f32,u:[]f32,w:f32,h:f32,d:f32,dt:f32,still:bool)->int #export_c #effects(all) {
+  lab_start(s);if !(d>0) || !(w>0) || !(h>0) || u.count<LAB_UNIFORMS {return 0;}
+  e:=s[0].explorer[..];
+  lr_frame(s[0].remote[..],dt);lbr_frame(s[0].remote[0].replay[..],dt);
+  if s[0].remote[0].active && s[0].remote[0].replay[0].playing && s[0].remote[0].model[0].ready {
+    s[0].remote[0].replay[0].clock+=lo(dt,0.25f32);if s[0].remote[0].replay[0].clock>=6 {lr_phase(s[0].remote[..],(s[0].remote[0].model[0].phase+1)%3);}
+  }
+  if e[0].playing {e[0].clock+=lo(dt,0.25f32);if e[0].clock>=6 {lb_phase(e,(e[0].phase+1)%3);}}
+  if !s[0].remote[0].table {s[0].table_n=0;}
+  lab_layout(s,w/d,h/d,d);
+  s[0].world_top=ifx s[0].w<700 then 332.0f32 else 204.0f32;
+  s[0].world_bottom=ifx s[0].map then s[0].h-246 else s[0].h-(ifx s[0].h<700 then 190.0f32 else ifx e[0].tx<0 then 364.0f32 else 430.0f32);
+  if s[0].map && s[0].h<700 {s[0].world_bottom=s[0].h-190;}
+  if s[0].w<700 && s[0].h>=700 {s[0].world_bottom+=48;}
+  if s[0].remote[0].active && s[0].remote[0].kind!=2 && s[0].h>=700 {s[0].world_bottom-=66;}
+  if s[0].remote[0].active && !s[0].map {s[0].world_top=240;s[0].world_bottom=ifx s[0].h<700 then s[0].h-252 else s[0].h-440;}
+  s[0].world_scale=lo(s[0].h*0.78,(s[0].world_bottom-s[0].world_top)*2.5);
+  s[0].steps=0;
+  for i:0..<LAB_UNIFORMS {u[i]=0;}u[0]=w;u[1]=h;u[3]=1;
+  floor_pen:=HdPen.{d=d,top=s[0].world_top,bottom=s[0].world_bottom,cyan=true,sans=false};
+  u[80]=floor_pen.top*d;u[81]=floor_pen.bottom*d;s[0].mesh_n=0;
+  n:=0;
+  if !s[0].remote[0].table {
+    for i: -16..<37 {
+      v:=cast(f32)i*2;
+      n=lab_line(s,out,n,v3(-32,0,v),v3(32,0,v),floor_pen,3);
+      n=lab_line(s,out,n,v3(v,0,-32),v3(v,0,72),floor_pen,3);
+    }
+    if s[0].remote[0].active {n=lab_remote_draw(s,out,n,floor_pen);}
+    n=lab_cube(s,out,n,0,0,-7,0.3,floor_pen,2);
+  }
+  s[0].world_vertices=n;
+  pen:=HdPen.{d=d,top=0,bottom=s[0].h,cyan=true,sans=true};
+  sy:=ifx s[0].remote[0].active && !s[0].map then 190.0f32 else ifx s[0].w<700 then 284.0f32 else 190.0f32;
+  if s[0].remote[0].active {n=lab_remote_status(s,out,n,sy,pen);}
+  for i:0..<s[0].count {
+    node:=s[0].nodes[i];if node.action>=1000 {continue;}if i>=12 && node.action<=7 {continue;}
+    b:=node.box;active:=s[0].focus==i || node.action==s[0].selected+1;
+    n=hd_panel(out,n,b,pen,active);
+    label:=ifx node.action<=7 then LAB_SHORT[node.action-1] else lab_label(node.action);
+    n=hd_text_fit(out,n,label,b.x+8,b.y+27,12,b.width-16,pen,ifx active then 2 else 0);
+  }
+  if !s[0].map {
+    if s[0].remote[0].table {n=lab_table(s,out,n,pen);}
+    else if s[0].remote[0].active {n=lab_remote_inspector(s,out,n,pen);}
+  }
+  s[0].draws[0]=0;s[0].draws[1]=cast(u32)s[0].mesh_n;s[0].draws[2]=0x80000000;s[0].draws[3]=1;
+  budget_measure(s[0].meter[..],n+s[0].mesh_n,3,budget_arena_bytes(size_of(BitcoinLab),LAB_VERTICES,12,LAB_UNIFORMS));
+  _:=budget_take(s[0].meter[..],BUDGET_STEPS,s[0].steps);
+  s[0].used=n;return n;
+}
+lab_remote_a11y :: (s:[]BitcoinLab,out:[]u8)->int {
+  n:=0;number:[32]u8;for action:200..<245 {if action>214 && action<220 {continue;}digits:=lab_decimal(number[..],action);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n," button - ");n=lab_text(out,n,lab_label(action));n=lab_text(out,n,"\n");}
+  r:=s[0].remote[..];if r[0].model[0].ready {
+    for i:0..<r[0].wn {digits:=lab_decimal(number[..],1000+i);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n," button - Block ");digits=lab_decimal(number[..],r[0].window[i].height);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n," ");n=lab_text(out,n,cast(string)r[0].window[i].hash[..]);n=lab_text(out,n,"\n");}
+    if r[0].kind==3 || r[0].kind==5 {for i:0..<lr_size(r,0,"transactions") {digits:=lab_decimal(number[..],2000+i);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n," button - Transaction ");n=lab_text(out,n,lr_text(r,lr_tx(r,i),"txid"));n=lab_text(out,n,"\n");}}
+    if r[0].kind==6 {for i:0..<lr_size(r,0,"outputs") {digits:=lab_decimal(number[..],6000+i);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n," button - Output occurrence ");node:=lr_child(r,0,"outputs",i);n=lab_text(out,n,lr_text(r,node,"txid"));n=lab_text(out,n,"\n");}}
+    if r[0].selected>=0 && r[0].kind!=6 {tx:=lr_tx(r,r[0].selected);for name,side:[2]string.["inputs","outputs"] {for i:0..<lr_size(r,tx,name) {digits:=lab_decimal(number[..],(ifx side==0 then 3000 else 4000)+i);n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n,ifx side==0 then " button - Previous outpoint " else " button - Select output ");node:=lr_child(r,tx,name,i);n=lab_text(out,n,ifx side==0 then lr_text(r,node,"txid") else lr_text(r,node,"status"));digits=lab_decimal(number[..],lr_int(r,node,"vout"));n=lab_text(out,n," VOUT ");n=lab_text(out,n,cast(string)number[0..<digits]);n=lab_text(out,n,"\n");}}}
+  }
+  n=lab_text(out,n,"100 status - ");n=lab_text(out,n,lab_source_label(s));n=lab_text(out,n,". ");
+  if r[0].model[0].ready {id:=r[0].model[0].identity;n=lab_text(out,n,"Snapshot ");n=lab_text(out,n,cast(string)id.hash[..]);if r[0].selected>=0 && r[0].kind!=6 {tx:=lr_tx(r,r[0].selected);n=lab_text(out,n," Transaction ");n=lab_text(out,n,lr_text(r,tx,"txid"));n=lab_text(out,n," Block ");n=lab_text(out,n,lr_text(r,tx,"block"));n=lab_text(out,n,ifx jv_bool(lr_document(r),jv_get(lr_document(r),tx,"active")) then " ACTIVE" else " STALE / RETAINED OCCURRENCE");}n=lab_text(out,n,". Visible table rows: ");for c:s[0].table_text[0..<s[0].table_n] {if c=='\n' {n=lab_text(out,n,"; ");}else {if n<out.count {out[n]=c;n+=1;}}}}
+  return lab_text(out,n,"\n");
+}
+lab_a11y :: (s:[]BitcoinLab,out:[]u8)->int #export_c #effects(all) {
+  lab_start(s);if s[0].remote[0].active {return lab_remote_a11y(s,out);}
+  return lab_text(out,0,"100 status - RECORDED REGTEST / VALIDATED-V1.\n");
+}
+lab_scene_ready :: (s:[]BitcoinLab)->bool #export_c #effects(all) {return s[0].used>0 && (s[0].remote[0].table || (s[0].world_vertices>0 && s[0].world_vertices<=s[0].used));}
+lab_hash :: (s:[]BitcoinLab,n:int) #export_c #effects(all) {
+  lab_start(s);if n<0 || n>1024 {return;}text:=cast(string)s[0].inbox[0..<n];
+  if n>=5 && text[0..<5]=="lab1/" {p:=lsp_read(text);if p.ok {lr_restore(s[0].remote[..],p);s[0].map=false;}return;}
+  if n!=74 && n!=139 {return;}
+  if text[0..<8]!="regtest/" || text[8]<'0' || text[8]>'2' || text[9]!='/' {return;}
+  phase:=cast(int)(text[8]-'0');block:=lb_block(phase,text[10..<74]);if block<0 {return;}
+  lr_select(s[0].remote[..],0,0);
+  lb_phase(s[0].explorer[..],phase);lb_select(s[0].explorer[..],block);s[0].map=false;
+  if n==139 && text[74]=='/' {row:=LAB_BLOCKS[block];for t:row.tx..<row.tx+row.count {if LAB_TXS[t].txid==text[75..<139] {s[0].explorer[0].tx=t;}}}
+}
