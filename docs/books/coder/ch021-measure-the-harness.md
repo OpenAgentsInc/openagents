@@ -41,8 +41,8 @@ three verifiable pillars:
    - **Repository pilot:** `coder/tests/repository.coax`
      and `coder/tests/repository-summary.coax`
      ([journey guide](../../coder/repository-pilot.md)).
-   - **gBench & Terminal-Bench 4.1:** [`runtime/gbench/suites.coax`](../../../runtime/gbench/suites.coax)
-     and [`runtime/tbench/suites.coax`](../../../runtime/tbench/suites.coax).
+   - **gBench & Terminal-Bench 4.1:** `runtime/gbench/suites.coax`
+     and `runtime/tbench/suites.coax`.
    - **ATIF-v1.8 session-history friction scorecard:**
      [`evals/session-history/README.md`](../../../evals/session-history/README.md).
    - **Desktop Gym A/B subagent bench:** `runtime/agent/desktop/gym.coax` (retired in #14260).

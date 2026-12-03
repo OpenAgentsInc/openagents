@@ -93,7 +93,7 @@ each chapter’s sources, qualified targets, and production adopters.
 | [6. A document tries to become the system prompt](ch006-a-document-tries-to-become-the-system-prompt.md) | Partly implemented: openagents-trust-boundaries-v1, bounded CPU |
 | [7. Condense the history](ch007-condense-the-history.md) | Partly implemented: openagents-compaction-v1, bounded CPU |
 | [8. Programs as tool calls](ch008-programs-as-tool-calls.md) | Partly implemented: openagents-tool-orchestration-v1, bounded CPU |
-| [9. Microcoder](ch009-microcoder.md) | Implemented: deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by `runtime/inky/` and unified `runtime/agent/core/` (`oa-worker`) |
+| [9. Microcoder](ch009-microcoder.md) | Implemented: deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by unified `runtime/agent/core/` (`oa-worker`) |
 | [10. Drive Claude Code](ch010-drive-claude-code.md) | Implemented: Claude Code 2.1.316 on the person's login; approvals by policy; Coder's tools in-process |
 | [11. Drive Codex](ch011-drive-codex.md) | Partly implemented: codex-cli 0.163.0 app-server |
 | [12. A Psionic-served model as an engine](ch012-a-psionic-served-model.md) | Partly implemented: `psionic-inkling-serve` local Metal 4 / CUDA serving (32K KV, 21-quant/LoRA, hybrid-exec-v1, $0 local tier) plus `--engine psionic` |
@@ -120,8 +120,8 @@ each chapter’s sources, qualified targets, and production adopters.
 | [33. Toad](ch033-toad.md) | Written: batrachianai/toad@dd4f90e |
 | [34. Background Agents](ch034-background-agents.md) | Written: ColeMurray/background-agents@80426f4 |
 | [35. Flue and Agent OS](ch035-flue-and-agent-os.md) | Written: withastro/flue@deee93b, rivet-dev/agent-os@c746292 |
-| [36. A terminal UI](ch036-a-terminal-ui.md) | Implemented: three agents inline, themes, job status, macOS terminal |
-| [37. A terminal inside the agent](ch037-a-terminal-inside-the-agent.md) | Partly implemented: vt-text-v1, bounded CPU |
+| [36. A terminal UI](ch036-a-terminal-ui.md) | Unimplemented: design draft (legacy Coax TUI retired in `#14260`/`#14319`) |
+| [37. A terminal inside the agent](ch037-a-terminal-inside-the-agent.md) | Unimplemented: design draft (legacy Coax TUI retired in `#14260`/`#14319`) |
 | [38. Drive Cursor](ch038-drive-cursor.md) | Partly implemented: cursor-agent 2026.10.14-941492e ACP |
 | [39. Drive Antigravity](ch039-drive-antigravity.md) | Implemented: `agy` ACP driver (`runtime/agent/engine/antigravity.coax`) with T3 quirk fixes, prompt-cache expiry/idle compaction, and subagent delegation |
 | [40. The desktop app](ch040-the-desktop-app.md) | Implemented: Electron + effect/ui + @opencode/sdk/effect (`apps/desktop/`) |

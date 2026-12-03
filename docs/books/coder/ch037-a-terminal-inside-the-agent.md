@@ -1,17 +1,6 @@
 # 37. A terminal inside the agent
 
-> **Status: partly implemented.** The emulator's core runs in Coax: a
-> parser state machine, a cell grid with history, scroll regions, the
-> alternate screen, wide characters and a text snapshot, in
-> `runtime/tui/vt.coax` with 8 checks. Coder runs `$ ` commands in a
-> pseudo-terminal the width of the screen and reads their output through
-> the emulator, so a program that checks for a terminal draws, a progress
-> bar reads as its last state, and colors leave no bytes behind. While a
-> command runs, the person's typed lines go to it as keystrokes. With
-> `--coder-tools`, an agent types into a terminal of its own through tool
-> calls and reads its screen. Still to come: Claude Code's and Codex's own
-> commands in a pseudo-terminal (they run them themselves), and checking
-> the emulator against libghostty on recorded sessions.
+> **Status: unimplemented — design draft.** Legacy Coax TUI (`runtime/tui/`) was retired in `#14260`/`#14319` when OpenAgents standardized product UI on `@effect/ui`.
 
 The other direction: Coder runs programs that expect a terminal (test
 runners with progress bars, interactive prompts, editors) and needs to read
@@ -20,7 +9,7 @@ grid of cells with scrollback, and a snapshot the model can read as text.
 
 ## The parser
 
-`vt_byte` in [vt.coax](../../../runtime/tui/vt.coax) takes one byte at a
+`vt_byte` in `vt.coax` takes one byte at a
 time, so a sequence split across two reads parses the same as one read. The
 states:
 

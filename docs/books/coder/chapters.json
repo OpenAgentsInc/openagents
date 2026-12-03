@@ -129,7 +129,6 @@
         "runtime/agent/core/permissions.coax",
         "runtime/agent/core/shell_sandbox.coax",
         "runtime/agent/core/members.coax",
-        "runtime/agent/engine/ceiling.coax",
         "runtime/agent/journal-flow.coax",
         "runtime/agent/journal-file.coax",
         "runtime/agent/native-profile.coax"
@@ -230,28 +229,21 @@
       "title": "Microcoder",
       "file": "ch009-microcoder.md",
       "status": "implemented",
-      "profile": "deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by `runtime/inky/` and unified `runtime/agent/core/` (`oa-worker`)",
+      "profile": "deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by unified `runtime/agent/core/` (`oa-worker`)",
       "depends_on": [
         1,
         5
       ],
       "source": [
         "vendor/coax/coax/lib/microcoder/action.coax",
-        "runtime/microcoder/live.coax",
-        "runtime/microcoder/live.sh",
         "vendor/coax/coax/lib/microcoder/loop.coax",
         "runtime/microcoder/run.coax",
         "vendor/coax/coax/lib/microcoder/state.coax",
         "vendor/coax/coax/lib/microcoder/text_action.coax",
         "runtime/microcoder/tools.coax",
-        "runtime/microcoder/tools_smoke.coax",
-        "runtime/microcoder/tools_smoke.sh",
-        "runtime/inky/loop.coax",
         "runtime/agent/core/core.coax",
         "runtime/agent/core/query_loop.coax",
-        "runtime/agent/runtime/oa-worker.coax",
-        "runtime/agent/workers/legacy/mcworker.coax",
-        "runtime/microcoder/keys.coax"
+        "runtime/agent/runtime/oa-worker.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -331,8 +323,6 @@
       "source": [
         "runtime/agent/runtime/oa-worker.coax",
         "vendor/psionic/psionic/lib/executor-desktop.coax",
-        "runtime/microcoder/keys.coax",
-        "runtime/agent/workers/legacy/mcworker.coax",
         "vendor/coax/coax/lib/gateway/psionic.coax"
       ],
       "qualified_targets": [
@@ -566,8 +556,6 @@
         "docs/books/coder/examples/measure-atif.out",
         "vendor/coax/coax/lib/nostr/atif/log.coax",
         "runtime/gbench/policy.coax",
-        "runtime/gbench/suites.coax",
-        "runtime/tbench/suites.coax",
         "evals/session-history/README.md"
       ],
       "qualified_targets": [
@@ -597,8 +585,7 @@
         "docs/books/coder/examples/candidate-eval.out",
         "runtime/agent/desktop/capability-gate.coax",
         "runtime/agent/desktop/capability-author.coax",
-        "runtime/gbench/policy.coax",
-        "runtime/gbench/hillclimb.coax"
+        "runtime/gbench/policy.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -859,31 +846,22 @@
       "number": 36,
       "title": "A terminal UI",
       "file": "ch036-a-terminal-ui.md",
-      "status": "implemented",
-      "profile": "three agents inline, themes, job status, macOS terminal",
+      "status": "design draft",
+      "profile": "",
       "depends_on": [],
-      "source": [
-        "runtime/tui/tui.coax",
-        "runtime/agent/workers/legacy/mcworker.coax"
-      ],
-      "qualified_targets": [
-        "macos-arm64"
-      ],
+      "source": [],
+      "qualified_targets": [],
       "adopted_by": []
     },
     {
       "number": 37,
       "title": "A terminal inside the agent",
       "file": "ch037-a-terminal-inside-the-agent.md",
-      "status": "partly implemented",
-      "profile": "vt-text-v1, bounded CPU",
+      "status": "design draft",
+      "profile": "",
       "depends_on": [],
-      "source": [
-        "runtime/tui/vt.coax"
-      ],
-      "qualified_targets": [
-        "cpu"
-      ],
+      "source": [],
+      "qualified_targets": [],
       "adopted_by": []
     },
     {
@@ -900,10 +878,7 @@
       "source": [
         "runtime/agent/cursor/cursor.coax",
         "runtime/agent/cursor/client.coax",
-        "runtime/agent/cursor/transport.coax",
-        "runtime/agent/cursor/tests.coax",
-        "runtime/agent/cursor/smoke.coax",
-        "runtime/agent/cursor/smoke.sh"
+        "runtime/agent/cursor/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -973,8 +948,7 @@
       "source": [
         "runtime/agent/engine/mcworker-wire.coax",
         "runtime/agent/runtime/oa-worker.coax",
-        "runtime/agent/runtime/oa-subagent.coax",
-        "runtime/agent/workers/legacy/mcworker.coax"
+        "runtime/agent/runtime/oa-subagent.coax"
       ],
       "qualified_targets": [
         "macos-arm64"

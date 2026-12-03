@@ -107,11 +107,11 @@ text, a command and its output, a file viewed, the ending), and
 partial action as the bytes arrive.
 
 Coder runs the loop in a worker process of its own,
-[coder/tui/mcworker.coax](../../../runtime/agent/workers/legacy/mcworker.coax), and talks to it in
+`coder/tui/mcworker.coax`, and talks to it in
 JSON lines the way it talks to the Claude Code and Codex CLIs. The worker
 keeps the conversation (the last six turns, each cut to 1,200 bytes, passed
 as `conversation` in the facts) and owns the credentials.
-[microcoder_keys.coax](../../../runtime/microcoder/keys.coax) reads them as
+`microcoder_keys.coax` reads them as
 the desktop Lab does: files under `~/work/.secrets` go into curl's child
 environment only, and Vertex's token is minted by gcloud from a
 service-account key file with a gcloud config of its own. The plan is every
@@ -204,7 +204,7 @@ Microcoder's edit and tool loop now wires directly into the four W2.2 Class-E
 compiled weight modules (`oa-exec-diff-verify`, `oa-exec-json-schema`,
 `oa-exec-dep-sched`, `oa-exec-arith-budget`) via
 [`runtime/microcoder/executor-guard.coax`](../../../runtime/microcoder/executor-guard.coax)
-and [`runtime/microcoder/executor-bench.coax`](../../../runtime/microcoder/executor-bench.coax).
+and `runtime/microcoder/executor-bench.coax`.
 Before a patch or tool payload takes effect, the exact compiled core verifies
 hunk/line offsets, JSON schemas, DAG ordering, and satoshi/token budgets with
 zero silent hallucinations ([W6.1 verification record](../../verification/executor-w61-coding-agent.md)).

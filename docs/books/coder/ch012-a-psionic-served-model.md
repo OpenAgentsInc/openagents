@@ -45,7 +45,7 @@ The `--engine psionic` CLI verb invokes the legacy Microcoder worker
 (`runtime/agent/workers/legacy/mcworker.coax`, superseded by `runtime/agent/runtime/oa-worker.coax` for
 OpenAgents Desktop) with `"local": true`, building a plan of one gateway
 (`mk_plan_local` in
-[microcoder_keys.coax](../../../runtime/microcoder/keys.coax)):
+`microcoder_keys.coax`):
 
 - The base URL is `PSIONIC_BASE_URL`, or `http://127.0.0.1:8080`.
 - The model is `PSIONIC_MODEL`, or `local`.

@@ -63,8 +63,8 @@
 
 ## VIII. The terminal
 
-- [36. A terminal UI](ch036-a-terminal-ui.md) — implemented
-- [37. A terminal inside the agent](ch037-a-terminal-inside-the-agent.md) — partly implemented
+- [36. A terminal UI](ch036-a-terminal-ui.md) — design draft
+- [37. A terminal inside the agent](ch037-a-terminal-inside-the-agent.md) — design draft
 - [38. Drive Cursor](ch038-drive-cursor.md) — partly implemented
 - [39. Drive Antigravity](ch039-drive-antigravity.md) — implemented
 

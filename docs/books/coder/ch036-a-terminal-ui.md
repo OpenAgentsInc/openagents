@@ -1,12 +1,6 @@
 # 36. A terminal UI
 
-> **Status: implemented.** Coder runs inline in the terminal with three
-> agents behind one composer: `coder/tui/coder.sh`, or `openagents coder`.
-> The rendering library has 11 checks. A pseudo-terminal smoke types,
-> pastes, runs a command, searches the transcript with `/find`, switches
-> theme, shows a running background job, resizes the window, switches agent
-> and quits, then runs the verbs without a terminal. The mouse stays with
-> the terminal; see [The mouse](#the-mouse).
+> **Status: unimplemented — design draft.** Legacy Coax TUI (`runtime/tui/`) was retired in `#14260`/`#14319` when OpenAgents standardized product UI on `@effect/ui`.
 
 Coder in a terminal the person already has open, the way Claude Code and
 Codex run: an inline live region at the bottom (status, the streaming reply,
@@ -44,7 +38,7 @@ so Coder does not maintain a separate list of models.
 ### The pieces
 
 Each piece is a few functions in
-[runtime/tui/tui.coax](../../../runtime/tui/tui.coax), and the program wires
+`runtime/tui/tui.coax`, and the program wires
 them together in `coder/tui/coder.coax`.
 
 **Output.** Everything the program writes goes into a `TuiOut` buffer

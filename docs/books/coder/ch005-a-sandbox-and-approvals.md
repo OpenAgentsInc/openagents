@@ -7,7 +7,7 @@ be quietly weakened by user convenience modes or ambiguous shell syntax.
 In OpenAgents, approval and confinement logic lives across three `#authority`
 modules compiled into [`runtime/agent/runtime/oa-worker.coax`](../../../runtime/agent/runtime/oa-worker.coax)
 (alongside CLI approval policy in `coder/tui/approvals.coax`
-and [`runtime/agent/engine/ceiling.coax`](../../../runtime/agent/engine/ceiling.coax)):
+and `runtime/agent/engine/ceiling.coax`):
 
 - **Bypass-immune permission engine (`runtime/agent/core/permissions.coax`):**
   evaluates the 7-step inner wall (1a–1g) before any mode shortcut applies.
