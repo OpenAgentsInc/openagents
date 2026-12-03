@@ -1,0 +1,231 @@
+// Hybrid PQ-wrapped OpenAgents-to-OpenAgents custody & NIP-17 private DM channel
+// (OpenAgentsInc/openagents#14312).
+//
+// Wraps signed NIP-17 / NIP-59 kind 14 direct messages in an outer hybrid
+// `X25519 + ML-KEM-768 + XChaCha20-Poly1305` sealed envelope (`openagents.nostr.custody-pq.v2`)
+// with recipient-bound associated data so recorded ciphertext cannot be decrypted by a
+// future quantum adversary even if secp256k1 breaks, while preserving inner NIP-17 sender
+// authentication and anti-impersonation checks (`nip17_open`).
+#run_steps 250000000;
+#load "@coax/crypto/pqc_envelope.coax";
+#load "@coax/nostr/nip17.coax";
+#load "@coax/json/json.coax";
+#load "@coax/text/base64.coax";
+#authority;
+
+NSC_PQ_SCHEMA_V2 :: "openagents.nostr.custody-pq.v2";
+NSC_PQ_ALG_V2 :: "hybrid-x25519-mlkem768-xchacha20poly1305";
+NSC_FRESH_BYTES :: 176;
+NSC_INNER_MAX :: 32768;
+NSC_SEALED_MAX :: NSC_INNER_MAX + PQC_SEAL768_OVERHEAD;
+NSC_B64_MAX :: 49152;
+
+NSC_POLICY_READ_BOTH :: 0;
+NSC_POLICY_REQUIRE_PQ_V2 :: 1;
+
+NSC_OK :: 0;
+NSC_ERR_BAD :: -1;
+NSC_ERR_DOWNGRADE :: -2;
+
+NscOpenedDm :: struct {
+  status: int;
+  written: int;
+  sender_pubkey: [32] u8;
+  created_at: int;
+}
+
+nsc_hex64 :: (bytes32: [] u8, out64: [] u8) #effects(all) {
+  digits := "0123456789abcdef";
+  for i: 0..<32 {
+    out64[2 * i] = digits[cast(int) (bytes32[i] >> 4)];
+    out64[2 * i + 1] = digits[cast(int) (bytes32[i] & 15)];
+  }
+}
+
+nsc_pq_aad :: (rx_hex64: [] u8, out: [] u8) -> int #effects(all) {
+  need := NSC_PQ_SCHEMA_V2.count + 1 + 64;
+  if rx_hex64.count != 64 || out.count < need { return -1; }
+  for i: 0..<NSC_PQ_SCHEMA_V2.count { out[i] = NSC_PQ_SCHEMA_V2[i]; }
+  out[NSC_PQ_SCHEMA_V2.count] = '\n';
+  for i: 0..<64 { out[NSC_PQ_SCHEMA_V2.count + 1 + i] = rx_hex64[i]; }
+  return need;
+}
+
+nsc_fresh_unpack :: (raw176: [] u8, f: [] Nip59Fresh) #effects(all) {
+  f[0] = Nip59Fresh.{};
+  for i: 0..<32 {
+    f[0].wrap_key[i] = raw176[i];
+    f[0].seal_nonce[i] = raw176[32 + i];
+    f[0].wrap_nonce[i] = raw176[64 + i];
+    f[0].seal_aux[i] = raw176[96 + i];
+    f[0].wrap_aux[i] = raw176[128 + i];
+  }
+  for i: 0..<8 {
+    f[0].seal_back = (f[0].seal_back << 8) | cast(u64) raw176[160 + i];
+    f[0].wrap_back = (f[0].wrap_back << 8) | cast(u64) raw176[168 + i];
+  }
+}
+
+// Seals a classical NIP-17 kind 14 gift wrap (for external Nostr relays / v1 comparison).
+nsc_dm_wrap_v1 :: (sender_sk32: [] u8, recipient_x32: [] u8, now: int, content: string, fresh176: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if sender_sk32.count != 32 || recipient_x32.count != 32 || fresh176.count != NSC_FRESH_BYTES { return -1; }
+  f: [1] Nip59Fresh;
+  nsc_fresh_unpack(fresh176, f[..]);
+  defer { clean: Nip59Fresh; f[0] = clean; }
+  tags: [74] u8;
+  head := "[[\"p\",\"";
+  for i: 0..<7 { tags[i] = head[i]; }
+  nsc_hex64(recipient_x32, tags[7..<71]);
+  tags[71] = '"'; tags[72] = ']'; tags[73] = ']';
+  w := nip59_wrap_checked(sender_sk32, recipient_x32, now, N17_CHAT, cast(string) tags[..], content, NIP59_WRAP_KIND, f[..], work, out, false);
+  if w.error != NIP59_OK { return -1; }
+  return w.written;
+}
+
+// Seals a NIP-17 kind 14 DM inside an outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope.
+nsc_pq_seal :: (sender_sk32: [] u8, recipient_x32: [] u8, recipient_pq_pub1216: [] u8, kid: int, now: int, content: string, fresh176: [] u8, pq_rand88: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if recipient_pq_pub1216.count != PQC_KEM768_PUB_BYTES || pq_rand88.count != PQC_SEAL768_RAND_BYTES || kid < 1 { return -1; }
+  inner: [NSC_INNER_MAX] u8;
+  defer secure_zero(inner[..]);
+  in_n := nsc_dm_wrap_v1(sender_sk32, recipient_x32, now, content, fresh176, work, inner[..]);
+  if in_n <= 0 { return -1; }
+
+  rx_hex: [64] u8;
+  nsc_hex64(recipient_x32, rx_hex[..]);
+  aad: [112] u8;
+  aad_n := nsc_pq_aad(rx_hex[..], aad[..]);
+  if aad_n <= 0 { return -1; }
+
+  sealed: [NSC_SEALED_MAX] u8;
+  sn := in_n + PQC_SEAL768_OVERHEAD;
+  if !pqc_envelope_seal_det(recipient_pq_pub1216, cast(u64) kid, aad[0..<aad_n], inner[0..<in_n], pq_rand88, sealed[0..<sn]) {
+    return -1;
+  }
+  cb64: [NSC_B64_MAX] u8;
+  bn := b64_encode(cast(string) sealed[0..<sn], cb64[..]);
+  if bn <= 0 { return -1; }
+
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "alg"); jo_str(o[..], NSC_PQ_ALG_V2);
+  jo_key(o[..], "capsule"); jo_str(o[..], cast(string) cb64[0..<bn]);
+  jo_key(o[..], "kid"); jo_int(o[..], kid);
+  jo_key(o[..], "recipient"); jo_str(o[..], cast(string) rx_hex[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], NSC_PQ_SCHEMA_V2);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Opens a PQ-wrapped custody/NIP-17 DM (or classical v1 under NSC_POLICY_READ_BOTH when recipient_pq_dk is empty).
+nsc_pq_open :: (recipient_sk32: [] u8, recipient_x32: [] u8, recipient_pq_dk: [] u8, want_kid: int, payload_text: string, policy: int, work: [] u8, out: [] u8) -> NscOpenedDm #export_c #effects(all) {
+  bad := NscOpenedDm.{status=NSC_ERR_BAD};
+  if recipient_sk32.count != 32 || recipient_x32.count != 32 { return bad; }
+  if policy != NSC_POLICY_READ_BOTH && policy != NSC_POLICY_REQUIRE_PQ_V2 { return bad; }
+
+  j: [1] Jv; nodes: [64] JvNode;
+  if !jv_parse(j[..], payload_text, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return bad; }
+
+  sb: [64] u8;
+  sch_node := jv_get(j[0], 0, "schema");
+  if jv_kind(j[0], sch_node) == JV_STRING {
+    sn := jv_str(j[0], sch_node, sb[..]);
+    if sn < 0 || cast(string) sb[0..<sn] != NSC_PQ_SCHEMA_V2 { return bad; }
+
+    ab: [64] u8;
+    an := jv_str(j[0], jv_get(j[0], 0, "alg"), ab[..]);
+    if an < 0 || cast(string) ab[0..<an] != NSC_PQ_ALG_V2 { return bad; }
+
+    kid_node := jv_get(j[0], 0, "kid");
+    if jv_kind(j[0], kid_node) != JV_NUMBER || want_kid < 1 || jv_int(j[0], kid_node, 0) != want_kid { return bad; }
+
+    rb: [80] u8;
+    rn := jv_str(j[0], jv_get(j[0], 0, "recipient"), rb[..]);
+    want_rx: [64] u8;
+    nsc_hex64(recipient_x32, want_rx[..]);
+    if rn != 64 || cast(string) rb[0..<64] != cast(string) want_rx[..] { return bad; }
+
+    if recipient_pq_dk.count != PQC_KEM768_DK_BYTES { return bad; }
+
+    cb64: [NSC_B64_MAX] u8;
+    cn := jv_str(j[0], jv_get(j[0], 0, "capsule"), cb64[..]);
+    if cn <= 0 { return bad; }
+    sealed: [NSC_SEALED_MAX] u8;
+    sln := b64_decode(cast(string) cb64[0..<cn], sealed[..]);
+    if sln <= PQC_SEAL768_OVERHEAD { return bad; }
+
+    aad: [112] u8;
+    aad_n := nsc_pq_aad(want_rx[..], aad[..]);
+    inner: [NSC_INNER_MAX] u8;
+    defer secure_zero(inner[..]);
+    in_n := sln - PQC_SEAL768_OVERHEAD;
+    if !pqc_envelope_open(recipient_pq_dk, cast(u64) want_kid, aad[0..<aad_n], sealed[0..<sln], inner[0..<in_n]) {
+      return bad;
+    }
+    m := nip17_open(recipient_sk32, recipient_x32, cast(string) inner[0..<in_n], work, out);
+    if m.error != N17_OK || m.kind != N17_CHAT { n59_zero(out); return bad; }
+    return NscOpenedDm.{status=NSC_OK, written=m.written, sender_pubkey=m.author, created_at=m.created_at};
+  }
+
+  if policy == NSC_POLICY_REQUIRE_PQ_V2 || recipient_pq_dk.count > 0 {
+    return NscOpenedDm.{status=NSC_ERR_DOWNGRADE};
+  }
+  m1 := nip17_open(recipient_sk32, recipient_x32, payload_text, work, out);
+  if m1.error != N17_OK || m1.kind != N17_CHAT { n59_zero(out); return bad; }
+  return NscOpenedDm.{status=NSC_OK, written=m1.written, sender_pubkey=m1.author, created_at=m1.created_at};
+}
+
+nsc_has :: (hay: string, needle: string) -> bool #effects(all) {
+  if needle.count > hay.count { return false; }
+  for i: 0..<(hay.count - needle.count + 1) {
+    if hay[i..<i + needle.count] == needle { return true; }
+  }
+  return false;
+}
+
+#test "nostr-custody-crypto: hybrid X25519 + ML-KEM-768 wrapped NIP-17 custody DMs, sender identity & downgrade rejection" #steps 800000000 {
+  alice_sk: [32] u8; alice_sk[31] = 2;
+  bob_sk: [32] u8; bob_sk[31] = 1;
+  alice_comp: [33] u8; bob_comp: [33] u8;
+  #assert bip32_public(alice_sk[..], alice_comp[..]) && bip32_public(bob_sk[..], bob_comp[..]);
+  alice_x: [32] u8; bob_x: [32] u8;
+  for i: 0..<32 { alice_x[i] = alice_comp[1 + i]; bob_x[i] = bob_comp[1 + i]; }
+
+  pq_seed: [96] u8; for i: 0..<96 { pq_seed[i] = cast,trunc(u8) (i * 23 + 7); }
+  bob_pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  bob_pq_dk: [PQC_KEM768_DK_BYTES] u8;
+  #assert pqc_kem768_keygen(pq_seed[..], bob_pq_pub[..], bob_pq_dk[..]);
+
+  fresh: [NSC_FRESH_BYTES] u8; for i: 0..<NSC_FRESH_BYTES { fresh[i] = cast,trunc(u8) (i * 11 + 17); }
+  pq_rand: [PQC_SEAL768_RAND_BYTES] u8; for i: 0..<PQC_SEAL768_RAND_BYTES { pq_rand[i] = cast,trunc(u8) (i * 37 + 3); }
+  work: [NIP59_WORK] u8;
+
+  // 1. Classical v1 NIP-17 DM under NSC_POLICY_READ_BOTH (no PQ key enrolled yet)
+  v1: [8192] u8;
+  v1_n := nsc_dm_wrap_v1(alice_sk[..], bob_x[..], 1763000000, "Custody vault sync v1", fresh[..], work[..], v1[..]);
+  #assert v1_n > 0;
+  out: [8192] u8;
+  empty_dk: [1] u8;
+  r1 := nsc_pq_open(bob_sk[..], bob_x[..], empty_dk[0..<0], 0, cast(string) v1[0..<v1_n], NSC_POLICY_READ_BOTH, work[..], out[..]);
+  #assert r1.status == NSC_OK && r1.written > 0 && nsc_has(cast(string) out[0..<r1.written], "Custody vault sync v1");
+  for i: 0..<32 { #assert r1.sender_pubkey[i] == alice_x[i]; }
+
+  // 2. Hybrid PQ v2 wrapped NIP-17 custody DM
+  v2: [32768] u8;
+  v2_n := nsc_pq_seal(alice_sk[..], bob_x[..], bob_pq_pub[..], 3, 1763000100, "Quantum-resistant custody DM secret", fresh[..], pq_rand[..], work[..], v2[..]);
+  #assert v2_n > 0 && !nsc_has(cast(string) v2[0..<v2_n], "Quantum-resistant");
+
+  r2 := nsc_pq_open(bob_sk[..], bob_x[..], bob_pq_dk[..], 3, cast(string) v2[0..<v2_n], NSC_POLICY_REQUIRE_PQ_V2, work[..], out[..]);
+  #assert r2.status == NSC_OK && r2.created_at == 1763000100 && nsc_has(cast(string) out[0..<r2.written], "Quantum-resistant custody DM secret");
+  for i: 0..<32 { #assert r2.sender_pubkey[i] == alice_x[i]; }
+
+  // 3. Downgrade attacks refused
+  #assert nsc_pq_open(bob_sk[..], bob_x[..], bob_pq_dk[..], 3, cast(string) v1[0..<v1_n], NSC_POLICY_READ_BOTH, work[..], out[..]).status == NSC_ERR_DOWNGRADE;
+  #assert nsc_pq_open(bob_sk[..], bob_x[..], empty_dk[0..<0], 0, cast(string) v1[0..<v1_n], NSC_POLICY_REQUIRE_PQ_V2, work[..], out[..]).status == NSC_ERR_DOWNGRADE;
+
+  // 4. Wrong kid, wrong recipient, or tampered capsule -> NSC_ERR_BAD
+  #assert nsc_pq_open(bob_sk[..], bob_x[..], bob_pq_dk[..], 4, cast(string) v2[0..<v2_n], NSC_POLICY_REQUIRE_PQ_V2, work[..], out[..]).status == NSC_ERR_BAD;
+  #assert nsc_pq_open(alice_sk[..], alice_x[..], bob_pq_dk[..], 3, cast(string) v2[0..<v2_n], NSC_POLICY_REQUIRE_PQ_V2, work[..], out[..]).status == NSC_ERR_BAD;
+
+  v2[25] = ifx v2[25] == 'h' then cast(u8) 'x' else cast(u8) 'h';
+  #assert nsc_pq_open(bob_sk[..], bob_x[..], bob_pq_dk[..], 3, cast(string) v2[0..<v2_n], NSC_POLICY_REQUIRE_PQ_V2, work[..], out[..]).status == NSC_ERR_BAD;
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "openagents.nostr.custody-pq.v2",
+  "alg": "hybrid-x25519-mlkem768-xchacha20poly1305",
+  "note": "Outer hybrid X25519 + ML-KEM-768 (FIPS 203) + XChaCha20-Poly1305 envelope wrapping signed NIP-17 / NIP-59 custody direct messages for OpenAgents-to-OpenAgents delivery (#14312).",
+  "fields": {
+    "alg": "hybrid-x25519-mlkem768-xchacha20poly1305",
+    "capsule": "base64(pqc_envelope_seal_det(nip17_gift_wrap_json))",
+    "kid": 1,
+    "recipient": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "schema": "openagents.nostr.custody-pq.v2"
+  }
+}

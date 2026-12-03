@@ -23,6 +23,26 @@
       "note": "Post-quantum hybrid Ed25519 + ML-DSA-65 (FIPS 204) signed release manifest envelope for OpenAgents Desktop and Fleet Daemon (OpenAgentsInc/coax#2). Supports 3-stage zero-downtime rollout (Read Both -> Write Hybrid -> Enforce Policy) and canonical header+payload domain binding."
     },
     {
+      "id": "openagents.auth.recovery-notice.v2",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/auth/recovery-notice-v2.json",
+      "codec": "runtime/cloud/auth-recover-crypto.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/auth-recover-crypto.coax --library",
+      "step": "new",
+      "note": "Outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope wrapping NIP-59 recovery notices against Harvest-Now-Decrypt-Later (#14312)."
+    },
+    {
+      "id": "openagents.nostr.custody-pq.v2",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/auth/nostr-custody-pq-v2.json",
+      "codec": "runtime/cloud/nostr-custody-crypto.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/nostr-custody-crypto.coax --library",
+      "step": "new",
+      "note": "Outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope wrapping signed NIP-17 custody DMs for OpenAgents-to-OpenAgents delivery (#14312)."
+    },
+    {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
       "owner": "coder",

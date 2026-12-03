@@ -1,0 +1,305 @@
+// Recovery codes and hybrid PQ-wrapped NIP-59 recovery notices (#13213, OpenAgentsInc/openagents#14312).
+//
+//   arc_words         32 random bytes -> 24 BIP-39 words
+//   arc_normal        normalize & checksum-verify a 24-word recovery phrase
+//   arc_hash          NIP-49 scrypt(words, salt, N = 2^log_n, r = 8, p = 1) -> 32 B
+//   arc_public        BIP-340 x-only 64-hex public key projection
+//   arc_profile_event signed kind 0 public profile event
+//   arc_wrap          classical NIP-59 gift-wrapped kind 14 notice (external Nostr relay compatibility)
+//   arc_wrap_pq       outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope wrapping the
+//                     signed NIP-59 notice (openagents.auth.recovery-notice.v2) so recorded
+//                     OpenAgents-to-OpenAgents ciphertext resists Harvest-Now-Decrypt-Later even
+//                     if secp256k1 breaks
+//   arc_unwrap_pq     3-stage policy verifier & opener (ARC_POLICY_READ_BOTH / ARC_POLICY_REQUIRE_PQ_V2)
+#run_steps 250000000;
+#load "@coax/crypto/bip39-phrase.coax";
+#load "@coax/crypto/scrypt_nip49.coax";
+#load "@coax/crypto/pqc_envelope.coax";
+#load "@coax/nostr/nip59.coax";
+#load "@coax/json/json.coax";
+#load "@coax/text/base64.coax";
+#authority;
+
+ARC_ENTROPY :: 32;
+ARC_WORDS :: 24;
+ARC_PHRASE_MAX :: BIP39_MAX_TEXT;
+ARC_WORK :: BIP39_WORK_BYTES;
+ARC_FRESH :: 176;
+ARC_WRAP_WORK :: NIP59_WORK;
+ARC_PQ_SCHEMA_V2 :: "openagents.auth.recovery-notice.v2";
+ARC_PQ_ALG_V2 :: "hybrid-x25519-mlkem768-xchacha20poly1305";
+ARC_INNER_MAX :: 16384;
+ARC_SEALED_MAX :: ARC_INNER_MAX + PQC_SEAL768_OVERHEAD;
+ARC_B64_MAX :: 24576;
+
+ARC_POLICY_READ_BOTH :: 0;
+ARC_POLICY_REQUIRE_PQ_V2 :: 1;
+
+ARC_ERR_BAD :: -1;
+ARC_ERR_DOWNGRADE :: -2;
+
+arc_text :: (s: string, out: [] u8) -> [] u8 #effects(all) {
+  for i: 0..<s.count { out[i] = s[i]; }
+  return out[0..<s.count];
+}
+
+arc_same :: (a: [] u8, s: string) -> bool #effects(all) {
+  if a.count != s.count { return false; }
+  for i: 0..<a.count { if a[i] != s[i] { return false; } }
+  return true;
+}
+
+arc_find :: (s: string, part: string) -> int #effects(all) {
+  if part.count > s.count { return -1; }
+  for i: 0..<s.count - part.count + 1 { if s[i..<i + part.count] == part { return i; } }
+  return -1;
+}
+
+arc_hex64 :: (bytes32: [] u8, out64: [] u8) #effects(all) {
+  digits := "0123456789abcdef";
+  for i: 0..<32 {
+    out64[2 * i] = digits[cast(int) (bytes32[i] >> 4)];
+    out64[2 * i + 1] = digits[cast(int) (bytes32[i] & 15)];
+  }
+}
+
+arc_pq_aad :: (rx_hex64: [] u8, out: [] u8) -> int #effects(all) {
+  need := ARC_PQ_SCHEMA_V2.count + 1 + 64;
+  if rx_hex64.count != 64 || out.count < need { return -1; }
+  for i: 0..<ARC_PQ_SCHEMA_V2.count { out[i] = ARC_PQ_SCHEMA_V2[i]; }
+  out[ARC_PQ_SCHEMA_V2.count] = '\n';
+  for i: 0..<64 { out[ARC_PQ_SCHEMA_V2.count + 1 + i] = rx_hex64[i]; }
+  return need;
+}
+
+arc_words :: (entropy: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if entropy.count != ARC_ENTROPY { return -1; }
+  return bip39_encode_ct(entropy, work, out);
+}
+
+arc_normal :: (typed: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  return bip39_normal24(typed, work, out);
+}
+
+arc_hash :: (words: [] u8, salt: [] u8, memory: [] u8, log_n: int, out: [] u8) -> bool #export_c #effects(all) {
+  if out.count != 32 { return false; }
+  state: [1] Nip49Scrypt;
+  if !nip49_scrypt_start(state[..], words, salt, memory, log_n, false) { return false; }
+  while nip49_scrypt_step(state[..], memory, ROMIX_MAX_STEP, false) && state[0].romix[0].phase != ROMIX_DONE {}
+  return nip49_scrypt_finish(state[..], out, false);
+}
+
+arc_public :: (key: [] u8, out: [] u8) -> bool #export_c #effects(all) {
+  if key.count != 32 || out.count != 64 { return false; }
+  work: [1] SignWork;
+  if sw_key(key, work[..]) != SIGN_MORE { return false; }
+  encoded := hex_encode_checked(cast(string) work[0].prep[0].public_key[..], out, false);
+  _ = sw_clear(work[..]);
+  return encoded.error == NC_OK;
+}
+
+arc_profile_event :: (key: [] u8, aux: [] u8, now: int, content: string, out: [] u8) -> int #export_c #effects(all) {
+  if content.count > 8192 { return -1; }
+  work: [1] NostrSignWork; scratch: [16384] u8;
+  result := EVENT_MORE;
+  while result == EVENT_MORE {
+    result = nostr_event_sign_step(key, aux, now, 0, "[]", content, work[..], scratch[..], out, false);
+  }
+  return result;
+}
+
+arc_wrap :: (author: [] u8, reader: [] u8, now: int, content: [] u8, fresh: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if author.count != 32 || reader.count != 32 || fresh.count != ARC_FRESH { return -1; }
+  f: [1] Nip59Fresh;
+  for i: 0..<32 {
+    f[0].wrap_key[i] = fresh[i]; f[0].seal_nonce[i] = fresh[32 + i]; f[0].wrap_nonce[i] = fresh[64 + i];
+    f[0].seal_aux[i] = fresh[96 + i]; f[0].wrap_aux[i] = fresh[128 + i];
+  }
+  for i: 0..<8 {
+    f[0].seal_back = (f[0].seal_back << 8) | cast(u64) fresh[160 + i];
+    f[0].wrap_back = (f[0].wrap_back << 8) | cast(u64) fresh[168 + i];
+  }
+  tags: [74] u8;
+  head := "[[\"p\",\"";
+  for i: 0..<7 { tags[i] = head[i]; }
+  arc_hex64(reader, tags[7..<71]);
+  tags[71] = '"'; tags[72] = ']'; tags[73] = ']';
+  w := nip59_wrap_checked(author, reader, now, 14, cast(string) tags[..], cast(string) content, NIP59_WRAP_KIND, f[..], work, out, false);
+  if w.error != NIP59_OK { return -1; }
+  return w.written;
+}
+
+// Wraps a NIP-59 recovery notice in an outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope.
+arc_wrap_pq :: (author: [] u8, reader_nostr32: [] u8, reader_pq_pub1216: [] u8, kid: int, now: int, content: [] u8, fresh176: [] u8, pq_rand88: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if reader_pq_pub1216.count != PQC_KEM768_PUB_BYTES || pq_rand88.count != PQC_SEAL768_RAND_BYTES || kid < 1 { return -1; }
+  inner: [ARC_INNER_MAX] u8;
+  defer secure_zero(inner[..]);
+  in_n := arc_wrap(author, reader_nostr32, now, content, fresh176, work, inner[..]);
+  if in_n <= 0 { return -1; }
+
+  rx_hex: [64] u8;
+  arc_hex64(reader_nostr32, rx_hex[..]);
+  aad: [112] u8;
+  aad_n := arc_pq_aad(rx_hex[..], aad[..]);
+  if aad_n <= 0 { return -1; }
+
+  sealed: [ARC_SEALED_MAX] u8;
+  sn := in_n + PQC_SEAL768_OVERHEAD;
+  if !pqc_envelope_seal_det(reader_pq_pub1216, cast(u64) kid, aad[0..<aad_n], inner[0..<in_n], pq_rand88, sealed[0..<sn]) {
+    return -1;
+  }
+  cb64: [ARC_B64_MAX] u8;
+  bn := b64_encode(cast(string) sealed[0..<sn], cb64[..]);
+  if bn <= 0 { return -1; }
+
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "alg"); jo_str(o[..], ARC_PQ_ALG_V2);
+  jo_key(o[..], "capsule"); jo_str(o[..], cast(string) cb64[0..<bn]);
+  jo_key(o[..], "kid"); jo_int(o[..], kid);
+  jo_key(o[..], "recipient"); jo_str(o[..], cast(string) rx_hex[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], ARC_PQ_SCHEMA_V2);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Opens a PQ-wrapped (or classical v1 under ARC_POLICY_READ_BOTH when reader_pq_dk is empty) NIP-59 recovery notice.
+// Writes the verified rumor JSON into out and returns its byte length, ARC_ERR_DOWNGRADE (-2), or ARC_ERR_BAD (-1).
+arc_unwrap_pq :: (reader_nostr_sk32: [] u8, reader_nostr32: [] u8, reader_pq_dk: [] u8, want_kid: int, envelope_text: string, policy: int, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  if reader_nostr_sk32.count != 32 || reader_nostr32.count != 32 { return ARC_ERR_BAD; }
+  if policy != ARC_POLICY_READ_BOTH && policy != ARC_POLICY_REQUIRE_PQ_V2 { return ARC_ERR_BAD; }
+
+  j: [1] Jv; nodes: [64] JvNode;
+  if !jv_parse(j[..], envelope_text, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return ARC_ERR_BAD; }
+
+  sb: [64] u8;
+  sch_node := jv_get(j[0], 0, "schema");
+  if jv_kind(j[0], sch_node) == JV_STRING {
+    sn := jv_str(j[0], sch_node, sb[..]);
+    if sn < 0 || cast(string) sb[0..<sn] != ARC_PQ_SCHEMA_V2 { return ARC_ERR_BAD; }
+
+    ab: [64] u8;
+    an := jv_str(j[0], jv_get(j[0], 0, "alg"), ab[..]);
+    if an < 0 || cast(string) ab[0..<an] != ARC_PQ_ALG_V2 { return ARC_ERR_BAD; }
+
+    kid_node := jv_get(j[0], 0, "kid");
+    if jv_kind(j[0], kid_node) != JV_NUMBER || want_kid < 1 || jv_int(j[0], kid_node, 0) != want_kid { return ARC_ERR_BAD; }
+
+    rb: [80] u8;
+    rn := jv_str(j[0], jv_get(j[0], 0, "recipient"), rb[..]);
+    want_rx: [64] u8;
+    arc_hex64(reader_nostr32, want_rx[..]);
+    if rn != 64 || cast(string) rb[0..<64] != cast(string) want_rx[..] { return ARC_ERR_BAD; }
+
+    if reader_pq_dk.count != PQC_KEM768_DK_BYTES { return ARC_ERR_BAD; }
+
+    cb64: [ARC_B64_MAX] u8;
+    cn := jv_str(j[0], jv_get(j[0], 0, "capsule"), cb64[..]);
+    if cn <= 0 { return ARC_ERR_BAD; }
+    sealed: [ARC_SEALED_MAX] u8;
+    sln := b64_decode(cast(string) cb64[0..<cn], sealed[..]);
+    if sln <= PQC_SEAL768_OVERHEAD { return ARC_ERR_BAD; }
+
+    aad: [112] u8;
+    aad_n := arc_pq_aad(want_rx[..], aad[..]);
+    inner: [ARC_INNER_MAX] u8;
+    defer secure_zero(inner[..]);
+    in_n := sln - PQC_SEAL768_OVERHEAD;
+    if !pqc_envelope_open(reader_pq_dk, cast(u64) want_kid, aad[0..<aad_n], sealed[0..<sln], inner[0..<in_n]) {
+      return ARC_ERR_BAD;
+    }
+    u := nip59_unwrap_checked(reader_nostr_sk32, reader_nostr32, cast(string) inner[0..<in_n], work, out, false);
+    if u.error != NIP59_OK || u.kind != 14 { n59_zero(out); return ARC_ERR_BAD; }
+    return u.written;
+  }
+
+  // Unwrapped v1 NIP-59 gift wrap JSON: reject on Stage 3 policy OR when recipient has a PQ key!
+  if policy == ARC_POLICY_REQUIRE_PQ_V2 || reader_pq_dk.count > 0 { return ARC_ERR_DOWNGRADE; }
+  u1 := nip59_unwrap_checked(reader_nostr_sk32, reader_nostr32, envelope_text, work, out, false);
+  if u1.error != NIP59_OK || u1.kind != 14 { n59_zero(out); return ARC_ERR_BAD; }
+  return u1.written;
+}
+
+// ---------------------------------------------------------------- #authority checks
+ARC_SEVEN_F :: "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title";
+
+#test "auth-recover-crypto: BIP-39 recovery codes, scrypt hash, public key projection, and profile signing" #steps 600000000 {
+  e: [32] u8; for i: 0..<32 { e[i] = 0x7f; }
+  work: [ARC_WORK] u8; out: [ARC_PHRASE_MAX] u8;
+  n := arc_words(e[..], work[..], out[..]);
+  #assert n == ARC_SEVEN_F.count && arc_same(out[0..<n], ARC_SEVEN_F);
+
+  tb: [400] u8;
+  nn := arc_normal(arc_text("  Legal WINNER thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title ", tb[..]), work[..], out[..]);
+  #assert nn == ARC_SEVEN_F.count && arc_same(out[0..<nn], ARC_SEVEN_F);
+
+  password := [5] u8.[110, 111, 115, 116, 114];
+  salt: [16] u8; for i: 0..<16 { salt[i] = cast(u8) i; }
+  memory: [16384] u8; digest: [32] u8;
+  #assert arc_hash(password[..], salt[..], memory[..], 4, digest[..]) && digest[0] == 0xef && digest[31] == 0xf5;
+
+  sk: [32] u8; sk[31] = 1; pub: [64] u8;
+  #assert arc_public(sk[..], pub[..]) && cast(string) pub[..] == "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+  aux: [32] u8; prof: [4096] u8;
+  #assert arc_profile_event(sk[..], aux[..], 100, "{\"name\":\"Ada\"}", prof[..]) > 0;
+}
+
+#test "auth-recover-crypto: hybrid X25519 + ML-KEM-768 wrapped NIP-59 recovery notices, tamper & downgrade rejection" #steps 800000000 {
+  author: [32] u8; for i: 0..<32 { author[i] = cast(u8) (i + 1); }
+  reader_sk: [32] u8; reader_sk[31] = 1;
+  reader_pub_hex: [64] u8;
+  #assert arc_public(reader_sk[..], reader_pub_hex[..]);
+  reader_x: [32] u8;
+  #assert hex_decode_checked(cast(string) reader_pub_hex[..], reader_x[..], false).error == NC_OK;
+
+  pq_seed: [96] u8; for i: 0..<96 { pq_seed[i] = cast,trunc(u8) (i * 19 + 5); }
+  pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  pq_dk: [PQC_KEM768_DK_BYTES] u8;
+  #assert pqc_kem768_keygen(pq_seed[..], pq_pub[..], pq_dk[..]);
+
+  fresh: [ARC_FRESH] u8; for i: 0..<ARC_FRESH { fresh[i] = cast(u8) ((7 * i + 13) % 251); }
+  pq_rand: [PQC_SEAL768_RAND_BYTES] u8; for i: 0..<PQC_SEAL768_RAND_BYTES { pq_rand[i] = cast,trunc(u8) (i * 29 + 11); }
+  work: [ARC_WRAP_WORK] u8;
+  msg_b: [64] u8;
+  msg := arc_text("Recovery started: cancel within 72 hours.", msg_b[..]);
+
+  // 1. Classical v1 NIP-59 wrap & Stage 1/2 Read Both with empty PQ key
+  v1_buf: [8192] u8;
+  v1_n := arc_wrap(author[..], reader_x[..], 1762900000, msg, fresh[..], work[..], v1_buf[..]);
+  #assert v1_n > 0;
+  rumor_out: [4096] u8;
+  empty_dk: [1] u8;
+  u1_n := arc_unwrap_pq(reader_sk[..], reader_x[..], empty_dk[0..<0], 0, cast(string) v1_buf[0..<v1_n], ARC_POLICY_READ_BOTH, work[..], rumor_out[..]);
+  #assert u1_n > 0 && arc_find(cast(string) rumor_out[0..<u1_n], "Recovery started: cancel within 72 hours.") >= 0;
+
+  // 2. Hybrid PQ v2 wrapped NIP-59 notice round-trip under both policies
+  v2_buf: [24576] u8;
+  v2_n := arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 7, 1762900000, msg, fresh[..], pq_rand[..], work[..], v2_buf[..]);
+  #assert v2_n > 0;
+  // Plaintext notice words do NOT appear anywhere in outer JSON or inner ciphertext
+  #assert arc_find(cast(string) v2_buf[0..<v2_n], "Recovery started") == -1;
+
+  u2_n := arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) v2_buf[0..<v2_n], ARC_POLICY_READ_BOTH, work[..], rumor_out[..]);
+  #assert u2_n > 0 && arc_find(cast(string) rumor_out[0..<u2_n], "Recovery started: cancel within 72 hours.") >= 0;
+
+  u2_strict := arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) v2_buf[0..<v2_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]);
+  #assert u2_strict == u2_n;
+
+  // 3. Downgrade rejection: classical v1 refused when recipient has PQ key OR policy requires PQ v2!
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) v1_buf[0..<v1_n], ARC_POLICY_READ_BOTH, work[..], rumor_out[..]) == ARC_ERR_DOWNGRADE;
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], empty_dk[0..<0], 0, cast(string) v1_buf[0..<v1_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]) == ARC_ERR_DOWNGRADE;
+
+  // 4. Wrong kid, wrong PQ decapsulation key, or tampered capsule -> ARC_ERR_BAD
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 8, cast(string) v2_buf[0..<v2_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]) == ARC_ERR_BAD;
+
+  other_seed: [96] u8; for i: 0..<96 { other_seed[i] = cast,trunc(u8) (i + 99); }
+  other_pub: [PQC_KEM768_PUB_BYTES] u8; other_dk: [PQC_KEM768_DK_BYTES] u8;
+  #assert pqc_kem768_keygen(other_seed[..], other_pub[..], other_dk[..]);
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], other_dk[..], 7, cast(string) v2_buf[0..<v2_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]) == ARC_ERR_BAD;
+
+  cap_pos := arc_find(cast(string) v2_buf[0..<v2_n], "\"capsule\":\"") + 15;
+  orig := v2_buf[cap_pos];
+  v2_buf[cap_pos] = ifx orig == 'A' then cast(u8) 'B' else cast(u8) 'A';
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) v2_buf[0..<v2_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]) == ARC_ERR_BAD;
+  v2_buf[cap_pos] = orig;
+}
