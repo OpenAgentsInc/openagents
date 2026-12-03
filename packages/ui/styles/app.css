@@ -1,0 +1,16 @@
+/* Canonical OpenAgents App stylesheet entrypoint (@openagentsinc/ui/styles/app.css).
+ * Shared across Desktop & Web App (excludes public-marketing and countdown route styles). */
+@import "./layers.css";
+@import "./base.css";
+@import "./variables-primitive.css";
+@import "./variables-semantic.css";
+@import "./variables-components.css";
+@import "./tailwind-utilities.css";
+@import "./globals.css";
+@import "./components.css";
+@import "./sidebar.css";
+@import "./ai-elements.css";
+@import "./ide-workbench.css";
+@import "./app-shell.css";
+@import "./desktop-chrome.css";
+@import "./color-themes.css";

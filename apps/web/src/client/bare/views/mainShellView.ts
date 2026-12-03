@@ -1,28 +1,18 @@
 import { Html } from "effect/ui/html"
 import { defaultImagePrompt, MAX_IMAGE_ATTACHMENTS } from "@openagentsinc/shared/wire.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
-import { ActivityGroup } from "@openagentsinc/ui/ai"
 import {
-  attachmentPreviewUrl,
-  ImageAttachmentActionButton,
-  ImageFilePickerControl,
-  MessageAttachmentGallery
-} from "@openagentsinc/ui/ai"
-import {
+  ActivityGroup,
+  MessageAttachmentGallery,
   MessageCopyAction,
+  ModelPicker,
+  WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
-import { Button } from "@openagentsinc/ui/primitives"
+import { ComposerBar } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { LoadingIndicator } from "@openagentsinc/ui/primitives"
-import { MarkdownView } from "@openagentsinc/ui/primitives"
-import {
-  SidebarBackdrop,
-  SidebarIconButton
-} from "@openagentsinc/ui/workbench"
-import { Textarea } from "@openagentsinc/ui/primitives"
-import { ModelPicker } from "@openagentsinc/ui/ai"
-import { WorkingDirPicker } from "@openagentsinc/ui/ai"
+import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
+import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
 import {
   DesktopIdeWorkbench,
   hasElectronIdeBridge
@@ -56,10 +46,7 @@ import {
   LOCAL_MODEL_TEXT_ONLY_TOOLTIP
 } from "../helpers.ts"
 import { BareMsg } from "../msg.ts"
-import {
-  IMAGE_ACCEPT_ATTR,
-  isElectronLocalModelHost,
-} from "../bridge.ts"
+import { isElectronLocalModelHost } from "../bridge.ts"
 import { setLatestBareVoiceModel } from "../subscriptions.ts"
 import {
   getBareAccountInitials,
@@ -1008,168 +995,36 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                       preventDefault: true
                     })
                     .children(
-                    h.div
-                      .class("oa-bare-bar")
-                      .attrs({
-                        "data-dragging": model.draggingImages ? "true" : "false",
-                        "data-testid": "bare-composer-bar"
-                      })
-                      .children(
-                        model.draggingImages
-                          ? h.div
-                              .key("bare-drop-banner")
-                              .class("oa-bare-drop-banner")
-                              .attrs({ "data-testid": "bare-drop-banner" })
-                              .children(
-                                Icon(h, { name: "image", size: 14 }),
-                                h.span("Drop images to attach")
-                              )
-                          : null,
-                        model.attachments.length > 0 || model.processingImages
-                          ? h.div
-                              .key("bare-attachments")
-                              .class("oa-bare-attachments")
-                              .attrs({ "data-testid": "bare-composer-attachments" })
-                              .children(
-                                ...model.attachments.map((att) => {
-                                  const src = attachmentPreviewUrl(att)
-                                  return h.div
-                                    .key(att.id)
-                                    .class("oa-bare-thumb")
-                                    .attrs({
-                                      title: att.name,
-                                      "data-testid": "bare-composer-thumb"
-                                    })
-                                    .children(
-                                      src.length > 0
-                                        ? h.img.class("oa-bare-thumb-img").attrs({
-                                            src,
-                                            alt: att.name
-                                          })
-                                        : null,
-                                      ImageAttachmentActionButton(h, {
-                                        className: "oa-bare-thumb-remove",
-                                        ariaLabel: `Remove ${att.name}`,
-                                        testId: "bare-composer-thumb-remove",
-                                        iconSize: 11,
-                                        onClick: BareMsg.RemovedAttachment({ id: att.id })
-                                      })
-                                    )
-                                }),
-                                model.processingImages
-                                  ? h.div
-                                      .key("bare-att-processing")
-                                      .class("oa-bare-att-processing")
-                                      .attrs({ "data-testid": "bare-att-processing" })
-                                      .children(
-                                        LoadingIndicator(h, { size: 12, label: "Processing image" }),
-                                        h.span("Optimizing…")
-                                      )
-                                  : null
-                              )
-                          : null,
-                        model.attachmentError !== null
-                          ? h.div
-                              .key("bare-att-error")
-                              .class("oa-bare-att-error")
-                              .attrs({
-                                role: "alert",
-                                "data-testid": "bare-attachment-error"
-                              })
-                              .children(
-                                h.span(model.attachmentError),
-                                ImageAttachmentActionButton(h, {
-                                  className: "oa-bare-att-error-close",
-                                  ariaLabel: "Dismiss attachment error",
-                                  iconSize: 13,
-                                  onClick: BareMsg.DismissedAttachmentError()
-                                })
-                              )
-                          : null,
-                        h.div.class("oa-bare-bar-row").children(
-                          h.label
-                            .class("oa-bare-attach-btn")
-                            .attrs({
-                              "data-disabled": attachDisabled ? "true" : "false",
-                              "data-testid": "bare-attach-image-btn",
-                              title: activeModelIsLocal
-                                ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-                                : atAttachmentLimit
-                                  ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
-                                  : "Attach images (or paste / drag & drop)",
-                              "aria-label": activeModelIsLocal
-                                ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-                                : "Attach image"
-                            })
-                            .children(
-                              Icon(h, { name: "image", size: 16 }),
-                              ImageFilePickerControl(h, {
-                                className: "oa-bare-attach-input",
-                                accept: IMAGE_ACCEPT_ATTR,
-                                disabled: attachDisabled,
-                                ariaLabel: "Attach images",
-                                testId: "bare-attach-image-input",
-                                onFiles: (files): BareMsg | undefined =>
-                                  files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined
-                              })
-                            ),
-                          Textarea(h, {
-                            value: model.draft,
-                            placeholder: showLocalOnlyHomeWidget
-                              ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
-                                ? "Sign in or import a local model to chat"
-                                : "Download Inkling 2 Mini above to start chatting locally"
-                              : "Message OpenAgents",
-                            rows: 1,
-                            maxRows: 6,
-                            autoResize: true,
-                            autoFocus: true,
-                            variant: "outline",
-                            attrs: {
-                              "aria-label": "Message",
-                              "data-testid": "bare-input"
-                            },
-                            onInput: (value): BareMsg => BareMsg.DraftChanged({ value }),
-                            onKeyDown: (evt): BareMsg | undefined => {
-                              if (evt.key === "Enter" && !evt.shift && !evt.composing) {
-                                return BareMsg.Submit()
-                              }
-                              return undefined
-                            }
-                          }),
-                          isBusy
-                            ? Button(h, {
-                                type: "button",
-                                color: "primary",
-                                variant: "solid",
-                                size: "sm",
-                                pill: true,
-                                uniform: true,
-                                className: "oa-bare-submit",
-                                onClick: BareMsg.Interrupt() as BareMsg,
-                                attrs: {
-                                  "aria-label": "Stop",
-                                  "data-testid": "bare-stop"
-                                },
-                                children: Icon(h, { name: "stop", size: 14 })
-                              })
-                            : Button(h, {
-                                type: "submit",
-                                color: "primary",
-                                variant: "solid",
-                                size: "sm",
-                                pill: true,
-                                uniform: true,
-                                disabled: !canSubmit,
-                                className: "oa-bare-submit",
-                                attrs: {
-                                  "aria-label": "Submit",
-                                  "data-testid": "bare-submit"
-                                },
-                                children: Icon(h, { name: "arrow-up", size: 16 })
-                              })
-                        )
-                      ),
+                    ComposerBar(h, {
+                      draft: model.draft,
+                      placeholder: showLocalOnlyHomeWidget
+                        ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
+                          ? "Sign in or import a local model to chat"
+                          : "Download Inkling 2 Mini above to start chatting locally"
+                        : "Message OpenAgents",
+                      draggingImages: model.draggingImages,
+                      attachments: model.attachments,
+                      processingImages: model.processingImages,
+                      attachmentError: model.attachmentError,
+                      attachDisabled,
+                      attachTitle: activeModelIsLocal
+                        ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                        : atAttachmentLimit
+                          ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
+                          : "Attach images (or paste / drag & drop)",
+                      attachAriaLabel: activeModelIsLocal
+                        ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                        : "Attach image",
+                      isBusy,
+                      canSubmit,
+                      onDraftChanged: (value): BareMsg => BareMsg.DraftChanged({ value }),
+                      onSubmit: BareMsg.Submit() as BareMsg,
+                      onInterrupt: BareMsg.Interrupt() as BareMsg,
+                      onAddedImageFiles: (files): BareMsg | undefined =>
+                        files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined,
+                      onRemovedAttachment: (id): BareMsg => BareMsg.RemovedAttachment({ id }),
+                      onDismissedAttachmentError: BareMsg.DismissedAttachmentError() as BareMsg
+                    }),
                     h.div
                       .class("oa-bare-context-strip")
                       .attrs({ "data-testid": "bare-context-strip" })

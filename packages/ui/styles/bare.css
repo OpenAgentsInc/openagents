@@ -1,15 +1,2 @@
-/* Lean Electron Desktop BareApp stylesheet entrypoint (@openagentsinc/ui/styles/bare.css).
- * Excludes public-marketing and countdown route styles. */
-@import "./layers.css";
-@import "./base.css";
-@import "./variables-primitive.css";
-@import "./variables-semantic.css";
-@import "./variables-components.css";
-@import "./tailwind-utilities.css";
-@import "./globals.css";
-@import "./components.css";
-@import "./sidebar.css";
-@import "./ai-elements.css";
-@import "./ide-workbench.css";
-@import "./desktop-chrome.css";
-@import "./color-themes.css";
+/* Backwards-compatible alias for @openagentsinc/ui/styles/app.css */
+@import "./app.css";

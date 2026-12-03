@@ -2,6 +2,5 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
 @source "./";
-@import "@openagentsinc/ui/styles/bare.css";
+@import "@openagentsinc/ui/styles/app.css";
 @import "./styles/login.css";
-@import "./styles/bare-shell.css";

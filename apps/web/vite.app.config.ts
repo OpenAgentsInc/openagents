@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { defineConfig } from "vite"
 
-const resolveBareBuildDefines = (command: "serve" | "build"): Record<string, string> => {
+const resolveAppBuildDefines = (command: "serve" | "build"): Record<string, string> => {
   const version =
     (process.env["VITE_OA_BUILD_VERSION"] ?? process.env["OA_VERSION"] ?? "")
       .trim()
@@ -50,13 +50,13 @@ const resolveBareBuildDefines = (command: "serve" | "build"): Record<string, str
 export default defineConfig(({ command }) => ({
   base: "./",
   publicDir: false,
-  define: resolveBareBuildDefines(command),
+  define: resolveAppBuildDefines(command),
   build: {
-    outDir: "dist/bare",
+    outDir: "dist/app",
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        index: resolve(import.meta.dirname, "bare.html")
+        index: resolve(import.meta.dirname, "app.html")
       }
     }
   },

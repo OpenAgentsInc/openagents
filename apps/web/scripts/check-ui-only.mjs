@@ -103,7 +103,7 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     violations.push(...auditClientFile(rel, content))
   }
 
-  const htmlEntrypoints = ["index.html", "bare.html", "mobile.html"].map((name) =>
+  const htmlEntrypoints = ["index.html", "app.html", "mobile.html"].map((name) =>
     path.join(rootDir, name)
   )
   const presentHtml = []

@@ -136,7 +136,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     }
 
     const indexCss = fs.readFileSync(path.join(stylesRoot, "index.css"), "utf8")
-    const bareCss = fs.readFileSync(path.join(stylesRoot, "bare.css"), "utf8")
+    const bareCss = fs.readFileSync(path.join(stylesRoot, "app.css"), "utf8")
     const mobileCss = fs.readFileSync(path.join(stylesRoot, "mobile.css"), "utf8")
 
     expect(indexCss).toContain('@import "./layers.css"')
@@ -161,6 +161,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "oa-composer.css",
       "sidebar.css",
       "ide-workbench.css",
+      "app-shell.css",
       "desktop-kit.css",
       "desktop-chrome.css"
     ]

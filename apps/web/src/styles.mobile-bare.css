@@ -4,7 +4,6 @@
 @source "./";
 @import "@openagentsinc/ui/styles/mobile.css";
 @import "./styles/login.css";
-@import "./styles/bare-shell.css";
 
 @layer oa.overrides {
 /* iOS native WKWebView host — Institute Noir bare chat with safe-area and keyboard ergonomics */

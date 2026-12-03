@@ -52,18 +52,18 @@ const bareEnv: NodeJS.ProcessEnv = {
   VITE_OA_BUILD_CHANNEL: isDevBuild ? "dev" : "production",
   VITE_OA_IS_DEV_BUILD: isDevBuild ? "true" : "false"
 }
-execFileSync(process.execPath, [viteBin, "build", "--config", "vite.bare.config.ts"], {
+execFileSync(process.execPath, [viteBin, "build", "--config", "vite.app.config.ts"], {
   cwd: webDir,
   env: bareEnv,
   stdio: "inherit"
 })
-execFileSync(process.execPath, ["scripts/build-bare.mjs"], {
+execFileSync(process.execPath, ["scripts/build-app.mjs"], {
   cwd: webDir,
   env: bareEnv,
   stdio: "inherit"
 })
 
-const bareDistDir = path.join(webDir, "dist", "bare")
+const bareDistDir = path.join(webDir, "dist", "app")
 const outRendererDir = path.join(dir, "out", "renderer")
 await rm(outRendererDir, { recursive: true, force: true })
 await mkdir(outRendererDir, { recursive: true })

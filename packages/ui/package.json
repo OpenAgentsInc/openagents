@@ -25,6 +25,7 @@
     "./styles/tokens.css": "./styles/variables-semantic.css",
     "./styles/color-themes.css": "./styles/color-themes.css",
     "./styles/index.css": "./styles/index.css",
+    "./styles/app.css": "./styles/app.css",
     "./styles/bare.css": "./styles/bare.css",
     "./styles/mobile.css": "./styles/mobile.css",
     "./package.json": "./package.json"
