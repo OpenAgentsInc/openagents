@@ -641,6 +641,7 @@ traces_upload :: (a: [] Args, r: [] Rep, profile: string) -> int {
   dry_run := args_has(a, "--dry-run");
   redact := !args_has(a, "--no-redact");
   force := args_has(a, "--force");
+  want_import := args_has(a, "--import");
 
   limit := 0;
   if args_has(a, "--limit") {
@@ -873,6 +874,21 @@ traces_upload :: (a: [] Args, r: [] Rep, profile: string) -> int {
       } else {
         skipped += 1;
       }
+
+      if want_import && tid_s.count > 0 {
+        cid_b: [96] u8; cid_n: [1] int;
+        imp_resp: [1] TrcHttpResp; imp_err: [512] u8; imp_en: [1] int;
+        if trc_promote_trace(a, profile, origin, bearer, tid_s, title_override, proj_override, cid_b[..], cid_n[..], imp_resp[..], imp_err[..], imp_en[..]) {
+          cid_s := cast(string) cid_b[0..<cid_n[0]];
+          if !r[0].json {
+            print("imported conversation -> % (%/c/%)\n", cid_s, origin, cid_s);
+          }
+        } else if !r[0].json {
+          tool_err("traces upload --import: failed to import "); tool_err(tid_s);
+          if imp_en[0] > 0 { tool_err(": "); tool_errln(cast(string) imp_err[0..<imp_en[0]]); }
+          else { tool_errln(""); }
+        }
+      }
     }
     if limit > 0 && uploaded >= limit { break; }
   }
@@ -1095,6 +1111,74 @@ traces_stats :: (a: [] Args, r: [] Rep, profile: string) -> int {
       if kn > 0 { print("  model %: % traces\n", cast(string) knb[0..<kn], cnt); }
     }
   }
+  return EXIT_OK;
+}
+
+trc_promote_trace :: (
+  a: [] Args, profile: string, origin: string, bearer: string,
+  trace_id: string, title_override: string, proj_override: string,
+  conv_id_out: [] u8, conv_id_n: [] int,
+  resp_out: [] TrcHttpResp, err_out: [] u8, err_n: [] int
+) -> bool {
+  conv_id_n[0] = 0; err_n[0] = 0;
+  pb: [1024] u8;
+  k := tr_put(pb[..], 0, "/api/v1/traces/");
+  k = trc_url_enc(pb[..], k, trace_id);
+  k = tr_put(pb[..], k, "/import");
+  if k <= 0 { return false; }
+
+  req_b: [1024] u8; o: [1] Jo; jo_start(o[..], req_b[..]);
+  jo_obj(o[..]);
+  if title_override.count > 0 { jo_key(o[..], "title"); jo_str(o[..], title_override); }
+  if proj_override.count > 0 { jo_key(o[..], "projectId"); jo_str(o[..], proj_override); }
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+
+  body_b: [32768] u8;
+  resp := trc_http_do(a, profile, origin, bearer, "POST", cast(string) pb[0..<k], "application/json", "", cast(string) req_b[0..<o[0].n], body_b[..]);
+  resp_out[0] = resp;
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || (resp.status != 200 && resp.status != 201) {
+    err_n[0] = ing_copy(err_out, body);
+    return false;
+  }
+  nodes: [1024] JvNode; d: [1] Jv;
+  if jv_parse(d[..], body, nodes[..]) {
+    cv := jv_get(d[0], 0, "conversation");
+    n := jv_str(d[0], jv_get(d[0], cv, "id"), conv_id_out);
+    if n > 0 { conv_id_n[0] = n; return true; }
+  }
+  err_n[0] = ing_copy(err_out, body);
+  return false;
+}
+
+traces_import :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  id := positional(a, 2);
+  if id == "" { return fail(r, EXIT_USAGE, "traces import TRACE_ID [--title TITLE] [--project PROJECT_ID]"); }
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+  tok_b: [512] u8; tok_n: [1] int;
+  rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+  if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+
+  title_override := args_value(a, "--title", "");
+  proj_override := args_value(a, "--project", "");
+  cid_b: [96] u8; cid_n: [1] int;
+  imp_resp: [1] TrcHttpResp; imp_err: [512] u8; imp_en: [1] int;
+  ok := trc_promote_trace(a, profile, origin, cast(string) tok_b[0..<tok_n[0]], id, title_override, proj_override, cid_b[..], cid_n[..], imp_resp[..], imp_err[..], imp_en[..]);
+  wipe(tok_b[..]);
+  if !ok {
+    return trc_fail_http(r, origin, imp_resp[0], cast(string) imp_err[0..<imp_en[0]], "importing ATIF trace as conversation");
+  }
+  cid_s := cast(string) cid_b[0..<cid_n[0]];
+  if r[0].json {
+    rep_str(r, "origin", origin);
+    rep_str(r, "trace_id", id);
+    rep_str(r, "conversation_id", cid_s);
+    return rep_done(r, EXIT_OK);
+  }
+  print("imported trace % -> conversation % (%/c/%)\n", id, cid_s, origin, cid_s);
   return EXIT_OK;
 }
 

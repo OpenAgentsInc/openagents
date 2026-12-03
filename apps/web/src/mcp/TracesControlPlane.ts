@@ -5,6 +5,11 @@ import {
   makeNostrIdentityService,
   NostrIdentityService
 } from "../server/NostrIdentityService.ts"
+import {
+  importConversationFromRaw,
+  importConversationFromTraceId
+} from "../server/ConversationImportService.ts"
+import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 import {
   AtifTraceSearchHitSchema,
@@ -175,13 +180,43 @@ const DeleteTraceTool = Tool.make("delete_trace", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
 
+const ImportTraceConversationTool = Tool.make("import_trace_conversation", {
+  description:
+    "Import an archived ATIF trace (by trace_id) or raw ATIF/Claude/Codex/Antigravity conversation into a live, continuable OpenAgents Cloud conversation in Convex.",
+  parameters: Schema.Struct({
+    trace_id: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+    title: Schema.optional(Schema.String),
+    project_id: Schema.optional(Schema.String),
+    workspace: Schema.optional(Schema.String),
+    model: Schema.optional(Schema.String),
+    redact: Schema.optional(Schema.Boolean)
+  }),
+  success: Schema.Struct({
+    conversation_id: Schema.String,
+    title: Schema.String,
+    imported_turns: Schema.Number,
+    imported_messages: Schema.Number,
+    imported_events: Schema.Number,
+    source: Schema.String,
+    trace_id: Schema.optional(Schema.String)
+  }),
+  failure: Schema.String,
+  dependencies: [McpCurrentAccount]
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+
 export const TracesMcpToolkit = Toolkit.make(
   ListTracesTool,
   SearchTracesTool,
   GetTraceTool,
   GetTraceStepsTool,
   TraceStatsTool,
-  DeleteTraceTool
+  DeleteTraceTool,
+  ImportTraceConversationTool
 )
 
 export const makeTracesControlPlaneRegistrations = () =>
@@ -190,6 +225,7 @@ export const makeTracesControlPlaneRegistrations = () =>
       const storeOpt = yield* Effect.serviceOption(TraceArchiveStore)
       const traceStore =
         storeOpt._tag === "Some" ? storeOpt.value : TraceArchiveStore.makeMemory()
+      const sessionStoreOpt = yield* Effect.serviceOption(SessionEventStore)
       const identityOpt = yield* Effect.serviceOption(NostrIdentityService)
       const identityService = Option.getOrElse(identityOpt, () =>
         makeNostrIdentityService({ traceStore })
@@ -322,7 +358,55 @@ export const makeTracesControlPlaneRegistrations = () =>
               .deleteTrace(account.accountId, id)
               .pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
             return { deleted: res.deleted, trace_id: id }
-          }).pipe(withMcpSpan({ method: "tools/call", target: "delete_trace" }))
+          }).pipe(withMcpSpan({ method: "tools/call", target: "delete_trace" })),
+
+        import_trace_conversation: (params) =>
+          Effect.gen(function*() {
+            const account = yield* McpCurrentAccount
+            if (sessionStoreOpt._tag !== "Some") {
+              return yield* Effect.fail("SessionEventStore is not configured on this server")
+            }
+            const sessionStore = sessionStoreOpt.value
+            const traceId = params.trace_id?.trim() ?? ""
+            const content = params.content ?? ""
+            if (traceId.length === 0 && content.trim().length === 0) {
+              return yield* Effect.fail("Either trace_id or content is required")
+            }
+            const res =
+              traceId.length > 0
+                ? yield* importConversationFromTraceId(
+                    { store: sessionStore, traceStore },
+                    account.accountId,
+                    traceId,
+                    {
+                      ...(params.title !== undefined ? { title: params.title } : {}),
+                      ...(params.project_id !== undefined ? { projectId: params.project_id } : {}),
+                      ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
+                      ...(params.model !== undefined ? { model: params.model } : {})
+                    }
+                  ).pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
+                : yield* importConversationFromRaw(
+                    { store: sessionStore, traceStore },
+                    account.accountId,
+                    {
+                      content,
+                      ...(params.title !== undefined ? { title: params.title } : {}),
+                      ...(params.project_id !== undefined ? { projectId: params.project_id } : {}),
+                      ...(params.workspace !== undefined ? { workspace: params.workspace } : {}),
+                      ...(params.model !== undefined ? { model: params.model } : {}),
+                      ...(params.redact !== undefined ? { redact: params.redact } : {})
+                    }
+                  ).pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
+            return {
+              conversation_id: res.conversation.id,
+              title: res.conversation.title,
+              imported_turns: res.importedTurns,
+              imported_messages: res.importedMessages,
+              imported_events: res.importedEvents,
+              source: res.source,
+              ...(res.traceId !== undefined ? { trace_id: res.traceId } : {})
+            }
+          }).pipe(withMcpSpan({ method: "tools/call", target: "import_trace_conversation" }))
       })
 
       const TracesListResource = McpServer.resource({

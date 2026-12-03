@@ -7,6 +7,7 @@ import {
   ATIF_TRACE_SOURCES,
   type AtifTraceSource
 } from "@openagentsinc/shared/atif-traces.ts"
+import { importConversationFromTraceId } from "../ConversationImportService.ts"
 import { TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import {
   ApiRouteSharedContext,
@@ -102,6 +103,13 @@ const ROUTE_DELETE_TRACE: DeclaredRouteSpec = {
   summary: "Delete an archived ATIF trace from the account archive"
 }
 
+const ROUTE_IMPORT_TRACE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/traces/:id/import",
+  authScope: "authenticated",
+  summary: "Promote an archived ATIF trace into a live continuable cloud conversation in Convex"
+}
+
 export const TRACE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_CHECK_TRACES,
   ROUTE_START_TRACE_UPLOAD,
@@ -114,7 +122,8 @@ export const TRACE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GET_TRACE_RAW,
   ROUTE_GET_TRACE_STEPS,
   ROUTE_GET_TRACE,
-  ROUTE_DELETE_TRACE
+  ROUTE_DELETE_TRACE,
+  ROUTE_IMPORT_TRACE
 ]
 
 const parseAtifSourceParam = (raw: string | null): AtifTraceSource | undefined | "invalid" => {
@@ -156,6 +165,7 @@ const parseTagsHeaderOrParam = (
 export const TraceRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const {
+      store,
       traceStore,
       authenticate
     } = yield* ApiRouteSharedContext
@@ -566,6 +576,38 @@ export const TraceRoutes = HttpRouter.addAll(
             return yield* jsonResponse(
               { ok: true, deleted: true, id: traceId },
               200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_IMPORT_TRACE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const traceId = (params["id"] ?? "").trim()
+            if (traceId.length === 0) return yield* jsonError(400, "Invalid trace id")
+            const body = yield* decodeJsonBody(
+              Schema.Struct({
+                title: Schema.optional(Schema.String),
+                projectId: Schema.optional(Schema.String),
+                teamId: Schema.optional(Schema.String),
+                workspace: Schema.optional(Schema.String),
+                model: Schema.optional(Schema.String)
+              }),
+              req
+            ).pipe(Effect.orElseSucceed(() => ({})))
+            const imported = yield* importConversationFromTraceId(
+              { store, traceStore },
+              principal.accountId,
+              traceId,
+              body
+            )
+            return yield* jsonResponse(
+              { ok: true, ...imported },
+              201,
               { "cache-control": "no-store" }
             )
           }).pipe(Effect.catch(mapAnyError))

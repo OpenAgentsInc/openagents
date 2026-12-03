@@ -17,7 +17,8 @@ TR_BATCH_BYTES :: 16777216;   // 16 MiB staging cap per gcloud storage cp batch
 
 traces_usage :: () {
   print("%\n", "Traces (historical ATIF-v1.8 account archive + encrypted GCS backup):");
-  print("%\n", "  traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id ID] [--project P] [--title T] [--tag TAG] [--limit N] [--since DAYS] [--dry-run] [--no-redact]");
+  print("%\n", "  traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id ID] [--project P] [--title T] [--tag TAG] [--limit N] [--since DAYS] [--import] [--dry-run] [--no-redact]");
+  print("%\n", "  traces import TRACE_ID [--title T] [--project P]       promote an archived ATIF trace into a continuable cloud conversation");
   print("%\n", "  traces list [--source ...] [--project P] [--model M] [--tool T] [--tag TAG] [--errors-only] [--limit N]");
   print("%\n", "  traces search QUERY [--source ...] [--project P] [--model M] [--tool T] [--tag TAG] [--errors-only] [--limit N]");
   print("%\n", "  traces stats [--source ...] [--project P]               aggregate harness/model/tool counts across archived chats");
@@ -31,6 +32,7 @@ traces_usage :: () {
 
 traces_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "upload" { return traces_upload(a, r, profile); }
+  if verb == "import" { return traces_import(a, r, profile); }
   if verb == "list" { return traces_list(a, r, profile); }
   if verb == "search" { return traces_search(a, r, profile); }
   if verb == "stats" { return traces_stats(a, r, profile); }
@@ -39,7 +41,7 @@ traces_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "status" { return traces_status(a, r); }
   if verb == "backup" { return traces_backup(a, r, profile); }
   if verb == "restore" { return traces_restore(a, r, profile); }
-  return fail(r, EXIT_USAGE, "traces: upload, list, search, stats, show, inventory, backup, status or restore (openagents help)");
+  return fail(r, EXIT_USAGE, "traces: upload, import, list, search, stats, show, inventory, backup, status or restore (openagents help)");
 }
 
 // ---- pure rules & ledger helpers --------------------------------------------

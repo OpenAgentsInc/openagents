@@ -1,0 +1,790 @@
+/**
+ * Isomorphic ATIF-v1.8 & Multi-Harness Conversation Importer (#14334).
+ *
+ * Converts ATIF-v1.8 (`.atif.jsonl`, `.atif.json`) as well as native session
+ * logs from Claude Code (`.jsonl`), Codex CLI (`.jsonl`), Antigravity
+ * (`transcript.jsonl`), OpenAgents snapshots/exports (`.json`), and generic
+ * `{ messages }` JSON into:
+ *   1. Canonical ATIF-v1.8 JSONL (for validation, digesting, secret-gating,
+ *      and optional archival in `TraceArchiveStore`), AND
+ *   2. Ordered `turnEvents` (`user_message`, `started`, `thinking_delta`,
+ *      `tool_call`, `tool_result`, `text_delta`, `usage`, `completed`) ready
+ *      to persist into Convex `conversations` + `turnEvents` via
+ *      `SessionEventStore` and continue seamlessly in OpenAgents Cloud.
+ *
+ * Zero `node:*` imports — safe in both browser (`apps/web/src/client`) and
+ * server (`apps/web/src/server`).
+ */
+import {
+  ATIF_TRACE_SOURCES,
+  MAX_ATIF_TRACE_BYTES,
+  normalizeAtifSource,
+  parseAndValidateAtif,
+  redactAtifContent,
+  scanAtifForSecrets,
+  type AtifTraceSource,
+  type ParsedAtifTrace
+} from "./atif-traces.ts"
+import type { CloudEventKind, CloudUsage } from "./cloud-wire.ts"
+import {
+  IMPORT_CONVERSATION_FORMATS,
+  ImportConversationFormatSchema,
+  type DetectedImportFormat,
+  type ImportConversationFormat
+} from "./atif-conversation-adapters.ts"
+
+export {
+  IMPORT_CONVERSATION_FORMATS,
+  ImportConversationFormatSchema,
+  type DetectedImportFormat,
+  type ImportConversationFormat
+}
+
+/** Max UTF-16 characters per individual turnEvent text / toolArgs field so Convex 1 MiB doc limits are never breached. */
+export const MAX_IMPORT_EVENT_TEXT_CHARS = 60_000
+export const MAX_IMPORT_TOOL_ARGS_CHARS = 32_000
+export const MAX_IMPORT_TURNS = 2_000
+export const MAX_IMPORT_EVENTS = 12_000
+
+export interface ImportedTurnEventInput {
+  readonly turn: string
+  readonly sequence: number
+  readonly kind: CloudEventKind
+  readonly text: string
+  readonly toolId: string
+  readonly toolName: string
+  readonly toolArgs: string
+  readonly diff: string
+  readonly failed: boolean
+  readonly approvalStatus: "" | "requested" | "approved" | "denied" | "steered"
+  readonly compute: "cloud" | "local" | "sandbox"
+  readonly model: string
+  readonly costMsat: number
+  readonly sourceDevice: string
+  readonly workspace: string
+  readonly usage: CloudUsage | null
+  readonly stopReason: string
+  readonly createdAtMs: number
+}
+
+export interface ImportedConversationPlan {
+  readonly detectedFormat: DetectedImportFormat
+  readonly source: AtifTraceSource
+  readonly title: string
+  readonly model: string
+  readonly workspace: string
+  readonly canonicalAtifJsonl: string
+  readonly artifactSha256: string
+  readonly stepsDigest: string
+  readonly byteLength: number
+  readonly redacted: boolean
+  readonly importedTurns: number
+  readonly importedMessages: number
+  readonly stepCount: number
+  readonly parsedTrace: ParsedAtifTrace
+  readonly events: ReadonlyArray<ImportedTurnEventInput>
+}
+
+export interface ConvertConversationImportOptions {
+  readonly format?: ImportConversationFormat | undefined
+  readonly source?: string | undefined
+  readonly title?: string | undefined
+  readonly workspace?: string | undefined
+  readonly model?: string | undefined
+  readonly redact?: boolean | undefined
+  readonly nowMs?: number | undefined
+}
+
+export type ConvertConversationImportResult =
+  | { readonly ok: true; readonly plan: ImportedConversationPlan }
+  | {
+      readonly ok: false
+      readonly status: 400 | 413 | 422
+      readonly code: string
+      readonly message: string
+      readonly rule?: string | undefined
+    }
+
+export interface ConversationImportPreview {
+  readonly ok: true
+  readonly detectedFormat: DetectedImportFormat
+  readonly source: AtifTraceSource
+  readonly title: string
+  readonly model: string
+  readonly turnCount: number
+  readonly stepCount: number
+  readonly messageCount: number
+  readonly byteLength: number
+}
+
+export type ConversationImportPreviewResult =
+  | ConversationImportPreview
+  | { readonly ok: false; readonly code: string; readonly message: string }
+
+import {
+  asFiniteNumber,
+  asNonEmptyString,
+  boundText,
+  convertAntigravityJsonlToAtif,
+  convertClaudeJsonlToAtif,
+  convertCodexJsonlToAtif,
+  convertOpenAgentsOrMessagesJsonToAtif,
+  detectConversationImportFormat,
+  isRecord,
+  normalizeFlatAtifJsonlIfNeeded,
+  parseJsonSafe,
+  parseTimestampMs,
+  stringifyUnknown,
+  utf8ByteLength,
+  type RawAtifObservationResult,
+  type RawAtifStep,
+  type RawAtifToolCall
+} from "./atif-conversation-adapters.ts"
+export { detectConversationImportFormat } from "./atif-conversation-adapters.ts"
+
+const extractRawAtifStepsFromCanonicalJsonl = (canonicalJsonl: string): Array<RawAtifStep> => {
+  const lines = canonicalJsonl.split("\n").filter((l) => l.trim().length > 0)
+  const steps: Array<RawAtifStep> = []
+  // Line 0 is ATIF header; lines 1..N are steps (either flat or record-enveloped `{"record":"step","step":{...}}`).
+  for (let i = 1; i < lines.length; i++) {
+    const raw = parseJsonSafe(lines[i]!)
+    if (!isRecord(raw)) continue
+    if (raw["record"] === "end" || raw["record"] === "session" || raw["record"] === "header") continue
+    const obj = raw["record"] === "step" && isRecord(raw["step"]) ? raw["step"] : raw
+    const source = obj["source"]
+    if (source !== "system" && source !== "user" && source !== "agent") continue
+    const stepId = asFiniteNumber(obj["step_id"]) ?? i
+    const rawMsg = obj["message"]
+    const message = typeof rawMsg === "string" ? rawMsg : stringifyUnknown(rawMsg)
+    const timestamp = asNonEmptyString(obj["timestamp"])
+    const modelName = asNonEmptyString(obj["model_name"])
+    const reasoning = typeof obj["reasoning_content"] === "string" ? obj["reasoning_content"] : undefined
+
+    const toolCalls: Array<RawAtifToolCall> = []
+    if (Array.isArray(obj["tool_calls"])) {
+      for (let t = 0; t < obj["tool_calls"].length; t++) {
+        const tc = obj["tool_calls"][t]
+        if (!isRecord(tc)) continue
+        const fname = asNonEmptyString(tc["function_name"]) ?? asNonEmptyString(tc["name"])
+        if (!fname) continue
+        const id = asNonEmptyString(tc["tool_call_id"]) ?? `call_${stepId}_${t + 1}`
+        toolCalls.push({
+          tool_call_id: id,
+          function_name: fname,
+          arguments: tc["arguments"] ?? tc["input"] ?? {}
+        })
+      }
+    }
+
+    const obsResults: Array<RawAtifObservationResult> = []
+    if (isRecord(obj["observation"]) && Array.isArray(obj["observation"]["results"])) {
+      for (const res of obj["observation"]["results"]) {
+        if (!isRecord(res)) continue
+        const sourceCallId = asNonEmptyString(res["source_call_id"])
+        const content = typeof res["content"] === "string" ? res["content"] : stringifyUnknown(res["content"])
+        const extraObj = isRecord(res["extra"]) ? res["extra"] : null
+        const isErr =
+          res["is_error"] === true ||
+          res["failed"] === true ||
+          extraObj?.["is_error"] === true ||
+          (typeof res["exit_code"] === "number" && res["exit_code"] !== 0)
+        obsResults.push({
+          ...(sourceCallId ? { source_call_id: sourceCallId } : {}),
+          content,
+          ...(isErr ? { is_error: true } : {})
+        })
+      }
+    }
+
+    const metricsObj = isRecord(obj["metrics"]) ? obj["metrics"] : null
+    const metrics = metricsObj
+      ? {
+          ...(asFiniteNumber(metricsObj["prompt_tokens"]) !== undefined
+            ? { prompt_tokens: asFiniteNumber(metricsObj["prompt_tokens"]) }
+            : {}),
+          ...(asFiniteNumber(metricsObj["completion_tokens"]) !== undefined
+            ? { completion_tokens: asFiniteNumber(metricsObj["completion_tokens"]) }
+            : {}),
+          ...(asFiniteNumber(metricsObj["cached_tokens"]) !== undefined
+            ? { cached_tokens: asFiniteNumber(metricsObj["cached_tokens"]) }
+            : {}),
+          ...(asFiniteNumber(metricsObj["cost_usd"]) !== undefined
+            ? { cost_usd: asFiniteNumber(metricsObj["cost_usd"]) }
+            : {})
+        }
+      : undefined
+
+    steps.push({
+      step_id: Math.floor(stepId),
+      ...(timestamp ? { timestamp } : {}),
+      source,
+      ...(modelName ? { model_name: modelName } : {}),
+      message,
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      ...(obsResults.length > 0 ? { observation: { results: obsResults } } : {}),
+      ...(metrics ? { metrics } : {})
+    })
+  }
+  return steps
+}
+
+const formatToolArgsForCloudEvent = (toolName: string, args: unknown): string => {
+  const lower = toolName.toLowerCase()
+  if (isRecord(args)) {
+    if ((lower === "read" || lower === "view") && typeof args["path"] === "string") {
+      return boundText(args["path"], MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if ((lower === "shell" || lower === "bash" || lower === "exec" || lower === "run_command") && typeof args["command"] === "string") {
+      return boundText(args["command"], MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+  }
+  return boundText(stringifyUnknown(args), MAX_IMPORT_TOOL_ARGS_CHARS)
+}
+
+const isObservationError = (obs: RawAtifObservationResult): boolean => {
+  if (obs.is_error === true) return true
+  const trimmed = obs.content.trimStart()
+  return (
+    trimmed.startsWith("Error:") ||
+    trimmed.startsWith("error:") ||
+    trimmed.startsWith("EXIT_CODE:") ||
+    /\bexit code [1-9]\d*\b/i.test(trimmed.slice(0, 200))
+  )
+}
+
+const mapAtifStepsToCloudEvents = (opts: {
+  readonly steps: ReadonlyArray<RawAtifStep>
+  readonly source: AtifTraceSource
+  readonly workspace: string
+  readonly defaultModel: string
+  readonly nowMs: number
+}): {
+  readonly events: ReadonlyArray<ImportedTurnEventInput>
+  readonly importedTurns: number
+  readonly importedMessages: number
+} => {
+  const events: Array<ImportedTurnEventInput> = []
+  const sourceDevice = `import:${opts.source}`
+  let turnOrdinal = 0
+  let currentTurnId = ""
+  let currentTurnHasAssistant = false
+  let currentTurnModel = opts.defaultModel
+  let currentTurnTsMs = opts.nowMs
+  let importedMessages = 0
+
+  const pushEvent = (ev: Omit<ImportedTurnEventInput, "sequence">) => {
+    if (events.length >= MAX_IMPORT_EVENTS) return
+    events.push({
+      ...ev,
+      sequence: events.length + 1
+    })
+  }
+
+  const closeCurrentTurn = (endTsMs: number) => {
+    if (currentTurnId.length === 0) return
+    pushEvent({
+      turn: currentTurnId,
+      kind: "completed",
+      text: "",
+      toolId: "",
+      toolName: "",
+      toolArgs: "",
+      diff: "",
+      failed: false,
+      approvalStatus: "",
+      compute: "cloud",
+      model: currentTurnModel,
+      costMsat: 0,
+      sourceDevice,
+      workspace: opts.workspace,
+      usage: null,
+      stopReason: "end_turn",
+      createdAtMs: endTsMs
+    })
+    currentTurnId = ""
+    currentTurnHasAssistant = false
+  }
+
+  const startTurn = (userText: string, tsMs: number) => {
+    if (turnOrdinal >= MAX_IMPORT_TURNS) return
+    turnOrdinal += 1
+    currentTurnId = `turn_imp_${String(turnOrdinal).padStart(4, "0")}`
+    currentTurnHasAssistant = false
+    currentTurnTsMs = tsMs
+    importedMessages += 1
+    pushEvent({
+      turn: currentTurnId,
+      kind: "user_message",
+      text: boundText(userText, MAX_IMPORT_EVENT_TEXT_CHARS),
+      toolId: "",
+      toolName: "",
+      toolArgs: "",
+      diff: "",
+      failed: false,
+      approvalStatus: "",
+      compute: "cloud",
+      model: currentTurnModel,
+      costMsat: 0,
+      sourceDevice,
+      workspace: opts.workspace,
+      usage: null,
+      stopReason: "imported",
+      createdAtMs: tsMs
+    })
+  }
+
+  const ensureAssistantStarted = (stepModel: string, tsMs: number) => {
+    if (currentTurnId.length === 0) {
+      startTurn("Imported conversation context", tsMs)
+    }
+    if (!currentTurnHasAssistant) {
+      currentTurnHasAssistant = true
+      importedMessages += 1
+      pushEvent({
+        turn: currentTurnId,
+        kind: "started",
+        text: "",
+        toolId: "",
+        toolName: "",
+        toolArgs: "",
+        diff: "",
+        failed: false,
+        approvalStatus: "",
+        compute: "cloud",
+        model: stepModel,
+        costMsat: 0,
+        sourceDevice,
+        workspace: opts.workspace,
+        usage: null,
+        stopReason: "imported",
+        createdAtMs: tsMs
+      })
+    }
+  }
+
+  for (let i = 0; i < opts.steps.length; i++) {
+    const step = opts.steps[i]!
+    const tsMs = parseTimestampMs(step.timestamp, currentTurnTsMs + 100)
+    currentTurnTsMs = tsMs
+    const stepModel = step.model_name && step.model_name.length > 0 ? step.model_name : currentTurnModel
+    if (stepModel.length > 0) currentTurnModel = stepModel
+
+    if (step.source === "user") {
+      closeCurrentTurn(tsMs)
+      const userText = step.message.trim().length > 0 ? step.message : "(empty user message)"
+      startTurn(userText, tsMs)
+      continue
+    }
+
+    if (step.source === "system") {
+      if (currentTurnId.length === 0 && step.message.trim().length > 0) {
+        startTurn(`[System context]\n${step.message}`, tsMs)
+      }
+      continue
+    }
+
+    // step.source === "agent"
+    ensureAssistantStarted(stepModel, tsMs)
+
+    if (step.reasoning_content && step.reasoning_content.trim().length > 0) {
+      pushEvent({
+        turn: currentTurnId,
+        kind: "thinking_delta",
+        text: boundText(step.reasoning_content, MAX_IMPORT_EVENT_TEXT_CHARS),
+        toolId: "",
+        toolName: "",
+        toolArgs: "",
+        diff: "",
+        failed: false,
+        approvalStatus: "",
+        compute: "cloud",
+        model: stepModel,
+        costMsat: 0,
+        sourceDevice,
+        workspace: opts.workspace,
+        usage: null,
+        stopReason: "",
+        createdAtMs: tsMs
+      })
+    }
+
+    const obsByCallId = new Map<string, RawAtifObservationResult>()
+    const unmatchedObs: Array<RawAtifObservationResult> = []
+    for (const obs of step.observation?.results ?? []) {
+      if (obs.source_call_id && !obsByCallId.has(obs.source_call_id)) {
+        obsByCallId.set(obs.source_call_id, obs)
+      } else {
+        unmatchedObs.push(obs)
+      }
+    }
+
+    for (const tc of step.tool_calls ?? []) {
+      const formattedArgs = formatToolArgsForCloudEvent(tc.function_name, tc.arguments)
+      pushEvent({
+        turn: currentTurnId,
+        kind: "tool_call",
+        text: "",
+        toolId: tc.tool_call_id,
+        toolName: tc.function_name,
+        toolArgs: formattedArgs,
+        diff: "",
+        failed: false,
+        approvalStatus: "",
+        compute: "cloud",
+        model: stepModel,
+        costMsat: 0,
+        sourceDevice,
+        workspace: opts.workspace,
+        usage: null,
+        stopReason: "",
+        createdAtMs: tsMs
+      })
+
+      const matched = obsByCallId.get(tc.tool_call_id)
+      if (matched) {
+        obsByCallId.delete(tc.tool_call_id)
+        const failed = isObservationError(matched)
+        pushEvent({
+          turn: currentTurnId,
+          kind: "tool_result",
+          text: boundText(matched.content, MAX_IMPORT_EVENT_TEXT_CHARS),
+          toolId: tc.tool_call_id,
+          toolName: tc.function_name,
+          toolArgs: formattedArgs,
+          diff: "",
+          failed,
+          approvalStatus: "",
+          compute: "cloud",
+          model: stepModel,
+          costMsat: 0,
+          sourceDevice,
+          workspace: opts.workspace,
+          usage: null,
+          stopReason: failed ? "1" : "0",
+          createdAtMs: tsMs
+        })
+      } else {
+        // Settle tool entry cleanly so imported tools are never left spinning in UI
+        pushEvent({
+          turn: currentTurnId,
+          kind: "tool_result",
+          text: "",
+          toolId: tc.tool_call_id,
+          toolName: tc.function_name,
+          toolArgs: formattedArgs,
+          diff: "",
+          failed: false,
+          approvalStatus: "",
+          compute: "cloud",
+          model: stepModel,
+          costMsat: 0,
+          sourceDevice,
+          workspace: opts.workspace,
+          usage: null,
+          stopReason: "0",
+          createdAtMs: tsMs
+        })
+      }
+    }
+
+    for (const obs of [...obsByCallId.values(), ...unmatchedObs]) {
+      const failed = isObservationError(obs)
+      pushEvent({
+        turn: currentTurnId,
+        kind: "tool_result",
+        text: boundText(obs.content, MAX_IMPORT_EVENT_TEXT_CHARS),
+        toolId: obs.source_call_id ?? "",
+        toolName: "tool",
+        toolArgs: "",
+        diff: "",
+        failed,
+        approvalStatus: "",
+        compute: "cloud",
+        model: stepModel,
+        costMsat: 0,
+        sourceDevice,
+        workspace: opts.workspace,
+        usage: null,
+        stopReason: failed ? "1" : "0",
+        createdAtMs: tsMs
+      })
+    }
+
+    if (step.message.length > 0) {
+      pushEvent({
+        turn: currentTurnId,
+        kind: "text_delta",
+        text: boundText(step.message, MAX_IMPORT_EVENT_TEXT_CHARS),
+        toolId: "",
+        toolName: "",
+        toolArgs: "",
+        diff: "",
+        failed: false,
+        approvalStatus: "",
+        compute: "cloud",
+        model: stepModel,
+        costMsat: 0,
+        sourceDevice,
+        workspace: opts.workspace,
+        usage: null,
+        stopReason: "",
+        createdAtMs: tsMs
+      })
+    }
+
+    if (step.metrics) {
+      const input = Math.max(0, Math.floor(step.metrics.prompt_tokens ?? 0))
+      const output = Math.max(0, Math.floor(step.metrics.completion_tokens ?? 0))
+      const cacheRead = Math.max(0, Math.floor(step.metrics.cached_tokens ?? 0))
+      const costUsdMicros =
+        step.metrics.cost_usd !== undefined
+          ? Math.max(0, Math.round(step.metrics.cost_usd * 1_000_000))
+          : undefined
+      if (input > 0 || output > 0 || cacheRead > 0 || (costUsdMicros ?? 0) > 0) {
+        pushEvent({
+          turn: currentTurnId,
+          kind: "usage",
+          text: "",
+          toolId: "",
+          toolName: "",
+          toolArgs: "",
+          diff: "",
+          failed: false,
+          approvalStatus: "",
+          compute: "cloud",
+          model: stepModel,
+          costMsat: 0,
+          sourceDevice,
+          workspace: opts.workspace,
+          usage: {
+            input,
+            output,
+            cacheRead,
+            cacheWrite: 0,
+            reasoning: 0,
+            ...(costUsdMicros !== undefined ? { costUsdMicros } : {})
+          },
+          stopReason: "",
+          createdAtMs: tsMs
+        })
+      }
+    }
+  }
+
+  closeCurrentTurn(currentTurnTsMs + 1)
+
+  return {
+    events,
+    importedTurns: turnOrdinal,
+    importedMessages
+  }
+}
+
+/**
+ * Full conversion pipeline:
+ *  raw input (ATIF-v1.8 or native harness log)
+ *   → format detection
+ *   → secret redaction (ON by default) or fail-closed secret scan
+ *   → canonical ATIF-v1.8 validation & digesting
+ *   → ordered Convex `turnEvents` ready for persistence & cloud continuation.
+ */
+export const convertConversationImport = (
+  rawText: string,
+  opts: ConvertConversationImportOptions = {}
+): ConvertConversationImportResult => {
+  const byteLength = utf8ByteLength(rawText)
+  if (byteLength === 0 || rawText.trim().length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "empty_payload",
+      message: "Import payload is empty."
+    }
+  }
+  if (byteLength > MAX_ATIF_TRACE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      code: "payload_too_large",
+      message: `Import payload (${byteLength} bytes) exceeds 16 MiB limit.`
+    }
+  }
+
+  const nowMs = opts.nowMs ?? Date.now()
+  const redact = opts.redact !== false
+  const requestedFormat = opts.format ?? "auto"
+  const detectedFormat: DetectedImportFormat | null =
+    requestedFormat === "auto" ? detectConversationImportFormat(rawText) : requestedFormat
+
+  if (!detectedFormat) {
+    return {
+      ok: false,
+      status: 400,
+      code: "unsupported_format",
+      message:
+        "Could not recognize conversation format. Supported: ATIF-v1.8 (.atif.jsonl / .atif.json), Claude Code (.jsonl), Codex (.jsonl), Antigravity (transcript.jsonl), OpenAgents (.json), or { messages } JSON."
+    }
+  }
+
+  // Apply redaction BEFORE parsing/converting when redact=true so secrets are scrubbed across all formats;
+  // when redact=false, run fail-closed secret tripwire immediately.
+  const preparedText = redact ? redactAtifContent(rawText) : rawText
+  if (!redact) {
+    const tripwire = scanAtifForSecrets(preparedText)
+    if (!tripwire.ok) {
+      return {
+        ok: false,
+        status: 422,
+        code: "secret_detected",
+        rule: tripwire.rule,
+        message: `Unredacted secret detected (${tripwire.rule}). Re-run with redaction enabled.`
+      }
+    }
+  }
+
+  let atifInput: string | null = null
+  let defaultSource: AtifTraceSource = "custom"
+
+  switch (detectedFormat) {
+    case "atif_jsonl":
+      atifInput = normalizeFlatAtifJsonlIfNeeded(preparedText, nowMs)
+      defaultSource = "custom"
+      break
+    case "atif_json":
+      atifInput = preparedText
+      defaultSource = "custom"
+      break
+    case "claude_jsonl":
+      atifInput = convertClaudeJsonlToAtif(preparedText, nowMs)
+      defaultSource = "claude"
+      break
+    case "codex_jsonl":
+      atifInput = convertCodexJsonlToAtif(preparedText, nowMs)
+      defaultSource = "codex"
+      break
+    case "antigravity_jsonl":
+      atifInput = convertAntigravityJsonlToAtif(preparedText, nowMs)
+      defaultSource = "antigravity"
+      break
+    case "openagents_json":
+    case "messages_json":
+      atifInput = convertOpenAgentsOrMessagesJsonToAtif(preparedText, detectedFormat, nowMs)
+      defaultSource = detectedFormat === "openagents_json" ? "openagents" : "custom"
+      break
+  }
+
+  if (!atifInput) {
+    return {
+      ok: false,
+      status: 400,
+      code: "no_messages_found",
+      message: `Parsed ${detectedFormat} input but found zero conversation steps.`
+    }
+  }
+
+  const explicitSource =
+    opts.source && (ATIF_TRACE_SOURCES as ReadonlyArray<string>).includes(opts.source.trim().toLowerCase())
+      ? normalizeAtifSource(opts.source)
+      : defaultSource === "custom"
+        ? undefined
+        : defaultSource
+
+  const headerFirstLine = atifInput.split("\n")[0] ?? ""
+  const headerParsed = parseJsonSafe(headerFirstLine)
+  const headerSession = isRecord(headerParsed) && isRecord(headerParsed["session"]) ? headerParsed["session"] : headerParsed
+  const headerExtra = isRecord(headerSession) && isRecord(headerSession["extra"]) ? headerSession["extra"] : null
+  const headerTitle = asNonEmptyString(headerExtra?.["title"])
+
+  const parsedRes = parseAndValidateAtif(atifInput, {
+    ...(explicitSource !== undefined ? { source: explicitSource } : {}),
+    title: opts.title ?? headerTitle,
+    // When redact=true we already scrubbed rawText; keep server tripwire active on canonical ATIF too as defense-in-depth!
+    skipSecretScan: false
+  })
+
+  if (!parsedRes.ok) {
+    return {
+      ok: false,
+      status: parsedRes.status,
+      code: parsedRes.code,
+      message: parsedRes.message,
+      ...(parsedRes.rule ? { rule: parsedRes.rule } : {})
+    }
+  }
+
+  const parsed = parsedRes.parsed
+  const rawSteps = extractRawAtifStepsFromCanonicalJsonl(parsed.canonicalAtifJsonl)
+  if (rawSteps.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "empty_steps",
+      message: "ATIF conversation contains zero importable steps."
+    }
+  }
+
+  const workspace = (opts.workspace ?? parsed.cwd ?? "").trim()
+  const model = (opts.model ?? parsed.modelNames[0] ?? "").trim()
+  const mapped = mapAtifStepsToCloudEvents({
+    steps: rawSteps,
+    source: parsed.sourceHarness,
+    workspace,
+    defaultModel: model,
+    nowMs
+  })
+
+  if (mapped.events.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "empty_events",
+      message: "Converted conversation produced zero cloud events."
+    }
+  }
+
+  return {
+    ok: true,
+    plan: {
+      detectedFormat,
+      source: parsed.sourceHarness,
+      title: opts.title?.trim() || parsed.title || "Imported conversation",
+      model,
+      workspace,
+      canonicalAtifJsonl: parsed.canonicalAtifJsonl,
+      artifactSha256: parsed.artifactSha256,
+      stepsDigest: parsed.stepsDigest,
+      byteLength: parsed.byteLength,
+      redacted: redact,
+      importedTurns: mapped.importedTurns,
+      importedMessages: mapped.importedMessages,
+      stepCount: rawSteps.length,
+      parsedTrace: parsed,
+      events: mapped.events
+    }
+  }
+}
+
+/**
+ * Lightweight client-side preview used by the Web UI Import modal before upload.
+ */
+export const previewConversationImport = (
+  rawText: string,
+  opts: ConvertConversationImportOptions = {}
+): ConversationImportPreviewResult => {
+  const res = convertConversationImport(rawText, { ...opts, redact: true })
+  if (!res.ok) {
+    return { ok: false, code: res.code, message: res.message }
+  }
+  return {
+    ok: true,
+    detectedFormat: res.plan.detectedFormat,
+    source: res.plan.source,
+    title: res.plan.title,
+    model: res.plan.model,
+    turnCount: res.plan.importedTurns,
+    stepCount: res.plan.stepCount,
+    messageCount: res.plan.importedMessages,
+    byteLength: res.plan.byteLength
+  }
+}

@@ -354,15 +354,17 @@ strictly separated from active chat threads so agents can mine them via CLI,
 REST, or MCP (`2026-07-28`):
 
 ```sh
-openagents traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id SESSION_ID] [--project NAME] [--title TITLE] [--tag TAG] [--limit N] [--since DAYS] [--dry-run] [--no-redact] [--token TOKEN]
+openagents traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id SESSION_ID] [--project NAME] [--title TITLE] [--tag TAG] [--limit N] [--since DAYS] [--import] [--dry-run] [--no-redact] [--token TOKEN]
+openagents traces import TRACE_ID [--title TITLE] [--project PROJECT_ID]
 openagents traces list [--source ...] [--project NAME] [--model MODEL] [--tool TOOL] [--tag TAG] [--errors-only] [--limit N]
 openagents traces search QUERY [--source ...] [--project NAME] [--model MODEL] [--tool TOOL] [--tag TAG] [--errors-only] [--limit N]
 openagents traces stats [--source ...] [--project NAME]
 openagents traces show TRACE_ID [--steps] [--offset N] [--limit N] [--errors-only] [--tool TOOL]
 ```
 
+- **Import into OpenAgents Cloud (`#14334`):** Pass `--import` to `openagents traces upload` (or run `openagents traces import <TRACE_ID>`) to promote any uploaded ATIF trace into a live, continuable Convex conversation (`POST /api/v1/traces/:id/import`) and print its cloud URL.
 - **Redaction ON by default:** Every converted ATIF-v1.8 log passes through the
-  `#authority` redactor (`coax/lib/agent/redact-trajectory.coax`), scrubbing API
+  `#authority` redactor (`runtime/agent/redact-trajectory.coax`), scrubbing API
   tokens, JWTs, PEM blocks, `.env` secrets, BIP-39 mnemonics, and `/Users/<user>/`
   home paths before upload. `openagents.com` also enforces a fail-closed
   server-side secret tripwire (`422 secret_detected`), even if `--no-redact` is
@@ -382,7 +384,7 @@ Code (`~/.claude/projects/`), Codex (`~/.codex/sessions/`), OpenAgents Desktop
 (`~/.openagents/coder/sessions/`), Antigravity (all 5 brain roots), and OpenCode
 (`~/.local/share/opencode/`). Reuses `vault.coax` (NIP-44 v2 local encryption
 to your Nostr key, ciphertext-only upload to GCS) and
-`coax/lib/agent/observe/transcripts.coax`.
+`runtime/agent/observe/transcripts.coax`.
 
 ```sh
 openagents traces inventory [--source all|claude|codex|openagents|antigravity|opencode]

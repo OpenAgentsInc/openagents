@@ -52,6 +52,7 @@ import { SideEffectBlockedError } from "../SideEffectOutbox.ts"
 import { SourceControlRegistry } from "../sourceControl/index.ts"
 import { SyncTokenError, SyncTokenService } from "../SyncTokenService.ts"
 import { TeamProjectStore, TeamProjectStoreError } from "../TeamProjectStore.ts"
+import { ConversationImportError } from "../ConversationImportService.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import { WorkOSError, type WorkOSOAuthProvider, WorkOSService } from "../WorkOSContract.ts"
 import { WorkspaceError } from "../WorkspaceService.ts"
@@ -316,6 +317,18 @@ export const mapAnyError = (err: unknown) => {
           Effect.andThen(jsonError(err.status, err.message))
         )
       : jsonError(err.status, err.message)
+  }
+  if (err instanceof ConversationImportError) {
+    const body = {
+      error: err.message,
+      code: err.code,
+      ...(err.rule !== undefined ? { rule: err.rule } : {})
+    }
+    return err.status >= 500
+      ? Effect.logError(`api.conversation_import_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
+          Effect.andThen(jsonResponse(body, err.status))
+        )
+      : jsonResponse(body, err.status)
   }
   if (err instanceof TraceArchiveStoreError) {
     const body = {

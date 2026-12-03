@@ -155,13 +155,13 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   list_project_connectors: "openagents.connectors.list",
   list_project_connector_tools: "openagents.connectors.list_tools",
   call_project_connector_tool: "openagents.connectors.call_tool",
-  // Historical ATIF-v1.8 Trace Archive (#14184)
   list_traces: "openagents.traces.list",
   search_traces: "openagents.traces.search",
   get_trace: "openagents.traces.get",
   get_trace_steps: "openagents.traces.get_steps",
   trace_stats: "openagents.traces.stats",
   delete_trace: "openagents.traces.delete",
+  import_trace_conversation: "openagents.traces.import_conversation",
   // Live App Previews & Inline Visual Replies (#35)
   preview_discover_servers: "openagents.preview.discover_servers",
   preview_navigate: "openagents.preview.navigate",

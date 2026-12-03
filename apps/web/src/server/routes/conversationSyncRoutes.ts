@@ -23,6 +23,14 @@ import {
   isNonEmptyConversation,
   parseWorkspaceCheckpoint
 } from "@openagentsinc/shared/turn-recovery.ts"
+import {
+  ImportConversationFormatSchema,
+  type ImportConversationFormat
+} from "@openagentsinc/shared/atif-conversation-import.ts"
+import {
+  ConversationImportError,
+  importConversationFromRaw
+} from "../ConversationImportService.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import {
   ApiRouteSharedContext,
@@ -55,6 +63,13 @@ const ROUTE_CREATE_CONVERSATION: DeclaredRouteSpec = {
   path: "/api/v1/conversations",
   authScope: "authenticated",
   summary: "Create a new cloud-synced conversation record"
+}
+
+const ROUTE_IMPORT_CONVERSATION: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/conversations/import",
+  authScope: "authenticated",
+  summary: "Import an ATIF-v1.8 or multi-harness conversation into Convex for OpenAgents Cloud continuation"
 }
 
 const ROUTE_SANDBOX_EVENTS: DeclaredRouteSpec = {
@@ -137,6 +152,7 @@ const ROUTE_ACCOUNT_STREAM: DeclaredRouteSpec = {
 export const CONVERSATION_SYNC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_CONVERSATIONS,
   ROUTE_CREATE_CONVERSATION,
+  ROUTE_IMPORT_CONVERSATION,
   ROUTE_SANDBOX_EVENTS,
   ROUTE_SANDBOX_CHECKPOINT,
   ROUTE_SANDBOX_RECOVER,
@@ -169,6 +185,19 @@ const SandboxCheckpointRequest = Schema.Struct({
   checkpoint: Schema.Unknown
 })
 
+const ImportConversationEnvelopeRequest = Schema.Struct({
+  content: Schema.String,
+  format: Schema.optional(ImportConversationFormatSchema),
+  source: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  redact: Schema.optional(Schema.Boolean),
+  archiveTrace: Schema.optional(Schema.Boolean)
+})
+
 const SandboxRecoverRequest = Schema.Struct({
   reason: Schema.optional(Schema.String)
 })
@@ -177,6 +206,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const {
       store,
+      traceStore,
       hub,
       teamProjectStore,
       creditLedger,
@@ -243,6 +273,91 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             )
             const conversation = yield* store.createConversation(principal.accountId, payload)
             return yield* jsonResponse({ schema: CC_CONV_DETAIL_SCHEMA, conversation }, 201)
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_IMPORT_CONVERSATION,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const url = new URL(req.url, "http://localhost")
+            const ct = (req.headers["content-type"] ?? "").toLowerCase()
+            const rawText = yield* req.text.pipe(
+              Effect.mapError(
+                () => new ConversationImportError("Failed to read import body.", 400, "invalid_body")
+              )
+            )
+
+            let content = rawText
+            let format: ImportConversationFormat | undefined =
+              (url.searchParams.get("format")?.trim() as ImportConversationFormat | undefined) || undefined
+            let source = url.searchParams.get("source")?.trim() || undefined
+            let title = url.searchParams.get("title")?.trim() || undefined
+            let projectId = url.searchParams.get("projectId")?.trim() || undefined
+            let teamId = url.searchParams.get("teamId")?.trim() || undefined
+            let workspace = url.searchParams.get("workspace")?.trim() || undefined
+            let model = url.searchParams.get("model")?.trim() || undefined
+            let redact =
+              url.searchParams.get("redact") === "false" || url.searchParams.get("redact") === "0"
+                ? false
+                : undefined
+            let archiveTrace =
+              url.searchParams.get("archiveTrace") === "false" || url.searchParams.get("archiveTrace") === "0"
+                ? false
+                : undefined
+
+            if (ct.includes("application/json")) {
+              const parsed = yield* Effect.try({
+                try: () => JSON.parse(rawText) as unknown,
+                catch: () => null
+              })
+              if (
+                typeof parsed === "object" &&
+                parsed !== null &&
+                !Array.isArray(parsed) &&
+                "content" in parsed &&
+                typeof (parsed as Record<string, unknown>)["content"] === "string"
+              ) {
+                const env = yield* Schema.decodeUnknownEffect(ImportConversationEnvelopeRequest)(parsed).pipe(
+                  Effect.mapError(
+                    () => new ConversationImportError("Invalid import request envelope.", 400, "invalid_envelope")
+                  )
+                )
+                content = env.content
+                if (env.format !== undefined) format = env.format
+                if (env.source !== undefined) source = env.source
+                if (env.title !== undefined) title = env.title
+                if (env.projectId !== undefined) projectId = env.projectId
+                if (env.teamId !== undefined) teamId = env.teamId
+                if (env.workspace !== undefined) workspace = env.workspace
+                if (env.model !== undefined) model = env.model
+                if (env.redact !== undefined) redact = env.redact
+                if (env.archiveTrace !== undefined) archiveTrace = env.archiveTrace
+              }
+            }
+
+            const result = yield* importConversationFromRaw(
+              { store, traceStore },
+              principal.accountId,
+              {
+                content,
+                ...(format !== undefined ? { format } : {}),
+                ...(source !== undefined ? { source } : {}),
+                ...(title !== undefined ? { title } : {}),
+                ...(projectId !== undefined ? { projectId } : {}),
+                ...(teamId !== undefined ? { teamId } : {}),
+                ...(workspace !== undefined ? { workspace } : {}),
+                ...(model !== undefined ? { model } : {}),
+                ...(redact !== undefined ? { redact } : {}),
+                ...(archiveTrace !== undefined ? { archiveTrace } : {})
+              }
+            )
+            return yield* jsonResponse(
+              { ok: true, schema: CC_CONV_DETAIL_SCHEMA, ...result },
+              201,
+              { "cache-control": "no-store" }
+            )
           }).pipe(Effect.catch(mapAnyError))
       ),
 

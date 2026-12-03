@@ -41,6 +41,7 @@ import {
   SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
 import { CommandPalette } from "../components/CommandPalette.ts"
+import { ImportConversationModal } from "../components/ImportConversationModal.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
 import { ClaimCreditsPage } from "../pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
@@ -254,6 +255,36 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
     $.evolve({ paletteOpen: false, btwOpen: true, btwError: "" }),
   ClosedBtw: ($) =>
     $.evolve({ btwOpen: false, btwLoading: false }),
+  OpenedImportModal: ($) =>
+    $.evolve({ importModalOpen: true, paletteOpen: false }),
+  ClosedImportModal: ($) =>
+    $.evolve({ importModalOpen: false }),
+  ImportedConversation: ($, { id, title }) =>
+    $.evolve({
+      importModalOpen: false,
+      sessionId: id,
+      unsavedDraftSessionId: null,
+      mruThreadIds: [id, ...$.model.mruThreadIds.filter((x) => x !== id)].slice(0, 20),
+      activeExternalSession: null,
+      paletteOpen: false,
+      mruSwitcherOpen: false,
+      ...($.model.isMobile ? { sidebarOpen: false } : {}),
+      pendingPrompt: null,
+      pendingSteers: [],
+      dismissedWorkerError: null,
+      dismissedStreamError: null,
+      composerHasError: false,
+      resolvedMcpElicitations: {},
+      submittingMcpElicitationKey: null,
+      mcpElicitationErrors: {},
+      announcerPolite: `Imported conversation "${title}". Ready to continue in OpenAgents Cloud.`,
+      invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
+    }).run(
+      Command.map(
+        Router.push(AppRoute, AppRoute.Conversation({ params: { id } })),
+        () => Component.noop
+      )
+    ),
   ChangedBtwQuestion: ($, { value }) =>
     $.evolve({ btwQuestion: value, btwError: "" }),
   RequestedSubmitBtw: ($) => {
@@ -884,6 +915,20 @@ export const renderWorkspaceOverlays = (
             )
           : null
       )
+    }),
+
+    ImportConversationModal(h, {
+      key: "import-conversation-modal",
+      props: {
+        open: model.importModalOpen,
+        teamId: model.activeTeamId,
+        projectId: model.activeProjectId
+      },
+      onEmit: {
+        RequestedClose: () => AppMessage.ClosedImportModal(),
+        ImportedConversation: ({ id, title }) =>
+          AppMessage.ImportedConversation({ id, title })
+      }
     }),
 
     CommandPalette(h, {
