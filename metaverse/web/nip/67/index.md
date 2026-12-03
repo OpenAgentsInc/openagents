@@ -25,10 +25,10 @@ Parsing metadata is not proof of complete history. Catch-up still needs explicit
 ## Source
 
 - [coax/lib/nostr/message.coax](https://github.com/OpenAgentsInc/openagents/blob/main/coax/lib/nostr/message.coax)
-- [metaverse/web/project-live.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/project-live.coax)
+- [apps/coax-site/project-live.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/project-live.coax)
 
 ## Verification records
 
 - [docs/verification/2026-10-30-nostr-messages.md](https://github.com/OpenAgentsInc/openagents/blob/main/docs/verification/2026-10-30-nostr-messages.md)
 
-The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.
+The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.

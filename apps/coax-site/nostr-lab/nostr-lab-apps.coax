@@ -12,13 +12,13 @@
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 // The search and count card answers from a relay's store: nip50.coax and nip45.coax load
 // store_index.coax and, through it, the relay's server-only files. No other load here names them.
-#load "../../coax/lib/nostr/nip50.coax";
-#load "../../coax/lib/nostr/nip45.coax";
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/nip90.coax";
-#load "../../coax/lib/nostr/nip58.coax";
-#load "../../coax/lib/nostr/nip88.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip50.coax";
+#load "../../../coax/lib/nostr/nip45.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/nip90.coax";
+#load "../../../coax/lib/nostr/nip58.coax";
+#load "../../../coax/lib/nostr/nip88.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #load "nostr-lab-card.coax";
 
 NLA_COUNT :: 5;

@@ -24,17 +24,17 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-more.coax --only "nostr lab"
 #load "nostr-lab-card.coax";
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip34-event.coax";   // loads nip22.coax, nip34.coax, nip34-patch.coax
-#load "../../coax/lib/nostr/nip23.coax";         // the address of an article or a repository
-#load "../../coax/lib/nostr/nipc7.coax";
-#load "../../coax/lib/nostr/nip7d.coax";
-#load "../../coax/lib/nostr/nipa4.coax";
-#load "../../coax/lib/nostr/metadata.coax";
-#load "../../coax/lib/nostr/nip39.coax";
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/nostr/nip34-pr.coax";
-#load "../../coax/lib/nostr/nipc0.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";   // loads nip22.coax, nip34.coax, nip34-patch.coax
+#load "../../../coax/lib/nostr/nip23.coax";         // the address of an article or a repository
+#load "../../../coax/lib/nostr/nipc7.coax";
+#load "../../../coax/lib/nostr/nip7d.coax";
+#load "../../../coax/lib/nostr/nipa4.coax";
+#load "../../../coax/lib/nostr/metadata.coax";
+#load "../../../coax/lib/nostr/nip39.coax";
+#load "../../../coax/lib/nostr/nip19-core.coax";
+#load "../../../coax/lib/nostr/nip34-pr.coax";
+#load "../../../coax/lib/nostr/nipc0.coax";
 
 NLM_COUNT :: 7;
 

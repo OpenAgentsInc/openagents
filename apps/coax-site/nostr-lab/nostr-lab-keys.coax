@@ -18,14 +18,14 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-keys.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 #load "nostr-lab-card.coax";
-#load "../../coax/lib/nostr/nip06.coax";
-#load "../../coax/lib/crypto/scrypt_nip49.coax";
-#load "../../coax/lib/crypto/xchacha20_poly1305.coax";
-#load "../../coax/lib/text/nfkc.coax";
-#load "../../coax/lib/nostr/nip46.coax";
-#load "../../coax/lib/nostr/nip98_sign.coax";
-#load "../../coax/web/api/nip98.coax";
-#load "../../coax/lib/nostr/nip05.coax";
+#load "../../../coax/lib/nostr/nip06.coax";
+#load "../../../coax/lib/crypto/scrypt_nip49.coax";
+#load "../../../coax/lib/crypto/xchacha20_poly1305.coax";
+#load "../../../coax/lib/text/nfkc.coax";
+#load "../../../coax/lib/nostr/nip46.coax";
+#load "../../../coax/lib/nostr/nip98_sign.coax";
+#load "../../../coax/web/api/nip98.coax";
+#load "../../../coax/lib/nostr/nip05.coax";
 
 NLK_COUNT :: 5;
 

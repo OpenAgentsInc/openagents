@@ -6,8 +6,8 @@
 // after the library gave that answer. A lesson that gets an answer it didn't expect stops (nc_stop)
 // and the station says so; it never shows a written-down value.
 //   coax/bin/coax test metaverse/web/nostr-lab-card.coax
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/lib/ui_core/core/text.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/ui_core/core/text.coax";
 
 NC_ROWS :: 6;       // the most rows a card has
 NC_LABEL :: 13;     // the most letters of a row's label

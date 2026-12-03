@@ -1,0 +1,182 @@
+// Shared HUD canvas drawing primitives (stroke text, glowing rules, framed panels,
+// chips, glass uniform slots) extracted from projects.coax so game-engine lab pages
+// (metaverse/web/labs/audiolab.coax) stay decoupled from OpenAgents site pages.
+#load "../engine/ui/font.coax";
+
+VERTEX_FLOATS :: 12;
+PANELS :: 10;
+UNIFORM_FLOATS :: 88;
+MODE_STROKE :: 0.0;
+GAP :: 0.34;
+SPACE :: 0.95;
+
+P_DOWN :: 0; P_MOVE :: 1; P_UP :: 2;
+K_ESCAPE :: -1; K_ENTER :: -2; K_BACKSPACE :: -3; K_LEFT :: -4; K_RIGHT :: -5; K_UP :: -6; K_DOWN :: -7; K_HOME :: -8; K_END :: -9; K_DELETE :: -12;
+
+lo :: (a: f32, b: f32) -> f32 { if a < b { return a; } return b; }
+hi :: (a: f32, b: f32) -> f32 { if a > b { return a; } return b; }
+clamp :: (a: f32, low: f32, high: f32) -> f32 { return lo(high, hi(low, a)); }
+ease :: (x: f32) -> f32 { t := clamp(x, 0, 1); return t * t * (3 - 2 * t); }
+absf :: (x: f32) -> f32 { if x < 0 { return -x; } return x; }
+least :: (a: int, b: int) -> int { if a < b { return a; } return b; }
+
+lit :: (out: [] f32, at: int, ax: f32, ay: f32, bx: f32, by: f32, core: f32, light: f32, glow: f32,
+        red: f32, green: f32, blue: f32, mode: f32) -> bool {
+  if at < 0 || (at + 6) * VERTEX_FLOATS > out.count || light <= 0.002 { return false; }
+  dx := bx - ax; dy := by - ay;
+  length := sqrt(dx * dx + dy * dy);
+  if length <= 0 { return false; }
+  ux := dx / length; uy := dy / length;
+  nx := -uy; ny := ux;
+  r := glow + core;
+  a := [6] f32.[-r, length + r, length + r, -r, length + r, -r];
+  c := [6] f32.[-r, -r, r, -r, r, r];
+  for v: 0..<6 {
+    o := (at + v) * VERTEX_FLOATS;
+    out[o] = ax + ux * a[v] + nx * c[v];
+    out[o + 1] = ay + uy * a[v] + ny * c[v];
+    out[o + 2] = a[v];
+    out[o + 3] = c[v];
+    out[o + 4] = length;
+    out[o + 5] = core;
+    out[o + 6] = light;
+    out[o + 7] = glow;
+    out[o + 8] = red;
+    out[o + 9] = green;
+    out[o + 10] = blue;
+    out[o + 11] = mode;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- ink and text
+
+Pen :: struct { d: f32; fade: f32; time: f32; }
+INK_WHITE :: 0; INK_DIM :: 1; INK_LIT :: 2; INK_PALE :: 3; INK_FAINT :: 4;
+ink :: (p: Pen, kind: int) -> Ink {
+  k := Ink.{core = 0.5 * p.d, light = 0.9 * p.fade, glow = 3.2 * p.d, red = 0.93, green = 0.93, blue = 0.95, mode = MODE_STROKE, scale = p.d};
+  if kind == INK_DIM { k.light = 0.48 * p.fade; k.red = 0.82; k.green = 0.84; k.blue = 0.9; }
+  if kind == INK_FAINT { k.light = 0.3 * p.fade; k.red = 0.8; k.green = 0.82; k.blue = 0.88; }
+  if kind == INK_LIT { k.light = 1.0 * p.fade; k.red = 0.5; k.green = 0.82; k.blue = 1.0; k.glow = 4.5 * p.d; }
+  if kind == INK_PALE { k.light = 0.95 * p.fade; k.red = 0.78; k.green = 0.9; k.blue = 1.0; }
+  // small text is set in the system sans; titles, accent labels and the chrome stay in Filament
+  k.sans = kind != INK_LIT;
+  return k;
+}
+
+text_width :: (text: string, cap: f32) -> f32 { return measure(text, GAP, SPACE, false) * cap; }
+put :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink) -> int {
+  return draw_text(out, at, text, x, y, cap, GAP, SPACE, k, false, false);
+}
+put_right :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink) -> int {
+  return put(out, at, text, x - ink_width(text, cap, GAP, SPACE, k), y, cap, k);
+}
+fits :: (text: string, cap: f32, width: f32, k: Ink) -> int {
+  if ink_width(text, cap, GAP, SPACE, k) <= width { return text.count; }
+  n := 0; i := 0;
+  while i < text.count {
+    r := decode(text, i);
+    if ink_width(text[0..<i + r.len], cap, GAP, SPACE, k) > width - ink_width("...", cap, GAP, SPACE, k) { break; }
+    i += r.len; n = i;
+  }
+  return n;
+}
+put_fit :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, width: f32) -> int {
+  n := fits(text, cap, width, k);
+  if n >= text.count { return put(out, at, text, x, y, cap, k); }
+  v := put(out, at, text[0..<n], x, y, cap, k);
+  return put(out, v, "...", x + ink_width(text[0..<n], cap, GAP, SPACE, k) + (ifx uses_sans(k, cap) then 0.0f32 else GAP * cap), y, cap, k);
+}
+// Text wrapped to width, at most lines lines, the last cut with "..." when more is left.
+put_lines :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, width: f32, step: f32, lines: int) -> int {
+  v := at; from := 0; n := 0;
+  next: [1] int;
+  while from < text.count && n < lines {
+    end := font_ink_line(text, from, width, cap, GAP, SPACE, k, next[..]);
+    if n == lines - 1 && next[0] < text.count && next[0] > from { v = put_fit(out, v, text[from..<text.count], x, y + step * cast(f32) n, cap, k, width); n += 1; break; }
+    v = put(out, v, text[from..<end], x, y + step * cast(f32) n, cap, k);
+    n += 1;
+    if next[0] <= from { break; }
+    from = next[0];
+  }
+  return v;
+}
+
+// Bytes of text into buf at at; returns how many fit.
+put_text :: (buf: [] u8, at: int, text: string) -> int {
+  n := 0;
+  while n < text.count && at + n < buf.count { buf[at + n] = text[n]; n += 1; }
+  return n;
+}
+
+// ---------------------------------------------------------------- HUD pieces
+
+Box :: struct { x0: f32; y0: f32; x1: f32; y1: f32; }
+box_w :: (b: Box) -> f32 { return b.x1 - b.x0; }
+box_h :: (b: Box) -> f32 { return b.y1 - b.y0; }
+inside :: (b: Box, x: f32, y: f32) -> bool { return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; }
+
+rule :: (out: [] f32, at: int, ax: f32, ay: f32, bx: f32, by: f32, k: Ink, light: f32) -> int {
+  if lit(out, at, ax, ay, bx, by, k.core, light, k.glow, k.red, k.green, k.blue, k.mode) { return at + 6; }
+  return at;
+}
+
+// A panel's frame, as /projects/coax draws it: faint outline, 45° cuts on the
+// plain corners, bright square brackets top left and bottom right.
+frame :: (out: [] f32, at: int, b: Box, cut: f32, p: Pen) -> int {
+  k := ink(p, INK_LIT);
+  v := at; f := 0.28 * p.fade;
+  xs := [7] f32.[b.x0, b.x1 - cut, b.x1, b.x1, b.x0 + cut, b.x0, b.x0];
+  ys := [7] f32.[b.y0, b.y0, b.y0 + cut, b.y1, b.y1, b.y1 - cut, b.y0];
+  for i: 0..<6 { v = rule(out, v, xs[i], ys[i], xs[i + 1], ys[i + 1], k, f); }
+  arm := lo(36 * p.d, box_w(b) * 0.25);
+  v = rule(out, v, b.x0, b.y0 + arm * 0.6, b.x0, b.y0, k, p.fade);
+  v = rule(out, v, b.x0, b.y0, b.x0 + arm, b.y0, k, p.fade);
+  v = rule(out, v, b.x1, b.y1 - arm * 0.6, b.x1, b.y1, k, p.fade);
+  v = rule(out, v, b.x1, b.y1, b.x1 - arm, b.y1, k, p.fade);
+  return v;
+}
+
+title_room :: (p: Pen) -> f32 { return 34 * p.d; }
+titled :: (out: [] f32, at: int, b: Box, title: string, note: string, p: Pen) -> int {
+  cap := 8 * p.d; y := b.y0 + 20 * p.d;
+  o := ink(p, INK_LIT);
+  v := rule(out, at, b.x0 + 12 * p.d, y - cap * 0.5, b.x0 + 18 * p.d, y - cap * 0.5, o, p.fade);
+  v = put(out, v, title, b.x0 + 24 * p.d, y, cap, o);
+  if note.count > 0 {
+    room := box_w(b) - 48 * p.d - text_width(title, cap);
+    n := fits(note, 6.5 * p.d, room, ink(p, INK_DIM));
+    v = put_right(out, v, note[0..<n], b.x1 - 14 * p.d, y, 6.5 * p.d, ink(p, INK_DIM));
+  }
+  return rule(out, v, b.x0 + 12 * p.d, y + 7 * p.d, b.x1 - 12 * p.d, y + 7 * p.d, ink(p, INK_DIM), 0.12 * p.fade);
+}
+
+chip_width :: (text: string, cap: f32, p: Pen) -> f32 { return text_width(text, cap) + 14 * p.d; }
+chip_height :: (cap: f32, p: Pen) -> f32 { return cap + 10 * p.d; }
+chip :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, p: Pen) -> int {
+  w := chip_width(text, cap, p); h := chip_height(cap, p); c := 4 * p.d;
+  top := y - cap - 5 * p.d;
+  xs := [7] f32.[x + c, x + w, x + w, x + w - c, x, x, x + c];
+  ys := [7] f32.[top, top, top + h - c, top + h, top + h, top + c, top];
+  v := at;
+  for i: 0..<6 { v = rule(out, v, xs[i], ys[i], xs[i + 1], ys[i + 1], k, k.light * 0.55); }
+  f := k; f.sans = false;   // chips are chrome: Filament
+  return put(out, v, text, x + 7 * p.d, y, cap, f);
+}
+chip_box :: (text: string, x: f32, y: f32, cap: f32, p: Pen) -> Box {
+  return Box.{x0 = x, y0 = y - cap - 5 * p.d, x1 = x + chip_width(text, cap, p), y1 = y - cap - 5 * p.d + chip_height(cap, p)};
+}
+
+diamond :: (out: [] f32, at: int, x: f32, y: f32, r: f32, k: Ink, light: f32) -> int {
+  v := rule(out, at, x, y - r, x + r, y, k, light);
+  v = rule(out, v, x + r, y, x, y + r, k, light);
+  v = rule(out, v, x, y + r, x - r, y, k, light);
+  return rule(out, v, x - r, y, x, y - r, k, light);
+}
+
+glass :: (uniforms: [] f32, k: int, b: Box, cut: f32, alpha: f32) {
+  if k >= PANELS { return; }
+  o := 8 + k * 8;
+  uniforms[o] = b.x0; uniforms[o + 1] = b.y0; uniforms[o + 2] = b.x1; uniforms[o + 3] = b.y1;
+  uniforms[o + 4] = cut; uniforms[o + 5] = alpha; uniforms[o + 6] = 0; uniforms[o + 7] = 0;
+}

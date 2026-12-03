@@ -11,10 +11,10 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-lightning.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 #load "nostr-lab-card.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip75.coax";   // loads nip57.coax
-#load "../../coax/lib/nostr/nip47.coax";
-#load "../../coax/lib/nostr/nipa3.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip75.coax";   // loads nip57.coax
+#load "../../../coax/lib/nostr/nip47.coax";
+#load "../../../coax/lib/nostr/nipa3.coax";
 
 NLL_COUNT :: 4;
 

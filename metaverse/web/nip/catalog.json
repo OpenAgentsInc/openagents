@@ -160,7 +160,7 @@
       "sources": [
         "coax/lib/nostr/nip19-core.coax",
         "coax/lib/nostr/bech32.coax",
-        "metaverse/web/project-names.coax"
+        "apps/coax-site/project-names.coax"
       ],
       "demo": "bech32",
       "status": "coax",
@@ -237,7 +237,7 @@
       "sources": [
         "coax/lib/nostr/nip34.coax",
         "coax/lib/nostr/nip34-event.coax",
-        "metaverse/web/project-fold.coax"
+        "apps/coax-site/project-fold.coax"
       ],
       "demo": "git",
       "status": "coax",
@@ -470,7 +470,7 @@
       "gap": "Parsing metadata is not proof of complete history. Catch-up still needs explicit limits, ties, retries and missing-record handling.",
       "sources": [
         "coax/lib/nostr/message.coax",
-        "metaverse/web/project-live.coax"
+        "apps/coax-site/project-live.coax"
       ],
       "demo": "relay",
       "status": "partial",

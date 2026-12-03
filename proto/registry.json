@@ -3515,7 +3515,7 @@
       "files": [
         "metaverse/engine/editor/listed.coax",
         "metaverse/worlds/edit/edit.coax",
-        "metaverse/web/og.coax",
+        "apps/coax-site/og.coax",
         "metaverse/worlds/edit/realm-page.coax"
       ],
       "tests": [

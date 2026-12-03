@@ -8,4 +8,4 @@
 #define LAB_POINTER_BUTTONS btc_pointer_buttons
 #define LAB_MESSAGE btc_message
 #define LAB_TAG 0x42544357u
-#include "../lab-walk-face.h"
+#include "../../../metaverse/web/lab-walk-face.h"

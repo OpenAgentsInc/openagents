@@ -499,7 +499,7 @@ the events are [docs/protocol/2026-10-28-projects.md](../../docs/protocol/2026-1
   public key must be `project.json`'s.
 - A read pages through the relay (200 events a page, retried with
   reconnects) and folds the events with
-  [project-fold.coax](../../metaverse/web/project-fold.coax), the page's own
+  [project-fold.coax](../../apps/coax-site/project-fold.coax), the page's own
   fold, so `list` shows what the page shows. It keeps the ids it has seen in
   `~/.openagents/cli/projects/SLUG.ids` and reads again when the relay loses
   one (`--forget` drops the file).

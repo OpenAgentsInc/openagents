@@ -19,15 +19,15 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-social.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 // The relay's store (nostr/relay/).
-#load "../../nostr/relay/store_core.coax";
+#load "../../../nostr/relay/store_core.coax";
 
 #load "nostr-lab-card.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/follows.coax";
-#load "../../coax/lib/nostr/nip25.coax";
-#load "../../coax/lib/nostr/nip23.coax";
-#load "../../coax/lib/nostr/nip51-private.coax";
-#load "../../coax/lib/nostr/nip29.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/follows.coax";
+#load "../../../coax/lib/nostr/nip25.coax";
+#load "../../../coax/lib/nostr/nip23.coax";
+#load "../../../coax/lib/nostr/nip51-private.coax";
+#load "../../../coax/lib/nostr/nip29.coax";
 
 NLS_COUNT :: 5;
 

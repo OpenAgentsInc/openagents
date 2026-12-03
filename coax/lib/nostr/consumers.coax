@@ -89,7 +89,7 @@ CP_SOURCE :: [CP_CONSUMERS * CP_AXES] string.[
   "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax",
   "", "coax/web/api/nostr.c", "", "coax/web/api/lb.sh",
   "", "coax/web/project/landing-nostr.coax", "", "coax/web/host.js",
-  "", "metaverse/web/project-live.coax", "", "coax/web/host.js",
+  "", "apps/coax-site/project-live.coax", "", "coax/web/host.js",
   "coax/web/agent/runner-sign.coax", "", "coax/web/agent/runner.c", "coax/web/agent/runner.c",
   "coax/web/unlock/lib.ts", "coax/web/unlock/lib.ts", "coax/web/unlock/page.ts", "coax/web/unlock/lib.ts",
   "apps/ios/OpenAgents/SignIn/NostrKey.swift", "", "apps/ios/OpenAgents/SignIn/NostrKey.swift", "apps/ios/OpenAgents/SignIn/PhoneSignIn.swift",

@@ -15,17 +15,17 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-relays.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 // The relay's own files (nostr/relay/, with store.coax beside the library): kept together.
-#load "../../coax/lib/nostr/store.coax";
-#load "../../nostr/relay/store_delete.coax";
-#load "../../nostr/relay/relay_route.coax";
-#load "../../nostr/relay/message_server.coax";
+#load "../../../coax/lib/nostr/store.coax";
+#load "../../../nostr/relay/store_delete.coax";
+#load "../../../nostr/relay/relay_route.coax";
+#load "../../../nostr/relay/message_server.coax";
 // The rest of the library.
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/message.coax";
-#load "../../coax/lib/nostr/nip42-event.coax";
-#load "../../coax/lib/nostr/outbox.coax";
-#load "../../coax/lib/nostr/nip77.coax";
-#load "../../coax/lib/nostr/nip13.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/message.coax";
+#load "../../../coax/lib/nostr/nip42-event.coax";
+#load "../../../coax/lib/nostr/outbox.coax";
+#load "../../../coax/lib/nostr/nip77.coax";
+#load "../../../coax/lib/nostr/nip13.coax";
 #load "nostr-lab-card.coax";
 
 NLR_COUNT :: 7;

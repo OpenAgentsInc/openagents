@@ -1,7 +1,7 @@
 // New page cases exercise the existing libraries; no production authority.
 //   coax/bin/coax test metaverse/web/nip/nip-guide-observe-test.coax --steps 80000000   (each NIP example ~39M)
 #load "nip-guide-observe.coax";
-#load "catalog.coax";
+#load "../../../metaverse/web/nip/catalog.coax";
 
 #forall "each NIP example reports the actual library outcome" page:0..<NG_COUNT, mode:0..<3 {
   #assert ng_demo(NG_NUMBERS[page],mode)==NG_EXPECTED[page][mode];

@@ -6,7 +6,7 @@
 // its events come back through the inbox.
 #include "project.h"
 #include <stddef.h>
-#include "analytics-face.h"
+#include "../../metaverse/web/analytics-face.h"
 #include "project-names-face.h"   // npub, nevent, naddr from project-names.coax
 
 #define EXPORT(name) __attribute__((export_name(name)))

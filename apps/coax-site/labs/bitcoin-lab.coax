@@ -1,11 +1,11 @@
 // Bitcoin Lab: an unlisted, recorded regtest block explorer on the shared Grid.
 // The shared Grid session owns walking, fixed steps, input, follow camera and replay.
 // The Metaverse Engine's HUD renderer and UI tree own strokes, text, picking and focus.
-#load "../../worlds/gridwalk.coax" as gw;
-#load "../../engine/core/points.coax";
-#load "../../engine/ui/draw.coax";
-#load "../../engine/ui/tree.coax";
-#load "../../engine/core/budget.coax";
+#load "../../../metaverse/worlds/gridwalk.coax" as gw;
+#load "../../../metaverse/engine/core/points.coax";
+#load "../../../metaverse/engine/ui/draw.coax";
+#load "../../../metaverse/engine/ui/tree.coax";
+#load "../../../metaverse/engine/core/budget.coax";
 #load "bitcoin-lab-chapters.coax";
 #load "bitcoin-lab-blocks.coax";
 #load "bitcoin-lab-remote.coax";

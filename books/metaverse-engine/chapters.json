@@ -492,11 +492,11 @@
       ],
       "adopted_by": [
         "metaverse/web/importworld.coax",
-        "metaverse/web/labs/bitcoin-lab.coax",
+        "apps/coax-site/labs/bitcoin-lab.coax",
         "metaverse/web/labs/valleylab.coax",
         "metaverse/web/microduck-bay.coax",
         "metaverse/web/microduck.coax",
-        "metaverse/web/nip01.coax",
+        "apps/coax-site/nip01.coax",
         "metaverse/web/speedrunhud.coax"
       ]
     },

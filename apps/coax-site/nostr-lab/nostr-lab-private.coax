@@ -19,7 +19,7 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-private.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 #load "nostr-lab-card.coax";
-#load "../../coax/lib/nostr/nip17.coax";   // loads nip59.coax, nip44-key.coax, event_sign.coax
+#load "../../../coax/lib/nostr/nip17.coax";   // loads nip59.coax, nip44-key.coax, event_sign.coax
 
 NLP_COUNT :: 3;
 

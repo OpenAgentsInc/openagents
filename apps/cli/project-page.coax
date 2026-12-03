@@ -14,12 +14,12 @@
 //
 // Nothing here signs or uses a key: it reads public events only, and every
 // event the relay client hands back is verified (relay.coax). The tables come
-// from the page's own fold (metaverse/web/project-fold.coax
+// from the page's own fold (apps/coax-site/project-fold.coax
 // write_tables) and links (project-links.coax write_links), so the baked first
 // paint and the live page are one fold. A relay that can't be read keeps the
 // last snapshot. These replace coax/web/project/snapshot.ts, list.ts and
 // baked.ts, byte for byte (docs/verification/2026-11-01-project-page-coax.md).
-#load "../../metaverse/web/project-links.coax";
+#load "../coax-site/project-links.coax";
 
 // ---- a big text being written ---------------------------------------------------
 
@@ -468,7 +468,7 @@ pg_snapshot :: (p: [] Proj, a: [] Args, r: [] Rep) -> int {
   // the editorial intro lives with its Coax renderer, outside the signed relay data
   ib: [2048] u8; isrc: [65536] u8; iv: [8192] u8; bk: [2048] u8; chl: [2048] u8; ik: [256] u8;
   intro := ""; book := ""; changelog := "";
-  isn := fs_read(fs_join(pj_root(p), "metaverse/web/project-intro.coax", ib[..]), isrc[..]);
+  isn := fs_read(fs_join(pj_root(p), "apps/coax-site/project-intro.coax", ib[..]), isrc[..]);
   if isn > 0 && slug == "coax" {
     src := cast(string) isrc[0..<isn];
     if pg_constant(src, "COAX_PROJECT_KEY", ik[..]) == pk {

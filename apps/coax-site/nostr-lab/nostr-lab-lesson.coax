@@ -13,8 +13,8 @@
 //   coax/remote/remote.sh run -- coax/bin/coax test metaverse/web/nostr-lab-lesson.coax
 #module "openagents.nostrlab.lesson";
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip19-core.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip19-core.coax";
 
 NLB_KEY_HEX :: "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";   // BIP-340 vector 1: a published test key
 NLB_AUX_HEX :: "0000000000000000000000000000000000000000000000000000000000000001";

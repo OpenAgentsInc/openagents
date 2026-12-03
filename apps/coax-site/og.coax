@@ -15,7 +15,7 @@
 // name, line and tasks done; any other page's, its title and line.
 
 #load "projects.coax";
-#load "../engine/editor/listed.coax";   // a row's fields by "|": the made realms' rows are the server's (GET /api/playtest/realms/made)
+#load "../../metaverse/engine/editor/listed.coax";   // a row's fields by "|": the made realms' rows are the server's (GET /api/playtest/realms/made)
 
 OG_MAX_VERTICES :: 200000;
 OG_DATA :: 131072;

@@ -15,7 +15,7 @@
 // (metaverse/worlds/lab-walk.coax), shared with Nostr Lab; this module names the stations and draws their
 // lessons and the chain's cubes. Its C face is bitcoin-lab-walk-face.c over lab-walk-face.h.
 //   coax/remote/remote.sh run -- coax/bin/coax test --library metaverse/web/labs/bitcoin-lab-walk.coax --only "bitcoin lab walk"
-#load "../../worlds/lab-walk.coax";
+#load "../../../metaverse/worlds/lab-walk.coax";
 #load "bitcoin-lab-lesson.coax";
 
 BW_PATHS :: [2] string.["/worlds/bitcoin-lab", "/worlds/bitcoin-lab/"];

@@ -19,7 +19,7 @@
 //   coax/bin/coax test --library metaverse/web/nostr-lab-walk.coax --only "nostr lab walk"
 //   coax/web/tool.sh nostr-lab-check BASE_URL OUT_DIR    the whole walk in headless Chrome, a picture a station
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
-#load "../worlds/lab-walk.coax";
+#load "../../../metaverse/worlds/lab-walk.coax";
 #load "nostr-lab-lesson.coax";
 #load "nostr-lab-cards.coax";
 

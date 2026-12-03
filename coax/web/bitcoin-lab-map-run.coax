@@ -18,7 +18,7 @@ tool_main :: ()->int #export_c #effects(all) {
     map_add(b[..],"\",station=");map_number(b[..],map_station(i+1));map_add(b[..],"},\n");
   }
   map_add(b[..],"];\n");
-  ok:=map_save(b[..],"metaverse/web/labs/bitcoin-lab-chapters.coax",check);
+  ok:=map_save(b[..],"apps/coax-site/labs/bitcoin-lab-chapters.coax",check);
   // Keep the hand-authored introduction; only the marked table is generated.
   intro:[131072]u8;k:=fs_read("metaverse/web/realms/bitcoin-lab/index.md",intro[..]);if k<0 {return 2;}
   text:=cast(string)intro[0..<k];marker:="<!-- generated chapter map -->\n";end:=0;

@@ -11,10 +11,10 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-agents.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 #load "nostr-lab-card.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nipoa.coax";
-#load "../../coax/lib/crypto/bip32.coax";          // the public key of a secret key
-#load "../../psionic/lib/mesh/receipt.coax";       // loads psionic/lib/pylon/host.coax and beacon.coax
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nipoa.coax";
+#load "../../../coax/lib/crypto/bip32.coax";          // the public key of a secret key
+#load "../../../psionic/lib/mesh/receipt.coax";       // loads psionic/lib/pylon/host.coax and beacon.coax
 
 NLG_COUNT :: 2;
 

@@ -26,6 +26,6 @@ Typed extraction and signature verification are separate. Project scope, allowed
 
 - [coax/lib/nostr/nip34.coax](https://github.com/OpenAgentsInc/openagents/blob/main/coax/lib/nostr/nip34.coax)
 - [coax/lib/nostr/nip34-event.coax](https://github.com/OpenAgentsInc/openagents/blob/main/coax/lib/nostr/nip34-event.coax)
-- [metaverse/web/project-fold.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/project-fold.coax)
+- [apps/coax-site/project-fold.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/project-fold.coax)
 
-The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.
+The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.

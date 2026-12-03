@@ -103,7 +103,7 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
     for pid in "${snaps[@]}"; do wait "$pid"; done; printf 'project-snapshots beside %s %s\n' "$t" "$(now)" >> "$steps"
     timed project-bake oa_here project bake
     after_generated
-    timed project "$here/../../coax/web/wasm.sh" "$here/project.coax" "$here/project-face.c" "$here/build/project.wasm" "$here/project-verify.coax"   # project-verify.coax: the capacity kernel, the NIP-19 names and the BIP-340 frame check
+    timed project "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/project.coax" "$here/../../apps/coax-site/project-face.c" "$here/build/project.wasm" "$here/../../apps/coax-site/project-verify.coax"   # project-verify.coax: the capacity kernel, the NIP-19 names and the BIP-340 frame check
   ) &
   project_pages=$!
   # The /projects list: every project on the relay (kind 30621) into projects/list.coax,
@@ -116,7 +116,7 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
     # /realms/audio-lab: Everglade's sounds, each candidate and the raid mix (#12832), the projects list's HUD.
     old timed audiolab "$here/../../coax/web/wasm.sh" "$here/labs/audiolab.coax" "$here/labs/audiolab-face.c" "$here/build/audiolab.wasm" & made+=($!)
     # /og: the link-preview workbench (docs/web/og-tags.md), og.coax over og/pages.txt.
-    timed og "$here/../../coax/web/wasm.sh" "$here/og.coax" "$here/og-face.c" "$here/build/og.wasm" & made+=($!)
+    timed og "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/og.coax" "$here/../../apps/coax-site/og-face.c" "$here/build/og.wasm" & made+=($!)
     for pid in "${made[@]}"; do wait "$pid"; done
   ) &
   project_list=$!
@@ -315,7 +315,7 @@ slab=$!
 # ... and its HUD's pane: what the world says its HUD holds, drawn with the scene set in the mono skin by the browser (scene-pane.coax, coax/web/dom-host.js; #13685).
 timed scene-pane "$here/../../coax/web/wasm.sh" "$here/scene-pane.coax" "$here/scene-pane-face.c" "$here/build/scene-pane.wasm" &
 scene_pane=$!
-old timed bitcoin-lab "$here/../../coax/web/wasm.sh" "$here/labs/bitcoin-lab.coax" "$here/labs/bitcoin-lab-face.c" "$here/build/bitcoin-lab.wasm" &
+old timed bitcoin-lab "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/labs/bitcoin-lab.coax" "$here/../../apps/coax-site/labs/bitcoin-lab-face.c" "$here/build/bitcoin-lab.wasm" &
 bitcoin_lab=$!
 old timed valleylab "$here/../../coax/web/wasm.sh" "$here/labs/valleylab.coax" "$here/labs/valleylab-face.c" "$here/build/valleylab.wasm" &
 valleylab=$!
@@ -392,12 +392,12 @@ timed watchtower "$here/../../coax/web/wasm.sh" "$here/watchtower.coax" "$here/w
 watchtower=$!
 # /worlds/bitcoin-lab (unlisted): Bitcoin Lab, the Bitcoin book's first chapter as a walk on the Grid: an Everglade
 # zone (metaverse/everglade/zone.coax) with your character, its stations drawn as quads by bitcoin-lab-fx.wgsl (metaverse/engine/fx/gpu-quads.coax).
-old timed bitcoin-lab-walk "$here/../../coax/web/wasm.sh" "$here/labs/bitcoin-lab-walk.coax" "$here/labs/bitcoin-lab-walk-face.c" "$here/build/bitcoin-lab-walk.wasm" \
+old timed bitcoin-lab-walk "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/labs/bitcoin-lab-walk.coax" "$here/../../apps/coax-site/labs/bitcoin-lab-walk-face.c" "$here/build/bitcoin-lab-walk.wasm" \
   "$here/../../metaverse/everglade/shared/everglade-step.coax" "$a/core/sticks.coax" &
 bitcoin_lab_walk=$!
 # /worlds/nostr-lab (unlisted): Nostr Lab, a key pair, an event, its ID and its signature as a walk on the Grid, on
 # the same lab walk (metaverse/worlds/lab-walk.coax). It signs its event at run time: secp256k1's tables need the larger budget.
-COAXIAL_RUN_STEPS=250000000 old timed nostr-lab-walk "$here/../../coax/web/wasm.sh" "$here/nostr-lab-walk.coax" "$here/nostr-lab-walk-face.c" "$here/build/nostr-lab-walk.wasm" \
+COAXIAL_RUN_STEPS=250000000 old timed nostr-lab-walk "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/nostr-lab/nostr-lab-walk.coax" "$here/../../apps/coax-site/nostr-lab/nostr-lab-walk-face.c" "$here/build/nostr-lab-walk.wasm" \
   "$here/../../metaverse/everglade/shared/everglade-step.coax" "$a/core/sticks.coax" &
 nostr_lab_walk=$!
 # /worlds/coax-lab (unlisted): Coax Lab, the Coax language as a walk on the Grid (Episode 296), on the same lab walk.
@@ -455,9 +455,9 @@ changelog=$!
 timed verse "$here/../../coax/web/wasm.sh" "$here/verse.coax" "$here/verse-face.c" "$here/build/verse.wasm" &
 metaverse_app=$!
 # /nip/01: NIP-01 in Coax, its verifier its own library; the splash's passes.
-timed nip01 "$here/../../coax/web/wasm.sh" "$here/nip01.coax" "$here/nip01-face.c" "$here/build/nip01.wasm" "$here/nip/nip01-verify.coax" &
+timed nip01 "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/nip01.coax" "$here/../../apps/coax-site/nip01-face.c" "$here/build/nip01.wasm" "$here/../../apps/coax-site/nip/nip01-verify.coax" &
 nip01=$!
-timed nip-guide "$here/../../coax/web/wasm.sh" "$here/nip-guide.coax" "$here/nip-guide-face.c" "$here/build/nip-guide.wasm" "$here/nip/nip-guide-observe.coax" &
+timed nip-guide "$here/../../coax/web/wasm.sh" "$here/../../apps/coax-site/nip-guide.coax" "$here/../../apps/coax-site/nip-guide-face.c" "$here/build/nip-guide.wasm" "$here/../../apps/coax-site/nip/nip-guide-observe.coax" &
 nip_guide=$!
 # Keep the public join command identical to the tested source, never a fork.
 cmp -s "$here/../../scripts/join-pylon.sh" "$here/pylon/join.sh" || cp "$here/../../scripts/join-pylon.sh" "$here/pylon/join.sh"

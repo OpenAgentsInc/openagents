@@ -9,4 +9,4 @@
 #define LAB_MESSAGE nostr_message
 #define LAB_PROBE nostr_probe
 #define LAB_TAG 0x4e535452u
-#include "lab-walk-face.h"
+#include "../../../metaverse/web/lab-walk-face.h"

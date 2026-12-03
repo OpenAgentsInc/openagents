@@ -1,7 +1,7 @@
 // All visible NIP guide UI is Coax. The separate observation unit runs the
 // real library examples; this renderer displays their returned outcomes.
 #load "nip01.coax";
-#load "nip/catalog.coax";
+#load "../../metaverse/web/nip/catalog.coax";
 
 #test "guide navigation is bounded and routes name real catalog entries" {
   s:[1]Ng;ng_page(s[..],1);#assert s[0].page==1 && ng_requested(s[..])==0;

@@ -1,7 +1,7 @@
 // Exercises the actual public relay projection and log writer through C-owned
 // production-sized storage. The fixture is a parsing/folding test, not a
 // signature, relay-completeness, or authorization check.
-#load "../../../metaverse/web/project-fold.coax";
+#load "../../../apps/coax-site/project-fold.coax";
 history_feed :: (s:[]Store,frame:string,key:string)->int #export_c #effects(all) {
   result:=read_frame(s,frame,key);return result.kept;
 }

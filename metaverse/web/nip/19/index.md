@@ -26,10 +26,10 @@ A checksum catches damaged text. It does not authenticate a person, relay hint o
 
 - [coax/lib/nostr/nip19-core.coax](https://github.com/OpenAgentsInc/openagents/blob/main/coax/lib/nostr/nip19-core.coax)
 - [coax/lib/nostr/bech32.coax](https://github.com/OpenAgentsInc/openagents/blob/main/coax/lib/nostr/bech32.coax)
-- [metaverse/web/project-names.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/project-names.coax)
+- [apps/coax-site/project-names.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/project-names.coax)
 
 ## Verification records
 
 - [docs/verification/coax-nostr-bech32-2026-10-28.md](https://github.com/OpenAgentsInc/openagents/blob/main/docs/verification/coax-nostr-bech32-2026-10-28.md)
 
-The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/web/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.
+The page examples are in [nip-guide-observe.coax](https://github.com/OpenAgentsInc/openagents/blob/main/apps/coax-site/nip/nip-guide-observe.coax). Relay-only examples inspect NIP-11 metadata, not relay behavior. The catalog distinguishes native library, partial support and relay declarations.

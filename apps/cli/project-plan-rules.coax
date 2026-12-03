@@ -4,7 +4,7 @@
 //
 // Every work file of metaverse/web/projects/coax/work reads and passes
 // work_check (unique slugs, known parents and blockers, no cycles), and the
-// items fit the page (MAX_ITEMS in metaverse/web/project.coax). In the
+// items fit the page (MAX_ITEMS in apps/coax-site/project.coax). In the
 // coax-nostr seed, every task names its files and its acceptance, comes after
 // its blockers, and lists as blocks exactly the tasks it blocks. Then the
 // plan's own rules (PLAN_RULES) hold: tasks that must exist, ordering through
@@ -241,11 +241,11 @@ project_plan_rules :: (a: [] Args, r: [] Rep) -> int {
   why := work_read(w, dir);
   if why.count > 0 { return fail(r, EXIT_FAIL, why); }
   cb: [2048] u8; src: [1] Pg;
-  sn := fs_read(fs_join(root, "metaverse/web/project.coax", cb[..]), src[0].b[..]);
+  sn := fs_read(fs_join(root, "apps/coax-site/project.coax", cb[..]), src[0].b[..]);
   text := ifx sn > 0 then cast(string) src[0].b[0..<sn] else "";
   at := pd_index(text, "\nMAX_ITEMS :: ", 0); cap := 0;
   if at >= 0 { i := at + 14; while i < text.count && text[i] >= '0' && text[i] <= '9' { cap = cap * 10 + cast(int) (text[i] - '0'); i += 1; } }
-  if cap <= 0 { pl_say(bad[..], "can't read MAX_ITEMS from ", "metaverse/web/project.coax"); }
+  if cap <= 0 { pl_say(bad[..], "can't read MAX_ITEMS from ", "apps/coax-site/project.coax"); }
   else if w[0].n > cap { pl_say(bad[..], int_text(w[0].n, t[..]), " items, more than the page's MAX_ITEMS"); }
   checked += 2;
   // the coax-nostr seed

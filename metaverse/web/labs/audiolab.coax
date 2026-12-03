@@ -11,7 +11,7 @@
 // asset) when first named; the synthesized set and the room's impulse are rendered here once
 // audio starts, as Everglade renders them.
 
-#load "../projects.coax";
+#load "../hud-canvas.coax";
 #load "../../engine/audio/everglade-mix.coax";
 #load "../../engine/audio/everglade-bank-lab.coax";
 
