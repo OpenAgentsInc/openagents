@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon } from "../Icon.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export const TimelineMinimapMarkerKind = Schema.Literals([
   "user",
@@ -109,7 +110,7 @@ export const TimelineMinimap = Html.component({
         "data-testid": h.props.testId ?? "timeline-minimap"
       })
       .children(
-        h.button
+        primitiveButton(h)
           .class("inline-flex items-center justify-center w-5 h-5 rounded-full text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer shrink-0")
           .attrs({
             type: "button",
@@ -126,7 +127,7 @@ export const TimelineMinimap = Html.component({
           .children(
             ...markers.map((marker) => {
               const isActive = marker.messageId === activeMessageId
-              return h.button
+              return primitiveButton(h)
                 .key(marker.id)
                 .class("group w-full py-0.5 flex items-center justify-end cursor-pointer focus-visible:outline-none")
                 .attrs({
@@ -160,7 +161,7 @@ export const TimelineMinimap = Html.component({
             })
           ),
 
-        h.button
+        primitiveButton(h)
           .class("inline-flex items-center justify-center w-5 h-5 rounded-full text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer shrink-0")
           .attrs({
             type: "button",

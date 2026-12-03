@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
 import { DesktopButton, DesktopDiffIndicator } from "./DesktopPrimitives.ts"
+import { primitiveButton, primitiveSelect } from "../primitives/ControlPrimitives.ts"
 
 export type DesktopArtifactViewMode = "preview" | "diff" | "raw"
 
@@ -115,7 +116,7 @@ export const DesktopArtifactPane = <Msg>(
           )
         ),
         h.div.class("flex flex-wrap items-center gap-2").children(
-          h.select
+          primitiveSelect(h)
             .class("dk-select dk-focus-ring")
             .attrs({
               "aria-label": "Artifact version",
@@ -139,7 +140,7 @@ export const DesktopArtifactPane = <Msg>(
             .attrs({ role: "radiogroup", "aria-label": "Artifact view mode" })
             .children(
               VIEW_MODES.map((m) =>
-                h.button
+                primitiveButton(h)
                   .key(`art-mode-${m.id}`)
                   .class("dk-focus-ring")
                   .attrs({

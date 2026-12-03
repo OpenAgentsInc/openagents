@@ -30,7 +30,7 @@ import {
 import { installDesktopHost } from "./services/DesktopHost.ts"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
-import { registerDesktopComposer } from "./bare/composerHost.ts"
+import { registerDesktopComposer } from "./app/composerHost.ts"
 
 initSpinnerEpoch()
 installWindowRefocusGuard()

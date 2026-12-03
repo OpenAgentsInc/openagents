@@ -192,4 +192,23 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     }
     expect(violations).toEqual([])
   })
+
+  it("enforces zero raw HTML controls (h.button/input/textarea/select) in ai/, desktop-kit/, and workbench/", () => {
+    const rawControlRe = /\bh\.(button|input|textarea|select)\b/
+    const violations: Array<string> = []
+    for (const sub of ["ai", "desktop-kit", "workbench"]) {
+      const dir = path.join(srcRoot, sub)
+      if (!fs.existsSync(dir)) continue
+      for (const file of collectTsFiles(dir)) {
+        const lines = fs.readFileSync(file, "utf8").split("\n")
+        for (let idx = 0; idx < lines.length; idx++) {
+          const line = lines[idx] ?? ""
+          if (rawControlRe.test(line)) {
+            violations.push(`${path.relative(pkgRoot, file)}:${idx + 1}: ${line.trim()}`)
+          }
+        }
+      }
+    }
+    expect(violations, "use primitives/ controls instead of raw h.button/input/textarea/select").toEqual([])
+  })
 })

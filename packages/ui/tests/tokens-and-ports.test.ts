@@ -1,4 +1,12 @@
+import { Effect, Schema } from "effect"
+import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
+import {
+  primitiveButton,
+  primitiveInput,
+  primitiveSelect,
+  primitiveTextarea
+} from "../src/primitives/index.ts"
 import {
   getUiStorage,
   resetUiHttpTransportForTests,
@@ -73,5 +81,29 @@ describe("@openagentsinc/ui tokens & dom ports", () => {
     } finally {
       resetUiStoragePortForTests()
     }
+  })
+
+  it("exposes accessible ControlPrimitives (button defaults to type='button', input/textarea/select)", async () => {
+    const Demo = Html.component({
+      name: "ControlPrimitivesDemo",
+      props: Schema.Struct({}),
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) =>
+        h.div.children(
+          primitiveButton(h).class("test-btn").children("Click"),
+          primitiveInput(h).attrs({ type: "search", placeholder: "Find" }),
+          primitiveTextarea(h).attrs({ rows: "2" }),
+          primitiveSelect(h).children(h.option.attrs({ value: "a" }).children("A"))
+        )
+    })
+    const result = await Effect.runPromise(HtmlServer.renderToHtml(Demo, {}))
+    expect(result.html).toContain('<button type="button" class="test-btn">Click</button>')
+    expect(result.html).toContain('<input type="search" placeholder="Find">')
+    expect(result.html).toContain('<textarea rows="2"></textarea>')
+    expect(result.html).toContain('<select><option value="a">A</option></select>')
   })
 })

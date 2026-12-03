@@ -16,6 +16,7 @@ import {
   shouldWrapSingleLineCodeInSentence,
   stripHiddenCharacters
 } from "./pasteSanitizer.ts"
+import { primitiveTextarea } from "../../primitives/ControlPrimitives.ts"
 
 /**
  * Lightweight <textarea> adapter satisfying `ComposerEditorPort`.
@@ -353,7 +354,7 @@ export const renderTextareaEditor = <Msg>(
   opts: RenderTextareaEditorOpts<Msg>
 ) => {
   const isEmpty = opts.prompt.length === 0
-  return h.textarea
+  return primitiveTextarea(h)
     .key("composer-textarea")
     .class("oa-composer-textarea")
     .attrs({

@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { MAX_CITATION_TEXT_LENGTH } from "@openagentsinc/shared/composer.ts"
 import { Icon } from "../Icon.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export interface ComposerCitationPayload {
   readonly messageId: string
@@ -227,7 +228,7 @@ export const AssistantSelectionToolbar = Html.component({
                 left: `${sel.left}px`
               })
               .children(
-                h.button
+                primitiveButton(h)
                   .class("oa-selection-cite-btn")
                   .attrs({
                     type: "button",

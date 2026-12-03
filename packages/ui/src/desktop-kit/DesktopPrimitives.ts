@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export type DesktopButtonVariant = "primary" | "secondary" | "ghost" | "brand" | "danger"
 export type DesktopButtonSize = "xxs" | "sm" | "base"
@@ -41,7 +42,7 @@ export const DesktopButton = <Msg>(
     .filter(Boolean)
     .join(" ")
 
-  const el = h.button.class(classes).attrs({
+  const el = primitiveButton(h).class(classes).attrs({
     type: "button",
     disabled: options.disabled ? "" : undefined,
     "aria-pressed": options.pressed !== undefined ? (options.pressed ? "true" : "false") : undefined,
@@ -68,7 +69,7 @@ export const DesktopSwitch = <Msg>(
   options: DesktopSwitchOptions<Msg>
 ) =>
   h.label.class("inline-flex items-center gap-2 cursor-pointer select-none").children(
-    h.button
+    primitiveButton(h)
       .class("dk-switch dk-focus-ring")
       .attrs({
         type: "button",
@@ -270,7 +271,7 @@ export const DesktopComposerDock = <Msg>(
                 Icon(h, { name: att.kind === "image" ? "image" : "file-code", size: 12 }),
                 h.span(att.label),
                 options.onRemoveAttachment !== undefined
-                  ? h.button
+                  ? primitiveButton(h)
                       .class("dk-btn dk-btn--ghost dk-btn--xxs dk-focus-ring")
                       .attrs({
                         type: "button",

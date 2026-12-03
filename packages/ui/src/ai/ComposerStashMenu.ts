@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { stashEntrySnippet, type PromptStashEntry } from "@openagentsinc/shared/composer.ts"
 import { Icon } from "../Icon.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 const formatStashAge = (createdAtMs: number): string => {
   const diffSec = Math.max(0, Math.floor((Date.now() - createdAtMs) / 1000))
@@ -45,7 +46,7 @@ export const renderComposerStashMenu = <Msg>(
         ),
         h.div.class("flex items-center gap-2").children(
           h.span.class("text-[11px] text-tertiary").children("⌘S to stash / restore"),
-          h.button
+          primitiveButton(h)
             .class("oa-stash-icon-btn")
             .attrs({
               type: "button",
@@ -77,7 +78,7 @@ export const renderComposerStashMenu = <Msg>(
                 .key(entry.id)
                 .attrs({ "data-testid": "composer-stash-item", "data-stash-id": entry.id })
                 .children(
-                  h.button
+                  primitiveButton(h)
                     .class("oa-stash-row-restore")
                     .attrs({
                       type: "button",
@@ -89,7 +90,7 @@ export const renderComposerStashMenu = <Msg>(
                       h.span.class("oa-stash-row-text").children(snippet),
                       h.span.class("oa-stash-row-meta").children(metaParts.join(" · "))
                     ),
-                  h.button
+                  primitiveButton(h)
                     .class("oa-stash-icon-btn")
                     .attrs({
                       type: "button",

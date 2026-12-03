@@ -16,6 +16,7 @@ import {
   type OASelectedModelTarget,
   type OAVoiceState
 } from "./types.ts"
+import { primitiveButton, primitiveInput } from "../../primitives/ControlPrimitives.ts"
 
 export const renderEffortGlyph = <Msg>(h: Html.H<Msg>, bars: number) =>
   h.span
@@ -105,7 +106,7 @@ export const renderModelEffortPopover = <Msg>(
       h.div.class("oa-model-picker-list-pane").children(
         h.div.class("oa-model-picker-search-wrap").children(
           Icon(h, { name: "search", size: 13, className: "shrink-0 text-tertiary" }),
-          h.input
+          primitiveInput(h)
             .class("oa-composer-popover-search")
             .attrs({
               type: "text",
@@ -170,7 +171,7 @@ export const renderModelEffortPopover = <Msg>(
                             .key(`${option.runtimeId ?? option.providerAccountId ?? option.provider}:${option.id}`)
                             .class("oa-composer-model-row-wrap")
                             .children(
-                              h.button
+                              primitiveButton(h)
                                 .class("oa-composer-model-row")
                                 .attrs({
                                   type: "button",
@@ -213,7 +214,7 @@ export const renderModelEffortPopover = <Msg>(
                                   )
                                 ),
                               opts.allowMultiModel && !disabled
-                                ? h.button
+                                ? primitiveButton(h)
                                     .class("oa-composer-model-compare-btn")
                                     .attrs({
                                       type: "button",
@@ -251,7 +252,7 @@ export const renderModelEffortPopover = <Msg>(
                     : "Shift-click to compare models"
                 ),
                 isMultiActive
-                  ? h.button
+                  ? primitiveButton(h)
                       .class("oa-model-picker-clear-btn")
                       .attrs({
                         type: "button",
@@ -281,7 +282,7 @@ export const renderModelEffortPopover = <Msg>(
                 .children(
                   ...EFFORT_LEVELS.map((lvl) => {
                     const checked = opts.activeEffort === lvl.value
-                    return h.button
+                    return primitiveButton(h)
                       .key(lvl.value)
                       .class("oa-effort-option-row")
                       .attrs({
@@ -322,7 +323,7 @@ export const renderModelEffortPopover = <Msg>(
                 .attrs({ role: "radiogroup", "aria-label": "Permissions quick selector" })
                 .children(
                   ...RUNTIME_MODES.map((opt) =>
-                    h.button
+                    primitiveButton(h)
                       .key(`pop-perm-${opt.mode}`)
                       .attrs({
                         type: "button",
@@ -366,7 +367,7 @@ export const renderPermissionsSection = <Msg>(
         .attrs({ role: "radiogroup", "aria-label": "Permissions" })
         .children(
           ...RUNTIME_MODES.map((opt) =>
-            h.button
+            primitiveButton(h)
               .attrs({
                 type: "button",
                 role: "menuitemradio",
@@ -399,7 +400,7 @@ export const renderPermissionsSection = <Msg>(
         .class("oa-permissions-track")
         .attrs({ role: "radiogroup", "aria-label": "While running default action" })
         .children(
-          h.button
+          primitiveButton(h)
             .attrs({
               type: "button",
               role: "menuitemradio",
@@ -411,7 +412,7 @@ export const renderPermissionsSection = <Msg>(
             .class("oa-permissions-segment text-xs font-medium")
             .on("click", () => onSelectDispatchMode("queue"))
             .children("Queue"),
-          h.button
+          primitiveButton(h)
             .attrs({
               type: "button",
               role: "menuitemradio",
@@ -504,7 +505,7 @@ export const renderComposerFooter = <Msg>(
         .children(
           h.span.class("oa-composer-file-input").children("Attach image"),
           Icon(h, { name: "paperclip", size: 15 }),
-          h.input
+          primitiveInput(h)
             .class("oa-composer-file-input")
             .attrs({
               type: "file",
@@ -518,7 +519,7 @@ export const renderComposerFooter = <Msg>(
             .on("change", ({ files }) => opts.onChoseFiles(files))
         ),
 
-      h.button
+      primitiveButton(h)
         .class("oa-composer-control")
         .attrs({
           type: "button",
@@ -591,7 +592,7 @@ export const renderComposerFooter = <Msg>(
 
     h.div.class("oa-composer-footer-right").children(
       opts.stashEntries.length > 0
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-composer-control")
             .attrs({
               type: "button",
@@ -608,7 +609,7 @@ export const renderComposerFooter = <Msg>(
             )
         : null,
       extendedWorkspaceUi
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-composer-voice-btn")
             .attrs({
               type: "button",
@@ -623,7 +624,7 @@ export const renderComposerFooter = <Msg>(
             .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 }))
         : null,
       extendedWorkspaceUi
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-composer-voice-btn")
             .attrs({
               type: "button",
@@ -647,7 +648,7 @@ export const renderComposerFooter = <Msg>(
         : null,
       opts.running && opts.hasDraft && !opts.isEditingQueued
         ? h.div.class("flex items-center gap-1.5").children(
-            h.button
+            primitiveButton(h)
               .class(
                 opts.dispatchMode === "queue"
                   ? "oa-composer-steer-btn"
@@ -666,7 +667,7 @@ export const renderComposerFooter = <Msg>(
               .prop("disabled", opts.submitting || opts.isProcessing)
               .on("click", () => opts.onSubmit("queue"))
               .children(Icon(h, { name: "corner-down-left", size: 12 }), h.span("Queue")),
-            h.button
+            primitiveButton(h)
               .class(
                 opts.dispatchMode === "steer"
                   ? "oa-composer-steer-btn"
@@ -688,7 +689,7 @@ export const renderComposerFooter = <Msg>(
           )
         : null,
       opts.running
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-composer-send-btn")
             .attrs({
               type: "button",
@@ -699,7 +700,7 @@ export const renderComposerFooter = <Msg>(
             })
             .on("click", () => opts.onStop())
             .children(h.span.class("oa-composer-stop-square").attrs({ "aria-hidden": "true" }))
-        : h.button
+        : primitiveButton(h)
             .class("oa-composer-send-btn")
             .attrs({
               type: "button",
@@ -765,7 +766,7 @@ export const renderComposerSubbar = <Msg>(
               h.div
                 .class("px-2.5 pb-1.5 pt-2 text-[11px] font-medium text-secondary")
                 .children("Move thread & git branch"),
-              h.button
+              primitiveButton(h)
                 .class("oa-composer-model-row")
                 .attrs({
                   type: "button",
@@ -786,7 +787,7 @@ export const renderComposerSubbar = <Msg>(
                 ? opts.onlineDesktopHosts.map((host) => {
                     const isCurrent =
                       opts.executionTarget === "desktop" && opts.desktopHostId === host.id
-                    return h.button
+                    return primitiveButton(h)
                       .key(host.id)
                       .class("oa-composer-model-row")
                       .attrs({
@@ -836,7 +837,7 @@ export const renderComposerSubbar = <Msg>(
         : null,
 
       h.div.class("oa-composer-subbar-left").children(
-        h.button
+        primitiveButton(h)
           .class("oa-composer-subbar-btn")
           .attrs({
             type: "button",
@@ -866,7 +867,7 @@ export const renderComposerSubbar = <Msg>(
           : null,
 
         opts.allowTargetHandoff
-          ? h.button
+          ? primitiveButton(h)
               .class("oa-composer-subbar-btn")
               .attrs({
                 type: "button",
@@ -890,7 +891,7 @@ export const renderComposerSubbar = <Msg>(
       ),
 
       h.div.class("oa-composer-subbar-right").children(
-        h.button
+        primitiveButton(h)
           .class("oa-composer-subbar-btn")
           .attrs({
             type: "button",

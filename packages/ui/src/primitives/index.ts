@@ -1,3 +1,4 @@
+export * from "./ControlPrimitives.ts"
 export * from "../Alert.ts"
 export * from "../AlertDialog.ts"
 export * from "../Avatar.ts"

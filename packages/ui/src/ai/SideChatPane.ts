@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import { Icon } from "../Icon.ts"
+import { primitiveButton, primitiveTextarea } from "../primitives/ControlPrimitives.ts"
 
 export const SideChatMessage = Schema.Struct({
   id: Schema.String,
@@ -107,7 +108,7 @@ export const SideChatPane = Html.component({
           ),
           h.div.class("flex items-center gap-1 shrink-0").children(
             promotedConversationId
-              ? h.button
+              ? primitiveButton(h)
                   .class("inline-flex items-center gap-1 h-7 px-2 rounded-md border border-strong bg-surface-secondary text-xs font-medium text-primary cursor-pointer")
                   .attrs({
                     type: "button",
@@ -123,7 +124,7 @@ export const SideChatPane = Html.component({
                     Icon(h, { name: "arrow-up-right", size: 12 }),
                     "Open thread"
                   )
-              : h.button
+              : primitiveButton(h)
                   .class("inline-flex items-center gap-1 h-7 px-2 rounded-md border border-default bg-surface-secondary text-xs text-primary hover:border-strong cursor-pointer disabled:opacity-50")
                   .attrs({
                     type: "button",
@@ -137,7 +138,7 @@ export const SideChatPane = Html.component({
                     promoting ? "Promoting…" : "Promote to thread"
                   ),
             hasMessages
-              ? h.button
+              ? primitiveButton(h)
                   .class("inline-flex items-center justify-center w-7 h-7 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer")
                   .attrs({
                     type: "button",
@@ -180,7 +181,7 @@ export const SideChatPane = Html.component({
                   h.div.children(msg.text),
                   msg.role === "assistant" && msg.text.trim().length > 0
                     ? h.div.class("flex items-center justify-end gap-1 pt-1 border-t border-subtle").children(
-                        h.button
+                        primitiveButton(h)
                           .class("inline-flex items-center gap-1 text-[11px] text-tertiary hover:text-primary cursor-pointer")
                           .attrs({
                             type: "button",
@@ -214,7 +215,7 @@ export const SideChatPane = Html.component({
 
         h.div.class("border-t border-subtle p-2.5 shrink-0 bg-surface").children(
           h.div.class("flex items-end gap-1.5 rounded-lg border border-default bg-surface-secondary px-2.5 py-1.5 focus-within:border-strong").children(
-            h.textarea
+            primitiveTextarea(h)
               .class("flex-1 resize-none bg-transparent text-xs text-primary placeholder:text-tertiary focus:outline-none min-h-[28px] max-h-28 leading-relaxed overflow-x-hidden")
               .attrs({
                 rows: "1",
@@ -234,7 +235,7 @@ export const SideChatPane = Html.component({
                 }
                 return undefined
               }),
-            h.button
+            primitiveButton(h)
               .class("inline-flex items-center justify-center w-7 h-7 rounded-md border border-default bg-surface text-primary hover:border-strong disabled:opacity-40 cursor-pointer shrink-0")
               .attrs({
                 type: "button",

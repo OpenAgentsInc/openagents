@@ -10,7 +10,7 @@ import {
   parseBareSubagentSnapshot,
   parseClaudeDelegatePrefs,
   parseClaudeDelegateStatus
-} from "../client/bare/schemas.ts"
+} from "../client/app/schemas.ts"
 
 const CLAUDE_DELEGATE: ComposerExternalDelegate = {
   id: "claude",

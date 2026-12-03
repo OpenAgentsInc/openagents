@@ -6,6 +6,7 @@ import type { ComposerPopoverItem, ComposerTrigger } from "@openagentsinc/shared
 import { Icon } from "../../Icon.ts"
 import { getComposerHandle } from "./editorPort.ts"
 import { popoverItemIcon } from "./types.ts"
+import { primitiveButton } from "../../primitives/ControlPrimitives.ts"
 
 /**
  * `@floating-ui/dom` caret-anchored popover positioning Mount.
@@ -137,7 +138,7 @@ export const renderMentionPopover = <Msg>(
         h.span("↑↓ navigate · Enter/Tab select · Esc close")
       ),
       ...opts.items.map((item, idx) =>
-        h.button
+        primitiveButton(h)
           .class("oa-mention-row")
           .key(item.id)
           .attrs({

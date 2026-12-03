@@ -32,7 +32,7 @@
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",
-    "test": "vitest run --exclude 'confect/**/*.spec.ts'",
+    "test": "vitest run --exclude 'confect/**/*.spec.ts' --exclude 'examples/**'",
     "build": "vite build",
     "build:app": "vite build --config vite.app.config.ts && node scripts/build-app.mjs",
     "build:bare": "pnpm run build:app",

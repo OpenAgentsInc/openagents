@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export interface SuggestionsOptions<Msg> {
   readonly items: ReadonlyArray<string>
@@ -18,7 +19,7 @@ export const Suggestions = <Msg>(
     .class(options.className ?? "")
     .children(
       ...options.items.map((prompt) =>
-        h.button
+        primitiveButton(h)
           .key(prompt)
           .attrs({
             type: "button",

@@ -28,7 +28,7 @@ import {
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "../client/OpenAgentsApp.ts"
-import { registerDesktopComposer } from "../client/bare/composerHost.ts"
+import { registerDesktopComposer } from "../client/app/composerHost.ts"
 
 const makeDesktopAppTestLayer = (
   submitted: Array<string>,

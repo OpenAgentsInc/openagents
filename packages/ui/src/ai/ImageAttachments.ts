@@ -9,6 +9,7 @@ import {
   type ImageAttachmentMimeType
 } from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../Icon.ts"
+import { primitiveButton, primitiveInput } from "../primitives/ControlPrimitives.ts"
 
 const MAX_RAW_UPLOAD_BYTES = 20 * 1024 * 1024
 const TARGET_BASE64_BYTES = 180_000
@@ -345,7 +346,7 @@ export const MessageAttachmentGallery = Html.component({
           )
           .children(
             ...attachments.map((att) =>
-              h.button
+              primitiveButton(h)
                 .attrs({
                   type: "button",
                   "aria-label": `View ${att.name}`,
@@ -385,7 +386,7 @@ export const MessageAttachmentGallery = Html.component({
           .class("fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm")
           .on("click", () => MessageAttachmentGalleryMessage.Closed())
           .children(
-            h.button
+            primitiveButton(h)
               .attrs({
                 type: "button",
                 "aria-label": "Close preview"
@@ -415,7 +416,7 @@ export const ImageAttachmentActionButton = <Msg>(
     readonly onClick: Msg
   }
 ) =>
-  h.button
+  primitiveButton(h)
     .class(options.className)
     .attrs({
       type: "button",
@@ -436,7 +437,7 @@ export const ImageFilePickerControl = <Msg>(
     readonly onFiles: (files: ReadonlyArray<File>) => Msg | undefined
   }
 ) =>
-  h.input
+  primitiveInput(h)
     .class(options.className)
     .attrs({
       type: "file",

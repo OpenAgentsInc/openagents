@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 import { DesktopDiffIndicator } from "./DesktopPrimitives.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export interface DesktopWorkingMarkOptions {
   readonly label?: string | undefined
@@ -43,7 +44,7 @@ export const DesktopThinkingDisclosure = <Msg>(
       "data-testid": `dk-thinking-${options.id}`
     })
     .children(
-      h.button
+      primitiveButton(h)
         .class("dk-turn-step-trigger dk-focus-ring")
         .attrs({
           type: "button",
@@ -108,7 +109,7 @@ export const DesktopToolCallDisclosure = <Msg>(
       "data-testid": `dk-tool-${options.id}`
     })
     .children(
-      h.button
+      primitiveButton(h)
         .class("dk-turn-step-trigger dk-focus-ring")
         .attrs({
           type: "button",
@@ -177,7 +178,7 @@ export const DesktopUserBubble = <Msg>(
       ),
       options.onEdit !== undefined
         ? h.div.key(`user-act-${options.id}`).class("dk-msg-actions").children(
-            h.button
+            primitiveButton(h)
               .class("dk-msg-action-btn dk-focus-ring")
               .attrs({ type: "button", "data-testid": `dk-user-edit-${options.id}` })
               .on("click", () => options.onEdit!())
@@ -211,7 +212,7 @@ export const DesktopMessageActions = <Msg>(
       "data-testid": `dk-msg-actions-${options.id}`
     })
     .children(
-      h.button
+      primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({
           type: "button",
@@ -223,12 +224,12 @@ export const DesktopMessageActions = <Msg>(
           Icon(h, { name: options.copied ? "check" : "copy", size: 12 }),
           h.span(options.copied ? "Copied" : "Copy")
         ),
-      h.button
+      primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({ type: "button", "data-testid": `dk-msg-retry-${options.id}` })
         .on("click", () => options.onRetry())
         .children(Icon(h, { name: "refresh", size: 12 }), h.span("Retry")),
-      h.button
+      primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({
           type: "button",
@@ -239,7 +240,7 @@ export const DesktopMessageActions = <Msg>(
         })
         .on("click", () => options.onVote(options.vote === "up" ? "none" : "up"))
         .children(Icon(h, { name: "arrow-up", size: 12 })),
-      h.button
+      primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({
           type: "button",

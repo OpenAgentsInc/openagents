@@ -4,6 +4,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiChild, UiSlot } from "../types.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export type TraceStatus = "running" | "warning" | "error" | "pending" | undefined
 
@@ -123,7 +124,7 @@ export const TraceCollapsible = <Msg, R = never>(
         .children(
           collapsible
             .trigger(
-              h.button.attrs({
+              primitiveButton(h).attrs({
                 type: "button",
                 "data-slot": "trace-collapsible-trigger"
               })

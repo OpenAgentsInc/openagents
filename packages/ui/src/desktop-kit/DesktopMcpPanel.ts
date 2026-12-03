@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
 import { DesktopButton, DesktopSwitch } from "./DesktopPrimitives.ts"
+import { primitiveInput, primitiveSelect } from "../primitives/ControlPrimitives.ts"
 
 export type DesktopMcpTransport = "stdio" | "sse"
 
@@ -68,7 +69,7 @@ export const DesktopMcpPanel = <Msg>(
             h.div.class("grid gap-2.5 sm:grid-cols-3").children(
               h.div.class("flex flex-col gap-1").children(
                 h.label.class("text-[11px] font-medium opacity-75").children("Server Name"),
-                h.input
+                primitiveInput(h)
                   .class("dk-input-field dk-focus-ring")
                   .attrs({
                     type: "text",
@@ -80,7 +81,7 @@ export const DesktopMcpPanel = <Msg>(
               ),
               h.div.class("flex flex-col gap-1").children(
                 h.label.class("text-[11px] font-medium opacity-75").children("Transport"),
-                h.select
+                primitiveSelect(h)
                   .class("dk-input-field dk-focus-ring")
                   .attrs({ "data-testid": "dk-mcp-draft-transport" })
                   .value(options.draft.transport)
@@ -98,7 +99,7 @@ export const DesktopMcpPanel = <Msg>(
                 h.label.class("text-[11px] font-medium opacity-75").children(
                   options.draft.transport === "stdio" ? "Command" : "Endpoint URL"
                 ),
-                h.input
+                primitiveInput(h)
                   .class("dk-input-field dk-focus-ring")
                   .attrs({
                     type: "text",

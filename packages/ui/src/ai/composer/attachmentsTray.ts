@@ -12,6 +12,7 @@ import {
   type OASelectedModelTarget,
   type OAVoiceState
 } from "./types.ts"
+import { primitiveButton } from "../../primitives/ControlPrimitives.ts"
 
 export interface RenderAttachmentsTrayOpts<Msg> {
   readonly isEditingQueued: boolean
@@ -67,7 +68,7 @@ export const renderAttachmentsTray = <Msg>(
           .children(
             h.span("Editing queued follow-up · Enter to save · ⌘Enter to send now · Esc to cancel"),
             h.div.class("flex items-center gap-1.5").children(
-              h.button
+              primitiveButton(h)
                 .class("oa-queued-action-btn")
                 .attrs({
                   type: "button",
@@ -75,7 +76,7 @@ export const renderAttachmentsTray = <Msg>(
                 })
                 .on("click", () => opts.onCancelEditQueued())
                 .children("Cancel"),
-              h.button
+              primitiveButton(h)
                 .class("oa-queued-action-btn oa-queued-action-btn--primary")
                 .attrs({
                   type: "button",
@@ -120,7 +121,7 @@ export const renderAttachmentsTray = <Msg>(
                     .children(`“${opts.voicePartial}”`)
                 : null
             ),
-            h.button
+            primitiveButton(h)
               .class("oa-composer-voice-stop")
               .attrs({
                 type: "button",
@@ -178,7 +179,7 @@ export const renderAttachmentsTray = <Msg>(
           .attrs({ role: "status", "data-testid": "composer-paste-notice" })
           .children(
             h.span(opts.pasteNotice),
-            h.button
+            primitiveButton(h)
               .class("oa-composer-attach-error-dismiss")
               .attrs({ type: "button", "aria-label": "Dismiss paste notice" })
               .on("click", () => opts.onDismissPasteNotice())
@@ -205,7 +206,7 @@ export const renderAttachmentsTray = <Msg>(
                   h.span
                     .class("truncate max-w-52 font-mono text-2xs")
                     .children(formatTerminalContextChipLabel(chip)),
-                  h.button
+                  primitiveButton(h)
                     .class("oa-composer-context-chip-remove")
                     .attrs({
                       type: "button",
@@ -236,7 +237,7 @@ export const renderAttachmentsTray = <Msg>(
                       alt: att.name
                     })
                     .class("oa-composer-thumb-img"),
-                  h.button
+                  primitiveButton(h)
                     .class("oa-composer-thumb-remove")
                     .attrs({
                       type: "button",
@@ -266,7 +267,7 @@ export const renderAttachmentsTray = <Msg>(
                   .attrs({ role: "alert", "data-testid": "oa-attachment-error" })
                   .children(
                     h.span(opts.attachmentError),
-                    h.button
+                    primitiveButton(h)
                       .class("oa-composer-attach-error-dismiss")
                       .attrs({
                         type: "button",
@@ -305,7 +306,7 @@ export const renderAttachmentsTray = <Msg>(
                   target.executionScope === "local_only"
                     ? h.span.class("text-[10px] text-tertiary").children("Local")
                     : null,
-                  h.button
+                  primitiveButton(h)
                     .class("oa-multi-model-chip-remove")
                     .attrs({
                       type: "button",
@@ -316,7 +317,7 @@ export const renderAttachmentsTray = <Msg>(
                     .children(Icon(h, { name: "x", size: 10 }))
                 )
             }),
-            h.button
+            primitiveButton(h)
               .class("oa-multi-model-clear")
               .attrs({
                 type: "button",
@@ -329,7 +330,7 @@ export const renderAttachmentsTray = <Msg>(
 
     opts.showUrlIngestChip && opts.detectedPasteableUrl !== null
       ? h.div.key("composer-url-ingest-strip").class("oa-url-ingest-strip").children(
-          h.button
+          primitiveButton(h)
             .class("oa-context-chip oa-url-ingest-chip")
             .attrs({
               type: "button",

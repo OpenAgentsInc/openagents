@@ -11,6 +11,7 @@ import {
   type DiffReviewCommentChip
 } from "@openagentsinc/shared/workspace.ts"
 import { Icon, type IconName } from "../Icon.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export const diffReviewCommentToContextChip = (
   chip: DiffReviewCommentChip
@@ -177,7 +178,7 @@ export const renderContextChip = <Msg>(
       h.span.class("oa-context-chip-label").children(displayLabel),
       diffNote !== null ? h.span.class("oa-context-chip-meta").children(diffNote) : null,
       removable && onRemove
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-context-chip-remove")
             .attrs({
               type: "button",
@@ -231,7 +232,7 @@ export const renderFileAttachmentChip = <Msg>(
       h.span.class("oa-context-chip-label").children(displayName),
       h.span.class("oa-context-chip-meta").children(metaText),
       removable && onRemove
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-context-chip-remove")
             .attrs({
               type: "button",
@@ -293,7 +294,7 @@ export const ContextChipStrip = <Msg>(
     .children(
       ...options.chips.map((chip) => ContextChip(h, { chip, onRemove: options.onRemove })),
       options.onClearAll && options.chips.length > 1
-        ? h.button
+        ? primitiveButton(h)
             .class("oa-context-chip-clear")
             .attrs({
               type: "button",

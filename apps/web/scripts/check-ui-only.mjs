@@ -103,6 +103,27 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     violations.push(...auditClientFile(rel, content))
   }
 
+  // Enforce zero raw HTML controls inside @openagentsinc/ui non-primitive layers (#14280).
+  const uiPkgSrcDir = path.resolve(rootDir, "..", "..", "packages", "ui", "src")
+  for (const sub of ["ai", "desktop-kit", "workbench"]) {
+    const subDir = path.join(uiPkgSrcDir, sub)
+    if (!(await fileExists(subDir))) continue
+    const uiFiles = (await walk(subDir)).filter((f) => f.endsWith(".ts"))
+    for (const file of uiFiles) {
+      const rel = path.relative(rootDir, file)
+      const content = await fs.readFile(file, "utf8")
+      const lines = content.split("\n")
+      for (let idx = 0; idx < lines.length; idx++) {
+        FORBIDDEN_CONTROLS.lastIndex = 0
+        for (const match of lines[idx].matchAll(FORBIDDEN_CONTROLS)) {
+          violations.push(
+            `${rel}:${idx + 1}: raw HTML control "${match[0]}" outside packages/ui/src/primitives/ (use primitives/ controls instead)`
+          )
+        }
+      }
+    }
+  }
+
   const htmlEntrypoints = ["index.html", "app.html", "mobile.html"].map((name) =>
     path.join(rootDir, name)
   )

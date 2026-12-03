@@ -6,6 +6,7 @@ import type { InferenceStats } from "@openagentsinc/shared/wire.ts"
 import { CopyButton } from "../Button.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 /**
  * Formats per-turn under-message metadata identically to OpenAgents Desktop's
@@ -124,7 +125,7 @@ export const MessageLaneButton = <Msg>(
     readonly onClick: Msg
   }
 ) =>
-  h.button
+  primitiveButton(h)
     .attrs({
       type: "button",
       "data-slot": "message-lane-btn",
@@ -293,7 +294,7 @@ export const MessageInfoToggle = Html.component({
       })
       .children(
         h.span.attrs({ "data-slot": "message-info-row" }).children(
-          h.button
+          primitiveButton(h)
             .attrs({
               type: "button",
               "data-slot": "message-lane-btn",

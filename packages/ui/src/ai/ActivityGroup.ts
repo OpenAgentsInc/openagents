@@ -7,6 +7,7 @@ import { CopyButton } from "../Button.ts"
 import { DiffView, parseUnifiedDiffLines } from "../DiffView.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { MarkdownView } from "../Markdown.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 // ---- Desktop activity formatting & classification helpers ----
 
@@ -631,7 +632,7 @@ const ActivityThoughtRow = Html.component({
               })
             ),
           isLong && !props.running
-            ? h.button
+            ? primitiveButton(h)
               .attrs({
                 type: "button",
                 "data-slot": "act-fold-btn",
@@ -746,7 +747,7 @@ const ActivityToolRow = Html.component({
     ]
 
     const headerRow = hasDetails
-      ? h.button
+      ? primitiveButton(h)
         .attrs({
           type: "button",
           "data-slot": "act-row-trigger",
@@ -815,7 +816,7 @@ const ActivityToolRow = Html.component({
                     .children(shownOutput.length > 0 ? shownOutput : "(no output)")
                 ),
               isLongOutput
-                ? h.button
+                ? primitiveButton(h)
                   .attrs({
                     type: "button",
                     "data-slot": "act-fold-btn",
@@ -1074,7 +1075,7 @@ const ActivityToolBatchRow = Html.component({
           .attrs({ "data-slot": "act-glyph", "aria-hidden": "true" })
           .children(Icon(h, { name: summary.icon, size: 13 })),
         h.div.attrs({ "data-slot": "act-tool-body" }).children(
-          h.button
+          primitiveButton(h)
             .attrs({
               type: "button",
               "data-slot": "act-row-trigger",
@@ -1244,7 +1245,7 @@ const ActivitySubagentRow = Html.component({
         glyph,
         h.div.attrs({ "data-slot": "act-tool-body" }).children(
           h.div.attrs({ "data-slot": "act-subagent-line" }).children(
-            h.button
+            primitiveButton(h)
               .attrs({
                 type: "button",
                 "data-slot": "act-row-trigger",
@@ -1267,7 +1268,7 @@ const ActivitySubagentRow = Html.component({
                 h.span.attrs({ "data-slot": "act-meta" }).children(...metaNodes)
               ),
             canOpenPane && row.running
-              ? h.button
+              ? primitiveButton(h)
                   .attrs({
                     type: "button",
                     "data-slot": "act-subagent-stop",
@@ -1388,7 +1389,7 @@ export const ActivityGroup = Html.component({
           .children(
             collapsible
               .trigger(
-                h.button.attrs({
+                primitiveButton(h).attrs({
                   type: "button",
                   "data-slot": "act-head",
                   "data-testid": "ai-activity-summary"

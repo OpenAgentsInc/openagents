@@ -19,7 +19,7 @@ import {
   dispatchBareWorkerEvent,
   ensureNativeDispatchers,
   focusBareInput
-} from "../bare/bridge.ts"
+} from "../app/bridge.ts"
 import {
   dispatchDesktopIdeShortcut,
   type IdeShortcutAction

@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
+import { primitiveButton, primitiveTextarea } from "../primitives/ControlPrimitives.ts"
 
 /**
  * Desktop-aligned 2-row rounded-rectangle composer card built on `InputGroup`:
@@ -60,7 +61,7 @@ export const InputGroupTextarea = <Msg>(
   const maxRows = options.maxRows ?? 8
   const computedRows = Math.min(maxRows, Math.max(minRows, options.value.split("\n").length))
 
-  let el = h.textarea
+  let el = primitiveTextarea(h)
     .attrs({
       "data-slot": "input-group-control",
       rows: String(computedRows),
@@ -98,7 +99,7 @@ export const ComposerIconControl = <Msg>(
     readonly onClick: Msg
   }
 ) =>
-  h.button
+  primitiveButton(h)
     .attrs({
       type: "button",
       "data-slot": "composer-icon-btn",
@@ -118,7 +119,7 @@ export const ComposerSendButton = <Msg>(
     readonly testId?: string | undefined
   }
 ) =>
-  h.button
+  primitiveButton(h)
     .attrs({
       type: "submit",
       "data-slot": "composer-send-btn",
@@ -141,7 +142,7 @@ export const ComposerStopButton = <Msg>(
     readonly onClick: Msg
   }
 ) =>
-  h.button
+  primitiveButton(h)
     .attrs({
       type: "button",
       "data-slot": "composer-stop-btn",
@@ -177,7 +178,7 @@ export const ComposerFootChip = <Msg>(
     readonly onClick?: Msg | undefined
   }
 ) => {
-  let btn = h.button.attrs({
+  let btn = primitiveButton(h).attrs({
     type: options.type ?? "button",
     "data-slot": "composer-foot-chip",
     "data-active": options.active ? "true" : undefined,

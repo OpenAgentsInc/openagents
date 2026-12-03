@@ -8,6 +8,7 @@ import { Icon } from "../Icon.ts"
 import { Input } from "../Input.ts"
 import { Kbd } from "../Kbd.ts"
 import { Card } from "../Surface.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 /**
  * Pure monochrome `@effect/ui` component rendering:
@@ -360,7 +361,7 @@ export const McpElicitationCard = Html.component({
       .children(
         // Collapsible top banner row
         h.div.class("flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-subtle bg-surface-secondary").children(
-          h.button
+          primitiveButton(h)
             .attrs({
               type: "button",
               "aria-expanded": !model.collapsed ? "true" : "false",
@@ -540,7 +541,7 @@ export const McpElicitationCard = Html.component({
                               ...field.enumValues.map((opt, idx) => {
                                 const isSelected = selected === opt
                                 const optLabel = field.enumLabels?.[idx] ?? opt
-                                return h.button
+                                return primitiveButton(h)
                                   .key(`${field.name}_${opt}`)
                                   .attrs({
                                     type: "button",

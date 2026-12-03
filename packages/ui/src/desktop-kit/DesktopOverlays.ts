@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 import { DesktopButton } from "./DesktopPrimitives.ts"
+import { primitiveButton, primitiveInput } from "../primitives/ControlPrimitives.ts"
 
 /* ============================================================================
  * 1. Quick-Entry Floating Window (exact --dk-df-shadow-pop + Clay Send CTA)
@@ -31,7 +32,7 @@ export const DesktopQuickEntry = <Msg>(
         h.div.class("flex items-center gap-2").children(
           h.span.class("dk-working-mark"),
           h.span.class("text-xs font-semibold").children("Quick Entry"),
-          h.button
+          primitiveButton(h)
             .class("dk-badge dk-badge--accent dk-focus-ring cursor-pointer border-0")
             .attrs({
               type: "button",
@@ -45,7 +46,7 @@ export const DesktopQuickEntry = <Msg>(
         ),
         h.span.class("text-[11px] opacity-65").children("Tab switches mode")
       ),
-      h.input
+      primitiveInput(h)
         .class("dk-input-bare")
         .attrs({
           type: "text",
@@ -137,7 +138,7 @@ export const DesktopCommandPalette = <Msg>(
       .attrs({ style: "border-color: var(--dk-border-line-muted)" })
       .children(
         Icon(h, { name: "search", size: 15 }),
-        h.input
+        primitiveInput(h)
           .class("dk-input-bare text-sm")
           .attrs({
             type: "text",
@@ -175,7 +176,7 @@ export const DesktopCommandPalette = <Msg>(
               h.div.key(`pg-${group}`).class("dk-palette-group").children(group),
               ...groupItems.map((item) => {
                 const flatIdx = filtered.indexOf(item)
-                return h.button
+                return primitiveButton(h)
                   .key(`pi-${item.id}`)
                   .class("dk-palette-row dk-focus-ring")
                   .attrs({
@@ -283,7 +284,7 @@ export const DesktopFindBar = <Msg>(
   return h.div.class("flex flex-col gap-3").attrs({ "data-testid": "dk-findbar-wrap" }).children(
     h.div.class("dk-findbar").children(
       Icon(h, { name: "search", size: 14 }),
-      h.input
+      primitiveInput(h)
         .class("dk-input-bare min-w-[160px] flex-1 text-xs")
         .attrs({
           type: "text",
@@ -449,7 +450,7 @@ export const DesktopApprovalDock = <Msg>(
         h.div.class("flex flex-col gap-2").children(
           options.questionOptions.map((opt) => {
             const picked = options.pickedOptionId === opt.id
-            return h.button
+            return primitiveButton(h)
               .key(`qopt-${opt.id}`)
               .class("dk-question-option dk-focus-ring")
               .attrs({

@@ -34,12 +34,12 @@ import {
   DEFAULT_BARE_MODELS,
   EMPTY_BARE_CREDITS,
   parseBareWorkerEvent
-} from "./bare/schemas.ts"
+} from "./app/schemas.ts"
 import {
   defaultSidebarOpen,
   formatBareMessageMetricsText
-} from "./bare/helpers.ts"
-import { BareMsg } from "./bare/msg.ts"
+} from "./app/helpers.ts"
+import { BareMsg } from "./app/msg.ts"
 import {
   dispatchBareLiveAccountProfile,
   dispatchBareLiveCachedRepos,
@@ -73,7 +73,7 @@ import {
   RIGHT_PANE_DEFAULT_WIDTH_PX,
   scrollThreadToBottom,
   startNativeWindowDrag
-} from "./bare/bridge.ts"
+} from "./app/bridge.ts"
 import {
   ApplyBareUpdate,
   CheckBareUpdate,
@@ -92,7 +92,7 @@ import {
   StartBareOAuth,
   SubmitBarePrompt,
   VerifyBareMagicAuth
-} from "./bare/commands.ts"
+} from "./app/commands.ts"
 import {
   bareImageEventsSubscription,
   bareLocalModelSubscription,
@@ -105,12 +105,12 @@ import {
   makeBareConvexProjectWorkspaceLiveSubscription,
   makeBareConvexTeamDetailsLiveSubscription,
   makeBareJobPollSubscription
-} from "./bare/subscriptions.ts"
-import { authAndConversationHandlers } from "./bare/update/authAndConversationHandlers.ts"
-import { workerCreditsAndProviderHandlers } from "./bare/update/workerCreditsAndProviderHandlers.ts"
-import { voiceAndTeamsHandlers } from "./bare/update/voiceAndTeamsHandlers.ts"
-import { projectsSubagentsAndLocalModelHandlers } from "./bare/update/projectsSubagentsAndLocalModelHandlers.ts"
-import { renderBareAppView } from "./bare/views/mainShellView.ts"
+} from "./app/subscriptions.ts"
+import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
+import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
+import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
+import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
+import { renderBareAppView } from "./app/views/mainShellView.ts"
 
 export {
   ApplyBareUpdate,

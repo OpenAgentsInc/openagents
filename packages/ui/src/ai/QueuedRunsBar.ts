@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { QueuedTurnItem } from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../Icon.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 const COLLAPSED_VISIBLE_COUNT = 3
 
@@ -118,7 +119,7 @@ export const QueuedRunsBar = Html.component({
                           .class("oa-queued-editing-label")
                           .attrs({ "data-testid": "queued-editing-status" })
                           .children("Editing in the composer"),
-                        h.button
+                        primitiveButton(h)
                           .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
@@ -129,7 +130,7 @@ export const QueuedRunsBar = Html.component({
                           .children("Cancel")
                       )
                     : h.div.class("oa-queued-actions").children(
-                        h.button
+                        primitiveButton(h)
                           .class("oa-queued-action-btn oa-queued-action-btn--primary")
                           .attrs({
                             type: "button",
@@ -144,7 +145,7 @@ export const QueuedRunsBar = Html.component({
                             Icon(h, { name: "corner-down-left", size: 11 }),
                             h.span("Send now")
                           ),
-                        h.button
+                        primitiveButton(h)
                           .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
@@ -157,7 +158,7 @@ export const QueuedRunsBar = Html.component({
                             Icon(h, { name: "square-pen", size: 11 }),
                             h.span("Edit")
                           ),
-                        h.button
+                        primitiveButton(h)
                           .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
@@ -174,7 +175,7 @@ export const QueuedRunsBar = Html.component({
         ),
         canCollapse
           ? h.div.class("oa-queued-collapse-row").children(
-              h.button
+              primitiveButton(h)
                 .class("oa-queued-collapse-btn")
                 .attrs({
                   type: "button",

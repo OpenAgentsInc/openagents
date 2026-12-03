@@ -65,6 +65,7 @@ import {
   getCaretAnchorRect
 } from "./plugins/suggestions.ts"
 import { createTypedEmphasisPlugin } from "./plugins/typedEmphasis.ts"
+import { primitiveTextarea } from "../../../primitives/ControlPrimitives.ts"
 
 /**
  * Direct Headless ProseMirror `effect/ui` `Mount` (`oa-composer/ProseMirror`):
@@ -674,7 +675,7 @@ export const renderProseMirrorEditor = <Msg>(
         ),
       // Progressive-enhancement / SSR / TestHost stand-in textarea (hidden immediately via CSS
       // when `[data-pm-mounted="true"]` mounts, transferring any pre-mount keystrokes into PM)
-      h.textarea
+      primitiveTextarea(h)
         .key("composer-prosemirror-fallback")
         .class("oa-composer-textarea oa-composer-pm-fallback")
         .attrs({

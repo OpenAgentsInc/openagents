@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 import { DesktopActivityDots, DesktopButton, DesktopDiffIndicator } from "./DesktopPrimitives.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export type DesktopMode = "chat" | "cowork" | "code"
 
@@ -58,7 +59,7 @@ export const DesktopModeSegmented = <Msg>(
     })
     .children(
       MODE_META.map((item) =>
-        h.button
+        primitiveButton(h)
           .key(`mode-${item.id}`)
           .class("dk-focus-ring")
           .attrs({
@@ -122,7 +123,7 @@ export const DesktopFrame = <Msg>(
         "data-selected": options.activeThreadId === thread.id ? "true" : "false"
       })
       .children(
-        h.button
+        primitiveButton(h)
           .class("dk-df-row-main dk-focus-ring")
           .attrs({
             type: "button",
@@ -152,7 +153,7 @@ export const DesktopFrame = <Msg>(
               : null
           ),
         h.div.class("dk-df-row-controls").children(
-          h.button
+          primitiveButton(h)
             .class("dk-btn dk-btn--ghost dk-btn--xxs dk-focus-ring")
             .attrs({
               type: "button",
@@ -284,7 +285,7 @@ export const DesktopFrame = <Msg>(
                 // Primary New Chat row (exact nav-row geometry)
                 h.div.class("px-1.5 pb-1").children(
                   h.div.class("dk-df-row").children(
-                    h.button
+                    primitiveButton(h)
                       .class("dk-df-row-main dk-focus-ring")
                       .attrs({ type: "button", "data-testid": "dk-new-chat" })
                       .on("click", () => options.onNewChat())
@@ -307,7 +308,7 @@ export const DesktopFrame = <Msg>(
                       .class("dk-df-row")
                       .attrs({ "data-selected": options.activeProjectId === null ? "true" : "false" })
                       .children(
-                        h.button
+                        primitiveButton(h)
                           .class("dk-df-row-main dk-focus-ring")
                           .attrs({ type: "button", "data-testid": "dk-project-all" })
                           .on("click", () => options.onSelectProject(null))
@@ -326,7 +327,7 @@ export const DesktopFrame = <Msg>(
                           "data-selected": options.activeProjectId === proj.id ? "true" : "false"
                         })
                         .children(
-                          h.button
+                          primitiveButton(h)
                             .class("dk-df-row-main dk-focus-ring")
                             .attrs({ type: "button", "data-testid": `dk-project-${proj.id}` })
                             .on("click", () => options.onSelectProject(proj.id))
@@ -412,7 +413,7 @@ export const DesktopFrame = <Msg>(
               ),
               h.div.class("dk-starter-grid").children(
                 options.starters.map((starter) =>
-                  h.button
+                  primitiveButton(h)
                     .key(`starter-${starter.id}`)
                     .class("dk-starter-card dk-focus-ring")
                     .attrs({ type: "button", "data-testid": `dk-starter-${starter.id}` })

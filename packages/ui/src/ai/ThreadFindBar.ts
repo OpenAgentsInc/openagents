@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon } from "../Icon.ts"
+import { primitiveButton, primitiveInput } from "../primitives/ControlPrimitives.ts"
 
 export const ThreadFindBarProps = Schema.Struct({
   open: Schema.Boolean,
@@ -77,7 +78,7 @@ export const ThreadFindBar = Html.component({
       })
       .children(
         Icon(h, { name: "search", size: 13, className: "text-tertiary shrink-0 ml-0.5" }),
-        h.input
+        primitiveInput(h)
           .class("min-w-0 flex-1 h-7 bg-transparent border-0 px-1.5 text-xs text-primary placeholder:text-tertiary focus:outline-none")
           .attrs({
             type: "text",
@@ -105,7 +106,7 @@ export const ThreadFindBar = Html.component({
             "data-testid": "thread-find-count"
           })
           .children(countLabel),
-        h.button
+        primitiveButton(h)
           .class(
             [
               "inline-flex items-center justify-center h-6 px-1.5 rounded-md border font-mono text-[11px] cursor-pointer shrink-0 transition-colors",
@@ -123,7 +124,7 @@ export const ThreadFindBar = Html.component({
           })
           .on("click", ThreadFindBarMessage.ClickedCaseSensitive())
           .children("Aa"),
-        h.button
+        primitiveButton(h)
           .class("inline-flex items-center justify-center w-6 h-6 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary disabled:opacity-35 cursor-pointer shrink-0")
           .attrs({
             type: "button",
@@ -134,7 +135,7 @@ export const ThreadFindBar = Html.component({
           .prop("disabled", matchCount === 0)
           .on("click", ThreadFindBarMessage.ClickedPrev())
           .children(Icon(h, { name: "chevron-up", size: 13 })),
-        h.button
+        primitiveButton(h)
           .class("inline-flex items-center justify-center w-6 h-6 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary disabled:opacity-35 cursor-pointer shrink-0")
           .attrs({
             type: "button",
@@ -145,7 +146,7 @@ export const ThreadFindBar = Html.component({
           .prop("disabled", matchCount === 0)
           .on("click", ThreadFindBarMessage.ClickedNext())
           .children(Icon(h, { name: "chevron-down", size: 13 })),
-        h.button
+        primitiveButton(h)
           .class("inline-flex items-center justify-center w-6 h-6 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer shrink-0")
           .attrs({
             type: "button",
