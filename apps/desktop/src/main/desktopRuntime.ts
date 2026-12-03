@@ -16,6 +16,8 @@ import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
+import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 
 export interface DesktopRuntime {
   readonly logger: ReturnType<typeof getDesktopLogger>
@@ -27,11 +29,13 @@ export interface DesktopRuntime {
   readonly ergoLocal: ErgoLocalSupervisor
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
+  readonly claudeDelegate: ClaudeDelegateManager
   readonly coworkVmManager?: CoworkVmManager | undefined
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus
   subqStatus: SubqEndpointStatus
   fireworksStatus: FireworksEndpointStatus
+  claudeDelegateStatus: ClaudeDelegateStatus | null
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean

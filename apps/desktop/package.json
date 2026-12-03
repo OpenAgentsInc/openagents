@@ -25,6 +25,7 @@
     "preview": "electron-vite preview"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.335",
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",

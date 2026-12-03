@@ -257,6 +257,8 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       "!out/**/*.map",
       "resources/icons/**/*",
       // Strip unused cross-platform prebuilds and declaration/source-map bloat for fast ASAR header parse.
+      // Also never bundle the ~404 MB proprietary Claude Code CLI optional platform binaries (#14283).
+      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*{,/**/*}",
       ...DESKTOP_TARGETS.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
         (item) => `!**/node_modules/@lydell/node-pty-${item.os}-${item.cpu}{,/**/*}`
       ),

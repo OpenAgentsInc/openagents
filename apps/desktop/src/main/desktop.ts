@@ -62,6 +62,16 @@ import { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import { PsionicLocalModelManager } from "./psionic/index.ts"
 import { createCoworkVmOpenCodePlugin } from "./vm/coworkOpenCodePlugin.ts"
 import { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
+import {
+  createClaudeDelegatePlugin,
+  formatClaudeDelegateHandoffNote,
+  syncClaudeDelegateDynamicNamespace
+} from "./delegates/claudeDelegatePlugin.ts"
+import {
+  CLAUDE_DELEGATE_API_KEY_SECRET_NAME,
+  DEFAULT_CLAUDE_DELEGATE_CONFIG
+} from "./delegates/claudeDelegateTypes.ts"
 import {
   createLocalModelController,
   type LocalModelController,
@@ -312,6 +322,53 @@ function ensureRuntime(): DesktopRuntime {
 
   const coworkVmManager = new CoworkVmManager()
 
+  const claudeDelegate = new ClaudeDelegateManager({
+    appVersion: getDisplayAppVersion(),
+    getConfig: () => {
+      const p = getCurrentPrefs() as unknown as Record<string, unknown>
+      return {
+        ...DEFAULT_CLAUDE_DELEGATE_CONFIG,
+        enabled: p["claudeDelegateEnabled"] === true,
+        binaryPath: typeof p["claudeDelegateBinaryPath"] === "string" ? p["claudeDelegateBinaryPath"] : "",
+        authMode: p["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli",
+        model: typeof p["claudeDelegateModel"] === "string" ? p["claudeDelegateModel"] : "",
+        permissionMode:
+          p["claudeDelegatePermissionMode"] === "acceptEdits" ||
+          p["claudeDelegatePermissionMode"] === "plan"
+            ? p["claudeDelegatePermissionMode"]
+            : "default",
+        maxBudgetUsd:
+          typeof p["claudeDelegateMaxBudgetUsd"] === "number" &&
+          Number.isFinite(p["claudeDelegateMaxBudgetUsd"]) &&
+          p["claudeDelegateMaxBudgetUsd"] > 0
+            ? p["claudeDelegateMaxBudgetUsd"]
+            : DEFAULT_CLAUDE_DELEGATE_CONFIG.maxBudgetUsd,
+        worktreeByDefault: p["claudeDelegateWorktreeByDefault"] === true
+      }
+    },
+    getApiKey: () =>
+      store.getSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME, safeStorage) ?? null,
+    getDefaultCwd: () => rt?.activeCwd ?? persistedCwd.cwd,
+    getActiveConversationId: () => engineRef?.getActiveConversationId() ?? "",
+    getActiveSessionId: () => engineRef?.getActiveSessionId() ?? null,
+    nextTicket: () => engineRef?.nextExternalTicket() ?? Date.now(),
+    emitEvent: (ev) => {
+      engineRef?.emitExternalSubagentEvent(ev)
+    },
+    onRunCompleted: (outcome, req) => {
+      if (req.direct === true && engineRef) {
+        const convId = req.conversationId?.trim() || engineRef.getActiveConversationId()
+        engineRef.queueConversationContextNote(convId, formatClaudeDelegateHandoffNote(outcome, req))
+        void refreshGitStatusAndPush().catch(() => undefined)
+      }
+    },
+    log: (level, message) => {
+      if (level === "error") logger.error("claude-delegate", message)
+      else if (level === "warn") logger.warn("claude-delegate", message)
+      else logger.info("claude-delegate", message)
+    }
+  })
+
   const engine = new OpenAgentsEngine({
     cwd: persistedCwd.cwd,
     apiOrigin: authManager.apiOrigin,
@@ -321,8 +378,14 @@ function ensureRuntime(): DesktopRuntime {
     extraPlugins: [
       createCoworkVmOpenCodePlugin({
         resolveSessionVm: (sessionId) => coworkVmManager.getSessionVm(sessionId)
+      }),
+      createClaudeDelegatePlugin({
+        manager: claudeDelegate,
+        resolveCwd: () => rt?.activeCwd ?? persistedCwd.cwd,
+        managedByDynamicNamespace: true
       })
     ],
+    externalSubagentAdapters: [claudeDelegate],
     psionic: {
       ensureServerBaseUrl: async () => {
         await ergoLocal.dispose().catch(() => undefined)
@@ -496,6 +559,7 @@ function ensureRuntime(): DesktopRuntime {
     ergoLocal,
     localModels,
     engine,
+    claudeDelegate,
     coworkVmManager,
     prefs: initialPrefs,
     ergoStatus: makeDefaultErgoEndpointStatus(
@@ -512,6 +576,7 @@ function ensureRuntime(): DesktopRuntime {
       const resolved = resolveFireworksApiKey(store, safeStorage)
       return makeDefaultFireworksEndpointStatus(Boolean(resolved.apiKey), resolved.source)
     })(),
+    claudeDelegateStatus: null,
     authVerified: false,
     localOnlyMode: initialPrefs.localOnlyMode,
     authCheckInFlight: false,
@@ -527,6 +592,7 @@ function ensureRuntime(): DesktopRuntime {
   }
 
   engine.setModel(rt.prefs.selectedModel)
+  void syncClaudeDelegateDynamicNamespace(engine, claudeDelegate).catch(() => undefined)
   runtime = rt
   return rt
 }
@@ -1076,6 +1142,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
       rt.coworkVmManager?.disposeAll(),
+      rt.claudeDelegate.close(),
       rt.engine.close()
     ]).finally(() => {
       rt.store.close()
