@@ -2,6 +2,12 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Redeploy self-hosted `relay` and `room` GCP VM TLS listeners for `X25519MLKEM768` (`OpenAgentsInc/pqc#1`, 2026-12-03)
+
+- [ ] All 15 edge/web/auth/Convex/voice/docs/coax domains already negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`). On the two self-hosted GCP VM services still negotiating classical `X25519`:
+  - `relay.openagents.com` / `relay-coax.openagents.com`: redeploy `protocols/nostr/relay` rebuilt with the hardened `vendor/coax/coax/platform/tls-native.c` linked against OpenSSL 3.5+ / 4.x so `cxtls_server_load` serves `X25519MLKEM768`.
+  - `room.openagents.com` / `room-staging.openagents.com`: upgrade the host Caddy reverse proxy binary to Caddy >= 2.10 (built with Go 1.24+, where `X25519MLKEM768` is enabled by default), then add all four hosts to `OpenAgentsInc/pqc/hardening/prod-domains.txt`.
+
 ## Update `OpenAgentsInc/openagents.com` vendor pin for unified root workspace & `@openagentsinc/*` packages (#14277, 2026-12-02)
 
 - [ ] When bumping `vendor/openagents` in the private `OpenAgentsInc/openagents.com` shell past `#14277`, update its workspace and Dockerfile references:

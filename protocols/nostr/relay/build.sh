@@ -9,7 +9,7 @@
 # at -O1 with the reference verifier (chapter 35). --sanitize builds -O1.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
-root="$(cd "$here/../.." && pwd -P)"
+root="$(cd "$here/../../.." && pwd -P)"
 out="${1:-$here/bin/relay}"
 . "$root/vendor/coax/coax/platform/tls-env.sh"
 flags=(-std=c11 -O2 -g)
