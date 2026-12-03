@@ -52,7 +52,7 @@ and a pull request's status are not built yet; see
 | [nipc0.coax](../../coax/lib/nostr/nipc0.coax) | `nc0_snippet(e)`, `nc0_tags(t, out)` | A code snippet's tags, read and written |
 
 `nip34.coax` existed before this chapter. OpenAgents' project pages
-([project-fold.coax](../../apps/coax-site/project-fold.coax)) read
+([project-fold.coax](../../coax-libs/project/project-fold.coax)) read
 every repository, project, issue and status through it. This chapter adds
 listing markers to it and no code.
 
@@ -415,7 +415,7 @@ even though Dave's later status says closed.
 
 OpenAgents' project pages fold a project's events into tables (chapter
 98): one row per issue, with its status. That fold
-([project-fold.coax](../../apps/coax-site/project-fold.coax)) reads
+([project-fold.coax](../../coax-libs/project/project-fold.coax)) reads
 every status with `n34_status`, hangs it off the issue its root names, and
 takes the newest. It does not call `n34_resolve`. Instead its store keeps
 only events signed by the project's key, so every status it sees is the

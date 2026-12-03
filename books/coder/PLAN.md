@@ -26,7 +26,7 @@ product runtime (`coax-libs/agent/core/`, `coder/tui/`, `coax-libs/agent/`,
 
 ## OpenAgents and Coder
 
-[Episode 289](../../docs/transcripts/289.md) describes OpenAgents as one
+Episode 289 describes OpenAgents as one
 composable general agent: the same agent behind the web, terminal, desktop and
 mobile apps, routing each request to its knowledge base, Coder, the wallet,
 decks or plugins. The Super-agent design in [chapter 17](#iii-many-tasks)

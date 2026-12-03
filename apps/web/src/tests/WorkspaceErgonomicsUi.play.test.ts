@@ -41,6 +41,7 @@ import {
 } from "../client/queries/WorkspaceQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   ThreadActivityAnnouncer,
@@ -328,14 +329,18 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* TestClock.adjust("80 millis")
 
-      // Sidebar lifecycle filter, Transcript Fork button & Minimap exist
-      yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
+      // Sidebar lifecycle filter (extended UI), Transcript Fork button & Minimap exist
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
+      } else {
+        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+      }
       yield* play.expect(Locator.testId("message-fork-msg-2")).toExist()
       yield* play.expect(Locator.testId("timeline-minimap")).toExist()
       yield* play.expect(Locator.testId("thread-activity-announcer")).toExist()
 
       // Open Command Palette -> Find in Thread
-      yield* play.click(Locator.testId("sidebar-palette-btn"))
+      yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.click(Locator.testId("palette-item-find-in-thread"))
       yield* TestClock.adjust("20 millis")
@@ -346,16 +351,18 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
-      // Open Side Chat via Command Palette without leaving main thread
-      yield* play.click(Locator.testId("sidebar-palette-btn"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.click(Locator.testId("palette-item-open-side-chat"))
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("inspector-pane")).toExist()
-      yield* play.expect(Locator.testId("side-chat-pane")).toExist()
+      // Open Side Chat via Command Palette without leaving main thread (extended UI)
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.press("k", { meta: true })
+        yield* TestClock.adjust("20 millis")
+        yield* play.click(Locator.testId("palette-item-open-side-chat"))
+        yield* TestClock.adjust("50 millis")
+        yield* play.expect(Locator.testId("inspector-pane")).toExist()
+        yield* play.expect(Locator.testId("side-chat-pane")).toExist()
+      }
 
       // Toggle Zen Mode collapses sidebar & right panel
-      yield* play.click(Locator.testId("sidebar-palette-btn"))
+      yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.click(Locator.testId("palette-item-toggle-zen-mode"))
       yield* TestClock.adjust("20 millis")
@@ -387,12 +394,14 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("5100 millis")
       yield* play.expect(Locator.testId("thread-undo-toast")).toBeAbsent()
 
-      // /btw slash command opens Side Chat tab with prompt without leaving main thread
-      yield* play.type(Locator.testId("composer-input"), "/btw What does token parser line 42 check?")
-      yield* play.keydown(Locator.testId("composer-input"), "Enter")
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("inspector-pane")).toExist()
-      yield* play.expect(Locator.testId("side-chat-pane")).toExist()
+      // /btw slash command opens Side Chat tab when extended UI is enabled
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.type(Locator.testId("composer-input"), "/btw What does token parser line 42 check?")
+        yield* play.keydown(Locator.testId("composer-input"), "Enter")
+        yield* TestClock.adjust("50 millis")
+        yield* play.expect(Locator.testId("inspector-pane")).toExist()
+        yield* play.expect(Locator.testId("side-chat-pane")).toExist()
+      }
     }).pipe(Effect.provide(makeAppLayer()))
   )
 
@@ -403,8 +412,12 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
         route: AppRoute.SettingsKeybindings({})
       })
       yield* TestClock.adjust("80 millis")
-      yield* play.expect(Locator.testId("settings-keybindings-editor")).toExist()
-      yield* play.expect(Locator.testId("keybinding-row-workspace.focusNext")).toExist()
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.expect(Locator.testId("settings-keybindings-editor")).toExist()
+        yield* play.expect(Locator.testId("keybinding-row-workspace.focusNext")).toExist()
+      } else {
+        yield* play.expect(Locator.testId("settings-keybindings-editor")).toBeAbsent()
+      }
     }).pipe(Effect.provide(makeAppLayer("/settings/keybindings")))
   )
 

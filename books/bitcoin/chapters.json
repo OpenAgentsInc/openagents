@@ -24,7 +24,7 @@
       ],
       "adopted_by": [
         "apps/cli/main.coax",
-        "apps/coax-site/project-names.coax"
+        "coax-libs/project/project-names.coax"
       ]
     },
     {
@@ -549,7 +549,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/coax-site/nip/nip01-verify.coax",
+        "nostr/nip/nip01-verify.coax",
         "services/api/nip98.coax",
         "services/project/landing-nostr.coax"
       ]
@@ -639,7 +639,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/coax-site/project-names.coax",
+        "coax-libs/project/project-names.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },

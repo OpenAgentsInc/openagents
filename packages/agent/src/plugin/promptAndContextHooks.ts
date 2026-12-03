@@ -6,6 +6,7 @@ import {
 import {
   CALL_DYNAMIC_TOOL_NAME,
   GET_DYNAMIC_TOOLS_NAME,
+  PROGRAMMATIC_BATCH_TOOL_NAME,
   stripOpenCodeCodeModeSection,
   TIER1_STATIC_CORE_TOOLS
 } from "../dynamicTools.ts"
@@ -540,6 +541,7 @@ export const registerHarnessPromptAndContextHooks = (
                     name === CALL_DYNAMIC_TOOL_NAME ||
                     name === SEARCH_CONVERSATIONS_TOOL_NAME ||
                     name === WORKSPACE_MAP_TOOL_NAME ||
+                    name === PROGRAMMATIC_BATCH_TOOL_NAME ||
                     name === "execute" ||
                     name === "subagent" ||
                     name === "skill"

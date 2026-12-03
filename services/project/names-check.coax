@@ -3,7 +3,7 @@
 // captured relay transcript: coax_relay_names.coax holds nostr-tools' answers,
 // frozen when the TypeScript nip19.test.ts was removed.
 //   coax test services/project/names-check.coax --library
-#load "../../apps/coax-site/project-names.coax";
+#load "../../coax-libs/project/project-names.coax";
 #load "../../coax/lib/nostr/fixtures/coax_relay_names.coax";
 
 // The k-th tab-separated field of line, or "".

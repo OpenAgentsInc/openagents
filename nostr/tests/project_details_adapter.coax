@@ -1,5 +1,5 @@
 // Actual project details path over caller-owned production Tables storage.
-#load "../../apps/coax-site/project-fold.coax";
+#load "../../coax-libs/project/project-fold.coax";
 details_body :: (t:[]Tables, input:string, out:[]u8)->int #export_c #effects(all) {
   if !split_acceptance(t,input) {return -1;}
   return prose_field(t,out,0,cast(string)t[0].body[0..<t[0].body_n]);

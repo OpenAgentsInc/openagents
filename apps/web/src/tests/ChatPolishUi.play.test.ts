@@ -46,6 +46,7 @@ import {
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText,
@@ -236,7 +237,24 @@ const makePolishAppLayer = (opts?: {
     ),
     AuthStatusQuery.layerSsr,
     HealthQuery.layerSsr,
-    EnvironmentsQuery.layerSsr,
+    EnvironmentsQuery.toLayer(() =>
+      Effect.succeed({
+        environments: [
+          {
+            id: "env_code_default",
+            name: "OpenAgents Workspace",
+            image: "openagents/sandbox:latest",
+            description: "Code workspace with git repository",
+            repos: [{ slug: "OpenAgentsInc/openagents", ref: "main", dir: "openagents" }],
+            setupCommand: "",
+            isDefault: true,
+            builtIn: true,
+            updatedAtMs: 1_700_000_000_000
+          }
+        ],
+        cachedRepos: ["OpenAgentsInc/openagents"]
+      })
+    ),
     TeamsQuery.layerSsr,
     TeamDetailsQuery.layerSsr,
     ProjectsQuery.layerSsr,
@@ -320,30 +338,35 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       const sidebarNode = play.root.get(Locator.testId("workspace-sidebar"))
       expect(attrOf(sidebarNode, "class") ?? "").toContain("overflow-x-hidden")
 
-      // All 4 lifecycle shelf buttons exist with live counts BEFORE opening Archive
-      yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
-      yield* play.expect(Locator.testId("sidebar-filter-active-count")).toHaveText("1")
-      yield* play.expect(Locator.testId("sidebar-filter-snoozed-count")).toHaveText("1")
-      yield* play.expect(Locator.testId("sidebar-filter-settled-count")).toHaveText("1")
-      yield* play.expect(Locator.testId("sidebar-filter-archived-count")).toHaveText("2")
+      // Lifecycle shelf buttons exist only when extended Web workspace UI is enabled
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
+        yield* play.expect(Locator.testId("sidebar-filter-active-count")).toHaveText("1")
+        yield* play.expect(Locator.testId("sidebar-filter-snoozed-count")).toHaveText("1")
+        yield* play.expect(Locator.testId("sidebar-filter-settled-count")).toHaveText("1")
+        yield* play.expect(Locator.testId("sidebar-filter-archived-count")).toHaveText("2")
 
-      // Open Archive shelf -> both archived conversations appear
-      yield* play.click(Locator.testId("sidebar-filter-archived"))
-      yield* TestClock.adjust("30 millis")
-      yield* play.expect(Locator.testId("sidebar-archived-sess_archived_1")).toExist()
-      yield* play.expect(Locator.testId("sidebar-archived-sess_archived_2")).toExist()
+        // Open Archive shelf -> both archived conversations appear
+        yield* play.click(Locator.testId("sidebar-filter-archived"))
+        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("sidebar-archived-sess_archived_1")).toExist()
+        yield* play.expect(Locator.testId("sidebar-archived-sess_archived_2")).toExist()
 
-      // Selecting an archived thread opens Read-Only Archive mode with Restore banner and hides Composer
-      yield* play.click(Locator.testId("sidebar-archived-sess_archived_1-hit"))
-      yield* TestClock.adjust("30 millis")
-      yield* play.expect(Locator.testId("archived-thread-banner")).toExist()
-      yield* play.expect(Locator.testId("archived-thread-restore-btn")).toExist()
-      yield* play.expect(Locator.testId("composer-input")).toBeAbsent()
+        // Selecting an archived thread opens Read-Only Archive mode with Restore banner and hides Composer
+        yield* play.click(Locator.testId("sidebar-archived-sess_archived_1-hit"))
+        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("archived-thread-banner")).toExist()
+        yield* play.expect(Locator.testId("archived-thread-restore-btn")).toExist()
+        yield* play.expect(Locator.testId("composer-input")).toBeAbsent()
 
-      // Clicking Archive shelf again collapses cleanly back to Active threads
-      yield* play.click(Locator.testId("sidebar-filter-archived"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
+        // Clicking Archive shelf again collapses cleanly back to Active threads
+        yield* play.click(Locator.testId("sidebar-filter-archived"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
+      } else {
+        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
+      }
     }).pipe(Effect.provide(makePolishAppLayer()))
   )
 
@@ -505,13 +528,17 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
-      // Header icon button toggles details card off and back on
-      yield* play.click(Locator.testId("toggle-thread-details-btn"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
-      yield* play.click(Locator.testId("toggle-thread-details-btn"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toExist()
+      // Header icon button toggles details card off and back on when extended UI is enabled
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.click(Locator.testId("toggle-thread-details-btn"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
+        yield* play.click(Locator.testId("toggle-thread-details-btn"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("thread-details-card")).toExist()
+      } else {
+        yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
+      }
 
       // Clicking Commit, push & PR opens Right Panel -> automatically hides ThreadDetailsCard
       yield* play.click(Locator.testId("thread-details-commit-pr-btn"))
@@ -520,9 +547,11 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
 
       // Closing Right Panel restores ThreadDetailsCard; entering Zen mode hides it
-      yield* play.click(Locator.testId("toggle-inspector-btn"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toExist()
+      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+        yield* play.click(Locator.testId("toggle-inspector-btn"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("thread-details-card")).toExist()
+      }
 
       yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
@@ -531,7 +560,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       // Command Palette includes keyboard hint footer
       yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.click(Locator.testId("sidebar-palette-btn"))
+      yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("command-palette-footer")).toExist()
       const footerText = textOf(play.root.get(Locator.testId("command-palette-footer")))

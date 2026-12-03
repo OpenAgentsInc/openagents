@@ -31,13 +31,13 @@ complete bounded capture.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [project-fold.coax](../../apps/coax-site/project-fold.coax) | `store_event(s, j, pubkey)` | Keeps one event of the project key, of a kind the fold reads, once |
-| [project-fold.coax](../../apps/coax-site/project-fold.coax) | `fold(s, f, slug)` | Finds the project, order, repository and issues, and hangs statuses and comments off their issues |
-| [project-fold.coax](../../apps/coax-site/project-fold.coax) | `fold_one(s, f, r)` | One issue's fields, status, worker, commit, notes, plan and log lines |
-| [project-fold.coax](../../apps/coax-site/project-fold.coax) | `write_tables(s, f, t)` | The page's `WORK_ITEMS`, `WORK_LOG`, `WORK_PLANS`, `WORK_PLAN_INFO` and `WORK_DETAILS` tables |
-| [project-fold.coax](../../apps/coax-site/project-fold.coax) | `frame_head`, `read_frame` | A relay frame's envelope, and an `EVENT` frame read into the store |
+| [project-fold.coax](../../coax-libs/project/project-fold.coax) | `store_event(s, j, pubkey)` | Keeps one event of the project key, of a kind the fold reads, once |
+| [project-fold.coax](../../coax-libs/project/project-fold.coax) | `fold(s, f, slug)` | Finds the project, order, repository and issues, and hangs statuses and comments off their issues |
+| [project-fold.coax](../../coax-libs/project/project-fold.coax) | `fold_one(s, f, r)` | One issue's fields, status, worker, commit, notes, plan and log lines |
+| [project-fold.coax](../../coax-libs/project/project-fold.coax) | `write_tables(s, f, t)` | The page's `WORK_ITEMS`, `WORK_LOG`, `WORK_PLANS`, `WORK_PLAN_INFO` and `WORK_DETAILS` tables |
+| [project-fold.coax](../../coax-libs/project/project-fold.coax) | `frame_head`, `read_frame` | A relay frame's envelope, and an `EVENT` frame read into the store |
 | [landing-fold.coax](../../services/project/landing-fold.coax) | `lf_feed` | The homepage's gate: an event enters the store only with its verification bit, and any refusal fails the capture |
-| [project-live.coax](../../apps/coax-site/project-live.coax) | `live_prepare` | A project page's catch-up: a complete candidate replaces the shown tables, an incomplete one doesn't |
+| [project-live.coax](../../coax-libs/project/project-live.coax) | `live_prepare` | A project page's catch-up: a complete candidate replaces the shown tables, an incomplete one doesn't |
 | [event.coax](../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Chapter 21's event check: the id recomputed and the BIP-340 signature verified |
 
 All of this existed before the chapter. The fold reads every tag through
@@ -91,7 +91,7 @@ key never reaches the fold, even when its signature is valid.
 `fold` makes one pass for the project and order, one for the repository,
 one for the issues and one for what hangs off them:
 
-<!-- source: apps/coax-site/project-fold.coax fold -->
+<!-- source: coax-libs/project/project-fold.coax fold -->
 ```jai
 fold :: (s: [] Store, f: [] Fold, slug: string) {
   f[0].n = 0; f[0].log_n = 0; f[0].notes_n = 0; f[0].project = -1; f[0].repo = -1; f[0].order = -1; f[0].items_n = 0;
@@ -297,7 +297,7 @@ replaces the shown ones. Any refusal, timeout, page budget or missing known
 issue calls `live_incomplete` instead, which goes offline and leaves the
 last display alone:
 
-<!-- source: apps/coax-site/project-live.coax prepare -->
+<!-- source: coax-libs/project/project-live.coax prepare -->
 ```jai
 live_prepare :: (l: [] Live) {
   l[0].dirty = false;

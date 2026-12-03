@@ -7,7 +7,7 @@
 #import "Basic";
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/fs.coax";
-#load "../../apps/coax-site/project-fold.coax";
+#load "../../coax-libs/project/project-fold.coax";
 
 FD_INPUT :: 33554432;
 

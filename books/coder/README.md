@@ -6,7 +6,7 @@ learning from every coding agent we can read.
 Coder takes one repository task from start to finish: it reads the code, runs
 commands, edits, tests and opens the pull request. It is one kind of Worker
 inside OpenAgents, the general agent that people reach from the web, the
-terminal, the desktop and mobile apps ([Episode 289](../../docs/transcripts/289.md)).
+terminal, the desktop and mobile apps (Episode 289).
 OpenAgents speaks as "we", owns identity, the wallet, the knowledge base,
 plugins and routing, and writes every reply in shared channels. Coder speaks
 as "I" and is opinionated about code. The [plan](PLAN.md#openagents-and-coder)

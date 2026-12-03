@@ -199,7 +199,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/coax-site/project-names.coax",
+        "coax-libs/project/project-names.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },
@@ -226,7 +226,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/coax-site/project-fold.coax",
+        "coax-libs/project/project-fold.coax",
         "psionic/lib/model-io/reader.coax",
         "psionic/lib/pylon/selfcheck.coax"
       ]
@@ -1049,7 +1049,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/coax-site/project-fold.coax"
+        "coax-libs/project/project-fold.coax"
       ]
     },
     {
@@ -2081,8 +2081,8 @@
         21
       ],
       "source": [
-        "apps/coax-site/project-fold.coax",
-        "apps/coax-site/project-live.coax",
+        "coax-libs/project/project-fold.coax",
+        "coax-libs/project/project-live.coax",
         "services/project/landing-fold.coax",
         "nostr/examples/projects.coax",
         "nostr/examples/checks/projects.coax"
@@ -2108,7 +2108,7 @@
       ],
       "source": [
         "coax/lib/nostr/account_rules.coax",
-        "apps/coax-site/nip/nip01-verify.coax",
+        "nostr/nip/nip01-verify.coax",
         "coax/lib/nostr/nip06.coax",
         "coax/lib/nostr/nip98_sign.coax",
         "services/api/agent-policy.coax",
