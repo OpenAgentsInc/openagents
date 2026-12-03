@@ -27,9 +27,6 @@ books/coax/check-structure.py
 books/coax/examples/ch20_interop/run.sh
 books/coax/examples/ch24_workflow/run.sh
 coax/check-proto-cap.sh
-coax/lib/agent/claude/smoke.sh
-coax/lib/agent/codex/fixtures/fixture.py
-coax/lib/agent/codex/fixtures/record.py
 coax/lib/gateway/fixtures/gen.py
 coax/lib/gateway/live.sh
 coax/lib/gateway/smoke.sh

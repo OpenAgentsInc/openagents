@@ -46,7 +46,7 @@ records are described and not built; see [What is not built](#what-is-not-built)
 | [coax/lib/nostr/eval/report.coax](../../coax/lib/nostr/eval/report.coax) | `eval_report` (what a reader may show of a report) and `eval_admit` (an eval-admission record against the reports read), `#authority` |
 | [coax/lib/nostr/opt/plan.coax](../../coax/lib/nostr/opt/plan.coax) | `opt_partition`, `opt_plan` and `opt_trial`: an EVAL partition, a study's data plan, a trial's phase, `#authority` |
 | [coax/lib/nostr/ctrl/fingerprint.coax](../../coax/lib/nostr/ctrl/fingerprint.coax) | `ctrl_fingerprint`, reused for the decision-call record's state and question digests (chapter 76) |
-| [coax/lib/agent/claude/fields.coax](../../coax/lib/agent/claude/fields.coax) | The JSON field reader all three files use, over [json.coax](../../coax/lib/nostr/json.coax) |
+| [coax/lib/claude/fields.coax](../../coax/lib/claude/fields.coax) | The JSON field reader all three files use, over [json.coax](../../coax/lib/nostr/json.coax) |
 | [coax/tests/nostr/dec_eval_vectors.py](../../coax/tests/nostr/dec_eval_vectors.py) | The Python generator of the bodies, reports, admissions and digests |
 | [coax/tests/nostr/data/decisions/](../../coax/tests/nostr/data/decisions/) | The retired Rust crate's own decision fixtures, kept as an independent check |
 | [nostr/examples/decisions-evals.coax](../../nostr/examples/decisions-evals.coax) | The worked example |

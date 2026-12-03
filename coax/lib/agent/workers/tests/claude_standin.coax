@@ -32,7 +32,7 @@
 #load "../../../sys/proc.coax";
 #load "../../../sys/args.coax";
 #load "../../../json/json.coax";
-#load "../../claude/messages.coax";
+#load "../../../claude/messages.coax";
 
 cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);

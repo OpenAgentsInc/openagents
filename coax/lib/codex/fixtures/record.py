@@ -2,7 +2,9 @@
 """Records a `codex app-server` session for fixture.py: '>> ' lines sent,
 '<< ' lines received. The script (JSON) names the thread params, the turns
 and the approval answers. Uses the CLI's own login (no API key) and no browser.
-    CODEX=/path/to/codex python3 record.py CWD OUT.log SCRIPT.json"""
+    CODEX=/path/to/codex python3 record.py CWD OUT.log SCRIPT.json
+Firm reason: 3 (runs upstream codex app-server reference CLI to record interop session fixtures)
+"""
 import glob, json, os, shutil, subprocess, sys, time, select
 codex = os.environ.get("CODEX") or shutil.which("codex") or sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/codex")))[-1]
 env = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "CODEX_API_KEY")}

@@ -22,7 +22,7 @@
 // the environment. Nothing in a GwEvent is the key or the prompt.
 
 #load "transport.coax";
-#load "../agent/claude/fields.coax";
+#load "../claude/fields.coax";
 
 #load "types.coax";
 #load "completion.coax";

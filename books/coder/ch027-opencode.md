@@ -175,7 +175,7 @@ skills and automatic compaction are all turned off.
   A slow terminal or phone never slows the agent or other clients.
 - **Deny when nobody can answer.** An unattended request that would ask is
   denied, as Coder's clients already decline unanswered approvals
-  ([PARITY.md](../../coax/lib/agent/codex/PARITY.md)).
+  ([PARITY.md](../../coax/lib/codex/PARITY.md)).
 - **A text-only reply when an allowance runs out**. Coder sets no step limit of its own
   (`coax/lib/microcoder/loop.coax`), but a person can set one, and at the
   limit Coder reports what it did and what remains.
@@ -195,7 +195,7 @@ skills and automatic compaction are all turned off.
   tools and offers its own, so the history is uniform. Coder drives Claude
   Code and Codex with their own tools, because people choose those engines
   for how they work, and answers their approval requests with chapter 5's
-  policy. Coder's in-process MCP tools (`coax/lib/agent/claude/mcp.coax`)
+  policy. Coder's in-process MCP tools (`coax/lib/claude/mcp.coax`)
   add to Claude Code's tools rather than replace them. Which choice gives
   better results is a question for chapter 13's held-out set, not a matter
   of taste.

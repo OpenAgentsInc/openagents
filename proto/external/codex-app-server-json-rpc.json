@@ -1,11 +1,11 @@
 {
  "profile": "external-codex-app-server-json-rpc",
- "about": "The Codex app-server's JSON-RPC: the lines `codex app-server` writes on stdout (answers, notifications and its own requests). coax/lib/agent/codex/ is the only folder that parses them; what comes out is our own CxEvent and the client's state (thread, turn, user agent, the answer owed to an approval). Each fixture names one recorded session, the requests the recorder had sent (`sent`: before which line, by method), the host's answers to approvals (`approve`), and the values the client must give: how many events of each kind, which requests were answered, the ids kept, and the approval answers it wrote. Checked by coax/lib/agent/codex/codex-external-profile.coax.",
+ "about": "The Codex app-server's JSON-RPC: the lines `codex app-server` writes on stdout (answers, notifications and its own requests). coax/lib/codex/ is the only folder that parses them; what comes out is our own CxEvent and the client's state (thread, turn, user agent, the answer owed to an approval). Each fixture names one recorded session, the requests the recorder had sent (`sent`: before which line, by method), the host's answers to approvals (`approve`), and the values the client must give: how many events of each kind, which requests were answered, the ids kept, and the approval answers it wrote. Checked by coax/lib/codex/codex-external-profile.coax.",
  "fixtures": [
   {
    "name": "full access: the model list, a thread, two turns",
-   "source": "codex-cli 0.163.0 (`codex app-server`, JSON-RPC on stdio) on a ChatGPT login, recorded with coax/lib/agent/codex/fixtures/record.py and kept at coax/lib/agent/codex/fixtures/session.jsonl, session 0 (lines 1 to 150). These are the server's stdout lines. Scrubbed by fixtures/fixture.py: the scratch folder is /tmp/demo, the home folder /Users/me, account ids dropped; MCP startup, hook, moderation, read-state and warning notifications are left out and each message stream is cut to its first 40 deltas. The initialize answer keeps two members and the model list six a model, written again as compact JSON; every other line is as the server wrote it. The recorder's own lines were not kept, so `sent` places each request just before the line that answers it.",
-   "file": "coax/lib/agent/codex/fixtures/session.jsonl",
+   "source": "codex-cli 0.163.0 (`codex app-server`, JSON-RPC on stdio) on a ChatGPT login, recorded with coax/lib/codex/fixtures/record.py and kept at coax/lib/codex/fixtures/session.jsonl, session 0 (lines 1 to 150). These are the server's stdout lines. Scrubbed by fixtures/fixture.py: the scratch folder is /tmp/demo, the home folder /Users/me, account ids dropped; MCP startup, hook, moderation, read-state and warning notifications are left out and each message stream is cut to its first 40 deltas. The initialize answer keeps two members and the model list six a model, written again as compact JSON; every other line is as the server wrote it. The recorder's own lines were not kept, so `sent` places each request just before the line that answers it.",
+   "file": "coax/lib/codex/fixtures/session.jsonl",
    "session": 0,
    "sent": [
     {
@@ -59,8 +59,8 @@
   },
   {
    "name": "supervised: a patch approval accepted, a command declined, the third turn interrupted",
-   "source": "codex-cli 0.163.0 (`codex app-server`, JSON-RPC on stdio) on a ChatGPT login, recorded with coax/lib/agent/codex/fixtures/record.py and kept at coax/lib/agent/codex/fixtures/session.jsonl, session 1 (after the blank line, 162 lines). These are the server's stdout lines. Scrubbed by fixtures/fixture.py: the scratch folder is /tmp/demo, the home folder /Users/me, account ids dropped; MCP startup, hook, moderation, read-state and warning notifications are left out and each message stream is cut to its first 40 deltas. The initialize answer keeps two members and the model list six a model, written again as compact JSON; every other line is as the server wrote it. The recorder's own lines were not kept, so `sent` places each request just before the line that answers it.",
-   "file": "coax/lib/agent/codex/fixtures/session.jsonl",
+   "source": "codex-cli 0.163.0 (`codex app-server`, JSON-RPC on stdio) on a ChatGPT login, recorded with coax/lib/codex/fixtures/record.py and kept at coax/lib/codex/fixtures/session.jsonl, session 1 (after the blank line, 162 lines). These are the server's stdout lines. Scrubbed by fixtures/fixture.py: the scratch folder is /tmp/demo, the home folder /Users/me, account ids dropped; MCP startup, hook, moderation, read-state and warning notifications are left out and each message stream is cut to its first 40 deltas. The initialize answer keeps two members and the model list six a model, written again as compact JSON; every other line is as the server wrote it. The recorder's own lines were not kept, so `sent` places each request just before the line that answers it.",
+   "file": "coax/lib/codex/fixtures/session.jsonl",
    "session": 1,
    "sent": [
     {

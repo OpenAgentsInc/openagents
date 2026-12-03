@@ -7,8 +7,8 @@
 // The model sees a tool as mcp__<server>__<tool> (cl_put_tool_name).
 
 #load "options.coax";
-#load "../../mcp/version.coax";
-#load "../../mcp/jsonrpc.coax";
+#load "../mcp/version.coax";
+#load "../mcp/jsonrpc.coax";
 
 CL_MCP_PROTOCOL_VERSION :: MCP_LATEST_WITH_INITIALIZE;
 CL_MCP_VERSIONS :: [6] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05, "2024-10-07"];

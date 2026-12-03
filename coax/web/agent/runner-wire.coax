@@ -16,7 +16,7 @@
 // through its own (\n, other control bytes as \u00XX). Raw members (a turn, a history, call
 // arguments, a reply's body, an engine's answer and error) are JSON carried as it came.
 // Writers return the length written into out, or -1 when it does not fit.
-#load "../../lib/agent/claude/control.coax";
+#load "../../lib/claude/control.coax";
 
 // ---- numbers
 

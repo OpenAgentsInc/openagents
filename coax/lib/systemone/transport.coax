@@ -9,7 +9,7 @@
 // header.
 
 #load "answers.coax";
-#load "../agent/claude/transport.coax";
+#load "../claude/transport.coax";
 #load "call-policy.coax";
 
 SoClient :: struct {

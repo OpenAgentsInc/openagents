@@ -1,7 +1,7 @@
 // One bounded native SDK catalog read. A continuation never authorizes a
 // prefix catalog; the existing model parser owns each page's model fields.
 // coax/bin/coax test coax/lib/agent/engine/codex-model-pages.coax --library
-#load "../claude/fields.coax";
+#load "../../claude/fields.coax";
 #load "../../json/shape.coax";
 #load "catalog.coax";
 #authority;

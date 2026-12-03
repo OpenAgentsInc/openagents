@@ -15,8 +15,8 @@
 //   member of an object. A path whose parent is absent or null passes; the
 //   parent's own item decides whether that is allowed.
 
-#load "../../nostr/json.coax";
-#load "../../nostr/json-f64.coax";
+#load "../encoding/json.coax";
+#load "../encoding/json-f64.coax";
 
 CL_LINE_MAX :: 1048576;    // one stream-json line buffer
 CL_DOC_MAX  :: 33554432;   // parser limit for kept documents (e.g. saved chats up to 32 MiB)

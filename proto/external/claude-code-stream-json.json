@@ -1,6 +1,6 @@
 {
  "profile": "external-claude-code-stream-json",
- "about": "Claude Code's stream-json: the lines `claude --output-format stream-json` prints. coax/lib/agent/claude/ is the only folder that parses them; what comes out is our own ClMessage, ClInit, ClAssistant, ClResult and ClModelUsage. The fixture names a recorded turn and the values those records must hold for it. Checked by coax/lib/agent/claude/claude-external-profile.coax. Not here: the control frames (control_request, control_response, control_cancel_request). The recording has none, and the ones in tests.coax are written by hand, so ClControlRequest has no fixture of real bytes yet.",
+ "about": "Claude Code's stream-json: the lines `claude --output-format stream-json` prints. coax/lib/claude/ is the only folder that parses them; what comes out is our own ClMessage, ClInit, ClAssistant, ClResult and ClModelUsage. The fixture names a recorded turn and the values those records must hold for it. Checked by coax/lib/claude/claude-external-profile.coax. Not here: the control frames (control_request, control_response, control_cancel_request). The recording has none, and the ones in tests.coax are written by hand, so ClControlRequest has no fixture of real bytes yet.",
  "fixtures": [
   {
    "name": "claude-tools.jsonl",

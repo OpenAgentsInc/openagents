@@ -15,14 +15,14 @@ replies.
 
 ## The client
 
-[coax/lib/agent/claude/](../../coax/lib/agent/claude/) speaks the `claude`
+[coax/lib/claude/](../../coax/lib/claude/) speaks the `claude`
 CLI's stream-json protocol, not the npm package: one JSON object a line
 each way, typed stream messages, and the control protocol in both
 directions (initialize, permission requests, interrupts). The query is a
 state machine over lines that the caller feeds, with no callbacks
-([query.coax](../../coax/lib/agent/claude/query.coax)). The child process
+([query.coax](../../coax/lib/claude/query.coax)). The child process
 runs through `coax/platform/process-native.c`.
-[PARITY.md](../../coax/lib/agent/claude/PARITY.md) lists each feature of
+[PARITY.md](../../coax/lib/claude/PARITY.md) lists each feature of
 the official SDK and where it is, or isn't, in Coax.
 
 ## In Coder
@@ -118,9 +118,9 @@ sends Coder only the requests its own rules don't settle.
 ## Checks
 
 ```sh
-coax test coax/lib/agent/claude/tests.coax --library         # 63 checks: frames, messages, the control protocol
-coax test coax/lib/agent/claude/query_tests.coax --library   # 40 checks: the query state machine
-coax/lib/agent/claude/smoke.sh                     # one live query
+coax test coax/lib/claude/tests.coax --library         # 63 checks: frames, messages, the control protocol
+coax test coax/lib/claude/query_tests.coax --library   # 40 checks: the query state machine
+coax/lib/claude/smoke.sh                     # one live query
 python3 coder/tui/smoke.py --live                  # two turns in the terminal UI; the second needs the first
 ```
 
@@ -149,5 +149,5 @@ instead of opening a sign-in page.
 
 ## Sources
 
-- `coax/lib/agent/claude/` and its [PARITY.md](../../coax/lib/agent/claude/PARITY.md).
+- `coax/lib/claude/` and its [PARITY.md](../../coax/lib/claude/PARITY.md).
 - `coder/tui/coder.coax` (the claude engine) and `coder/tui/session.coax`.

@@ -10,7 +10,7 @@
 //   coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/local-inventory-v1.json
 //   coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/dictation-v1.json
 #import "Basic";
-#load "inventory-wire.coax";
+#load "../encoding/inventory-wire.coax";
 #load "dictation-wire.coax";
 #load "../proto/importer.coax";
 #load "../proto/golden-keys.coax";

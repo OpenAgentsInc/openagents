@@ -16,7 +16,7 @@
 // Checks: coax test coax/lib/systemone/answers.coax --library (no main of its own).
 
 #load "request.coax";
-#load "../agent/claude/fields.coax";
+#load "../claude/fields.coax";
 
 SO_SUM_SLACK :: 0.001;
 

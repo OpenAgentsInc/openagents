@@ -17,9 +17,9 @@
 //
 // Moved from coder/tui/coder.coax and session.coax without a change in behaviour.
 
-#load "../claude/fields.coax";
+#load "../../claude/fields.coax";
 #load "log.coax";                      // the session log's reader
-#load "../claude/transport.coax";       // cl_getenv
+#load "../../claude/transport.coax";       // cl_getenv
 #load "../../sys/fs.coax";
 #load "../../tui/tui.coax";              // tui_fit: each carried text is cut at a display width
 

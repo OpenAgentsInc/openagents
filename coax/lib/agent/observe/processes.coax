@@ -3,7 +3,7 @@
 // credentials or transcripts; a running process is not a grant to use it.
 #load "../../sys/fs.coax";
 #load "../../json/json.coax";
-#load "../../local/inventory-wire.coax";
+#load "../../encoding/inventory-wire.coax";
 
 LA_MAX :: 128;
 LaAgent :: struct { pid: int; parent: int; engine: int; }

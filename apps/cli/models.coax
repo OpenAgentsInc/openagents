@@ -1,7 +1,7 @@
 // Shared local model inventory and explicit migration/verification. No inference,
 // microphone, download or provider connection is started by these commands.
 #load "model-identity.coax";
-#load "../../coax/lib/local/inventory-wire.coax";
+#load "../../coax/lib/encoding/inventory-wire.coax";
 
 models_usage :: () {
   print("%\n", "Local models (shared by every OpenAgents app):");

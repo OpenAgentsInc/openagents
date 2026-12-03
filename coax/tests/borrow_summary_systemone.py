@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 FIXTURE=ROOT/'tests/borrow-summary-return/systemone.coax'
 DRIVER=FIXTURE.with_name('systemone-native.c')
 COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'bin/coax')).resolve()
-SOURCES=(FIXTURE,DRIVER,Path(__file__),ROOT/'lib/systemone/transport.coax',ROOT/'lib/nostr/json.coax',ROOT/'lib/agent/claude/transport.coax')
+SOURCES=(FIXTURE,DRIVER,Path(__file__),ROOT/'lib/systemone/transport.coax',ROOT/'lib/nostr/json.coax',ROOT/'lib/claude/transport.coax')
 def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 class SystemOneReturnedBuffers(unittest.TestCase):

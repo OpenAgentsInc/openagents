@@ -147,7 +147,7 @@ and cost per run. This chapter did not rerun these numbers.
   [`coax/lib/mcp/`](../../coax/lib/mcp/README.md) and
   `coder/tui/mcp.coax`
   and serves in-process MCP tools to Claude Code in
-  [`coax/lib/agent/claude/mcp.coax`](../../coax/lib/agent/claude/mcp.coax).
+  [`coax/lib/claude/mcp.coax`](../../coax/lib/claude/mcp.coax).
   Goose shows the rest of the shape: one typed config per transport, built-in
   servers that use the same protocol as third-party ones, and a short list of
   in-process extensions for what needs the agent's own state.
@@ -163,7 +163,7 @@ and cost per run. This chapter did not rerun these numbers.
   instructions, parameters, a response schema and checks.
 - **Recorded protocol sessions as tests.** Goose's MCP replays match how Coder
   tests its Codex driver against recorded sessions
-  ([`coax/lib/agent/codex/fixtures`](../../coax/lib/agent/codex/fixtures/)).
+  ([`coax/lib/codex/fixtures`](../../coax/lib/codex/fixtures/)).
   Coder records MCP servers the same way for chapter 16's live transports.
 - **Two test tiers for models.** A small per-change smoke test on every
   available provider, and a broader sweep on a schedule that never blocks a
@@ -237,7 +237,7 @@ and cost per run. This chapter did not rerun these numbers.
 - [`evals/harbor/README.md`](https://github.com/block/goose/blob/0909288ed4a2053b10540bfcf6dbee3b0de66126/evals/harbor/README.md)
 - Coder: [`coax/lib/mcp/`](../../coax/lib/mcp/README.md),
   `coder/tui/mcp.coax`,
-  [`coax/lib/agent/claude/mcp.coax`](../../coax/lib/agent/claude/mcp.coax),
+  [`coax/lib/claude/mcp.coax`](../../coax/lib/claude/mcp.coax),
   [`coax/lib/microcoder/state.coax`](../../coax/lib/microcoder/state.coax).
 - [Chapter plan](PLAN.md), Part VII; the shape follows the
   [DeepSeek Harness notes](../../psionic/docs/harness.md).

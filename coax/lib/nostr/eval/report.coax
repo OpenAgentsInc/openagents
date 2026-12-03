@@ -28,7 +28,7 @@
 // metric definitions and aggregation, the required measurement profiles,
 // optimization reports, redaction, and the extension evaluation profile.
 //   coax/bin/coax test coax/lib/nostr/eval/report.coax --library
-#load "../../agent/claude/fields.coax";
+#load "../../claude/fields.coax";
 #load "../../../tests/nostr/text_swap.coax";
 #authority;
 

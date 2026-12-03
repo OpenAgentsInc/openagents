@@ -168,7 +168,7 @@ pull request starts an evaluation of that many instances
 - **The fast and slow split, enforced by the trigger.** Checks that run on
   every change use scripted models and recorded fixtures, as Microcoder's
   `McScript` does in [loop.coax](../../coax/lib/microcoder/loop.coax) and the
-  Codex driver's recorded sessions do in [`coax/lib/agent/codex/`](../../coax/lib/agent/codex/tests.coax).
+  Codex driver's recorded sessions do in [`coax/lib/codex/`](../../coax/lib/codex/tests.coax).
   Runs against real models are measurements: they run when asked and report
   numbers, and never block an unrelated change. Coder keeps them in
   `coder bench SUITE` ([chapter 23](ch023-openagents-coder.md)).
@@ -258,7 +258,7 @@ Benchmarks at `542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2`:
 
 Coder: [`coax/lib/microcoder/loop.coax`](../../coax/lib/microcoder/loop.coax),
 [`tools.coax`](../../coax/lib/microcoder/tools.coax),
-[`coax/lib/agent/codex/tests.coax`](../../coax/lib/agent/codex/tests.coax),
+[`coax/lib/codex/tests.coax`](../../coax/lib/codex/tests.coax),
 [docs/coder/microcoder.md](../../docs/coder/microcoder.md).
 [Chapter plan](PLAN.md), Part VII; the shape follows the
 [DeepSeek Harness notes](../../psionic/docs/harness.md).

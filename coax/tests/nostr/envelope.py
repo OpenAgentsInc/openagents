@@ -122,7 +122,7 @@ class Envelope(unittest.TestCase):
   c=original.index('#test "numbers as f64:');d=original.index('#test "bounded starts',c)
   frozen=original[a:b]+original[c:d];opt_in=ROOT/'coax/lib/nostr/json-f64.coax'
   assert opt_in.read_text().split('#load "json.coax";\n\n',1)[1]==frozen
-  paths.extend([opt_in,ROOT/'coax/lib/agent/claude/fields.coax'])
+  paths.extend([opt_in,ROOT/'coax/lib/claude/fields.coax'])
   cls.evidence['float_extraction']={'original_commit':'069e2cb5a3','helper_and_checks_sha256':hashlib.sha256(frozen.encode()).hexdigest(),'byte_identical':True,'envelope_imports_float_helper':False}
   cls.evidence['sources']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths};cls.evidence['native_compiler']=run('cc','--version').stdout.splitlines()[0]
   for label,flags in [('checked',[]),('release',['--release'])]:

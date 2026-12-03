@@ -1,7 +1,7 @@
 // Setup's state and bounded CLI-report readers. AppKit renders these values;
 // scanning the machine and moving files are explicit CLI/platform effects.
 #load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/local/inventory-wire.coax";
+#load "../../../coax/lib/encoding/inventory-wire.coax";
 
 EditorSetup :: struct {
   completed: bool;

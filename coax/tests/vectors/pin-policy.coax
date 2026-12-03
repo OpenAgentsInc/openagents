@@ -1,5 +1,5 @@
 // Production provenance checks; Python's check_pins.py remains an independent reference.
-#load "../../lib/agent/claude/fields.coax";
+#load "../../lib/claude/fields.coax";
 PpEntry :: struct {path:string;url:string;sha:string;revision:string;kind:string;}
 pp_find :: (s:string,from:int,needle:string)->int {if needle.count>s.count {return -1;}for i:from..<s.count-needle.count+1 {if s[i..<i+needle.count]==needle {return i;}}return -1;}
 pp_less :: (a:string,b:string)->bool {for c,i:a {if i==b.count {return false;}if c!=b[i] {return c<b[i];}}return a.count<b.count;}

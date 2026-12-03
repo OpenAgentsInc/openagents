@@ -32,7 +32,7 @@
 //     Code's normal ones in its worktree, and its three reporting tools.
 //   scripts/check.sh
 
-#load "../../../coax/lib/agent/claude/claude.coax";
+#load "../../../coax/lib/claude/claude.coax";
 #load "brief.coax";        // what a local agent is told and how claude is found, shared with the resident service (cli/resident.coax)
 
 AG_RUNNER :: "claude";     // the record's runner for this one

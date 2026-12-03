@@ -36,10 +36,10 @@
 // removed) nor opens a browser. Based on Zeron by Wing, MIT.
 
 #load "claude.coax";
-#load "../codex/codex.coax";
-#load "../codex/fixture.coax";
+#load "../../codex/codex.coax";
+#load "../../codex/fixture.coax";
 #load "codex-model-pages.coax";
-#load "../codex/tests.coax" #test;
+#load "../../codex/tests.coax" #test;
 
 // The wall clock in seconds (zeron-face.c; agent-signer-none.c for a host without one): a limit's reset time is a Unix time.
 zr_unix_s :: () -> int #foreign #effects(all);

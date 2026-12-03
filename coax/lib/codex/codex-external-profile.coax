@@ -8,13 +8,13 @@
 // cx_interrupt), feeds every server line to cx_feed, answers each approval with
 // cx_approve, and compares the CxEvents and the client's state with `want`.
 // Nothing here parses the format itself.
-//   coax/web/tool.sh coax/lib/agent/codex/codex-external-profile.coax [proto/external/codex-app-server-json-rpc.json]
+//   coax/web/tool.sh coax/lib/codex/codex-external-profile.coax [proto/external/codex-app-server-json-rpc.json]
 #import "Basic";
 #load "client.coax";
-#load "../../json/json.coax";
-#load "../../sys/tool.coax";
-#load "../../sys/args.coax";
-#load "../../sys/fs.coax";
+#load "../json/json.coax";
+#load "../sys/tool.coax";
+#load "../sys/args.coax";
+#load "../sys/fs.coax";
 
 XEP_FIXTURE :: "proto/external/codex-app-server-json-rpc.json";
 XEP_FILE :: 262144;

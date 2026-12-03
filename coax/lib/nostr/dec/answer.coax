@@ -27,7 +27,7 @@
 // (the reader refuses any document past 16 levels, so a deep state
 // refuses here though the NIP admits it), and the legend's level texts.
 //   coax/bin/coax test coax/lib/nostr/dec/answer.coax --library
-#load "../../agent/claude/fields.coax";
+#load "../../claude/fields.coax";
 #load "../../../tests/nostr/text_swap.coax";
 #authority;
 

@@ -272,18 +272,18 @@
         16
       ],
       "source": [
-        "coax/lib/agent/claude/claude.coax",
-        "coax/lib/agent/claude/control.coax",
-        "coax/lib/agent/claude/fields.coax",
-        "coax/lib/agent/claude/mcp.coax",
-        "coax/lib/agent/claude/messages.coax",
-        "coax/lib/agent/claude/options.coax",
-        "coax/lib/agent/claude/query.coax",
-        "coax/lib/agent/claude/query_tests.coax",
-        "coax/lib/agent/claude/smoke.coax",
-        "coax/lib/agent/claude/smoke.sh",
-        "coax/lib/agent/claude/tests.coax",
-        "coax/lib/agent/claude/transport.coax"
+        "coax/lib/claude/claude.coax",
+        "coax/lib/claude/control.coax",
+        "coax/lib/claude/fields.coax",
+        "coax/lib/claude/mcp.coax",
+        "coax/lib/claude/messages.coax",
+        "coax/lib/claude/options.coax",
+        "coax/lib/claude/query.coax",
+        "coax/lib/claude/query_tests.coax",
+        "coax/lib/claude/smoke.coax",
+        "coax/lib/claude/smoke.sh",
+        "coax/lib/claude/tests.coax",
+        "coax/lib/claude/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -302,13 +302,13 @@
         10
       ],
       "source": [
-        "coax/lib/agent/codex/client.coax",
-        "coax/lib/agent/codex/codex.coax",
-        "coax/lib/agent/codex/fixture.coax",
-        "coax/lib/agent/codex/smoke.coax",
-        "coax/lib/agent/codex/smoke.sh",
-        "coax/lib/agent/codex/tests.coax",
-        "coax/lib/agent/codex/transport.coax"
+        "coax/lib/codex/client.coax",
+        "coax/lib/codex/codex.coax",
+        "coax/lib/codex/fixture.coax",
+        "coax/lib/codex/smoke.coax",
+        "coax/lib/codex/smoke.sh",
+        "coax/lib/codex/tests.coax",
+        "coax/lib/codex/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -661,7 +661,7 @@
         "AtlantisPleb/cc:entrypoints/sdk/controlSchemas.ts",
         "AtlantisPleb/cc:utils/claudemd.ts",
         "AtlantisPleb/cc:tools/AgentTool/",
-        "coax/lib/agent/claude/PARITY.md"
+        "coax/lib/claude/PARITY.md"
       ],
       "qualified_targets": [],
       "adopted_by": []
@@ -681,7 +681,7 @@
         "openai/codex:codex-rs/app-server-protocol/src/protocol/common.rs",
         "openai/codex:codex-rs/app-server-protocol/src/protocol/v2/item.rs",
         "openai/codex:codex-rs/exec/src/exec_events.rs",
-        "coax/lib/agent/codex/PARITY.md"
+        "coax/lib/codex/PARITY.md"
       ],
       "qualified_targets": [],
       "adopted_by": []

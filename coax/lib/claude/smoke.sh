@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
+# Firm reason: 5 (thin wrapper building and running coax/lib/claude/smoke.coax against the claude CLI)
 # Build and run the Claude Agent SDK smoke against the installed claude CLI.
 # It runs on the Claude Code login (ANTHROPIC_API_KEY is removed from the
 # child), never opens a browser, saves no session and loads no settings.
 #
-#   coax/lib/agent/claude/smoke.sh                  # the kill check, then the live queries
-#   SMOKE_SKIP_LIVE=1 coax/lib/agent/claude/smoke.sh  # the kill check only
-#   SMOKE_MODEL=sonnet coax/lib/agent/claude/smoke.sh
+#   coax/lib/claude/smoke.sh                  # the kill check, then the live queries
+#   SMOKE_SKIP_LIVE=1 coax/lib/claude/smoke.sh  # the kill check only
+#   SMOKE_MODEL=sonnet coax/lib/claude/smoke.sh
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../../.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../.." && pwd)"
 cc="${COAX_CC:-/usr/bin/clang}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 "$repo/coax/bin/coax" c "$here/smoke.coax" > "$work/smoke.c"

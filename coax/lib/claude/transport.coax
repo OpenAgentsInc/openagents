@@ -4,7 +4,7 @@
 // that file into the program. Strings cross the boundary a byte at a time.
 
 #load "query.coax";
-#load "../../sys/proc-foreign.coax";
+#load "../sys/proc-foreign.coax";
 
 
 CL_EOF :: -1;

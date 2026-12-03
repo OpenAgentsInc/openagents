@@ -10,7 +10,7 @@
 // until the next cu_feed. The options of a permission are copied, so the
 // host can answer after that line has been replaced.
 
-#load "../claude/transport.coax";
+#load "../../claude/transport.coax";
 
 CU_PENDING :: 16;
 CU_ID :: 128;

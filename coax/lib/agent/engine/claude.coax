@@ -32,7 +32,7 @@
 #load "../session/session.coax";
 #load "catalog.coax";
 #load "claude_fixture.coax";
-#load "../claude/claude.coax";
+#load "../../claude/claude.coax";
 #load "../../sys/fs.coax";            // e_login_shell asks whether /bin/zsh is there
 
 

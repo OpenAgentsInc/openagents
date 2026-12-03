@@ -20,7 +20,7 @@ Codex is the other engine many people have. Coder drives it through
 
 ## The client
 
-[coax/lib/agent/codex/](../../coax/lib/agent/codex/) is a pull-based
+[coax/lib/codex/](../../coax/lib/codex/) is a pull-based
 client in caller storage. The caller starts the process, then calls
 `cx_initialize`, `cx_thread_start` and `cx_turn_start`, and polls with
 `cx_poll`, which feeds lines through `cx_feed` and returns typed
@@ -37,7 +37,7 @@ notifications:
 
 Server requests for approval are answered with `cx_approve`. Two recorded
 sessions, scrubbed, replay byte for byte in the client's checks
-([fixture.coax](../../coax/lib/agent/codex/fixture.coax)).
+([fixture.coax](../../coax/lib/codex/fixture.coax)).
 
 `CxSettings.dynamic_tools` supplies `thread/start`'s experimental
 `dynamicTools`. `item/tool/call` becomes `CxEventKind.tool_call`, answered
@@ -80,8 +80,8 @@ declined in a job.
 ## Checks
 
 ```sh
-coax test coax/lib/agent/codex/tests.coax --library   # 29 checks: requests, replay, approvals, refusals
-coax/lib/agent/codex/smoke.sh                 # one live turn
+coax test coax/lib/codex/tests.coax --library   # 29 checks: requests, replay, approvals, refusals
+coax/lib/codex/smoke.sh                 # one live turn
 python3 coder/tui/smoke.py --live codex       # two turns in the terminal UI
 ```
 
@@ -107,5 +107,5 @@ quota left to pass.
 
 ## Sources
 
-- `coax/lib/agent/codex/` and its [PARITY.md](../../coax/lib/agent/codex/PARITY.md).
+- `coax/lib/codex/` and its [PARITY.md](../../coax/lib/codex/PARITY.md).
 - `coder/tui/codex.coax`, `coder/tui/diff.coax`.

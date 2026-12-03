@@ -143,10 +143,10 @@ in `packages/jobs/`.
   ([chapter 13](ch013-choose-an-engine.md), [chapter 14](ch014-forks-subagents-and-jobs.md)).
   `dsh` treats Codex and Claude Code as providers on `ctx.subagents`. Coder
   makes the same choice one level up: they are engines, and Coder's own
-  clients in `coax/lib/agent/claude/` and `coax/lib/agent/codex/` drive
+  clients in `coax/lib/claude/` and `coax/lib/codex/` drive
   them. The `dsh` Codex provider's environment scrub matches what Coder's
   Codex client already does (it removes `OPENAI_API_KEY` and
-  `CODEX_API_KEY`; `coax/lib/agent/codex/PARITY.md`).
+  `CODEX_API_KEY`; `coax/lib/codex/PARITY.md`).
 - **Format status as a record**: Coder's log format and the version that has
   shipped should be written down separately, as
   `docs/session-format-status.md` does. This is proposed compatibility work.

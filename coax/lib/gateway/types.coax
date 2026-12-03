@@ -6,7 +6,7 @@
 // then the codec. metaverse/web/chat-web.coax does.
 // Part of the gateways (docs/coder/microcoder.md).
 
-#load "../agent/claude/fields.coax";
+#load "../claude/fields.coax";
 #load "tool-types.coax";
 
 GW_WIRE_RESPONSES :: 1;          // Open Responses: POST /v1/responses (Vercel AI Gateway, OpenRouter, psionic)

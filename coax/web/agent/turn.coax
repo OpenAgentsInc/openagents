@@ -23,7 +23,7 @@
 // engine-io.c and confine-native.c (coax/web/agent/Dockerfile).
 
 #import "Basic";
-#load "../../lib/agent/claude/claude.coax";
+#load "../../lib/claude/claude.coax";
 #load "../../lib/agent/engine/claude.coax";   // the shared Claude engine and the session record it writes
 #load "confine-host.coax";
 #load "engine-line.coax";      // the runner's lines, written by runner-wire.coax

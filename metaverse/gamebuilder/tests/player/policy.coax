@@ -1,7 +1,7 @@
 // The exploration player's vision policy uses the existing Coax Codex SDK (Claude is an optional adapter).
 // Only the visible screen and public controls leave this process; no diagnostics or tools.
-#load "../../../../coax/lib/agent/claude/claude.coax";
-#load "../../../../coax/lib/agent/codex/codex.coax";
+#load "../../../../coax/lib/claude/claude.coax";
+#load "../../../../coax/lib/codex/codex.coax";
 #load "../../../../coax/lib/json/json.coax";
 
 PlayerDecision :: struct {kind:int;key:int;x:int;y:int;ms:int;valid:bool;}

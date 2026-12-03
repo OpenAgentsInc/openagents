@@ -138,8 +138,8 @@ jobs and chapter 20's restarts follow the same rule.
 **Credential handles, one per process.** Each harness process gets exactly
 one credential, does not inherit the sandbox's provider variables, and runs a
 pinned binary. Chapter 20's credential handles do the same for Claude Code
-and Codex, which Coder already drives through `coax/lib/agent/claude/` and
-`coax/lib/agent/codex/`. Open-Inspect's README also says brokered credentials
+and Codex, which Coder already drives through `coax/lib/claude/` and
+`coax/lib/codex/`. Open-Inspect's README also says brokered credentials
 are cached on disk and can end up in snapshots (`README.md`, "How It Works");
 Coder treats that as a defect to avoid, not a property to copy.
 
@@ -223,5 +223,5 @@ heartbeats is a different thing, and Coder keeps that.
 - [packages/sandbox-runtime/src/sandbox_runtime/repository_boot.py](https://github.com/ColeMurray/background-agents/blob/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/repository_boot.py)
 - [packages/sandbox-runtime/src/sandbox_runtime/harness/](https://github.com/ColeMurray/background-agents/tree/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/harness)
 - [packages/sandbox-runtime/src/sandbox_runtime/tools/spawn-child.js](https://github.com/ColeMurray/background-agents/blob/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/tools/spawn-child.js)
-- Coder's side: `coder/tui/coder.coax`, [coax/lib/agent/codex/](../../coax/lib/agent/codex/), [coax/lib/agent/claude/](../../coax/lib/agent/claude/).
+- Coder's side: `coder/tui/coder.coax`, [coax/lib/codex/](../../coax/lib/codex/), [coax/lib/claude/](../../coax/lib/claude/).
 - [Chapter plan](PLAN.md), Part VII; [DeepSeek Harness notes](../../psionic/docs/harness.md) for the Super-agent modules referred to above.

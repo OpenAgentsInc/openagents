@@ -7,6 +7,7 @@ dropped), with the noise a turn never reads left out (MCP startup, hooks,
 moderation, read state, warnings) and long streams cut to their first deltas.
 The model list keeps only the fields a catalog reads.
     python3 fixtures/fixture.py SCRATCH_DIR full.log sup.log
+Firm reason: 3 (interop fixture scrubber for upstream codex app-server reference transcripts)
 """
 import json, os, re, sys
 

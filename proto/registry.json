@@ -4530,7 +4530,7 @@
       "kind": "proto",
       "owner": "toolchain",
       "schema": "proto/openagents/cli/local/v1/inventory.proto#Agents",
-      "codec": "coax/lib/local/inventory-wire.coax",
+      "codec": "coax/lib/encoding/inventory-wire.coax",
       "check": "coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/local-inventory-v1.json",
       "step": "C7",
       "files": [
@@ -4542,14 +4542,14 @@
         "proto/coder/local-inventory-v1.json",
         "coax/lib/local/local-goldens.coax"
       ],
-      "note": "The agents running on this computer, as `openagents coder agents --json` and `coder agents --json` print them (#13250, C7; profile cli-local). coax/lib/local/inventory-wire.coax writes it (processes.coax la_json calls it) and reads it (the Metaverse Engine's setup). The fixture holds reports a build host's CLI printed."
+      "note": "The agents running on this computer, as `openagents coder agents --json` and `coder agents --json` print them (#13250, C7; profile cli-local). coax/lib/encoding/inventory-wire.coax writes it (processes.coax la_json calls it) and reads it (the Metaverse Engine's setup). The fixture holds reports a build host's CLI printed."
     },
     {
       "id": "openagents.models.v1",
       "kind": "proto",
       "owner": "toolchain",
       "schema": "proto/openagents/cli/local/v1/inventory.proto#Models",
-      "codec": "coax/lib/local/inventory-wire.coax",
+      "codec": "coax/lib/encoding/inventory-wire.coax",
       "check": "coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/local-inventory-v1.json",
       "step": "C7",
       "files": [
@@ -4679,31 +4679,31 @@
     {
       "id": "claude-code-stream-json",
       "kind": "external",
-      "owner": "coder",
+      "owner": "toolchain",
       "schema": "",
-      "codec": "coax/lib/agent/claude/",
-      "check": "coax/web/tool.sh coax/lib/agent/claude/claude-external-profile.coax proto/external/claude-code-stream-json.json",
+      "codec": "coax/lib/claude/",
+      "check": "coax/web/tool.sh coax/lib/claude/claude-external-profile.coax proto/external/claude-code-stream-json.json",
       "step": "C13",
       "tests": [
         "proto/external/claude-code-stream-json.json",
-        "coax/lib/agent/claude/claude-external-profile.coax"
+        "coax/lib/claude/claude-external-profile.coax"
       ],
-      "note": "Claude Code's stream-json and control frames. Anticorruption layer: coax/lib/agent/claude/ is the only folder that parses this format, and its output is our own record types (ClHeader, ClAssistant, ClResult, ClControlRequest)."
+      "note": "Claude Code's stream-json and control frames. Anticorruption layer: coax/lib/claude/ is the only folder that parses this format, and its output is our own record types (ClHeader, ClAssistant, ClResult, ClControlRequest)."
     },
     {
       "id": "codex-app-server-json-rpc",
       "kind": "external",
-      "owner": "coder",
+      "owner": "toolchain",
       "schema": "",
-      "codec": "coax/lib/agent/codex/",
-      "check": "coax/web/tool.sh coax/lib/agent/codex/codex-external-profile.coax proto/external/codex-app-server-json-rpc.json",
+      "codec": "coax/lib/codex/",
+      "check": "coax/web/tool.sh coax/lib/codex/codex-external-profile.coax proto/external/codex-app-server-json-rpc.json",
       "step": "C13",
       "tests": [
         "proto/external/codex-app-server-json-rpc.json",
-        "coax/lib/agent/codex/codex-external-profile.coax",
-        "coax/lib/agent/codex/fixtures/session.jsonl"
+        "coax/lib/codex/codex-external-profile.coax",
+        "coax/lib/codex/fixtures/session.jsonl"
       ],
-      "note": "The Codex app-server's JSON-RPC. Anticorruption layer: coax/lib/agent/codex/ is the only folder that parses this format, and its output is our own record type (CxEvent)."
+      "note": "The Codex app-server's JSON-RPC. Anticorruption layer: coax/lib/codex/ is the only folder that parses this format, and its output is our own record type (CxEvent)."
     },
     {
       "id": "cursor-agent-stream",

@@ -6,13 +6,13 @@
 // assistant frame with cl_assistant_of and the result with cl_result_of and
 // cl_model_usage, and compares what came with `want`. Nothing here parses the
 // format itself.
-//   coax/web/tool.sh coax/lib/agent/claude/claude-external-profile.coax [proto/external/claude-code-stream-json.json]
+//   coax/web/tool.sh coax/lib/claude/claude-external-profile.coax [proto/external/claude-code-stream-json.json]
 #import "Basic";
 #load "messages.coax";
-#load "../../json/json.coax";
-#load "../../sys/tool.coax";
-#load "../../sys/args.coax";
-#load "../../sys/fs.coax";
+#load "../json/json.coax";
+#load "../sys/tool.coax";
+#load "../sys/args.coax";
+#load "../sys/fs.coax";
 
 CEP_FIXTURE :: "proto/external/claude-code-stream-json.json";
 CEP_FILE :: 262144;

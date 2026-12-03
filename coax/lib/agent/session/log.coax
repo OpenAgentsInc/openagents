@@ -54,7 +54,7 @@
 // field can run anything.
 
 #load "session.coax";
-#load "../claude/fields.coax";
+#load "../../claude/fields.coax";
 #load "../../crypto/sha256.coax";   // the request line's digest
 
 SL_SCHEMA :: "openagents.session.v1";

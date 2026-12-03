@@ -1,6 +1,6 @@
 // Codex's metadata-only latest turn receipt. The primary Codex codec owns
 // this external shape; a Stop acknowledgment is not a terminal receipt.
-#load "../../json/shape.coax";
+#load "../json/shape.coax";
 #authority;
 
 #test "saved Codex receipts bind the exact turn and recognize only native statuses" {

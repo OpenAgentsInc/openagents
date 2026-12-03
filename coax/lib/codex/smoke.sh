@@ -3,10 +3,10 @@
 # Build and run the Codex client smoke against the installed codex CLI, on
 # its own ChatGPT login (OPENAI_API_KEY and CODEX_API_KEY never reach the
 # child), never opening a browser, in a scratch folder.
-#   coax/lib/agent/codex/smoke.sh
-#   SMOKE_CODEX=/path/to/codex coax/lib/agent/codex/smoke.sh
+#   coax/lib/codex/smoke.sh
+#   SMOKE_CODEX=/path/to/codex coax/lib/codex/smoke.sh
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../../.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../.." && pwd)"
 cc="${COAX_CC:-/usr/bin/clang}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 codex="${SMOKE_CODEX:-$(command -v codex || ls -d "$HOME"/.nvm/versions/node/*/bin/codex 2>/dev/null | tail -1)}"

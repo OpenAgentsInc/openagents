@@ -21,7 +21,7 @@
 // server sent and nothing of the request, so no key.
 
 #load "sse.coax";
-#load "../agent/claude/transport.coax";
+#load "../claude/transport.coax";
 
 // sh scripts for GW_REPLAY and GW_RECORD; the folder is $1, curl and its arguments follow.
 GW_REPLAY_SH :: "d=\"$1\"; n=$(cat \"$d/.next\" 2>/dev/null || echo 1); echo $((n + 1)) > \"$d/.next\"; f=\"$d/$n.http\"; if [ -f \"$f\" ]; then exec cat \"$f\"; fi; echo \"no recorded response $f\" >&2; exit 7";

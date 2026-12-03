@@ -35,7 +35,7 @@
 //   coax/bin/coax test coax/lib/agent/cli/json-output.coax --library
 #load "../../nostr/json.coax";
 #load "../../json/json.coax";
-#load "../claude/fields.coax";
+#load "../../claude/fields.coax";
 
 // An array of rows is "[", rows with "," between them, "]". ls and plugins print it piece by piece.
 CJ_LIST_OPEN :: "[";
