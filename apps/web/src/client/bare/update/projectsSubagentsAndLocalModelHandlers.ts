@@ -1,3 +1,9 @@
+import type { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
+import type {
+  PatchProjectRequest,
+  ProjectVisibility,
+  UpsertProjectRequest
+} from "@openagentsinc/shared/teams-projects.ts"
 import { normalizeRepoSlug } from "../../components/BareTeamsProjects.ts"
 import {
   syncAvailableModelsWithLocalSnapshot,
@@ -96,22 +102,31 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         : $.model.tp.projectFormMode === "edit"
           ? $.model.tp.projectEditingId
           : null
-      const reposPayload = $.model.tp.projectDraftRepos.map((repo) => ({ repo }))
+      const reposPayload: ReadonlyArray<EnvironmentRepo> = $.model.tp.projectDraftRepos.map(
+        (slug) => ({ slug })
+      )
+      const rawVisibility = $.model.tp.projectDraftVisibility
+      const visibility: ProjectVisibility =
+        rawVisibility === "private" || rawVisibility === "public" || rawVisibility === "team"
+          ? rawVisibility
+          : "team"
       const method = editingId ? ("PATCH" as const) : ("POST" as const)
       const path = editingId
         ? `/api/projects/${encodeURIComponent(editingId)}`
         : "/api/projects"
-      const body: Record<string, unknown> = {
+      const commonFields = {
         name,
         goal: $.model.tp.projectDraftGoal.trim(),
         description: $.model.tp.projectDraftDescription.trim(),
         instructions: $.model.tp.projectDraftInstructions.trim(),
         repos: reposPayload,
-        ...(reposPayload.length > 0 ? { githubRepo: reposPayload[0]!.repo } : {}),
-        visibility: $.model.tp.projectDraftVisibility || "team",
-        pinned: $.model.tp.projectDraftPinned,
-        ...(!editingId ? { teamId: $.model.tp.activeTeamId } : {})
+        githubRepo: reposPayload[0]?.slug ?? "",
+        visibility,
+        pinned: $.model.tp.projectDraftPinned
       }
+      const body: UpsertProjectRequest | PatchProjectRequest = editingId
+        ? ({ ...commonFields } satisfies PatchProjectRequest)
+        : ({ ...commonFields, teamId: $.model.tp.activeTeamId } satisfies UpsertProjectRequest)
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
@@ -128,13 +143,14 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
 
     TpToggledArchiveProject: ($, { archived, projectId }) => {
       if ($.model.tp.busy) return $.model
+      const body: PatchProjectRequest = { archived }
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
         runBareProjectMutationCmd.make({
           method: "PATCH",
           path: `/api/projects/${encodeURIComponent(projectId)}`,
-          bodyJson: JSON.stringify({ archived }),
+          bodyJson: JSON.stringify(body),
           successNotice: archived ? "Project archived." : "Project restored.",
           openReturnedProject: false,
           closedProject: archived && $.model.activeView === "project"

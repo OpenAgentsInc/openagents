@@ -1,5 +1,13 @@
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { dispatchComposerPrefill } from "@openagentsinc/ui/composer"
+import type {
+  CreateTeamRequest,
+  InviteTeamMemberRequest,
+  TeamPlan,
+  TeamRole,
+  UpdateTeamMemberRoleRequest,
+  UpdateTeamRequest
+} from "@openagentsinc/shared/teams-projects.ts"
 import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
 import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
 import {
@@ -949,11 +957,22 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       const path = isEdit
         ? `/api/teams/${encodeURIComponent($.model.tp.teamEditingId!)}`
         : "/api/teams"
-      const body = {
-        name,
-        description: $.model.tp.teamDraftDescription.trim(),
-        plan: $.model.tp.teamDraftPlan || "free"
-      }
+      const rawPlan = $.model.tp.teamDraftPlan
+      const plan: TeamPlan =
+        rawPlan === "personal" || rawPlan === "free" || rawPlan === "pro" || rawPlan === "enterprise"
+          ? rawPlan
+          : "free"
+      const body: CreateTeamRequest | UpdateTeamRequest = isEdit
+        ? ({
+            name,
+            description: $.model.tp.teamDraftDescription.trim(),
+            plan
+          } satisfies UpdateTeamRequest)
+        : ({
+            name,
+            description: $.model.tp.teamDraftDescription.trim(),
+            plan
+          } satisfies CreateTeamRequest)
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
@@ -969,13 +988,14 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
 
     TpArchivedTeam: ($, { teamId }) => {
       if ($.model.tp.busy) return $.model
+      const archiveBody: UpdateTeamRequest = { status: "archived" }
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
         runBareTeamMutationCmd.make({
           method: "PATCH",
           path: `/api/teams/${encodeURIComponent(teamId)}`,
-          bodyJson: JSON.stringify({ status: "archived" }),
+          bodyJson: JSON.stringify(archiveBody),
           successNotice: "Team archived.",
           selectCreatedTeam: false
         })
@@ -995,13 +1015,19 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       const email = $.model.tp.teamInviteEmail.trim()
       const teamId = $.model.tp.inspectedTeamId
       if (!teamId || !email.includes("@") || $.model.tp.busy) return $.model
+      const rawRole = $.model.tp.teamInviteRole
+      const inviteRole: TeamRole =
+        rawRole === "owner" || rawRole === "admin" || rawRole === "member" || rawRole === "viewer"
+          ? rawRole
+          : "member"
+      const inviteBody: InviteTeamMemberRequest = { email, role: inviteRole }
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
         runBareTeamMutationCmd.make({
           method: "POST",
           path: `/api/teams/${encodeURIComponent(teamId)}/members`,
-          bodyJson: JSON.stringify({ email, role: $.model.tp.teamInviteRole || "member" }),
+          bodyJson: JSON.stringify(inviteBody),
           successNotice: `Invited ${email}.`,
           selectCreatedTeam: false,
           reloadTeamId: teamId
@@ -1012,13 +1038,18 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
     TpChangedMemberRole: ($, { memberAccountId, role }) => {
       const teamId = $.model.tp.inspectedTeamId
       if (!teamId || $.model.tp.busy) return $.model
+      const nextRole: TeamRole =
+        role === "owner" || role === "admin" || role === "member" || role === "viewer"
+          ? role
+          : "member"
+      const roleBody: UpdateTeamMemberRoleRequest = { role: nextRole }
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
         runBareTeamMutationCmd.make({
           method: "PATCH",
           path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
-          bodyJson: JSON.stringify({ role }),
+          bodyJson: JSON.stringify(roleBody),
           successNotice: "Updated member role.",
           selectCreatedTeam: false,
           reloadTeamId: teamId

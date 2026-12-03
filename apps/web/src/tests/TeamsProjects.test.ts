@@ -22,6 +22,7 @@ import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
+import { parseBareProjectItem } from "../client/components/BareTeamsProjects.ts"
 import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
@@ -432,7 +433,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       expect(inviteBody.kind).toBe("invited")
       expect(inviteBody.invitation?.id).toBeTruthy()
 
-      // 4. Create project inside team via POST /api/projects
+      // 4. Create project inside team via POST /api/projects with multiple linked repos
       const createProjRes = await handler(
         new Request("http://localhost/api/projects", {
           method: "POST",
@@ -441,6 +442,10 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
             teamId,
             name: "Web UI",
             githubRepo: "OpenAgentsInc/openagents.com",
+            repos: [
+              { slug: "OpenAgentsInc/openagents.com" },
+              { slug: "OpenAgentsInc/openagents" }
+            ],
             instructions: "Use @effect/ui and src/ui/ tokens only."
           })
         })
@@ -449,6 +454,15 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       const createdProjBody = (await createProjRes.json()) as { project: ProjectRecord }
       const projectId = createdProjBody.project.id
       expect(createdProjBody.project.teamId).toBe(teamId)
+      expect(createdProjBody.project.repos.map((r) => r.slug)).toEqual([
+        "OpenAgentsInc/openagents.com",
+        "OpenAgentsInc/openagents"
+      ])
+      const parsedBare = parseBareProjectItem(createdProjBody.project)
+      expect(parsedBare?.repos).toEqual([
+        "OpenAgentsInc/openagents.com",
+        "OpenAgentsInc/openagents"
+      ])
 
       // 5. Create scoped conversation & filter via GET /api/v1/conversations?teamId=&projectId=
       const createConvRes = await handler(

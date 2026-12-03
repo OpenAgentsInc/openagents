@@ -7,6 +7,10 @@ import {
   sanitizeImageAttachments
 } from "@openagentsinc/shared/wire.ts"
 import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
+import type {
+  CoordinatorMessageRequest,
+  SpawnProjectThreadRequest
+} from "@openagentsinc/shared/teams-projects.ts"
 import { processImageFiles } from "@openagentsinc/ui/ai"
 import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import {
@@ -1000,11 +1004,12 @@ export const sendBareCoordinatorMessageCmd = Command.make(
   { args: { projectId: Schema.String, text: Schema.String } },
   ({ projectId, text }) =>
     Effect.promise<BareMsg>(async () => {
+      const body: CoordinatorMessageRequest = { text }
       const res = await callBareCloudApi(
         invokeNativeRpc,
         "POST",
         `/api/projects/${encodeURIComponent(projectId)}/coordinator/message`,
-        { text }
+        body
       )
       if (!res.ok || !res.data) {
         return BareMsg.TpCoordinatorMessageSettled({
@@ -1044,14 +1049,15 @@ export const spawnBareProjectThreadCmd = Command.make(
   { args: { projectId: Schema.String, title: Schema.String, prompt: Schema.String } },
   ({ projectId, prompt, title }) =>
     Effect.promise<BareMsg>(async () => {
+      const body: SpawnProjectThreadRequest = {
+        title: title.trim() || prompt.trim().slice(0, 64) || "Project thread",
+        prompt: prompt.trim() || title.trim()
+      }
       const res = await callBareCloudApi(
         invokeNativeRpc,
         "POST",
         `/api/projects/${encodeURIComponent(projectId)}/threads`,
-        {
-          title: title.trim() || prompt.trim().slice(0, 64) || "Project thread",
-          prompt: prompt.trim() || title.trim()
-        }
+        body
       )
       if (!res.ok || !res.data) {
         return BareMsg.TpSpawnedThreadSettled({

@@ -8,11 +8,18 @@ import {
   type VoiceToolCall,
   type VoiceToolResult
 } from "@openagentsinc/voice"
-import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
+import type { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import type {
-  BareProjectItem,
-  BareProjectWorkspaceData,
-  BareTeamItem
+  CoordinatorMessageRequest,
+  SpawnProjectThreadRequest,
+  UpsertProjectRequest
+} from "@openagentsinc/shared/teams-projects.ts"
+import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
+import {
+  type BareProjectItem,
+  type BareProjectWorkspaceData,
+  type BareTeamItem,
+  parseBareProjectItem
 } from "../components/BareTeamsProjects.ts"
 
 export const VOICE_PREFS_STORAGE_KEY = "oa_bare_voice_prefs_v1"
@@ -510,29 +517,11 @@ export async function executeVoiceToolCall(
             : `/api/projects${includeArchived ? "?includeArchived=true" : ""}`
         const res = await deps.callCloudApi("GET", query)
         if (res.ok && res.data && Array.isArray(res.data["projects"])) {
-          const remote = res.data["projects"] as ReadonlyArray<Record<string, unknown>>
+          const remote = (res.data["projects"] as ReadonlyArray<unknown>)
+            .map(parseBareProjectItem)
+            .filter((p): p is BareProjectItem => p !== null)
           if (remote.length > 0 || projects.length === 0) {
             projects = remote
-              .filter((r) => typeof r["id"] === "string" && typeof r["name"] === "string")
-              .map((r) => ({
-                id: String(r["id"]),
-                teamId: typeof r["teamId"] === "string" ? r["teamId"] : null,
-                name: String(r["name"]),
-                description: typeof r["description"] === "string" ? r["description"] : "",
-                goal: typeof r["goal"] === "string" ? r["goal"] : "",
-                instructions: typeof r["instructions"] === "string" ? r["instructions"] : "",
-                repos: Array.isArray(r["repos"])
-                  ? (r["repos"] as ReadonlyArray<unknown>).filter((x): x is string => typeof x === "string")
-                  : [],
-                visibility: typeof r["visibility"] === "string" ? r["visibility"] : "team",
-                pinned: Boolean(r["pinned"]),
-                archived: Boolean(r["archived"]),
-                coordinatorConversationId:
-                  typeof r["coordinatorConversationId"] === "string"
-                    ? r["coordinatorConversationId"]
-                    : null,
-                updatedAtMs: typeof r["updatedAtMs"] === "number" ? r["updatedAtMs"] : 0
-              }))
           }
         }
       }
@@ -650,10 +639,14 @@ export async function executeVoiceToolCall(
           }
         }
       }
+      const threadPayload: SpawnProjectThreadRequest = {
+        title,
+        prompt: prompt || title
+      }
       const res = await deps.callCloudApi(
         "POST",
         `/api/projects/${encodeURIComponent(project.id)}/threads`,
-        { title, prompt: prompt || title }
+        threadPayload
       )
       if (!res.ok || !res.data) {
         return {
@@ -709,10 +702,11 @@ export async function executeVoiceToolCall(
           }
         }
       }
+      const coordPayload: CoordinatorMessageRequest = { text: message }
       const res = await deps.callCloudApi(
         "POST",
         `/api/projects/${encodeURIComponent(project.id)}/coordinator/message`,
-        { text: message }
+        coordPayload
       )
       if (!res.ok || !res.data) {
         return {
@@ -761,18 +755,23 @@ export async function executeVoiceToolCall(
       }
       const goal = asTrimmedString(args["goal"])
       const description = asTrimmedString(args["description"])
-      const repos = Array.isArray(args["repos"])
+      const repoSlugs = Array.isArray(args["repos"])
         ? (args["repos"] as ReadonlyArray<unknown>)
             .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
             .map((x) => x.trim())
         : []
-      const res = await deps.callCloudApi("POST", "/api/projects", {
+      const reposPayload: ReadonlyArray<EnvironmentRepo> = repoSlugs.map((slug) => ({ slug }))
+      const payload: UpsertProjectRequest = {
         name,
         goal,
         description,
-        repos,
-        ...(ctx.activeTeamId ? { teamId: ctx.activeTeamId, visibility: "team" } : { visibility: "private" })
-      })
+        repos: reposPayload,
+        ...(reposPayload.length > 0 ? { githubRepo: reposPayload[0]!.slug } : {}),
+        ...(ctx.activeTeamId
+          ? { teamId: ctx.activeTeamId, visibility: "team" as const }
+          : { visibility: "private" as const })
+      }
+      const res = await deps.callCloudApi("POST", "/api/projects", payload)
       if (!res.ok || !res.data) {
         return {
           title: `Create project: ${name}`,
@@ -793,7 +792,7 @@ export async function executeVoiceToolCall(
         status: "done",
         targetView: projectId ? "project" : "projects",
         targetProjectId: projectId || null,
-        result: { ok: true, projectId: projectId || null, name, goal, repos }
+        result: { ok: true, projectId: projectId || null, name, goal, repos: repoSlugs }
       }
     }
 

@@ -3,7 +3,7 @@ import { BrowserHost } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import {
   ApplyBareUpdate,
@@ -59,6 +59,7 @@ import {
   normalizeConvexConversations
 } from "../client/services/BareConvexSync.ts"
 import { advanceAssistantTextScan, ASSISTANT_DELIVERY_THROTTLE_MS, ASSISTANT_IDLE_FLUSH_MS, EMPTY_ASSISTANT_TEXT_SCAN, readyAssistantBoundary, splitBufferedAssistantText, splitMarkdownBlocks, STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
+import { SpawnProjectThreadRequest, UpsertProjectRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/ai"
 
 interface BareTestSpy {
@@ -2297,7 +2298,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const prevOverride = win["__oaDesktopPostMessage"]
         const submitted: Array<string> = []
         const switchedConversations: Array<string> = []
-        const apiCalls: Array<{ readonly method: string; readonly path: string }> = []
+        const apiCalls: Array<{ readonly method: string; readonly path: string; readonly payload?: Record<string, unknown> | undefined }> = []
         const projectsDb = [
           {
             id: "proj_core",
@@ -2306,7 +2307,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             description: "Desktop & mobile coding agent",
             goal: "Ship v1 everywhere",
             instructions: "Use @effect/ui",
-            repos: [{ repo: "OpenAgentsInc/openagents" }],
+            githubRepo: "OpenAgentsInc/openagents",
+            repos: [{ slug: "OpenAgentsInc/openagents" }],
             visibility: "team",
             pinned: true,
             archived: false,
@@ -2349,7 +2351,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               typeof rec["payload"] === "object" && rec["payload"] !== null
                 ? (rec["payload"] as Record<string, unknown>)
                 : undefined
-            apiCalls.push({ method: httpMethod, path: reqPath })
+            apiCalls.push({ method: httpMethod, path: reqPath, payload: reqPayload })
+            const decode = <A, I>(s: Schema.Codec<A, I>): A | null => {
+              try { return Schema.decodeUnknownSync(s)(reqPayload) } catch (err) { reply({ ok: false, status: 400, data: null, error: `Invalid payload: ${String(err)}` }); return null }
+            }
 
             if (httpMethod === "GET" && reqPath === "/api/teams") {
               reply({
@@ -2389,21 +2394,16 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               return
             }
             if (httpMethod === "POST" && reqPath === "/api/projects") {
+              const decoded = decode(UpsertProjectRequest)
+              if (!decoded) return
               const created = {
-                id: "proj_psionic",
-                teamId: "team_oa",
-                name: String(reqPayload?.["name"] ?? "Psionic"),
-                description: String(reqPayload?.["description"] ?? ""),
-                goal: String(reqPayload?.["goal"] ?? ""),
-                instructions: String(reqPayload?.["instructions"] ?? ""),
-                repos: Array.isArray(reqPayload?.["repos"]) ? reqPayload["repos"] : [],
-                visibility: String(reqPayload?.["visibility"] ?? "team"),
-                pinned: Boolean(reqPayload?.["pinned"]),
-                archived: false,
-                coordinatorConversationId: "conv_coord_psionic",
-                updatedAtMs: Date.now()
+                id: "proj_psionic", teamId: decoded.teamId ?? "team_oa", name: decoded.name,
+                description: decoded.description ?? "", goal: decoded.goal ?? "", instructions: decoded.instructions ?? "",
+                githubRepo: decoded.githubRepo ?? decoded.repos?.[0]?.slug ?? "", repos: decoded.repos ? [...decoded.repos] : [],
+                visibility: decoded.visibility ?? "team", pinned: Boolean(decoded.pinned), archived: false,
+                coordinatorConversationId: "conv_coord_psionic", updatedAtMs: Date.now()
               }
-              projectsDb.push(created as (typeof projectsDb)[number])
+              projectsDb.push(created)
               reply({ ok: true, status: 200, data: { project: created } })
               return
             }
@@ -2436,6 +2436,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               return
             }
             if (httpMethod === "POST" && reqPath.endsWith("/threads")) {
+              if (!decode(SpawnProjectThreadRequest)) return
               reply({
                 ok: true,
                 status: 200,
@@ -2475,13 +2476,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
             yield* play.type(Locator.testId("bare-project-name-input"), "Psionic")
             yield* play.type(Locator.testId("bare-project-goal-input"), "Ship Inkling 2 Mini")
+            yield* play.type(Locator.testId("bare-project-repo-input"), "OpenAgentsInc/pqc")
+            yield* play.click(Locator.text("Add repo"))
+            yield* play.click(Locator.text("+ OpenAgentsInc/openagents"))
             yield* play.click(Locator.testId("bare-project-save-btn"))
             yield* TestHost.settle
 
-            // 4. Creating a project opens its Project Workspace immediately!
+            // 4. Creating a project opens its Project Workspace and renders all linked repos!
             yield* play.expect(Locator.testId("bare-project-workspace-view")).toExist()
             yield* play.expect(Locator.text("Psionic")).toExist()
             yield* play.expect(Locator.text("Ship Inkling 2 Mini")).toExist()
+            yield* play.expect(Locator.text("OpenAgentsInc/pqc")).toExist()
+            yield* play.expect(Locator.text("OpenAgentsInc/openagents")).toExist()
 
             // 5. Switch to Threads tab and spawn a new project thread -> jumps directly into BareApp chat!
             yield* play.click(Locator.testId("tab-threads"))
@@ -2493,7 +2499,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             assert.ok(switchedConversations.includes("conv_spawned_99"))
-            assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects"))
+            const createCall = apiCalls.find((c) => c.method === "POST" && c.path === "/api/projects")
+            assert.deepStrictEqual(createCall?.payload?.["repos"], [{ slug: "OpenAgentsInc/pqc" }, { slug: "OpenAgentsInc/openagents" }])
             assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects/proj_psionic/threads"))
           }).pipe(Effect.provide(testLayer))
         } finally {

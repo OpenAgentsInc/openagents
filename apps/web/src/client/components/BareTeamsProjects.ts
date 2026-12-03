@@ -337,7 +337,7 @@ export const parseBareProjectItem = (raw: unknown): BareProjectItem | null => {
         repos.push(item.trim())
       } else {
         const repoRec = asRecord(item)
-        const slug = repoRec ? str(repoRec, "repo").trim() : ""
+        const slug = repoRec ? (str(repoRec, "slug") || str(repoRec, "repo")).trim() : ""
         if (slug.length > 0) repos.push(slug)
       }
     }
