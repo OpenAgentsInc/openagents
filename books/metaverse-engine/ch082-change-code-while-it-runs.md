@@ -19,7 +19,7 @@ your place. This chapter defines what a realm can change while it runs, the
 checks that guard each change, and the measured time from saving a file to
 the next frame. It follows the four reload tiers in
 [coax/web.md](../../coax/web.md) and the engine design in
-[Coax chapter 19](../../books/coax/ch19-builds-hot-reload.md).
+[Coax chapter 19](../../vendor/coax/books/coax/ch19-builds-hot-reload.md).
 
 ## What this chapter teaches
 
@@ -211,5 +211,5 @@ Chapters [1](ch001-a-frame-has-a-fixed-step.md) (the frame boundary),
 [3](ch003-state-starts-from-its-defaults.md) (defaults for a reset),
 [5](ch005-replay-a-session-exactly.md) (digests) and
 [15](ch015-ui-and-the-hud.md) (the error note). Coax:
-[chapter 19](../../books/coax/ch19-builds-hot-reload.md) and roadmap R26–R27
+[chapter 19](../../vendor/coax/books/coax/ch19-builds-hot-reload.md) and roadmap R26–R27
 in [ROADMAP.md](../../coax/ROADMAP.md).

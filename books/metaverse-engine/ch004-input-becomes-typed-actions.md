@@ -563,6 +563,6 @@ This chapter uses the fixed step from
 [chapter 2](ch002-spaces-and-units.md): look is in radians, and pointers are
 in screen space. From Coax, R13 clocks and sample-and-hold
 ([Coax roadmap](../../coax/ROADMAP.md)) and protocol messages
-([Coax chapter 18](../../books/coax/ch18-protocol.md)) come later. For
+([Coax chapter 18](../../vendor/coax/books/coax/ch18-protocol.md)) come later. For
 background, see the
 [game-engine systems inventory, section 34](../../docs/research/game-engine-systems.md).

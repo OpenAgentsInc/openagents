@@ -7,7 +7,7 @@ checks and independently specified results.
 [Chapter 1](ch001-learning-a-number.md) starts with learning a single number.
 You need basic programming and enough arithmetic to multiply and average two
 numbers. It explains the small amount of calculus as it goes. For the
-language, use [the Coax book](../../books/coax/README.md).
+language, use [the Coax book](../../vendor/coax/books/coax/README.md).
 
 Coax listings, equations and short illustrative blocks use `jai` Markdown
 fences for syntax highlighting. Command blocks use `shell`.
@@ -93,7 +93,7 @@ all four of the following:
 When all four exist, update the chapter's status in the same commit in four
 places: the chapter's status marker, its entry in [chapters.json](chapters.json),
 its label in the [contents](SUMMARY.md) and its row in the table below. The registry
-check fails when they disagree. [Coax chapter 29](../../books/coax/ch29-units-and-frames.md)'s
+check fails when they disagree. [Coax chapter 29](../../vendor/coax/books/coax/ch29-units-and-frames.md)'s
 affine section is an example: a hand calculation, `examples/ch29_frames.coax`,
 a refused program with `E0834`, and a `#test` that compares the result with
 plain arithmetic.

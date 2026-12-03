@@ -1,3 +1,0 @@
-Failure :: enum u8 { bad; }
-take :: (r:Result(int,3)) {}
-main :: () {}

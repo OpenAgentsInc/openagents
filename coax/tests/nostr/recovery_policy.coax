@@ -1,2 +1,0 @@
-#load "../../lib/nostr/recovery_policy.coax";
-main :: () {}

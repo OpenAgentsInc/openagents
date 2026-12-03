@@ -23,11 +23,11 @@
         "network": false
       },
       "chapters": [
-        "books/coax/ch01-getting-started.md",
-        "books/coax/ch07-errors.md",
-        "books/coax/ch10-organizing-programs.md",
-        "books/coax/ch20-interop.md",
-        "books/coax/ch24-a-complete-boundary.md"
+        "vendor/coax/books/coax/ch01-getting-started.md",
+        "vendor/coax/books/coax/ch07-errors.md",
+        "vendor/coax/books/coax/ch10-organizing-programs.md",
+        "vendor/coax/books/coax/ch20-interop.md",
+        "vendor/coax/books/coax/ch24-a-complete-boundary.md"
       ],
       "evidence": [
         "coax/book-maintenance.md",
@@ -37,8 +37,8 @@
         {
           "id": "hello",
           "kind": "coax-run",
-          "source": "books/coax/examples/ch01_hello_name.coax",
-          "stdout": "books/coax/examples/ch01_hello_name.out",
+          "source": "vendor/coax/books/coax/examples/ch01_hello_name.coax",
+          "stdout": "vendor/coax/books/coax/examples/ch01_hello_name.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -49,8 +49,8 @@
         {
           "id": "error-results",
           "kind": "coax-run",
-          "source": "books/coax/examples/ch07_ports3.coax",
-          "stdout": "books/coax/examples/ch07_ports3.out",
+          "source": "vendor/coax/books/coax/examples/ch07_ports3.coax",
+          "stdout": "vendor/coax/books/coax/examples/ch07_ports3.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -61,8 +61,8 @@
         {
           "id": "source-modules",
           "kind": "coax-run",
-          "source": "books/coax/examples/ch10_sources.coax",
-          "stdout": "books/coax/examples/ch10_sources.out",
+          "source": "vendor/coax/books/coax/examples/ch10_sources.coax",
+          "stdout": "vendor/coax/books/coax/examples/ch10_sources.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -75,17 +75,17 @@
           "kind": "command",
           "argv": [
             "bash",
-            "books/coax/examples/ch24_workflow/run.sh"
+            "vendor/coax/books/coax/examples/ch24_workflow/run.sh"
           ],
           "sources": [
-            "books/coax/examples/ch24_workflow/workflow.coax"
+            "vendor/coax/books/coax/examples/ch24_workflow/workflow.coax"
           ],
           "inputs": [
-            "books/coax/examples/ch24_workflow/host.c",
-            "books/coax/examples/ch24_workflow/run.sh",
+            "vendor/coax/books/coax/examples/ch24_workflow/host.c",
+            "vendor/coax/books/coax/examples/ch24_workflow/run.sh",
             "proto/descriptors/ios-home.pb"
           ],
-          "stdout": "books/coax/examples/ch24_workflow/run.out",
+          "stdout": "vendor/coax/books/coax/examples/ch24_workflow/run.out",
           "exit_status": 0,
           "modes": [
             "native"
@@ -120,8 +120,8 @@
         "network": false
       },
       "chapters": [
-        "books/coax/ch11-writing-checks.md",
-        "books/coax/ch16-determinism.md",
+        "vendor/coax/books/coax/ch11-writing-checks.md",
+        "vendor/coax/books/coax/ch16-determinism.md",
         "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
         "books/metaverse-engine/ch003-state-starts-from-its-defaults.md",
         "books/metaverse-engine/ch004-input-becomes-typed-actions.md",
@@ -327,9 +327,9 @@
         "network": false
       },
       "chapters": [
-        "books/coax/ch16-determinism.md",
-        "books/coax/ch17-gpu.md",
-        "books/coax/ch23-verification-boundaries.md",
+        "vendor/coax/books/coax/ch16-determinism.md",
+        "vendor/coax/books/coax/ch17-gpu.md",
+        "vendor/coax/books/coax/ch23-verification-boundaries.md",
         "books/psionic/ch234-exact-replay-as-a-verification-class.md",
         "books/psionic/ch238-pay-for-verified-work.md",
         "books/bitcoin/ch123-paying-for-requests.md",

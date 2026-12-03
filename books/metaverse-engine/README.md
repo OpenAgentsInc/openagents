@@ -4,7 +4,7 @@ The OpenAgents Metaverse Engine is the engine the OpenAgents Metaverse's realms 
 units, state, input, replay, entities, queries, the camera, the renderer,
 physics, streaming, networking, the realm format, and the tools that create
 and edit realms. It is written in
-[Coax](../../books/coax/README.md); the model engine beside them is
+[Coax](../../vendor/coax/books/coax/README.md); the model engine beside them is
 [Psionic](../../books/psionic/README.md). The name and its history are in
 [engine-name.md](../../docs/metaverse/engine-name.md).
 
@@ -103,7 +103,7 @@ all four of the following:
 When all four exist, update the chapter's status in the same commit in four
 places: the chapter's status marker, its entry in [chapters.json](chapters.json),
 its label in the [contents](SUMMARY.md) and its row in the table below. The registry
-check fails when they disagree. [Coax chapter 29](../../books/coax/ch29-units-and-frames.md)'s
+check fails when they disagree. [Coax chapter 29](../../vendor/coax/books/coax/ch29-units-and-frames.md)'s
 affine section is an example: a hand calculation, `examples/ch29_frames.coax`,
 a refused program with `E0834`, and a `#test` that compares the result with
 plain arithmetic.

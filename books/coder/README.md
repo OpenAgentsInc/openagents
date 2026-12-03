@@ -1,6 +1,6 @@
 # Coder: Coding Agents From Scratch
 
-Building OpenAgents' coding agent in [Coax](../../books/coax/README.md), and
+Building OpenAgents' coding agent in [Coax](../../vendor/coax/books/coax/README.md), and
 learning from every coding agent we can read.
 
 Coder takes one repository task from start to finish: it reads the code, runs

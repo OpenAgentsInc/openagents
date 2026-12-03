@@ -311,9 +311,9 @@ survivor. The codec files have zero survivors.
 ## Dependencies
 
 - [Coax chapter 5, Structs, enums and
-  unions](../../books/coax/ch05-structs-enums-unions.md)
+  unions](../../vendor/coax/books/coax/ch05-structs-enums-unions.md)
 - [Coax chapter 6, Arrays, strings, memory and the
-  context](../../books/coax/ch06-memory.md)
+  context](../../vendor/coax/books/coax/ch06-memory.md)
 
 ## Sources
 

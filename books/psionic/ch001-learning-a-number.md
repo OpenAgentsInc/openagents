@@ -112,7 +112,7 @@ binary representations. They are an independent oracle for the program.
 Here is the actual shared-library procedure. Its caller has already checked
 that the two input spans have equal nonzero length and bounded values.
 `f32` names the 32-bit floating-point type; `[] f32` is a borrowed view of
-caller-owned storage. Read [Coax's memory chapter](../../books/coax/ch06-memory.md)
+caller-owned storage. Read [Coax's memory chapter](../../vendor/coax/books/coax/ch06-memory.md)
 for the details of views.
 
 <!-- source: psionic/lib/learn.coax moments -->
@@ -152,7 +152,7 @@ The file is `#authority` because it decides whether work and storage are
 admitted. Builds execute its authored checks; the check script also runs
 mutation testing and requires zero survivors. The tests enumerate concrete
 cases. They do not prove correctness for every input or native address.
-[Coax's verification chapter](../../books/coax/ch23-verification-boundaries.md)
+[Coax's verification chapter](../../vendor/coax/books/coax/ch23-verification-boundaries.md)
 explains the difference.
 
 ## Keep the work and storage bounded

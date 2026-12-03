@@ -131,22 +131,24 @@ def check(name="psionic"):
             examples.extend(check(book_name))
         return examples
     if name == "coax":
-        spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "books/coax/check-structure.py")
+        spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "vendor/coax/books/coax/check-structure.py")
         structure = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(structure)
-        errors = structure.problems(ROOT / "books/coax")
+        errors = structure.problems(ROOT / "vendor/coax/books/coax")
         assert not errors, "coax book structure: " + "; ".join(errors)
         print("coax book structure: navigation, local links, checked excerpts and chapter registry pass")
         return []
     book, programs, readme, least = BOOKS[name]
-    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "books/coax/capability-claims.py")
+    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "vendor/coax/books/coax/capability-claims.py")
     claims = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(claims)
-    errors = claims.problems(ROOT)
+    errors = claims.problems(ROOT / "vendor/coax")
     assert not errors, "reviewed capability claims: " + "; ".join(errors)
-    spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "books/coax/check-structure.py")
+    spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "vendor/coax/books/coax/check-structure.py")
     registry = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(registry)
+    if not (ROOT / "books/coax/chapters.json").is_file() and (ROOT / "vendor/coax/books/coax/chapters.json").is_file():
+        registry.BOOKS["coax"] = "vendor/coax/books/coax"
     errors = registry.registry_problems(name, ROOT)
     assert not errors, f"chapter registry ({book}/chapters.json): " + "; ".join(errors)
     if name == "psionic":

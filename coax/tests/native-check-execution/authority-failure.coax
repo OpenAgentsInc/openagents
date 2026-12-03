@@ -1,4 +1,0 @@
-#authority;
-#test "passing selected check" { #assert 4 * 9 == 36; }
-#test "original authority failure" { #assert admission() == 0; }
-admission :: () -> int #effects(all) { return 1; }

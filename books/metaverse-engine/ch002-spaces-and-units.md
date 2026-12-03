@@ -385,5 +385,5 @@ This chapter uses the interpolated position from
 [chapter 1](ch001-a-frame-has-a-fixed-step.md). From Coax, you need R12 units
 and coordinate frames ([Coax roadmap](../../coax/ROADMAP.md)), whose first
 part is [coax/lib/quantity.coax](../../coax/lib/quantity.coax), and generics
-([Coax chapter 8](../../books/coax/ch08-generics.md)). For background, see the
+([Coax chapter 8](../../vendor/coax/books/coax/ch08-generics.md)). For background, see the
 [game-engine systems inventory, section 6](../../docs/research/game-engine-systems.md).

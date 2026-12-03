@@ -129,5 +129,5 @@ The chapter is done when:
 ## Dependencies
 
 Chapters 1 (the clock), 11 (the renderer), 13 (light, for additive
-effects), and 16 (budgets). From Coax: [chapter 17](../../books/coax/ch17-gpu.md)
+effects), and 16 (budgets). From Coax: [chapter 17](../../vendor/coax/books/coax/ch17-gpu.md)
 for GPU programs.

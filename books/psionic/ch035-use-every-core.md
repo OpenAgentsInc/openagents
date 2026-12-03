@@ -18,7 +18,7 @@ who computes each chunk. And partial sums combine in a fixed tree over chunk
 indices, so the rounding does not depend on which worker finishes first.
 
 The library is [`cores.coax`](../../psionic/lib/cores.coax). Coax has no threads yet
-([Coax chapter 14](../../books/coax/ch14-jobs.md)), so a small
+([Coax chapter 14](../../vendor/coax/books/coax/ch14-jobs.md)), so a small
 [native harness](../../psionic/platform/cores.c) owns the threads, the barrier that
 starts and ends each run, the buffers and the clock. Every partition,
 ownership and merge decision is a Coax procedure the harness calls.
@@ -433,7 +433,7 @@ in `cores.coax` (231 mutants).
   attention through this partition, with the same byte check against the
   one-worker decision, is next.
 - **The same gate on Coax jobs.** When Coax has jobs and a memory model
-  ([Coax chapter 14](../../books/coax/ch14-jobs.md)), the host pool is replaced
+  ([Coax chapter 14](../../vendor/coax/books/coax/ch14-jobs.md)), the host pool is replaced
   and this chapter's checks must pass again unchanged.
 - **A quiet-host repeat.** The receipt above is one run on a shared machine.
   The same runs on a quiet host, with threads pinned and the spread stated,

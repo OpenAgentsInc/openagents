@@ -810,7 +810,7 @@ was rerun for this chapter.
 
 - [26. WebSocket frames](ch026-websocket-frames.md)
 - [Coax chapter 20, Living beside C, C++ and
-  Swift](../../books/coax/ch20-interop.md)
+  Swift](../../vendor/coax/books/coax/ch20-interop.md)
 
 ## Sources
 

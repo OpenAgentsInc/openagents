@@ -13,6 +13,18 @@ These are compiler versions, separate from inventory, wire and protocol schema
 versions. [`STATUS.md`](STATUS.md) describes current support;
 [`RELEASE.md`](RELEASE.md) describes the release workflow.
 
+## 0.53.0 — Standalone Coax Repository — 2026-12-02
+
+Commit: [`856a4f04131929dbcca3bbe73e2fc987db82f0cf`](https://github.com/OpenAgentsInc/coax/commit/856a4f04131929dbcca3bbe73e2fc987db82f0cf)
+
+- Extract the Coax compiler, core standard libraries, generic Web/WebGPU host,
+  and Coax Book into standalone public repository `OpenAgentsInc/coax` (from
+  `OpenAgentsInc/openagents@9e2bb6d3aa`).
+- Add package-root `#load "@pkg/..."` and `#import_proto "@pkg/..."` resolution
+  via repeatable `--pkg NAME=DIR` flags and ancestor `coax.toml` `[packages]`.
+- Publish compiler release tarballs to `OpenAgentsInc/coax` GitHub Releases and
+  resolve physical root paths when vendored via symlink or submodule.
+
 ## 0.52.0 — Checked State Changes — 2026-11-06
 
 Commit: [`09101c58f972b76c8fcdd6f9315d1026b6a95837`](https://github.com/OpenAgentsInc/openagents/commit/09101c58f972b76c8fcdd6f9315d1026b6a95837)

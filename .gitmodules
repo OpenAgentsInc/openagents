@@ -1,0 +1,3 @@
+[submodule "vendor/coax"]
+	path = vendor/coax
+	url = https://github.com/OpenAgentsInc/coax.git

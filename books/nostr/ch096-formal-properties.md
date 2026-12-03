@@ -927,7 +927,7 @@ each one is caught inside the domain.
   and its test vectors, pinned in
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - Coax's checks: [coax/spec.md](../../coax/spec.md) section 10.1.1, and
-  [what the gates don't prove](../../books/coax/ch23-verification-boundaries.md).
+  [what the gates don't prove](../../vendor/coax/books/coax/ch23-verification-boundaries.md).
 - The verification plan:
   [2026-10-27-formal-verification-brainstorm.md](../../docs/verification/2026-10-27-formal-verification-brainstorm.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -1,3 +1,0 @@
-// expect: E0960
-A :: struct @id {value:int;extra:int;}
-main :: () {}

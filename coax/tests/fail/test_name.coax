@@ -1,3 +1,0 @@
-// expect: E0220
-#test { #assert true; }
-main :: () { }

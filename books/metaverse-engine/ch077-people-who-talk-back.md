@@ -382,6 +382,6 @@ evaluation, browser adoption or mobile performance.
 [Chapter 5](ch005-replay-a-session-exactly.md) supplies the replay principle;
 [chapter 6](ch006-entities-are-born-and-die.md) supplies durable identities.
 Chapter 15 owns display and focus, chapter 68 owns spoken playback, and
-[Coax chapter 18](../../books/coax/ch18-protocol.md) supplies the protocol
+[Coax chapter 18](../../vendor/coax/books/coax/ch18-protocol.md) supplies the protocol
 boundary. Their complete application integrations remain separate from this
 native teaching profile.

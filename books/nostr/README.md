@@ -1,6 +1,6 @@
 # Nostr From Scratch
 
-Building Nostr in [Coax](../../books/coax/README.md).
+Building Nostr in [Coax](../../vendor/coax/books/coax/README.md).
 
 This book builds Nostr in Coax, from protocol primitives to client and relay
 programs. Nostr's cryptography is Bitcoin's: SHA-256, HMAC, HKDF, ChaCha20,

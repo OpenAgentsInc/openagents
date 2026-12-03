@@ -317,4 +317,4 @@ themselves qualify every backend's rendered image.
 
 Chapters [11](ch011-the-wgsl-renderer.md) and
 [12](ch012-materials.md), and chapter [1](ch001-a-frame-has-a-fixed-step.md)'s
-clock. From Coax: [chapter 17](../../books/coax/ch17-gpu.md), GPU interfaces.
+clock. From Coax: [chapter 17](../../vendor/coax/books/coax/ch17-gpu.md), GPU interfaces.

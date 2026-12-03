@@ -1,2 +1,0 @@
-// expect: E0301
-main :: () { x: fixed32 = ---; }

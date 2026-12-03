@@ -1,2 +1,0 @@
-// A unit ok.coax loads: changing it changes the verdict's key.
-base_fee :: () -> int { return 3; }

@@ -1,3 +1,0 @@
-// expect: trap assertion failed
-half :: (x: int) -> int { #assert x % 2 == 0; return x / 2; }
-main :: () { y := half(3); }

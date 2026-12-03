@@ -432,7 +432,7 @@ files. `coax mutate` kills every mutant: 7 in the example, 145 in
 - [1. Bytes, hex and base64](ch001-bytes-hex-and-base64.md)
 - [2. Big integers in fixed limbs](ch002-big-integers-in-fixed-limbs.md)
 - [Coax chapter 23, What verification
-  establishes](../../books/coax/ch23-verification-boundaries.md)
+  establishes](../../vendor/coax/books/coax/ch23-verification-boundaries.md)
 
 ## Sources
 

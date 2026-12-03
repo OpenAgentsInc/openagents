@@ -96,8 +96,8 @@ owner decision and a safe host key-file path: `psionic/lib/pylon/run.coax`
 continues to refuse `--key-file`. Do not turn test-key evidence into approval
 for production secrets.
 
-This work depends on [Coax's verification boundaries](../../books/coax/ch23-verification-boundaries.md)
-and its [complete boundary](../../books/coax/ch24-a-complete-boundary.md), as
+This work depends on [Coax's verification boundaries](../../vendor/coax/books/coax/ch23-verification-boundaries.md)
+and its [complete boundary](../../vendor/coax/books/coax/ch24-a-complete-boundary.md), as
 well as the target-specific compiler and host evidence each consumer needs.
 
 ## 3. Finish the relay and its production migration

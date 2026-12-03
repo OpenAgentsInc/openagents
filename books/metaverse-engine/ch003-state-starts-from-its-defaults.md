@@ -237,9 +237,9 @@ reader's query.
 - [Chapter 1](ch001-a-frame-has-a-fixed-step.md): the first step runs after
   construction.
 - From Coax: struct defaults
-([Coax chapter 5](../../books/coax/ch05-structs-enums-unions.md)), memory
-([Coax chapter 6](../../books/coax/ch06-memory.md)), targets
-([Coax chapter 21](../../books/coax/ch21-targets.md)), and R16 snapshots
+([Coax chapter 5](../../vendor/coax/books/coax/ch05-structs-enums-unions.md)), memory
+([Coax chapter 6](../../vendor/coax/books/coax/ch06-memory.md)), targets
+([Coax chapter 21](../../vendor/coax/books/coax/ch21-targets.md)), and R16 snapshots
 ([Coax roadmap](../../coax/ROADMAP.md)), which reuse the same construction
 when restoring.
 

@@ -17,7 +17,7 @@ below says which parts build it and how it earns trust.
 
 ## What you need first
 
-- The Coax language: [Coax book](../../books/coax/README.md) Parts I–III.
+- The Coax language: [Coax book](../../vendor/coax/books/coax/README.md) Parts I–III.
 - A built compiler: `coax/build.sh`.
 - No outside cryptography, Bitcoin or Lightning library. libsecp256k1,
   Bitcoin Core and other implementations appear only in tests and in

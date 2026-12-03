@@ -1,3 +1,0 @@
-// expect: E0225
-// says: 'for (' is not Coax
-main :: () { for (i := 0; i < 3; i += 1) { } }

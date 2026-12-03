@@ -173,7 +173,7 @@ its first example. Read the integration checks before claiming the full goal.
 | --- | --- | --- |
 | Foundations | Coax only | Clock 1 → spaces 2 and defaults 3 → actions 4 → replay 5. |
 | A world | 1–5 | Entities 6 → queries 7 → ground and collision 8 → movement 9 → camera 10. |
-| Rendering | 2, Coax's direct WGSL emission ([Coax chapter 17](../../books/coax/ch17-gpu.md)) | Renderer 11 → materials 12 → light 13 → figures 14 → UI 15; budgets 16 apply to all of them. |
+| Rendering | 2, Coax's direct WGSL emission ([Coax chapter 17](../../vendor/coax/books/coax/ch17-gpu.md)) | Renderer 11 → materials 12 → light 13 → figures 14 → UI 15; budgets 16 apply to all of them. |
 | Physics engine | Psionic chapters 4, 37–38 and 107; 109 and 111 for gradients; Coax R12–R20, then R21–R24 | Scene 17 → rigid bodies, joints and contact 18–22 → batches 31, assets 35, replay 36 (with Psionic chapter 167's control); particle and mesh solvers 23–28 → coupling 29–30 → gradients 32; sensors and observations 33–34; measurement 37. |
 | Streaming | 6, 7, 16 and the rigid chapters 18–22 | Cells, rings and a floating origin 38. |
 | Spacecraft and the solar system | Psionic chapters 107, 109, 234 and 242; the `metaverse/` space modules as the starting game layer; Coax R12–R20 forms as they ship | Ephemerides and frames 39 → propagation with stated error 40 → burns 41 → rendezvous 42; heat 43, ship interiors 44 and delayed sensors 45 in any order → event-stopped time warp 46 → impacts 47 → three fidelities, batched rollouts, surrogates and an admitted environment 48. |

@@ -1,3 +1,0 @@
-loaded_assert :: (value:int) {
-  #assert value == 8;
-}

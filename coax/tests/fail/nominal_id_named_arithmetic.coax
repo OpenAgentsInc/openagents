@@ -1,3 +1,0 @@
-// expect: E0378
-A :: struct @id {value:int;}
-main :: () {a:=A.{value=1};_:=add_checked(a,a);}

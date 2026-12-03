@@ -1,3 +1,0 @@
-// expect: E0361
-f :: () -> int { defer { return 1; } return 2; }
-main :: () {}

@@ -624,7 +624,7 @@ on events signed in Coax; the independent verifier so far is the Python one.
 - [Bitcoin chapter 23. Verify a Schnorr signature](../../books/bitcoin/ch023-verify-a-schnorr-signature.md)
 - [Bitcoin chapter 24. Sign with Schnorr](../../books/bitcoin/ch024-sign-with-schnorr.md)
 - [17. JSON you can sign](ch017-json-you-can-sign.md)
-- [Coax chapter 18, The protocol boundary](../../books/coax/ch18-protocol.md)
+- [Coax chapter 18, The protocol boundary](../../vendor/coax/books/coax/ch18-protocol.md)
 
 ## Sources
 

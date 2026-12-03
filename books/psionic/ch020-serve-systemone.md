@@ -263,7 +263,7 @@ host kills the child and answers `524 timeout`. When the client closes its
 connection, `sv_closed` returns `cancel_close` and the host kills the child
 without writing. A child result that arrives for an older epoch, after the
 deadline, or without a complete frame is never relayed as an answer, as in
-the request machine of [Coax chapter 15](../../books/coax/ch15-asynchronous-work.md).
+the request machine of [Coax chapter 15](../../vendor/coax/books/coax/ch15-asynchronous-work.md).
 
 The server logs one line per request: the status, the code and the time it
 took. It logs nothing from a request or an answer.

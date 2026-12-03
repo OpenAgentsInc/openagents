@@ -1,3 +1,0 @@
-#authority;
-#test "authority checked body" { #assert increment_authority(5) == 6; }
-increment_authority :: (value: int) -> int #effects(all) { return value + 1; }

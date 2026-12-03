@@ -1,3 +1,0 @@
-// expect: E0970
-Saved :: struct #persisted { borrowed: [] const u8; }
-main :: () {}

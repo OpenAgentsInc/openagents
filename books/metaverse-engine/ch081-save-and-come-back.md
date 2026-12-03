@@ -358,7 +358,7 @@ Chapters [3](ch003-state-starts-from-its-defaults.md) (defaults),
 [51](ch051-a-realm-is-a-document.md) (the realm document, which a save never
 replaces). Coax: R5 derivation and R16 snapshots in the
 [roadmap](../../coax/ROADMAP.md), and
-[chapter 18](../../books/coax/ch18-protocol.md) for versioned records.
+[chapter 18](../../vendor/coax/books/coax/ch18-protocol.md) for versioned records.
 
 ## Declared-state adoption (#12991)
 

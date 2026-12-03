@@ -1,6 +1,6 @@
 # Bitcoin From Scratch
 
-Building Bitcoin in [Coax](../../books/coax/README.md).
+Building Bitcoin in [Coax](../../vendor/coax/books/coax/README.md).
 
 This book builds Bitcoin in Coax from bytes up. It starts with big integers
 and the constant-time rules, builds SHA-256, RIPEMD-160, HMAC, HKDF, ChaCha20,

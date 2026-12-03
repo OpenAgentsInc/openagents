@@ -194,7 +194,7 @@ across 121 small shapes, rather than implementing the same indexing loop twice.
 
 ## Storage belongs to the caller
 
-Read [Coax's memory chapter](../../books/coax/ch06-memory.md) for borrowed views.
+Read [Coax's memory chapter](../../vendor/coax/books/coax/ch06-memory.md) for borrowed views.
 Our copy takes three views that remain alive for the entire synchronous call:
 
 | View | Meaning |

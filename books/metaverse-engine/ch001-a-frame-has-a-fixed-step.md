@@ -531,8 +531,8 @@ accumulator threw it all away.
 ## Dependencies
 
 This is the book's first chapter. From Coax, you need checks and mutation
-([Coax chapter 11](../../books/coax/ch11-writing-checks.md)) and determinism
-([Coax chapter 16](../../books/coax/ch16-determinism.md)). Later, R13 typed
+([Coax chapter 11](../../vendor/coax/books/coax/ch11-writing-checks.md)) and determinism
+([Coax chapter 16](../../vendor/coax/books/coax/ch16-determinism.md)). Later, R13 typed
 clocks and multirate ticks ([Coax roadmap](../../coax/ROADMAP.md)) give
 simulation time its own type. For background, see the
 [game-engine systems inventory, section 5](../../docs/research/game-engine-systems.md).

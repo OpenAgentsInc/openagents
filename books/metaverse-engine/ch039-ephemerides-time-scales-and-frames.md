@@ -72,7 +72,7 @@ named query, so a caller cannot mix a geometric state with an apparent one.
 ## What runs today
 
 Time scales are Coax's, not the OpenAgents Metaverse Engine's: [`coax/lib/clock.coax`](../../coax/lib/clock.coax)
-(Coax [chapter 30](../../books/coax/ch30-clocks-and-ticks.md))
+(Coax [chapter 30](../../vendor/coax/books/coax/ch30-clocks-and-ticks.md))
 gives each scale its own instant type, `Instant(UTC)`, `Instant(TAI)`,
 `Instant(TT)` and `Instant(TDB)`, with `utc_to_tai` through a pinned
 leap-second table that refuses times outside it, `tai_to_tt` and

@@ -1,5 +1,0 @@
-// expect: E0317
-A :: struct @id {value:int;}
-B :: struct @id {value:int;}
-f :: (id:A) {}
-main :: () {f(B.{value=1});}

@@ -1,2 +1,0 @@
-// Re-exported from base toolchain encoding library (#13843).
-#load "../encoding/hex.coax";

@@ -78,7 +78,7 @@ def field(data, key):
 def generate():
     chapters = registry()
     own = chapters[250]
-    ledger = {c["id"]: c for c in json.loads(read("books/coax/capability-claims.json"))["claims"]}
+    ledger = {c["id"]: c for c in json.loads(read("books/psionic/capability-claims.json"))["claims"]}
     rows = operators()
     flows = json.loads(read(WORKFLOWS))["workflows"]
     parity = {r["model"]: r for r in json.loads(read(PARITY))["results"]}
@@ -89,7 +89,7 @@ def generate():
     counts = {s: sum(1 for n in own["depends_on"] if chapters[n]["status"] == s) for s in ("implemented", "partly implemented", "design draft")}
     out.append(f"  implemented {counts['implemented']}, partly implemented {counts['partly implemented']}, design draft {counts['design draft']}")
     out.append("")
-    out.append("Limits in the capability claims ledger (books/coax/capability-claims.json):")
+    out.append("Limits in the capability claims ledger (books/psionic/capability-claims.json):")
     for key in LEDGER:
         out.append(f"  {key}: {ledger[key]['scope']}")
     out.append("")

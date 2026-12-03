@@ -11,7 +11,7 @@ every chapter.
 
 - **What you build.** An MMORPG you play in a browser: a forest glade, a
   path, other players, SRD rules and action combat.
-- **What you need.** The [Coax book](../../books/coax/README.md)'s Parts
+- **What you need.** The [Coax book](../../vendor/coax/books/coax/README.md)'s Parts
   I–III. The [Metaverse Engine book](../../books/metaverse-engine/README.md)'s Parts I–III help,
   and each chapter links to the engine chapter it uses.
 - **A short path.** Chapters 1, 3, 4, 8, 12, 14 and 18 take you from one
@@ -43,7 +43,7 @@ world and building outward one working piece at a time, with these tools:
   through CLI commands and atomic `world.edit.v1` batches—dipping into the
   embedded desktop UI with `--attach` when you want to look around, tweak by
   eye, or undo a batch with `⌘Z`.
-- [Coax](../../books/coax/README.md), the language. When a world grows past what
+- [Coax](../../vendor/coax/books/coax/README.md), the language. When a world grows past what
   a level's palette can express, you write the land, the rules, the network code
   and the shaders in Coax.
 - [the Metaverse Engine](../../books/metaverse-engine/README.md), the world

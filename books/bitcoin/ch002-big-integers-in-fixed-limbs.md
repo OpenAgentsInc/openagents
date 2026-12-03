@@ -409,7 +409,7 @@ harnesses pass, and the native and wasm builds agree.
 ## Dependencies
 
 - [1. Bytes, hex and base64](ch001-bytes-hex-and-base64.md)
-- [Coax chapter 13, Data-oriented layout](../../books/coax/ch13-data-layout.md)
+- [Coax chapter 13, Data-oriented layout](../../vendor/coax/books/coax/ch13-data-layout.md)
 
 ## Sources
 

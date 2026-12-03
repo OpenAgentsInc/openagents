@@ -17,10 +17,10 @@ and deployment work without changing those chapter labels.
 
 ## What you need first
 
-- The Coax language: [Coax book](../../books/coax/README.md) Parts I–III,
-  especially [chapter 18, The protocol boundary](../../books/coax/ch18-protocol.md),
-  [chapter 23, What verification establishes](../../books/coax/ch23-verification-boundaries.md)
-  and [chapter 24, A complete boundary](../../books/coax/ch24-a-complete-boundary.md).
+- The Coax language: [Coax book](../../vendor/coax/books/coax/README.md) Parts I–III,
+  especially [chapter 18, The protocol boundary](../../vendor/coax/books/coax/ch18-protocol.md),
+  [chapter 23, What verification establishes](../../vendor/coax/books/coax/ch23-verification-boundaries.md)
+  and [chapter 24, A complete boundary](../../vendor/coax/books/coax/ch24-a-complete-boundary.md).
 - A built compiler: `coax/build.sh`.
 - [Bitcoin From Scratch](../../books/bitcoin/README.md) Parts I–V, which
   build the cryptography this book uses.

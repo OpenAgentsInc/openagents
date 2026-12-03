@@ -351,4 +351,4 @@ adapter) checks the pages the move can reach against their goldens.
 ## Dependencies
 
 Chapter [11](ch011-the-wgsl-renderer.md)'s passes and binding table. From
-Coax: [chapter 17](../../books/coax/ch17-gpu.md), GPU interfaces.
+Coax: [chapter 17](../../vendor/coax/books/coax/ch17-gpu.md), GPU interfaces.

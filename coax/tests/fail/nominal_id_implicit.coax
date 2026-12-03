@@ -1,3 +1,0 @@
-// expect: E0325
-A :: struct @id {value:int;}
-main :: () {a:A=1;}

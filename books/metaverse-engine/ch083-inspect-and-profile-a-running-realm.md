@@ -225,7 +225,7 @@ staging before promoting a release.
 - **The compiler's own time.** `coax --timings FILE` writes each phase's
   wall time, each check and each library check
   ([coax/DEBUGGING.md](../../coax/DEBUGGING.md); Coax
-  [chapter 12](../../books/coax/ch12-debugging-and-cost.md)).
+  [chapter 12](../../vendor/coax/books/coax/ch12-debugging-and-cost.md)).
 
 ## Analytics
 
@@ -463,5 +463,5 @@ Chapters [1](ch001-a-frame-has-a-fixed-step.md) (the loop's steps),
 [5](ch005-replay-a-session-exactly.md) (replay for a reported frame),
 [15](ch015-ui-and-the-hud.md) (the overlay) and
 [16](ch016-budgets-that-refuse.md) (budgets). Coax:
-[chapter 12](../../books/coax/ch12-debugging-and-cost.md) for debugging and
+[chapter 12](../../vendor/coax/books/coax/ch12-debugging-and-cost.md) for debugging and
 measuring cost.

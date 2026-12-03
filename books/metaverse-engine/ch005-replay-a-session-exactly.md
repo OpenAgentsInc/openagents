@@ -786,6 +786,6 @@ fixed-state session. When a realm adopts the entities of
 include `entity_digest`; that is a later integration, not a prerequisite for
 recording this session. From Coax: R15 strict math and R16 deterministic
 replay and snapshots ([Coax roadmap](../../coax/ROADMAP.md)), and
-determinism ([Coax chapter 16](../../books/coax/ch16-determinism.md)).
+determinism ([Coax chapter 16](../../vendor/coax/books/coax/ch16-determinism.md)).
 `metaverse/engine/core/math.coax` does in the OpenAgents Metaverse Engine what R15's strict profile will do in the
 compiler.

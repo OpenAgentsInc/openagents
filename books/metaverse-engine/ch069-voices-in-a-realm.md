@@ -185,7 +185,7 @@ record at the end ([record](../../docs/verification/verse-parakeet-2026-11-02/RE
   [examples/hold-to-talk.coax](../../metaverse/engine/examples/hold-to-talk.coax) runs it.
 - [metaverse/worlds/haunt.coax](../../metaverse/worlds/haunt.coax): a bounded, symmetric gain and
   pan per sound from the eye and heading (`hh_gain`, `hh_pan`).
-- [Coax chapter 25](../../books/coax/ch25-case-study-voice.md): how the voice
+- [Coax chapter 25](../../vendor/coax/books/coax/ch25-case-study-voice.md): how the voice
   engine is built from small checked policies.
 
 ## What it builds
@@ -215,6 +215,6 @@ The chapter is done when:
 
 Chapters 2 (spaces), 5 (replay), 6 (stable entity IDs), 10 (the lens the
 listener hears from), 49 (rooms and presence) and 68 (spatial sound). From
-Coax: [chapter 18](../../books/coax/ch18-protocol.md) for the protocol
-boundary and [chapter 25](../../books/coax/ch25-case-study-voice.md) for the
+Coax: [chapter 18](../../vendor/coax/books/coax/ch18-protocol.md) for the protocol
+boundary and [chapter 25](../../vendor/coax/books/coax/ch25-case-study-voice.md) for the
 voice engine.

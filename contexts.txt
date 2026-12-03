@@ -1,6 +1,7 @@
 # Bounded contexts, their owned folder or file prefixes, and the contexts they may load.
 # Checked by coax/web/tool.sh layer-check (GitHub #13317; docs/architecture/contexts.md;
-# proto/README.md "Owning contexts").
+# proto/README.md "Owning contexts"). Note: root coax/ is a symlink to vendor/coax/coax
+# (git submodule OpenAgentsInc/coax), and package-root loads resolve via coax.toml.
 # A file belongs to the context whose prefix is longest; files in no context are not judged.
 # metaverse/everglade/server/legacy/ is the one allowed path from Everglade into v1 code (#13269).
 # everglade/legacy/v1/ is v1 Everglade's town (plan, people, watch, river...), in no context. The edit codec

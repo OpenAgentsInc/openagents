@@ -477,7 +477,7 @@ realm has many entities; it must give the same answers.
 Entities live in the realm's state ([chapter 3](ch003-state-starts-from-its-defaults.md)).
 Replay ([chapter 5](ch005-replay-a-session-exactly.md)) compares
 `entity_digest` each step. From Coax, data layout
-([Coax chapter 13](../../books/coax/ch13-data-layout.md)) and R16 snapshots
+([Coax chapter 13](../../vendor/coax/books/coax/ch13-data-layout.md)) and R16 snapshots
 of entity identities and generations
 ([Coax roadmap](../../coax/ROADMAP.md)) come later. For background, see the
 [game-engine systems inventory, section 7](../../docs/research/game-engine-systems.md).

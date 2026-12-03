@@ -1,5 +1,0 @@
-// expect: E0941
-#import "Basic";
-effect :: () { print("outside the room\n"); }
-action :: () -> int? { #transaction { effect(); return null; } }
-main :: () {}

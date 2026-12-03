@@ -1,3 +1,0 @@
-// expect: E0840
-A :: struct @id {value:int #counter;}
-main :: () {a:=A.{value=1};_:=a.value+1;}

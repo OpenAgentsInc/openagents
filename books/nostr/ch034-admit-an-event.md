@@ -679,7 +679,7 @@ sessions over sockets, `relay_session.py` (72 of 72) and the wss:// run in
 - [24. Relay messages](ch024-relay-messages.md)
 - [27. A WebSocket server](ch027-a-websocket-server.md)
 - [Coax chapter 24, A complete
-  boundary](../../books/coax/ch24-a-complete-boundary.md)
+  boundary](../../vendor/coax/books/coax/ch24-a-complete-boundary.md)
 
 ## Sources
 

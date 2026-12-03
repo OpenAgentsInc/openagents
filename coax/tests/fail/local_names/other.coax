@@ -1,2 +1,0 @@
-// The other file of tests/fail/proc_duplicate_files.coax.
-other :: () -> int { return 2; }

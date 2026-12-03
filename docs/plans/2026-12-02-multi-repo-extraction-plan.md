@@ -261,8 +261,8 @@ Execute strictly in dependency order: **Phase 0 (Prep) → Phase 1 (`coax`) → 
 - [x] Create empty public repo `OpenAgentsInc/coax`
 - [x] Create empty private repo `OpenAgentsInc/gamebuilder`
 - [x] Confirm existing public repo `OpenAgentsInc/psionic` (19 stars, `main` at 2026-10-10 Rust commit)
-- [ ] **Phase 0:** Sever cross-repo seams (§3.1–§3.4) and land `@pkg/` `#load` (or `vendor/` convention) on `openagents/main`
-- [ ] **Phase 1:** Populate `OpenAgentsInc/coax`, cut first compiler release, switch `openagents` to `vendor/coax`
+- [x] **Phase 0:** Sever cross-repo seams (§3.1–§3.4) and land `@pkg/` `#load` (or `vendor/` convention) on `openagents/main` (`9e2bb6d3aa`, `a13126b749`, `de6f2ad6b1`)
+- [x] **Phase 1:** Populate `OpenAgentsInc/coax` (`v0.53.0` / `becc68b910d99638b5debaa4f4c18858296be249`), cut first compiler release, switch `openagents` to `vendor/coax` (+ `coax -> vendor/coax/coax` + `coax.toml`)
 - [ ] **Phase 2:** Tag `archive/rust-2026-10-10` on `OpenAgentsInc/psionic`, nuke Rust & push pure-Coax Psionic to `main`, publish `psionic-inkling-serve` release, switch `openagents` Desktop to pinned release binary & remove `psionic/`
 - [ ] **Phase 3:** Populate private `OpenAgentsInc/gamebuilder` with `metaverse/` + `assets/registry/` + `room/` + books, verify WebGPU/Everglade/room builds, remove `metaverse/` & `assets/` from `openagents`
 - [ ] **Phase 4:** Update `OpenAgentsInc/openagents.com` `vendor/openagents` pin and close out final root docs & CI hooks

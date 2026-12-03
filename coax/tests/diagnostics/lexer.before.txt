@@ -1,4 +1,0 @@
-tests/diagnostics/lexer.coax:2:8: error[E0106]: string is never closed
-    s := "never closed;
-         ^
-  fix: add '"' before the end of the line

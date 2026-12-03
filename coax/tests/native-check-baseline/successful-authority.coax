@@ -1,3 +1,0 @@
-#authority;
-f :: ()->int #effects(all) { return 1; }
-#test "executed authority procedure" { #assert f()==1; }

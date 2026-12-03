@@ -703,7 +703,7 @@ use.
 
 - [1. Bytes, hex and base64](../../books/bitcoin/ch001-bytes-hex-and-base64.md)
 - [4. SHA-256](../../books/bitcoin/ch004-sha-256.md), for the ID in the example
-- [Coax chapter 18, The protocol boundary](../../books/coax/ch18-protocol.md)
+- [Coax chapter 18, The protocol boundary](../../vendor/coax/books/coax/ch18-protocol.md)
 
 ## Sources
 
