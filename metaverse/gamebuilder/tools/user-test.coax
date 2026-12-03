@@ -21,7 +21,7 @@
 // tool.sh: tls
 // tool.sh: stack-gib 2
 // tool.sh: run-steps 250000000
-#load "../../../coax/web/player-browser.coax";
+#load "player-browser.coax";
 #load "../tests/player/mail.coax";
 #load "../tests/user/edge.coax";
 #load "../tests/user/catalog.coax";

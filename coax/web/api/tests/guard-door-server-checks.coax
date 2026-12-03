@@ -11,11 +11,11 @@
 // gd_. Its request and answers come from guard-fixtures.coax, which
 // guard-decision.coax checks against its writer and its decoder.
 //   coax/bin/coax test metaverse/everglade/npc/guard-door-server-checks.coax
-#load "../../../coax/web/api/mesh-policy.coax";
-#load "../../../coax/web/api/mesh-gemini.coax";
-#load "guard-fixtures.coax";
-#load "guard-guide.coax";
-#load "guard-guide-fixtures.coax";
+#load "../mesh-policy.coax";
+#load "../mesh-gemini.coax";
+#load "../../../../metaverse/everglade/npc/guard-fixtures.coax";
+#load "../../../../metaverse/everglade/npc/guard-guide.coax";
+#load "../../../../metaverse/everglade/npc/guard-guide-fixtures.coax";
 
 // Production's routes and order (docs/research/2026-11-13-gemini-decision-1.md, "Production settings"),
 // with a local URL and the pinned checkpoint for Elephant's door.

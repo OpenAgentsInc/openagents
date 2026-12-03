@@ -2,7 +2,7 @@
 #load "../../lib/json/json.coax";
 #load "../../lib/gateway/types.coax";
 #load "../../lib/gateway/chat.coax";
-#load "../../lib/agent/world/turn.coax";
+#load "../../../metaverse/engine/editor/turn.coax";
 #load "account-chat-player-bind.coax";
 ACT_SCHEMA :: "openagents.chat.thread.v1";
 ACT_MODEL :: "google/gemini-4-hydrogen";

@@ -20,7 +20,7 @@
 // tool.sh: stack-gib 1
 #import "Basic";
 #load "../world-api.coax";
-#load "../../../../coax/web/api/world-policy.coax";
+#load "../../edit/world-policy.coax";
 #load "../../../../coax/lib/sys/tool.coax";
 #load "../../../../coax/lib/sys/fs.coax";
 #load "asset-store.coax";   // the world's import pack, which a row that draws a pack mesh is held to (#13420)

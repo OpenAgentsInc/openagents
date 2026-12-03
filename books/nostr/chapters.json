@@ -2108,7 +2108,7 @@
         49
       ],
       "source": [
-        "apps/cli/account_rules.coax",
+        "coax/lib/nostr/account_rules.coax",
         "metaverse/web/nip/nip01-verify.coax",
         "coax/lib/nostr/nip06.coax",
         "coax/lib/nostr/nip98_sign.coax",

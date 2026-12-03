@@ -21,7 +21,7 @@
 // tool.sh: stack-gib 1
 #import "Basic";
 #load "../world-api.coax";
-#load "../../../../coax/web/api/script-store.coax";
+#load "../../../engine/script/api/script-store.coax";
 #load "../../../../coax/lib/sys/tool.coax";
 #load "../../../../coax/lib/sys/fs.coax";
 #load "../../../engine/tools/world-was.coax";   // the world's files under its old ID move to its ID (#13486)

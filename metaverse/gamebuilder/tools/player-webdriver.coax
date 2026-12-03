@@ -1,7 +1,7 @@
 // W3C WebDriver transport for Safari and dedicated Appium Safari devices.
 // Coax owns scheduling and predicates; the existing platform server owns OS input.
 // tool.sh: tls
-#load "../lib/net/http.coax";
+#load "../../../coax/lib/net/http.coax";
 #load "player-browser.coax";
 
 PlayerWd :: struct {

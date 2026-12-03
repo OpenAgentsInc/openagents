@@ -21,11 +21,11 @@
 //   a switch-off         a module switched off is not served (410) and no new edit names it
 // The decisions are here, as plain facts in and a code out. script-store.coax applies them to a
 // world's rows and stored modules and writes the bytes (metaverse/engine/script/store.coax).
-//   coax/bin/coax test coax/web/api/script-policy.coax --library
-//   coax/bin/coax mutate coax/web/api/script-policy.coax --library --root-only
+//   coax/bin/coax test metaverse/engine/script/api/script-policy.coax --library --root-only
+//   coax/bin/coax mutate metaverse/engine/script/api/script-policy.coax --library --root-only
 #authority;
-#load "../../../metaverse/engine/script/store-limits.coax";
-#load "realm-role.coax";   // a realm's role for the asker, from facts scripts.c reads (verse.edit_role's rule)
+#load "../store-limits.coax";
+#load "../../editor/realm-role.coax";   // a realm's role for the asker, from facts scripts.c reads (verse.edit_role's rule)
 
 // ---- who
 

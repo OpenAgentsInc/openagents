@@ -2,7 +2,7 @@
  "profile": "world-card-v1",
  "version": 1,
  "title": "A world as a conversation shows it v1 (world.card.v1)",
- "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/card-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/editor/turn-profile.coax proto/world/card-v1.json",
  "spec": "docs/protocol/world-turn-v1.md",
  "schema": "world.card.v1",
  "about": "A world's card (GitHub #13418): its ID, the dev lane's revision, how many things it holds, its name and, when it has one, a picture's address on this site. GET /api/worlds/ID/card answers it; the chat page shows it after an agent's realm world tool, with a link that opens the world's editor.",

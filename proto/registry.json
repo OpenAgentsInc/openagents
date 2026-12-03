@@ -2193,7 +2193,7 @@
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
-        "coax/web/api/world-policy.coax",
+        "metaverse/worlds/edit/world-policy.coax",
         "metaverse/worlds/splice-bots/world.coax",
         "metaverse/worlds/splice-bots/world-api.coax"
       ],
@@ -2220,7 +2220,7 @@
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
-        "coax/web/api/world-policy.coax"
+        "metaverse/worlds/edit/world-policy.coax"
       ],
       "tests": [
         "proto/world/edit-v1.json",
@@ -2261,7 +2261,7 @@
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
-        "coax/web/api/world-policy.coax"
+        "metaverse/worlds/edit/world-policy.coax"
       ],
       "tests": [
         "proto/world/edit-v1.json",
@@ -2283,7 +2283,7 @@
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
-        "coax/web/api/world-policy.coax"
+        "metaverse/worlds/edit/world-policy.coax"
       ],
       "tests": [
         "proto/world/edit-v1.json",
@@ -2539,14 +2539,14 @@
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
-        "coax/web/api/script-store.coax",
+        "metaverse/engine/script/api/script-store.coax",
         "metaverse/worlds/splice-bots/tools/script-local.coax"
       ],
       "tests": [
         "proto/world/script-store-v1.json",
         "metaverse/engine/tools/script-store-profile.coax",
         "metaverse/engine/script/store-checks.coax",
-        "coax/web/api/script-store-checks.coax",
+        "metaverse/engine/script/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
       "note": "A world's stored scripts (#13467; docs/protocol/world-scripts-v1.md): the limits a server states (scripts a world, a module's bytes, stored modules, the instruction budgets, an author's uploads and compiles a day, an account's reports a day, whether this server compiles a source), then each stored script's manifest (realm.script.v1, the bytes the server wrote from the checked module), whether it is switched off and why, and whether its source is kept; ascending by hash, compact, one form. GET /api/worlds/ID/scripts answers it (scripts.c through script-store.coax); a page and a room read it to skip a script that is off."
@@ -2561,14 +2561,14 @@
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
-        "coax/web/api/script-store.coax",
+        "metaverse/engine/script/api/script-store.coax",
         "coax/web/api/worlds.c"
       ],
       "tests": [
         "proto/world/script-store-v1.json",
         "metaverse/engine/tools/script-store-profile.coax",
         "metaverse/engine/script/store-checks.coax",
-        "coax/web/api/script-store-checks.coax",
+        "metaverse/engine/script/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
       "note": "A script route's refusal (#13467; docs/protocol/world-scripts-v1.md): a diagnostic code, whether a retry can help, the words, a refused module's refusal name and byte, the limit that was reached and when it lifts, and what a publish asks the publisher to confirm (each new or growing script by hash, with the handlers, powers and calls it adds). The script routes answer it, and POST /api/worlds/ID answers it for a publish that needs a confirmation (409)."
@@ -2583,13 +2583,13 @@
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
-        "coax/web/api/script-store.coax"
+        "metaverse/engine/script/api/script-store.coax"
       ],
       "tests": [
         "proto/world/script-store-v1.json",
         "metaverse/engine/tools/script-store-profile.coax",
         "metaverse/engine/script/store-checks.coax",
-        "coax/web/api/script-store-checks.coax",
+        "metaverse/engine/script/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
       "note": "The open reports of scripts, for an admin (#13467; docs/protocol/world-scripts-v1.md): each with its number, world, the module's hash, who reported, why, when and its status (open, kept, removed). GET /api/admin/scripts/reports answers it."
@@ -2604,13 +2604,13 @@
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
-        "coax/web/api/script-store.coax"
+        "metaverse/engine/script/api/script-store.coax"
       ],
       "tests": [
         "proto/world/script-store-v1.json",
         "metaverse/engine/tools/script-store-profile.coax",
         "metaverse/engine/script/store-checks.coax",
-        "coax/web/api/script-store-checks.coax",
+        "metaverse/engine/script/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
       "note": "What a report, a switch-off, a switch-on or a keep did (#13467; docs/protocol/world-scripts-v1.md): which, and the module's hash."
@@ -2906,34 +2906,34 @@
     {
       "id": "world.turn.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "realm-authoring",
       "schema": "proto/world/turn-v1.json",
-      "codec": "coax/lib/agent/world/turn.coax",
-      "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/turn-v1.json",
+      "codec": "metaverse/engine/editor/turn.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/turn-profile.coax proto/world/turn-v1.json",
       "step": "new",
       "files": [
         "metaverse/engine/editor/shell.coax"
       ],
       "tests": [
         "proto/world/turn-v1.json",
-        "coax/lib/agent/world/turn-profile.coax"
+        "metaverse/engine/editor/turn-profile.coax"
       ],
       "note": "What the editor tells the conversation in its foot, sent with each turn (#13418; docs/protocol/world-turn-v1.md): the world, its lane and revision, the selected thing, the point last tapped, the kinds and the things. The editor shell writes it; the chat page reads it and sends it with the turn, as words to an agent that works by itself and as the world a hosted turn plans in. It never leaves the page. Its `card` and `from` lines (#13527) are a realm's visitors' proposals waiting for the owner: the conversation shows each as a turn with Accept and Decline. A realm's lists of switches (`l`, `w`) and its asks (`asks`, `q`; #13528) go with it, so its agent can switch rows and add, revise and delete asks."
     },
     {
       "id": "world.plan.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "realm-authoring",
       "schema": "proto/world/turn-v1.json",
-      "codec": "coax/lib/agent/world/turn.coax",
-      "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/turn-v1.json",
+      "codec": "metaverse/engine/editor/turn.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/turn-profile.coax proto/world/turn-v1.json",
       "step": "new",
       "files": [
         "metaverse/engine/editor/shell.coax"
       ],
       "tests": [
         "proto/world/turn-v1.json",
-        "coax/lib/agent/world/turn-profile.coax"
+        "metaverse/engine/editor/turn-profile.coax"
       ],
       "note": "A hosted turn's plan for the world in the editor (#13418): a step a line, each one of the hosted world tools (place, move, turn, size, remove, undo, redo) or a realm's (switch, show, ask, revise, unask, unrow, look; #13528). The chat page writes it from the model's typed answer; the editor shell reads it and makes its world steps and switches one world.edit.v1 batch the page sends as its own, opens the panes a show names, and hands the realm steps to the page's edit layer (message 530, a step a line), which sends each as the owner's own request. It never leaves the page."
     },
@@ -2959,19 +2959,19 @@
     {
       "id": "world.card.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "realm-authoring",
       "schema": "proto/world/card-v1.json",
-      "codec": "coax/lib/agent/world/turn.coax",
-      "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/card-v1.json",
+      "codec": "metaverse/engine/editor/turn.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/turn-profile.coax proto/world/card-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
-        "coax/web/api/world-policy.coax",
+        "metaverse/worlds/edit/world-policy.coax",
         "metaverse/worlds/splice-bots/tools/world-local.coax"
       ],
       "tests": [
         "proto/world/card-v1.json",
-        "coax/lib/agent/world/turn-profile.coax",
+        "metaverse/engine/editor/turn-profile.coax",
         "coax/web/api/tests/world_checks.coax"
       ],
       "note": "A world as a conversation shows it (#13418; docs/protocol/world-turn-v1.md): its ID, the dev revision, how many things it holds, its name and a picture's address. GET /api/worlds/ID/card answers it; the chat page shows it after an agent's realm world tool, with a link to the world's editor."

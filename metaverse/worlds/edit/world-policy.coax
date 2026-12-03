@@ -19,17 +19,17 @@
 //   the bytes             metaverse/engine/editor/world-edit.coax's: a batch's head and edits, an
 //                         event, a state, a refusal; a card's are coax/lib/agent/world/turn.coax's
 // Whether an edit may stand is the world's own Coax (Splice: metaverse/worlds/splice-bots/world-api.coax).
-//   coax/bin/coax test coax/web/api/world-policy.coax --library
-//   coax/bin/coax mutate coax/web/api/world-policy.coax --library --root-only
+//   coax/bin/coax test metaverse/worlds/edit/world-policy.coax --library --root-only
+//   coax/bin/coax mutate metaverse/worlds/edit/world-policy.coax --library --root-only
 #authority;
-#load "../../../metaverse/engine/editor/world-live.coax";
-#load "../../../metaverse/engine/editor/world-edit.coax";
-#load "../../../metaverse/engine/editor/authority.coax";
-#load "../../../metaverse/engine/editor/world-alias.coax";   // a renamed world's old ID (#13486)
-#load "../../lib/agent/world/turn.coax";   // a world's card (world.card.v1)
+#load "../../engine/editor/world-live.coax";
+#load "../../engine/editor/world-edit.coax";
+#load "../../engine/editor/authority.coax";
+#load "../../engine/editor/world-alias.coax";   // a renamed world's old ID (#13486)
+#load "../../engine/editor/turn.coax";   // a world's card (world.card.v1)
 #load "world-files.coax";   // attachments on a world and its project (#13468)
-#load "../../../metaverse/worlds/edit/realm-world.coax";   // a realm's world: its board and settings as tables, a switch as a cell (#13422)
-#load "realm-role.coax";   // a realm's role for the asker, from facts worlds.c reads (verse.edit_role's rule)
+#load "realm-world.coax";   // a realm's world: its board and settings as tables, a switch as a cell (#13422)
+#load "../../engine/editor/realm-role.coax";   // a realm's role for the asker, from facts worlds.c reads (verse.edit_role's rule)
 
 // The asker's role in realm `id`, in verse.edit_role's words ("" for none), from the facts worlds.c reads with
 // plain SQL (realm-role.coax rr_role).

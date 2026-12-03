@@ -3,7 +3,7 @@
 #load "../../metaverse/engine/anime/take.coax";
 #load "../../coax/web/api/anime-director-policy.coax";
 #load "../../coax/lib/nostr/base64.coax";
-#load "account_rules.coax";
+#load "../../coax/lib/nostr/account_rules.coax";
 #load "anime-checks.coax";
 #authority;
 

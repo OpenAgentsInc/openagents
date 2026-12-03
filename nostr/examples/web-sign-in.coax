@@ -12,7 +12,7 @@
 #load "../../coax/web/api/nip98.coax";
 #load "../../coax/web/api/auth-policy.coax";
 #load "../../coax/web/api/agent-policy.coax";
-#load "../../apps/cli/account_rules.coax";
+#load "../../coax/lib/nostr/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";

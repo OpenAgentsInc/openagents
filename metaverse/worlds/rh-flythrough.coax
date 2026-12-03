@@ -16,7 +16,7 @@
 //
 //   coax/bin/coax test metaverse/worlds/rh-flythrough.coax --library
 #load "../engine/cam/flyover.coax";
-#load "../../coax/lib/lean/rh-math.coax";
+#load "rh-math.coax";
 #load "../../coax/lib/json/json.coax";
 
 RH3D_STATIONS :: 8;

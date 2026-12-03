@@ -53,9 +53,9 @@
 // none, is the model's typed answer under the schema wp_schema writes from those rows: a route
 // (talk or edit) and steps whose tool is one of the rows. Nothing here matches words.
 // Every number is whole. A reader refuses any bytes but the ones its writer writes.
-//   coax/bin/coax test coax/lib/agent/world/turn.coax --library
-#load "../../nostr/json.coax";
-#load "../../json/json.coax";
+//   coax/bin/coax test metaverse/engine/editor/turn.coax --library
+#load "../../../coax/lib/encoding/json.coax";
+#load "../../../coax/lib/json/json.coax";
 
 WT_SCHEMA :: "world.turn.v1";
 WP_SCHEMA :: "world.plan.v1";

@@ -1,8 +1,9 @@
 // character-checkpoint-v1 ingress. Publication/ordering is one owner-row-locked
 // database transaction; player.c supplies authenticated bytes and its clock only.
+//   coax/bin/coax test metaverse/engine/session/checkpoint-policy.coax --library --root-only
 #authority;
-#load "../../../metaverse/engine/core/ids.coax";
-#load "../../lib/json/json.coax";
+#load "../core/ids.coax";
+#load "../../../coax/lib/json/json.coax";
 #load "tests/checkpoint-fixture.coax" #test;
 CP_KEYS :: [17]string.["v","owner","process","rev","at","sent","engine","rules","content","hp","max","xp","wanted","x_mm","y_mm","z_mm","yaw_mrad"];
 CP_LOW :: [17]int.[1,1,1,1,1,1,1,1,1,0,1,0,0,-10000000,-10000000,-10000000,-1000000];

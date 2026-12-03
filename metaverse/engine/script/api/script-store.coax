@@ -5,9 +5,9 @@
 // answers are written with the one codec (metaverse/engine/script/store.coax). A module is checked
 // with the engine's own check and load (host.coax), and its manifest is written from the checked
 // bytes (manifest.coax).
-//   coax/bin/coax test coax/web/api/script-store.coax --library
+//   coax/bin/coax test metaverse/engine/script/api/script-store.coax --library
 #load "script-policy.coax";
-#load "../../../metaverse/engine/script/store.coax";
+#load "../store.coax";
 
 // ---- the bytes, for C
 

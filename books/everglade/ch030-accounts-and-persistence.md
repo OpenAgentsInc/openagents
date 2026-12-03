@@ -8,11 +8,11 @@
 > [`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax) and
 > [`coax/web/api/character-policy.coax`](../../coax/web/api/character-policy.coax),
 > fenced checkpoint admission lives in
-> [`coax/web/api/checkpoint-policy.coax`](../../coax/web/api/checkpoint-policy.coax),
+> [`metaverse/engine/session/checkpoint-policy.coax`](../../metaverse/engine/session/checkpoint-policy.coax),
 > and asymmetric v5 seat tickets live in
 > [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax)
 > and [`coax/web/room/room-ticket.coax`](../../coax/web/room/room-ticket.coax),
-> exercised by [`metaverse/everglade/examples/accounts-character-persistence.coax`](../../metaverse/everglade/examples/accounts-character-persistence.coax).
+> exercised by [`coax/web/api/examples/accounts-character-persistence.coax`](../../coax/web/api/examples/accounts-character-persistence.coax).
 > Server-side Character Create appearance sync across devices and multiple
 > character slots per account remain to be built.
 
@@ -43,7 +43,7 @@ devices hold your session, and which room generation may advance your character.
 | Identity provisioning | `ai_plan` decides `AI_CREATE` / `AI_LINKED` / `AI_MANAGED` / `AI_SKIP` for Nostr identities | [`coax/web/api/auth-identity-policy.coax`](../../coax/web/api/auth-identity-policy.coax) |
 | Device-bound sessions | `dk_register` and `dk_refresh` enforce P-256 hardware proofs (`OA-Device-Proof`, ±60 s window, replay/revocation refusal) | [`coax/web/api/auth-device-policy.coax`](../../coax/web/api/auth-device-policy.coax) |
 | Character aggregate & route | `everglade.character.v2` codec (`who`, `class`, `xp`, `floor`, `bag`, `inv`, `worn`, `coin`, `quests`, `range`) and API merge rules | [`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax), [`coax/web/api/character-policy.coax`](../../coax/web/api/character-policy.coax) |
-| Fenced checkpoints | `room_checkpoint_input` & `room_checkpoint_decide`: 9 explicit outcomes (`applied`..`regression`) | [`coax/web/api/checkpoint-policy.coax`](../../coax/web/api/checkpoint-policy.coax) |
+| Fenced checkpoints | `room_checkpoint_input` & `room_checkpoint_decide`: 9 explicit outcomes (`applied`..`regression`) | [`metaverse/engine/session/checkpoint-policy.coax`](../../metaverse/engine/session/checkpoint-policy.coax) |
 | Asymmetric seat tickets | v5 tickets signed by API private key and verified by rooms using public keys only (`OA_ROOM_TICKET_PUBKEYS`) | [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax), [`coax/web/room/room-ticket.coax`](../../coax/web/room/room-ticket.coax) |
 
 **What remains to ship:** Class, XP, level floor, bag, worn gear, coin, quest
@@ -113,13 +113,13 @@ level floor, and the item ledger's current bag and inventory version:
 
 ## Runnable example
 
-[`metaverse/everglade/examples/accounts-character-persistence.coax`](../../metaverse/everglade/examples/accounts-character-persistence.coax)
+[`coax/web/api/examples/accounts-character-persistence.coax`](../../coax/web/api/examples/accounts-character-persistence.coax)
 runs the production API policy modules for identity provisioning, device-key
 binding, character merge/checkpoint rules, and fenced checkpoint admission
 (committed transcript
-[`metaverse/everglade/examples/accounts-character-persistence.out`](../../metaverse/everglade/examples/accounts-character-persistence.out)):
+[`coax/web/api/examples/accounts-character-persistence.out`](../../coax/web/api/examples/accounts-character-persistence.out)):
 
-<!-- source: metaverse/everglade/examples/accounts-character-persistence.coax accounts-character-persistence -->
+<!-- source: coax/web/api/examples/accounts-character-persistence.coax accounts-character-persistence -->
 ```jai
 accounts_run :: () -> bool {
   // 1. Account identity provisioning and hardware-bound multi-device login/refresh.
@@ -172,7 +172,7 @@ accounts_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run metaverse/everglade/examples/accounts-character-persistence.coax`, identical in `--release`):
+Output (`coax/bin/coax run coax/web/api/examples/accounts-character-persistence.coax`, identical in `--release`):
 
 ```text
 id_new=true id_linked=true id_frozen=true bind_ok=true refresh_ok=true refuse_stolen=true replay=true clock=true revoked=true
@@ -187,8 +187,8 @@ ok=true
 coax/bin/coax test --library coax/web/api/auth-identity-policy.coax
 coax/bin/coax test --library coax/web/api/auth-device-policy.coax
 coax/bin/coax test --library coax/web/api/character-policy.coax
-coax/bin/coax test --library coax/web/api/checkpoint-policy.coax
-coax/bin/coax run metaverse/everglade/examples/accounts-character-persistence.coax
+coax/bin/coax test --library metaverse/engine/session/checkpoint-policy.coax
+coax/bin/coax run coax/web/api/examples/accounts-character-persistence.coax
 ```
 
 ## Mistakes

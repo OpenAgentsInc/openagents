@@ -58,7 +58,7 @@
 
 #load "../../engine/editor/world-edit.coax";
 #load "../../engine/script/rows.coax";   // a script row's one codec (#13496)
-#load "../../../coax/web/api/realm-place-policy.coax";   // whether a spawn or a despawn may stand (#13514)
+#load "realm-place-policy.coax";   // whether a spawn or a despawn may stand (#13514)
 
 RW_ROWS :: 64; RW_TOOLS :: 16; RW_KEY :: 48; RW_LABEL :: 48;
 RW_TABLES :: 65536;     // the tables' bytes at most (a content document's)

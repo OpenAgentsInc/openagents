@@ -18,7 +18,7 @@
 #load "../ui/comp/backend/dom.coax";
 #load "shell-model.coax";
 #load "place.coax";
-#load "../../../coax/lib/agent/world/turn.coax";   // what the agent's turn is told, and a hosted turn's plan
+#load "turn.coax";   // what the agent's turn is told, and a hosted turn's plan
 #load "code-wire.coax";                         // a realm's code on the dev server: what is asked and answered
 #load "shell-assets.coax";                      // the Assets pane: the world's imports, a file dropped, its licence and the limits (#13420)
 #load "shell-actors.coax";                      // the actors: the time of day, the Actors list and the selected actor's plan (#13466)
@@ -243,7 +243,7 @@ es_file_path :: (s: [] EdShell, k: int) -> string {
   return cast(string) s[0].file[k][0..<s[0].file_n[k]];
 }
 es_file_name :: (s: [] EdShell, k: int) -> string {
-  path := es_file_path(s, k); lead := 11 + s[0].code_page_n;   // "metaverse/", the page, "/"
+  path := es_file_path(s, k); lead := 18 + s[0].code_page_n;   // "metaverse/worlds/", the page, "/"
   return ifx path.count > lead then cast(string) path[lead..<path.count] else path;
 }
 es_code_changed :: (s: [] EdShell) -> bool { return s[0].code_at >= 0 && s[0].code_edits != s[0].code_sent; }
@@ -1795,13 +1795,13 @@ es_test_ask :: (h: [] EsTest) -> string {
   #assert tr_find(t, "code.said") < 0;
   es_test_press(h[..], "code.save");
   #assert es_test_ask(h[..]) == "realm.code.v1 save splice-bots metaverse/worlds/splice-bots/walk.coax 7\nx :: ;\n";
-  es_test_answer(h[..], 200, "realm.code.v1 errors metaverse/worlds/splice-bots/walk.coax 49\nmetaverse/splice-bots/walk.coax:1:6: error[E0101]");
+  es_test_answer(h[..], 200, "realm.code.v1 errors metaverse/worlds/splice-bots/walk.coax 56\nmetaverse/worlds/splice-bots/walk.coax:1:6: error[E0101]");
   es_test_frames(h[..], 1);
   #assert tr_text_of(t, tr_find(t, "code.said.k")) == "Compile errors" && tr_text_of(t, tr_find(t, "code.said.t")) == "The file is saved. The last good build keeps running.";
   #assert tr_text_of(t, tr_find(t, "code.errors.pre")) == "metaverse/worlds/splice-bots/walk.coax:1:6: error[E0101]" && tr_find(t, "code.state") < 0;
   // Copy puts the compiler's words by for the clipboard
   es_test_press(h[..], "code.errors.copy");
-  #assert coaxial_editor_clip_len(s) == 49 && cast(string) s[0].clip[0..<49] == "metaverse/worlds/splice-bots/walk.coax:1:6: error[E0101]";
+  #assert coaxial_editor_clip_len(s) == 56 && cast(string) s[0].clip[0..<56] == "metaverse/worlds/splice-bots/walk.coax:1:6: error[E0101]";
   coaxial_editor_clip_done(s);
   #assert coaxial_editor_clip_len(s) == 0;
   // the words stay while the file is mended, and go with the next save

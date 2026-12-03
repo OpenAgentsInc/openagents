@@ -2,7 +2,7 @@
 // tool.sh: tls
 // tool.sh: stack-gib 2
 #import "Basic";
-#load "../../../coax/web/player-browser.coax";
+#load "player-browser.coax";
 #load "../tests/player/mail.coax";
 #load "../tests/player/catalog.coax";
 #load "../tests/player/observe.coax";
@@ -25,7 +25,7 @@
 #load "../tests/player/picker-layout.coax";
 #load "../tests/player/edit-geometry.coax";
 #load "../tests/player/object-proof.coax";
-#load "../../../coax/web/player-webdriver.coax";
+#load "player-webdriver.coax";
 
 Pt :: struct {
   health:[1]PlayerFrameHealth;frame_fresh:bool;input_verified:bool;input_fault:bool;

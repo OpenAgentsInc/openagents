@@ -157,6 +157,18 @@ tool_main :: () -> int #export_c #effects(all) {
     suites[ns] = cand[c]; ns += 1;
   }
 
+  // The graph as edges from each file (counting sort of the loads by file), shared by --since and --mutate-changed.
+  first: [SU_FILES + 1] int; edges: [SU_LOADS] int;
+  if since.count > 0 || (mutate_ref.count > 0 && !mutate_only && mutate_unit.count == 0) {
+    for l: 0..<nl { first[load_by[l] + 1] += 1; }
+    for f: 0..<nf { first[f + 1] += first[f]; }
+    fill: [SU_FILES] int;
+    for f: 0..<nf { fill[f] = first[f]; }
+    for l: 0..<nl { edges[fill[load_by[l]]] = load_to[l]; fill[load_by[l]] += 1; }
+  }
+  seen: [SU_FILES] int;      // the suite (plus one) whose walk last reached it
+  todo: [SU_FILES] int;
+
   if since.count > 0 {
     changed: [1048576] u8;
     av3 := [5] string.["git", "diff", "--name-only", since, until];
@@ -215,15 +227,6 @@ tool_main :: () -> int #export_c #effects(all) {
       for f: 0..<nf { if affected[f] { su_say(files[f]); su_say("\n"); } }
       return 0;
     }
-    // The graph as edges from each file (counting sort of the loads by file).
-    first: [SU_FILES + 1] int; edges: [SU_LOADS] int;
-    for l: 0..<nl { first[load_by[l] + 1] += 1; }
-    for f: 0..<nf { first[f + 1] += first[f]; }
-    fill: [SU_FILES] int;
-    for f: 0..<nf { fill[f] = first[f]; }
-    for l: 0..<nl { edges[fill[load_by[l]]] = load_to[l]; fill[load_by[l]] += 1; }
-    seen: [SU_FILES] int;      // the suite (plus one) whose walk last reached it
-    todo: [SU_FILES] int;
     for s: 0..<ns {
       if by_graph && suites[s].native.count == 0 {
         start := -1;
@@ -282,12 +285,62 @@ tool_main :: () -> int #export_c #effects(all) {
     for s: 0..<ns { if s % part_n == part_i { suites[keep] = suites[s]; keep += 1; } }
     ns = keep;
   }
-  // --mutate-changed REF: each #authority suite also runs its mutants of the procedures
+  // --mutate-changed REF: each #authority suite also runs its mutants of the #authority units
   // changed since REF (#13583). A native suite's checks don't run in the evaluator: none.
+  // Scoping non-root-only suites to the changed #authority units in their #load closure keeps
+  // every changed #authority file gated to 0 survivors while avoiding false mutations of moved
+  // non-#authority wrappers or check-helper files that only transitively load an unchanged
+  // #authority library (such as coax/lib/json/json.coax).
+  m_hit: [SU_FILES] bool;
+  m_scope := false;
+  if mutate_ref.count > 0 && !mutate_only && mutate_unit.count == 0 {
+    avm4 := [4] string.["git", "diff", "--name-only", mutate_ref];
+    avm5 := [5] string.["git", "diff", "--name-only", mutate_ref, until];
+    dm := ifx until == "HEAD" then su_run(avm4[..], root, big[..]) else su_run(avm5[..], root, big[..]);
+    if dm.started == 0 && dm.status == 0 && !dm.cut {
+      m_scope = true;
+      mc0 := 0;
+      while mc0 < dm.out_n {
+        me := mc0;
+        while me < dm.out_n && big[me] != '\n' { me += 1; }
+        if me > mc0 {
+          mp := cast(string) big[mc0..<me];
+          mdoc := su_starts(mp, 0, "docs/") || (mp.count > 3 && su_starts(mp, mp.count - 3, ".md"));
+          if !mdoc {
+            mf := -1;
+            for f: 0..<nf { if files[f] == mp { mf = f; break; } }
+            if mf >= 0 { m_hit[mf] = true; }
+            else if su_input(mp) { m_scope = false; }
+          }
+        }
+        mc0 = me + 1;
+      }
+    }
+  }
+  m_mark := ns + 2;
   if mutate_ref.count > 0 && !mutate_only {
     tests_n := ns;
     for s: 0..<tests_n {
-      if suites[s].authority && suites[s].native.count == 0 && ns < SU_SUITES { suites[ns] = suites[s]; suites[ns].mutate = true; ns += 1; }
+      if suites[s].authority && suites[s].native.count == 0 && ns < SU_SUITES {
+        want_m := true;
+        if m_scope && !suites[s].root_only {
+          start := -1;
+          for f: 0..<nf { if files[f] == suites[s].path { start = f; break; } }
+          if start >= 0 {
+            want_m = false; m_mark += 1;
+            sp := 1; todo[0] = start; seen[start] = m_mark;
+            while sp > 0 {
+              sp -= 1; f := todo[sp];
+              if own_authority[f] && m_hit[f] { want_m = true; }
+              for k: first[f]..<first[f + 1] {
+                to := edges[k];
+                if to >= 0 && seen[to] != m_mark { seen[to] = m_mark; todo[sp] = to; sp += 1; }
+              }
+            }
+          }
+        }
+        if want_m { suites[ns] = suites[s]; suites[ns].mutate = true; ns += 1; }
+      }
     }
   }
 
@@ -410,6 +463,21 @@ tool_main :: () -> int #export_c #effects(all) {
           if s.library { ok = ok && proc_arg(h, "--library"); }
           if s.root_only { ok = ok && proc_arg(h, "--root-only"); }
           else if mutate_unit.count > 0 { ub: [1024] u8; ok = ok && proc_arg(h, "--unit") && proc_arg(h, fs_join(root, mutate_unit, ub[..])); }
+          else if m_scope {
+            start := -1;
+            for f: 0..<nf { if files[f] == s.path { start = f; break; } }
+            if start >= 0 {
+              m_mark += 1; sp := 1; todo[0] = start; seen[start] = m_mark;
+              while sp > 0 {
+                sp -= 1; f := todo[sp];
+                if own_authority[f] && m_hit[f] { ub: [1024] u8; ok = ok && proc_arg(h, "--unit") && proc_arg(h, fs_join(root, files[f], ub[..])); }
+                for k: first[f]..<first[f + 1] {
+                  to := edges[k];
+                  if to >= 0 && seen[to] != m_mark { seen[to] = m_mark; todo[sp] = to; sp += 1; }
+                }
+              }
+            }
+          }
         } else {
           h = proc_new();
           ok = h >= 0 && proc_cwd(h, dir) && proc_arg(h, coax) && proc_arg(h, "test") && proc_arg(h, su_base(s.path));

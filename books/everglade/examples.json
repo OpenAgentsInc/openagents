@@ -62,16 +62,6 @@
       ]
     },
     {
-      "source": "metaverse/everglade/examples/accounts-character-persistence.coax",
-      "chapter": "books/everglade/ch030-accounts-and-persistence.md",
-      "stdout": "metaverse/everglade/examples/accounts-character-persistence.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
       "source": "metaverse/everglade/examples/release-set-gates.coax",
       "chapter": "books/everglade/ch031-ship-it.md",
       "stdout": "metaverse/everglade/examples/release-set-gates.out",

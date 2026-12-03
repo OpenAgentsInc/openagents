@@ -81,7 +81,7 @@ The rows of `proto/registry.json` whose codec or files are this realm's (under `
 | `world.assets.v1` | profile | realm-authoring | `proto/world/assets-v1.json` |
 | `world.asset.import.v1` | profile | realm-authoring | `proto/world/assets-v1.json` |
 | `world.asset.upload.v1` | profile | realm-authoring | `proto/world/assets-v1.json` |
-| `world.card.v1` | profile | coder | `proto/world/card-v1.json` |
+| `world.card.v1` | profile | realm-authoring | `proto/world/card-v1.json` |
 | `realm-document-v1` | proto | realm-authoring | `proto/openagents/verse/doc/v1alpha1/realm.proto#RealmDocument` |
 | `realm-edit-v1` | proto | realm-authoring | `proto/openagents/verse/doc/v1alpha1/realm.proto#UndoStep` |
 
@@ -207,4 +207,4 @@ table actors id name:text
 1|Raider 1
 ```
 
-reference sha256: 2a82154a07a1c396dc6dbd21912c494b7df15566941da849c584f76d78362470
+reference sha256: d45e3ece63476964c1b056c5e9701f78ee01f1ded15670a78c9469f7d7f2b57e

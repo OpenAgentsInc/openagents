@@ -68,7 +68,7 @@
 #load "native-local-policy.coax";
 #load "room-directory.coax";
 #load "../../../metaverse/everglade/shared/player-name.coax";   // a chosen name's shape, as the API's (the dev stand-in's player/name)
-#load "../api/checkpoint-policy.coax";   // the API's checkpoint ordering, which the dev stand-in's store keeps too (#13057)
+#load "../../../metaverse/engine/session/checkpoint-policy.coax";   // the API's checkpoint ordering, which the dev stand-in's store keeps too (#13057)
 #load "room-dev.coax";
 #load "room-stats.coax";   // what the server counts of its own work, for the admins' room view (#12791)
 #load "room-work.coax";

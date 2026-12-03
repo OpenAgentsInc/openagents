@@ -1,6 +1,6 @@
 // Live-player input over the shared CDP transport. No clock, fetch interception,
 // Wasm calls, injected DOM events or world edits. Product journeys live downstream.
-#load "../lib/net/cdp.coax";
+#load "../../../coax/lib/net/cdp.coax";
 
 PB_CALL_MS :: 2000;
 // The WebSocket header helper holds eight digits; timestamps use the JSON integer writer.

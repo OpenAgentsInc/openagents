@@ -1,6 +1,6 @@
 // Build identity and delivered bytes, not an inference from a local checkout.
 #load "catalog.coax";
-#load "../../../../coax/web/player-browser.coax";
+#load "../../tools/player-browser.coax";
 #load "../../../../coax/lib/crypto/sha256_workspace.coax";
 #load "../../../../coax/lib/sys/proc.coax";
 #load "../../../../coax/lib/sys/fs.coax";

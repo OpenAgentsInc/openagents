@@ -97,7 +97,7 @@ else
 # deploy; release.sh already gates the compiler before it ships.
 (cd "$work/source" && coax/build.sh) > "$work/coax-build.log" 2>&1 || { tail -30 "$work/coax-build.log"; exit 1; }
 mkdir -p "$stage/gen"
-for m in nostr-messaging projects-wire cloud-tools-wire auth-identity-policy auth-identity-wire account-settings-wire account-chat-library-wire nip98 mesh-policy mesh-gemini router-wire caller-policy route-policy config-policy log-context maintenance-policy http-client-policy queue-policy lock-policy stream-policy anime-director-policy seat-policy progress-policy item-policy moderation-policy character-policy worldbuilder-policy npc-personas auth-policy account-chat-wire environment-wire chat-history-wire auth-seal agent-wire agent-attest auth-recover-policy auth-recover-crypto auth-life-policy passkey-policy passkey-verify auth-device-policy auth-device-crypto auth-push ticket-sign service-policy service-wire realm-wire seat-wire jobs-wire email-wire packs-wire error-wire mesh-wire auth-wire auth-recover-wire auth-life-wire auth-device-wire passkeys-wire chat-wire player-wire rooms-wire lnaddr-wire makers-wire worldbuilder-wire world-policy script-store inference-upstream-policy exa-policy referral-wire; do
+for m in nostr-messaging projects-wire cloud-tools-wire auth-identity-policy auth-identity-wire account-settings-wire account-chat-library-wire nip98 mesh-policy mesh-gemini router-wire caller-policy route-policy config-policy log-context maintenance-policy http-client-policy queue-policy lock-policy stream-policy anime-director-policy seat-policy progress-policy item-policy moderation-policy character-policy worldbuilder-policy npc-personas auth-policy account-chat-wire environment-wire chat-history-wire auth-seal agent-wire agent-attest auth-recover-policy auth-recover-crypto auth-life-policy passkey-policy passkey-verify auth-device-policy auth-device-crypto auth-push ticket-sign service-policy service-wire realm-wire seat-wire jobs-wire email-wire packs-wire error-wire mesh-wire auth-wire auth-recover-wire auth-life-wire auth-device-wire passkeys-wire chat-wire player-wire rooms-wire lnaddr-wire makers-wire worldbuilder-wire inference-upstream-policy exa-policy referral-wire; do
   src="$m"; [[ "$m" != account-chat-wire ]] || src=account-chat-service
   "$work/source/coax/bin/coax" c "$here/$src.coax" --run-steps 250000000 --library --header "$stage/gen/$m.generated.h" > "$stage/gen/$m.generated.c"
 done
@@ -106,7 +106,7 @@ for m in lnaddr-policy:lnaddr-policy wallet-policy:wallet-policy wallet-vault-st
   "$work/source/coax/bin/coax" c "$work/source/pay/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
 done
 # A world's own rules are its realm's Coax, the code its page runs (metaverse/worlds/splice-bots/, #13412), and the WorkOS Coax SDK (coax/lib/workos/, #14100): SOURCE:GENERATED from the root.
-for m in metaverse/worlds/splice-bots/world-api:splice-world coax/lib/workos/adapters/c_unit:workos-sdk; do
+for m in metaverse/worlds/splice-bots/world-api:splice-world metaverse/worlds/edit/world-policy:world-policy metaverse/engine/script/api/script-store:script-store coax/lib/workos/adapters/c_unit:workos-sdk; do
   "$work/source/coax/bin/coax" c "$work/source/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
 done
 # The authenticated connection broker uses the same Coax HOST carriage as the computers.

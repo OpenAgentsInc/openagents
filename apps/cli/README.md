@@ -225,7 +225,7 @@ Do not edit that output. After a catalogue change, regenerate and check:
 ```sh
 coax/web/tool.sh metaverse/engine/tools/agent-help-build.coax
 coax/web/tool.sh metaverse/engine/tools/agent-help-build.coax --check
-coax/web/tool.sh metaverse/engine/tools/agent-help-count.coax
+coax/web/tool.sh apps/cli/tests/agent-help-count.coax
 ```
 
 The CLI build refuses stale generated help. The generator admits its examples
@@ -856,12 +856,12 @@ coax/bin/coax test apps/cli/rules.coax --library
 coax/bin/coax mutate apps/cli/rules.coax --library    # 295 mutants, 0 survivors (2026-11-01)
 coax/bin/coax test apps/cli/project-rules.coax --library
 coax/bin/coax mutate apps/cli/project-rules.coax --library    # 750 mutants, 0 survivors (2026-11-01)
-coax/bin/coax test apps/cli/account_rules.coax --library
+coax/bin/coax test coax/lib/nostr/account_rules.coax --library
 coax/bin/coax test apps/cli/transcribe-rules.coax --library
 coax/bin/coax test apps/cli/labs-rules.coax --library
 coax/bin/coax test apps/cli/dictate-rules.coax --library
 coax/bin/coax mutate apps/cli/dictate-rules.coax --library    # 256 mutants, 0 survivors (2026-11-02)
 coax/web/tool.sh apps/cli/tests/dictate-check.coax [MODEL_DIR]   # the real CLI on recorded audio
-coax/bin/coax mutate apps/cli/account_rules.coax --library   # 0 survivors (2026-11-01)
+coax/bin/coax mutate coax/lib/nostr/account_rules.coax --library   # 0 survivors (2026-11-01)
 coax/web/api/cli-auth-test.sh https://staging.openagents.com     # the server side of login, as a Coax program
 ```

@@ -8,7 +8,7 @@
 #load "../../coax/lib/qr/qr-memory.coax";
 #load "../../coax/lib/workos/flow.coax";
 #load "../../coax/lib/workos/adapters/http_native.coax";
-#load "account_rules.coax";
+#load "../../coax/lib/nostr/account_rules.coax";
 
 CLI_HTTP_MS :: 15000;
 ACCT_QR_GRID :: 6000;    // version 15 is 77 x 77 modules
