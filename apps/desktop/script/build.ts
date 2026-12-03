@@ -9,21 +9,9 @@ import {
   resolveGitCommitSha,
   resolveIsDevBuild
 } from "./utils.ts"
+import { buildDesktopRendererCsp } from "../src/main/windows/csp.ts"
 
-const PRODUCTION_RENDERER_CSP_META = [
-  "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://openagents.com https://*.openagents.com https://avatars.githubusercontent.com",
-  "font-src 'self' data:",
-  "media-src 'self' blob: data:",
-  "worker-src 'self' blob:",
-  "connect-src 'self' openagents://app https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com https://convex.openagents.com wss://convex.openagents.com https://*.convex.cloud wss://*.convex.cloud https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
-  "frame-src 'self' blob: data: oa-artifact://preview oa-mcp-app://panel",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'"
-].join("; ")
+const PRODUCTION_RENDERER_CSP_META = buildDesktopRendererCsp({ forMeta: true })
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const webDir = path.resolve(dir, "../web")

@@ -6,6 +6,10 @@ export class DesktopWindowRegistry {
   private primary: BrowserWindow | null = null
 
   register(win: BrowserWindow): void {
+    if (this.windows.has(win)) {
+      this.primary = win
+      return
+    }
     this.windows.add(win)
     this.primary = win
     win.on("focus", () => {

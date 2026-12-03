@@ -284,6 +284,102 @@ export const SetFullScreenSchema = Schema.Boolean
 
 export const RevealInFileManagerSchema = Schema.String
 
+export const ComputerUseActionKindSchema = Schema.Literals([
+  "click",
+  "double_click",
+  "move",
+  "drag",
+  "scroll",
+  "key",
+  "type"
+])
+
+export const ComputerUseRectSchema = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Schema.Finite,
+  height: Schema.Finite
+})
+
+export const ComputerUseWindowLayerSchema = Schema.Struct({
+  windowId: Schema.Finite,
+  ownerPid: Schema.Finite,
+  ownerName: Schema.String,
+  zOrder: Schema.Finite,
+  bounds: ComputerUseRectSchema,
+  onActiveSpace: Schema.Boolean
+})
+
+export const ComputerUseEnvironmentSnapshotSchema = Schema.Struct({
+  secureEventInputEnabled: Schema.Boolean,
+  focusedElementRole: Schema.optional(Schema.NullOr(Schema.String)),
+  secureInputPid: Schema.optional(Schema.NullOr(Schema.Finite)),
+  lastHumanHidAgeMs: Schema.Finite,
+  windowsFrontToBack: Schema.Array(ComputerUseWindowLayerSchema)
+})
+
+export const ComputerUseActionProposalSchema = Schema.Struct({
+  sessionId: Schema.String,
+  action: ComputerUseActionKindSchema,
+  targetPid: Schema.Finite,
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  text: Schema.optional(Schema.String)
+})
+
+export const ComputerUseEvaluateParamsSchema = Schema.Struct({
+  proposal: ComputerUseActionProposalSchema,
+  snapshot: ComputerUseEnvironmentSnapshotSchema,
+  grantedPids: Schema.optional(Schema.Array(Schema.Finite)),
+  sessionHaloActive: Schema.optional(Schema.Boolean)
+})
+
+export type ValidatedComputerUseEvaluateParams = {
+  readonly proposal: typeof ComputerUseActionProposalSchema.Type
+  readonly snapshot: typeof ComputerUseEnvironmentSnapshotSchema.Type
+  readonly grantedPids: Set<number>
+  readonly sessionHaloActive: boolean
+}
+
+export const validateComputerUseEvaluateParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: ValidatedComputerUseEvaluateParams }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(ComputerUseEvaluateParamsSchema)(raw)
+    if (decoded.proposal.sessionId.trim().length === 0) {
+      return { ok: false, error: "proposal.sessionId must be a non-empty string." }
+    }
+    if (!Number.isInteger(decoded.proposal.targetPid) || decoded.proposal.targetPid <= 0) {
+      return { ok: false, error: "proposal.targetPid must be a positive integer." }
+    }
+    const grantedPids = new Set<number>()
+    for (const pid of decoded.grantedPids ?? []) {
+      if (Number.isInteger(pid) && pid > 0) {
+        grantedPids.add(pid)
+      }
+    }
+    return {
+      ok: true,
+      value: {
+        proposal: {
+          ...decoded.proposal,
+          sessionId: decoded.proposal.sessionId.trim()
+        },
+        snapshot: decoded.snapshot,
+        grantedPids,
+        sessionHaloActive: decoded.sessionHaloActive === true
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Invalid computerUseEvaluate payload."
+    }
+  }
+}
+
 export const validateIdeInvokePayload = (
   raw: unknown
 ):

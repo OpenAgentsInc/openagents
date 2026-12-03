@@ -399,16 +399,26 @@ export async function switchGitBranch(
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
   const clean = branch.trim()
   if (!clean) return { ok: false, error: "Branch name is required." }
-  const res = await runGit(cwd, ["checkout", clean])
-  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git checkout failed" }
+  if (clean.startsWith("-")) {
+    return { ok: false, error: "Invalid branch name: cannot start with '-'." }
+  }
+  const res = await runGit(cwd, ["switch", "--", clean])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git switch failed" }
 }
 
 export async function createGitWorktree(
   cwd: string,
   branchName: string
 ): Promise<{ readonly ok: boolean; readonly path?: string; readonly branch?: string; readonly error?: string }> {
-  const clean = branchName.trim().replace(/[^a-zA-Z0-9._/-]/g, "-")
-  if (!clean) return { ok: false, error: "Worktree branch name is required." }
+  const rawTrimmed = branchName.trim()
+  if (!rawTrimmed) return { ok: false, error: "Worktree branch name is required." }
+  if (rawTrimmed.startsWith("-")) {
+    return { ok: false, error: "Invalid worktree branch name: cannot start with '-'." }
+  }
+  const clean = rawTrimmed.replace(/[^a-zA-Z0-9._/-]/g, "-")
+  if (!clean || clean.startsWith("-")) {
+    return { ok: false, error: "Invalid worktree branch name: cannot start with '-'." }
+  }
   const slug = clean.replace(/[/]+/g, "-").slice(0, 48)
   const canonRoot = (() => {
     try {
@@ -423,7 +433,7 @@ export async function createGitWorktree(
   if (fs.existsSync(targetDir)) {
     return { ok: false, error: `Worktree directory already exists: ${targetDir}` }
   }
-  const res = await runGit(canonRoot, ["worktree", "add", "-b", clean, targetDir])
+  const res = await runGit(canonRoot, ["worktree", "add", "-b", clean, "--", targetDir])
   if (!res.ok) {
     return { ok: false, error: res.stderr.trim() || "git worktree add failed" }
   }

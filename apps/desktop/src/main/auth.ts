@@ -1,11 +1,39 @@
 // Firm reason: 6 (Electron unified WorkOS Account Auth + Convex Sync Token Manager replacing Swift/C host auth implementations).
-import { shell } from "electron"
+import { safeStorage, shell } from "electron"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { openagentsConfigDir } from "./state.ts"
+import {
+  createDesktopStore,
+  getSharedDesktopStore,
+  type DesktopSecretCipher,
+  type DesktopStore
+} from "./storage.ts"
+
+export const WORKOS_ACCESS_TOKEN_SECRET_NAME = "workos.access_token"
+export const WORKOS_REFRESH_TOKEN_SECRET_NAME = "workos.refresh_token"
+
+const scopedAuthStores = new Map<string, DesktopStore>()
+
+function resolveScopedAuthStore(authFilePath: string): DesktopStore {
+  const dbPath = path.join(path.dirname(path.resolve(authFilePath)), "desktop-auth-secrets.db")
+  let existing = scopedAuthStores.get(dbPath)
+  if (!existing || !fs.existsSync(dbPath)) {
+    if (existing) {
+      try {
+        existing.close()
+      } catch {
+        // ignore stale handle
+      }
+    }
+    existing = createDesktopStore(dbPath)
+    scopedAuthStores.set(dbPath, existing)
+  }
+  return existing
+}
 
 export interface BareAuthSession {
   readonly origin: string
@@ -74,6 +102,8 @@ export interface BareAuthManagerOptions {
   readonly apiOrigin?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly authFilePath?: string | undefined
+  readonly store?: DesktopStore | undefined
+  readonly cipher?: DesktopSecretCipher | undefined
   readonly nowMs?: (() => number) | undefined
   readonly onSessionChange?: ((session: BareAuthSession | null) => void) | undefined
 }
@@ -82,6 +112,8 @@ export class BareAuthManager {
   readonly apiOrigin: string
   private readonly fetchImpl: typeof fetch
   private readonly customAuthFilePath: string | null
+  private readonly store: DesktopStore
+  private readonly cipher: DesktopSecretCipher | undefined
   private readonly nowMs: () => number
   private readonly sessionListeners = new Set<(session: BareAuthSession | null) => void>()
   private session: BareAuthSession | null
@@ -99,6 +131,12 @@ export class BareAuthManager {
     this.apiOrigin = (opts.apiOrigin ?? resolveApiOrigin()).replace(/\/+$/, "")
     this.fetchImpl = opts.fetchImpl ?? fetch
     this.customAuthFilePath = opts.authFilePath?.trim() ? opts.authFilePath.trim() : null
+    this.store =
+      opts.store ??
+      (this.customAuthFilePath
+        ? resolveScopedAuthStore(this.customAuthFilePath)
+        : getSharedDesktopStore())
+    this.cipher = opts.cipher ?? safeStorage
     this.nowMs = opts.nowMs ?? (() => Date.now())
     if (opts.onSessionChange) {
       this.sessionListeners.add(opts.onSessionChange)
@@ -135,22 +173,118 @@ export class BareAuthManager {
     return this.customAuthFilePath ?? path.join(openagentsConfigDir(), "desktop-auth.json")
   }
 
+  private writeSessionMetadataFile(session: {
+    readonly origin: string
+    readonly accountId: string
+    readonly email: string
+    readonly label: string
+    readonly workosUserId?: string | undefined
+    readonly expiresAtMs: number
+  }): void {
+    const filePath = this.authFilePath()
+    const metadataPayload = JSON.stringify(
+      {
+        origin: session.origin,
+        accountId: session.accountId,
+        email: session.email,
+        label: session.label,
+        ...(session.workosUserId !== undefined ? { workosUserId: session.workosUserId } : {}),
+        expiresAtMs: session.expiresAtMs
+      },
+      null,
+      2
+    )
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true })
+      const tmp = `${filePath}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, metadataPayload, { encoding: "utf8", mode: 0o600 })
+      fs.renameSync(tmp, filePath)
+      if (process.platform !== "win32") {
+        fs.chmodSync(filePath, 0o600)
+      }
+    } catch {
+      try {
+        fs.writeFileSync(filePath, metadataPayload, { encoding: "utf8", mode: 0o600 })
+      } catch {
+        // ignore write errors
+      }
+    }
+  }
+
+  private saveTokensToSecretStore(accessToken: string, refreshToken: string): void {
+    this.store.setSecret(WORKOS_ACCESS_TOKEN_SECRET_NAME, accessToken, this.cipher)
+    if (refreshToken.length > 0) {
+      this.store.setSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME, refreshToken, this.cipher)
+    } else {
+      this.store.deleteSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME)
+    }
+  }
+
   private loadStoredSession(): BareAuthSession | null {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.authFilePath(), "utf8")) as Record<string, unknown>
       if (parsed["origin"] !== this.apiOrigin) return null
       const accountId = typeof parsed["accountId"] === "string" ? parsed["accountId"] : ""
-      const accessToken = typeof parsed["accessToken"] === "string" ? parsed["accessToken"] : ""
-      if (!accountId || !accessToken) return null
+      if (!accountId) return null
+
+      const email = typeof parsed["email"] === "string" ? parsed["email"] : ""
+      const label = typeof parsed["label"] === "string" ? parsed["label"] : ""
+      const workosUserId =
+        typeof parsed["workosUserId"] === "string" ? parsed["workosUserId"] : undefined
+      const expiresAtMs = typeof parsed["expiresAtMs"] === "number" ? parsed["expiresAtMs"] : 0
+
+      const legacyAccess =
+        typeof parsed["accessToken"] === "string" && parsed["accessToken"].length > 0
+          ? parsed["accessToken"]
+          : ""
+      const legacyRefresh =
+        typeof parsed["refreshToken"] === "string" && parsed["refreshToken"].length > 0
+          ? parsed["refreshToken"]
+          : ""
+      const hadPlaintextTokenFields = "accessToken" in parsed || "refreshToken" in parsed
+
+      let accessToken = ""
+      let refreshToken = ""
+
+      if (legacyAccess) {
+        // One-time seamless migration: encrypt/persist legacy tokens into DesktopStore and scrub JSON on disk.
+        this.saveTokensToSecretStore(legacyAccess, legacyRefresh)
+        this.writeSessionMetadataFile({
+          origin: this.apiOrigin,
+          accountId,
+          email,
+          label,
+          workosUserId,
+          expiresAtMs
+        })
+        accessToken = legacyAccess
+        refreshToken =
+          legacyRefresh || (this.store.getSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME, this.cipher) ?? "")
+      } else {
+        if (hadPlaintextTokenFields) {
+          this.writeSessionMetadataFile({
+            origin: this.apiOrigin,
+            accountId,
+            email,
+            label,
+            workosUserId,
+            expiresAtMs
+          })
+        }
+        accessToken = this.store.getSecret(WORKOS_ACCESS_TOKEN_SECRET_NAME, this.cipher) ?? ""
+        refreshToken = this.store.getSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME, this.cipher) ?? ""
+      }
+
+      if (!accessToken) return null
       return {
         origin: this.apiOrigin,
         accountId,
-        email: typeof parsed["email"] === "string" ? parsed["email"] : "",
-        label: typeof parsed["label"] === "string" ? parsed["label"] : "",
-        workosUserId: typeof parsed["workosUserId"] === "string" ? parsed["workosUserId"] : undefined,
+        email,
+        label,
+        workosUserId,
         accessToken,
-        refreshToken: typeof parsed["refreshToken"] === "string" ? parsed["refreshToken"] : "",
-        expiresAtMs: typeof parsed["expiresAtMs"] === "number" ? parsed["expiresAtMs"] : 0
+        refreshToken,
+        expiresAtMs
       }
     } catch {
       return null
@@ -161,23 +295,8 @@ export class BareAuthManager {
     this.sessionGen += 1
     this.session = next
     this.cachedSyncGrant = null
-    const filePath = this.authFilePath()
-    try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true })
-      const payload = JSON.stringify(next, null, 2)
-      const tmp = `${filePath}.${process.pid}.tmp`
-      fs.writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 })
-      fs.renameSync(tmp, filePath)
-      if (process.platform !== "win32") {
-        fs.chmodSync(filePath, 0o600)
-      }
-    } catch {
-      try {
-        fs.writeFileSync(filePath, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 })
-      } catch {
-        // ignore write errors
-      }
-    }
+    this.saveTokensToSecretStore(next.accessToken, next.refreshToken)
+    this.writeSessionMetadataFile(next)
     this.notifySessionListeners(next)
   }
 
@@ -187,6 +306,8 @@ export class BareAuthManager {
     this.cachedSyncGrant = null
     this.pendingMagicToken = ""
     this.pendingMagicEmail = ""
+    this.store.deleteSecret(WORKOS_ACCESS_TOKEN_SECRET_NAME)
+    this.store.deleteSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME)
     try {
       fs.rmSync(this.authFilePath(), { force: true })
     } catch {
@@ -527,6 +648,24 @@ export class BareAuthManager {
     let port = 0
     const server = http.createServer((req, res) => {
       const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${port}`)
+      if (reqUrl.pathname === "/favicon.ico") {
+        res.writeHead(204, { "cache-control": "no-store" })
+        res.end()
+        return
+      }
+      const isGet = !req.method || req.method.toUpperCase() === "GET"
+      const isCallbackPath = reqUrl.pathname === "/auth/callback" || reqUrl.pathname === "/callback"
+      const hasCodeOrError =
+        Boolean(reqUrl.searchParams.get("code")?.trim()) ||
+        Boolean(reqUrl.searchParams.get("error")?.trim())
+      if (!isGet || !isCallbackPath || !hasCodeOrError) {
+        res.writeHead(400, {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store"
+        })
+        res.end("Ignored non-callback request.")
+        return
+      }
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
       res.end(OAUTH_HTML_DONE)
       if (this.pendingOAuthResolve) {

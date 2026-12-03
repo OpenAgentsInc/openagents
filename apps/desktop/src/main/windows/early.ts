@@ -58,6 +58,37 @@ let earlyWindow: BrowserWindow | null = null
 let earlyClosed = false
 let protocolRegistered = false
 let shellIpcRegistered = false
+const createdWindows = new Set<BrowserWindow>()
+let appWindowCreatedListener: ((win: BrowserWindow) => void) | null = null
+
+export interface CreateAppBrowserWindowOptions {
+  readonly kind?: "primary" | "additional" | undefined
+  readonly offsetPx?: number | undefined
+  readonly onCreated?: ((win: BrowserWindow) => void) | undefined
+}
+
+export function setAppWindowCreatedListener(
+  listener: ((win: BrowserWindow) => void) | null
+): void {
+  appWindowCreatedListener = listener
+  if (!listener) return
+  for (const win of Array.from(createdWindows)) {
+    if (!win.isDestroyed()) {
+      listener(win)
+    } else {
+      createdWindows.delete(win)
+    }
+  }
+}
+
+export function resetEarlyWindowsForTests(): void {
+  earlyWindow = null
+  earlyClosed = false
+  protocolRegistered = false
+  shellIpcRegistered = false
+  createdWindows.clear()
+  appWindowCreatedListener = null
+}
 
 function resolveIconPath(mainDir: string): string {
   const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
@@ -222,7 +253,7 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.OPEN_NEW_WINDOW, (event) => {
     if (!isTrustedIpcSender(event)) return
-    createAdditionalWindow()
+    createAppBrowserWindow({ kind: "additional" })
   })
 
   ipcMain.on(OA_IPC.OPEN_COMMAND_MENU, (event) => {
@@ -303,17 +334,22 @@ function registerShellIpcHandlers(): void {
 }
 
 /**
- * Creates and displays the first OpenAgents window immediately upon `app.whenReady()`
- * with persisted background color and synchronous `--oa-desktop-state=` bootstrap so
- * frame 0 renders with zero flash before heavy services load.
+ * Unified `BrowserWindow` factory for both the initial early window and additional secondary windows
+ * (`OA_IPC.OPEN_NEW_WINDOW`, `ideNewWindow`, Application Menu `File -> New Window`), guaranteeing
+ * consistent security preferences, protocol setup, `OA_IPC.FULL_SCREEN_CHANGE` wiring, and
+ * `DesktopWindowRegistry` registration via `setAppWindowCreatedListener`.
  */
-export function createEarlyWindow(): BrowserWindow {
+export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions): BrowserWindow {
   registerShellIpcHandlers()
 
+  const kind = options?.kind ?? "primary"
+  const offsetPx = options?.offsetPx ?? 28
   const mainDir = path.dirname(fileURLToPath(import.meta.url))
   const store = getSharedDesktopStore()
-  const legacyStateFile = path.join(app.getPath("userData"), "window-state.json")
-  const savedWindowState = store.getWindowState() ?? readWindowState(legacyStateFile)
+  const savedWindowState =
+    kind === "primary"
+      ? (store.getWindowState() ?? readWindowState(path.join(app.getPath("userData"), "window-state.json")))
+      : store.getWindowState()
   const state = resolveWindowState(savedWindowState, {
     all: () => screen.getAllDisplays().map((d) => d.workArea),
     primary: () => screen.getPrimaryDisplay().workArea,
@@ -324,12 +360,17 @@ export function createEarlyWindow(): BrowserWindow {
   const icon = nativeImage.createFromPath(iconPath)
 
   const smokeMode = process.env["OA_SMOKE_EXIT"] === "1"
-  const deferReveal = smokeMode || (process.platform === "win32" && state.isMaximized)
+  const deferReveal =
+    smokeMode || (kind === "primary" && process.platform === "win32" && state.isMaximized)
   const bootstrapState = buildDesktopBootstrapState()
+  const x =
+    state.x !== undefined ? (kind === "additional" ? state.x + offsetPx : state.x) : undefined
+  const y =
+    state.y !== undefined ? (kind === "additional" ? state.y + offsetPx : state.y) : undefined
 
   const win = new BrowserWindow({
-    ...(state.x !== undefined ? { x: state.x } : {}),
-    ...(state.y !== undefined ? { y: state.y } : {}),
+    ...(x !== undefined ? { x } : {}),
+    ...(y !== undefined ? { y } : {}),
     width: state.width,
     height: state.height,
     minWidth: 680,
@@ -350,12 +391,14 @@ export function createEarlyWindow(): BrowserWindow {
     }
   })
 
-  if (state.isMaximized && !smokeMode) {
-    win.maximize()
-    if (deferReveal) win.show()
+  if (kind === "primary") {
+    if (state.isMaximized && !smokeMode) {
+      win.maximize()
+      if (deferReveal) win.show()
+    }
+    manageWindowState(win, (next) => store.saveWindowState(next))
   }
 
-  manageWindowState(win, (next) => store.saveWindowState(next))
   applyColorThemeToBrowserWindow(win, bootstrapState.theme.id, bootstrapState.theme)
   attachNativeContextMenu(win)
   attachWindowChromeEvents(win)
@@ -374,7 +417,9 @@ export function createEarlyWindow(): BrowserWindow {
     }
   })
 
+  createdWindows.add(win)
   win.once("closed", () => {
+    createdWindows.delete(win)
     if (earlyWindow === win) {
       earlyWindow = null
       earlyClosed = true
@@ -382,8 +427,10 @@ export function createEarlyWindow(): BrowserWindow {
     }
   })
 
-  earlyWindow = win
-  earlyClosed = false
+  if (kind === "primary") {
+    earlyWindow = win
+    earlyClosed = false
+  }
 
   if (!protocolRegistered) {
     protocolRegistered = true
@@ -392,71 +439,28 @@ export function createEarlyWindow(): BrowserWindow {
     registerArtifactProtocol()
     registerMcpAppProtocol()
   }
+
+  options?.onCreated?.(win)
+  appWindowCreatedListener?.(win)
+
   loadRendererWindow(win, "index.html")
   return win
+}
+
+/**
+ * Creates and displays the first OpenAgents window immediately upon `app.whenReady()`
+ * with persisted background color and synchronous `--oa-desktop-state=` bootstrap so
+ * frame 0 renders with zero flash before heavy services load.
+ */
+export function createEarlyWindow(): BrowserWindow {
+  return createAppBrowserWindow({ kind: "primary" })
 }
 
 /**
  * Opens an additional independent OpenAgents window (File -> New Window / Cmd+Shift+N).
  */
 export function createAdditionalWindow(): BrowserWindow {
-  registerShellIpcHandlers()
-
-  const mainDir = path.dirname(fileURLToPath(import.meta.url))
-  const store = getSharedDesktopStore()
-  const base = resolveWindowState(store.getWindowState(), {
-    all: () => screen.getAllDisplays().map((d) => d.workArea),
-    primary: () => screen.getPrimaryDisplay().workArea,
-    matching: (bounds) => screen.getDisplayMatching(bounds).workArea
-  })
-  const icon = nativeImage.createFromPath(resolveIconPath(mainDir))
-  const bootstrapState = buildDesktopBootstrapState()
-
-  const win = new BrowserWindow({
-    ...(base.x !== undefined ? { x: base.x + 28 } : {}),
-    ...(base.y !== undefined ? { y: base.y + 28 } : {}),
-    width: base.width,
-    height: base.height,
-    minWidth: 680,
-    minHeight: 500,
-    show: process.env["OA_SMOKE_EXIT"] !== "1",
-    autoHideMenuBar: true,
-    title: "OpenAgents",
-    backgroundColor: bootstrapState.theme.backgroundColor,
-    ...(icon.isEmpty() ? {} : { icon }),
-    ...platformWindowFrame(bootstrapState.theme.id),
-    webPreferences: {
-      preload: path.join(mainDir, "../preload/index.cjs"),
-      additionalArguments: [serializeDesktopBootstrapArg(bootstrapState)],
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: true
-    }
-  })
-  applyColorThemeToBrowserWindow(win, bootstrapState.theme.id, bootstrapState.theme)
-  attachNativeContextMenu(win)
-  attachWindowChromeEvents(win)
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (!isRendererUrl(url)) safeOpenExternal(url)
-    return { action: "deny" }
-  })
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isRendererUrl(url)) {
-      event.preventDefault()
-      safeOpenExternal(url)
-    }
-  })
-  if (!protocolRegistered) {
-    protocolRegistered = true
-    installDesktopCspHeaders()
-    registerRendererProtocol(path.join(mainDir, "../renderer"))
-    registerArtifactProtocol()
-    registerMcpAppProtocol()
-  }
-  loadRendererWindow(win, "index.html")
-  return win
+  return createAppBrowserWindow({ kind: "additional" })
 }
 
 export function getEarlyWindow(): BrowserWindow | null {

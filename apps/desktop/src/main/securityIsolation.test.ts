@@ -307,7 +307,7 @@ describe("Desktop Artifact & MCP UI Isolation, Worker PTY/Shell-Path & 5-Invaria
       await waitForOutput("PTY_AFTER_RECOVERY_OK")
       expect(fs.readFileSync(mirrorFile, "utf8")).toContain("PTY_AFTER_RECOVERY_OK")
     } finally {
-      term.kill()
+      await term.kill()
     }
   })
 

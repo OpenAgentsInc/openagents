@@ -4,11 +4,16 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   OA_IPC,
+  validateIdeInvokePayload,
   type DesktopIdeInvokeRequest,
   type DesktopInitialState
 } from "../../shared/ipc.ts"
 import { canonicalExistingDirectory } from "../state.ts"
-import { isTrustedIpcSender, type IpcSenderEventLike } from "../windows/scheme.ts"
+import {
+  isTrustedIpcSender,
+  type IpcMessageSenderLike,
+  type IpcSenderEventLike
+} from "../windows/scheme.ts"
 
 export function resolveDevRepoRoot(): string {
   try {
@@ -33,7 +38,7 @@ export interface TrustedIpcHandlerDeps {
   readonly handleIdeInvoke: (
     payload: DesktopIdeInvokeRequest
   ) => Promise<Record<string, unknown>> | Record<string, unknown>
-  readonly handleMessage: (payload: unknown) => void
+  readonly handleMessage: (payload: unknown, sender?: IpcMessageSenderLike) => void
   readonly onUntrustedSender?: (channel: string, senderUrl: string | null | undefined) => void
 }
 
@@ -48,20 +53,24 @@ export function createTrustedIpcHandlers(deps: TrustedIpcHandlerDeps) {
     },
     ideInvoke: async (
       event: IpcSenderEventLike,
-      payload: DesktopIdeInvokeRequest
+      payload: unknown
     ): Promise<Record<string, unknown>> => {
       if (!isTrustedIpcSender(event)) {
         deps.onUntrustedSender?.(OA_IPC.IDE_INVOKE, event?.senderFrame?.url)
         return { ok: false, error: "Untrusted sender." }
       }
-      return await deps.handleIdeInvoke(payload)
+      const validated = validateIdeInvokePayload(payload)
+      if (!validated.ok) {
+        return { ok: false, error: validated.error }
+      }
+      return await deps.handleIdeInvoke(validated.value)
     },
     message: (event: IpcSenderEventLike, payload: unknown): void => {
       if (!isTrustedIpcSender(event)) {
         deps.onUntrustedSender?.(OA_IPC.MESSAGE, event?.senderFrame?.url)
         return
       }
-      deps.handleMessage(payload)
+      deps.handleMessage(payload, event.sender ?? undefined)
     }
   }
 }

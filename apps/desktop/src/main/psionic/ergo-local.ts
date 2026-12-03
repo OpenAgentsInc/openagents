@@ -213,6 +213,7 @@ export class ErgoLocalSupervisor {
     fs.mkdirSync(logDir, { recursive: true })
     const logFd = fs.openSync(path.join(logDir, "psionic-ergo-metal.log"), "a")
 
+    let spawnError: Error | null = null
     const proc = spawn(
       resolved.binaryPath,
       [
@@ -234,6 +235,13 @@ export class ErgoLocalSupervisor {
     )
     fs.closeSync(logFd)
     this.child = proc
+    proc.once("error", (err) => {
+      spawnError = err instanceof Error ? err : new Error(String(err))
+      if (this.child === proc) {
+        this.child = null
+        this.activeBaseUrl = null
+      }
+    })
     proc.once("exit", () => {
       if (this.child === proc) {
         this.child = null
@@ -244,6 +252,10 @@ export class ErgoLocalSupervisor {
 
     const deadline = Date.now() + 35_000
     while (Date.now() < deadline) {
+      if (spawnError !== null) {
+        const err = spawnError as Error
+        throw new Error(`Failed to spawn psionic-ergo-metal: ${err.message}`)
+      }
       if (this.child !== proc) {
         throw new Error("psionic-ergo-metal exited before becoming healthy (check ~/.openagents/logs/psionic-ergo-metal.log).")
       }

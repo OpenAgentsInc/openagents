@@ -289,7 +289,6 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
         if (typeof afterPack !== "function") {
           throw new Error("Expected cfg.afterPack to be a function")
         }
-
         const resourcesDir = path.join(tmp, tc.target, "resources")
         fs.mkdirSync(resourcesDir, { recursive: true })
 
@@ -328,7 +327,6 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       primary: () => display,
       matching: () => display
     }
-
     const fresh = resolveWindowState(null, provider)
     expect(fresh.width).toBeGreaterThanOrEqual(960)
     expect(fresh.height).toBeGreaterThanOrEqual(680)
@@ -551,7 +549,6 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
     if (process.platform === "darwin") {
       expect(apps.some((a) => a.id === "finder")).toBe(true)
     }
-
     const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-log-"))
     try {
       const log = new DesktopLogger(path.join(logDir, "desktop.log"))
@@ -563,7 +560,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
     }
   })
 
-  it("lists, searches, reads, and safely writes workspace files while blocking traversal outside root", () => {
+  it("lists, searches, reads, and safely writes workspace files while blocking traversal outside root", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-files-"))
     try {
       fs.mkdirSync(path.join(tmp, "src"))
@@ -572,15 +569,15 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       fs.writeFileSync(path.join(tmp, "src/index.ts"), "export const x = 1\n")
       fs.writeFileSync(path.join(tmp, "node_modules/ignored.js"), "ignored")
 
-      expect(listWorkspaceDirectory(tmp, "").entries.map((e) => e.name)).toEqual(["src", "README.md"])
-      expect(searchWorkspaceFiles(tmp, "index")).toEqual(["src/index.ts"])
+      expect((await listWorkspaceDirectory(tmp, "")).entries.map((e) => e.name)).toEqual(["src", "README.md"])
+      expect(await searchWorkspaceFiles(tmp, "index")).toEqual(["src/index.ts"])
 
-      const saved = writeWorkspaceFile(tmp, "README.md", "# OpenAgents Updated\nLine 2\n")
+      const saved = await writeWorkspaceFile(tmp, "README.md", "# OpenAgents Updated\nLine 2\n")
       expect(saved.ok).toBe(true)
-      expect(readWorkspaceFile(tmp, "README.md").content).toContain("OpenAgents Updated")
+      expect((await readWorkspaceFile(tmp, "README.md")).content).toContain("OpenAgents Updated")
 
-      expect(readWorkspaceFile(tmp, "../etc/passwd").ok).toBe(false)
-      expect(writeWorkspaceFile(tmp, "../escape.txt", "nope").ok).toBe(false)
+      expect((await readWorkspaceFile(tmp, "../etc/passwd")).ok).toBe(false)
+      expect((await writeWorkspaceFile(tmp, "../escape.txt", "nope")).ok).toBe(false)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
@@ -691,7 +688,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       expect(term.closeTab(tab2.id)).toBe(true)
       expect(term.listTabs().length).toBe(1)
     } finally {
-      term.kill()
+      await term.kill()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
@@ -775,7 +772,6 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       } finally {
         store.close()
       }
-
       // Re-open SQLite file from disk to verify persistence across process restarts
       const reopened = createDesktopStore(dbPath)
       try {
@@ -802,7 +798,6 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       buf.write("general.architecture\0inkling2_loop", 24, "utf8")
       return buf
     }
-
     const payload = makeGguf(8192)
     const digest = crypto.createHash("sha256").update(payload).digest("hex")
     const httpServer = http.createServer((_req, res) => {
@@ -856,7 +851,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       sha256: digest,
       diskHeadroomBytes: 1024
     }
-
     const customGgufPath = path.join(tmp, "imported-inkling.gguf")
     fs.writeFileSync(customGgufPath, makeGguf(1024))
 
@@ -871,7 +865,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       encryptString: (s) => Buffer.from(`SEALED:${s}`, "utf8"),
       decryptString: (b) => b.toString("utf8").replace(/^SEALED:/, "")
     }
-
     const psionic = new PsionicLocalModelManager({
       defaultVariantId: testVariant.id,
       store: {
@@ -1245,7 +1238,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       b.writeUInt16LE(1, 6)
       return b
     }
-
     expect(validateBinaryHeader(makeMachO(0x0100000c), "macho-arm64").ok).toBe(true)
     expect(validateBinaryHeader(makeMachO(0x01000007), "macho-arm64").ok).toBe(false)
     expect(validateBinaryHeader(makePe(0x8664), "pe-x64").ok).toBe(true)
@@ -1281,7 +1273,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(devFallback.kernelFile).toBe("inkling-kernels-cuda.cu")
       expect(devFallback.warning).toMatch(/NVRTC/i)
     }
-
     // 4. End-to-end staging directory cleanup + prebuilt staging across targets
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-stage-psionic-"))
     try {
@@ -1306,7 +1297,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         expect(res.stagedFiles).toEqual([])
         expect(fs.readdirSync(res.stagingDir)).toEqual([])
       }
-
       // OA_SKIP_PSIONIC=1 wipes stale files and leaves empty staging dir
       const armTarget = DESKTOP_TARGETS.find((t) => t.target === "darwin-arm64")!
       const armStageDir = path.join(desktopDir, "resources", "psionic", "darwin-arm64")
@@ -1380,7 +1370,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         expect(res.stagedFiles).toEqual([tc.binName, "inkling-kernels-cuda.ptxb"])
         expect(res.warning).toBeNull()
       }
-
       // Prebuilt win32-x64 with only .cu fails in prod and warns+succeeds in dev with OA_ALLOW_CUDA_CU_FALLBACK=1
       const cuOnlyPre = path.join(tmp, "prebuilt-cu-only")
       fs.mkdirSync(cuOnlyPre, { recursive: true })
@@ -1462,7 +1451,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       freeDiskBytes: 100_000_000_000,
       probeError: null
     }
-
     const pass = evaluatePackagedPsionicSmoke({
       isPackaged: true,
       platform: "darwin",
@@ -1639,7 +1627,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       sha256: baseDigest,
       diskHeadroomBytes: 1024
     }
-
     let currentPrefs = store.savePrefs({ localModelDsparkEnabled: false })
     const broadcasts: Array<LocalModelSnapshot> = []
 
@@ -1902,12 +1889,20 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         onUntrustedSender: (channel, url) => rejected.push({ channel, url })
       })
 
+      const mainFrame = { url: "openagents://app/index.html" }
       const untrustedEvents = [
-        { senderFrame: { url: "https://evil.example/index.html" } },
-        { senderFrame: { url: "openagents://evil/index.html" } },
-        { senderFrame: { url: "file:///etc/passwd" } },
-        { senderFrame: { url: "about:blank" } },
-        { senderFrame: { url: "blob:openagents://app/123" } },
+        { senderFrame: { url: "https://evil.example/index.html" }, sender: { mainFrame } },
+        { senderFrame: { url: "openagents://evil/index.html" }, sender: { mainFrame } },
+        { senderFrame: { url: "file:///etc/passwd" }, sender: { mainFrame } },
+        { senderFrame: { url: "about:blank" }, sender: { mainFrame } },
+        { senderFrame: { url: "blob:openagents://app/123" }, sender: { mainFrame } },
+        // Subframe spoofing: senderFrame has trusted URL string, but !== sender.mainFrame
+        {
+          senderFrame: { url: "openagents://app/index.html" },
+          sender: { mainFrame: { url: "openagents://app/index.html" } }
+        },
+        // Missing sender.mainFrame
+        { senderFrame: { url: "openagents://app/index.html" } },
         { senderFrame: null },
         {}
       ]
@@ -1920,13 +1915,12 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         })
         handlers.message(ev, { method: "setCwd", path: "/" })
       }
-
       expect(getInitialState).not.toHaveBeenCalled()
       expect(handleIdeInvoke).not.toHaveBeenCalled()
       expect(handleMessage).not.toHaveBeenCalled()
       expect(rejected.length).toBe(untrustedEvents.length * 3)
 
-      const trustedEvent = { senderFrame: { url: "openagents://app/index.html" } }
+      const trustedEvent = { senderFrame: mainFrame, sender: { mainFrame } }
       expect(handlers.getInitialState(trustedEvent).version).toBe("1.0.0")
       expect(await handlers.ideInvoke(trustedEvent, { method: "ideLogs" })).toEqual({
         ok: true,
@@ -2630,7 +2624,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(term.closeTab(tab.id)).toBe(true)
       expect(fs.existsSync(mirrorPath2)).toBe(false)
     } finally {
-      term.kill()
+      await term.kill()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

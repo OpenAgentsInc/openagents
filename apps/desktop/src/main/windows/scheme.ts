@@ -7,19 +7,50 @@ import {
   DESKTOP_RENDERER_PROTOCOL,
   isTrustedAppUrl
 } from "@openagentsinc/shared/electron-bridge.ts"
-import { app, protocol, type BrowserWindow } from "electron"
+import * as electronNs from "electron"
+import type { BrowserWindow } from "electron"
 import { ARTIFACT_PROTOCOL, MCP_APP_PROTOCOL } from "../../shared/ipc.ts"
+
+function getElectronApp(): typeof import("electron").app | undefined {
+  return (electronNs as Partial<typeof import("electron")>).app
+}
+
+function getElectronProtocol(): typeof import("electron").protocol | undefined {
+  return (electronNs as Partial<typeof import("electron")>).protocol
+}
 
 export const RENDERER_PROTOCOL = DESKTOP_RENDERER_PROTOCOL
 export const RENDERER_HOST = DESKTOP_RENDERER_HOST
 export const OFFLINE_FALLBACK_URL = `${RENDERER_PROTOCOL}://${RENDERER_HOST}/index.html`
 
+export interface IpcSenderFrameLike {
+  readonly url?: string | null
+}
+
+export interface IpcMessageSenderLike {
+  readonly mainFrame?: IpcSenderFrameLike | null | undefined
+  readonly isDestroyed?: (() => boolean) | undefined
+  readonly send?: ((channel: string, ...args: Array<unknown>) => void) | undefined
+  readonly navigationHistory?: Electron.NavigationHistory | undefined
+}
+
 export interface IpcSenderEventLike {
-  readonly senderFrame?: { readonly url?: string | null } | null | undefined
+  readonly senderFrame?: IpcSenderFrameLike | null | undefined
+  readonly sender?: IpcMessageSenderLike | null | undefined
 }
 
 function resolveChannel(): string {
-  return String(import.meta.env.OA_CHANNEL ?? "prod").trim().toLowerCase()
+  const viteChannel =
+    typeof import.meta.env !== "undefined" ? import.meta.env.OA_CHANNEL : undefined
+  return String(viteChannel ?? process.env["OA_CHANNEL"] ?? "prod").trim().toLowerCase()
+}
+
+export function isPackagedProdChannel(): boolean {
+  const app = getElectronApp()
+  const channel = resolveChannel()
+  const isNonProd =
+    !app?.isPackaged || channel === "dev" || channel === "local" || channel === "beta"
+  return !isNonProd
 }
 
 /**
@@ -28,6 +59,7 @@ function resolveChannel(): string {
  * cannot load remote content into the preload bridge or bypass CSP headers.
  */
 export function getDevRendererUrl(): string | undefined {
+  const app = getElectronApp()
   if (app?.isPackaged) return undefined
   const raw = (process.env["ELECTRON_RENDERER_URL"] ?? process.env["OA_WEB_ORIGIN"])?.trim()
   return raw && raw.length > 0 ? raw : undefined
@@ -42,6 +74,7 @@ export function getLiveWebAppUrl(): string | undefined {
   if (process.env["OA_DESKTOP_OFFLINE"] === "1") return undefined
   if (process.env["OA_SMOKE_EXIT"] === "1") return undefined
 
+  const app = getElectronApp()
   const channel = resolveChannel()
   const isNonProd = !app?.isPackaged || channel === "dev" || channel === "local" || channel === "beta"
 
@@ -57,7 +90,7 @@ export function getLiveWebAppUrl(): string | undefined {
     }
   }
 
-  if (process.env["OA_DESKTOP_LIVE_WEB"] === "1") {
+  if (process.env["OA_DESKTOP_LIVE_WEB"] === "1" && isNonProd) {
     const origin = channel === "beta" ? DEFAULT_STAGING_APP_ORIGIN : DEFAULT_LIVE_APP_ORIGIN
     return `${origin}${DEFAULT_LIVE_APP_PATH}`
   }
@@ -130,9 +163,12 @@ export function loadRendererWindow(win: BrowserWindow, html = "index.html"): voi
 }
 
 export function isRendererUrl(value?: string | null): boolean {
+  const app = getElectronApp()
   const allowedOrigins: Array<string> = []
-  const cloudOrigin = process.env["OA_CLOUD_ORIGIN"]?.trim()
-  if (cloudOrigin) allowedOrigins.push(cloudOrigin)
+  if (!isPackagedProdChannel()) {
+    const cloudOrigin = process.env["OA_CLOUD_ORIGIN"]?.trim()
+    if (cloudOrigin) allowedOrigins.push(cloudOrigin)
+  }
   return isTrustedAppUrl(value, {
     isPackaged: Boolean(app?.isPackaged),
     channel: resolveChannel(),
@@ -142,7 +178,12 @@ export function isRendererUrl(value?: string | null): boolean {
 }
 
 export function isTrustedIpcSender(event: IpcSenderEventLike | null | undefined): boolean {
-  return isRendererUrl(event?.senderFrame?.url)
+  const senderFrame = event?.senderFrame
+  const mainFrame = event?.sender?.mainFrame
+  if (!senderFrame || !mainFrame || senderFrame !== mainFrame) {
+    return false
+  }
+  return isRendererUrl(senderFrame.url)
 }
 
 /**
@@ -150,7 +191,7 @@ export function isTrustedIpcSender(event: IpcSenderEventLike | null | undefined)
  * unprivileged-IPC `oa-artifact://` and `oa-mcp-app://` sandboxed frame schemes before `app.whenReady()`.
  */
 export function registerRendererScheme(): void {
-  protocol.registerSchemesAsPrivileged([
+  getElectronProtocol()?.registerSchemesAsPrivileged([
     {
       scheme: RENDERER_PROTOCOL,
       privileges: {

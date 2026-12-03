@@ -833,7 +833,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         clientReady
       })}`
     )
-    rt.terminalManager.kill()
+    await rt.terminalManager.kill().catch(() => undefined)
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.engine.close()
@@ -841,7 +841,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
-    rt.terminalManager.kill()
+    await rt.terminalManager.kill().catch(() => undefined)
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)

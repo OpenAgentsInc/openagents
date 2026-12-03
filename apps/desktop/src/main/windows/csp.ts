@@ -1,12 +1,22 @@
 // Firm reason: 6 (Electron desktop renderer Content-Security-Policy header builder & session webRequest hook — Electron API exists only in JS/TS).
-import { session } from "electron"
+import * as electronNs from "electron"
 import {
   ARTIFACT_HOST,
   ARTIFACT_PROTOCOL,
   MCP_APP_HOST,
   MCP_APP_PROTOCOL
 } from "../../shared/ipc.ts"
-import { getDevRendererUrl, getLiveWebAppUrl, RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
+import {
+  getDevRendererUrl,
+  getLiveWebAppUrl,
+  isPackagedProdChannel,
+  RENDERER_HOST,
+  RENDERER_PROTOCOL
+} from "./scheme.ts"
+
+function getElectronSession(): typeof import("electron").session | undefined {
+  return (electronNs as Partial<typeof import("electron")>).session
+}
 
 export interface DesktopCspOptions {
   /** Omit directives unsupported in `<meta http-equiv>` (`frame-ancestors`) when generating HTML meta tags. */
@@ -59,8 +69,10 @@ function normalizeOrigin(raw: string | undefined): ReadonlyArray<string> {
  */
 export function buildDesktopRendererCsp(options?: DesktopCspOptions): string {
   const connectSet = new Set<string>(["'self'", ...DEFAULT_CONNECT_ORIGINS])
-  for (const extra of normalizeOrigin(process.env["OA_CLOUD_ORIGIN"])) {
-    connectSet.add(extra)
+  if (!isPackagedProdChannel()) {
+    for (const extra of normalizeOrigin(process.env["OA_CLOUD_ORIGIN"])) {
+      connectSet.add(extra)
+    }
   }
   for (const raw of options?.extraConnectOrigins ?? []) {
     for (const normalized of normalizeOrigin(raw)) {
@@ -116,7 +128,7 @@ export function installDesktopCspHeaders(): void {
     }
   }
   const filter = { urls }
-  session.defaultSession.webRequest.onHeadersReceived(filter, (details, callback) => {
+  getElectronSession()?.defaultSession.webRequest.onHeadersReceived(filter, (details, callback) => {
     const responseHeaders: Record<string, string | Array<string>> = {
       ...(details.responseHeaders ?? {}),
       "Content-Security-Policy": [csp],

@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main-process workspace file tree, quick-open search, and safe file reader).
-import fs from "node:fs"
+import type { Dirent } from "node:fs"
+import fsPromises from "node:fs/promises"
 import path from "node:path"
 
 const IGNORED_DIRS = new Set([
@@ -40,12 +41,15 @@ export interface WorkspaceFileReadResult {
   readonly error?: string | undefined
 }
 
-function resolveContainedPath(rootDir: string, relPath: string): { readonly abs: string; readonly rel: string } | null {
+async function resolveContainedPath(
+  rootDir: string,
+  relPath: string
+): Promise<{ readonly abs: string; readonly rel: string } | null> {
   try {
-    const canonRoot = fs.realpathSync(path.resolve(rootDir))
+    const canonRoot = await fsPromises.realpath(path.resolve(rootDir))
     const cleaned = relPath.replace(/^[/\\]+/, "")
     const candidate = cleaned.length > 0 ? path.resolve(canonRoot, cleaned) : canonRoot
-    const canonCandidate = fs.realpathSync(candidate)
+    const canonCandidate = await fsPromises.realpath(candidate)
     if (canonCandidate !== canonRoot && !canonCandidate.startsWith(canonRoot + path.sep)) {
       return null
     }
@@ -56,33 +60,42 @@ function resolveContainedPath(rootDir: string, relPath: string): { readonly abs:
   }
 }
 
-export function listWorkspaceDirectory(
+export async function listWorkspaceDirectory(
   rootDir: string,
   relDir = ""
-): { readonly ok: boolean; readonly relDir: string; readonly entries: ReadonlyArray<WorkspaceFileEntry>; readonly error?: string } {
-  const target = resolveContainedPath(rootDir, relDir)
+): Promise<{
+  readonly ok: boolean
+  readonly relDir: string
+  readonly entries: ReadonlyArray<WorkspaceFileEntry>
+  readonly error?: string
+}> {
+  const target = await resolveContainedPath(rootDir, relDir)
   if (!target) {
     return { ok: false, relDir, entries: [], error: "Directory outside workspace or not found." }
   }
   try {
-    const dirents = fs.readdirSync(target.abs, { withFileTypes: true })
-    const entries: Array<WorkspaceFileEntry> = []
-    for (const entry of dirents) {
-      if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue
-      if (entry.name === ".DS_Store") continue
-      const full = path.join(target.abs, entry.name)
-      let size = 0
-      const isDir = entry.isDirectory()
-      if (!isDir) {
-        try {
-          size = fs.statSync(full).size
-        } catch {
-          size = 0
+    const dirents = await fsPromises.readdir(target.abs, { withFileTypes: true })
+    const filtered = dirents.filter((entry) => {
+      if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) return false
+      if (entry.name === ".DS_Store") return false
+      return true
+    })
+    const entries = await Promise.all(
+      filtered.map(async (entry): Promise<WorkspaceFileEntry> => {
+        const full = path.join(target.abs, entry.name)
+        const isDir = entry.isDirectory()
+        let size = 0
+        if (!isDir) {
+          try {
+            size = (await fsPromises.stat(full)).size
+          } catch {
+            size = 0
+          }
         }
-      }
-      const relPath = target.rel ? `${target.rel}/${entry.name}` : entry.name
-      entries.push({ name: entry.name, relPath, isDir, size })
-    }
+        const relPath = target.rel ? `${target.rel}/${entry.name}` : entry.name
+        return { name: entry.name, relPath, isDir, size }
+      })
+    )
     entries.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
       return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
@@ -98,12 +111,12 @@ export function listWorkspaceDirectory(
   }
 }
 
-export function searchWorkspaceFiles(
+export async function searchWorkspaceFiles(
   rootDir: string,
   query: string,
   limit = 60
-): ReadonlyArray<string> {
-  const target = resolveContainedPath(rootDir, "")
+): Promise<ReadonlyArray<string>> {
+  const target = await resolveContainedPath(rootDir, "")
   if (!target) return []
 
   const needle = query.trim().toLowerCase()
@@ -112,11 +125,11 @@ export function searchWorkspaceFiles(
   const maxVisited = 2_000
   const maxDepth = 6
 
-  const walk = (dir: string, relPrefix: string, depth: number) => {
+  const walk = async (dir: string, relPrefix: string, depth: number): Promise<void> => {
     if (depth > maxDepth || visited >= maxVisited || results.length >= limit) return
-    let dirents: Array<fs.Dirent>
+    let dirents: Array<Dirent>
     try {
-      dirents = fs.readdirSync(dir, { withFileTypes: true })
+      dirents = await fsPromises.readdir(dir, { withFileTypes: true })
     } catch {
       return
     }
@@ -127,21 +140,22 @@ export function searchWorkspaceFiles(
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
         if (IGNORED_DIRS.has(entry.name)) continue
-        walk(path.join(dir, entry.name), rel, depth + 1)
-      } else {
-        if (!needle || rel.toLowerCase().includes(needle)) {
-          results.push(rel)
-        }
+        await walk(path.join(dir, entry.name), rel, depth + 1)
+      } else if (!needle || rel.toLowerCase().includes(needle)) {
+        results.push(rel)
       }
     }
   }
 
-  walk(target.abs, "", 0)
+  await walk(target.abs, "", 0)
   return results
 }
 
-export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFileReadResult {
-  const target = resolveContainedPath(rootDir, relPath)
+export async function readWorkspaceFile(
+  rootDir: string,
+  relPath: string
+): Promise<WorkspaceFileReadResult> {
+  const target = await resolveContainedPath(rootDir, relPath)
   if (!target || target.rel.length === 0) {
     return {
       ok: false,
@@ -156,7 +170,7 @@ export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFi
     }
   }
   try {
-    const stat = fs.statSync(target.abs)
+    const stat = await fsPromises.stat(target.abs)
     if (!stat.isFile()) {
       return {
         ok: false,
@@ -171,17 +185,20 @@ export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFi
       }
     }
     const readLen = Math.min(stat.size, MAX_READ_BYTES)
-    const fd = fs.openSync(target.abs, "r")
     const buf = Buffer.alloc(readLen)
+    let bytesRead = 0
+    const fh = await fsPromises.open(target.abs, "r")
     try {
-      fs.readSync(fd, buf, 0, readLen, 0)
+      const res = await fh.read(buf, 0, readLen, 0)
+      bytesRead = res.bytesRead
     } finally {
-      fs.closeSync(fd)
+      await fh.close()
     }
-    const probeLen = Math.min(buf.length, 4096)
+    const slice = buf.subarray(0, bytesRead)
+    const probeLen = Math.min(slice.length, 4096)
     let binary = false
     for (let i = 0; i < probeLen; i++) {
-      if (buf[i] === 0) {
+      if (slice[i] === 0) {
         binary = true
         break
       }
@@ -198,7 +215,7 @@ export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFi
         size: stat.size
       }
     }
-    const content = buf.toString("utf8")
+    const content = slice.toString("utf8")
     const lineCount = content.length === 0 ? 0 : content.split("\n").length
     return {
       ok: true,
@@ -225,16 +242,25 @@ export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFi
   }
 }
 
-export function resolveWorkspaceAbsolutePath(rootDir: string, relPath: string): string | null {
-  return resolveContainedPath(rootDir, relPath)?.abs ?? null
+export async function resolveWorkspaceAbsolutePath(
+  rootDir: string,
+  relPath: string
+): Promise<string | null> {
+  return (await resolveContainedPath(rootDir, relPath))?.abs ?? null
 }
 
-export function writeWorkspaceFile(
+export async function writeWorkspaceFile(
   rootDir: string,
   relPath: string,
   content: string
-): { readonly ok: boolean; readonly relPath: string; readonly size: number; readonly lineCount: number; readonly error?: string } {
-  const target = resolveContainedPath(rootDir, relPath)
+): Promise<{
+  readonly ok: boolean
+  readonly relPath: string
+  readonly size: number
+  readonly lineCount: number
+  readonly error?: string
+}> {
+  const target = await resolveContainedPath(rootDir, relPath)
   if (!target || target.rel.length === 0) {
     return {
       ok: false,
@@ -245,7 +271,7 @@ export function writeWorkspaceFile(
     }
   }
   try {
-    const stat = fs.statSync(target.abs)
+    const stat = await fsPromises.stat(target.abs)
     if (!stat.isFile()) {
       return { ok: false, relPath: target.rel, size: 0, lineCount: 0, error: "Path is not a regular file." }
     }
@@ -254,8 +280,8 @@ export function writeWorkspaceFile(
       return { ok: false, relPath: target.rel, size: 0, lineCount: 0, error: "File exceeds 2 MB save limit." }
     }
     const tmp = `${target.abs}.oa-tmp-${process.pid}`
-    fs.writeFileSync(tmp, buf)
-    fs.renameSync(tmp, target.abs)
+    await fsPromises.writeFile(tmp, buf)
+    await fsPromises.rename(tmp, target.abs)
     const lineCount = content.length === 0 ? 0 : content.split("\n").length
     return { ok: true, relPath: target.rel, size: buf.length, lineCount }
   } catch (err) {

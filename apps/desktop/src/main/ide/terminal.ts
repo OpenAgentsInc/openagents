@@ -447,7 +447,7 @@ export class DesktopTerminalManager {
     return this.snapshotTab(tab)
   }
 
-  kill(): void {
+  async kill(): Promise<void> {
     const sid = this.resolveMirrorSessionId()
     const root = resolveOpenAgentsSessionsRoot(this.mirrorOptions?.sessionsDir)
     for (const tab of this.tabs.values()) {
@@ -457,6 +457,6 @@ export class DesktopTerminalManager {
     }
     this.tabs.clear()
     this.activeTabId = null
-    this.ptyHost.shutdown()
+    await this.ptyHost.shutdown()
   }
 }

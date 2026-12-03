@@ -30,6 +30,7 @@ const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 
 const sessions = new Map();
+let daemonClosing = false;
 
 function send(frame) {
   try {
@@ -37,18 +38,84 @@ function send(frame) {
   } catch (_) {}
 }
 
-function killEntry(tabId, sig) {
-  const entry = sessions.get(tabId);
-  if (!entry) return false;
+function isGroupAlive(pid) {
+  if (process.platform === "win32" || typeof pid !== "number" || pid <= 1) return false;
   try {
-    if (entry.child.exitCode === null && entry.child.signalCode === null) {
-      entry.child.kill(sig || "SIGTERM");
+    process.kill(-pid, 0);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function signalProcessGroup(child, sig) {
+  if (!child) return;
+  const pid = child.pid;
+  if (process.platform !== "win32" && typeof pid === "number" && pid > 1) {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch (_) {}
+  }
+  try {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill(sig);
     }
   } catch (_) {}
-  return true;
+}
+
+function terminateEntry(tabId, graceMs) {
+  const entry = sessions.get(tabId);
+  if (!entry) return Promise.resolve(false);
+  sessions.delete(tabId);
+  const child = entry.child;
+  const pid = child.pid;
+  signalProcessGroup(child, "SIGTERM");
+  const waitMs = typeof graceMs === "number" ? graceMs : 150;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (isGroupAlive(pid) || (child.exitCode === null && child.signalCode === null)) {
+        signalProcessGroup(child, "SIGKILL");
+      }
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      signalProcessGroup(child, "SIGKILL");
+      finish();
+    }, waitMs);
+    if (timer.unref) timer.unref();
+    if ((child.exitCode !== null || child.signalCode !== null) && !isGroupAlive(pid)) {
+      clearTimeout(timer);
+      settled = true;
+      resolve(true);
+      return;
+    }
+    child.once("close", () => {
+      if (!isGroupAlive(pid)) {
+        clearTimeout(timer);
+        settled = true;
+        resolve(true);
+      }
+    });
+  });
+}
+
+function terminateAllAndExit() {
+  if (daemonClosing) return;
+  daemonClosing = true;
+  const tabIds = Array.from(sessions.keys());
+  Promise.allSettled(tabIds.map((tabId) => terminateEntry(tabId, 150))).finally(() => {
+    process.exit(0);
+  });
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("close", terminateAllAndExit);
+process.stdin.on("end", terminateAllAndExit);
+
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -65,35 +132,41 @@ rl.on("line", (line) => {
       return;
     }
     if (op === "spawn") {
-      killEntry(req.tabId, "SIGTERM");
-      const child = spawn(req.command, Array.isArray(req.args) ? req.args : [], {
-        cwd: req.cwd,
-        env: req.env,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true
-      });
-      const entry = { child, cols: req.cols || 120, rows: req.rows || 32 };
-      sessions.set(req.tabId, entry);
-      child.stdout.on("data", (buf) => {
-        send({ type: "data", tabId: req.tabId, chunk: buf.toString("utf8") });
-      });
-      child.stderr.on("data", (buf) => {
-        send({ type: "data", tabId: req.tabId, chunk: buf.toString("utf8") });
-      });
-      child.on("close", (code) => {
-        if (sessions.get(req.tabId) === entry) {
-          sessions.delete(req.tabId);
+      void terminateEntry(req.tabId, 100).then(() => {
+        try {
+          const child = spawn(req.command, Array.isArray(req.args) ? req.args : [], {
+            cwd: req.cwd,
+            env: req.env,
+            stdio: ["pipe", "pipe", "pipe"],
+            detached: process.platform !== "win32",
+            windowsHide: true
+          });
+          const entry = { child, cols: req.cols || 120, rows: req.rows || 32 };
+          sessions.set(req.tabId, entry);
+          child.stdout.on("data", (buf) => {
+            send({ type: "data", tabId: req.tabId, chunk: buf.toString("utf8") });
+          });
+          child.stderr.on("data", (buf) => {
+            send({ type: "data", tabId: req.tabId, chunk: buf.toString("utf8") });
+          });
+          child.on("close", (code) => {
+            if (sessions.get(req.tabId) === entry) {
+              sessions.delete(req.tabId);
+            }
+            send({ type: "exit", tabId: req.tabId, code: typeof code === "number" ? code : null });
+          });
+          child.on("error", (err) => {
+            send({ type: "data", tabId: req.tabId, chunk: "\\n[terminal error: " + err.message + "]\\n" });
+            if (sessions.get(req.tabId) === entry) {
+              sessions.delete(req.tabId);
+            }
+            send({ type: "exit", tabId: req.tabId, code: 1 });
+          });
+          send({ type: "res", id, ok: true, result: { pid: child.pid ?? null } });
+        } catch (spawnErr) {
+          send({ type: "res", id, ok: false, error: spawnErr && spawnErr.message ? spawnErr.message : String(spawnErr) });
         }
-        send({ type: "exit", tabId: req.tabId, code: typeof code === "number" ? code : null });
       });
-      child.on("error", (err) => {
-        send({ type: "data", tabId: req.tabId, chunk: "\\n[terminal error: " + err.message + "]\\n" });
-        if (sessions.get(req.tabId) === entry) {
-          sessions.delete(req.tabId);
-        }
-        send({ type: "exit", tabId: req.tabId, code: 1 });
-      });
-      send({ type: "res", id, ok: true, result: { pid: child.pid ?? null } });
       return;
     }
     if (op === "write") {
@@ -119,7 +192,7 @@ rl.on("line", (line) => {
       const entry = sessions.get(req.tabId);
       if (entry && entry.child.exitCode === null && entry.child.signalCode === null) {
         if (process.platform !== "win32") {
-          try { entry.child.kill("SIGINT"); } catch (_) {}
+          signalProcessGroup(entry.child, "SIGINT");
         } else if (!entry.child.stdin.destroyed) {
           entry.child.stdin.write("\\x03");
         }
@@ -128,18 +201,18 @@ rl.on("line", (line) => {
       return;
     }
     if (op === "kill") {
-      const existed = killEntry(req.tabId, "SIGTERM");
-      sessions.delete(req.tabId);
-      send({ type: "res", id, ok: true, result: { killed: existed } });
+      void terminateEntry(req.tabId, 150).then((existed) => {
+        send({ type: "res", id, ok: true, result: { killed: existed } });
+      });
       return;
     }
     if (op === "shutdown") {
-      for (const tabId of Array.from(sessions.keys())) {
-        killEntry(tabId, "SIGTERM");
-      }
-      sessions.clear();
-      send({ type: "res", id, ok: true, result: { shutdown: true } });
-      setImmediate(() => process.exit(0));
+      daemonClosing = true;
+      const tabIds = Array.from(sessions.keys());
+      void Promise.allSettled(tabIds.map((tabId) => terminateEntry(tabId, 150))).finally(() => {
+        send({ type: "res", id, ok: true, result: { shutdown: true } });
+        setImmediate(() => process.exit(0));
+      });
       return;
     }
     send({ type: "res", id, ok: false, error: "Unknown op: " + String(op) });
@@ -329,7 +402,14 @@ export class PtyHostSupervisor {
     await this.request({ op: "kill", tabId }).catch(() => undefined)
   }
 
-  shutdown(): void {
+  closeHostStdinForTests(): void {
+    this.shuttingDown = true
+    if (this.proc && !this.proc.stdin.destroyed) {
+      this.proc.stdin.end()
+    }
+  }
+
+  async shutdown(): Promise<void> {
     this.shuttingDown = true
     const child = this.proc
     this.proc = null
@@ -338,12 +418,18 @@ export class PtyHostSupervisor {
       waiter.reject(new Error("pty-host supervisor shutdown"))
     }
     this.pending.clear()
-    if (!child) return
-    try {
-      if (!child.stdin.destroyed) {
-        child.stdin.write(`${JSON.stringify({ id: 0, op: "shutdown" })}\n`)
+    if (!child || child.exitCode !== null || child.signalCode !== null) return
+
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(termTimer)
+        clearTimeout(killTimer)
+        resolve()
       }
-      setTimeout(() => {
+      const termTimer = setTimeout(() => {
         try {
           if (child.exitCode === null && child.signalCode === null) {
             child.kill("SIGTERM")
@@ -351,13 +437,35 @@ export class PtyHostSupervisor {
         } catch {
           // ignore
         }
-      }, 150).unref?.()
-    } catch {
+      }, 300)
+      termTimer.unref?.()
+      const killTimer = setTimeout(() => {
+        try {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill("SIGKILL")
+          }
+        } catch {
+          // ignore
+        }
+        done()
+      }, 600)
+      killTimer.unref?.()
+      child.once("close", done)
       try {
-        child.kill("SIGTERM")
+        if (!child.stdin.destroyed) {
+          child.stdin.write(`${JSON.stringify({ id: 0, op: "shutdown" })}\n`)
+          child.stdin.end()
+        } else {
+          child.kill("SIGTERM")
+        }
       } catch {
-        // ignore
+        try {
+          child.kill("SIGTERM")
+        } catch {
+          // ignore
+        }
+        done()
       }
-    }
+    })
   }
 }

@@ -15,6 +15,7 @@ import {
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import {
   OA_IPC,
+  validateIdeInvokePayload,
   type DesktopIdeInvokeRequest,
   type DesktopInitialState
 } from "../shared/ipc.ts"
@@ -107,9 +108,11 @@ import { currentDesktopOs } from "./windows/defaults.ts"
 import {
   createAdditionalWindow,
   createEarlyWindow,
-  getEarlyWindow
+  getEarlyWindow,
+  setAppWindowCreatedListener
 } from "./windows/early.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
+import type { IpcMessageSenderLike } from "./windows/scheme.ts"
 import {
   buildWorkingDirectoryConfirmDialogOptions,
   createTrustedIpcHandlers,
@@ -179,7 +182,7 @@ function ensureRuntime(): DesktopRuntime {
   const store = getSharedDesktopStore()
   const windows = new DesktopWindowRegistry()
   const initialPrefs = store.getPrefs()
-  const authManager = new BareAuthManager()
+  const authManager = new BareAuthManager({ store })
   const persistedCwd = loadPersistedCwdState()
   const repoRoot = resolveDevRepoRoot()
 
@@ -620,14 +623,35 @@ function pushIdeEventToWeb(event: Record<string, unknown>): void {
   sendToAllRenderers(OA_IPC.IDE_EVENT, event)
 }
 
-function pushRpcReplyToWeb(id: string, result: Record<string, unknown>): void {
-  if (!id) return
-  sendToAllRenderers(OA_IPC.RPC, { id, result })
+function sendToCallingOrFocusedRenderer(
+  sender: IpcMessageSenderLike | null | undefined,
+  channel: string,
+  payload: unknown
+): void {
+  if (sender && typeof sender.send === "function") {
+    if (typeof sender.isDestroyed === "function" && sender.isDestroyed()) return
+    sender.send(channel, payload)
+    return
+  }
+  sendToFocusedRenderer(channel, payload)
 }
 
-function pushSubmitAckToWeb(id: string, accepted: boolean): void {
+function pushRpcReplyToSender(
+  sender: IpcMessageSenderLike | null | undefined,
+  id: string,
+  result: Record<string, unknown>
+): void {
   if (!id) return
-  sendToAllRenderers(OA_IPC.ACK, { id, accepted })
+  sendToCallingOrFocusedRenderer(sender, OA_IPC.RPC, { id, result })
+}
+
+function pushSubmitAckToSender(
+  sender: IpcMessageSenderLike | null | undefined,
+  id: string,
+  accepted: boolean
+): void {
+  if (!id) return
+  sendToCallingOrFocusedRenderer(sender, OA_IPC.ACK, { id, accepted })
 }
 
 function focusWebInput(): void {
@@ -886,9 +910,7 @@ async function performLogout(): Promise<void> {
   focusWebInput()
 }
 
-async function handleExportDiagnostics(
-  params?: Record<string, unknown>
-): Promise<Record<string, unknown>> {
+async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
   const rt = ensureRuntime()
   const [git, psionicDiag] = await Promise.all([
     rt.lastGitSnapshot
@@ -898,39 +920,34 @@ async function handleExportDiagnostics(
       error: err instanceof Error ? err.message : String(err)
     }))
   ])
-  const outputPath =
-    typeof params?.["outputPath"] === "string" && params["outputPath"].trim().length > 0
-      ? params["outputPath"].trim()
-      : undefined
-  const result = await exportDiagnosticsBundle(
-    primaryWindow(),
-    () => ({
-      workspace: {
-        cwd: rt.activeCwd,
-        recentCount: rt.recentCwds.length,
-        gitBranch: git?.branch ?? "",
-        gitChangedFiles: git?.files.length ?? 0
-      },
-      prefs: rt.prefs,
-      engine: rt.engine.getDiagnostics(),
-      psionic: psionicDiag,
-      updater: getUpdateSnapshot(),
-      terminalTabs: rt.terminalManager.listTabs().map((t) => ({
-        id: t.id,
-        name: t.name,
-        running: t.running,
-        cwd: t.cwd,
-        shell: t.shell
-      })),
-      logs: rt.logger.getRecentEntries()
-    }),
-    outputPath ? { outputPath, reveal: false } : undefined
-  )
+  const result = await exportDiagnosticsBundle(primaryWindow(), () => ({
+    workspace: {
+      cwd: rt.activeCwd,
+      recentCount: rt.recentCwds.length,
+      gitBranch: git?.branch ?? "",
+      gitChangedFiles: git?.files.length ?? 0
+    },
+    prefs: rt.prefs,
+    engine: rt.engine.getDiagnostics(),
+    psionic: psionicDiag,
+    updater: getUpdateSnapshot(),
+    terminalTabs: rt.terminalManager.listTabs().map((t) => ({
+      id: t.id,
+      name: t.name,
+      running: t.running,
+      cwd: t.cwd,
+      shell: t.shell
+    })),
+    logs: rt.logger.getRecentEntries()
+  }))
   return result as unknown as Record<string, unknown>
 }
 
-
 export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<string, unknown>> {
+  const validated = validateIdeInvokePayload(req)
+  if (!validated.ok) {
+    return { ok: false, error: validated.error }
+  }
   return handleIdeInvokeWithContext(
     {
       ensureRuntime,
@@ -941,19 +958,19 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       handleExportDiagnostics,
       attachWindowListeners
     },
-    req
+    validated.value
   )
 }
 
-function handleDesktopMessage(raw: unknown): void {
+function handleDesktopMessage(raw: unknown, sender?: IpcMessageSenderLike): void {
   handleDesktopMessageWithContext(
     {
       ensureRuntime,
       primaryWindow,
       pushEventToWeb,
       pushIdeEventToWeb,
-      pushRpcReplyToWeb,
-      pushSubmitAckToWeb,
+      pushRpcReplyToWeb: (id, result) => pushRpcReplyToSender(sender, id, result),
+      pushSubmitAckToWeb: (id, accepted) => pushSubmitAckToSender(sender, id, accepted),
       pushAuthLocalOnlyToWeb,
       pushAuthStateToWeb,
       pushCwdStateToWeb,
@@ -961,26 +978,21 @@ function handleDesktopMessage(raw: unknown): void {
       pickWorkingDirectory,
       performLogout
     },
-    raw
+    raw,
+    sender
   )
 }
+
+const attachedWindows = new WeakSet<BrowserWindow>()
 
 function attachWindowListeners(win: BrowserWindow): void {
   const rt = ensureRuntime()
   rt.windows.register(win)
+  if (attachedWindows.has(win)) return
+  attachedWindows.add(win)
   win.on("focus", () => {
     focusWebInput()
     void refreshGitStatusAndPush({ minIntervalMs: 3_000 }).catch(() => undefined)
-  })
-  win.on("enter-full-screen", () => {
-    void win.webContents.executeJavaScript(
-      `document.documentElement.setAttribute("data-desktop-fullscreen", "true");`
-    )
-  })
-  win.on("leave-full-screen", () => {
-    void win.webContents.executeJavaScript(
-      `document.documentElement.removeAttribute("data-desktop-fullscreen");`
-    )
   })
   win.webContents.on("did-finish-load", () => {
     pushCwdStateToWeb()
@@ -1039,7 +1051,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   ipcMain.handle(OA_IPC.GET_INITIAL_STATE, (event) => ipcHandlers.getInitialState(event))
 
   ipcMain.removeHandler(OA_IPC.IDE_INVOKE)
-  ipcMain.handle(OA_IPC.IDE_INVOKE, (event, payload: DesktopIdeInvokeRequest) =>
+  ipcMain.handle(OA_IPC.IDE_INVOKE, (event, payload: unknown) =>
     ipcHandlers.ideInvoke(event, payload)
   )
 
@@ -1081,6 +1093,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     pushEventToWeb({ kind: "creditsRefresh", autoClaim: true })
   })
 
+  setAppWindowCreatedListener(attachWindowListeners)
   const win = getEarlyWindow() ?? createEarlyWindow()
   attachWindowListeners(win)
 
@@ -1128,8 +1141,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     if (quitCleanupInFlight) return
     quitCleanupInFlight = true
     setDesktopBadgeCount(0)
-    rt.terminalManager.kill()
     void Promise.allSettled([
+      rt.terminalManager.kill(),
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
       rt.coworkVmManager?.disposeAll(),

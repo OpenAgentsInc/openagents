@@ -5,9 +5,11 @@ import {
   FIREWORKS_DEFAULT_BASE_URL,
   resolveSubqBaseUrl
 } from "@openagentsinc/agent"
-import type {
-  DesktopIdeInvokeRequest,
-  LocalModelReasoningEffort
+import {
+  validateComputerUseEvaluateParams,
+  validateIdeInvokePayload,
+  type DesktopIdeInvokeRequest,
+  type LocalModelReasoningEffort
 } from "../../shared/ipc.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { detectInstalledExternalApps, openPathInExternalApp } from "../files/apps.ts"
@@ -78,11 +80,7 @@ import {
   type DesktopArtifactKind
 } from "../artifacts/artifactProtocol.ts"
 import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
-import {
-  evaluateComputerUseSafety,
-  type ComputerUseActionProposal,
-  type ComputerUseEnvironmentSnapshot
-} from "../computer-use/computerUseGate.ts"
+import { evaluateComputerUseSafety } from "../computer-use/computerUseGate.ts"
 
 export interface IdeInvokeContext {
   readonly ensureRuntime: () => DesktopRuntime
@@ -90,7 +88,7 @@ export interface IdeInvokeContext {
   readonly refreshGitStatusAndPush: (opts?: { readonly minIntervalMs?: number }) => Promise<GitReviewSnapshot>
   readonly applyWorkingDirectory: (rawPath: string) => boolean
   readonly pickWorkingDirectory: () => Promise<void>
-  readonly handleExportDiagnostics: (params?: Record<string, unknown>) => Promise<Record<string, unknown>>
+  readonly handleExportDiagnostics: () => Promise<Record<string, unknown>>
   readonly attachWindowListeners: (win: BrowserWindow) => void
 }
 
@@ -98,9 +96,13 @@ export async function handleIdeInvokeWithContext(
   ctx: IdeInvokeContext,
   req: DesktopIdeInvokeRequest
 ): Promise<Record<string, unknown>> {
+  const validatedReq = validateIdeInvokePayload(req)
+  if (!validatedReq.ok) {
+    return { ok: false, error: validatedReq.error }
+  }
   const rt = ctx.ensureRuntime()
-  const method = typeof req?.method === "string" ? req.method : ""
-  const params = req?.params ?? {}
+  const method = validatedReq.value.method
+  const params = validatedReq.value.params ?? {}
 
   const localResult = await rt.localModels.handleInvoke(method, params)
   if (localResult !== null) {
@@ -565,25 +567,25 @@ export async function handleIdeInvokeWithContext(
 
     case "ideListDir": {
       const relDir = typeof params["relDir"] === "string" ? params["relDir"] : ""
-      return listWorkspaceDirectory(rt.activeCwd, relDir)
+      return await listWorkspaceDirectory(rt.activeCwd, relDir)
     }
 
     case "ideSearchFiles": {
       const query = typeof params["query"] === "string" ? params["query"] : ""
       const limit =
         typeof params["limit"] === "number" ? Math.max(1, Math.min(200, params["limit"])) : 60
-      return { ok: true, files: searchWorkspaceFiles(rt.activeCwd, query, limit) }
+      return { ok: true, files: await searchWorkspaceFiles(rt.activeCwd, query, limit) }
     }
 
     case "ideReadFile": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      return readWorkspaceFile(rt.activeCwd, relPath) as unknown as Record<string, unknown>
+      return (await readWorkspaceFile(rt.activeCwd, relPath)) as unknown as Record<string, unknown>
     }
 
     case "ideWriteFile": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
       const content = typeof params["content"] === "string" ? params["content"] : ""
-      const res = writeWorkspaceFile(rt.activeCwd, relPath, content)
+      const res = await writeWorkspaceFile(rt.activeCwd, relPath, content)
       if (res.ok) {
         void ctx.refreshGitStatusAndPush().catch(() => undefined)
       }
@@ -592,7 +594,7 @@ export async function handleIdeInvokeWithContext(
 
     case "ideRevealPath": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      const abs = relPath ? resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
+      const abs = relPath ? await resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
       return { ok: abs ? revealInFileManager(abs) : false }
     }
 
@@ -604,7 +606,7 @@ export async function handleIdeInvokeWithContext(
       const appId =
         typeof params["appId"] === "string" ? params["appId"] : rt.prefs.preferredEditor
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      const abs = relPath ? resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
+      const abs = relPath ? await resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
       if (!abs) return { ok: false, error: "Path not found in workspace." }
       return openPathInExternalApp(appId, abs)
     }
@@ -882,7 +884,8 @@ export async function handleIdeInvokeWithContext(
     }
 
     case "ideExportDiagnostics": {
-      return ctx.handleExportDiagnostics(params)
+      // Strip any renderer-supplied `outputPath` so IPC callers always confirm via `dialog.showSaveDialog`.
+      return ctx.handleExportDiagnostics()
     }
 
     case "ideLogs": {
@@ -974,21 +977,11 @@ export async function handleIdeInvokeWithContext(
     }
 
     case "computerUseEvaluate": {
-      const proposal = params["proposal"] as ComputerUseActionProposal | undefined
-      const snapshot = params["snapshot"] as ComputerUseEnvironmentSnapshot | undefined
-      const grantedPids = Array.isArray(params["grantedPids"])
-        ? new Set(params["grantedPids"].filter((p): p is number => typeof p === "number"))
-        : new Set<number>()
-      const sessionHaloActive = params["sessionHaloActive"] === true
-      if (!proposal || !snapshot) {
-        return { ok: false, error: "proposal and snapshot are required." }
+      const validated = validateComputerUseEvaluateParams(params)
+      if (!validated.ok) {
+        return { ok: false, error: validated.error }
       }
-      const decision = evaluateComputerUseSafety({
-        proposal,
-        snapshot,
-        grantedPids,
-        sessionHaloActive
-      })
+      const decision = evaluateComputerUseSafety(validated.value)
       return { ok: true, decision }
     }
 
