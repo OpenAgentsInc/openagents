@@ -4,7 +4,7 @@
 > (Coax, Psionic, the OpenAgents Metaverse Engine and Nostr), this roadmap now
 > tracks all **nine books** in the OpenAgents library — the eight
 > Coax-implementation books plus the companion external-codebase study
-> [Reverse Engineering Claude Code](../../books/claude-code/README.md). Each
+> [Reverse Engineering Claude Code](claude-code/README.md). Each
 > book's chapter registry (`chapters.json`) remains authoritative for teaching
 > profiles, qualified targets, and direct adoption; start at
 > [the OpenAgents books](README.md) and the nine-route catalog in
@@ -24,11 +24,11 @@ integration, hardware, and production gates on partly implemented chapters.
 | [Building the OpenAgents Metaverse Engine](../../books/metaverse-engine/README.md) | 103 | 14 | 57 | 32 | 0 | 0 | 0 | 32 | [books/metaverse-engine/PLAN.md](../../books/metaverse-engine/PLAN.md) |
 | [Building Everglade](../../books/everglade/README.md) | 33 | 3 | 30 | 0 | 0 | 0 | 0 | **0** | [books/everglade/PLAN.md](../../books/everglade/PLAN.md) |
 | [Psionic: ML From Scratch](../../books/psionic/README.md) | 284 | 148 | 112 | 7 | 0 | 17 | 0 | 7 | [books/psionic/PLAN.md](../../books/psionic/PLAN.md) |
-| [Coder: Coding Agents From Scratch](../../books/coder/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [books/coder/PLAN.md](../../books/coder/PLAN.md) |
-| [Bitcoin From Scratch](../../books/bitcoin/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [books/bitcoin/PLAN.md](../../books/bitcoin/PLAN.md) |
-| [Nostr From Scratch](../../books/nostr/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [books/nostr/COMPLETION.md](../../books/nostr/COMPLETION.md) |
+| [Coder: Coding Agents From Scratch](coder/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [docs/books/coder/PLAN.md](coder/PLAN.md) |
+| [Bitcoin From Scratch](bitcoin/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [docs/books/bitcoin/PLAN.md](bitcoin/PLAN.md) |
+| [Nostr From Scratch](nostr/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [docs/books/nostr/COMPLETION.md](nostr/COMPLETION.md) |
 | [The OpenAgents Book](../../openagents/book/README.md) | 78 | 0 | 45 | 32 | 1 | 0 | 0 | 33 | [openagents/book/PLAN.md](../../openagents/book/PLAN.md) |
-| [Reverse Engineering Claude Code](../../books/claude-code/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [books/claude-code/OUTLINE.md](../../books/claude-code/OUTLINE.md) |
+| [Reverse Engineering Claude Code](claude-code/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [docs/books/claude-code/OUTLINE.md](claude-code/OUTLINE.md) |
 | **Total** | **842** | **386** | **280** | **71** | **36** | **32** | **37** | **107** | — |
 
 The [reader paths](paths.md) and [supported-route catalog](routes.json) now
@@ -138,7 +138,7 @@ tracks adopted components separately from remaining private realm paths.
 All cryptographic primitives, BIP-340/ECDSA signatures, Taproot, transactions,
 consensus building blocks, Lightning foundations, and `#authority` 3-leg
 Spark/Lightning settlement (Ch 123) are implemented. The 21 remaining planned
-chapters (`books/bitcoin/PLAN.md`) are the full-node operational and
+chapters (`docs/books/bitcoin/PLAN.md`) are the full-node operational and
 differential-verification gates:
 
 - **Chain sync & pruning (Ch 64, 76, 78–80):** UTXO pruning, parallel script
@@ -189,7 +189,7 @@ all in the physical robotics capstone (**Ch 256, 260–265**):
 
 - **Nostr From Scratch (88 implemented, 1 partly implemented, 15 moved — 0 unimplemented):**
   Close remaining live-consumer and operational gates tracked in `#12630`,
-  `#12631`, and [books/nostr/COMPLETION.md](../../books/nostr/COMPLETION.md):
+  `#12631`, and [docs/books/nostr/COMPLETION.md](nostr/COMPLETION.md):
   settlement expiry wiring, NIP-KEYS pin review, hosted runner/unlock signer
   cutovers (`OA_RUNNER_SIGNER=coax`, `COAXIAL_UNLOCK_SIGNER=coax`), production
   relay persistence/shadow/rollback qualification, and Ch 104 treasury
@@ -198,7 +198,7 @@ all in the physical robotics capstone (**Ch 256, 260–265**):
   Keep the 20 partly implemented harness chapters synced with unified
   `openagents/core/` (`oa-worker`), promote remaining bounded CLI/harness
   chapters to full 4-rule teaching status, and maintain the 12 external-harness
-  `written` study chapters (`books/coder/PLAN.md`).
+  `written` study chapters (`docs/books/coder/PLAN.md`).
 - **Building Everglade (3 implemented, 30 partly implemented — 0 unimplemented):**
   Upgrade the 30 partly implemented world/SRD/multiplayer/city chapters into
   full 4-rule chapters with standalone runnable Coax/`gamebuilder` examples
@@ -207,7 +207,7 @@ all in the physical robotics capstone (**Ch 256, 260–265**):
   (`books/everglade/PLAN.md`).
 - **Reverse Engineering Claude Code (25 written — 0 unimplemented):**
   Complete 25-chapter bottom-up teardown of Claude Code 2.1.88–2.1.331
-  (`status: written`, external survey; `books/claude-code/OUTLINE.md`). Maintain
+  (`status: written`, external survey; `docs/books/claude-code/OUTLINE.md`). Maintain
   revision pins and cross-links as new snapshots are surveyed; no Coax target
   or `adopted_by` claims apply.
 

@@ -16,11 +16,11 @@ chapters to read first. Chapter numbers are each book's own.
 | [the Metaverse Engine](../../books/metaverse-engine/README.md) | Parts I–III (1–17), then 51–55, 86–101 and 102 | Build a playable realm, publish it and run it for many players. |
 | [Everglade](../../books/everglade/README.md) | 1, 3, 4, 8, 12, 14 and 18 | Follow one game from a reference picture to a shared world with rules. |
 | [Psionic](../../books/psionic/README.md) | 1–7, 9, 12–20, 24, 28, 29, 103, 104, 112, 115 and 226–238 | Run a decision model from original weights, serve it, train a tiny decoder, and compile/verify/pay exact weight executors. |
-| [Coder](../../books/coder/README.md) | 1, 2, 4, 5, 8–12, 14, 17, 18, 20, 21 and 23 | Build a harness, invoke compiled weight modules, and drive a coding agent from the command line. |
-| [Bitcoin](../../books/bitcoin/README.md) | 1–4, 13–16, 23, 24, 27–29, 34–36, 41, 43, 104–106, 108, 109, 113, 114 and 121 | Go from a signature to a Lightning/Spark payment under one seed. |
-| [Nostr](../../books/nostr/README.md) | Parts I–V (14–44), then 80, 82, 86, 100 and 102 | Sign and verify events, run a client and a relay, and follow one agent's or Pylon's job. |
+| [Coder](coder/README.md) | 1, 2, 4, 5, 8–12, 14, 17, 18, 20, 21 and 23 | Build a harness, invoke compiled weight modules, and drive a coding agent from the command line. |
+| [Bitcoin](bitcoin/README.md) | 1–4, 13–16, 23, 24, 27–29, 34–36, 41, 43, 104–106, 108, 109, 113, 114 and 121 | Go from a signature to a Lightning/Spark payment under one seed. |
+| [Nostr](nostr/README.md) | Parts I–V (14–44), then 80, 82, 86, 100 and 102 | Sign and verify events, run a client and a relay, and follow one agent's or Pylon's job. |
 | [OpenAgents](../../openagents/book/README.md) | 1–6, 12–18, 32–33, 52, 54–55, 69–70 and 78 | Follow the product apps, Spark wallet, Gym, signed releases and the Pylon Executor Network (design drafts catching up to `main`). |
-| [Reverse Engineering Claude Code](../../books/claude-code/README.md) | Prologue, 1–2, 4, 6–7, 9, 11, 15, 18, 22 and 25 | Trace a production TypeScript coding agent (Claude Code 2.1.88–2.1.331) from leaf primitives to query loop, compaction, permissions, MCP, subagents and cold start. |
+| [Reverse Engineering Claude Code](claude-code/README.md) | Prologue, 1–2, 4, 6–7, 9, 11, 15, 18, 22 and 25 | Trace a production TypeScript coding agent (Claude Code 2.1.88–2.1.331) from leaf primitives to query loop, compaction, permissions, MCP, subagents and cold start. |
 
 Paths by what you want to do:
 
@@ -36,13 +36,13 @@ Paths by what you want to do:
 ## Runnable routes
 
 All eight Coax-implementation books have bounded CPU routes you can run from a clean
-checkout today (the ninth book, [Reverse Engineering Claude Code](../../books/claude-code/README.md),
+checkout today (the ninth book, [Reverse Engineering Claude Code](claude-code/README.md),
 is a `written` external-codebase survey with no runnable Coax examples): [The Coax Programming Language](../../books/coax/README.md),
 [Psionic: ML From Scratch](../../books/psionic/README.md),
 [Building the OpenAgents Metaverse Engine](../../books/metaverse-engine/README.md),
-[Nostr From Scratch](../../books/nostr/README.md),
-[Bitcoin From Scratch](../../books/bitcoin/README.md),
-[Coder: Coding Agents From Scratch](../../books/coder/README.md),
+[Nostr From Scratch](nostr/README.md),
+[Bitcoin From Scratch](bitcoin/README.md),
+[Coder: Coding Agents From Scratch](coder/README.md),
 [Building Everglade](../../books/everglade/README.md), and
 [The OpenAgents Book](../../openagents/book/README.md). Chapter numbers below
 are each book's own.
@@ -98,12 +98,12 @@ run yet. The chapter registries for all nine books
 ([Coax](../../books/coax/chapters.json),
 [Psionic](../../books/psionic/chapters.json),
 [the Metaverse Engine](../../books/metaverse-engine/chapters.json),
-[Nostr](../../books/nostr/chapters.json),
-[Bitcoin](../../books/bitcoin/chapters.json),
-[Coder](../../books/coder/chapters.json),
+[Nostr](nostr/chapters.json),
+[Bitcoin](bitcoin/chapters.json),
+[Coder](coder/chapters.json),
 [Everglade](../../books/everglade/chapters.json),
 [OpenAgents](../../openagents/book/chapters.json), and
-[Reverse Engineering Claude Code](../../books/claude-code/chapters.json)) retain each named teaching
+[Reverse Engineering Claude Code](claude-code/chapters.json)) retain each named teaching
 scope, qualified targets and reviewed component adoption. See
 [completion milestones](completion.md) for the remaining integration, quality,
 target and application gates. The optional original-model route below retains

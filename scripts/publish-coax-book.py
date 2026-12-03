@@ -62,11 +62,11 @@ BOOKS = {
                 "https://openagents.gitbook.io/psionic-ml-from-scratch", book_gate("psionic"), True),
     "aethyr": ("books/metaverse-engine", "QxVdkZGgQYnLsXWZlkTh", "Building Aethyr, World Engine",
                "https://openagents.gitbook.io/building-aethyr-world-engine", book_gate("aethyr"), True),
-    "nostr": ("books/nostr", "FJJZf8YunJx2R1toVsuv", "Nostr From Scratch",
+    "nostr": ("docs/books/nostr", "FJJZf8YunJx2R1toVsuv", "Nostr From Scratch",
               "https://openagents.gitbook.io/nostr-from-scratch", book_gate("nostr"), True),
-    "coder": ("books/coder", "lS8V6TGnz1ifNhKVV3hN", "Coder: Coding Agents From Scratch",
+    "coder": ("docs/books/coder", "lS8V6TGnz1ifNhKVV3hN", "Coder: Coding Agents From Scratch",
               "https://openagents.gitbook.io/coder-coding-agents-from-scratch", book_gate("coder"), True),
-    "bitcoin": ("books/bitcoin", "wmf6C6tD4ovtQQqoeMmP", "Bitcoin From Scratch",
+    "bitcoin": ("docs/books/bitcoin", "wmf6C6tD4ovtQQqoeMmP", "Bitcoin From Scratch",
                 "https://openagents.gitbook.io/bitcoin-from-scratch", book_gate("bitcoin"), True),
 }
 # Chapters that moved to another book: a deleted page whose file name matches a

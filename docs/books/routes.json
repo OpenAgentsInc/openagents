@@ -194,15 +194,15 @@
         "network": false
       },
       "chapters": [
-        "books/bitcoin/ch023-verify-a-schnorr-signature.md",
-        "books/bitcoin/ch024-sign-with-schnorr.md",
-        "books/nostr/ch017-json-you-can-sign.md",
-        "books/nostr/ch021-events-ids-and-signatures.md",
-        "books/nostr/ch024-relay-messages.md",
-        "books/nostr/ch029-a-relay-connection.md"
+        "docs/books/bitcoin/ch023-verify-a-schnorr-signature.md",
+        "docs/books/bitcoin/ch024-sign-with-schnorr.md",
+        "docs/books/nostr/ch017-json-you-can-sign.md",
+        "docs/books/nostr/ch021-events-ids-and-signatures.md",
+        "docs/books/nostr/ch024-relay-messages.md",
+        "docs/books/nostr/ch029-a-relay-connection.md"
       ],
       "evidence": [
-        "books/nostr/examples.json",
+        "docs/books/nostr/examples.json",
         "docs/verification/coax-nostr-event-2026-10-28.md",
         "psionic/lib/pylon/run.coax"
       ],
@@ -260,8 +260,8 @@
         "vendor/coax/books/coax/ch23-verification-boundaries.md",
         "vendor/psionic/books/psionic/ch234-exact-replay-as-a-verification-class.md",
         "vendor/psionic/books/psionic/ch238-pay-for-verified-work.md",
-        "books/bitcoin/ch123-paying-for-requests.md",
-        "books/nostr/ch082-pylons-environments-and-deploys.md",
+        "docs/books/bitcoin/ch123-paying-for-requests.md",
+        "docs/books/nostr/ch082-pylons-environments-and-deploys.md",
         "vendor/psionic/books/psionic/ch272-bounded-training-windows-and-diloco.md",
         "vendor/psionic/books/psionic/ch273-byzantine-verification-for-public-training.md",
         "vendor/psionic/books/psionic/ch274-the-quarantine-optimizer.md"
@@ -359,13 +359,13 @@
         "network": false
       },
       "chapters": [
-        "books/bitcoin/ch008-hmac-sha256.md",
-        "books/bitcoin/ch023-verify-a-schnorr-signature.md",
-        "books/bitcoin/ch029-addresses.md",
-        "books/bitcoin/ch123-paying-for-requests.md"
+        "docs/books/bitcoin/ch008-hmac-sha256.md",
+        "docs/books/bitcoin/ch023-verify-a-schnorr-signature.md",
+        "docs/books/bitcoin/ch029-addresses.md",
+        "docs/books/bitcoin/ch123-paying-for-requests.md"
       ],
       "evidence": [
-        "books/bitcoin/examples.json",
+        "docs/books/bitcoin/examples.json",
         "psionic/lib/peer/executor-settlement.coax"
       ],
       "steps": [
@@ -439,20 +439,20 @@
         "network": false
       },
       "chapters": [
-        "books/coder/ch001-the-simplest-loop.md",
-        "books/coder/ch002-model-visible-means-logged.md",
-        "books/coder/ch019-remember-a-fact-then-revise-it.md"
+        "docs/books/coder/ch001-the-simplest-loop.md",
+        "docs/books/coder/ch002-model-visible-means-logged.md",
+        "docs/books/coder/ch019-remember-a-fact-then-revise-it.md"
       ],
       "evidence": [
-        "books/coder/examples.json",
-        "books/coder/chapters.json"
+        "docs/books/coder/examples.json",
+        "docs/books/coder/chapters.json"
       ],
       "steps": [
         {
           "id": "query-loop",
           "kind": "coax-run",
-          "source": "books/coder/examples/query-loop.coax",
-          "stdout": "books/coder/examples/query-loop.out",
+          "source": "docs/books/coder/examples/query-loop.coax",
+          "stdout": "docs/books/coder/examples/query-loop.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -463,8 +463,8 @@
         {
           "id": "transcript-log",
           "kind": "coax-run",
-          "source": "books/coder/examples/transcript-log.coax",
-          "stdout": "books/coder/examples/transcript-log.out",
+          "source": "docs/books/coder/examples/transcript-log.coax",
+          "stdout": "docs/books/coder/examples/transcript-log.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -475,8 +475,8 @@
         {
           "id": "memory-lifecycle",
           "kind": "coax-run",
-          "source": "books/coder/examples/memory-lifecycle.coax",
-          "stdout": "books/coder/examples/memory-lifecycle.out",
+          "source": "docs/books/coder/examples/memory-lifecycle.coax",
+          "stdout": "docs/books/coder/examples/memory-lifecycle.out",
           "exit_status": 0,
           "modes": [
             "debug",

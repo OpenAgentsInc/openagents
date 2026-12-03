@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "examples": [
+    {
+      "source": "docs/books/coder/examples/query-loop.coax",
+      "chapter": "docs/books/coder/ch001-the-simplest-loop.md",
+      "stdout": "docs/books/coder/examples/query-loop.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/transcript-log.coax",
+      "chapter": "docs/books/coder/ch002-model-visible-means-logged.md",
+      "stdout": "docs/books/coder/examples/transcript-log.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/prompt-cache.coax",
+      "chapter": "docs/books/coder/ch003-keep-the-prefix-stable.md",
+      "stdout": "docs/books/coder/examples/prompt-cache.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/tool-capabilities.coax",
+      "chapter": "docs/books/coder/ch004-tools-as-typed-capabilities.md",
+      "stdout": "docs/books/coder/examples/tool-capabilities.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/sandbox-approvals.coax",
+      "chapter": "docs/books/coder/ch005-a-sandbox-and-approvals.md",
+      "stdout": "docs/books/coder/examples/sandbox-approvals.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/prompt-boundaries.coax",
+      "chapter": "docs/books/coder/ch006-a-document-tries-to-become-the-system-prompt.md",
+      "stdout": "docs/books/coder/examples/prompt-boundaries.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/compaction-pipeline.coax",
+      "chapter": "docs/books/coder/ch007-condense-the-history.md",
+      "stdout": "docs/books/coder/examples/compaction-pipeline.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/tool-orchestration.coax",
+      "chapter": "docs/books/coder/ch008-programs-as-tool-calls.md",
+      "stdout": "docs/books/coder/examples/tool-orchestration.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/protocols.coax",
+      "chapter": "docs/books/coder/ch016-speak-the-protocols.md",
+      "stdout": "docs/books/coder/examples/protocols.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/consent-gate.coax",
+      "chapter": "docs/books/coder/ch018-consent-before-sharing.md",
+      "stdout": "docs/books/coder/examples/consent-gate.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/memory-lifecycle.coax",
+      "chapter": "docs/books/coder/ch019-remember-a-fact-then-revise-it.md",
+      "stdout": "docs/books/coder/examples/memory-lifecycle.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/measure-atif.coax",
+      "chapter": "docs/books/coder/ch021-measure-the-harness.md",
+      "stdout": "docs/books/coder/examples/measure-atif.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "docs/books/coder/examples/candidate-eval.coax",
+      "chapter": "docs/books/coder/ch022-generate-candidates-then-check-them.md",
+      "stdout": "docs/books/coder/examples/candidate-eval.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    }
+  ]
+}

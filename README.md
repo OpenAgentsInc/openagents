@@ -108,7 +108,7 @@ the argument the books share, the order to read them in and a
 In progress and repository books:
 
 - [**Building Everglade**](books/everglade/README.md): an MMORPG on the D&D 5E SRD with action combat and rooms of up to 16 players, built from scratch on the Metaverse Engine in Coax.
-- [**Reverse Engineering Claude Code**](books/claude-code/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
+- [**Reverse Engineering Claude Code**](docs/books/claude-code/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
 
 For a short core path in each book, and routes you can run from a terminal
 (write current Coax, replay the engine core, run an original model, train a
@@ -155,11 +155,11 @@ small model or sign and verify a Nostr event), see
     codecs from them.
 - **Nostr** is the open transport. [`protocols/nostr/nips/`](protocols/nostr/nips/README.md) pins the
   official and external NIPs we follow, next to our own, and its
-  [book](books/nostr/README.md) builds the client, the relay and every NIP in Coax.
+  [book](docs/books/nostr/README.md) builds the client, the relay and every NIP in Coax.
 - **Bitcoin** ([`protocols/bitcoin/`](protocols/bitcoin/README.md)): its
-  [book](books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
+  [book](docs/books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
-- **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`books/coder/`](books/coder/README.md)) builds coding-agent primitives in Coax (`coax/lib/agent/core/` + `books/coder/examples/`).
+- **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`docs/books/coder/`](docs/books/coder/README.md)) builds coding-agent primitives in Coax (`coax/lib/agent/core/` + `docs/books/coder/examples/`).
 - **openagents.com** ([`metaverse/web/`](metaverse/web/README.md))
   runs on **Coax Native Web** (formerly Coaxial), the browser target of
   [Coax Native](coax/native.md) ([design](coax/web.md),

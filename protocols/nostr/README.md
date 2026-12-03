@@ -6,7 +6,7 @@ that builds them in Coax.
 | Path | What |
 | --- | --- |
 | [`nips/`](nips/README.md) | Official, external and OpenAgents NIPs, pinned by [`nips/manifest.json`](nips/manifest.json) |
-| [`book/`](../../books/nostr/README.md) | *Nostr From Scratch*: every primitive, the client, the relay and every NIP, built in Coax |
+| [`book/`](../../docs/books/nostr/README.md) | *Nostr From Scratch*: every primitive, the client, the relay and every NIP, built in Coax |
 
 The book is published at https://openagents.gitbook.io/nostr-from-scratch.
 

@@ -45,11 +45,11 @@ BOOKS = {
     # book directory, example programs, project README, least source listings
     "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
     "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
-    "nostr": ("books/nostr", "protocols/nostr/examples", "protocols/nostr/README.md", 0),
-    "coder": ("books/coder", "books/coder/examples", None, 1),
-    "bitcoin": ("books/bitcoin", "protocols/bitcoin/examples", "protocols/bitcoin/README.md", 0),
+    "nostr": ("docs/books/nostr", "protocols/nostr/examples", "protocols/nostr/README.md", 0),
+    "coder": ("docs/books/coder", "docs/books/coder/examples", None, 1),
+    "bitcoin": ("docs/books/bitcoin", "protocols/bitcoin/examples", "protocols/bitcoin/README.md", 0),
     "everglade": ("books/everglade", "metaverse/everglade/examples", "metaverse/everglade/README.md", 0),
-    "claude-code": ("books/claude-code", None, None, 0),
+    "claude-code": ("docs/books/claude-code", None, None, 0),
 }
 ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
 ALL_BOOKS = ("coax", "psionic", "aethyr", "nostr", "coder", "bitcoin", "everglade", "claude-code")
@@ -152,6 +152,9 @@ def check(name="psionic"):
         registry.BOOKS["coax"] = "vendor/coax/books/coax"
     if not (ROOT / "books/psionic/chapters.json").is_file() and (ROOT / "vendor/psionic/books/psionic/chapters.json").is_file():
         registry.BOOKS["psionic"] = "vendor/psionic/books/psionic"
+    for _b in ("nostr", "coder", "bitcoin", "claude-code"):
+        if not (ROOT / f"books/{_b}/chapters.json").is_file() and (ROOT / f"docs/books/{_b}/chapters.json").is_file():
+            registry.BOOKS[_b] = f"docs/books/{_b}"
     errors = registry.registry_problems(name, ROOT)
     assert not errors, f"chapter registry ({book}/chapters.json): " + "; ".join(errors)
     if name == "psionic":

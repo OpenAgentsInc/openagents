@@ -7,15 +7,15 @@
   "published_at": "2026-11-03T15:35:40Z",
   "source": {
     "commit": "74cdf1166270bb016659a7cfbffb10c449fbdcdd",
-    "directory": "books/bitcoin",
+    "directory": "docs/books/bitcoin",
     "summary": {
-      "path": "books/bitcoin/SUMMARY.md",
+      "path": "docs/books/bitcoin/SUMMARY.md",
       "bytes": 8324,
       "sha256": "23277390487c2fe8d3db0158391d8098a7296f6df39d0c3ccdd57780cd3c1945"
     },
     "pages": [
       {
-        "path": "books/bitcoin/README.md",
+        "path": "docs/books/bitcoin/README.md",
         "bytes": 63584,
         "sha256": "5a9fb382747564dc336ede8de44443b2a79a9b5b8ea8ce314e5ef7569290019a",
         "file": "README.md",
@@ -23,7 +23,7 @@
         "group": null
       },
       {
-        "path": "books/bitcoin/PLAN.md",
+        "path": "docs/books/bitcoin/PLAN.md",
         "bytes": 53238,
         "sha256": "63df9af7c42d91e86bb8fbc8a7f06e7858152ea5c1b0e587c9b1ed125e6a759a",
         "file": "PLAN.md",
@@ -31,7 +31,7 @@
         "group": null
       },
       {
-        "path": "books/bitcoin/ch001-bytes-hex-and-base64.md",
+        "path": "docs/books/bitcoin/ch001-bytes-hex-and-base64.md",
         "bytes": 12922,
         "sha256": "f2857023a8dbf96d637b66738e82cd00c3ac9196e83c9cc45b5d2c0ce8be3d92",
         "file": "ch001-bytes-hex-and-base64.md",
@@ -39,7 +39,7 @@
         "group": "I. Foundations"
       },
       {
-        "path": "books/bitcoin/ch002-big-integers-in-fixed-limbs.md",
+        "path": "docs/books/bitcoin/ch002-big-integers-in-fixed-limbs.md",
         "bytes": 16511,
         "sha256": "85c04df7c5cc76294aba8c4fbd4d03a7d7619cb3f234c3be56ae898ef9a31cfa",
         "file": "ch002-big-integers-in-fixed-limbs.md",
@@ -47,7 +47,7 @@
         "group": "I. Foundations"
       },
       {
-        "path": "books/bitcoin/ch003-constant-time-rules.md",
+        "path": "docs/books/bitcoin/ch003-constant-time-rules.md",
         "bytes": 17481,
         "sha256": "e768fb798bd3cd7fc7c3e2ebab43e8da3898e7bfac660caddd44ef277a728a31",
         "file": "ch003-constant-time-rules.md",
@@ -55,7 +55,7 @@
         "group": "I. Foundations"
       },
       {
-        "path": "books/bitcoin/ch004-sha-256.md",
+        "path": "docs/books/bitcoin/ch004-sha-256.md",
         "bytes": 26506,
         "sha256": "c40bb0dfa0bf9183b2c6d38d8700f05047878a0cba22f9307b2bf3ea03309d75",
         "file": "ch004-sha-256.md",
@@ -63,7 +63,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch005-sha-256d-and-tagged-hashes.md",
+        "path": "docs/books/bitcoin/ch005-sha-256d-and-tagged-hashes.md",
         "bytes": 31625,
         "sha256": "1913c4cc164bac989722fdeb3020ebcb79eb9a05f57d53b3e3a5b5c78bcd213f",
         "file": "ch005-sha-256d-and-tagged-hashes.md",
@@ -71,7 +71,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch006-ripemd-160-and-hash160.md",
+        "path": "docs/books/bitcoin/ch006-ripemd-160-and-hash160.md",
         "bytes": 30612,
         "sha256": "62bfc7e7cc332b2c71adcf953615db5a1dd7e2e6ad00e95b5928aafc26f7cc24",
         "file": "ch006-ripemd-160-and-hash160.md",
@@ -79,7 +79,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch007-sha-512.md",
+        "path": "docs/books/bitcoin/ch007-sha-512.md",
         "bytes": 33764,
         "sha256": "e16653fbadf0c7c77fee2bf764b081ef6e141e6173abdfebb0b9bec460660bc5",
         "file": "ch007-sha-512.md",
@@ -87,7 +87,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch008-hmac-sha256.md",
+        "path": "docs/books/bitcoin/ch008-hmac-sha256.md",
         "bytes": 14585,
         "sha256": "1873a6c57b89e09c70f992baf4a82188434cd7177bd6e24c38e905e56c99738a",
         "file": "ch008-hmac-sha256.md",
@@ -95,7 +95,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch009-hkdf.md",
+        "path": "docs/books/bitcoin/ch009-hkdf.md",
         "bytes": 16481,
         "sha256": "f02fe67344217fc5ab7f535f77e95387b66e1cdd7de34aceb4d59f0d486e93a0",
         "file": "ch009-hkdf.md",
@@ -103,7 +103,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch010-siphash-2-4.md",
+        "path": "docs/books/bitcoin/ch010-siphash-2-4.md",
         "bytes": 23492,
         "sha256": "492aca52a97aff9cba4cab6a38752cae20292c6e0f48409e2e39ba1420d240eb",
         "file": "ch010-siphash-2-4.md",
@@ -111,7 +111,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch011-chacha20.md",
+        "path": "docs/books/bitcoin/ch011-chacha20.md",
         "bytes": 30583,
         "sha256": "e53f221c18114b5babe3f22c2ec67d55fbf696a9942d0e18790481a83d1c3c05",
         "file": "ch011-chacha20.md",
@@ -119,7 +119,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch012-poly1305-and-chacha20-poly1305.md",
+        "path": "docs/books/bitcoin/ch012-poly1305-and-chacha20-poly1305.md",
         "bytes": 52003,
         "sha256": "195f39e1ac5aa620b24d723e937e33a8a1f8374153f74593871dfff3615830e0",
         "file": "ch012-poly1305-and-chacha20-poly1305.md",
@@ -127,7 +127,7 @@
         "group": "II. Hashes, MACs and ciphers"
       },
       {
-        "path": "books/bitcoin/ch013-field-arithmetic-mod-p.md",
+        "path": "docs/books/bitcoin/ch013-field-arithmetic-mod-p.md",
         "bytes": 20930,
         "sha256": "647bf555715208d659e81713b966d6854a771d378e66554d1269be5497800746",
         "file": "ch013-field-arithmetic-mod-p.md",
@@ -135,7 +135,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch014-scalars-mod-n.md",
+        "path": "docs/books/bitcoin/ch014-scalars-mod-n.md",
         "bytes": 15214,
         "sha256": "ceac015062a64a826f023165faabb44f8e9510d6acf30e21e68d3b6168373964",
         "file": "ch014-scalars-mod-n.md",
@@ -143,7 +143,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch015-the-secp256k1-group-law.md",
+        "path": "docs/books/bitcoin/ch015-the-secp256k1-group-law.md",
         "bytes": 23493,
         "sha256": "195b61c99f749f2ce338a3fc2cd5973c648966f2ebf31dc72c5d02efd23353ea",
         "file": "ch015-the-secp256k1-group-law.md",
@@ -151,7 +151,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch016-scalar-multiplication.md",
+        "path": "docs/books/bitcoin/ch016-scalar-multiplication.md",
         "bytes": 25066,
         "sha256": "060f4bfddd17c0a5a07b224eb1a6d9e12a3fa315248068f3bdd9051cedd26c3b",
         "file": "ch016-scalar-multiplication.md",
@@ -159,7 +159,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch017-point-encodings-compressed-uncompressed-and-x-only.md",
+        "path": "docs/books/bitcoin/ch017-point-encodings-compressed-uncompressed-and-x-only.md",
         "bytes": 28443,
         "sha256": "c54acfe09dc28e0de6313315f93f7a0d65713ccb384d6f13a9d646a723793807",
         "file": "ch017-point-encodings-compressed-uncompressed-and-x-only.md",
@@ -167,7 +167,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch018-keys-and-randomness.md",
+        "path": "docs/books/bitcoin/ch018-keys-and-randomness.md",
         "bytes": 34829,
         "sha256": "f5f962cfb87f95c03f21cf3fa63b9e7f5ecddad2167d1b6916b71290d27ef8f7",
         "file": "ch018-keys-and-randomness.md",
@@ -175,7 +175,7 @@
         "group": "III. secp256k1"
       },
       {
-        "path": "books/bitcoin/ch019-verify-ecdsa.md",
+        "path": "docs/books/bitcoin/ch019-verify-ecdsa.md",
         "bytes": 40007,
         "sha256": "c47482cf6056da3751fb5532bc391cd31c4c6515b31e2499d707bfd6addc2e3b",
         "file": "ch019-verify-ecdsa.md",
@@ -183,7 +183,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch020-sign-with-ecdsa.md",
+        "path": "docs/books/bitcoin/ch020-sign-with-ecdsa.md",
         "bytes": 45853,
         "sha256": "1a33c63a1f9a3f488ac2f1df813c8fe67fd25ec0f20a515b6560e7c6b1ed220f",
         "file": "ch020-sign-with-ecdsa.md",
@@ -191,7 +191,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch021-strict-der.md",
+        "path": "docs/books/bitcoin/ch021-strict-der.md",
         "bytes": 51849,
         "sha256": "1311b10d73b1f4e7be678aeeabb05355e786b7e95c2234489034e0d9594c43e6",
         "file": "ch021-strict-der.md",
@@ -199,7 +199,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch022-public-key-recovery-and-signed-messages.md",
+        "path": "docs/books/bitcoin/ch022-public-key-recovery-and-signed-messages.md",
         "bytes": 54059,
         "sha256": "0f57e6a1f049cde36a4d4df87e80e95e27b50c0335323ff7fa4fedf3f2a30dbf",
         "file": "ch022-public-key-recovery-and-signed-messages.md",
@@ -207,7 +207,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch023-verify-a-schnorr-signature.md",
+        "path": "docs/books/bitcoin/ch023-verify-a-schnorr-signature.md",
         "bytes": 28645,
         "sha256": "959b588939bbd934331c9423455339dc3426e25a57f7b5d20f054f104e81d2ff",
         "file": "ch023-verify-a-schnorr-signature.md",
@@ -215,7 +215,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch024-sign-with-schnorr.md",
+        "path": "docs/books/bitcoin/ch024-sign-with-schnorr.md",
         "bytes": 35363,
         "sha256": "2362c0f212f100227872e5702063949821070a2d893153eb4aefa736723e37f0",
         "file": "ch024-sign-with-schnorr.md",
@@ -223,7 +223,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch025-batch-verification.md",
+        "path": "docs/books/bitcoin/ch025-batch-verification.md",
         "bytes": 33725,
         "sha256": "71918c55158850ac47fa618dd0938fb2a45f42be10e7e141fdea32561f5852a6",
         "file": "ch025-batch-verification.md",
@@ -231,7 +231,7 @@
         "group": "IV. Signatures"
       },
       {
-        "path": "books/bitcoin/ch026-base58check.md",
+        "path": "docs/books/bitcoin/ch026-base58check.md",
         "bytes": 48425,
         "sha256": "5e1cea6d60919ea83bd43b74c408a17f964582129eb2fd452b93ff64a8c8b413",
         "file": "ch026-base58check.md",
@@ -239,7 +239,7 @@
         "group": "V. Encodings and addresses"
       },
       {
-        "path": "books/bitcoin/ch027-bech32.md",
+        "path": "docs/books/bitcoin/ch027-bech32.md",
         "bytes": 26106,
         "sha256": "41b77d0c52e3215cc59bd07254cafd393afbe5eb092efef48a66ba99fd171af7",
         "file": "ch027-bech32.md",
@@ -247,7 +247,7 @@
         "group": "V. Encodings and addresses"
       },
       {
-        "path": "books/bitcoin/ch028-bech32m.md",
+        "path": "docs/books/bitcoin/ch028-bech32m.md",
         "bytes": 39553,
         "sha256": "65eb5203608936b82178cadd668928453c5c69b2f64676407ade58e27d4af79e",
         "file": "ch028-bech32m.md",
@@ -255,7 +255,7 @@
         "group": "V. Encodings and addresses"
       },
       {
-        "path": "books/bitcoin/ch029-addresses.md",
+        "path": "docs/books/bitcoin/ch029-addresses.md",
         "bytes": 51169,
         "sha256": "79fb1beb37f3a58f2d177b634e7a471a5218ea4391987ec95dce2fd0e65cdde3",
         "file": "ch029-addresses.md",
@@ -263,7 +263,7 @@
         "group": "V. Encodings and addresses"
       },
       {
-        "path": "books/bitcoin/ch030-output-descriptors-and-their-checksum.md",
+        "path": "docs/books/bitcoin/ch030-output-descriptors-and-their-checksum.md",
         "bytes": 55598,
         "sha256": "7af4c064809915706725fd22ce87fa145cd9e010d3ea0ed9999ba1cc13ecf39f",
         "file": "ch030-output-descriptors-and-their-checksum.md",
@@ -271,7 +271,7 @@
         "group": "V. Encodings and addresses"
       },
       {
-        "path": "books/bitcoin/ch031-seed-phrases.md",
+        "path": "docs/books/bitcoin/ch031-seed-phrases.md",
         "bytes": 51949,
         "sha256": "48d918564b519ce52ee386421291cb93cc4e1c0c5cd9a10afb23cfeae1f4d1f9",
         "file": "ch031-seed-phrases.md",
@@ -279,7 +279,7 @@
         "group": "VI. Keys from words"
       },
       {
-        "path": "books/bitcoin/ch032-hierarchical-deterministic-keys.md",
+        "path": "docs/books/bitcoin/ch032-hierarchical-deterministic-keys.md",
         "bytes": 66981,
         "sha256": "133e09725ae4daea9bccae1cb6fd806e30e57be86401b85e3fd0c774343aeb08",
         "file": "ch032-hierarchical-deterministic-keys.md",
@@ -287,7 +287,7 @@
         "group": "VI. Keys from words"
       },
       {
-        "path": "books/bitcoin/ch033-derivation-paths.md",
+        "path": "docs/books/bitcoin/ch033-derivation-paths.md",
         "bytes": 42603,
         "sha256": "0b6f3363deed15cbc6dfc4e910c3eaabd8f5e987acd68e004441cf433e39d108",
         "file": "ch033-derivation-paths.md",
@@ -295,7 +295,7 @@
         "group": "VI. Keys from words"
       },
       {
-        "path": "books/bitcoin/ch034-transactions-and-their-serialization.md",
+        "path": "docs/books/bitcoin/ch034-transactions-and-their-serialization.md",
         "bytes": 58652,
         "sha256": "5bc068f2fba31f54cadaa17c99569cc905f5c441c2b6f9ab9b5cdfa2e855e645",
         "file": "ch034-transactions-and-their-serialization.md",
@@ -303,7 +303,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch035-txids-wtxids-and-malleability.md",
+        "path": "docs/books/bitcoin/ch035-txids-wtxids-and-malleability.md",
         "bytes": 37801,
         "sha256": "8797eab8979cec858db23f76104e32421fac77a883f1065b341104a382a6430d",
         "file": "ch035-txids-wtxids-and-malleability.md",
@@ -311,7 +311,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch036-the-script-interpreter.md",
+        "path": "docs/books/bitcoin/ch036-the-script-interpreter.md",
         "bytes": 81908,
         "sha256": "6416e80e154a18a781f7836cc8edd2bc7fa1ef2a00b74ad9286549947a6d32c2",
         "file": "ch036-the-script-interpreter.md",
@@ -319,7 +319,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch037-legacy-signature-hashes.md",
+        "path": "docs/books/bitcoin/ch037-legacy-signature-hashes.md",
         "bytes": 35148,
         "sha256": "f4b53908b70223214952cd705ff08c1b47e0be0373209ed62945aca2a0d4d993",
         "file": "ch037-legacy-signature-hashes.md",
@@ -327,7 +327,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch038-segwit-v0-signature-hashes.md",
+        "path": "docs/books/bitcoin/ch038-segwit-v0-signature-hashes.md",
         "bytes": 41364,
         "sha256": "5f707424b6bffbbbeab89666fb7c530c13157ff1cccd112b0f90541af87ab0b8",
         "file": "ch038-segwit-v0-signature-hashes.md",
@@ -335,7 +335,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch039-timelocks.md",
+        "path": "docs/books/bitcoin/ch039-timelocks.md",
         "bytes": 43125,
         "sha256": "579d2cc19c2d470c94a414682f62cb5e8b3b35b9db7f5a2356e699e5d8c493d8",
         "file": "ch039-timelocks.md",
@@ -343,7 +343,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch040-weight-vsize-and-fees.md",
+        "path": "docs/books/bitcoin/ch040-weight-vsize-and-fees.md",
         "bytes": 27867,
         "sha256": "683bb41bececdf64dc4b4c3d4d396283bad5db2fa33634bce123cad1c4657bb4",
         "file": "ch040-weight-vsize-and-fees.md",
@@ -351,7 +351,7 @@
         "group": "VII. Transactions and script"
       },
       {
-        "path": "books/bitcoin/ch041-the-key-tweak-and-the-key-path.md",
+        "path": "docs/books/bitcoin/ch041-the-key-tweak-and-the-key-path.md",
         "bytes": 31963,
         "sha256": "e4a39fb2d8950558e2427b32d7356af36abca47151b5652b67af246ec36c059e",
         "file": "ch041-the-key-tweak-and-the-key-path.md",
@@ -359,7 +359,7 @@
         "group": "VIII. Taproot"
       },
       {
-        "path": "books/bitcoin/ch042-script-trees-tapleaves-and-tapbranches.md",
+        "path": "docs/books/bitcoin/ch042-script-trees-tapleaves-and-tapbranches.md",
         "bytes": 27822,
         "sha256": "257563cef1964d78e043e4b7ee2012e08de866900bf163180ebe12a302396c79",
         "file": "ch042-script-trees-tapleaves-and-tapbranches.md",
@@ -367,7 +367,7 @@
         "group": "VIII. Taproot"
       },
       {
-        "path": "books/bitcoin/ch043-taproot-signature-hashes.md",
+        "path": "docs/books/bitcoin/ch043-taproot-signature-hashes.md",
         "bytes": 31087,
         "sha256": "385b4d47576ab00da2cb5936918f9c2063a1da5a605db9864aede95976d59833",
         "file": "ch043-taproot-signature-hashes.md",
@@ -375,7 +375,7 @@
         "group": "VIII. Taproot"
       },
       {
-        "path": "books/bitcoin/ch044-tapscript.md",
+        "path": "docs/books/bitcoin/ch044-tapscript.md",
         "bytes": 38928,
         "sha256": "5a94aba9dcc870f01d48d3b838fc160ce4dd02b811bfba74b8368ffb6d3ab079",
         "file": "ch044-tapscript.md",
@@ -383,7 +383,7 @@
         "group": "VIII. Taproot"
       },
       {
-        "path": "books/bitcoin/ch045-control-blocks-and-script-path-spends.md",
+        "path": "docs/books/bitcoin/ch045-control-blocks-and-script-path-spends.md",
         "bytes": 33693,
         "sha256": "91493c2522ee120c41ffcc19ef14e451daacccda833dcd4a797c3ba379b7a1db",
         "file": "ch045-control-blocks-and-script-path-spends.md",
@@ -391,7 +391,7 @@
         "group": "VIII. Taproot"
       },
       {
-        "path": "books/bitcoin/ch046-merkle-trees-and-the-duplicate-leaf-flaw.md",
+        "path": "docs/books/bitcoin/ch046-merkle-trees-and-the-duplicate-leaf-flaw.md",
         "bytes": 60686,
         "sha256": "fcb98e704377559d1bdab935905b74335ec949c10e2354b4b640581361966b15",
         "file": "ch046-merkle-trees-and-the-duplicate-leaf-flaw.md",
@@ -399,7 +399,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch047-block-headers-and-proof-of-work.md",
+        "path": "docs/books/bitcoin/ch047-block-headers-and-proof-of-work.md",
         "bytes": 55199,
         "sha256": "fb7361f885a7ab2750a78a1e143c1900aa31aac7ef74e12baab36a8a1c661018",
         "file": "ch047-block-headers-and-proof-of-work.md",
@@ -407,7 +407,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch048-compact-targets-retargeting-and-chainwork.md",
+        "path": "docs/books/bitcoin/ch048-compact-targets-retargeting-and-chainwork.md",
         "bytes": 55258,
         "sha256": "7b3d85c9534c2e50addfb48f74d973aee268bdd65fe81a7acf36a5faa94d2f1b",
         "file": "ch048-compact-targets-retargeting-and-chainwork.md",
@@ -415,7 +415,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch049-the-witness-commitment.md",
+        "path": "docs/books/bitcoin/ch049-the-witness-commitment.md",
         "bytes": 34865,
         "sha256": "5484b8e92d41c3ef8e4ae2bd371b5ceda54ee1308a8d9d59bfa159492bc43cf9",
         "file": "ch049-the-witness-commitment.md",
@@ -423,7 +423,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch050-chain-parameters-mainnet-testnet4-signet-and-regtest.md",
+        "path": "docs/books/bitcoin/ch050-chain-parameters-mainnet-testnet4-signet-and-regtest.md",
         "bytes": 62827,
         "sha256": "b067bf6e733fe5eab09b573c389b972d7ae4c015c73d3506bc386ffd487741fc",
         "file": "ch050-chain-parameters-mainnet-testnet4-signet-and-regtest.md",
@@ -431,7 +431,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch051-header-rules-time-versions-and-deployments.md",
+        "path": "docs/books/bitcoin/ch051-header-rules-time-versions-and-deployments.md",
         "bytes": 38497,
         "sha256": "24f4d6cb4e5f343ca01a76dc925307eded9ee6bb86544290993a60f8c796693e",
         "file": "ch051-header-rules-time-versions-and-deployments.md",
@@ -439,7 +439,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch052-transaction-checks-outside-script.md",
+        "path": "docs/books/bitcoin/ch052-transaction-checks-outside-script.md",
         "bytes": 27426,
         "sha256": "93bdc431d3efecaf025947698fc50eea8cbacde4b59d515ee6cca302cf09b48e",
         "file": "ch052-transaction-checks-outside-script.md",
@@ -447,7 +447,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch053-sigops-weight-and-block-limits.md",
+        "path": "docs/books/bitcoin/ch053-sigops-weight-and-block-limits.md",
         "bytes": 37846,
         "sha256": "2fe40be1e1b7c0e4fb80ad5720315fc18fd48a489bcf3fb3b7062e2f197fcc10",
         "file": "ch053-sigops-weight-and-block-limits.md",
@@ -455,7 +455,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch054-the-subsidy-and-the-coinbase.md",
+        "path": "docs/books/bitcoin/ch054-the-subsidy-and-the-coinbase.md",
         "bytes": 27695,
         "sha256": "6462490298da52b02efbb5e1056a4c5578fafaafa372bc07a1e5fc3dd038a938",
         "file": "ch054-the-subsidy-and-the-coinbase.md",
@@ -463,7 +463,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch056-the-utxo-set-and-muhash3072.md",
+        "path": "docs/books/bitcoin/ch056-the-utxo-set-and-muhash3072.md",
         "bytes": 54611,
         "sha256": "1210197e7c7ce9001e410a45912d93a865981af1bda38809d1b57faf2b04185e",
         "file": "ch056-the-utxo-set-and-muhash3072.md",
@@ -471,7 +471,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch059-the-block-index-and-the-most-work-chain.md",
+        "path": "docs/books/bitcoin/ch059-the-block-index-and-the-most-work-chain.md",
         "bytes": 55044,
         "sha256": "c6333bb2a921d88c0eb51a1ed4f02b360d7b83b21434e668c9d4dad2f7b734d1",
         "file": "ch059-the-block-index-and-the-most-work-chain.md",
@@ -479,7 +479,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch062-a-key-value-store-for-the-chainstate.md",
+        "path": "docs/books/bitcoin/ch062-a-key-value-store-for-the-chainstate.md",
         "bytes": 41056,
         "sha256": "310b62cc885b072eb3e2810d03f16d505cf501453904d99bf5ea31f235af17eb",
         "file": "ch062-a-key-value-store-for-the-chainstate.md",
@@ -487,7 +487,7 @@
         "group": "IX. Blocks and consensus"
       },
       {
-        "path": "books/bitcoin/ch065-p2p-messages-and-checksums.md",
+        "path": "docs/books/bitcoin/ch065-p2p-messages-and-checksums.md",
         "bytes": 50669,
         "sha256": "5409c99eb25e3b244ce4cab7219d3d0452ee9b424141d3e850887fccadae4178",
         "file": "ch065-p2p-messages-and-checksums.md",
@@ -495,7 +495,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch066-elligatorswift.md",
+        "path": "docs/books/bitcoin/ch066-elligatorswift.md",
         "bytes": 32300,
         "sha256": "b01eece52ff3ffad7cc8b83577bbeb3d9e23a407668bc34a052e5f5ff6cb8452",
         "file": "ch066-elligatorswift.md",
@@ -503,7 +503,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch067-the-v2-encrypted-transport.md",
+        "path": "docs/books/bitcoin/ch067-the-v2-encrypted-transport.md",
         "bytes": 42853,
         "sha256": "b6530e72548e3adaa8358974b8b555d27a51387dc3565061b0f63c840e300950",
         "file": "ch067-the-v2-encrypted-transport.md",
@@ -511,7 +511,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch068-the-handshake-and-feature-negotiation.md",
+        "path": "docs/books/bitcoin/ch068-the-handshake-and-feature-negotiation.md",
         "bytes": 63700,
         "sha256": "d53ebdbd82783ac619d72d961b63fb2f8d1b951343b4e68f544ec170d36cecaf",
         "file": "ch068-the-handshake-and-feature-negotiation.md",
@@ -519,7 +519,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch069-addresses-and-the-address-manager.md",
+        "path": "docs/books/bitcoin/ch069-addresses-and-the-address-manager.md",
         "bytes": 96475,
         "sha256": "9700dac0e8f8a807824b8fb2c49050ee4448222d41d2f147ab550102fd91e1ee",
         "file": "ch069-addresses-and-the-address-manager.md",
@@ -527,7 +527,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch070-connections-outbound-block-relay-only-feelers-and-eviction.md",
+        "path": "docs/books/bitcoin/ch070-connections-outbound-block-relay-only-feelers-and-eviction.md",
         "bytes": 53118,
         "sha256": "ca31f6411372416c7ff4549ad45646f7ea4971ea0dc8d4a746af53b934f82f83",
         "file": "ch070-connections-outbound-block-relay-only-feelers-and-eviction.md",
@@ -535,7 +535,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch071-misbehavior-limits-and-denial-of-service.md",
+        "path": "docs/books/bitcoin/ch071-misbehavior-limits-and-denial-of-service.md",
         "bytes": 41408,
         "sha256": "1350d7b2edd8dc1380b694a1b713dbb537b86db2cf47504fb3aa3681675a3e88",
         "file": "ch071-misbehavior-limits-and-denial-of-service.md",
@@ -543,7 +543,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch073-compact-blocks.md",
+        "path": "docs/books/bitcoin/ch073-compact-blocks.md",
         "bytes": 59602,
         "sha256": "1b6d3c4845f1028659dd9afee8155dbcaa4b48a331e747d5ab575e4ce25fc95c",
         "file": "ch073-compact-blocks.md",
@@ -551,7 +551,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch074-compact-block-filters.md",
+        "path": "docs/books/bitcoin/ch074-compact-block-filters.md",
         "bytes": 31903,
         "sha256": "c5044b732a911cc137ab61f924d2df2beeea25e1cb0a85ebd10224621f54d3ae",
         "file": "ch074-compact-block-filters.md",
@@ -559,7 +559,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch075-proxies-tor-and-i2p.md",
+        "path": "docs/books/bitcoin/ch075-proxies-tor-and-i2p.md",
         "bytes": 71169,
         "sha256": "15289089b121bcf503a4d5848234272a445ffea8c7099e8f787a8c4380cbfd26",
         "file": "ch075-proxies-tor-and-i2p.md",
@@ -567,7 +567,7 @@
         "group": "XI. The network"
       },
       {
-        "path": "books/bitcoin/ch077-faster-verification-the-glv-endomorphism.md",
+        "path": "docs/books/bitcoin/ch077-faster-verification-the-glv-endomorphism.md",
         "bytes": 29468,
         "sha256": "e4aef287f71544a8f4af29afdfad782e3d7fb4ca1b007fe43a2a7d5d8eba5781",
         "file": "ch077-faster-verification-the-glv-endomorphism.md",
@@ -575,7 +575,7 @@
         "group": "XII. Initial block download"
       },
       {
-        "path": "books/bitcoin/ch081-policy-is-not-consensus-standardness.md",
+        "path": "docs/books/bitcoin/ch081-policy-is-not-consensus-standardness.md",
         "bytes": 51484,
         "sha256": "28bedc93c066c5068ac92fd532492d4b3106a3d1726dcf2c40c6d0e46eeb8ab7",
         "file": "ch081-policy-is-not-consensus-standardness.md",
@@ -583,7 +583,7 @@
         "group": "XIII. The mempool and policy"
       },
       {
-        "path": "books/bitcoin/ch094-psbt.md",
+        "path": "docs/books/bitcoin/ch094-psbt.md",
         "bytes": 59135,
         "sha256": "3c7c3d294a44530dd04bb1ba7d737a2e5d67de1cf7a246d8d9a7082c856330b3",
         "file": "ch094-psbt.md",
@@ -591,7 +591,7 @@
         "group": "XV. Wallets"
       },
       {
-        "path": "books/bitcoin/ch095-coin-selection-and-change.md",
+        "path": "docs/books/bitcoin/ch095-coin-selection-and-change.md",
         "bytes": 52974,
         "sha256": "4330c941fcd83c2832cbbd8232071b68d7817bc8755d6318624be1f1755300e9",
         "file": "ch095-coin-selection-and-change.md",
@@ -599,7 +599,7 @@
         "group": "XV. Wallets"
       },
       {
-        "path": "books/bitcoin/ch096-message-signing.md",
+        "path": "docs/books/bitcoin/ch096-message-signing.md",
         "bytes": 48605,
         "sha256": "8d931b2899083241f2228996a2d8b3b4368abdd4385449eba55dfb434175dcb4",
         "file": "ch096-message-signing.md",
@@ -607,7 +607,7 @@
         "group": "XV. Wallets"
       },
       {
-        "path": "books/bitcoin/ch097-silent-payments.md",
+        "path": "docs/books/bitcoin/ch097-silent-payments.md",
         "bytes": 55023,
         "sha256": "bfd4ab14d8cb1ae87757ea69f6f4fc0709a5207e4ad1fddfc6933e252f703fbf",
         "file": "ch097-silent-payments.md",
@@ -615,7 +615,7 @@
         "group": "XV. Wallets"
       },
       {
-        "path": "books/bitcoin/ch100-multisig.md",
+        "path": "docs/books/bitcoin/ch100-multisig.md",
         "bytes": 39357,
         "sha256": "b91345dd06228ba2e01497bff0f6089d45bb811f45c5a2ee7e7c53e5b24eabd9",
         "file": "ch100-multisig.md",
@@ -623,7 +623,7 @@
         "group": "XVI. Many signers"
       },
       {
-        "path": "books/bitcoin/ch101-musig2.md",
+        "path": "docs/books/bitcoin/ch101-musig2.md",
         "bytes": 64454,
         "sha256": "60d66a4f05653406e00024682750eec37ac4d5313f81544018fa9519f2dc3b5c",
         "file": "ch101-musig2.md",
@@ -631,7 +631,7 @@
         "group": "XVI. Many signers"
       },
       {
-        "path": "books/bitcoin/ch102-frost-threshold-signatures.md",
+        "path": "docs/books/bitcoin/ch102-frost-threshold-signatures.md",
         "bytes": 77388,
         "sha256": "23482d4dad283f3a792d2e72501404b391f178f7fbd10c01e38d79700e802c91",
         "file": "ch102-frost-threshold-signatures.md",
@@ -639,7 +639,7 @@
         "group": "XVI. Many signers"
       },
       {
-        "path": "books/bitcoin/ch103-adaptor-signatures.md",
+        "path": "docs/books/bitcoin/ch103-adaptor-signatures.md",
         "bytes": 28524,
         "sha256": "bce3eafe818de30debe4982c7233f295e4bd418dd21f903b9348c325fc31b42d",
         "file": "ch103-adaptor-signatures.md",
@@ -647,7 +647,7 @@
         "group": "XVI. Many signers"
       },
       {
-        "path": "books/bitcoin/ch104-messages-and-tlvs.md",
+        "path": "docs/books/bitcoin/ch104-messages-and-tlvs.md",
         "bytes": 40036,
         "sha256": "17092271a73153aa4c9f48481453916b93bb06713b52d5d4a6a1d6f6576df5c8",
         "file": "ch104-messages-and-tlvs.md",
@@ -655,7 +655,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch105-the-noise-handshake.md",
+        "path": "docs/books/bitcoin/ch105-the-noise-handshake.md",
         "bytes": 38836,
         "sha256": "f1b057cb869e6c926a1018384d908e3823de81709a1d86e7a1197acfc2f02a9e",
         "file": "ch105-the-noise-handshake.md",
@@ -663,7 +663,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch106-commitment-keys-and-revocation.md",
+        "path": "docs/books/bitcoin/ch106-commitment-keys-and-revocation.md",
         "bytes": 23990,
         "sha256": "bbe1feb020619d5243ec84ce35c45aa079a9581645fbf96880ced835c6e697dc",
         "file": "ch106-commitment-keys-and-revocation.md",
@@ -671,7 +671,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch107-shachain.md",
+        "path": "docs/books/bitcoin/ch107-shachain.md",
         "bytes": 22702,
         "sha256": "03305d2a91429bb958417cb47ffd4f695d4dc3f493848ccf85cd517cad3a7a55",
         "file": "ch107-shachain.md",
@@ -679,7 +679,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch108-commitment-and-htlc-transactions.md",
+        "path": "docs/books/bitcoin/ch108-commitment-and-htlc-transactions.md",
         "bytes": 52264,
         "sha256": "8231e9a60cf9cc60745d19e5fe6abbb73ffba27a9c2cba278f13a3602d0a889b",
         "file": "ch108-commitment-and-htlc-transactions.md",
@@ -687,7 +687,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch109-open-update-and-close-a-channel.md",
+        "path": "docs/books/bitcoin/ch109-open-update-and-close-a-channel.md",
         "bytes": 91081,
         "sha256": "275d64591d229632b4e2c93484a8bec3481a80ea156f3ff6752334536bb0f60d",
         "file": "ch109-open-update-and-close-a-channel.md",
@@ -695,7 +695,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch111-onion-routing-and-blinded-paths.md",
+        "path": "docs/books/bitcoin/ch111-onion-routing-and-blinded-paths.md",
         "bytes": 49368,
         "sha256": "afffc7ddbf10082792737fb0df41b7e7e6c346765c5e491888d912627fdda359",
         "file": "ch111-onion-routing-and-blinded-paths.md",
@@ -703,7 +703,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch112-gossip-and-the-channel-graph.md",
+        "path": "docs/books/bitcoin/ch112-gossip-and-the-channel-graph.md",
         "bytes": 66107,
         "sha256": "aad36ace5d5bd0bc11231b18a6d59a32814126137e74c95bc5752b1e59fb5126",
         "file": "ch112-gossip-and-the-channel-graph.md",
@@ -711,7 +711,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch113-find-a-route-and-pay.md",
+        "path": "docs/books/bitcoin/ch113-find-a-route-and-pay.md",
         "bytes": 73987,
         "sha256": "fde45e4ece7dad92ca6968c6637b9139d6399218fc9f2f3646e4ba87d31fa49c",
         "file": "ch113-find-a-route-and-pay.md",
@@ -719,7 +719,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch114-invoices.md",
+        "path": "docs/books/bitcoin/ch114-invoices.md",
         "bytes": 49864,
         "sha256": "b94920a5ca0101284cd59919e633fb8aeefed04f7675489b2dae13a5013e2b9d",
         "file": "ch114-invoices.md",
@@ -727,7 +727,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch115-offers.md",
+        "path": "docs/books/bitcoin/ch115-offers.md",
         "bytes": 78683,
         "sha256": "d4fc0aaf3e9f48bd041eaf5bae1f9e1e947dbb550f0a06d75f73b72691a8a015",
         "file": "ch115-offers.md",
@@ -735,7 +735,7 @@
         "group": "XVII. Lightning"
       },
       {
-        "path": "books/bitcoin/ch116-test-vectors-and-their-provenance.md",
+        "path": "docs/books/bitcoin/ch116-test-vectors-and-their-provenance.md",
         "bytes": 26875,
         "sha256": "161237b8d07526a3f3bda465a6e430f9bbd76e21a403a7bcdccaaa34cc884a77",
         "file": "ch116-test-vectors-and-their-provenance.md",
@@ -743,7 +743,7 @@
         "group": "XVIII. Interop and verification"
       },
       {
-        "path": "books/bitcoin/ch119-fuzzing.md",
+        "path": "docs/books/bitcoin/ch119-fuzzing.md",
         "bytes": 21745,
         "sha256": "1f050872515b95674a3268789b980e19fd0e9582379c3c4c484a21ebcf265aa2",
         "file": "ch119-fuzzing.md",
@@ -751,7 +751,7 @@
         "group": "XVIII. Interop and verification"
       },
       {
-        "path": "books/bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md",
+        "path": "docs/books/bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md",
         "bytes": 40120,
         "sha256": "b7b0be9624a29ae2d7a54f53419f68ccb40dce2bc128982d53658789c899a4ca",
         "file": "ch121-one-seed-for-nostr-and-bitcoin.md",
@@ -759,7 +759,7 @@
         "group": "XIX. Bitcoin in OpenAgents"
       },
       {
-        "path": "books/bitcoin/ch122-agent-treasuries.md",
+        "path": "docs/books/bitcoin/ch122-agent-treasuries.md",
         "bytes": 48041,
         "sha256": "90150eda5f07485fea93cf58fb9ea95a341a08623954910863027f2b119949ae",
         "file": "ch122-agent-treasuries.md",
