@@ -5,6 +5,9 @@
 # Self-hostable with zero proprietary cloud dependencies, zero GCP metadata shims,
 # and zero private repository bundles. Hosted deployments layer private repo warm
 # caches and cloud-specific ADC shims on top of this base image.
+#
+# Stage Coax-emitted C sources and platform runtime headers before building:
+#   ./apps/web/scripts/stage-sandbox-coax.sh
 FROM debian:trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \

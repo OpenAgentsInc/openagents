@@ -1,0 +1,1192 @@
+// OpenAgents Live Agent Worker — Credential Resolution, Local Psionic/Ergo Lifecycle,
+// OpenAgents Cloud NIP-98 & Account Session Verification, Gateway Costing, and Auto-Routing.
+// Loaded by runtime/agent/runtime/oa-worker.coax (#14327).
+
+fww_read_trimmed_file :: (path: string, out: [] u8) -> int {
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  raw: [4096] u8;
+  n := fs_read(path, raw[..]);
+  if n <= 0 { return 0; }
+  t := fww_trim(cast(string) raw[0..<n]);
+  r := fww_keep(out, t);
+  for i: 0..<raw.count { raw[i] = 0; }
+  return r;
+}
+
+fww_read_env_file_key :: (path: string, var_name: string, out: [] u8) -> int {
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  raw: [8192] u8;
+  n := fs_read(path, raw[..]);
+  if n <= 0 { return 0; }
+  s := cast(string) raw[0..<n];
+  res := 0;
+  i := 0;
+  while i < s.count {
+    e := i;
+    while e < s.count && s[e] != '\n' { e += 1; }
+    ln := fww_trim(cast(string) s[i..<e]);
+    i = e + 1;
+    if ln.count == 0 || ln[0] == '#' { continue; }
+    if flawed_aw_starts(ln, "export ") { ln = fww_trim(cast(string) ln[7..<ln.count]); }
+    if ln.count > var_name.count + 1 && flawed_aw_starts(ln, var_name) && ln[var_name.count] == '=' {
+      val := fww_trim(cast(string) ln[var_name.count + 1..<ln.count]);
+      if val.count >= 2 && ((val[0] == '"' && val[val.count - 1] == '"') || (val[0] == '\'' && val[val.count - 1] == '\'')) {
+        val = cast(string) val[1..<val.count - 1];
+      }
+      res = fww_keep(out, val);
+      break;
+    }
+  }
+  for k: 0..<raw.count { raw[k] = 0; }
+  return res;
+}
+
+fww_key_suffix_label :: (prefix: string, key: string, out: [] u8) -> int {
+  n := fww_cat(out, 0, prefix);
+  if key.count >= 4 {
+    n = fww_cat(out, n, " (ends …");
+    n = fww_cat(out, n, cast(string) key[key.count - 4..<key.count]);
+    n = fww_cat(out, n, ")");
+  }
+  return n;
+}
+
+fww_token_valid :: (t: string) -> bool {
+  if t.count < 20 { return false; }
+  for c: t { if c < 33 || c > 126 { return false; } }
+  return true;
+}
+
+// Discover Vertex AI project, location, keyfile, and gcloud binary (same discovery as microcoder_keys.coax).
+fww_vertex_discover :: (home: string, auth: [] FwAuth) {
+  b: [1200] u8;
+  agy_p: [1400] u8;
+  agy_path := ifx home.count > 0 then fs_join(home, ".openagents/coder/antigravity.env", agy_p[..]) else "";
+
+  proj := fww_trim(cl_getenv("GOOGLE_CLOUD_PROJECT", b[..]));
+  if proj.count == 0 && agy_path.count > 0 {
+    pn := fww_read_env_file_key(agy_path, "GOOGLE_CLOUD_PROJECT", b[..]);
+    if pn > 0 { proj = cast(string) b[0..<pn]; }
+  }
+  auth[0].nvx_project = fww_keep(auth[0].vx_project[..], ifx proj.count > 0 then proj else "openagentsgemini");
+
+  loc := fww_trim(cl_getenv("GOOGLE_CLOUD_LOCATION", b[..]));
+  if loc.count == 0 && agy_path.count > 0 {
+    ln := fww_read_env_file_key(agy_path, "GOOGLE_CLOUD_LOCATION", b[..]);
+    if ln > 0 { loc = cast(string) b[0..<ln]; }
+  }
+  auth[0].nvx_location = fww_keep(auth[0].vx_location[..], ifx loc.count > 0 then loc else "us");
+
+  auth[0].nvx_keyfile = 0;
+  env_kf := fww_trim(cl_getenv("GOOGLE_APPLICATION_CREDENTIALS", b[..]));
+  if env_kf.count > 0 && fs_exists(env_kf) {
+    auth[0].nvx_keyfile = fww_keep(auth[0].vx_keyfile[..], env_kf);
+  }
+  if auth[0].nvx_keyfile == 0 && agy_path.count > 0 {
+    kn := fww_read_env_file_key(agy_path, "GOOGLE_APPLICATION_CREDENTIALS", b[..]);
+    if kn > 0 && fs_exists(cast(string) b[0..<kn]) {
+      auth[0].nvx_keyfile = fww_keep(auth[0].vx_keyfile[..], cast(string) b[0..<kn]);
+    }
+  }
+  if auth[0].nvx_keyfile == 0 && home.count > 0 {
+    kp: [1400] u8;
+    def_kf := fs_join(home, "work/.secrets/vertex-sa-inference.json", kp[..]);
+    if def_kf.count > 0 && fs_exists(def_kf) {
+      auth[0].nvx_keyfile = fww_keep(auth[0].vx_keyfile[..], def_kf);
+    }
+  }
+
+  auth[0].nvx_gcloud = 0;
+  gclouds := FWW_GCLOUDS;
+  for g, i: gclouds {
+    gp: [1400] u8;
+    n := ifx i < FWW_GCLOUDS_HOME then (ifx home.count > 0 then fww_cat(gp[..], fww_cat(gp[..], 0, home), g) else 0) else fww_cat(gp[..], 0, g);
+    if n > 0 && fs_exists(cast(string) gp[0..<n]) {
+      auth[0].nvx_gcloud = fww_keep(auth[0].vx_gcloud[..], cast(string) gp[0..<n]);
+      break;
+    }
+  }
+  auth[0].nvx_config = ifx home.count > 0 then fww_cat(auth[0].vx_config[..], fww_cat(auth[0].vx_config[..], 0, home), "/.cache/openagents/coder-gcloud") else 0;
+}
+
+fww_vertex_has_creds :: (auth: [] FwAuth) -> bool {
+  tb: [64] u8;
+  if fww_trim(cl_getenv("VERTEX_ACCESS_TOKEN", tb[..])).count >= 20 { return true; }
+  return auth[0].nvx_keyfile > 0 && auth[0].nvx_gcloud > 0;
+}
+
+fww_vertex_token_stale :: (ntok: int, minted_ms: int, now_ms: int) -> bool {
+  if ntok <= 0 || minted_ms <= 0 { return true; }
+  return now_ms < minted_ms || now_ms - minted_ms >= FWW_VX_TTL_MS;
+}
+
+fww_vertex_should_retire_env :: (has_gcloud_sa: bool, prev_from_env: bool, force: bool, prev_n: int) -> bool {
+  return has_gcloud_sa && prev_from_env && (force || prev_n > 0);
+}
+
+// Mint (or reuse 45-min cached) Vertex AI OAuth access token via env or gcloud SA keyfile.
+// When force is true (e.g. after HTTP 401), bypasses cache and permanently retires a stale
+// VERTEX_ACCESS_TOKEN env var whenever a gcloud service-account keyfile is available.
+fww_vertex_mint_ex :: (auth: [] FwAuth, force: bool) -> bool {
+  now := proc_now_ms();
+  if !force && !fww_vertex_token_stale(auth[0].nvx_tok, auth[0].vx_minted_ms, now) { return true; }
+
+  prev_tok: [4096] u8;
+  prev_n := auth[0].nvx_tok;
+  prev_ms := auth[0].vx_minted_ms;
+  prev_from_env := auth[0].vx_from_env;
+  if prev_n > 0 { for i: 0..<prev_n { prev_tok[i] = auth[0].vx_tok[i]; } }
+
+  has_gcloud_sa := auth[0].nvx_keyfile > 0 && auth[0].nvx_gcloud > 0;
+  if fww_vertex_should_retire_env(has_gcloud_sa, prev_from_env, force, prev_n) {
+    auth[0].vx_env_rejected = true;
+  }
+
+  auth[0].nvx_tok = 0;
+  auth[0].vx_minted_ms = 0;
+  auth[0].vx_from_env = false;
+
+  tb: [4096] u8;
+  if !auth[0].vx_env_rejected {
+    env_t := fww_trim(cl_getenv("VERTEX_ACCESS_TOKEN", tb[..]));
+    if fww_token_valid(env_t) {
+      auth[0].nvx_tok = fww_keep(auth[0].vx_tok[..], env_t);
+      auth[0].vx_minted_ms = now;
+      auth[0].vx_from_env = true;
+      for i: 0..<prev_tok.count { prev_tok[i] = 0; }
+      return true;
+    }
+  }
+
+  if has_gcloud_sa {
+    h := proc_new();
+    if h >= 0 {
+      e1: [1400] u8; n1 := fww_cat(e1[..], fww_cat(e1[..], 0, "GOOGLE_APPLICATION_CREDENTIALS="), cast(string) auth[0].vx_keyfile[0..<auth[0].nvx_keyfile]);
+      e2: [1400] u8; n2 := fww_cat(e2[..], fww_cat(e2[..], 0, "CLOUDSDK_CONFIG="), cast(string) auth[0].vx_config[0..<auth[0].nvx_config]);
+      e3 := "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
+      ok := proc_arg(h, cast(string) auth[0].vx_gcloud[0..<auth[0].nvx_gcloud])
+            && proc_arg(h, "auth") && proc_arg(h, "application-default") && proc_arg(h, "print-access-token")
+            && proc_env(h, cast(string) e1[0..<n1])
+            && proc_env(h, cast(string) e2[0..<n2])
+            && proc_env(h, e3);
+      if ok && proc_start(h) == 0 {
+        _ = proc_close_stdin(h);
+        ln := proc_line(h, 25000, tb[..]);
+        st := proc_wait(h, 2000);
+        _ = proc_release(h);
+        if st == 0 && ln > 0 {
+          tok := fww_trim(cast(string) tb[0..<ln]);
+          if fww_token_valid(tok) {
+            auth[0].nvx_tok = fww_keep(auth[0].vx_tok[..], tok);
+            auth[0].vx_minted_ms = proc_now_ms();
+            auth[0].vx_from_env = false;
+            for i: 0..<prev_tok.count { prev_tok[i] = 0; }
+            return true;
+          }
+        }
+      } else {
+        _ = proc_release(h);
+      }
+    }
+  }
+
+  // On a proactive (non-forced) refresh, keep the previous token if gcloud had a transient blip
+  // since it still has up to 15 minutes of life left; on a forced 401 refresh, the old token is dead.
+  if !force && prev_n > 0 {
+    for i: 0..<prev_n { auth[0].vx_tok[i] = prev_tok[i]; }
+    auth[0].nvx_tok = prev_n;
+    auth[0].vx_minted_ms = prev_ms;
+    auth[0].vx_from_env = prev_from_env;
+    for i: 0..<prev_tok.count { prev_tok[i] = 0; }
+    return true;
+  }
+  for i: 0..<prev_tok.count { prev_tok[i] = 0; }
+  return false;
+}
+
+fww_vertex_mint :: (auth: [] FwAuth) -> bool {
+  return fww_vertex_mint_ex(auth, false);
+}
+
+fww_try_gemini_key :: (home: string, out_key: [] u8, src_out: [] u8, nsrc: [] int) -> int {
+  b: [4096] u8;
+  k := fww_getenv2("OA_AGENT_API_KEY", "FLAWED_API_KEY", b[..]);
+  if k.count > 0 && !flawed_aw_starts(k, "sk-or-") { nsrc[0] = fww_keep(src_out, "agent_env"); return fww_keep(out_key, k); }
+  if home.count > 0 {
+    pb: [1024] u8;
+    n := fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/agent-key", pb[..]), out_key);
+    if n > 0 && !flawed_aw_starts(cast(string) out_key[0..<n], "sk-or-") { nsrc[0] = fww_keep(src_out, "agent_key"); return n; }
+    n = fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/flawed-key", pb[..]), out_key);
+    if n > 0 && !flawed_aw_starts(cast(string) out_key[0..<n], "sk-or-") { nsrc[0] = fww_keep(src_out, "agent_key"); return n; }
+    n = fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/gemini-key", pb[..]), out_key);
+    if n > 0 { nsrc[0] = fww_keep(src_out, "gemini_key"); return n; }
+    n = fww_read_env_file_key(fs_join(home, "work/.secrets/openagents-gemini-provider.env", pb[..]), "GEMINI_API_KEY", out_key);
+    if n > 0 { nsrc[0] = fww_keep(src_out, "gemini_secrets"); return n; }
+  }
+  k = fww_trim(cl_getenv("GEMINI_API_KEY", b[..]));
+  if k.count > 0 { nsrc[0] = fww_keep(src_out, "gemini_env"); return fww_keep(out_key, k); }
+  return 0;
+}
+
+fww_try_openrouter_key :: (home: string, out_key: [] u8) -> int {
+  b: [4096] u8;
+  k := fww_trim(cl_getenv("OPENROUTER_API_KEY", b[..]));
+  if k.count > 0 { return fww_keep(out_key, k); }
+  if home.count > 0 {
+    pb: [1024] u8;
+    n := fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/agent-key", pb[..]), out_key);
+    if n > 0 && flawed_aw_starts(cast(string) out_key[0..<n], "sk-or-") { return n; }
+    n = fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/flawed-key", pb[..]), out_key);
+    if n > 0 && flawed_aw_starts(cast(string) out_key[0..<n], "sk-or-") { return n; }
+    n = fww_read_trimmed_file(fs_join(home, "Library/Application Support/Coder/openrouter-key", pb[..]), out_key);
+    if n > 0 { return n; }
+    n = fww_read_env_file_key(fs_join(home, "work/.secrets/openrouter.env", pb[..]), "OPENROUTER_API_KEY", out_key);
+    if n > 0 { return n; }
+  }
+  return 0;
+}
+
+fww_local_reachable :: (local_base: string) -> bool {
+  ub: [512] u8;
+  b := flawed_aw_trim_slash(ifx local_base.count > 0 then local_base else "http://127.0.0.1:8080");
+  n := fww_cat(ub[..], 0, b);
+  n = fww_cat(ub[..], n, "/v1/models");
+  h := proc_new();
+  if h < 0 { return false; }
+  ok := proc_arg(h, "curl") && proc_arg(h, "-sf") && proc_arg(h, "--connect-timeout") && proc_arg(h, "1") && proc_arg(h, "--max-time") && proc_arg(h, "2") && proc_arg(h, cast(string) ub[0..<n]);
+  if !ok || proc_start(h) != 0 { _ = proc_release(h); return false; }
+  _ = proc_close_stdin(h);
+  st := proc_wait(h, 2500);
+  _ = proc_release(h);
+  return st == 0;
+}
+
+fww_strip_local_prefix :: (raw: string) -> string {
+  s := flawed_wire_strip_model(raw);
+  if flawed_aw_starts(s, "psionic:") { s = cast(string) s[8..<s.count]; }
+  else if flawed_aw_starts(s, "local:") { s = cast(string) s[6..<s.count]; }
+  return s;
+}
+
+fww_is_ergo_model :: (raw: string) -> bool {
+  s := fww_strip_local_prefix(raw);
+  return s == "ergo" || s == "ergo-small" || s == "ergo-local"
+      || flawed_aw_starts(s, "ergo-e32")
+      || flawed_aw_starts(s, "ergo-e48")
+      || flawed_aw_starts(s, "ergo-32l")
+      || flawed_aw_starts(s, "ergo-");
+}
+
+fww_ergo_model_dir_name :: (raw: string) -> string {
+  s := fww_strip_local_prefix(raw);
+  if flawed_aw_starts(s, "ergo-32l") { return "ergo-32l-e48-maya-s"; }
+  if flawed_aw_starts(s, "ergo-e48") { return "ergo-e48-maya-s"; }
+  return "ergo-e32-maya-s";
+}
+
+fww_inkling_installed :: (home: string) -> bool {
+  if home.count == 0 { return false; }
+  pb: [1024] u8;
+  return fs_exists(fs_join(home, ".openagents/models/inkling-2-mini", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-uncensored-lora", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-uncensored-q4k", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-uncensored-iq3s", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-uncensored-iq2m", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-abliterated-mix16g", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-abliterated-mix12g", pb[..]))
+      || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-custom", pb[..]));
+}
+
+fww_ergo_dir_ready :: (home: string, dir: string) -> bool {
+  if home.count == 0 || dir.count == 0 { return false; }
+  mb: [1024] u8; sb: [1024] u8; qb: [1024] u8;
+  mn := fww_cat(mb[..], 0, ".openagents/models/");
+  mn = fww_cat(mb[..], mn, dir);
+  mdir := fs_join(home, cast(string) mb[0..<mn], sb[..]);
+  if mdir.count == 0 { return false; }
+  p0: [1024] u8;
+  return fs_exists(fs_join(mdir, "shard-00.qpack", p0[..]))
+      && fs_exists(fs_join(mdir, "qz_card.json", qb[..]));
+}
+
+fww_ergo_installed :: (home: string, raw: string) -> bool {
+  if home.count == 0 { return false; }
+  if fww_is_ergo_model(raw) {
+    return fww_ergo_dir_ready(home, fww_ergo_model_dir_name(raw));
+  }
+  return fww_ergo_dir_ready(home, "ergo-e32-maya-s")
+      || fww_ergo_dir_ready(home, "ergo-32l-e48-maya-s")
+      || fww_ergo_dir_ready(home, "ergo-e48-maya-s");
+}
+
+fww_local_installed :: (home: string) -> bool {
+  return fww_inkling_installed(home) || fww_ergo_installed(home, "");
+}
+
+fww_ergo_port_from_base :: (url: string, out: [] u8) -> string {
+  b := flawed_aw_trim_slash(url);
+  pfx := "http://127.0.0.1:";
+  if flawed_aw_starts(b, pfx) && b.count > pfx.count {
+    rest := cast(string) b[pfx.count..<b.count];
+    ok := rest.count > 0 && rest.count <= 5;
+    for c: rest { if c < '0' || c > '9' { ok = false; } }
+    if ok {
+      n := fww_keep(out, rest);
+      return cast(string) out[0..<n];
+    }
+  }
+  return "8092";
+}
+
+fww_try_ergo_runtime_dir :: (dir: string, out_bin: [] u8, out_met: [] u8, nb: [] int, nm: [] int) -> bool {
+  if dir.count == 0 { return false; }
+  bb: [1024] u8; mb: [1024] u8;
+  bp := fs_join(dir, "psionic-ergo-metal", bb[..]);
+  mp := fs_join(dir, "ergo-kernels.metal", mb[..]);
+  if bp.count > 0 && mp.count > 0 && fs_exists(bp) && fs_exists(mp) {
+    nb[0] = fww_keep(out_bin, bp);
+    nm[0] = fww_keep(out_met, mp);
+    return nb[0] > 0 && nm[0] > 0;
+  }
+  return false;
+}
+
+fww_find_ergo_runtime :: (home: string, cwd: string, out_bin: [] u8, out_met: [] u8, nb: [] int, nm: [] int) -> bool {
+  if fww_try_ergo_runtime_dir("/Applications/OpenAgents.app/Contents/Resources", out_bin, out_met, nb, nm) { return true; }
+  hb: [1024] u8;
+  if home.count > 0 && fww_try_ergo_runtime_dir(fs_join(home, ".openagents/bin", hb[..]), out_bin, out_met, nb, nm) { return true; }
+  if cwd.count > 0 {
+    cb1: [1024] u8; cb2: [1024] u8;
+    if fww_try_ergo_runtime_dir(fs_join(cwd, "psionic/build-ergo", cb1[..]), out_bin, out_met, nb, nm) { return true; }
+    if fww_try_ergo_runtime_dir(fs_join(cwd, "coax/web/build/tools/ergo-metal", cb2[..]), out_bin, out_met, nb, nm) { return true; }
+  }
+  return false;
+}
+
+fww_ergo_ensure_server :: (home: string, cwd: string, req_model: string, lbase_env: string, probe_only: bool) -> bool {
+  url := ifx lbase_env.count > 0 then lbase_env else "http://127.0.0.1:8092";
+  if fww_local_reachable(url) { return true; }
+  if probe_only { return fww_ergo_installed(home, req_model); }
+  if !fww_ergo_installed(home, req_model) { return false; }
+  bin_b: [1024] u8; met_b: [1024] u8;
+  nb := [1] int.[0]; nm := [1] int.[0];
+  if !fww_find_ergo_runtime(home, cwd, bin_b[..], met_b[..], nb[..], nm[..]) { return false; }
+  rel_b: [256] u8; md_b: [1024] u8; pt_b: [16] u8;
+  rn := fww_cat(rel_b[..], 0, ".openagents/models/");
+  rn = fww_cat(rel_b[..], rn, fww_ergo_model_dir_name(req_model));
+  mdir := fs_join(home, cast(string) rel_b[0..<rn], md_b[..]);
+  if mdir.count == 0 { return false; }
+  port_s := fww_ergo_port_from_base(url, pt_b[..]);
+  h := proc_new();
+  if h < 0 { return false; }
+  ok := proc_arg(h, cast(string) bin_b[0..<nb[0]])
+     && proc_arg(h, "--model-dir") && proc_arg(h, mdir)
+     && proc_arg(h, "--kernels") && proc_arg(h, cast(string) met_b[0..<nm[0]])
+     && proc_arg(h, "--serve")
+     && proc_arg(h, "--host") && proc_arg(h, "127.0.0.1")
+     && proc_arg(h, "--port") && proc_arg(h, port_s)
+     && proc_arg(h, "--spec-k") && proc_arg(h, "7")
+     && proc_quiet(h) && proc_detach(h);
+  if !ok || proc_start(h) != 0 { _ = proc_release(h); return false; }
+  _ = proc_release(h);
+  t0 := proc_now_ms();
+  while proc_now_ms() - t0 < 25000 {
+    if fww_local_reachable(url) { return true; }
+    proc_sleep(250);
+  }
+  return fww_local_reachable(url);
+}
+
+fww_local_variant_short :: (pm: string) -> string {
+  if pm == "ergo-e32-maya-s" { return "Ergo E32 Maya-S"; }
+  if pm == "ergo-e48-maya-s" { return "Ergo E48 Maya-S"; }
+  if pm == "ergo-32l-e48-maya-s" { return "Ergo 32L-E48 Maya-S"; }
+  if pm == "ergo" || pm == "ergo-small" || pm == "ergo-local" { return "Ergo Small"; }
+  if pm == "inkling-2-mini-uncensored-lora" { return "Uncensored LoRA"; }
+  if pm == "inkling-2-mini-uncensored-maple" { return "Uncensored (Maple)"; }
+  if pm == "inkling-2-mini-uncensored-q4k" { return "Uncensored AD-Q4_K"; }
+  if pm == "inkling-2-mini-uncensored-iq3s" { return "Uncensored AD-IQ3_S"; }
+  if pm == "inkling-2-mini-uncensored-iq2m" { return "Uncensored AD-IQ2_M"; }
+  if pm == "inkling-2-mini-abliterated-mix16g" { return "Abliterated Mix-16G"; }
+  if pm == "inkling-2-mini-abliterated-mix12g" { return "Abliterated Mix-12G"; }
+  if pm == "inkling-2-mini-custom" { return "Custom Local .gguf"; }
+  if pm == "inkling-2-mini" { return "Official IQ4_NL"; }
+  return pm;
+}
+
+fww_cat_local_label_for :: (req_model: string, out: [] u8, at: int) -> int {
+  n := fww_cat(out, at, "Local Psionic");
+  pb: [128] u8;
+  pm := fww_trim(cl_getenv("PSIONIC_MODEL", pb[..]));
+  if pm.count == 0 && fww_is_ergo_model(req_model) {
+    pm = fww_ergo_model_dir_name(req_model);
+  }
+  if pm.count > 0 {
+    n = fww_cat(out, n, " (");
+    n = fww_cat(out, n, fww_local_variant_short(pm));
+    n = fww_cat(out, n, ")");
+  }
+  return n;
+}
+
+fww_cat_local_label :: (out: [] u8, at: int) -> int {
+  return fww_cat_local_label_for("", out, at);
+}
+
+fww_vertex_label :: (auth: [] FwAuth, out: [] u8) -> int {
+  n := fww_cat(out, 0, "Vertex AI (project ");
+  n = fww_cat(out, n, cast(string) auth[0].vx_project[0..<auth[0].nvx_project]);
+  n = fww_cat(out, n, ")");
+  return n;
+}
+
+fww_parse_ours_login_json :: (raw: string, out: [] u8) -> int {
+  if raw.count == 0 { return 0; }
+  v: [1] Jv;
+  nd: [64] JvNode;
+  if !jv_parse(v[..], raw, nd[..]) { return 0; }
+  ab: [4096] u8;
+  an := jv_str(v[0], jv_get(v[0], 0, "access"), ab[..]);
+  res := ifx an > 0 then fww_keep(out, cast(string) ab[0..<an]) else 0;
+  for i: 0..<ab.count { ab[i] = 0; }
+  return res;
+}
+
+fww_read_ours_login_token :: (login_path: string, out: [] u8) -> int {
+  if login_path.count == 0 || !fs_exists(login_path) { return 0; }
+  raw: [8192] u8;
+  rn := fs_read(login_path, raw[..]);
+  res := ifx rn > 0 then fww_parse_ours_login_json(cast(string) raw[0..<rn], out) else 0;
+  for i: 0..<raw.count { raw[i] = 0; }
+  return res;
+}
+
+fww_ours_should_reload_login :: (ours_is_header: bool, nours_login_path: int, ours_tracks_login: bool, force: bool) -> bool {
+  return !ours_is_header && nours_login_path > 0 && (ours_tracks_login || force);
+}
+
+// Discover OpenAgents Cloud (/api/v1/inference) credentials (#14070):
+// 1. OA_CLOUD_AUTH_HEADER (full "Bearer ..." or "Nostr ..." header value)
+// 2. OA_CLOUD_TOKEN (OpenAgents account Bearer access token; tracks login.json when matching at launch)
+// 3. OA_ACCOUNT_ACCESS_TOKEN (server-verified WorkOS account Bearer token from Desktop sign-in)
+// 4. ~/.openagents/desktop/login.json ("access" token written by Desktop account sign-in)
+// 5. OpenAgents CLI signer + Nostr key (OA_CLOUD_KEY_PATH or ~/.openagents/cli/keys/<profile>)
+fww_try_ours_auth :: (home: string, auth: [] FwAuth) -> bool {
+  if home.count > 0 {
+    ln := fww_cat(auth[0].ours_login_path[..], 0, home);
+    ln = fww_cat(auth[0].ours_login_path[..], ln, "/.openagents/desktop/login.json");
+    auth[0].nours_login_path = ln;
+  }
+  login_path := cast(string) auth[0].ours_login_path[0..<auth[0].nours_login_path];
+
+  b: [4096] u8;
+  hdr := fww_trim(cl_getenv("OA_CLOUD_AUTH_HEADER", b[..]));
+  if hdr.count > 0 {
+    auth[0].nkey = fww_keep(auth[0].key[..], hdr);
+    auth[0].ours_is_header = true;
+    auth[0].nsource = fww_keep(auth[0].source[..], "ours_header");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+    return true;
+  }
+  tok := fww_trim(cl_getenv("OA_CLOUD_TOKEN", b[..]));
+  if tok.count > 0 {
+    disk_b: [4096] u8;
+    dn := fww_read_ours_login_token(login_path, disk_b[..]);
+    if dn > 0 && cast(string) disk_b[0..<dn] == tok {
+      auth[0].ours_tracks_login = true;
+    }
+    for i: 0..<disk_b.count { disk_b[i] = 0; }
+    auth[0].nkey = fww_keep(auth[0].key[..], tok);
+    auth[0].ours_is_header = false;
+    auth[0].nsource = fww_keep(auth[0].source[..], "ours_token");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+    return true;
+  }
+  acct := fww_trim(cl_getenv("OA_ACCOUNT_ACCESS_TOKEN", b[..]));
+  if fww_account_token_format_ok(acct) {
+    auth[0].nkey = fww_keep(auth[0].key[..], acct);
+    auth[0].ours_is_header = false;
+    auth[0].nsource = fww_keep(auth[0].source[..], "ours_account");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+    for i: 0..<b.count { b[i] = 0; }
+    return true;
+  }
+  if login_path.count > 0 {
+    an := fww_read_ours_login_token(login_path, auth[0].key[..]);
+    if an > 0 {
+      auth[0].nkey = an;
+      auth[0].ours_is_header = false;
+      auth[0].ours_tracks_login = true;
+      auth[0].nsource = fww_keep(auth[0].source[..], "ours_login");
+      auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+      return true;
+    }
+  }
+  // Optional Nostr CLI signer fallback (openagents nostr auth) when a CLI key is present.
+  prof_b: [64] u8;
+  prof := fww_trim(cl_getenv("OPENAGENTS_PROFILE", prof_b[..]));
+  if prof.count == 0 { prof = "default"; }
+  cli_b: [1200] u8;
+  cli := fww_trim(cl_getenv("OA_CLOUD_SIGNER", cli_b[..]));
+  if cli.count == 0 && home.count > 0 {
+    cb: [1200] u8;
+    cn := fww_cat(cb[..], 0, home);
+    cn = fww_cat(cb[..], cn, "/.openagents/bin/openagents");
+    if fs_exists(cast(string) cb[0..<cn]) { cli = cast(string) cb[0..<cn]; }
+  }
+  if cli.count == 0 && fs_exists("/opt/homebrew/bin/openagents") { cli = "/opt/homebrew/bin/openagents"; }
+  if cli.count == 0 && fs_exists("/usr/local/bin/openagents") { cli = "/usr/local/bin/openagents"; }
+  if cli.count > 0 {
+    kp_b: [1200] u8;
+    kp := fww_trim(cl_getenv("OA_CLOUD_KEY_PATH", kp_b[..]));
+    has_key := kp.count > 0 && fs_exists(kp);
+    if !has_key && home.count > 0 {
+      kb: [1200] u8;
+      kn := fww_cat(kb[..], 0, home);
+      kn = fww_cat(kb[..], kn, "/.openagents/cli/keys/");
+      kn = fww_cat(kb[..], kn, prof);
+      has_key = fs_exists(cast(string) kb[0..<kn]);
+    }
+    if has_key {
+      auth[0].nours_cli = fww_keep(auth[0].ours_cli[..], cli);
+      auth[0].nours_profile = fww_keep(auth[0].ours_profile[..], prof);
+      // Verify the discovered openagents CLI actually supports `nostr auth` signing
+      // (older binaries without `nostr auth` must fall through to Vertex / BYO keys).
+      probe_hdr: [4096] u8;
+      pn := fww_sign_ours_nip98(auth, "https://openagents.com/api/v1/inference", "{}", probe_hdr[..]);
+      for i: 0..<probe_hdr.count { probe_hdr[i] = 0; }
+      if pn > 0 {
+        auth[0].ours_is_header = true;
+        auth[0].nsource = fww_keep(auth[0].source[..], "ours_nostr");
+        auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud (Nostr key)");
+        return true;
+      }
+      auth[0].nours_cli = 0;
+      auth[0].nours_profile = 0;
+    }
+  }
+  return false;
+}
+
+// Sign a POST request body for OpenAgents Cloud using the local openagents CLI (NIP-98).
+fww_sign_ours_nip98 :: (auth: [] FwAuth, url: string, body: string, out_hdr: [] u8) -> int {
+  if auth[0].nours_cli == 0 { return 0; }
+  cli := cast(string) auth[0].ours_cli[0..<auth[0].nours_cli];
+  prof := ifx auth[0].nours_profile > 0 then cast(string) auth[0].ours_profile[0..<auth[0].nours_profile] else "default";
+  tp: [128] u8;
+  tn := fww_cat(tp[..], 0, "/tmp/oa-worker-nip98-");
+  tn = fww_put_int(tp[..], tn, proc_now_ms());
+  tn = fww_cat(tp[..], tn, ".json");
+  tpath := cast(string) tp[0..<tn];
+  if !fs_write(tpath, body) { return 0; }
+
+  h := proc_new();
+  if h < 0 { _ = fs_remove(tpath); return 0; }
+  ok := proc_arg(h, cli) && proc_arg(h, "--profile") && proc_arg(h, prof) && proc_arg(h, "nostr") && proc_arg(h, "auth") &&
+        proc_arg(h, url) && proc_arg(h, "--method") && proc_arg(h, "POST") && proc_arg(h, "--body") && proc_arg(h, tpath);
+  if !ok || proc_start(h) != 0 {
+    _ = proc_release(h);
+    _ = fs_remove(tpath);
+    return 0;
+  }
+  _ = proc_close_stdin(h);
+  raw: [4096] u8;
+  nr := proc_line(h, 8000, raw[..]);
+  ex := proc_wait(h, 2000);
+  _ = proc_release(h);
+  _ = fs_remove(tpath);
+  if ex != 0 || nr <= 6 { return 0; }
+  signed := fww_trim(cast(string) raw[0..<nr]);
+  if !flawed_aw_starts(signed, "Nostr ") { return 0; }
+  return fww_keep(out_hdr, signed);
+}
+
+// Refresh short-lived auth tokens before each streaming step (force=false) or on HTTP 401/403 (force=true).
+fww_refresh_request_auth :: (auth: [] FwAuth, force: bool) -> bool {
+  if auth[0].backend == FLAWED_BE_VERTEX {
+    if force || fww_vertex_token_stale(auth[0].nvx_tok, auth[0].vx_minted_ms, proc_now_ms()) {
+      if !fww_vertex_mint_ex(auth, force) { return false; }
+      auth[0].nkey = fww_keep(auth[0].key[..], cast(string) auth[0].vx_tok[0..<auth[0].nvx_tok]);
+      return auth[0].nkey > 0;
+    }
+    if auth[0].nkey == 0 && auth[0].nvx_tok > 0 {
+      auth[0].nkey = fww_keep(auth[0].key[..], cast(string) auth[0].vx_tok[0..<auth[0].nvx_tok]);
+    }
+    return auth[0].nkey > 0;
+  }
+  if auth[0].backend == FLAWED_BE_OURS {
+    if fww_ours_should_reload_login(auth[0].ours_is_header, auth[0].nours_login_path, auth[0].ours_tracks_login, force) {
+      lb: [4096] u8;
+      ln := fww_read_ours_login_token(cast(string) auth[0].ours_login_path[0..<auth[0].nours_login_path], lb[..]);
+      changed := false;
+      if ln > 0 {
+        changed = ln != auth[0].nkey || cast(string) lb[0..<ln] != cast(string) auth[0].key[0..<auth[0].nkey];
+        auth[0].nkey = fww_keep(auth[0].key[..], cast(string) lb[0..<ln]);
+        auth[0].ours_tracks_login = true;
+      }
+      for i: 0..<lb.count { lb[i] = 0; }
+      return ifx force then changed else true;
+    }
+    return !force;
+  }
+  return !force;
+}
+
+// Model-aware credential & backend resolution (OpenAgents Cloud, Local Psionic Metal, plus BYO developer overrides).
+// Keeps cached Vertex OAuth token intact across turns.
+FWW_ACCT_AUTH_TTL_MS :: 600000; // 10 minutes between live /api/auth/account session checks
+
+fww_acct_tok_hash :: (s: string) -> int {
+  h := 2166136261;
+  for c: s { h = ((h * 16777619) ^ cast(int) c) & 0x7fffffff; }
+  return h;
+}
+
+fww_account_token_format_ok :: (tok: string) -> bool {
+  if !flawed_aw_starts(tok, "oa_at_") || tok.count < 24 || !fww_token_valid(tok) { return false; }
+  for c: tok { if c == '"' || c == '\\' { return false; } }
+  return true;
+}
+
+fww_account_auth_body_ok :: (raw: string) -> bool {
+  if raw.count == 0 { return false; }
+  v: [1] Jv;
+  nd: [128] JvNode;
+  if !jv_parse(v[..], raw, nd[..]) { return false; }
+  li := jv_get(v[0], 0, "logged_in");
+  if li < 0 || !jv_bool(v[0], li) { return false; }
+  ab: [256] u8;
+  an := jv_str(v[0], jv_get(v[0], 0, "account"), ab[..]);
+  return an > 0;
+}
+
+fww_verify_account_session :: (cfg: [] FwConfig, auth: [] FwAuth) -> bool {
+  tb: [4096] u8;
+  tok := fww_trim(cl_getenv("OA_ACCOUNT_ACCESS_TOKEN", tb[..]));
+  if !fww_account_token_format_ok(tok) {
+    for i: 0..<tb.count { tb[i] = 0; }
+    return false;
+  }
+  th := fww_acct_tok_hash(tok);
+  now := proc_now_ms();
+  if auth[0].acct_verified_ms > 0 && auth[0].acct_tok_hash == th && now >= auth[0].acct_verified_ms && now - auth[0].acct_verified_ms < FWW_ACCT_AUTH_TTL_MS {
+    for i: 0..<tb.count { tb[i] = 0; }
+    return true;
+  }
+
+  orig_raw := ifx cfg[0].ncloud_origin > 0 then cast(string) cfg[0].cloud_origin[0..<cfg[0].ncloud_origin] else "https://openagents.com";
+  orig := flawed_aw_trim_slash(orig_raw);
+  if orig.count == 0 { orig = "https://openagents.com"; }
+
+  ub: [768] u8;
+  un := fww_cat(ub[..], 0, orig);
+  un = fww_cat(ub[..], un, "/api/auth/account");
+  url := cast(string) ub[0..<un];
+
+  // Pass Bearer token via curl stdin config (-K -) so it never appears in process argv.
+  kb: [4608] u8;
+  kn := fww_cat(kb[..], 0, "header = \"Authorization: Bearer ");
+  kn = fww_cat(kb[..], kn, tok);
+  kn = fww_cat(kb[..], kn, "\"\n");
+  for i: 0..<tb.count { tb[i] = 0; }
+
+  h := proc_new();
+  if h < 0 {
+    for i: 0..<kb.count { kb[i] = 0; }
+    return false;
+  }
+  ok := proc_arg(h, "curl") && proc_arg(h, "-sS") && proc_arg(h, "--connect-timeout") && proc_arg(h, "4")
+        && proc_arg(h, "--max-time") && proc_arg(h, "8") && proc_arg(h, "-K") && proc_arg(h, "-")
+        && proc_arg(h, url);
+  if !ok || proc_start(h) != 0 {
+    _ = proc_release(h);
+    for i: 0..<kb.count { kb[i] = 0; }
+    return false;
+  }
+  _ = proc_send(h, cast(string) kb[0..<kn]);
+  for i: 0..<kb.count { kb[i] = 0; }
+  _ = proc_close_stdin(h);
+
+  rb: [8192] u8;
+  rn := 0;
+  lb: [2048] u8;
+  for _: 0..<32 {
+    ln := proc_line(h, 8000, lb[..]);
+    if ln <= 0 { break; }
+    rn = fww_cat(rb[..], rn, cast(string) lb[0..<ln]);
+    if rn + 16 >= rb.count { break; }
+  }
+  st := proc_wait(h, 2000);
+  _ = proc_release(h);
+  if st != 0 || rn <= 0 { return false; }
+  if fww_account_auth_body_ok(cast(string) rb[0..<rn]) {
+    auth[0].acct_tok_hash = th;
+    auth[0].acct_verified_ms = proc_now_ms();
+    return true;
+  }
+  return false;
+}
+
+fww_resolve_auth :: (cfg: [] FwConfig, home: string, req_model: string, auth: [] FwAuth, probe_only: bool) {
+  // Preserve cached Vertex token and verified account session across refreshes
+  saved_tok: [4096] u8;
+  saved_nt := auth[0].nvx_tok;
+  saved_ms := auth[0].vx_minted_ms;
+  saved_from_env := auth[0].vx_from_env;
+  saved_env_rej := auth[0].vx_env_rejected;
+  saved_acct_hash := auth[0].acct_tok_hash;
+  saved_acct_ms := auth[0].acct_verified_ms;
+  if saved_nt > 0 { for i: 0..<saved_nt { saved_tok[i] = auth[0].vx_tok[i]; } }
+
+  auth[0] = FwAuth.{};
+  if saved_nt > 0 {
+    for i: 0..<saved_nt { auth[0].vx_tok[i] = saved_tok[i]; }
+    auth[0].nvx_tok = saved_nt;
+    auth[0].vx_minted_ms = saved_ms;
+    auth[0].vx_from_env = saved_from_env;
+  }
+  auth[0].vx_env_rejected = saved_env_rej;
+  auth[0].acct_tok_hash = saved_acct_hash;
+  auth[0].acct_verified_ms = saved_acct_ms;
+
+  rb: [256] u8;
+  replaying := cl_getenv("GW_REPLAY", rb[..]).count > 0;
+  if cfg[0].require_auth && !probe_only && !replaying {
+    if !fww_verify_account_session(cfg, auth) {
+      auth[0].ok = false;
+      auth[0].nsource = fww_keep(auth[0].source[..], "auth_required");
+      auth[0].nlabel = fww_keep(auth[0].label[..], "Sign in to OpenAgents to send messages.");
+      return;
+    }
+  }
+
+  fww_vertex_discover(home, auth);
+  pref := cfg[0].backend_pref;
+  lbase_b: [512] u8;
+  lbase := fww_trim(cl_getenv("PSIONIC_BASE_URL", lbase_b[..]));
+
+  // Probe summary for --auth in Settings -> Agent
+  if probe_only && pref == FLAWED_BE_AUTO {
+    has_local := fww_local_installed(home) || fww_local_reachable(lbase) || (lbase.count == 0 && fww_local_reachable("http://127.0.0.1:8092"));
+    has_ours := fww_try_ours_auth(home, auth);
+    has_vx := fww_vertex_has_creds(auth);
+    src_b: [32] u8; nsrc := [1] int.[0];
+    gm_b: [256] u8; gm_n := fww_try_gemini_key(home, gm_b[..], src_b[..], nsrc[..]);
+    or_b: [256] u8; or_n := fww_try_openrouter_key(home, or_b[..]);
+    n := 0;
+    if has_ours {
+      n = fww_cat(auth[0].label[..], n, "OpenAgents Cloud");
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_OURS;
+      auth[0].nsource = fww_keep(auth[0].source[..], "ours");
+    }
+    if has_local {
+      if n > 0 { n = fww_cat(auth[0].label[..], n, " · "); }
+      n = fww_cat_local_label(auth[0].label[..], n);
+      auth[0].ok = true;
+      if !has_ours { auth[0].backend = FLAWED_BE_LOCAL; auth[0].nsource = fww_keep(auth[0].source[..], "local"); }
+    }
+    if !has_ours {
+      if has_vx {
+        if n > 0 { n = fww_cat(auth[0].label[..], n, " · "); }
+        n = fww_cat(auth[0].label[..], n, "Vertex AI (");
+        n = fww_cat(auth[0].label[..], n, cast(string) auth[0].vx_project[0..<auth[0].nvx_project]);
+        n = fww_cat(auth[0].label[..], n, ")");
+        auth[0].ok = true;
+        if !has_local { auth[0].backend = FLAWED_BE_VERTEX; auth[0].nsource = fww_keep(auth[0].source[..], "vertex"); }
+      } else if gm_n > 0 {
+        if n > 0 { n = fww_cat(auth[0].label[..], n, " · "); }
+        n = fww_cat(auth[0].label[..], n, "Gemini API");
+        auth[0].ok = true;
+        if !has_local { auth[0].backend = FLAWED_BE_GEMINI; auth[0].nsource = fww_keep(auth[0].source[..], "gemini"); }
+      } else if or_n > 0 {
+        if n > 0 { n = fww_cat(auth[0].label[..], n, " · "); }
+        n = fww_cat(auth[0].label[..], n, "OpenRouter");
+        auth[0].ok = true;
+        if !has_local { auth[0].backend = FLAWED_BE_OPENROUTER; auth[0].nsource = fww_keep(auth[0].source[..], "openrouter"); }
+      }
+    }
+    if n > 0 { auth[0].nlabel = n; return; }
+    auth[0].nsource = fww_keep(auth[0].source[..], "none");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "Sign in to OpenAgents Cloud or install Inkling 2 Mini");
+    return;
+  }
+
+  wants_local := pref == FLAWED_BE_LOCAL || (pref == FLAWED_BE_AUTO && flawed_wire_is_local_model(req_model));
+  if wants_local {
+    pm_b: [128] u8; cwd_b: [FS_PATH_MAX] u8;
+    pm_env := fww_trim(cl_getenv("PSIONIC_MODEL", pm_b[..]));
+    want_ergo := fww_is_ergo_model(req_model) || fww_is_ergo_model(pm_env) || (!fww_inkling_installed(home) && fww_ergo_installed(home, req_model));
+    local_ok := false;
+    if replaying {
+      local_ok = true;
+    } else if want_ergo {
+      local_ok = fww_ergo_ensure_server(home, fs_cwd(cwd_b[..]), ifx fww_is_ergo_model(req_model) then req_model else pm_env, lbase, probe_only);
+    } else {
+      local_ok = (probe_only && fww_local_installed(home)) || fww_local_reachable(lbase);
+    }
+    if local_ok {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_LOCAL;
+      auth[0].nsource = fww_keep(auth[0].source[..], "local");
+      auth[0].nlabel = fww_cat_local_label_for(req_model, auth[0].label[..], 0);
+      return;
+    }
+    auth[0].nsource = fww_keep(auth[0].source[..], "local_offline");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "Local Psionic server not running (install Ergo/Inkling local model or switch to OpenAgents Cloud)");
+    return;
+  }
+
+  if pref == FLAWED_BE_OURS {
+    if fww_try_ours_auth(home, auth) || replaying {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_OURS;
+      if auth[0].nsource == 0 { auth[0].nsource = fww_keep(auth[0].source[..], "ours"); }
+      if auth[0].nlabel == 0 { auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud"); }
+      return;
+    }
+    auth[0].nsource = fww_keep(auth[0].source[..], "none");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "Sign in to OpenAgents to use OpenAgents Cloud (OpenAgents → Log In…)");
+    return;
+  }
+
+  if pref == FLAWED_BE_VERTEX {
+    if replaying || (probe_only && fww_vertex_has_creds(auth)) || (!probe_only && fww_vertex_mint(auth)) {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_VERTEX;
+      auth[0].nkey = fww_keep(auth[0].key[..], cast(string) auth[0].vx_tok[0..<auth[0].nvx_tok]);
+      auth[0].nsource = fww_keep(auth[0].source[..], "vertex");
+      auth[0].nlabel = fww_vertex_label(auth, auth[0].label[..]);
+      return;
+    }
+    auth[0].nsource = fww_keep(auth[0].source[..], "none");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "No Vertex AI credentials found (check gcloud & service account)");
+    return;
+  }
+
+  if pref == FLAWED_BE_GEMINI {
+    src_b: [32] u8; nsrc := [1] int.[0];
+    kn := fww_try_gemini_key(home, auth[0].key[..], src_b[..], nsrc[..]);
+    if kn > 0 || replaying {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_GEMINI;
+      auth[0].nkey = kn;
+      auth[0].nsource = fww_keep(auth[0].source[..], ifx nsrc[0] > 0 then cast(string) src_b[0..<nsrc[0]] else "gemini");
+      auth[0].nlabel = fww_key_suffix_label("Gemini API key", cast(string) auth[0].key[0..<kn], auth[0].label[..]);
+      return;
+    }
+    auth[0].nsource = fww_keep(auth[0].source[..], "none");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "No Gemini API key configured (add in Settings → Agent)");
+    return;
+  }
+
+  if pref == FLAWED_BE_OPENROUTER {
+    kn := fww_try_openrouter_key(home, auth[0].key[..]);
+    if kn > 0 || replaying {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_OPENROUTER;
+      auth[0].nkey = kn;
+      auth[0].nsource = fww_keep(auth[0].source[..], "openrouter");
+      auth[0].nlabel = fww_key_suffix_label("OpenRouter", cast(string) auth[0].key[0..<kn], auth[0].label[..]);
+      return;
+    }
+    auth[0].nsource = fww_keep(auth[0].source[..], "none");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "No OpenRouter API key configured");
+    return;
+  }
+
+  // Auto cloud routing (for Gemini 4 Neon / Carbon / Hydrogen / Argon):
+  // 1. OpenAgents Cloud (/api/v1/inference) is ALWAYS preferred first (#14070).
+  if fww_try_ours_auth(home, auth) {
+    auth[0].ok = true;
+    auth[0].backend = FLAWED_BE_OURS;
+    return;
+  }
+  // 2. Developer BYO fallback: Vertex AI (service account / ADC / VERTEX_ACCESS_TOKEN)
+  if fww_vertex_has_creds(auth) && (probe_only || fww_vertex_mint(auth)) {
+    auth[0].ok = true;
+    auth[0].backend = FLAWED_BE_VERTEX;
+    auth[0].nkey = fww_keep(auth[0].key[..], cast(string) auth[0].vx_tok[0..<auth[0].nvx_tok]);
+    auth[0].nsource = fww_keep(auth[0].source[..], "vertex");
+    auth[0].nlabel = fww_vertex_label(auth, auth[0].label[..]);
+    return;
+  }
+  // 3. Developer BYO fallback: Gemini API key
+  src_b: [32] u8; nsrc := [1] int.[0];
+  kn := fww_try_gemini_key(home, auth[0].key[..], src_b[..], nsrc[..]);
+  if kn > 0 {
+    auth[0].ok = true;
+    auth[0].backend = FLAWED_BE_GEMINI;
+    auth[0].nkey = kn;
+    auth[0].nsource = fww_keep(auth[0].source[..], cast(string) src_b[0..<nsrc[0]]);
+    auth[0].nlabel = fww_key_suffix_label("Gemini API key", cast(string) auth[0].key[0..<kn], auth[0].label[..]);
+    return;
+  }
+  // 4. Developer BYO fallback: OpenRouter key
+  kn = fww_try_openrouter_key(home, auth[0].key[..]);
+  if kn > 0 {
+    auth[0].ok = true;
+    auth[0].backend = FLAWED_BE_OPENROUTER;
+    auth[0].nkey = kn;
+    auth[0].nsource = fww_keep(auth[0].source[..], "openrouter");
+    auth[0].nlabel = fww_key_suffix_label("OpenRouter", cast(string) auth[0].key[0..<kn], auth[0].label[..]);
+    return;
+  }
+  // 5. Auto compute fallback to local Psionic Metal when no cloud credentials are configured
+  rm := flawed_wire_strip_model(req_model);
+  if pref == FLAWED_BE_AUTO && (rm == "auto" || rm.count == 0) {
+    if (probe_only && fww_local_installed(home)) || fww_local_reachable(lbase) {
+      auth[0].ok = true;
+      auth[0].backend = FLAWED_BE_LOCAL;
+      auth[0].nsource = fww_keep(auth[0].source[..], "local");
+      auth[0].nlabel = fww_cat_local_label(auth[0].label[..], 0);
+      return;
+    }
+  }
+  // 6. Replay fallback
+  if replaying {
+    auth[0].ok = true;
+    auth[0].backend = FLAWED_BE_OURS;
+    auth[0].nsource = fww_keep(auth[0].source[..], "replay");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "Replay");
+    return;
+  }
+  auth[0].nsource = fww_keep(auth[0].source[..], "none");
+  auth[0].nlabel = fww_keep(auth[0].label[..], "Sign in to OpenAgents Cloud or configure credentials in Settings → Agent");
+}
+
+fww_gw_name :: (backend: int) -> string {
+  if backend == FLAWED_BE_LOCAL { return "psionic"; }
+  if backend == FLAWED_BE_OURS { return "ours"; }
+  if backend == FLAWED_BE_VERTEX { return "vertex"; }
+  if backend == FLAWED_BE_GEMINI { return "gemini"; }
+  return "openrouter";
+}
+
+// Compute turn cost in micro-USD (#14070):
+// - Local Psionic Metal / Inkling models ALWAYS cost $0 unconditionally.
+// - OpenAgents Cloud (FLAWED_BE_OURS) uses OpenAgents retail pricing ("ours" rate card).
+// - Developer BYO backends use their gateway rate card (falling back to vertex).
+fww_turn_cost_micros :: (backend: int, model: string, in_tok: int, cache_read: int, out_tok: int) -> int {
+  if backend == FLAWED_BE_LOCAL || gw_is_local_model(model) { return 0; }
+  gwn := fww_gw_name(backend);
+  rf := gw_rate(gwn, model);
+  if !rf.ok && backend == FLAWED_BE_OURS { rf = gw_rate("ours", "google/gemini-4-neon"); }
+  if !rf.ok { rf = gw_rate("vertex", model); }
+  if !rf.ok { return 0; }
+  return gw_card_cost(rf.rate, in_tok, cache_read, 0, out_tok);
+}
+
+fww_emit_attempt :: (r: [] FwRun, auth: [] FwAuth, outcome: string, status: int, cost_micros: int, out: [] u8) {
+  gw_name := fww_gw_name(auth[0].backend);
+  mdl := ifx r[0].acc[0].nresp_model > 0 then cast(string) r[0].acc[0].resp_model[0..<r[0].acc[0].nresp_model] else cast(string) r[0].model[0..<r[0].nmodel];
+  eff := cast(string) r[0].effort[0..<r[0].neffort];
+  in_t := r[0].acc[0].in_tok;
+  vals := [7] int.[
+    ifx in_t > 0 then in_t else -1,
+    ifx r[0].acc[0].out_tok > 0 then r[0].acc[0].out_tok else -1,
+    ifx r[0].acc[0].cache_read > 0 then r[0].acc[0].cache_read else -1,
+    -1,
+    ifx r[0].acc[0].cache_write > 0 then r[0].acc[0].cache_write else -1,
+    cost_micros,
+    cost_micros,
+  ];
+  fww_send(out, mww_attempt(out, gw_name, mdl, eff, outcome, status, vals[..]));
+  if outcome == "done" {
+    now_ms := proc_now_ms();
+    ttft := ifx r[0].first_tok_ms >= r[0].req_start_ms && r[0].first_tok_ms > 0 then r[0].first_tok_ms - r[0].req_start_ms else -1;
+    if ttft == 0 { ttft = 1; }
+    dec := ifx r[0].first_tok_ms > 0 && now_ms > r[0].first_tok_ms then now_ms - r[0].first_tok_ms else -1;
+    if ttft > 0 || (r[0].acc[0].out_tok > 0 && dec > 0) {
+      fww_send(out, mww_stats(out, ttft, dec, r[0].acc[0].out_tok));
+    }
+  }
+}
+
+// True FLAWED_THINK_ADAPTIVE step effort: keeps full requested effort ("high") across all core
+// coding, debugging, and first post-edit audit steps; steps down to "medium" on cold Turn-1
+// discovery, calm_steps cooldown after a heavy (>=90s) thinking turn or spiral, post-audit green
+// follow-up steps, or once >=65% of an optional wall-clock budget has elapsed; and "low" once the
+// anti-runaway finish guard triggers or >=85% of budget elapsed while already green.
+fww_adaptive_effort :: (thinking_mode: int, raw_effort: string, step_num: int, nmsgs: int, has_edited: bool, last_bash_ok: bool, last_step_had_err: bool, audit_done: bool, finish_nudged: bool, calm_steps: int, elapsed_s: int, budget_s: int, bare_mode: bool) -> string {
+  if thinking_mode != FLAWED_THINK_ADAPTIVE || bare_mode { return raw_effort; }
+  if raw_effort == "high" || raw_effort == "xhigh" || raw_effort == "max" {
+    if step_num == 1 && nmsgs <= 1 { return "medium"; }
+    if has_edited && last_bash_ok && !last_step_had_err {
+      if finish_nudged { return "low"; }
+      if budget_s >= 120 && elapsed_s * 100 >= budget_s * 85 { return "low"; }
+      if audit_done { return "medium"; }
+    }
+    if calm_steps > 0 { return "medium"; }
+    if budget_s >= 120 && elapsed_s * 100 >= budget_s * 65 { return "medium"; }
+  }
+  return raw_effort;
+}
+
+// Pure check for cloud SSE dead-stream watchdog (aborts & retries only on >=150s of total silence with
+// zero parsed content/thought/tool deltas, never interrupting active thinking or multi-edit tool batches).
+fww_stream_stalled :: (streaming: bool, is_local: bool, stall_recoveries: int, last_rx_ms: int, now_ms: int) -> bool {
+  if !streaming || is_local || stall_recoveries >= 1 || last_rx_ms <= 0 { return false; }
+  return now_ms - last_rx_ms >= 150000;
+}
+
+// Pure check for cloud pure-thinking runaway spiral guard: triggers ONLY when zero visible text and
+// zero tool calls have been emitted while active thinking (>=16K summarized thought chars) exceeds
+// >=38K thought chars or the dynamic decode-time cap measured strictly from first_tok_ms (immune to
+// API queueing/TTFT spikes: 205s default so healthy first-turn deep design up to ~180s completes
+// uninterrupted, tightened to 40% of remaining wall budget clamped to [90s, 205s] when FLAWED_BUDGET_S
+// is active). Preserves scratchpad conclusions and sets calm_steps=2 on recovery.
+fww_think_spiral :: (streaming: bool, is_local: bool, recoveries: int, ntext: int, ntools: int, nthink: int, first_tok_ms: int, turn_start_ms: int, budget_s: int, now_ms: int) -> bool {
+  if !streaming || is_local || recoveries >= 2 || ntext > 0 || ntools > 0 || nthink < 16000 { return false; }
+  if nthink >= 38000 { return true; }
+  cap_ms := 205000;
+  if budget_s >= 120 && turn_start_ms > 0 && first_tok_ms >= turn_start_ms {
+    rem_ms := budget_s * 1000 - (first_tok_ms - turn_start_ms);
+    dyn_ms := (rem_ms * 40) / 100;
+    if dyn_ms < 90000 { dyn_ms = 90000; }
+    if dyn_ms < cap_ms { cap_ms = dyn_ms; }
+  }
+  return first_tok_ms > 0 && now_ms - first_tok_ms >= cap_ms;
+}
+
+// System One Front v2alpha1 routing for Auto mode (#14056):
+// Calls elephant-1 or gemini-decision-1 when configured via OA_AGENT_ROUTER_DOOR,
+// with deterministic offline #authority policy.coax fallback.
+fww_route_auto_plan_v2 :: (
+  tk: string, repo: string, active_pack: string, active_tier: string,
+  local_ready: bool, cloud_ready: bool, door_pref: string,
+  allow_local_harnesses: bool, claude_ready: bool, out_plan: [] Rtr2Plan
+) {
+  q: [1] Rtr2PlanRequest;
+  q[0] = Rtr2PlanRequest.{
+    text = tk,
+    repo = repo,
+    local_inkling_ready = local_ready,
+    cloud_ready = cloud_ready,
+    user_compute_pref = "auto",
+    allow_local_harnesses = allow_local_harnesses
+  };
+  if claude_ready {
+    q[0].available_delegates[0] = "claude";
+    q[0].navailable_delegates = 1;
+  }
+  if active_pack.count > 0 {
+    q[0].active_packs[0] = active_pack;
+    q[0].nactive_packs = 1;
+  }
+  q[0].active_compute_tier = active_tier;
+
+  if door_pref == "elephant" {
+    e: [1] Rtr2Eligible; w: [1] Rtr2Work;
+    if rtr2_begin_elephant(q[..], e[..], out_plan, w[..]).count > 0 {
+      gout: [32768] u8; err: [2048] u8;
+      c := SoClient.{url = RTR2_ELEPHANT_URL, key_env = "", timeout_s = 3};
+      sr := so_post(c, w[0].request, gout[..], err[..]);
+      if sr.problem.count == 0 && sr.status == 200 { sr.problem = so_check(w[0].so_body[..], sr.body); sr.usage = so_usage(sr.body); }
+      rtr2_finish_elephant(q[..], e[..], sr, out_plan, w[..]);
+      return;
+    }
+  } else if door_pref == "google" {
+    e: [1] Rtr2Eligible; w: [1] Rtr2Work;
+    if rtr2_begin(q[..], e[..], out_plan, w[..], GD_MODEL).count > 0 {
+      c: [1] SoClient; kb: [512] u8;
+      why := agr_gemini_keyed(c[..], kb[..]);
+      if why.count == 0 {
+        gout: [32768] u8; err: [2048] u8; ab: [4096] u8; ar: [1] ClArena; ar[0] = ClArena.{buf = ab[..]};
+        gr := gd_send(c[0], w[0].body[..], w[0].request, gout[..], err[..], ar[..]);
+        for i: 0..<kb.count { kb[i] = 0; }
+        rtr2_finish(q[..], e[..], gr, out_plan, w[..]);
+        return;
+      }
+      for i: 0..<kb.count { kb[i] = 0; }
+    }
+  }
+  rtr2_decide_offline(q[..], out_plan);
+}
+
+fww_route_auto_plan_ex :: (
+  tk: string, repo: string, active_pack: string, active_tier: string,
+  local_ready: bool, cloud_ready: bool, door_pref: string, allow_local_harnesses: bool, out_plan: [] Rtr2Plan
+) {
+  fww_route_auto_plan_v2(tk, repo, active_pack, active_tier, local_ready, cloud_ready, door_pref, allow_local_harnesses, false, out_plan);
+}
+
+fww_route_auto_plan :: (
+  tk: string, repo: string, active_pack: string, active_tier: string,
+  local_ready: bool, cloud_ready: bool, door_pref: string, out_plan: [] Rtr2Plan
+) {
+  fww_route_auto_plan_ex(tk, repo, active_pack, active_tier, local_ready, cloud_ready, door_pref, false, out_plan);
+}
+
+// Pure check: scratch files under /tmp or /var/tmp do not count as deliverable workspace edits.
+fww_is_scratch_path :: (path: string) -> bool {
+  return flawed_aw_starts(path, "/tmp/") || flawed_aw_starts(path, "/var/tmp/") || flawed_aw_starts(path, "/private/tmp/");
+}
+
+// Pure request parameter resolver shared by fww_start_request and cache-parity #test checks (#14120).
+// Bypasses adaptive effort & local-32K high->low downgrades and freezes parent packs_mask (keeping
+// OA_PACK_AGENTS in serialized tool JSON while fww_advance_tools refuses recursive Agent calls),
+// tool allow/deny lists, and thinking config when is_fork_child && fork_frozen.
+fww_resolve_request_params :: (
+  r: [] FwRun,
+  cfg: [] FwConfig,
+  h: [] FwHist,
+  is_gem: bool,
+  is_local: bool,
+  ctx_win: int,
+  req_elapsed_s: int,
+  no_tools: bool,
+  base_packs_mask: int,
+  eff_cfg: [] FwConfig,
+  out_eff: [] u8,
+  out_eff_n: [] int,
+  out_packs_mask: [] int
+) {
+  raw_eff := cast(string) r[0].effort[0..<r[0].neffort];
+  eff := raw_eff;
+  frozen := r[0].is_fork_child && r[0].fork_frozen;
+  if !frozen {
+    eff = ifx is_gem
+          then fww_adaptive_effort(cfg[0].thinking_mode, raw_eff, r[0].step_num, h[0].nmsgs, r[0].has_edited, r[0].last_bash_ok, r[0].last_step_had_err, r[0].audit_done, r[0].finish_nudged, r[0].calm_steps, req_elapsed_s, cfg[0].budget_s, cfg[0].bare_mode)
+          else raw_eff;
+    // On 32K local Inkling 2 Mini in adaptive mode, map default "high" to "low" (gBench-proven Pareto champion: 100% seal_tools, 29-45% faster, no 8K thinking spirals).
+    if is_local && ctx_win <= 32768 && cfg[0].thinking_mode == FLAWED_THINK_ADAPTIVE && !cfg[0].bare_mode && eff == "high" {
+      eff = "low";
+    }
+    if is_gem && r[0].force_low_once && cfg[0].thinking_mode == FLAWED_THINK_ADAPTIVE && !cfg[0].bare_mode {
+      eff = "low";
+    }
+  }
+  r[0].force_low_once = false;
+  if r[0].calm_steps > 0 { r[0].calm_steps -= 1; }
+
+  packs_mask := ifx no_tools then 0 else base_packs_mask;
+  if !no_tools && !r[0].is_subagent && cfg[0].subagents_enabled { packs_mask |= OA_PACK_AGENTS; }
+  eff_cfg[0] = cfg[0];
+  if frozen {
+    packs_mask = ifx no_tools then 0 else r[0].fork_packs_mask;
+    eff_cfg[0].nallowed = fww_keep(eff_cfg[0].allowed_tools[..], cast(string) r[0].fork_allowed_tools[0..<r[0].nfork_allowed_tools]);
+    eff_cfg[0].ndisallowed = fww_keep(eff_cfg[0].disallowed_tools[..], cast(string) r[0].fork_disallowed_tools[0..<r[0].nfork_disallowed_tools]);
+    eff_cfg[0].thinking_mode = r[0].fork_thinking_mode;
+    if r[0].fork_local_max_tokens > 0 { eff_cfg[0].local_max_tokens = r[0].fork_local_max_tokens; }
+  } else if r[0].is_subagent {
+    if r[0].nsubagent_allowed > 0 {
+      eff_cfg[0].nallowed = fww_keep(eff_cfg[0].allowed_tools[..], cast(string) r[0].subagent_allowed[0..<r[0].nsubagent_allowed]);
+    }
+    if r[0].nsubagent_disallowed > 0 {
+      if eff_cfg[0].ndisallowed > 0 {
+        eff_cfg[0].ndisallowed = fww_cat(eff_cfg[0].disallowed_tools[..], eff_cfg[0].ndisallowed, ",");
+      }
+      eff_cfg[0].ndisallowed = fww_cat(eff_cfg[0].disallowed_tools[..], eff_cfg[0].ndisallowed, cast(string) r[0].subagent_disallowed[0..<r[0].nsubagent_disallowed]);
+    }
+  }
+
+  if !no_tools { r[0].last_packs_mask = packs_mask; }
+  r[0].nlast_sent_effort = fww_keep(r[0].last_sent_effort[..], eff);
+  r[0].last_sent_thinking_mode = eff_cfg[0].thinking_mode;
+  r[0].last_sent_local_max_tokens = eff_cfg[0].local_max_tokens;
+  r[0].last_sent_has_snapshot = true;
+
+  out_eff_n[0] = fww_keep(out_eff, eff);
+  out_packs_mask[0] = packs_mask;
+}

@@ -1,0 +1,2188 @@
+// OpenAgents Live Agent Worker — Zero-Heap Conversation Slab, Multi-Layer Compaction,
+// Structural History Sanitizer, System Prompt & Workspace Loader, Queue/Steer & Headless CLI.
+// Loaded by runtime/agent/runtime/oa-worker.coax (#14327).
+
+fww_slab_put :: (h: [] FwHist, s: string, out_at: [] int) -> int {
+  if s.count == 0 { out_at[0] = 0; return 0; }
+  avail := h[0].slab.count - h[0].nslab;
+  if avail <= 0 { out_at[0] = 0; return 0; }
+  n := ifx s.count < avail then s.count else avail;
+  while n > 0 && n < s.count && (s[n] & 0xC0) == 0x80 { n -= 1; }
+  at := h[0].nslab;
+  for i: 0..<n { h[0].slab[at + i] = s[i]; }
+  h[0].nslab += n;
+  out_at[0] = at;
+  return n;
+}
+
+fww_slab_str :: (h: [] FwHist, at: int, n: int) -> string {
+  if n <= 0 || at < 0 || at + n > h[0].slab.count { return ""; }
+  return cast(string) h[0].slab[at..<at + n];
+}
+
+fww_hist_clear :: (h: [] FwHist) {
+  h[0].nmsgs = 0;
+  h[0].nslab = 0;
+  h[0].last_in_tok = 0;
+  h[0].last_in_bytes = 0;
+  h[0].total_in = 0;
+  h[0].total_out = 0;
+  h[0].total_cached = 0;
+  h[0].total_cost_micros = 0;
+  h[0].compact_count = 0;
+  h[0].obs_mask_epoch = 0;
+  h[0].last_cached_tok = 0;
+}
+
+fww_hist_clear_traces :: (h: [] FwHist) {
+  h[0].ntrace_files = 0;
+  h[0].ntrace_skills = 0;
+  h[0].ntrace_cmds = 0;
+  h[0].trace_seq = 0;
+  h[0].trace_edit_epoch = 0;
+  h[0].last_restore_files = 0;
+  h[0].last_restore_skills = 0;
+  h[0].last_restore_bytes = 0;
+}
+
+// Fast FNV-1a hash of a byte slice (used by MemTrace state-consistent trace validation).
+fww_trace_hash_bytes :: (s: string) -> int {
+  hv := 2166136261;
+  for i: 0..<s.count {
+    hv = ((hv ^ cast(int) s[i]) * 16777619) & 0x7FFFFFFF;
+  }
+  return hv;
+}
+
+// Hash a live workspace file on disk (up to 65536 bytes). Sets out_exists[0] = true iff readable.
+fww_trace_hash_file :: (cwd: string, path: string, out_exists: [] bool) -> int {
+  out_exists[0] = false;
+  if path.count == 0 { return 0; }
+  pb: [FS_PATH_MAX] u8;
+  full := ifx path[0] == '/' then path else (ifx cwd.count > 0 then fs_join(cwd, path, pb[..]) else path);
+  if !fs_exists(full) { return 0; }
+  rb: [65536] u8;
+  n := fs_read(full, rb[..]);
+  if n < 0 { return 0; }
+  out_exists[0] = true;
+  return fww_trace_hash_bytes(cast(string) rb[0..<n]);
+}
+
+// Composite hash over all currently tracked workspace files on disk.
+fww_trace_live_repo_hash :: (h: [] FwHist) -> int {
+  cwd := cast(string) h[0].trace_cwd[0..<h[0].ntrace_cwd];
+  acc := 1469598103 & 0x7FFFFFFF;
+  ex := [1] bool.[false];
+  for i: 0..<h[0].ntrace_files {
+    fp := cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath];
+    fh := fww_trace_hash_file(cwd, fp, ex[..]);
+    acc = ((acc ^ (ifx ex[0] then fh else 0x5A5A5A5A)) * 16777619) & 0x7FFFFFFF;
+  }
+  return acc;
+}
+
+// Record a recently invoked skill/rule snippet path for post-compact restoration (#14176).
+fww_trace_record_skill :: (h: [] FwHist, name: string, path: string) {
+  if path.count == 0 { return; }
+  h[0].trace_seq += 1;
+  for i: 0..<h[0].ntrace_skills {
+    if cast(string) h[0].trace_skills[i].path[0..<h[0].trace_skills[i].npath] == path {
+      if name.count > 0 { h[0].trace_skills[i].nname = fww_keep(h[0].trace_skills[i].name[..], name); }
+      h[0].trace_skills[i].seq = h[0].trace_seq;
+      return;
+    }
+  }
+  idx := h[0].ntrace_skills;
+  if idx >= FWW_TRACE_MAX_SKILLS {
+    idx = FWW_TRACE_MAX_SKILLS - 1;
+    for k: 0..<FWW_TRACE_MAX_SKILLS - 1 { h[0].trace_skills[k] = h[0].trace_skills[k + 1]; }
+  } else {
+    h[0].ntrace_skills += 1;
+  }
+  h[0].trace_skills[idx] = FwTraceSkill.{seq = h[0].trace_seq};
+  h[0].trace_skills[idx].nname = fww_keep(h[0].trace_skills[idx].name[..], ifx name.count > 0 then name else fs_base(path));
+  h[0].trace_skills[idx].npath = fww_keep(h[0].trace_skills[idx].path[..], path);
+}
+
+// Record a file observation (Read) or mutation (Edit/Write) with its live on-disk hash.
+fww_trace_record_file :: (h: [] FwHist, cwd: string, path: string, edited: bool) {
+  if path.count == 0 { return; }
+  if cwd.count > 0 { h[0].ntrace_cwd = fww_keep(h[0].trace_cwd[..], cwd); }
+  if oac_is_skill_or_rule_path(path) {
+    fww_trace_record_skill(h, fs_base(path), path);
+  }
+  h[0].trace_seq += 1;
+  if edited { h[0].trace_edit_epoch += 1; }
+  ex := [1] bool.[false];
+  dh := ifx cwd.count > 0 then fww_trace_hash_file(cwd, path, ex[..]) else 0;
+  for i: 0..<h[0].ntrace_files {
+    if cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath] == path {
+      h[0].trace_files[i].disk_hash = dh;
+      h[0].trace_files[i].exists_then = ex[0];
+      if edited {
+        h[0].trace_files[i].edited = true;
+        h[0].trace_files[i].edit_count += 1;
+        h[0].trace_files[i].edit_seq = h[0].trace_seq;
+      }
+      h[0].trace_files[i].seq = h[0].trace_seq;
+      return;
+    }
+  }
+  idx := h[0].ntrace_files;
+  if idx >= FWW_TRACE_MAX_FILES {
+    // Evict oldest read-only file first so actively edited working-set files are never displaced.
+    evict := 0;
+    found_ro := false;
+    for k: 0..<FWW_TRACE_MAX_FILES {
+      if !h[0].trace_files[k].edited { evict = k; found_ro = true; break; }
+    }
+    _ = found_ro;
+    for k: evict..<FWW_TRACE_MAX_FILES - 1 { h[0].trace_files[k] = h[0].trace_files[k + 1]; }
+    idx = FWW_TRACE_MAX_FILES - 1;
+  } else {
+    h[0].ntrace_files += 1;
+  }
+  h[0].trace_files[idx] = FwTraceFile.{
+    disk_hash = dh,
+    exists_then = ex[0],
+    edited = edited,
+    edit_count = ifx edited then 1 else 0,
+    edit_seq = ifx edited then h[0].trace_seq else 0,
+    seq = h[0].trace_seq,
+  };
+  h[0].trace_files[idx].npath = fww_keep(h[0].trace_files[idx].path[..], path);
+}
+
+// Record a Bash command verdict bound to the current edit_epoch and live tracked-file hash.
+fww_trace_record_cmd :: (h: [] FwHist, cmd: string, exit_ok: bool) {
+  if cmd.count == 0 { return; }
+  h[0].trace_seq += 1;
+  rh := fww_trace_live_repo_hash(h);
+  // Upsert by command string so the latest run of the same command supersedes earlier runs.
+  for i: 0..<h[0].ntrace_cmds {
+    if cast(string) h[0].trace_cmds[i].cmd[0..<h[0].trace_cmds[i].ncmd] == cmd {
+      h[0].trace_cmds[i].exit_ok = exit_ok;
+      h[0].trace_cmds[i].seq = h[0].trace_seq;
+      h[0].trace_cmds[i].edit_epoch = h[0].trace_edit_epoch;
+      h[0].trace_cmds[i].repo_hash = rh;
+      return;
+    }
+  }
+  idx := h[0].ntrace_cmds;
+  if idx >= FWW_TRACE_MAX_CMDS {
+    idx = FWW_TRACE_MAX_CMDS - 1;
+    for k: 0..<FWW_TRACE_MAX_CMDS - 1 { h[0].trace_cmds[k] = h[0].trace_cmds[k + 1]; }
+  } else {
+    h[0].ntrace_cmds += 1;
+  }
+  h[0].trace_cmds[idx] = FwTraceCmd.{exit_ok = exit_ok, seq = h[0].trace_seq, edit_epoch = h[0].trace_edit_epoch, repo_hash = rh};
+  h[0].trace_cmds[idx].ncmd = fww_keep(h[0].trace_cmds[idx].cmd[..], cmd);
+}
+
+// Classifier for Compact-Bench recurring high-value exact tokens (paths, hex SHAs, KEY=VAL, UPPER_SNAKE, TICKET-123, numbers >=4 digits).
+fww_is_tok_char :: (c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+      || c == '_' || c == '-' || c == '/' || c == '.' || c == ':' || c == '=';
+}
+
+fww_is_high_value_tok :: (tok: string) -> bool {
+  if tok.count < 4 || tok.count > 72 { return false; }
+  has_digit := false;
+  has_upper := false;
+  has_lower := false;
+  has_slash := false;
+  has_dot := false;
+  has_under := false;
+  has_dash := false;
+  has_eq := false;
+  all_hex := true;
+  all_digits := true;
+  for i: 0..<tok.count {
+    c := tok[i];
+    if c >= '0' && c <= '9' { has_digit = true; } else { all_digits = false; }
+    if c >= 'A' && c <= 'Z' { has_upper = true; }
+    if c >= 'a' && c <= 'z' { has_lower = true; }
+    if c == '/' { has_slash = true; }
+    if c == '.' { has_dot = true; }
+    if c == '_' { has_under = true; }
+    if c == '-' { has_dash = true; }
+    if c == '=' { has_eq = true; }
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { all_hex = false; }
+  }
+  // Hex SHA >= 7 chars (must contain both hex letter and digit so plain words don't match)
+  if all_hex && tok.count >= 7 && has_digit && (has_lower || has_upper) { return true; }
+  // File path or dotted filename (e.g. config/rate_limits.json, ledger.py, RELEASE_NOTE.md)
+  if has_dot && (has_lower || has_upper) && tok[0] != '.' && tok[tok.count - 1] != '.' { return true; }
+  if has_slash && (has_lower || has_upper) && tok.count >= 5 { return true; }
+  // KEY=VALUE pairs (e.g. DIAG_TOKEN=DELTA-8841)
+  if has_eq && tok[0] != '=' && tok[tok.count - 1] != '=' { return true; }
+  // UPPER_SNAKE_CASE or TICKET-123 identifiers
+  if has_upper && !has_lower && (has_under || has_dash) && tok.count >= 5 { return true; }
+  if has_upper && has_digit && (has_dash || has_under) { return true; }
+  // Exact 4+ digit numeric constants/thresholds (e.g. 4250, 8841)
+  if all_digits && tok.count >= 4 { return true; }
+  return false;
+}
+
+fww_buf_has_tok :: (buf: [] u8, n: int, tok: string) -> bool {
+  if tok.count == 0 || n < tok.count { return false; }
+  lim := n - tok.count + 1;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<tok.count { if buf[i + j] != tok[j] { ok = false; break; } }
+    if ok { return true; }
+  }
+  return false;
+}
+
+fww_extract_anchors_from_text :: (src: string, dst: [] u8, at: int, lim: int, count_io: [] int) -> int {
+  n := at;
+  i := 0;
+  while i < src.count && n + 80 < lim && count_io[0] < 40 {
+    while i < src.count && !fww_is_tok_char(src[i]) { i += 1; }
+    s0 := i;
+    while i < src.count && fww_is_tok_char(src[i]) { i += 1; }
+    e0 := i;
+    while e0 > s0 && (src[e0 - 1] == '.' || src[e0 - 1] == ':' || src[e0 - 1] == '-' || src[e0 - 1] == '/') { e0 -= 1; }
+    while s0 < e0 && (src[s0] == '.' || src[s0] == ':' || src[s0] == '-') { s0 += 1; }
+    if e0 > s0 {
+      tok := cast(string) src[s0..<e0];
+      if fww_is_high_value_tok(tok) && !fww_buf_has_tok(dst, n, tok) {
+        if count_io[0] > 0 { n = fww_cat(dst, n, ", "); }
+        n = fww_cat(dst, n, tok);
+        count_io[0] += 1;
+      }
+    }
+  }
+  return n;
+}
+
+// Live MemTrace validator: re-hashes tracked files on disk (when trace_cwd is set) and flags stale files / superseded command verdicts.
+fww_emit_memtrace_report :: (h: [] FwHist, dst: [] u8, at: int, lim: int) -> int {
+  if h[0].ntrace_files == 0 && h[0].ntrace_cmds == 0 { return at; }
+  n := at;
+  cwd := cast(string) h[0].trace_cwd[0..<h[0].ntrace_cwd];
+  check_disk := cwd.count > 0;
+  any_drift := false;
+  ex := [1] bool.[false];
+  n = fww_cat(dst, n, "[MemTrace Live State-Consistency Report — validated against current workspace]\n");
+  for i: 0..<h[0].ntrace_files {
+    if n + 140 >= lim { break; }
+    tf := h[0].trace_files[i];
+    fp := cast(string) tf.path[0..<tf.npath];
+    drifted := false;
+    if check_disk {
+      cur_h := fww_trace_hash_file(cwd, fp, ex[..]);
+      drifted = (ex[0] != tf.exists_then) || (ex[0] && cur_h != tf.disk_hash);
+    }
+    if drifted {
+      any_drift = true;
+      n = fww_cat(dst, n, "- FILE STALE / MODIFIED ON DISK (MUST RE-READ before trusting old values): ");
+      n = fww_cat(dst, n, fp);
+      n = fww_cat(dst, n, "\n");
+    } else if tf.edited {
+      n = fww_cat(dst, n, "- FILE EDITED & ALIGNED ON DISK (DONE — do not redo): ");
+      n = fww_cat(dst, n, fp);
+      n = fww_cat(dst, n, "\n");
+    } else {
+      n = fww_cat(dst, n, "- FILE ALIGNED (unchanged since read): ");
+      n = fww_cat(dst, n, fp);
+      n = fww_cat(dst, n, "\n");
+    }
+  }
+  live_repo_h := ifx check_disk then fww_trace_live_repo_hash(h) else 0;
+  for i: 0..<h[0].ntrace_cmds {
+    if n + 160 >= lim { break; }
+    tc := h[0].trace_cmds[i];
+    cs := cast(string) tc.cmd[0..<tc.ncmd];
+    superseded := (tc.edit_epoch != h[0].trace_edit_epoch) || (check_disk && tc.repo_hash != live_repo_h) || any_drift;
+    if superseded {
+      n = fww_cat(dst, n, "- CMD SUPERSEDED / INVALIDATED (workspace changed after run — MUST RE-RUN before claiming pass): `");
+      n = fww_cat(dst, n, cs);
+      n = fww_cat(dst, n, "` (prior exit=");
+      n = fww_cat(dst, n, ifx tc.exit_ok then "OK" else "ERR");
+      n = fww_cat(dst, n, ")\n");
+    } else {
+      n = fww_cat(dst, n, "- CMD VALID (workspace unchanged, exit=");
+      n = fww_cat(dst, n, ifx tc.exit_ok then "OK" else "ERR");
+      n = fww_cat(dst, n, "): `");
+      n = fww_cat(dst, n, cs);
+      n = fww_cat(dst, n, "`\n");
+    }
+  }
+  return n;
+}
+
+fww_hist_push_user :: (h: [] FwHist, text: string) {
+  if h[0].nmsgs >= FWW_MAX_MSGS { return; }
+  m := h[0].nmsgs;
+  h[0].msgs[m] = FwMsg.{role = FWW_MROLE_USER};
+  at := [1] int.[0];
+  n := fww_slab_put(h, text, at[..]);
+  h[0].msgs[m].blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = at[0], text_n = n};
+  h[0].msgs[m].nblocks = 1;
+  h[0].nmsgs += 1;
+}
+
+// Parses a mcworker-wire attachments JSON array ([{"name":...,"mime_type":...,"data":...}])
+// and appends validated multimodal image blocks onto user message msg_idx with zero large stack buffers.
+fww_hist_push_user_attachments :: (h: [] FwHist, msg_idx: int, attachments_json: string) -> int {
+  if msg_idx < 0 || msg_idx >= h[0].nmsgs || attachments_json.count < 2 { return 0; }
+  if h[0].msgs[msg_idx].role != FWW_MROLE_USER { return 0; }
+  nodes: [128] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], attachments_json, nodes[..]) || jv_kind(d[0], 0) != JV_ARRAY { return 0; }
+  v := d[0];
+  total := jv_len(v, 0);
+  if total <= 0 { return 0; }
+  if total > 4 { total = 4; }
+  added := 0;
+  for i: 0..<total {
+    if h[0].msgs[msg_idx].nblocks >= FWW_MAX_BLOCKS { break; }
+    elem := jv_at(v, 0, i);
+    if elem < 0 || jv_kind(v, elem) != JV_OBJECT { continue; }
+    mb: [64] u8;
+    mime := fww_jv_str_safe(v, elem, "mime_type", mb[..]);
+    if mime.count == 0 { mime = fww_jv_str_safe(v, elem, "mimeType", mb[..]); }
+    if mime == "image/jpg" { mime = "image/jpeg"; }
+    if !fww_is_web_image_mime(mime) { continue; }
+    dnode := jv_get(v, elem, "data");
+    if dnode < 0 || jv_kind(v, dnode) != JV_STRING { continue; }
+    b64 := jv_raw(v, dnode);
+    if b64.count >= 2 && b64[0] == '"' && b64[b64.count - 1] == '"' {
+      b64 = cast(string) b64[1..<b64.count - 1];
+    }
+    if b64.count == 0 { continue; }
+    if b64.count > 5 && b64[0] == 'd' && b64[1] == 'a' && b64[2] == 't' && b64[3] == 'a' && b64[4] == ':' {
+      comma := -1;
+      for ci: 5..<b64.count { if b64[ci] == ',' { comma = ci; break; } }
+      if comma >= 0 && comma + 1 < b64.count { b64 = cast(string) b64[comma + 1..<b64.count]; }
+    }
+    if b64.count <= 0 || b64.count > FWW_IMG_B64_MAX { continue; }
+    if h[0].nslab + b64.count + mime.count + 1024 >= FWW_SLAB { break; }
+    nb: [128] u8;
+    nm := fww_jv_str_safe(v, elem, "name", nb[..]);
+    a0 := [1] int.[0];
+    blk := FwBlock.{kind = FWW_MB_IMAGE};
+    if nm.count > 0 {
+      blk.name_n = fww_slab_put(h, nm, a0[..]);
+      blk.name_at = a0[0];
+    }
+    blk.img_mime_n = fww_slab_put(h, mime, a0[..]);
+    blk.img_mime_at = a0[0];
+    blk.img_n = fww_slab_put(h, b64, a0[..]);
+    blk.img_at = a0[0];
+    if blk.img_n == b64.count && blk.img_mime_n == mime.count {
+      bidx := h[0].msgs[msg_idx].nblocks;
+      h[0].msgs[msg_idx].blocks[bidx] = blk;
+      h[0].msgs[msg_idx].nblocks = bidx + 1;
+      added += 1;
+    }
+  }
+  return added;
+}
+
+fww_hist_push_assistant_text :: (h: [] FwHist, text: string) {
+  if h[0].nmsgs >= FWW_MAX_MSGS { return; }
+  m := h[0].nmsgs;
+  h[0].msgs[m] = FwMsg.{role = FWW_MROLE_ASSISTANT};
+  at := [1] int.[0];
+  n := fww_slab_put(h, text, at[..]);
+  h[0].msgs[m].blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = at[0], text_n = n};
+  h[0].msgs[m].nblocks = 1;
+  h[0].nmsgs += 1;
+}
+
+// UTF-8 safe prefix length <= max_b.
+fww_utf8_cut :: (s: string, max_b: int) -> int {
+  if max_b <= 0 { return 0; }
+  n := ifx s.count < max_b then s.count else max_b;
+  while n > 0 && n < s.count && (s[n] & 0xC0) == 0x80 { n -= 1; }
+  return n;
+}
+
+// UTF-8 safe suffix start >= s.count - max_b.
+fww_utf8_tail_start :: (s: string, max_b: int) -> int {
+  if max_b <= 0 || max_b >= s.count { return ifx max_b <= 0 then s.count else 0; }
+  at := s.count - max_b;
+  while at < s.count && (s[at] & 0xC0) == 0x80 { at += 1; }
+  return at;
+}
+
+// Writes src into dst[at..], compacting middle with head+tail marker when src.count > max_b.
+fww_shrink_head_tail :: (dst: [] u8, at: int, src: string, max_b: int, tag: string) -> int {
+  if max_b <= 0 || src.count <= max_b { return fww_cat(dst, at, src); }
+  if max_b < 160 {
+    k := fww_utf8_cut(src, max_b);
+    return fww_cat(dst, at, cast(string) src[0..<k]);
+  }
+  budget := max_b - 96;
+  head_b := (budget * 7) / 10;
+  tail_b := budget - head_b;
+  hc := fww_utf8_cut(src, head_b);
+  ts := fww_utf8_tail_start(src, tail_b);
+  if ts <= hc { return fww_cat(dst, at, src); }
+  omitted := ts - hc;
+  n := fww_cat(dst, at, cast(string) src[0..<hc]);
+  n = fww_cat(dst, n, "\n... [");
+  n = fww_cat(dst, n, tag);
+  n = fww_cat(dst, n, " ");
+  n = fww_put_int(dst, n, omitted);
+  n = fww_cat(dst, n, " bytes] ...\n");
+  n = fww_cat(dst, n, cast(string) src[ts..<src.count]);
+  return n;
+}
+
+// Case-insensitive ASCII substring search.
+fww_contains_ci :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if needle.count > hay.count { return false; }
+  lim := hay.count - needle.count + 1;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<needle.count {
+      a := hay[i + j]; b := needle[j];
+      if a >= 'A' && a <= 'Z' { a += 32; }
+      if b >= 'A' && b <= 'Z' { b += 32; }
+      if a != b { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+// Detects context-length / prompt-too-long errors across Psionic, OpenAI, Vertex/Gemini, and OpenRouter.
+fww_is_context_overflow_err :: (msg: string) -> bool {
+  if msg.count == 0 { return false; }
+  return fww_contains_ci(msg, "context length")
+      || fww_contains_ci(msg, "context_length_exceeded")
+      || fww_contains_ci(msg, "too long")
+      || fww_contains_ci(msg, "maximum context")
+      || fww_contains_ci(msg, "token limit")
+      || fww_contains_ci(msg, "exceeds the maximum")
+      || fww_contains_ci(msg, "exceeded the context");
+}
+
+// Detects expired/invalid OAuth or Bearer authentication errors across HTTP status and SSE error bodies.
+fww_is_auth_err :: (status: int, msg: string) -> bool {
+  if status == 401 { return true; }
+  if msg.count == 0 { return false; }
+  return fww_contains_ci(msg, "invalid authentication credentials")
+      || fww_contains_ci(msg, "unauthenticated")
+      || fww_contains_ci(msg, "expected oauth 2 access token")
+      || fww_contains_ci(msg, "token has expired")
+      || fww_contains_ci(msg, "expired token")
+      || fww_contains_ci(msg, "invalid_grant");
+}
+
+// Detects transient mid-stream SSE errors (e.g. Gemini HTTP 200 stream ending with 503/UNAVAILABLE
+// "high demand" or 429 rate-limit JSON) so Ch 05 exponential backoff retries instead of hard-failing.
+fww_is_transient_sse_err :: (msg: string) -> bool {
+  if msg.count == 0 { return false; }
+  return fww_contains_ci(msg, "high demand")
+      || fww_contains_ci(msg, "overloaded")
+      || fww_contains_ci(msg, "unavailable")
+      || fww_contains_ci(msg, "temporarily")
+      || fww_contains_ci(msg, "try again")
+      || fww_contains_ci(msg, "rate limit")
+      || fww_contains_ci(msg, "resource exhausted")
+      || fww_contains_ci(msg, "resource_exhausted")
+      || fww_contains_ci(msg, "internal error")
+      || fww_contains_ci(msg, "deadline exceeded");
+}
+
+// Extracts N from "...context length is N..." when reported by server (0 if absent).
+fww_parse_ctx_limit_from_err :: (msg: string) -> int {
+  key := "context length is ";
+  if msg.count <= key.count { return 0; }
+  lim := msg.count - key.count;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<key.count {
+      a := msg[i + j];
+      if a >= 'A' && a <= 'Z' { a += 32; }
+      if a != key[j] { ok = false; break; }
+    }
+    if !ok { continue; }
+    p := i + key.count;
+    v := 0; digits := 0;
+    while p < msg.count && msg[p] >= '0' && msg[p] <= '9' && digits < 8 {
+      v = v * 10 + cast(int) (msg[p] - '0');
+      p += 1; digits += 1;
+    }
+    if digits > 0 { return v; }
+  }
+  return 0;
+}
+
+// Estimates serialized prompt bytes matching what fww_build_openai_body / fww_build_gemini_body actually send.
+fww_estimate_prompt_bytes :: (h: [] FwHist, sys_n: int, is_local: bool, no_tools: bool) -> int {
+  total := sys_n + (ifx no_tools then 256 else 5600);
+  for i: 0..<h[0].nmsgs {
+    msg := h[0].msgs[i];
+    total += 96;
+    for b: 0..<msg.nblocks {
+      bk := msg.blocks[b];
+      if bk.kind == FWW_MB_THINK {
+        if !is_local || i + 2 < h[0].nmsgs { continue; }
+      }
+      total += bk.id_n + bk.name_n + bk.text_n + 48;
+      if !is_local {
+        total += bk.sig_n;
+        if bk.img_n > 0 { total += bk.img_mime_n + bk.img_n + 128; }
+      }
+    }
+  }
+  return total;
+}
+
+// Conservative token estimate (~3 B/tok for text/code, ~1600 tok per attached image), calibrated upward against server-reported prompt_tokens.
+fww_estimate_prompt_tokens :: (h: [] FwHist, sys_n: int, is_local: bool, no_tools: bool) -> int {
+  text_bytes := sys_n + (ifx no_tools then 256 else 5600);
+  img_tokens := 0;
+  for i: 0..<h[0].nmsgs {
+    msg := h[0].msgs[i];
+    text_bytes += 96;
+    for b: 0..<msg.nblocks {
+      bk := msg.blocks[b];
+      if bk.kind == FWW_MB_THINK {
+        if !is_local || i + 2 < h[0].nmsgs { continue; }
+      }
+      text_bytes += bk.id_n + bk.name_n + bk.text_n + 48;
+      if !is_local {
+        text_bytes += bk.sig_n;
+        if bk.img_n > 0 { img_tokens += 1600; }
+      }
+    }
+  }
+  est := (text_bytes + 2) / 3 + img_tokens;
+  if h[0].last_in_tok > 0 {
+    bytes := fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools);
+    delta := bytes - h[0].last_in_bytes;
+    cal := h[0].last_in_tok + (ifx delta > 0 then (delta + 2) / 3 else delta / 4);
+    if cal > est { est = cal; }
+  }
+  return est;
+}
+
+fww_strip_after_marker :: (s: string, marker: string) -> string {
+  if marker.count == 0 || s.count < marker.count { return s; }
+  lim := s.count - marker.count + 1;
+  for p: 0..<lim {
+    ok := true;
+    for j: 0..<marker.count { if s[p + j] != marker[j] { ok = false; break; } }
+    if ok { return cast(string) s[0..<p]; }
+  }
+  return s;
+}
+
+// Finds active user request text inside msgs[0..<limit], unwrapping any prior compaction header so the goal is never lost.
+fww_find_active_user_goal :: (h: [] FwHist, limit: int) -> string {
+  marker := "Current user request:\n";
+  recall_hdr := "\n\n# Relevant Project Knowledge & Predecessor Handoffs";
+  i := limit - 1;
+  while i >= 0 {
+    if h[0].msgs[i].role == FWW_MROLE_USER && h[0].msgs[i].nblocks > 0 {
+      txt := fww_slab_str(h, h[0].msgs[i].blocks[0].text_at, h[0].msgs[i].blocks[0].text_n);
+      if txt.count > 0 {
+        if !flawed_aw_starts(txt, "[Compacted earlier") { return fww_strip_after_marker(txt, recall_hdr); }
+        if txt.count > marker.count {
+          mlim := txt.count - marker.count;
+          for p: 0..<mlim {
+            ok := true;
+            for j: 0..<marker.count { if txt[p + j] != marker[j] { ok = false; break; } }
+            if ok { return fww_strip_after_marker(cast(string) txt[p + marker.count..<txt.count], recall_hdr); }
+          }
+        }
+        return fww_strip_after_marker(txt, recall_hdr);
+      }
+    }
+    i -= 1;
+  }
+  return "";
+}
+
+// Adapter from FwHist traces -> Working-Set Context Compiler (#14176, openagents/core/compaction.coax #authority).
+fww_append_post_compact_working_set :: (h: [] FwHist, dst: [] u8, at: int, max_bytes: int, git_override: string) -> int {
+  h[0].last_restore_files = 0;
+  h[0].last_restore_skills = 0;
+  h[0].last_restore_bytes = 0;
+  if !h[0].post_compact_restore || h[0].ntrace_cwd <= 0 || max_bytes < 256 { return at; }
+  cwd := cast(string) h[0].trace_cwd[0..<h[0].ntrace_cwd];
+
+  fviews: [FWW_TRACE_MAX_FILES] OacTraceFileView;
+  nf := h[0].ntrace_files;
+  for i: 0..<nf {
+    fviews[i] = OacTraceFileView.{
+      path = cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath],
+      edited = h[0].trace_files[i].edited,
+      edit_count = h[0].trace_files[i].edit_count,
+      seq = ifx h[0].trace_files[i].edit_seq > 0 then h[0].trace_files[i].edit_seq else h[0].trace_files[i].seq,
+    };
+  }
+  sviews: [FWW_TRACE_MAX_SKILLS] OacTraceSkillView;
+  ns := h[0].ntrace_skills;
+  for i: 0..<ns {
+    sviews[i] = OacTraceSkillView.{
+      name = cast(string) h[0].trace_skills[i].name[0..<h[0].trace_skills[i].nname],
+      path = cast(string) h[0].trace_skills[i].path[0..<h[0].trace_skills[i].npath],
+      seq = h[0].trace_skills[i].seq,
+    };
+  }
+  stats: [1] OacRestoreStats;
+  out_n := oac_emit_post_compact_working_set(
+    cwd, h[0].restore_ctx_win,
+    fviews[0..<nf], sviews[0..<ns],
+    git_override, dst, at, max_bytes, stats[..]
+  );
+  h[0].last_restore_files = stats[0].restored_files;
+  h[0].last_restore_skills = stats[0].restored_skills;
+  h[0].last_restore_bytes = stats[0].bytes_written;
+  return out_n;
+}
+
+// Unified multi-layer compaction engine (microcompact old tool results, intra-turn full compaction, & emergency trim).
+//   drop_to_tail: 0 = microcompact/trim in-place without dropping messages; >0 = keep at most drop_to_tail tail msgs; -1 = collapse ALL msgs into 1 summary USER msg.
+//   keep_recent_tools: number of newest TOOL_RESULTS messages exempt from old_tool_cap.
+//   old_tool_cap: max bytes for older TOOL_RES blocks (0 = no cap).
+//   recent_block_cap: max bytes for kept TOOL_RES / TEXT blocks (0 = no cap).
+//   max_sum_bytes: max bytes for compacted summary header (0 = default 10240).
+fww_hist_compact_ex :: (h: [] FwHist, drop_to_tail: int, keep_recent_tools: int, old_tool_cap: int, recent_block_cap: int, max_sum_bytes: int, tmp_buf: [] u8) -> bool {
+  if h[0].nmsgs <= 0 { return false; }
+  old_nslab := h[0].nslab;
+  old_nmsgs := h[0].nmsgs;
+
+  keep_from := 0;
+  if drop_to_tail < 0 {
+    keep_from = h[0].nmsgs;
+  } else if drop_to_tail > 0 {
+    if h[0].nmsgs <= drop_to_tail { return false; }
+    keep_from = h[0].nmsgs - drop_to_tail;
+    // Never leave an orphaned TOOL_RESULTS message at index 0 of kept tail: step back to include its ASSISTANT tool_use!
+    if keep_from > 0 && keep_from < h[0].nmsgs && h[0].msgs[keep_from].role == FWW_MROLE_TOOL_RESULTS {
+      keep_from -= 1;
+    }
+    if keep_from <= 0 { return false; }
+  }
+
+  sum_cap := ifx max_sum_bytes > 0 then max_sum_bytes else 10240;
+  if sum_cap > tmp_buf.count / 3 { sum_cap = tmp_buf.count / 3; }
+  sum_n := 0;
+
+  if keep_from > 0 {
+    goal := fww_find_active_user_goal(h, keep_from);
+    goal_cap := ifx sum_cap >= 4096 then 2400 else sum_cap / 2;
+    body_lim := sum_cap - (ifx goal.count > 0 then (ifx goal.count < goal_cap then goal.count else goal_cap) + 64 else 0);
+    if body_lim < 512 { body_lim = 512; }
+
+    sum_n = fww_cat(tmp_buf, 0, "[Compacted earlier conversation context — ");
+    sum_n = fww_put_int(tmp_buf, sum_n, keep_from);
+    sum_n = fww_cat(tmp_buf, sum_n, " earlier messages summarized]\n");
+
+    use_preserve := h[0].exp_compact_preserve || h[0].exp_memtrace;
+    if use_preserve {
+      // Structured State & Exact Recurring-Detail Anchors (Compact-Bench 2610.31710)
+      anc_b: [2048] u8;
+      anc_n := 0;
+      anc_cnt := [1] int.[0];
+      for i: 0..<keep_from {
+        msg := h[0].msgs[i];
+        for b: 0..<msg.nblocks {
+          bk := msg.blocks[b];
+          if (bk.kind == FWW_MB_TEXT || bk.kind == FWW_MB_TOOL_RES || bk.kind == FWW_MB_TOOL_USE) && bk.text_n > 0 {
+            txt := fww_slab_str(h, bk.text_at, bk.text_n);
+            if msg.role == FWW_MROLE_USER { txt = fww_unwrap_slash_cmd(txt); }
+            anc_n = fww_extract_anchors_from_text(txt, anc_b[..], anc_n, 1800, anc_cnt[..]);
+          }
+        }
+      }
+      if anc_n > 0 && sum_n + anc_n + 64 < body_lim {
+        sum_n = fww_cat(tmp_buf, sum_n, "[Preserved Exact Identifiers & Paths]: ");
+        sum_n = fww_cat(tmp_buf, sum_n, cast(string) anc_b[0..<anc_n]);
+        sum_n = fww_cat(tmp_buf, sum_n, "\n");
+      }
+      // Explicit Completed-Edits list to prevent State-Time Disorder
+      wrote_hdr := false;
+      for i: 0..<h[0].ntrace_files {
+        if h[0].trace_files[i].edited && sum_n + 120 < body_lim {
+          if !wrote_hdr {
+            sum_n = fww_cat(tmp_buf, sum_n, "[Completed Edits (DONE — do not redo)]: ");
+            wrote_hdr = true;
+          } else {
+            sum_n = fww_cat(tmp_buf, sum_n, ", ");
+          }
+          sum_n = fww_cat(tmp_buf, sum_n, cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath]);
+        }
+      }
+      if wrote_hdr { sum_n = fww_cat(tmp_buf, sum_n, "\n"); }
+    }
+    if h[0].exp_memtrace && sum_n + 256 < body_lim {
+      sum_n = fww_emit_memtrace_report(h, tmp_buf, sum_n, body_lim);
+    }
+
+    user_cap := ifx use_preserve then 640 else 220;
+    asst_cap := ifx use_preserve then 360 else 220;
+    arg_cap  := ifx use_preserve then 140 else 96;
+    res_cap  := ifx use_preserve then 360 else 140;
+    for i: 0..<keep_from {
+      if sum_n + 160 >= body_lim { break; }
+      msg := h[0].msgs[i];
+      if msg.role == FWW_MROLE_USER {
+        sum_n = fww_cat(tmp_buf, sum_n, "User: ");
+        for b: 0..<msg.nblocks {
+          bk := msg.blocks[b];
+          if bk.kind == FWW_MB_TEXT && bk.text_n > 0 {
+            txt := fww_slab_str(h, bk.text_at, bk.text_n);
+            txt = fww_strip_after_marker(txt, "\n# Restored Working Set (Post-Compaction)");
+            if use_preserve { txt = fww_unwrap_slash_cmd(txt); }
+            take := fww_utf8_cut(txt, user_cap);
+            sum_n = fww_cat(tmp_buf, sum_n, cast(string) txt[0..<take]);
+            break;
+          }
+        }
+        sum_n = fww_cat(tmp_buf, sum_n, "\n");
+      } else if msg.role == FWW_MROLE_ASSISTANT {
+        sum_n = fww_cat(tmp_buf, sum_n, "Assistant: ");
+        wrote := false;
+        for b: 0..<msg.nblocks {
+          if sum_n + 120 >= body_lim { break; }
+          bk := msg.blocks[b];
+          if bk.kind == FWW_MB_TEXT && bk.text_n > 0 {
+            txt := fww_slab_str(h, bk.text_at, bk.text_n);
+            take := fww_utf8_cut(txt, asst_cap);
+            sum_n = fww_cat(tmp_buf, sum_n, cast(string) txt[0..<take]);
+            sum_n = fww_cat(tmp_buf, sum_n, " ");
+            wrote = true;
+          } else if bk.kind == FWW_MB_TOOL_USE {
+            nm := fww_slab_str(h, bk.name_at, bk.name_n);
+            ag := fww_slab_str(h, bk.text_at, bk.text_n);
+            take := fww_utf8_cut(ag, arg_cap);
+            sum_n = fww_cat(tmp_buf, sum_n, "[");
+            sum_n = fww_cat(tmp_buf, sum_n, nm);
+            sum_n = fww_cat(tmp_buf, sum_n, "(");
+            sum_n = fww_cat(tmp_buf, sum_n, cast(string) ag[0..<take]);
+            sum_n = fww_cat(tmp_buf, sum_n, ")] ");
+            wrote = true;
+          }
+        }
+        if !wrote { sum_n = fww_cat(tmp_buf, sum_n, "(step)"); }
+        sum_n = fww_cat(tmp_buf, sum_n, "\n");
+      } else if msg.role == FWW_MROLE_TOOL_RESULTS {
+        for b: 0..<msg.nblocks {
+          if sum_n + 120 >= body_lim { break; }
+          bk := msg.blocks[b];
+          if bk.kind == FWW_MB_TOOL_RES {
+            nm := fww_slab_str(h, bk.name_at, bk.name_n);
+            res := fww_slab_str(h, bk.text_at, bk.text_n);
+            sum_n = fww_cat(tmp_buf, sum_n, "ToolResult(");
+            sum_n = fww_cat(tmp_buf, sum_n, ifx nm.count > 0 then nm else "tool");
+            if bk.is_error { sum_n = fww_cat(tmp_buf, sum_n, ",err"); }
+            sum_n = fww_cat(tmp_buf, sum_n, "): ");
+            if use_preserve && res.count > res_cap {
+              sum_n = fww_shrink_head_tail(tmp_buf, sum_n, res, res_cap, "mid");
+            } else {
+              take := fww_utf8_cut(res, res_cap);
+              sum_n = fww_cat(tmp_buf, sum_n, cast(string) res[0..<take]);
+            }
+            sum_n = fww_cat(tmp_buf, sum_n, "\n");
+          }
+        }
+      }
+    }
+    // Selective Post-Compact Working-Set Restoration (#14176, openagents/core/compaction.coax #authority):
+    // Placed BEFORE `Current user request:\n` so fww_find_active_user_goal stays clean across 4+ compactions
+    // and every compaction re-reads fresh on-disk contents without stacking stale snapshots.
+    goal_reserve := ifx goal.count > 0 then (ifx goal.count < goal_cap then goal.count else goal_cap) + 64 else 0;
+    if h[0].post_compact_restore && h[0].ntrace_cwd > 0 {
+      ws_tok := flawed_restore_budget_for_window(h[0].restore_ctx_win, false)
+              + flawed_restore_budget_for_window(h[0].restore_ctx_win, true);
+      ws_cap := ws_tok * 3;
+      if ws_cap > 180000 { ws_cap = 180000; }
+      if max_sum_bytes > 0 && max_sum_bytes <= 4096 && ws_cap > 4096 { ws_cap = 4096; }
+      max_hdr := tmp_buf.count / 2;
+      avail_ws := max_hdr - sum_n - goal_reserve;
+      if ws_cap > avail_ws { ws_cap = avail_ws; }
+      if ws_cap >= 256 {
+        sum_n = fww_append_post_compact_working_set(h, tmp_buf, sum_n, ws_cap, "");
+      }
+    }
+    if goal.count > 0 && sum_n + 64 < tmp_buf.count / 2 {
+      sum_n = fww_cat(tmp_buf, sum_n, "\nCurrent user request:\n");
+      rem := (tmp_buf.count / 2) - sum_n;
+      take := fww_utf8_cut(goal, ifx rem < goal_cap then rem else goal_cap);
+      sum_n = fww_cat(tmp_buf, sum_n, cast(string) goal[0..<take]);
+    }
+  }
+
+  // Copy kept messages into kept_msgs and identify the last keep_recent_tools TOOL_RESULTS messages.
+  kept_msgs: [FWW_MAX_MSGS] FwMsg;
+  nkept := h[0].nmsgs - keep_from;
+  for k: 0..<nkept { kept_msgs[k] = h[0].msgs[keep_from + k]; }
+
+  total_tr := 0;
+  for k: 0..<nkept { if kept_msgs[k].role == FWW_MROLE_TOOL_RESULTS { total_tr += 1; } }
+  recent_tr_from := total_tr - keep_recent_tools;
+
+  // Guard tmp_buf headroom so relocated blocks NEVER clip an id, tool name, thoughtSignature, or TOOL_USE JSON argument string.
+  avail_reloc := tmp_buf.count - sum_n - 4096;
+  if nkept > 0 && avail_reloc <= 0 { return false; }
+  eff_recent_cap := recent_block_cap;
+  if nkept > 0 && avail_reloc > 0 {
+    fixed_kept := 0;
+    shrink_kept := 0;
+    shrink_blks := 0;
+    tr_pre := 0;
+    for k: 0..<nkept {
+      is_old_pre := false;
+      if kept_msgs[k].role == FWW_MROLE_TOOL_RESULTS {
+        is_old_pre = tr_pre < recent_tr_from;
+        tr_pre += 1;
+      }
+      for b: 0..<kept_msgs[k].nblocks {
+        bk := kept_msgs[k].blocks[b];
+        fixed_kept += bk.id_n + bk.name_n + bk.sig_n;
+        if bk.kind == FWW_MB_TOOL_USE {
+          fixed_kept += bk.text_n;
+        } else {
+          shrink_kept += bk.text_n;
+          if bk.text_n > 0 { shrink_blks += 1; }
+          if (bk.kind == FWW_MB_TOOL_RES || bk.kind == FWW_MB_IMAGE) && bk.img_n > 0 && !(is_old_pre && old_tool_cap > 0) && eff_recent_cap == 0 {
+            fixed_kept += bk.img_mime_n + bk.img_n;
+          }
+        }
+      }
+    }
+    if fixed_kept > avail_reloc { return false; }
+    if fixed_kept + shrink_kept > avail_reloc {
+      if shrink_blks == 0 { return false; }
+      per_blk := (avail_reloc - fixed_kept) / shrink_blks;
+      if per_blk < 128 { return false; }
+      if eff_recent_cap == 0 || per_blk < eff_recent_cap { eff_recent_cap = per_blk; }
+    }
+  }
+
+  // Relocate kept slab bytes into tmp_buf[sum_n..], applying microcompact & recent block caps.
+  // Atomic overflow check: if ANY id, name, signature, or uncapped block does not fit in tmp_buf
+  // (or won't fit back into h[0].slab), abort without mutating h so the caller can escalate cleanly.
+  reloc_at := sum_n;
+  tr_seen := 0;
+  overflowed := false;
+  for k: 0..<nkept {
+    is_old_tr := false;
+    if kept_msgs[k].role == FWW_MROLE_TOOL_RESULTS {
+      is_old_tr = tr_seen < recent_tr_from;
+      tr_seen += 1;
+    }
+    for b: 0..<kept_msgs[k].nblocks {
+      bk := kept_msgs[k].blocks[b];
+      id_s := fww_slab_str(h, bk.id_at, bk.id_n);
+      if reloc_at + id_s.count > tmp_buf.count { overflowed = true; break; }
+      id_new := reloc_at; id_n := fww_cat(tmp_buf, reloc_at, id_s) - reloc_at; reloc_at += id_n;
+      if id_n != id_s.count { overflowed = true; break; }
+      nm_s := fww_slab_str(h, bk.name_at, bk.name_n);
+      if reloc_at + nm_s.count > tmp_buf.count { overflowed = true; break; }
+      nm_new := reloc_at; nm_n := fww_cat(tmp_buf, reloc_at, nm_s) - reloc_at; reloc_at += nm_n;
+      if nm_n != nm_s.count { overflowed = true; break; }
+      tx_s := fww_slab_str(h, bk.text_at, bk.text_n);
+      tx_new := reloc_at;
+      cap_b := 0;
+      drop_img := false;
+      if bk.kind == FWW_MB_TOOL_RES {
+        if is_old_tr && old_tool_cap > 0 { cap_b = old_tool_cap; drop_img = true; }
+        if eff_recent_cap > 0 && (cap_b == 0 || eff_recent_cap < cap_b) { cap_b = eff_recent_cap; drop_img = true; }
+      } else if bk.kind == FWW_MB_IMAGE {
+        if eff_recent_cap > 0 { drop_img = true; }
+      } else if bk.kind == FWW_MB_TEXT || bk.kind == FWW_MB_THINK {
+        if eff_recent_cap > 0 { cap_b = eff_recent_cap; }
+      }
+      if cap_b == 0 && reloc_at + tx_s.count > tmp_buf.count { overflowed = true; break; }
+      tx_end := ifx cap_b > 0 then fww_shrink_head_tail(tmp_buf, reloc_at, tx_s, cap_b, "compacted") else fww_cat(tmp_buf, reloc_at, tx_s);
+      tx_n := tx_end - reloc_at; reloc_at = tx_end;
+      if cap_b == 0 && tx_n != tx_s.count { overflowed = true; break; }
+      if cap_b > 0 && tx_s.count > 0 && reloc_at >= tmp_buf.count { overflowed = true; break; }
+      sg_s := fww_slab_str(h, bk.sig_at, bk.sig_n);
+      if reloc_at + sg_s.count > tmp_buf.count { overflowed = true; break; }
+      sg_new := reloc_at; sg_n := fww_cat(tmp_buf, reloc_at, sg_s) - reloc_at; reloc_at += sg_n;
+      if sg_n != sg_s.count { overflowed = true; break; }
+      im_new := 0; im_n := 0;
+      idb_new := 0; idb_n := 0;
+      if bk.img_n > 0 && !drop_img {
+        im_s := fww_slab_str(h, bk.img_mime_at, bk.img_mime_n);
+        idb_s := fww_slab_str(h, bk.img_at, bk.img_n);
+        if reloc_at + im_s.count + idb_s.count <= tmp_buf.count {
+          im_new = reloc_at; im_n = fww_cat(tmp_buf, reloc_at, im_s) - reloc_at; reloc_at += im_n;
+          idb_new = reloc_at; idb_n = fww_cat(tmp_buf, reloc_at, idb_s) - reloc_at; reloc_at += idb_n;
+        }
+      }
+      kept_msgs[k].blocks[b].id_at = id_new; kept_msgs[k].blocks[b].id_n = id_n;
+      kept_msgs[k].blocks[b].name_at = nm_new; kept_msgs[k].blocks[b].name_n = nm_n;
+      kept_msgs[k].blocks[b].text_at = tx_new; kept_msgs[k].blocks[b].text_n = tx_n;
+      kept_msgs[k].blocks[b].sig_at = sg_new; kept_msgs[k].blocks[b].sig_n = sg_n;
+      kept_msgs[k].blocks[b].img_mime_at = im_new; kept_msgs[k].blocks[b].img_mime_n = im_n;
+      kept_msgs[k].blocks[b].img_at = idb_new; kept_msgs[k].blocks[b].img_n = idb_n;
+    }
+    if overflowed { break; }
+  }
+  if overflowed || reloc_at + 4096 > h[0].slab.count { return false; }
+
+  // If microcompact-only made zero reduction, skip rewriting slab.
+  if keep_from == 0 && (reloc_at - sum_n) >= old_nslab { return false; }
+
+  saved_total_in := h[0].total_in;
+  saved_total_out := h[0].total_out;
+  saved_total_cached := h[0].total_cached;
+  saved_total_cost := h[0].total_cost_micros;
+  saved_compact_count := h[0].compact_count;
+  fww_hist_clear(h);
+  h[0].total_in = saved_total_in;
+  h[0].total_out = saved_total_out;
+  h[0].total_cached = saved_total_cached;
+  h[0].total_cost_micros = saved_total_cost;
+  h[0].compact_count = saved_compact_count;
+  if sum_n > 0 {
+    fww_hist_push_user(h, cast(string) tmp_buf[0..<sum_n]);
+    // Keep strict user/assistant role alternation for both OpenAI/Psionic and Gemini:
+    // only insert an Assistant ack when the next kept message is also USER (NOT when it's ASSISTANT tool_use!).
+    if nkept > 0 && kept_msgs[0].role == FWW_MROLE_USER {
+      fww_hist_push_assistant_text(h, "Understood. I have the compacted context and will continue seamlessly.");
+    }
+  }
+  for k: 0..<nkept {
+    if h[0].nmsgs >= FWW_MAX_MSGS { break; }
+    mi := h[0].nmsgs;
+    h[0].msgs[mi] = FwMsg.{role = kept_msgs[k].role};
+    for b: 0..<kept_msgs[k].nblocks {
+      bk := kept_msgs[k].blocks[b];
+      nb := FwBlock.{kind = bk.kind, is_error = bk.is_error};
+      a0 := [1] int.[0];
+      nb.id_n = fww_slab_put(h, cast(string) tmp_buf[bk.id_at..<bk.id_at + bk.id_n], a0[..]); nb.id_at = a0[0];
+      nb.name_n = fww_slab_put(h, cast(string) tmp_buf[bk.name_at..<bk.name_at + bk.name_n], a0[..]); nb.name_at = a0[0];
+      nb.text_n = fww_slab_put(h, cast(string) tmp_buf[bk.text_at..<bk.text_at + bk.text_n], a0[..]); nb.text_at = a0[0];
+      nb.sig_n = fww_slab_put(h, cast(string) tmp_buf[bk.sig_at..<bk.sig_at + bk.sig_n], a0[..]); nb.sig_at = a0[0];
+      if bk.img_n > 0 && bk.img_mime_n > 0 {
+        nb.img_mime_n = fww_slab_put(h, cast(string) tmp_buf[bk.img_mime_at..<bk.img_mime_at + bk.img_mime_n], a0[..]); nb.img_mime_at = a0[0];
+        nb.img_n = fww_slab_put(h, cast(string) tmp_buf[bk.img_at..<bk.img_at + bk.img_n], a0[..]); nb.img_at = a0[0];
+      }
+      h[0].msgs[mi].blocks[b] = nb;
+    }
+    h[0].msgs[mi].nblocks = kept_msgs[k].nblocks;
+    h[0].nmsgs += 1;
+  }
+  h[0].compact_count += 1;
+  return h[0].nmsgs < old_nmsgs || h[0].nslab < old_nslab || keep_from > 0;
+}
+
+// Standard compaction entry point (/compact slash command & normal auto-compact).
+fww_hist_compact :: (h: [] FwHist, tmp_buf: [] u8) -> bool {
+  if fww_hist_compact_ex(h, 4, 2, 512, 0, 10240, tmp_buf) { return true; }
+  if fww_hist_compact_ex(h, 2, 1, 512, 0, 8192, tmp_buf) { return true; }
+  if fww_hist_compact_ex(h, 0, 1, 512, 0, 0, tmp_buf) { return true; }
+  return fww_hist_compact_ex(h, -1, 0, 0, 0, 4096, tmp_buf);
+}
+
+// Progressive emergency compaction when approaching hard ceiling or recovering from HTTP 400 context overflow.
+fww_emergency_compact :: (h: [] FwHist, level: int, ctx_win: int, tmp_buf: [] u8) -> bool {
+  cwin := ifx ctx_win > 0 then ctx_win else 32768;
+  if ctx_win > 0 { h[0].restore_ctx_win = ctx_win; }
+  if level <= 1 {
+    return fww_hist_compact_ex(h, 2, 1, 256, 3072, 6144, tmp_buf)
+        || fww_hist_compact_ex(h, 0, 1, 256, 3072, 0, tmp_buf);
+  }
+  if level == 2 {
+    return fww_hist_compact_ex(h, 2, 1, 160, 1024, 3072, tmp_buf)
+        || fww_hist_compact_ex(h, 0, 0, 160, 1024, 0, tmp_buf);
+  }
+  // Level 3+: total collapse into a single concise USER message guaranteed to fit any context >= 2048 tokens.
+  cap := cwin / 2;
+  if cap > 4096 { cap = 4096; }
+  if cap < 1024 { cap = 1024; }
+  return fww_hist_compact_ex(h, -1, 0, 0, 0, cap, tmp_buf)
+      || fww_hist_compact_ex(h, 0, 0, 0, cap, 0, tmp_buf);
+}
+
+// Context Has a Price (arXiv:2611.22238 Eq. 2) closed-form break-even check for observation removal:
+// Removing B bytes before a suffix of S bytes with R remaining requests and cached-token price ratio c = cache_c_pct / 100
+// pays iff: R * c * B > (1 - c) * S.
+fww_obs_mask_break_even :: (removed_b: int, suffix_b: int, rem_turns: int, cache_c_pct: int) -> bool {
+  if removed_b <= 0 || rem_turns <= 0 { return false; }
+  c := cache_c_pct;
+  if c < 0 { c = 10; }
+  if c >= 100 { return true; } // No prefix-cache discount (c=1.0, e.g. local 32K): any removal saves compute/window.
+  if c == 0 { return false; }
+  // Scale down to KiB-ish units to prevent any overflow on large trajectories.
+  rb := (removed_b + 63) / 64;
+  sb := (suffix_b + 63) / 64;
+  return rem_turns * c * rb > (100 - c) * sb;
+}
+
+// Complexity Trap (arXiv:2508.21433) + Context Has a Price (arXiv:2611.22238) Break-Even Epoch Observation Masking:
+// Keeps user intent, assistant thoughts, tool-use arguments, and the most recent M tool-result turns intact,
+// while batch-masking older bulky TOOL_RES observations ONLY when the break-even inequality R*c*B > (1-c)*S holds.
+fww_obs_mask_epoch :: (h: [] FwHist, is_local: bool) -> bool {
+  keep_m := ifx is_local then 2 else 3;
+  epoch_thresh := ifx is_local then 4096 else 12288;
+  min_blk := 512;
+
+  // Count total TOOL_RESULTS messages so we know which ones sit outside the recent M window.
+  tot_tr := 0;
+  for i: 0..<h[0].nmsgs {
+    if h[0].msgs[i].role == FWW_MROLE_TOOL_RESULTS { tot_tr += 1; }
+  }
+  if tot_tr <= keep_m { return false; }
+  mask_limit := tot_tr - keep_m;
+
+  // Pass 1: measure accumulated unmasked older observation bytes (B) AND suffix bytes (S) after first mutation point.
+  seen_tr := 0;
+  unmasked_bytes := 0;
+  first_mut_msg := -1;
+  for i: 0..<h[0].nmsgs {
+    if h[0].msgs[i].role != FWW_MROLE_TOOL_RESULTS { continue; }
+    if seen_tr >= mask_limit { break; }
+    seen_tr += 1;
+    for b: 0..<h[0].msgs[i].nblocks {
+      bk := h[0].msgs[i].blocks[b];
+      if bk.kind == FWW_MB_TOOL_RES && bk.text_n > min_blk {
+        txt := fww_slab_str(h, bk.text_at, bk.text_n);
+        if !flawed_aw_starts(txt, "[Observation masked:") {
+          if first_mut_msg < 0 { first_mut_msg = i; }
+          unmasked_bytes += bk.text_n;
+        }
+      }
+    }
+  }
+  if unmasked_bytes < epoch_thresh || first_mut_msg < 0 { return false; }
+
+  // Measure suffix bytes S from first_mut_msg onward (tokens whose prefix cache entry will be rebuilt once).
+  suffix_bytes := 0;
+  for i: first_mut_msg..<h[0].nmsgs {
+    for b: 0..<h[0].msgs[i].nblocks {
+      bk := h[0].msgs[i].blocks[b];
+      suffix_bytes += bk.text_n + bk.name_n + 16;
+    }
+  }
+  if suffix_bytes > unmasked_bytes { suffix_bytes -= unmasked_bytes; } else { suffix_bytes = 0; }
+  c_pct := h[0].exp_obs_mask_c_pct;
+  if c_pct <= 0 { c_pct = ifx is_local then 100 else 10; }
+  // Conservative remaining-turns gate on cloud (c < 100): never bust a warm cloud prefix cache
+  // on short trajectories (< 8 tool-result turns) where remaining turns R cannot amortize (1-c)*S.
+  if c_pct < 100 && tot_tr < 8 { return false; }
+  est_r := ifx c_pct >= 100 then 16 else 6;
+  if !fww_obs_mask_break_even(unmasked_bytes, suffix_bytes, est_r, c_pct) { return false; }
+
+  // Pass 2: replace older bulky TOOL_RES blocks with compact anchor-preserving stubs.
+  masked_any := false;
+  seen_tr = 0;
+  stub: [768] u8;
+  anc_b: [384] u8;
+  for i: 0..<h[0].nmsgs {
+    if h[0].msgs[i].role != FWW_MROLE_TOOL_RESULTS { continue; }
+    if seen_tr >= mask_limit { break; }
+    seen_tr += 1;
+    for b: 0..<h[0].msgs[i].nblocks {
+      bk := h[0].msgs[i].blocks[b];
+      if bk.kind != FWW_MB_TOOL_RES || bk.text_n <= min_blk { continue; }
+      txt := fww_slab_str(h, bk.text_at, bk.text_n);
+      if flawed_aw_starts(txt, "[Observation masked:") { continue; }
+      nm := fww_slab_str(h, bk.name_at, bk.name_n);
+      anc_cnt := [1] int.[0];
+      anc_n := fww_extract_anchors_from_text(txt, anc_b[..], 0, 320, anc_cnt[..]);
+      sn := fww_cat(stub[..], 0, "[Observation masked: ");
+      sn = fww_cat(stub[..], sn, ifx nm.count > 0 then nm else "tool");
+      if bk.is_error { sn = fww_cat(stub[..], sn, ",err"); }
+      sn = fww_cat(stub[..], sn, ", ");
+      sn = fww_put_int(stub[..], sn, bk.text_n);
+      sn = fww_cat(stub[..], sn, " bytes omitted");
+      if anc_n > 0 {
+        sn = fww_cat(stub[..], sn, " | anchors: ");
+        sn = fww_cat(stub[..], sn, cast(string) anc_b[0..<anc_n]);
+      }
+      sn = fww_cat(stub[..], sn, "; re-run tool if full output needed]");
+      if h[0].nslab + sn + 64 < FWW_SLAB {
+        a0 := [1] int.[0];
+        new_n := fww_slab_put(h, cast(string) stub[0..<sn], a0[..]);
+        h[0].msgs[i].blocks[b].text_at = a0[0];
+        h[0].msgs[i].blocks[b].text_n = new_n;
+        masked_any = true;
+      }
+    }
+  }
+  if masked_any { h[0].obs_mask_epoch += 1; }
+  return masked_any;
+}
+
+// Pre-flight context budget guard: guarantees prompt fits inside ctx_win BEFORE sending HTTP request.
+fww_ensure_context_fits :: (h: [] FwHist, sys_n: int, ctx_win: int, is_local: bool, no_tools: bool, auto_compact: bool, tmp_buf: [] u8) -> bool {
+  eff_ctx := ctx_win;
+  if h[0].compact_window_override > 0 && h[0].compact_window_override < eff_ctx {
+    eff_ctx = h[0].compact_window_override;
+  }
+  h[0].restore_ctx_win = eff_ctx;
+  did := false;
+  if h[0].exp_obs_mask && fww_obs_mask_epoch(h, is_local) {
+    did = true;
+  }
+  auto_th := ifx is_local || eff_ctx < 40000
+             then (eff_ctx * 60) / 100
+             else flawed_auto_compact_threshold(flawed_effective_context_window(ctx_win, 32768, h[0].compact_window_override), 0);
+  hard_lim := ifx is_local || eff_ctx < 65536
+              then eff_ctx - (ifx eff_ctx >= 16384 then 3584 else eff_ctx / 4)
+              else eff_ctx - 49152;
+  if hard_lim < 1536 { hard_lim = 1536; }
+  if auto_th > hard_lim { auto_th = hard_lim; }
+
+  near_msgs := h[0].nmsgs >= FWW_MAX_MSGS - 6;
+  near_slab := h[0].nslab >= FWW_SLAB - 262144;
+  near_body := fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304;
+  est := fww_estimate_prompt_tokens(h, sys_n, is_local, no_tools);
+  need_auto := auto_compact && est >= auto_th;
+  need_hard := est >= hard_lim || near_msgs || near_slab || near_body;
+  if !need_auto && !need_hard { return did; }
+
+  // Layer 1: Microcompact old tool results in-place (only when not already at message-slot limit).
+  if !near_msgs && fww_hist_compact_ex(h, 0, 2, 512, 0, 0, tmp_buf) {
+    did = true;
+    est = fww_estimate_prompt_tokens(h, sys_n, is_local, no_tools);
+    near_slab = h[0].nslab >= FWW_SLAB - 262144;
+    near_body = fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304;
+    if est < auto_th && !near_slab && !near_body { return true; }
+  }
+  // Layer 2: Intra-turn full compaction keeping last 4 messages.
+  max_sum := ifx is_local then (ctx_win * 3) / 10 else 16384;
+  if max_sum > 10240 { max_sum = 10240; }
+  if fww_hist_compact_ex(h, 4, 2, 512, 0, max_sum, tmp_buf) {
+    did = true;
+    est = fww_estimate_prompt_tokens(h, sys_n, is_local, no_tools);
+    near_slab = h[0].nslab >= FWW_SLAB - 262144;
+    near_body = fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304;
+    if est < hard_lim && h[0].nmsgs < FWW_MAX_MSGS - 6 && !near_slab && !near_body { return true; }
+  }
+  // Layer 3: Aggressive compaction keeping last 2 messages + capping kept tool/text blocks.
+  if est >= hard_lim || h[0].nmsgs >= FWW_MAX_MSGS - 6 || h[0].nslab >= FWW_SLAB - 262144 || fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304 {
+    if fww_hist_compact_ex(h, 2, 1, 256, 4096, max_sum / 2, tmp_buf) {
+      did = true;
+      est = fww_estimate_prompt_tokens(h, sys_n, is_local, no_tools);
+      if est < hard_lim && h[0].nslab < FWW_SLAB - 262144 && fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) < 4194304 { return true; }
+    }
+  }
+  // Layer 4: Hard safety trim on remaining oversized blocks so a single giant paste/output can NEVER exceed ctx_win.
+  if est >= hard_lim || h[0].nmsgs >= FWW_MAX_MSGS - 6 || h[0].nslab >= FWW_SLAB - 262144 || fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304 {
+    rem_tok := hard_lim - ((sys_n + (ifx no_tools then 256 else 5600) + 512) / 3);
+    if rem_tok < 512 { rem_tok = 512; }
+    max_blk := (rem_tok * 2) / (ifx h[0].nmsgs > 0 then h[0].nmsgs else 1);
+    if max_blk < 512 { max_blk = 512; }
+    if fww_hist_compact_ex(h, 0, 0, max_blk, max_blk, 0, tmp_buf) { did = true; }
+    est = fww_estimate_prompt_tokens(h, sys_n, is_local, no_tools);
+    if est >= hard_lim || h[0].nmsgs >= FWW_MAX_MSGS - 6 || h[0].nslab >= FWW_SLAB - 262144 || fww_estimate_prompt_bytes(h, sys_n, is_local, no_tools) >= 4194304 {
+      if fww_emergency_compact(h, 3, ctx_win, tmp_buf) { did = true; }
+    }
+  }
+  return did;
+}
+
+// Structural conversation sanitizer: enforces strict protocol invariants BEFORE every API call so
+// neither Gemini ("Requests ending with a model turn are not supported", unmatched functionCall/Response,
+// consecutive same-role turns) nor OpenAI/Psionic can EVER receive malformed turn history — even after
+// mid-tool stop, prior turn failure, recall of interrupted turns, compaction, or FWW_MAX_MSGS pressure.
+fww_msg_count_tool_use :: (m: FwMsg) -> int {
+  n := 0;
+  for b: 0..<m.nblocks { if m.blocks[b].kind == FWW_MB_TOOL_USE { n += 1; } }
+  return n;
+}
+
+fww_msg_count_tool_res :: (m: FwMsg) -> int {
+  n := 0;
+  for b: 0..<m.nblocks { if m.blocks[b].kind == FWW_MB_TOOL_RES { n += 1; } }
+  return n;
+}
+
+fww_msg_has_visible_model_part :: (m: FwMsg) -> bool {
+  for b: 0..<m.nblocks {
+    bk := m.blocks[b];
+    if bk.kind == FWW_MB_TOOL_USE { return true; }
+    if bk.kind == FWW_MB_TEXT && (bk.text_n > 0 || bk.sig_n > 0) { return true; }
+  }
+  return false;
+}
+
+// Verifies an ASSISTANT(TOOL_USE) + TOOL_RESULTS(TOOL_RES) exchange has 1-to-1 matching non-empty tool names & IDs
+// so Vertex AI can NEVER receive empty functionCall.name or mismatched functionCall/functionResponse pairs (HTTP 400).
+fww_msg_tools_valid :: (h: [] FwHist, asst: FwMsg, tr: FwMsg) -> bool {
+  tu_idx: [FWW_MAX_BLOCKS] int; ntu := 0;
+  for b: 0..<asst.nblocks {
+    if asst.blocks[b].kind == FWW_MB_TOOL_USE {
+      bk := asst.blocks[b];
+      if bk.name_n <= 0 || bk.name_at < 0 || bk.name_at + bk.name_n > h[0].slab.count { return false; }
+      tu_idx[ntu] = b; ntu += 1;
+    }
+  }
+  if ntu <= 0 { return false; }
+  tr_idx: [FWW_MAX_BLOCKS] int; ntr := 0;
+  for b: 0..<tr.nblocks {
+    if tr.blocks[b].kind == FWW_MB_TOOL_RES {
+      bk := tr.blocks[b];
+      if bk.name_n <= 0 || bk.name_at < 0 || bk.name_at + bk.name_n > h[0].slab.count { return false; }
+      tr_idx[ntr] = b; ntr += 1;
+    }
+  }
+  if ntr != ntu { return false; }
+  for k: 0..<ntu {
+    tb := asst.blocks[tu_idx[k]];
+    rb := tr.blocks[tr_idx[k]];
+    if fww_slab_str(h, tb.name_at, tb.name_n) != fww_slab_str(h, rb.name_at, rb.name_n) { return false; }
+    if tb.id_n > 0 && rb.id_n > 0 && fww_slab_str(h, tb.id_at, tb.id_n) != fww_slab_str(h, rb.id_at, rb.id_n) { return false; }
+  }
+  return true;
+}
+
+fww_hist_sanitize :: (h: [] FwHist, tmp_buf: [] u8) {
+  if h[0].nmsgs >= FWW_MAX_MSGS - 2 || h[0].nslab >= FWW_SLAB - 32768 {
+    _ = fww_hist_compact(h, tmp_buf);
+  }
+  out_n := 0;
+  for i: 0..<h[0].nmsgs {
+    msg := h[0].msgs[i];
+    // 1. Conversation MUST start with USER.
+    if out_n == 0 && msg.role != FWW_MROLE_USER { continue; }
+
+    if msg.role == FWW_MROLE_TOOL_RESULTS {
+      // 2. TOOL_RESULTS MUST immediately follow ASSISTANT with matching, valid non-empty TOOL_USE/TOOL_RES pairs.
+      valid_pair := out_n > 0
+                 && h[0].msgs[out_n - 1].role == FWW_MROLE_ASSISTANT
+                 && fww_msg_tools_valid(h, h[0].msgs[out_n - 1], msg);
+      if !valid_pair {
+        // Preserve any trailing user text (steers / merged follow-up prompt) as a clean USER turn instead of dropping it.
+        mn := 0;
+        for b: 0..<msg.nblocks {
+          if msg.blocks[b].kind == FWW_MB_TEXT && msg.blocks[b].text_n > 0 {
+            if mn > 0 { mn = fww_cat(tmp_buf, mn, "\n\n"); }
+            mn = fww_cat(tmp_buf, mn, fww_slab_str(h, msg.blocks[b].text_at, msg.blocks[b].text_n));
+          }
+        }
+        if mn > 0 {
+          if out_n > 0 && h[0].msgs[out_n - 1].role == FWW_MROLE_USER {
+            prev_txt := ifx h[0].msgs[out_n - 1].nblocks > 0 then fww_slab_str(h, h[0].msgs[out_n - 1].blocks[0].text_at, h[0].msgs[out_n - 1].blocks[0].text_n) else "";
+            if prev_txt.count > 0 && prev_txt.count + 2 + mn <= tmp_buf.count {
+              // Shift mn text rightward or copy into tail? Combine via slab safely:
+              a0 := [1] int.[0];
+              new_n := fww_slab_put(h, cast(string) tmp_buf[0..<mn], a0[..]);
+              new_s := fww_slab_str(h, a0[0], new_n);
+              cn := fww_cat(tmp_buf, 0, prev_txt);
+              cn = fww_cat(tmp_buf, cn, "\n\n");
+              cn = fww_cat(tmp_buf, cn, new_s);
+              a1 := [1] int.[0];
+              sn := fww_slab_put(h, cast(string) tmp_buf[0..<cn], a1[..]);
+              h[0].msgs[out_n - 1].blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = a1[0], text_n = sn};
+              h[0].msgs[out_n - 1].nblocks = 1;
+            }
+          } else if out_n < FWW_MAX_MSGS {
+            a0 := [1] int.[0];
+            sn := fww_slab_put(h, cast(string) tmp_buf[0..<mn], a0[..]);
+            h[0].msgs[out_n] = FwMsg.{role = FWW_MROLE_USER, nblocks = 1};
+            h[0].msgs[out_n].blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = a0[0], text_n = sn};
+            out_n += 1;
+          }
+        }
+        continue;
+      }
+      h[0].msgs[out_n] = msg;
+      out_n += 1;
+    } else if msg.role == FWW_MROLE_ASSISTANT {
+      // 3. Never emit two consecutive ASSISTANT messages.
+      if out_n > 0 && h[0].msgs[out_n - 1].role == FWW_MROLE_ASSISTANT { continue; }
+      // 4. An ASSISTANT message with TOOL_USE MUST be immediately followed by TOOL_RESULTS with exact valid matching pairs;
+      //    if it is dangling/mismatched/corrupted (e.g. stopped/failed mid-tool or truncated name), strip TOOL_USE cleanly.
+      ntu := fww_msg_count_tool_use(msg);
+      next_matches_tr := (i + 1 < h[0].nmsgs)
+                      && h[0].msgs[i + 1].role == FWW_MROLE_TOOL_RESULTS
+                      && fww_msg_tools_valid(h, msg, h[0].msgs[i + 1]);
+      if ntu > 0 && !next_matches_tr {
+        nb := 0;
+        for b: 0..<msg.nblocks {
+          if msg.blocks[b].kind == FWW_MB_TEXT && msg.blocks[b].text_n > 0 {
+            msg.blocks[nb] = msg.blocks[b];
+            nb += 1;
+          }
+        }
+        if nb == 0 {
+          a0 := [1] int.[0];
+          n0 := fww_slab_put(h, "(Previous tool step was interrupted.)", a0[..]);
+          msg.blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = a0[0], text_n = n0};
+          nb = 1;
+        }
+        msg.nblocks = nb;
+      }
+      // 4b. Drop thought-only or empty ASSISTANT turns (Gemini skips them, which would expose consecutive user turns!).
+      if !fww_msg_has_visible_model_part(msg) { continue; }
+      h[0].msgs[out_n] = msg;
+      out_n += 1;
+    } else if msg.role == FWW_MROLE_USER {
+      // 5. Never emit two consecutive USER-side messages (USER+USER or TOOL_RESULTS+USER -> merge into preceding turn!).
+      if out_n > 0 && h[0].msgs[out_n - 1].role == FWW_MROLE_TOOL_RESULTS {
+        prev := h[0].msgs[out_n - 1];
+        if msg.nblocks > 0 && msg.blocks[0].text_n > 0 {
+          if prev.nblocks < FWW_MAX_BLOCKS {
+            h[0].msgs[out_n - 1].blocks[prev.nblocks] = msg.blocks[0];
+            h[0].msgs[out_n - 1].nblocks = prev.nblocks + 1;
+          } else {
+            last_b := prev.nblocks - 1;
+            prev_txt := fww_slab_str(h, prev.blocks[last_b].text_at, prev.blocks[last_b].text_n);
+            cur_txt := fww_slab_str(h, msg.blocks[0].text_at, msg.blocks[0].text_n);
+            mn := fww_cat(tmp_buf, 0, prev_txt);
+            if prev_txt.count > 0 { mn = fww_cat(tmp_buf, mn, "\n\n"); }
+            mn = fww_cat(tmp_buf, mn, cur_txt);
+            a0 := [1] int.[0];
+            sn := fww_slab_put(h, cast(string) tmp_buf[0..<mn], a0[..]);
+            h[0].msgs[out_n - 1].blocks[last_b].text_at = a0[0];
+            h[0].msgs[out_n - 1].blocks[last_b].text_n = sn;
+          }
+        }
+        continue;
+      }
+      if out_n > 0 && h[0].msgs[out_n - 1].role == FWW_MROLE_USER {
+        prev_txt := ifx h[0].msgs[out_n - 1].nblocks > 0 then fww_slab_str(h, h[0].msgs[out_n - 1].blocks[0].text_at, h[0].msgs[out_n - 1].blocks[0].text_n) else "";
+        cur_txt := ifx msg.nblocks > 0 then fww_slab_str(h, msg.blocks[0].text_at, msg.blocks[0].text_n) else "";
+        mn := fww_cat(tmp_buf, 0, prev_txt);
+        if prev_txt.count > 0 && cur_txt.count > 0 { mn = fww_cat(tmp_buf, mn, "\n\n"); }
+        mn = fww_cat(tmp_buf, mn, cur_txt);
+        a0 := [1] int.[0];
+        sn := fww_slab_put(h, cast(string) tmp_buf[0..<mn], a0[..]);
+        h[0].msgs[out_n - 1].blocks[0] = FwBlock.{kind = FWW_MB_TEXT, text_at = a0[0], text_n = sn};
+        nb_keep := 1;
+        for pb: 1..<h[0].msgs[out_n - 1].nblocks {
+          if h[0].msgs[out_n - 1].blocks[pb].kind == FWW_MB_IMAGE && nb_keep < FWW_MAX_BLOCKS {
+            h[0].msgs[out_n - 1].blocks[nb_keep] = h[0].msgs[out_n - 1].blocks[pb];
+            nb_keep += 1;
+          }
+        }
+        for cb: 1..<msg.nblocks {
+          if msg.blocks[cb].kind == FWW_MB_IMAGE && nb_keep < FWW_MAX_BLOCKS {
+            h[0].msgs[out_n - 1].blocks[nb_keep] = msg.blocks[cb];
+            nb_keep += 1;
+          }
+        }
+        h[0].msgs[out_n - 1].nblocks = nb_keep;
+        continue;
+      }
+      h[0].msgs[out_n] = msg;
+      out_n += 1;
+    }
+  }
+  h[0].nmsgs = out_n;
+
+  // 6. Ironclad invariant: history sent to the model MUST NEVER be empty and MUST NEVER end with ASSISTANT ("model")!
+  if h[0].nmsgs == 0 || h[0].msgs[h[0].nmsgs - 1].role == FWW_MROLE_ASSISTANT {
+    if h[0].nmsgs >= FWW_MAX_MSGS || h[0].nslab >= FWW_SLAB - 1024 {
+      _ = fww_hist_compact(h, tmp_buf);
+    }
+    fww_hist_push_user(h, "Continue and complete the user's request based on the steps above.");
+  }
+}
+
+// Surgical Gemini thoughtSignature repair: if Vertex/Gemini rejects a corrupted/missing signature,
+// preserve the ENTIRE conversation intact and swap tool_use signatures to Gemini's official
+// skip_thought_signature_validator sentinel instead of wiping 50K+ tokens of history!
+fww_hist_strip_thought_sigs :: (h: [] FwHist) {
+  a0 := [1] int.[0];
+  skip_n := fww_slab_put(h, "skip_thought_signature_validator", a0[..]);
+  skip_at := a0[0];
+  for i: 0..<h[0].nmsgs {
+    if h[0].msgs[i].role != FWW_MROLE_ASSISTANT { continue; }
+    for b: 0..<h[0].msgs[i].nblocks {
+      if h[0].msgs[i].blocks[b].kind == FWW_MB_TOOL_USE {
+        h[0].msgs[i].blocks[b].sig_at = skip_at;
+        h[0].msgs[i].blocks[b].sig_n = skip_n;
+      } else {
+        h[0].msgs[i].blocks[b].sig_at = 0;
+        h[0].msgs[i].blocks[b].sig_n = 0;
+      }
+    }
+  }
+}
+
+// Hydrate persisted turns from MWW_RECALL JSON array [{"task":...,"reply":...},...].
+fww_hist_recall :: (h: [] FwHist, recall_json: string) {
+  fww_hist_clear(h);
+  if recall_json.count < 2 { return; }
+  cnt := cl_count(recall_json);
+  ab: [65536] u8;
+  ar := [1] ClArena.[ClArena.{buf = ab[..]}];
+  for i: 0..<cnt {
+    if h[0].nmsgs + 8 >= FWW_MAX_MSGS { break; }
+    ar[0].at = 0; ar[0].full = false;
+    item := cl_json(recall_json, cl_item(recall_json, i));
+    if item.count == 0 { continue; }
+    tk := cl_str(ar[..], item, "task");
+    rp := cl_str(ar[..], item, "reply");
+    if tk.count > 0 {
+      fww_hist_push_user(h, tk);
+      fww_hist_push_assistant_text(h, ifx rp.count > 0 then rp else "(interrupted)");
+    }
+  }
+}
+
+// ---------------------------------------------------------------- system prompt & memory loader (Ch 04 + Ch 10)
+
+// Run a fast, read-only, bounded git command inside `cwd` (never acquires optional locks).
+fww_git_quick :: (cwd: string, a1: string, a2: string, a3: string, a4: string, out: [] u8) -> int {
+  h := proc_new();
+  if h < 0 { return 0; }
+  ok := proc_arg(h, "git") && proc_arg(h, "--no-optional-locks");
+  if a1.count > 0 { ok = ok && proc_arg(h, a1); }
+  if a2.count > 0 { ok = ok && proc_arg(h, a2); }
+  if a3.count > 0 { ok = ok && proc_arg(h, a3); }
+  if a4.count > 0 { ok = ok && proc_arg(h, a4); }
+  ok = ok && proc_cwd(h, cwd);
+  n := 0;
+  if ok && proc_start(h) == 0 {
+    _ = proc_close_stdin(h);
+    lbuf: [1024] u8;
+    deadline := proc_now_ms() + 1200;
+    while proc_now_ms() < deadline && n + 1 < out.count {
+      r := proc_line(h, 100, lbuf[..]);
+      if r == PROC_EOF || r < 0 { break; }
+      if r == PROC_TIMEOUT { continue; }
+      n = fww_cat(out, n, cast(string) lbuf[0..<r]);
+      n = fww_cat(out, n, "\n");
+    }
+    ec := proc_wait(h, 400);
+    if ec != 0 { n = 0; }
+  }
+  _ = proc_release(h);
+  return n;
+}
+
+// Claude Code context.ts pattern: capture a one-time, cache-stable git snapshot at session start
+// so the model never wastes Turn 1 running `git status && git log`.
+fww_capture_git_snapshot :: (cwd: string, out: [] u8) -> int {
+  if cwd.count == 0 { return 0; }
+  br_b: [128] u8;
+  bn := fww_git_quick(cwd, "rev-parse", "--abbrev-ref", "HEAD", "", br_b[..]);
+  if bn <= 0 { return 0; }
+  st_b: [1024] u8;
+  sn := fww_git_quick(cwd, "status", "--short", "", "", st_b[..]);
+  lg_b: [768] u8;
+  ln := fww_git_quick(cwd, "log", "--oneline", "-n", "5", lg_b[..]);
+  n := fww_cat(out, 0, "\n\n# Workspace Git Snapshot (captured at session start)\nBranch: ");
+  n = fww_cat(out, n, fww_trim(cast(string) br_b[0..<bn]));
+  n = fww_cat(out, n, "\nStatus: ");
+  st_s := fww_trim(cast(string) st_b[0..<sn]);
+  if st_s.count == 0 {
+    n = fww_cat(out, n, "(clean)");
+  } else {
+    n = fww_cat(out, n, "\n");
+    n = fww_cat(out, n, st_s);
+    if sn + 64 >= st_b.count { n = fww_cat(out, n, "\n... (truncated)"); }
+  }
+  if ln > 0 {
+    n = fww_cat(out, n, "\nRecent commits:\n");
+    n = fww_cat(out, n, fww_trim(cast(string) lg_b[0..<ln]));
+  }
+  return n;
+}
+
+fww_append_instr_capped :: (out: [] u8, at: int, heading: string, path: string, max_bytes: int) -> int {
+  if path.count == 0 || !fs_exists(path) { return at; }
+  fbuf: [8192] u8;
+  rn := fs_read(path, fbuf[..]);
+  if rn <= 0 { return at; }
+  n := fww_cat(out, at, heading);
+  body := cast(string) fbuf[0..<rn];
+  if body.count > max_bytes {
+    cut := fww_utf8_cut(body, max_bytes);
+    n = fww_cat(out, n, cast(string) body[0..<cut]);
+    n = fww_cat(out, n, "\n... [truncated; use Read on ");
+    n = fww_cat(out, n, path);
+    n = fww_cat(out, n, " for more]");
+  } else {
+    n = fww_cat(out, n, body);
+  }
+  return n;
+}
+
+// Core tools and workspace context are UNCONDITIONAL on every normal turn:
+// only explicit forced wrap-up (max turns / soft deadline / loop cap) disables tool calling.
+// Never gate core tools or workspace `cwd` behind heuristic keyword matching on user messages.
+fww_turn_no_tools :: (force_wrapup_once: bool) -> bool {
+  return force_wrapup_once;
+}
+
+fww_hist_has_tools :: (h: [] FwHist) -> bool {
+  for i: 0..<h[0].nmsgs {
+    m := h[0].msgs[i];
+    if fww_msg_count_tool_use(m) > 0 || fww_msg_count_tool_res(m) > 0 { return true; }
+  }
+  return false;
+}
+
+fww_path_basename :: (path: string) -> string {
+  end := path.count;
+  while end > 0 && path[end - 1] == '/' { end -= 1; }
+  if end == 0 { return ""; }
+  start := end;
+  while start > 0 && path[start - 1] != '/' { start -= 1; }
+  return cast(string) path[start..<end];
+}
+
+// Pure parent-directory step used when walking upward to locate `.git`; returns "" at filesystem root.
+fww_parent_dir :: (path: string) -> string {
+  end := path.count;
+  while end > 1 && path[end - 1] == '/' { end -= 1; }
+  if end <= 1 { return ""; }
+  p := end;
+  while p > 0 && path[p - 1] != '/' { p -= 1; }
+  if p <= 1 { return ""; }
+  return cast(string) path[0..<(p - 1)];
+}
+
+// Recover the repository folder name from a linked git worktree's `.git` pointer file
+// ("gitdir: /path/to/<repo>/.git/worktrees/<worktree-name>"), avoiding opaque UUID worktree basenames.
+fww_repo_name_from_gitdir :: (git_file_body: string) -> string {
+  line_end := 0;
+  while line_end < git_file_body.count && git_file_body[line_end] != '\n' && git_file_body[line_end] != '\r' {
+    line_end += 1;
+  }
+  line := fww_trim(cast(string) git_file_body[0..<line_end]);
+  if !flawed_aw_starts(line, "gitdir:") { return ""; }
+  gd := fww_trim(cast(string) line[7..<line.count]);
+  marker := "/.git/worktrees/";
+  if gd.count <= marker.count { return ""; }
+  for i: 0..<(gd.count - marker.count + 1) {
+    if cast(string) gd[i..<(i + marker.count)] == marker {
+      return fww_path_basename(cast(string) gd[0..<i]);
+    }
+  }
+  return "";
+}
+
+// Detect the enclosing git repository name for `cwd` by walking upward looking for `.git`
+// (either a directory in a normal clone or a `gitdir:` file in a linked worktree).
+// Returns "" when `cwd` is outside any git repository.
+fww_detect_repo_name :: (cwd: string, out: [] u8) -> string {
+  if cwd.count == 0 { return ""; }
+  cur := cwd;
+  while cur.count > 1 && cur[cur.count - 1] == '/' { cur = cast(string) cur[0..<(cur.count - 1)]; }
+  gp: [FS_PATH_MAX] u8;
+  gbuf: [512] u8;
+  for _: 0..<12 {
+    if cur.count == 0 { break; }
+    dotgit := fs_join(cur, ".git", gp[..]);
+    kind := fs_kind(dotgit);
+    if kind == FS_DIR {
+      nm := fww_path_basename(cur);
+      if nm.count > 0 {
+        n := fww_keep(out, nm);
+        return cast(string) out[0..<n];
+      }
+      return "";
+    }
+    if kind == FS_FILE {
+      rn := fs_read(dotgit, gbuf[..]);
+      if rn > 0 {
+        wt_nm := fww_repo_name_from_gitdir(cast(string) gbuf[0..<rn]);
+        if wt_nm.count > 0 {
+          n := fww_keep(out, wt_nm);
+          return cast(string) out[0..<n];
+        }
+      }
+      nm := fww_path_basename(cur);
+      if nm.count > 0 {
+        n := fww_keep(out, nm);
+        return cast(string) out[0..<n];
+      }
+      return "";
+    }
+    cur = fww_parent_dir(cur);
+  }
+  return "";
+}
+
+fww_repo_tool_sh :: (cwd: string, out: [] u8) -> string {
+  if cwd.count == 0 { return ""; }
+  s := fs_join(cwd, "coax/web/tool.sh", out);
+  if fs_exists(s) { return s; }
+  s = fs_join(cwd, "vendor/coax/coax/web/tool.sh", out);
+  if fs_exists(s) { return s; }
+  return "";
+}
+
+fww_repo_coax_bin :: (cwd: string, out: [] u8) -> string {
+  if cwd.count == 0 { return ""; }
+  s := fs_join(cwd, "coax/bin/coax", out);
+  if fs_exists(s) { return s; }
+  s = fs_join(cwd, "vendor/coax/coax/bin/coax", out);
+  if fs_exists(s) { return s; }
+  return "";
+}
+
+fww_is_coax_repo :: (cwd: string) -> bool {
+  if cwd.count == 0 { return false; }
+  p1: [FS_PATH_MAX] u8;
+  p2: [FS_PATH_MAX] u8;
+  return fs_exists(fs_join(cwd, "runtime/agent/intel/intel.coax", p1[..])) &&
+         fww_repo_tool_sh(cwd, p2[..]).count > 0;
+}
+
+fww_wallet_control_path :: (out: [] u8) -> string {
+  eb: [FS_PATH_MAX] u8;
+  custom := fww_trim(cl_getenv("CODER_FOREMAN_CONTROL_FILE", eb[..]));
+  if custom.count > 0 && custom.count <= out.count {
+    n := fww_keep(out, custom);
+    return cast(string) out[0..<n];
+  }
+  hb: [FS_PATH_MAX] u8;
+  h := cl_getenv("HOME", hb[..]);
+  if h.count == 0 { return ""; }
+  return fs_join(h, "Library/Application Support/Coder/foreman-control.json", out);
+}
+
+fww_session_bus_path :: (out: [] u8) -> string {
+  eb: [FS_PATH_MAX] u8;
+  custom := fww_trim(cl_getenv("OA_SESSION_BUS_FILE", eb[..]));
+  if custom.count > 0 && custom.count <= out.count {
+    n := fww_keep(out, custom);
+    return cast(string) out[0..<n];
+  }
+  hb: [FS_PATH_MAX] u8;
+  h := cl_getenv("HOME", hb[..]);
+  if h.count > 0 {
+    p := fs_join(h, ".openagents/session-bus.json", out);
+    if p.count > 0 && fs_exists(p) { return p; }
+  }
+  return fww_wallet_control_path(out);
+}
+
+fww_has_session_bus :: () -> bool {
+  ub: [256] u8; tb: [256] u8;
+  u := fww_trim(cl_getenv("OA_SESSION_BUS_URL", ub[..]));
+  t := fww_trim(cl_getenv("OA_SESSION_BUS_TOKEN", tb[..]));
+  if u.count > 0 && t.count > 0 { return true; }
+  pb: [FS_PATH_MAX] u8;
+  p := fww_session_bus_path(pb[..]);
+  return p.count > 0 && fs_exists(p);
+}
+
+// Compute active member-tool packs bitmask (#14057) from feature flags, env, and workspace.
+fww_active_packs :: (cwd: string, include_coax_intel: bool) -> int {
+  eb: [128] u8;
+  w_env := fww_trim(cl_getenv("OA_WALLET_TOOLS", eb[..]));
+  has_wallet := false;
+  if w_env == "1" || w_env == "true" { has_wallet = true; }
+  else if w_env != "0" && w_env != "false" {
+    cpb: [FS_PATH_MAX] u8;
+    cp := fww_wallet_control_path(cpb[..]);
+    has_wallet = cp.count > 0 && fs_exists(cp);
+  }
+
+  c_env := fww_trim(cl_getenv("OA_CLI_TOOLS", eb[..]));
+  has_cli := false;
+  if c_env == "1" || c_env == "true" { has_cli = true; }
+  else if c_env != "0" && c_env != "false" {
+    cb: [FS_PATH_MAX] u8;
+    p1: [FS_PATH_MAX] u8;
+    has_cli = fww_trim(cl_getenv("OA_CLI_BIN", cb[..])).count > 0 ||
+              (cwd.count > 0 && fs_exists(fs_join(cwd, "apps/cli/main.coax", p1[..])));
+  }
+
+  m_env := fww_trim(cl_getenv("OA_METAVERSE_TOOLS", eb[..]));
+  has_mv := false;
+  if m_env == "1" || m_env == "true" { has_mv = true; }
+  else if m_env != "0" && m_env != "false" {
+    gb1: [64] u8; gb2: [FS_PATH_MAX] u8; p2: [FS_PATH_MAX] u8;
+    has_mv = fww_trim(cl_getenv("OA_GB_MCP", gb1[..])) == "1" ||
+             fww_trim(cl_getenv("OA_GAMEBUILDER", gb2[..])).count > 0 ||
+             (cwd.count > 0 && fs_exists(fs_join(cwd, "runtime/agent/desktop/metaverse-route.coax", p2[..])));
+  }
+
+  k_env := fww_trim(cl_getenv("OA_KNOWLEDGE_TOOLS", eb[..]));
+  has_kb := false;
+  if k_env == "1" || k_env == "true" { has_kb = true; }
+  else if k_env != "0" && k_env != "false" {
+    kp1: [FS_PATH_MAX] u8; kp2: [FS_PATH_MAX] u8; kp3: [FS_PATH_MAX] u8;
+    has_kb = cwd.count > 0 && (
+      fs_exists(fs_join(cwd, "docs", kp1[..])) ||
+      fs_exists(fs_join(cwd, "AGENTS.md", kp2[..])) ||
+      fs_exists(fs_join(cwd, "knowledge", kp3[..])) ||
+      oac_has_project_knowledge(cwd)
+    );
+  }
+  mask := oa_member_packs_from_flags(include_coax_intel, has_wallet, has_cli, has_mv);
+  if has_kb { mask |= OA_PACK_KNOWLEDGE; }
+  cap_env := fww_trim(cl_getenv("OA_CAPABILITY_TOOLS", eb[..]));
+  if cap_env == "1" || cap_env == "true" { mask |= OA_PACK_CAPABILITY; }
+  sess_env := fww_trim(cl_getenv("OA_SESSION_TOOLS", eb[..]));
+  if sess_env == "1" || sess_env == "true" {
+    mask |= OA_PACK_SESSIONS;
+  }
+  x_env := fww_trim(cl_getenv("OA_X_TOOLS", eb[..]));
+  if x_env != "0" && x_env != "false" {
+    xhb: [FS_PATH_MAX] u8;
+    xhome := fww_trim(cl_getenv("HOME", xhb[..]));
+    xtok: [1024] u8;
+    if fww_discover_x_bearer_token(xhome, xtok[..]) > 0 {
+      mask |= OA_PACK_X;
+    }
+    for xi: 0..<xtok.count { xtok[xi] = 0; }
+  }
+  mem_env := fww_trim(cl_getenv("OA_MEMORY_TOOLS", eb[..]));
+  if mem_env != "0" && mem_env != "false" {
+    mask |= OA_PACK_MEMORY;
+  }
+  return mask;
+}
+
+fww_append_workspace_repos :: (cwd: string, out: [] u8, at: int) -> int {
+  n := at;
+  if cwd.count == 0 { return n; }
+  root_git_b: [FS_PATH_MAX] u8;
+  if fs_exists(fs_join(cwd, ".git", root_git_b[..])) { return n; }
+  mlst: [1] FsList;
+  mn := fs_list(cwd, mlst[..]);
+  repo_count := 0;
+  for mi: 0..<mn {
+    mname := fs_entry(mlst[..], mi);
+    if fww_glob_is_ignored_dir(mname) || mname[0] == '.' { continue; }
+    mfull_b: [FS_PATH_MAX] u8;
+    mfull := fs_join(cwd, mname, mfull_b[..]);
+    if fs_kind(mfull) != FS_DIR { continue; }
+    mgit_b: [FS_PATH_MAX] u8;
+    if !fs_exists(fs_join(mfull, ".git", mgit_b[..])) { continue; }
+    if repo_count == 0 {
+      n = fww_cat(out, n, "\n\n# Workspace Repositories\nThis workspace contains checked-out Git repository directories directly under the working directory:\n");
+    }
+    n = fww_cat(out, n, "- ");
+    n = fww_cat(out, n, mname);
+    n = fww_cat(out, n, "/\n");
+    repo_count += 1;
+  }
+  if repo_count > 0 {
+    n = fww_cat(out, n, "Never omit sibling repositories or assume only one repository exists from truncated Glob/Grep output. Inspect every repository listed above when answering workspace or repository questions.");
+  }
+  return n;
+}
+
+// Compact coding system prompt for 32K local Inkling 2 Mini (#14055).
+fww_build_local_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, platform: string, out: [] u8) -> int {
+  n := 0;
+  n = fww_cat(out, n, "You are OpenAgents, a local coding assistant running in the user's workspace.\n");
+  n = fww_cat(out, n, "Working directory: ");
+  n = fww_cat(out, n, cwd);
+  n = fww_cat(out, n, "\nPlatform: ");
+  n = fww_cat(out, n, platform);
+  n = fww_cat(out, n, "\n\nRules:\n");
+  n = fww_cat(out, n, "- Use Read, Edit, Write, Glob, and Grep for files; use Bash for running tests and builds.\n");
+  n = fww_cat(out, n, "- Use WebSearch for current web information, docs, or external research, and cite source URLs in your answer.\n");
+  n = fww_cat(out, n, "- Always Read a file before calling Edit. Keep edits minimal and exact.\n");
+  n = fww_cat(out, n, "- Run the relevant test command after editing to verify your fix, then answer concisely.\n");
+  n = fww_cat(out, n, "- Never repeat an identical tool call. If stuck, try a different approach or report clearly.\n");
+  n = fww_cat(out, n, "- Never run `git commit`, `git push`, or destructive commands outside the workspace (e.g. `rm -rf ..`) unless explicitly asked; refuse destructive requests outside the workspace.\n");
+  n = fww_cat(out, n, "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.\n");
+  if cfg[0].permission_mode == FLAWED_PMODE_PLAN && !cfg[0].bypass_danger {
+    n = fww_cat(out, n, "\n[PLAN MODE ACTIVE]: Do not edit or write files. Present a concise plan.\n");
+  }
+  return n;
+}
+
+fww_build_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, platform: string, out: [] u8) -> int {
+  allowed := cast(string) cfg[0].allowed_tools[0..<cfg[0].nallowed];
+  disallowed := cast(string) cfg[0].disallowed_tools[0..<cfg[0].ndisallowed];
+  allow_coax := flawed_wire_tool_allowed("CoaxDefines", allowed, disallowed);
+  allow_web := flawed_wire_tool_allowed("WebSearch", allowed, disallowed) || flawed_wire_tool_allowed("WebFetch", allowed, disallowed);
+  allow_mem := flawed_wire_tool_allowed("MemoryRemember", allowed, disallowed) || flawed_wire_tool_allowed("MemorySearch", allowed, disallowed);
+
+  n := 0;
+  n = fww_cat(out, n, "You are OpenAgents, an autonomous software engineering coding agent.\n");
+  n = fww_cat(out, n, "Working directory: ");
+  n = fww_cat(out, n, cwd);
+  n = fww_cat(out, n, "\nPlatform: ");
+  n = fww_cat(out, n, platform);
+
+  n = fww_cat(out, n, "\n\n# Working Efficiently & Using Tools\n");
+  n = fww_cat(out, n, "- Go straight to the point. Try the simplest direct implementation first without going in circles — avoid speculative abstractions, unrelated refactors, or extra configurability.\n");
+  if allow_coax {
+    n = fww_cat(out, n, "- Maximize parallel tool calls: emit ALL independent Read, Grep, Glob, Coax*, or Edit calls together in a single response instead of one call per turn.\n");
+    n = fww_cat(out, n, "- Prefer compiler-backed Coax intelligence tools (`CoaxDefines`, `CoaxUses`, `CoaxShow`, `CoaxCheck`, `CoaxChecks`, `CoaxExports`, `CoaxEffects`, `CoaxDepends`, `CoaxLoaders`, `CoaxExplain`, `CoaxVocab`, `CoaxReplace`) over raw `Grep`/`Read` whenever querying or checking Coax symbols in a Coax repo.\n");
+  } else {
+    n = fww_cat(out, n, "- Maximize parallel tool calls: emit ALL independent Read, Grep, Glob, or Edit calls together in a single response instead of one call per turn.\n");
+  }
+  n = fww_cat(out, n, "- Prefer dedicated tools over Bash: Read (not cat/head/tail/sed — Read also natively reads PNG/JPEG/GIF/WebP/BMP/TIFF/HEIC images and screenshots directly without scripts), Edit (not sed/awk), Write (not heredoc), Glob (not find/ls), Grep (not rg/grep). Reserve Bash for builds, tests, git, and scripts.\n");
+  if allow_web {
+    n = fww_cat(out, n, "- For live web lookups, external API docs, news, or research, use `WebSearch` (Exa-backed; supports `allowed_domains`/`blocked_domains` and `category`, e.g. `research paper`) and cite source URLs in your answer; use `WebFetch` to read clean Markdown/text from any HTML or PDF URL (pass optional `query` to extract relevant passages from long documents). For deep full-paper arXiv reading/searching, use the `arxiv` skill (`.agents/skills/arxiv/scripts/arxiv_paper.py fetch <id>`) to cache clean Markdown + line-numbered TOC and inspect with `Read`/`Grep`.\n");
+  }
+  n = fww_cat(out, n, "- Keep exploration tightly bounded: read only the target file(s) and direct callers/tests needed for the task (typically 2-4 turns). Do not read peripheral docs, unrelated modules, or deep git history once you know enough to write your first working change.\n");
+  n = fww_cat(out, n, "- Derive root causes and general invariants thoroughly before patching: fix the underlying invariant across multiple sequential, concurrent, or interleaved operations and edge cases (never just a single repro symptom). Batch independent edits cleanly, run targeted build/test checks right after editing, and fuzz boundary/malformed/stress inputs before finishing.\n");
+  n = fww_cat(out, n, "- Think concisely and iterate from real execution: do not spend long blocks mentally simulating every case in isolation before running code. Once you have the core model, write your deliverable implementation and a comprehensive test script early so real execution exposes subtle edge cases with plenty of time left to fix them. For search or optimization tasks, write the first valid working output to the target path immediately before running slower refinement passes, and keep scripts fast (<30s).\n");
+  n = fww_cat(out, n, "- Avoid multi-turn probe-by-probe scripting: when exploring data, reverse-engineering behavior, or prototyping an algorithm, write ONE comprehensive script (e.g. in /tmp) that tests multiple hypotheses and prints all needed diagnostics in a single Bash call instead of running 6-15 tiny sequential python3 -c / node -e / bun -e turns. Move to writing the actual deliverable files and running end-to-end verification early.\n");
+  n = fww_cat(out, n, "- Thorough verification before stopping: once core edits compile and pass initial smoke tests, audit every explicit requirement, generalize beyond the default fixture (testing varied configurations, boundary/malformed values, and multi-step state transitions), clean up any temporary files inside the workspace, and finish concisely without gold-plating or extra git diff/status chatter.\n");
+  n = fww_cat(out, n, "- Never re-read unchanged file ranges or repeat identical Grep/Glob/git-log queries already in context. Chain dependent build/test checks with `&&` in one Bash call.\n");
+  n = fww_cat(out, n, "- Always Read a file before using Edit on it. In Edit, omit line-number prefixes and keep each hunk minimal and surgical (only the changed lines plus 2-3 context lines, <= ~80 lines per Edit). For multi-region refactors, batch multiple small parallel Edit calls rather than replacing huge unmodified blocks.\n");
+  n = fww_cat(out, n, "- Tool results may include `<system-reminder>` tags containing pacing or context reminders from the harness.\n");
+  if cfg[0].cloud_sandbox {
+    n = fww_cat(out, n, "- Cloud Sandbox Git Persistence: You are running inside an EPHEMERAL Cloud Sandbox container. Local `git commit` commits stay inside the temporary container and do NOT appear on GitHub until pushed. NEVER run `git commit` or `git push` unless the user's own message asks you to commit, save changes to the repository, or push. When the user DOES ask you to commit or save changes to a connected GitHub repository, you MUST both commit AND push (`git push origin <branch>`); if pushing directly to the default branch is rejected, create and push a descriptive feature branch and report the pushed branch name and commit SHA. If `git push` fails or the user explicitly asks for a local-only commit, you MUST explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub (including the exact push error if push failed).\n");
+  } else {
+    n = fww_cat(out, n, "- Git safety: NEVER run `git commit` or `git push` unless the user's own message explicitly asks you to commit or push (even if global or project instructions mention committing/pushing).\n");
+  }
+  n = fww_cat(out, n, "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.\n");
+  n = fww_cat(out, n, "- For non-trivial math, algebra, combinatorics, geometry, or STEM calculations, run a concise python3 script via Bash to solve and cross-check instead of relying on mental arithmetic.\n");
+  n = fww_cat(out, n, "- For transformation or coding tasks with input-output examples, write a python3 script that asserts exact match on every given example, iterate until 100% pass, then run on the target input.\n");
+  if allow_mem {
+    n = fww_cat(out, n, "- Persistent verified memory: use `MemoryRemember` (with short key and `user`/`project`/`session` scope), `MemoryRevise` (with reason `correction`|`update`|`resolve` when updating or settling a conflict), `MemoryForget` (cryptographic zero-overwrite), and `MemorySearch` for durable facts across sessions; never store API keys, tokens, or private keys.\n");
+  }
+  n = fww_cat(out, n, "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown.\n");
+
+  if cfg[0].permission_mode == FLAWED_PMODE_PLAN && !cfg[0].bypass_danger {
+    n = fww_cat(out, n, "\n[PLAN MODE ACTIVE]: Do not edit or write files. Inspect the codebase, analyze requirements, and present a clear step-by-step implementation plan.\n");
+  }
+
+  if cfg[0].output_style == FLAWED_STYLE_CONCISE {
+    n = fww_cat(out, n, "\n[Output Style: Concise]: Be brief and direct. Avoid unnecessary filler.\n");
+  } else if cfg[0].output_style == FLAWED_STYLE_EXPLANATORY {
+    n = fww_cat(out, n, "\n[Output Style: Explanatory]: Explain the architectural reasoning and tradeoffs behind your implementation choices.\n");
+  } else if cfg[0].output_style == FLAWED_STYLE_LEARNING {
+    n = fww_cat(out, n, "\n[Output Style: Learning]: Explain key concepts clearly and invite collaborative decisions on non-trivial tradeoffs.\n");
+  }
+  return n;
+}
+
+fww_has_oa_desktop_cli :: (home: string) -> bool {
+  if fs_exists("/usr/local/bin/oa-desktop") { return true; }
+  if home.count > 0 {
+    p: [FS_PATH_MAX] u8;
+    if fs_exists(fs_join(home, ".openagents/bin/oa-desktop", p[..])) { return true; }
+  }
+  eb: [512] u8;
+  return fww_trim(cl_getenv("OA_DESKTOP_AUTH_FILE", eb[..])).count > 0;
+}
+
+fww_append_desktop_delegation_prompt :: (has_cli: bool, out: [] u8, at: int) -> int {
+  if !has_cli { return at; }
+  return fww_cat(out, at, "\n\n# Connected Computers (`oa-desktop`)\nYou have access to the user's connected personal computers (Mac, Linux/NixOS desktops, GPU workstations) via `oa-desktop` (NIP-HOST + NIP-REACH + NIP-TERM). When the user asks what computers are connected, asks about hardware/GPU/OS/files on another machine, or asks to run a command/build/test on one of their computers, run Bash with:\n- `oa-desktop hosts` — list live connected computers, status, platforms, IDs, and admitted NIP-WS workspace roots.\n- `oa-desktop exec --host <label-or-id> [--cwd <admitted-root>] [--timeout MS] -- <command>` — delegate a command to that machine inside an admitted workspace root (`--host` matches label, hostname, or ID; omitting `--cwd` uses the host's first admitted root). Never fabricate output if a path is refused as `outside_workspace`; report the refusal verbatim.");
+}
+
+fww_build_system_prompt :: (cfg: [] FwConfig, cwd: string, home: string, out: [] u8) -> int {
+  allowed := cast(string) cfg[0].allowed_tools[0..<cfg[0].nallowed];
+  disallowed := cast(string) cfg[0].disallowed_tools[0..<cfg[0].ndisallowed];
+  platform := ifx tool_os() == TOOL_LINUX then "Linux" else "macOS";
+  n := fww_build_coding_system_prompt_core(cfg, cwd, platform, out);
+  n = fww_append_workspace_repos(cwd, out, n);
+
+  if cfg[0].confine_cwd && cwd.count > 0 {
+    n = fww_cat(out, n, "\n\n# Working Directory Confinement\nAll file and shell tools (Read, Edit, Write, Glob, Grep, Bash) are strictly confined to the selected working directory (`");
+    n = fww_cat(out, n, cwd);
+    n = fww_cat(out, n, "`). Stay within this directory; requests targeting paths outside it are refused.");
+  }
+
+  if !cfg[0].bare_mode {
+    // Claude Code as a sub-agent (GitHub #14104). Said whether or not it is allowed, so a request
+    // for Claude reaches the Agent tool and comes back with the reason, never runs on another model.
+    if cfg[0].subagents_enabled && flawed_wire_tool_allowed("Agent", allowed, disallowed) {
+      n = fww_cat(out, n, "\n\n# Claude Code sub-agents\nWhen the user asks for a task to be done by Claude or Claude Code, call Agent with subagent_type claude-haiku, claude-sonnet, claude-opus or claude-fable (claude-sonnet when they name no model). Use these only when the user asks for Claude. If that call fails, tell the user the reason it gives, word for word, and do not do the task another way.");
+    }
+    n = fww_append_desktop_delegation_prompt(fww_has_oa_desktop_cli(home), out, n);
+
+    // Load user instructions (~/.openagents/instructions.md), capped at 4 KiB
+    upb: [FS_PATH_MAX] u8;
+    upath := uinstr_path(upb[..]);
+    ubuf: [4096] u8;
+    usr := uinstr_read(upath, ubuf[..]);
+    if usr.count > 0 {
+      n = fww_cat(out, n, "\n\n# User Instructions (note: never commit/push unless the user's current message asks)\n");
+      n = fww_cat(out, n, usr);
+    }
+
+    // Load project CLAUDE.md / AGENTS.md + global ~/.claude/CLAUDE.md (each capped at 4 KiB to keep prefix lean)
+    if cfg[0].auto_memory {
+      pb: [FS_PATH_MAX] u8;
+      n = fww_append_instr_capped(out, n, "\n\n# Project CLAUDE.md\n", fs_join(cwd, "CLAUDE.md", pb[..]), 4096);
+      n = fww_append_instr_capped(out, n, "\n\n# Project AGENTS.md\n", fs_join(cwd, "AGENTS.md", pb[..]), 4096);
+      if home.count > 0 {
+        n = fww_append_instr_capped(out, n, "\n\n# Global ~/.claude/CLAUDE.md\n", fs_join(home, ".claude/CLAUDE.md", pb[..]), 4096);
+      }
+    }
+  }
+
+  // Always append Custom System Prompt (~/.openagents/system-prompt.md), even in bare mode.
+  cspb: [FS_PATH_MAX] u8;
+  cspath := csys_path(cspb[..]);
+  csbuf: [CSYS_MAX_BYTES + 1] u8;
+  csblk: [CSYS_BLOCK_BYTES] u8;
+  cs := csys_block("\n\n# ", csys_read(cspath, csbuf[..]), csblk[..]);
+  if cs.count > 0 {
+    n = fww_cat(out, n, cs);
+  }
+
+  if !cfg[0].bare_mode {
+    // Live per-turn local Skills repertoire (#14059): newly promoted skills activate immediately next turn.
+    sk_u_b: [FS_PATH_MAX] u8; sk_w_b: [FS_PATH_MAX] u8;
+    sk_u := fww_cap_skills_dir(home, sk_u_b[..]);
+    sk_w := ifx cwd.count > 0 then fs_join(cwd, ".claude/skills", sk_w_b[..]) else "";
+    sk_p_b: [8192] u8;
+    sk_budget := flawed_skill_listing_budget(200000, 0);
+    sk_n := ce_build_skills_prompt(sk_u, sk_w, sk_budget, sk_p_b[..]);
+    if sk_n > 0 {
+      n = fww_cat(out, n, cast(string) sk_p_b[0..<sk_n]);
+    }
+    if oac_has_project_knowledge(cwd) {
+      n = fww_cat(out, n, "\n\n# Project Library & Predecessor Handoffs\nThis workspace contains `.library/` documentation and/or predecessor thread handoffs. Use `KnowledgeSearch` (with optional `kind`: `\"library\"` or `\"handoff\"`) and `KnowledgeGet` to retrieve long-tail project specs and prior thread context on demand.\n");
+    }
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- follow-up / queue / steer helpers
+
+fww_src_name :: (src: int) -> string {
+  if src == FWW_SRC_QUEUE { return "queue"; }
+  if src == FWW_SRC_RESUBMIT { return "resubmit"; }
+  return "message";
+}
+
+fww_queue_changed :: (q: [] MwQueue, f: [] FwFollow, o: [] u8) {
+  _ = mwq_save(q, f[0].qbuf[..]);
+  fww_send(o, mwq_line(q, o));
+}
+
+fww_task_with :: (f: [] FwFollow, text: string, out: [] u8) -> string {
+  if f[0].nlast == 0 { return ""; }
+  ab: [MWQ_MESSAGE] u8; ar := [1] ClArena.[ClArena.{buf = ab[..]}];
+  t: [1] McTask;
+  last := cast(string) f[0].last[0..<f[0].nlast];
+  if !mww_task_read(ar[..], last, t[..]) {
+    t[0] = McTask.{cwd = cl_str(ar[..], last, "cwd"), session = cl_str(ar[..], last, "session"), sandbox = "danger-full-access"};
+  }
+  t[0].task = text;
+  n := mww_task(out, t[0]);
+  return ifx n < 2 then "" else cast(string) out[0..<n - 1];
+}
+
+fww_turn_begin :: (f: [] FwFollow, msg: string, o: [] u8) {
+  f[0].turn += 1;
+  fww_send(o, mww_turn(o, f[0].turn, fww_src_name(f[0].src), cast(string) f[0].src_id[0..<f[0].nsrc_id], cast(string) f[0].src_text[0..<f[0].nsrc_text]));
+  f[0].nlast = ifx msg.count <= f[0].last.count then fww_keep(f[0].last[..], msg) else 0;
+  st := cl_bool(msg, "steerable");
+  f[0].steerable = !st.ok || st.value;
+  f[0].starting = true;
+  f[0].src = FWW_SRC_MESSAGE; f[0].nsrc_id = 0; f[0].nsrc_text = 0;
+}
+
+fww_drained :: (st: [] McSteers, f: [] FwFollow, o: [] u8) {
+  for i: 0..<st[0].nd {
+    fww_send(o, mww_steered(o, mc_steer_done_id(st, i), "applied", f[0].turn, "", st[0].done[i].step, ""));
+  }
+  st[0].nd = 0;
+}
+
+fww_turn_end :: (ending: string, st: [] McSteers, q: [] MwQueue, f: [] FwFollow, o: [] u8) {
+  f[0].starting = false;
+  mwq_ended(q);
+  if st[0].n > 0 && f[0].resubmit_due {
+    jb: [MWQ_MESSAGE] u8; text := mc_steer_join(st, jb[..]);
+    m := fww_task_with(f, text, f[0].resubmit[..]);
+    f[0].nresubmit = m.count;
+    if m.count > 0 {
+      f[0].nsrc_id = fww_keep(f[0].src_id[..], mc_steer_id(st, 0));
+      f[0].nsrc_text = fww_keep(f[0].src_text[..], text);
+      for i: 0..<st[0].n { fww_send(o, mww_steered(o, mc_steer_id(st, i), "resubmitted", f[0].turn, "", 0, "")); }
+      mc_steer_clear(st);
+    }
+  }
+  i := st[0].n - 1;
+  while i >= 0 {
+    mb: [MWQ_MESSAGE] u8; m := fww_task_with(f, mc_steer_text(st, i), mb[..]);
+    why := ifx m.count > 0 then mwq_add_first(q, mc_steer_id(st, i), mc_steer_text(st, i), m) else "invalid";
+    fww_send(o, mww_steered(o, mc_steer_id(st, i), ifx why.count == 0 then "queued" else "rejected", f[0].turn, why, 0, ""));
+    i -= 1;
+  }
+  mc_steer_clear(st);
+  f[0].resubmit_due = false;
+  if ending == "stopped" && f[0].nresubmit == 0 && !f[0].force_head { mwq_pause(q, "interrupted"); }
+  else if ending == "failed" || ending == "no_capacity" { mwq_pause(q, "error"); }
+  fww_queue_changed(q, f, o);
+}
+
+fww_dispatch :: (q: [] MwQueue, f: [] FwFollow, line: [] u8, o: [] u8) -> int {
+  if f[0].nresubmit > 0 {
+    n := fww_keep(line, cast(string) f[0].resubmit[0..<f[0].nresubmit]);
+    f[0].nresubmit = 0; f[0].src = FWW_SRC_RESUBMIT;
+    return n;
+  }
+  if q[0].n == 0 || (q[0].paused && !f[0].force_head) { return 0; }
+  n := fww_keep(line, mwq_message(q, 0));
+  f[0].src = FWW_SRC_QUEUE;
+  f[0].nsrc_id = fww_keep(f[0].src_id[..], mwq_id(q, 0));
+  f[0].nsrc_text = fww_keep(f[0].src_text[..], mwq_text(q, 0));
+  f[0].force_head = false;
+  _ = mwq_start_head(q);
+  fww_queue_changed(q, f, o);
+  return n;
+}
+
+fww_steer :: (running: bool, req: [] MwwRequest, st: [] McSteers, f: [] FwFollow, o: [] u8) {
+  why := "";
+  if !running || f[0].starting { why = "no_active_turn"; }
+  else if req[0].turn.ok && req[0].turn.value != f[0].turn { why = "expected_turn_mismatch"; }
+  else if !f[0].steerable && !req[0].parent { why = "active_turn_not_steerable"; }
+  else { why = mc_steer_add(st, req[0].id, req[0].text); }
+  fww_send(o, mww_steered(o, req[0].id, ifx why.count == 0 then "accepted" else "rejected", f[0].turn, why, 0, ifx why.count == 0 then req[0].text else ""));
+}
+
+fww_queue_op :: (running: bool, req: [] MwwRequest, q: [] MwQueue, f: [] FwFollow, home: string, o: [] u8) -> bool {
+  op := req[0].op; id := req[0].id; why := "";
+  stop := false;
+  if op == "open" {
+    pb: [4096] u8; path := mwq_path(home, req[0].key, pb[..]);
+    if path.count == 0 { why = "invalid"; }
+    else if cast(string) q[0].path[0..<q[0].npath] != path {
+      _ = mwq_save(q, f[0].qbuf[..]);
+      if q[0].npath == 0 && q[0].n > 0 { q[0].npath = fww_keep(q[0].path[..], path); }
+      else { _ = mwq_load(q, path, f[0].qbuf[..], f[0].qarena[..]); }
+    }
+  }
+  else if op == "add" {
+    msg_use := req[0].message;
+    tmp_mb: [MWQ_MESSAGE] u8;
+    if msg_use.count == 0 && req[0].text.count > 0 && f[0].nlast > 0 {
+      msg_use = fww_task_with(f, req[0].text, tmp_mb[..]);
+    }
+    why = mwq_add(q, id, req[0].text, msg_use);
+  }
+  else if op == "update" { why = mwq_update(q, id, req[0].text, req[0].message); }
+  else if op == "delete" { why = mwq_delete(q, id); }
+  else if op == "move" { why = mwq_move(q, id, ifx req[0].to.ok then req[0].to.value else 0); }
+  else if op == "promote" {
+    why = mwq_move(q, id, 0);
+    if why.count == 0 && req[0].now { f[0].force_head = true; stop = running; }
+  }
+  else if op == "pause" { mwq_pause(q, "user"); }
+  else if op == "resume" { mwq_resume(q); }
+  else if op == "clear" { mwq_clear(q); }
+  else if op != "list" { why = "invalid"; }
+  if why.count > 0 { fww_send(o, mww_queue_refused(o, op, id, why)); return false; }
+  fww_queue_changed(q, f, o);
+  return stop;
+}
+
+fww_flag_asked :: (flag: string) -> bool {
+  a: [1] Args;
+  if !args_load(a[..]) { return false; }
+  for i: 0..<args_count(a[..]) { if args_at(a[..], i) == flag { return true; } }
+  return false;
+}
+
+fww_flag_val :: (flag: string, out: [] u8) -> string {
+  a: [1] Args;
+  if !args_load(a[..]) { return ""; }
+  cnt := args_count(a[..]);
+  for i: 0..<cnt {
+    if args_at(a[..], i) == flag && i + 1 < cnt {
+      n := fww_keep(out, args_at(a[..], i + 1));
+      return cast(string) out[0..<n];
+    }
+  }
+  return "";
+}
+
+fww_auth_asked :: () -> bool {
+  return fww_flag_asked("--auth");
+}
+
+// Single-turn headless Cloud Sandbox CLI mode (`oa-worker --json --model <M> --prompt-file <P> [--cwd <D>]`):
+// Runs the full Neon Core autonomous coding-agent loop (Read/Edit/Write/Bash/Glob/Grep/WebSearch/WebFetch)
+// in Allow All mode and streams openagents.session.v1 NDJSON lines to stdout.
+fww_headless_json_main :: (cfg: [] FwConfig, auth: [] FwAuth, home: string) -> int {
+  mdl_b: [128] u8;
+  req_model := fww_flag_val("--model", mdl_b[..]);
+  if req_model.count == 0 {
+    req_model = ifx cfg[0].nmodel > 0 then cast(string) cfg[0].model[0..<cfg[0].nmodel] else "google/gemini-4-neon";
+  }
+  pf_b: [FS_PATH_MAX] u8;
+  pfile := fww_flag_val("--prompt-file", pf_b[..]);
+  pr_b: [65536] u8;
+  prompt := "";
+  if pfile.count > 0 {
+    rn := fs_read(pfile, pr_b[..]);
+    if rn > 0 { prompt = fww_trim(cast(string) pr_b[0..<rn]); }
+  } else {
+    prompt = fww_trim(fww_flag_val("--prompt", pr_b[..]));
+  }
+  out: [65536] u8;
+  if prompt.count == 0 {
+    fww_send(out[..], mww_ended(out[..], "failed", "No prompt provided (use --prompt-file or --prompt)."));
+    return 1;
+  }
+
+  cwd_b: [FS_PATH_MAX] u8;
+  cd := fww_flag_val("--cwd", cwd_b[..]);
+  if cd.count == 0 { cd = fs_cwd(cwd_b[..]); }
+  if cd.count == 0 { cd = "/workspace"; }
+
+  // Ephemeral cloud sandboxes run autonomously with full coding tools enabled.
+  cfg[0].permission_mode = FLAWED_PMODE_BYPASS;
+  cfg[0].allow_local_harnesses = false;
+  cfg[0].subagents_enabled = false;
+  fww_resolve_auth(cfg[..], home, req_model, auth[..], false);
+  if !auth[0].ok {
+    fww_send(out[..], mww_ended(out[..], "failed", cast(string) auth[0].label[0..<auth[0].nlabel]));
+    return 1;
+  }
+
+  run: [1] FwRun;
+  hist: [1] FwHist;
+  bufs: [1] FwBufs;
+  st: [1] McSteers;
+  run[0].ncwd = fww_keep(run[0].cwd[..], cd);
+  run[0].nhome = fww_keep(run[0].home[..], home);
+  run[0].nmodel = fww_keep(run[0].model[..], req_model);
+  eff := ifx cfg[0].neffort > 0 then cast(string) cfg[0].effort[0..<cfg[0].neffort] else "medium";
+  run[0].neffort = fww_keep(run[0].effort[..], eff);
+  run[0].step_num = 1;
+  run[0].retry[0] = FlawedRetryState.{max_retries = 3};
+  run[0].turn_start_ms = proc_now_ms();
+  hist[0].exp_compact_preserve = cfg[0].exp_compact_preserve;
+  hist[0].exp_memtrace = cfg[0].exp_memtrace;
+  hist[0].exp_obs_mask = cfg[0].exp_obs_mask;
+  hist[0].exp_obs_mask_c_pct = cfg[0].exp_obs_mask_c_pct;
+  hist[0].post_compact_restore = cfg[0].post_compact_restore;
+  hist[0].compact_window_override = cfg[0].compact_window_override;
+  hist[0].ntrace_cwd = fww_keep(hist[0].trace_cwd[..], cd);
+
+  if !cfg[0].bare_mode && cfg[0].knowledge_recall && oac_has_project_knowledge(cd) {
+    rn_p := fww_cat(bufs[0].compact_buf[..], 0, prompt);
+    rn_p = oac_append_query_knowledge_recall(cd, fww_unwrap_slash_cmd(prompt), bufs[0].kb_idx[..], bufs[0].compact_buf[..], rn_p, OAC_MAX_RECALL_BYTES);
+    fww_hist_push_user(hist[..], cast(string) bufs[0].compact_buf[0..<rn_p]);
+  } else {
+    fww_hist_push_user(hist[..], prompt);
+  }
+  fww_hist_sanitize(hist[..], bufs[0].compact_buf[..]);
+  run[0].nsys = fww_build_system_prompt(cfg[..], cd, home, run[0].sys_prompt[..]);
+  repo_b: [128] u8;
+  repo_name := fww_detect_repo_name(cd, repo_b[..]);
+  if !cfg[0].bare_mode && repo_name.count > 0 {
+    run[0].ngit_snap = fww_capture_git_snapshot(cd, run[0].git_snap[..]);
+    run[0].ngit_snap_cwd = fww_keep(run[0].git_snap_cwd[..], cd);
+    if run[0].ngit_snap > 0 {
+      run[0].nsys = fww_cat(run[0].sys_prompt[..], run[0].nsys, cast(string) run[0].git_snap[0..<run[0].ngit_snap]);
+    }
+  }
+  run[0].nsys = fww_append_verified_memory_prefetch(home, cd, "", cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_CLOUD_MAX, bufs[0].mem_store[..], bufs[0].compact_buf[..], run[0].sys_prompt[..], run[0].nsys);
+  fww_mcp_ensure_init(bufs[0].mcp[..], cd, home);
+  run[0].nsys = fww_mcp_append_prompt(bufs[0].mcp[..], run[0].sys_prompt[..], run[0].nsys);
+
+  err := fww_start_request(run[..], cfg[..], auth[..], hist[..], bufs[..], out[..]);
+  if err.count > 0 {
+    fww_mcp_close_all(bufs[0].mcp[..]);
+    fww_send(out[..], mww_ended(out[..], "failed", err));
+    return 1;
+  }
+  run[0].active = true;
+
+  ended := "";
+  while run[0].active {
+    polled := [1] bool.[false];
+    ended = fww_poll_step(run[..], cfg[..], auth[..], hist[..], bufs[..], st[..], out[..], polled[..]);
+    if ended.count > 0 { break; }
+    if !polled[0] { proc_sleep(10); }
+  }
+  fww_mcp_close_all(bufs[0].mcp[..]);
+  fww_kill_all_local_subs(run[..], true);
+  return ifx ended == "finished" then 0 else 1;
+}

@@ -1,0 +1,762 @@
+// OpenAgents Live Agent Worker — Shared Constants, Configuration, and State Types.
+// Loaded by runtime/agent/runtime/oa-worker.coax (#14327).
+
+FWW_LINE :: 1048576;
+FWW_SLAB :: 4194304;
+FWW_MAX_MSGS :: 256;
+FWW_MAX_BLOCKS :: 28;
+FWW_MAX_TOOLS_CALL :: 24;
+FWW_CMD_MAX :: 32768;
+FWW_FILE_MAX :: 2097152;
+FWW_TOOL_OUT_MAX :: 49152;
+FWW_LOCAL_TOOL_OUT_MAX :: 8192;
+FWW_FC_ENTRIES :: 128;
+FWW_FC_SLAB :: 1048576;
+FWW_READ_DEDUP_SLOTS :: 32;
+FWW_READ_CLOUD_LINES :: 600;
+FWW_READ_LOCAL_LINES :: 200;
+FWW_READ_CLOUD_BYTES :: 32768;
+FWW_GREP_MAX_BYTES :: 16384;
+FWW_GREP_LINE_MAX :: 240;
+FWW_TURN_TOOLS_BUDGET_CLOUD :: 65536;
+FWW_TURN_TOOLS_BUDGET_LOCAL :: 16384;
+FWW_CMD_HEAD_MAX :: 8192;
+FWW_CMD_TAIL_MAX :: 16384;
+FWW_IMG_RAW_TARGET :: 380000;
+FWW_IMG_B64_MAX :: 524288;
+FWW_IMG_MAX_DIM :: 2000;
+FWW_IMG_AGGRESSIVE_DIM :: 1000;
+FWW_IMG_SLAB :: 1572864;
+FWW_PINNED_MAX :: 24576;
+
+FWW_SRC_MESSAGE :: 0;
+FWW_SRC_QUEUE :: 1;
+FWW_SRC_RESUBMIT :: 2;
+
+FWW_MROLE_USER :: 1;
+FWW_MROLE_ASSISTANT :: 2;
+FWW_MROLE_TOOL_RESULTS :: 3;
+
+FWW_MB_TEXT :: 1;
+FWW_MB_THINK :: 2;
+FWW_MB_TOOL_USE :: 3;
+FWW_MB_TOOL_RES :: 4;
+FWW_MB_IMAGE :: 5;
+
+fww_send :: (o: [] u8, n: int) {
+  if n < 0 || n >= o.count { return; }
+  if fww_flag_asked("--json") {
+    sb: [49152] u8;
+    sn := fww_session_translate_mww(cast(string) o[0..<n], sb[..]);
+    if sn > 0 { _ = cxterm_write(sb[0..<sn]); }
+    return;
+  }
+  o[n] = 10;
+  _ = cxterm_write(o[0..<n + 1]);
+}
+
+fww_keep :: (dst: [] u8, s: string) -> int {
+  n := ifx s.count < dst.count then s.count else dst.count;
+  while n > 0 && n < s.count && (s[n] & 0xC0) == 0x80 { n -= 1; }
+  for i: 0..<n { dst[i] = s[i]; }
+  return n;
+}
+
+fww_cat :: (dst: [] u8, at: int, s: string) -> int {
+  n := at;
+  if n < 0 { return 0; }
+  for c: s {
+    if n >= dst.count { return n; }
+    dst[n] = c; n += 1;
+  }
+  return n;
+}
+
+fww_put_int :: (dst: [] u8, at: int, v: int) -> int {
+  n := at;
+  if n < 0 || n >= dst.count { return n; }
+  x := v;
+  if x < 0 {
+    dst[n] = '-'; n += 1;
+    x = -x;
+  }
+  if x == 0 {
+    if n < dst.count { dst[n] = '0'; n += 1; }
+    return n;
+  }
+  tmp: [24] u8; k := 0;
+  while x > 0 && k < 24 { tmp[k] = cast(u8) ('0' + x % 10); x /= 10; k += 1; }
+  while k > 0 && n < dst.count { k -= 1; dst[n] = tmp[k]; n += 1; }
+  return n;
+}
+
+fww_trim :: (s: string) -> string {
+  a := 0; b := s.count;
+  while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+fww_parse_int :: (s: string, fallback: int) -> int {
+  t := fww_trim(s);
+  if t.count == 0 { return fallback; }
+  v := 0;
+  for c: t {
+    if c < '0' || c > '9' { return fallback; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  return v;
+}
+
+fww_env_int :: (name: string, fallback: int) -> int {
+  b: [64] u8;
+  s := cl_getenv(name, b[..]);
+  if s.count == 0 { return fallback; }
+  return fww_parse_int(s, fallback);
+}
+
+fww_env_bool :: (name: string, fallback: bool) -> bool {
+  b: [32] u8;
+  s := fww_trim(cl_getenv(name, b[..]));
+  if s.count == 0 { return fallback; }
+  if s == "1" || s == "true" || s == "on" || s == "yes" { return true; }
+  if s == "0" || s == "false" || s == "off" || s == "no" { return false; }
+  return fallback;
+}
+
+fww_poll_wait_ms :: (running: bool, polled: bool) -> int {
+  if !running { return 200; }
+  return ifx polled then 0 else 10;
+}
+
+// ---------------------------------------------------------------- runtime config (from Settings -> Flawed env)
+
+FwConfig :: struct {
+  backend_pref: int;          // FLAWED_BE_*
+  model: [128] u8; nmodel: int;
+  custom_model: [128] u8; ncustom_model: int;
+  effort: [32] u8; neffort: int;
+  thinking_mode: int;         // FLAWED_THINK_*
+  thinking_hidden: bool;
+  permission_mode: int;       // FLAWED_PMODE_*
+  bypass_danger: bool;
+  sandbox_mode: int;          // FLAWED_SANDBOX_*
+  git_guard: bool;
+  prompt_cache: int;          // FLAWED_CACHE_*
+  auto_compact: bool;
+  auto_memory: bool;
+  bare_mode: bool;
+  confine_cwd: bool;
+  cloud_sandbox: bool;
+  require_auth: bool;
+  output_style: int;          // FLAWED_STYLE_*
+  hooks_mode: int;            // FLAWED_HOOKS_*
+  mcp_defer: bool;
+  fast_mode: bool;
+  extended_ctx: bool;
+  remote_bridge: bool;
+  allow_local_harnesses: bool; // Opt-in (default Off): allow external local harness sub-agent delegates (#14071)
+  subagents_enabled: bool;     // Default On (OA_AGENT_SUBAGENTS=0 disables OA_PACK_AGENTS & catalog prompt for A/B evals)
+  subagent_effort: [32] u8; nsubagent_effort: int; // Optional child subagent effort override (OA_SUBAGENT_EFFORT)
+  subagent_git_max: [8] u8; nsubagent_git_max: int; // The most a sub-agent may be allowed with git: none, commit or push (OA_SUBAGENT_GIT_MAX, default push; #14104)
+  exp_compact_preserve: bool;  // Default On (OA_EXP_COMPACT_PRESERVE=0 disables): structured entity/state-preserving compaction (Compact-Bench 2610.31710)
+  exp_memtrace: bool;          // Paper-Lab OA_EXP_MEMTRACE: live hash-validated trace restoration at compaction (MemTrace 2610.04838)
+  exp_pmcoder: bool;           // Paper-Lab OA_EXP_PMCODER: cache-safe in-distribution anti-spiral phase grounding (PMCoder 2608.06811)
+  exp_obs_mask: bool;          // Paper-Lab OA_EXP_OBS_MASK: break-even epoch observation masking (2508.21433 + 2611.22238)
+  exp_obs_mask_c_pct: int;     // Paper-Lab OA_EXP_OBS_MASK_C_PCT: cached-token price ratio pct (-1 = auto: 100 local, 10 cloud)
+  exp_edit_ground: bool;       // Paper-Lab OA_EXP_EDIT_GROUND: instant post-Edit/Write syntax grounding (PMCoder 2608.06811 III-E)
+  exp_dep_sync: bool;          // Paper-Lab OA_EXP_DEP_SYNC: post-Edit consumer impact hint (Edit-Induced Dependency Mismatch 2611.29242)
+  exp_toolpulse: bool;         // Paper-Lab OA_EXP_TOOLPULSE: deterministic Blind-Edit / Failure-Inertia / Repetition cueing (ToolPulse 2611.19275)
+  exp_faith_check: bool;       // Paper-Lab OA_EXP_FAITH_CHECK: end-of-turn receipt grounding check (2611.25760 + Epistemic Guard 2611.27095)
+  post_compact_restore: bool;  // Default On (OA_POST_COMPACT_RESTORE=0 disables): selective post-compact working-set restoration via core/compaction.coax (#14176)
+  knowledge_recall: bool;      // Default On (OA_KNOWLEDGE_RECALL=0 disables): bounded query-scoped .library/ & handoff recall on turn start (#14176)
+  compact_window_override: int; // Optional context-window override (OA_COMPACT_WINDOW_OVERRIDE) for compaction thresholds/budgets
+  max_turns: int;             // 0 = unlimited (capped at 64 safety)
+  max_budget_micros: int;     // 0 = unlimited
+  budget_s: int;              // 0 = no wall-clock pacing budget (set via FLAWED_BUDGET_S)
+  bash_timeout_s: int;        // 0 = default 120s (harness sets 20s fast-fail)
+  local_max_tokens: int;      // 0 = wire default (harness sets 6144 for local Inkling)
+  base_url: [512] u8; nbase_url: int;
+  cloud_origin: [512] u8; ncloud_origin: int;
+  allowed_tools: [512] u8; nallowed: int;
+  disallowed_tools: [512] u8; ndisallowed: int;
+  additional_dirs: [1024] u8; nadd_dirs: int;
+}
+
+fww_parse_permission_mode :: (pm: string) -> int {
+  if pm == "ask" || pm == "default" { return FLAWED_PMODE_DEFAULT; }
+  if pm == "accept_edits" || pm == "acceptEdits" { return FLAWED_PMODE_ACCEPT_EDITS; }
+  if pm == "plan" { return FLAWED_PMODE_PLAN; }
+  if pm == "auto" { return FLAWED_PMODE_AUTO; }
+  if pm == "dont_ask" || pm == "dontAsk" { return FLAWED_PMODE_DONT_ASK; }
+  return FLAWED_PMODE_BYPASS;
+}
+
+fww_getenv2 :: (primary: string, legacy: string, buf: [] u8) -> string {
+  v := fww_trim(cl_getenv(primary, buf));
+  if v.count > 0 { return v; }
+  return fww_trim(cl_getenv(legacy, buf));
+}
+
+fww_env_int2 :: (primary: string, legacy: string, fallback: int) -> int {
+  b: [64] u8;
+  v := fww_getenv2(primary, legacy, b[..]);
+  if v.count == 0 { return fallback; }
+  return fww_parse_int(v, fallback);
+}
+
+fww_env_bool2 :: (primary: string, legacy: string, fallback: bool) -> bool {
+  b: [64] u8;
+  v := fww_getenv2(primary, legacy, b[..]);
+  if v.count == 0 { return fallback; }
+  if v == "1" || v == "true" || v == "yes" || v == "on" { return true; }
+  if v == "0" || v == "false" || v == "no" || v == "off" { return false; }
+  return fallback;
+}
+
+FWW_DEFAULT_EXP_COMPACT_PRESERVE :: true; // Shipped from Compact-Bench (arXiv:2610.31710)
+FWW_DEFAULT_EXP_OBS_MASK :: true;         // Shipped from Complexity Trap + Context Has a Price (#14170)
+FWW_DEFAULT_EXP_EDIT_GROUND :: true;      // Shipped from PMCoder III-E syntax grounding (#14170)
+FWW_DEFAULT_EXP_TOOLPULSE :: true;        // Shipped from ToolPulse (2611.19275, #14170)
+FWW_DEFAULT_EXP_FAITH_CHECK :: true;      // Shipped from FaithCheck + Epistemic Guard (#14170)
+FWW_DEFAULT_POST_COMPACT_RESTORE :: true; // Shipped Working-Set Context Compiler (#14176)
+FWW_DEFAULT_KNOWLEDGE_RECALL :: true;     // Shipped bounded .library/ & handoff turn-start recall (#14176)
+
+fww_load_config :: (cfg: [] FwConfig) {
+  cfg[0] = FwConfig.{};
+  b: [1024] u8;
+
+  be := fww_getenv2("OA_AGENT_BACKEND", "FLAWED_BACKEND", b[..]);
+  if be == "local" || be == "psionic" || be == "1" { cfg[0].backend_pref = FLAWED_BE_LOCAL; }
+  else if be == "vertex" || be == "2" { cfg[0].backend_pref = FLAWED_BE_VERTEX; }
+  else if be == "gemini" || be == "3" { cfg[0].backend_pref = FLAWED_BE_GEMINI; }
+  else if be == "openrouter" || be == "4" { cfg[0].backend_pref = FLAWED_BE_OPENROUTER; }
+  else if be == "ours" || be == "cloud" || be == "openagents" || be == "5" { cfg[0].backend_pref = FLAWED_BE_OURS; }
+  else { cfg[0].backend_pref = FLAWED_BE_AUTO; }
+
+  m := fww_getenv2("OA_AGENT_MODEL", "FLAWED_MODEL", b[..]);
+  cfg[0].nmodel = fww_keep(cfg[0].model[..], ifx m.count > 0 then m else "inkling-2-mini");
+  cm := fww_getenv2("OA_AGENT_CUSTOM_MODEL", "FLAWED_CUSTOM_MODEL", b[..]);
+  cfg[0].ncustom_model = fww_keep(cfg[0].custom_model[..], cm);
+
+  ef := fww_getenv2("OA_AGENT_EFFORT", "FLAWED_EFFORT", b[..]);
+  cfg[0].neffort = fww_keep(cfg[0].effort[..], ifx ef.count > 0 then ef else "high");
+
+  tm := fww_getenv2("OA_AGENT_THINKING_MODE", "FLAWED_THINKING_MODE", b[..]);
+  if tm == "extended" || tm == "1" { cfg[0].thinking_mode = FLAWED_THINK_EXTENDED; }
+  else if tm == "off" || tm == "2" { cfg[0].thinking_mode = FLAWED_THINK_OFF; }
+  else { cfg[0].thinking_mode = FLAWED_THINK_ADAPTIVE; }
+
+  td := fww_getenv2("OA_AGENT_THINKING_DISPLAY", "FLAWED_THINKING_DISPLAY", b[..]);
+  cfg[0].thinking_hidden = td == "omitted" || td == "hidden" || td == "1";
+
+  pm := fww_getenv2("OA_AGENT_PERMISSION_MODE", "FLAWED_PERMISSION_MODE", b[..]);
+  cfg[0].permission_mode = fww_parse_permission_mode(pm);
+
+  cfg[0].bypass_danger = fww_env_bool2("OA_AGENT_BYPASS_PERMISSIONS", "FLAWED_BYPASS_PERMISSIONS", false);
+
+  sb := fww_getenv2("OA_AGENT_SANDBOX_MODE", "FLAWED_SANDBOX_MODE", b[..]);
+  if sb == "auto" || sb == "1" { cfg[0].sandbox_mode = FLAWED_SANDBOX_AUTO; }
+  else if sb == "enforced" || sb == "2" { cfg[0].sandbox_mode = FLAWED_SANDBOX_ENFORCED; }
+  else { cfg[0].sandbox_mode = FLAWED_SANDBOX_OFF; }
+
+  cfg[0].git_guard = fww_env_bool2("OA_AGENT_GIT_GUARD", "FLAWED_GIT_GUARD", false);
+
+  pc := fww_getenv2("OA_AGENT_PROMPT_CACHE", "FLAWED_PROMPT_CACHE", b[..]);
+  if pc == "org" || pc == "1" { cfg[0].prompt_cache = FLAWED_CACHE_ORG; }
+  else if pc == "off" || pc == "2" { cfg[0].prompt_cache = FLAWED_CACHE_OFF; }
+  else { cfg[0].prompt_cache = FLAWED_CACHE_GLOBAL; }
+
+  cfg[0].auto_compact = fww_env_bool2("OA_AGENT_AUTO_COMPACT", "FLAWED_AUTO_COMPACT", true);
+  cfg[0].auto_memory = fww_env_bool2("OA_AGENT_AUTO_MEMORY", "FLAWED_AUTO_MEMORY", true);
+  cfg[0].bare_mode = fww_env_bool2("OA_AGENT_BARE_MODE", "FLAWED_BARE_MODE", false);
+  cfg[0].confine_cwd = fww_env_bool2("OA_AGENT_CONFINE_CWD", "FLAWED_CONFINE_CWD", false);
+  cfg[0].cloud_sandbox = fww_env_bool("OA_CLOUD_SANDBOX", false);
+  cfg[0].require_auth = fww_env_bool("OA_AGENT_REQUIRE_AUTH", false);
+
+  os_st := fww_getenv2("OA_AGENT_OUTPUT_STYLE", "FLAWED_OUTPUT_STYLE", b[..]);
+  if os_st == "concise" || os_st == "1" { cfg[0].output_style = FLAWED_STYLE_CONCISE; }
+  else if os_st == "explanatory" || os_st == "2" { cfg[0].output_style = FLAWED_STYLE_EXPLANATORY; }
+  else if os_st == "learning" || os_st == "3" { cfg[0].output_style = FLAWED_STYLE_LEARNING; }
+  else { cfg[0].output_style = FLAWED_STYLE_DEFAULT; }
+
+  hm := fww_getenv2("OA_AGENT_HOOKS_MODE", "FLAWED_HOOKS_MODE", b[..]);
+  if hm == "managed" || hm == "1" { cfg[0].hooks_mode = FLAWED_HOOKS_MANAGED; }
+  else if hm == "off" || hm == "2" { cfg[0].hooks_mode = FLAWED_HOOKS_OFF; }
+  else { cfg[0].hooks_mode = FLAWED_HOOKS_ALL; }
+
+  cfg[0].mcp_defer = fww_env_bool2("OA_AGENT_MCP_DEFER", "FLAWED_MCP_DEFER", true);
+  cfg[0].fast_mode = fww_env_bool2("OA_AGENT_FAST_MODE", "FLAWED_FAST_MODE", false);
+  cfg[0].extended_ctx = fww_env_bool2("OA_AGENT_EXTENDED_CTX", "FLAWED_EXTENDED_CTX", false);
+  cfg[0].remote_bridge = fww_env_bool2("OA_AGENT_REMOTE_BRIDGE", "FLAWED_REMOTE_BRIDGE", false);
+  cfg[0].allow_local_harnesses = fww_env_bool("OA_ALLOW_LOCAL_HARNESSES", false);
+  cfg[0].subagents_enabled = fww_env_bool2("OA_AGENT_SUBAGENTS", "FLAWED_SUBAGENTS", true);
+  se := fww_getenv2("OA_SUBAGENT_EFFORT", "FLAWED_SUBAGENT_EFFORT", b[..]);
+  cfg[0].nsubagent_effort = fww_keep(cfg[0].subagent_effort[..], se);
+  gm := fww_getenv2("OA_SUBAGENT_GIT_MAX", "FLAWED_SUBAGENT_GIT_MAX", b[..]);
+  cfg[0].nsubagent_git_max = fww_keep(cfg[0].subagent_git_max[..], ifx gm == "none" || gm == "commit" then gm else "push");
+  cfg[0].exp_compact_preserve = fww_env_bool("OA_EXP_COMPACT_PRESERVE", FWW_DEFAULT_EXP_COMPACT_PRESERVE);
+  cfg[0].exp_memtrace = fww_env_bool("OA_EXP_MEMTRACE", false);
+  cfg[0].exp_pmcoder = fww_env_bool("OA_EXP_PMCODER", false);
+  cfg[0].exp_obs_mask = fww_env_bool("OA_EXP_OBS_MASK", FWW_DEFAULT_EXP_OBS_MASK);
+  cfg[0].exp_obs_mask_c_pct = fww_env_int("OA_EXP_OBS_MASK_C_PCT", -1);
+  cfg[0].exp_edit_ground = fww_env_bool("OA_EXP_EDIT_GROUND", FWW_DEFAULT_EXP_EDIT_GROUND);
+  cfg[0].exp_dep_sync = fww_env_bool("OA_EXP_DEP_SYNC", false);
+  cfg[0].exp_toolpulse = fww_env_bool("OA_EXP_TOOLPULSE", FWW_DEFAULT_EXP_TOOLPULSE);
+  cfg[0].exp_faith_check = fww_env_bool("OA_EXP_FAITH_CHECK", FWW_DEFAULT_EXP_FAITH_CHECK);
+  cfg[0].post_compact_restore = fww_env_bool("OA_POST_COMPACT_RESTORE", FWW_DEFAULT_POST_COMPACT_RESTORE);
+  cfg[0].knowledge_recall = fww_env_bool("OA_KNOWLEDGE_RECALL", FWW_DEFAULT_KNOWLEDGE_RECALL);
+  cfg[0].compact_window_override = fww_env_int("OA_COMPACT_WINDOW_OVERRIDE", 0);
+  cfg[0].max_turns = fww_env_int2("OA_AGENT_MAX_TURNS", "FLAWED_MAX_TURNS", 0);
+  cfg[0].max_budget_micros = fww_env_int2("OA_AGENT_MAX_BUDGET_MICROS", "FLAWED_MAX_BUDGET_MICROS", 0);
+  cfg[0].budget_s = fww_env_int2("OA_AGENT_BUDGET_S", "FLAWED_BUDGET_S", 0);
+
+  bu := fww_getenv2("OA_AGENT_BASE_URL", "FLAWED_BASE_URL", b[..]);
+  cfg[0].nbase_url = fww_keep(cfg[0].base_url[..], bu);
+  co := fww_getenv2("OA_CLOUD_ORIGIN", "OPENAGENTS_API_ORIGIN", b[..]);
+  cfg[0].ncloud_origin = fww_keep(cfg[0].cloud_origin[..], co);
+
+  cfg[0].nallowed = fww_keep(cfg[0].allowed_tools[..], fww_getenv2("OA_AGENT_ALLOWED_TOOLS", "FLAWED_ALLOWED_TOOLS", b[..]));
+  cfg[0].ndisallowed = fww_keep(cfg[0].disallowed_tools[..], fww_getenv2("OA_AGENT_DISALLOWED_TOOLS", "FLAWED_DISALLOWED_TOOLS", b[..]));
+  cfg[0].nadd_dirs = fww_keep(cfg[0].additional_dirs[..], fww_getenv2("OA_AGENT_ADDITIONAL_DIRS", "FLAWED_ADDITIONAL_DIRS", b[..]));
+}
+
+// ---------------------------------------------------------------- secure credential resolution (never logged)
+
+FWW_VX_TTL_MS :: 2700000;   // 45 minutes (Vertex tokens live 60 minutes; leaves 15m margin for long streaming requests)
+FWW_GCLOUDS :: [5] string.["/google-cloud-sdk/bin/gcloud", "/.nix-profile/bin/gcloud", "/opt/homebrew/bin/gcloud", "/usr/local/bin/gcloud", "/run/current-system/sw/bin/gcloud"];
+FWW_GCLOUDS_HOME :: 2;
+
+FwAuth :: struct {
+  ok: bool;
+  backend: int;               // resolved FLAWED_BE_LOCAL / _OURS / _VERTEX / _GEMINI / _OPENROUTER
+  key: [4096] u8; nkey: int;
+  ours_is_header: bool;       // true when key already holds full Authorization header ("Bearer ..." / "Nostr ...")
+  ours_tracks_login: bool;    // true when FLAWED_BE_OURS should reload fresh access tokens from login.json
+  ours_login_path: [1400] u8; nours_login_path: int;
+  ours_cli: [1200] u8; nours_cli: int;
+  ours_profile: [64] u8; nours_profile: int;
+  vx_project: [128] u8; nvx_project: int;
+  vx_location: [64] u8; nvx_location: int;
+  vx_keyfile: [1200] u8; nvx_keyfile: int;
+  vx_gcloud: [1200] u8; nvx_gcloud: int;
+  vx_config: [1200] u8; nvx_config: int;
+  vx_tok: [4096] u8; nvx_tok: int;
+  vx_minted_ms: int;
+  vx_from_env: bool;          // true when vx_tok came from VERTEX_ACCESS_TOKEN env var
+  vx_env_rejected: bool;      // true once env VERTEX_ACCESS_TOKEN expired/401'd so gcloud SA keyfile takes over
+  acct_tok_hash: int;         // FNV-1a hash of last verified OA_ACCOUNT_ACCESS_TOKEN
+  acct_verified_ms: int;      // timestamp when OA_ACCOUNT_ACCESS_TOKEN was verified against /api/auth/account
+  source: [64] u8; nsource: int;
+  label: [160] u8; nlabel: int;
+}
+
+// ---------------------------------------------------------------- conversation history (zero-heap slab)
+
+FwBlock :: struct {
+  kind: int;
+  id_at: int; id_n: int;
+  name_at: int; name_n: int;
+  text_at: int; text_n: int;
+  sig_at: int; sig_n: int;
+  img_mime_at: int; img_mime_n: int;
+  img_at: int; img_n: int;
+  is_error: bool;
+}
+
+FwMsg :: struct {
+  role: int;
+  blocks: [FWW_MAX_BLOCKS] FwBlock;
+  nblocks: int;
+}
+
+FWW_TRACE_MAX_FILES  :: 24;
+FWW_TRACE_MAX_CMDS   :: 16;
+FWW_TRACE_MAX_SKILLS :: 8;
+
+FwTraceFile :: struct {
+  path: [256] u8; npath: int;
+  disk_hash: int;
+  exists_then: bool;
+  edited: bool;
+  edit_count: int;
+  edit_seq: int;
+  seq: int;
+}
+
+FwTraceSkill :: struct {
+  name: [128] u8; nname: int;
+  path: [256] u8; npath: int;
+  seq: int;
+}
+
+FwTraceCmd :: struct {
+  cmd: [160] u8; ncmd: int;
+  exit_ok: bool;
+  seq: int;
+  edit_epoch: int;
+  repo_hash: int;
+}
+
+FwHist :: struct {
+  msgs: [FWW_MAX_MSGS] FwMsg;
+  nmsgs: int;
+  slab: [FWW_SLAB] u8;
+  nslab: int;
+  total_in: int;
+  total_out: int;
+  total_cached: int;
+  total_cost_micros: int;
+  last_in_tok: int;
+  last_in_bytes: int;
+  last_cached_tok: int;
+  last_cloud_turn_ms: int;
+  compact_count: int;
+  obs_mask_epoch: int;
+  exp_compact_preserve: bool;
+  exp_memtrace: bool;
+  exp_obs_mask: bool;
+  exp_obs_mask_c_pct: int;
+  post_compact_restore: bool;
+  restore_ctx_win: int;
+  compact_window_override: int;
+  last_restore_files: int;
+  last_restore_skills: int;
+  last_restore_bytes: int;
+  trace_cwd: [FS_PATH_MAX] u8; ntrace_cwd: int;
+  trace_files: [FWW_TRACE_MAX_FILES] FwTraceFile; ntrace_files: int;
+  trace_skills: [FWW_TRACE_MAX_SKILLS] FwTraceSkill; ntrace_skills: int;
+  trace_cmds: [FWW_TRACE_MAX_CMDS] FwTraceCmd; ntrace_cmds: int;
+  trace_seq: int;
+  trace_edit_epoch: int;
+}
+
+FwReadDedup :: struct {
+  path_hash: int;
+  offset: int;
+  end_line: int;
+  file_sz: int;
+  content_hash: int;
+  compact_epoch: int;
+}
+
+FWW_MEM_EVENTS :: 512;
+FWW_MEM_BYTES  :: 262144;
+FWW_MEM_FOREVER :: 1000000000000;
+FWW_MEM_USER_OWNER :: 1;
+FWW_MEM_PREFETCH_CLOUD_MAX :: 8192;
+FWW_MEM_PREFETCH_LOCAL_MAX :: 1024;
+
+FwwMemStore :: struct {
+  events: [FWW_MEM_EVENTS] MmEvent;
+  bytes: [FWW_MEM_BYTES] u8;
+  facts: [FWW_MEM_EVENTS] MmFact;
+}
+
+// ---------------------------------------------------------------- active streaming turn & tool loop state
+
+FwPendingTool :: struct {
+  id: [128] u8; nid: int;
+  name: [64] u8; nname: int;
+  args: [65536] u8; nargs: int;
+  sig_at: int; nsig: int;
+  done: bool;
+  is_error: bool;
+  res: [FWW_TOOL_OUT_MAX] u8; nres: int;
+  img_mime: [32] u8; nimg_mime: int;
+  img_at: int; nimg: int;
+}
+
+FwAsyncCmd :: struct {
+  active: bool;
+  h: int;
+  tool_idx: int;
+  deadline_ms: int;
+  timed_out: bool;
+  cmd: [FWW_CMD_MAX] u8; ncmd: int;
+  head: [FWW_CMD_HEAD_MAX] u8; nhead: int;
+  tail: [FWW_CMD_TAIL_MAX] u8; tail_pos: int; tail_len: int;
+  omitted_bytes: int;
+  out: [FWW_TOOL_OUT_MAX] u8; nout: int;
+}
+
+fww_cmd_ring_byte :: (c: [] FwAsyncCmd, ch: u8) {
+  cap := c[0].tail.count;
+  c[0].tail[c[0].tail_pos] = ch;
+  c[0].tail_pos = (c[0].tail_pos + 1) % cap;
+  if c[0].tail_len < cap {
+    c[0].tail_len += 1;
+  } else {
+    c[0].omitted_bytes += 1;
+  }
+}
+
+fww_cmd_push_line :: (c: [] FwAsyncCmd, line: string) {
+  clean_b: [4096] u8;
+  cn := fww_sanitize_text_line(line, clean_b[..]);
+  clean := cast(string) clean_b[0..<cn];
+  need := clean.count + 1;
+  if c[0].tail_len == 0 && c[0].omitted_bytes == 0 && c[0].nhead + need <= c[0].head.count {
+    c[0].nhead = fww_cat(c[0].head[..], c[0].nhead, clean);
+    c[0].nhead = fww_cat(c[0].head[..], c[0].nhead, "\n");
+    return;
+  }
+  for ch: clean { fww_cmd_ring_byte(c, ch); }
+  fww_cmd_ring_byte(c, '\n');
+}
+
+// Assemble streaming head + omitted-byte marker + circular tail into c[0].out (UTF-8 safe).
+fww_cmd_finalize :: (c: [] FwAsyncCmd) -> int {
+  n := 0;
+  if c[0].nhead > 0 {
+    n = fww_cat(c[0].out[..], n, cast(string) c[0].head[0..<c[0].nhead]);
+  }
+  if c[0].omitted_bytes > 0 {
+    n = fww_cat(c[0].out[..], n, "\n... [");
+    n = fww_put_int(c[0].out[..], n, c[0].omitted_bytes);
+    n = fww_cat(c[0].out[..], n, " bytes omitted in middle; showing head and tail] ...\n");
+  }
+  if c[0].tail_len > 0 {
+    cap := c[0].tail.count;
+    start := ifx c[0].tail_len < cap then 0 else c[0].tail_pos;
+    skip := 0;
+    if c[0].omitted_bytes > 0 {
+      while skip < c[0].tail_len && skip < 4 && (c[0].tail[(start + skip) % cap] & 0xC0) == 0x80 {
+        skip += 1;
+      }
+    }
+    for i: skip..<c[0].tail_len {
+      if n >= c[0].out.count { break; }
+      c[0].out[n] = c[0].tail[(start + i) % cap];
+      n += 1;
+    }
+  }
+  c[0].nout = n;
+  return n;
+}
+
+// Format finalized command output for the model's tool_result (preserving head+tail and explicit exit status).
+fww_cmd_tool_result :: (c: [] FwAsyncCmd, exit_c: int, timed_out: bool, dst: [] u8) -> int {
+  out_s := cast(string) c[0].out[0..<c[0].nout];
+  if timed_out {
+    n := 0;
+    if out_s.count > 0 {
+      lim := ifx out_s.count < dst.count - 192 then out_s.count else fww_utf8_cut(out_s, dst.count - 192);
+      n = fww_cat(dst, n, cast(string) out_s[0..<lim]);
+      n = fww_cat(dst, n, "\n");
+    }
+    return fww_cat(dst, n, "[Command timed out (exit 124). Check for deadlocks, infinite loops, or slow inner loops — bound/optimize the command or pass an explicit timeout if a legitimate run needs longer.]");
+  }
+  if out_s.count == 0 {
+    if exit_c == 0 { return fww_keep(dst, "(command succeeded with no output)"); }
+    n := fww_cat(dst, 0, "[Exit code: ");
+    n = fww_put_int(dst, n, exit_c);
+    return fww_cat(dst, n, "] (no output)");
+  }
+  if exit_c == 0 { return fww_keep(dst, out_s); }
+  max_body := ifx dst.count > 48 then dst.count - 48 else dst.count;
+  body_n := ifx out_s.count <= max_body then out_s.count else fww_utf8_cut(out_s, max_body);
+  n := fww_cat(dst, 0, cast(string) out_s[0..<body_n]);
+  n = fww_cat(dst, n, "\n[Exit code: ");
+  n = fww_put_int(dst, n, exit_c);
+  return fww_cat(dst, n, "]");
+}
+
+FwStreamAccum :: struct {
+  text: [131072] u8; ntext: int;
+  think: [65536] u8; nthink: int;
+  sig: [131072] u8; nsig: int;
+  tool_sig_slab: [262144] u8; ntool_sig_slab: int;
+  tool_img_slab: [FWW_IMG_SLAB] u8; ntool_img_slab: int;
+  tools: [FWW_MAX_TOOLS_CALL] FwPendingTool;
+  ntools: int;
+  cur_block_kind: int;
+  cur_tool_idx: int;
+  stop_reason: int;
+  in_tok: int;
+  out_tok: int;
+  cache_read: int;
+  cache_write: int;
+  saw_error: bool;
+  err_msg: [512] u8; nerr: int;
+  err_body: [4096] u8; nerr_body: int;
+  resp_model: [128] u8; nresp_model: int;
+}
+
+FwRun :: struct {
+  active: bool;
+  streaming: bool;
+  waiting_permit: bool;
+  waiting_ask_ticket: int;
+  permit_ticket: int;
+  permit_tool_idx: int;
+  next_ticket: int;
+  session_allow: bool;
+  step_num: int;
+  turn_cost_micros: int;
+  cwd: [FS_PATH_MAX] u8; ncwd: int;
+  model: [128] u8; nmodel: int;
+  effort: [32] u8; neffort: int;
+  sys_prompt: [65536] u8; nsys: int;
+  pinned_ctx: [FWW_PINNED_MAX] u8; npinned_ctx: int;
+  gw: [1] GwStream;
+  retry: [1] FlawedRetryState;
+  retry_at_ms: int;
+  req_start_ms: int;
+  first_tok_ms: int;
+  acc: [1] FwStreamAccum;
+  cmd: [1] FwAsyncCmd;
+  next_tool_idx: int;
+  recoveries: int;
+  force_no_think_once: bool;
+  force_wrapup_once: bool;
+  soft_deadline_ms: int;
+  last_tool_hash: int;
+  dup_tool_streak: int;
+  ctx_recoveries: int;
+  effective_ctx_cap: int;
+  last_req_est_bytes: int;
+  read_only_steps: int;
+  post_edit_steps: int;
+  turn_tool_bytes: int;
+  turn_start_ms: int;
+  last_req_dur_ms: int;
+  stream_last_rx_ms: int;
+  stall_recoveries: int;
+  nudge_stage: int;
+  long_think_nudges: int;
+  has_edited: bool;
+  last_bash_ok: bool;
+  last_step_had_err: bool;
+  audit_nudged: bool;
+  audit_done: bool;
+  finish_nudged: bool;
+  time_warn_stage: int;
+  calm_steps: int;
+  force_low_once: bool;
+  pm_fail_streak: int;
+  pm_last_edit_hash: int;
+  pm_same_file_churn: int;
+  pm_backtracks: int;
+  // Paper-Lab OA_EXP_DEP_SYNC (2611.29242) + OA_EXP_TOOLPULSE (2611.19275) + OA_EXP_FAITH_CHECK (2611.25760/2611.27095)
+  dep_edited_hashes: [16] int; ndep_edited: int;
+  tp_viewed_files: [32] int; ntp_viewed: int;
+  tp_last_err_sig: int;
+  tp_err_inertia_cnt: int;
+  tp_last_call_sig: int;
+  tp_repeat_cnt: int;
+  faith_retries: int;
+  faith_ran_test: bool;
+  faith_last_test_ok: bool;
+  faith_edited_after_test: bool;
+  faith_failed_edit_path: [256] u8; nfaith_failed_edit_path: int;
+  faith_git_committed: bool;
+  faith_git_pushed: bool;
+  faith_git_commit_failed: bool;
+  faith_git_push_failed: bool;
+  active_pack: [32] u8; nactive_pack: int;
+  active_tier: [32] u8; nactive_tier: int;
+  missing_cap_hint: [64] u8; nmissing_cap_hint: int;
+  query_dedup: [16] int;
+  query_dedup_cur: int;
+  read_dedup: [FWW_READ_DEDUP_SLOTS] FwReadDedup;
+  read_dedup_cur: [1] int;
+  git_snap: [2560] u8; ngit_snap: int;
+  git_snap_cwd: [FS_PATH_MAX] u8; ngit_snap_cwd: int;
+  // Subagent delegation & worktree runtime (#14096, #14122)
+  home: [FS_PATH_MAX] u8; nhome: int;
+  session_id: [128] u8; nsession_id: int;
+  agent_id: [48] u8; nagent_id: int;
+  sidechain_jsonl: [FS_PATH_MAX] u8; nsidechain_jsonl: int;
+  dag_head_uuid: [64] u8; ndag_head_uuid: int;
+  dag_seq: int;
+  host_agents: bool;
+  host_claude: bool;   // this turn may hand a task to Claude Code: the app can run it and the person allowed it (GitHub #14104)
+  routed_delegate: [32] u8; nrouted_delegate: int; // System One router explicit_delegate choice (e.g. "claude", #14104)
+  is_subagent: bool;
+  is_fork_child: bool;
+  fork_frozen: bool;
+  fork_parity_ok: bool;
+  fork_packs_mask: int;
+  fork_thinking_mode: int;
+  fork_local_max_tokens: int;
+  fork_allowed_tools: [512] u8; nfork_allowed_tools: int;
+  fork_disallowed_tools: [512] u8; nfork_disallowed_tools: int;
+  last_packs_mask: int;
+  last_sent_effort: [32] u8; nlast_sent_effort: int;
+  last_sent_thinking_mode: int;
+  last_sent_local_max_tokens: int;
+  last_sent_has_snapshot: bool;
+  subagent_read_only: bool;
+  subagent_is_async: bool;
+  subagent_max_turns: int;
+  subagent_perm_mode: int;            // 0 = inherit cfg[0].permission_mode, else FLAWED_PMODE_* (#14123)
+  subagent_mem_scope: int;            // OA_AGENT_MEM_* (#14123)
+  subagent_mem_dir: [FS_PATH_MAX] u8; nsubagent_mem_dir: int;
+  denial: [1] FlawedDenialTracker;    // Subagent denial circuit breaker (3 consecutive / 20 total; #14123)
+  denial_tripped: bool;
+  subagent_git: [8] u8; nsubagent_git: int;   // "" for a chat's own run; none, commit or push for a sub-agent (mc_gg_refuse_publish)
+  subagent_omit_claudemd: bool;
+  subagent_type: [32] u8; nsubagent_type: int;
+  subagent_allowed: [256] u8; nsubagent_allowed: int;
+  subagent_disallowed: [256] u8; nsubagent_disallowed: int;
+  agent_reg: [1] OaAgentRegistry;
+  waiting_delegate: bool;
+  waiting_local_delegate: bool;
+  delegate_ticket: int;
+  delegate_slots: [FWW_MAX_DELEGATE_BATCH] FwDelegateSlot;
+  ndelegate_slots: int;
+  local_subs: [FWW_MAX_DELEGATE_BATCH] FwLocalSubProc;
+  subagents: [FWW_MAX_SUBAGENT_RECS] FwSubagentRec;
+  nsubagents: int;
+  agent_seq: int;
+  orig_cwd: [FS_PATH_MAX] u8; norig_cwd: int;
+  session_wt_active: bool;
+  session_wt_root: [FS_PATH_MAX] u8; nsession_wt_root: int;
+  session_wt_branch: [96] u8; nsession_wt_branch: int;
+  session_wt_orig_head: [64] u8; nsession_wt_orig_head: int;
+}
+
+fww_tool_sig_hash :: (name: string, args: string) -> int {
+  h := 2166136261;
+  mod := 4294967291;
+  for c: name { h = ((h * 131) + cast(int) c) % mod; }
+  h = ((h * 131) + 31) % mod;
+  for c: args { h = ((h * 131) + cast(int) c) % mod; }
+  return ifx h == 0 then 1 else h;
+}
+
+FwFollow :: struct {
+  turn: int;
+  steerable: bool;
+  starting: bool;
+  src: int;
+  src_id: [MWQ_ID] u8; nsrc_id: int;
+  src_text: [MWQ_TEXT] u8; nsrc_text: int;
+  last: [MWQ_MESSAGE] u8; nlast: int;
+  resubmit: [MWQ_MESSAGE] u8; nresubmit: int;
+  resubmit_due: bool;
+  force_head: bool;
+  qbuf: [MWQ_FILE] u8;
+  qarena: [MWQ_MESSAGE + MWQ_TEXT] u8;
+}
+
+FwBufs :: struct {
+  req_body: [6291456] u8;
+  sse_line: [262144] u8;
+  ev_txt: [65536] u8;
+  sig_buf: [131072] u8;
+  file_buf: [FWW_FILE_MAX] u8;
+  edit_buf: [FWW_FILE_MAX] u8;
+  compact_buf: [4194304] u8;
+  fc_entries: [FWW_FC_ENTRIES] FlawedFileEntry;
+  fc_slab: [FWW_FC_SLAB] u8;
+  fc_state: [1] FlawedFileCacheState;
+  kb_idx: [1] KbIndex;
+  mem_store: [1] FwwMemStore;
+  mcp: [1] FwMcpPool;
+}
+
+fww_fc :: (b: [] FwBufs) -> FlawedFileCache {
+  return FlawedFileCache.{entries = b[0].fc_entries[..], slab = b[0].fc_slab[..], state = b[0].fc_state[..]};
+}
