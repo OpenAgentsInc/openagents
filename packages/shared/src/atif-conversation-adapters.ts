@@ -261,9 +261,19 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
   })
   if (looksClaude) return "claude_jsonl"
 
-  // Check Antigravity transcript JSONL signatures
+  // Check Antigravity transcript JSONL signatures (both real brain transcript.jsonl and simplified role-based JSONL)
   const looksAntigravity = records.some((r) => {
-    const role = asNonEmptyString(r["role"]) ?? asNonEmptyString(r["author"]) ?? asNonEmptyString(r["type"])
+    const type = asNonEmptyString(r["type"])
+    const src = asNonEmptyString(r["source"])
+    if (
+      type === "USER_INPUT" ||
+      type === "PLANNER_RESPONSE" ||
+      src === "USER_EXPLICIT" ||
+      (src === "MODEL" && typeof r["step_index"] === "number")
+    ) {
+      return true
+    }
+    const role = asNonEmptyString(r["role"]) ?? asNonEmptyString(r["author"]) ?? type
     return (
       role === "user" ||
       role === "model" ||
@@ -634,6 +644,8 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
     if (tsMs > endedAtMs) endedAtMs = tsMs
     const tsIso = isoFromMs(tsMs)
 
+    const rawType = (asNonEmptyString(r["type"]) ?? "").toUpperCase()
+    const rawSource = (asNonEmptyString(r["source"]) ?? "").toUpperCase()
     const rawRole = (
       asNonEmptyString(r["role"]) ??
       asNonEmptyString(r["author"]) ??
@@ -645,23 +657,35 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
     const extracted = extractTextFromContentBlocks(contentSource)
     const reasoning =
       extracted.thinking ||
+      (typeof r["thinking"] === "string" ? r["thinking"] : "") ||
       (typeof r["thought"] === "string" ? r["thought"] : "") ||
       (typeof r["reasoning"] === "string" ? r["reasoning"] : "")
 
-    if (rawRole === "user" || rawRole === "human") {
-      if (extracted.text.trim().length > 0) {
-        steps.push({ step_id: steps.length + 1, timestamp: tsIso, source: "user", message: extracted.text })
+    if (rawRole === "user" || rawRole === "human" || rawType === "USER_INPUT" || rawSource === "USER_EXPLICIT") {
+      const cleanedUser = extracted.text
+        .replace(/^\s*<USER_REQUEST>\s*/i, "")
+        .replace(/\s*<\/USER_REQUEST>\s*$/i, "")
+        .trim()
+      if (cleanedUser.length > 0) {
+        steps.push({ step_id: steps.length + 1, timestamp: tsIso, source: "user", message: cleanedUser })
       }
-    } else if (rawRole === "tool" || "toolResult" in r) {
+    } else if (rawRole === "tool" || "toolResult" in r || rawType === "GENERIC") {
       const tr = isRecord(r["toolResult"]) ? r["toolResult"] : r
       const callId = asNonEmptyString(tr["id"]) ?? asNonEmptyString(tr["callId"]) ?? asNonEmptyString(tr["tool_call_id"])
       const out = stringifyUnknown(tr["output"] ?? tr["result"] ?? tr["content"] ?? extracted.text)
       const prev = steps[steps.length - 1]
       if (prev && prev.source === "agent") {
         const existing = prev.observation?.results ?? []
+        const matchedCallId =
+          callId ??
+          (prev.tool_calls && prev.tool_calls[existing.length]
+            ? prev.tool_calls[existing.length]!.tool_call_id
+            : undefined)
         steps[steps.length - 1] = {
           ...prev,
-          observation: { results: [...existing, { ...(callId ? { source_call_id: callId } : {}), content: out }] }
+          observation: {
+            results: [...existing, { ...(matchedCallId ? { source_call_id: matchedCallId } : {}), content: out }]
+          }
         }
       } else if (out.length > 0) {
         steps.push({
@@ -672,7 +696,14 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
           observation: { results: [{ ...(callId ? { source_call_id: callId } : {}), content: out }] }
         })
       }
-    } else if (rawRole === "model" || rawRole === "assistant" || rawRole === "agent" || "toolCall" in r) {
+    } else if (
+      rawRole === "model" ||
+      rawRole === "assistant" ||
+      rawRole === "agent" ||
+      rawType === "PLANNER_RESPONSE" ||
+      rawSource === "MODEL" ||
+      "toolCall" in r
+    ) {
       const toolCalls = [...extracted.toolCalls]
       if (isRecord(r["toolCall"])) {
         const tc = r["toolCall"]
@@ -682,6 +713,31 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
           arguments: tc["args"] ?? tc["arguments"] ?? {}
         })
       }
+      if (Array.isArray(r["tool_calls"])) {
+        for (let t = 0; t < r["tool_calls"].length; t++) {
+          const tc = r["tool_calls"][t]
+          if (!isRecord(tc)) continue
+          toolCalls.push({
+            tool_call_id:
+              asNonEmptyString(tc["id"]) ??
+              asNonEmptyString(tc["tool_call_id"]) ??
+              `ag_call_${steps.length + 1}_${t + 1}`,
+            function_name: asNonEmptyString(tc["name"]) ?? asNonEmptyString(tc["function_name"]) ?? "tool",
+            arguments: tc["args"] ?? tc["arguments"] ?? {}
+          })
+        }
+      }
+      const promptTokens = asFiniteNumber(r["input_tokens"])
+      const completionTokens = asFiniteNumber(r["output_tokens"])
+      const cachedTokens = asFiniteNumber(r["cache_read_tokens"])
+      const metrics =
+        promptTokens !== undefined || completionTokens !== undefined || cachedTokens !== undefined
+          ? {
+              ...(promptTokens !== undefined ? { prompt_tokens: promptTokens } : {}),
+              ...(completionTokens !== undefined ? { completion_tokens: completionTokens } : {}),
+              ...(cachedTokens !== undefined ? { cached_tokens: cachedTokens } : {})
+            }
+          : undefined
       if (extracted.text.length > 0 || reasoning.length > 0 || toolCalls.length > 0) {
         steps.push({
           step_id: steps.length + 1,
@@ -690,7 +746,8 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
           ...(modelName ? { model_name: modelName } : {}),
           message: extracted.text,
           ...(reasoning.length > 0 ? { reasoning_content: reasoning } : {}),
-          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          ...(metrics ? { metrics } : {})
         })
       }
     }

@@ -200,8 +200,32 @@ describe("ATIF & Multi-Harness Conversation Importer (#14334)", () => {
     }
 
     const agJsonl = [
-      JSON.stringify({ role: "user", content: "Audit our importer", conversationId: "ag_1" }),
-      JSON.stringify({ role: "model", model: "gemini-4-neon", thought: "Checking files", content: "Looks solid." })
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: "2026-12-03T22:26:28Z",
+        content: "<USER_REQUEST>\nAudit our importer\n</USER_REQUEST>"
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-03T22:26:30Z",
+        model: "gemini-4-neon-medium",
+        input_tokens: 500,
+        output_tokens: 80,
+        thinking: "Checking files",
+        tool_calls: [{ name: "read_file", args: { path: "README.md" } }],
+        content: "Looks solid."
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        created_at: "2026-12-03T22:26:31Z",
+        content: "# OpenAgents"
+      })
     ].join("\n")
 
     const agRes = convertConversationImport(agJsonl)
