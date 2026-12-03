@@ -210,32 +210,13 @@ sha3_permute :: (a: [] u64) #effects(all) {
     a[0] ^= SHA3_RC[round];
   }
 }
-// The padded message's byte at: SHA-3's domain bits 01, then pad10*1.
-sha3_padded :: (input: string, at: int, total: int) -> u8 #effects(all) {
-  if at < input.count { return input[at]; }
-  v: u8 = 0;
-  if at == input.count { v = 0x06; }
-  if at == total - 1 { v |= 0x80; }
-  return v;
-}
-// SHA3-256 of input into out[0..<32]; false (out untouched) when input is
-// over SHA3_MAX_INPUT or out is shorter than 32.
+// SHA3-256 of input into out[0..<32]; false (out untouched) when out is shorter than 32.
 sha3_256 :: (input: string, out: [] u8) -> bool #export_c #effects(all) {
-  if input.count > SHA3_MAX_INPUT || out.count < 32 { return false; }
-  total := (input.count / SHA3_RATE + 1) * SHA3_RATE;
-  a: [25] u64;
-  at := 0;
-  while at < total {
-    for i: 0..<SHA3_RATE / 8 {
-      lane: u64 = 0;
-      for j: 0..<8 { lane |= cast(u64) sha3_padded(input, at + 8 * i + j, total) << (8 * j); }
-      a[i] ^= lane;
-    }
-    sha3_permute(a[..]);
-    at += SHA3_RATE;
-  }
-  for i: 0..<32 { out[i] = cast,trunc(u8) (a[i / 8] >> (8 * (i % 8))); }
-  return true;
+  if out.count < 32 { return false; }
+  s: [1] Sha3Sponge;
+  defer sha3_wipe(s[..]);
+  if !sha3_256_init(s[..]) || !sha3_absorb_str(s[..], input) { return false; }
+  return sha3_final(s[..], out);
 }
 ```
 
