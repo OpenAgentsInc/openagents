@@ -141,6 +141,17 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
 
     const oc = await rt.engine.start()
     const clientReady = Boolean(oc)
+    const ergoTargetPath = fs.existsSync(
+      path.join(rt.activeCwd, "vendor", "psionic", "psionic", "lib", "ergo", "quant-recipe.coax")
+    )
+      ? "vendor/psionic/psionic/lib/ergo/quant-recipe.coax"
+      : fs.existsSync(path.join(rt.activeCwd, "psionic", "lib", "ergo", "quant-recipe.coax"))
+        ? "psionic/lib/ergo/quant-recipe.coax"
+        : fs.existsSync(
+              path.join(process.cwd(), "vendor", "psionic", "psionic", "lib", "ergo", "quant-recipe.coax")
+            )
+          ? path.join(process.cwd(), "vendor", "psionic", "psionic", "lib", "ergo", "quant-recipe.coax")
+          : "psionic/lib/ergo/quant-recipe.coax"
 
     const domCheck = (await win.webContents.executeJavaScript(
       `(async () => {
@@ -380,7 +391,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               const baseCount = document.querySelectorAll('[data-testid="bare-reply"]').length;
               const turn1 = await sendAndWait(
                 ${JSON.stringify(
-                  "Call read on psionic/lib/ergo/quant-recipe.coax with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL."
+                  `Call read on ${ergoTargetPath} with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL.`
                 )},
                 baseCount,
                 300000
