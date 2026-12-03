@@ -45,6 +45,7 @@ message InferenceInferencePricing {
   optional string unit = 2 [json_name = "unit"];
   optional int64 local_cost_usd_micros = 3 [json_name = "local_cost_usd_micros"];
   repeated InferenceInferencePricingModel models = 4 [json_name = "models"];
+  optional InferenceInferencePricingSandboxCompute sandbox_compute = 5 [json_name = "sandbox_compute"];
 }
 
 message InferenceInferencePricingModel {
@@ -55,6 +56,20 @@ message InferenceInferencePricingModel {
   optional int64 output_micros = 5 [json_name = "output_micros"];
   optional int64 per_call_micros = 6 [json_name = "per_call_micros"];
   optional int64 markup_bps = 7 [json_name = "markup_bps"];
+}
+
+message InferenceInferencePricingSandboxCompute {
+  optional string unit = 1 [json_name = "unit"];
+  optional int64 local_cost_usd_micros = 2 [json_name = "local_cost_usd_micros"];
+  optional int64 min_reserve_seconds = 3 [json_name = "min_reserve_seconds"];
+  repeated InferenceInferencePricingSandboxSize sizes = 4 [json_name = "sizes"];
+}
+
+message InferenceInferencePricingSandboxSize {
+  optional string name = 1 [json_name = "name"];
+  optional int64 vcpu = 2 [json_name = "vcpu"];
+  optional int64 memory_gb = 3 [json_name = "memory_gb"];
+  optional int64 usd_micros_hr = 4 [json_name = "usd_micros_hr"];
 }
 
 // GET /api/v1/inference/usage 200

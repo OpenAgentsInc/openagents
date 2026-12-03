@@ -314,7 +314,7 @@ if "ops_seen" in globals():
     check("jobs: the same day again is already ran, with the day's result", s == 200 and b.get("state") == "already ran" and b.get("result", {}).get("signatures", 0) >= 1, (s, b))
     if os.environ.get("OPS_CAPTURE"):
         json.dump(ops_seen, open(os.environ["OPS_CAPTURE"], "w"), indent=1)
-    if os.path.exists(os.path.join(SV_REPO, "coax", "web", "api", "ops-wire-goldens.coax")):
+    if os.path.exists(os.path.join(SV_REPO, "services", "api", "ops-wire-goldens.coax")):
         f = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w")
         json.dump(ops_seen, f)
         f.close()

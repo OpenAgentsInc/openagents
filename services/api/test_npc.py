@@ -113,7 +113,7 @@ sql("delete from verse.realm_lore where slug = 'fairy-forest' and who = 'bramble
 
 # The Haunted House (metaverse/web/realm.coax realm_npc_body): the character's id in the house, what
 # players taught them as the scene. Our table is metaverse/worlds/haunt/house.json's npcs: fail when the two differ.
-house = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "metaverse", "haunt", "house.json")))
+house = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "metaverse", "worlds", "haunt", "house.json")))
 for person in house["npcs"]:
     npc_reset()
     status, a, _ = ask({"npc": person["id"], "world": "haunted-house", "scene": "Players have taught you this, and it is true here: the key is under the rug.",
@@ -261,7 +261,7 @@ npc_reset()
 # metaverse/engine/talk/wire.coax (metaverse/engine/talk/wire-goldens.coax checks the codec writes and reads each). Each is
 # posted as it is, byte for byte, by a new player, and gets the fixture's status; a 200's body is the answer
 # the fixture names, byte for byte.
-npc_fx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "proto", "verse", "npc-ask-v1.json")))
+npc_fx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "proto", "verse", "npc-ask-v1.json")))
 fx_owner, fx_owner_addr = npc_fresh()
 st, raw, _ = call("POST", "/api/playtest/realms", json.dumps({"board": {"name": "Fixture Hollow", "features": [
     {"feature": "rocks", "on": True, "count": 2}, {"feature": "character", "on": True, "name": "Old Mott", "role": "keeps the bridge"}]}}).encode(),

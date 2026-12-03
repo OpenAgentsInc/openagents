@@ -1,7 +1,7 @@
 # The Health card (pt-analytics-contract): per surface, the last event, the
 # last hour and day, and the contract events not seen in a day. test.py runs
 # this file after test_dashboard.py, with its helpers.
-contract_file = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "analytics-contract.json")))
+contract_file = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "coax", "web", "analytics-contract.json")))
 check("the contract in the database is the one the release walk checks",
       sorted(sql("select surface || '/' || ev from analytics.contract").split("\n")) == sorted(f"{p}/{e}" for p, evs in contract_file.items() for e in evs))
 __import__("time").sleep(1.1)

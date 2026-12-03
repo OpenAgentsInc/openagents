@@ -21,7 +21,7 @@ def w_signed(slug, body):
 
 def realm_rights_checks():
     here = os.path.dirname(os.path.abspath(__file__))
-    realms = json.load(open(os.path.join(here, "..", "..", "..", "apps", "metaverse-web", "realms.json")))
+    realms = json.load(open(os.path.join(here, "..", "..", "metaverse", "web", "realms.json")))
     hand = {w["realm"]["slug"]: w["realm"]["edit"] for w in realms["worlds"] if "realm" in w and "edit" in w["realm"]}
     seeded = {}
     for line in sql("select slug || '|' || owner_account || '|' || array_to_string(admins, ',') || '|' || array_to_string(tools, ',') || '|' "

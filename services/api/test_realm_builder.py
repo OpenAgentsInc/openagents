@@ -493,7 +493,7 @@ def realm_builder_checks():
     # holds each request as the page and the CLI send it and each answer as the server gives it; the
     # plan's number is the run's, so it is 41 in the fixture and swapped both ways here.
     import re
-    bfx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "proto", "verse", "realm-board-v1.json")))
+    bfx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "proto", "verse", "realm-board-v1.json")))
     fx_key = b_player()
     fx_plan = 0
     for stp in bfx["steps"]:
@@ -512,7 +512,7 @@ def realm_builder_checks():
         check("board fixture: " + stp["name"], st == stp["status"] and got == stp["reply"], (st, got))
     # the lists the planner's model writes (proto/verse/realm-lists-v1.json "model_steps"): an ask's and a
     # revision's answers and the feature list, on the realm the board fixture made; ids are 41 in the fixture
-    lfx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "proto", "verse", "realm-lists-v1.json")))
+    lfx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "proto", "verse", "realm-lists-v1.json")))
     for stp in lfx["model_steps"]:
         if "model" in stp:
             builder_mode["text"] = json.dumps(stp["model"])

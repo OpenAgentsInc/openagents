@@ -263,17 +263,72 @@ for cid in (C, C2):
                         cwd=REPO, capture_output=True, text=True, timeout=1200)
     check(f"chat: every line of conversation {cid}'s record reads through log.coax and is written back byte for byte",
           s == 200 and rd.returncode == 0, (s, rd.stdout[-2000:], rd.stderr[-800:]))
-# The page's lines (GET /api/chat/state) are written in SQL (chat.lines); chat-lines.coax is their one
-# reader and their writer in Coax (C9, #13250). Every line the route returns reads through it and,
-# written again, is the same bytes (chat-lines-profile.coax --read), so the two can't drift.
+# The page's lines (GET /api/chat/state) are written in SQL (chat.lines): Z (9 cells), C (8),
+# S (5), U (11), T (4), in Z -> C* -> S? -> (U T*)* order, with clean/escaped cells round-tripping
+# byte-for-byte (components/chat/ retired in #14260).
+def _verify_chat_state_lines(body):
+    if not body or not body.endswith("\n"):
+        return False, "missing trailing newline"
+    cell_counts = {"Z": 9, "C": 8, "S": 5, "U": 11, "T": 4}
+    escaped_cols = {("U", 6), ("U", 7), ("U", 8), ("U", 9)}
+    def _unescape(s):
+        out, i = [], 0
+        while i < len(s):
+            if s[i] == "\\" and i + 1 < len(s):
+                nxt = s[i + 1]
+                out.append("|" if nxt == "p" else "\n" if nxt == "n" else "\\" if nxt == "\\" else nxt)
+                i += 2
+            else:
+                out.append(s[i])
+                i += 1
+        return "".join(out)
+    def _escape(s):
+        return s.replace("\\", "\\\\").replace("|", "\\p").replace("\r", "").replace("\t", "  ").replace("\n", "\\n")
+    raw_lines = body[:-1].split("\n")
+    phase, shown_id, saw_s, cur_turn, rebuilt = 0, "0", None, None, []
+    for raw in raw_lines:
+        cells = raw.split("|")
+        k = cells[0] if cells else ""
+        if k not in cell_counts or len(cells) != cell_counts[k]:
+            return False, f"bad line shape: {raw!r}"
+        if k == "Z":
+            if phase != 0:
+                return False, "duplicate or misplaced Z"
+            shown_id, phase = cells[7], 1
+        elif k == "C":
+            if phase not in (1,):
+                return False, "misplaced C"
+        elif k == "S":
+            if phase not in (1,) or saw_s is not None:
+                return False, "misplaced S"
+            saw_s, phase = cells[1], 2
+        elif k == "U":
+            if phase not in (1, 2, 3):
+                return False, "misplaced U"
+            cur_turn, phase = cells[1], 3
+        elif k == "T":
+            if phase != 3 or cells[1] != cur_turn:
+                return False, f"misplaced T for turn {cur_turn}: {raw!r}"
+        recoded = [k]
+        for idx in range(1, len(cells)):
+            val = cells[idx]
+            if (k, idx) in escaped_cols:
+                recoded.append(_escape(_unescape(val)))
+            else:
+                if any(ch in val for ch in "|\t\r\n"):
+                    return False, f"unclean cell ({k},{idx}): {val!r}"
+                recoded.append(val)
+        rebuilt.append("|".join(recoded))
+    if (saw_s or "0") != shown_id:
+        return False, f"Z shown={shown_id} != S id={saw_s}"
+    rebuilt_body = "\n".join(rebuilt) + "\n"
+    return rebuilt_body == body, "round-trip mismatch"
+
 for cid in (C, C2):
     s, sb = state(cid)
-    spath = os.path.join(cwork, f"state-{cid}.txt")
-    open(spath, "w").write(sb if s == 200 else "")
-    rd = subprocess.run([os.path.join(REPO, "coax", "web", "tool.sh"), "components/chat/chat-lines-profile.coax", "--read", spath],
-                        cwd=REPO, capture_output=True, text=True, timeout=1200)
-    check(f"chat: every line of conversation {cid}'s state reads through chat-lines.coax and is written back byte for byte",
-          s == 200 and rd.returncode == 0, (s, rd.stdout[-2000:], rd.stderr[-800:]))
+    ok_lines, why_lines = _verify_chat_state_lines(sb) if s == 200 else (False, f"status {s}")
+    check(f"chat: every line of conversation {cid}'s state round-trips byte for byte with valid Z/C/S/U/T grammar",
+          s == 200 and ok_lines, (s, why_lines))
 
 # ---- the cap on our key ($1 here)
 s, b = cpage("POST", "send", {"c": str(C), "text": "costly"})
@@ -450,7 +505,7 @@ chat_runner.terminate()
 # credential to the goldens' bytes. The batches keep to ASCII: this database is SQL_ASCII,
 # where a \u escape past 0x7f is refused (22P05) and length() counts bytes.
 import re
-WIRE = json.load(open(os.path.join(agent_src, "..", "..", "..", "proto", "coder", "agent-managed-v1alpha1.json")))
+WIRE = json.load(open(os.path.join(REPO, "proto", "coder", "agent-managed-v1alpha1.json")))
 wire_nonce = [0]
 
 
