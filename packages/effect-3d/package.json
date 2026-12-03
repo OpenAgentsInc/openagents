@@ -37,6 +37,21 @@
       "types": "./dist/types/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./sim": {
+      "development": "./src/sim/index.ts",
+      "types": "./dist/types/src/sim/index.d.ts",
+      "import": "./dist/sim.js"
+    },
+    "./audio": {
+      "development": "./src/audio.ts",
+      "types": "./dist/types/src/audio.d.ts",
+      "import": "./dist/audio.js"
+    },
+    "./assets/gltf-lite": {
+      "development": "./src/assets/gltf-lite.ts",
+      "types": "./dist/types/src/assets/gltf-lite.d.ts",
+      "import": "./dist/gltf-lite.js"
+    },
     "./jsx-runtime": {
       "development": "./jsx-runtime.ts",
       "types": "./dist/types/jsx-runtime.d.ts",

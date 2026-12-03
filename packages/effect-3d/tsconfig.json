@@ -24,6 +24,7 @@
     "./tensor-viz.test.tsx",
     "./grid-pylon.test.tsx",
     "./hud.test.tsx",
-    "./camera-picking-stream.test.tsx"
+    "./camera-picking-stream.test.tsx",
+    "./sim-audio-gltf.test.ts"
   ]
 }

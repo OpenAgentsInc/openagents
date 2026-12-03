@@ -528,3 +528,37 @@ export {
   type TelemetryTraceOptions,
   type ViewportSize
 } from "./src/prefabs/hud-widgets.ts"
+
+export * from "./src/sim/index.ts"
+
+export {
+  encodeGlbFromGeometryData,
+  parseGlbSync,
+  parseGlbToGeometryData,
+  type ParsedGlbResult
+} from "./src/assets/gltf-lite.ts"
+
+export {
+  AUDIO_BUSES,
+  AudioBusSchema,
+  AudioEngine,
+  BUILTIN_SYNTH_CUES,
+  BuiltinSynthCueSchema,
+  HeadlessAudioLayer,
+  SOUND_PROVENANCE,
+  SoundEventSchema,
+  SoundProvenanceSchema,
+  WebAudioLayer,
+  createHeadlessAudioService,
+  createWebAudioService,
+  type AudioBus,
+  type AudioBusState,
+  type AudioEngineService,
+  type AudioEngineSnapshot,
+  type AudioPlayResult,
+  type BuiltinSynthCue,
+  type HeadlessAudioOptions,
+  type SoundEvent,
+  type SoundProvenance,
+  type WebAudioOptions
+} from "./src/audio.ts"

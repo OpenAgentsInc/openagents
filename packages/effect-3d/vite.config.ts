@@ -12,6 +12,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@openagentsinc/effect-3d/sim": path.resolve(here, "src/sim/index.ts"),
+      "@openagentsinc/effect-3d/audio": path.resolve(here, "src/audio.ts"),
+      "@openagentsinc/effect-3d/assets/gltf-lite": path.resolve(here, "src/assets/gltf-lite.ts"),
       "@openagentsinc/effect-3d/jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts"),
       "@openagentsinc/effect-3d/jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
       "@openagentsinc/effect-3d": path.resolve(here, "index.ts")
@@ -26,6 +29,9 @@ export default defineConfig({
     lib: {
       entry: {
         index: path.resolve(here, "index.ts"),
+        sim: path.resolve(here, "src/sim/index.ts"),
+        audio: path.resolve(here, "src/audio.ts"),
+        "gltf-lite": path.resolve(here, "src/assets/gltf-lite.ts"),
         "jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
         "jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts")
       },
