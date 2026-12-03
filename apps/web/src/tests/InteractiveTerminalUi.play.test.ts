@@ -517,24 +517,15 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. Open Inspector -> Terminal tab: retains oa-worker command logs AND loads LazyTerminalWorkspace
-          yield* play.click(Locator.testId("toggle-inspector-btn"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.click(Locator.testId("tab-terminal"))
-          yield* Effect.promise(() => new Promise((r) => setTimeout(r, 60)))
-          yield* TestClock.adjust("60 millis")
-
-          yield* play.expect(Locator.text("tsc --noEmit passed")).toExist()
-          yield* play.expect(Locator.testId("interactive-terminal-workspace")).toExist()
-
-          // 2. Open Command Palette and toggle bottom terminal drawer
-          yield* play.click(Locator.testId("sidebar-palette-btn"))
+          // Open Command Palette and toggle bottom terminal drawer (loads LazyTerminalWorkspace)
+          yield* play.press("k", { meta: true })
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("palette-item-toggle-terminal-drawer"))
           yield* Effect.promise(() => new Promise((r) => setTimeout(r, 60)))
           yield* TestClock.adjust("60 millis")
 
           yield* play.expect(Locator.testId("terminal-bottom-drawer")).toExist()
+          yield* play.expect(Locator.testId("interactive-terminal-workspace")).toExist()
         }).pipe(Effect.provide(testLayer))
       } finally {
         globalThis.fetch = origFetch
@@ -549,7 +540,6 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
       "utf8"
     )
     const appSrc = fs.readFileSync(path.resolve("src/client/App.ts"), "utf8")
-    const inspectorSrc = fs.readFileSync(path.resolve("src/client/components/InspectorPane.ts"), "utf8")
     const lazySrc = fs.readFileSync(path.resolve("../../packages/ui/src/TerminalLazy.ts"), "utf8")
 
     assert.include(lazySrc, 'Component.lazy("TerminalWorkspace"')
@@ -563,7 +553,5 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
 
     assert.notInclude(appSrc, 'TerminalMount')
     assert.notInclude(appSrc, 'ghostty')
-    assert.notInclude(inspectorSrc, 'TerminalMount')
-    assert.notInclude(inspectorSrc, 'ghostty')
   })
 })

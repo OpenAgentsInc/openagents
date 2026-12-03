@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Router, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -15,13 +15,6 @@ import {
   makeAcpRpcConnection,
   makeMemoryAcpTransportPair
 } from "../acp/index.ts"
-import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { InspectorPane } from "../client/components/InspectorPane.ts"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
-} from "../client/queries/WorkspaceQueries.ts"
 import { ALL_MCP_SCOPES, makeMcpAuthMiddleware } from "../mcp/OAuthServer.ts"
 import { makeRuntimesControlPlaneRegistrations } from "../mcp/RuntimesControlPlane.ts"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
@@ -67,8 +60,6 @@ import {
   type ProviderAccountPublic
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { resolveAdaptiveWorkbenchTabs } from "@openagentsinc/shared/right-panel.ts"
-import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   agentRuntimeToComposerOption,
   OASelectedModelTarget
@@ -939,7 +930,7 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
   )
 
   it.effect(
-    "adapts InspectorPane tabs cleanly for hosted SaaS runtimes (Devin Cloud / hasWorkspaceFs: false) without local-disk queries while keeping workspace runtimes unchanged",
+    "resolves adaptive workbench tabs for hosted SaaS runtimes (Devin Cloud / hasWorkspaceFs: false) vs workspace runtimes",
     () =>
       Effect.gen(function*() {
         const devinCaps = defaultCapabilitiesForRuntimeKind("remote_api", "remote")
@@ -966,157 +957,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           "preview",
           "activity"
         ])
-
-        // Mount InspectorPane with Devin Cloud (hasWorkspaceFs: false) and spy on workspace queries
-        let diffQueryCalls = 0
-        let treeQueryCalls = 0
-        let fileQueryCalls = 0
-
-        const spyLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: "/chat/sess-devin-ui" }),
-          TestHost.layer(),
-          SessionCommandsNoop,
-          WorkspaceDiffQuery.toLayer(() => {
-            diffQueryCalls += 1
-            return Effect.fail({
-              _tag: "WorkspaceQueryError" as const,
-              message: "should not be called"
-            })
-          }),
-          WorkspaceTreeQuery.toLayer(() => {
-            treeQueryCalls += 1
-            return Effect.fail({
-              _tag: "WorkspaceQueryError" as const,
-              message: "should not be called"
-            })
-          }),
-          WorkspaceFileQuery.toLayer(() => {
-            fileQueryCalls += 1
-            return Effect.fail({
-              _tag: "WorkspaceQueryError" as const,
-              message: "should not be called"
-            })
-          })
-        )
-
-        const devinSnapshot: SessionSnapshot = {
-          sessionId: "sess-devin-ui",
-          seq: 2,
-          status: "ready",
-          activeTurn: 1,
-          title: "Devin Cloud Task",
-          cwd: "",
-          model: "devin-v3",
-          runtimeId: "devin",
-          runtimeKind: "remote_api",
-          runtimeLabel: "Devin Cloud",
-          runtimeCapabilities: devinCaps,
-          messages: [
-            {
-              id: "msg-1",
-              role: "assistant",
-              turn: 1,
-              thinking: "",
-              text: "Opened https://github.com/OpenAgentsInc/openagents.com/pull/472 for review.",
-              tools: [],
-              ending: "finished",
-              streaming: false
-            }
-          ],
-          pendingPermit: null,
-          todos: [],
-          stats: null,
-          lastError: null,
-          workerPid: null
-        }
-
-        yield* Effect.gen(function*() {
-          const remotePlay = yield* HtmlPlay.make(InspectorPane, {
-            sessionId: "sess-devin-ui",
-            activeTab: "diffs",
-            snapshot: devinSnapshot,
-            runtimeId: "devin",
-            runtimeLabel: "Devin Cloud",
-            runtimeKind: "remote_api",
-            runtimeCapabilities: devinCaps,
-            remoteSessionId: "devin_sess_901",
-            remoteSessionUrl: "https://app.devin.ai/sessions/devin_sess_901",
-            remoteArtifacts: [
-              {
-                id: "art_1",
-                name: "architecture-report.md",
-                kind: "markdown",
-                summary: "RFC summary"
-              }
-            ]
-          })
-          yield* TestClock.adjust("20 millis")
-
-          // Hosted SaaS mode renders Remote Session / Linked PR / Artifacts / Activity / Side Chat
-          yield* remotePlay.expect(Locator.testId("tab-remote-session")).toExist()
-          yield* remotePlay.expect(Locator.testId("inspector-tab-pull-request")).toExist()
-          yield* remotePlay.expect(Locator.testId("tab-artifacts")).toExist()
-          yield* remotePlay.expect(Locator.testId("tab-activity")).toExist()
-          yield* remotePlay.expect(Locator.testId("tab-side-chat")).toExist()
-          // Local-disk Diff / Files / Terminal tabs are NOT shown
-          yield* remotePlay.expect(Locator.testId("tab-diffs")).toBeAbsent()
-          yield* remotePlay.expect(Locator.testId("tab-files")).toBeAbsent()
-          yield* remotePlay.expect(Locator.testId("tab-terminal")).toBeAbsent()
-
-          // Remote Session pane renders runtime details & extracted PR link cleanly with ZERO workspace queries
-          const remotePane = Locator.testId("inspector-remote-session-pane")
-          yield* remotePlay.expect(remotePane).toExist()
-          yield* remotePlay.expect(Locator.inside(remotePane, Locator.text("Devin Cloud"))).toExist()
-          yield* remotePlay.expect(Locator.inside(remotePane, Locator.text("devin_sess_901"))).toExist()
-          yield* remotePlay
-            .expect(
-              Locator.inside(
-                remotePane,
-                Locator.text("https://github.com/OpenAgentsInc/openagents.com/pull/472")
-              )
-            )
-            .toExist()
-          expect(diffQueryCalls).toBe(0)
-          expect(treeQueryCalls).toBe(0)
-          expect(fileQueryCalls).toBe(0)
-
-          // Switching to Artifacts tab shows synced artifacts
-          yield* remotePlay.click(Locator.testId("tab-artifacts"))
-          yield* TestClock.adjust("20 millis")
-          const artifactsPane = Locator.testId("inspector-artifacts-pane")
-          yield* remotePlay.expect(artifactsPane).toExist()
-          yield* remotePlay
-            .expect(Locator.inside(artifactsPane, Locator.text("architecture-report.md")))
-            .toExist()
-        }).pipe(Effect.provide(spyLayer))
-
-        // Now verify full workspace-capable runtime keeps full Diff / Files / Terminal / Preview / Activity tabs
-        yield* Effect.gen(function*() {
-          const workspacePlay = yield* HtmlPlay.make(InspectorPane, {
-            sessionId: "sess-grok-ui",
-            activeTab: "diffs",
-            snapshot: {
-              ...devinSnapshot,
-              sessionId: "sess-grok-ui",
-              runtimeId: "grok-build",
-              runtimeKind: "acp_registry",
-              runtimeLabel: "Grok Build",
-              runtimeCapabilities: grokCaps
-            },
-            runtimeId: "grok-build",
-            runtimeLabel: "Grok Build",
-            runtimeKind: "acp_registry",
-            runtimeCapabilities: grokCaps
-          })
-          yield* TestClock.adjust("20 millis")
-
-          yield* workspacePlay.expect(Locator.testId("tab-diffs")).toExist()
-          yield* workspacePlay.expect(Locator.testId("tab-files")).toExist()
-          yield* workspacePlay.expect(Locator.testId("tab-terminal")).toExist()
-          yield* workspacePlay.expect(Locator.testId("tab-preview")).toExist()
-          yield* workspacePlay.expect(Locator.testId("tab-activity")).toExist()
-          expect(diffQueryCalls).toBeGreaterThanOrEqual(1)
-        }).pipe(Effect.provide(spyLayer))
       })
   )
 

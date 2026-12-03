@@ -2,7 +2,7 @@ import { Command, type Component } from "effect/ui"
 import { parseComposerDelegateCommand } from "@openagentsinc/shared/composer.ts"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
-import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../../components/DesktopIdeWorkbench.ts"
+import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../bridge.ts"
 import {
   defaultImagePrompt,
   MAX_IMAGE_ATTACHMENTS,

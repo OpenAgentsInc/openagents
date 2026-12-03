@@ -10,7 +10,7 @@ import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import {
   previewDesktopIdeTheme,
   syncDesktopIdePreferences
-} from "../../components/DesktopIdeWorkbench.ts"
+} from "../bridge.ts"
 import {
   type BareCreditsSnapshot,
   isBareInteractiveAuth

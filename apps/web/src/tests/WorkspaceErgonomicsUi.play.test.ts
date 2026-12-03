@@ -7,7 +7,6 @@ import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { InspectorPane } from "../client/components/InspectorPane.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
@@ -104,40 +103,6 @@ const sampleSnapshot: SessionSnapshot = {
   workerPid: null
 }
 
-const makeInspectorLayer = () =>
-  Layer.mergeAll(
-    TestHost.layer(),
-    WorkspaceDiffQuery.toLayer(() =>
-      Effect.succeed({
-        cwd: "/workspace/sess_ergo_34",
-        isGitRepo: true,
-        branch: "feat/ergo",
-        clean: true,
-        files: [],
-        rawDiff: ""
-      })
-    ),
-    WorkspaceTreeQuery.toLayer(() =>
-      Effect.succeed({
-        cwd: "/workspace/sess_ergo_34",
-        dir: "",
-        entries: [
-          { name: "alpha.ts", path: "alpha.ts", kind: "file" as const, size: 42 },
-          { name: "beta.ts", path: "beta.ts", kind: "file" as const, size: 64 }
-        ]
-      })
-    ),
-    WorkspaceFileQuery.toLayer(({ path }) =>
-      Effect.succeed({
-        path,
-        language: "typescript",
-        bytes: 42,
-        truncated: false,
-        content: `export const file = "${path}"\n`
-      })
-    )
-  )
-
 const makeAppLayer = (url = "/chat/sess_ergo_34") =>
   Layer.mergeAll(
     Router.memory({ routes: AppRoute, url }),
@@ -215,58 +180,6 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
   )
 
 describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
-  it.effect("hosts multi-tab RightPanel with multiple file tabs, close + reopen, maximize, PR & SideChat tabs", () =>
-    Effect.gen(function*() {
-      window.localStorage.clear()
-      const play = yield* HtmlPlay.make(InspectorPane, {
-        sessionId: "sess_ergo_34",
-        activeTab: "files",
-        snapshot: sampleSnapshot,
-        canEdit: true
-      })
-
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("right-panel-tabs")).toExist()
-      yield* play.expect(Locator.testId("ws-entry-alpha.ts")).toExist()
-
-      // Open two distinct file tabs via Files explorer
-      yield* play.click(Locator.testId("ws-entry-alpha.ts"))
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("right-panel-tab-file:alpha.ts")).toExist()
-
-      yield* play.click(Locator.testId("files-back-btn"))
-      yield* TestClock.adjust("50 millis")
-      yield* play.click(Locator.testId("ws-entry-beta.ts"))
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("right-panel-tab-file:beta.ts")).toExist()
-
-      // Close beta.ts tab and reopen it via Reopen Closed Tab button
-      yield* play.click(Locator.testId("right-panel-tab-close-file:beta.ts"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("right-panel-tab-file:beta.ts")).toBeAbsent()
-      yield* play.expect(Locator.testId("right-panel-reopen-tab")).toExist()
-
-      yield* play.click(Locator.testId("right-panel-reopen-tab"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("right-panel-tab-file:beta.ts")).toExist()
-
-      // Add Pull Request and Side Chat tabs via `+` add-tab menu
-      yield* play.click(Locator.testId("right-panel-add-tab-btn"))
-      yield* play.click(Locator.testId("right-panel-add-pull-request"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("inspector-pr-empty")).toExist()
-
-      yield* play.click(Locator.testId("right-panel-add-tab-btn"))
-      yield* play.click(Locator.testId("right-panel-add-side-chat"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("side-chat-pane")).toExist()
-
-      // Toggle maximize
-      yield* play.click(Locator.testId("right-panel-maximize-btn"))
-      yield* play.expect(Locator.testId("inspector-pane")).toHaveAttribute("data-maximized", "true")
-    }).pipe(Effect.provide(makeInspectorLayer()))
-  )
-
   it.effect("renders ThreadFindBar, TimelineMinimap, UndoToast, KeybindingsEditor, and ThreadActivityAnnouncer cleanly", () =>
     Effect.gen(function*() {
       const findPlay = yield* HtmlPlay.make(ThreadFindBar, {
@@ -351,23 +264,12 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
-      // Open Side Chat via Command Palette without leaving main thread (extended UI)
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.press("k", { meta: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play.click(Locator.testId("palette-item-open-side-chat"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("inspector-pane")).toExist()
-        yield* play.expect(Locator.testId("side-chat-pane")).toExist()
-      }
-
-      // Toggle Zen Mode collapses sidebar & right panel
+      // Toggle Zen Mode collapses sidebar
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.click(Locator.testId("palette-item-toggle-zen-mode"))
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
-      yield* play.expect(Locator.testId("inspector-pane")).toBeAbsent()
 
       // Exit Zen mode via mod+shift+z document shortcut
       yield* play.press("z", { meta: true, shift: true })
@@ -394,14 +296,11 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("5100 millis")
       yield* play.expect(Locator.testId("thread-undo-toast")).toBeAbsent()
 
-      // /btw slash command opens Side Chat tab when extended UI is enabled
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.type(Locator.testId("composer-input"), "/btw What does token parser line 42 check?")
-        yield* play.keydown(Locator.testId("composer-input"), "Enter")
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("inspector-pane")).toExist()
-        yield* play.expect(Locator.testId("side-chat-pane")).toExist()
-      }
+      // /btw slash command opens Quick Side Question dialog
+      yield* play.type(Locator.testId("composer-input"), "/btw What does token parser line 42 check?")
+      yield* play.keydown(Locator.testId("composer-input"), "Enter")
+      yield* TestClock.adjust("50 millis")
+      yield* play.expect(Locator.testId("web-btw-dialog")).toExist()
     }).pipe(Effect.provide(makeAppLayer()))
   )
 

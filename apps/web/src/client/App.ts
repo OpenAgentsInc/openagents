@@ -6,14 +6,6 @@ import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { generateFallbackPromptSuggestions } from "../acp/normalizer.ts"
 import { inferWorkspaceMode } from "@openagentsinc/shared/briefings.ts"
 import {
-  PinnedReferenceTab,
-  pinReferenceTab,
-  readLocalPinnedReferenceTabs,
-  RightPanelTabKind,
-  unpinReferenceTab,
-  writeLocalPinnedReferenceTabs
-} from "@openagentsinc/shared/right-panel.ts"
-import {
   buildPromptHistoryEntries,
   ComposerDispatchMode,
   ComposerSlashCommandName,
@@ -130,18 +122,12 @@ import {
   MruThreadSwitcher,
   type MruThreadSwitcherItem
 } from "@openagentsinc/ui/workbench"
-import {
-  InspectorPane,
-  InspectorTab,
-  RightPanelOpenRequest
-} from "./components/InspectorPane.ts"
 import { Sidebar } from "./components/Sidebar.ts"
 import { renderTodosPanel } from "@openagentsinc/ui/ai"
 import { renderEmptyHero, renderTranscript } from "@openagentsinc/ui/ai"
 import { ClaimCreditsPage } from "./pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "./pages/EnvironmentsPage.ts"
 import { HOME_RELEASE_VERSION, HomePage } from "./pages/HomePage.ts"
-import { IssuesInboxPage } from "./pages/IssuesInboxPage.ts"
 import { LoginPage } from "./pages/LoginPage.ts"
 import { ProjectsPage } from "./pages/ProjectsPage.ts"
 import { ProjectWorkspacePage } from "./pages/ProjectWorkspacePage.ts"
@@ -150,7 +136,6 @@ import {
   PublicProjectsDirectoryPage,
   PublicTeamPage
 } from "./pages/PublicProjectsPage.ts"
-import { PullRequestsInboxPage } from "./pages/PullRequestsInboxPage.ts"
 import {
   formatUsdMicros,
   SettingsPage,
@@ -245,10 +230,7 @@ export const AppModel = Schema.Struct({
   isMobile: Schema.Boolean,
   isUltrawide: Schema.Boolean,
   sidebarOpen: Schema.Boolean,
-  inspectorOpen: Schema.Boolean,
   threadDetailsOpen: Schema.Boolean,
-  inspectorTab: InspectorTab,
-  inspectorFileTarget: Schema.NullOr(Schema.String),
   terminalDrawerOpen: Schema.Boolean,
   terminalDrawerHeight: Schema.Number,
   previewMiniPlayerOpen: Schema.Boolean,
@@ -300,12 +282,8 @@ export const AppModel = Schema.Struct({
   undoToast: Schema.NullOr(ThreadUndoToastState),
   undoBusy: Schema.Boolean,
   webUpdate: Schema.NullOr(AppUpdateState),
-  rightPanelOpenRequest: Schema.NullOr(RightPanelOpenRequest),
-  rightPanelRequestSeq: Schema.Number,
-  rightPanelReopenNonce: Schema.Number,
   activityLogMode: ActivityLogDisplayMode,
   preZenSidebarOpen: Schema.Boolean,
-  preZenInspectorOpen: Schema.Boolean,
   minimapEnabled: Schema.Boolean,
   autoSettleInactiveDays: Schema.Number,
   announcerLevel: ScreenReaderAnnouncerLevel,
@@ -323,8 +301,6 @@ export const AppModel = Schema.Struct({
   mruThreadIds: Schema.Array(Schema.String),
   mruSwitcherOpen: Schema.Boolean,
   mruSwitcherIndex: Schema.Number,
-  pinnedReferenceTabs: Schema.Array(PinnedReferenceTab),
-  activePinnedRefId: Schema.NullOr(Schema.String),
   splitThreadId: Schema.NullOr(Schema.String),
   // Quick Side Question (/btw) modal parity with Desktop & Mobile
   btwOpen: Schema.Boolean,
@@ -369,14 +345,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledGated: {},
   ToggledSidebar: {},
   ClosedSidebar: {},
-  ToggledInspector: {},
   ToggledThreadDetails: {},
   RequestedDetailsHandoff: {
     target: Schema.Literals(["cloud", "desktop"]),
     desktopHostId: Schema.optional(Schema.String)
   },
   SettledDetailsHandoff: { result: CommandAck },
-  SelectedInspectorTab: { tab: InspectorTab },
   ToggledTerminalDrawer: {},
   ResizedTerminalDrawer: { height: Schema.Number },
   SentDrawerTerminalSelection: {
@@ -386,14 +360,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     lineStart: Schema.Number,
     lineEnd: Schema.Number
   },
-  OpenedDrawerFileLink: { path: Schema.String },
-  DockedTerminalToInspector: {},
   ToggledFloatingPreview: {
     floating: Schema.Boolean,
     session: Schema.NullOr(PreviewSessionSnapshotSchema)
   },
   UpdatedPreviewSession: { session: Schema.NullOr(PreviewSessionSnapshotSchema) },
-  ExpandedMiniPlayer: {},
   ClosedMiniPlayer: {},
   ToggledMiniPlayerControl: {},
   OpenedPalette: {},
@@ -405,8 +376,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedEnvironments: {},
   OpenedTeams: {},
   OpenedProjects: {},
-  OpenedPullRequests: {},
-  OpenedIssues: {},
   RequestedPickFolder: {},
   SettledPickFolder: { result: PickFolderAck },
   RequestedDesktopSignIn: {},
@@ -452,14 +421,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReloadedForWebUpdate: {},
   RestoredActiveArchivedThread: {},
   CompletedThreadHygieneRequest: { ok: Schema.Boolean, message: Schema.String },
-  OpenedRightPanelTabRequest: {
-    kind: RightPanelTabKind,
-    prompt: Schema.optional(Schema.String),
-    title: Schema.optional(Schema.String),
-    filePath: Schema.optional(Schema.String)
-  },
-  RequestedReopenClosedRightPanelTab: {},
-  PromotedSideChatConversation: { conversationId: Schema.String },
   OpenedFindInThread: {},
   ClosedFindInThread: {},
   ChangedFindQuery: { query: Schema.String },
@@ -595,9 +556,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   HighlightedMruIndex: { index: Schema.Number },
   CommittedMruSwitcher: { id: Schema.optional(Schema.String) },
   CancelledMruSwitcher: {},
-  PinnedInspectorReferenceTab: { entry: PinnedReferenceTab },
-  UnpinnedInspectorReferenceTab: { pinId: Schema.String },
-  SelectedPinnedReferenceTab: { pinId: Schema.NullOr(Schema.String) },
   ToggledSplitThreadCompare: {},
   SelectedSplitThread: { threadId: Schema.String },
   SwappedSplitThreads: {},
@@ -842,8 +800,6 @@ const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
-  route._tag === "PullRequests" ||
-  route._tag === "Issues" ||
   route._tag === "Teams" ||
   route._tag === "Environments" ||
   route._tag === "Settings" ||
@@ -1874,10 +1830,7 @@ export const App = Html.component({
     isMobile: false,
     isUltrawide: false,
     sidebarOpen: true,
-    inspectorOpen: false,
     threadDetailsOpen: true,
-    inspectorTab: "diffs" as const,
-    inspectorFileTarget: null,
     terminalDrawerOpen: false,
     terminalDrawerHeight: 260,
     previewMiniPlayerOpen: false,
@@ -1929,12 +1882,8 @@ export const App = Html.component({
     undoToast: null,
     undoBusy: false,
     webUpdate: null,
-    rightPanelOpenRequest: null,
-    rightPanelRequestSeq: 0,
-    rightPanelReopenNonce: 0,
     activityLogMode: "show_all" as const,
     preZenSidebarOpen: true,
-    preZenInspectorOpen: false,
     minimapEnabled: true,
     autoSettleInactiveDays: AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
     announcerLevel: "status" as const,
@@ -1954,8 +1903,6 @@ export const App = Html.component({
     })(),
     mruSwitcherOpen: false,
     mruSwitcherIndex: 0,
-    pinnedReferenceTabs: [],
-    activePinnedRefId: null,
     splitThreadId: null,
     btwOpen: false,
     btwQuestion: "",
@@ -2007,7 +1954,7 @@ export const App = Html.component({
         const ctx: KeybindingContext = {
           ...domCtx,
           threadOpen: isChatWorkspaceRoute(model.route),
-          rightPanelOpen: model.inspectorOpen,
+          rightPanelOpen: false,
           paletteOpen: model.paletteOpen,
           modalOpen: model.paletteOpen || model.mruSwitcherOpen || model.btwOpen,
           findBarOpen: model.findOpen,
@@ -2058,8 +2005,6 @@ export const App = Html.component({
           nextSessionId === $.model.sessionId ? $.model.dismissedStreamError : null,
         composerHasError:
           nextSessionId === $.model.sessionId ? $.model.composerHasError : false,
-        inspectorFileTarget:
-          nextSessionId === $.model.sessionId ? $.model.inspectorFileTarget : null,
         resolvedMcpElicitations:
           nextSessionId === $.model.sessionId ? $.model.resolvedMcpElicitations : {},
         submittingMcpElicitationKey:
@@ -2088,7 +2033,6 @@ export const App = Html.component({
         ...(needsFreshChatId ? { sessionId: nextSessionId, unsavedDraftSessionId: nextSessionId } : {}),
         ...(savedTheme !== null ? { theme: savedTheme } : {}),
         mruThreadIds: hydratedMru,
-        pinnedReferenceTabs: readLocalPinnedReferenceTabs(),
         authRefresh: 1,
         balanceRefresh: 1,
         nowMs,
@@ -2233,21 +2177,11 @@ export const App = Html.component({
         executionMode: nextGated ? "ask" : "auto"
       })
     },
-    ToggledSidebar: ($) => {
-      const nextOpen = !$.model.sidebarOpen
-      return $.evolve({
-        sidebarOpen: nextOpen,
-        ...(nextOpen && $.model.isMobile ? { inspectorOpen: false } : {})
-      })
-    },
+    ToggledSidebar: ($) =>
+      $.evolve({
+        sidebarOpen: !$.model.sidebarOpen
+      }),
     ClosedSidebar: ($) => $.evolve({ sidebarOpen: false }),
-    ToggledInspector: ($) => {
-      const nextOpen = !$.model.inspectorOpen
-      return $.evolve({
-        inspectorOpen: nextOpen,
-        ...(nextOpen && $.model.isMobile ? { sidebarOpen: false } : {})
-      })
-    },
     ToggledThreadDetails: ($) =>
       $.evolve({
         threadDetailsOpen: !$.model.threadDetailsOpen
@@ -2272,12 +2206,6 @@ export const App = Html.component({
         : $.evolve({
             announcerAssertive: result.message
           }),
-    SelectedInspectorTab: ($, { tab }) =>
-      $.evolve({
-        inspectorOpen: true,
-        inspectorTab: tab,
-        ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }),
     ToggledTerminalDrawer: ($) =>
       $.evolve({
         terminalDrawerOpen: !$.model.terminalDrawerOpen
@@ -2288,34 +2216,15 @@ export const App = Html.component({
       }),
     SentDrawerTerminalSelection: ($, payload) =>
       $.run(SendDrawerSelectionCommand.make(payload)),
-    OpenedDrawerFileLink: ($, { path }) =>
-      $.evolve({
-        inspectorOpen: true,
-        inspectorTab: "files",
-        inspectorFileTarget: path
-      }),
-    DockedTerminalToInspector: ($) =>
-      $.evolve({
-        terminalDrawerOpen: false,
-        inspectorOpen: true,
-        inspectorTab: "terminal"
-      }),
     ToggledFloatingPreview: ($, { floating, session }) =>
       $.evolve({
         previewMiniPlayerOpen: floating && session !== null,
-        previewSession: session,
-        ...(floating && session !== null ? { inspectorOpen: false } : {})
+        previewSession: session
       }),
     UpdatedPreviewSession: ($, { session }) =>
       $.evolve({
         previewSession: session,
         ...(session === null ? { previewMiniPlayerOpen: false } : {})
-      }),
-    ExpandedMiniPlayer: ($) =>
-      $.evolve({
-        previewMiniPlayerOpen: false,
-        inspectorOpen: true,
-        inspectorTab: "preview"
       }),
     ClosedMiniPlayer: ($) => $.evolve({ previewMiniPlayerOpen: false }),
     ToggledMiniPlayerControl: ($) => {
@@ -2403,24 +2312,6 @@ export const App = Html.component({
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(
         Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)
-      ),
-    OpenedPullRequests: ($) =>
-      $.evolve({
-        paletteOpen: false,
-        projectSettingsOpen: false,
-        projectsRefresh: $.model.projectsRefresh + 1,
-        ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(
-        Command.map(Router.push(AppRoute, AppRoute.PullRequests()), () => Component.noop)
-      ),
-    OpenedIssues: ($) =>
-      $.evolve({
-        paletteOpen: false,
-        projectSettingsOpen: false,
-        projectsRefresh: $.model.projectsRefresh + 1,
-        ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(
-        Command.map(Router.push(AppRoute, AppRoute.Issues()), () => Component.noop)
       ),
     RequestedPickFolder: ($) =>
       $.evolve({ paletteOpen: false }).run(
@@ -2511,8 +2402,6 @@ export const App = Html.component({
           return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
         case "toggle-palette":
           return $.evolve({ paletteOpen: !$.model.paletteOpen })
-        case "toggle-inspector":
-          return $.evolve({ inspectorOpen: !$.model.inspectorOpen })
         case "open-login":
           return $.evolve({
             paletteOpen: false
@@ -2990,20 +2879,11 @@ export const App = Html.component({
         return $.model
       }
       if (command === "side" || command === "btw") {
-        const nextNonce = $.model.rightPanelRequestSeq + 1
         const trimmed = args.trim()
         return $.evolve({
-          inspectorOpen: true,
-          rightPanelRequestSeq: nextNonce,
-          rightPanelOpenRequest: {
-            nonce: nextNonce,
-            kind: "side-chat",
-            ...(trimmed.length > 0 ? { prompt: trimmed, title: trimmed.slice(0, 64) } : {})
-          },
-          announcerPolite:
-            trimmed.length > 0
-              ? "Opened side chat in right panel and sent question."
-              : "Opened side chat in right panel."
+          btwOpen: true,
+          btwQuestion: trimmed,
+          btwError: ""
         })
       }
       if (command === "clear") {
@@ -3488,20 +3368,6 @@ export const App = Html.component({
           }).run(
             Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)
           )
-        case "open-pull-requests":
-          return $.evolve({
-            paletteOpen: false,
-            projectsRefresh: $.model.projectsRefresh + 1
-          }).run(
-            Command.map(Router.push(AppRoute, AppRoute.PullRequests()), () => Component.noop)
-          )
-        case "open-issues":
-          return $.evolve({
-            paletteOpen: false,
-            projectsRefresh: $.model.projectsRefresh + 1
-          }).run(
-            Command.map(Router.push(AppRoute, AppRoute.Issues()), () => Component.noop)
-          )
         case "manage-environments":
           return $.evolve({
             paletteOpen: false,
@@ -3538,79 +3404,17 @@ export const App = Html.component({
           )
         case "toggle-sidebar":
           return $.evolve({ paletteOpen: false, sidebarOpen: !$.model.sidebarOpen })
-        case "toggle-inspector":
-          return $.evolve({ paletteOpen: false, inspectorOpen: !$.model.inspectorOpen })
         case "toggle-terminal-drawer":
           return $.evolve({
             paletteOpen: false,
             terminalDrawerOpen: !$.model.terminalDrawerOpen
           })
-        case "tab-diffs": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            inspectorTab: "diffs",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "diff" }
-          })
-        }
-        case "tab-files": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            inspectorTab: "files",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "files" }
-          })
-        }
-        case "tab-preview": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            inspectorTab: "preview",
-            previewMiniPlayerOpen: false,
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "preview" }
-          })
-        }
-        case "tab-terminal": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            inspectorTab: "terminal",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "terminal" }
-          })
-        }
-        case "tab-pull-request": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "pull-request" }
-          })
-        }
         case "open-btw":
           return $.evolve({
             paletteOpen: false,
             btwOpen: true,
             btwError: ""
           })
-        case "tab-side-chat":
-        case "open-side-chat": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "side-chat" }
-          })
-        }
         case "compact-session": {
           const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
           const msgs = (snap?.messages ?? []).map((m) => ({
@@ -3681,22 +3485,6 @@ export const App = Html.component({
             announcerPolite: "Opened split-thread compare."
           })
         }
-        case "tab-activity": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            inspectorTab: "activity",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "activity" }
-          })
-        }
-        case "reopen-closed-tab":
-          return $.evolve({
-            paletteOpen: false,
-            inspectorOpen: true,
-            rightPanelReopenNonce: $.model.rightPanelReopenNonce + 1
-          })
         case "find-in-thread":
           return $.evolve({
             paletteOpen: false,
@@ -3723,14 +3511,11 @@ export const App = Html.component({
             ...(enteringZen
               ? {
                   preZenSidebarOpen: $.model.sidebarOpen,
-                  preZenInspectorOpen: $.model.inspectorOpen,
-                  sidebarOpen: false,
-                  inspectorOpen: false
+                  sidebarOpen: false
                 }
               : exitingZen
                 ? {
-                    sidebarOpen: $.model.preZenSidebarOpen,
-                    inspectorOpen: $.model.preZenInspectorOpen
+                    sidebarOpen: $.model.preZenSidebarOpen
                   }
                 : {}),
             announcerPolite: `Activity log mode: ${next}.`
@@ -3745,14 +3530,11 @@ export const App = Html.component({
             activityLogMode: next,
             ...(isZen
               ? {
-                  sidebarOpen: $.model.preZenSidebarOpen,
-                  inspectorOpen: $.model.preZenInspectorOpen
+                  sidebarOpen: $.model.preZenSidebarOpen
                 }
               : {
                   preZenSidebarOpen: $.model.sidebarOpen,
-                  preZenInspectorOpen: $.model.inspectorOpen,
-                  sidebarOpen: false,
-                  inspectorOpen: false
+                  sidebarOpen: false
                 }),
             announcerPolite: isZen ? "Exited Zen mode." : "Entered Zen mode."
           })
@@ -3845,8 +3627,7 @@ export const App = Html.component({
           const visibleLandmarks: Array<WorkspaceLandmark> = [
             ...($.model.sidebarOpen ? (["sidebar"] as const) : []),
             "timeline",
-            "composer",
-            ...($.model.inspectorOpen ? (["right-panel"] as const) : [])
+            "composer"
           ]
           const target = nextWorkspaceLandmark(
             ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
@@ -3864,8 +3645,7 @@ export const App = Html.component({
           const visibleLandmarks: Array<WorkspaceLandmark> = [
             ...($.model.sidebarOpen ? (["sidebar"] as const) : []),
             "timeline",
-            "composer",
-            ...($.model.inspectorOpen ? (["right-panel"] as const) : [])
+            "composer"
           ]
           const target = nextWorkspaceLandmark(
             ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
@@ -4006,38 +3786,6 @@ export const App = Html.component({
         sidebarRefresh: $.model.sidebarRefresh + 1,
         ...(ok ? { announcerPolite: message } : { announcerAssertive: message })
       }),
-    OpenedRightPanelTabRequest: ($, { kind, prompt, title, filePath }) => {
-      const nextNonce = $.model.rightPanelRequestSeq + 1
-      return $.evolve({
-        inspectorOpen: true,
-        rightPanelRequestSeq: nextNonce,
-        rightPanelOpenRequest: {
-          nonce: nextNonce,
-          kind,
-          ...(prompt ? { prompt } : {}),
-          ...(title ? { title } : {}),
-          ...(filePath ? { filePath } : {})
-        }
-      })
-    },
-    RequestedReopenClosedRightPanelTab: ($) =>
-      $.evolve({
-        inspectorOpen: true,
-        rightPanelReopenNonce: $.model.rightPanelReopenNonce + 1
-      }),
-    PromotedSideChatConversation: ($, { conversationId }) =>
-      $.evolve({
-        sessionId: conversationId,
-        mruThreadIds: recordMruThread($.model.mruThreadIds, conversationId),
-        activeConversationArchived: false,
-        sidebarRefresh: $.model.sidebarRefresh + 1,
-        announcerPolite: "Promoted side chat to a full thread."
-      }).run(
-        Command.map(
-          Router.push(AppRoute, AppRoute.Conversation({ params: { id: conversationId } })),
-          () => Component.noop
-        )
-      ),
     OpenedFindInThread: ($) =>
       $.evolve({
         findOpen: true,
@@ -4086,14 +3834,11 @@ export const App = Html.component({
         ...(enteringZen
           ? {
               preZenSidebarOpen: $.model.sidebarOpen,
-              preZenInspectorOpen: $.model.inspectorOpen,
-              sidebarOpen: false,
-              inspectorOpen: false
+              sidebarOpen: false
             }
           : exitingZen
             ? {
-                sidebarOpen: $.model.preZenSidebarOpen,
-                inspectorOpen: $.model.preZenInspectorOpen
+                sidebarOpen: $.model.preZenSidebarOpen
               }
             : {}),
         announcerPolite: `Activity log display mode set to ${mode}.`
@@ -4107,14 +3852,11 @@ export const App = Html.component({
         activityLogMode: next,
         ...(isZen
           ? {
-              sidebarOpen: $.model.preZenSidebarOpen,
-              inspectorOpen: $.model.preZenInspectorOpen
+              sidebarOpen: $.model.preZenSidebarOpen
             }
           : {
               preZenSidebarOpen: $.model.sidebarOpen,
-              preZenInspectorOpen: $.model.inspectorOpen,
-              sidebarOpen: false,
-              inspectorOpen: false
+              sidebarOpen: false
             }),
         announcerPolite: isZen ? "Exited Zen mode." : "Entered Zen mode."
       })
@@ -4129,14 +3871,11 @@ export const App = Html.component({
         ...(enteringZen
           ? {
               preZenSidebarOpen: $.model.sidebarOpen,
-              preZenInspectorOpen: $.model.inspectorOpen,
-              sidebarOpen: false,
-              inspectorOpen: false
+              sidebarOpen: false
             }
           : exitingZen
             ? {
-                sidebarOpen: $.model.preZenSidebarOpen,
-                inspectorOpen: $.model.preZenInspectorOpen
+                sidebarOpen: $.model.preZenSidebarOpen
               }
             : {}),
         announcerPolite: `Activity log display mode set to ${next}.`
@@ -4194,8 +3933,7 @@ export const App = Html.component({
       const visibleLandmarks: Array<WorkspaceLandmark> = [
         ...($.model.sidebarOpen ? (["sidebar"] as const) : []),
         "timeline",
-        "composer",
-        ...($.model.inspectorOpen ? (["right-panel"] as const) : [])
+        "composer"
       ]
       const target = nextWorkspaceLandmark(
         ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
@@ -4214,56 +3952,8 @@ export const App = Html.component({
           return $.evolve({ paletteOpen: !$.model.paletteOpen })
         case "sidebar.toggle":
           return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
-        case "rightPanel.toggle":
-          return $.evolve({ inspectorOpen: !$.model.inspectorOpen })
-        case "view.reopenClosed":
-          return $.evolve({
-            inspectorOpen: true,
-            rightPanelReopenNonce: $.model.rightPanelReopenNonce + 1
-          })
-        case "diff.toggle": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            inspectorOpen: true,
-            inspectorTab: "diffs",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "diff" }
-          })
-        }
-        case "files.toggle": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            inspectorOpen: true,
-            inspectorTab: "files",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "files" }
-          })
-        }
-        case "preview.toggle": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            inspectorOpen: true,
-            inspectorTab: "preview",
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "preview" }
-          })
-        }
-        case "pullRequest.toggle": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            inspectorOpen: true,
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "pull-request" }
-          })
-        }
-        case "sideChat.open": {
-          const nextNonce = $.model.rightPanelRequestSeq + 1
-          return $.evolve({
-            inspectorOpen: true,
-            rightPanelRequestSeq: nextNonce,
-            rightPanelOpenRequest: { nonce: nextNonce, kind: "side-chat" }
-          })
-        }
+        case "sideChat.open":
+          return $.evolve({ btwOpen: true, btwError: "" })
         case "terminal.toggle":
           return $.evolve({ terminalDrawerOpen: !$.model.terminalDrawerOpen })
         case "chat.new": {
@@ -4379,14 +4069,11 @@ export const App = Html.component({
             activityLogMode: next,
             ...(isZen
               ? {
-                  sidebarOpen: $.model.preZenSidebarOpen,
-                  inspectorOpen: $.model.preZenInspectorOpen
+                  sidebarOpen: $.model.preZenSidebarOpen
                 }
               : {
                   preZenSidebarOpen: $.model.sidebarOpen,
-                  preZenInspectorOpen: $.model.inspectorOpen,
-                  sidebarOpen: false,
-                  inspectorOpen: false
+                  sidebarOpen: false
                 }),
             announcerPolite: isZen ? "Exited Zen mode." : "Entered Zen mode."
           })
@@ -4411,8 +4098,7 @@ export const App = Html.component({
           const visibleLandmarks: Array<WorkspaceLandmark> = [
             ...($.model.sidebarOpen ? (["sidebar"] as const) : []),
             "timeline",
-            "composer",
-            ...($.model.inspectorOpen ? (["right-panel"] as const) : [])
+            "composer"
           ]
           const target = nextWorkspaceLandmark(
             ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
@@ -4429,8 +4115,7 @@ export const App = Html.component({
           const visibleLandmarks: Array<WorkspaceLandmark> = [
             ...($.model.sidebarOpen ? (["sidebar"] as const) : []),
             "timeline",
-            "composer",
-            ...($.model.inspectorOpen ? (["right-panel"] as const) : [])
+            "composer"
           ]
           const target = nextWorkspaceLandmark(
             ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
@@ -4625,29 +4310,6 @@ export const App = Html.component({
     },
     CancelledMruSwitcher: ($) =>
       $.evolve({ mruSwitcherOpen: false, mruSwitcherIndex: 0 }),
-    PinnedInspectorReferenceTab: ($, { entry }) => {
-      const nextPinned = pinReferenceTab($.model.pinnedReferenceTabs, entry)
-      writeLocalPinnedReferenceTabs(nextPinned)
-      return $.evolve({
-        pinnedReferenceTabs: nextPinned,
-        announcerPolite: `Pinned ${entry.tab.title} across threads.`
-      })
-    },
-    UnpinnedInspectorReferenceTab: ($, { pinId }) => {
-      const nextPinned = unpinReferenceTab($.model.pinnedReferenceTabs, pinId)
-      writeLocalPinnedReferenceTabs(nextPinned)
-      return $.evolve({
-        pinnedReferenceTabs: nextPinned,
-        activePinnedRefId:
-          $.model.activePinnedRefId === pinId ? null : $.model.activePinnedRefId,
-        announcerPolite: "Unpinned reference tab."
-      })
-    },
-    SelectedPinnedReferenceTab: ($, { pinId }) =>
-      $.evolve({
-        activePinnedRefId: pinId,
-        ...(pinId !== null ? { inspectorOpen: true } : {})
-      }),
     ToggledSplitThreadCompare: ($) => {
       if ($.model.splitThreadId !== null) {
         return $.evolve({
@@ -4899,11 +4561,7 @@ export const App = Html.component({
               ? "/projects"
               : model.route._tag === "ProjectWorkspace"
                 ? `/projects/${encodeURIComponent(model.route.params.id)}`
-                : model.route._tag === "PullRequests"
-                  ? "/pull-requests"
-                  : model.route._tag === "Issues"
-                    ? "/issues"
-                    : model.route._tag === "Teams"
+                : model.route._tag === "Teams"
                   ? "/teams"
                   : model.route._tag === "Environments"
                     ? "/environments"
@@ -5429,8 +5087,6 @@ export const App = Html.component({
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const onProjectsScreen = teamsProjectsUi && model.route._tag === "Projects"
     const onProjectWorkspaceScreen = teamsProjectsUi && model.route._tag === "ProjectWorkspace"
-    const onPullRequestsScreen = extendedUi && model.route._tag === "PullRequests"
-    const onIssuesScreen = extendedUi && model.route._tag === "Issues"
     const onTeamsScreen = teamsProjectsUi && model.route._tag === "Teams"
     const onEnvironmentsScreen = model.route._tag === "Environments"
     const rawSettingsSection = settingsSectionFromRoute(model.route)
@@ -5444,8 +5100,6 @@ export const App = Html.component({
     const onChatScreen =
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
-      !onPullRequestsScreen &&
-      !onIssuesScreen &&
       !onTeamsScreen &&
       !onEnvironmentsScreen &&
       !onSettingsScreen
@@ -5518,26 +5172,6 @@ export const App = Html.component({
               testId: "rail-new-chat-btn",
               onClick: AppMessage.ExecutedPaletteAction({ action: "new-chat" })
             }),
-            ...(extendedUi && platform.cloud.projectsV2
-              ? [
-                ServiceRailButton(h, {
-                  icon: "git-pull-request",
-                  label: "Pull Requests",
-                  title: "Pull Requests Inbox",
-                  active: onPullRequestsScreen && !model.paletteOpen,
-                  testId: "rail-pull-requests-btn",
-                  onClick: AppMessage.OpenedPullRequests()
-                }),
-                ServiceRailButton(h, {
-                  icon: "inbox",
-                  label: "Issues",
-                  title: "Issues Inbox",
-                  active: onIssuesScreen && !model.paletteOpen,
-                  testId: "rail-issues-btn",
-                  onClick: AppMessage.OpenedIssues()
-                })
-              ]
-              : []),
             ...(teamsProjectsUi && platform.cloud.teams
               ? [
                 ServiceRailButton(h, {
@@ -5729,47 +5363,33 @@ export const App = Html.component({
                   }),
                   onProjectsScreen || onProjectWorkspaceScreen
                     ? Icon(h, { name: "briefcase", size: 15 })
-                    : onPullRequestsScreen
-                      ? Icon(h, { name: "git-pull-request", size: 15 })
-                      : onIssuesScreen
-                        ? Icon(h, { name: "inbox", size: 15 })
-                        : onTeamsScreen
-                          ? Icon(h, { name: "users", size: 15 })
-                          : onEnvironmentsScreen
-                            ? Icon(h, { name: "git-branch", size: 15 })
-                            : onSettingsScreen
-                              ? Icon(h, {
-                                name:
-                                  settingsSection === "accounts"
-                                    ? "layers"
-                                    : settingsSection === "notifications"
-                                      ? "bell"
-                                      : settingsSection === "voice"
-                                        ? "mic"
-                                        : settingsSection === "usage"
-                                          ? "activity"
-                                          : "settings",
-                                size: 15
-                              })
-                              : !model.isMobile || status === "running"
-                                ? StatusDot(h, { status })
-                                : null,
+                    : onTeamsScreen
+                      ? Icon(h, { name: "users", size: 15 })
+                      : onEnvironmentsScreen
+                        ? Icon(h, { name: "git-branch", size: 15 })
+                        : onSettingsScreen
+                          ? Icon(h, {
+                            name:
+                              settingsSection === "accounts"
+                                ? "layers"
+                                : settingsSection === "notifications"
+                                  ? "bell"
+                                  : settingsSection === "voice"
+                                    ? "mic"
+                                    : settingsSection === "usage"
+                                      ? "activity"
+                                      : "settings",
+                            size: 15
+                          })
+                          : !model.isMobile || status === "running"
+                            ? StatusDot(h, { status })
+                            : null,
                   onProjectsScreen
                     ? h.h1
                       .attrs({ "data-testid": "workspace-header-title" })
                       .class("oa-text-13 truncate font-medium text-primary")
                       .children("Projects")
-                    : onPullRequestsScreen
-                      ? h.h1
-                        .attrs({ "data-testid": "workspace-header-title" })
-                        .class("oa-text-13 truncate font-medium text-primary")
-                        .children("Pull Requests")
-                      : onIssuesScreen
-                        ? h.h1
-                          .attrs({ "data-testid": "workspace-header-title" })
-                          .class("oa-text-13 truncate font-medium text-primary")
-                          .children("Issues")
-                        : onProjectWorkspaceScreen
+                    : onProjectWorkspaceScreen
                       ? h.div.class("flex min-w-0 items-center gap-1.5").children(
                         h.h1
                           .attrs({ "data-testid": "workspace-header-title" })
@@ -5951,7 +5571,6 @@ export const App = Html.component({
                   !model.isMobile &&
                   !isEmptyChat &&
                   !isLoadingConversation &&
-                  !model.inspectorOpen &&
                   model.activityLogMode !== "zen"
                     ? Button(h, {
                       color: "secondary",
@@ -6010,22 +5629,6 @@ export const App = Html.component({
                       onClick: AppMessage.OpenedBtw(),
                       children: Icon(h, { name: "message-square", size: 14 })
                     })
-                    : null,
-                  extendedUi && onChatScreen && !model.isMobile
-                    ? Button(h, {
-                      color: "secondary",
-                      variant: model.inspectorOpen ? "soft" : "ghost",
-                      size: "xs",
-                      uniform: true,
-                      className: "hidden md:inline-flex",
-                      attrs: {
-                        "aria-label": "Toggle inspector",
-                        title: "Toggle IDE Inspector (⌘\\)",
-                        "data-testid": "toggle-inspector-btn"
-                      },
-                      onClick: AppMessage.ToggledInspector(),
-                      children: Icon(h, { name: "panel-right", size: 14 })
-                    })
                     : null
                 )
               ),
@@ -6078,41 +5681,7 @@ export const App = Html.component({
                   RequestedRetry: () => AppMessage.RetriedCloudSync()
                 }
               })
-              : onPullRequestsScreen
-                ? PullRequestsInboxPage(h, {
-                  key: "pull-requests-inbox-page",
-                  props: {
-                    projects: [...projects],
-                    cloudState: projectsCloud.state,
-                    cloudError: projectsCloud.error
-                  },
-                  onEmit: {
-                    RequestedOpenProject: ({ projectId }) =>
-                      AppMessage.OpenedProjectWorkspace({ projectId }),
-                    RequestedOpenSession: ({ conversationId }) =>
-                      AppMessage.SelectedConversation({ id: conversationId }),
-                    RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-                    RequestedRetry: () => AppMessage.RetriedCloudSync()
-                  }
-                })
-                : onIssuesScreen
-                  ? IssuesInboxPage(h, {
-                    key: "issues-inbox-page",
-                    props: {
-                      projects: [...projects],
-                      cloudState: projectsCloud.state,
-                      cloudError: projectsCloud.error
-                    },
-                    onEmit: {
-                      RequestedOpenProject: ({ projectId }) =>
-                        AppMessage.OpenedProjectWorkspace({ projectId }),
-                      RequestedOpenSession: ({ conversationId }) =>
-                        AppMessage.SelectedConversation({ id: conversationId }),
-                      RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-                      RequestedRetry: () => AppMessage.RetriedCloudSync()
-                    }
-                  })
-                  : onProjectWorkspaceScreen && workspaceProjectId !== null
+              : onProjectWorkspaceScreen && workspaceProjectId !== null
                 ? ProjectWorkspacePage(h, {
                   key: `project-workspace-${workspaceProjectId}`,
                   props: {
@@ -6294,7 +5863,6 @@ export const App = Html.component({
                   const showThreadDetailsCard =
                     !isEmptyChat &&
                     !isLoadingConversation &&
-                    !model.inspectorOpen &&
                     model.activityLogMode !== "zen" &&
                     model.threadDetailsOpen
                   const detailsExecutionTarget: "cloud" | "desktop" =
@@ -6826,35 +6394,30 @@ export const App = Html.component({
                         })),
                         findBarOpen: model.findOpen
                       },
-                      onEmit: {
-                        RequestedHandoff: ({ target, desktopHostId }) =>
-                          AppMessage.RequestedDetailsHandoff({
-                            target,
-                            ...(desktopHostId !== undefined ? { desktopHostId } : {})
-                          }),
-                        RequestedOpenEnvironments: () =>
-                          platform.local.localFilesystem && activeEnv.id === "local_mac"
+                      onEmit: (ev) => {
+                        if (ev._tag === "RequestedHandoff") {
+                          return AppMessage.RequestedDetailsHandoff({
+                            target: ev.target,
+                            ...(ev.desktopHostId !== undefined
+                              ? { desktopHostId: ev.desktopHostId }
+                              : {})
+                          })
+                        }
+                        if (ev._tag === "RequestedOpenEnvironments") {
+                          return platform.local.localFilesystem && activeEnv.id === "local_mac"
                             ? AppMessage.RequestedPickFolder()
-                            : AppMessage.OpenedEnvironments(),
-                        RequestedOpenCommitPr: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "diff" }),
-                        RequestedOpenChanges: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "diff" }),
-                        RequestedOpenFiles: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "files" }),
-                        RequestedOpenTerminal: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "terminal" }),
-                        RequestedOpenPreview: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "preview" }),
-                        RequestedOpenSources: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "sources" }),
-                        RequestedOpenCanvas: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "canvas" }),
-                        RequestedOpenDrafts: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "drafts" }),
-                        RequestedOpenSideChat: () =>
-                          AppMessage.OpenedRightPanelTabRequest({ kind: "side-chat" }),
-                        RequestedClose: () => AppMessage.ToggledThreadDetails()
+                            : AppMessage.OpenedEnvironments()
+                        }
+                        if (ev._tag === "RequestedOpenTerminal") {
+                          return AppMessage.ToggledTerminalDrawer()
+                        }
+                        if (ev._tag === "RequestedOpenSideChat") {
+                          return AppMessage.OpenedBtw()
+                        }
+                        if (ev._tag === "RequestedClose") {
+                          return AppMessage.ToggledThreadDetails()
+                        }
+                        return undefined
                       }
                     })
                   : null,
@@ -6890,12 +6453,14 @@ export const App = Html.component({
                           sessionId: model.sessionId,
                           dockMode: "drawer"
                         },
-                        onEmit: {
-                          SentSelectionToComposer: (sel) =>
-                            AppMessage.SentDrawerTerminalSelection(sel),
-                          RequestedOpenFile: ({ path }) =>
-                            AppMessage.OpenedDrawerFileLink({ path }),
-                          RequestedToggleDock: () => AppMessage.DockedTerminalToInspector()
+                        onEmit: (ev) => {
+                          if (ev._tag === "SentSelectionToComposer") {
+                            return AppMessage.SentDrawerTerminalSelection(ev)
+                          }
+                          if (ev._tag === "RequestedToggleDock") {
+                            return AppMessage.ToggledTerminalDrawer()
+                          }
+                          return undefined
                         },
                         fallback: (result) =>
                           h.div.class("flex flex-1 items-center justify-center p-4").children(
@@ -7072,84 +6637,7 @@ export const App = Html.component({
                         )
                     )
                 })()
-          ),
-
-          onChatScreen && model.inspectorOpen
-            ? (() => {
-                const inspectorRuntimeCaps =
-                  activeRuntimeRecord?.capabilities ?? snapshot?.runtimeCapabilities ?? null
-                const inspectorProjectRepoLess =
-                  effectiveProject !== null &&
-                  effectiveProject.repos.length === 0 &&
-                  (effectiveProject.githubRepo?.trim().length ?? 0) === 0 &&
-                  !(effectiveProject.defaultEnvironmentId && activeEnv.repos.length > 0)
-                const inspectorWorkspaceMode = inferWorkspaceMode({
-                  hasGitRepo: inspectorProjectRepoLess
-                    ? false
-                    : isDesktop
-                      ? Boolean(desktopHost?.gitBranch?.trim()) || effectiveEnvRepos.length > 0
-                      : effectiveEnvRepos.length > 0,
-                  repoCount: inspectorProjectRepoLess ? 0 : effectiveEnvRepos.length,
-                  workspacePath: snapshot?.cwd,
-                  runtimeHasWorkspaceFs: inspectorRuntimeCaps?.hasWorkspaceFs
-                })
-                return InspectorPane(h, {
-                  key: `workspace-inspector-${model.sessionId}-${model.inspectorFileTarget ?? ""}-${activeRuntimeId ?? "default"}-${inspectorWorkspaceMode}`,
-                  props: {
-                    sessionId: model.sessionId,
-                    activeTab: model.inspectorTab,
-                    snapshot,
-                    parentTitle: sessionTitle || snapshot?.sessionId || model.sessionId,
-                    openTabRequest: model.rightPanelOpenRequest,
-                    reopenClosedTabNonce: model.rightPanelReopenNonce,
-                    workspaceMode: inspectorWorkspaceMode,
-                    pinnedReferenceTabs: [...model.pinnedReferenceTabs],
-                    activePinnedRefId: model.activePinnedRefId,
-                    ...(model.inspectorFileTarget !== null
-                      ? { initialSelectedFile: model.inspectorFileTarget }
-                      : {}),
-                    isDesktop,
-                    canEdit: !model.activeConversationArchived,
-                    floatingPreview: model.previewMiniPlayerOpen,
-                    ...(activeRuntimeId !== null ? { runtimeId: activeRuntimeId } : {}),
-                    ...(activeRuntimeRecord?.displayName ?? snapshot?.runtimeLabel
-                      ? {
-                          runtimeLabel:
-                            activeRuntimeRecord?.displayName ?? snapshot?.runtimeLabel ?? null
-                        }
-                      : {}),
-                    ...(activeRuntimeRecord?.kind ?? snapshot?.runtimeKind
-                      ? { runtimeKind: activeRuntimeRecord?.kind ?? snapshot?.runtimeKind ?? null }
-                      : {}),
-                    ...(inspectorRuntimeCaps
-                      ? { runtimeCapabilities: inspectorRuntimeCaps }
-                      : {})
-                  },
-                  onEmit: {
-                    ChangedTab: ({ tab }) => AppMessage.SelectedInspectorTab({ tab }),
-                    RequestedClose: () => AppMessage.ToggledInspector(),
-                    RequestedToggleTerminalDrawer: () => AppMessage.ToggledTerminalDrawer(),
-                    RewoundSession: ({ forkedSessionId }) =>
-                      forkedSessionId
-                        ? AppMessage.SelectedConversation({ id: forkedSessionId })
-                        : AppMessage.SelectedInspectorTab({ tab: model.inspectorTab }),
-                    PromotedSideChat: ({ conversationId }) =>
-                      AppMessage.PromotedSideChatConversation({ conversationId }),
-                    ToggledPinReferenceTab: ({ entry }) =>
-                      AppMessage.PinnedInspectorReferenceTab({ entry }),
-                    SelectedPinnedReferenceTab: ({ pinId }) =>
-                      AppMessage.SelectedPinnedReferenceTab({ pinId }),
-                    UnpinnedReferenceTab: ({ pinId }) =>
-                      AppMessage.UnpinnedInspectorReferenceTab({ pinId }),
-                    AnnouncedStatus: ({ text }) => AppMessage.AnnouncedPolite({ text }),
-                    ToggledFloatingPreview: ({ floating, session }) =>
-                      AppMessage.ToggledFloatingPreview({ floating, session }),
-                    UpdatedPreviewSession: ({ session }) =>
-                      AppMessage.UpdatedPreviewSession({ session })
-                  }
-                })
-              })()
-            : null
+          )
         )
       ),
 
@@ -7160,7 +6648,7 @@ export const App = Html.component({
             session: model.previewSession
           },
           onEmit: {
-            RequestedExpand: () => AppMessage.ExpandedMiniPlayer(),
+            RequestedExpand: () => AppMessage.ClosedMiniPlayer(),
             RequestedClose: () => AppMessage.ClosedMiniPlayer(),
             RequestedToggleControl: () => AppMessage.ToggledMiniPlayerControl()
           }
@@ -7285,7 +6773,6 @@ export const App = Html.component({
           open: model.paletteOpen,
           theme: resolveTheme(model.theme),
           sidebarOpen: model.sidebarOpen,
-          inspectorOpen: model.inspectorOpen,
           executionMode: model.executionMode,
           activityLogMode: model.activityLogMode,
           minimapEnabled: model.minimapEnabled,

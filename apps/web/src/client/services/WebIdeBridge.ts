@@ -138,15 +138,17 @@ export const createWebIdeBridge = (deps: WebIdeBridgeDeps = {}): WebIdeBridgeHan
 
 interface WebIdeHostWindow extends Window {
   __oaIdeBridge?: WebIdeBridgeHandle
+  OpenAgentsDesktop?: unknown
   electron?: unknown
-  webkit?: { messageHandlers?: { oaDesktop?: unknown; oaMobile?: unknown } }
+  __OA_MOBILE_INIT__?: unknown
+  webkit?: { messageHandlers?: { oaMobile?: unknown } }
 }
 
 export const isStandaloneBrowserHost = (): boolean => {
   if (typeof window === "undefined") return false
   const w = window as unknown as WebIdeHostWindow
-  if (w.electron || w.__oaIdeBridge) return false
-  if (w.webkit?.messageHandlers?.oaDesktop || w.webkit?.messageHandlers?.oaMobile) return false
+  if (w.OpenAgentsDesktop || w.electron || w.__oaIdeBridge) return false
+  if (w.__OA_MOBILE_INIT__ || w.webkit?.messageHandlers?.oaMobile) return false
   return true
 }
 

@@ -3,8 +3,9 @@ import { DevTools } from "@effect/ui-devtools"
 import { BrowserHost, BrowserRouter, HtmlHydrate, type Html } from "effect/ui/html"
 import { Cause, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { App, AppModel } from "./App.ts"
+import { isDesktopHost } from "./services/DesktopBridge.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
-import { makeWebClientLayers } from "./services/SharedCloudLayers.ts"
+import { makeDesktopClientLayers, makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { registerOpenAgentsWebMcp } from "./services/WebMcp.ts"
@@ -13,11 +14,11 @@ import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/d
 
 initSpinnerEpoch()
 installWindowRefocusGuard()
-installDesktopHost()
+const desktopInstalled = installDesktopHost() || isDesktopHost()
 
 const Services = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute, focus: false }),
-  makeWebClientLayers(),
+  desktopInstalled ? makeDesktopClientLayers() : makeWebClientLayers(),
   import.meta.env.DEV
     ? DevTools.layer({ position: "BottomRight", webMcp: { dispatch: true } })
     : Layer.empty

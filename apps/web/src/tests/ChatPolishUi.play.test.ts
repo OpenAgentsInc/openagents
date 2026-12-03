@@ -540,19 +540,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
         yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
       }
 
-      // Clicking Commit, push & PR opens Right Panel -> automatically hides ThreadDetailsCard
-      yield* play.click(Locator.testId("thread-details-commit-pr-btn"))
-      yield* TestClock.adjust("30 millis")
-      yield* play.expect(Locator.testId("inspector-pane")).toExist()
-      yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
-
-      // Closing Right Panel restores ThreadDetailsCard; entering Zen mode hides it
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.click(Locator.testId("toggle-inspector-btn"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("thread-details-card")).toExist()
-      }
-
+      // Entering Zen mode hides ThreadDetailsCard
       yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()

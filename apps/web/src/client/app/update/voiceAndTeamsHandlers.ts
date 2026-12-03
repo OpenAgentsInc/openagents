@@ -8,7 +8,7 @@ import type {
   UpdateTeamMemberRoleRequest,
   UpdateTeamRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
+import { previewDesktopIdeTheme } from "../bridge.ts"
 import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
 import {
   BARE_PERSONAL_TEAM_VALUE,

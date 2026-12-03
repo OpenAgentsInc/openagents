@@ -39,15 +39,16 @@ const isNativeWebViewHost = (): boolean => {
     return true
   }
   const w = window as unknown as Record<string, unknown>
-  if (w["__OA_DESKTOP_INIT__"] !== undefined || w["__OA_MOBILE_INIT__"] !== undefined) {
+  if (
+    w["OpenAgentsDesktop"] !== undefined ||
+    w["electron"] !== undefined ||
+    w["__OA_DESKTOP_INIT__"] !== undefined ||
+    w["__OA_MOBILE_INIT__"] !== undefined
+  ) {
     return true
   }
   const webkit = w["webkit"] as { messageHandlers?: Record<string, unknown> } | undefined
-  if (webkit?.messageHandlers?.["oaDesktop"] || webkit?.messageHandlers?.["oaMobile"]) {
-    return true
-  }
-  const chrome = w["chrome"] as { webview?: unknown } | undefined
-  if (chrome?.webview) {
+  if (webkit?.messageHandlers?.["oaMobile"]) {
     return true
   }
   return false

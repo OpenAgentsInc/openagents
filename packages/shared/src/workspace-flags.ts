@@ -6,13 +6,11 @@
 export const ENABLE_TEAMS_AND_PROJECTS_UI = true
 
 /**
- * Feature flag gating extended Web workspace surfaces (Pull Requests, Issues,
- * thread triage buckets `Active/Snoozed/Settled/Archive/Briefings`, `/btw`,
- * IDE Inspector, split-thread compare, project PRs/Issues/Library/Workflows/Connectors
- * tabs, and secondary Settings sections).
+ * Feature flag gating extended Web workspace surfaces (thread triage buckets
+ * `Active/Snoozed/Settled/Archive/Briefings`, `/btw`, split-thread compare,
+ * project PRs/Issues/Library/Workflows/Connectors tabs, and secondary Settings sections).
  *
- * Kept `false` by default so the Web workspace stays clean and focused while keeping
- * all extended workspace code intact in-repo for piecemeal re-activation.
+ * Kept `false` by default so the Web workspace stays clean and focused.
  */
 export const ENABLE_WEB_EXTENDED_WORKSPACE_UI = false
 

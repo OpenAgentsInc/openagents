@@ -77,14 +77,22 @@ import {
   ConsumerAppsCommandsBrowser,
   ConsumerAppsQueriesBrowser
 } from "../queries/ConsumerAppQueries.ts"
-import { DesktopCommandsWeb, DesktopQueriesWeb } from "../queries/DesktopQueries.ts"
+import {
+  DesktopCommandsDesktop,
+  DesktopCommandsWeb,
+  DesktopQueriesDesktop,
+  DesktopQueriesWeb
+} from "../queries/DesktopQueries.ts"
 import {
   DiagnosticsCommandsBrowser,
   DiagnosticsQueriesBrowser
 } from "../queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesConvexBrowser } from "../queries/MobilePushQueries.ts"
 import { PublicProjectQueriesBrowser } from "../queries/PublicProjectQueries.ts"
-import { ProviderAccountQueriesConvexBrowser } from "../queries/ProviderAccountQueries.ts"
+import {
+  ProviderAccountQueriesConvexBrowser,
+  ProviderAccountQueriesDesktopConvex
+} from "../queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesBrowser } from "../queries/RuntimeQueries.ts"
 import {
   SovereignIdentityCommandsBrowser,
@@ -134,7 +142,7 @@ export interface SyncInfraOptions {
 }
 
 export interface WebMobileClientLayerOptions extends SyncInfraOptions {
-  readonly surface: "web" | "mobile"
+  readonly surface: "web" | "mobile" | "desktop"
   readonly capabilities?: Layer.Layer<PlatformCapabilities> | undefined
 }
 
@@ -397,8 +405,8 @@ const WebMobileAuthCommandsLayer = Layer.mergeAll(
 )
 
 /**
- * Unified Web & Mobile client runtime layers built from ONE shared SyncInfra +
- * PlatformCapabilities + SharedCloudQueriesLayer + SharedCloudCommandsLayer.
+ * Unified Web, Mobile & Electron Desktop client runtime layers built from ONE shared
+ * SyncInfra + PlatformCapabilities + SharedCloudQueriesLayer + SharedCloudCommandsLayer.
  */
 export const makeWebMobileClientLayers = (opts: WebMobileClientLayerOptions) => {
   const infra = Layer.mergeAll(
@@ -406,7 +414,9 @@ export const makeWebMobileClientLayers = (opts: WebMobileClientLayerOptions) => 
     opts.capabilities ??
       (opts.surface === "mobile"
         ? PlatformCapabilities.layerMobile
-        : PlatformCapabilities.layerWeb)
+        : opts.surface === "desktop"
+          ? PlatformCapabilities.layerDesktop
+          : PlatformCapabilities.layerWeb)
   )
 
   return Layer.mergeAll(
@@ -423,8 +433,10 @@ export const makeWebMobileClientLayers = (opts: WebMobileClientLayerOptions) => 
     AccountBalancesQuery.layerConvex,
     UsageSummaryQuery.layerBrowser,
     IntrospectQuery.layerBrowser,
-    DesktopQueriesWeb,
-    ProviderAccountQueriesConvexBrowser,
+    opts.surface === "desktop" ? DesktopQueriesDesktop : DesktopQueriesWeb,
+    opts.surface === "desktop"
+      ? ProviderAccountQueriesDesktopConvex
+      : ProviderAccountQueriesConvexBrowser,
     MobilePushQueriesConvexBrowser,
     SharedCloudCommandsLayer,
     StartTurnCommand.layerBrowser,
@@ -438,7 +450,7 @@ export const makeWebMobileClientLayers = (opts: WebMobileClientLayerOptions) => 
     CreateConversationCommand.layerBrowser,
     UpdateConversationMetaCommand.layerBrowser,
     WebMobileAuthCommandsLayer,
-    DesktopCommandsWeb
+    opts.surface === "desktop" ? DesktopCommandsDesktop : DesktopCommandsWeb
   ).pipe(Layer.provideMerge(infra))
 }
 
@@ -449,3 +461,7 @@ export const makeWebClientLayers = (
 export const makeMobileClientLayers = (
   opts?: Omit<WebMobileClientLayerOptions, "surface">
 ) => makeWebMobileClientLayers({ ...opts, surface: "mobile" })
+
+export const makeDesktopClientLayers = (
+  opts?: Omit<WebMobileClientLayerOptions, "surface">
+) => makeWebMobileClientLayers({ ...opts, surface: "desktop" })

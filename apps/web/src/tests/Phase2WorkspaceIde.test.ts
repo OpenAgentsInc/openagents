@@ -193,8 +193,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
                 pinned: true,
                 archived: false,
                 lastEventId: 3,
-                createdAtMs: 1000,
-                updatedAtMs: 2000
+                createdAtMs: Date.now() - 4_000,
+                updatedAtMs: Date.now() - 2_000
               },
               {
                 id: "cnv_second",
@@ -206,8 +206,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
                 pinned: false,
                 archived: false,
                 lastEventId: 1,
-                createdAtMs: 900,
-                updatedAtMs: 1500
+                createdAtMs: Date.now() - 5_000,
+                updatedAtMs: Date.now() - 3_000
               }
             ]
           })
@@ -295,7 +295,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.text("Main Thread")).toExist()
         yield* play.expect(Locator.text("Refactor Sandboxes")).toExist()
         yield* play.expect(Locator.testId("sidebar-new-chat")).toExist()
-        yield* play.expect(Locator.testId("sidebar-palette-btn")).toExist()
+        yield* play.expect(Locator.testId("sidebar-palette-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-refresh")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-filter-toggle")).toExist()
         yield* play.expect(Locator.text("Command Palette")).toBeAbsent()
@@ -318,41 +318,15 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
         yield* play.expect(Locator.text("Main Thread")).toExist()
 
-        // 2. Open Inspector Pane and verify Diffs tab
-        yield* play.click(Locator.testId("toggle-inspector-btn"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("inspector-pane")).toExist()
-        yield* play.expect(Locator.text("src/styles/variables-semantic.css")).toExist()
-        yield* play.expect(Locator.text("+    --color-surface: #000000;")).toExist()
-
-        // 3. Switch to Files tab and open README.md
-        yield* play.click(Locator.testId("tab-files"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("ws-entry-README.md")).toExist()
-        yield* play.click(Locator.testId("ws-entry-README.md"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("# OpenAgents Web IDE")).toExist()
-
-        // 4. Switch to Terminal tab and verify live command log
-        yield* play.click(Locator.testId("tab-terminal"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("tsc --noEmit passed")).toExist()
-
-        // 5. Switch to Activity tab and verify tasks + telemetry
-        yield* play.click(Locator.testId("tab-activity"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("Ship Phase 2 IDE panes")).toExist()
-        yield* play.expect(Locator.text("180ms")).toExist()
-
-        // 6. Open Command Palette from the top-right sidebar magnifying glass, and execute mode-plan
-        yield* play.click(Locator.testId("sidebar-palette-btn"))
+        // 2. Open Command Palette and execute mode-plan
+        yield* play.press("k", { meta: true })
         yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("command-palette")).toExist()
         yield* play.click(Locator.testId("palette-item-mode-plan"))
         yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.text("Plan mode")).toExist()
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
 
-        // 7. Clicking New Session from Sidebar opens a fresh client-side draft UUID without saving an empty DB row
+        // 3. Clicking New Session from Sidebar opens a fresh client-side draft UUID without saving an empty DB row
         yield* play.click(Locator.testId("sidebar-new-chat"))
         yield* TestClock.adjust("50 millis")
         assert.strictEqual(eagerCreateCalls, 0)
@@ -373,7 +347,6 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         Effect.provide(ssrLayer)
       )
       assert.isTrue(result.html.includes("workspace-sidebar"))
-      assert.isTrue(result.html.includes("toggle-inspector-btn"))
       assert.include(result.adopted, "/App")
       assert.include(result.adopted, "/App/Sidebar[workspace-sidebar]")
     }))
@@ -402,8 +375,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
                   pinned: false,
                   archived: false,
                   lastEventId: 1,
-                  createdAtMs: 1000,
-                  updatedAtMs: 2000
+                  createdAtMs: Date.now() - 4_000,
+                  updatedAtMs: Date.now() - 2_000
                 }
               ]
             })

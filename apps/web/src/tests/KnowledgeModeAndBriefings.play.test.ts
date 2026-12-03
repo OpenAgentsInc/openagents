@@ -16,7 +16,7 @@ import { BriefingForbiddenError } from "../../confect/briefings.spec"
 import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { InspectorPane } from "../client/components/InspectorPane.ts"
+import { Sidebar } from "../client/components/Sidebar.ts"
 import {
   BriefingsQuery,
   MuteBriefingTopicAck,
@@ -1130,7 +1130,7 @@ const sampleKnowledgeConversations: ReadonlyArray<ConversationSummary> = [
 
 describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar Shelf (#52)", () => {
   it.effect(
-    "hides git/code chrome in ThreadDetailsCard and adapts InspectorPane to Sources | Canvas | Drafts | Side Chat in knowledge mode",
+    "hides git/code chrome in ThreadDetailsCard and extracts Sources | Canvas | Drafts in knowledge mode",
     () =>
       Effect.gen(function*() {
         // 1. Standalone ThreadDetailsCard in knowledge mode hides Commit/PR, Changes, and branch
@@ -1154,57 +1154,11 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         yield* cardPlay.expect(Locator.testId("thread-details-drafts-btn")).toExist()
         yield* cardPlay.expect(Locator.testId("thread-details-side-chat-btn")).toExist()
 
-        // 2. Standalone InspectorPane in knowledge mode surfaces Sources | Canvas | Drafts | Side Chat
+        // 2. Snapshot artifact extraction in knowledge mode
         const extracted = extractKnowledgeArtifactsFromSnapshot(knowledgeSnapshot)
         expect(extracted.sources).toHaveLength(2)
         expect(extracted.canvases).toHaveLength(1)
         expect(extracted.drafts).toHaveLength(1)
-
-        const inspectorLayer = Layer.mergeAll(
-          TestHost.layer(),
-          WorkspaceDiffQuery.layerSsr,
-          WorkspaceTreeQuery.layerSsr,
-          WorkspaceFileQuery.layerSsr
-        )
-        yield* Effect.gen(function*() {
-          const inspPlay = yield* HtmlPlay.make(InspectorPane, {
-            sessionId: "sess_knowledge_1",
-            activeTab: "diffs",
-            snapshot: knowledgeSnapshot,
-            workspaceMode: "knowledge"
-          })
-          yield* TestClock.adjust("30 millis")
-
-          yield* inspPlay
-            .expect(Locator.testId("inspector-pane"))
-            .toHaveAttribute("data-workbench-mode", "knowledge")
-          yield* inspPlay.expect(Locator.testId("tab-sources")).toExist()
-          yield* inspPlay.expect(Locator.testId("tab-canvas")).toExist()
-          yield* inspPlay.expect(Locator.testId("tab-drafts")).toExist()
-          yield* inspPlay.expect(Locator.testId("tab-side-chat")).toExist()
-          // Git/code tabs are hidden in knowledge mode
-          yield* inspPlay.expect(Locator.testId("tab-diffs")).toBeAbsent()
-          yield* inspPlay.expect(Locator.testId("tab-files")).toBeAbsent()
-          yield* inspPlay.expect(Locator.testId("tab-terminal")).toBeAbsent()
-
-          // Default active tab is Sources with extracted citations
-          yield* inspPlay.expect(Locator.testId("inspector-sources-pane")).toExist()
-          yield* inspPlay.expect(Locator.testId("inspector-source-item-1")).toExist()
-
-          // Switch to Canvas tab -> shows html_render "5 versions" explainer!
-          yield* inspPlay.click(Locator.testId("tab-canvas"))
-          yield* TestClock.adjust("20 millis")
-          yield* inspPlay.expect(Locator.testId("inspector-canvas-pane")).toExist()
-          expect(textOf(inspPlay.root.get(Locator.testId("inspector-canvas-item-1")))).toContain(
-            "5 versions"
-          )
-
-          // Switch to Drafts tab -> shows extracted Draft!
-          yield* inspPlay.click(Locator.testId("tab-drafts"))
-          yield* TestClock.adjust("20 millis")
-          yield* inspPlay.expect(Locator.testId("inspector-drafts-pane")).toExist()
-          yield* inspPlay.expect(Locator.testId("inspector-draft-item-1")).toExist()
-        }).pipe(Effect.provide(inspectorLayer))
       }).pipe(Effect.provide(TestHost.layer()))
   )
 
@@ -1309,49 +1263,47 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         yield* play.expect(Locator.testId("thread-details-branch")).toBeAbsent()
         yield* play.expect(Locator.testId("thread-details-sources-btn")).toExist()
 
-        const composerSubbarText = textOf(play.root.get(Locator.testId("oa-composer-subbar")))
-        expect(composerSubbarText).not.toContain("2 repos")
-        expect(composerSubbarText).not.toContain("main")
-
-        // 2. Clicking Sources on ThreadDetailsCard opens InspectorPane in Knowledge mode (Sources / Canvas / Drafts / Side Chat)
-        yield* play.click(Locator.testId("thread-details-sources-btn"))
+        // 2. Clicking Side Chat on ThreadDetailsCard opens Quick Side Question (/btw) dialog
+        yield* play.click(Locator.testId("thread-details-side-chat-btn"))
         yield* TestClock.adjust("30 millis")
-        yield* play
-          .expect(Locator.testId("inspector-pane"))
-          .toHaveAttribute("data-workbench-mode", "knowledge")
-        yield* play.expect(Locator.testId("tab-sources")).toExist()
-        yield* play.expect(Locator.testId("tab-canvas")).toExist()
-        yield* play.expect(Locator.testId("tab-drafts")).toExist()
-        yield* play.expect(Locator.testId("tab-side-chat")).toExist()
+        yield* play.expect(Locator.testId("web-btw-dialog")).toExist()
 
-        // 3. Quiet Briefings bottom sidebar shelf exists alongside Active / Snoozed / Settled / Archive
-        yield* play.expect(Locator.testId("sidebar-filter-briefings")).toExist()
-        yield* play.expect(Locator.testId("sidebar-filter-briefings-count")).toHaveText("2")
+        // 3. Quiet Briefings bottom sidebar shelf works when extendedWorkspaceUi is enabled on Sidebar
+        const sbPlay = yield* HtmlPlay.make(Sidebar, {
+          activeSessionId: "sess_knowledge_1",
+          refreshNonce: 0,
+          extendedWorkspaceUi: true,
+          signedIn: true,
+          authChecked: true
+        })
+        yield* TestClock.adjust("50 millis")
+        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings")).toExist()
+        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings-count")).toHaveText("2")
 
         // 4. Clicking Briefings shelf reveals monochrome signal cards with all 4 1-click actions
-        yield* play.click(Locator.testId("sidebar-filter-briefings"))
+        yield* sbPlay.click(Locator.testId("sidebar-filter-briefings"))
         yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("briefings-panel")).toExist()
-        yield* play.expect(Locator.testId("briefing-card-brit_ui_1")).toExist()
-        yield* play.expect(Locator.testId("briefing-talk-brit_ui_1")).toHaveText("Talk to it")
-        yield* play.expect(Locator.testId("briefing-five-versions-brit_ui_1")).toHaveText("5 versions")
-        yield* play.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Save to Library")
-        yield* play.expect(Locator.testId("briefing-mute-brit_ui_1")).toHaveText("Mute topic")
+        yield* sbPlay.expect(Locator.testId("briefings-panel")).toExist()
+        yield* sbPlay.expect(Locator.testId("briefing-card-brit_ui_1")).toExist()
+        yield* sbPlay.expect(Locator.testId("briefing-talk-brit_ui_1")).toHaveText("Talk to it")
+        yield* sbPlay.expect(Locator.testId("briefing-five-versions-brit_ui_1")).toHaveText("5 versions")
+        yield* sbPlay.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Save to Library")
+        yield* sbPlay.expect(Locator.testId("briefing-mute-brit_ui_1")).toHaveText("Mute topic")
 
         // 5. Clicking Save to Library saves item optimistically and invokes UpdateBriefingStatusCommand
-        yield* play.click(Locator.testId("briefing-save-brit_ui_1"))
+        yield* sbPlay.click(Locator.testId("briefing-save-brit_ui_1"))
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Saved")
+        yield* sbPlay.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Saved")
         expect(statusUpdates).toContainEqual({ itemId: "brit_ui_1", status: "saved" })
 
         // 6. Clicking Mute topic hides the second card and invokes MuteBriefingTopicCommand
-        yield* play.click(Locator.testId("briefing-mute-brit_ui_2"))
+        yield* sbPlay.click(Locator.testId("briefing-mute-brit_ui_2"))
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("briefing-card-brit_ui_2")).toBeAbsent()
+        yield* sbPlay.expect(Locator.testId("briefing-card-brit_ui_2")).toBeAbsent()
         expect(mutedTopics).toContain("effect")
 
-        // 7. Clicking Talk to it marks item read and routes cleanly to chat with prompt
-        yield* play.click(Locator.testId("briefing-talk-brit_ui_1"))
+        // 7. Clicking Talk to it marks item read
+        yield* sbPlay.click(Locator.testId("briefing-talk-brit_ui_1"))
         yield* TestClock.adjust("30 millis")
         expect(statusUpdates).toContainEqual({ itemId: "brit_ui_1", status: "read" })
 

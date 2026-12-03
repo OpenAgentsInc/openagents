@@ -16,10 +16,6 @@ import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primit
 import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
 import { getDesktopComposer } from "../composerHost.ts"
 import {
-  DesktopIdeWorkbench,
-  hasElectronIdeBridge
-} from "../../components/DesktopIdeWorkbench.ts"
-import {
   BARE_PERSONAL_TEAM_VALUE,
   renderBareProjectsPane,
   renderBareProjectWorkspacePane,
@@ -101,7 +97,6 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
       return renderClaimCreditsGate(h, model)
     }
 
-    const ideBridgeAvailable = hasElectronIdeBridge()
     const accountLabel = isLocalOnly
       ? "Local Mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
@@ -1307,35 +1302,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
               : null
           )
               })()
-        ),
-        ideBridgeAvailable
-          ? DesktopIdeWorkbench(h, {
-              key: "desktop-ide-workbench",
-              props: {
-                cwd: model.cwd,
-                hideTopbar: model.settingsOpen || model.activeView !== "chat"
-              },
-              onEmit: {
-                RequestedInsertMention: ({ text }) => BareMsg.InsertedMentionText({ text }),
-                RequestedNewChat: () => BareMsg.StartedNewConversation(),
-                RequestedPickFolder: () => BareMsg.RequestedPickCwd(),
-                RequestedOpenSettings: () => BareMsg.ToggledSettings(),
-                PreferencesSynced: ({ selectedModel, interactiveApprovals, models }) =>
-                  BareMsg.IdePreferencesSynced({
-                    selectedModel,
-                    interactiveApprovals,
-                    models: models.map((m) => ({
-                      id: m.id,
-                      name: m.name,
-                      contextLimit: m.contextLimit,
-                      outputLimit: m.outputLimit,
-                      ...(m.local !== undefined ? { local: m.local } : {}),
-                      ...(m.ready !== undefined ? { ready: m.ready } : {})
-                    }))
-                  })
-              }
-            })
-          : null
+        )
         )
       )
 }

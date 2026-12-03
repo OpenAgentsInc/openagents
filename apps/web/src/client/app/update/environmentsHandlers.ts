@@ -5,11 +5,10 @@ import {
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
-import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
 import { BARE_PERSONAL_TEAM_VALUE } from "../../components/BareTeamsProjects.ts"
 import { persistBareEnvironmentPrefs } from "../../components/BareEnvironments.ts"
 import { isNarrowViewport } from "../helpers.ts"
-import { postNativeMessage } from "../bridge.ts"
+import { postNativeMessage, previewDesktopIdeTheme } from "../bridge.ts"
 import {
   deleteBareEnvironmentCmd,
   fetchBareEnvironmentsCmd,

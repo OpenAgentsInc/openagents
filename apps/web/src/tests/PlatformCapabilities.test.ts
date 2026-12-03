@@ -19,7 +19,6 @@ import {
 } from "../client/queries/WorkspaceQueries.ts"
 import { ConvexBrowserClient } from "../client/services/ConvexClientLayer.ts"
 import { setDesktopBridgeTestAdapter } from "../client/services/DesktopBridge.ts"
-import { makeDesktopClientLayers } from "../client/services/DesktopLayers.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
 import { setMobileBridgeTestAdapter } from "../client/services/MobileBridge.ts"
 import {
@@ -34,6 +33,7 @@ import {
   PlatformCapabilitiesQuery
 } from "../client/services/PlatformCapabilities.ts"
 import {
+  makeDesktopClientLayers,
   makeMobileClientLayers,
   makeWebClientLayers
 } from "../client/services/SharedCloudLayers.ts"
@@ -556,10 +556,12 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
     })
   )
 
-  it("static anti-regression guard: DesktopLayers.ts contains ZERO .layerNoop or .layerSsr stubs", async () => {
-    const filePath = path.resolve(process.cwd(), "src/client/services/DesktopLayers.ts")
-    const content = await fs.readFile(filePath, "utf8")
+  it("static anti-regression guard: SharedCloudLayers.ts contains ZERO .layerNoop or .layerSsr stubs and DesktopLayers.ts is retired", async () => {
+    const sharedPath = path.resolve(process.cwd(), "src/client/services/SharedCloudLayers.ts")
+    const content = await fs.readFile(sharedPath, "utf8")
     const matches = content.match(/\.(layerNoop|layerSsr)\b/g) ?? []
     expect(matches).toEqual([])
+    const retiredPath = path.resolve(process.cwd(), "src/client/services/DesktopLayers.ts")
+    await expect(fs.access(retiredPath)).rejects.toThrow()
   })
 })

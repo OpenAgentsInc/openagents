@@ -2,7 +2,6 @@ import { Command, Mount, Subscription } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { VoiceThinkingLevel } from "@openagentsinc/voice"
-import { hasElectronIdeBridge } from "../components/DesktopIdeWorkbench.ts"
 import {
   BareProjectItem,
   BareTeamInvitationItem,
@@ -54,6 +53,7 @@ import {
   getBareIdeBridge,
   getLastBridgeEvents,
   getLiveConvexConnection,
+  hasElectronIdeBridge,
   invokeNativeRpc,
   isElectronLocalModelHost,
   liveAccountProfileListeners,
@@ -109,6 +109,9 @@ export const bareWorkerEventsSubscription = Subscription.make(
           if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
             ev.preventDefault()
             Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+          } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, BareMsg.ToggledSettings())
           }
         }
         const onLiveConversations = (
@@ -222,6 +225,37 @@ export const bareWorkerEventsSubscription = Subscription.make(
         liveAccountProfileListeners.add(onLiveAccountProfile)
         if (typeof window !== "undefined") {
           window.addEventListener("keydown", onWindowKeyDown)
+        }
+        const ideBridge = getBareIdeBridge()
+        if (ideBridge?.invokeIde) {
+          void ideBridge
+            .invokeIde<Record<string, unknown>>("ideGetState")
+            .then((res) => {
+              if (!res || typeof res !== "object") return
+              const prefs = (res["prefs"] ?? res) as Record<string, unknown>
+              const selectedModel =
+                typeof prefs["selectedModel"] === "string"
+                  ? prefs["selectedModel"]
+                  : typeof res["selectedModel"] === "string"
+                    ? res["selectedModel"]
+                    : ""
+              const interactiveApprovals =
+                typeof prefs["interactiveApprovals"] === "boolean"
+                  ? prefs["interactiveApprovals"]
+                  : Boolean(res["interactiveApprovals"])
+              const models = parseBareModelOptionsArray(res["models"])
+              if (selectedModel.length > 0 || models.length > 0) {
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.IdePreferencesSynced({
+                    selectedModel: selectedModel || "google/gemini-4-neon",
+                    interactiveApprovals,
+                    models: [...models]
+                  })
+                )
+              }
+            })
+            .catch(() => undefined)
         }
         const { lastAuthEvent, lastCwdEvent, lastUpdateEvent, lastAppVersionEvent, lastColorThemeEvent } = getLastBridgeEvents()
         if (lastAuthEvent !== null) {
@@ -607,9 +641,9 @@ export const hasNativeMessageBridge = (): boolean => {
   if (typeof window === "undefined") return false
   const win = window as unknown as NativeDesktopWindow
   return (
+    typeof win.OpenAgentsDesktop?.agent?.postMessage === "function" ||
     typeof win.__oaDesktopPostMessage === "function" ||
-    Boolean(win.webkit?.messageHandlers?.oaDesktop) ||
-    Boolean(win.chrome?.webview)
+    Boolean(win.webkit?.messageHandlers?.oaDesktop)
   )
 }
 

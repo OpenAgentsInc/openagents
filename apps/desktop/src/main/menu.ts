@@ -18,7 +18,7 @@ export interface DesktopMenuCallbacks {
   readonly logout: () => void
 }
 
-// Parked OpenCode IDE menu entries; mirrors `ENABLE_IDE_WORKBENCH_UI` in DesktopIdeWorkbench.ts.
+// Parked OpenCode IDE menu entries; kept false while Desktop stays focused on Chat + Settings.
 const ENABLE_IDE_WORKBENCH_MENU = false
 
 export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {

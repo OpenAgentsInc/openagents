@@ -1,63 +1,31 @@
 // @vitest-environment happy-dom
-import { Router } from "effect/ui"
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
-import { TestClock } from "effect/testing"
 import { afterEach } from "vitest"
-import { App } from "../client/App.ts"
 import {
+  getInitialDesktopMeta,
+  invokeDesktopRpc,
+  isDesktopHost,
   setDesktopBridgeTestAdapter,
+  subscribeDesktopEvents,
   type DesktopBridgeEvent
 } from "../client/services/DesktopBridge.ts"
-import {
-  SessionCommandsDesktop,
-  SessionStreamDesktopLayer,
-  WorkspaceQueriesDesktop
-} from "../client/services/DesktopLayers.ts"
 import {
   legacyDesktopChatToSnapshot,
   reduceWorkerEventToSnapshot,
   type DesktopHostState
 } from "@openagentsinc/shared/desktop-bridge.ts"
-import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { DESKTOP_BRIDGE_VERSION, type OpenAgentsDesktopBridge } from "@openagentsinc/shared/electron-bridge.ts"
 import { parseWorkerLine, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-
-const sampleHostState: DesktopHostState = {
-  os: "macos",
-  appVersion: "1.0.0.29999.abc1234",
-  fullscreen: false,
-  folder: "/Users/dev/work/openagents",
-  folderLabel: "openagents",
-  gitBranch: "main",
-  gitDirty: false,
-  worktreeEnabled: true,
-  defaultModel: "google/gemini-4-neon",
-  runningCount: 1,
-  models: [
-    {
-      id: "google/gemini-4-neon",
-      label: "Gemini 4 Neon",
-      provider: "OpenAgents",
-      badge: "Default"
-    }
-  ],
-  capabilities: {
-    localCodingAgents: true,
-    localFilesystem: true,
-    gitWorktreesAndDiff: true,
-    nativeWindowChrome: true,
-    nativeUpdater: true,
-    cloudSync: true
-  }
-}
 
 afterEach(() => {
   setDesktopBridgeTestAdapter(null)
+  if (typeof window !== "undefined") {
+    const win = window as unknown as Record<string, unknown>
+    delete win["OpenAgentsDesktop"]
+  }
 })
 
-describe("DesktopBridge shared reducers & Effect UI Desktop views", () => {
+describe("DesktopBridge shared reducers & Electron OpenAgentsDesktop adapter", () => {
   it("folds interleaved local oa-worker NDJSON lines into ActivityItems", () => {
     let snap: SessionSnapshot = {
       sessionId: "local-1",
@@ -125,109 +93,118 @@ describe("DesktopBridge shared reducers & Effect UI Desktop views", () => {
     expect(snap.messages[1]!.tools).toHaveLength(1)
   })
 
-  it.effect(
-    "renders Desktop chat with no Local Models or Coding Agents screen via DesktopBridge",
-    () =>
-      Effect.gen(function*() {
-        const listeners = new Set<(ev: DesktopBridgeEvent) => void>()
-        const rpcCalls: Array<string> = []
+  it("routes DesktopBridge detection, app.getState, and events through window.OpenAgentsDesktop with browser fallback", async () => {
+    expect(isDesktopHost()).toBe(false)
+    expect(getInitialDesktopMeta()).toBeNull()
+    await expect(invokeDesktopRpc("app.getState")).rejects.toThrow(/DesktopBridge unavailable/)
 
-        setDesktopBridgeTestAdapter({
-          initMeta: { os: "macos", appVersion: "1.0.0-test", fullscreen: false },
-          invoke: async (method) => {
-            rpcCalls.push(method)
-            switch (method) {
-              case "app.getState":
-                return sampleHostState
-              case "account.getStatus":
-                return { signedIn: false, email: null, label: "Local Workspace" }
-              case "account.oauthLogin":
-                return { state: "ok" }
-              case "account.magicStart":
-                return { ok: true, pending: "wp_desktop_1", workos: true }
-              case "account.magicVerify":
-                return { state: "ok" }
-              case "sessions.list":
-                return {
-                  conversations: [
-                    {
-                      id: "chat-local-1",
-                      account: "local",
-                      revision: 1,
-                      title: "Fix Metal kernel",
-                      sourceDevice: "mac-desktop",
-                      workspace: "/Users/dev/work/openagents",
-                      pinned: false,
-                      archived: false,
-                      lastEventId: 2,
-                      createdAtMs: 1_795_000_000_000,
-                      updatedAtMs: 1_795_000_000_000
-                    }
-                  ]
-                }
-              case "sessions.get":
-                return {
-                  sessionId: "chat-local-1",
-                  title: "Fix Metal kernel",
-                  cwd: "/Users/dev/work/openagents",
-                  model: "google/gemini-4-neon",
-                  running: false,
-                  rawChatJson: null
-                }
-              default:
-                return {}
-            }
-          },
-          subscribe: (fn) => {
-            listeners.add(fn)
-            return () => listeners.delete(fn)
+    let shortcutListener: ((action: string) => void) | null =
+      null as ((action: string) => void) | null
+    const mockElectron: OpenAgentsDesktopBridge = {
+      bridgeVersion: DESKTOP_BRIDGE_VERSION,
+      initialState: {
+        bridgeVersion: DESKTOP_BRIDGE_VERSION,
+        origin: "https://openagents.com",
+        os: "macos",
+        version: "1.0.0-rc6",
+        channel: "dev",
+        commit: "abc1234",
+        isDevBuild: true,
+        appVersionLabel: "1.0.0-rc6 (abc1234)",
+        cwd: "/Users/dev/work/openagents",
+        recentCwds: ["/Users/dev/work/openagents"],
+        theme: {
+          id: "institute-noir",
+          isDark: true,
+          backgroundColor: "#09090a",
+          symbolColor: "#f3f2ee"
+        },
+        nativeTheme: {
+          shouldUseDarkColors: true,
+          shouldUseHighContrastColors: false,
+          shouldDifferentiateWithoutColor: false
+        },
+        navigation: { canGoBack: false, canGoForward: false },
+        systemLocale: "en-US"
+      },
+      capabilities: {
+        localAgent: true,
+        localIde: true,
+        localPsionic: true,
+        haptics: true,
+        autoUpdater: true
+      },
+      window: {
+        updateTrafficLightPosition: () => {},
+        titlebarDoubleClick: () => {},
+        setFullScreen: () => {},
+        openNewWindow: () => {},
+        setDockBadge: () => {},
+        onFocus: () => () => {},
+        onFullScreenChange: () => () => {}
+      },
+      theme: {
+        reportThemeChange: () => {},
+        onNativeThemeChange: () => () => {}
+      },
+      navigation: {
+        goBack: () => {},
+        goForward: () => {},
+        onNavigationStateChange: () => () => {},
+        onShortcut: (fn) => {
+          shortcutListener = fn
+          return () => {
+            shortcutListener = null
           }
-        })
+        },
+        onDeepLink: () => () => {}
+      },
+      native: {
+        revealInFileManager: async () => true,
+        getPathForFile: () => "",
+        onSystemSuspend: () => () => {},
+        onSystemResume: () => () => {}
+      },
+      agent: {
+        postMessage: () => {},
+        onEvent: () => () => {},
+        onAck: () => () => {},
+        onRpc: () => () => {}
+      },
+      ide: {
+        invoke: (async (method: string) => {
+          if (method === "ideGetState") {
+            return {
+              cwd: "/Users/dev/work/openagents",
+              git: { branch: "main", files: ["README.md"] },
+              prefs: { selectedModel: "google/gemini-4-neon" },
+              models: [{ id: "google/gemini-4-neon", name: "Gemini 4 Neon" }]
+            }
+          }
+          return { ok: true }
+        }) as OpenAgentsDesktopBridge["ide"]["invoke"],
+        onEvent: () => () => {}
+      }
+    }
 
-        const desktopLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: "/chat/chat-local-1" }),
-          TestHost.layer(),
-          SessionStreamDesktopLayer,
-          WorkspaceQueriesDesktop,
-          SessionCommandsDesktop
-        )
+    ;(window as unknown as Record<string, unknown>)["OpenAgentsDesktop"] = mockElectron
+    expect(isDesktopHost()).toBe(true)
+    expect(getInitialDesktopMeta()?.os).toBe("macos")
+    expect(getInitialDesktopMeta()?.apiOrigin).toBe("https://openagents.com")
 
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-          yield* TestClock.adjust("50 millis")
+    const state = await invokeDesktopRpc<DesktopHostState>("app.getState")
+    expect(state.folder).toBe("/Users/dev/work/openagents")
+    expect(state.folderLabel).toBe("openagents")
+    expect(state.gitBranch).toBe("main")
+    expect(state.gitDirty).toBe(true)
+    expect(state.defaultModel).toBe("google/gemini-4-neon")
 
-          yield* play.expect(Locator.testId("rail-local-models-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-local-models-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("rail-local-agents-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-local-agents-btn")).toBeAbsent()
-          yield* play.expect(Locator.text("Fix Metal kernel")).toExist()
-
-          // Clicking Sign in in Desktop opens the canonical web LoginPage UI (never native NSAlert)
-          yield* play.click(Locator.testId("sidebar-signin-btn"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("login-page")).toExist()
-          yield* play.expect(Locator.testId("login-oauth-google")).toExist()
-          yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
-          yield* play.expect(Locator.testId("login-email-input")).toExist()
-          yield* play.expect(Locator.testId("login-back-btn")).toExist()
-
-          // Magic email -> 6-digit code verification routes through DesktopBridge RPCs and returns to chat
-          yield* play.type(Locator.testId("login-email-input"), "chris@openagents.com")
-          yield* play.click(Locator.testId("login-submit-email"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("login-code-input")).toExist()
-          yield* play.type(Locator.testId("login-code-input"), "123456")
-          yield* play.click(Locator.testId("login-submit-code"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("login-page")).toBeAbsent()
-
-          expect(rpcCalls).toContain("app.getState")
-          expect(rpcCalls).not.toContain("psionic.getCatalog")
-          expect(rpcCalls).not.toContain("providers.getAgentsState")
-          expect(rpcCalls).toContain("account.magicStart")
-          expect(rpcCalls).toContain("account.magicVerify")
-          expect(rpcCalls).not.toContain("account.action")
-        }).pipe(Effect.provide(desktopLayer))
-      })
-  )
+    const events: Array<DesktopBridgeEvent> = []
+    const unsub = subscribeDesktopEvents((ev) => events.push(ev))
+    shortcutListener?.("new-chat")
+    expect(events).toHaveLength(1)
+    expect(events[0]?.topic).toBe("app.menuAction")
+    expect(events[0]?.payload).toEqual({ action: "new-chat" })
+    unsub()
+  })
 })

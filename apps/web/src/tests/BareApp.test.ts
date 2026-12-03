@@ -705,21 +705,24 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     assert.strictEqual(formatWorkingDirPath("D:\\repos\\app"), "D:\\repos\\app")
   })
 
-  it("bridges native messages across WebKit (macOS/Linux) and WebView2 (Windows)", () => {
+  it("bridges native messages across Electron OpenAgentsDesktop and iOS WebKit", () => {
     const win = window as unknown as Record<string, unknown>
     const prevWebkit = win["webkit"]
-    const prevChrome = win["chrome"]
+    const prevDesktop = win["OpenAgentsDesktop"]
     const prevOverride = win["__oaDesktopPostMessage"]
     try {
       delete win["webkit"]
-      delete win["chrome"]
+      delete win["OpenAgentsDesktop"]
       delete win["__oaDesktopPostMessage"]
       assert.strictEqual(postNativeMessage({ method: "getCwd" }), false)
 
-      const wv2Sent: Array<unknown> = []
-      win["chrome"] = { webview: { postMessage: (p: unknown) => wv2Sent.push(p) } }
+      const electronSent: Array<unknown> = []
+      win["OpenAgentsDesktop"] = {
+        agent: { postMessage: (p: unknown) => electronSent.push(p) }
+      }
       assert.strictEqual(postNativeMessage({ method: "getCwd" }), true)
-      assert.deepStrictEqual(wv2Sent, [{ method: "getCwd" }])
+      assert.deepStrictEqual(electronSent, [{ method: "getCwd" }])
+      delete win["OpenAgentsDesktop"]
 
       const wkSent: Array<unknown> = []
       win["webkit"] = { messageHandlers: { oaDesktop: { postMessage: (p: unknown) => wkSent.push(p) } } }
@@ -728,8 +731,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     } finally {
       if (prevWebkit === undefined) delete win["webkit"]
       else win["webkit"] = prevWebkit
-      if (prevChrome === undefined) delete win["chrome"]
-      else win["chrome"] = prevChrome
+      if (prevDesktop === undefined) delete win["OpenAgentsDesktop"]
+      else win["OpenAgentsDesktop"] = prevDesktop
       if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
       else win["__oaDesktopPostMessage"] = prevOverride
     }
@@ -2043,14 +2046,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
             yield* TestHost.settle
 
-            // Desktop has no corner model selector (it lives in Settings); right IDE dock, branch pill, /btw, ⌘K, and modal are parked
+            // Desktop has no corner model selector (it lives in Settings); right IDE dock and modal are removed
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-git-pill")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-btn-files")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-btn-review")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-btn-terminal")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-btn-btw")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-btn-palette")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-dock")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
 

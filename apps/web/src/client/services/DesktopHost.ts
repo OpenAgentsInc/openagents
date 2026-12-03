@@ -14,16 +14,13 @@ import {
   dispatchBareAck,
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
+  dispatchBareOpenSettings,
   dispatchBareRpc,
   dispatchBareToggleSidebar,
   dispatchBareWorkerEvent,
   ensureNativeDispatchers,
   focusBareInput
 } from "../app/bridge.ts"
-import {
-  dispatchDesktopIdeShortcut,
-  type IdeShortcutAction
-} from "../components/DesktopIdeWorkbench.ts"
 
 interface LegacyElectronBridgeApi {
   readonly platform: string
@@ -86,18 +83,7 @@ function handleShortcutAction(action: string): void {
   if (action === "new-chat") dispatchBareNewChat()
   else if (action === "toggle-sidebar") dispatchBareToggleSidebar()
   else if (action === "choose-model") dispatchBareOpenModelPicker()
-  else if (
-    action === "toggle-panel" ||
-    action === "panel-files" ||
-    action === "panel-review" ||
-    action === "panel-terminal" ||
-    action === "panel-context" ||
-    action === "command-palette" ||
-    action === "open-settings" ||
-    action === "open-btw"
-  ) {
-    dispatchDesktopIdeShortcut(action as IdeShortcutAction)
-  }
+  else if (action === "open-settings") dispatchBareOpenSettings()
 }
 
 function applyBootstrapStateToBareHost(state: DesktopBootstrapState): void {

@@ -34,15 +34,40 @@ export interface NativeDesktopMessageHandler {
   readonly postMessage: (payload: unknown) => void
 }
 
+export interface IdeHostBridge {
+  readonly platform?: "electron" | "ios" | "android" | "web" | undefined
+  readonly invokeIde?: <T = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>
+  ) => Promise<T>
+  readonly onIdeEvent?: (listener: (event: unknown) => void) => () => void
+}
+
+export interface DesktopIdeExternalPrefsPatch {
+  readonly selectedModel?: string | undefined
+  readonly interactiveApprovals?: boolean | undefined
+  readonly colorTheme?: string | undefined
+}
+
 export interface NativeDesktopWindow {
   readonly __oaDesktopPostMessage?: ((payload: unknown) => void) | undefined
-  readonly webkit?: {
-    readonly messageHandlers?: {
-      readonly oaDesktop?: NativeDesktopMessageHandler | undefined
+  readonly __oaIdeBridge?: IdeHostBridge | undefined
+  readonly electron?: IdeHostBridge | undefined
+  readonly OpenAgentsDesktop?: {
+    readonly agent?: { readonly postMessage?: (payload: unknown) => void } | undefined
+    readonly ide?: {
+      readonly invoke?: <T = Record<string, unknown>>(
+        method: string,
+        params?: Record<string, unknown>
+      ) => Promise<T>
+      readonly onEvent?: (listener: (event: unknown) => void) => () => void
     } | undefined
   } | undefined
-  readonly chrome?: {
-    readonly webview?: NativeDesktopMessageHandler | undefined
+  readonly webkit?: {
+    readonly messageHandlers?: {
+      // iOS WKWebView bare-session message handler (`MobileBridgeHost.bareHandlerName`).
+      readonly oaDesktop?: NativeDesktopMessageHandler | undefined
+    } | undefined
   } | undefined
   readonly __OA_DESKTOP_INIT__?: Record<string, unknown> | undefined
   readonly __OA_MOBILE_INIT__?: Record<string, unknown> | undefined
@@ -53,6 +78,45 @@ export interface NativeDesktopWindow {
   __oaBareInitialCwd?: unknown
   __oaBareInitialAppVersion?: string | undefined
   __oaBareInitialColorTheme?: string | undefined
+}
+
+export const getBareIdeBridge = (): IdeHostBridge | null => {
+  if (typeof window === "undefined") return null
+  const w = window as unknown as NativeDesktopWindow
+  if (typeof w.__oaIdeBridge?.invokeIde === "function") return w.__oaIdeBridge
+  if (typeof w.electron?.invokeIde === "function") return w.electron
+  const desktopIde = w.OpenAgentsDesktop?.ide
+  if (desktopIde && typeof desktopIde.invoke === "function") {
+    return {
+      platform: "electron",
+      invokeIde: desktopIde.invoke,
+      ...(desktopIde.onEvent ? { onIdeEvent: desktopIde.onEvent } : {})
+    }
+  }
+  return null
+}
+
+export const hasElectronIdeBridge = (): boolean => getBareIdeBridge() !== null
+
+export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): void => {
+  const bridge = getBareIdeBridge()
+  if (!bridge?.invokeIde) return
+  const params: Record<string, unknown> = {}
+  if (patch.selectedModel !== undefined) params["selectedModel"] = patch.selectedModel
+  if (patch.interactiveApprovals !== undefined) {
+    params["interactiveApprovals"] = patch.interactiveApprovals
+  }
+  if (patch.colorTheme !== undefined) params["colorTheme"] = patch.colorTheme
+  if (Object.keys(params).length > 0) {
+    void bridge.invokeIde("ideSetPreferences", params).catch(() => undefined)
+  }
+}
+
+export const previewDesktopIdeTheme = (colorTheme: string): void => {
+  const bridge = getBareIdeBridge()
+  if (bridge?.invokeIde) {
+    void bridge.invokeIde("idePreviewTheme", { colorTheme }).catch(() => undefined)
+  }
 }
 
 export const focusBareInput = (force = true): void => {
@@ -448,11 +512,7 @@ let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
   if (typeof window === "undefined") return false
-  const win = window as unknown as NativeDesktopWindow & {
-    readonly OpenAgentsDesktop?: {
-      readonly agent?: { readonly postMessage?: (payload: unknown) => void } | undefined
-    } | undefined
-  }
+  const win = window as unknown as NativeDesktopWindow
   if (typeof win.OpenAgentsDesktop?.agent?.postMessage === "function") {
     win.OpenAgentsDesktop.agent.postMessage(payload)
     return true
@@ -464,11 +524,6 @@ export const postNativeMessage = (payload: unknown): boolean => {
   const wk = win.webkit?.messageHandlers?.oaDesktop
   if (wk) {
     wk.postMessage(payload)
-    return true
-  }
-  const wv2 = win.chrome?.webview
-  if (wv2) {
-    wv2.postMessage(payload)
     return true
   }
   return false
@@ -734,25 +789,7 @@ export const requestNativeAuth = (): void => {
   }
 }
 
-export interface BareIdeBridgeApi {
-  readonly platform?: string | undefined
-  readonly invokeIde?: <T = Record<string, unknown>>(
-    method: string,
-    params?: Record<string, unknown>
-  ) => Promise<T>
-  readonly onIdeEvent?: (listener: (event: unknown) => void) => () => void
-}
-
-export const getBareIdeBridge = (): BareIdeBridgeApi | null => {
-  if (typeof window === "undefined") return null
-  const w = window as unknown as {
-    readonly electron?: BareIdeBridgeApi | undefined
-    readonly __oaIdeBridge?: BareIdeBridgeApi | undefined
-  }
-  const bridge = w.__oaIdeBridge ?? w.electron
-  if (!bridge || typeof bridge.invokeIde !== "function") return null
-  return bridge
-}
+export type BareIdeBridgeApi = IdeHostBridge
 
 export const isElectronLocalModelHost = (): boolean => {
   if (typeof window === "undefined") return false

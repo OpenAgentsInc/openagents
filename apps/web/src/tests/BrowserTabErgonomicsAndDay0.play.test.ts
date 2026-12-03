@@ -257,6 +257,8 @@ const THREAD_SNAPSHOTS: Readonly<Record<string, SessionSnapshot>> = {
   }
 }
 
+const BASE_RECENT_MS = Date.now() - 60_000
+
 const SAMPLE_CONVERSATIONS = [
   {
     id: "thread_alpha",
@@ -269,8 +271,8 @@ const SAMPLE_CONVERSATIONS = [
     archived: false,
     unread: false,
     lastEventId: 2,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_004_000
+    createdAtMs: BASE_RECENT_MS,
+    updatedAtMs: BASE_RECENT_MS + 4_000
   },
   {
     id: "thread_beta",
@@ -283,8 +285,8 @@ const SAMPLE_CONVERSATIONS = [
     archived: false,
     unread: false,
     lastEventId: 2,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_003_000
+    createdAtMs: BASE_RECENT_MS,
+    updatedAtMs: BASE_RECENT_MS + 3_000
   },
   {
     id: "thread_gamma",
@@ -297,8 +299,8 @@ const SAMPLE_CONVERSATIONS = [
     archived: false,
     unread: false,
     lastEventId: 2,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_002_000
+    createdAtMs: BASE_RECENT_MS,
+    updatedAtMs: BASE_RECENT_MS + 2_000
   },
   {
     id: "thread_pinned",
@@ -311,8 +313,8 @@ const SAMPLE_CONVERSATIONS = [
     archived: false,
     unread: false,
     lastEventId: 2,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_001_000
+    createdAtMs: BASE_RECENT_MS,
+    updatedAtMs: BASE_RECENT_MS + 1_000
   }
 ] as const
 
@@ -534,56 +536,6 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
   )
 
   it.effect(
-    "pins a Right Panel tab across conversation switches and unpins cleanly in 1 click",
-    () =>
-      Effect.gen(function*() {
-        window.localStorage.clear()
-        setViewportWidth(1280)
-        const play = yield* HtmlPlay.make(App, {
-          route: AppRoute.Conversation({ params: { id: "thread_gamma" } })
-        })
-        yield* TestClock.adjust("80 millis")
-
-        // Open Right Panel on Knowledge thread Gamma -> Sources tab shows ingested arXiv paper
-        yield* play.click(Locator.testId("toggle-inspector-btn"))
-        yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("inspector-pane")).toExist()
-        yield* play.expect(Locator.testId("inspector-source-item-1")).toExist()
-        yield* play.expect(Locator.testId("inspector-pin-tab-btn")).toExist()
-
-        // Pin Sources tab
-        yield* play.click(Locator.testId("inspector-pin-tab-btn"))
-        yield* TestClock.adjust("30 millis")
-        yield* play
-          .expect(Locator.testId("inspector-pin-tab-btn"))
-          .toHaveAttribute("aria-pressed", "true")
-        yield* play.expect(Locator.testId("pinned-reference-tab-thread_gamma::sources")).toExist()
-
-        // Switch to completely different thread (Beta) -> Pinned Reference Tab stays in tab strip!
-        yield* play.click(Locator.testId("sidebar-conv-thread_beta-hit"))
-        yield* TestClock.adjust("60 millis")
-        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
-        yield* play.expect(Locator.testId("pinned-reference-tab-thread_gamma::sources")).toExist()
-
-        // Click pinned reference tab in Beta -> renders Gamma's pinned Sources reference & source thread hint
-        yield* play.click(Locator.testId("pinned-reference-tab-btn-thread_gamma::sources"))
-        yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("pinned-reference-banner")).toHaveText(/Gamma Research/)
-        yield* play
-          .expect(Locator.testId("pinned-reference-source-1"))
-          .toHaveText(/Scaling Sparse Reasoning/)
-
-        // 1-click unpin removes it cleanly
-        yield* play.click(Locator.testId("unpin-reference-tab-thread_gamma::sources"))
-        yield* TestClock.adjust("30 millis")
-        yield* play
-          .expect(Locator.testId("pinned-reference-tab-thread_gamma::sources"))
-          .toBeAbsent()
-        yield* play.expect(Locator.testId("pinned-reference-banner")).toBeAbsent()
-      }).pipe(Effect.provide(makeAppPlayLayer("/chat/thread_gamma")))
-  )
-
-  it.effect(
     "renders ultrawide split-thread compare (>= 1600px) with zero extra collapsed chrome on narrow viewports",
     () =>
       Effect.gen(function*() {
@@ -597,13 +549,12 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* play.expect(Locator.testId("toggle-split-thread-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("split-thread-pane")).toBeAbsent()
 
-        // Resize to ultrawide (>= 1600px): quiet split button appears
+        // Resize to ultrawide (>= 1600px) and open side-by-side split-thread compare via Command Palette
         setViewportWidth(1680)
         yield* TestClock.adjust("40 millis")
-        yield* play.expect(Locator.testId("toggle-split-thread-btn")).toExist()
-
-        // Open side-by-side split-thread compare (selects first other sidebar thread: thread_pinned)
-        yield* play.click(Locator.testId("toggle-split-thread-btn"))
+        yield* play.press("k", { meta: true })
+        yield* TestClock.adjust("20 millis")
+        yield* play.click(Locator.testId("palette-item-toggle-split-compare"))
         yield* TestClock.adjust("60 millis")
         yield* play.expect(Locator.testId("split-thread-pane")).toExist()
         yield* play

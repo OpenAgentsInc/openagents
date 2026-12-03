@@ -3,14 +3,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { InspectorPane } from "../client/components/InspectorPane.ts"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
-} from "../client/queries/WorkspaceQueries.ts"
 import {
   dispatchComposerContextChip,
   OAComposer
@@ -23,27 +17,10 @@ import {
   parseUnifiedDiffLines,
   tokenizeCodeLine
 } from "@openagentsinc/ui/workbench"
-import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type {
   WorkspaceDiffResponse,
   WorkspaceGitStatus
 } from "@openagentsinc/shared/workspace.ts"
-
-const sampleSnapshot: SessionSnapshot = {
-  sessionId: "sess_ui_32",
-  seq: 2,
-  status: "ready",
-  activeTurn: 2,
-  title: "Workbench UI Test",
-  cwd: "/workspace/sess_ui_32",
-  model: "google/gemini-4-neon",
-  messages: [],
-  pendingPermit: null,
-  todos: [],
-  stats: null,
-  lastError: null,
-  workerPid: null
-}
 
 const sampleGitStatus: WorkspaceGitStatus = {
   cwd: "/workspace/sess_ui_32",
@@ -137,7 +114,7 @@ const sampleDiff: WorkspaceDiffResponse = {
   gitStatus: sampleGitStatus
 }
 
-describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor, GitActionsBar, Rewind)", () => {
+describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor, GitActionsBar)", () => {
   it.effect("DiffPanel supports 4 sources, split view, hide whitespace, hide tests, multi-repo picker, and mod+f find", () =>
     Effect.gen(function*() {
       const diffQueries: Array<{
@@ -146,34 +123,56 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         readonly repoDir?: string | undefined
       }> = []
 
-      const testLayer = Layer.mergeAll(
-        TestHost.layer(),
-        WorkspaceDiffQuery.toLayer((args) => {
-          diffQueries.push({
-            source: args.source,
-            ignoreWhitespace: args.ignoreWhitespace,
-            repoDir: args.repoDir
-          })
-          return Effect.succeed({
-            ...sampleDiff,
-            diffSource: args.source ?? "uncommitted",
-            ignoreWhitespace: args.ignoreWhitespace
-          })
+      const DiffHarness = Html.component({
+        name: "DiffHarness",
+        props: Schema.Struct({}),
+        model: Schema.Struct({
+          diffSource: Schema.Literals(["uncommitted", "turn", "branch", "commit"]),
+          ignoreWhitespace: Schema.Boolean
         }),
-        WorkspaceTreeQuery.toLayer(() =>
-          Effect.succeed({ cwd: "/workspace", dir: "", entries: [] })
-        ),
-        WorkspaceFileQuery.toLayer(({ path }) =>
-          Effect.succeed({ path, content: "", truncated: false, bytes: 0, language: "text" })
-        )
-      )
+        message: Schema.Union([
+          Schema.TaggedStruct("SetSource", {
+            source: Schema.Literals(["uncommitted", "turn", "branch", "commit"])
+          }),
+          Schema.TaggedStruct("SetWs", { ignoreWhitespace: Schema.Boolean })
+        ]),
+        restore: false
+      }).make({
+        init: () => ({ diffSource: "uncommitted" as const, ignoreWhitespace: false }),
+        update: ($, msg) => {
+          if (msg._tag === "SetSource") {
+            diffQueries.push({ source: msg.source })
+            return $.evolve({ diffSource: msg.source })
+          }
+          diffQueries.push({ ignoreWhitespace: msg.ignoreWhitespace })
+          return $.evolve({ ignoreWhitespace: msg.ignoreWhitespace })
+        },
+        view: (h, model) =>
+          DiffPanel(h, {
+            key: "diff-harness-panel",
+            props: {
+              files: [...sampleDiff.files],
+              diffSource: model.diffSource,
+              ignoreWhitespace: model.ignoreWhitespace,
+              availableBaseRefs: [...(sampleDiff.availableBaseRefs ?? [])],
+              commits: [...(sampleDiff.commits ?? [])],
+              turns: [...(sampleDiff.turns ?? [])],
+              repos: [...(sampleDiff.repos ?? [])]
+            },
+            onEmit: (ev) => {
+              if (ev._tag === "ChangedSource") {
+                return { _tag: "SetSource" as const, source: ev.source }
+              }
+              if (ev._tag === "ToggledIgnoreWhitespace") {
+                return { _tag: "SetWs" as const, ignoreWhitespace: ev.ignoreWhitespace }
+              }
+              return undefined
+            }
+          })
+      })
 
       yield* Effect.gen(function*() {
-        const play = yield* HtmlPlay.make(InspectorPane, {
-          sessionId: "sess_ui_32",
-          activeTab: "diffs",
-          snapshot: sampleSnapshot
-        })
+        const play = yield* HtmlPlay.make(DiffHarness, {})
         yield* TestClock.adjust("50 millis")
 
         yield* play.expect(Locator.testId("diff-panel")).toExist()
@@ -205,7 +204,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         yield* play.click(Locator.testId("diff-find-next"))
         yield* play.expect(Locator.text("2 / 2")).toExist()
 
-        // Hide whitespace sends ignoreWhitespace: true query
+        // Hide whitespace sends ignoreWhitespace: true
         yield* play.click(Locator.testId("diff-whitespace-toggle"))
         yield* TestClock.adjust("50 millis")
         assert.isTrue(diffQueries.some((q) => q.ignoreWhitespace === true))
@@ -220,7 +219,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         yield* play.click(Locator.testId("diff-source-commit"))
         yield* TestClock.adjust("50 millis")
         assert.isTrue(diffQueries.some((q) => q.source === "commit"))
-      }).pipe(Effect.provide(testLayer))
+      }).pipe(Effect.provide(TestHost.layer()))
     })
   )
 
@@ -474,105 +473,6 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         assert.strictEqual(actions[2]!.action, "commit_push_pr")
         assert.strictEqual(actions[2]!.commitMessage, "feat: update greet helper")
       }).pipe(Effect.provide(TestHost.layer()))
-    })
-  )
-
-  it.effect("InspectorPane Activity Checkpoints supports Rewind conversation-only and revert-files", () =>
-    Effect.gen(function*() {
-      const rewindRequests: Array<{
-        readonly restoreFiles: boolean
-        readonly createHandoffFork: boolean
-      }> = []
-      const prevFetch = globalThis.fetch
-      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (url.includes("/checkpoints")) {
-          return new Response(
-            JSON.stringify({
-              sessionId: "sess_ui_32",
-              checkpoints: [
-                {
-                  turnId: "trn_1",
-                  ordinal: 1,
-                  ref: "refs/openagents/checkpoints/sess_ui_32/trn_1",
-                  status: "ready",
-                  capturedAtMs: 1700000001000,
-                  promptPreview: "Add greeting helper",
-                  fileCount: 2,
-                  additions: 4,
-                  deletions: 1
-                }
-              ],
-              harness: "oa-worker",
-              supportsConversationRollback: true,
-              supportsPortableHandoffFork: true
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          )
-        }
-        if (url.includes("/rewind")) {
-          const body = JSON.parse(String(init?.body ?? "{}")) as {
-            restoreFiles: boolean
-            createHandoffFork: boolean
-          }
-          rewindRequests.push({
-            restoreFiles: body.restoreFiles,
-            createHandoffFork: body.createHandoffFork
-          })
-          return new Response(
-            JSON.stringify({
-              ok: true,
-              sessionId: "sess_ui_32",
-              mode: body.createHandoffFork ? "handoff_fork" : "rewind",
-              targetOrdinal: 1,
-              targetTurnId: "trn_1",
-              restoredFiles: body.restoreFiles,
-              restoredPrompt: "Follow-up prompt",
-              rolledBackTurnIds: ["trn_2"]
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          )
-        }
-        return new Response("{}", { status: 200 })
-      }) as typeof fetch
-
-      try {
-        const testLayer = Layer.mergeAll(
-          TestHost.layer(),
-          WorkspaceDiffQuery.toLayer(() => Effect.succeed(sampleDiff)),
-          WorkspaceTreeQuery.toLayer(() =>
-            Effect.succeed({ cwd: "/workspace", dir: "", entries: [] })
-          ),
-          WorkspaceFileQuery.toLayer(({ path }) =>
-            Effect.succeed({ path, content: "", truncated: false, bytes: 0, language: "text" })
-          )
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(InspectorPane, {
-            sessionId: "sess_ui_32",
-            activeTab: "activity",
-            snapshot: sampleSnapshot
-          })
-          yield* TestClock.adjust("50 millis")
-
-          yield* play.click(Locator.testId("checkpoints-refresh-btn"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("checkpoint-row-1")).toExist()
-          yield* play.click(Locator.testId("checkpoint-rewind-btn"))
-          yield* play.expect(Locator.testId("rewind-confirm-card")).toExist()
-          yield* play.expect(Locator.testId("rewind-conv-only-btn")).toExist()
-          yield* play.expect(Locator.testId("rewind-with-files-btn")).toExist()
-          yield* play.click(Locator.testId("rewind-with-files-btn"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("rewind-notice")).toExist()
-          assert.deepStrictEqual(rewindRequests, [
-            { restoreFiles: true, createHandoffFork: false }
-          ])
-        }).pipe(Effect.provide(testLayer))
-      } finally {
-        globalThis.fetch = prevFetch
-      }
     })
   )
 

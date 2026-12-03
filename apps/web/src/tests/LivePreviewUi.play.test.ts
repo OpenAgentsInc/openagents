@@ -6,7 +6,6 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { InspectorPane } from "../client/components/InspectorPane.ts"
 import { renderMessageRow } from "@openagentsinc/ui/ai"
 import {
   WorkspaceDiffQuery,
@@ -403,16 +402,13 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
     }).pipe(Effect.provide(TestHost.layer()))
   )
 
-  it.effect("renders Preview tab in InspectorPane and Floating PreviewMiniPlayer controls", () =>
+  it.effect("renders PreviewPane and Floating PreviewMiniPlayer controls", () =>
     Effect.gen(function*() {
-      const inspectorPlay = yield* HtmlPlay.make(InspectorPane, {
-        sessionId: "",
-        activeTab: "preview",
-        snapshot: null
+      const previewPlay = yield* HtmlPlay.make(PreviewPane, {
+        sessionId: ""
       })
       yield* TestClock.adjust("20 millis")
-      yield* inspectorPlay.expect(Locator.testId("tab-preview")).toExist()
-      yield* inspectorPlay.expect(Locator.testId("preview-pane")).toExist()
+      yield* previewPlay.expect(Locator.testId("preview-pane")).toExist()
 
       let expanded = false
       let closed = false
