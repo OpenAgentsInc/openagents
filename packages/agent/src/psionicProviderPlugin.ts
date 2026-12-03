@@ -60,6 +60,8 @@ export const isPsionicErgoModelId = (rawModelId: string | undefined | null): boo
 const PSIONIC_PLACEHOLDER_BASE_URL = "http://127.0.0.1:18794/v1"
 const PSIONIC_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: local Inkling 2 Mini is text-only]"
 const PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: Amazon Ergo 1.1T is text-only]"
+const PSIONIC_ERGO_LOCAL_ATTACHMENT_OMITTED_TEXT =
+  "[Attachment omitted: local Ergo E32 Maya-S is text-only]"
 const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
   "image_url",
   "input_image",
@@ -700,7 +702,9 @@ export const normalizePsionicErgoRequestBody = (
           contentChanged = true
           return {
             type: "text",
-            text: PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT
+            text: isPsionicErgoLocalModelId(targetModelId)
+              ? PSIONIC_ERGO_LOCAL_ATTACHMENT_OMITTED_TEXT
+              : PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT
           }
         }
         return part

@@ -22,17 +22,16 @@ import {
   isBareInteractiveAuth
 } from "../schemas.ts"
 import {
-  ERGO_MODEL_TEXT_ONLY_TOOLTIP,
   isAnyPsionicModel,
   isLocalPsionicModel,
-  isPsionicErgoModel,
-  LOCAL_MODEL_TEXT_ONLY_TOOLTIP,
   isCloudAuthBypassModel,
   isNarrowViewport,
   isValidEmail,
   mergeConversationsChronological,
+  psionicTextOnlyTooltip,
   upsertConversationChronological
 } from "../helpers.ts"
+import { getDesktopComposer } from "../composerHost.ts"
 import {
   clearBareStreamDeltaBuffer,
   focusBareInput,
@@ -963,11 +962,15 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       if (isAnyPsionicModel($.model.selectedModel)) {
+        if (
+          getDesktopComposer() !== null &&
+          !files.some((file) => file.type.toLowerCase().startsWith("image/"))
+        ) {
+          return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
+        }
         return $.evolve({
           draggingImages: false,
-          attachmentError: isPsionicErgoModel($.model.selectedModel)
-            ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
-            : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+          attachmentError: psionicTextOnlyTooltip($.model.selectedModel)
         })
       }
       const nextGen = $.model.attachmentGen
@@ -1025,11 +1028,8 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
 
     SubmittedRichComposer: ($, { prompt, attachments, fileAttachments, chips }) => {
       if (attachments.length > 0 && isAnyPsionicModel($.model.selectedModel)) {
-        const tooltip = isPsionicErgoModel($.model.selectedModel)
-          ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
-          : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
         return $.evolve({
-          attachmentError: tooltip
+          attachmentError: psionicTextOnlyTooltip($.model.selectedModel)
         })
       }
       return submitBarePromptTransition($, {

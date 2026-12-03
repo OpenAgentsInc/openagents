@@ -42,6 +42,7 @@ import {
   isAnyPsionicModel,
   parseLocalModelSnapshot
 } from "./helpers.ts"
+import { getDesktopComposer } from "./composerHost.ts"
 import { BareMsg } from "./msg.ts"
 import {
   clampRightPaneWidthPx,
@@ -478,13 +479,20 @@ export const bareImageEventsSubscription = Subscription.make(
           return () => {}
         }
         let dragDepth = 0
+        const isHandledByDesktopComposer = (ev: Event): boolean => {
+          if (getDesktopComposer() === null) return false
+          const target = ev.target
+          return target instanceof Element && target.closest(".oa-composer-shell") !== null
+        }
         const onPaste = (ev: ClipboardEvent) => {
+          if (isHandledByDesktopComposer(ev)) return
           const files = extractClipboardImageFiles(ev.clipboardData)
           if (files.length === 0) return
           ev.preventDefault()
           Queue.offerUnsafe(queue, BareMsg.AddedImageFiles({ files }))
         }
         const onDragEnter = (ev: DragEvent) => {
+          if (isHandledByDesktopComposer(ev)) return
           if (!hasFileTransfer(ev.dataTransfer)) return
           ev.preventDefault()
           dragDepth += 1
@@ -493,6 +501,7 @@ export const bareImageEventsSubscription = Subscription.make(
           }
         }
         const onDragOver = (ev: DragEvent) => {
+          if (isHandledByDesktopComposer(ev)) return
           if (!hasFileTransfer(ev.dataTransfer)) return
           ev.preventDefault()
           if (ev.dataTransfer) {
@@ -500,6 +509,7 @@ export const bareImageEventsSubscription = Subscription.make(
           }
         }
         const onDragLeave = (ev: DragEvent) => {
+          if (isHandledByDesktopComposer(ev)) return
           if (dragDepth <= 0) return
           ev.preventDefault()
           dragDepth = Math.max(0, dragDepth - 1)
@@ -508,6 +518,7 @@ export const bareImageEventsSubscription = Subscription.make(
           }
         }
         const onDrop = (ev: DragEvent) => {
+          if (isHandledByDesktopComposer(ev)) return
           const hadFiles = hasFileTransfer(ev.dataTransfer)
           if (dragDepth > 0 || hadFiles) {
             ev.preventDefault()

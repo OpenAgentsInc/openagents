@@ -367,7 +367,7 @@ export const renderBareSidebar = (
                                 h.span
                                   .class("font-mono font-medium text-primary tabular-nums")
                                   .attrs({ "data-testid": "bare-sidebar-credits-amount" })
-                                  .children("$0.00 (Local)")
+                                  .children(sidebarCreditsBadge ?? "$0.00 (Local)")
                               )
                           )
                       : model.credits.loaded

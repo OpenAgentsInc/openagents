@@ -43,9 +43,10 @@ import {
   formatServerEngineLabel,
   isFireworksModel,
   isLocalPsionicModel,
+  isPsionicErgoLocalModel,
   isPsionicErgoModel,
   isSubqModel,
-  LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+  psionicTextOnlyTooltip
 } from "../helpers.ts"
 import { BareMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -80,9 +81,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
     const isLocalOnly = model.authState === "local_only"
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
     const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+    const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
     const activeModelIsSubq = isSubqModel(model.selectedModel)
     const activeModelIsFireworks = isFireworksModel(model.selectedModel)
-    const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
+    const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo || activeModelIsErgoLocal
     const activeModelBypassesCloudCredits =
       activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const shouldShowClaimGate =
@@ -107,9 +109,11 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
         ? "SubQ Savant · 4M Context (BYOK)"
         : activeModelIsFireworks
           ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
-          : activeModelIsErgo
-            ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-            : "Offline · Inkling 2 Mini ($0.00)"
+          : activeModelIsErgoLocal
+            ? "Offline · Ergo E32 Maya-S ($0.00)"
+            : activeModelIsErgo
+              ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+              : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getBareAccountInitials(accountLabel)
     const sidebarCreditsBadge =
@@ -117,7 +121,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
         ? "BYOK (SubQ)"
         : activeModelIsFireworks
           ? "BYOK (Fireworks)"
-          : activeModelIsErgo
+          : activeModelIsErgo || activeModelIsErgoLocal
             ? "$0.00 (Ergo)"
             : activeModelIsLocal || isLocalOnly
               ? "$0.00 (Local)"
@@ -150,7 +154,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
       (model.draft.trim().length > 0 || (!activeModelIsPsionic && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
     const attachDisabled =
-      activeModelIsLocal || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
+      activeModelIsPsionic || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
     const runningSubagents = model.subagents.filter((s) => s.status === "running").length
     const hasSubagents = model.subagents.length > 0
@@ -323,7 +327,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
           model.sidebarOpen
           ? renderBareSidebar(h, model, {
               isLocalOnly,
-              activeModelIsLocal,
+              activeModelIsLocal: activeModelIsLocal || activeModelIsErgoLocal,
               isBusy,
               accountLabel,
               accountEmail,
@@ -1214,13 +1218,13 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                           processingImages: model.processingImages,
                           attachmentError: model.attachmentError,
                           attachDisabled,
-                          attachTitle: activeModelIsLocal
-                            ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                          attachTitle: activeModelIsPsionic
+                            ? psionicTextOnlyTooltip(model.selectedModel)
                             : atAttachmentLimit
                               ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
                               : "Attach images (or paste / drag & drop)",
-                          attachAriaLabel: activeModelIsLocal
-                            ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                          attachAriaLabel: activeModelIsPsionic
+                            ? psionicTextOnlyTooltip(model.selectedModel)
                             : "Attach image",
                           isBusy,
                           canSubmit,

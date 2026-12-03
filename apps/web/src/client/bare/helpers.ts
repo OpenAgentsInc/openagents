@@ -23,6 +23,8 @@ export const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
   "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
 export const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
   "Amazon Ergo 1.1T is text-only. Switch to Gemini 4 Neon to attach images."
+export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
+  "Ergo E32 Maya-S is text-only. Switch to Gemini 4 Neon to attach images."
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 export const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
@@ -96,6 +98,13 @@ export const isLocalPsionicModel = (modelId: string): boolean => {
 
 export const isAnyPsionicModel = (modelId: string): boolean =>
   isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId) || isPsionicErgoLocalModel(modelId)
+
+export const psionicTextOnlyTooltip = (modelId: string): string =>
+  isPsionicErgoLocalModel(modelId)
+    ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+    : isPsionicErgoModel(modelId)
+      ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+      : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
 
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
   isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)

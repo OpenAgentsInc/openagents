@@ -17,6 +17,7 @@ import {
 } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
+  isAnyPsionicModel,
   isCloudAuthBypassModel,
   isFireworksModel,
   isLocalPsionicModel,
@@ -580,7 +581,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       const selectingErgo = isPsionicErgoModel(next)
       const selectingSubq = isSubqModel(next)
       const selectingFireworks = isFireworksModel(next)
-      const selectingPsionic = selectingLocal || selectingErgo
+      const selectingPsionic = isAnyPsionicModel(next)
       const lm = $.model.localModel
       const activeVariant = lm
         ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
@@ -603,11 +604,11 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         modelPickerOpen: false,
         recentModels: [...nextRecent],
         localModelHighlight: needsDownloadHighlight,
+        attachmentError: null,
         ...(selectingPsionic
           ? {
               attachments: [],
               draggingImages: false,
-              attachmentError: null,
               attachmentGen: $.model.attachmentGen + 1
             }
           : {})

@@ -23,6 +23,7 @@ import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
   isFireworksModel,
   isLocalPsionicModel,
+  isPsionicErgoLocalModel,
   isPsionicErgoModel,
   isSubqModel
 } from "../helpers.ts"
@@ -42,9 +43,10 @@ export const renderBareSettingsPane = (
   const isLocalOnly = model.authState === "local_only"
   const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
   const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+  const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
   const activeModelIsSubq = isSubqModel(model.selectedModel)
   const activeModelIsFireworks = isFireworksModel(model.selectedModel)
-  const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
+  const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo || activeModelIsErgoLocal
   const activeModelBypassesCloudCredits =
     activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
   const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
@@ -56,7 +58,7 @@ export const renderBareSettingsPane = (
     ? "BYOK (SubQ)"
     : activeModelIsFireworks
       ? "BYOK (Fireworks)"
-      : `$0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`
+      : `$0.00 (${activeModelIsErgo || activeModelIsErgoLocal ? "Ergo" : "Local"})`
   const balanceText =
     activeModelBypassesCloudCredits || isLocalOnly
       ? !isLocalOnly && credits.loaded && credits.balanceUsdMicros > 0
@@ -81,6 +83,8 @@ export const renderBareSettingsPane = (
       ? "SubQ Savant uses your own SubQ API key directly (https://api.subq.ai/v1) and does not consume OpenAgents cloud credits."
       : activeModelIsFireworks
         ? "DeepSeek V4.1 Flash Ultra-fast runs directly via your Fireworks AI API key at $0.00 OpenAgents cloud credit cost."
+      : activeModelIsErgoLocal
+        ? "Local Ergo E32 Maya-S runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
       : activeModelIsErgo
         ? "Amazon Ergo 1.1T runs on your configured Psionic GPU/TPU server at $0.00 OpenAgents cloud credit cost."
         : activeModelIsLocal || isLocalOnly
