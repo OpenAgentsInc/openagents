@@ -25,4 +25,4 @@ description: Apply before creating worktrees, committing, rebasing, pushing to m
   - Intentional file deletion/restore of recent work: name the file/folder/commit in the commit message.
   - Intentional allowlist increase: add `Rebaseline: <NAME>: <why>` trailer.
   - Intentional >80% reduction of `AGENTS.md`/`INVARIANTS.md`/`contexts.txt`: add `Allow-Truncate: <PATH>: <why>` trailer.
-- **Clean up:** Push (`git push origin HEAD:main`, or push feature branch + `gh pr create` when a PR was requested) and remove temporary worktrees (`git worktree remove ../oa-<topic>`) when finished.
+- **ALWAYS push to `origin/main` & clean up:** Unless the user explicitly asks for a PR, side branch, or local-only diff, ALWAYS push your verified commits directly to `origin/main` (`git push origin HEAD:main`) — never leave finished work unpushed or ask before pushing — and remove temporary worktrees (`git worktree remove ../oa-<topic>`) when finished.
