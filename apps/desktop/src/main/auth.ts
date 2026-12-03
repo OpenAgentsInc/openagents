@@ -59,15 +59,16 @@ function extractErrorMessage(json: Record<string, unknown> | null, fallback: str
   return fallback
 }
 
-const OAUTH_HTML_DONE = `<!doctype html>
-<html lang="en" style="background:#09090a;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif">
-<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center">
-  <div style="text-align:center;max-width:360px;padding:32px">
-    <h1 style="font-size:18px;font-weight:500;margin:0 0 8px">Signed in to OpenAgents</h1>
-    <p style="font-size:13px;color:#a1a1aa;margin:0">You can close this tab and return to OpenAgents Desktop.</p>
-  </div>
-</body>
-</html>`
+import { buildThemedHtmlDocument } from "@openagentsinc/ui/tokens"
+
+const OAUTH_HTML_DONE = buildThemedHtmlDocument({
+  title: "Signed in to OpenAgents",
+  bodyPadding: "0",
+  extraCss:
+    "body{min-height:100vh;display:flex;align-items:center;justify-content:center}.oa-auth-done{text-align:center;max-width:360px;padding:32px}.oa-auth-done h1{font-size:18px;font-weight:500;margin:0 0 8px}.oa-auth-done p{font-size:13px;color:var(--color-text-secondary);margin:0}",
+  bodyHtml:
+    '<div class="oa-auth-done"><h1>Signed in to OpenAgents</h1><p>You can close this tab and return to OpenAgents Desktop.</p></div>'
+})
 
 export interface BareAuthManagerOptions {
   readonly apiOrigin?: string | undefined

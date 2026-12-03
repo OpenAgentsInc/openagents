@@ -5,21 +5,19 @@ import {
   systemPreferences,
   type BrowserWindowConstructorOptions
 } from "electron"
+import {
+  DEFAULT_COLOR_THEME_ID,
+  getColorThemeSpec,
+  UI_COLOR_THEMES
+} from "@openagentsinc/ui/tokens"
+import type { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import type { DesktopOsName } from "../../shared/ipc.ts"
 
-/** OpenAgents default dark surface (`#09090a` Institute Noir). */
-export const INSTITUTE_NOIR_BG = "#09090a"
+/** OpenAgents default dark surface (`#09090a` Institute Noir from `@openagentsinc/ui/tokens`). */
+export const INSTITUTE_NOIR_BG = getColorThemeSpec(DEFAULT_COLOR_THEME_ID).windowBackgroundHex
 export const TITLEBAR_HEIGHT = 44
 
-export type DesktopColorThemeId =
-  | "institute-noir"
-  | "dark"
-  | "dark-midnight"
-  | "dark-high-contrast"
-  | "dark-colorblind"
-  | "light"
-  | "light-high-contrast"
-  | "light-colorblind"
+export type DesktopColorThemeId = UiColorThemeId
 
 export interface DesktopThemeWindowColors {
   readonly id: DesktopColorThemeId
@@ -28,56 +26,18 @@ export interface DesktopThemeWindowColors {
   readonly symbolColor: string
 }
 
-const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindowColors> = {
-  "institute-noir": {
-    id: "institute-noir",
-    polarity: "dark",
-    backgroundColor: INSTITUTE_NOIR_BG,
-    symbolColor: "#f3f2ee"
-  },
-  dark: {
-    id: "dark",
-    polarity: "dark",
-    backgroundColor: "#191919",
-    symbolColor: "#f5f5f5"
-  },
-  "dark-midnight": {
-    id: "dark-midnight",
-    polarity: "dark",
-    backgroundColor: "#1e2127",
-    symbolColor: "#d8dee9"
-  },
-  "dark-high-contrast": {
-    id: "dark-high-contrast",
-    polarity: "dark",
-    backgroundColor: "#0a0a0a",
-    symbolColor: "#f0f0f0"
-  },
-  "dark-colorblind": {
-    id: "dark-colorblind",
-    polarity: "dark",
-    backgroundColor: "#191919",
-    symbolColor: "#f5f5f5"
-  },
-  light: {
-    id: "light",
-    polarity: "light",
-    backgroundColor: "#ffffff",
-    symbolColor: "#1c1c1c"
-  },
-  "light-high-contrast": {
-    id: "light-high-contrast",
-    polarity: "light",
-    backgroundColor: "#fcfcfc",
-    symbolColor: "#0f0f0f"
-  },
-  "light-colorblind": {
-    id: "light-colorblind",
-    polarity: "light",
-    backgroundColor: "#ffffff",
-    symbolColor: "#1c1c1c"
-  }
-}
+const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindowColors> =
+  Object.fromEntries(
+    UI_COLOR_THEMES.map((spec) => [
+      spec.id,
+      {
+        id: spec.id,
+        polarity: spec.polarity,
+        backgroundColor: spec.windowBackgroundHex,
+        symbolColor: spec.windowSymbolHex
+      }
+    ])
+  ) as Record<DesktopColorThemeId, DesktopThemeWindowColors>
 
 export function isValidDesktopColorTheme(raw: unknown): raw is DesktopColorThemeId {
   return typeof raw === "string" && Object.prototype.hasOwnProperty.call(DESKTOP_THEME_WINDOW_COLORS, raw)

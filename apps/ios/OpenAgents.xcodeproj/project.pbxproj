@@ -19,7 +19,6 @@
 		3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */; };
 		3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */; };
 		43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 776F82566A59AA4CF6654437 /* Assets.xcassets */; };
-		55285B88B7FE7C46EA5F7CD2 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE7DEC9C6DD8BC6CB0B0929 /* Theme.swift */; };
 		56C85340359B060D8BA79CE4 /* WebUI in Resources */ = {isa = PBXBuildFile; fileRef = BF5BDD61084835F510043EFF /* WebUI */; };
 		5EF5B3C074C0073B2BDA8D7C /* ConvexMobile in Frameworks */ = {isa = PBXBuildFile; productRef = AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */; };
 		7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */; };
@@ -69,7 +68,6 @@
 		AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudCore.swift; sourceTree = "<group>"; };
 		B2055820A908A3ED4ED7700E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		B9A62D01F6742CC09FE1BA96 /* cloud-chat-bridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "cloud-chat-bridge.c"; sourceTree = "<group>"; };
-		BAE7DEC9C6DD8BC6CB0B0929 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		BF5BDD61084835F510043EFF /* WebUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebUI; path = Generated/WebUI; sourceTree = SOURCE_ROOT; };
 		C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebViewController.swift; sourceTree = "<group>"; };
 		D220059D60690578918F03F6 /* OpenAgentsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAgentsUITests.swift; sourceTree = "<group>"; };
@@ -101,7 +99,6 @@
 				D2564D233C8308B3545AC280 /* AppHTTP.swift */,
 				2F408ED81C4E663E2458CEEE /* DeviceKey.swift */,
 				F23F91E01C98D11F1441234A /* KitPasskey.swift */,
-				BAE7DEC9C6DD8BC6CB0B0929 /* Theme.swift */,
 			);
 			path = Platform;
 			sourceTree = "<group>";
@@ -321,7 +318,6 @@
 				7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */,
 				3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */,
 				9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */,
-				55285B88B7FE7C46EA5F7CD2 /* Theme.swift in Sources */,
 				1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */,
 				0ACE2BBE3D3C6C261E063A77 /* VoiceDictationController.swift in Sources */,
 				EACCDF372C9B7D3E4A54D946 /* cloud-chat-bridge.c in Sources */,

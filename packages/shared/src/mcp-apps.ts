@@ -174,17 +174,18 @@ export const buildMcpAppToolResultNotification = (toolResult: unknown) => ({
 export const OPENAGENTS_STATUS_APP_URI = "ui://openagents/control-plane-status" as const
 
 const CONTROL_PLANE_STATUS_APP_HTML = `<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-color-theme="institute-noir">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#09090a" />
   <title>OpenAgents Control Plane</title>
   <style>
-    :root { color-scheme: dark light; font-family: ui-sans-serif, system-ui, sans-serif; }
-    body { margin: 0; padding: 14px; background: transparent; color: inherit; }
-    .card { border: 1px solid rgba(128,128,128,0.28); border-radius: 10px; padding: 12px 14px; }
+    :root { color-scheme: dark light; --color-surface: #09090a; --color-surface-secondary: #0b0b0c; --color-text: #f3f2ee; --color-text-secondary: #ffffff8f; --color-border: #222222; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; }
+    body { margin: 0; padding: 14px; background: var(--color-surface); color: var(--color-text); }
+    .card { border: 1px solid var(--color-border); background: var(--color-surface-secondary); border-radius: 10px; padding: 12px 14px; }
     .title { font-size: 13px; font-weight: 600; margin: 0 0 6px 0; }
-    .meta { font-size: 12px; opacity: 0.8; margin: 0; white-space: pre-wrap; }
+    .meta { font-size: 12px; color: var(--color-text-secondary); margin: 0; white-space: pre-wrap; }
   </style>
 </head>
 <body>

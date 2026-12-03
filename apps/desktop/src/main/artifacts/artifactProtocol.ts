@@ -8,6 +8,7 @@
  * - Zero access to `window.electron`, `window.OpenAgentsDesktop`, or main-renderer cookies/storage
  * - Versioned `v1..vN` snapshots and `Preview | Code` source inspection
  */
+import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
 import { protocol } from "electron"
 import { Worker } from "node:worker_threads"
 import { ARTIFACT_HOST, ARTIFACT_PROTOCOL } from "../../shared/ipc.ts"
@@ -138,7 +139,7 @@ function rewritePayload({ kind, title, rawSource, cspMeta }) {
   const safeTitle = escapeHtml(title || "Artifact Preview");
   const metaTag = '<meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="' + escapeHtml(cspMeta) + '" />';
   const lockBootstrap = '<script>(function(){try{Object.defineProperty(window,"electron",{value:undefined,configurable:false,writable:false});Object.defineProperty(window,"OpenAgentsDesktop",{value:undefined,configurable:false,writable:false});}catch(_){}})();<\\/script>';
-  const baseStyle = '<style>:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif;background:#0b0b0c;color:#f3f2ee;}body{margin:0;padding:16px;}</style>';
+  const baseStyle = ${JSON.stringify(buildThemedBaseStyleTag({ bodyPadding: "16px" }))};
 
   if (kind === "svg") {
     const cleanedSvg = stripDangerousConstructsStreaming(rawSource).replace(/<script\\b[\\s\\S]*?<\\/script>/gi, "");

@@ -44,7 +44,7 @@ export default defineConfig(({ command }) => {
           }
         },
         externalizeDeps: {
-          exclude: ["@openagentsinc/agent", "@openagentsinc/shared", "@openagentsinc/voice"]
+          exclude: ["@openagentsinc/agent", "@openagentsinc/shared", "@openagentsinc/ui", "@openagentsinc/voice"]
         }
       },
       plugins: [

@@ -7,6 +7,7 @@
  * - Strict protocol lock (`location.protocol === "oa-mcp-app:"`)
  * - String-only `<= 256 KiB` JSON-RPC 2.0 `postMessage` bridge validated on the host via Effect `Schema`
  */
+import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
 import { protocol } from "electron"
 import {
   MAX_MCP_APP_POSTMESSAGE_BYTES,
@@ -95,7 +96,7 @@ export const buildMcpAppFrameDocument = (panel: RegisteredMcpUiPanel): string =>
     `<meta http-equiv="Content-Security-Policy" content="${cspMeta}" />`,
     `<title>${safeTitle}</title>`,
     `<script>${buildMinimalMcpAppBootstrapScript()}</script>`,
-    '<style>:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif;background:#0b0b0c;color:#f3f2ee;}body{margin:0;padding:12px;}</style>',
+    buildThemedBaseStyleTag({ bodyPadding: "12px" }),
     "</head>",
     `<body>${sanitizedBody}</body>`,
     "</html>"

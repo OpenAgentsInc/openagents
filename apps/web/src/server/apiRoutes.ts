@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Duration, Effect, Layer, Option, Redacted, Schedule, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { buildThemedHtmlDocument } from "@openagentsinc/ui/tokens"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import {
   AuthRateLimitStore,
@@ -1159,31 +1160,14 @@ const CoreApiRoutes = HttpRouter.addAll(
       const subcopy = opts.connected
         ? "Returning to OpenAgents. Tap below if the app does not open automatically."
         : "Return to OpenAgents and try connecting GitHub again."
-      const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="0;url=${escapedLink}">
-<title>OpenAgents</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#000;color:#ededed;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif}
-main{width:100%;max-width:380px;border:1px solid #262626;background:#0a0a0a;padding:28px 24px;text-align:center}
-h1{margin:0 0 10px;font-size:18px;font-weight:600;letter-spacing:-0.01em}
-p{margin:0 0 22px;font-size:14px;line-height:1.5;color:#a1a1aa}
-a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;text-decoration:none;font-size:14px;font-weight:600}
-</style>
-</head>
-<body>
-<main>
-<h1>${heading}</h1>
-<p>${subcopy}</p>
-<a href="${escapedLink}">Open OpenAgents</a>
-</main>
-<script>try{window.location.replace(${JSON.stringify(deepLink).replace(/</g, "\\u003c")})}catch(_){}</script>
-</body>
-</html>`
+      const html = buildThemedHtmlDocument({
+        title: "OpenAgents",
+        headExtra: `<meta http-equiv="refresh" content="0;url=${escapedLink}">`,
+        bodyPadding: "24px",
+        extraCss:
+          "body{min-height:100dvh;display:flex;align-items:center;justify-content:center}main{width:100%;max-width:380px;border:1px solid var(--color-border);background:var(--color-surface-secondary);padding:28px 24px;text-align:center}h1{margin:0 0 10px;font-size:18px;font-weight:600;letter-spacing:-0.01em}p{margin:0 0 22px;font-size:14px;line-height:1.5;color:var(--color-text-secondary)}a{display:inline-block;width:100%;padding:12px 16px;background:var(--color-accent);color:var(--color-accent-ink);text-decoration:none;font-size:14px;font-weight:600}",
+        bodyHtml: `<main><h1>${heading}</h1><p>${subcopy}</p><a href="${escapedLink}">Open OpenAgents</a></main><script>try{window.location.replace(${JSON.stringify(deepLink).replace(/</g, "\\u003c")})}catch(_){}</script>`
+      })
       const base = HttpServerResponse.text(html, {
         status: 200,
         contentType: "text/html; charset=utf-8",
