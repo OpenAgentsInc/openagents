@@ -1,8 +1,6 @@
 // Firm reason: 6 (Electron main voice token broker and macOS microphone permission helper — Electron safeStorage/systemPreferences exist only in Node/TS).
 import { safeStorage, systemPreferences } from "electron"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
+import { readOpenCodeGoogleApiKey, resolveLoginShellEnv } from "@openagentsinc/agent"
 import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
@@ -10,7 +8,6 @@ import {
   type VoiceKeySource
 } from "@openagentsinc/voice/contracts"
 import { mintGeminiEphemeralToken } from "@openagentsinc/voice/tokens"
-import { resolveLoginShellEnv } from "./shell-env.ts"
 import type { DesktopStore } from "./storage.ts"
 
 export const VOICE_GEMINI_API_KEY_SECRET_NAME = "voice.gemini.apiKey"
@@ -18,32 +15,6 @@ export const VOICE_GEMINI_API_KEY_SECRET_NAME = "voice.gemini.apiKey"
 export interface ResolvedVoiceApiKey {
   readonly apiKey: string | null
   readonly source: VoiceKeySource
-}
-
-function readOpenCodeGoogleApiKey(env: Record<string, string | undefined>): string | null {
-  const candidates: Array<string> = []
-  const xdgData = env["XDG_DATA_HOME"]?.trim()
-  if (xdgData) {
-    candidates.push(path.join(xdgData, "opencode", "auth.json"))
-  }
-  candidates.push(path.join(os.homedir(), ".local", "share", "opencode", "auth.json"))
-
-  for (const filePath of candidates) {
-    try {
-      if (!fs.existsSync(filePath)) continue
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>
-      const google = parsed["google"]
-      if (google && typeof google === "object" && !Array.isArray(google)) {
-        const key = (google as Record<string, unknown>)["key"]
-        if (typeof key === "string" && key.trim().length > 0) {
-          return key.trim()
-        }
-      }
-    } catch {
-      // ignore unreadable auth files
-    }
-  }
-  return null
 }
 
 /**

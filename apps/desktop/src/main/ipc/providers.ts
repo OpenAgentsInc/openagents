@@ -1,0 +1,326 @@
+// Firm reason: 6 (Electron main BYOK, Ergo, Fireworks, SubQ, Claude delegate, and Voice IPC domain handlers #14325).
+import { safeStorage } from "electron"
+import type { DesktopProviderIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
+import { syncClaudeDelegateDynamicNamespace } from "../delegates/claudeDelegatePlugin.ts"
+import { CLAUDE_DELEGATE_API_KEY_SECRET_NAME } from "../delegates/claudeDelegateTypes.ts"
+import {
+  ERGO_API_KEY_SECRET_NAME,
+  FIREWORKS_API_KEY_SECRET_NAME,
+  SUBQ_API_KEY_SECRET_NAME,
+  buildDesktopModelsList,
+  makeDefaultFireworksEndpointStatus,
+  probeErgoEndpoint,
+  probeFireworksEndpoint,
+  probeSubqEndpoint,
+  resolveEffectiveErgoEndpointUrl,
+  resolveFireworksApiKey
+} from "../providers/byokDesktopHelpers.ts"
+import {
+  VOICE_GEMINI_API_KEY_SECRET_NAME,
+  getDesktopVoiceConfig,
+  mintDesktopVoiceSessionToken
+} from "../voice.ts"
+import type { IdeInvokeContext } from "./ipcTypes.ts"
+
+const PROVIDER_METHODS = new Set<DesktopProviderIdeMethod>([
+  "ergoGetStatus",
+  "ergoSetEndpoint",
+  "fireworksGetStatus",
+  "fireworksSetApiKey",
+  "fireworksClearApiKey",
+  "subqGetStatus",
+  "subqSetConfig",
+  "delegateClaudeGetStatus",
+  "delegateClaudeSetConfig",
+  "delegateClaudeSetApiKey",
+  "delegateClaudeClearApiKey",
+  "delegateClaudeTest",
+  "voiceGetConfig",
+  "voiceMintSessionToken",
+  "voiceSetApiKey",
+  "voiceClearApiKey"
+])
+
+export function isProviderIdeMethod(method: string): method is DesktopProviderIdeMethod {
+  return PROVIDER_METHODS.has(method as DesktopProviderIdeMethod)
+}
+
+export async function handleProviderIdeInvoke(
+  ctx: IdeInvokeContext,
+  method: DesktopProviderIdeMethod,
+  params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const rt = ctx.ensureRuntime()
+
+  const refreshFireworksStatus = async () => {
+    const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
+    const status = fwKey.apiKey
+      ? await probeFireworksEndpoint({ apiKey: fwKey.apiKey, keySource: fwKey.source })
+      : { ...makeDefaultFireworksEndpointStatus(false, "none"), checkedAtMs: Date.now() }
+    rt.fireworksStatus = status
+    const models = buildDesktopModelsList(
+      rt.localModels.buildSnapshot(),
+      rt.ergoStatus,
+      rt.subqStatus,
+      status
+    )
+    ctx.pushIdeEventToWeb({
+      kind: "fireworks_status",
+      fireworksStatus: status,
+      models
+    })
+    return { ok: true, fireworksStatus: status, models }
+  }
+
+  switch (method) {
+    case "ergoGetStatus": {
+      const ergoUrl = resolveEffectiveErgoEndpointUrl(rt.prefs)
+      const ergoKey =
+        rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null
+      const status = await probeErgoEndpoint(ergoUrl, {
+        apiKey: ergoKey,
+        hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+      })
+      rt.ergoStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "ergo_status",
+        ergoStatus: status,
+        models: buildDesktopModelsList(
+          rt.localModels.buildSnapshot(),
+          status,
+          rt.subqStatus,
+          rt.fireworksStatus
+        )
+      })
+      return { ok: true, ergoStatus: status }
+    }
+
+    case "ergoSetEndpoint": {
+      const nextUrl =
+        typeof params["url"] === "string" ? params["url"].trim() : rt.prefs.ergoEndpointUrl
+      if (typeof params["apiKey"] === "string") {
+        const trimmedKey = params["apiKey"].trim()
+        if (trimmedKey.length > 0) {
+          rt.store.setSecret(ERGO_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+        } else {
+          rt.store.deleteSecret(ERGO_API_KEY_SECRET_NAME)
+        }
+      }
+      rt.prefs = rt.store.savePrefs({ ergoEndpointUrl: nextUrl })
+      const effectiveUrl = resolveEffectiveErgoEndpointUrl(rt.prefs)
+      const ergoKey =
+        rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null
+      const status = await probeErgoEndpoint(effectiveUrl, {
+        apiKey: ergoKey,
+        hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+      })
+      rt.ergoStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        status,
+        rt.subqStatus,
+        rt.fireworksStatus
+      )
+      ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      ctx.pushIdeEventToWeb({ kind: "ergo_status", ergoStatus: status, models })
+      return {
+        ok: true,
+        prefs: rt.prefs,
+        ergoStatus: status,
+        models
+      }
+    }
+
+    case "fireworksGetStatus":
+      return await refreshFireworksStatus()
+
+    case "fireworksSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(FIREWORKS_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(FIREWORKS_API_KEY_SECRET_NAME)
+      }
+      return await refreshFireworksStatus()
+    }
+
+    case "fireworksClearApiKey": {
+      rt.store.deleteSecret(FIREWORKS_API_KEY_SECRET_NAME)
+      return await refreshFireworksStatus()
+    }
+
+    case "delegateClaudeGetStatus": {
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeSetConfig": {
+      const patch: Partial<typeof rt.prefs> = {}
+      if (typeof params["enabled"] === "boolean") {
+        ;(patch as Record<string, unknown>)["claudeDelegateEnabled"] = params["enabled"]
+      }
+      if (typeof params["binaryPath"] === "string") {
+        ;(patch as Record<string, unknown>)["claudeDelegateBinaryPath"] = params["binaryPath"].trim()
+      }
+      if (params["authMode"] === "local_cli" || params["authMode"] === "api_key") {
+        ;(patch as Record<string, unknown>)["claudeDelegateAuthMode"] = params["authMode"]
+      }
+      if (typeof params["model"] === "string") {
+        ;(patch as Record<string, unknown>)["claudeDelegateModel"] = params["model"].trim()
+      }
+      if (
+        params["permissionMode"] === "default" ||
+        params["permissionMode"] === "acceptEdits" ||
+        params["permissionMode"] === "plan"
+      ) {
+        ;(patch as Record<string, unknown>)["claudeDelegatePermissionMode"] =
+          params["permissionMode"]
+      }
+      if (typeof params["maxBudgetUsd"] === "number" && Number.isFinite(params["maxBudgetUsd"])) {
+        ;(patch as Record<string, unknown>)["claudeDelegateMaxBudgetUsd"] = params["maxBudgetUsd"]
+      }
+      if (typeof params["worktreeByDefault"] === "boolean") {
+        ;(patch as Record<string, unknown>)["claudeDelegateWorktreeByDefault"] =
+          params["worktreeByDefault"]
+      }
+      rt.prefs = rt.store.savePrefs(patch)
+      await syncClaudeDelegateDynamicNamespace(rt.engine, rt.claudeDelegate).catch(() => undefined)
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME)
+      }
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeClearApiKey": {
+      rt.store.deleteSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME)
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeTest": {
+      const status = await rt.claudeDelegate.probeStatus({ runLiveStartupProbe: true })
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: status.ready, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "voiceGetConfig": {
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
+    case "voiceMintSessionToken": {
+      const requestMicPermission = params["requestMicPermission"] !== false
+      return await mintDesktopVoiceSessionToken(rt.store, { requestMicPermission })
+    }
+
+    case "voiceSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(VOICE_GEMINI_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
+      }
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
+    case "voiceClearApiKey": {
+      rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
+    case "subqGetStatus": {
+      const subqKey =
+        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"] ??
+        null
+      const status = await probeSubqEndpoint(subqKey)
+      rt.subqStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        status,
+        rt.fireworksStatus
+      )
+      ctx.pushIdeEventToWeb({
+        kind: "subq_status",
+        subqStatus: status,
+        models
+      })
+      return { ok: true, subqStatus: status, models }
+    }
+
+    case "subqSetConfig": {
+      if (typeof params["apiKey"] === "string") {
+        const trimmedKey = params["apiKey"].trim()
+        if (trimmedKey.length > 0) {
+          rt.store.setSecret(SUBQ_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+        } else {
+          rt.store.deleteSecret(SUBQ_API_KEY_SECRET_NAME)
+        }
+      }
+      const subqKey =
+        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"] ??
+        null
+      const status = await probeSubqEndpoint(subqKey)
+      rt.subqStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        status,
+        rt.fireworksStatus
+      )
+      ctx.pushIdeEventToWeb({ kind: "subq_status", subqStatus: status, models })
+      return {
+        ok: true,
+        subqStatus: status,
+        models
+      }
+    }
+  }
+}

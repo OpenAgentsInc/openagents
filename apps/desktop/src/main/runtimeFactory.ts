@@ -1,0 +1,256 @@
+// Firm reason: 6 (Electron main DesktopRuntime collaborator assembly for sidecars, Claude delegate, VM, WindowBus, AuthModeCoordinator, and diagnostics #14325).
+import { app, dialog, safeStorage, shell } from "electron"
+import fs from "node:fs"
+import {
+  CLAUDE_DELEGATE_API_KEY_SECRET_NAME,
+  ClaudeDelegateManager,
+  DEFAULT_CLAUDE_DELEGATE_CONFIG,
+  ErgoLocalSupervisor,
+  formatClaudeDelegateHandoffNote,
+  type OpenAgentsEngine,
+  PsionicLocalModelManager
+} from "@openagentsinc/agent"
+import { BareAuthManager } from "./auth.ts"
+import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
+import type { DesktopRuntime } from "./desktopRuntime.ts"
+import { getGitReviewSnapshot } from "./ide/git.ts"
+import { DesktopTerminalManager } from "./ide/terminal.ts"
+import { getDesktopLogger } from "./logging.ts"
+import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
+import { createLocalModelController } from "./psionic/localModelController.ts"
+import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
+import {
+  createDesktopSecretStorage,
+  getSharedDesktopStore,
+  type DesktopPrefs
+} from "./storage.ts"
+import { getDisplayAppVersion, getUpdateSnapshot } from "./updater.ts"
+import { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import { DesktopWindowRegistry } from "./windows/registry.ts"
+import { createDesktopWindowBus } from "./windows/windowBus.ts"
+import {
+  buildWorkingDirectoryConfirmDialogOptions,
+  createWorkingDirectorySwitcher,
+  resolveDevRepoRoot
+} from "./workspace/workingDirSwitcher.ts"
+
+export interface DesktopCollaboratorsOptions {
+  readonly getRuntime: () => DesktopRuntime | null
+  readonly ensureRuntime: () => DesktopRuntime
+  readonly getEngine: () => OpenAgentsEngine | null
+  readonly applyWorkingDirectory: (canonicalPath: string) => boolean
+}
+
+export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
+  const logger = getDesktopLogger()
+  const store = getSharedDesktopStore()
+  const windows = new DesktopWindowRegistry()
+  const initialPrefs = store.getPrefs()
+  const authManager = new BareAuthManager({ store })
+  const persistedCwd = loadPersistedCwdState()
+  const repoRoot = resolveDevRepoRoot()
+
+  const windowBus = createDesktopWindowBus({
+    windows,
+    getRuntime: opts.getRuntime
+  })
+  const authCoordinator = createAuthModeCoordinator({
+    ensureRuntime: opts.ensureRuntime,
+    windowBus
+  })
+
+  const hfSecretStorage = createDesktopSecretStorage(store, "psionic.hf_token", safeStorage)
+  const getCurrentPrefs = (): DesktopPrefs => opts.getRuntime()?.prefs ?? initialPrefs
+
+  const psionic = new PsionicLocalModelManager({
+    ...(initialPrefs.localModelVariantId
+      ? { defaultVariantId: initialPrefs.localModelVariantId }
+      : {}),
+    store: { secretStorage: hfSecretStorage },
+    hardware: { resourcesPath: process.resourcesPath, isPackaged: app.isPackaged, repoRoot },
+    supervisor: { resourcesPath: process.resourcesPath, isPackaged: app.isPackaged, repoRoot },
+    getContextOverride: () => getCurrentPrefs().localModelContextTokens,
+    getDsparkEnabled: () => getCurrentPrefs().localModelDsparkEnabled
+  })
+
+  const localModels = createLocalModelController({
+    psionic,
+    getPrefs: () => getCurrentPrefs(),
+    savePrefs: (patch) => {
+      const next = store.savePrefs(patch)
+      const rt = opts.getRuntime()
+      if (rt) rt.prefs = next
+      return next
+    },
+    isTurnActive: () => opts.getEngine()?.isTurnActive() ?? false,
+    broadcastLocalModel: (snapshot) => windowBus.pushIdeEventToWeb({ kind: "local_model", snapshot }),
+    broadcastPrefs: (nextPrefs) => windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs }),
+    pickGgufFile: async () => {
+      const win = windowBus.primaryWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: "Import Inkling 2 Mini GGUF Checkpoint",
+        filters: [{ name: "GGUF Models", extensions: ["gguf"] }],
+        properties: ["openFile"]
+      }
+      const res = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+      return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
+    },
+    revealDir: (dirPath) => revealInFileManager(dirPath),
+    openLog: async (logPath) => {
+      if (!fs.existsSync(logPath)) return false
+      return (await shell.openPath(logPath)).length === 0
+    },
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const ergoLocal = new ErgoLocalSupervisor({
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    repoRoot,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const terminalManager = new DesktopTerminalManager(
+    persistedCwd.cwd,
+    {
+      onData: (chunk, tabId) => windowBus.pushIdeEventToWeb({ kind: "term_data", tabId, chunk }),
+      onStatus: (status) => windowBus.pushIdeEventToWeb({ kind: "term_status", status })
+    },
+    { getSessionId: () => opts.getRuntime()?.engine.getDiagnostics().activeSessionId ?? null }
+  )
+
+  const coworkVmManager = new CoworkVmManager()
+
+  const claudeDelegate = new ClaudeDelegateManager({
+    appVersion: getDisplayAppVersion(),
+    getConfig: () => {
+      const p = getCurrentPrefs()
+      return {
+        ...DEFAULT_CLAUDE_DELEGATE_CONFIG,
+        enabled: p.claudeDelegateEnabled,
+        binaryPath: p.claudeDelegateBinaryPath,
+        authMode: p.claudeDelegateAuthMode,
+        model: p.claudeDelegateModel,
+        permissionMode: p.claudeDelegatePermissionMode,
+        maxBudgetUsd: p.claudeDelegateMaxBudgetUsd,
+        worktreeByDefault: p.claudeDelegateWorktreeByDefault
+      }
+    },
+    getApiKey: () => store.getSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME, safeStorage) ?? null,
+    getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+    getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
+    getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
+    nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),
+    emitEvent: (ev) => opts.getEngine()?.emitExternalSubagentEvent(ev),
+    onRunCompleted: (outcome, req) => {
+      const eng = opts.getEngine()
+      if (req.direct === true && eng) {
+        const convId = req.conversationId?.trim() || eng.getActiveConversationId()
+        eng.queueConversationContextNote(convId, formatClaudeDelegateHandoffNote(outcome, req))
+        void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+      }
+    },
+    log: (level, message) => {
+      if (level === "error") logger.error("claude-delegate", message)
+      else if (level === "warn") logger.warn("claude-delegate", message)
+      else logger.info("claude-delegate", message)
+    }
+  })
+
+  const trustedCwds = new Set<string>()
+  for (const candidate of [persistedCwd.cwd, ...persistedCwd.recentCwds]) {
+    const canon = canonicalExistingDirectory(candidate)
+    if (canon) trustedCwds.add(canon)
+  }
+
+  const cwdSwitcher = createWorkingDirectorySwitcher({
+    getActiveCwd: () => opts.ensureRuntime().activeCwd,
+    getRecentCwds: () => opts.ensureRuntime().recentCwds,
+    trustedCwds,
+    confirmNewDirectory: async (canonicalPath) => {
+      const win = windowBus.primaryWindow()
+      const boxOpts = buildWorkingDirectoryConfirmDialogOptions(canonicalPath)
+      const result =
+        win && !win.isDestroyed()
+          ? await dialog.showMessageBox(win, boxOpts)
+          : await dialog.showMessageBox(boxOpts)
+      return result.response === 1
+    },
+    applyDirectory: (canonicalPath) => opts.applyWorkingDirectory(canonicalPath),
+    onRejected: (pathOrRaw, reason) => {
+      if (reason === "canceled") {
+        logger.warn("security", `User declined workspace re-root to ${pathOrRaw}`)
+      } else if (reason === "busy") {
+        logger.warn("security", `Ignored concurrent workspace re-root request to ${pathOrRaw}`)
+      }
+      windowBus.pushCwdStateToWeb()
+    }
+  })
+
+  return {
+    logger,
+    store,
+    windows,
+    windowBus,
+    authCoordinator,
+    authManager,
+    persistedCwd,
+    initialPrefs,
+    getCurrentPrefs,
+    psionic,
+    localModels,
+    ergoLocal,
+    terminalManager,
+    coworkVmManager,
+    claudeDelegate,
+    trustedCwds,
+    cwdSwitcher
+  }
+}
+
+export async function exportDesktopRuntimeDiagnostics(
+  rt: DesktopRuntime,
+  params?: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const [git, psionicDiag] = await Promise.all([
+    rt.lastGitSnapshot
+      ? Promise.resolve(rt.lastGitSnapshot)
+      : getGitReviewSnapshot(rt.activeCwd).catch(() => null),
+    rt.localModels.getDiagnostics().catch((err: unknown) => ({
+      error: err instanceof Error ? err.message : String(err)
+    }))
+  ])
+  const outputPath =
+    typeof params?.["outputPath"] === "string" && params["outputPath"].trim().length > 0
+      ? params["outputPath"].trim()
+      : undefined
+  const result = await exportDiagnosticsBundle(
+    rt.windowBus.primaryWindow(),
+    () => ({
+      workspace: {
+        cwd: rt.activeCwd,
+        recentCount: rt.recentCwds.length,
+        gitBranch: git?.branch ?? "",
+        gitChangedFiles: git?.files.length ?? 0
+      },
+      prefs: rt.prefs,
+      engine: rt.engine.getDiagnostics(),
+      psionic: psionicDiag,
+      updater: getUpdateSnapshot(),
+      terminalTabs: rt.terminalManager.listTabs().map((t) => ({
+        id: t.id,
+        name: t.name,
+        running: t.running,
+        cwd: t.cwd,
+        shell: t.shell
+      })),
+      logs: rt.logger.getRecentEntries()
+    }),
+    outputPath ? { outputPath, reveal: false } : undefined
+  )
+  return result as unknown as Record<string, unknown>
+}

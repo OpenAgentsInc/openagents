@@ -1,0 +1,116 @@
+// Firm reason: 6 (Electron main OpenAgentsEngine event-to-renderer projection, notifications, and badge synchronization #14325).
+import type { OpenAgentsEngine, OpenAgentsEngineEvent } from "@openagentsinc/agent"
+import type { DesktopRuntime } from "./desktopRuntime.ts"
+import type { getDesktopLogger } from "./logging.ts"
+import { showBackgroundNotification } from "./native.ts"
+import { requestWindowAttention, setDesktopBadgeCount } from "./windows/attention.ts"
+import type { DesktopWindowBus } from "./windows/windowBus.ts"
+
+export interface DesktopEngineEventBridgeDeps {
+  readonly logger: ReturnType<typeof getDesktopLogger>
+  readonly windowBus: DesktopWindowBus
+  readonly getRuntime: () => DesktopRuntime | null
+  readonly getEngine: () => OpenAgentsEngine | null
+}
+
+export function createDesktopEngineEventHandler(
+  deps: DesktopEngineEventBridgeDeps
+): (event: OpenAgentsEngineEvent) => void {
+  const { logger, windowBus } = deps
+
+  return (event: OpenAgentsEngineEvent): void => {
+    if (event.kind === "ready") {
+      logger.info("engine", "OpenCode v2 Effect SDK engine ready")
+      return
+    }
+    const curRt = deps.getRuntime()
+    if (!curRt) return
+
+    if (event.kind === "turn_started") {
+      curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
+      curRt.terminalManager.syncAllMirrors(event.sessionId)
+      windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
+      return
+    }
+    if (event.kind === "session_wakeups_sync") {
+      if (event.notify === true && event.wakeups.length > 0) {
+        const latest = event.wakeups[event.wakeups.length - 1]
+        const preview = (latest?.text || latest?.errorText || "Subagent update ready.").slice(
+          0,
+          240
+        )
+        showBackgroundNotification(
+          windowBus.primaryWindow(),
+          curRt.prefs.notificationsEnabled,
+          "OpenAgents finished",
+          preview
+        )
+      }
+      windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
+      return
+    }
+    if (event.kind === "reply") {
+      const previewKey = event.conversationId || "__default__"
+      curRt.replyPreviewByConv.set(
+        previewKey,
+        ((curRt.replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
+      )
+    }
+    if (event.kind === "permission_asked") {
+      curRt.pendingApprovalIds.add(event.id)
+      setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      requestWindowAttention(windowBus.primaryWindow())
+      windowBus.pushIdeEventToWeb({ kind: "permission_asked", request: event })
+      showBackgroundNotification(
+        windowBus.primaryWindow(),
+        curRt.prefs.notificationsEnabled,
+        "OpenAgents needs approval",
+        event.message || `${event.action}: ${event.resources.join(", ")}`
+      )
+      logger.info("permission", `Asked ${event.action} (${event.id})`)
+      return
+    }
+    if (event.kind === "permission_replied") {
+      curRt.pendingApprovalIds.delete(event.id)
+      setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      windowBus.pushIdeEventToWeb({
+        kind: "permission_replied",
+        id: event.id,
+        reply: event.reply
+      })
+      logger.info("permission", `Replied ${event.reply} (${event.id})`)
+      return
+    }
+    if (event.kind === "usage") {
+      windowBus.pushIdeEventToWeb({ kind: "usage", usage: event })
+      return
+    }
+    if (event.kind === "fire_loop_halted") {
+      logger.warn("engine", `FireLoop halted (${event.triggerKind}): ${event.reason}`)
+    }
+    if (event.kind === "ended") {
+      const engine = deps.getEngine()
+      const previewKey = event.conversationId || "__default__"
+      const finishedPreview = curRt.replyPreviewByConv.get(previewKey) ?? ""
+      curRt.replyPreviewByConv.delete(previewKey)
+      if (!engine?.isTurnActive()) {
+        curRt.pendingApprovalIds.clear()
+        setDesktopBadgeCount(0)
+      }
+      if (event.ending === "finished") {
+        showBackgroundNotification(
+          windowBus.primaryWindow(),
+          curRt.prefs.notificationsEnabled,
+          "OpenAgents finished",
+          finishedPreview.trim() || "Turn completed."
+        )
+      }
+      logger.info("engine", `Turn ended (${event.ending})`)
+      void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+      if (engine) {
+        windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+      }
+    }
+    windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
+  }
+}

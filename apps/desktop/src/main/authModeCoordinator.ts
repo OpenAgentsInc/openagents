@@ -1,0 +1,271 @@
+// Firm reason: 6 (Electron main auth & local_only mode coordinator unifying cloud verification, offline fallback, and logout #14325).
+import type { BareAuthSession } from "./auth.ts"
+import type { DesktopRuntime } from "./desktopRuntime.ts"
+import {
+  ERGO_LOCAL_MODEL_OPTION_ID,
+  LOCAL_MODEL_OPTION_ID,
+  isLocalModelSelection,
+  shouldBypassCloudAuthForSubmit,
+  shouldEnterOfflineLocalOnlyMode
+} from "./providers/byokDesktopHelpers.ts"
+import type { DesktopPrefs } from "./storage.ts"
+import type { DesktopWindowBus } from "./windows/windowBus.ts"
+
+export interface AuthModeCoordinatorDeps {
+  readonly ensureRuntime: () => DesktopRuntime
+  readonly windowBus: DesktopWindowBus
+}
+
+export interface AuthModeCoordinator {
+  readonly pushAuthLocalOnlyToWeb: () => void
+  readonly pushAuthStateToWeb: (session: BareAuthSession | null) => void
+  readonly ensureLocalFallbackModelSelected: (opts?: {
+    readonly persistLocalOnlyFlag?: boolean
+    readonly ergoLocalInstalled?: boolean
+  }) => DesktopPrefs
+  readonly activateVerifiedSession: (
+    session: BareAuthSession,
+    opts?: { readonly hydrateJobs?: boolean }
+  ) => void
+  readonly enterLocalOnlyMode: () => DesktopPrefs
+  readonly exitLocalOnlyMode: () => void
+  readonly verifyAuthStateAsync: () => Promise<void>
+  readonly performLogout: () => Promise<void>
+  readonly syncWindowAuthState: () => void
+}
+
+export function createAuthModeCoordinator(
+  deps: AuthModeCoordinatorDeps
+): AuthModeCoordinator {
+  const { windowBus } = deps
+
+  const pushAuthLocalOnlyToWeb = (): void => {
+    windowBus.pushEventToWeb({
+      kind: "auth",
+      state: "local_only",
+      accountId: "",
+      email: "",
+      label: "Local Mode"
+    })
+  }
+
+  const pushAuthStateToWeb = (session: BareAuthSession | null): void => {
+    if (session) {
+      windowBus.pushEventToWeb({
+        kind: "auth",
+        state: "signed_in",
+        accountId: session.accountId,
+        email: session.email,
+        label: session.label
+      })
+    } else {
+      windowBus.pushEventToWeb({
+        kind: "auth",
+        state: "signed_out",
+        accountId: "",
+        email: "",
+        label: ""
+      })
+    }
+  }
+
+  /**
+   * Single canonical `local_only` model fallback coordinator shared by:
+   *  1. `verifyAuthStateAsync` (`rt.localOnlyMode === true`)
+   *  2. `verifyAuthStateAsync` (`offline === true` WorkOS unreachable fallback)
+   *  3. `enterLocalOnly` IPC command (`desktopMessageRouter`)
+   */
+  const ensureLocalFallbackModelSelected = (opts?: {
+    readonly persistLocalOnlyFlag?: boolean
+    readonly ergoLocalInstalled?: boolean
+  }): DesktopPrefs => {
+    const rt = deps.ensureRuntime()
+    const prevPrefs = rt.prefs
+    const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+    const persistFlag = opts?.persistLocalOnlyFlag === true
+    if (needsModel || (persistFlag && !rt.prefs.localOnlyMode)) {
+      const ergoInstalled =
+        opts?.ergoLocalInstalled ?? rt.ergoLocal.resolvePaths().installed
+      const defaultLocalModel =
+        !rt.localModels.hasAnyInstalledVariant() && ergoInstalled
+          ? ERGO_LOCAL_MODEL_OPTION_ID
+          : LOCAL_MODEL_OPTION_ID
+      rt.prefs = rt.store.savePrefs({
+        ...(persistFlag ? { localOnlyMode: true } : {}),
+        ...(needsModel ? { selectedModel: defaultLocalModel } : {})
+      })
+      if (needsModel) {
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+      }
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+    }
+    return rt.prefs
+  }
+
+  const activateVerifiedSession = (
+    session: BareAuthSession,
+    opts?: { readonly hydrateJobs?: boolean }
+  ): void => {
+    const rt = deps.ensureRuntime()
+    rt.authVerified = true
+    rt.localOnlyMode = false
+    if (rt.prefs.localOnlyMode) {
+      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+    }
+    rt.engine.setAccessToken(session.accessToken)
+    pushAuthStateToWeb(session)
+    if (opts?.hydrateJobs) {
+      void rt.engine
+        .start()
+        .then(() => rt.engine.hydrateJobsForConversation())
+        .catch((err: unknown) => {
+          rt.logger.warn(
+            "engine",
+            `Warm start failed: ${err instanceof Error ? err.message : String(err)}`
+          )
+        })
+    } else {
+      void rt.engine.start().catch(() => undefined)
+    }
+  }
+
+  const enterLocalOnlyMode = (): DesktopPrefs => {
+    const rt = deps.ensureRuntime()
+    rt.localOnlyMode = true
+    ensureLocalFallbackModelSelected({ persistLocalOnlyFlag: true })
+    void rt.engine.start().catch((err: unknown) => {
+      rt.logger.warn(
+        "engine",
+        `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    })
+    if (
+      process.env["OA_SMOKE_EXIT"] !== "1" &&
+      isLocalModelSelection(rt.prefs.selectedModel)
+    ) {
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+    }
+    pushAuthLocalOnlyToWeb()
+    return rt.prefs
+  }
+
+  const exitLocalOnlyMode = (): void => {
+    const rt = deps.ensureRuntime()
+    rt.localOnlyMode = false
+    if (rt.prefs.localOnlyMode) {
+      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+    }
+    if (!rt.authVerified) {
+      pushAuthStateToWeb(null)
+    }
+  }
+
+  const verifyAuthStateAsync = async (): Promise<void> => {
+    const rt = deps.ensureRuntime()
+    if (rt.authCheckInFlight) return
+    rt.authCheckInFlight = true
+    try {
+      const { session: verified, offline } =
+        await rt.authManager.verifyOrRefreshSessionWithStatus()
+      if (verified) {
+        rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
+        activateVerifiedSession(verified, { hydrateJobs: true })
+      } else if (rt.localOnlyMode) {
+        rt.authVerified = false
+        rt.engine.setAccessToken(null)
+        ensureLocalFallbackModelSelected()
+        pushAuthLocalOnlyToWeb()
+        void rt.engine
+          .start()
+          .then(() => rt.engine.hydrateJobsForConversation())
+          .catch((err: unknown) => {
+            rt.logger.warn(
+              "engine",
+              `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+            )
+          })
+        void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      } else if (offline) {
+        await rt.localModels.ensureProbed().catch(() => null)
+        const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
+        const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
+          offline: true,
+          selectedModel: rt.prefs.selectedModel,
+          hasInstalledLocalWeights:
+            rt.localModels.hasAnyInstalledVariant() || ergoLocalInstalled
+        })
+        rt.authVerified = false
+        rt.engine.setAccessToken(null)
+        if (useLocalOffline) {
+          rt.localOnlyMode = true
+          ensureLocalFallbackModelSelected({ ergoLocalInstalled })
+          pushAuthLocalOnlyToWeb()
+          rt.logger.info(
+            "auth",
+            "Offline (WorkOS unreachable) — keeping local Inkling 2 Mini usable in local_only mode"
+          )
+          void rt.engine.start().catch((err: unknown) => {
+            rt.logger.warn(
+              "engine",
+              `Offline local warm start failed: ${err instanceof Error ? err.message : String(err)}`
+            )
+          })
+          rt.localModels.prewarmIfConfigured()
+        } else {
+          pushAuthStateToWeb(null)
+        }
+      } else {
+        rt.authVerified = false
+        rt.engine.setAccessToken(null)
+        pushAuthStateToWeb(null)
+      }
+      windowBus.focusWebInput()
+    } finally {
+      rt.authCheckInFlight = false
+    }
+  }
+
+  const performLogout = async (): Promise<void> => {
+    const rt = deps.ensureRuntime()
+    rt.authVerified = false
+    rt.localOnlyMode = false
+    if (rt.prefs.localOnlyMode) {
+      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+    }
+    rt.engine.setAccessToken(null)
+    await rt.engine.interruptAll()
+    rt.replyPreviewByConv.clear()
+    pushAuthStateToWeb(null)
+    await rt.authManager.logout()
+    pushAuthStateToWeb(null)
+    rt.logger.info("auth", "Signed out")
+    windowBus.focusWebInput()
+  }
+
+  const syncWindowAuthState = (): void => {
+    const rt = deps.ensureRuntime()
+    if (rt.authVerified && rt.authManager.currentSession) {
+      pushAuthStateToWeb(rt.authManager.currentSession)
+    } else if (rt.localOnlyMode) {
+      pushAuthLocalOnlyToWeb()
+    } else {
+      void verifyAuthStateAsync()
+    }
+  }
+
+  return {
+    pushAuthLocalOnlyToWeb,
+    pushAuthStateToWeb,
+    ensureLocalFallbackModelSelected,
+    activateVerifiedSession,
+    enterLocalOnlyMode,
+    exitLocalOnlyMode,
+    verifyAuthStateAsync,
+    performLogout,
+    syncWindowAuthState
+  }
+}

@@ -1,18 +1,6 @@
-// Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands).
-import { BrowserWindow, shell } from "electron"
-import { OPENAGENTS_NEON_MODELS } from "@openagentsinc/agent"
+// Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
 import { OA_IPC } from "../../shared/ipc.ts"
-import type { BareAuthSession } from "../auth.ts"
-import type { DesktopRuntime } from "../desktopRuntime.ts"
-import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import {
-  ERGO_LOCAL_MODEL_OPTION_ID,
-  LOCAL_MODEL_OPTION_ID,
-  buildDesktopModelsList,
-  isErgoModelSelection,
-  isFireworksModelSelection,
-  isLocalModelSelection,
-  isSubqModelSelection,
   isTextOnlyModelSelection,
   sanitizeImageAttachments,
   shouldBypassCloudAuthForSubmit
@@ -20,30 +8,13 @@ import {
 import {
   applyDownloadedUpdateNow,
   checkForUpdatesNow,
-  getDisplayAppVersion,
   getUpdateSnapshot
 } from "../updater.ts"
+import type { IpcMessageSenderLike } from "../windows/scheme.ts"
+import { handleDesktopAuthMessage } from "./auth.ts"
+import type { DesktopMessageContext } from "./ipcTypes.ts"
 
-export interface DesktopMessageContext {
-  readonly ensureRuntime: () => DesktopRuntime
-  readonly primaryWindow: () => BrowserWindow | null
-  readonly pushEventToWeb: (event: Record<string, unknown>) => void
-  readonly pushIdeEventToWeb: (event: Record<string, unknown>) => void
-  readonly pushRpcReplyToWeb: (id: string, result: Record<string, unknown>) => void
-  readonly pushSubmitAckToWeb: (id: string, accepted: boolean) => void
-  readonly pushAuthLocalOnlyToWeb: () => void
-  readonly pushAuthStateToWeb: (session: BareAuthSession | null) => void
-  readonly pushCwdStateToWeb: () => void
-  readonly verifyAuthStateAsync: () => Promise<void>
-  readonly pickWorkingDirectory: () => Promise<void>
-  readonly performLogout: () => Promise<void>
-}
-
-function formatAsyncRpcError(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message.trim().length > 0) return err.message.trim()
-  if (typeof err === "string" && err.trim().length > 0) return err.trim()
-  return fallback
-}
+export type { DesktopMessageContext } from "./ipcTypes.ts"
 
 export function handleDesktopMessageWithContext(
   ctx: DesktopMessageContext,
@@ -76,225 +47,20 @@ export function handleDesktopMessageWithContext(
     ctx.pushSubmitAckToWeb(ackId, accepted)
   }
 
+  if (method === "drag") {
+    return
+  }
+
+  if (handleDesktopAuthMessage(ctx, method, id, body, replyRpc)) {
+    return
+  }
+
+  const isAuthorizedOrLocal =
+    rt.authVerified ||
+    rt.localOnlyMode ||
+    shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+
   switch (method) {
-    case "drag":
-      return
-
-    case "getAuth":
-      if (rt.authVerified && rt.authManager.currentSession) {
-        ctx.pushAuthStateToWeb(rt.authManager.currentSession)
-        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
-      } else if (rt.localOnlyMode) {
-        ctx.pushAuthLocalOnlyToWeb()
-        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
-      } else {
-        void ctx.verifyAuthStateAsync()
-      }
-      return
-
-    case "enterLocalOnly": {
-      rt.localOnlyMode = true
-      const prevPrefs = rt.prefs
-      const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
-      if (needsModel || !rt.prefs.localOnlyMode) {
-        const defaultLocalModel =
-          !rt.localModels.hasAnyInstalledVariant() && rt.ergoLocal.resolvePaths().installed
-            ? ERGO_LOCAL_MODEL_OPTION_ID
-            : LOCAL_MODEL_OPTION_ID
-        rt.prefs = rt.store.savePrefs({
-          localOnlyMode: true,
-          ...(needsModel ? { selectedModel: defaultLocalModel } : {})
-        })
-        if (needsModel) {
-          rt.engine.setModel(rt.prefs.selectedModel)
-          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-        }
-        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      }
-      void rt.engine.start().catch((err: unknown) => {
-        rt.logger.warn(
-          "engine",
-          `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
-        )
-      })
-      if (process.env["OA_SMOKE_EXIT"] !== "1" && isLocalModelSelection(rt.prefs.selectedModel)) {
-        void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
-      }
-      ctx.pushAuthLocalOnlyToWeb()
-      if (id) replyRpc(id, { ok: true, selectedModel: rt.prefs.selectedModel })
-      return
-    }
-
-    case "exitLocalOnly": {
-      rt.localOnlyMode = false
-      if (rt.prefs.localOnlyMode) {
-        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
-        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      }
-      if (!rt.authVerified) {
-        ctx.pushAuthStateToWeb(null)
-      }
-      if (id) replyRpc(id, { ok: true })
-      return
-    }
-
-    case "authMagicStart": {
-      const email = typeof body["email"] === "string" ? body["email"] : ""
-      void rt.authManager
-        .startMagicAuth(email)
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not start email sign-in.")
-          replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-    }
-
-    case "authMagicVerify": {
-      const email = typeof body["email"] === "string" ? body["email"] : ""
-      const code = typeof body["code"] === "string" ? body["code"] : ""
-      void rt.authManager
-        .verifyMagicAuth(email, code)
-        .then(({ ack, session }) => {
-          if (session) {
-            rt.authVerified = true
-            rt.localOnlyMode = false
-            if (rt.prefs.localOnlyMode) {
-              rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
-              ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-            }
-            rt.engine.setAccessToken(session.accessToken)
-            ctx.pushAuthStateToWeb(session)
-            void rt.engine.start().catch(() => undefined)
-          }
-          replyRpc(id, ack)
-        })
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not verify sign-in code.")
-          replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-    }
-
-    case "authOAuth": {
-      const provider = typeof body["provider"] === "string" ? body["provider"] : "GoogleOAuth"
-      const emailHint = typeof body["emailHint"] === "string" ? body["emailHint"] : undefined
-      void rt.authManager
-        .startOAuth(provider, emailHint)
-        .then(({ ack, session }) => {
-          if (session) {
-            rt.authVerified = true
-            rt.localOnlyMode = false
-            if (rt.prefs.localOnlyMode) {
-              rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
-              ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-            }
-            rt.engine.setAccessToken(session.accessToken)
-            ctx.pushAuthStateToWeb(session)
-            void rt.engine.start().catch(() => undefined)
-          }
-          ctx.primaryWindow()?.focus()
-          replyRpc(id, ack)
-        })
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "OAuth sign-in failed.")
-          replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-    }
-
-    case "authSyncToken": {
-      const forceRefresh = body["forceRefresh"] === true
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, message: "Not signed in." })
-        return
-      }
-      void rt.authManager
-        .getSyncToken(forceRefresh)
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not mint Convex sync token.")
-          replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-    }
-
-    case "authLogout":
-      void ctx
-        .performLogout()
-        .then(() => {
-          if (id) replyRpc(id, { ok: true })
-        })
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Sign-out failed.")
-          if (id) replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-
-    case "creditsStatus":
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
-        return
-      }
-      void rt.authManager
-        .getCreditsStatus()
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not load credits status.")
-          replyRpc(id, { ok: false, error: message, message })
-        })
-      return
-
-    case "creditsClaim":
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
-        return
-      }
-      void rt.authManager
-        .claimStarterCredits()
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not claim starter credits.")
-          replyRpc(id, { ok: false, error: message, message })
-        })
-      return
-
-    case "connectGitHub":
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, message: "Not signed in." })
-        return
-      }
-      void rt.authManager
-        .startGitHubConnect()
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not start GitHub connection.")
-          replyRpc(id, { ok: false, message, error: message })
-        })
-      return
-
-    case "cloudApi": {
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, status: 401, error: "Not signed in." })
-        return
-      }
-      const reqMethod = typeof body["httpMethod"] === "string" ? body["httpMethod"] : "GET"
-      const reqPath = typeof body["path"] === "string" ? body["path"] : ""
-      const rawPayload = body["payload"]
-      const reqBody =
-        typeof rawPayload === "object" && rawPayload !== null && !Array.isArray(rawPayload)
-          ? (rawPayload as Record<string, unknown>)
-          : undefined
-      void rt.authManager
-        .cloudApiRequest(reqMethod, reqPath, reqBody)
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Cloud API request failed.")
-          replyRpc(id, { ok: false, status: 500, error: message, message })
-        })
-      return
-    }
-
     case "getUpdateState":
       ctx.pushEventToWeb(getUpdateSnapshot() as unknown as Record<string, unknown>)
       return
@@ -314,32 +80,34 @@ export function handleDesktopMessageWithContext(
       return
 
     case "pickCwd":
-      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (isAuthorizedOrLocal) {
         void ctx.pickWorkingDirectory()
       }
       return
 
     case "setCwd":
-      if (
-        (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) &&
-        typeof body["path"] === "string"
-      ) {
+      if (isAuthorizedOrLocal && typeof body["path"] === "string") {
         void rt.cwdSwitcher.requestSwitch(body["path"])
       }
       return
 
     case "setConversation":
-      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
-        const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
+      if (isAuthorizedOrLocal) {
+        const conversationId =
+          typeof body["conversationId"] === "string" ? body["conversationId"] : ""
         const knownChildIds = Array.isArray(body["knownChildIds"])
-          ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          ? body["knownChildIds"].filter(
+              (v): v is string => typeof v === "string" && v.trim().length > 0
+            )
           : undefined
         rt.engine.setConversation(conversationId)
         if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
           void rt.engine.prewarmInferenceConnection().catch(() => undefined)
         }
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
-          void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
+          void rt.engine
+            .hydrateSubagentsForConversation(conversationId, knownChildIds)
+            .catch(() => undefined)
         }
         void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch(() => undefined)
       }
@@ -365,13 +133,16 @@ export function handleDesktopMessageWithContext(
     }
 
     case "getSubagents": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, subagents: [] })
         return
       }
-      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
       const knownChildIds = Array.isArray(body["knownChildIds"])
-        ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        ? body["knownChildIds"].filter(
+            (v): v is string => typeof v === "string" && v.trim().length > 0
+          )
         : undefined
       void rt.engine
         .hydrateSubagentsForConversation(conversationId, knownChildIds)
@@ -381,7 +152,7 @@ export function handleDesktopMessageWithContext(
     }
 
     case "getSubagentDetail": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, subagent: null })
         return
       }
@@ -394,7 +165,7 @@ export function handleDesktopMessageWithContext(
     }
 
     case "stopSubagent": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -403,13 +174,16 @@ export function handleDesktopMessageWithContext(
         .stopSubagent(subagentId)
         .then((res) => replyRpc(id, res))
         .catch((err: unknown) =>
-          replyRpc(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+          replyRpc(id, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
         )
       return
     }
 
     case "sendSubagentMessage": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -419,17 +193,21 @@ export function handleDesktopMessageWithContext(
         .sendSubagentMessage(subagentId, text)
         .then((res) => replyRpc(id, res))
         .catch((err: unknown) =>
-          replyRpc(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+          replyRpc(id, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
         )
       return
     }
 
     case "getJobs": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, jobs: [] })
         return
       }
-      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
       void rt.engine
         .hydrateJobsForConversation(conversationId)
         .then((jobs) => replyRpc(id, { ok: true, jobs }))
@@ -438,7 +216,7 @@ export function handleDesktopMessageWithContext(
     }
 
     case "getJobDetail": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, job: null })
         return
       }
@@ -451,7 +229,7 @@ export function handleDesktopMessageWithContext(
     }
 
     case "stopJob": {
-      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (!isAuthorizedOrLocal) {
         replyRpc(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -460,13 +238,16 @@ export function handleDesktopMessageWithContext(
         .stopJob(jobId)
         .then((res) => replyRpc(id, res))
         .catch((err: unknown) =>
-          replyRpc(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+          replyRpc(id, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
         )
       return
     }
 
     case "interrupt":
-      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+      if (isAuthorizedOrLocal) {
         const conversationId =
           typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
         void rt.engine.interrupt(conversationId || undefined)
@@ -568,8 +349,7 @@ export function handleDesktopMessageWithContext(
         .then((outcome) => {
           if (outcome.ok) {
             const summaryText =
-              outcome.reply.trim() ||
-              `Claude Code delegate finished (${outcome.subagentId}).`
+              outcome.reply.trim() || `Claude Code delegate finished (${outcome.subagentId}).`
             ctx.pushEventToWeb({
               kind: "reply",
               text: summaryText,
@@ -605,4 +385,3 @@ export function handleDesktopMessageWithContext(
       return
   }
 }
-

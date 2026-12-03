@@ -563,3 +563,98 @@ export {
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions
 } from "./OpenAgentsEngine.ts"
+export {
+  findFreeLocalPort,
+  HttpSidecarSupervisor,
+  isProcessAlive,
+  parseValidPort,
+  probeSidecarHealth,
+  type FindFreePortOptions,
+  type HttpSidecarBootResult,
+  type HttpSidecarSpawnSpec,
+  type HttpSidecarSupervisorOptions,
+  type ProbeSidecarHealthOptions
+} from "./sidecars/HttpSidecarSupervisor.ts"
+export * from "./sidecars/psionicManager.ts"
+export {
+  DEFAULT_ERGO_LOCAL_PORT,
+  ErgoLocalSupervisor,
+  resolveErgoLocalPaths,
+  type ErgoLocalPathOptions,
+  type ErgoLocalResolvedPaths,
+  type ErgoLocalSupervisorOptions
+} from "./sidecars/ergo-local.ts"
+export {
+  createLocalModelController,
+  type LocalModelController,
+  type LocalModelControllerDeps,
+  type LocalModelPrefsSlice
+} from "./sidecars/localModelController.ts"
+export * from "./delegates/claudeDelegateTypes.ts"
+export {
+  buildClaudeSubprocessEnv,
+  ClaudeDelegateManager,
+  detectLocalClaudeCliAuth,
+  isClaudeVersionAtLeast,
+  isExecutableFile,
+  parseSemverTriplet,
+  resolveClaudeBinaryPath,
+  type ClaudeDelegateManagerDeps,
+  type ClaudeSdkModuleSubset,
+  type CreateGitWorktreeFn
+} from "./delegates/claudeDelegateManager.ts"
+export {
+  buildClaudeDelegateNamespaceRegistration,
+  createClaudeDelegatePlugin,
+  formatClaudeDelegateHandoffNote,
+  syncClaudeDelegateDynamicNamespace,
+  type ClaudeDelegateOpenCodePluginOptions,
+  type DynamicNamespaceHost
+} from "./delegates/claudeDelegatePlugin.ts"
+export {
+  buildAugmentedDeveloperPath,
+  getFastFallbackShellEnv,
+   getUserShell,
+  isNushell,
+  parseShellEnv,
+  prewarmLoginShellEnvOffThread,
+  resetShellEnvCacheForTests,
+  resolveLoginShellEnv,
+  resolveUserShell
+} from "./delegates/shellEnv.ts"
+export {
+  readOpenCodeAuthProviderKey,
+  readOpenCodeFireworksApiKey,
+  readOpenCodeGoogleApiKey,
+  resolveOpenCodeAuthFileCandidates
+} from "./providers/openCodeAuth.ts"
+export {
+  buildDesktopModelsList,
+  ERGO_API_KEY_SECRET_NAME,
+  ERGO_LOCAL_MODEL_OPTION_ID,
+  ERGO_MODEL_OPTION_ID,
+  FIREWORKS_API_KEY_SECRET_NAME,
+  FIREWORKS_MODEL_OPTION_ID,
+  isErgoLocalModelSelection,
+  isErgoModelSelection,
+  isFireworksModelSelection,
+  isLocalModelSelection,
+  isSubqModelSelection,
+  isTextOnlyModelSelection,
+  LOCAL_MODEL_OPTION_ID,
+  makeDefaultErgoEndpointStatus,
+  makeDefaultFireworksEndpointStatus,
+  makeDefaultSubqEndpointStatus,
+  probeErgoEndpoint,
+  probeFireworksEndpoint,
+  probeSubqEndpoint,
+  resolveEffectiveErgoEndpointUrl,
+  resolveFireworksApiKey,
+  sanitizeImageAttachments,
+  shouldBypassCloudAuthForSubmit,
+  shouldEnterOfflineLocalOnlyMode,
+  SUBQ_API_KEY_SECRET_NAME,
+  SUBQ_MODEL_OPTION_ID,
+  type SecretCipherLike,
+  type SecretReaderStore
+} from "./providers/byokDesktopHelpers.ts"

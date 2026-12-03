@@ -14,6 +14,8 @@ import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
+import type { DesktopWindowBus } from "./windows/windowBus.ts"
+import type { AuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
@@ -23,6 +25,8 @@ export interface DesktopRuntime {
   readonly logger: ReturnType<typeof getDesktopLogger>
   readonly store: ReturnType<typeof getSharedDesktopStore>
   readonly windows: DesktopWindowRegistry
+  readonly windowBus: DesktopWindowBus
+  readonly authCoordinator: AuthModeCoordinator
   readonly authManager: BareAuthManager
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
