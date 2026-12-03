@@ -28,10 +28,13 @@ import {
   VerifyBareMagicAuth
 } from "./BareApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
+import { registerDesktopComposer } from "./bare/composerHost.ts"
 
 initSpinnerEpoch()
 installWindowRefocusGuard()
+registerDesktopComposer(OAComposer)
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { installWebIdeBridgeIfBrowser } from "./services/WebIdeBridge.ts"
 

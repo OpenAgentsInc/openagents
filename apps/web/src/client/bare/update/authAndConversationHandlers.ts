@@ -5,7 +5,10 @@ import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../../compone
 import {
   defaultImagePrompt,
   MAX_IMAGE_ATTACHMENTS,
-  sanitizeImageAttachments
+  sanitizeImageAttachments,
+  type ContextChipRecord,
+  type FileAttachmentRef,
+  type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
   deriveBareTitle,
@@ -64,6 +67,186 @@ import {
 import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
 import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
 import { defineBareUpdateHandlers } from "./types.ts"
+import { type BareMsg } from "../msg.ts"
+
+const formatRichAttachmentsAndChips = (
+  prompt: string,
+  fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined,
+  chips?: ReadonlyArray<ContextChipRecord> | undefined
+): string => {
+  const blocks: Array<string> = []
+  if (prompt.length > 0) blocks.push(prompt)
+  if (fileAttachments && fileAttachments.length > 0) {
+    for (const file of fileAttachments) {
+      const snippet = file.extractedText?.trim()
+      if (snippet && snippet.length > 0) {
+        blocks.push(`[Attached file: ${file.name}]\n${snippet}`)
+      } else {
+        blocks.push(`[Attached file: ${file.name} (${file.mimeType})]`)
+      }
+    }
+  }
+  if (chips && chips.length > 0) {
+    for (const chip of chips) {
+      const detail = chip.detail?.trim()
+      if (detail && detail.length > 0) {
+        blocks.push(`[Context: ${chip.label}]\n${detail}`)
+      } else if (chip.label.trim().length > 0) {
+        blocks.push(`[Context: ${chip.label.trim()}]`)
+      }
+    }
+  }
+  return blocks.join("\n\n").trim()
+}
+
+const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
+  $: Component.Update<BareModel, BareMsg, never, {}, {}, Extract<BareMsg, { readonly _tag: Tag }>>,
+  input: {
+    readonly rawPrompt: string
+    readonly rawAttachments: ReadonlyArray<ImageAttachment>
+    readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
+    readonly chips?: ReadonlyArray<ContextChipRecord> | undefined
+  }
+) => {
+  // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
+  if (
+    !isBareInteractiveAuth($.model.authState) ||
+    $.model.submitting ||
+    $.model.streaming ||
+    $.model.processingImages ||
+    $.model.loadingConversationId.length > 0
+  ) {
+    return $.model
+  }
+  const trimmed = formatRichAttachmentsAndChips(
+    input.rawPrompt.trim(),
+    input.fileAttachments,
+    input.chips
+  )
+  const stagedAttachments = sanitizeImageAttachments(input.rawAttachments)
+  if (trimmed.length === 0 && stagedAttachments.length === 0) {
+    return $.model
+  }
+  if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    const cmds =
+      isElectronLocalModelHost() && $.model.localModel === null
+        ? [fetchLocalModelStateCmd.make()]
+        : []
+    const tr = $.evolve({
+      draft: "",
+      modelPickerOpen: true
+    })
+    return cmds.length > 0 ? tr.run(...cmds) : tr
+  }
+  // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
+  // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
+  if ($.model.authState === "local_only" && !isCloudAuthBypassModel($.model.selectedModel)) {
+    return $.model
+  }
+  const workerPrompt =
+    trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
+  const titleSource =
+    trimmed.length > 0
+      ? trimmed
+      : stagedAttachments.length === 1
+        ? stagedAttachments[0]?.name || "Image"
+        : `${stagedAttachments.length} images`
+  const isFirstMessage = $.model.messages.length === 0
+  const conversationId =
+    $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
+  const turnId = generateBareUuid()
+  const now = Date.now()
+  const existingConv = $.model.conversations.find((c) => c.id === conversationId)
+  const nextConversations = upsertConversationChronological($.model.conversations, {
+    id: conversationId,
+    title:
+      existingConv && existingConv.title.trim().length > 0
+        ? existingConv.title
+        : deriveBareTitle(titleSource),
+    workspace: $.model.cwd || existingConv?.workspace || "",
+    sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+    updatedMs: now
+  })
+  const userSeq = $.model.nextSeq + 1
+  const assistantSeq = userSeq + 1
+  const nextMessages: ReadonlyArray<BareMessage> = [
+    ...$.model.messages,
+    {
+      id: `msg-${userSeq}`,
+      role: "user",
+      text: trimmed,
+      rawText: trimmed,
+      ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+      activity: [],
+      errorText: "",
+      startedAtMs: 0,
+      durationMs: null,
+      streaming: false,
+      fadeActive: false
+    },
+    {
+      id: `msg-${assistantSeq}`,
+      role: "assistant",
+      text: "",
+      rawText: "",
+      activity: [],
+      errorText: "",
+      startedAtMs: 0,
+      durationMs: null,
+      model: $.model.selectedModel,
+      streaming: true,
+      fadeActive: true
+    }
+  ]
+  scrollThreadToBottom(true)
+  queueMicrotask(() => {
+    scrollThreadToBottom(true)
+    focusBareInput(true)
+  })
+  const submitCmd = SubmitBarePrompt.make({
+    conversationId,
+    text: workerPrompt,
+    ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
+  })
+  const nextTransition = $.evolve({
+    conversationId,
+    conversations: nextConversations,
+    activeTurnId: turnId,
+    draft: "",
+    attachments: [],
+    processingImages: false,
+    attachmentError: null,
+    attachmentGen: $.model.attachmentGen + 1,
+    draggingImages: false,
+    submitting: true,
+    streaming: true,
+    nextSeq: assistantSeq,
+    lastDeliveryAt: -1,
+    idleTimerArmed: false,
+    idleFlushDueAt: 0,
+    flushGen: $.model.flushGen + 1,
+    messages: nextMessages,
+    backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId)
+  })
+  if ($.model.authState === "signed_in") {
+    return nextTransition.run(
+      submitCmd,
+      SaveBareUserMessage.make({
+        conversationId,
+        turnId,
+        text: trimmed,
+        ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+        cwd: $.model.cwd,
+        isFirstMessage,
+        model: $.model.selectedModel
+      })
+    )
+  }
+  return nextTransition.run(submitCmd)
+}
 
 export const authAndConversationHandlers = defineBareUpdateHandlers({
     LoginEmailChanged: ($, msg) =>
@@ -834,141 +1017,27 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         : $.evolve({ draggingImages: dragging })
     },
 
-    Submit: ($) => {
-      // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
-      if (
-        !isBareInteractiveAuth($.model.authState) ||
-        $.model.submitting ||
-        $.model.streaming ||
-        $.model.processingImages ||
-        $.model.loadingConversationId.length > 0
-      ) {
-        return $.model
-      }
-      const trimmed = $.model.draft.trim()
-      const stagedAttachments = sanitizeImageAttachments($.model.attachments)
-      if (trimmed.length === 0 && stagedAttachments.length === 0) {
-        return $.model
-      }
-      if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
-        if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur()
-        }
-        const cmds =
-          isElectronLocalModelHost() && $.model.localModel === null
-            ? [fetchLocalModelStateCmd.make()]
-            : []
-        const tr = $.evolve({
-          draft: "",
-          modelPickerOpen: true
+    Submit: ($) =>
+      submitBarePromptTransition($, {
+        rawPrompt: $.model.draft,
+        rawAttachments: $.model.attachments
+      }),
+
+    SubmittedRichComposer: ($, { prompt, attachments, fileAttachments, chips }) => {
+      if (attachments.length > 0 && isAnyPsionicModel($.model.selectedModel)) {
+        const tooltip = isPsionicErgoModel($.model.selectedModel)
+          ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+          : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+        return $.evolve({
+          attachmentError: tooltip
         })
-        return cmds.length > 0 ? tr.run(...cmds) : tr
       }
-      // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
-      // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
-      if ($.model.authState === "local_only" && !isCloudAuthBypassModel($.model.selectedModel)) {
-        return $.model
-      }
-      const workerPrompt =
-        trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
-      const titleSource =
-        trimmed.length > 0
-          ? trimmed
-          : stagedAttachments.length === 1
-            ? stagedAttachments[0]?.name || "Image"
-            : `${stagedAttachments.length} images`
-      const isFirstMessage = $.model.messages.length === 0
-      const conversationId =
-        $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
-      const turnId = generateBareUuid()
-      const now = Date.now()
-      const existingConv = $.model.conversations.find((c) => c.id === conversationId)
-      const nextConversations = upsertConversationChronological($.model.conversations, {
-        id: conversationId,
-        title:
-          existingConv && existingConv.title.trim().length > 0
-            ? existingConv.title
-            : deriveBareTitle(titleSource),
-        workspace: $.model.cwd || existingConv?.workspace || "",
-        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
-        updatedMs: now
+      return submitBarePromptTransition($, {
+        rawPrompt: prompt,
+        rawAttachments: attachments,
+        fileAttachments,
+        chips
       })
-      const userSeq = $.model.nextSeq + 1
-      const assistantSeq = userSeq + 1
-      const nextMessages: ReadonlyArray<BareMessage> = [
-        ...$.model.messages,
-        {
-          id: `msg-${userSeq}`,
-          role: "user",
-          text: trimmed,
-          rawText: trimmed,
-          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
-          activity: [],
-          errorText: "",
-          startedAtMs: 0,
-          durationMs: null,
-          streaming: false,
-          fadeActive: false
-        },
-        {
-          id: `msg-${assistantSeq}`,
-          role: "assistant",
-          text: "",
-          rawText: "",
-          activity: [],
-          errorText: "",
-          startedAtMs: 0,
-          durationMs: null,
-          model: $.model.selectedModel,
-          streaming: true,
-          fadeActive: true
-        }
-      ]
-      scrollThreadToBottom(true)
-      queueMicrotask(() => {
-        scrollThreadToBottom(true)
-        focusBareInput(true)
-      })
-      const submitCmd = SubmitBarePrompt.make({
-        conversationId,
-        text: workerPrompt,
-        ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
-      })
-      const nextTransition = $.evolve({
-        conversationId,
-        conversations: nextConversations,
-        activeTurnId: turnId,
-        draft: "",
-        attachments: [],
-        processingImages: false,
-        attachmentError: null,
-        attachmentGen: $.model.attachmentGen + 1,
-        draggingImages: false,
-        submitting: true,
-        streaming: true,
-        nextSeq: assistantSeq,
-        lastDeliveryAt: -1,
-        idleTimerArmed: false,
-        idleFlushDueAt: 0,
-        flushGen: $.model.flushGen + 1,
-        messages: nextMessages,
-        backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId)
-      })
-      if ($.model.authState === "signed_in") {
-        return nextTransition.run(
-          submitCmd,
-          SaveBareUserMessage.make({
-            conversationId,
-            turnId,
-            text: trimmed,
-            ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
-            cwd: $.model.cwd,
-            isFirstMessage,
-            model: $.model.selectedModel
-          })
-        )
-      }
-      return nextTransition.run(submitCmd)
     },
 
     SubmitAck: ($, msg) => {

@@ -1,6 +1,10 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
-import { ImageAttachment } from "@openagentsinc/shared/wire.ts"
+import {
+  ContextChipRecord,
+  FileAttachmentRef,
+  ImageAttachment
+} from "@openagentsinc/shared/wire.ts"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
   BareProjectItem,
@@ -128,6 +132,13 @@ export const BareMsg = UiSchema.TaggedEnum({
   DismissedAttachmentError: {},
   DraggingImagesChanged: { dragging: Schema.Boolean },
   Submit: {},
+  SubmittedRichComposer: {
+    prompt: Schema.String,
+    attachments: Schema.Array(ImageAttachment),
+    fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+    chips: Schema.optional(Schema.Array(ContextChipRecord)),
+    model: Schema.optional(Schema.String)
+  },
   SubmitAck: { accepted: Schema.Boolean, conversationId: Schema.optional(Schema.String) },
   Interrupt: {},
   WorkerEvent: { event: BareWorkerEvent, at: Schema.Number },

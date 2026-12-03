@@ -2472,33 +2472,35 @@ export const OAComposer = Html.component({
               )
           ),
 
-        renderComposerSubbar(h, {
-          environmentLabel: props.environmentLabel,
-          branchLabel: props.branchLabel,
-          envTestId: props.envTestId,
-          allowTargetHandoff: Boolean(props.allowTargetHandoff),
-          executionTarget: props.executionTarget,
-          desktopHostId: props.desktopHostId,
-          activeTargetLabel,
-          onlineDesktopHosts,
-          handoffMenuOpen: model.handoffMenuOpen,
-          permissionsOpen: model.permissionsOpen,
-          resolvedMode,
-          activeMode,
-          previewMode: model.previewMode,
-          dispatchMode,
-          onClickEnvironments: () => OAComposerMessage.ClickedEnvironments(),
-          onToggleHandoffMenu: () => OAComposerMessage.ToggledHandoffMenu(),
-          onPickHandoffTarget: (target, desktopHostId) =>
-            OAComposerMessage.PickedHandoffTarget({
-              target,
-              ...(desktopHostId !== undefined ? { desktopHostId } : {})
-            }),
-          onTogglePermissions: () => OAComposerMessage.ToggledPermissions(),
-          onSelectRuntimeMode: (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
-          onHoverRuntimeMode: (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
-          onSelectDispatchMode: (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
-        })
+        props.showContextStrip === false
+          ? null
+          : renderComposerSubbar(h, {
+              environmentLabel: props.environmentLabel,
+              branchLabel: props.branchLabel,
+              envTestId: props.envTestId,
+              allowTargetHandoff: Boolean(props.allowTargetHandoff),
+              executionTarget: props.executionTarget,
+              desktopHostId: props.desktopHostId,
+              activeTargetLabel,
+              onlineDesktopHosts,
+              handoffMenuOpen: model.handoffMenuOpen,
+              permissionsOpen: model.permissionsOpen,
+              resolvedMode,
+              activeMode,
+              previewMode: model.previewMode,
+              dispatchMode,
+              onClickEnvironments: () => OAComposerMessage.ClickedEnvironments(),
+              onToggleHandoffMenu: () => OAComposerMessage.ToggledHandoffMenu(),
+              onPickHandoffTarget: (target, desktopHostId) =>
+                OAComposerMessage.PickedHandoffTarget({
+                  target,
+                  ...(desktopHostId !== undefined ? { desktopHostId } : {})
+                }),
+              onTogglePermissions: () => OAComposerMessage.ToggledPermissions(),
+              onSelectRuntimeMode: (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
+              onHoverRuntimeMode: (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
+              onSelectDispatchMode: (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
+            })
       )
   }
 })

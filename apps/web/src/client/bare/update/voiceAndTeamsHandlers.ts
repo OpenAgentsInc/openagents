@@ -1,4 +1,5 @@
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
+import { dispatchComposerPrefill } from "@openagentsinc/ui/composer"
 import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
 import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
 import {
@@ -54,7 +55,10 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
     InsertedMentionText: ($, { text }) => {
       const current = $.model.draft
       const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => {
+        dispatchComposerPrefill(`${sep}${text}`, true)
+        focusBareInput(true)
+      })
       return $.evolve({ draft: `${current}${sep}${text}` })
     },
 

@@ -10,6 +10,7 @@
 @import "./components.css";
 @import "./sidebar.css";
 @import "./ai-elements.css";
+@import "./oa-composer.css";
 @import "./ide-workbench.css";
 @import "./app-shell.css";
 @import "./desktop-chrome.css";

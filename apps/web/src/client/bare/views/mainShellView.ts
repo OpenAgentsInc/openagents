@@ -10,9 +10,11 @@ import {
   WorkingRow
 } from "@openagentsinc/ui/ai"
 import { ComposerBar } from "@openagentsinc/ui/composer"
+import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
 import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
+import { getDesktopComposer } from "../composerHost.ts"
 import {
   DesktopIdeWorkbench,
   hasElectronIdeBridge
@@ -989,43 +991,14 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                     }
                     return null
                   })(),
-                  h.form
-                    .class("oa-bare-form")
-                    .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
-                      preventDefault: true
-                    })
-                    .children(
-                    ComposerBar(h, {
-                      draft: model.draft,
-                      placeholder: showLocalOnlyHomeWidget
-                        ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
-                          ? "Sign in or import a local model to chat"
-                          : "Download Inkling 2 Mini above to start chatting locally"
-                        : "Message OpenAgents",
-                      draggingImages: model.draggingImages,
-                      attachments: model.attachments,
-                      processingImages: model.processingImages,
-                      attachmentError: model.attachmentError,
-                      attachDisabled,
-                      attachTitle: activeModelIsLocal
-                        ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-                        : atAttachmentLimit
-                          ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
-                          : "Attach images (or paste / drag & drop)",
-                      attachAriaLabel: activeModelIsLocal
-                        ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-                        : "Attach image",
-                      isBusy,
-                      canSubmit,
-                      onDraftChanged: (value): BareMsg => BareMsg.DraftChanged({ value }),
-                      onSubmit: BareMsg.Submit() as BareMsg,
-                      onInterrupt: BareMsg.Interrupt() as BareMsg,
-                      onAddedImageFiles: (files): BareMsg | undefined =>
-                        files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined,
-                      onRemovedAttachment: (id): BareMsg => BareMsg.RemovedAttachment({ id }),
-                      onDismissedAttachmentError: BareMsg.DismissedAttachmentError() as BareMsg
-                    }),
-                    h.div
+                  (() => {
+                    const RichComposer = getDesktopComposer()
+                    const placeholderText = showLocalOnlyHomeWidget
+                      ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
+                        ? "Sign in or import a local model to chat"
+                        : "Download Inkling 2 Mini above to start chatting locally"
+                      : "Message OpenAgents"
+                    const contextStrip = h.div
                       .class("oa-bare-context-strip")
                       .attrs({ "data-testid": "bare-context-strip" })
                       .children(
@@ -1080,7 +1053,188 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                           }
                         })
                       )
-                  )
+
+                    if (RichComposer !== null) {
+                      const oaModels: Array<OAModelOption> = buildBareModelPickerOptions(model).map(
+                        (opt) => {
+                          const badge = opt.statusBadge ?? opt.costBadge
+                          return {
+                            id: opt.id,
+                            label: opt.name,
+                            provider: opt.providerName ?? opt.providerId ?? "OpenAgents",
+                            providerIcon: opt.local ? ("terminal" as const) : ("sparkles" as const),
+                            ...(badge !== undefined ? { badge } : {}),
+                            supportsEffort: !opt.local
+                          }
+                        }
+                      )
+                      const promptHistory = model.messages
+                        .filter((m) => m.role === "user" && m.text.trim().length > 0)
+                        .map((m) => ({
+                          id: m.id,
+                          prompt: m.text.trim(),
+                          chips: []
+                        }))
+                      const mentionThreads = model.conversations.slice(0, 24).map((c) => ({
+                        id: c.id,
+                        title: c.title || "Untitled conversation",
+                        kind: "thread" as const
+                      }))
+                      const oaVoiceState =
+                        model.voice.status === "error"
+                          ? ("error" as const)
+                          : model.voice.status === "connected"
+                            ? model.voice.activity === "speaking"
+                              ? ("speaking" as const)
+                              : model.voice.activity === "thinking"
+                                ? ("thinking" as const)
+                                : ("listening" as const)
+                            : ("off" as const)
+
+                      return h.div.class("oa-bare-form").children(
+                        model.attachmentError !== null
+                          ? h.div
+                              .key("bare-att-error")
+                              .class("oa-bare-att-error")
+                              .attrs({
+                                role: "alert",
+                                "data-testid": "bare-attachment-error"
+                              })
+                              .children(
+                                h.span(model.attachmentError),
+                                Button(h, {
+                                  color: "secondary",
+                                  variant: "ghost",
+                                  size: "2xs",
+                                  uniform: true,
+                                  attrs: { "aria-label": "Dismiss attachment error" },
+                                  onClick: BareMsg.DismissedAttachmentError(),
+                                  children: Icon(h, { name: "x", size: 12 })
+                                })
+                              )
+                          : null,
+                        RichComposer(h, {
+                          key: "desktop-oa-composer",
+                          props: {
+                            sessionId: model.conversationId || "desktop-draft",
+                            draftKey: model.conversationId || "desktop-draft",
+                            editorEngine: "prosemirror",
+                            models: oaModels,
+                            model: model.selectedModel,
+                            placeholder: placeholderText,
+                            controlSize: "sm",
+                            compactNotch: false,
+                            showContextStrip: false,
+                            running: model.streaming,
+                            submitting:
+                              model.submitting ||
+                              model.processingImages ||
+                              model.loadingConversationId.length > 0,
+                            autoFocus: true,
+                            ariaLabel: "Message",
+                            textareaTestId: "bare-input",
+                            sendAriaLabel: "Submit",
+                            stopAriaLabel: "Stop",
+                            sendTestId: "bare-submit",
+                            stopTestId: "bare-stop",
+                            testId: "bare-composer-bar",
+                            allowMultiModel: false,
+                            promptHistory,
+                            mentionThreads,
+                            voiceState: oaVoiceState,
+                            voiceDuplexActive: model.voice.status === "connected",
+                            voiceLevel: Math.max(model.voice.inputLevel, model.voice.outputLevel),
+                            voiceError: model.voice.error
+                          },
+                          onEmit: {
+                            Submitted: ({ prompt, attachments, fileAttachments, chips, model: selected }) =>
+                              BareMsg.SubmittedRichComposer({
+                                prompt,
+                                attachments: [...attachments],
+                                ...(fileAttachments !== undefined
+                                  ? { fileAttachments: [...fileAttachments] }
+                                  : {}),
+                                ...(chips !== undefined ? { chips: [...chips] } : {}),
+                                model: selected
+                              }),
+                            SubmittedMultiModel: ({ prompt, attachments, fileAttachments, chips }) =>
+                              BareMsg.SubmittedRichComposer({
+                                prompt,
+                                attachments: [...attachments],
+                                ...(fileAttachments !== undefined
+                                  ? { fileAttachments: [...fileAttachments] }
+                                  : {}),
+                                ...(chips !== undefined ? { chips: [...chips] } : {})
+                              }),
+                            RequestedTargetHandoff: () => undefined,
+                            ChangedDraft: ({ prompt }) => BareMsg.DraftChanged({ value: prompt }),
+                            Stopped: () => BareMsg.Interrupt(),
+                            ChangedModel: ({ model: nextModel }) =>
+                              BareMsg.SettingsSelectedModel({ model: nextModel }),
+                            ChangedEffort: () => undefined,
+                            ChangedRuntimeMode: () => undefined,
+                            ChangedDispatchMode: () => undefined,
+                            RequestedSendQueuedNow: () => undefined,
+                            RequestedRemoveQueued: () => undefined,
+                            SavedQueuedEdit: () => undefined,
+                            ExecutedSlashCommand: ({ command, args }) => {
+                              if (command === "model") return BareMsg.OpenedModelPicker()
+                              if (command === "clear") return BareMsg.StartedNewConversation()
+                              if (command === "plan" && args.trim().length > 0) {
+                                return BareMsg.SubmittedRichComposer({
+                                  prompt: `/plan ${args.trim()}`,
+                                  attachments: []
+                                })
+                              }
+                              return undefined
+                            },
+                            UpdatedStashEntries: () => undefined,
+                            RequestedOpenEnvironments: () => BareMsg.RequestedPickCwd(),
+                            RequestedIngestUrl: () => undefined,
+                            ToggledDictation: () => BareMsg.ToggledVoiceView(),
+                            ToggledLiveVoice: () => BareMsg.ToggledVoiceView(),
+                            StoppedVoice: () => BareMsg.ToggledVoiceView()
+                          }
+                        }),
+                        contextStrip
+                      )
+                    }
+
+                    return h.form
+                      .class("oa-bare-form")
+                      .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
+                        preventDefault: true
+                      })
+                      .children(
+                        ComposerBar(h, {
+                          draft: model.draft,
+                          placeholder: placeholderText,
+                          draggingImages: model.draggingImages,
+                          attachments: model.attachments,
+                          processingImages: model.processingImages,
+                          attachmentError: model.attachmentError,
+                          attachDisabled,
+                          attachTitle: activeModelIsLocal
+                            ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                            : atAttachmentLimit
+                              ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
+                              : "Attach images (or paste / drag & drop)",
+                          attachAriaLabel: activeModelIsLocal
+                            ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                            : "Attach image",
+                          isBusy,
+                          canSubmit,
+                          onDraftChanged: (value): BareMsg => BareMsg.DraftChanged({ value }),
+                          onSubmit: BareMsg.Submit() as BareMsg,
+                          onInterrupt: BareMsg.Interrupt() as BareMsg,
+                          onAddedImageFiles: (files): BareMsg | undefined =>
+                            files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined,
+                          onRemovedAttachment: (id): BareMsg => BareMsg.RemovedAttachment({ id }),
+                          onDismissedAttachmentError: BareMsg.DismissedAttachmentError() as BareMsg
+                        }),
+                        contextStrip
+                      )
+                  })()
                 )
               )
             ),

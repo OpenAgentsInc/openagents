@@ -63,6 +63,7 @@ export const focusBareInput = (force = true): void => {
       if (sel && sel.toString().length > 0) return
     }
     const el =
+      document.querySelector<HTMLElement>('.oa-composer-pm-editor[contenteditable="true"]') ??
       document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-code-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-email-input"]')
