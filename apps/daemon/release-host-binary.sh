@@ -10,6 +10,8 @@ URL=""
 OUT_DIR=""
 KEY_ID="openagents-desktop-2026-v1"
 KEY_HEX="${OA_UPDATE_SIGN_SEED_HEX:-}"
+MLDSA65_SEED_HEX="${OA_UPDATE_SIGN_MLDSA65_SEED_HEX:-}"
+USE_V2=0
 EPHEMERAL=0
 BUILD_NUM=""
 NOTES=""
@@ -20,17 +22,20 @@ usage() {
 Usage: release-host-binary.sh --version X.Y.Z --url HTTPS_URL --out-dir DIR [options]
 
 Builds (or packages --binary PATH) openagents-host into a reproducible tarball,
-signs the openagents.desktop.update.v1 manifest with Ed25519 via host.coax's
-native update.coax codec, and self-verifies both signature and SHA-256 checksum.
+signs the openagents.desktop.update.v1 or hybrid openagents.desktop.update.v2
+manifest (Ed25519 + ML-DSA-65) via host.coax's native update.coax codec, and
+self-verifies signature(s) and SHA-256 checksum.
 
 Options:
   --version X.Y.Z          SemVer version string (required)
   --url URL                Download URL embedded in signed manifest (required)
   --out-dir DIR            Output directory for tarball + manifest JSON (required)
   --binary PATH            Package an already-compiled binary instead of rebuilding
-  --key-id ID              Ed25519 trusted key ID (default: openagents-desktop-2026-v1)
+  --v2                     Dual-sign hybrid Ed25519 + ML-DSA-65 (openagents.desktop.update.v2)
+  --key-id ID              Trusted key ID (default: openagents-desktop-2026-v1)
   --key-hex HEX64          64-hex Ed25519 seed (or OA_UPDATE_SIGN_SEED_HEX)
-  --ephemeral-test-key     Generate an ephemeral Ed25519 keypair for local/CI drills
+  --mldsa65-seed-hex HEX64 64-hex ML-DSA-65 seed for --v2 (or OA_UPDATE_SIGN_MLDSA65_SEED_HEX)
+  --ephemeral-test-key     Generate ephemeral keypair(s) for local/CI drills
   --build N                Optional integer build number
   --notes TEXT             Optional release notes
 EOF
@@ -42,8 +47,10 @@ while [[ $# -gt 0 ]]; do
     --url) URL="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --binary) PREBUILT_BIN="$2"; shift 2 ;;
+    --v2) USE_V2=1; shift ;;
     --key-id) KEY_ID="$2"; shift 2 ;;
     --key-hex) KEY_HEX="$2"; shift 2 ;;
+    --mldsa65-seed-hex) MLDSA65_SEED_HEX="$2"; USE_V2=1; shift 2 ;;
     --ephemeral-test-key) EPHEMERAL=1; shift ;;
     --build) BUILD_NUM="$2"; shift 2 ;;
     --notes) NOTES="$2"; shift 2 ;;
@@ -93,11 +100,18 @@ sign_args=(
   --bundle-id "com.openagents.environment"
   --key-id "$KEY_ID"
 )
+if [[ "$USE_V2" == "1" ]]; then
+  sign_args+=(--v2)
+fi
 if [[ "$EPHEMERAL" == "1" ]]; then
   sign_args+=(--ephemeral-test-key)
 else
   [[ -n "$KEY_HEX" ]] || { echo "release-host-binary.sh: provide --key-hex, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
   sign_args+=(--key-hex "$KEY_HEX")
+  if [[ "$USE_V2" == "1" ]]; then
+    [[ -n "$MLDSA65_SEED_HEX" ]] || { echo "release-host-binary.sh: --v2 requires --mldsa65-seed-hex, OA_UPDATE_SIGN_MLDSA65_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
+    sign_args+=(--mldsa65-seed-hex "$MLDSA65_SEED_HEX")
+  fi
 fi
 [[ -n "$BUILD_NUM" ]] && sign_args+=(--build "$BUILD_NUM")
 [[ -n "$NOTES" ]] && sign_args+=(--notes "$NOTES")

@@ -155,6 +155,11 @@ up_allow_local :: () -> bool {
   return s == "1" || s == "true";
 }
 
+up_update_policy :: () -> int {
+  b: [16] u8; s := dc_trim(proc_getenv("OA_UPDATE_REQUIRE_HYBRID", b[..]));
+  return ifx (s == "1" || s == "true") then DC_POLICY_REQUIRE_HYBRID_V2 else DC_POLICY_READ_BOTH;
+}
+
 // ---- Secret Redaction (for fetch_logs, lastCrashSummary, and audit details) ----
 
 up_lower :: (c: u8) -> u8 { return ifx c >= 'A' && c <= 'Z' then c + 32 else c; }
@@ -450,32 +455,39 @@ up_ed25519_sign :: (seed: [] u8, msg: [] u8, sig_out: [] u8, pub_out: [] u8) -> 
 
 up_load_trusted_keys :: (keys: [] DcKey) -> int {
   n := 0;
-  // 1. Optional environment-configured signing key (org/fleet or test key)
-  kid_b: [64] u8; khex_b: [128] u8;
+  // 1. Optional environment-configured signing key (org/fleet or test key; supports hybrid ML-DSA-65)
+  kid_b: [64] u8; khex_b: [128] u8; kpqc_b: [4200] u8;
   kid := dc_trim(proc_getenv("OA_UPDATE_TRUSTED_KEY_ID", kid_b[..]));
   khex := dc_trim(proc_getenv("OA_UPDATE_TRUSTED_KEY_HEX", khex_b[..]));
+  kpqc := dc_trim(proc_getenv("OA_UPDATE_TRUSTED_MLDSA65_KEY", kpqc_b[..]));
   if kid.count > 0 && khex.count > 0 && n < keys.count {
-    dc_key(keys[n..<n + 1], kid, khex);
+    if kpqc.count > 0 { dc_key_hybrid_mldsa65(keys[n..<n + 1], kid, khex, kpqc); }
+    else { dc_key(keys[n..<n + 1], kid, khex); }
     if keys[n].ok { n += 1; }
   }
   // 2. Optional ~/.openagents/environment/trusted-keys.json
   eb: [1200] u8; root := ex_env_root(eb[..]);
   if root.count > 0 {
     tp: [1400] u8; tf := fs_join(root, "trusted-keys.json", tp[..]);
-    tb: [8192] u8; tn := fs_read(tf, tb[..]);
+    tb: [32768] u8; tn := fs_read(tf, tb[..]);
     if tn > 0 {
-      j: [1] Jv; nodes: [128] JvNode;
+      j: [1] Jv; nodes: [192] JvNode;
       if jv_parse(j[..], cast(string) tb[0..<tn], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
         arr := jv_get(j[0], 0, "keys");
         if arr >= 0 && jv_kind(j[0], arr) == JV_ARRAY {
           for i: 0..<jv_len(j[0], arr) {
             if n >= keys.count { break; }
             entry := jv_at(j[0], arr, i);
-            ib: [64] u8; kb: [128] u8;
+            ib: [64] u8; kb: [128] u8; pqb: [4200] u8;
             in_n := jv_str(j[0], jv_get(j[0], entry, "id"), ib[..]);
             kn_n := jv_str(j[0], jv_get(j[0], entry, "key"), kb[..]);
+            pq_n := jv_str(j[0], jv_get(j[0], entry, "mldsa65_key"), pqb[..]);
             if in_n > 0 && kn_n > 0 {
-              dc_key(keys[n..<n + 1], cast(string) ib[0..<in_n], cast(string) kb[0..<kn_n]);
+              if pq_n > 0 {
+                dc_key_hybrid_mldsa65(keys[n..<n + 1], cast(string) ib[0..<in_n], cast(string) kb[0..<kn_n], cast(string) pqb[0..<pq_n]);
+              } else {
+                dc_key(keys[n..<n + 1], cast(string) ib[0..<in_n], cast(string) kb[0..<kn_n]);
+              }
               if keys[n].ok { n += 1; }
             }
           }
@@ -574,7 +586,7 @@ up_verify_and_stage :: (envelope_inline: string, manifest_url: string, ver_out: 
 
   cur_b: [64] u8; cur_ver := up_daemon_version(cur_b[..]);
   m: [1] DcManifest;
-  vc := dc_update_verify_daemon(envelope, keys[0..<nkeys], cur_ver, 0, allow_local, m[..]);
+  vc := dc_update_verify_daemon_policy(envelope, keys[0..<nkeys], cur_ver, 0, allow_local, up_update_policy(), m[..]);
   if vc != DC_UPD_OK {
     _ = hs_set(err_out, dc_update_words(vc));
     return -1;
@@ -963,6 +975,10 @@ up_cmd_release_sign :: (args: [] Args) -> int {
   team := args_value(args, "--team-id", DC_UPDATE_TEAM);
   key_id := args_value(args, "--key-id", DC_UPDATE_KEY_ID);
   key_hex := args_value(args, "--key-hex", "");
+  pq_seed_arg := args_value(args, "--mldsa65-seed-hex", "");
+  pq_env_b: [128] u8;
+  pq_seed_env := dc_trim(proc_getenv("OA_UPDATE_SIGN_MLDSA65_SEED_HEX", pq_env_b[..]));
+  use_v2 := args_has(args, "--v2") || pq_seed_arg.count > 0 || pq_seed_env.count > 0;
   notes := args_value(args, "--notes", "");
   ephemeral := args_has(args, "--ephemeral-test-key");
   build_s := args_value(args, "--build", "");
@@ -970,7 +986,7 @@ up_cmd_release_sign :: (args: [] Args) -> int {
   build := ifx has_build then hs_atoi(build_s) else 0;
 
   if version.count == 0 || url.count == 0 || archive.count == 0 || out_path.count == 0 {
-    tool_errln("usage: openagents-host release-sign --version VER --url URL --archive FILE --out FEED.json [--key-id ID] [--key-hex SEED64 | --ephemeral-test-key] [--bundle-id ID] [--team-id ID] [--build N] [--notes TEXT]");
+    tool_errln("usage: openagents-host release-sign --version VER --url URL --archive FILE --out FEED.json [--v2] [--key-id ID] [--key-hex SEED64] [--mldsa65-seed-hex SEED64] [--ephemeral-test-key] [--bundle-id ID] [--team-id ID] [--build N] [--notes TEXT]");
     return 2;
   }
   size: [1] int; sha: [64] u8;
@@ -989,14 +1005,56 @@ up_cmd_release_sign :: (args: [] Args) -> int {
       return 2;
     }
   }
+
   payload: [DC_UPDATE_MAX] u8;
-  pn := dc_manifest_write(version, has_build, build, bundle, team, url, cast(string) sha[..], size[0], notes, payload[..]);
-  if pn <= 0 { tool_errln("release-sign: manifest write failed"); return 1; }
-  sig: [64] u8; pub: [32] u8;
-  if !up_ed25519_sign(seed[..], payload[0..<pn], sig[..], pub[..]) { tool_errln("release-sign: Ed25519 signing failed"); return 1; }
   env: [DC_UPDATE_MAX] u8;
-  en := dc_update_envelope_write(key_id, cast(string) payload[0..<pn], cast(string) sig[..], env[..]);
-  if en <= 0 || en + 1 > env.count { tool_errln("release-sign: envelope write failed"); return 1; }
+  en := 0;
+  pub: [32] u8;
+  pq_pk_b64: [2700] u8;
+  pq_pk_b64_n := 0;
+
+  if use_v2 {
+    pq_seed: [32] u8; defer { wipe(pq_seed[..]); }
+    if ephemeral {
+      if !dcos_random(pq_seed[..]) { tool_errln("release-sign: ML-DSA-65 entropy failed"); return 1; }
+    } else {
+      use_pq_hex := ifx pq_seed_arg.count > 0 then pq_seed_arg else pq_seed_env;
+      if !up_hex_decode_32(use_pq_hex, pq_seed[..]) {
+        tool_errln("release-sign: --v2 needs 64-hex ML-DSA-65 seed via --mldsa65-seed-hex, OA_UPDATE_SIGN_MLDSA65_SEED_HEX, or --ephemeral-test-key");
+        return 2;
+      }
+    }
+    pn := dc_manifest_write_v2(version, has_build, build, bundle, team, url, cast(string) sha[..], size[0], notes, payload[..]);
+    if pn <= 0 { tool_errln("release-sign: v2 manifest write failed"); return 1; }
+    canon: [DC_UPDATE_MAX + 512] u8;
+    cn := dc_update_v2_canonical_msg(DC_UPDATE_ALG_HYBRID_V2, key_id, payload[0..<pn], canon[..]);
+    if cn <= 0 { tool_errln("release-sign: canonical v2 message overflow"); return 1; }
+    sig: [64] u8;
+    if !up_ed25519_sign(seed[..], canon[0..<cn], sig[..], pub[..]) { tool_errln("release-sign: Ed25519 signing failed"); return 1; }
+
+    ws: [1] MlDsaWork;
+    pq_pk: [MLDSA65_PK_BYTES] u8;
+    pq_sk: [MLDSA65_SK_BYTES] u8;
+    defer { wipe(pq_sk[..]); mldsa_work_wipe(ws[..]); }
+    if !mldsa65_keygen(ws[..], pq_seed[..], pq_pk[..], pq_sk[..]) { tool_errln("release-sign: ML-DSA-65 keygen failed"); return 1; }
+    ctx_b: [28] u8;
+    for i: 0..<DC_UPDATE_MLDSA_CTX.count { ctx_b[i] = DC_UPDATE_MLDSA_CTX[i]; }
+    pq_sig: [MLDSA65_SIG_BYTES] u8;
+    if !mldsa65_sign_det(ws[..], pq_sk[..], canon[0..<cn], ctx_b[..], pq_sig[..]) { tool_errln("release-sign: ML-DSA-65 signing failed"); return 1; }
+
+    en = dc_update_envelope_v2_write(key_id, cast(string) payload[0..<pn], cast(string) sig[..], cast(string) pq_sig[..], env[..]);
+    if en <= 0 || en + 1 > env.count { tool_errln("release-sign: v2 envelope write failed"); return 1; }
+    pq_pk_b64_n = b64_encode(cast(string) pq_pk[..], pq_pk_b64[..]);
+    if pq_pk_b64_n <= 0 { tool_errln("release-sign: ML-DSA-65 public key base64 failed"); return 1; }
+  } else {
+    pn := dc_manifest_write(version, has_build, build, bundle, team, url, cast(string) sha[..], size[0], notes, payload[..]);
+    if pn <= 0 { tool_errln("release-sign: manifest write failed"); return 1; }
+    sig: [64] u8;
+    if !up_ed25519_sign(seed[..], payload[0..<pn], sig[..], pub[..]) { tool_errln("release-sign: Ed25519 signing failed"); return 1; }
+    en = dc_update_envelope_write(key_id, cast(string) payload[0..<pn], cast(string) sig[..], env[..]);
+    if en <= 0 || en + 1 > env.count { tool_errln("release-sign: envelope write failed"); return 1; }
+  }
+
   env[en] = '\n'; en += 1;
   odir := fs_dir(out_path);
   if odir.count > 0 { _ = fs_mkdir_all(odir); }
@@ -1004,22 +1062,33 @@ up_cmd_release_sign :: (args: [] Args) -> int {
 
   pub_hex: [64] u8; _ = up_hex_encode(pub[..], pub_hex[..]);
   // Self-verify through update.coax before returning!
-  keys: [1] DcKey; dc_key(keys[..], key_id, cast(string) pub_hex[..]);
+  keys: [1] DcKey;
   m: [1] DcManifest;
-  vc := dc_update_verify_target(cast(string) env[0..<en], keys[..], bundle, team, "0.0.0", 0, true, m[..]);
+  vc := DC_UPD_ENVELOPE;
+  if use_v2 {
+    ws_v: [1] MlDsaWork;
+    dc_key_hybrid_mldsa65(keys[..], key_id, cast(string) pub_hex[..], cast(string) pq_pk_b64[0..<pq_pk_b64_n]);
+    vc = dc_update_verify_policy(cast(string) env[0..<en], keys[..], bundle, team, "0.0.0", 0, true, DC_POLICY_REQUIRE_HYBRID_V2, ws_v[..], m[..]);
+  } else {
+    dc_key(keys[..], key_id, cast(string) pub_hex[..]);
+    vc = dc_update_verify_target(cast(string) env[0..<en], keys[..], bundle, team, "0.0.0", 0, true, m[..]);
+  }
   if vc != DC_UPD_OK || dc_update_archive(archive, m[..]) != DC_UPD_OK {
     _ = fs_remove(out_path);
     tool_errln("release-sign: self-verification failed");
     return 1;
   }
 
-  out_j: [2048] u8; o: [1] Jo; jo_start(o[..], out_j[..]);
+  out_j: [6144] u8; o: [1] Jo; jo_start(o[..], out_j[..]);
   jo_obj(o[..]);
   jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "schema"); jo_str(o[..], ifx use_v2 then DC_UPDATE_SCHEMA_V2 else DC_UPDATE_SCHEMA);
+  if use_v2 { jo_key(o[..], "alg"); jo_str(o[..], DC_UPDATE_ALG_HYBRID_V2); }
   jo_key(o[..], "version"); jo_str(o[..], version);
   jo_key(o[..], "bundleId"); jo_str(o[..], bundle);
   jo_key(o[..], "keyId"); jo_str(o[..], key_id);
   jo_key(o[..], "publicKeyHex"); jo_str(o[..], cast(string) pub_hex[..]);
+  if use_v2 { jo_key(o[..], "mldsa65PublicKeyB64"); jo_str(o[..], cast(string) pq_pk_b64[0..<pq_pk_b64_n]); }
   jo_key(o[..], "sha256"); jo_str(o[..], cast(string) sha[..]);
   jo_key(o[..], "size"); jo_int(o[..], size[0]);
   jo_key(o[..], "manifestPath"); jo_str(o[..], out_path);
@@ -1034,15 +1103,23 @@ up_cmd_release_verify :: (args: [] Args) -> int {
   cur := args_value(args, "--current", "0.0.0");
   kid := args_value(args, "--key-id", "");
   khex := args_value(args, "--key-hex", "");
+  kpqc := args_value(args, "--mldsa65-key", "");
+  req_hybrid := args_has(args, "--require-hybrid");
   allow_local := args_has(args, "--allow-local") || up_allow_local();
-  if mpath.count == 0 { tool_errln("usage: openagents-host release-verify --manifest FILE [--archive FILE] [--current VER] [--key-id ID --key-hex HEX] [--allow-local]"); return 2; }
+  if mpath.count == 0 { tool_errln("usage: openagents-host release-verify --manifest FILE [--archive FILE] [--current VER] [--key-id ID --key-hex HEX [--mldsa65-key B64_OR_HEX]] [--require-hybrid] [--allow-local]"); return 2; }
   eb: [DC_UPDATE_MAX] u8; en := fs_read(mpath, eb[..]);
   if en < 1 { tool_errln("release-verify: cannot read manifest"); return 1; }
   keys: [UP_KEY_MAX] DcKey; nkeys := 0;
-  if kid.count > 0 && khex.count > 0 { dc_key(keys[0..<1], kid, khex); if keys[0].ok { nkeys = 1; } }
-  else { nkeys = up_load_trusted_keys(keys[..]); }
+  if kid.count > 0 && khex.count > 0 {
+    if kpqc.count > 0 { dc_key_hybrid_mldsa65(keys[0..<1], kid, khex, kpqc); }
+    else { dc_key(keys[0..<1], kid, khex); }
+    if keys[0].ok { nkeys = 1; }
+  } else {
+    nkeys = up_load_trusted_keys(keys[..]);
+  }
+  policy := ifx req_hybrid then DC_POLICY_REQUIRE_HYBRID_V2 else up_update_policy();
   m: [1] DcManifest;
-  vc := dc_update_verify_daemon(cast(string) eb[0..<en], keys[0..<nkeys], cur, 0, allow_local, m[..]);
+  vc := dc_update_verify_daemon_policy(cast(string) eb[0..<en], keys[0..<nkeys], cur, 0, allow_local, policy, m[..]);
   if vc != DC_UPD_OK {
     tool_err("release-verify: rejected: "); tool_errln(dc_update_words(vc));
     return 1;

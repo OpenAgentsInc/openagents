@@ -14,10 +14,14 @@
 //   coax/bin/coax test runtime/agent/desktop/update.coax --library
 #load "os.coax";
 #load "@coax/crypto/ed25519.coax";
+#load "@coax/crypto/ml_dsa.coax";
 #load "@coax/crypto/sha256.coax";
 #load "@coax/text/base64.coax";
 
 DC_UPDATE_SCHEMA :: "openagents.desktop.update.v1";
+DC_UPDATE_SCHEMA_V2 :: "openagents.desktop.update.v2";
+DC_UPDATE_ALG_HYBRID_V2 :: "hybrid-ed25519-mldsa65";
+DC_UPDATE_MLDSA_CTX :: "openagents.desktop.update.v2";
 DC_UPDATE_BUNDLE :: "com.openagents.desktop";   // UpdateVerifier.pinnedBundleID
 DC_UPDATE_DAEMON_BUNDLE :: "com.openagents.environment"; // Headless fleet daemon prebuilt binary bundle
 DC_UPDATE_TEAM :: "HQWSG26L43";                 // UpdateVerifier.pinnedTeamID
@@ -26,6 +30,12 @@ DC_UPDATE_KEY :: "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f
 DC_UPDATE_URL :: "https://github.com/OpenAgentsInc/openagents/releases/latest/download/openagents-desktop-update.json";
 DC_UPDATE_MAX :: 65536;
 DC_UPDATE_HEALTH_DEFAULT_MS :: 60000;
+
+// 3-Stage zero-downtime PQC rollout policy (OpenAgentsInc/coax#2):
+//   Stage 1/2 (DC_POLICY_READ_BOTH): accept v1 (classical keys) and v2 (hybrid Ed25519 + ML-DSA-65 keys)
+//   Stage 3   (DC_POLICY_REQUIRE_HYBRID_V2): reject classical-only v1 envelopes with DC_UPD_DOWNGRADE
+DC_POLICY_READ_BOTH :: 0;
+DC_POLICY_REQUIRE_HYBRID_V2 :: 1;
 
 DC_HEALTH_NONE :: 0;
 DC_HEALTH_WAIT :: 1;
@@ -36,9 +46,17 @@ DC_HEALTH_ROLLBACK :: 3;
 DC_UPD_OK :: 0; DC_UPD_ENVELOPE :: 1; DC_UPD_UNTRUSTED_KEY :: 2; DC_UPD_BAD_KEY :: 3; DC_UPD_BASE64 :: 4;
 DC_UPD_SIGNATURE :: 5; DC_UPD_MANIFEST :: 6; DC_UPD_SCHEMA :: 7; DC_UPD_BUNDLE :: 8; DC_UPD_TEAM :: 9;
 DC_UPD_NOT_NEWER :: 10; DC_UPD_URL :: 11; DC_UPD_SIZE :: 12; DC_UPD_SHA :: 13; DC_UPD_UNREADABLE :: 14;
+DC_UPD_DOWNGRADE :: 15; DC_UPD_ALG :: 16;
 
-// A trusted key: its id and its 32 raw bytes.
-DcKey :: struct { id: [64] u8; id_n: int; raw: [32] u8; ok: bool; }
+// Algorithm-agile trusted signing key: supports classical Ed25519 (32 B) and
+// hybrid Ed25519 (32 B) + post-quantum public key up to 4,096 B (ML-DSA-65 = 1,952 B).
+DcKey :: struct {
+  id: [64] u8; id_n: int;
+  raw: [32] u8;
+  pq: [4096] u8; pq_n: int;
+  has_pq: bool;
+  ok: bool;
+}
 DcManifest :: struct {
   version: [64] u8; version_n: int;
   build: int; has_build: bool;
@@ -66,21 +84,48 @@ dc_trim :: (s: string) -> string {
   while t.count > 0 && dc_space(t[t.count - 1]) { t = t[0..<t.count - 1]; }
   return t;
 }
-// Key material as the app reads it (UpdateVerifier.decodeKeyMaterial): 64 hex digits, or base64
-// of 32 bytes. False when it is neither.
-dc_key_material :: (text: string, out: [] u8) -> bool {
+// Variable-length key material decoder: exact hex (2 * expected_len chars) or
+// base64 of expected_len bytes (no fixed 32-byte limit).
+dc_key_material_var :: (text: string, expected_len: int, out: [] u8) -> bool {
+  if expected_len <= 0 || expected_len > 4096 || out.count < expected_len { return false; }
   t := dc_trim(text);
-  if t.count == 64 {
+  if t.count == 2 * expected_len {
     good := true;
-    for i: 0..<32 { a := dc_hexval(t[2 * i]); b := dc_hexval(t[2 * i + 1]); if a < 0 || b < 0 { good = false; break; } out[i] = cast(u8) (a * 16 + b); }
+    for i: 0..<expected_len {
+      a := dc_hexval(t[2 * i]); b := dc_hexval(t[2 * i + 1]);
+      if a < 0 || b < 0 { good = false; break; }
+      out[i] = cast(u8) (a * 16 + b);
+    }
     if good { return true; }
   }
-  b: [64] u8; n := b64_decode(t, b[..]);
-  if n != 32 { return false; }
-  for i: 0..<32 { out[i] = b[i]; }
+  b: [4200] u8;
+  n := b64_decode(t, b[..]);
+  if n != expected_len { return false; }
+  for i: 0..<expected_len { out[i] = b[i]; }
   return true;
 }
-dc_key :: (k: [] DcKey, id: string, material: string) { k[0].id_n = dc_copy(k[0].id[..], id); k[0].ok = dc_key_material(material, k[0].raw[..]); }
+
+dc_key_material :: (text: string, out: [] u8) -> bool {
+  return dc_key_material_var(text, 32, out);
+}
+
+dc_key :: (k: [] DcKey, id: string, material: string) {
+  k[0] = DcKey.{};
+  k[0].id_n = dc_copy(k[0].id[..], id);
+  k[0].ok = dc_key_material(material, k[0].raw[..]);
+}
+
+dc_key_hybrid_mldsa65 :: (k: [] DcKey, id: string, ed_material: string, mldsa65_material: string) {
+  k[0] = DcKey.{};
+  k[0].id_n = dc_copy(k[0].id[..], id);
+  ed_ok := dc_key_material_var(ed_material, 32, k[0].raw[..]);
+  pq_ok := dc_key_material_var(mldsa65_material, MLDSA65_PK_BYTES, k[0].pq[..]);
+  if ed_ok && pq_ok {
+    k[0].pq_n = MLDSA65_PK_BYTES;
+    k[0].has_pq = true;
+    k[0].ok = true;
+  }
+}
 // The keys a release build trusts (UpdateVerifier.defaultTrustedKeys).
 dc_update_default_keys :: (keys: [] DcKey) -> int { dc_key(keys[0..<1], DC_UPDATE_KEY_ID, DC_UPDATE_KEY); return 1; }
 
@@ -145,33 +190,89 @@ dc_member_str :: (j: Jv, key: string, out: [] u8) -> int {   // a string member'
   n := jv_str(j, at, out);
   return ifx n >= 0 && n <= out.count then n else -1;
 }
+// Canonical domain-separated signing payload for openagents.desktop.update.v2:
+//   "openagents.desktop.update.v2\n" || alg || "\n" || key_id || "\n" || raw_payload_bytes
+dc_update_v2_canonical_msg :: (alg: string, key_id: string, payload_bytes: [] u8, out: [] u8) -> int {
+  need := DC_UPDATE_SCHEMA_V2.count + 1 + alg.count + 1 + key_id.count + 1 + payload_bytes.count;
+  if out.count < need { return -1; }
+  at := dc_copy(out, DC_UPDATE_SCHEMA_V2);
+  out[at] = '\n'; at += 1;
+  at = dc_cat(out, at, alg);
+  out[at] = '\n'; at += 1;
+  at = dc_cat(out, at, key_id);
+  out[at] = '\n'; at += 1;
+  for i: 0..<payload_bytes.count { out[at + i] = payload_bytes[i]; }
+  return at + payload_bytes.count;
+}
+
 // Verifies an envelope and reads its manifest into m (UpdateVerifier.verifyAndDecode). DC_UPD_OK, or what failed.
 dc_update_verify :: (envelope: string, keys: [] DcKey, current: string, current_build: int, allow_file: bool, m: [] DcManifest) -> int {
   return dc_update_verify_target(envelope, keys, DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_file, m);
 }
-// Verifies an envelope targeting a specific bundle_id and team_id (empty expected_team skips team check).
+// Verifies an envelope targeting a specific bundle_id and team_id under Stage 1/2 policy (Read Both).
 dc_update_verify_target :: (envelope: string, keys: [] DcKey, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
+  ws: [1] MlDsaWork;
+  return dc_update_verify_policy(envelope, keys, expected_bundle, expected_team, current, current_build, allow_local, DC_POLICY_READ_BOTH, ws[..], m);
+}
+// Verifies an envelope under an explicit PQC rollout policy (DC_POLICY_READ_BOTH or DC_POLICY_REQUIRE_HYBRID_V2).
+dc_update_verify_policy :: (envelope: string, keys: [] DcKey, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, policy: int, ws: [] MlDsaWork, m: [] DcManifest) -> int {
   m[0] = DcManifest.{};
-  j: [1] Jv; nodes: [64] JvNode;
+  j: [1] Jv; nodes: [96] JvNode;
   if !jv_parse(j[..], envelope, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_ENVELOPE; } // mutant: equivalent (failed jv_parse leaves kind 0 != JV_OBJECT, and non-object roots fail dc_member_str with DC_UPD_ENVELOPE)
+  is_v2 := false;
   sb: [128] u8; sch := jv_get(j[0], 0, "schema");
   if jv_kind(j[0], sch) != 0 && jv_kind(j[0], sch) != JV_NULL {
     if jv_kind(j[0], sch) != JV_STRING { return DC_UPD_ENVELOPE; }
     k := jv_str(j[0], sch, sb[..]);
-    if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; } // mutant: equivalent (DC_UPDATE_SCHEMA is non-empty so k == 0 fails the string check anyway)
+    sch_str := ifx k >= 0 then cast(string) sb[0..<k] else "";
+    if sch_str == DC_UPDATE_SCHEMA_V2 { is_v2 = true; }
+    else if sch_str != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; }
   }
+  if !is_v2 && policy == DC_POLICY_REQUIRE_HYBRID_V2 { return DC_UPD_DOWNGRADE; }
+
   kb: [128] u8; kn := dc_member_str(j[0], "key", kb[..]);
   pb: [DC_UPDATE_MAX] u8; pn := dc_member_str(j[0], "payload", pb[..]);
   gb: [256] u8; gn := dc_member_str(j[0], "signature", gb[..]);
   if kn < 0 || pn < 0 || gn < 0 { return DC_UPD_ENVELOPE; }
+  key_id := cast(string) kb[0..<kn];
   key := -1;
-  for i: 0..<keys.count { if cast(string) keys[i].id[0..<keys[i].id_n] == cast(string) kb[0..<kn] { key = i; break; } }
+  for i: 0..<keys.count { if cast(string) keys[i].id[0..<keys[i].id_n] == key_id { key = i; break; } }
   if key < 0 { return DC_UPD_UNTRUSTED_KEY; }
   if !keys[key].ok || !ed25519_public_key_ok(keys[key].raw[..]) { return DC_UPD_BAD_KEY; }
+
   payload: [DC_UPDATE_MAX] u8; n := b64_decode(cast(string) pb[0..<pn], payload[..]);
   if n < 0 { return DC_UPD_BASE64; }
   sig: [96] u8; sn := b64_decode(cast(string) gb[0..<gn], sig[..]);
   if sn != 64 { return DC_UPD_BASE64; }
+
+  if is_v2 {
+    ab: [128] u8; an := dc_member_str(j[0], "alg", ab[..]);
+    pq_b64: [4608] u8; pq_b64_n := dc_member_str(j[0], "signature_mldsa65", pq_b64[..]);
+    if an < 0 || pq_b64_n < 0 { return DC_UPD_ENVELOPE; }
+    alg_str := cast(string) ab[0..<an];
+    if alg_str != DC_UPDATE_ALG_HYBRID_V2 { return DC_UPD_ALG; }
+    if !keys[key].has_pq || keys[key].pq_n != MLDSA65_PK_BYTES || ws.count < 1 { return DC_UPD_BAD_KEY; }
+
+    sig_pq: [3400] u8; pq_sn := b64_decode(cast(string) pq_b64[0..<pq_b64_n], sig_pq[..]);
+    if pq_sn != MLDSA65_SIG_BYTES { return DC_UPD_BASE64; }
+
+    canon: [DC_UPDATE_MAX + 512] u8;
+    cn := dc_update_v2_canonical_msg(alg_str, key_id, payload[0..<n], canon[..]);
+    if cn < 0 { return DC_UPD_ENVELOPE; }
+
+    // BOTH classical Ed25519 AND post-quantum ML-DSA-65 signatures MUST hold before parsing manifest JSON.
+    if !ed25519_verify(sig[0..<64], canon[0..<cn], keys[key].raw[..]) { return DC_UPD_SIGNATURE; }
+    ctx_bytes: [28] u8;
+    for ci: 0..<DC_UPDATE_MLDSA_CTX.count { ctx_bytes[ci] = DC_UPDATE_MLDSA_CTX[ci]; }
+    if !mldsa65_verify(ws, keys[key].pq[0..<MLDSA65_PK_BYTES], canon[0..<cn], ctx_bytes[..], sig_pq[0..<MLDSA65_SIG_BYTES]) {
+      return DC_UPD_SIGNATURE;
+    }
+    return dc_manifest_read_schema(cast(string) payload[0..<n], DC_UPDATE_SCHEMA_V2, expected_bundle, expected_team, current, current_build, allow_local, m);
+  }
+
+  // A hybrid-pinned key ID MUST NOT accept a downgraded v1 Ed25519-only envelope.
+  if keys[key].has_pq { return DC_UPD_DOWNGRADE; }
+
   // the signature, over the payload's raw bytes, before anything reads them
   if !ed25519_verify(sig[0..<64], payload[0..<n], keys[key].raw[..]) { return DC_UPD_SIGNATURE; }
   return dc_manifest_read_target(cast(string) payload[0..<n], expected_bundle, expected_team, current, current_build, allow_local, m);
@@ -180,11 +281,18 @@ dc_update_verify_target :: (envelope: string, keys: [] DcKey, expected_bundle: s
 dc_update_verify_daemon :: (envelope: string, keys: [] DcKey, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
   return dc_update_verify_target(envelope, keys, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_local, m);
 }
+dc_update_verify_daemon_policy :: (envelope: string, keys: [] DcKey, current: string, current_build: int, allow_local: bool, policy: int, m: [] DcManifest) -> int {
+  ws: [1] MlDsaWork;
+  return dc_update_verify_policy(envelope, keys, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_local, policy, ws[..], m);
+}
 // The manifest's checks, in the app's order, once its signature holds.
 dc_manifest_read :: (text: string, current: string, current_build: int, allow_file: bool, m: [] DcManifest) -> int {
   return dc_manifest_read_target(text, DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_file, m);
 }
 dc_manifest_read_target :: (text: string, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
+  return dc_manifest_read_schema(text, DC_UPDATE_SCHEMA, expected_bundle, expected_team, current, current_build, allow_local, m);
+}
+dc_manifest_read_schema :: (text: string, expected_schema: string, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
   j: [1] Jv; nodes: [64] JvNode;
   if !jv_parse(j[..], text, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_MANIFEST; } // mutant: equivalent (failed jv_parse leaves kind 0 != JV_OBJECT, and non-object roots fail dc_member_str with DC_UPD_MANIFEST)
   d := j[0];
@@ -192,7 +300,7 @@ dc_manifest_read_target :: (text: string, expected_bundle: string, expected_team
   if jv_kind(d, sch) != 0 && jv_kind(d, sch) != JV_NULL {
     sb: [128] u8; if jv_kind(d, sch) != JV_STRING { return DC_UPD_MANIFEST; }
     k := jv_str(d, sch, sb[..]);
-    if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; } // mutant: equivalent (DC_UPDATE_SCHEMA is non-empty so k == 0 fails the string check anyway)
+    if k < 0 || cast(string) sb[0..<k] != expected_schema { return DC_UPD_SCHEMA; } // mutant: equivalent (expected_schema is non-empty so k == 0 fails the string check anyway)
   }
   m[0].version_n = dc_member_str(d, "version", m[0].version[..]);
   m[0].bundle_n = dc_member_str(d, "bundle_id", m[0].bundle[..]);
@@ -270,6 +378,8 @@ dc_update_words :: (code: int) -> string {
   if code == DC_UPD_SIZE { return "Invalid update manifest: size must be positive"; }
   if code == DC_UPD_SHA { return "Invalid update manifest: sha256 must be 64 hex chars"; }
   if code == DC_UPD_UNREADABLE { return "The downloaded archive could not be read"; }
+  if code == DC_UPD_DOWNGRADE { return "Refused classical-only update manifest (hybrid PQC required)"; }
+  if code == DC_UPD_ALG { return "Unsupported update signature algorithm"; }
   return "Invalid update manifest";
 }
 
@@ -312,13 +422,13 @@ dc_update_file_sha :: (path: string, size_out: [] int, hex_out: [] u8) -> bool {
   return true;
 }
 // Encodes the manifest payload JSON with keys sorted. Returns bytes written, or -1 on overflow.
-dc_manifest_write :: (version: string, has_build: bool, build: int, bundle: string, team: string, url: string, sha256: string, size: int, notes: string, out: [] u8) -> int {
+dc_manifest_write_schema :: (schema_id: string, version: string, has_build: bool, build: int, bundle: string, team: string, url: string, sha256: string, size: int, notes: string, out: [] u8) -> int {
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
   if has_build { jo_key(o[..], "build"); jo_int(o[..], build); }
   jo_key(o[..], "bundle_id"); jo_str(o[..], bundle);
   if notes.count > 0 { jo_key(o[..], "notes"); jo_str(o[..], notes); }
-  jo_key(o[..], "schema"); jo_str(o[..], DC_UPDATE_SCHEMA);
+  jo_key(o[..], "schema"); jo_str(o[..], schema_id);
   jo_key(o[..], "sha256"); jo_str(o[..], sha256);
   jo_key(o[..], "size"); jo_int(o[..], size);
   jo_key(o[..], "team_id"); jo_str(o[..], team);
@@ -327,6 +437,15 @@ dc_manifest_write :: (version: string, has_build: bool, build: int, bundle: stri
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
 }
+
+dc_manifest_write :: (version: string, has_build: bool, build: int, bundle: string, team: string, url: string, sha256: string, size: int, notes: string, out: [] u8) -> int {
+  return dc_manifest_write_schema(DC_UPDATE_SCHEMA, version, has_build, build, bundle, team, url, sha256, size, notes, out);
+}
+
+dc_manifest_write_v2 :: (version: string, has_build: bool, build: int, bundle: string, team: string, url: string, sha256: string, size: int, notes: string, out: [] u8) -> int {
+  return dc_manifest_write_schema(DC_UPDATE_SCHEMA_V2, version, has_build, build, bundle, team, url, sha256, size, notes, out);
+}
+
 // Encodes the signed envelope JSON for raw payload bytes and a 64-byte Ed25519 signature.
 dc_update_envelope_write :: (key_id: string, payload_bytes: string, sig_bytes: string, out: [] u8) -> int {
   if sig_bytes.count != 64 { return -1; }
@@ -340,6 +459,27 @@ dc_update_envelope_write :: (key_id: string, payload_bytes: string, sig_bytes: s
   jo_key(o[..], "payload"); jo_str(o[..], cast(string) pb64[0..<pn]);
   jo_key(o[..], "schema"); jo_str(o[..], DC_UPDATE_SCHEMA);
   jo_key(o[..], "signature"); jo_str(o[..], cast(string) sb64[0..<sn]);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Encodes the v2 hybrid Ed25519 (64 B) + ML-DSA-65 (3,309 B) signed envelope JSON.
+dc_update_envelope_v2_write :: (key_id: string, payload_bytes: string, ed_sig64: string, mldsa65_sig3309: string, out: [] u8) -> int {
+  if ed_sig64.count != 64 || mldsa65_sig3309.count != MLDSA65_SIG_BYTES { return -1; }
+  pb64: [DC_UPDATE_MAX] u8; pn := b64_encode(payload_bytes, pb64[..]);
+  if pn < 0 { return -1; }
+  eb64: [128] u8; en := b64_encode(ed_sig64, eb64[..]);
+  if en < 0 { return -1; }
+  pqb64: [4608] u8; pqn := b64_encode(mldsa65_sig3309, pqb64[..]);
+  if pqn < 0 { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "alg"); jo_str(o[..], DC_UPDATE_ALG_HYBRID_V2);
+  jo_key(o[..], "key"); jo_str(o[..], key_id);
+  jo_key(o[..], "payload"); jo_str(o[..], cast(string) pb64[0..<pn]);
+  jo_key(o[..], "schema"); jo_str(o[..], DC_UPDATE_SCHEMA_V2);
+  jo_key(o[..], "signature"); jo_str(o[..], cast(string) eb64[0..<en]);
+  jo_key(o[..], "signature_mldsa65"); jo_str(o[..], cast(string) pqb64[0..<pqn]);
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
 }
@@ -562,4 +702,111 @@ DC_UPDATE_TEST_ENVELOPE :: "{\"schema\":\"openagents.desktop.update.v1\",\"key\"
   // Default 60s timeout when timeout_ms <= 0
   #assert dc_update_health_verdict(true, 1000, 1000 + DC_UPDATE_HEALTH_DEFAULT_MS - 1, 0, false, false) == DC_HEALTH_WAIT;
   #assert dc_update_health_verdict(true, 1000, 1000 + DC_UPDATE_HEALTH_DEFAULT_MS, 0, false, false) == DC_HEALTH_ROLLBACK;
+}
+
+// Pinned hybrid PQC v2 fixture (protocols/proto/coder/desktop-update-v2.json), signed with OpenSSL 4.1.0.
+DC_UPDATE_TEST_V2_KEY_ID :: "openagents-desktop-test-v2";
+DC_UPDATE_TEST_V2_MLDSA65_PK_B64 :: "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";
+DC_UPDATE_TEST_V2_ENVELOPE :: "{\"alg\":\"hybrid-ed25519-mldsa65\",\"key\":\"openagents-desktop-test-v2\",\"payload\":\"eyJidWlsZCI6NDMsImJ1bmRsZV9pZCI6ImNvbS5vcGVuYWdlbnRzLmRlc2t0b3AiLCJub3RlcyI6Ikh5YnJpZCBFZDI1NTE5ICsgTUwtRFNBLTY1IHJlbGVhc2UuIiwic2NoZW1hIjoib3BlbmFnZW50cy5kZXNrdG9wLnVwZGF0ZS52MiIsInNoYTI1NiI6IjM5NGY4MmNlOGUxZGE5ZjRkYjExMjExY2MyOWFjYjM1NjYyNjQzOWI0MDgxYTYxYWY5NDA0YzU3YTdkODQ2MGEiLCJzaXplIjo1MywidGVhbV9pZCI6IkhRV1NHMjZMNDMiLCJ1cmwiOiJodHRwczovL2dpdGh1Yi5jb20vT3BlbkFnZW50c0luYy9vcGVuYWdlbnRzL3JlbGVhc2VzL2Rvd25sb2FkL29wZW5hZ2VudHMtZGVza3RvcC12MS4zLjAvT3BlbkFnZW50cy56aXAiLCJ2ZXJzaW9uIjoiMS4zLjAifQ==\",\"schema\":\"openagents.desktop.update.v2\",\"signature\":\"ejgaRLBZEr9ppDwbBZTo+rky27jwD8pWIi8H15gYHOK4C4xHjyWzwxTImfYZl5rtiY+tHx+iwJ5IjUNKlAWLBQ==\",\"signature_mldsa65\":\"fbst6vhbDZOQjcM0iyiQrUAWGN1KQgAxpRdY+zjzy+us7djwHcOydIUt+Ak+pnXCHDgQpm5Ve/yWPTk0GolBfnIhUOMIFNQr394KnIe6OlJ4fFD+XNbPfYqqlM3q3RFgyh10bAnSApTHNv8ngpGYT/nj16wVviL5zf1ImvA3XYfIsnmNbxdWWJ1fj8nLvzt/akCv+kEXHxdLUils0BObeAWL9ih8K/pcRMA783RCX5ZSebUjWtG7bJo2AqYnRejesVqa2ENZ7LSfvX68pwnK+5ekqTMaCMrilJSBPtDAWiYklRVMHZRIGn5bfw3yXV7TYa5gQGuUOLUR5d2RQWpB9Os+xm8F19EN+6KjbszW2pe6/KtYoxgmYMY9/+UYggFdv1gASry8HVmHZAXFqhzkisKsTjK6TNzlR15mCVvk2qYc74zPCQFAL0+ZwLX0JJySfMyyqX8ALIfaXjTcit/otR8hxCrgTbjNgW3HPbyt7/OLxMmkWujuzcdIkCf1KwipwQag9PrdIkcQKmN+wTAi3kd/fCVQkdXngd1KjHx3w+bRjsgy7u1G70YMvfCCw6g0y0juwi44VrZtVwBH1wPtZWpUgUYsy85Ho2FgwtFzQYqHHaFEt1qkZ1IlSe5/GsCt/DSCxiAchlE7P9TTyvqzT4rs6cYciI44zAVABDYPGjGSD5LLbyhaSwLVrQ5QK12AJhn9gLTXXuJUGLfeldBQXEk3FOSwvBvBxJCIbWc4zyWG+WX/lmSEH4fBCwdhtGGjIzzaAv8le1vw/x7wurNetviJ1SkqBpc44+QGC1EJBi8aOP1ky3sf9rHJExbRh2THkKA/9rRQHkan0YQ1SJz7cMHq7Bxlid1IxIiS8g+zIqt9UhwVqgwJg4+yJp08YBso5VwkzIlOmhgLUNDSF0Ffs3UGoMyUSxrKs+C60WSP+cQXPOtMJj6wZ9Y9ua85rWNCEzBgaIKLJw2byaNlrLykRXHVk0fyk/mG+ZhxMqsXcErRpiB8Gh0OAlCIkgaX3kMjiGfVwR5pMxoRF6R/cknUI8Cium8Onx7NOArnucuXcGh7qh+epUGys1824f799VnGYoc26/9FWj13hRcAcUGSiJRtM2ofuZG56QLF/rGhnUoKroSfYrKDvJ7AkVn+UVc3lEW3jM3IVS9vI6eiqWjiWRP5/J2nNAJUBb1/HmF0zdn10FN0LkF7q+YwIkkItisR30RPA31vykWTCy9rjNsBGvT6SoympcvZupw6hBfvIkfaIY0Kbklr2JPtokE6p4PeUPWKHG/bW9j2hwYs6U1UetL1RCbsd+7QOY7spFCWagziZJ8wljFPOTx2j6mqlf0WhDCcJXAQwiagbAPcDoApRl7yMYJRFvhOaEzosnQukguQAiR+RAvFz+8lbIJsIbngGZWkNklzmU7yAGP3KSy3gyAGwap9VG5R9pBsj9cfdTi0NuQnoxevCaR7g30pHGh7F78NTpOFkogSUJNO32ianV5t6QzhsoPm0XAWH46qte96Ua3c6CSd+NJ7tRlD4ZJSHfJab8edjDkyHyXYowDcjW9vWA3Mjr/T0GyU5MKJZ2tZTr02JA1e4GpzzZTBZV8rW1c08CZjWWnStXq4P62AKUFuYET7qb5Un8VxXhNGQMVqY6F5MCUunHr5ZCU5nCPYnjvOsWYuU7CsvcCGGHEBt2sEzf4hZceHU77M4TzcpZttAKEdXAbQb06pbQKbbBGRLFsvOtHuTy7YWfKGi9woAJCvGNTY3f2ztgEop8CUlx9eaxnTWkiTo5m4uOHzB+aEMAPnecwzxi04E5+oXxSjVl/2vuFbVFMNj7cukqzC5uXMy6qT+y4XWE0jOY6x+iAEQQYuyDkAmAV5bv1pXkp7yCwjWr1QonVio9x4aCn3s7JM3pa5WV6BIdeyVVX7lPzpAk/KUYE8O+NfWuL3GAjv/VJnGrJn5qhKKtyFjM9emFe5FJkZCghK3wwCVYzQJPW1LUvphoQqeJg09tcsKAFeeDHp14mVxj4dORvve3z858huFbeC2QlyxQZ5sHIcyvHH4N/9GhIErvlRc6Q+tUAW+39kTFb4s1x3giLUGrdG4wA4onQZI8PGSzX50Idp1C2mTQzAmNqUJquBvSXThMH21V+yLRPYstug3z29xiGIbRNWsOO2LIdrMhRN5wtKvngvzzzij1SKSiuSAL+V8tH9jVFaSoZ2p01AahV+1/YOij6i5T+pECC6xX9b0sMkqWezsMyUF8gAPIaongcsi9XDXgYeVoUnSHBkYU7//V4Vbp0bKwNgC2rw6dt1EguYKuwBLXuUQ89H3mSoJHTojLbd9y3HN8qM/Z68yXjpQM5ZS1gr10lfnCSoT7T2DDSnaOE44Cy9mhiwpvdiuGaoTCdP9e/hGmasC2mulHwRk9z56cCTqouT/e687JAQ0CsELHlXwZ94V2l7fbOjhwKPqvptMxj4andet0Rr4MAlftif+zjSaWR8rjWXA4jLEIwomLQn5BexvwEZjMNASZYdll+fycnLl+SZP07zhcJDpOTHNfaqVjClifNpZSd6Y/xhITmokxT59xv/t2JkrcYX7yDm3pKDXzjSQQteZDKCFNysBxEDy9zC4uvx/YYXTJ7QukxBPYSqP9IhE8Mv73QLQpZXRRTRPmChUaF/fl7XAyvHqYtIlAWrQ3+0rbZCOA++qfGpHzi41kEBZJGv6FvjJGaa+r6UMUfzmjLC7SKVC/JpIlNyjl+eGbLPzbCsSUV9sTUzOmzmmu+peDZr/O1Vwbj7kbmQ+sWswirWAnbvqt0AHDp1a85DqKqUla3DlShe3aNwq4vV/e2uYigF7y5S3SIurVT1oXbAl/xq4Z8vXOM2bP4jgZM/jaOSFj5V4ko5YwwXRLPqceyLS+lzApO9z4tO8y+dwxHQQ3AGehBOUuiK0dUnbYJinkJ/ckYC2dHfpZhV2ZvtMjke6a7toWHtSnSjhswQlP9Zfcj3dMMa/miYTwYySNAABIu/HvIQhQXKdJvSQ/08agsaNeKApEz5fa1wCrLm0SXzwG3rC4ov3zVAz71KruWeJcp44MmyAI2h31Uinh5A14nrYnfMtKP8LoS2ujfFGEuEnLyI5GEhZ0DAFNm7kB0U6cu3SrUuxosyb7w/9DAU6NNSmoR0tnaNMCRRtmv72+QebsO6ElPnxFjU012bD8dxZmWRTaBhBnz2c4n9DhkC+ZkeJkIB7zna7g3iQVwfEdff4W2/qQJy2bJ7BiJ8W0vraoCa+qviLhfKo7JdtNYnuoOINHk7qLQNPxh/whc33LtntXPeCnL0VWOOPzUOND5tVc/1iFk/p84qoQ6KtNklSMf5WRgXEtKcqLxS0NR+EQ5YKpIgqnbMFvqGYvUueFDDeF7nVP6bg25Ytf4GtFxWCBV187RR9h3UKAE2/OqgGGnCK7D1d7HUizkl7S1jriWixv4aR2gZRHcFHeDdctiXc5Ug8XrgDymidKr2DC3cMjszpsnIMEiJr87U3mUf9du6CVxTtVQwhdh/gMV2n79AD3Pb3PZwKZ+eN3yRBfSiIzQL+edIrsQ/0b4EGqgLia8sCy3gL1N71zQT0jE834ySFfT9TtbrUnoUozUHFzDcVV7CCaAHUdjEjr2oENsjVae0HRuA2TcWbqvv1r1/ZZpmAKnTilVfdVy7Bf8CHWx3R+bI8HA3QspOU62XB0EdoXLiKFyhYgVNfHFmEwGyjt/KUUIyXB+y3NwP3pGB7jHgZn3zuT2aUSRKlk9npowSrWe3J1GOa6CDSP2ukauyQfC5oemNt/gEdqlh+sV0/2EU+1KaR6rRZB1lnHqZyX425a0+edwjKzdXWTas/btTtsawBH8wx7qRI+MmxSNoLZVVNCo0ZHtEKvKaIdz4pXL9TMpuPtV1crIGK6yfvJ8HxKnMrx2Q5Hi4KDzExDi+Cbedkqb42Q2UDQk36Pg0ov0PcVOBJogpr2ue9CuXeHVsn78nt54adiqrO5fM6YM7nUW8LWmWSIyOi+8W8+hBUrWToVJtU0XhkVnu46l07qQlbTKc+ve0NhCBASQ9Bz1i8KHxgi/IeiZ6hltnzTbm2JtVrZOF3NeCCD3YCX/zUQmROCz0pxZtQ5quJR19jas1UE+Nkkzm34bv51X7WTLsUrzz5CsjH2DKSZhqUgAPPYOIQPU9CZeqCOsouLMnmGY1xXXHobc3VlH1q8tgbQGiutL6OmHBqk8ahS3ZUIdp+w9AFkBjiYvNQoLt4foSYLloEjXLaUlqvUpiO3EDCxwAPOmsVELoCn/xJdYzZx07KGrsuYKSEXDxO+amvQmRczJNmGJEG/e9OsIG73UJj5IPHkeKkeXuO3GFmd34JF7a6/wdW4/S4hwpY3nMXnGDhpS7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAoPFBkf\"}";
+
+#test "desktop core update v2: hybrid Ed25519 + ML-DSA-65 OpenSSL fixture, writers, tamper & 3-stage downgrade rejection" {
+  ws: [1] MlDsaWork;
+  keys: [2] DcKey;
+  dc_key(keys[0..<1], DC_UPDATE_TEST_KEY_ID, DC_UPDATE_TEST_KEY);
+  dc_key_hybrid_mldsa65(keys[1..<2], DC_UPDATE_TEST_V2_KEY_ID, DC_UPDATE_TEST_KEY, DC_UPDATE_TEST_V2_MLDSA65_PK_B64);
+  #assert keys[0].ok && !keys[0].has_pq;
+  #assert keys[1].ok && keys[1].has_pq && keys[1].pq_n == MLDSA65_PK_BYTES;
+
+  // Stage 1/2 (Read Both): both v1 (classical key) and v2 (hybrid Ed25519 + ML-DSA-65 OpenSSL 4.1.0 fixture) verify.
+  m: [1] DcManifest;
+  #assert dc_update_verify(DC_UPDATE_TEST_ENVELOPE, keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_OK;
+  #assert dc_update_verify(DC_UPDATE_TEST_V2_ENVELOPE, keys[..], "1.2.3", 0, false, m[..]) == DC_UPD_OK;
+  #assert dc_manifest_version(m[..]) == "1.3.0" && m[0].build == 43 && m[0].size == 53;
+  #assert dc_manifest_sha(m[..]) == "394f82ce8e1da9f4db11211cc29acb356626439b4081a61af9404c57a7d8460a";
+  #assert dc_manifest_notes(m[..]) == "Hybrid Ed25519 + ML-DSA-65 release.";
+
+  // Stage 3 (Enforce Hybrid v2): v2 passes, classical-only v1 is rejected with DC_UPD_DOWNGRADE!
+  #assert dc_update_verify_policy(DC_UPDATE_TEST_V2_ENVELOPE, keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.2.3", 0, false, DC_POLICY_REQUIRE_HYBRID_V2, ws[..], m[..]) == DC_UPD_OK;
+  #assert dc_update_verify_policy(DC_UPDATE_TEST_ENVELOPE, keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, DC_POLICY_REQUIRE_HYBRID_V2, ws[..], m[..]) == DC_UPD_DOWNGRADE;
+  #assert dc_update_verify_daemon_policy(DC_UPDATE_TEST_ENVELOPE, keys[..], "1.0.0", 0, false, DC_POLICY_REQUIRE_HYBRID_V2, m[..]) == DC_UPD_DOWNGRADE;
+
+  // Downgrade attack in Stage 1/2: v1 envelope claiming a hybrid-pinned key ID MUST be rejected with DC_UPD_DOWNGRADE!
+  hyb_same_id: [1] DcKey;
+  dc_key_hybrid_mldsa65(hyb_same_id[..], DC_UPDATE_TEST_KEY_ID, DC_UPDATE_TEST_KEY, DC_UPDATE_TEST_V2_MLDSA65_PK_B64);
+  #assert hyb_same_id[0].ok && hyb_same_id[0].has_pq;
+  #assert dc_update_verify(DC_UPDATE_TEST_ENVELOPE, hyb_same_id[..], "1.0.0", 0, false, m[..]) == DC_UPD_DOWNGRADE;
+
+  // Classical-only key presented with a v2 envelope MUST be rejected with DC_UPD_BAD_KEY.
+  cls_v2_id: [1] DcKey;
+  dc_key(cls_v2_id[..], DC_UPDATE_TEST_V2_KEY_ID, DC_UPDATE_TEST_KEY);
+  #assert cls_v2_id[0].ok && !cls_v2_id[0].has_pq;
+  #assert dc_update_verify(DC_UPDATE_TEST_V2_ENVELOPE, cls_v2_id[..], "1.0.0", 0, false, m[..]) == DC_UPD_BAD_KEY;
+
+  // Tamper 1: 1-byte mutation in payload -> DC_UPD_SIGNATURE
+  t: [8192] u8; n := dc_copy(t[..], DC_UPDATE_TEST_V2_ENVELOPE);
+  pat_p := "\"payload\":\""; at := -1;
+  for i: 0..<(n - pat_p.count) { if cast(string) t[i..<i + pat_p.count] == pat_p { at = i + pat_p.count + 4; break; } }
+  #assert at > 0;
+  orig := t[at];
+  t[at] = ifx orig == 'A' then cast(u8) 'B' else cast(u8) 'A';
+  #assert dc_update_verify(cast(string) t[0..<n], keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_SIGNATURE;
+  t[at] = orig;
+
+  // Tamper 2: 1-byte mutation in classical Ed25519 signature (with valid ML-DSA-65 signature!) -> DC_UPD_SIGNATURE
+  pat_e := "\"signature\":\""; at = -1;
+  for i: 0..<(n - pat_e.count) { if cast(string) t[i..<i + pat_e.count] == pat_e { at = i + pat_e.count + 2; break; } }
+  #assert at > 0;
+  orig = t[at];
+  t[at] = ifx orig == 'A' then cast(u8) 'B' else cast(u8) 'A';
+  #assert dc_update_verify(cast(string) t[0..<n], keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_SIGNATURE;
+  t[at] = orig;
+
+  // Tamper 3: 1-byte mutation in post-quantum ML-DSA-65 signature (with valid Ed25519 signature!) -> DC_UPD_SIGNATURE
+  pat_q := "\"signature_mldsa65\":\""; at = -1;
+  for i: 0..<(n - pat_q.count) { if cast(string) t[i..<i + pat_q.count] == pat_q { at = i + pat_q.count + 10; break; } }
+  #assert at > 0;
+  orig = t[at];
+  t[at] = ifx orig == 'A' then cast(u8) 'B' else cast(u8) 'A';
+  #assert dc_update_verify(cast(string) t[0..<n], keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_SIGNATURE;
+  t[at] = orig;
+
+  // Tamper 4: unsupported alg tag -> DC_UPD_ALG
+  bad_alg := "{\"schema\":\"openagents.desktop.update.v2\",\"alg\":\"ed25519\",\"key\":\"openagents-desktop-test-v2\",\"payload\":\"e30=\",\"signature\":\"ejgaRLBZEr9ppDwbBZTo+rky27jwD8pWIi8H15gYHOK4C4xHjyWzwxTImfYZl5rtiY+tHx+iwJ5IjUNKlAWLBQ==\",\"signature_mldsa65\":\"AAAA\"}";
+  #assert dc_update_verify(bad_alg, keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_ALG;
+
+  // Missing alg or signature_mldsa65 -> DC_UPD_ENVELOPE; bad signature_mldsa65 length -> DC_UPD_BASE64
+  no_pq := "{\"schema\":\"openagents.desktop.update.v2\",\"alg\":\"hybrid-ed25519-mldsa65\",\"key\":\"openagents-desktop-test-v2\",\"payload\":\"e30=\",\"signature\":\"ejgaRLBZEr9ppDwbBZTo+rky27jwD8pWIi8H15gYHOK4C4xHjyWzwxTImfYZl5rtiY+tHx+iwJ5IjUNKlAWLBQ==\"}";
+  #assert dc_update_verify(no_pq, keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE;
+  short_pq := "{\"schema\":\"openagents.desktop.update.v2\",\"alg\":\"hybrid-ed25519-mldsa65\",\"key\":\"openagents-desktop-test-v2\",\"payload\":\"e30=\",\"signature\":\"ejgaRLBZEr9ppDwbBZTo+rky27jwD8pWIi8H15gYHOK4C4xHjyWzwxTImfYZl5rtiY+tHx+iwJ5IjUNKlAWLBQ==\",\"signature_mldsa65\":\"AAAA\"}";
+  #assert dc_update_verify(short_pq, keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_BASE64;
+
+  // Native Coax v2 writer + ML-DSA-65 signer round-trip for fleet daemon bundle
+  sha := "394f82ce8e1da9f4db11211cc29acb356626439b4081a61af9404c57a7d8460a";
+  mb: [4096] u8;
+  mn := dc_manifest_write_v2("2.4.0", true, 99, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "https://example.com/openagents-host.tar.gz", sha, 8192, "Daemon hybrid PQC", mb[..]);
+  #assert mn > 0;
+  pq_seed: [32] u8; for i: 0..<32 { pq_seed[i] = cast(u8) (0x21 + i); }
+  pq_pk: [MLDSA65_PK_BYTES] u8;
+  pq_sk: [MLDSA65_SK_BYTES] u8;
+  #assert mldsa65_keygen(ws[..], pq_seed[..], pq_pk[..], pq_sk[..]);
+
+  canon: [8192] u8;
+  cn := dc_update_v2_canonical_msg(DC_UPDATE_ALG_HYBRID_V2, DC_UPDATE_TEST_V2_KEY_ID, mb[0..<mn], canon[..]);
+  #assert cn > 0;
+  ctx_b: [28] u8; for i: 0..<DC_UPDATE_MLDSA_CTX.count { ctx_b[i] = DC_UPDATE_MLDSA_CTX[i]; }
+  pq_sig: [MLDSA65_SIG_BYTES] u8;
+  #assert mldsa65_sign_det(ws[..], pq_sk[..], canon[0..<cn], ctx_b[..], pq_sig[..]);
+
+  // Writer rejects wrong signature lengths
+  eb: [16384] u8;
+  #assert dc_update_envelope_v2_write(DC_UPDATE_TEST_V2_KEY_ID, "{}", "short", cast(string) pq_sig[..], eb[..]) == -1;
+  dummy_ed: [64] u8;
+  #assert dc_update_envelope_v2_write(DC_UPDATE_TEST_V2_KEY_ID, "{}", cast(string) dummy_ed[..], "short", eb[..]) == -1;
+  en := dc_update_envelope_v2_write(DC_UPDATE_TEST_V2_KEY_ID, cast(string) mb[0..<mn], cast(string) dummy_ed[..], cast(string) pq_sig[..], eb[..]);
+  #assert en > 0;
+  // Dummy Ed25519 signature fails even though ML-DSA-65 signature is genuine!
+  #assert dc_update_verify_daemon_policy(cast(string) eb[0..<en], keys[..], "2.0.0", 0, false, DC_POLICY_REQUIRE_HYBRID_V2, m[..]) == DC_UPD_SIGNATURE;
+
+  #assert dc_update_words(DC_UPD_DOWNGRADE) == "Refused classical-only update manifest (hybrid PQC required)";
+  #assert dc_update_words(DC_UPD_ALG) == "Unsupported update signature algorithm";
 }
