@@ -60,6 +60,8 @@ import {
 } from "./providers/byokDesktopHelpers.ts"
 import { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import { PsionicLocalModelManager } from "./psionic/index.ts"
+import { createCoworkVmOpenCodePlugin } from "./vm/coworkOpenCodePlugin.ts"
+import { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import {
   createLocalModelController,
   type LocalModelController,
@@ -308,12 +310,19 @@ function ensureRuntime(): DesktopRuntime {
     return pending
   }
 
+  const coworkVmManager = new CoworkVmManager()
+
   const engine = new OpenAgentsEngine({
     cwd: persistedCwd.cwd,
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
+    extraPlugins: [
+      createCoworkVmOpenCodePlugin({
+        resolveSessionVm: (sessionId) => coworkVmManager.getSessionVm(sessionId)
+      })
+    ],
     psionic: {
       ensureServerBaseUrl: async () => {
         await ergoLocal.dispose().catch(() => undefined)
@@ -487,6 +496,7 @@ function ensureRuntime(): DesktopRuntime {
     ergoLocal,
     localModels,
     engine,
+    coworkVmManager,
     prefs: initialPrefs,
     ergoStatus: makeDefaultErgoEndpointStatus(
       resolveEffectiveErgoEndpointUrl(initialPrefs),
@@ -1065,6 +1075,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     void Promise.allSettled([
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
+      rt.coworkVmManager?.disposeAll(),
       rt.engine.close()
     ]).finally(() => {
       rt.store.close()

@@ -7,6 +7,8 @@
  * `read`, `edit`, `write`, `glob`, `grep`) over NDJSON-framed `vsock` streams.
  */
 import crypto from "node:crypto"
+import dns from "node:dns"
+import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 import type { Duplex } from "node:stream"
@@ -143,6 +145,250 @@ export const evaluateVsockEgressHost = (
   return { allowed: true, reason: "allowed" }
 }
 
+export interface HostVsockEgressProxyHandle {
+  readonly socketPath: string
+  readonly blockedRequests: Array<{ readonly host: string; readonly reason: string }>
+  readonly allowedRequests: Array<{ readonly host: string; readonly port: number }>
+  readonly close: () => Promise<void>
+}
+
+const parseProxyFirstLine = (
+  firstLine: string,
+  headers: ReadonlyArray<string>
+): {
+  readonly mode: "connect" | "http"
+  readonly method: string
+  readonly rawUrlOrTarget: string
+  readonly httpVersion: string
+  readonly host: string
+  readonly port: number
+  readonly pathAndQuery: string
+} | null => {
+  const parts = firstLine.trim().split(/\s+/)
+  if (parts.length < 3) return null
+  const [methodRaw, targetRaw, versionRaw] = [parts[0]!, parts[1]!, parts[2]!]
+  const method = methodRaw.toUpperCase()
+
+  if (method === "CONNECT") {
+    let host = targetRaw
+    let port = 443
+    if (targetRaw.startsWith("[")) {
+      const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(targetRaw)
+      if (!m) return null
+      host = m[1]!
+      port = m[2] ? Number.parseInt(m[2], 10) : 443
+    } else {
+      const idx = targetRaw.lastIndexOf(":")
+      if (idx > 0) {
+        host = targetRaw.slice(0, idx)
+        port = Number.parseInt(targetRaw.slice(idx + 1), 10) || 443
+      }
+    }
+    return {
+      mode: "connect",
+      method,
+      rawUrlOrTarget: targetRaw,
+      httpVersion: versionRaw,
+      host,
+      port,
+      pathAndQuery: ""
+    }
+  }
+
+  try {
+    if (/^https?:\/\//i.test(targetRaw)) {
+      const parsed = new URL(targetRaw)
+      const defaultPort = parsed.protocol === "https:" ? 443 : 80
+      const port = parsed.port ? Number.parseInt(parsed.port, 10) : defaultPort
+      return {
+        mode: "http",
+        method,
+        rawUrlOrTarget: targetRaw,
+        httpVersion: versionRaw,
+        host: parsed.hostname,
+        port,
+        pathAndQuery: `${parsed.pathname || "/"}${parsed.search || ""}`
+      }
+    }
+  } catch {
+    // fall through to Host header
+  }
+
+  const hostHdr = headers
+    .find((h) => h.toLowerCase().startsWith("host:"))
+    ?.slice(5)
+    .trim()
+  if (!hostHdr) return null
+  const colonIdx = hostHdr.lastIndexOf(":")
+  const host = colonIdx > 0 && !hostHdr.endsWith("]") ? hostHdr.slice(0, colonIdx) : hostHdr
+  const port =
+    colonIdx > 0 && !hostHdr.endsWith("]")
+      ? Number.parseInt(hostHdr.slice(colonIdx + 1), 10) || 80
+      : 80
+  return {
+    mode: "http",
+    method,
+    rawUrlOrTarget: targetRaw,
+    httpVersion: versionRaw,
+    host,
+    port,
+    pathAndQuery: targetRaw.startsWith("/") ? targetRaw : `/${targetRaw}`
+  }
+}
+
+/**
+ * Starts an unprivileged host-side HTTP / `CONNECT` egress proxy bound to a Unix domain socket
+ * bridged to the Linux micro-VM's `AF_VSOCK` egress port (`10421`).
+ *
+ * Enforces `evaluateVsockEgressHost` BEFORE connecting AND re-verifies DNS-resolved IP addresses
+ * against SSRF / cloud-metadata / RFC1918 ranges so DNS rebinding cannot escape policy.
+ */
+export const startHostVsockEgressProxy = async (options: {
+  readonly unixSocketPath: string
+  readonly getPolicy: () => VsockEgressPolicy
+  readonly customUpstreamResolver?:
+    | ((host: string, port: number) => { readonly host: string; readonly port: number } | null)
+    | undefined
+}): Promise<HostVsockEgressProxyHandle> => {
+  fs.rmSync(options.unixSocketPath, { force: true })
+  const blockedRequests: Array<{ readonly host: string; readonly reason: string }> = []
+  const allowedRequests: Array<{ readonly host: string; readonly port: number }> = []
+  const openClients = new Set<net.Socket>()
+
+  const rejectHttp = (sock: net.Socket, statusLine: string, reason: string, host: string): void => {
+    const body = `OpenAgents vsock egress blocked (${host}): ${reason}\n`
+    const resp = [
+      `HTTP/1.1 ${statusLine}`,
+      "Content-Type: text/plain; charset=utf-8",
+      `Content-Length: ${Buffer.byteLength(body)}`,
+      `X-OA-Egress-Verdict: ${reason}`,
+      "Connection: close",
+      "",
+      body
+    ].join("\r\n")
+    sock.end(resp)
+  }
+
+  const server = net.createServer((clientSock) => {
+    openClients.add(clientSock)
+    clientSock.once("close", () => openClients.delete(clientSock))
+    clientSock.on("error", () => clientSock.destroy())
+
+    let headerBuf = Buffer.alloc(0)
+    const onHeaderChunk = (chunk: Buffer): void => {
+      headerBuf = Buffer.concat([headerBuf, chunk])
+      const sepIdx = headerBuf.indexOf("\r\n\r\n")
+      if (sepIdx < 0) {
+        if (headerBuf.length > 65_536) {
+          clientSock.off("data", onHeaderChunk)
+          rejectHttp(clientSock, "431 Request Header Fields Too Large", "oversize_header", "unknown")
+        }
+        return
+      }
+
+      clientSock.off("data", onHeaderChunk)
+      const rawHead = headerBuf.subarray(0, sepIdx).toString("utf8")
+      const leftover = headerBuf.subarray(sepIdx + 4)
+      const lines = rawHead.split("\r\n")
+      const parsed = parseProxyFirstLine(lines[0] ?? "", lines.slice(1))
+      if (!parsed) {
+        rejectHttp(clientSock, "400 Bad Request", "malformed_proxy_request", "unknown")
+        return
+      }
+
+      const policy = options.getPolicy()
+      const verdict = evaluateVsockEgressHost(parsed.host, policy)
+      if (!verdict.allowed) {
+        blockedRequests.push({ host: parsed.host.toLowerCase(), reason: verdict.reason })
+        rejectHttp(clientSock, "403 Forbidden", verdict.reason, parsed.host)
+        return
+      }
+
+      void (async () => {
+        try {
+          let connectHost = parsed.host
+          let connectPort = parsed.port
+          const custom = options.customUpstreamResolver?.(parsed.host.toLowerCase(), parsed.port) ?? null
+          if (custom) {
+            connectHost = custom.host
+            connectPort = custom.port
+          } else {
+            const resolved = await dns.promises.lookup(parsed.host)
+            const ipPriv = isPrivateOrMetadataHost(resolved.address)
+            if (
+              ipPriv.blocked &&
+              (ipPriv.label.includes("metadata") || !policy.allowPrivateNetwork)
+            ) {
+              const reason = `dns_rebind_blocked_${ipPriv.label}`
+              blockedRequests.push({ host: parsed.host.toLowerCase(), reason })
+              rejectHttp(clientSock, "403 Forbidden", reason, parsed.host)
+              return
+            }
+            connectHost = resolved.address
+          }
+
+          allowedRequests.push({ host: parsed.host.toLowerCase(), port: parsed.port })
+          const upstream = net.connect({ host: connectHost, port: connectPort })
+          upstream.on("error", (err) => {
+            if (!clientSock.destroyed) {
+              rejectHttp(clientSock, "502 Bad Gateway", `upstream_error:${err.message}`, parsed.host)
+            }
+          })
+          upstream.once("connect", () => {
+            if (parsed.mode === "connect") {
+              clientSock.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+              if (leftover.length > 0) upstream.write(leftover)
+              clientSock.pipe(upstream)
+              upstream.pipe(clientSock)
+            } else {
+              const rewrittenHeaders = [
+                `${parsed.method} ${parsed.pathAndQuery} ${parsed.httpVersion}`,
+                ...lines
+                  .slice(1)
+                  .filter((h) => !/^proxy-connection:/i.test(h) && !/^connection:/i.test(h)),
+                "Connection: close",
+                "",
+                ""
+              ].join("\r\n")
+              upstream.write(rewrittenHeaders)
+              if (leftover.length > 0) upstream.write(leftover)
+              clientSock.pipe(upstream)
+              upstream.pipe(clientSock)
+            }
+          })
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          rejectHttp(clientSock, "502 Bad Gateway", `dns_or_connect_failed:${msg}`, parsed.host)
+        }
+      })()
+    }
+
+    clientSock.on("data", onHeaderChunk)
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(options.unixSocketPath, () => {
+      server.off("error", reject)
+      resolve()
+    })
+  })
+
+  return {
+    socketPath: options.unixSocketPath,
+    blockedRequests,
+    allowedRequests,
+    close: async () => {
+      for (const s of openClients) {
+        s.destroy()
+      }
+      openClients.clear()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      fs.rmSync(options.unixSocketPath, { force: true })
+    }
+  }
+}
+
 export interface VsockToolRequest {
   readonly id: string
   readonly type: "tool.invoke"
@@ -165,6 +411,16 @@ export const translateHostPathToGuestMount = (
   hostWorkspaceRoot: string,
   guestMountRoot = "/workspace"
 ): string => {
+  const cleanGuestRoot = path.posix.resolve(guestMountRoot)
+  if (rawPath === cleanGuestRoot || rawPath.startsWith(`${cleanGuestRoot}/`)) {
+    const normGuest = path.posix.resolve(rawPath)
+    if (normGuest !== cleanGuestRoot && !normGuest.startsWith(`${cleanGuestRoot}/`)) {
+      throw new Error(
+        `Refused: Cowork guest tool path "${rawPath}" escapes guest mount "${cleanGuestRoot}".`
+      )
+    }
+    return normGuest
+  }
   const absHostRoot = path.resolve(hostWorkspaceRoot)
   const absCandidate = path.isAbsolute(rawPath)
     ? path.resolve(rawPath)
@@ -196,6 +452,7 @@ export class VsockGuestToolRouter {
   >()
   private readBuffer = ""
   private closed = false
+  readonly invokedTools: Array<{ readonly sessionId: string; readonly tool: CoworkRoutedToolName }> = []
 
   constructor(options: {
     readonly stream: Duplex
@@ -300,6 +557,7 @@ export class VsockGuestToolRouter {
     if (this.closed) {
       throw new Error("Cowork vsock guest router is closed.")
     }
+    this.invokedTools.push({ sessionId: params.sessionId, tool: params.tool })
     const normalizedInput = this.normalizeInputForGuest(params.tool, params.input)
     const id = `vsock_${crypto.randomBytes(6).toString("hex")}`
     const req: VsockToolRequest = {

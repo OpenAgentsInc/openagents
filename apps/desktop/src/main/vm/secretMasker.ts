@@ -178,6 +178,7 @@ export interface MaskedVirtioFsMountView {
   readonly hideJsonPath: string
   readonly manifest: VirtioFsHideJsonManifest
   readonly syncBackToWorkspace: () => ReadonlyArray<string>
+  readonly getCumulativeSyncedPaths: () => ReadonlyArray<string>
 }
 
 /**
@@ -250,6 +251,8 @@ export const createMaskedVirtioFsMountView = (options: {
   const hideJsonPath = path.join(absStaging, "hide.json")
   fs.writeFileSync(hideJsonPath, JSON.stringify(manifest, null, 2), "utf8")
 
+  const cumulativeSynced = new Set<string>()
+
   const syncBackToWorkspace = (): ReadonlyArray<string> => {
     const synced: Array<string> = []
     const walkMount = (relDir: string): void => {
@@ -276,6 +279,7 @@ export const createMaskedVirtioFsMountView = (options: {
           if (changed) {
             cloneOrCopyFile(guestFile, hostFile)
             synced.push(relPath)
+            cumulativeSynced.add(relPath)
           }
         }
       }
@@ -288,6 +292,7 @@ export const createMaskedVirtioFsMountView = (options: {
     mountPath,
     hideJsonPath,
     manifest,
-    syncBackToWorkspace
+    syncBackToWorkspace,
+    getCumulativeSyncedPaths: () => [...cumulativeSynced].sort()
   }
 }

@@ -9,6 +9,7 @@
  * whenever guest kernel/rootfs images are absent on disk.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
@@ -21,11 +22,14 @@ import {
 } from "./secretMasker.ts"
 import {
   evaluateVsockEgressHost,
+  type HostVsockEgressProxyHandle,
+  startHostVsockEgressProxy,
   VsockGuestToolRouter,
   type VsockEgressPolicy
 } from "./vsockBridge.ts"
 
 export const DEFAULT_COWORK_VSOCK_PORT = 10_420
+export const DEFAULT_COWORK_EGRESS_VSOCK_PORT = 10_421
 
 export interface CoworkVmHostReadiness {
   readonly supportedPlatform: boolean
@@ -194,6 +198,7 @@ export interface ActiveCoworkSessionVm {
   readonly workspaceRoot: string
   readonly maskedMount: MaskedVirtioFsMountView
   readonly egressPolicy: VsockEgressPolicy
+  readonly egressProxy: HostVsockEgressProxyHandle
   readonly router: VsockGuestToolRouter
   readonly checkEgress: (host: string) => ReturnType<typeof evaluateVsockEgressHost>
   readonly syncAndStop: () => Promise<ReadonlyArray<string>>
@@ -215,6 +220,10 @@ export class CoworkVmManager {
 
   inspectReadiness(): CoworkVmHostReadiness {
     return inspectCoworkVmHostReadiness({ vmRootDir: this.vmRootDir })
+  }
+
+  getSessionVm(sessionId: string): ActiveCoworkSessionVm | null {
+    return this.sessions.get(sessionId)?.handle ?? null
   }
 
   private ensureDecompressedBaseRootfs(readiness: CoworkVmHostReadiness): string {
@@ -239,6 +248,9 @@ export class CoworkVmManager {
     readonly sessionId: string
     readonly workspaceRoot: string
     readonly egressPolicy?: VsockEgressPolicy | undefined
+    readonly customUpstreamResolver?:
+      | ((host: string, port: number) => { readonly host: string; readonly port: number } | null)
+      | undefined
     readonly cpus?: number | undefined
     readonly memoryMiB?: number | undefined
     readonly bootTimeoutMs?: number | undefined
@@ -268,8 +280,23 @@ export class CoworkVmManager {
     })
 
     const runnerBin = ensureCompiledCoworkVzRunner()
-    const unixBridgeSock = path.join(sessionDir, "vsock-tool.sock")
+    // Keep Unix domain socket paths short (`< 64` bytes) under `/tmp` so Darwin `sun_path` (`104` bytes) never overflows.
+    const sockTag = crypto
+      .createHash("sha256")
+      .update(`${this.vmRootDir}:${options.sessionId}:${process.pid}`)
+      .digest("hex")
+      .slice(0, 12)
+    const unixBridgeSock = path.join("/tmp", `oa-vz-${sockTag}-t.sock`)
+    const egressUnixSock = path.join("/tmp", `oa-vz-${sockTag}-e.sock`)
     fs.rmSync(unixBridgeSock, { force: true })
+    fs.rmSync(egressUnixSock, { force: true })
+
+    const egressPolicy = options.egressPolicy ?? {}
+    const egressProxy = await startHostVsockEgressProxy({
+      unixSocketPath: egressUnixSock,
+      getPolicy: () => egressPolicy,
+      customUpstreamResolver: options.customUpstreamResolver
+    })
 
     const args = [
       "--kernel",
@@ -286,6 +313,10 @@ export class CoworkVmManager {
       String(DEFAULT_COWORK_VSOCK_PORT),
       "--unix-socket",
       unixBridgeSock,
+      "--egress-vsock-port",
+      String(DEFAULT_COWORK_EGRESS_VSOCK_PORT),
+      "--egress-unix-socket",
+      egressUnixSock,
       "--cpus",
       String(Math.max(1, options.cpus ?? 2)),
       "--memory-mib",
@@ -299,44 +330,60 @@ export class CoworkVmManager {
       cwd: sessionDir,
       stdio: ["ignore", "pipe", "pipe"]
     })
-
-    const bootTimeoutMs = Math.max(1_000, options.bootTimeoutMs ?? 20_000)
-    const socket = await new Promise<net.Socket>((resolve, reject) => {
-      const deadline = setTimeout(() => {
-        proc.kill("SIGKILL")
-        reject(new Error(`Cowork micro-VM boot timed out after ${bootTimeoutMs} ms.`))
-      }, bootTimeoutMs)
-
-      proc.once("exit", (code, sig) => {
-        clearTimeout(deadline)
-        reject(
-          new Error(
-            `Cowork micro-VM runner exited early before guest vsock handshake (code=${String(code)}, signal=${String(sig)}).`
-          )
-        )
-      })
-
-      const tryConnect = (): void => {
-        if (!fs.existsSync(unixBridgeSock)) {
-          const retry = setTimeout(tryConnect, 80)
-          retry.unref?.()
-          return
-        }
-        const sock = net.createConnection(unixBridgeSock)
-        sock.once("connect", () => {
-          clearTimeout(deadline)
-          resolve(sock)
-        })
-        sock.once("error", () => {
-          sock.destroy()
-          const retry = setTimeout(tryConnect, 100)
-          retry.unref?.()
-        })
-      }
-      tryConnect()
+    let stderrTail = ""
+    proc.stderr?.on("data", (chunk: Buffer | string) => {
+      stderrTail = `${stderrTail}${typeof chunk === "string" ? chunk : chunk.toString("utf8")}`.slice(
+        -4096
+      )
     })
 
-    const egressPolicy = options.egressPolicy ?? {}
+    const bootTimeoutMs = Math.max(1_000, options.bootTimeoutMs ?? 20_000)
+    let socket: net.Socket
+    try {
+      socket = await new Promise<net.Socket>((resolve, reject) => {
+        const deadline = setTimeout(() => {
+          proc.kill("SIGKILL")
+          reject(
+            new Error(
+              `Cowork micro-VM boot timed out after ${bootTimeoutMs} ms. Runner stderr: ${stderrTail.trim()}`
+            )
+          )
+        }, bootTimeoutMs)
+
+        proc.once("exit", (code, sig) => {
+          clearTimeout(deadline)
+          reject(
+            new Error(
+              `Cowork micro-VM runner exited early before guest vsock handshake (code=${String(code)}, signal=${String(sig)}). Stderr: ${stderrTail.trim()}`
+            )
+          )
+        })
+
+        const tryConnect = (): void => {
+          if (!fs.existsSync(unixBridgeSock)) {
+            const retry = setTimeout(tryConnect, 50)
+            retry.unref?.()
+            return
+          }
+          const sock = net.createConnection(unixBridgeSock)
+          sock.once("connect", () => {
+            clearTimeout(deadline)
+            resolve(sock)
+          })
+          sock.once("error", () => {
+            sock.destroy()
+            const retry = setTimeout(tryConnect, 60)
+            retry.unref?.()
+          })
+        }
+        tryConnect()
+      })
+    } catch (err) {
+      await egressProxy.close().catch(() => undefined)
+      fs.rmSync(unixBridgeSock, { force: true })
+      throw err
+    }
+
     const router = new VsockGuestToolRouter({
       stream: socket,
       hostWorkspaceRoot: options.workspaceRoot
@@ -347,17 +394,40 @@ export class CoworkVmManager {
       workspaceRoot: path.resolve(options.workspaceRoot),
       maskedMount,
       egressPolicy,
+      egressProxy,
       router,
       checkEgress: (host: string) => evaluateVsockEgressHost(host, egressPolicy),
       syncAndStop: async () => {
         this.sessions.delete(options.sessionId)
         router.dispose()
+        await egressProxy.close().catch(() => undefined)
         try {
           proc.kill("SIGTERM")
         } catch {
           // already exited
         }
-        return maskedMount.syncBackToWorkspace()
+        await new Promise<void>((resolve) => {
+          if (proc.exitCode !== null || proc.signalCode !== null) {
+            resolve()
+            return
+          }
+          const killTimer = setTimeout(() => {
+            try {
+              proc.kill("SIGKILL")
+            } catch {
+              // ignore
+            }
+            resolve()
+          }, 2_000)
+          killTimer.unref?.()
+          proc.once("exit", () => {
+            clearTimeout(killTimer)
+            resolve()
+          })
+        })
+        fs.rmSync(unixBridgeSock, { force: true })
+        maskedMount.syncBackToWorkspace()
+        return maskedMount.getCumulativeSyncedPaths()
       }
     }
 
