@@ -183,6 +183,7 @@ struct Source {
   std::vector<std::string> import_provenance;
   std::vector<std::shared_ptr<SourceUnit>> units;
   std::vector<std::string> descriptor_inputs;
+  std::vector<std::pair<std::string, std::string>> packages;  // resolved @pkg -> dir (coax.toml + --pkg)
 };
 Loc diagnostic_loc(const Source *src, Loc loc);
 SourcePoint source_point(const Source *src, Loc loc);

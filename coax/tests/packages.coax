@@ -1,0 +1,209 @@
+// Package-root `#load "@pkg/..."` resolution (`--pkg NAME=DIR` and `coax.toml` `[packages]`).
+//   coax/web/tool.sh coax/tests/packages.coax COMPILER
+// Covers CLI `--pkg`, repeatable cross-package loads, aliased loads, `#test` check-loads,
+// diamond dedup with relative `#load`, ancestor `coax.toml` auto-discovery, CLI precedence
+// over `coax.toml`, `coax deps`, resident `coax serve` invalidation when `coax.toml` edits,
+// and error refusals (unknown package, malformed path, `..` root escape, bad CLI flag,
+// bad `coax.toml`).
+#import "Basic";
+#load "../lib/sys/tool.coax";
+#load "../lib/sys/fs.coax";
+#load "../lib/sys/proc.coax";
+
+pkg_check :: (ok: bool, what: string, detail: string) -> int {
+  if ok { print("  ok   %\n", what); return 0; }
+  print("  FAIL %: %\n", what, detail);
+  return 1;
+}
+
+pkg_has :: (text: string, part: string) -> bool {
+  if part.count > text.count { return false; }
+  for at: 0..<text.count - part.count + 1 {
+    same := true;
+    for j: 0..<part.count { if text[at + j] != part[j] { same = false; break; } }
+    if same { return true; }
+  }
+  return false;
+}
+
+pkg_cat :: (a: string, b: string, out: [] u8) -> string {
+  n := a.count + b.count;
+  if n > out.count { return ""; }
+  for i: 0..<a.count { out[i] = a[i]; }
+  for i: 0..<b.count { out[a.count + i] = b[i]; }
+  return cast(string) out[0..<n];
+}
+
+pkg_write :: (dir: string, rel: string, text: string) -> bool {
+  p: [FS_PATH_MAX] u8;
+  full := fs_join(dir, rel, p[..]);
+  return full.count > 0 && fs_write(full, text);
+}
+
+pkg_mkdir :: (dir: string, rel: string) -> bool {
+  p: [FS_PATH_MAX] u8;
+  full := fs_join(dir, rel, p[..]);
+  return full.count > 0 && fs_mkdir(full);
+}
+
+pkg_run :: (argv: [] string, out: [] u8) -> ProcRun {
+  err: [16384] u8;
+  r := proc_run(argv, 120000, out, err[..]);
+  // Append stderr into out so checks inspect one combined stream.
+  n := r.out_n;
+  for i: 0..<r.err_n {
+    if n < out.count { out[n] = err[i]; n += 1; }
+  }
+  r.out_n = n;
+  return r;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) || args_count(a[..]) < 1 { tool_errln("usage: packages.coax COMPILER"); return 2; }
+  compiler := args_at(a[..], 0);
+  tmp_b: [FS_PATH_MAX] u8;
+  root := fs_temp("coax-packages-", tmp_b[..]);
+  if root.count == 0 { tool_errln("packages: cannot create temp dir"); return 2; }
+  defer { _ = fs_remove(root); }
+
+  // Build isolated package tree under temp dir:
+  //   root/pkg_core/math.coax         (val = 40)
+  //   root/pkg_core/math-checks.coax  (#test only)
+  //   root/pkg_core_v2/math.coax      (val = 99)
+  //   root/pkg_mid/helper.coax        (#load "@core/math.coax")
+  //   root/app/sub/deep/main.coax     (discovers root/app/coax.toml)
+  if !pkg_mkdir(root, "pkg_core") || !pkg_mkdir(root, "pkg_core_v2") || !pkg_mkdir(root, "pkg_mid") ||
+     !pkg_mkdir(root, "app") || !pkg_mkdir(root, "app/sub") || !pkg_mkdir(root, "app/sub/deep") ||
+     !pkg_mkdir(root, "bad_toml") {
+    tool_errln("packages: mkdir failed");
+    return 2;
+  }
+
+  _ = pkg_write(root, "pkg_core/math.coax", "#module \"pkg.core.math\";\n#export core_add, CORE_BASE;\nCORE_BASE :: 40;\ncore_add :: (x: int) -> int { return x + CORE_BASE; }\n");
+  _ = pkg_write(root, "pkg_core/math-checks.coax", "#test \"pkg check runs\" { #assert core_add(2) == 42; }\n");
+  _ = pkg_write(root, "pkg_core_v2/math.coax", "#module \"pkg.core.math\";\n#export core_add, CORE_BASE;\nCORE_BASE :: 99;\ncore_add :: (x: int) -> int { return x + CORE_BASE; }\n");
+  _ = pkg_write(root, "pkg_mid/helper.coax", "#load \"@core/math.coax\" as m;\nmid_calc :: (x: int) -> int { return m.core_add(x) + 1; }\n");
+
+  _ = pkg_write(root, "plain.coax", "#import \"Basic\";\n#load \"@core/math.coax\";\nmain :: () { print(\"val=%\\n\", core_add(2)); }\n");
+  _ = pkg_write(root, "aliased.coax", "#import \"Basic\";\n#load \"@core/math.coax\" as m;\nmain :: () { print(\"aliased=%\\n\", m.core_add(5)); }\n");
+  _ = pkg_write(root, "checks_entry.coax", "#import \"Basic\";\n#load \"@core/math.coax\";\n#load \"@core/math-checks.coax\" #test;\nmain :: () { print(\"prod=%\\n\", core_add(1)); }\n");
+  _ = pkg_write(root, "diamond.coax", "#import \"Basic\";\n#load \"pkg_core/math.coax\";\n#load \"@core/math.coax\";\nmain :: () { print(\"diamond=%\\n\", core_add(3)); }\n");
+  _ = pkg_write(root, "transitive.coax", "#import \"Basic\";\n#load \"@mid/helper.coax\";\nmain :: () { print(\"mid=%\\n\", mid_calc(1)); }\n");
+  _ = pkg_write(root, "app/coax.toml", "# sample manifest\n[project]\nname = \"demo\"\n\n[packages]\ncore = \"../pkg_core\"  # relative to coax.toml\nmid = \"../pkg_mid\"\n");
+  _ = pkg_write(root, "app/sub/deep/main.coax", "#import \"Basic\";\n#load \"@mid/helper.coax\";\nmain :: () { print(\"toml=%\\n\", mid_calc(6)); }\n");
+  _ = pkg_write(root, "unknown.coax", "#load \"@missing/a.coax\";\nmain :: () {}\n");
+  _ = pkg_write(root, "malformed.coax", "#load \"@core\";\nmain :: () {}\n");
+  _ = pkg_write(root, "escape.coax", "#load \"@core/../pkg_core_v2/math.coax\";\nmain :: () {}\n");
+  _ = pkg_write(root, "bad_toml/coax.toml", "[packages]\nBAD = \"../pkg_core\"\n");
+  _ = pkg_write(root, "bad_toml/main.coax", "#load \"@core/math.coax\";\nmain :: () {}\n");
+
+  // Reusable path/flag buffers.
+  p_core: [FS_PATH_MAX] u8; d_core := fs_join(root, "pkg_core", p_core[..]);
+  p_core2: [FS_PATH_MAX] u8; d_core2 := fs_join(root, "pkg_core_v2", p_core2[..]);
+  p_mid: [FS_PATH_MAX] u8; d_mid := fs_join(root, "pkg_mid", p_mid[..]);
+  f_core_b: [FS_PATH_MAX] u8; f_core := pkg_cat("core=", d_core, f_core_b[..]);
+  f_core2_b: [FS_PATH_MAX] u8; f_core2 := pkg_cat("core=", d_core2, f_core2_b[..]);
+  f_mid_b: [FS_PATH_MAX] u8; f_mid := pkg_cat("mid=", d_mid, f_mid_b[..]);
+  ep: [FS_PATH_MAX] u8;
+  out: [65536] u8;
+  bad := 0;
+
+  // 1. Plain #load "@core/math.coax" with --pkg
+  e := fs_join(root, "plain.coax", ep[..]);
+  av1 := [5] string.[compiler, "run", "--pkg", f_core, e];
+  r := pkg_run(av1[..], out[..]);
+  t := cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "val=42"), "plain --pkg load runs", t);
+
+  // 2. Aliased #load "@core/math.coax" as m;
+  e = fs_join(root, "aliased.coax", ep[..]);
+  av2 := [5] string.[compiler, "run", "--pkg", f_core, e];
+  r = pkg_run(av2[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "aliased=45"), "aliased @pkg load runs", t);
+
+  // 3. Check-load #load "@core/math-checks.coax" #test; under coax test and coax run
+  e = fs_join(root, "checks_entry.coax", ep[..]);
+  av3 := [5] string.[compiler, "test", "--pkg", f_core, e];
+  r = pkg_run(av3[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "ok   #test pkg check runs"), "#test check-load via @pkg runs", t);
+  av3b := [5] string.[compiler, "run", "--pkg", f_core, e];
+  r = pkg_run(av3b[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "prod=41"), "product run with @pkg #test load succeeds", t);
+
+  // 4. Diamond dedup: relative + @core pointing to same canonical file
+  e = fs_join(root, "diamond.coax", ep[..]);
+  av4 := [5] string.[compiler, "run", "--pkg", f_core, e];
+  r = pkg_run(av4[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "diamond=43"), "diamond dedup between relative and @pkg", t);
+
+  // 5. Repeatable --pkg transitive load (@mid -> @core) + coax deps
+  e = fs_join(root, "transitive.coax", ep[..]);
+  av5 := [7] string.[compiler, "run", "--pkg", f_core, "--pkg", f_mid, e];
+  r = pkg_run(av5[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "mid=42"), "transitive cross-package load via repeatable --pkg", t);
+  av5d := [7] string.[compiler, "deps", "--pkg", f_core, "--pkg", f_mid, e];
+  r = pkg_run(av5d[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "pkg_core/math.coax") && pkg_has(t, "pkg_mid/helper.coax"), "coax deps resolves @pkg canonical sources", t);
+
+  // 6. Ancestor coax.toml [packages] auto-discovery from nested subdir
+  e = fs_join(root, "app/sub/deep/main.coax", ep[..]);
+  av6 := [3] string.[compiler, "run", e];
+  r = pkg_run(av6[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "toml=47"), "ancestor coax.toml [packages] auto-discovery", t);
+
+  // 7. CLI --pkg overrides coax.toml
+  av7 := [5] string.[compiler, "run", "--pkg", f_core2, e];
+  r = pkg_run(av7[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "toml=106"), "CLI --pkg overrides coax.toml entry", t);
+
+  // 8. Editing coax.toml invalidates cached compile (including resident coax serve)
+  _ = pkg_write(root, "app/coax.toml", "[packages]\ncore = \"../pkg_core_v2\"\nmid = \"../pkg_mid\"\n");
+  av8 := [3] string.[compiler, "run", e];
+  r = pkg_run(av8[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status == 0 && pkg_has(t, "toml=106"), "editing coax.toml updates resolution immediately", t);
+
+  // 9. Refusals: unknown package, malformed @path, root escape, bad --pkg flag, bad coax.toml
+  e = fs_join(root, "unknown.coax", ep[..]);
+  av9a := [3] string.[compiler, "check", e];
+  r = pkg_run(av9a[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status != 0 && pkg_has(t, "error[E0601]") && pkg_has(t, "@missing"), "unknown package emits E0601 naming @missing", t);
+
+  e = fs_join(root, "malformed.coax", ep[..]);
+  av9b := [5] string.[compiler, "check", "--pkg", f_core, e];
+  r = pkg_run(av9b[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status != 0 && pkg_has(t, "error[E0601]"), "malformed @core without slash emits E0601", t);
+
+  e = fs_join(root, "escape.coax", ep[..]);
+  av9c := [5] string.[compiler, "check", "--pkg", f_core, e];
+  r = pkg_run(av9c[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status != 0 && pkg_has(t, "error[E0601]") && pkg_has(t, "escapes package root"), "path escaping @pkg root emits E0601", t);
+
+  e = fs_join(root, "plain.coax", ep[..]);
+  av9d := [5] string.[compiler, "check", "--pkg", "BadName=/tmp", e];
+  r = pkg_run(av9d[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status != 0 && pkg_has(t, "--pkg requires NAME=DIR"), "invalid --pkg name is refused", t);
+
+  e = fs_join(root, "bad_toml/main.coax", ep[..]);
+  av9e := [3] string.[compiler, "check", e];
+  r = pkg_run(av9e[..], out[..]);
+  t = cast(string) out[0..<r.out_n];
+  bad += pkg_check(r.status != 0 && pkg_has(t, "error[E0601]"), "malformed coax.toml [packages] entry emits E0601", t);
+
+  if bad == 0 { print("packages: ok\n"); return 0; }
+  print("packages: % failed\n", bad);
+  return 1;
+}

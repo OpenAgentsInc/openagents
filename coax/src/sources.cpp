@@ -102,6 +102,189 @@ static bool source_unit_syntax(const Source *source,const std::vector<Token> &to
   return parsed.ok;
 }
 
+// Package-root resolution for `#load "@pkg/sub/file.coax";` (and `#import_proto "@pkg/..."`).
+// CLI `--pkg NAME=DIR` flags override `[packages]` entries in the nearest ancestor `coax.toml`.
+static std::vector<std::pair<std::string, std::string>> g_cli_packages;
+
+static bool package_name_valid(const std::string &name) {
+  if (name.empty() || name.size() > 64) return false;
+  if (!(name[0] >= 'a' && name[0] <= 'z')) return false;
+  for (char c : name) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static bool parse_package_flag(const std::string &spec, std::string *name_out, std::string *dir_out) {
+  const size_t eq = spec.find('=');
+  if (eq == std::string::npos || eq == 0 || eq + 1 >= spec.size()) return false;
+  const std::string name = spec.substr(0, eq);
+  if (!package_name_valid(name)) return false;
+  std::filesystem::path dir(spec.substr(eq + 1));
+  if (dir.is_relative()) {
+    std::error_code ec;
+    auto cwd = std::filesystem::current_path(ec);
+    if (!ec) dir = cwd / dir;
+  }
+  *name_out = name;
+  *dir_out = dir.lexically_normal().string();
+  return true;
+}
+
+static std::string pkg_trim(const std::string &s) {
+  size_t a = 0, b = s.size();
+  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r')) a++;
+  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r')) b--;
+  return s.substr(a, b - a);
+}
+
+static std::string pkg_strip_comment(const std::string &line) {
+  bool in_str = false;
+  for (size_t i = 0; i < line.size(); i++) {
+    if (line[i] == '"' && (i == 0 || line[i - 1] != '\\')) {
+      in_str = !in_str;
+    } else if (line[i] == '\\' && in_str && i + 1 < line.size()) {
+      i++;
+    } else if (line[i] == '#' && !in_str) {
+      return line.substr(0, i);
+    }
+  }
+  return line;
+}
+
+static bool pkg_unescape_toml_string(const std::string &raw, std::string *out) {
+  if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') return false;
+  std::string result;
+  for (size_t i = 1; i + 1 < raw.size(); i++) {
+    char c = raw[i];
+    if (c == '\\') {
+      if (i + 2 >= raw.size()) return false;
+      char next = raw[++i];
+      if (next == '\\' || next == '"') result.push_back(next);
+      else return false;
+    } else if (c == '"') {
+      return false;
+    } else {
+      result.push_back(c);
+    }
+  }
+  if (result.empty()) return false;
+  *out = std::move(result);
+  return true;
+}
+
+static bool load_coax_toml_packages(const std::filesystem::path &entry_canonical, const Source *diag_src,
+                                    std::unordered_map<std::string, std::string> *pkgs) {
+  std::filesystem::path dir = entry_canonical.parent_path();
+  std::filesystem::path toml_path;
+  while (!dir.empty()) {
+    std::error_code ec;
+    auto candidate = dir / "coax.toml";
+    if (std::filesystem::is_regular_file(candidate, ec)) { toml_path = candidate; break; }
+    auto parent = dir.parent_path();
+    if (parent == dir) break;
+    dir = parent;
+  }
+  if (toml_path.empty()) return true;
+  std::error_code ec;
+  auto canonical = std::filesystem::canonical(toml_path, ec);
+  const std::filesystem::path real_path = ec ? toml_path : canonical;
+  auto bytes = std::filesystem::file_size(real_path, ec);
+  if (ec || bytes > (1U << 20)) {
+    error_at(diag_src, {1, 1, 0}, "E0601", "cannot read package manifest '" + toml_path.string() + "'");
+    return false;
+  }
+  FILE *f = fopen(real_path.c_str(), "rb");
+  if (!f) {
+    error_at(diag_src, {1, 1, 0}, "E0601", "cannot open package manifest '" + toml_path.string() + "'");
+    return false;
+  }
+  std::string text;
+  text.reserve((size_t)bytes);
+  char buf[16384];
+  size_t n = 0;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+  const bool ok_read = !ferror(f);
+  fclose(f);
+  if (!ok_read) {
+    error_at(diag_src, {1, 1, 0}, "E0601", "failed reading package manifest '" + toml_path.string() + "'");
+    return false;
+  }
+  serve_watch_file(real_path.string(), text, false);
+  const std::filesystem::path base_dir = real_path.parent_path();
+  bool in_packages = false;
+  int32_t line_no = 0;
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string raw_line = (nl == std::string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+    line_no++;
+    std::string line = pkg_trim(pkg_strip_comment(raw_line));
+    if (!line.empty()) {
+      if (line.front() == '[') {
+        if (line.back() != ']') {
+          error_at(diag_src, {1, 1, 0}, "E0601", "malformed section header in '" + toml_path.string() + "' at line " + std::to_string(line_no));
+          return false;
+        }
+        std::string section = pkg_trim(line.substr(1, line.size() - 2));
+        in_packages = (section == "packages");
+      } else if (in_packages) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+          error_at(diag_src, {1, 1, 0}, "E0601", "expected 'name = \"dir\"' under [packages] in '" + toml_path.string() + "' at line " + std::to_string(line_no));
+          return false;
+        }
+        std::string key = pkg_trim(line.substr(0, eq));
+        if (key.size() >= 2 && key.front() == '"' && key.back() == '"') key = key.substr(1, key.size() - 2);
+        std::string val_raw = pkg_trim(line.substr(eq + 1));
+        std::string val;
+        if (!package_name_valid(key) || !pkg_unescape_toml_string(val_raw, &val)) {
+          error_at(diag_src, {1, 1, 0}, "E0601", "invalid package entry under [packages] in '" + toml_path.string() + "' at line " + std::to_string(line_no));
+          return false;
+        }
+        std::filesystem::path resolved(val);
+        if (resolved.is_relative()) resolved = base_dir / resolved;
+        (*pkgs)[key] = resolved.lexically_normal().string();
+      }
+    }
+    if (nl == std::string::npos) break;
+    pos = nl + 1;
+  }
+  return true;
+}
+
+static bool resolve_package_path(const std::unordered_map<std::string, std::string> &pkgs,
+                                 const std::string &raw, std::string *resolved_out, std::string *err_out) {
+  const size_t slash = raw.find('/', 1);
+  if (slash == std::string::npos || slash == 1 || slash + 1 >= raw.size()) {
+    *err_out = "malformed package path '" + raw + "' (expected \"@NAME/path.coax\")";
+    return false;
+  }
+  const std::string pkg = raw.substr(1, slash - 1);
+  const std::string sub = raw.substr(slash + 1);
+  if (!package_name_valid(pkg)) {
+    *err_out = "invalid package name '@" + pkg + "' in '" + raw + "'";
+    return false;
+  }
+  auto it = pkgs.find(pkg);
+  if (it == pkgs.end()) {
+    *err_out = "unknown package '@" + pkg + "' in '" + raw + "' (pass --pkg " + pkg + "=DIR or add " + pkg + " = \"...\" under [packages] in coax.toml)";
+    return false;
+  }
+  if (sub.empty() || sub[0] == '/') {
+    *err_out = "package path '" + raw + "' must be relative to '@" + pkg + "'";
+    return false;
+  }
+  std::filesystem::path sub_norm = std::filesystem::path(sub).lexically_normal();
+  if (sub_norm.is_absolute() || sub_norm.empty() || sub_norm == "." || *sub_norm.begin() == "..") {
+    *err_out = "package path '" + raw + "' escapes package root '@" + pkg + "'";
+    return false;
+  }
+  *resolved_out = (std::filesystem::path(it->second) / sub_norm).lexically_normal().string();
+  return true;
+}
+
 // composed: the composed text's tokens, from each unit's own lex. A unit is
 // lexed here to find its directives, and the composed text is the units with
 // those directives blanked, each on its own lines, so lexing it again would
@@ -122,6 +305,19 @@ static bool load_sources(Arena *arena, Source *src, const char *path, std::vecto
   bool exhausted = false;  // E0603: no further load can fit, so loading stops
   std::vector<int64_t> finished; // units in the order their loads completed
   src->path = path;
+  std::unordered_map<std::string, std::string> pkgs;
+  {
+    std::error_code ec;
+    auto entry_canon = std::filesystem::canonical(path, ec);
+    if (!ec && std::filesystem::is_regular_file(entry_canon, ec)) {
+      if (!load_coax_toml_packages(entry_canon, src, &pkgs)) return false;
+    }
+    for (const auto &kv : g_cli_packages) pkgs[kv.first] = kv.second;
+    src->packages.clear();
+    src->packages.reserve(pkgs.size());
+    for (const auto &kv : pkgs) src->packages.push_back(kv);
+    std::sort(src->packages.begin(), src->packages.end());
+  }
   std::function<bool(const std::string &, int64_t, const Source *, Loc, int64_t, bool)> visit;
   visit = [&](const std::string &display, int64_t depth, const Source *parent, Loc directive, int64_t from, bool checks) {
     std::error_code ec;
@@ -276,16 +472,23 @@ static bool load_sources(Arena *arena, Source *src, const char *path, std::vecto
     for (int64_t at=script_span.first;at<script_span.second;at++) if (u->masked[(size_t)at]!='\n' && u->masked[(size_t)at]!='\r')u->masked[(size_t)at]=' ';
     // Resolve load directives before releasing per-unit token buffers, so deep
     // #load graphs never retain duplicate token vectors on the recursion stack.
-    struct PendingLoad { std::string path, alias; Loc at; int32_t alias_begin; bool checks; };
+    struct PendingLoad { std::string path, alias; Loc at; int32_t alias_begin; bool checks; std::string error; };
     std::vector<PendingLoad> pending_loads;
     pending_loads.reserve((size_t)scan.count);
     for (int64_t i=0;i<scan.count;i++) {
       const auto &r=loads[(size_t)i];
       for (int64_t at=r.begin;at<r.end;at++) if (u->masked[(size_t)at]!='\n' && u->masked[(size_t)at]!='\r')u->masked[(size_t)at]=' ';
-      std::filesystem::path next(std::string(r.path.data,(size_t)r.path.count));
-      if (next.is_relative()) next=std::filesystem::path(display).parent_path()/next;
+      const std::string raw_path(r.path.data,(size_t)r.path.count);
       Loc at{1,1,(int32_t)r.begin};for(const auto &t:tokens)if(t.loc.offset==at.offset){at=t.loc;break;}
-      pending_loads.push_back({next.lexically_normal().string(),r.alias.count?std::string(r.alias.data,(size_t)r.alias.count):std::string(),at,(int32_t)r.alias_begin,r.checks});
+      std::string next_str, pkg_err;
+      if (!raw_path.empty() && raw_path[0]=='@') {
+        resolve_package_path(pkgs, raw_path, &next_str, &pkg_err);
+      } else {
+        std::filesystem::path next(raw_path);
+        if (next.is_relative()) next=std::filesystem::path(display).parent_path()/next;
+        next_str=next.lexically_normal().string();
+      }
+      pending_loads.push_back({next_str,r.alias.count?std::string(r.alias.data,(size_t)r.alias.count):std::string(),at,(int32_t)r.alias_begin,r.checks,pkg_err});
     }
     std::vector<Token>().swap(tokens);
     std::vector<coax_t_SU_Token>().swap(records);
@@ -295,6 +498,10 @@ static bool load_sources(Arena *arena, Source *src, const char *path, std::vecto
     // A load that fails is reported and the next one is still tried.
     bool loaded=true;
     for (const auto &pl : pending_loads) {
+      if (!pl.error.empty()) {
+        error_at(&local,pl.at,"E0601",pl.error);
+        loaded=false;if (exhausted || error_limit()) break;continue;
+      }
       if (!visit(pl.path,depth+1,&local,pl.at,self,pl.checks)) {loaded=false;if (exhausted || error_limit()) break;continue;}
       if (!pl.alias.empty()) u->source->aliases.push_back({pl.alias,u->source->loads.back(),pl.alias_begin});
     }

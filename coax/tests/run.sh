@@ -107,6 +107,7 @@ unit_strings() { python3 tests/ct_strings.py; }
 unit_traversal() { COAX_NATIVE_CHECKS=0 python3 tests/traversal_work.py; }
 unit_provenance() { python3 tests/provenance.py && web/tool.sh tests/stale-compiler.coax "$PWD" "$COAX_ABS"; }
 unit_query() { web/tool.sh tests/query.coax "$COAX_ABS"; }
+unit_packages() { web/tool.sh tests/packages.coax "$COAX_ABS"; }
 unit_steps() { COAX_NATIVE_CHECKS=0 web/tool.sh tests/steps.coax "$COAX_ABS"; }
 # By-value aggregate arguments passed without a copy (#13609): the same answers,
 # steps, traversal, storage and refusals with the sharing on, off and checked.
@@ -293,7 +294,7 @@ unit_spatial() {
 
 # Every unit, in the order the whole suite runs them.
 UNITS=(pass fail examples pulse python native strict_math native_checks lexer parser budget strings traversal
-  provenance query steps library_checks authority_cache check_reuse serve parallel_checks job_budget loaded release mutation_schedule
+  provenance query packages steps library_checks authority_cache check_reuse serve parallel_checks job_budget loaded release mutation_schedule
   build_profiles semantic_profiles checker systemone results book sources reflection library_tools
   sequence bounded kept clock debugging nostr constant_time wrapping inline integer_ops nominal_ids handles effect_contracts script_profile transactions compat mul_wide cuda proto_cap proto proto_policy
   proto_message verify wire_checks generated_checks wire_core importer_checks fingerprint_checks
