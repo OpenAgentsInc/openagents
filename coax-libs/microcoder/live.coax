@@ -6,7 +6,7 @@
 
 #import "Basic";
 #load "run.coax";
-#load "../../coax/lib/gateway/plan.coax";
+#load "../gateway/plan.coax";
 #load "../../coax/lib/gateway/vertex.coax";
 #load "../../coax/lib/gateway/openrouter.coax";
 

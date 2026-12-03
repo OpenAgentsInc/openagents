@@ -8,7 +8,7 @@
 // card, and a clock that moves fake_ms a call: the whole loop is checked
 // with no network and no time.
 
-#load "../../coax/lib/gateway/plan.coax";
+#load "../gateway/plan.coax";
 #load "policy.coax";
 #load "../../coax/lib/sys/proc.coax";
 

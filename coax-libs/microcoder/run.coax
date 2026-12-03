@@ -22,7 +22,7 @@
 #load "image.coax";
 #load "aware.coax";
 #load "../../coax/lib/microcoder/steer.coax";
-#load "../../coax/lib/gateway/plan.coax";
+#load "../gateway/plan.coax";
 
 // ---------------------------------------------------------------- the reply as it streams
 

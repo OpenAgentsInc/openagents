@@ -7,9 +7,9 @@
 //
 //   coax/web/tool.sh coax/lib/gateway/plan-retry-checks.coax
 #import "Basic";
-#load "../sys/tool.coax";
+#load "../../coax/lib/sys/tool.coax";
 #load "plan.coax";
-#load "../net/socket_foreign.coax";
+#load "../../coax/lib/net/socket_foreign.coax";
 
 // Prints the check's line; whether it passed.
 pr_check :: (ok: bool, name: string) -> bool {
