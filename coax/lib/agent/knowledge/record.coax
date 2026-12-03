@@ -9,9 +9,9 @@
 //
 //   coax/bin/coax test openagents/knowledge/record.coax --library
 //   coax/bin/coax mutate openagents/knowledge/record.coax --library --root-only
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/crypto/sha256-kernel.coax";
-#load "../../psionic/lib/book-search/rank.coax";
+#load "../../json/json.coax";
+#load "../../crypto/sha256-kernel.coax";
+#load "../../../../psionic/lib/book-search/rank.coax";
 #authority;
 
 KB_V1ALPHA1_SCHEMA :: "openagents.knowledge.v1alpha1";

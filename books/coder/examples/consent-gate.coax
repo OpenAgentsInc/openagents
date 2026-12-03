@@ -1,11 +1,11 @@
 // Chapter 18: Consent before sharing — Hash-chained consent ledger backing
 // `coax/lib/agent/engine/consent-gate.coax` & `coder/tui/gate.coax`
 // (`coax/lib/agent/engine/consent.coax`) paired with OpenAgents member-pack
-// bypass-immune spending/signing boundaries (`openagents/core/members.coax`).
+// bypass-immune spending/signing boundaries (`coax/lib/agent/core/members.coax`).
 #import "Basic";
 #load "../../../coax/lib/agent/engine/consent.coax";
 #load "../../../psionic/tests/harness-consent-checks.coax";
-#load "../../../openagents/core/members.coax";
+#load "../../../coax/lib/agent/core/members.coax";
 
 WHY :: [17] string.["ok", "none", "classes", "early", "expired", "revoked", "shape", "capacity", "unknown", "person", "twice", "tick", "sequence", "link", "digest", "uncovered", "replay"];
 why_name :: (w: CsWhy) -> string { n := WHY; return n[cast(int) w]; }

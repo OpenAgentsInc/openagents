@@ -2,10 +2,10 @@
 // OAuth 2.1 Driver Wiring, Reconnect Backoff, Structured Error Taxonomy, and ToolSearch Deferral.
 // Wires coax/lib/mcp/{auth_client,http_client,stdio_client,auth_store,cache_store}.coax
 // behind openagents/core/mcp.coax (#authority) for openagents/runtime/oa-worker.coax (#14175).
-#load "../../coax/lib/mcp/auth_client.coax";
-#load "../../coax/lib/mcp/stdio_client.coax";
-#load "../../coax/lib/mcp/auth_store.coax";
-#load "../../coax/lib/mcp/cache_store.coax";
+#load "../../mcp/auth_client.coax";
+#load "../../mcp/stdio_client.coax";
+#load "../../mcp/auth_store.coax";
+#load "../../mcp/cache_store.coax";
 
 OA_MCP_MAX_SERVERS :: 8;
 OA_MCP_MAX_TOOLS   :: 64;

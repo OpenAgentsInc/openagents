@@ -24,12 +24,12 @@ and the `/v1/responses` + strict JSON-schema server
   - Verified Local Models downloader & SHA-256 store (`~/.openagents/models/inkling-2-mini/`):
     `apps/openagents-desktop/LocalModels.swift`,
     `apps/openagents-desktop/host-main.c`
-  - Resident 32K-context Psionic Metal/CUDA server lifecycle, cloud-first `$0.00` local tier onboarding (`#14072`, `#14087`), and bundled `oa-worker` (`openagents/runtime/oa-worker.coax` on `openagents/core/`) routing:
+  - Resident 32K-context Psionic Metal/CUDA server lifecycle, cloud-first `$0.00` local tier onboarding (`#14072`, `#14087`), and bundled `oa-worker` (`coax/lib/agent/runtime/oa-worker.coax` on `coax/lib/agent/core/`) routing:
     `apps/openagents-desktop/Window+Dialogs.swift`,
     `apps/openagents-desktop/Window+Runs.swift`,
     `apps/openagents-desktop/page/usage.coax`,
-    [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax),
-    [`openagents/core/core.coax`](../../openagents/core/core.coax),
+    [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax),
+    [`coax/lib/agent/core/core.coax`](../../coax/lib/agent/core/core.coax),
     `apps/openagents-desktop/AppDelegate.swift`
 
 ```shell
@@ -187,7 +187,7 @@ inkling_desktop_summary :: (st: InklingDesktopStatus) -> string #effects(all) {
    `~/.openagents/logs/inkling-serve.log` on macOS
    (`~/.openagents/logs/psionic-inkling-serve.log` on Linux/Windows), detects
    port conflicts and early exits immediately, routes the bundled `oa-worker`
-   (`openagents/runtime/oa-worker.coax`, powered by `openagents/core/core.coax`,
+   (`coax/lib/agent/runtime/oa-worker.coax`, powered by `coax/lib/agent/core/core.coax`,
    `#14050`–`#14053`, `#14118`; legacy `mcworker` `#13983` and standalone `inky` binaries
    are retired from Desktop bundles while `coax/lib/inky/` remains the
    standalone library) via `PSIONIC_BASE_URL`, `PSIONIC_MODEL`, and
@@ -221,7 +221,7 @@ main :: () {
    -> 72 mutants, 69 killed, 0 survived, 3 marked equivalent
 2. Current OpenAgents Desktop bundle & oa-worker integration:
    apps/openagents-desktop/build.sh (unified profile #14116, --minimal default alias)
-   bundles oa-worker (openagents/runtime/oa-worker.coax + openagents/core/core.coax),
+   bundles oa-worker (coax/lib/agent/runtime/oa-worker.coax + coax/lib/agent/core/core.coax),
    claudeworker, gitguard, coder-host, psionic-inkling-serve, and inkling-kernels.metal.
    AppDelegate.swift verifies the bundled oa-worker (`oa-worker --auth`,
    `parent.program = "oa-worker"`) and LocalModelServer startup.

@@ -1,7 +1,7 @@
 // Chapter 22: Generate candidates, then check them — Two-arm baseline vs.
 // candidate #authority promotion gates for local capabilities
 // (`coax/lib/agent/desktop/capability-gate.coax`) and gBench model/serving
-// hillclimbing (`coax/lib/gbench/policy.coax`, adopted by `openagents/runtime/oa-worker.coax`).
+// hillclimbing (`coax/lib/gbench/policy.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax`).
 #import "Basic";
 #load "../../../coax/lib/agent/desktop/capability-gate.coax";
 #load "../../../coax/lib/gbench/policy.coax";

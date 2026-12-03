@@ -36,8 +36,8 @@ tool_main :: () -> int #export_c #effects(all) {
   cb: [1024] u8; if repo.count == 0 { repo = fs_cwd(cb[..]); }
   s[0].nrepo = sm_cat(s[0].repo[..], 0, repo);
   n := sm_cat(s[0].coder[..], 0, repo); s[0].ncoder = sm_cat(s[0].coder[..], n, "/coax/web/tool.sh");
-  nh := sm_cat(s[0].host_src[..], 0, repo); s[0].nhost_src = sm_cat(s[0].host_src[..], nh, "/openagents/daemon/host.coax");
-  if !fs_exists(sm_str(s[0].coder[..], s[0].ncoder)) || !fs_exists(sm_str(s[0].host_src[..], s[0].nhost_src)) { tool_errln("host_smoke: run it from the repository root (coax/web/tool.sh or openagents/daemon/host.coax not found)"); return 2; }
+  nh := sm_cat(s[0].host_src[..], 0, repo); s[0].nhost_src = sm_cat(s[0].host_src[..], nh, "/apps/daemon/host.coax");
+  if !fs_exists(sm_str(s[0].coder[..], s[0].ncoder)) || !fs_exists(sm_str(s[0].host_src[..], s[0].nhost_src)) { tool_errln("host_smoke: run it from the repository root (coax/web/tool.sh or apps/daemon/host.coax not found)"); return 2; }
   tb: [1024] u8; tmp := fs_temp("coder-host-smoke.", tb[..]);
   if tmp.count == 0 { tool_errln("host_smoke: no temporary folder"); return 1; }
   // the host's service socket lives under this folder, and a Unix socket path is at most 104 bytes on macOS
@@ -200,11 +200,11 @@ tool_main :: () -> int #export_c #effects(all) {
   binb: [1100] u8; bin := sm_in_tmp(s, "bin", binb[..]); ok = fs_mkdir(bin);
   clb: [1200] u8; claude := sm_in_tmp(s, "bin/claude", clb[..]);
   wr: [4096] u8; wn := sm_cat(wr[..], 0, "#!/bin/sh\nexec "); wn = sm_cat(wr[..], wn, sm_repo(s)); wn = sm_cat(wr[..], wn, "/coax/web/tool.sh ");
-  wn = sm_cat(wr[..], wn, sm_repo(s)); wn = sm_cat(wr[..], wn, "/openagents/workers/tests/claude_standin.coax \"$@\"\n");
+  wn = sm_cat(wr[..], wn, sm_repo(s)); wn = sm_cat(wr[..], wn, "/coax/lib/agent/workers/tests/claude_standin.coax \"$@\"\n");
   chm := [3] string.["chmod", "755", claude];
   ok = fs_write(claude, cast(string) wr[0..<wn]); sm_exec(s, rp, chm[..], 10000);
   // built now, so the job doesn't wait on its first build
-  pre2 := [3] string.["coax/web/tool.sh", "openagents/workers/tests/claude_standin.coax", "--version"]; sm_exec(s, rp, pre2[..], 600000);
+  pre2 := [3] string.["coax/web/tool.sh", "coax/lib/agent/workers/tests/claude_standin.coax", "--version"]; sm_exec(s, rp, pre2[..], 600000);
   specb: [1100] u8; spec := sm_in_tmp(s, "spec.txt", specb[..]);
   ok = fs_write(spec, "realm\nname Smoke Realm\nground forest\ntime day\nrev 1\nfeature trees pine 6\n");
   outb: [1100] u8; sout := sm_in_tmp(s, "standin.jsonl", outb[..]);
@@ -364,7 +364,7 @@ sm_session_at :: (rp:[]Rp,id:string)->int {
 sm_session_field :: (i:int,name:string,out:[]u8)->string {pn:=sm_cat(out,0,"sessions.");ib:[8]u8;pn=sm_cat(out,pn,sm_itoa(i,ib[..]));pn=sm_cat(out,pn,".");pn=sm_cat(out,pn,name);return cast(string)out[0..<pn];}
 sm_desktop :: (s:[]Sm,rp:[]Rp,bk:string,grant:string,epoch:string,rq_file:string,apps_dir:string) {
   mb:[1300]u8;mcw:=sm_in_tmp(s,"bin/mcworker",mb[..]);
-  wr:[2048]u8;wn:=sm_cat(wr[..],0,"#!/bin/sh\nexec /bin/sh ");wn=sm_cat(wr[..],wn,sm_repo(s));wn=sm_cat(wr[..],wn,"/openagents/workers/legacy/mcworker_standin.sh\n");
+  wr:[2048]u8;wn:=sm_cat(wr[..],0,"#!/bin/sh\nexec /bin/sh ");wn=sm_cat(wr[..],wn,sm_repo(s));wn=sm_cat(wr[..],wn,"/coax/lib/agent/workers/legacy/mcworker_standin.sh\n");
   ok:=fs_write(mcw,cast(string)wr[0..<wn]);chm:=[3]string.["chmod","755",mcw];sm_exec(s,rp,chm[..],10000);
   rdb:[1300]u8;ok=fs_mkdir_private(sm_in_home(s,".openagents/coder/host/runs",rdb[..]));
   pidb:[64]u8;parent:=sm_hex32(31,pidb[..]);

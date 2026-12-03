@@ -13,10 +13,10 @@
 //   coax/web/tool.sh coder/tui/gitguard.coax < hook.json
 
 #import "Basic";
-#load "../../coax/lib/sys/tool.coax";
-#load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/json/json.coax";
-#load "../../coax/lib/microcoder/git-guard.coax";
+#load "../../sys/tool.coax";
+#load "../../sys/proc.coax";
+#load "../../json/json.coax";
+#load "../../microcoder/git-guard.coax";
 
 cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
 

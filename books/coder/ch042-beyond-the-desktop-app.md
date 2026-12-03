@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** Chapters 40 and 41 document the unified
 > native GPU desktop app (`apps/openagents-desktop/`) and its JSON-lines worker
-> wire driving `oa-worker` (`openagents/core/`), local Psionic Metal/CUDA
+> wire driving `oa-worker` (`coax/lib/agent/core/`), local Psionic Metal/CUDA
 > Inkling, OpenAgents Cloud, and opt-in delegated workers (`oa-subagent`,
 > `agyworker`, `claudeworker`). Most of this chapter's roadmap now ships on
 > `main`—Linux/Windows Vulkan carriers, resident `coder-host` converged onto
@@ -47,8 +47,8 @@ mobile devices.
   Metal.
 - **Resident `coder-host` converged onto `oa-worker` (`#14073`, `#14060`):**
   `apps/openagents-desktop/DaemonClient.swift`,
-  [`openagents/daemon/host.coax`](../../openagents/daemon/host.coax), and
-  [`openagents/daemon/host-phone.coax`](../../openagents/daemon/host-phone.coax) let runs
+  [`apps/daemon/host.coax`](../../apps/daemon/host.coax), and
+  [`apps/daemon/host-phone.coax`](../../apps/daemon/host-phone.coax) let runs
   survive closing `OpenAgents.app`, reattach to live streams, and deliver Stop
   to host-owned runs.
   [`coax/lib/agent/environment/phone-agent-policy.coax`](../../coax/lib/agent/environment/phone-agent-policy.coax)
@@ -56,8 +56,8 @@ mobile devices.
   `oa:gemini-4-neon`, optional `$0` `oa:inkling-2-mini`) as the primary engine
   across local and Tailscale-connected hosts.
 - **Opt-in Claude sub-agent delegation (`#14104`):**
-  `openagents/workers/claudeworker.coax` (retired in #14260) and
-  [`openagents/runtime/oa-subagent.coax`](../../openagents/runtime/oa-subagent.coax) ship on
+  `coax/lib/agent/workers/claudeworker.coax` (retired in #14260) and
+  [`coax/lib/agent/runtime/oa-subagent.coax`](../../coax/lib/agent/runtime/oa-subagent.coax) ship on
   macOS `--minimal` and Linux with a non-interactive `--auth` probe (hard 5 s
   deadline, `SSH_CONNECTION=1`, `NO_OPEN_BROWSER=1`), live sign-in status in
   `Settings -> Agent`, mapped permission modes (`Allow All -> bypassPermissions`,
@@ -66,8 +66,8 @@ mobile devices.
   planning (`#14056`, `#14071`).
 - **Conversational capability authoring & two-arm ATIF-v1.8 evals (`#14059`):**
   [`coax/lib/agent/desktop/capability-author.coax`](../../coax/lib/agent/desktop/capability-author.coax)
-  and `OA_PACK_CAPABILITY` (`openagents/core/members.coax`,
-  `openagents/runtime/oa-worker.coax`) let OpenAgents draft a `SKILL.md` in chat, run a
+  and `OA_PACK_CAPABILITY` (`coax/lib/agent/core/members.coax`,
+  `coax/lib/agent/runtime/oa-worker.coax`) let OpenAgents draft a `SKILL.md` in chat, run a
   real baseline-vs-candidate two-arm eval measuring latency via `proc_now_ms()`
   and canonical `ATIF-v1.8` SHA-256 `steps_digest`, render an `#authority`
   Promotion Verdict Card, and activate promoted local skills on the next turn
@@ -80,7 +80,7 @@ mobile devices.
   and
   `coax/lib/agent/desktop/operator-vault.coax` (retired in #14260)
   enable opt-in Full Auto and Operator Vault autofill while keeping `WalletPay`
-  bypass-immune in `openagents/core/members.coax`.
+  bypass-immune in `coax/lib/agent/core/members.coax`.
 - **Multimodal attachments, workspace panes & Gym benchmarks (`#13992`, `#14040`, `#14105`):**
   `oa-worker` reads images with dimension/byte caps, while desktop ships the
   embedded terminal (`page/termpane.coax`), File Viewer (`page/filepane.coax`),
@@ -93,7 +93,7 @@ mobile devices.
   Terminal-Bench 4.1, and ATIF-v1.8 scorecards (`evals/session-history/`).
 - **iOS Desktop parity (`#14068`):**
   `apps/ios/` (`effect/ui` mobile SPA + WKWebView bridge)
-  and [`openagents/daemon/host-antigravity-ext.coax`](../../openagents/daemon/host-antigravity-ext.coax)
+  and [`apps/daemon/host-antigravity-ext.coax`](../../apps/daemon/host-antigravity-ext.coax)
   bring Full Auto (`full-auto.coax`), the Always-On Usage HUD (`GetUsage`),
   Universal Introspection sidebar sections with Tailscale command dispatch
   (`ListIntrospection`, `ReadIntrospection`, `SendSessionCommand`), and
@@ -112,7 +112,7 @@ coax/bin/coax test coax/lib/agent/desktop/operator-vault.coax --library
 coax/bin/coax test coax/lib/agent/environment/phone-agent-policy.coax --library
 coax/bin/coax test apps/openagents-desktop/page/checks/introspect-checks.coax --library
 coax/bin/coax test apps/openagents-desktop/page/checks/agents-checks.coax --library
-coax/bin/coax test openagents/workers/claudeworker.coax --library
+coax/bin/coax test coax/lib/agent/workers/claudeworker.coax --library
 ```
 
 ## Still open

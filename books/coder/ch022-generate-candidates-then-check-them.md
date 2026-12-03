@@ -4,7 +4,7 @@
 > `#authority` two-arm baseline-vs-candidate evaluation and promotion gates—for
 > local conversational capability authoring (`coax/lib/agent/desktop/capability-gate.coax`,
 > `capability-author.coax`, `capability-eval.coax`, adopted directly by
-> `openagents/runtime/oa-worker.coax`) and for gBench Inkling serving/LoRA hillclimbing
+> `coax/lib/agent/runtime/oa-worker.coax`) and for gBench Inkling serving/LoRA hillclimbing
 > (`coax/lib/gbench/policy.coax`, `coax/lib/gbench/hillclimb.coax`). Multi-candidate
 > best-of-N coding patch repair loops under a shared wall/token budget remain
 > open.
@@ -21,7 +21,7 @@ OpenAgents ships two `#authority` promotion gates in production:
    (`coax/lib/agent/desktop/capability-gate.coax`, wired into
    `coax/lib/agent/desktop/capability-author.coax`,
    `coax/lib/agent/desktop/capability-eval.coax`, and
-   `openagents/runtime/oa-worker.coax`, `#13896`, `#14059`):**
+   `coax/lib/agent/runtime/oa-worker.coax`, `#13896`, `#14059`):**
    - `cap_valid_slug` validates capability slugs (`[a-z0-9-]`, 2..48 chars, no
      leading/trailing/double dashes, no path traversal).
    - `cap_admit_promotion` compares baseline vs. candidate across positive and

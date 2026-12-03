@@ -15,7 +15,7 @@
 The terminal UI ([Chapter 36](ch036-a-terminal-ui.md)) keeps Coder inside a
 shell the person already has open. OpenAgents Desktop (`apps/openagents-desktop/`,
 which superseded the earlier standalone Coder desktop prototype) puts the unified
-`openagents/core/` runtime and worker processes inside a native GPU window
+`coax/lib/agent/core/` runtime and worker processes inside a native GPU window
 built on the shared `components/` display-list carrier: crisp text and layout
 on Metal or Vulkan, modular Coax panes in `page/*.coax`, and concurrent chats
 running in isolated Git worktrees backed by resident `coder-host`.
@@ -63,7 +63,7 @@ and policy stay in pure Coax testable without a window server:
 - **Permissions, Plan Mode, and Full Auto (`#13873`, `#14063`):** interactive
   permission and question cards (`page/permit.coax`), opt-in Full Auto mode
   with Operator Vault autofill (`#14063`), while `WalletPay` stays
-  `#forall`-proven bypass-immune (`openagents/core/members.coax`, `#14057`).
+  `#forall`-proven bypass-immune (`coax/lib/agent/core/members.coax`, `#14057`).
 - **Always-On Usage HUD & `$0` local tier (`#14064`, `#14072`, `#14087`):**
   cloud-first onboarding with optional local Inkling 2 Mini (`$0.00` compute
   enforced), synced OpenAgents Cloud account credits pill (`page/usage.coax`,
@@ -87,7 +87,7 @@ apps/openagents-desktop/build.sh --minimal
 
 ## Dependencies
 
-- [Chapter 9](ch009-microcoder.md): `openagents/core/` (`oa-worker`), Inky,
+- [Chapter 9](ch009-microcoder.md): `coax/lib/agent/core/` (`oa-worker`), Inky,
   and legacy Microcoder.
 - [Chapter 10](ch010-drive-claude-code.md) & [Chapter 39](ch039-drive-antigravity.md):
   opt-in delegated Claude Code and Antigravity workers.

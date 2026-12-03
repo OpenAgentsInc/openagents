@@ -9,7 +9,7 @@ OpenAgents implements this contract across two complementary `#authority`
 modules:
 
 1. **Append-only conversation transcript DAG**
-   ([`openagents/core/transcript_dag.coax`](../../openagents/core/transcript_dag.coax)):
+   ([`coax/lib/agent/core/transcript_dag.coax`](../../coax/lib/agent/core/transcript_dag.coax)):
    stores main-chain turns, isolates sidechain subagent entries so they never
    corrupt `head_uuid`, supports `/rewind` branching and snip relinking,
    severs history cleanly at `FLAWED_SYS_COMPACT_BOUNDARY`, and recovers valid
@@ -43,7 +43,7 @@ This chapter's profile is `openagents-transcript-ajr1-v1, bounded CPU; coder-own
 ## Worked example
 
 The runnable example [transcript-log.coax](examples/transcript-log.coax)
-exercises both `openagents/core/transcript_dag.coax` and
+exercises both `coax/lib/agent/core/transcript_dag.coax` and
 `coax/lib/agent/journal.coax`: main-chain vs. sidechain appends, snipping,
 compact boundaries, sync-failure poisoning, single-bit tamper rejection, and
 out-of-order replay refusal.
@@ -70,7 +70,7 @@ main :: () {
   // Part B: Durable AJR1 hash-chained journal frames — intent committed only after sync
   state: AjState;
   f0: [256] u8;
-  p0 := aj_prepare(state, AjKind.command_intent, 0, "coax test openagents/core/query_loop.coax", f0[..], false);
+  p0 := aj_prepare(state, AjKind.command_intent, 0, "coax test coax/lib/agent/core/query_loop.coax", f0[..], false);
   failed := aj_commit(state, f0[0..<p0.count], false);
   print("ajr1 sync-fail: poisoned=% seq=% retry_prepare_ok=%\n",
     failed.failed, failed.sequence, aj_prepare(failed, AjKind.context, 0, "", f0[..], false).ok);
@@ -106,9 +106,9 @@ coax/bin/coax run books/coder/examples/transcript-log.coax
 dag: session=42 entries=6 main_head=14 sidechain_in_main=false snipped_11=true
 dag lookup: uuid_10=0 uuid_13_boundary=4 uuid_14=5
 ajr1 sync-fail: poisoned=true seq=0 retry_prepare_ok=false
-ajr1 frame 0: ok=true bytes=130 seq=1 head=3d9589c59d217a7a
+ajr1 frame 0: ok=true bytes=134 seq=1 head=edd86891c08e9ea7
 ajr1 tamper check: read_ok=false
-ajr1 frame 1: ok=true seq=2 replay_out_of_order_ok=false head=5326063954cbb326
+ajr1 frame 1: ok=true seq=2 replay_out_of_order_ok=false head=d1e7ae8dbb65c011
 ```
 
 The checked fixture is [transcript-log.out](examples/transcript-log.out),
@@ -117,10 +117,10 @@ matching byte-for-byte in debug and release.
 ## Checks and production adoption
 
 - `#authority` checks in
-  [`openagents/core/transcript_dag.coax`](../../openagents/core/transcript_dag.coax)
+  [`coax/lib/agent/core/transcript_dag.coax`](../../coax/lib/agent/core/transcript_dag.coax)
   and [`coax/lib/agent/journal.coax`](../../coax/lib/agent/journal.coax).
-- Adopted in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax) and
-  [`openagents/daemon/host.coax`](../../openagents/daemon/host.coax), with native Linux host
+- Adopted in [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax) and
+  [`apps/daemon/host.coax`](../../apps/daemon/host.coax), with native Linux host
   verification in [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)
   and `coder/tests/journal-worker.coax`.
 

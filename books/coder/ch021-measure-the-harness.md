@@ -87,7 +87,7 @@ main :: () {
     step_id = 1,
     timestamp = "2026-11-26T00:00:01Z",
     source = ATIF_SOURCE_USER,
-    message = "Run openagents/core/query_loop.coax checks",
+    message = "Run coax/lib/agent/core/query_loop.coax checks",
   }, sb[..]);
   n += atif_write_step_line(cast(string) sb[0..<sn], buf[n..<buf.count]);
 
@@ -154,7 +154,7 @@ coax/bin/coax run books/coder/examples/measure-atif.coax
 ```
 
 ```text
-atif log: ok=true steps=2 faults=0 manifest_bytes=566 digest=a488ea07e62f6884
+atif log: ok=true steps=2 faults=0 manifest_bytes=566 digest=2362b29ac3cb5185
 atif fault check: ok=false faults=1
 gbench score: pass=PASS infra=INFRA_ERROR rate_bps=8000 wilson_95=[6269,9049] scaffolds_same=true scaffolds_diff=false
 distill gate: gsm8k=admitted_permissive gpqa=denied_canary_benchmark aime=denied_non_commercial_license

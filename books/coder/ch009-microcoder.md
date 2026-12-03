@@ -6,11 +6,11 @@
 > primary desktop sessions in `#13983`: first succeeded by **Inky**
 > (`coax/lib/inky/`, `coder/tui/inky.coax`, `#13979`–`#13982`) for native
 > Inkling 2.0 streaming/tool calls, and then by the unified 24-layer pure-Coax
-> **`openagents/core/`** agent runtime (`coder/tui/oa-worker.coax`,
+> **`coax/lib/agent/core/`** agent runtime (`coder/tui/oa-worker.coax`,
 > `#14050`–`#14057`), which now owns primary turns across local Psionic
 > Metal/CUDA, OpenAgents Cloud, and Vertex/Gemini.
 
-## Evolution: Microcoder → Inky → Unified `openagents/core/` (`oa-worker`)
+## Evolution: Microcoder → Inky → Unified `coax/lib/agent/core/` (`oa-worker`)
 
 Microcoder proved that a small, zero-dependency Coax loop can drive frontier
 and local models without wrapping a third-party agent CLI. Production desktop
@@ -26,8 +26,8 @@ OpenAgents replaced it in two steps while preserving the shared
    streaming, parallel `GwToolStep` calls, 2-stage compaction, and post-decode
    KV reuse. Phase 5 (`#13983`) deprecated `mcworker` as the default desktop
    worker.
-2. **Unified `openagents/core/` (`coder/tui/oa-worker.coax`, `#14050`–`#14057`):**
-   a complete 24-layer pure-Coax autonomous agent harness (`openagents/core/core.coax`)
+2. **Unified `coax/lib/agent/core/` (`coder/tui/oa-worker.coax`, `#14050`–`#14057`):**
+   a complete 24-layer pure-Coax autonomous agent harness (`coax/lib/agent/core/core.coax`)
    with `#authority` zero-survivor mutation boundaries across atoms/scheduler
    (`ids.coax`, `scheduler.coax`), tool contracts (`tool.coax`, `tool_exec.coax`,
    `tool_spill.coax`), prompt-cache boundaries (`prompt_cache.coax`), SSE
@@ -107,7 +107,7 @@ text, a command and its output, a file viewed, the ending), and
 partial action as the bytes arrive.
 
 Coder runs the loop in a worker process of its own,
-[coder/tui/mcworker.coax](../../openagents/workers/legacy/mcworker.coax), and talks to it in
+[coder/tui/mcworker.coax](../../coax/lib/agent/workers/legacy/mcworker.coax), and talks to it in
 JSON lines the way it talks to the Claude Code and Codex CLIs. The worker
 keeps the conversation (the last six turns, each cut to 1,200 bytes, passed
 as `conversation` in the facts) and owns the credentials.
@@ -216,7 +216,7 @@ zero silent hallucinations ([W6.1 verification record](../../docs/verification/e
   `executor-bench.coax`) — deprecated legacy engine (`#13983`).
 - `coax/lib/inky/` (`loop.coax`, `run.coax`, `compact.coax`, `tools.coax`) and
   `coder/tui/inky.coax` — native Inkling 2.0 loop (`#13979`–`#13982`).
-- `openagents/core/` (`core.coax`, `query_loop.coax`, `compaction.coax`,
+- `coax/lib/agent/core/` (`core.coax`, `query_loop.coax`, `compaction.coax`,
   `permissions.coax`, `members.coax`, `agents.coax`) and
   `coder/tui/oa-worker.coax` — unified 24-layer pure-Coax runtime (`#14050`–`#14057`).
 - `coder/tui/mcworker.coax`, `coder/tui/microcoder_keys.coax`,

@@ -207,14 +207,14 @@ faces() {
 # project runner, the Coax library and platform it compiles with, the limits page it compares.
 api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)'
 api() { step api coax/web/api/test.sh --part "$1" || status=1; }
-# OpenAgents daemon checks (#13239; legacy coder/tui/ retired in favor of Effect Desktop/Web + openagents/).
+# OpenAgents daemon checks (#13239; host daemon lives in apps/daemon/).
 coder() {
-  step daemon-checks coax/bin/coax test openagents/daemon/host.coax --library || status=1
+  step daemon-checks coax/bin/coax test apps/daemon/host.coax --library || status=1
 }
-coder_touched() {   # whether the change since $arg reaches openagents/ runtime/daemon/workers
-  grep -Eq '^openagents/(core|runtime|daemon|workers)/' "$out/changed" && return 0
+coder_touched() {   # whether the change since $arg reaches daemon or Coax agent runtime/workers
+  grep -Eq '^(apps/daemon/|coax/lib/agent/(core|runtime|workers|knowledge)/)' "$out/changed" && return 0
   affected_files || return 0
-  grep -qxF openagents/daemon/host.coax "$out/affected"
+  grep -qxF apps/daemon/host.coax "$out/affected"
 }
 # The room server builds room.coax and the controller's unit (room/build.sh, #13267).
 room_units='coax/web/room/room.coax metaverse/everglade/shared/everglade-step.coax'

@@ -1,11 +1,11 @@
 // Chapter 5: A sandbox and approvals — Bypass-immune permission inner wall,
 // denial circuit breaker, two-phase claim/deliver, fail-closed shell AST +
-// bare-git sandbox (`openagents/core/permissions.coax`, `openagents/core/shell_sandbox.coax`),
-// and bypass-immune WalletPay / Vault gates (`openagents/core/members.coax`).
+// bare-git sandbox (`coax/lib/agent/core/permissions.coax`, `coax/lib/agent/core/shell_sandbox.coax`),
+// and bypass-immune WalletPay / Vault gates (`coax/lib/agent/core/members.coax`).
 #import "Basic";
-#load "../../../openagents/core/permissions.coax";
-#load "../../../openagents/core/shell_sandbox.coax";
-#load "../../../openagents/core/members.coax";
+#load "../../../coax/lib/agent/core/permissions.coax";
+#load "../../../coax/lib/agent/core/shell_sandbox.coax";
+#load "../../../coax/lib/agent/core/members.coax";
 
 beh_name :: (b: int) -> string {
   if b == OA_MP_PBEH_ALLOW { return "allow"; }

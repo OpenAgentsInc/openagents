@@ -2712,7 +2712,7 @@
       ],
       "adopted_by": [
         "apps/cli/pylon-settle.coax",
-        "openagents/core/members.coax"
+        "coax/lib/agent/core/members.coax"
       ]
     },
     {

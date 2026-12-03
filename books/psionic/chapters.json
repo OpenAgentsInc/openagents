@@ -6358,7 +6358,7 @@
       ],
       "adopted_by": [
         "coax/lib/inky/loop.coax",
-        "openagents/runtime/oa-worker.coax"
+        "coax/lib/agent/runtime/oa-worker.coax"
       ]
     },
     {
@@ -6380,7 +6380,7 @@
         "cuda"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax"
+        "coax/lib/agent/runtime/oa-worker.coax"
       ]
     },
     {

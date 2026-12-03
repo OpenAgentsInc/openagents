@@ -134,7 +134,7 @@ All 25 numbered chapters are complete (`written` status in [`chapters.json`](cha
 
 ## Cross-Reference to OpenAgents Coax Counterparts
 
-While this book reverse-engineers Claude Code's TypeScript architecture in full, [Coder: Coding Agents From Scratch](../../books/coder/README.md) builds OpenAgents' own pure-Coax harness (`openagents/core/`, `coder/tui/`, `apps/openagents-desktop/`) and summarizes what it borrows and leaves in [Chapter 25: Claude Code](../../books/coder/ch025-claude-code.md) (plus driving the `claude` CLI directly in [Chapter 10: Drive Claude Code](../../books/coder/ch010-drive-claude-code.md)). Use the table below to jump from a Claude Code subsystem to its OpenAgents Coax counterpart:
+While this book reverse-engineers Claude Code's TypeScript architecture in full, [Coder: Coding Agents From Scratch](../../books/coder/README.md) builds OpenAgents' own pure-Coax harness (`coax/lib/agent/core/`, `coder/tui/`, `apps/openagents-desktop/`) and summarizes what it borrows and leaves in [Chapter 25: Claude Code](../../books/coder/ch025-claude-code.md) (plus driving the `claude` CLI directly in [Chapter 10: Drive Claude Code](../../books/coder/ch010-drive-claude-code.md)). Use the table below to jump from a Claude Code subsystem to its OpenAgents Coax counterpart:
 
 | Subsystem | Reverse Engineering Claude Code | OpenAgents Coax Counterpart (`books/coder/`) |
 | --- | --- | --- |

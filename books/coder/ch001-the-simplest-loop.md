@@ -8,9 +8,9 @@ in [chapter 3](ch003-keep-the-prefix-stable.md), typed capabilities in
 sandbox walls in [chapter 5](ch005-a-sandbox-and-approvals.md).
 
 In OpenAgents, the production turn loop lives in
-[`openagents/core/query_loop.coax`](../../openagents/core/query_loop.coax)
-(compiled directly into [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax)
-via [`openagents/core/core.coax`](../../openagents/core/core.coax)) and pairs
+[`coax/lib/agent/core/query_loop.coax`](../../coax/lib/agent/core/query_loop.coax)
+(compiled directly into [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax)
+via [`coax/lib/agent/core/core.coax`](../../coax/lib/agent/core/core.coax)) and pairs
 with the native Linux journaled worker profile (`coder-owned-v1` in
 [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)).
 
@@ -49,7 +49,7 @@ This chapter's profile is `openagents-query-loop-v1, bounded CPU; coder-owned-v1
 ## Worked example
 
 The runnable example [query-loop.coax](examples/query-loop.coax) drives
-`openagents/core/query_loop.coax` directly through four steps—tool rollovers,
+`coax/lib/agent/core/query_loop.coax` directly through four steps—tool rollovers,
 withheld `PROMPT_TOO_LONG` reactive compaction without incrementing
 `turn_count`, clean completion with `CacheSafeParams` capture, and a separate
 `max_turns = 2` cap refusal.
@@ -124,11 +124,11 @@ byte-for-byte across debug and release builds.
 ## Checks and production adoption
 
 - `#authority` unit & mutation checks in
-  [`openagents/core/query_loop.coax`](../../openagents/core/query_loop.coax)
-  (`coax/bin/coax test openagents/core/query_loop.coax --library`).
+  [`coax/lib/agent/core/query_loop.coax`](../../coax/lib/agent/core/query_loop.coax)
+  (`coax/bin/coax test coax/lib/agent/core/query_loop.coax --library`).
 - End-to-end integration test in
-  [`openagents/core/core.coax`](../../openagents/core/core.coax) and live
-  runtime adoption in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax).
+  [`coax/lib/agent/core/core.coax`](../../coax/lib/agent/core/core.coax) and live
+  runtime adoption in [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax).
 - Native journaled worker verification in
   [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)
   and `coder/tests/journal-worker.coax`.
@@ -136,8 +136,8 @@ byte-for-byte across debug and release builds.
 ## Done means
 
 - [x] Every turn transition and terminal exit is explicitly typed and checked
-  under `#authority` in `openagents/core/query_loop.coax`.
+  under `#authority` in `coax/lib/agent/core/query_loop.coax`.
 - [x] `books/coder/examples/query-loop.coax` matches `books/coder/examples/query-loop.out`
   in both debug and release.
-- [x] `openagents/runtime/oa-worker.coax` runs the shared `openagents/core/` loop as
+- [x] `coax/lib/agent/runtime/oa-worker.coax` runs the shared `coax/lib/agent/core/` loop as
   OpenAgents Desktop's primary agent worker.

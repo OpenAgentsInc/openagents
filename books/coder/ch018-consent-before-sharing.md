@@ -5,7 +5,7 @@
 > Protocol C12 fixture `proto/coder/consent-memory-ledgers-v1.json`) gating
 > outbound routing and session content sent to System One, paired with
 > `#authority` bypass-immune spending and signing checks in
-> `openagents/core/members.coax`. Exposing grant/revocation controls directly in
+> `coax/lib/agent/core/members.coax`. Exposing grant/revocation controls directly in
 > OpenAgents Desktop UI and extending consent envelopes to every third-party
 > cloud provider remain open (see [Chapter 42](ch042-beyond-the-desktop-app.md)).
 
@@ -33,7 +33,7 @@ OpenAgents implements consent enforcement across two production layers:
      revocation (`cs_revoke`) that records honest accounting (`sends`, `bytes`)
      of what already left the machine rather than pretending past sends can be
      recalled.
-2. **Member-pack bypass-immune approval boundary (`openagents/core/members.coax`):**
+2. **Member-pack bypass-immune approval boundary (`coax/lib/agent/core/members.coax`):**
    - `oa_member_is_bypass_immune` ensures irreversible outbound value/identity
      actions—`WalletPay` (satoshi spending), `OpenAgentsCli vault` secret
      reads, and `OpenAgentsCli nostr` signing/publishing—cannot be silently
@@ -41,7 +41,7 @@ OpenAgents implements consent enforcement across two production layers:
 
 ## Profile
 
-This chapter's profile is `cs-consent-v1 + consent-gate.coax + openagents/core/members.coax; coder consent gates System One routing and remembered facts`:
+This chapter's profile is `cs-consent-v1 + consent-gate.coax + coax/lib/agent/core/members.coax; coder consent gates System One routing and remembered facts`:
 
 - Sends without a covering grant are refused (`none`) and never enter the sink.
 - Grants are scoped by destination, purpose, class bitmask, and tick window
@@ -53,13 +53,13 @@ This chapter's profile is `cs-consent-v1 + consent-gate.coax + openagents/core/m
 - `cs_verify` and `cs_replay` validate the entire SHA-256 chain and reject
   single-field tampering (`digest`).
 - `WalletPay` and `nostr publish` remain bypass-immune in
-  `openagents/core/members.coax`.
+  `coax/lib/agent/core/members.coax`.
 
 ## Worked example
 
 The runnable example [consent-gate.coax](examples/consent-gate.coax) drives
 the shared `CsLedger` consent engine backing `consent-gate.coax` and
-`coder/tui/gate.coax` alongside `openagents/core/members.coax`.
+`coder/tui/gate.coax` alongside `coax/lib/agent/core/members.coax`.
 
 <!-- source: books/coder/examples/consent-gate.coax example -->
 ```jai

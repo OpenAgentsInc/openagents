@@ -15,7 +15,7 @@ sets out the split.
 The book builds the harness one measured piece at a time: a simple loop, a log
 that rebuilds every request, typed tools, a sandbox, condensing, programs as
 tool calls (Part I). It then adds engines: Coder's own pure-Coax runtime
-(`openagents/core/` + `oa-worker`, superseding Inky and the deprecated
+(`coax/lib/agent/core/` + `oa-worker`, superseding Inky and the deprecated
 Microcoder loop), local and hybrid models that [Psionic](../../books/psionic/README.md)
 serves, and the Claude Code, Codex, Cursor, or Antigravity CLIs a person
 already uses (Part II & Part VIII). Parts III and IV turn one session into
@@ -67,7 +67,7 @@ checks from measurements of real coding outcomes.
 
 Written 2026-11-01; updated 2026-12-02. Coder maintains its runnable example
 suite in `books/coder/examples/` (`books/coder/examples.json`) exercising the
-Coax runtime libraries (`openagents/core/`, `coax/lib/agent/`,
+Coax runtime libraries (`coax/lib/agent/core/`, `coax/lib/agent/`,
 `coax/lib/nostr/atif/`, and `coax/lib/gbench/`); the retired Coax TUI
 (`coder/tui/`) has been replaced by the Effect coding agent (`apps/desktop/`,
 `apps/web/`, `packages/agent/`). The [registry](chapters.json) names
@@ -93,17 +93,17 @@ each chapter’s sources, qualified targets, and production adopters.
 | [6. A document tries to become the system prompt](ch006-a-document-tries-to-become-the-system-prompt.md) | Partly implemented: openagents-trust-boundaries-v1, bounded CPU |
 | [7. Condense the history](ch007-condense-the-history.md) | Partly implemented: openagents-compaction-v1, bounded CPU |
 | [8. Programs as tool calls](ch008-programs-as-tool-calls.md) | Partly implemented: openagents-tool-orchestration-v1, bounded CPU |
-| [9. Microcoder](ch009-microcoder.md) | Implemented: deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by `coax/lib/inky/` and unified `openagents/core/` (`oa-worker`) |
+| [9. Microcoder](ch009-microcoder.md) | Implemented: deprecated `mcworker` (Vertex, Gemini API, OpenRouter; recorded streams replay); superseded by `coax/lib/inky/` and unified `coax/lib/agent/core/` (`oa-worker`) |
 | [10. Drive Claude Code](ch010-drive-claude-code.md) | Implemented: Claude Code 2.1.316 on the person's login; approvals by policy; Coder's tools in-process |
 | [11. Drive Codex](ch011-drive-codex.md) | Partly implemented: codex-cli 0.163.0 app-server |
 | [12. A Psionic-served model as an engine](ch012-a-psionic-served-model.md) | Partly implemented: `psionic-inkling-serve` local Metal 4 / CUDA serving (32K KV, 21-quant/LoRA, hybrid-exec-v1, $0 local tier) plus `--engine psionic` |
 | [13. Choose an engine](ch013-choose-an-engine.md) | Partly implemented: `openagents.router.v2alpha1` `RoutePlan` + `coax/lib/agent/router/` (66/66 dev, 30/31 held-out) with opt-in external delegation gating |
-| [14. Forks, subagents and jobs](ch014-forks-subagents-and-jobs.md) | Partly implemented: forks, jobs with deadlines and reports, CC-parity subagents (`oa-subagent.coax`, `openagents/core/agents.coax`, parallel/bg/fork, worktrees), `/goal` parity, and `tasks.coax` |
+| [14. Forks, subagents and jobs](ch014-forks-subagents-and-jobs.md) | Partly implemented: forks, jobs with deadlines and reports, CC-parity subagents (`oa-subagent.coax`, `coax/lib/agent/core/agents.coax`, parallel/bg/fork, worktrees), `/goal` parity, and `tasks.coax` |
 | [15. Plugins with owned lifecycles](ch015-plugins-with-owned-lifecycles.md) | Implemented: profiles, capabilities, draining, signed installs, Wasm plugins with admitted imports |
 | [16. Speak the protocols](ch016-speak-the-protocols.md) | Partly implemented: openagents-protocols-v1 (MCP, SDK NDJSON, ACP), bounded CPU |
 | [17. One agent, many tasks](ch017-one-agent-many-tasks.md) | Partly implemented: a Router with local, GitHub issue and CI sources, Workers, replies, issue context inline and recall through named sessions |
-| [18. Consent before sharing](ch018-consent-before-sharing.md) | Partly implemented: cs-consent-v1 + consent-gate.coax + openagents/core/members.coax; coder consent gates System One routing and remembered facts |
-| [19. Remember a fact, then revise it](ch019-remember-a-fact-then-revise-it.md) | Partly implemented: openagents-memory-v1 (openagents/core/memory.coax + memory-log.coax); coder remember/revise/forget/recall on disk |
+| [18. Consent before sharing](ch018-consent-before-sharing.md) | Partly implemented: cs-consent-v1 + consent-gate.coax + coax/lib/agent/core/members.coax; coder consent gates System One routing and remembered facts |
+| [19. Remember a fact, then revise it](ch019-remember-a-fact-then-revise-it.md) | Partly implemented: openagents-memory-v1 (coax/lib/agent/core/memory.coax + memory-log.coax); coder remember/revise/forget/recall on disk |
 | [20. An agent that stays online](ch020-an-agent-that-stays-online.md) | Partly implemented: a resumable loop, a watchdog with provider rechecks, machine daemons, credential handles, a read ceiling for unnamed authors (checked live against chapter 6's attacks), channel rules and mail replies as Gmail drafts |
 | [21. Measure the harness](ch021-measure-the-harness.md) | Partly implemented: openagents-atif-gbench-v1, coder-repository-pilot-v1, gBench, Terminal-Bench 4.1, ATIF-v1.8 session-history friction scorecard, and Gym A/B subagent bench |
 | [22. Generate candidates, then check them](ch022-generate-candidates-then-check-them.md) | Partly implemented: openagents-candidate-promotion-v1 (capability-gate.coax + gbench/policy.coax), bounded CPU |

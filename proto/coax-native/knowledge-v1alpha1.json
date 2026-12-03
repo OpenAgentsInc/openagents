@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "openagents.knowledge.v1alpha1",
-  "description": "Versioned OpenAgents shared knowledge base record and hybrid retrieval response aligned with NIP-KB (#14058). Produced by openagents/knowledge/record.coax.",
+  "description": "Versioned OpenAgents shared knowledge base record and hybrid retrieval response aligned with NIP-KB (#14058). Produced by coax/lib/agent/knowledge/record.coax.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -1,9 +1,9 @@
 // Chapter 19: Remember a fact, then revise it — OpenAgents Core memory trust &
-// governance (`openagents/core/memory.coax`) paired with the hash-chained
+// governance (`coax/lib/agent/core/memory.coax`) paired with the hash-chained
 // memory event log backing `coax/lib/agent/engine/memory-log.coax` &
 // `coder/tui/memory.coax` (`coax/lib/agent/engine/memory.coax`).
 #import "Basic";
-#load "../../../openagents/core/memory.coax";
+#load "../../../coax/lib/agent/core/memory.coax";
 #load "../../../coax/lib/agent/engine/memory.coax";
 #load "../../../psionic/tests/harness-memory-checks.coax";
 
@@ -19,7 +19,7 @@ mm_sv :: (s: MmServe) -> string {
 
 // book:begin example
 main :: () {
-  // Part A: OpenAgents Core memory governance (`openagents/core/memory.coax`)
+  // Part A: OpenAgents Core memory governance (`coax/lib/agent/core/memory.coax`)
   // Project settings cannot hijack autoMemoryDirectory; team memory blocks leaked secrets
   proj_dir_ok := flawed_auto_mem_dir_source_trusted(FLAWED_SET_SRC_PROJECT);
   user_dir_ok := flawed_auto_mem_dir_source_trusted(FLAWED_SET_SRC_USER);

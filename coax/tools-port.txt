@@ -15,7 +15,6 @@
 # moved: aethyr/ -> metaverse/engine/
 # moved: metaverse/ -> metaverse/worlds/
 # moved: metaverse-engine/ -> metaverse/engine/
-# moved: coder/tui/ -> openagents/workers/tests/
 # moved: tools/coax-nostr/ -> nostr/coax-nostr/
 # moved: tools/coax-unicode/ -> coax/tests/unicode-tools/
 # moved: apps/openagents-ios/ -> apps/ios/

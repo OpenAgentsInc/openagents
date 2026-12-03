@@ -2,8 +2,8 @@
 
 > **Status: partly implemented.** OpenAgents implements `#authority` memory
 > trust boundaries, entrypoint truncation, memory-fork sandboxing, Auto-Dream
-> consolidation locks, and team secret scanning in `openagents/core/memory.coax`
-> (adopted by `openagents/runtime/oa-worker.coax`), alongside the hash-chained
+> consolidation locks, and team secret scanning in `coax/lib/agent/core/memory.coax`
+> (adopted by `coax/lib/agent/runtime/oa-worker.coax`), alongside the hash-chained
 > remember/revise/forget event log in `coax/lib/agent/engine/memory-log.coax`
 > and `coder/tui/memory.coax` (`coder remember`/`revise`/`forget`/`recall`).
 > Desktop UI inspection/revision of remembered facts remains open (see
@@ -14,8 +14,8 @@ them; an agent that remembers blindly poisons future turns with stale commands,
 leaked secrets, or untrusted repository instructions. Memory therefore requires
 two layers of `#authority` discipline:
 
-1. **Runtime memory governance (`openagents/core/memory.coax`, compiled into
-   `openagents/runtime/oa-worker.coax`):**
+1. **Runtime memory governance (`coax/lib/agent/core/memory.coax`, compiled into
+   `coax/lib/agent/runtime/oa-worker.coax`):**
    - **Path trust boundary:** `flawed_auto_mem_dir_source_trusted` refuses
      `projectSettings` overrides of `autoMemoryDirectory` (preventing a hostile
      repo from redirecting memory writes into `~/.ssh`), and
@@ -45,7 +45,7 @@ two layers of `#authority` discipline:
 
 ## Profile
 
-This chapter's profile is `openagents-memory-v1 (openagents/core/memory.coax + memory-log.coax); coder remember/revise/forget/recall on disk`:
+This chapter's profile is `openagents-memory-v1 (coax/lib/agent/core/memory.coax + memory-log.coax); coder remember/revise/forget/recall on disk`:
 
 - Untrusted `projectSettings` memory directory overrides, `..` path escapes,
   out-of-sandbox memory fork writes, and secret-bearing team entries are
@@ -58,13 +58,13 @@ This chapter's profile is `openagents-memory-v1 (openagents/core/memory.coax + m
 ## Worked example
 
 The runnable example [memory-lifecycle.coax](examples/memory-lifecycle.coax)
-exercises both `openagents/core/memory.coax` and the hash-chained event log
+exercises both `coax/lib/agent/core/memory.coax` and the hash-chained event log
 backing `coax/lib/agent/engine/memory-log.coax` and `coder/tui/memory.coax`.
 
 <!-- source: books/coder/examples/memory-lifecycle.coax example -->
 ```jai
 main :: () {
-  // Part A: OpenAgents Core memory governance (`openagents/core/memory.coax`)
+  // Part A: OpenAgents Core memory governance (`coax/lib/agent/core/memory.coax`)
   // Project settings cannot hijack autoMemoryDirectory; team memory blocks leaked secrets
   proj_dir_ok := flawed_auto_mem_dir_source_trusted(FLAWED_SET_SRC_PROJECT);
   user_dir_ok := flawed_auto_mem_dir_source_trusted(FLAWED_SET_SRC_USER);
@@ -156,7 +156,7 @@ Codex, Cursor, or Antigravity).
 
 ## Done means
 
-- [x] `openagents/core/memory.coax` trust, truncation, fork-sandbox, Auto-Dream,
+- [x] `coax/lib/agent/core/memory.coax` trust, truncation, fork-sandbox, Auto-Dream,
   and secret-scanning gates pass `#authority` checks and run in `oa-worker.coax`.
 - [x] `memory-log.coax` and `coder/tui/memory.coax` pass `ledger-profile.coax`
   against `proto/coder/consent-memory-ledgers-v1.json`.

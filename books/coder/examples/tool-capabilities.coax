@@ -1,10 +1,10 @@
 // Chapter 4: Tools as typed capabilities — Fail-closed tool defaults, UNC path
 // guard, blanket MCP deny rules, partitioned cache-stable tool pool assembly
-// (`openagents/core/tool.coax`, `openagents/core/tool_exec.coax`) and closed
-// member-pack allowlists (`openagents/core/members.coax`, adopted by `openagents/runtime/oa-worker.coax`).
+// (`coax/lib/agent/core/tool.coax`, `coax/lib/agent/core/tool_exec.coax`) and closed
+// member-pack allowlists (`coax/lib/agent/core/members.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax`).
 #import "Basic";
-#load "../../../openagents/core/tool_exec.coax";
-#load "../../../openagents/core/members.coax";
+#load "../../../coax/lib/agent/core/tool_exec.coax";
+#load "../../../coax/lib/agent/core/members.coax";
 
 // book:begin example
 main :: () {

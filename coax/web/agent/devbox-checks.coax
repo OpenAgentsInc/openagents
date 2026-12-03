@@ -16,8 +16,8 @@ db_has :: (s: string, part: string) -> bool {
 
 #test "devbox: the command runs Coder on our Claude engine with the message from a file" {
   b: [512] u8;
-  #assert db_command(b[..], 42, "claude-opus-5-5") == "coax/web/tool.sh openagents/runtime/oa-worker.coax --json --engine claude --model claude-opus-5-5 \"$(cat /home/user/.oa-turn-42.txt)\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s";
-  #assert db_command(b[..], 42, "") == "coax/web/tool.sh openagents/runtime/oa-worker.coax --json --engine claude \"$(cat /home/user/.oa-turn-42.txt)\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s";
+  #assert db_command(b[..], 42, "claude-opus-5-5") == "coax/web/tool.sh coax/lib/agent/runtime/oa-worker.coax --json --engine claude --model claude-opus-5-5 \"$(cat /home/user/.oa-turn-42.txt)\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s";
+  #assert db_command(b[..], 42, "") == "coax/web/tool.sh coax/lib/agent/runtime/oa-worker.coax --json --engine claude \"$(cat /home/user/.oa-turn-42.txt)\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s";
   #assert db_command(b[..], 42, "x; rm -rf /") == "" && db_command(b[..], 0, "m") == "";
   ab: [4096] u8; ar: [1] ClArena; ar[0] = ClArena.{buf = ab[..]};
   t: [1024] u8;
@@ -65,7 +65,7 @@ db_has :: (s: string, part: string) -> bool {
   #assert db_has(lines, "{\"t\":\"event\",\"type\":\"agent.message\",\"data\":{\"text\":\"The build passes now: a missing load in wire.coax.\"}}\n");
   sent := bt_check_log(k[..]);
   #assert db_has(sent, "PUT /sandboxes/bx_fwh3xnws/files {\"path\":\"/home/user/.oa-turn-42.txt\",\"content\":\"fix the build\"}\n");
-  #assert db_has(sent, "POST /sandboxes/bx_fwh3xnws/commands {\"command\":\"coax/web/tool.sh openagents/runtime/oa-worker.coax --json --engine claude --model claude-opus-5-5 \\\"$(cat /home/user/.oa-turn-42.txt)\\\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s\",\"cwd\":\"/home/user/oa\",\"detached\":true}\n");
+  #assert db_has(sent, "POST /sandboxes/bx_fwh3xnws/commands {\"command\":\"coax/web/tool.sh coax/lib/agent/runtime/oa-worker.coax --json --engine claude --model claude-opus-5-5 \\\"$(cat /home/user/.oa-turn-42.txt)\\\"; s=$?; rm -f /home/user/.oa-turn-42.txt; exit $s\",\"cwd\":\"/home/user/oa\",\"detached\":true}\n");
   #assert db_has(sent, "GET /sandboxes/bx_fwh3xnws/commands/4242/stream?stdoutOffset=0&stderrOffset=0\n");
   #assert !db_has(sent, "resume");
   db_stop(r[..], k[0].out[..], k[0].ar[..]);

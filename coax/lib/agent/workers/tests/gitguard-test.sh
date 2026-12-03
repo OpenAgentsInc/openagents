@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (thin wrapper: builds the hook with tool.sh, makes scratch repositories with git, feeds it JSON)
-# Checks the PreToolUse git guard (openagents/workers/gitguard.coax, GitHub #13771) against a real main
+# Checks the PreToolUse git guard (coax/lib/agent/workers/gitguard.coax, GitHub #13771) against a real main
 # checkout and a worktree of it under a throwaway folder:
-#   openagents/workers/tests/gitguard-test.sh
+#   coax/lib/agent/workers/tests/gitguard-test.sh
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 t="${TMPDIR:-/tmp}"; tmp="$(mktemp -d "${t%/}/gg-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-"$repo/coax/web/tool.sh" "$repo/openagents/workers/gitguard.coax" < /dev/null > /dev/null 2>&1 || true
+"$repo/coax/web/tool.sh" "$repo/coax/lib/agent/workers/gitguard.coax" < /dev/null > /dev/null 2>&1 || true
 hook="$repo/coax/web/build/tools/gitguard-$(shasum -a 256 "${COAX:-$repo/coax/bin/coax}" | cut -d ' ' -f 1)"
 [[ -x "$hook" ]] || { echo "FAIL the hook did not build"; exit 1; }
 

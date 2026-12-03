@@ -3,7 +3,7 @@
 > **Status: implemented.** Both the terminal UI and OpenAgents Desktop
 > (`apps/openagents-desktop/`) talk to agent workers over one bounded
 > JSON-lines protocol defined in `coax/lib/agent/engine/mcworker-wire.coax`.
-> **`coder/tui/oa-worker.coax`** (powered by `openagents/core/` and
+> **`coder/tui/oa-worker.coax`** (powered by `coax/lib/agent/core/` and
 > `coder/tui/oa-subagent.coax`, `#14053`, `#14096`) owns primary turns and
 > CC-parity parallel/background/fork subagents (up to 12 per batch, personas,
 > worktree isolation), while `coder/tui/inky.coax`, `coder/tui/agyworker.coax`,
@@ -53,7 +53,7 @@ which is shared by `oa-worker.coax`, `oa-subagent.coax`, `inky.coax`,
 ## Workers on one protocol
 
 - **`coder/tui/oa-worker.coax` + `coder/tui/oa-subagent.coax` (primary, `#14053`, `#14096`):**
-  runs the 24-layer pure-Coax `openagents/core/` harness against OpenAgents
+  runs the 24-layer pure-Coax `coax/lib/agent/core/` harness against OpenAgents
   Cloud (`FLAWED_BE_OURS`, `#14070`), local Psionic Inkling 2 Mini (`$0` tier,
   `#14055`), and Vertex/Gemini with SSE streaming, 8+ built-in tools plus
   member packs (`Wallet`, `OpenAgentsCli`, `GameBuilder`, `#14057`), interactive
@@ -101,7 +101,7 @@ with the parent—without duplicating UI plumbing inside the worker.
 
 ```sh
 coax/bin/coax test coax/lib/agent/engine/mcworker-wire.coax --library
-coax/bin/coax test openagents/core/agents.coax --library
+coax/bin/coax test coax/lib/agent/core/agents.coax --library
 coax/bin/coax test apps/openagents-desktop/page.coax --library
 ```
 

@@ -426,7 +426,7 @@ fl_shot :: (c: [] Cdp, f: [] Flow, dir: string, name: string) {
 
 // ---- the computer ---------------------------------------------------------------
 
-// openagents/daemon/host.coax host ARGS... from the repository's root: its exit status, stdout in f.out.
+// apps/daemon/host.coax host ARGS... from the repository's root: its exit status, stdout in f.out.
 fl_coder :: (f: [] Flow, a1: string, a2: string, a3: string) -> int {
   argv: [6] string; n := 0;
   argv[n] = cast(string) f[0].coder[0..<f[0].coder_n]; n += 1;
@@ -503,7 +503,7 @@ tool_main :: () -> int #export_c #effects(all) {
   cwd: [1024] u8;
   root := fs_cwd(cwd[..]);
   cp := fs_join(root, "coax/web/tool.sh", f[0].coder[..]); f[0].coder_n = cp.count;
-  hp := fs_join(root, "openagents/daemon/host.coax", f[0].host_src[..]); f[0].host_src_n = hp.count;
+  hp := fs_join(root, "apps/daemon/host.coax", f[0].host_src[..]); f[0].host_src_n = hp.count;
   if root.count == 0 || !fs_exists(cp) || !fs_exists(hp) { tool_errln("computer-flow: run it from the repository's root"); return 2; }
 
   // the key `coder host` prints, to paste

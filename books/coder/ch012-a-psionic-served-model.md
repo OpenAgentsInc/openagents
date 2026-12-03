@@ -23,7 +23,7 @@ production for OpenAgents Desktop and `oa-worker`:
   quantizations, and hot-swappable LoRA adapters, `#14028`) with a 32,768-token
   Q8S/Q8_0 KV cache, FlashAttention, post-decode KV cache retention
   (`0fe366840e`), and zero API keys or outbound traffic.
-- **32K local budget tuning in `oa-worker` (`#14055`):** `openagents/runtime/oa-worker.coax`
+- **32K local budget tuning in `oa-worker` (`#14055`):** `coax/lib/agent/runtime/oa-worker.coax`
   applies local-aware read/tool budgets (`FWW_LOCAL_TOOL_OUT_MAX = 8192`,
   `FWW_READ_LOCAL_LINES = 200`, `FWW_TURN_TOOLS_BUDGET_LOCAL = 16384`) and
   five-layer compaction so Inkling 2 Mini stays responsive inside 32K context.
@@ -42,7 +42,7 @@ inference on one and measures what owning both the harness and the server buys.
 ## The CLI adapter (legacy `--engine psionic`)
 
 The `--engine psionic` CLI verb invokes the legacy Microcoder worker
-(`openagents/workers/legacy/mcworker.coax`, superseded by `openagents/runtime/oa-worker.coax` for
+(`coax/lib/agent/workers/legacy/mcworker.coax`, superseded by `coax/lib/agent/runtime/oa-worker.coax` for
 OpenAgents Desktop) with `"local": true`, building a plan of one gateway
 (`mk_plan_local` in
 [microcoder_keys.coax](../../coax/lib/microcoder/keys.coax)):
@@ -130,7 +130,7 @@ hallucinations; [W3.1 verification record](../../docs/verification/executor-w31-
 
 ## Sources
 
-- `openagents/runtime/oa-worker.coax`, `openagents/workers/legacy/inky.coax`, `psionic/lib/executor-desktop.coax`.
-- `coax/lib/microcoder/keys.coax` (`mk_plan_local`), `openagents/workers/legacy/mcworker.coax` (legacy CLI adapter),
+- `coax/lib/agent/runtime/oa-worker.coax`, `coax/lib/agent/workers/legacy/inky.coax`, `psionic/lib/executor-desktop.coax`.
+- `coax/lib/microcoder/keys.coax` (`mk_plan_local`), `coax/lib/agent/workers/legacy/mcworker.coax` (legacy CLI adapter),
   `coder/tui/tests/local_model.py`.
 - `coax/lib/gateway/psionic.coax`, `coax/lib/gateway/pylon.coax`.

@@ -1171,7 +1171,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_tui_boundary(good, LC_T_QUIET) == 0;
   #assert lc_tui_boundary(bad_lib, LC_T_QUIET) == 1;
   #assert lc_tui_boundary(bad_cli, LC_T_QUIET) == 1;
-  #assert lc_tui_build_line("# comment coder/tui/host.coax\ncoax c openagents/daemon/host.coax\n") == 0;
+  #assert lc_tui_build_line("# comment coder/tui/host.coax\ncoax c apps/daemon/host.coax\n") == 0;
   #assert lc_tui_build_line("#!/bin/sh\ncoax c coder/tui/oa-worker.coax\n") == 2;
 }
 #test "support code: tests, checks, tools, examples, the book and programs" {

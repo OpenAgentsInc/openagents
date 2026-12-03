@@ -29,7 +29,7 @@ main :: () {
     step_id = 1,
     timestamp = "2026-11-26T00:00:01Z",
     source = ATIF_SOURCE_USER,
-    message = "Run openagents/core/query_loop.coax checks",
+    message = "Run coax/lib/agent/core/query_loop.coax checks",
   }, sb[..]);
   n += atif_write_step_line(cast(string) sb[0..<sn], buf[n..<buf.count]);
 

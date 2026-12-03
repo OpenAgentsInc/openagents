@@ -67,10 +67,10 @@ COAX_HASH="$(shasum -a 256 "$COAX_BIN" | cut -d ' ' -f 1)"
 HOST_BIN="$REPO/coax/web/build/tools/host-$COAX_HASH"
 
 if [[ -z "$PREBUILT_BIN" ]]; then
-  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/openagents/daemon/host.coax" >/dev/null
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
   PREBUILT_BIN="$HOST_BIN"
 elif [[ ! -x "$HOST_BIN" ]]; then
-  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/openagents/daemon/host.coax" >/dev/null
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/apps/daemon/host.coax" >/dev/null
 fi
 
 WORK="$(mktemp -d)"

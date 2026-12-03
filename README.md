@@ -159,7 +159,7 @@ small model or sign and verify a Nostr event), see
 - **Bitcoin** ([`bitcoin/`](bitcoin/README.md)): its
   [book](books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
-- **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`books/coder/`](books/coder/README.md)) builds coding-agent primitives in Coax (`openagents/core/` + `books/coder/examples/`).
+- **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`books/coder/`](books/coder/README.md)) builds coding-agent primitives in Coax (`coax/lib/agent/core/` + `books/coder/examples/`).
 - **openagents.com** ([`metaverse/web/`](metaverse/web/README.md))
   runs on **Coax Native Web** (formerly Coaxial), the browser target of
   [Coax Native](coax/native.md) ([design](coax/web.md),

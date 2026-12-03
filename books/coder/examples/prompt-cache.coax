@@ -1,9 +1,9 @@
 // Chapter 3: Keep the prefix stable — Prompt-cache splitting, context freeze,
-// 12-dimension cache-break forensics (`openagents/core/prompt_cache.coax`,
-// `openagents/core/prompt_context.coax`), and cloud cache TTL expiry
-// (`coax/lib/agent/engine/cache-policy.coax`, adopted by `openagents/runtime/oa-worker.coax`).
+// 12-dimension cache-break forensics (`coax/lib/agent/core/prompt_cache.coax`,
+// `coax/lib/agent/core/prompt_context.coax`), and cloud cache TTL expiry
+// (`coax/lib/agent/engine/cache-policy.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax`).
 #import "Basic";
-#load "../../../openagents/core/prompt_context.coax";
+#load "../../../coax/lib/agent/core/prompt_context.coax";
 #load "../../../coax/lib/agent/engine/cache-policy.coax";
 
 strat_name :: (s: u8) -> string {
@@ -32,7 +32,7 @@ main :: () {
   st: [1] FlawedSessionState;
   _ = flawed_state_init(st[..], "/repo", "claude-opus-4-7");
   ctx: [1] FlawedContextCache;
-  _ = flawed_ctx_snapshot_git(ctx[..], "M openagents/core/prompt_cache.coax", true, false, true);
+  _ = flawed_ctx_snapshot_git(ctx[..], "M coax/lib/agent/core/prompt_cache.coax", true, false, true);
   _ = flawed_ctx_snapshot_user(ctx[..], st[..], "# OpenAgents Rules", "2026-11-26", false);
 
   // Midnight date rollover leaves cached prefix intact until explicit boundary clear

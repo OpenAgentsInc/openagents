@@ -65,7 +65,7 @@ InklingParseResult :: struct {
 
 ## Strict JSON schema & agent-loop compatibility
 
-Agent callers (`openagents/core/` via `coder/tui/oa-worker.coax`, Inky via
+Agent callers (`coax/lib/agent/core/` via `coder/tui/oa-worker.coax`, Inky via
 [`coax/lib/inky/loop.coax`](../../coax/lib/inky/loop.coax), and gateway
 clients via `coax/lib/gateway/psionic.coax` `gw_psionic_strict`; Microcoder is
 now deprecated `#13983`) request strict structured JSON through either:

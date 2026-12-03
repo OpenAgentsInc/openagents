@@ -214,10 +214,10 @@ recursion guard (`#14096`).
 
 ### Unified CC-parity subagents, background tasks, and `/goal` parity (`#14083`–`#14086`, `#14096`)
 
-Inside the unified `openagents/core/` runtime (`oa-worker`), subagents,
+Inside the unified `coax/lib/agent/core/` runtime (`oa-worker`), subagents,
 background tasks, and goals reach Claude-Code parity in pure Coax:
 
-- **Subagent registry & built-in personas (`openagents/core/agents.coax`, `subagent.coax`, `coder/tui/oa-subagent.coax`, `#14096`):**
+- **Subagent registry & built-in personas (`coax/lib/agent/core/agents.coax`, `subagent.coax`, `coder/tui/oa-subagent.coax`, `#14096`):**
   supports built-in `general`, `explore` (read-only Bash guard), `plan`,
   `verify`, `fork`, and custom Markdown+frontmatter personas discovered from
   `.openagents/agents/*.md` and `.claude/agents/*.md` under 6-tier precedence;
@@ -225,7 +225,7 @@ background tasks, and goals reach Claude-Code parity in pure Coax:
   background launch (`async_launched`) with `SendMessage` / `TaskStop` /
   `TaskOutput`, sidechain transcript persistence (`~/.openagents/subagents/`),
   and per-subagent Git worktree isolation with fail-closed cleanup.
-- **Background task runtime & Sleep (`openagents/core/tasks.coax`, `#14083`–`#14085`):**
+- **Background task runtime & Sleep (`coax/lib/agent/core/tasks.coax`, `#14083`–`#14085`):**
   `#authority` task lifecycle, sleep/timer wakeups, and reactive completion
   delivery without busy-polling.
 - **`/goal` desktop parity (`apps/openagents-desktop/page/goal.coax`, `#14086`):**
@@ -380,8 +380,8 @@ python3 coder/tui/smoke.py        # fork carries the turns; a Claude Code fork r
 
 ## Sources
 
-- `openagents/core/subagent.coax`, `openagents/core/agents.coax`,
-  `openagents/core/tasks.coax`, `coder/tui/oa-subagent.coax`,
+- `coax/lib/agent/core/subagent.coax`, `coax/lib/agent/core/agents.coax`,
+  `coax/lib/agent/core/tasks.coax`, `coder/tui/oa-subagent.coax`,
   `apps/openagents-desktop/page/goal.coax`.
 - `coder/tui/import.coax` (`ci_import_claude`, `ci_walk`, `ci_line`), `coder/tui/coder.coax` (`cd_fork_setup`, `cd_resume_cmd`, `cd_show_past`)
 - `coder/tui/session.coax` (`cs_turns_text`, `cs_sibling`), `coder/tui/coder.coax`

@@ -228,7 +228,7 @@ The product's submission fence is unchanged. See
 
 ## OpenAgents sandbox worker mounts core tools and workspace awareness unconditionally on every normal turn
 
-`openagents/runtime/oa-worker.coax` never strips the 8 core tools (`Read`, `Edit`, `Write`, `Bash`,
+`coax/lib/agent/runtime/oa-worker.coax` never strips the 8 core tools (`Read`, `Edit`, `Write`, `Bash`,
 `Glob`, `Grep`, `TodoWrite`, `WebFetch`) or the `Working directory:` workspace context based
 on heuristic keyword matching or message-text classification (`fww_turn_no_tools` returns
 `true` strictly for explicit `force_wrapup_once` wrap-up turns). Optional heavy packs
@@ -239,7 +239,7 @@ System One routing (`fww_route_auto_plan_ex`) always receives the detected enclo
 repository name (`fww_detect_repo_name`, resolving linked worktree `.git` pointer files) so
 natural-language workspace prompts inside a repo are never misrouted as non-repo general
 chat.
-Checks: `coax/bin/coax test openagents/runtime/oa-worker.coax --library`.
+Checks: `coax/bin/coax test coax/lib/agent/runtime/oa-worker.coax --library`.
 
 ## Resident `openagents-environment` daemon owns scheduled tasks, wake catch-up, run receipts, and persistent webhook dedupe
 
@@ -248,7 +248,7 @@ signed HMAC-SHA256 webhook replay deduplication are `#authority` policies in
 `coax/lib/agent/desktop/scheduled.coax` (`sched_eval_due`, `sched_epoch_to_parts`, `sched_receipt_*`)
 and `coax/lib/agent/desktop/webhook-auth.coax` (`sched_webhook_admit`, `sched_dedup_serialize`,
 `sched_dedup_load_text`), both mutated to zero surviving mutants. The resident
-`openagents-environment` daemon (`openagents/daemon/host-scheduled.coax`) evaluates
+`openagents-environment` daemon (`apps/daemon/host-scheduled.coax`) evaluates
 `~/.openagents/coder/scheduled-tasks.jsonl` and `~/.openagents/desktop/scheduled-tasks.json`,
 enforcing configurable wake catch-up (`misfire_window_min`, default 15 minutes),
 `skip_if_running` overlap protection, at-most-once execution via the durable
@@ -259,7 +259,7 @@ Checks: `coax/bin/coax test coax/lib/agent/desktop/scheduled.coax`,
 `coax/bin/coax mutate coax/lib/agent/desktop/scheduled.coax --changed origin/main`,
 `coax/bin/coax test coax/lib/agent/desktop/webhook-auth.coax`,
 `coax/bin/coax mutate coax/lib/agent/desktop/webhook-auth.coax --changed origin/main`,
-`coax/bin/coax test openagents/daemon/host.coax`, and `openagents/daemon/host.coax sched-selftest`.
+`coax/bin/coax test apps/daemon/host.coax`, and `apps/daemon/host.coax sched-selftest`.
 
 
 
