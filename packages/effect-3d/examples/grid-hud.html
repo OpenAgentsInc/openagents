@@ -1,8 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-color-theme="institute-noir">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#09090a" />
+    <link rel="stylesheet" href="../../ui/styles/tokens-standalone.css" />
     <title>@openagentsinc/effect-3d — Grid & Sci-Fi HUD Showcase</title>
     <style>
       :root {
@@ -18,7 +20,7 @@
         height: 100%;
         overflow: hidden;
         background: #000000;
-        color: #f0f0f0;
+        color: var(--color-text);
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       }
       .shell {
@@ -26,7 +28,7 @@
         flex-direction: column;
         width: 100vw;
         height: 100vh;
-        background: #09090a;
+        background: var(--color-surface);
       }
       .stage {
         position: relative;
@@ -56,8 +58,8 @@
         justify-content: space-between;
         gap: 8px;
         padding: 6px 12px;
-        background: #09090a;
-        border-top: 1px solid #26262a;
+        background: var(--color-surface);
+        border-top: 1px solid var(--color-border);
         font-size: 11px;
         letter-spacing: 0.06em;
       }
@@ -69,9 +71,9 @@
       }
       .controls button {
         appearance: none;
-        background: #0f0f12;
+        background: var(--color-surface-secondary);
         color: #b8b8be;
-        border: 1px solid #303036;
+        border: 1px solid var(--color-border);
         padding: 4px 8px;
         font: inherit;
         font-size: 10px;
@@ -81,7 +83,7 @@
         clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
       }
       .controls button:hover {
-        color: #f0f0f0;
+        color: var(--color-text);
         border-color: #6b6b74;
       }
       .controls button.active {

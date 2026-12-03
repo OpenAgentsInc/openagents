@@ -1,13 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-color-theme="institute-noir">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Book search</title>
+<meta name="theme-color" content="#09090a">
+<title>Book search · OpenAgents</title>
 <style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; max-width: 900px; background: #fff; color: #111; }
-  input { font: inherit; width: 60%; padding: 4px 8px; }
-  pre { white-space: pre-wrap; }
+  :root {
+    color-scheme: dark;
+    --color-surface: #09090a;
+    --color-surface-secondary: #0b0b0c;
+    --color-text: #f3f2ee;
+    --color-text-secondary: rgb(255 255 255 / 66%);
+    --color-border: #222222;
+    --color-accent: #f1efe8;
+    --color-accent-ink: #09090a;
+  }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; margin: 24px auto; padding: 0 20px; max-width: 900px; background: var(--color-surface); color: var(--color-text); }
+  #status { color: var(--color-text-secondary); font-size: 13px; }
+  #form { display: flex; gap: 8px; margin: 16px 0; }
+  input { font: inherit; flex: 1; padding: 8px 12px; background: var(--color-surface-secondary); color: var(--color-text); border: 1px solid var(--color-border); border-radius: 8px; }
+  button { font: inherit; font-weight: 500; padding: 8px 16px; background: var(--color-accent); color: var(--color-accent-ink); border: 0; border-radius: 8px; cursor: pointer; }
+  pre { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--color-surface-secondary); border: 1px solid var(--color-border); border-radius: 8px; padding: 14px; }
 </style>
 </head>
 <body>

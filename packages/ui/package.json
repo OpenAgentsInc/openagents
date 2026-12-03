@@ -23,6 +23,7 @@
     "./terminal": "./src/terminal/index.ts",
     "./styles/layers.css": "./styles/layers.css",
     "./styles/tokens.css": "./styles/variables-semantic.css",
+    "./styles/tokens-standalone.css": "./styles/tokens-standalone.css",
     "./styles/color-themes.css": "./styles/color-themes.css",
     "./styles/index.css": "./styles/index.css",
     "./styles/app.css": "./styles/app.css",

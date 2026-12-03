@@ -1,0 +1,49 @@
+/* Standalone zero-Tailwind @openagentsinc/ui semantic token sheet (Institute Noir default).
+ * Safe for plain HTML, Vite/React examples, Wasm hosts, and sandboxed preview documents. */
+@layer oa.tokens {
+  :root,
+  :root[data-color-theme="institute-noir"] {
+    color-scheme: dark;
+    --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace;
+    --color-surface: #09090a;
+    --color-surface-secondary: #0b0b0c;
+    --color-surface-tertiary: #111113;
+    --color-surface-elevated: #141416;
+    --color-surface-elevated-secondary: #1b1b1e;
+    --color-text: #f3f2ee;
+    --color-text-secondary: rgb(255 255 255 / 66%);
+    --color-text-tertiary: rgb(255 255 255 / 45%);
+    --color-border-subtle: rgb(255 255 255 / 6%);
+    --color-border: #222222;
+    --color-border-strong: rgb(255 255 255 / 18%);
+    --color-accent: #f1efe8;
+    --color-accent-ink: #09090a;
+    --color-accent-hover: #ffffff;
+    --color-status-success: #4ade80;
+    --color-status-danger: #f87171;
+    --color-status-danger-bg: rgb(248 113 113 / 12%);
+    --color-status-danger-border: rgb(248 113 113 / 36%);
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --color-surface: #ffffff;
+    --color-surface-secondary: #f8f8f9;
+    --color-surface-tertiary: #f1f1f3;
+    --color-surface-elevated: #ffffff;
+    --color-surface-elevated-secondary: #f4f4f6;
+    --color-text: #1c1c1c;
+    --color-text-secondary: rgb(0 0 0 / 64%);
+    --color-text-tertiary: rgb(0 0 0 / 45%);
+    --color-border-subtle: rgb(0 0 0 / 6%);
+    --color-border: rgb(0 0 0 / 12%);
+    --color-border-strong: rgb(0 0 0 / 22%);
+    --color-accent: #18181b;
+    --color-accent-ink: #ffffff;
+    --color-accent-hover: #27272a;
+  }
+}
