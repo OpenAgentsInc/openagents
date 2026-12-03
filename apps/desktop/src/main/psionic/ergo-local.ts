@@ -52,6 +52,8 @@ export function resolveErgoLocalPaths(opts: {
   candidateDirs.push(path.join(homeDir, ".openagents", "bin"))
   if (opts.repoRoot) {
     candidateDirs.push(path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", "darwin-arm64"))
+    candidateDirs.push(path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", "ergo"))
+    candidateDirs.push(path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", "stage-darwin-arm64"))
     candidateDirs.push(path.join(opts.repoRoot, "psionic", "build-ergo"))
     candidateDirs.push(path.join(opts.repoRoot, "psionic", "build", "stage-darwin-arm64"))
     candidateDirs.push(path.join(opts.repoRoot, "coax", "web", "build", "tools", "ergo-metal"))

@@ -399,7 +399,7 @@ export interface ExtractableToolCall {
 
 export interface ExtractableActivityItem {
   readonly id: string
-  readonly command: string
+  readonly command?: string | undefined
   readonly output?: string | undefined
 }
 
@@ -446,7 +446,7 @@ export const extractMessageMcpElicitations = (
     if (!act.output || act.output.length === 0) continue
     for (const item of extractMcpElicitationsFromToolOutput(act.output, {
       toolId: act.id,
-      command: act.command
+      command: act.command ?? ""
     })) {
       add(item)
     }
@@ -489,7 +489,7 @@ export const extractMessageMcpApps = (
     if (!act.output || act.output.length === 0) continue
     const app = extractMcpAppFromToolOutput(act.output, {
       toolId: act.id,
-      command: act.command
+      command: act.command ?? ""
     })
     if (app) add(app)
   }

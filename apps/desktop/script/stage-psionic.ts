@@ -930,11 +930,20 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     }
   }
 
-  // Build from source using PSIONIC_DIR override or local psionic/platform/ build scripts.
-  const sourceRepoRoot = psionicDirOverride ? path.resolve(psionicDirOverride) : repoRoot
+  // Build from source using PSIONIC_DIR override or local/submodule psionic/platform/ build scripts.
+  const defaultSourceRoot =
+    !fs.existsSync(path.join(repoRoot, "psionic", "platform")) &&
+    fs.existsSync(path.join(repoRoot, "vendor", "psionic", "psionic", "platform"))
+      ? path.join(repoRoot, "vendor", "psionic")
+      : repoRoot
+  const sourceRepoRoot = psionicDirOverride ? path.resolve(psionicDirOverride) : defaultSourceRoot
+  const vendorCoaxRoot = path.join(repoRoot, "vendor", "coax")
   const coaxBin =
     findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn: runExec }) ??
-    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn: runExec }) : null)
+    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn: runExec }) : null) ??
+    (fs.existsSync(path.join(vendorCoaxRoot, "coax"))
+      ? findCoaxBinary(vendorCoaxRoot, env, { execFileSyncFn: runExec })
+      : null)
   if (!coaxBin) {
     throw new Error(
       `Coax compiler not found for Psionic staging (${target.target}). Run coax/build.sh, set COAX, or provide OA_PSIONIC_PREBUILT_DIR.`
@@ -943,7 +952,9 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
 
   const coaxLibDir = fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
     ? path.join(sourceRepoRoot, "coax", "lib")
-    : path.join(repoRoot, "coax", "lib")
+    : fs.existsSync(path.join(repoRoot, "coax", "lib"))
+      ? path.join(repoRoot, "coax", "lib")
+      : path.join(vendorCoaxRoot, "coax", "lib")
   const buildScript = path.join(sourceRepoRoot, plan.buildScriptRelPath!)
   const workBuildDir = path.join(sourceRepoRoot, "psionic", "build", `stage-${target.target}`)
   fs.mkdirSync(workBuildDir, { recursive: true })
