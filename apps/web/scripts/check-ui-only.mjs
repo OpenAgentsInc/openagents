@@ -105,7 +105,7 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
 
   // Enforce zero raw HTML controls inside @openagentsinc/ui non-primitive layers (#14280).
   const uiPkgSrcDir = path.resolve(rootDir, "..", "..", "packages", "ui", "src")
-  for (const sub of ["ai", "desktop-kit", "workbench"]) {
+  for (const sub of ["ai", "desktop-kit", "voice", "workbench"]) {
     const subDir = path.join(uiPkgSrcDir, sub)
     if (!(await fileExists(subDir))) continue
     const uiFiles = (await walk(subDir)).filter((f) => f.endsWith(".ts"))

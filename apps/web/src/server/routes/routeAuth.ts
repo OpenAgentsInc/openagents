@@ -620,6 +620,53 @@ export const MCP_HTTP_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>
 }
 
 /**
+ * Registered static authorization policy for public Sarah Quantum Risk
+ * Assessment & Lead-Generation Funnel routes (`src/server/routes/sarahRoutes.ts`).
+ */
+export const SARAH_PUBLIC_ROUTE_AUTH_SPECS = {
+  initSession: {
+    method: "POST",
+    path: "/api/public/sarah/session",
+    authScope: "public",
+    summary: "Initialize or resume an isolated public Sarah Quantum Risk Assessment session"
+  },
+  mintVoiceToken: {
+    method: "POST",
+    path: "/api/public/sarah/voice-token",
+    authScope: "public",
+    summary: "Mint a single-use, origin- and rate-gated Gemini 4 Live ephemeral token for /sarah"
+  },
+  probeTls: {
+    method: "POST",
+    path: "/api/public/sarah/tls-probe",
+    authScope: "public",
+    summary: "Probe a public port-443 domain for hybrid Post-Quantum TLS 1.3 (SSRF-hardened)"
+  },
+  executeTool: {
+    method: "POST",
+    path: "/api/public/sarah/tool-call",
+    authScope: "public",
+    summary: "Execute deterministic deal rules, exposure profile updates, lead capture, or checkout"
+  },
+  textTurn: {
+    method: "POST",
+    path: "/api/public/sarah/turn",
+    authScope: "public",
+    summary: "Run a text-mode advisor turn on /sarah with automatic stack extraction & scorecard update"
+  },
+  downloadBrief: {
+    method: "GET",
+    path: "/api/public/sarah/brief/:sessionToken",
+    authScope: "public",
+    summary: "Download the signed session's tailored Quantum Exposure & Hardening Brief (.md)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const SARAH_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  SARAH_PUBLIC_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -689,7 +736,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "nostrIdentityRoutes",
   "inferenceRoutes",
   "updateRoutes",
-  "publicProjectRoutes"
+  "publicProjectRoutes",
+  "sarahRoutes"
 ]
 
 /**

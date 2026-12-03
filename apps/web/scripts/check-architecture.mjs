@@ -791,7 +791,7 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
         if (subpath.endsWith(".ts") && !abs.startsWith(uiPkgSrcDir)) {
           const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
           violations.push(
-            `${rel}: deep wildcard import "${spec}" bypasses @openagentsinc/ui subpath exports (import from @openagentsinc/ui/{primitives,ai,tokens,icons,dom,contracts,composer,composer/prosemirror,workbench,desktop-kit,terminal})`
+            `${rel}: deep wildcard import "${spec}" bypasses @openagentsinc/ui subpath exports (import from @openagentsinc/ui/{primitives,ai,tokens,icons,dom,contracts,composer,composer/prosemirror,workbench,desktop-kit,voice,terminal})`
           )
         }
         resolved = path.resolve(uiPkgSrcDir, subpath)
@@ -858,7 +858,7 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  */
 export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/public/desktop-host-bridge.mjs": 13000,
-  "apps/web/src/client/App.ts": 6865,
+  "apps/web/src/client/App.ts": 6770,
   "apps/web/src/tests/BareApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,

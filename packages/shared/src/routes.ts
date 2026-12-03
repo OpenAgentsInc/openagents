@@ -12,6 +12,10 @@ export const AppRoute = Route.union({
   OpenAgentsPublicProject: Route.make("/openagents/:projectSlug", {
     params: { projectSlug: Schema.String }
   }),
+  Sarah: Route.make("/sarah"),
+  SarahSession: Route.make("/sarah/:sessionToken", {
+    params: { sessionToken: Schema.String }
+  }),
   Login: Route.make("/login"),
   Claim: Route.make("/claim"),
   ChatIndex: Route.make("/chat"),

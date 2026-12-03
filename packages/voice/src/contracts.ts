@@ -34,6 +34,7 @@ export const VoiceKeySource = Schema.Literals([
   "desktop_secret",
   "env",
   "opencode_auth",
+  "hosted_broker",
   "none"
 ])
 export type VoiceKeySource = typeof VoiceKeySource.Type

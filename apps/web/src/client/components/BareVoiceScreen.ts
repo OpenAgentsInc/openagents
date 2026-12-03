@@ -19,9 +19,14 @@ import { Alert } from "@openagentsinc/ui/primitives"
 import { Badge } from "@openagentsinc/ui/primitives"
 import { Button } from "@openagentsinc/ui/primitives"
 import { Icon } from "@openagentsinc/ui/icons"
-import { LoadingIndicator } from "@openagentsinc/ui/primitives"
 import { Input } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
+import {
+  LiveVoiceTranscript,
+  VoiceActionRail,
+  VoiceControlDock,
+  VoiceStageOrb
+} from "@openagentsinc/ui/voice"
 import {
   VOICE_AGENT_TOOLS,
   buildVoiceSystemInstruction,
@@ -116,7 +121,14 @@ function getElectronVoiceBridge(): ElectronVoiceBridge | null {
 }
 
 function parseKeySource(raw: unknown): VoiceKeySource {
-  if (raw === "desktop_secret" || raw === "env" || raw === "opencode_auth") return raw
+  if (
+    raw === "desktop_secret" ||
+    raw === "env" ||
+    raw === "opencode_auth" ||
+    raw === "hosted_broker"
+  ) {
+    return raw
+  }
   return "none"
 }
 
@@ -562,6 +574,8 @@ function formatKeySourceLabel(source: VoiceKeySource): string | null {
       return "Env Key"
     case "opencode_auth":
       return "OpenCode Auth"
+    case "hosted_broker":
+      return "Hosted Broker"
     default:
       return null
   }
@@ -719,8 +733,6 @@ export const renderBareVoiceScreen = <Msg>(
   const keySourceLabel = formatKeySourceLabel(voice.keySource)
   const isConnected = voice.status === "connected"
   const isConnecting = voice.status === "connecting" || voice.status === "reconnecting"
-  const energy = Math.max(voice.inputLevel, voice.outputLevel)
-  const orbStyle = `--oa-voice-level: ${energy.toFixed(3)}; --oa-voice-in-level: ${voice.inputLevel.toFixed(3)}; --oa-voice-out-level: ${voice.outputLevel.toFixed(3)};`
   const showKeyPanel = voice.keyPanelOpen || (voice.configLoaded && !voice.configured)
 
   return h.section
@@ -926,221 +938,58 @@ export const renderBareVoiceScreen = <Msg>(
 
       // Center stage: reactive orb + live action cards + live transcript
       h.div.class("oa-voice-stage").children(
-        h.div
-          .class("oa-voice-orb-section")
-          .attrs({ "data-voice-state": pres.orbState, style: orbStyle })
-          .children(
-            h.div.class("oa-voice-orb-wrap").children(
-              h.div.class("oa-voice-orb-ring oa-voice-orb-ring-outer"),
-              h.div.class("oa-voice-orb-ring oa-voice-orb-ring-inner"),
-              h.div.class("oa-voice-orb").children(
-                isConnecting
-                  ? LoadingIndicator(h, { size: 22 })
-                  : Icon(h, {
-                      name: voice.muted
-                        ? "mic-off"
-                        : voice.activity === "speaking"
-                          ? "volume-2"
-                          : "radio",
-                      size: 26
-                    })
-              )
-            ),
-            h.div.class("oa-voice-orb-caption").children(
-              h.div.class("oa-voice-orb-heading").children(
-                isConnected
-                  ? activePreset.name
-                  : isConnecting
-                    ? `Connecting to ${voice.voiceName}...`
-                    : `Talk to ${activePreset.name}`
-              ),
-              h.div.class("oa-voice-orb-subtitle").children(pres.subtitle)
-            )
-          ),
-
-        // Live Action Cards rail (dispatched NON_BLOCKING tools & background tasks)
-        voice.actions.length > 0
-          ? h.div
-              .class("oa-voice-actions")
-              .attrs({ "data-testid": "bare-voice-actions" })
-              .children(
-                ...voice.actions.slice(0, 6).map((action) => {
-                  const hasTarget = Boolean(
-                    action.targetProjectId || action.targetConversationId || action.targetView
-                  )
-                  return h.div
-                    .key(action.id)
-                    .class("oa-voice-action-card")
-                    .attrs({
-                      "data-testid": `bare-voice-action-${action.id}`,
-                      "data-status": action.status
-                    })
-                    .children(
-                      h.span.class("oa-voice-action-icon").children(
-                        action.status === "running"
-                          ? LoadingIndicator(h, { size: 13 })
-                          : Icon(h, {
-                              name: action.status === "done" ? "check" : "x",
-                              size: 13
-                            })
-                      ),
-                      h.div.class("oa-voice-action-copy").children(
-                        h.span.class("oa-voice-action-title").children(action.title),
-                        h.span.class("oa-voice-action-summary").children(action.summary)
-                      ),
-                      hasTarget
-                        ? Button(h, {
-                            size: "xs",
-                            variant: "ghost",
-                            color: "secondary",
-                            attrs: { "data-testid": `bare-voice-action-open-${action.id}` },
-                            onClick: () =>
-                              cb.onOpenActionTarget({
-                                view: action.targetView,
-                                projectId: action.targetProjectId,
-                                conversationId: action.targetConversationId
-                              }),
-                            children: [
-                              h.span("Open"),
-                              Icon(h, { name: "arrow-right", size: 11 })
-                            ]
-                          })
-                        : null
-                    )
-                })
-              )
-          : null,
-
-        // Transcript log
-        h.div
-          .class("oa-voice-transcript")
-          .attrs({ "data-testid": "bare-voice-transcript" })
-          .children(
-            voice.transcripts.length === 0
-              ? h.div.class("oa-voice-transcript-empty").children(
-                  h.div.class("oa-voice-transcript-empty-label").children(
-                    isConnected
-                      ? "Say what you want done across your projects, or try:"
-                      : "Live conversation transcript will stream here and save to Recent chats."
-                  ),
-                  isConnected
-                    ? h.div.class("oa-voice-chips").children(
-                        ...DEMO_PROMPTS.map((item, idx) =>
-                          Button(h, {
-                            key: `demo-prompt-${idx}`,
-                            size: "xs",
-                            variant: "outline",
-                            color: "secondary",
-                            pill: true,
-                            attrs: { "data-testid": `bare-voice-demo-chip-${idx}` },
-                            onClick: () => cb.onQuickPrompt(item.text),
-                            children: item.label
-                          })
-                        )
-                      )
-                    : null
-                )
-              : h.div.class("oa-voice-transcript-list").children(
-                  ...voice.transcripts.map((entry) =>
-                    h.div
-                      .key(entry.id)
-                      .class(`oa-voice-turn oa-voice-turn-${entry.role}`)
-                      .attrs({
-                        "data-role": entry.role,
-                        "data-final": entry.final ? "true" : "false"
-                      })
-                      .children(
-                        h.span.class("oa-voice-turn-speaker").children(
-                          entry.role === "user"
-                            ? "You"
-                            : entry.role === "assistant"
-                              ? activePreset.name
-                              : "Session"
-                        ),
-                        h.p.class("oa-voice-turn-text").children(entry.text)
-                      )
-                  )
-                )
-          )
+        VoiceStageOrb(h, {
+          orbState: pres.orbState,
+          inputLevel: voice.inputLevel,
+          outputLevel: voice.outputLevel,
+          isConnecting,
+          muted: voice.muted,
+          isSpeaking: voice.activity === "speaking",
+          heading: isConnected
+            ? activePreset.name
+            : isConnecting
+              ? `Connecting to ${voice.voiceName}...`
+              : `Talk to ${activePreset.name}`,
+          subtitle: pres.subtitle
+        }),
+        VoiceActionRail(h, {
+          actions: voice.actions,
+          maxVisible: 6,
+          testIdPrefix: "bare-voice",
+          onOpenTarget: (target) => cb.onOpenActionTarget(target)
+        }),
+        LiveVoiceTranscript(h, {
+          transcripts: voice.transcripts,
+          assistantSpeakerName: activePreset.name,
+          emptyLabel: isConnected
+            ? "Say what you want done across your projects, or try:"
+            : "Live conversation transcript will stream here and save to Recent chats.",
+          showQuickChips: isConnected,
+          quickChips: DEMO_PROMPTS,
+          testIdPrefix: "bare-voice",
+          onQuickPrompt: (text) => cb.onQuickPrompt(text)
+        })
       ),
 
       // Bottom interactive control dock
-      h.div.class("oa-voice-dock").children(
-        h.div.class("oa-voice-dock-controls").children(
-          isConnected
-            ? Button(h, {
-                size: "md",
-                pill: true,
-                variant: voice.muted ? "solid" : "outline",
-                color: voice.muted ? "warning" : "secondary",
-                attrs: { "data-testid": "bare-voice-mute-btn" },
-                onClick: cb.onToggleMute,
-                children: [
-                  Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 15 }),
-                  h.span(voice.muted ? "Unmute" : "Mute")
-                ]
-              })
-            : null,
-          isConnected && voice.activity === "speaking"
-            ? Button(h, {
-                size: "md",
-                pill: true,
-                variant: "outline",
-                color: "secondary",
-                attrs: { "data-testid": "bare-voice-interrupt-btn" },
-                onClick: cb.onInterrupt,
-                children: [Icon(h, { name: "stop", size: 13 }), h.span("Interrupt")]
-              })
-            : null,
-          isConnected || isConnecting
-            ? Button(h, {
-                size: "md",
-                pill: true,
-                color: "danger",
-                variant: "solid",
-                attrs: { "data-testid": "bare-voice-disconnect-btn" },
-                onClick: cb.onDisconnect,
-                children: [Icon(h, { name: "stop", size: 13 }), h.span("End voice")]
-              })
-            : Button(h, {
-                size: "md",
-                pill: true,
-                color: "primary",
-                variant: "solid",
-                attrs: { "data-testid": "bare-voice-connect-btn" },
-                onClick: cb.onConnect,
-                children: [Icon(h, { name: "mic", size: 15 }), h.span(`Connect to ${voice.voiceName}`)]
-              })
-        ),
-        h.div.class("oa-voice-dock-prompt").children(
-          h.div.class("min-w-0 flex-1").children(
-            Input(h, {
-              size: "sm",
-              pill: true,
-              value: voice.promptDraft,
-              placeholder: isConnected
-                ? `Speak aloud or type a task for ${voice.voiceName}...`
-                : `Connect to ${voice.voiceName} to start talking...`,
-              ariaLabel: "Send a message to voice session",
-              testId: "bare-voice-prompt-input",
-              disabled: !isConnected,
-              onInput: (value) => cb.onChangePromptDraft(value),
-              onKeyDown: (ev) =>
-                ev.key === "Enter" && !ev.composing && voice.promptDraft.trim().length > 0
-                  ? cb.onSendPrompt()
-                  : undefined
-            })
-          ),
-          Button(h, {
-            size: "sm",
-            pill: true,
-            color: "primary",
-            disabled: !isConnected || voice.promptDraft.trim().length === 0,
-            attrs: { "data-testid": "bare-voice-prompt-send" },
-            onClick: cb.onSendPrompt,
-            children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Send")]
-          })
-        )
-      )
+      VoiceControlDock(h, {
+        isConnected,
+        isConnecting,
+        isSpeaking: voice.activity === "speaking",
+        muted: voice.muted,
+        connectLabel: `Connect to ${voice.voiceName}`,
+        disconnectLabel: "End voice",
+        promptDraft: voice.promptDraft,
+        promptPlaceholder: isConnected
+          ? `Speak aloud or type a task for ${voice.voiceName}...`
+          : `Connect to ${voice.voiceName} to start talking...`,
+        testIdPrefix: "bare-voice",
+        onConnect: cb.onConnect,
+        onDisconnect: cb.onDisconnect,
+        onToggleMute: cb.onToggleMute,
+        onInterrupt: cb.onInterrupt,
+        onChangePromptDraft: cb.onChangePromptDraft,
+        onSendPrompt: cb.onSendPrompt
+      })
     )
 }

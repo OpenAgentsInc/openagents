@@ -88,7 +88,8 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/ai/index.ts",
       "src/composer/index.ts",
       "src/workbench/index.ts",
-      "src/desktop-kit/index.ts"
+      "src/desktop-kit/index.ts",
+      "src/voice/index.ts"
     ]
     for (const rel of nonTerminalEntries) {
       const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
@@ -108,7 +109,8 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/ai/index.ts",
       "src/composer/index.ts",
       "src/workbench/index.ts",
-      "src/desktop-kit/index.ts"
+      "src/desktop-kit/index.ts",
+      "src/voice/index.ts"
     ]
     for (const rel of nonProseMirrorEntries) {
       const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
@@ -196,7 +198,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
   it("enforces zero raw HTML controls (h.button/input/textarea/select) in ai/, desktop-kit/, and workbench/", () => {
     const rawControlRe = /\bh\.(button|input|textarea|select)\b/
     const violations: Array<string> = []
-    for (const sub of ["ai", "desktop-kit", "workbench"]) {
+    for (const sub of ["ai", "desktop-kit", "voice", "workbench"]) {
       const dir = path.join(srcRoot, sub)
       if (!fs.existsSync(dir)) continue
       for (const file of collectTsFiles(dir)) {

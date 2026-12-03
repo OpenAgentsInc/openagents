@@ -689,4 +689,43 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(passedSignal?.aborted).toBe(false)
     expect(listed.voices.map((v) => v.id)).toEqual(["Sulafat"])
   })
+
+  it("configures SARAH_QUANTUM_VOICE_CONFIG with curated grounding, Sulafat voice, and all 9 funnel tools", async () => {
+    const {
+      SARAH_QUANTUM_FUNNEL_TOOLS,
+      SARAH_QUANTUM_VOICE_CONFIG,
+      buildSarahQuantumSystemInstruction
+    } = await import("./src/sarahQuantum.ts")
+
+    expect(SARAH_QUANTUM_VOICE_CONFIG.model).toBe(GEMINI_LIVE_DEFAULT_MODEL)
+    expect(SARAH_QUANTUM_VOICE_CONFIG.voiceName).toBe(GEMINI_LIVE_DEFAULT_VOICE)
+    expect(SARAH_QUANTUM_VOICE_CONFIG.enableGoogleSearch).toBe(false)
+    expect(SARAH_QUANTUM_FUNNEL_TOOLS.map((t) => t.name)).toEqual([
+      "update_exposure_profile",
+      "probe_domain_pq_tls",
+      "lookup_pqc_reference",
+      "deal_rules_evaluate",
+      "save_lead",
+      "send_exposure_brief",
+      "create_payment_link",
+      "escalate_to_founder",
+      "log_moment"
+    ])
+
+    const setup = buildSetupMessage(SARAH_QUANTUM_VOICE_CONFIG)
+    const setupInner = setup["setup"] as Record<string, unknown>
+    const toolsList = setupInner["tools"] as Array<Record<string, unknown>>
+    expect(toolsList).toHaveLength(1)
+    expect(toolsList[0]).toHaveProperty("functionDeclarations")
+    expect(toolsList[0]).not.toHaveProperty("googleSearch")
+
+    const customInstruction = buildSarahQuantumSystemInstruction({
+      voiceName: "Leda",
+      contextSummary: "Overall tier: HIGH_HNDL"
+    })
+    expect(customInstruction).toContain("AI advisor for OpenAgents")
+    expect(customInstruction).toContain("X25519MLKEM768")
+    expect(customInstruction).toContain("Leda")
+    expect(customInstruction).toContain("Overall tier: HIGH_HNDL")
+  })
 })

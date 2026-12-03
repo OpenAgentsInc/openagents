@@ -1,4 +1,12 @@
 import { Context, Effect, Layer } from "effect"
+import { mintGeminiEphemeralToken } from "@openagentsinc/voice/tokens"
+import type {
+  DealEvaluationResult,
+  ExposureProfile,
+  QuantumExposureScorecard,
+  SarahOfferId,
+  TlsProbeReceipt
+} from "@openagentsinc/shared/sarah-funnel.ts"
 import type { PublicPageEntry } from "../AgentReadyData.ts"
 import { WorkOSService, type WorkOSServiceApi } from "../WorkOSContract.ts"
 
@@ -259,10 +267,292 @@ export class HostedCatalogOverlay extends Context.Service<
     )
 }
 
+// ---- 5. SarahHostedBroker (/sarah public Quantum Risk & Sales Funnel) ----
+
+export interface SarahVoiceTokenGrant {
+  readonly ok: true
+  readonly authToken: string
+  readonly expiresAt: string
+  readonly model: string
+  readonly voiceName: string
+  readonly mode: "live" | "dry_run"
+}
+
+export interface SarahVoiceTokenRefusal {
+  readonly ok: false
+  readonly error: string
+  readonly retryAfterSeconds?: number | undefined
+}
+
+export interface SarahTextReplyInput {
+  readonly prospectRef: string
+  readonly message: string
+  readonly history: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>
+  readonly profile: ExposureProfile
+  readonly probes: ReadonlyArray<TlsProbeReceipt>
+  readonly scorecard: QuantumExposureScorecard
+}
+
+export interface SarahTextReplyOutput {
+  readonly reply: string
+  readonly mode: "live" | "deterministic"
+  readonly suggestedOfferId?: SarahOfferId | null | undefined
+}
+
+export interface SarahPaymentLinkResult {
+  readonly ok: true
+  readonly url: string
+  readonly mode: "live" | "dry_run"
+}
+
+export interface SarahPaymentLinkError {
+  readonly ok: false
+  readonly error: string
+}
+
+export interface SarahNotificationInput {
+  readonly kind: "lead_saved" | "brief_requested" | "founder_escalation" | "payment_link"
+  readonly prospectRef: string
+  readonly name: string | null
+  readonly email: string | null
+  readonly company: string | null
+  readonly summary: string
+  readonly briefMarkdown: string
+}
+
+export interface SarahNotificationResult {
+  readonly emailedVisitor: boolean
+  readonly notifiedFounder: boolean
+  readonly mode: "live" | "dry_run"
+}
+
+export interface SarahHostedBrokerApi {
+  readonly mode: "self_host" | "hosted"
+  readonly isVoiceConfigured: () => boolean
+  readonly mintVoiceToken: (input: {
+    readonly prospectRef: string
+    readonly clientIp: string
+    readonly origin: string | null
+    readonly voiceName: string
+  }) => Effect.Effect<SarahVoiceTokenGrant | SarahVoiceTokenRefusal>
+  readonly generateTextReply?:
+    | ((input: SarahTextReplyInput) => Effect.Effect<SarahTextReplyOutput | null>)
+    | undefined
+  readonly createPaymentLink: (input: {
+    readonly prospectRef: string
+    readonly sessionToken: string
+    readonly origin: string
+    readonly quote: DealEvaluationResult
+    readonly name: string
+    readonly email: string
+    readonly company: string | null
+  }) => Effect.Effect<SarahPaymentLinkResult | SarahPaymentLinkError>
+  readonly sendLeadOrBriefNotification: (
+    input: SarahNotificationInput
+  ) => Effect.Effect<SarahNotificationResult>
+}
+
+export class SarahHostedBroker extends Context.Service<
+  SarahHostedBroker,
+  SarahHostedBrokerApi
+>()("openagents/SarahHostedBroker") {
+  static readonly makeSelfHost = (
+    env: Record<string, string | undefined> = process.env
+  ): SarahHostedBrokerApi => {
+    const ipMintTimestamps = new Map<string, Array<number>>()
+    const maxMintsPerHourPerIp = parsePositiveInt(env["OA_SARAH_MAX_VOICE_TOKENS_PER_HOUR"], 10)
+
+    const resolveGeminiKey = (): string =>
+      (
+        env["SARAH_GEMINI_API_KEY"] ??
+        env["GEMINI_API_KEY"] ??
+        env["GOOGLE_API_KEY"] ??
+        ""
+      ).trim()
+
+    return SarahHostedBroker.of({
+      mode: "self_host",
+      isVoiceConfigured: () => resolveGeminiKey().length > 0,
+      mintVoiceToken: (input) =>
+        Effect.promise(async () => {
+          const now = Date.now()
+          const oneHourAgo = now - 3_600_000
+          const recent = (ipMintTimestamps.get(input.clientIp) ?? []).filter((t) => t > oneHourAgo)
+          if (recent.length >= maxMintsPerHourPerIp) {
+            return {
+              ok: false as const,
+              error: `Voice session rate limit reached (${maxMintsPerHourPerIp}/hour). Please continue by text below or retry shortly.`,
+              retryAfterSeconds: 60
+            }
+          }
+          const apiKey = resolveGeminiKey()
+          if (!apiKey) {
+            return {
+              ok: false as const,
+              error:
+                "Live Gemini 4 voice is not configured on this server (missing SARAH_GEMINI_API_KEY). You can chat with Sarah immediately via the text bar below."
+            }
+          }
+          try {
+            const minted = await mintGeminiEphemeralToken({
+              apiKey,
+              uses: 1,
+              expireMinutes: 15,
+              newSessionExpireMinutes: 2,
+              timeoutMs: 8_000
+            })
+            recent.push(now)
+            ipMintTimestamps.set(input.clientIp, recent)
+            return {
+              ok: true as const,
+              authToken: minted.name,
+              expiresAt: minted.expireTime,
+              model: "gemini-4-live",
+              voiceName: input.voiceName,
+              mode: "live" as const
+            }
+          } catch (err) {
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : "Failed to mint ephemeral Gemini Live token."
+            }
+          }
+        }),
+      createPaymentLink: (input) =>
+        Effect.promise(async () => {
+          if (input.quote.status !== "approved" || input.quote.amountUsd === null || input.quote.amountUsd <= 0) {
+            return {
+              ok: false as const,
+              error: "Quote is not approved for self-serve USD checkout."
+            }
+          }
+          const stripeKey = (env["SARAH_STRIPE_SECRET_KEY"] ?? env["STRIPE_SECRET_KEY"] ?? "").trim()
+          if (!stripeKey) {
+            return {
+              ok: true as const,
+              url: `${input.origin}/sarah/${encodeURIComponent(input.sessionToken)}?quote=${encodeURIComponent(input.quote.quoteRef)}`,
+              mode: "dry_run" as const
+            }
+          }
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 8_000)
+          try {
+            const params = new URLSearchParams()
+            params.set("mode", "payment")
+            params.set("success_url", `${input.origin}/sarah/${encodeURIComponent(input.sessionToken)}?paid=1`)
+            params.set("cancel_url", `${input.origin}/sarah/${encodeURIComponent(input.sessionToken)}?canceled=1`)
+            params.set("customer_email", input.email)
+            params.set("line_items[0][price_data][currency]", "usd")
+            params.set("line_items[0][price_data][unit_amount]", String(Math.round(input.quote.amountUsd * 100)))
+            params.set("line_items[0][price_data][product_data][name]", input.quote.offerTitle)
+            params.set("line_items[0][price_data][product_data][description]", input.quote.summary)
+            params.set("line_items[0][quantity]", "1")
+            params.set("metadata[quote_ref]", input.quote.quoteRef)
+            params.set("metadata[offer_id]", input.quote.offerId)
+            params.set("metadata[prospect_ref]", input.prospectRef)
+            if (input.company) params.set("metadata[company]", input.company)
+
+            const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${stripeKey}`,
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              body: params.toString(),
+              signal: controller.signal
+            })
+            if (!res.ok) {
+              return {
+                ok: false as const,
+                error: `Stripe checkout session creation failed (HTTP ${res.status}).`
+              }
+            }
+            const data = (await res.json()) as { readonly url?: unknown }
+            if (typeof data.url !== "string" || !data.url.startsWith("https://")) {
+              return {
+                ok: false as const,
+                error: "Stripe response did not include a valid checkout URL."
+              }
+            }
+            return {
+              ok: true as const,
+              url: data.url,
+              mode: "live" as const
+            }
+          } catch (err) {
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : "Stripe checkout request failed."
+            }
+          } finally {
+            clearTimeout(timer)
+          }
+        }),
+      sendLeadOrBriefNotification: (input) =>
+        Effect.promise(async () => {
+          const resendKey = (env["SARAH_RESEND_API_KEY"] ?? env["RESEND_API_KEY"] ?? "").trim()
+          const founderEmail = (env["SARAH_FOUNDER_EMAIL"] ?? "chris@openagents.com").trim()
+          const fromEmail = (env["SARAH_FROM_EMAIL"] ?? "Sarah at OpenAgents <sarah@openagents.com>").trim()
+          if (!resendKey) {
+            return {
+              emailedVisitor: false,
+              notifiedFounder: false,
+              mode: "dry_run" as const
+            }
+          }
+          const sendOne = async (to: string, subject: string, text: string): Promise<boolean> => {
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(), 8_000)
+            try {
+              const res = await fetch("https://api.resend.com/emails", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${resendKey}`,
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ from: fromEmail, to: [to], subject, text }),
+                signal: controller.signal
+              })
+              return res.ok
+            } catch {
+              return false
+            } finally {
+              clearTimeout(timer)
+            }
+          }
+
+          const notifiedFounder = await sendOne(
+            founderEmail,
+            `[Sarah/${input.kind}] ${input.company ?? input.name ?? input.prospectRef}`,
+            `${input.summary}\n\nContact: ${input.name ?? "unknown"} <${input.email ?? "none"}> (${input.company ?? "no company"})\nProspect Ref: ${input.prospectRef}\n\n---\n\n${input.briefMarkdown}`
+          )
+          const emailedVisitor =
+            input.kind === "brief_requested" && input.email && input.email.includes("@")
+              ? await sendOne(
+                  input.email,
+                  `Your OpenAgents Quantum Exposure & Hardening Brief${input.company ? ` (${input.company})` : ""}`,
+                  input.briefMarkdown
+                )
+              : false
+          return {
+            emailedVisitor,
+            notifiedFounder,
+            mode: "live" as const
+          }
+        })
+    })
+  }
+
+  static readonly layerSelfHost = Layer.sync(SarahHostedBroker, () =>
+    SarahHostedBroker.makeSelfHost()
+  )
+}
+
 export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   WorkOSService.layerDisabled,
   AuthProviderService.layerOpenSelfHost,
   SandboxProvisionerService.layerOpenSelfHost,
   HostedQuotaAndAbusePolicy.layerSelfHost,
-  HostedCatalogOverlay.layerSelfHost
+  HostedCatalogOverlay.layerSelfHost,
+  SarahHostedBroker.layerSelfHost
 )

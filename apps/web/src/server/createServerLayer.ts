@@ -71,7 +71,8 @@ import {
   AuthProviderService,
   HostedCatalogOverlay,
   HostedQuotaAndAbusePolicy,
-  SandboxProvisionerService
+  SandboxProvisionerService,
+  SarahHostedBroker
 } from "./hosted/HostedSeams.ts"
 import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
 import {
@@ -112,6 +113,8 @@ import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
 import { PublicProjectRoutes } from "./routes/publicProjectRoutes.ts"
+import { SarahRoutes } from "./routes/sarahRoutes.ts"
+import { SarahFunnelService } from "./SarahFunnelService.ts"
 import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
@@ -155,6 +158,7 @@ export interface OpenAgentsServerOverrides {
   readonly sandboxProvisionerLayer?: Layer.Layer<SandboxProvisionerService> | undefined
   readonly quotaPolicyLayer?: Layer.Layer<HostedQuotaAndAbusePolicy> | undefined
   readonly catalogOverlayLayer?: Layer.Layer<HostedCatalogOverlay> | undefined
+  readonly sarahBrokerLayer?: Layer.Layer<SarahHostedBroker> | undefined
 }
 
 /**
@@ -175,6 +179,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     overrides.sandboxProvisionerLayer ?? SandboxProvisionerService.layerOpenSelfHost
   const quotaPolicyLayer = overrides.quotaPolicyLayer ?? HostedQuotaAndAbusePolicy.layerSelfHost
   const catalogOverlayLayer = overrides.catalogOverlayLayer ?? HostedCatalogOverlay.layerSelfHost
+  const sarahBrokerLayer = overrides.sarahBrokerLayer ?? SarahHostedBroker.layerSelfHost
 
   const BaseStores = Layer.mergeAll(
     Auth.layerFromEnv,
@@ -197,6 +202,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     sandboxProvisionerLayer,
     quotaPolicyLayer,
     catalogOverlayLayer,
+    sarahBrokerLayer,
     WorkerBackend.layerFromEnv,
     DesktopHostHub.layerFromEnv.pipe(Layer.provideMerge(SyncTokenService.layerFromEnv)),
     ProjectWorkspaceStore.layerFromEnv.pipe(Layer.provideMerge(TeamProjectStore.layerFromEnv))
@@ -293,6 +299,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GitPushHookGuard.layer,
     SecretProviderRegistryLive,
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
+    SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     TestTimeCapabilityService.layer.pipe(Layer.provideMerge(CapabilityGrantService.layerFromEnv))
   ).pipe(
     Layer.provideMerge(
@@ -528,6 +535,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     InferenceRoutes,
     UpdateRoutes,
     PublicProjectRoutes,
+    SarahRoutes,
     McpHttpRoutes,
     McpGatewayRoutes,
     layerHttp(App, {

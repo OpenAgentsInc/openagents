@@ -1,0 +1,96 @@
+import type { Html } from "effect/ui/html"
+import type { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { ThemeProvider } from "@openagentsinc/ui"
+import {
+  PublicProjectDetailPage,
+  PublicProjectsDirectoryPage,
+  PublicTeamPage
+} from "../../pages/PublicProjectsPage.ts"
+import { SarahPage } from "../../pages/SarahPage.ts"
+
+/**
+ * Renders unauthenticated public web routes (`/p`, `/openagents`, `/sarah`)
+ * inside the standard dark OpenAgents `ThemeProvider`.
+ */
+export const renderPublicRouteIfMatched = <Msg>(
+  h: Html.H<Msg>,
+  route: AppRoute
+) => {
+  switch (route._tag) {
+    case "Sarah":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(SarahPage(h, { key: "sarah-funnel", props: {} }))
+
+    case "SarahSession":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        SarahPage(h, {
+          key: `sarah-funnel-${route.params.sessionToken}`,
+          props: { sessionToken: route.params.sessionToken }
+        })
+      )
+
+    case "PublicProjectsIndex":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(PublicProjectsDirectoryPage(h, { key: "public-projects-dir", props: {} }))
+
+    case "PublicTeam":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: `public-team-${route.params.teamSlug}`,
+          props: { teamSlug: route.params.teamSlug }
+        })
+      )
+
+    case "OpenAgentsPublicTeam":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: "public-team-openagents",
+          props: { teamSlug: "openagents" }
+        })
+      )
+
+    case "PublicProject":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-${route.params.teamSlug}-${route.params.projectSlug}`,
+          props: {
+            teamSlug: route.params.teamSlug,
+            projectSlug: route.params.projectSlug
+          }
+        })
+      )
+
+    case "OpenAgentsPublicProject":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-openagents-${route.params.projectSlug}`,
+          props: {
+            teamSlug: "openagents",
+            projectSlug: route.params.projectSlug
+          }
+        })
+      )
+
+    default:
+      return null
+  }
+}
