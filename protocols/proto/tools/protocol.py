@@ -22,6 +22,22 @@ CONFIG = json.loads((ROOT / 'modules.json').read_text())
 REGISTRY = json.loads((ROOT / 'migrations/metareal-v1.json').read_text())
 
 
+def ensure_pinned_python():
+    """Re-exec into /tmp/openagents-proto-tools/bin/python when PROTO_PYTHON is unset and current Python lacks pinned protobuf."""
+    if os.environ.get('PROTO_PYTHON') or os.environ.get('_OA_PROTO_REEXEC'):
+        return
+    versions = json.loads((ROOT / 'toolchain.json').read_text())
+    try:
+        if importlib.metadata.version('protobuf') == versions['python-protobuf']:
+            return
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    fallback = Path('/tmp/openagents-proto-tools/bin/python')
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        env = dict(os.environ, _OA_PROTO_REEXEC='1')
+        os.execve(str(fallback), [str(fallback), *sys.argv], env)
+
+
 def canonical_id(value, kinds=('asset-profile', 'contract', 'record-format', 'bridge')):
     """Resolve metadata only. Never apply this to a signed body's bytes."""
     for row in REGISTRY['entries']:
@@ -69,7 +85,12 @@ def verify_recovery():
 
 def compiler():
     versions = json.loads((ROOT/'toolchain.json').read_text())
-    command = os.environ.get('PROTOC') or shutil.which('protoc')
+    explicit = os.environ.get('PROTOC')
+    command = explicit or shutil.which('protoc')
+    fallback = f'/tmp/openagents-proto-tools/protoc-{versions["protoc"]}/bin/protoc'
+    if not explicit and Path(fallback).is_file() and os.access(fallback, os.X_OK):
+        if not command or subprocess.check_output([command, '--version'], text=True).strip() != 'libprotoc ' + versions['protoc']:
+            command = fallback
     if not command:
         raise ValueError('Install protoc ' + versions['protoc'] + '; see protocols/proto/README.md')
     actual = subprocess.check_output([command, '--version'], text=True).strip()
@@ -121,7 +142,7 @@ def build_sets(command, output):
             from google.protobuf import descriptor_pb2
             descriptor = descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes())
             for file in descriptor.file:
-                if file.name.startswith(('openagents/', 'protocols/nostr/')):
+                if file.name.startswith(('openagents/', 'nostr/')):
                     expected = '.'.join(Path(file.name).parts[:-1])
                     if file.package != expected:
                         raise ValueError('Namespace/path mismatch: ' + file.name)
@@ -188,6 +209,7 @@ def main():
     if args.mode == 'list':
         print(json.dumps(CONFIG, indent=2))
         return
+    ensure_pinned_python()
     verify_recovery()
     from check_nostr_sources import check as check_nostr_sources
     check_nostr_sources(REPO_ROOT)
@@ -199,13 +221,6 @@ def main():
         output = Path(directory)
         artifacts = build_sets(command, output)
         artifacts['data/asset-profiles.pb'] = check_contracts(output)
-        # Resource generation uses the same freshly compiled owned schema.
-        from google.protobuf import text_format
-        from openagents.metareal.home.v1alpha1.home_pb2 import HomeConfiguration
-        home = text_format.Parse((REPO_ROOT/'metaverse/worlds/home.textproto').read_text(), HomeConfiguration())
-        home_path = output/'Home.pb'
-        home_path.write_bytes(home.SerializeToString(deterministic=True))
-        artifacts['../metaverse/worlds/stage-resources/Home.pb'] = home_path
         if args.mode == 'migrate-profile-catalog':
             from openagents.engine.v1.assets_pb2 import AssetProfileCatalog
             from google.protobuf.message import DecodeError
@@ -229,6 +244,10 @@ def main():
                 target.write_bytes(source.read_bytes())
             elif not target.is_file() or target.read_bytes() != source.read_bytes():
                 raise ValueError('Generated descriptor/catalog drift: ' + name)
+        expected_descriptors = {k for k in artifacts if k.startswith('descriptors/')}
+        actual_descriptors = {'descriptors/' + p.name for p in (ROOT / 'descriptors').glob('*.pb')}
+        if actual_descriptors != expected_descriptors:
+            raise ValueError('Stale or unexpected descriptor set: ' + ', '.join(sorted(actual_descriptors ^ expected_descriptors)))
         print('Published compatibility, migration, module and consumer-profile checks passed')
 
 

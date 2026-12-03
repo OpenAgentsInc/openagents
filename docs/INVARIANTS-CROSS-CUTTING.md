@@ -2,106 +2,34 @@
 
 > Scope: Cross-cutting & general repository invariants (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
-## Planning derivatives keep physical execution and fixed context explicit
+## OpenAgents v1.0 UI is USD credits only — zero Bitcoin, Lightning, or sats in v1 UI
 
-The oscillator-function bridge augments q/v with held force and builds a
-permanent F32 RK4 graph. Its published partial selectors vary q/v/u only;
-packed matrix/time/target/weight inputs remain fixed context. Formal F64
-partials at stored F32 primals are separately compared with the actual F64
-physical transition. They do not differentiate float rounding, bounds refusal,
-clipping or contact. `of_pack` admits the starting inputs; actual state commits
-retain `os_step`’s next-state admission. Qualified scalar planning derivatives
-are not matching pretrained-robot embodiment or whole-backend qualification.
+OpenAgents v1.0 product surfaces across Desktop (`apps/desktop/`), Web (`apps/web/`), iOS (`apps/ios/`), and Android (`apps/android/`) present account balances, usage metering, starter grants, referrals, and billing ledgers exclusively in USD credits (for example, `$10.00` backed by integer USD-micros in `creditLedger`). No v1.0 chat, sidebar, settings, onboarding, or account screen may surface `sats`, `Bitcoin`, `Lightning`, or `Wallet` balances, top-up links, or terminology. Underlying protocol and capability-settlement libraries in `protocols/bitcoin/` and `runtime/pay/` remain Bitcoin-only (`Lightning`, on-chain Bitcoin, `Spark`, `Taproot Assets` — never altcoins, EVM, Solana, USDC/USDT, or Cashu), strictly decoupled from v1.0 product UI.
 
-## The owned grip Jacobian is a derivative of one fresh kinematic query
+## Universal `@openagentsinc/*` Effect UI workspace and zero Coax frontend UI
 
-The exported Jacobian path evaluates its own fixed-model FK before projection.
-Its linear block means metres per joint radian; its angular block means world
-rotation radians per joint radian. UnitOne preserves that ratio explicitly,
-and multiplication by a radian-per-second rate restores angular speed.
-A coordinate-only arithmetic helper is not a caller-POD admission certificate.
+All OpenAgents product UI lives in the unified Apache-2.0 TypeScript / Effect v4 / `@effect/ui` root pnpm workspace (`packages/` + `apps/web/`, consumed by `apps/desktop/`, `apps/ios/`, and `apps/android/`). Every shared TypeScript workspace package uses the `@openagentsinc/*` npm scope (`@openagentsinc/shared`, `@openagentsinc/ui`, `@openagentsinc/agent`, `@openagentsinc/voice`, `@openagentsinc/effect-acp`, `@openagentsinc/effect-3d` — never `@openagents/*`). This repository contains zero Coax frontend UI, zero `.wasm` bundles in mobile WebUI (`apps/ios/check.sh`), and zero parallel native/TUI app shells; retired directories (`metaverse/`, `components/`, `apps/shared/`, `apps/openagents-desktop/`, `apps/openagents-macos/`, `coax/native/`, `coder/`) must never be recreated.
 
-Refusals preserve caller output. Singular poses remain valid without inversion
-or command admission. Independent matrix position/SO3 differences use a frozen
-primary step and budget; the full sweep is diagnostic. Reference loaders reject
-nonfinite values before maxima. The proof does not differentiate rounding,
-refusal, saturation or soft joint-limit dynamics, and supplies no sensor stamp
-or generic typed transform chain.
+## Worktree isolation, canonical `origin/main`, and pre-push integrity gates
 
-## Actuation keeps signed position targets and joint passive force distinct
+Agents never edit, stash, reset, or clobber files in the shared primary checkout (`/Users/christopherdavid/work/openagents`). Every change begins with `git fetch origin main`, runs in an isolated git worktree branched from `origin/main`, rebases onto `origin/main` before final verification, stages only intentionally touched files, and carries `Co-Authored-By:` and `Agent:` trailers without `--no-verify`. `vendor/coax/coax/remote/hooks/pre-push` (`./vendor/coax/coax/web/tool.sh prepush`) enforces fast-forward history, blocks unexcused 24-hour stale-snapshot clobbers and critical-file truncations (`AGENTS.md`, `INVARIANTS.md`, `contexts.txt`), rejects raw binary/verification bloat in `docs/verification/`, and gates pushes on `tools-check`, `wire-check`, `layer-check`, `check-books.sh --check`, and touched `#authority` test/mutation suites.
 
-The fixed-source actuation query admits all shapes and finite numerical boxes
-before arithmetic. Arm controls are generalized forces; finger controls are
-already signed metre-valued targets. Clamp controls first, preserve the separate
-fixed-gain/affine-bias operation order, then clamp finger force. No second right-
-finger sign flip or normalized command transformation occurs. Strict clipping
-counts and every force publish together; refusals preserve complete output.
+## Electron and Mobile WebView main-frame and path-confinement security boundary
 
-Actuator and joint-passive outputs remain separate. Joint stiffness is exactly
-zero in the admitted profile, so joint passive specializes to typed damping.
-The source fluid is nonzero, and frictionloss belongs to constraints: neither
-may be silently inserted into or omitted from a claimed full passive result.
-SDK support admission precedes all eighteen new case forwards; all parameter,
-flag, named-DOF/gear and actual sparse-row facts stay bound to their receipts.
-Named math, initial-wrapper and raw-only mutation results retain distinct scope
-and the first missing-observation failure; quantity-token coverage remains
-incomplete. Numeric equality with SDK/scalar forces is separate from byte
-equality among owned modes. No integration, full qacc, contact, bounded-control
-or hardware qualification follows from this force query.
+`apps/desktop/` (Electron) and `apps/ios/` / `apps/android/` (native WebView shells) enforce strict privilege separation between untrusted remote content and host capabilities. Main-frame navigation is confined to packaged local assets or trusted app origins; renderer processes run with Node integration disabled and communicate only through typed preload/native bridges (`pnpm --dir apps/web check:native-bridges`). Embedded browser panes (`runtime/agent/desktop/browser-route.coax`, `#authority`) isolate session partitions, confine URL schemes (`http:`/`https:` only, blocking `file:`, `javascript:`, and `data:` privilege escalation), and bind automation sockets (`~/.openagents/desktop/browser.sock`) to owner-only permissions. Filesystem, git worktree, and CLI helpers reject symlink/path-traversal escapes and forbid broad TCC/home-directory walks (`runtime/microcoder/git-guard.coax`).
 
-## Animation imports admit complete private output before publication
+## `vendor/coax` and `vendor/psionic` submodule and package-alias contract
 
-A4 source readers convert supported glTF/GLB, BVH and wide ARKit CSV into
-the shared rig/clip records. FBX uses headless Blender; bounded Unreal body
-imports use a trusted compiled read-only SDK and a data-only project. Source
-modules are not loaded. Each generated rig, clip and ALB1 is re-admitted
-before an owned staging directory is renamed into a new canonical path
-below `~/.openagents/`. Existing destinations are refused. Bad input or
-failed admission publishes no pack. Receipts retain source/converted/output
-hashes, counts and settings; Unreal sequences retain per-asset export hashes.
+The repository maintains an 8-directory root layout (`apps/`, `packages/`, `runtime/`, `protocols/`, `docs/`, `evals/`, `scripts/`, `vendor/`) with zero root `coax` or `psionic` symlinks. Generic compiler/stdlib tooling (`OpenAgentsInc/coax`) and ML/Pylon/sidecar runtimes (`OpenAgentsInc/psionic`) are pinned exclusively as git submodules at `vendor/coax` and `vendor/psionic`. In-repo `.coax` sources resolve generic standard-library and ML modules through `coax.toml` `@coax/*` and `@psionic/*` package prefixes rather than fragile multi-level `../../vendor/` relative `#load` chains, while shell scripts, documentation, and `.agents/` rules invoke `./vendor/coax/coax/bin/coax`, `vendor/coax/coax/build.sh`, and `./vendor/coax/coax/web/tool.sh` explicitly. Desktop builds stage pinned `OpenAgentsInc/psionic` release artifacts via `apps/desktop/script/stage-psionic.ts` (overridable via `PSIONIC_DIR` for local verification).
 
-The source profile is explicitly bounded, including 64 MiB source/output
-windows, 512 nodes, 64 clips and 2,000 frames. It does not claim general
-nonuniform scale, required-extension or multi-mesh Unreal compatibility.
-The frozen A0 Echo/Slay conversions remain qualified: regenerated Unreal
-body samples fail exact equality, and A4 does not substitute them in Valley.
-The failed qualification, profile limits and verification are recorded in
-`docs/verification/animation-lab-a4-2026-11-06/README.md`.
+## `#authority` zero-surviving-mutant gate for money, admission, and policy rules
 
+Every Coax module governing money conservation, credit settlement, authentication/admission, routing confinement, scheduled-task execution, or security policy (`runtime/pay/*.coax`, `runtime/workos/*.coax`, `runtime/cloud/*-policy.coax`, `runtime/agent/desktop/*.coax`, `runtime/dictation/*.coax`) is marked `#authority;`, paired with `#test` / `#forall` checks written before implementation, and verified with `./vendor/coax/coax/bin/coax mutate FILE --changed origin/main` to zero surviving mutants. True semantic equivalents must carry an explicit, checkable `// mutant: equivalent` justification rather than distorting production logic, and non-Coax scripts/harnesses require an explicit `Firm reason: N (...)` header verified by `./vendor/coax/coax/web/tool.sh tools-check`.
 
-## Lesser Restoration ends one named condition
+## Zero third-party or retired product branding leaks across UI and docs
 
-The spell uses the shared Bonus Action, Touch and slot rules. The Life
-Cleric gains it at level 3 without spending a preparation choice. A cast
-can remove only Blinded, Deafened, Paralyzed or Poisoned. Removing a
-condition clears it from every imposing record and preserves the other
-riders, source and deadline of compound effects. An explicit unsupported
-choice refuses before payment.
+OpenAgents UI components, themes, provider cards, onboarding flows, CLI output, protocol docs, and workspace rules never expose retired internal codenames or mismatched third-party branding — including retired legacy GPU UI kit names, retired standalone desktop/world-editor product names, or third-party vendor logos/API-key prompts attached to first-party OpenAgents/Psionic models (such as showing an Anthropic logo or API key prompt alongside Inkling or Gemini 4 Neon). Shared design tokens and components live solely under `@openagentsinc/ui` and `apps/web/`.
 
-## Aid tracks its Hit Point increase in an owned effect
+## Real installed end-to-end verification before claiming done
 
-The caster chooses up to three targets within 30 feet. The shared cast
-preflights their effect slots and HP ceilings before spending. Each Aid
-record keeps its own deadline. Only the strongest active record raises
-current and maximum Hit Points, and its expiry reveals any weaker record
-still active. Applying or ending the increase preserves Temporary Hit
-Points. The self hotbar control submits a single explicit target.
-
-## Protection from Evil and Good tracks the effect's source
-
-The Devotion Paladin prepares the spell from level 3. The cast requires
-a willing Touch target and consumes one qualified holy-water flask.
-The ward gives attacks by the six named creature types Disadvantage.
-New Charmed and Frightened conditions from those sources are removed
-from the attempted effect mask. Existing conditions remain and grant
-Advantage on subsequent saves against that effect. A preset change
-preserves the used flask in both world adapters.
-
-## Revivify needs a recorded combat death within the last minute
-
-Lethal damage and a third failed death save record the battle time of
-death. Revivify admits only a dead creature with that record from the last
-60 seconds, within Touch and not behind Total Cover. It consumes the
-diamond and slot only on admission, then restores 1 Hit Point. Each world
-supplies one diamond a visit, and a preset change does not refill it.
-
+Compile checks, typechecks, unit tests, and static screenshots are necessary baselines, never sufficient completion proof. No feature, bugfix, or book chapter is marked done until the real built artifact is exercised end-to-end under explicit OS/process timeouts (`timeout N` and watchdog timers, with zero `sleep`/status polling and `SSH_CONNECTION=1` on diagnostic OAuth/CLI probes so macOS `open` never hijacks the user's browser): `pnpm check:packages && pnpm test:packages`, `pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test`, `pnpm --dir apps/web verify`, packaged `apps/desktop/build.sh` / `apps/ios/build.sh && apps/ios/check.sh`, live UI interaction, and live streaming/RPC round trips against real state. Missing credentials, hardware, or weights must be reported truthfully as blockers — never masked behind fake ready markers or unrequested feature flags.

@@ -1,15 +1,12 @@
 # Firm reason: 2 (independent oracle: generates/verifies fixtures, vectors, or formal proofs outside Coax)
 """Compatibility/migration/alpha conformance against newly compiled schemas."""
-import math
-from pathlib import Path
 import unittest
 from google.protobuf import descriptor_pb2
 from openagents.engine.v1.assets_pb2 import AssetProfileCatalog
-from openagents.verse.presence.v1alpha1.presence_pb2 import PresenceSnapshot
-from openagents.metareal.home.v1alpha1.home_pb2 import HomeConfiguration
+from openagents.pylon.v1alpha1.mesh_pb2 import PoolAggregate, ServiceReceipt
 from compatibility import check, parse
 from protocol import ROOT, REGISTRY, CONFIG, canonical_id, migrate_catalog, check_profile, module_paths
-from validate import decode_presence, validate
+from validate import validate
 
 
 class ProtocolTests(unittest.TestCase):
@@ -37,68 +34,27 @@ class ProtocolTests(unittest.TestCase):
             module_paths('broken', {'roots': ['nostr'], 'exclude': ['not-present.proto']})
         self.assertIn('nostr/event/v1alpha2/event.proto', CONFIG['profiles']['nostr-event-v1alpha2'])
 
-    def test_home_profile_and_explicit_zero(self):
-        value = HomeConfiguration(schema_version=1, seed=42727, mote_count=0, satellite_count=0)
-        value.start.id = 'home.start'
-        value.start.label = 'Start'
-        value.start.enabled = value.start.shown = True
-        validate(value)
-        value.ClearField('mote_count')
+    def test_alpha_options_presence_and_bounds(self):
+        receipt = ServiceReceipt(buyer=b'\x11' * 32, provider=b'\x22' * 32, pylon='pylon-1', started_at=0)
+        validate(receipt)
+        self.assertTrue(ServiceReceipt.FromString(receipt.SerializeToString()).HasField('started_at'))
+        bad_hash = ServiceReceipt(buyer=b'short')
         with self.assertRaises(ValueError):
-            validate(value)
-
-    def snapshot(self):
-        value = PresenceSnapshot(observed_at_ms=0)
-        value.world.world_id = 'grid'
-        value.world.revision = 0
-        peer = value.peers.add(actor_id='peer-1', sequence=0, heading_rad=0)
-        peer.position.SetInParent()
-        return value
-
-    def test_zero_is_present_not_missing(self):
-        value = self.snapshot()
-        self.assertTrue(decode_presence(value.SerializeToString()).peers[0].HasField('sequence'))
-        value.peers[0].ClearField('sequence')
+            validate(bad_hash)
+        bad_pylon = ServiceReceipt(pylon='p' * 65)
         with self.assertRaises(ValueError):
-            validate(value)
-
-    def test_required_message_and_identifier(self):
-        for mutate in (lambda v: v.ClearField('world'), lambda v: v.world.ClearField('world_id'),
-                       lambda v: setattr(v.world, 'world_id', ''),
-                       lambda v: setattr(v.world, 'world_id', 'grid\0'),
-                       lambda v: v.peers[0].ClearField('position')):
-            value = self.snapshot()
-            mutate(value)
-            with self.assertRaises(ValueError):
-                validate(value)
-
-    def test_limits_and_coordinates(self):
-        for mutate in (lambda v: setattr(v.world, 'world_id', 'é'*65),
-                       lambda v: setattr(v.peers[0].position, 'x', math.nan),
-                       lambda v: setattr(v.peers[0].position, 'y', math.inf),
-                       lambda v: setattr(v.peers[0], 'heading_rad', 4)):
-            value = self.snapshot()
-            mutate(value)
-            with self.assertRaises(ValueError):
-                validate(value)
+            validate(bad_pylon)
+        pool = PoolAggregate(rate=list(range(60)))
+        validate(pool)
+        pool.rate.append(60)
         with self.assertRaises(ValueError):
-            decode_presence(b'\0' * 262145)
-        with self.assertRaises(ValueError):
-            decode_presence(b'\x0a\xff')
-
-    def test_duplicate_and_excess_peers(self):
-        value = self.snapshot()
-        value.peers.add().CopyFrom(value.peers[0])
-        with self.assertRaises(ValueError):
-            validate(value)
-        for i in range(256):
-            value.peers.add(actor_id=str(i), sequence=0).position.SetInParent()
-        with self.assertRaises(ValueError):
-            validate(value)
+            validate(pool)
 
     def test_alpha_unknown_fields_remain_transient(self):
-        data = self.snapshot().SerializeToString() + b'\x98\x06\x01'
-        decoded = decode_presence(data)
+        receipt = ServiceReceipt(buyer=b'\x11' * 32, provider=b'\x22' * 32, pylon='pylon-1')
+        data = receipt.SerializeToString() + b'\x98\x06\x01'
+        decoded = ServiceReceipt.FromString(data)
+        validate(decoded)
         self.assertIn(b'\x98\x06\x01', decoded.SerializeToString())
 
     def test_real_legacy_catalog_round_trip(self):
@@ -150,7 +106,7 @@ class ProtocolTests(unittest.TestCase):
     def test_consumer_profiles_are_selected(self):
         for name, roots in CONFIG['profiles'].items():
             self.assertTrue(roots)
-            self.assertTrue(all(path.startswith(('openagents/', 'protocols/nostr/')) for path in roots), name)
+            self.assertTrue(all(path.startswith(('openagents/', 'nostr/')) for path in roots), name)
         self.assertFalse(any('third_party' in root for root in CONFIG['profiles']['metareal']))
 
     def test_foreign_dependency_cannot_enter_engine_profile(self):

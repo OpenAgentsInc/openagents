@@ -10,38 +10,18 @@ The repository was reset (the Nuke, `0b401561a0`, 2026-10-27). The old Rust, Typ
 | --- | --- |
 | `apps/` | Shipped product applications sharing the root Effect/TS pnpm workspace (`packages/`) and Coax CLI/daemon: **`apps/desktop/`** (canonical cross-platform Electron OpenAgents Desktop coding agent + `@openagentsinc/agent` + Gemini 4 Neon + WorkOS + Convex sync; [apps/desktop/README.md](../apps/desktop/README.md)), **`apps/web/`** (unified `@effect/ui` web SPA/SSR, mobile WKWebView bundle, Effect MCP 2026 server, Confect/Convex control plane, open sandbox runtime `Dockerfile.sandbox`, and ADE evals; [apps/web/README.md](../apps/web/README.md)), **`apps/ios/`** (thin SwiftUI + `apps/web/` WKWebView + headless `ios-app.coax`; zero `.wasm`; [apps/ios/README.md](../apps/ios/README.md)), **`apps/android/`** (native Android client wrapping `apps/web/`), **`apps/cli/`** (`openagents` CLI in Coax: Nostr NIP-06/98, pylon, projects, chat, wallet, transcribe, dictate, mcp), and **`apps/daemon/`** (`host.coax` / `openagents-host` environment broker) |
 | `packages/` | Shared Apache-2.0 TypeScript / Effect v4 workspace packages under the universal **`@openagentsinc/*`** npm namespace: **`packages/shared/`** (`@openagentsinc/shared` — schemas, provider catalogs, turn decision router), **`packages/ui/`** (`@openagentsinc/ui` — shared `@effect/ui` component library & themes), **`packages/agent/`** (`@openagentsinc/agent` — `@opencode/sdk/effect` engine & BYOK/Psionic/SubQ/Fireworks provider plugins), **`packages/voice/`** (`@openagentsinc/voice` — Gemini Live / realtime voice tools & screen), **`packages/effect-acp/`** (`@openagentsinc/effect-acp` — standalone Effect v4 ACP SDK), and **`packages/effect-3d/`** (`@openagentsinc/effect-3d` — WebGL/WebGPU 3D package) |
-| `runtime/` | OpenAgents product Coax libraries separated from generic `vendor/coax/coax/lib/`: `agent/` (`core/`, `runtime/`, `workers/`, `knowledge/`, `intel/`), `dictation/`, `inky/`, `microcoder/` (Psionic/host runtime & git-guard), `workos/` (WorkOS SDK & account identity wire codecs), `cloud/` (shared account-chat, agent-wire, NIP-98 & auth/project-chat policies), `local/`, `project/` (project fold, landing & publish Coax codecs), `repo/`, `boat/`, `access/`, `convex-sync/`, `gbench/`, `tbench/`, `lean/`, `rlm/`, `tui/`, `gateway/pylon.coax`, and `pay/` (the Payments context's `#authority` money rules with zero surviving mutants: Spark wallet, Lightning Addresses, tips/upgrades, voice metering, referrals, and capability payouts — see [runtime/pay/INVARIANTS.md](../runtime/pay/INVARIANTS.md) and [contexts](architecture/contexts.md)) |
-| `protocols/` | Protocol specifications, schemas, examples, and relays: **`protocols/bitcoin/`** (Bitcoin examples, fixtures, explorer checks, lab, `INVARIANTS.md`), **`protocols/nostr/`** (`nips/`, `relay/`, `nip/`, `coax-nostr/`, examples, tools, `INVARIANTS.md`), and **`protocols/proto/`** (protobuf schemas, descriptors, `registry.json`, vendor schemas, checked by `vendor/coax/coax/web/tool.sh wire-check` and `scripts/proto.sh check`) |
+| `runtime/` | OpenAgents product Coax libraries separated from generic `vendor/coax/coax/lib/`: `agent/` (`core/`, `runtime/`, `workers/`, `knowledge/`, `intel/`, `desktop/`, `environment/`, `observe/`, `router/`, `session/`, `workmem/`, `workspace/`, `device/`), `dictation/`, `inky/`, `microcoder/` (Psionic/host runtime & git-guard), `workos/` (WorkOS SDK & account identity wire codecs), `cloud/` (shared account-chat, agent-wire, NIP-98 & auth/project-chat policies), `local/`, `project/` (project fold, landing & publish Coax codecs), `repo/`, `boat/`, `access/`, `convex-sync/`, `gbench/`, `tbench/`, `lean/`, `rlm/`, `tui/`, `gateway/pylon.coax`, and `pay/` (the Payments context's `#authority` money rules with zero surviving mutants: Spark wallet, Lightning Addresses, tips/upgrades, voice metering, referrals, and capability payouts — see [runtime/pay/INVARIANTS.md](../runtime/pay/INVARIANTS.md) and [contexts](architecture/contexts.md)) |
+| `protocols/` | Protocol specifications, schemas, examples, and relays: **`protocols/bitcoin/`** (Bitcoin examples, fixtures, explorer checks, lab, `INVARIANTS.md`), **`protocols/nostr/`** (`nips/`, `relay/`, `nip/`, `coax-nostr/`, examples, tools, `INVARIANTS.md`), and **`protocols/proto/`** (protobuf schemas, descriptors, `registry.json`, vendor schemas, checked by `./vendor/coax/coax/web/tool.sh wire-check` and `scripts/proto.sh check`) |
 | `docs/` | Architecture ([docs/architecture/contexts.md](architecture/contexts.md)), protocol spec ([docs/protocol/openagents-protocol-spec.md](protocol/openagents-protocol-spec.md)), cross-cutting invariants ([docs/INVARIANTS-CROSS-CUTTING.md](INVARIANTS-CROSS-CUTTING.md)), plans ([docs/plans/README.md](plans/README.md)), active verification records, Lightning/Spark wallet, voice, desktop/coder specs, and the 4 repository books under **`docs/books/`** (`coder/`, `bitcoin/`, `nostr/`, `claude-code/`, plus `glossary.md` and `routes.json`; verify with `scripts/check-books.sh --check`) |
 | `evals/` | Automated evaluation suites: `evals/session-history/` (read-only `ATIF-v1.8` trajectory ingest/mine/sanitize/friction pipeline; [docs/coder/session-history-evals-spec.md](coder/session-history-evals-spec.md)) and `evals/terminal-bench/` (Harbor adapter and policies) |
-| `scripts/` | Repo-wide entrypoints (`check.sh`, `proto.sh`, `join-pylon.sh`, `check-books.sh`, `bump-vendor.sh`, `tools-port.txt`, NIP sync) |
+| `scripts/` | Repo-wide entrypoints (`check.sh`, `proto.sh`, `join-pylon.sh`, `check-books.sh`, `check-book.py`, `publish-coax-book.py`, `bump-vendor.sh`, `tools-port.txt`, NIP sync) |
 | `vendor/` | Git submodules resolved via `coax.toml` (`@coax/`, `@psionic/`): **`vendor/coax`** (public `OpenAgentsInc/coax`: compiler, stdlib, `vendor/coax/coax/web/tool.sh`, `vendor/coax/coax/remote/hooks`, Coax Book) and **`vendor/psionic`** (public `OpenAgentsInc/psionic`: pure-Coax ML/Metal/CUDA engine, Pylon mesh, Inkling/Ergo sidecars, Psionic Book; Desktop packages pinned GitHub Release binaries by default via `apps/desktop/script/stage-psionic.ts`) |
-| `contexts.txt` | Bounded-context folder/file ownership and allowed-load table enforced by `vendor/coax/coax/web/tool.sh layer-check` ([docs/architecture/contexts.md](architecture/contexts.md)) |
-| `.agents/` | Antigravity & OpenAgents progressive-disclosure workspace customizations: `.agents/rules/` (always-on hygiene, glob-scoped Coax/Desktop rules, model-decision git rules) and `.agents/skills/` (on-demand runbooks: `coax-pitfalls`, `desktop-ship-verify`, `session-handoff`, `transcript-hillclimb`) |
-
-## Shared asset library
-
-Read [the asset registry usage guide](../assets/registry/README.md) before importing, using or remixing Quaternius assets. The portable catalog is `assets/registry/`; originals, immutable revisions and editable Blender forks live under `~/.openagents/assets/`. The shared command is `~/.openagents/bin/asset-registry`. Hydrate lockfile-pinned binary assets (`assets/registry/collections/*.lock.json`) into `~/.openagents/assets/sha256/` with `coax/web/tool.sh assets-sync [--group all|realms|psionic|gamebuilder|splicebots] [--check]`. Use stable asset IDs and pinned collections; preserve source provenance and Character Create's frozen save keys. Do not add new app-private source copies.
+| `contexts.txt` | Bounded-context folder/file ownership and allowed-load table enforced by `./vendor/coax/coax/web/tool.sh layer-check` ([docs/architecture/contexts.md](architecture/contexts.md)) |
+| `.agents/` | Antigravity & OpenAgents progressive-disclosure workspace customizations: `.agents/rules/` (always-on hygiene, glob-scoped Coax/Desktop rules, model-decision git rules) and `.agents/skills/` (on-demand runbooks: `arxiv`, `coax-pitfalls`, `desktop-ship-verify`, `session-handoff`, `transcript-hillclimb`) |
 
 ## Full Command Reference
 
 ```sh
-# Remote / heavy commands & web pages
-coax/remote/pages.sh origin/main                       # main's built pages into this worktree (never a full build.sh)
-coax/remote/remote.sh run -- coax/bin/coax test FILE   # runs here, or on a host when the Mac is busy
-OA_REMOTE=1 coax/remote/remote.sh run -- services/api/test.sh            # full API suite (~16m, never run on Mac)
-OA_REMOTE=1 coax/remote/remote.sh run -- services/api/test.sh --part 1/2 # and 2/2 side by side (~13m)
-OA_REMOTE=1 coax/remote/remote.sh run -- env API_TESTS_ONLY=auth_checks.coax services/api/test.sh
-
-# Coax compiler, tests & mutation
-coax/build.sh                                # install published compiler in seconds (or COAX_MUTATION=0 coax/build.sh)
-coax/tests/run.sh --part I/8                 # one eighth of Coax suites (each <15m)
-coax/tests/run.sh --only UNIT...             # just those suites (--list names them)
-coax/bin/coax test FILE                      # file's checks (--list, --only SUBSTR)
-coax/bin/coax mutate FILE --changed          # mutate procedures changed since origin/main (--unit A --unit B, --jobs N, --shard I/N)
-coax/bin/coax status --jobs                  # shared build-worker budget
-coax/bin/coax serve status                   # resident compiler daemon (COAX_SERVE=0 disables)
-
 # Apps, Root pnpm Workspace & Evals
 pnpm install                                 # install all root workspace packages (@openagentsinc/*) and apps
 pnpm check:packages && pnpm test:packages    # typecheck + test all shared packages (@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d})
@@ -51,37 +31,31 @@ pnpm --dir packages/effect-acp test          # standalone @openagentsinc/effect-
 pnpm --dir apps/desktop typecheck            # Electron main/preload/renderer TypeScript checks
 pnpm --dir apps/desktop test                 # Electron desktop unit test suite
 apps/desktop/build.sh --open                 # package & launch OpenAgents Desktop (--installer for DMG/NSIS/AppImage)
-evals/session-history/run.sh friction        # transcript friction hillclimb scorecard
 apps/ios/generate.sh                         # stage in-repo apps/web/ mobile WebUI + XcodeGen project
 apps/ios/build.sh                            # iOS simulator build (full steps in apps/ios/README.md)
 apps/ios/check.sh                            # verifies zero .wasm / Metal / legacy symbols in iOS app
-apps/cli/build.sh
-metaverse/gamebuilder/scripts/check.sh
+apps/cli/build.sh                            # build openagents CLI binary
+protocols/nostr/relay/build.sh               # build Coax Nostr relay
+evals/session-history/run.sh friction        # transcript friction hillclimb scorecard
 
-# Psionic, Books, Proto, Metaverse & Repo Checks
-psionic/check.sh --only UNIT...
-psionic/tests/check_elephant_slices.sh DIR   # Elephant original-weight slices (~15s)
-scripts/check-books.sh                       # or python3 psionic/tests/book.py --book NAME
+# Coax compiler, targeted tests, mutation & remote execution
+vendor/coax/coax/build.sh                                                  # install published compiler in seconds (or COAX_MUTATION=0 vendor/coax/coax/build.sh)
+./vendor/coax/coax/bin/coax test FILE                                      # run file's #test/#forall checks (--library, --list, --only SUBSTR)
+./vendor/coax/coax/bin/coax mutate FILE --changed origin/main              # mutate #authority procedures changed since origin/main (--unit A, --jobs N, --shard I/N)
+./vendor/coax/coax/bin/coax status --jobs                                  # shared build-worker budget
+./vendor/coax/coax/bin/coax serve status                                   # resident compiler daemon (COAX_SERVE=0 disables)
+./vendor/coax/coax/web/tool.sh suites --only PATH                          # run targeted Coax test suites
+vendor/coax/coax/remote/remote.sh run -- ./vendor/coax/coax/bin/coax test FILE  # runs locally when Mac is idle, or on a remote build host under load
+
+# Repository, Books, Protocol, TLS & Headless Browser Checks
 scripts/check.sh                             # outside-contributor local check suite
-scripts/proto.sh check
-python3 metaverse/worlds/test_home.py
-metaverse/worlds/test_sanitized.sh
-metaverse/worlds/test_voice.sh [WAV...]
-coax/tests/net/tls.sh [--public [URL]]
-coax/web/serve.sh metaverse/web
-coax/web/tool.sh assets-sync --check
-coax/web/tool.sh coax/web/wgsl-module.coax --site --check
-coax/web/tool.sh coax/web/changelog-page.coax --check
-coax/web/tool.sh everglade-parity
-coax/web/tool.sh metaverse/everglade/model/tools/zone-cells.coax --check metaverse/everglade/world/zone-cells.coax metaverse/everglade/content/everglade.content
-coax/web/tool.sh everglade2-drift --page ORIGIN --room PORT
-coax/web/tool.sh layer-check
-coax/web/tool.sh prepush --replay COMMIT     # or --replay-check
-coax/web/tool.sh code-route-check
-coax/web/tool.sh realm-frame-check
-coax/web/tool.sh agent-reference --write
-coax/web/tool.sh wire-check
-coax/web/tool.sh shot URL OUT.png 1280x720 --keep --eval JS
-coax/web/tool.sh shot --compare A.png B.png
-coax/web/tool.sh shot URL OUT.png --eval "JSON.stringify(coaxial.loadMarks())"
+scripts/check-books.sh --check               # fast book metadata, chapter registry, link & route check
+scripts/proto.sh check                       # protobuf recovery, compatibility baseline, module & profile checks
+./vendor/coax/coax/web/tool.sh layer-check   # bounded-context #load boundary check (contexts.txt)
+./vendor/coax/coax/web/tool.sh wire-check    # wire shape & codec ownership check (protocols/proto/registry.json)
+./vendor/coax/coax/web/tool.sh tools-check   # non-Coax script Firm-reason audit (scripts/tools-port.txt)
+./vendor/coax/coax/web/tool.sh prepush --replay HEAD   # replay pre-push stale-snapshot, Agent:, and floor gates locally
+vendor/coax/coax/tests/net/tls.sh [--public [URL]]     # native TLS verification suite
+./vendor/coax/coax/web/tool.sh shot URL OUT.png 1280x720 --keep --eval JS
+./vendor/coax/coax/web/tool.sh shot --compare A.png B.png
 ```

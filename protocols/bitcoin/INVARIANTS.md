@@ -1,6 +1,19 @@
 # Invariants — protocols/bitcoin/INVARIANTS.md
 
-> Scope: Bitcoin protocol, explorer, P2P, chainstate, script, PSBT (11 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
+> Scope: Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT (12 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
+
+## Unconfirmed observations preserve confirmed state and their validation label
+
+Chapter 82's explorer mempool profile (`vendor/coax/coax/lib/bitcoin/explorer-mempool*.coax`,
+`protocols/proto/openagents/bitcoin/mempool/v1alpha1/mempool.proto`) uses its own ephemeral
+table and separately versioned projection. Fees derive from own-node confirmed coins or earlier
+observed parents. Failed additions leave observations unchanged. Conflicts,
+missing/immature inputs, bad money and exhausted bounds omit candidates;
+they never change confirmed coins, balances or history. Confirmed IDs are
+excluded, and tip changes rebuild observations. The response always labels
+validation as unvalidated and completeness as false. A missing or malformed
+feed is unavailable data. Full script and relay acceptance remain planned.
+The 238 library and 57 feed mutants are all killed, with zero survivors.
 
 ## The native explorer publishes only a complete durable cursor
 
@@ -42,7 +55,7 @@ interior segments refuse before a partial prefix can become the final state.
 
 ## P2P frames honor the protocol limit independently of SHA workspace limits
 
-`coax/lib/bitcoin/p2p.coax` reads and writes full v1 messages through
+`vendor/coax/coax/lib/bitcoin/p2p.coax` reads and writes full v1 messages through
 4,000,000 payload bytes. Checksums reuse chapter 34's bounded streaming
 SHA-256d updates; chapter 5's one-shot bound stays intact. Endian fields
 address exactly their own bytes even inside a larger caller workspace.
@@ -50,7 +63,7 @@ Magic, length, checksum and command refusals keep Core's order. Address and
 inventory writers preflight their exact serialized capacity. Malformed
 payloads never become admitted list results.
 
-`coax/tests/bitcoin/p2p_checks.coax`, the 718-mutant root gate and the
+`vendor/coax/coax/tests/bitcoin/p2p_checks.coax`, the 718-mutant root gate and the
 independent `p2p-large.py` oracle cover these boundaries, exact wire bytes,
 fragmentation and corruption in debug/release and under ASan/UBSan.
 `protocols/bitcoin/examples/live/sync-node.coax` uses this shared reader directly;
@@ -58,7 +71,7 @@ it has no second checksum/admission path.
 
 ## Explorer responses describe one committed snapshot
 
-`coax/lib/bitcoin/explorer-{request,rpc,store,body,json}.coax` and
+`vendor/coax/coax/lib/bitcoin/explorer-{request,rpc,store,body,json}.coax` and
 `protocols/bitcoin/examples/live/explorer-api.coax` expose read-only HTTP v1. Every
 successful data object identifies the synchronized light/transaction/address
 cursor and its pow-only profile. Readers never repair writer files or return
@@ -72,7 +85,7 @@ JSON-RPC notifications produce no JSON response. Storage and capacity failures
 are explicit; error responses reveal no file paths. The source projection is
 `protocols/proto/openagents/bitcoin/explorer/v1alpha1/explorer.proto`; the envelope is
 `docs/protocol/bitcoin-explorer-v1.md`. Chapter 90, root mutation gates and
-`coax/tests/bitcoin/explorer.py` bind this boundary to independent raw-block
+`vendor/coax/coax/tests/bitcoin/explorer.py` bind this boundary to independent raw-block
 replay, both reorg directions and real durable files under ASan/UBSan.
 
 `protocols/bitcoin/explorer/model.coax` owns client response tickets and exact snapshot
@@ -81,7 +94,7 @@ network or tip hash clears ready data until a complete page is admitted;
 engine replacement reissues canceled effects. The Coax canvas displays the
 network/profile and copies only public identifiers. `explorer-assets.coax`
 serves an exact static allowlist, never a user-selected filesystem path.
-`coax/tests/bitcoin/explorer-browser.py` checks actual browser input, links,
+`vendor/coax/coax/tests/bitcoin/explorer-browser.py` checks actual browser input, links,
 spent states, balances through both reorgs and failure/recovery against the
 real writer, with independent raw-block replay as its oracle.
 
@@ -101,7 +114,7 @@ geometry starts after complete admission and never interpolates amounts. Evidenc
 
 ## Address histories and spend links share the light chain's cursor
 
-`coax/lib/bitcoin/addrindex.coax`, `addrindex-stage.coax` and
+`vendor/coax/coax/lib/bitcoin/addrindex.coax`, `addrindex-stage.coax` and
 `addrindex-store.coax` own schema 1:
 `E` is the synchronized transaction-index cursor, `F` binds full scripts,
 outpoints and creation blocks, and `G` binds a spend to its outpoint and
@@ -113,12 +126,12 @@ full scripts, deduplicate transaction occurrences, distinguish spent,
 unspent and historical replacement, and refuse incomplete workspaces or
 stale cursors. Balances include immature outputs and confer no money
 authority. This remains the proof-of-work-only explorer profile. Evidence:
-chapter 125 and `coax/tests/bitcoin/addrindex.py`'s independent raw-block
+chapter 125 and `vendor/coax/coax/tests/bitcoin/addrindex.py`'s independent raw-block
 replay, native/file journeys and atomic-frame crash cuts.
 
 ## Transaction positions and light chainstate publish one cursor
 
-`coax/lib/bitcoin/txindex.coax`, `txindex-store.coax` and `txindex-files.coax`
+`vendor/coax/coax/lib/bitcoin/txindex.coax`, `txindex-store.coax` and `txindex-files.coax`
 own transaction-index schema 1 (`I`, `J`, `T`) alongside the unchanged light
 schema. Index receipts and full-txid/block-hash occurrences share the coins,
 undo and final tip's atomic batch. The index cursor must match the light
@@ -132,11 +145,11 @@ only afterward. Per-file recovery never discards a committed position and
 checks referenced header identity before trimming an unreferenced torn tail.
 This remains the explorer's proof-of-work-only profile. Evidence: chapter
 91's partial transaction profile and the independent native/file/sanitizer
-oracle in `coax/tests/bitcoin/txindex.py`.
+oracle in `vendor/coax/coax/tests/bitcoin/txindex.py`.
 
 ## Validated Bitcoin state commits coins, undo and one tip
 
-`coax/lib/bitcoin/chainstate.coax`, `chainstate-store.coax` and `blockundo.coax`
+`vendor/coax/coax/lib/bitcoin/chainstate.coax`, `chainstate-store.coax` and `blockundo.coax`
 own validated schema 1. `V` initializes only from the empty set at the actual
 network genesis and refuses `L` metadata. The complete block validator runs
 before replay constructs coins, full input metadata and ordered inverses.
@@ -159,7 +172,7 @@ and touched coins, not a global mainnet UTXO snapshot or a sync from genesis.
 
 ## Validated Bitcoin reorganizations publish only a durable cursor
 
-`coax/lib/bitcoin/chainreorg.coax` alternates disjoint private validated coin
+`vendor/coax/coax/lib/bitcoin/chainreorg.coax` alternates disjoint private validated coin
 views while detaching to the fork and connecting the preferred target path.
 `chainbatch.coax` joins checked unsealed KV bodies before one final frame.
 Any refusal publishes neither coins nor an active index; scratch is discarded.
@@ -180,7 +193,7 @@ this boundary; they do not grant money admission or prove mainnet sync.
 
 ## A Bitcoin write-back cache stays private until one synced flush
 
-`coax/lib/bitcoin/kvwriteback.coax` keeps only final differences from one
+`vendor/coax/coax/lib/bitcoin/kvwriteback.coax` keeps only final differences from one
 immutable checked base. Actual base absence determines whether create/spend
 can disappear; spending, re-adding and spending an existing base coin retains
 its deletion. Empty values remain distinct from absence. All workspaces are
@@ -205,7 +218,7 @@ not qualify a mainnet sync, snapshot import or money admission.
 
 ## Bitcoin block validation changes only private coins
 
-`coax/lib/bitcoin/validation.coax` requires chapter 59's admitted header tree
+`vendor/coax/coax/lib/bitcoin/validation.coax` requires chapter 59's admitted header tree
 and an exact parent UTXO view. It runs every script with the block's consensus
 flags, keeps all input scripts stable through each transaction, checks BIP-30
 against the pre-block view and makes earlier outputs available to later
@@ -220,7 +233,7 @@ parent context is not evidence of an own-node sync or money admission.
 
 ## Bitcoin block script rules keep their hash and ancestry context
 
-`coax/lib/bitcoin/scriptflags.coax` selects pinned Core's block script mask:
+`vendor/coax/coax/lib/bitcoin/scriptflags.coax` selects pinned Core's block script mask:
 P2SH, witness and Taproot form the base, full-hash exceptions trim it, and
 buried deployment flags are added afterward at the checked block's height.
 Policy flags are not added. Its BIP-30 gate skips duplicate-output lookups
@@ -230,12 +243,12 @@ malformed extents, networks and heights refuse. Parameters and ancestor
 identity remain the validated block index caller's responsibility. These
 queries do not validate a block, permit a UTXO overwrite or replace Core's
 required verdict for money. Evidence: chapter 55, root-only mutation checks
-and `coax/tests/bitcoin/scriptflags.py`'s independent pinned-source model
+and `vendor/coax/coax/tests/bitcoin/scriptflags.py`'s independent pinned-source model
 against native debug/release selectors and mainnet headers 0–2,016.
 
 ## Bitcoin file framing never grants chain validity
 
-`coax/lib/bitcoin/blockfiles.coax` owns Core-compatible block/undo framing,
+`vendor/coax/coax/lib/bitcoin/blockfiles.coax` owns Core-compatible block/undo framing,
 uint32 file extents, position-dependent XOR and the previous-block-bound
 undo checksum. Refused writes and reads leave output bytes unchanged; an
 undo body publishes only after its full checksum matches. Callers provide
@@ -248,6 +261,6 @@ no concurrent writer, rename, unlink or key change. Chapter 57 validates
 block bodies against admitted headers and exact parent coins. Chapter 58
 constructs undo and commits it with coins and tip; this framing layer grants
 none of that validity itself. Evidence:
-chapter 61, its mutation checks and `coax/tests/bitcoin/blockfiles.py` against
+chapter 61, its mutation checks and `vendor/coax/coax/tests/bitcoin/blockfiles.py` against
 Python, captured Core records and real files under ASan/UBSan.
 

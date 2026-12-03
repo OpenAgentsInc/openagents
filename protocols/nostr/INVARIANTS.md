@@ -1,22 +1,10 @@
 # Invariants — protocols/nostr/INVARIANTS.md
 
-> Scope: Nostr relays, NIPs, events, signing, NIP-44 (5 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
-
-## Unconfirmed observations preserve confirmed state and their validation label
-
-Chapter 82's explorer profile uses its own ephemeral table and separately
-versioned projection. Fees derive from own-node confirmed coins or earlier
-observed parents. Failed additions leave observations unchanged. Conflicts,
-missing/immature inputs, bad money and exhausted bounds omit candidates;
-they never change confirmed coins, balances or history. Confirmed IDs are
-excluded, and tip changes rebuild observations. The response always labels
-validation as unvalidated and completeness as false. A missing or malformed
-feed is unavailable data. Full script and relay acceptance remain planned.
-The 238 library and 57 feed mutants are all killed, with zero survivors.
+> Scope: Nostr relays, NIPs, events, signing, NIP-44 (4 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
 
 ## Native relay TLS verifies the peer before exposing plaintext
 
-`coax/platform/tls-native.c` is the owner-approved TLS effect: OpenSSL 3 on
+`vendor/coax/coax/platform/tls-native.c` is the owner-approved TLS effect: OpenSSL 3 on
 Linux, Network.framework and Security on Apple. `cxtls_connect` owns TCP and
 TLS under one deadline, with TLS 1.2 minimum, SNI, chain and DNS-name checks.
 There is no verification bypass or plaintext fallback. Test anchors require
@@ -32,12 +20,12 @@ it during the closing handshake. `last_read` preserves the native evidence.
 Coax owns URL/transport choice, framing, entropy policy and relay behavior;
 the host owns encryption, trust evaluation, clocks and platform effects.
 
-Checks: `coax/tests/net/tls.sh` and `relay_e2e.py` cover certificates, version
+Checks: `vendor/coax/coax/tests/net/tls.sh` and `relay_e2e.py` cover certificates, version
 floor, exact stream bytes, timeouts/reuse and actual relay sessions under
 ASan/UBSan. Apple pending-callback reuse also passes ThreadSanitizer. iOS
 compilation is separate from runtime qualification. Producer hashes, actual
 results, Linux regression and the owner-requested focused-check scope are in
-the [Apple TLS record](docs/verification/2026-10-30-apple-tls.md).
+the [Apple TLS record](../../docs/verification/2026-10-30-apple-tls.md).
 
 ## Published contracts and signed originals retain identity
 
@@ -84,11 +72,9 @@ stale mirror pins/hashes and schema inventory drift. Reference tests check real
 event ID/original round trips, unknown fields, missing/null/zero cases, token
 classes, byte bounds and selected-profile imports. Coax tests consume the actual
 Event protobuf fixture through both the narrow reader and actual descriptor-
-generated typed codecs. `coax/tests/proto_import.py` checks presence/oneofs,
+generated typed codecs. `vendor/coax/coax/tests/proto_import.py` checks presence/oneofs,
 repeats, unknown retention, writer capacity/alias errors, policy bounds and
 native ASan/UBSan; its explicit protoc oracle checks interoperability. Codecs
 borrow input/output storage, allocate no target memory, and reject unsupported
 descriptors and duplicate known singular/oneof fields. Domain migration and all
 cryptographic/relay admission remain explicit unimplemented gates.
-
-

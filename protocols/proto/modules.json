@@ -81,6 +81,14 @@
       "openagents/host/v1/host.proto",
       "openagents/reach/v1/reach.proto"
     ],
+    "metareal": [
+      "openagents/engine/v1/agent.proto",
+      "openagents/engine/v1/assets.proto",
+      "openagents/engine/v1/control.proto",
+      "openagents/engine/v1/hud.proto",
+      "openagents/engine/v1/scene.proto",
+      "openagents/engine/v1/state.proto"
+    ],
     "nostr-event": [
       "nostr/event/v1alpha1/event.proto",
       "nostr/nip42/v1alpha1/auth.proto"
@@ -183,10 +191,7 @@
       "openagents/api/v1alpha1/lnaddr.proto",
       "openagents/api/v1alpha1/makers.proto",
       "openagents/api/v1alpha1/passkeys.proto",
-      "openagents/api/v1alpha1/player.proto",
       "openagents/api/v1alpha1/private.proto",
-      "openagents/api/v1alpha1/room.proto",
-      "openagents/api/v1alpha1/villa.proto",
       "openagents/ops/email/v1alpha1/email.proto",
       "openagents/ops/jobs/v1alpha1/jobs.proto",
       "openagents/ops/service/v1alpha1/service.proto"
@@ -247,6 +252,10 @@
       "openagents.host.",
       "openagents.reach.",
       "openagents.engine."
+    ],
+    "metareal": [
+      "openagents.engine.",
+      "openagents.common."
     ],
     "nostr-event": [
       "nostr.event.",
@@ -374,9 +383,7 @@
       "openagents.ops.email.v1alpha1",
       "openagents.ops.jobs.v1alpha1",
       "openagents.ops.service.v1alpha1",
-      "openagents.options.v1alpha1",
-      "openagents.verse.packs.v1alpha1",
-      "openagents.verse.seat.v1alpha1"
+      "openagents.options.v1alpha1"
     ],
     "cli-local": [
       "openagents.cli.dictation.v1",

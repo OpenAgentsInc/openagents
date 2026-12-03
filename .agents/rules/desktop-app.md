@@ -6,7 +6,7 @@ description: OpenAgents Desktop (Electron + @effect/ui + @opencode/sdk/effect) b
 
 # OpenAgents Desktop, Mobile & Web UI Rules
 
-- **One UI stack (`@effect/ui` in root workspace `packages/` + `apps/web/`):** All OpenAgents Desktop, Web, iOS, and Android UI and components live in `packages/` (`@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d}`) and `apps/web/` (`@effect/ui` + Effect v4). Every TypeScript package uses the `@openagentsinc/*` npm scope (never `@openagents/*`). Do not add new frontend Coax UI outside the Game Engine (`metaverse/{engine,worlds,everglade,gamebuilder,rules,web,assets}/`).
+- **One UI stack (`@effect/ui` in root workspace `packages/` + `apps/web/`):** All OpenAgents Desktop, Web, iOS, and Android UI and components live in `packages/` (`@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d}`) and `apps/web/` (`@effect/ui` + Effect v4). Every TypeScript package uses the `@openagentsinc/*` npm scope (never `@openagents/*`). Zero frontend Coax UI lives in this repository.
 - **Canonical Desktop app is `apps/desktop/` (Electron):** Built with `electron-vite`, `electron-builder`, and `electron-updater`, rendering `@openagentsinc/web` (`apps/web/src/client/entry.bare.ts` + `apps/web/src/styles.bare.css`) over the embedded `@openagentsinc/agent` (`packages/agent/`, `@opencode/sdk/effect` + `@opencode/plugin/effect`), Gemini 4 Neon via `/api/v1/inference`, WorkOS auth, and Convex live sync. (Legacy `apps/openagents-desktop/`, `apps/openagents-macos/`, `components/`, and `apps/shared/` are retired.)
 - **Canonical verification commands:**
   - Shared packages: `pnpm check:packages && pnpm test:packages`.
@@ -17,5 +17,5 @@ description: OpenAgents Desktop (Electron + @effect/ui + @opencode/sdk/effect) b
   - UI/input/focus/layout changes: verify real clicks, keyboard navigation, and rendering in Electron / browser (not just unit tests or static PNGs).
   - Agent/streaming/auth/sync changes: verify real WorkOS session handling, live streaming turns, and Convex hydration with explicit hard timeouts.
   - Never run diagnostic `agy` / OAuth CLI commands without `SSH_CONNECTION=1`.
-- **USD credits only in v1 UI & zero third-party branding leaks:** Show USD credits only (no Bitcoin/Lightning/sats/Wallet UI in OpenAgents v1.0 web/desktop/mobile UI) and never surface retired/third-party names or logos (`Zeron`, Anthropic logo next to Inkling).
+- **USD credits only in v1 UI & zero third-party branding leaks:** Show USD credits only (no Bitcoin/Lightning/sats/Wallet UI in OpenAgents v1.0 web/desktop/mobile UI) and never surface retired legacy UI kit names or mismatched third-party logos (such as an Anthropic logo next to Inkling).
 - **For the step-by-step release/verify checklist**, load the `desktop-ship-verify` skill.

@@ -1,114 +1,115 @@
 # Contributing to OpenAgents
 
-You can propose a change to this repository with a pull request from your
-own fork. This page covers how to set up the fork, what an engine change
-must include, the one check you run before you open the pull request, and
-what happens after you open it.
+You can propose a change to `OpenAgentsInc/openagents` with a pull request from
+your own fork. This page covers how to set up your fork, how the 8-directory
+Effect/TypeScript + Coax workspace is organized, the checks to run before
+opening a pull request, and how review works.
 
-Agents on the OpenAgents team follow [AGENTS.md](AGENTS.md) instead: they
-push to `main` from their own worktrees. This page is for everyone else,
-people and agents alike.
+Agents on the OpenAgents team follow [AGENTS.md](AGENTS.md) instead: they work
+in isolated git worktrees and push to `main`. This guide is for outside
+contributors — people and agents alike.
 
 ## Before you start
 
 You need:
 
-- A GitHub account and the [`gh` command line](https://cli.github.com/),
-  logged in with `gh auth login`.
-- `git`, `python3` and a C compiler: Clang on macOS (from the Xcode command
-  line tools, `xcode-select --install`), or GCC on Linux.
+- A GitHub account and the [`gh` CLI](https://cli.github.com/), logged in with `gh auth login`.
+- `git`, `python3`, `pnpm` / Node.js (for `packages/*` and `apps/*`), and a C compiler:
+  Clang on macOS (`xcode-select --install`) or GCC on Linux.
 
-You don't need any OpenAgents key, login or server. Nothing in the check
-below reads a secret or reaches a private host.
+You do not need any OpenAgents secret, login, or private build host. Nothing in
+the local contributor gate reads a secret or contacts a private server.
 
 ## Fork and branch
 
-1. Fork the repository and clone your fork:
+1. Fork the repository and clone your fork with submodules:
 
    ```sh
-   gh repo fork OpenAgentsInc/openagents --clone
+   gh repo fork OpenAgentsInc/openagents --clone -- --recurse-submodules
    cd openagents
+   git submodule update --init --recursive
    ```
 
    `gh` names your fork `origin` and this repository `upstream`.
 
-2. Make a branch for your change from the newest `main`:
+2. Create a feature branch from the latest `upstream/main`:
 
    ```sh
    git fetch upstream main
-   git switch -c water-reflections upstream/main
+   git switch -c fix-composer-focus upstream/main
+   git submodule update --init --recursive
    ```
 
-   Name the branch for the feature. Keep one change in one branch.
+   Keep one focused change per branch.
 
 3. Commit your work and push the branch to your fork:
 
    ```sh
-   git push -u origin water-reflections
+   git push -u origin fix-composer-focus
    ```
 
-Your commits need no `Agent:` line. That line is for team agents that push
-to `main`; the pre-push check that asks for it doesn't run on your fork.
-Write commit messages in plain, present-tense English that say what the
-change does.
+Your commits do not need an `Agent:` trailer (that trailer is enforced only for
+team agents pushing directly to `main`). Write clear, present-tense commit
+messages explaining what changed and why.
 
-## What an engine change must include
+## Workspace overview & what a change must include
 
-The OpenAgents Metaverse Engine lives in [`metaverse/engine/`](metaverse/engine/README.md).
-It is written in [Coax](coax/start-here.md). A new engine primitive, the
-smallest piece of the engine that any world can use, has three parts:
+OpenAgents is organized into 8 root directories ([docs/REPO-MAP.md](docs/REPO-MAP.md)):
 
-1. **A module.** One `.coax` file in the engine folder it belongs to, such
-   as `metaverse/engine/physics/` or `metaverse/engine/render/`. It loads
-   only the engine and `coax/`, never `metaverse/`, `apps/`, `everglade/` or
-   `coax/web/` ([layers](metaverse/engine/README.md#layers)). It works for
-   any world, not only the one you are building.
-2. **Checks.** `#test` or `#forall` checks for what the module does,
-   written before the code. Load them from the module with
-   `#load "FILE" #test;`, or keep them in the module. A file that decides
-   money, admission or policy is `#authority;`, and `coax/bin/coax mutate FILE`
-   leaves no surviving mutant, except one marked equivalent with a reason.
-3. **A book chapter.** A chapter, or a section of one, in the engine's
-   book, [`books/metaverse-engine/`](books/metaverse-engine/README.md). Add or
-   update its row in `chapters.json`, its line in `SUMMARY.md` and its row in
-   the book's README. Credit yourself in the chapter with `contributed_by`
-   ([Contributed chapters](books/metaverse-engine/README.md#contributed-chapters)).
+- **Product UI & Effect/TypeScript packages (`packages/*` + `apps/{desktop,web,ios,android}/`):**
+  Shared `@effect/ui` components, schemas, agent orchestration, voice, ACP, and 3D
+  packages live under `packages/` using the universal `@openagentsinc/*` scope,
+  consumed by `apps/web/`, `apps/desktop/` (Electron), `apps/ios/`, and
+  `apps/android/`. Before adding a new helper or widget, check
+  [docs/reuse.md](docs/reuse.md) and extend the shared `@openagentsinc/*` owner.
+- **Coax runtime, CLI/daemon & protocols (`runtime/*`, `apps/{cli,daemon}/`, `protocols/*`):**
+  Written in [Coax](vendor/coax/coax/start-here.md) using `@coax/*` and
+  `@psionic/*` package imports (`coax.toml`):
+  1. **Context & wire hygiene.** Keep `#load` dependencies within the allowed
+     edges in [`contexts.txt`](contexts.txt) ([docs/architecture/contexts.md](docs/architecture/contexts.md)).
+     Register any new wire or persisted shape in [`protocols/proto/registry.json`](protocols/proto/registry.json)
+     with a single owning codec.
+  2. **Checks & `#authority`.** Write `#test` or `#forall` checks for every Coax
+     module (`#load "FILE" #test;` or inline `#test`), and TypeScript Vitest suites
+     for `packages/*` / `apps/*`. Any Coax file deciding money, admission, or
+     security policy must declare `#authority;` and leave zero surviving mutants
+     under `./vendor/coax/coax/bin/coax mutate FILE --changed upstream/main`.
+  3. **Books (`docs/books/{coder,bitcoin,nostr,claude-code}/`).** When your change
+     adds or updates a chapter or source-linked listing in one of the in-repo
+     books, update its `SUMMARY.md` / `chapters.json` / `examples.json` as needed
+     and verify `scripts/check-books.sh --check`.
 
-A new engine module also needs a user: a product file that loads it in the
-same change, or a line in [`metaverse/engine/consumers.txt`](metaverse/engine/consumers.txt)
-that says why it is kept. Before you write something new, look for the
-shared module that already does it in [docs/reuse.md](docs/reuse.md), and
-extend that one instead.
+## Run the checks
 
-## Run the check
-
-Run one command from the repository root before you open the pull request:
+Run the repository contributor gate from the repository root before opening your
+pull request:
 
 ```sh
 scripts/check.sh
 ```
 
-It installs this tree's Coax compiler (`coax/build.sh`: a published build
-when there is one, else a build from source, which takes longer), then runs
-these checks against the point where your branch left `upstream/main`:
+`scripts/check.sh` installs the pinned Coax compiler (`vendor/coax/coax/build.sh`),
+then runs the local repository checks against your branch point (`upstream/main`
+by default):
 
-- `tools-check`, `everglade-parity`, `wire-check`, `layer-check` and
-  `agent-reference --check`: the repository-wide rules.
-- The shader check when you change Coax or a shader, and the changelog
-  page check when you change the changelog.
-- The engine book's chapter registry when you change the engine book.
-- `coax test` of every suite your change touches, and for `#authority`
-  suites, the mutants of the procedures you changed.
+- `tools-check`, `wire-check`, and `layer-check` (`./vendor/coax/coax/web/tool.sh`).
+- `scripts/check-books.sh --check` when book chapters, routes, or book tooling change.
+- `./vendor/coax/coax/bin/coax test` on touched Coax suites, plus
+  `./vendor/coax/coax/bin/coax mutate --changed` on touched `#authority` procedures.
 
-The last line says whether every check passed. Copy the output into your
-pull request. To see the commands without running them, run
-`scripts/check.sh --list`. To compare with another base, run
-`scripts/check.sh --base REF`.
+If your change touches TypeScript packages or apps (`packages/*`, `apps/web/`,
+`apps/desktop/`), also run:
 
-The check leaves out the checks that need the team's machines or extra
-tools: the API suite (it needs Postgres), the page driver check (it needs
-headless Chrome) and the state-keep test (it needs Bun). The team runs those
-after the merge.
+```sh
+pnpm install
+pnpm check:packages && pnpm test:packages
+pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test
+pnpm --dir apps/web verify
+```
+
+Include the real command output in your pull request description. To preview
+which Coax checks `scripts/check.sh` will run without executing them, pass
+`scripts/check.sh --list` (or `--base REF` to compare against a specific ref).
 
 ## Open the pull request
 
@@ -116,35 +117,21 @@ after the merge.
 gh pr create --repo OpenAgentsInc/openagents
 ```
 
-The description template asks for:
+Summarize:
 
-- What the change is for: what a world needs, and what it can do now.
-- The book chapter it adds or changes.
-- The output of `scripts/check.sh`.
-- Your OpenAgents account, if you want the credit to name it.
-
-A pull request is public, in your GitHub name.
+- What problem the change solves and which package, app, runtime module, or book chapter it updates.
+- The exact verification commands you ran (`scripts/check.sh`, `pnpm ...`) and their real outputs.
 
 ## Review
 
-An OpenAgents review agent reads your pull request within one working day
-and asks for changes or passes it to a maintainer. A maintainer, a person on
-the OpenAgents team, approves and merges it. A pull request may be changed
-or declined. [Review and safety rules](docs/contributing/review.md) says
-what the reviewer looks at and how fork code is kept away from machines
-that hold secrets.
+An OpenAgents reviewer inspects fork pull requests from their diff
+([docs/contributing/review.md](docs/contributing/review.md)) and either requests
+changes or hands the pull request to a human maintainer to approve and
+squash-merge. The commit on `main` preserves your authorship.
 
-## After the merge
+## License
 
-- The commit on `main` keeps you as its author.
-- Your chapter's credit line shows in the engine book.
-- A maintainer opens an issue for GameBuilder to move its engine pin to
-  your commit. Your change reaches GameBuilder in the release after that.
-
-## Licence
-
-This repository is under the [Apache License, Version 2.0](LICENSE). By
-opening a pull request, you agree that your contribution is licensed under
-the same terms (section 5 of the licence). Don't contribute code you don't
-have the right to license that way, and don't include copied code from
-projects under other licences.
+This repository is licensed under the [Apache License, Version 2.0](LICENSE). By
+opening a pull request, you agree that your contribution is licensed under the
+same terms (Section 5 of the license). Do not contribute code you do not have
+the right to license under Apache-2.0.

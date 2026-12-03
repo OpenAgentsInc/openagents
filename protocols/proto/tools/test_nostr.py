@@ -23,10 +23,10 @@ from nostr.block.dv.v1alpha1.visibility_pb2 import VisibilitySnapshot
 from nostr.block.wp.v1alpha1.workspace_pb2 import WorkspaceProfileCommand
 from check_nostr_sources import check as check_sources
 from nostr_projection import signed, original, event_id, obj, attestation, memory, metrics, persona, telemetry, artifact, channel, assertion, filter_view, filter_matches_nothing, config, from_common, to_common, project, decode_signed
-from protocol import ROOT, CONFIG, check_profile
+from protocol import ROOT, REPO_ROOT, CONFIG, check_profile
 from validate import validate
 
-FIXTURES=ROOT/'protocols/nostr/fixtures'
+FIXTURES=ROOT/'nostr/fixtures'
 KEY='11'*32;OTHER='22'*32
 
 def raw_event(kind=1,tags=None,content=''):
@@ -42,7 +42,7 @@ def jwt(claims,typ='nip-fi+jwt'):
 class NostrTests(unittest.TestCase):
     def test_real_source_event_id_and_protobuf_fixture(self):
         raw=(FIXTURES/'owner-attested.event.json').read_bytes();value=signed(raw)
-        examples=re.findall(r'```(?:json|jsonc)\n(.*?)```',(ROOT.parent/'protocols/nostr/nips/block/NIP-OA.md').read_text(),re.S)
+        examples=re.findall(r'```(?:json|jsonc)\n(.*?)```',(REPO_ROOT/'protocols/nostr/nips/block/NIP-OA.md').read_text(),re.S)
         self.assertIn(raw,[(item.rstrip()+'\n').encode() for item in examples])
         self.assertEqual(from_common(to_common(value)),value)
         self.assertEqual(value.event.id,event_id(value))
@@ -202,10 +202,10 @@ class NostrTests(unittest.TestCase):
         self.assertNotIn('authorized',AgentAuthentication.DESCRIPTOR.fields_by_name)
 
     def test_source_pin_drift_is_blocked(self):
-        check_sources(ROOT.parent)
+        check_sources(REPO_ROOT)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'protocols/proto/nostr').mkdir(parents=True);(root/'protocols/nostr/nips/official').mkdir(parents=True)
-            (root/'proto/nostr/test.proto').write_text('syntax="proto3";')
+            (root/'protocols/proto/nostr/test.proto').write_text('syntax="proto3";')
             (root/'protocols/nostr/nips/official/01.md').write_bytes(b'changed')
             (root/'protocols/nostr/nips/manifest.json').write_text(json.dumps({'sources':[{'name':'official','commit':'a'*40}]}))
             (root/'protocols/proto/nostr/MANIFEST.json').write_text(json.dumps({'schema':1,'packages':[{'package':'nostr','proto':'nostr/test.proto','status':'alpha','sources':[{'path':'protocols/nostr/nips/official/01.md','commit':'a'*40,'sha256':'0'*64}]}]}))

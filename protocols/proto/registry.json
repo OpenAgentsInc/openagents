@@ -2072,16 +2072,6 @@
       ]
     },
     {
-      "id": "openagents.world.account-turn.v1",
-      "kind": "profile",
-      "owner": "chat",
-      "schema": "protocols/proto/world/account-turn-v1.json",
-      "codec": "runtime/cloud/account-chat-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/cloud/account-chat-wire.coax --library",
-      "step": "new",
-      "note": "Versioned person-account world planner; reuses world.turn/world.plan and existing metering without an admin grant."
-    },
-    {
       "id": "openagents.world.player-bind.v1",
       "kind": "profile",
       "owner": "chat",

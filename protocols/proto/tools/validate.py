@@ -2,9 +2,7 @@
 """Reference validation for the NEW alpha fixtures, not a Coax runtime codec."""
 import math
 from google.protobuf.descriptor import FieldDescriptor
-from google.protobuf.message import DecodeError
 from openagents.options.v1alpha1 import options_pb2 as options
-from openagents.verse.presence.v1alpha1.presence_pb2 import PresenceSnapshot
 
 
 def validate(message):
@@ -50,19 +48,3 @@ def validate(message):
                     raise ValueError('Non-finite coordinate')
                 if limits.Extensions[options.unit] == 'rad' and not -math.pi <= item <= math.pi:
                     raise ValueError('Heading out of range')
-    if isinstance(message, PresenceSnapshot):
-        ids = [peer.actor_id for peer in message.peers]
-        if len(ids) != len(set(ids)):
-            raise ValueError('Duplicate actor identity')
-
-
-def decode_presence(data):
-    # Bound input BEFORE protobuf allocation; nested semantic checks follow parse.
-    if len(data) > 262144:
-        raise ValueError('Presence envelope byte limit exceeded')
-    try:
-        message = PresenceSnapshot.FromString(data)
-    except DecodeError as error:
-        raise ValueError('Malformed presence envelope') from error
-    validate(message)
-    return message

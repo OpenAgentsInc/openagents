@@ -6,12 +6,12 @@ The repository's invariants are partitioned by context (#13845) so agents and hu
 
 | Context File | Invariants | Scope |
 | --- | ---: | --- |
-| [protocols/bitcoin/INVARIANTS.md](protocols/bitcoin/INVARIANTS.md) | 11 | Bitcoin protocol, explorer, P2P, chainstate, script, PSBT |
+| [protocols/bitcoin/INVARIANTS.md](protocols/bitcoin/INVARIANTS.md) | 12 | Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT |
 | [runtime/pay/INVARIANTS.md](runtime/pay/INVARIANTS.md) | 5 | Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit, managed credit conservation |
-| [protocols/nostr/INVARIANTS.md](protocols/nostr/INVARIANTS.md) | 5 | Nostr relays, NIPs, events, signing, NIP-44 |
-| [vendor/psionic/psionic/INVARIANTS.md](vendor/psionic/psionic/INVARIANTS.md) | 85 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (`OpenAgentsInc/psionic`) |
-| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 5 | Desktop, iOS, web, CLI, Coder, components, Linux/Vulkan host contract, oa-worker tool invariance |
-| [vendor/coax/coax/INVARIANTS.md](vendor/coax/coax/INVARIANTS.md) | 100 | Coax language, compiler, runtime, #authority, stdlib, coax/web host (`OpenAgentsInc/coax`) |
-| [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 8 | Cross-cutting & general repository invariants |
+| [protocols/nostr/INVARIANTS.md](protocols/nostr/INVARIANTS.md) | 4 | Nostr relays, NIPs, events, signing, NIP-44 |
+| [vendor/psionic/psionic/INVARIANTS.md](vendor/psionic/psionic/INVARIANTS.md) | 87 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (`OpenAgentsInc/psionic`) |
+| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 4 | Desktop, iOS, Android, web, CLI, daemon, dictation & `oa-worker` tool invariance |
+| [vendor/coax/coax/INVARIANTS.md](vendor/coax/coax/INVARIANTS.md) | 102 | Coax language, compiler, runtime, `#authority`, stdlib, `coax/web` host (`OpenAgentsInc/coax`) |
+| [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 8 | Cross-cutting UI, security, submodule, `#authority`, branding, worktree & E2E verification invariants |
 
 Add new invariants to the matching context file above (or create a new `<context>/INVARIANTS.md` and link it here).

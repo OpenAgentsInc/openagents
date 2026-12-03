@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Publish a clean, pushed book written in Coax (`--book coax|psionic|metaverse-engine|aethyr|nostr|coder|bitcoin`) through its GitBook space's draft API.
-Note: `everglade`, `openagents`, and `claude-code` publish natively via Coax Web static SSR (`metaverse/web/demos/docs-starter/build.coax` -> `/books/<slug>`).
+"""Publish a clean, pushed in-repo book (`--book coder|bitcoin|nostr`) through its GitBook space's draft API.
+Note: `claude-code` lives as in-repo Markdown under `docs/books/claude-code/`, while extracted `coax` and `psionic` books publish from their own repositories (`OpenAgentsInc/coax`, `OpenAgentsInc/psionic`).
 
 Standard-library maintenance tooling, never part of a compiler or app build.
 Existing pages keep their IDs/URLs. New SUMMARY sections become overview pages.
@@ -39,29 +39,15 @@ VERIFICATION_SCOPE = ("Source and submitted-markdown hashes record publication p
                       "live revision and page inventory were checked, not live document-body parity.")
 
 
-def coax_gate():
-    # Fail locally before token reads or draft creation if source/book/CLI drift.
-    subprocess.run([str(ROOT / "scripts/coax-release.sh"), "--check", "--binary",
-                    str(ROOT / "vendor/coax/coax/bin/coax")], cwd=ROOT, check=True)
-    subprocess.run([sys.executable, str(ROOT / "books/coax/check-structure.py")],
-                   cwd=ROOT, check=True)
-
-
 def book_gate(name):
     def gate():
-        subprocess.run([sys.executable, str(ROOT / "vendor/psionic/psionic/tests/book.py"), "--book", name],
+        subprocess.run([sys.executable, str(ROOT / "scripts/check-book.py"), "--book", name],
                        cwd=ROOT, check=True)
     return gate
 
 
 # book: (directory, space ID, space title, public URL, gate, prune pages missing from SUMMARY)
 BOOKS = {
-    "coax": ("books/coax", "sZhQ0yptSOKMneBDWMti", "The Coax Programming Language",
-             "https://openagents.gitbook.io/the-coax-programming-language", coax_gate, True),
-    "psionic": ("books/psionic", "Sha9csfX5lAIHvjiIheN", "Psionic: ML From Scratch",
-                "https://openagents.gitbook.io/psionic-ml-from-scratch", book_gate("psionic"), True),
-    "aethyr": ("books/metaverse-engine", "QxVdkZGgQYnLsXWZlkTh", "Building Aethyr, World Engine",
-               "https://openagents.gitbook.io/building-aethyr-world-engine", book_gate("aethyr"), True),
     "nostr": ("docs/books/nostr", "FJJZf8YunJx2R1toVsuv", "Nostr From Scratch",
               "https://openagents.gitbook.io/nostr-from-scratch", book_gate("nostr"), True),
     "coder": ("docs/books/coder", "lS8V6TGnz1ifNhKVV3hN", "Coder: Coding Agents From Scratch",
@@ -69,14 +55,13 @@ BOOKS = {
     "bitcoin": ("docs/books/bitcoin", "wmf6C6tD4ovtQQqoeMmP", "Bitcoin From Scratch",
                 "https://openagents.gitbook.io/bitcoin-from-scratch", book_gate("bitcoin"), True),
 }
-# Chapters that moved to another book: a deleted page whose file name matches a
-# page there redirects to that book's page (Nostr chapters 1-13, 15 and 18
-# became Bitcoin chapters; Psionic Part XXI harness chapters became Coder).
-BOOK_ALIASES = {"metaverse-engine": "aethyr"}
-MOVED_TO = {"nostr": "bitcoin", "psionic": "coder"}
-# Coax keeps its original constants for callers and tests.
-SPACE = BOOKS["coax"][1]
-PUBLIC = BOOKS["coax"][3]
+# Chapters that moved between in-repo books: a deleted page whose file name
+# matches a page there redirects to that book's page (Nostr chapters 1-13, 15
+# and 18 became Bitcoin chapters).
+BOOK_ALIASES = {}
+MOVED_TO = {"nostr": "bitcoin"}
+SPACE = BOOKS["coder"][1]
+PUBLIC = BOOKS["coder"][3]
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -268,7 +253,7 @@ def slug(title):
     return re.sub(r"[^a-z0-9._-]+", "-", title.lower()).strip("-")
 
 
-def inventory(directory="books/coax"):
+def inventory(directory="docs/books/coder"):
     """SUMMARY entries as (file, title, group); groups are `## X` or `**X**` lines."""
     result, group = [], None
     for line in (ROOT / directory / "SUMMARY.md").read_text().splitlines():
@@ -346,7 +331,7 @@ def redirect_target(old, current):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--book", choices=sorted(BOOKS | BOOK_ALIASES), default="coax")
+    parser.add_argument("--book", choices=sorted(BOOKS | BOOK_ALIASES), default="coder")
     parser.add_argument("--token-file", type=Path, help="local env file defining GITBOOK_TOKEN")
     parser.add_argument("--change-request", help="resume a previously printed draft ID")
     modes = parser.add_mutually_exclusive_group()

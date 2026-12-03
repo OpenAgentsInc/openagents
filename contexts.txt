@@ -1,12 +1,12 @@
-# Bounded contexts for OpenAgentsInc/openagents (checked by coax/web/tool.sh vendor/coax/coax/web/tool.sh layer-check).
-identity folders: runtime/cloud/agent-wire.coax runtime/cloud/auth-policy.coax runtime/cloud/agent-policy.coax runtime/workos/ may load: nostr toolchain
-payments folders: runtime/pay/ psionic/lib/peer/executor-settlement.coax vendor/psionic/psionic/lib/peer/executor-settlement.coax coax/lib/bitcoin/ vendor/coax/coax/lib/bitcoin/ coax/lib/lightning/ vendor/coax/coax/lib/lightning/ coax/lib/lnaddr/ vendor/coax/coax/lib/lnaddr/ coax/lib/nostr/nipkeys vendor/coax/coax/lib/nostr/nipkeys coax/lib/nostr/vault-wallet.coax vendor/coax/coax/lib/nostr/vault-wallet.coax protocols/nostr/examples/agent-treasury.coax protocols/nostr/examples/checks/agent-treasury.coax protocols/nostr/tools/treasury.coax may load: nostr identity toolchain
-coder folders: apps/daemon/ apps/desktop/ runtime/agent/ runtime/boat/ runtime/inky/ coax/lib/microcoder/ vendor/coax/coax/lib/microcoder/ runtime/microcoder/ coax/lib/gateway/ vendor/coax/coax/lib/gateway/ runtime/gateway/ runtime/rlm/ runtime/repo/ runtime/lean/ runtime/tbench/ runtime/gbench/ may load: psionic nostr protocol toolchain agent-core
-chat folders: runtime/cloud/account-chat runtime/cloud/project-chat-policy.coax may load: coder identity protocol toolchain agent-core
-projects folders: runtime/project/api-profile.coax runtime/project/api-wire.coax runtime/project/bindings-wire.coax runtime/project/landing- runtime/project/project-publish.coax runtime/cloud/projects-chat-wire.coax may load: identity payments nostr psionic toolchain
-nostr folders: protocols/nostr/ coax/lib/nostr/ vendor/coax/coax/lib/nostr/ may load: toolchain
-psionic folders: psionic/ vendor/psionic/psionic/ coax/lib/systemone/ vendor/coax/coax/lib/systemone/ may load: nostr protocol payments toolchain
+# Bounded contexts for OpenAgentsInc/openagents (checked by ./vendor/coax/coax/web/tool.sh layer-check).
+identity folders: runtime/workos/ runtime/access/ runtime/cloud/agent-wire.coax runtime/cloud/auth-policy.coax runtime/cloud/agent-policy.coax may load: nostr toolchain
+payments folders: runtime/pay/ protocols/bitcoin/ vendor/psionic/psionic/lib/peer/executor-settlement.coax vendor/coax/coax/lib/bitcoin/ vendor/coax/coax/lib/lightning/ vendor/coax/coax/lib/lnaddr/ vendor/coax/coax/lib/nostr/nipkeys vendor/coax/coax/lib/nostr/vault-wallet.coax protocols/nostr/examples/agent-treasury.coax protocols/nostr/examples/checks/agent-treasury.coax protocols/nostr/tools/treasury.coax may load: nostr identity toolchain
+coder folders: apps/cli/ apps/daemon/ apps/desktop/ apps/ios/ apps/android/ runtime/agent/ runtime/boat/ runtime/inky/ vendor/coax/coax/lib/microcoder/ runtime/microcoder/ vendor/coax/coax/lib/gateway/ runtime/gateway/ runtime/rlm/ runtime/repo/ runtime/lean/ runtime/tbench/ runtime/gbench/ runtime/dictation/ runtime/local/ runtime/convex-sync/ runtime/tui/ may load: psionic nostr protocol toolchain agent-core identity chat projects payments
+chat folders: runtime/cloud/account-chat runtime/cloud/project-chat-policy.coax runtime/cloud/tool-wire.coax may load: coder identity projects protocol toolchain agent-core
+projects folders: runtime/project/ runtime/cloud/projects-chat-wire.coax may load: identity payments nostr psionic toolchain
+nostr folders: protocols/nostr/ vendor/coax/coax/lib/nostr/ may load: toolchain
+psionic folders: vendor/psionic/psionic/ vendor/coax/coax/lib/systemone/ may load: nostr protocol payments toolchain
 protocol folders: protocols/proto/ may load:
-toolchain folders: coax/ vendor/coax/coax/ coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/base58.coax coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash160.coax coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/bitcoin/hash.coax coax/lib/consent.coax vendor/coax/coax/lib/consent.coax coax/tests/consent-checks.coax vendor/coax/coax/tests/consent-checks.coax may load:
+toolchain folders: vendor/coax/coax/ vendor/coax/coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/consent.coax vendor/coax/coax/tests/consent-checks.coax may load:
 agent-core folders: runtime/agent/core/ may load: protocol toolchain
 web folders: apps/web/ packages/ may load: toolchain

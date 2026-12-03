@@ -1,5 +1,5 @@
 # Wire shapes that are not compliant yet (docs/protocol/2026-11-11-compliance-plan.md).
-# coax/web/tool.sh wire-check reads this file. It only shrinks: the plan's steps take
+# ./vendor/coax/coax/web/tool.sh wire-check reads this file. It only shrinks: the plan's steps take
 # their lines out. A new line fails unless it ends with a reason and an issue number,
 # and a line that no longer excuses anything fails. Lines (protocols/proto/README.md, "Register a
 # wire shape"):
@@ -10,9 +10,5 @@
 #   proto FILE     a .proto in no modules.json profile
 #   shape NAME     a shape that is not compliant yet: a pending row's id, or one with no row
 
-# Area 1: Coder, Microcoder, Golemancy
+# Area 1: Coder & Agents
 shape external-format-fixtures  # C13, wave 2: every external row gets a fixture (#13250)
-
-# Area 2: Everglade
-
-# Outside the two audited areas. The tracker owns these.
