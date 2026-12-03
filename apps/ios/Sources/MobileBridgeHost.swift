@@ -224,12 +224,31 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
     // MARK: - WKScriptMessageHandler
 
+    nonisolated static func isTrustedScriptMessageOrigin(
+        isMainFrame: Bool,
+        securityProtocol: String,
+        securityHost: String
+    ) -> Bool {
+        guard isMainFrame else { return false }
+        return securityProtocol.lowercased() == "openagents"
+            && securityHost.lowercased() == "app"
+    }
+
     nonisolated func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
         let name = message.name
         guard name == Self.handlerName || name == Self.bareHandlerName else { return }
+        let frameInfo = message.frameInfo
+        let securityOrigin = frameInfo.securityOrigin
+        guard Self.isTrustedScriptMessageOrigin(
+            isMainFrame: frameInfo.isMainFrame,
+            securityProtocol: securityOrigin.protocol,
+            securityHost: securityOrigin.host
+        ) else {
+            return
+        }
         // Copy raw dictionary across isolation boundary safely via JSON serialization.
         guard let body = message.body as? [String: Any],
               JSONSerialization.isValidJSONObject(body),

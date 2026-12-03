@@ -26,6 +26,12 @@ if find "$app" -type f \( -name '*.js' -o -name '*.html' \) ! -path "$app/WebUI/
 fi
 [ -f "$app/WebUI/index.html" ] || { echo "check: missing WebUI/index.html (effect/ui SPA bundle)"; bad=1; }
 [ -f "$app/WebUI/manifest.json" ] || { echo "check: missing WebUI/manifest.json (effect/ui SPA manifest)"; bad=1; }
+if [ -f "$app/WebUI/index.html" ]; then
+  grep -qi 'http-equiv="Content-Security-Policy"' "$app/WebUI/index.html" || { echo "check: missing Content-Security-Policy meta tag in WebUI/index.html"; bad=1; }
+  if grep -qi 'data-mobile-os="ios"' "$app/WebUI/index.html"; then
+    echo "check: hardcoded data-mobile-os=\"ios\" still present in WebUI/index.html"; bad=1
+  fi
+fi
 find "$app/WebUI/assets" -type f -name '*.js' 2>/dev/null | grep -q . || { echo "check: missing WebUI/assets/*.js bundle"; bad=1; }
 find "$app/WebUI/assets" -type f -name '*.css' 2>/dev/null | grep -q . || { echo "check: missing WebUI/assets/*.css bundle"; bad=1; }
 [ "$bad" = 0 ] && echo "check: clean OpenAgents iOS Cloud binary (effect/ui WebUI SPA + WKWebView MobileBridge, zero Coax GPU UI / Metal / Spark / LAN pairing) in $app"

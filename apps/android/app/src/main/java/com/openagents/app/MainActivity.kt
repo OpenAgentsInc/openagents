@@ -2,7 +2,6 @@ package com.openagents.app
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -55,6 +54,10 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
     private lateinit var bridgeHost: MobileBridgeHost
 
     private var launchingOAuthTab = false
+    private val bridgeAuthToken: String = ByteArray(32).let { bytes ->
+        java.security.SecureRandom().nextBytes(bytes)
+        PkceHelper.base64UrlEncode(bytes)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,7 +121,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 displayZoomControls = false
                 setSupportZoom(false)
             }
-            addJavascriptInterface(AndroidBridgeJsInterface(), "__oaAndroidBridge")
+            addJavascriptInterface(AndroidBridgeJsInterface(), NATIVE_BRIDGE_GLOBAL)
             webViewClient = createWebViewClient()
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
@@ -225,48 +228,17 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         sessionBridge.activeConversationId?.takeIf { it.isNotEmpty() }?.let {
             initMeta.put("initialConversationId", it)
         }
-        val initJson = initMeta.toString()
-        return """
-            (function() {
-              window.__OA_MOBILE_INIT__ = $initJson;
-              window.__oaDesktopPostMessage = function(payload) {
-                try {
-                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postBareMessage === "function") {
-                    window.__oaAndroidBridge.postBareMessage(JSON.stringify(payload));
-                  }
-                } catch (_) {}
-              };
-              function applyAttrs() {
-                if (document.documentElement) {
-                  document.documentElement.setAttribute("data-desktop-os", "android");
-                  document.documentElement.setAttribute("data-mobile-os", "android");
-                  document.documentElement.setAttribute("data-theme", "dark");
-                }
-              }
-              applyAttrs();
-              document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
-              function reportErr(msg) {
-                try {
-                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postMessage === "function") {
-                    window.__oaAndroidBridge.postMessage(JSON.stringify({
-                      v: 1,
-                      id: "jserr_" + Date.now(),
-                      method: "app.logError",
-                      params: { message: String(msg || "Unknown error") }
-                    }));
-                  }
-                } catch (_) {}
-              }
-              window.addEventListener("error", function(ev) {
-                reportErr(ev && (ev.message || (ev.error && ev.error.stack)) || "Window error");
-              });
-              window.addEventListener("unhandledrejection", function(ev) {
-                var r = ev && ev.reason;
-                reportErr((r && (r.stack || r.message)) || String(r || "Unhandled rejection"));
-              });
-            })();
-        """.trimIndent()
+        return buildBootstrapScriptForMeta(initMeta.toString(), bridgeAuthToken)
     }
+
+    private fun forbiddenResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        403,
+        "Forbidden",
+        mapOf("Cache-Control" to "no-cache"),
+        ByteArrayInputStream("Forbidden".toByteArray(StandardCharsets.UTF_8)),
+    )
 
     private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -278,37 +250,43 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             if (rawPath.startsWith("/api/")) {
                 return null
             }
+            val reqHeaders = request.requestHeaders ?: emptyMap()
+            val fetchDest = reqHeaders.entries
+                .firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }
+                ?.value
+                ?.trim()
+                ?.lowercase()
+            if (!request.isForMainFrame && (fetchDest == "iframe" || fetchDest == "frame")) {
+                return forbiddenResponse()
+            }
             if (!ApiSecurity.isSafeAssetRelativePath(rawPath)) {
-                return WebResourceResponse(
-                    "text/plain",
-                    "utf-8",
-                    403,
-                    "Forbidden",
-                    mapOf("Cache-Control" to "no-cache"),
-                    ByteArrayInputStream("Forbidden".toByteArray(StandardCharsets.UTF_8)),
-                )
+                return forbiddenResponse()
             }
             val relPath = rawPath.removePrefix("/").ifEmpty { "index.html" }
+            if (relPath == BOOTSTRAP_SCRIPT_REL_PATH) {
+                if (!ApiSecurity.isTrustedBootstrapScriptRequest(reqHeaders)) {
+                    return forbiddenResponse()
+                }
+                val jsBytes = buildBootstrapScript().toByteArray(StandardCharsets.UTF_8)
+                return WebResourceResponse(
+                    "application/javascript",
+                    "utf-8",
+                    200,
+                    "OK",
+                    mapOf("Cache-Control" to "no-store"),
+                    ByteArrayInputStream(jsBytes),
+                )
+            }
             return openBundledAsset(relPath) ?: openBundledAsset("index.html")
         }
 
-        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            super.onPageStarted(view, url, favicon)
-            view.evaluateJavascript(buildBootstrapScript(), null)
-        }
-
-        override fun onPageFinished(view: WebView, url: String?) {
-            super.onPageFinished(view, url)
-            view.evaluateJavascript(buildBootstrapScript(), null)
-        }
-
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val uri = request.url ?: return false
+            val uri = request.url ?: return true
             val scheme = (uri.scheme ?: "").lowercase()
-            if (scheme == "https" && uri.host.equals(ASSET_HOST, ignoreCase = true)) {
+            if (request.isForMainFrame && scheme == "https" && uri.host.equals(ASSET_HOST, ignoreCase = true)) {
                 return false
             }
-            if (scheme == "https" || scheme == "http") {
+            if (request.isForMainFrame && (scheme == "https" || scheme == "http")) {
                 openExternalUrl(uri.toString())
                 return true
             }
@@ -335,27 +313,11 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 "OK",
                 mapOf(
                     "Cache-Control" to "no-cache",
-                    "Access-Control-Allow-Origin" to "*",
                 ),
                 data,
             )
         } catch (_: Exception) {
             null
-        }
-    }
-
-    /**
-     * Injects `__OA_MOBILE_INIT__` and `__oaDesktopPostMessage` directly into `<head>` before any
-     * ES module executes, mirroring WKWebView's `.atDocumentStart` WKUserScript.
-     */
-    private fun injectBootstrapIntoHtml(html: String): String {
-        val scriptTag = "<script>${buildBootstrapScript()}</script>"
-        val headIdx = html.indexOf("<head>", ignoreCase = true)
-        return if (headIdx >= 0) {
-            val insertAt = headIdx + "<head>".length
-            html.substring(0, insertAt) + scriptTag + html.substring(insertAt)
-        } else {
-            scriptTag + html
         }
     }
 
@@ -429,21 +391,126 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
 
     inner class AndroidBridgeJsInterface {
         @JavascriptInterface
-        fun postMessage(jsonEnvelope: String) {
-            bridgeHost.handleIncomingMobileJson(jsonEnvelope)
+        fun postMessage(authToken: String, jsonEnvelope: String) {
+            if (!PkceHelper.constantTimeEquals(authToken, bridgeAuthToken)) return
+            runOnUiThread {
+                if (!isDestroyed && ApiSecurity.isTrustedWebUiUrl(webView.url)) {
+                    bridgeHost.handleIncomingMobileJson(jsonEnvelope)
+                }
+            }
         }
 
         @JavascriptInterface
-        fun postBareMessage(jsonPayload: String) {
-            bridgeHost.handleIncomingBareJson(jsonPayload)
+        fun postBareMessage(authToken: String, jsonPayload: String) {
+            if (!PkceHelper.constantTimeEquals(authToken, bridgeAuthToken)) return
+            runOnUiThread {
+                if (!isDestroyed && ApiSecurity.isTrustedWebUiUrl(webView.url)) {
+                    bridgeHost.handleIncomingBareJson(jsonPayload)
+                }
+            }
         }
     }
 
     companion object {
         private const val TAG = "OpenAgentsAndroid"
         private const val SURFACE_NOIR_COLOR = 0xFF09090A.toInt()
-        private const val ASSET_HOST = "appassets.androidplatform.net"
-        private const val ASSET_INDEX_URL = "https://$ASSET_HOST/index.html"
+        private const val ASSET_HOST = ApiSecurity.TRUSTED_WEBUI_HOST
+        private const val ASSET_INDEX_URL = "${ApiSecurity.TRUSTED_WEBUI_ORIGIN}/index.html"
+        private const val NATIVE_BRIDGE_GLOBAL = "__oaAndroidNativeBridge"
+        private const val BOOTSTRAP_SCRIPT_REL_PATH = "__oa_android_bootstrap.js"
+        private const val BOOTSTRAP_SCRIPT_TAG = "<script src=\"/$BOOTSTRAP_SCRIPT_REL_PATH\"></script>"
+
+        /**
+         * Injects synchronous `/__oa_android_bootstrap.js` into `<head>` after any `<meta>` CSP tag
+         * and before ES module scripts execute, mirroring WKWebView's `.atDocumentStart` WKUserScript
+         * while remaining strictly compatible with `script-src 'self'`.
+         */
+        fun injectBootstrapIntoHtml(html: String): String {
+            if (html.contains("/$BOOTSTRAP_SCRIPT_REL_PATH")) return html
+            val headCloseIdx = html.indexOf("</head>", ignoreCase = true)
+            val firstScriptIdx = html.indexOf("<script", ignoreCase = true)
+            val insertAt = when {
+                firstScriptIdx >= 0 && (headCloseIdx < 0 || firstScriptIdx < headCloseIdx) -> firstScriptIdx
+                headCloseIdx >= 0 -> headCloseIdx
+                else -> -1
+            }
+            return if (insertAt >= 0) {
+                html.substring(0, insertAt) + BOOTSTRAP_SCRIPT_TAG + html.substring(insertAt)
+            } else {
+                val headIdx = html.indexOf("<head>", ignoreCase = true)
+                if (headIdx >= 0) {
+                    val afterHead = headIdx + "<head>".length
+                    html.substring(0, afterHead) + BOOTSTRAP_SCRIPT_TAG + html.substring(afterHead)
+                } else {
+                    BOOTSTRAP_SCRIPT_TAG + html
+                }
+            }
+        }
+
+        fun buildBootstrapScriptForMeta(initJson: String, bridgeToken: String): String = """
+            (function() {
+              if (window.__OA_ANDROID_BOOTSTRAPPED__ === true) return;
+              window.__OA_ANDROID_BOOTSTRAPPED__ = true;
+              var nativeBridge = window.$NATIVE_BRIDGE_GLOBAL;
+              try { delete window.$NATIVE_BRIDGE_GLOBAL; } catch (_) {}
+              var bridgeToken = "$bridgeToken";
+              if (nativeBridge) {
+                Object.defineProperty(window, "__oaAndroidBridge", {
+                  configurable: false,
+                  enumerable: false,
+                  writable: false,
+                  value: Object.freeze({
+                    postMessage: function(jsonStr) {
+                      if (typeof nativeBridge.postMessage === "function") {
+                        nativeBridge.postMessage(bridgeToken, String(jsonStr));
+                      }
+                    },
+                    postBareMessage: function(jsonStr) {
+                      if (typeof nativeBridge.postBareMessage === "function") {
+                        nativeBridge.postBareMessage(bridgeToken, String(jsonStr));
+                      }
+                    }
+                  })
+                });
+              }
+              window.__OA_MOBILE_INIT__ = $initJson;
+              window.__oaDesktopPostMessage = function(payload) {
+                try {
+                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postBareMessage === "function") {
+                    window.__oaAndroidBridge.postBareMessage(JSON.stringify(payload));
+                  }
+                } catch (_) {}
+              };
+              function applyAttrs() {
+                if (document.documentElement) {
+                  document.documentElement.setAttribute("data-desktop-os", "android");
+                  document.documentElement.setAttribute("data-mobile-os", "android");
+                  document.documentElement.setAttribute("data-theme", "dark");
+                }
+              }
+              applyAttrs();
+              document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
+              function reportErr(msg) {
+                try {
+                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postMessage === "function") {
+                    window.__oaAndroidBridge.postMessage(JSON.stringify({
+                      v: 1,
+                      id: "jserr_" + Date.now(),
+                      method: "app.logError",
+                      params: { message: String(msg || "Unknown error") }
+                    }));
+                  }
+                } catch (_) {}
+              }
+              window.addEventListener("error", function(ev) {
+                reportErr(ev && (ev.message || (ev.error && ev.error.stack)) || "Window error");
+              });
+              window.addEventListener("unhandledrejection", function(ev) {
+                var r = ev && ev.reason;
+                reportErr((r && (r.stack || r.message)) || String(r || "Unhandled rejection"));
+              });
+            })();
+        """.trimIndent()
 
         fun mimeTypeForPath(path: String): String {
             val ext = path.substringAfterLast('.', "").lowercase()

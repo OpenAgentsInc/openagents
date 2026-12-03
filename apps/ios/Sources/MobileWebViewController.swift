@@ -22,6 +22,10 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
+        guard (url.host ?? "").lowercased() == "app" else {
+            respond(task: urlSchemeTask, url: url, status: 403, mime: "text/plain; charset=utf-8", data: Data("Forbidden".utf8))
+            return
+        }
         var relPath = url.path
         if relPath.hasPrefix("/") {
             relPath.removeFirst()
@@ -73,7 +77,6 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
             "Content-Type": mime,
             "Content-Length": "\(data.count)",
             "Cache-Control": "no-cache",
-            "Access-Control-Allow-Origin": "*",
         ]
         if let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) {
             task.didReceive(response)
@@ -194,9 +197,11 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         wv.scrollView.isScrollEnabled = false
         wv.allowsBackForwardNavigationGestures = false
         wv.accessibilityIdentifier = "mobile.webui.webview"
+        #if DEBUG
         if #available(iOS 16.4, *) {
             wv.isInspectable = true
         }
+        #endif
 
         view.addSubview(wv)
         view.keyboardLayoutGuide.usesBottomSafeArea = false
@@ -275,6 +280,8 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
         let source = """
         (function() {
+          if (window.__OA_IOS_BOOTSTRAPPED__ === true) return;
+          window.__OA_IOS_BOOTSTRAPPED__ = true;
           window.__OA_MOBILE_INIT__ = \(initJson);
           function applyAttrs() {
             if (document.documentElement) {
@@ -353,26 +360,53 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     // MARK: - WKNavigationDelegate
 
+    enum NavigationDecision: Equatable {
+        case allow
+        case cancel
+        case openExternalAndCancel(URL)
+    }
+
+    nonisolated static func evaluateNavigationDecision(
+        url: URL?,
+        isTargetMainFrame: Bool,
+        isSourceMainFrame: Bool
+    ) -> NavigationDecision {
+        guard let url else {
+            return .cancel
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "openagents" {
+            return (url.host ?? "").lowercased() == "app" && isTargetMainFrame ? .allow : .cancel
+        }
+        if scheme == "about" || scheme == "blob" {
+            return .allow
+        }
+        if (scheme == "https" || scheme == "http"), isTargetMainFrame, isSourceMainFrame {
+            return .openExternalAndCancel(url)
+        }
+        return .cancel
+    }
+
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        guard let url = navigationAction.request.url else {
+        let isSourceMainFrame = navigationAction.sourceFrame.isMainFrame
+        let isTargetMainFrame = navigationAction.targetFrame?.isMainFrame ?? isSourceMainFrame
+        switch Self.evaluateNavigationDecision(
+            url: navigationAction.request.url,
+            isTargetMainFrame: isTargetMainFrame,
+            isSourceMainFrame: isSourceMainFrame
+        ) {
+        case .allow:
             decisionHandler(.allow)
-            return
-        }
-        let scheme = (url.scheme ?? "").lowercased()
-        if scheme == "openagents" || scheme == "about" || scheme == "blob" || scheme == "data" {
-            decisionHandler(.allow)
-            return
-        }
-        if (scheme == "https" || scheme == "http"), navigationAction.targetFrame?.isMainFrame != false {
-            UIApplication.shared.open(url)
+        case .cancel:
             decisionHandler(.cancel)
-            return
+        case .openExternalAndCancel(let externalURL):
+            UIApplication.shared.open(externalURL)
+            decisionHandler(.cancel)
         }
-        decisionHandler(.allow)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -389,7 +423,8 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url,
+        if navigationAction.sourceFrame.isMainFrame,
+           let url = navigationAction.request.url,
            let scheme = url.scheme?.lowercased(),
            scheme == "https" || scheme == "http" {
             UIApplication.shared.open(url)

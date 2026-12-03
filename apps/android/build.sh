@@ -40,6 +40,10 @@ fi
 if [[ -z "${JAVA_HOME:-}" ]]; then
   if [[ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
     export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+  elif [[ -d "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
+    export JAVA_HOME="/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+  elif [[ -x "/usr/libexec/java_home" ]] && resolved_java_home="$(/usr/libexec/java_home -v 17 2>/dev/null)" && [[ -n "$resolved_java_home" && -d "$resolved_java_home" ]]; then
+    export JAVA_HOME="$resolved_java_home"
   elif [[ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]]; then
     export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64"
   fi
@@ -50,6 +54,7 @@ if [[ "$SKIP_WEB_BUILD" != "1" || ! -f "$REPO_ROOT/apps/web/dist/mobile/index.ht
   if [[ ! -d "$REPO_ROOT/node_modules" ]]; then
     pnpm --dir "$REPO_ROOT" install --offline || pnpm --dir "$REPO_ROOT" install
   fi
+  pnpm --dir "$REPO_ROOT/packages/voice" build
   pnpm --dir "$REPO_ROOT/apps/web" build:mobile
 fi
 
@@ -90,4 +95,5 @@ if [[ ! -f "$APK" ]]; then
   echo "ERROR: Expected APK not found at $APK" >&2
   exit 1
 fi
+"$APP_DIR/check.sh" "$APK"
 echo "Built OpenAgents Android APK: $APK ($(du -h "$APK" | awk '{print $1}'))"

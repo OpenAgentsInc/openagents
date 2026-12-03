@@ -5,6 +5,21 @@ import path from "node:path"
 const root = process.cwd()
 const outDir = path.join(root, "dist", "mobile")
 
+const MOBILE_WEBUI_CSP_META = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://openagents.com https://*.openagents.com https://avatars.githubusercontent.com",
+  "font-src 'self' data:",
+  "media-src 'self' blob: data:",
+  "worker-src 'self' blob:",
+  "connect-src 'self' openagents://app https://appassets.androidplatform.net https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com https://convex.openagents.com wss://convex.openagents.com https://*.convex.cloud wss://*.convex.cloud https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'"
+].join("; ")
+
 const mobileHtml = path.join(outDir, "mobile.html")
 const indexHtml = path.join(outDir, "index.html")
 try {
@@ -12,6 +27,18 @@ try {
   await fs.rename(mobileHtml, indexHtml)
 } catch {
   // already named index.html
+}
+
+const rawHtml = await fs.readFile(indexHtml, "utf8")
+if (!rawHtml.includes('http-equiv="Content-Security-Policy"')) {
+  const headMatch = /<head>/i.exec(rawHtml)
+  if (!headMatch) {
+    throw new Error(`build:mobile failed: missing <head> in ${indexHtml}`)
+  }
+  const insertAt = headMatch.index + headMatch[0].length
+  const cspMetaTag = `\n    <meta http-equiv="Content-Security-Policy" content="${MOBILE_WEBUI_CSP_META}" />`
+  const withCsp = `${rawHtml.slice(0, insertAt)}${cspMetaTag}${rawHtml.slice(insertAt)}`
+  await fs.writeFile(indexHtml, withCsp, "utf8")
 }
 
 const walk = async (dir) => {

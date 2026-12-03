@@ -971,8 +971,147 @@ final class MobileCoreTests: XCTestCase {
 
         // Bundled WebUI static SPA exists inside the main iOS app bundle.
         let webUIRoot = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("index.html").path))
+        let indexHtmlURL = webUIRoot.appendingPathComponent("index.html")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexHtmlURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("manifest.json").path))
+        let indexHtml = try String(contentsOf: indexHtmlURL, encoding: .utf8)
+        XCTAssertTrue(indexHtml.contains("http-equiv=\"Content-Security-Policy\""))
+        XCTAssertFalse(indexHtml.contains("data-mobile-os=\"ios\""))
+
+        // Strict main-frame + openagents://app securityOrigin verification on WKScriptMessage bridge (#14315).
+        XCTAssertTrue(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: true,
+                securityProtocol: "openagents",
+                securityHost: "app"
+            )
+        )
+        XCTAssertTrue(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: true,
+                securityProtocol: "OPENAGENTS",
+                securityHost: "APP"
+            )
+        )
+        XCTAssertFalse(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: false,
+                securityProtocol: "openagents",
+                securityHost: "app"
+            )
+        )
+        XCTAssertFalse(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: true,
+                securityProtocol: "https",
+                securityHost: "app"
+            )
+        )
+        XCTAssertFalse(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: true,
+                securityProtocol: "openagents",
+                securityHost: "evil"
+            )
+        )
+        XCTAssertFalse(
+            MobileBridgeHost.isTrustedScriptMessageOrigin(
+                isMainFrame: true,
+                securityProtocol: "",
+                securityHost: ""
+            )
+        )
+
+        // Default-deny navigation policy for subframes and non-openagents/about/blob schemes (#14315).
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "openagents://app/index.html"),
+                isTargetMainFrame: true,
+                isSourceMainFrame: true
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "about:srcdoc"),
+                isTargetMainFrame: false,
+                isSourceMainFrame: true
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "blob:openagents://app/1234"),
+                isTargetMainFrame: false,
+                isSourceMainFrame: true
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: nil,
+                isTargetMainFrame: true,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "openagents://evil/index.html"),
+                isTargetMainFrame: true,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "openagents://app/index.html"),
+                isTargetMainFrame: false,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "data:text/html,<h1>x</h1>"),
+                isTargetMainFrame: false,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "javascript:alert(1)"),
+                isTargetMainFrame: true,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "https://evil.example/subframe"),
+                isTargetMainFrame: false,
+                isSourceMainFrame: true
+            ),
+            .cancel
+        )
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: URL(string: "https://evil.example/popup"),
+                isTargetMainFrame: true,
+                isSourceMainFrame: false
+            ),
+            .cancel
+        )
+        let extURL = try XCTUnwrap(URL(string: "https://openagents.com/docs"))
+        XCTAssertEqual(
+            MobileWebViewController.evaluateNavigationDecision(
+                url: extURL,
+                isTargetMainFrame: true,
+                isSourceMainFrame: true
+            ),
+            .openExternalAndCancel(extURL)
+        )
 
         // Bare Desktop-parity WKWebView bridge handler name and Tier 1 Cloud tool command mapping.
         XCTAssertEqual(MobileBridgeHost.bareHandlerName, "oaDesktop")

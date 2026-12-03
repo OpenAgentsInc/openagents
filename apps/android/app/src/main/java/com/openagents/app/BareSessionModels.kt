@@ -616,6 +616,54 @@ object ApiSecurity {
         }
     }
 
+    const val TRUSTED_WEBUI_HOST = "appassets.androidplatform.net"
+    const val TRUSTED_WEBUI_ORIGIN = "https://$TRUSTED_WEBUI_HOST"
+
+    fun isTrustedWebUiUrl(rawUrl: String?): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        return try {
+            val uri = URI(trimmed)
+            val scheme = (uri.scheme ?: "").lowercase()
+            val host = (uri.host ?: "").lowercase()
+            val port = uri.port
+            scheme == "https" &&
+                host == TRUSTED_WEBUI_HOST &&
+                (port == -1 || port == 443) &&
+                uri.rawUserInfo == null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isTrustedBootstrapScriptRequest(headers: Map<String, String>): Boolean {
+        var fetchSite: String? = null
+        var fetchDest: String? = null
+        var origin: String? = null
+        var referer: String? = null
+        for ((k, v) in headers) {
+            when (k.trim().lowercase()) {
+                "sec-fetch-site" -> fetchSite = v.trim().lowercase()
+                "sec-fetch-dest" -> fetchDest = v.trim().lowercase()
+                "origin" -> origin = v.trim()
+                "referer" -> referer = v.trim()
+            }
+        }
+        if (fetchSite != null && fetchSite != "same-origin" && fetchSite != "none") {
+            return false
+        }
+        if (fetchDest != null && fetchDest != "script" && fetchDest != "empty") {
+            return false
+        }
+        if (origin != null && !origin.equals(TRUSTED_WEBUI_ORIGIN, ignoreCase = true)) {
+            return false
+        }
+        if (referer != null && !isTrustedWebUiUrl(referer)) {
+            return false
+        }
+        return true
+    }
+
     fun isSafeAssetRelativePath(rawPath: String): Boolean {
         val clean = rawPath.trim().removePrefix("/")
         if (clean.isEmpty()) return true

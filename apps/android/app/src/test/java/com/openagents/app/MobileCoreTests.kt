@@ -140,6 +140,55 @@ class MobileCoreTests {
         assertFalse(ApiSecurity.isSafeAssetRelativePath("/../../secret"))
         assertTrue(ApiSecurity.isAllowedExternalUrl("https://openagents.com/docs"))
         assertFalse(ApiSecurity.isAllowedExternalUrl("javascript:alert(1)"))
+
+        assertTrue(ApiSecurity.isTrustedWebUiUrl("https://appassets.androidplatform.net/index.html"))
+        assertTrue(ApiSecurity.isTrustedWebUiUrl("https://appassets.androidplatform.net/chat/conv_1"))
+        assertTrue(ApiSecurity.isTrustedWebUiUrl("https://appassets.androidplatform.net:443/index.html"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl(null))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl(""))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("about:blank"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("http://appassets.androidplatform.net/index.html"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("https://appassets.androidplatform.net:8443/index.html"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("https://attacker@appassets.androidplatform.net/index.html"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("https://evil.appassets.androidplatform.net/index.html"))
+        assertFalse(ApiSecurity.isTrustedWebUiUrl("https://evil.example/index.html"))
+
+        assertTrue(
+            ApiSecurity.isTrustedBootstrapScriptRequest(
+                mapOf(
+                    "Sec-Fetch-Site" to "same-origin",
+                    "Sec-Fetch-Dest" to "script",
+                    "Referer" to "https://appassets.androidplatform.net/index.html",
+                ),
+            ),
+        )
+        assertFalse(
+            ApiSecurity.isTrustedBootstrapScriptRequest(
+                mapOf("Sec-Fetch-Site" to "cross-site", "Sec-Fetch-Dest" to "script"),
+            ),
+        )
+        assertFalse(
+            ApiSecurity.isTrustedBootstrapScriptRequest(
+                mapOf("Origin" to "null"),
+            ),
+        )
+        assertFalse(
+            ApiSecurity.isTrustedBootstrapScriptRequest(
+                mapOf("Referer" to "https://evil.example/"),
+            ),
+        )
+
+        val rawHtml = """<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'" /><script type="module" src="/assets/index.js"></script></head><body></body></html>"""
+        val injected = MainActivity.injectBootstrapIntoHtml(rawHtml)
+        val cspIdx = injected.indexOf("Content-Security-Policy")
+        val bootIdx = injected.indexOf("/__oa_android_bootstrap.js")
+        val modIdx = injected.indexOf("/assets/index.js")
+        assertTrue(cspIdx >= 0 && bootIdx > cspIdx && modIdx > bootIdx)
+        assertEquals(injected, MainActivity.injectBootstrapIntoHtml(injected))
+
+        val bootJs = MainActivity.buildBootstrapScriptForMeta("{\"os\":\"android\"}", "tok_test_123")
+        assertTrue(bootJs.contains("window.__OA_ANDROID_BOOTSTRAPPED__"))
+        assertTrue(bootJs.contains("tok_test_123"))
     }
 
     @Test
