@@ -13,8 +13,8 @@
 // Promo credit is strictly a non-withdrawable, non-transferable service discount in USD micros;
 // paid Bitcoin/Lightning sats (inference.credit) remain the only money in OpenAgents.
 //
-//   coax/bin/coax test pay/referral-policy.coax --library
-//   coax/bin/coax mutate pay/referral-policy.coax --library
+//   coax/bin/coax test coax-libs/pay/referral-policy.coax --library
+//   coax/bin/coax mutate coax-libs/pay/referral-policy.coax --library
 #authority;
 
 RP_CODE_LEN :: 8;

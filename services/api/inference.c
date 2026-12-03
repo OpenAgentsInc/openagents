@@ -814,7 +814,7 @@ static bool inference_ask_impl(const request *q, const char *pubkey, bool free_k
   if (!db) {if(observer)observer->end(context,503,true,0);else api_error(q->fd, 503, "no database");return true;}
   inference_upstream_init();   // api.c made it before the workers; a program that didn't gets one of its own
   if (!free_key) {
-    // The wallet's daily limit holds for credit too (wallet.c, pay/wallet-policy.coax's wp_credit; #13330).
+    // The wallet's daily limit holds for credit too (wallet.c, coax-libs/pay/wallet-policy.coax's wp_credit; #13330).
     if (wallet_credit_refused(q, db, pubkey)) return true;
     rate_refresh(db);
   }

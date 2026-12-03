@@ -1,7 +1,7 @@
 // Runnable verification check for Capstone #3: Coder takes a job and gets paid (#13908).
 // Exercises the #authority spend-admission, refusal, and receipt boundary across
-// pay/wallet.coax and pay/wallet-rpc.coax.
-//   coax/bin/coax test pay/capstone-job-payout-check.coax
+// coax-libs/pay/wallet.coax and coax-libs/pay/wallet-rpc.coax.
+//   coax/bin/coax test coax-libs/pay/capstone-job-payout-check.coax
 #load "wallet-rpc.coax";
 
 #test "capstone #3: approved job payout admits, unapproved or over-limit refuses with receipt" {

@@ -1,4 +1,4 @@
-# Invariants — pay/INVARIANTS.md
+# Invariants — coax-libs/pay/INVARIANTS.md
 
 > Scope: Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit & managed credit conservation (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
@@ -17,9 +17,9 @@ and no automatic deposit claim fee. The adapter explicitly syncs, reads
 words, wallet identity or SDK error text to Coax/JS. Missing, locked,
 unreadable and unavailable never become a zero balance.
 
-`pay/wallet-balance-policy.coax` admits only a successful supply-bounded
+`coax-libs/pay/wallet-balance-policy.coax` admits only a successful supply-bounded
 Bitcoin observation; its 27 root mutants are killed. The one bridge codec
-is `pay/wallet-balance-wire.coax` (`openagents.wallet.balance.v1`). Native
+is `coax-libs/pay/wallet-balance-wire.coax` (`openagents.wallet.balance.v1`). Native
 unit/UI checks cover the side menu, missing-vs-zero and SDK configuration;
 an opt-in mainnet check uses fresh in-memory test entropy and a separate
 temporary SDK directory, never the owner's seed or money. This is not book
@@ -38,7 +38,7 @@ The word list is checked against its published SHA-256 before use.
 
 The wallet sends and receives (Lightning invoices and addresses, LNURL,
 on-chain, Spark). `Wallet/SparkHost.swift` is the only file that imports the
-SDK and hands the screens plain values. `pay/wallet.coax` is
+SDK and hands the screens plain values. `coax-libs/pay/wallet.coax` is
 `#authority` and compiled into the app, so its checks run on every build. It
 decides each send: `metaverse_wallet_may_send` passes a quote only while its
 payment is quoted, before it expires, with the fee no more than the review
@@ -54,7 +54,7 @@ of the words and exit data are later work (`docs/lightning/`).
 
 Buying bitcoin (Wallet → Buy bitcoin, #12613) goes through the SDK's
 `buyBitcoin` with MoonPay's Bitcoin delivery or Cash App's Lightning invoice,
-never an asset other than bitcoin. `pay/wallet.coax` decides it:
+never an asset other than bitcoin. `coax-libs/pay/wallet.coax` decides it:
 
 - `metaverse_wallet_buy_amount` passes a MoonPay amount only when it is more than
   the most the SDK may pay to claim the deposit
@@ -90,7 +90,7 @@ each SDK answer for two seconds so a second tap lands while a page is being
 asked for; Release builds compile it out.
 
 Check: `apps/ios/tools/test-bip39.sh` (published BIP-39 vectors);
-`coax test` and `coax mutate pay/wallet.coax` (0 survivors); the iOS UI
+`coax test` and `coax mutate coax-libs/pay/wallet.coax` (0 survivors); the iOS UI
 tests (a phone with no wallet shows that and changes nothing, and
 `WalletUITests` against mainnet with a throwaway wallet: every kind of
 request is made, sends are parsed and quoted, and an empty wallet's send is
@@ -138,9 +138,9 @@ credits once; no rate refuses paid use); `coax test coax/lib/x402/x402.coax`.
 ## Paid capability calls and author payouts settle in Bitcoin sats with exact conservation
 
 Capability call settlement, metering, and author payouts (#14060) are gated by
-three `#authority` Coax policies in `pay/`:
+three `#authority` Coax policies in `coax-libs/pay/`:
 
-- `pay/price-policy.coax` admits only Bitcoin/Lightning/Spark satoshi rails
+- `coax-libs/pay/price-policy.coax` admits only Bitcoin/Lightning/Spark satoshi rails
   (`""`, `"sats"`, `"lightning"`, `"spark"`), refusing service credit, cards,
   and altcoins. A paid capability (`fee_msat > 0`) requires a valid Lightning
   Address, mainnet bare Spark address (`spark1...`), or 66-hex compressed node
@@ -148,14 +148,14 @@ three `#authority` Coax policies in `pay/`:
   replay rejection, and computes exact integer millisatoshi splits where
   `author_msat + dep_msat + platform_msat == price_msat` (zero rounding dust
   lost).
-- `pay/receipt-policy.coax` (`openagents.capability.receipt.v1`) verifies every
+- `coax-libs/pay/receipt-policy.coax` (`openagents.capability.receipt.v1`) verifies every
   signed paid-call receipt against its `pr_<32-hex>` SHA-256 replay-key ID and
   exact split conservation, never serializing request text, response text, or
   payment preimage. Its public deterministic call meter (`rc_meter_run`)
   deduplicates by `payment_hash`, excludes `refunded` / `failed_before_answer`
   calls from revenue and author totals, excludes `is_internal_test` calls from
   `public_calls`, and refuses unsigned or tampered receipts.
-- `pay/payout-policy.coax` (`openagents.capability.payout.v1`) enforces exact
+- `coax-libs/pay/payout-policy.coax` (`openagents.capability.payout.v1`) enforces exact
   conservation (`paid + held == earned`) on every author payout, converts owed
   millisatoshis to whole satoshis without losing remainder dust (`held_after_msat`),
   is idempotent by `payout_id`, holds balances when no payout address is set or
@@ -164,9 +164,9 @@ three `#authority` Coax policies in `pay/`:
   `real_bitcoin_moved = true` without a non-zero settled commitment and
   preimage-verified Lightning settlement.
 
-Check: `coax/bin/coax test pay/price-policy.coax --library`,
-`coax/bin/coax test pay/receipt-policy.coax --library`,
-`coax/bin/coax test pay/payout-policy.coax --library`,
+Check: `coax/bin/coax test coax-libs/pay/price-policy.coax --library`,
+`coax/bin/coax test coax-libs/pay/receipt-policy.coax --library`,
+`coax/bin/coax test coax-libs/pay/payout-policy.coax --library`,
 `coax/bin/coax mutate <each> --library --root-only` (0 surviving mutants on all
 three), and `coax/bin/coax run openagents/examples/capability-economy-e2e.coax`.
 
@@ -178,7 +178,7 @@ non-withdrawable, non-transferable USD-micro promotional discounts stored in
 `inference.promo_credit`, strictly separate from paid Bitcoin/Lightning credit
 in `inference.credit`:
 
-- `pay/referral-policy.coax` (`#authority`, 0 surviving mutants) decides
+- `coax-libs/pay/referral-policy.coax` (`#authority`, 0 surviving mutants) decides
   Crockford base32/vanity validation, GitHub account eligibility (age, public
   non-fork repos / followers / public orgs, one permanent claim per numeric
   GitHub ID, deny-list), referral attribution binding (no self, shared-GitHub,
@@ -198,8 +198,8 @@ in `inference.credit`:
   idempotency. Admin clawbacks zero only remaining `inference.promo_credit`
   and never touch paid `inference.credit`.
 
-Check: `coax/bin/coax test pay/referral-policy.coax --library`,
-`coax/bin/coax mutate pay/referral-policy.coax --library --root-only` (0 survivors),
+Check: `coax/bin/coax test coax-libs/pay/referral-policy.coax --library`,
+`coax/bin/coax mutate coax-libs/pay/referral-policy.coax --library --root-only` (0 survivors),
 `coax/bin/coax test coax/web/api/referral-wire.coax --library`,
 `coax/bin/coax mutate coax/web/api/referral-wire.coax --library --root-only` (0 survivors),
 and `coax/web/api/tests/referral_e2e_test.sh` (ASan/UBSan).

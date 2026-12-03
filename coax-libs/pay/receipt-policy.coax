@@ -7,10 +7,10 @@
 // signatures, mismatched splits, and duplicate payment hashes; marks refunded calls
 // without crediting shares; excludes internal test calls from public usage counts while
 // preserving paid author shares.
-//   coax/bin/coax test pay/receipt-policy.coax --library
-//   coax/bin/coax mutate pay/receipt-policy.coax --library --root-only
+//   coax/bin/coax test coax-libs/pay/receipt-policy.coax --library
+//   coax/bin/coax mutate coax-libs/pay/receipt-policy.coax --library --root-only
 #load "price-policy.coax";
-#load "../coax/lib/json/json.coax";
+#load "../../coax/lib/json/json.coax";
 #authority;
 
 RC_SCHEMA :: "openagents.capability.receipt.v1";

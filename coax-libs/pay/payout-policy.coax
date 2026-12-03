@@ -1,15 +1,15 @@
 // #authority Idempotent Author Lightning/Spark Payout Runner Policy & Conservation Gate (#14060, ch058).
 //
-// Reads metered author shares (`pay/receipt-policy.coax`), enforces exact accounting
+// Reads metered author shares (`coax-libs/pay/receipt-policy.coax`), enforces exact accounting
 // conservation (`paid + held == earned`, zero dust lost to whole-sat conversion),
 // idempotency by `payout_id`, held balances when no address or below minimum threshold,
-// retry backoff on failed attempts, rolling UTC escrow caps (`pay/executor-settlement.coax`),
+// retry backoff on failed attempts, rolling UTC escrow caps (`coax-libs/pay/executor-settlement.coax`),
 // truthful Lightning preimage / Spark settlement proof, and canonical `openagents.capability.payout.v1`
 // signed payout records.
-//   coax/bin/coax test pay/payout-policy.coax --library
-//   coax/bin/coax mutate pay/payout-policy.coax --library --root-only
+//   coax/bin/coax test coax-libs/pay/payout-policy.coax --library
+//   coax/bin/coax mutate coax-libs/pay/payout-policy.coax --library --root-only
 #load "receipt-policy.coax";
-#load "../psionic/lib/peer/executor-settlement.coax";
+#load "../../psionic/lib/peer/executor-settlement.coax";
 #authority;
 
 PO_SCHEMA :: "openagents.capability.payout.v1";

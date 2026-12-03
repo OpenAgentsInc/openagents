@@ -1,8 +1,8 @@
 // Desktop Wallet RPC spend-admission policy & receipt rules (#13901).
 // Every agent or CLI spend request passes through this #authority file before
 // any satoshis can move. No seed, mnemonic, or private key ever enters here.
-//   coax/bin/coax test pay/wallet-rpc.coax
-//   coax/bin/coax mutate pay/wallet-rpc.coax
+//   coax/bin/coax test coax-libs/pay/wallet-rpc.coax
+//   coax/bin/coax mutate coax-libs/pay/wallet-rpc.coax
 #import "Basic";
 #authority;
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "openagents.capability.receipt.v1",
-  "description": "Verifiable paid capability call receipt written in canonical key-sorted RFC 8785 JCS by pay/receipt-policy.coax (#14060). Carries payment_hash and conservation-checked millisatoshi splits, never request text, response text, or payment preimage.",
+  "description": "Verifiable paid capability call receipt written in canonical key-sorted RFC 8785 JCS by coax-libs/pay/receipt-policy.coax (#14060). Carries payment_hash and conservation-checked millisatoshi splits, never request text, response text, or payment preimage.",
   "type": "object",
   "additionalProperties": false,
   "required": [

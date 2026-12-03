@@ -3,7 +3,7 @@
 //
 // Connects a live Nostr relay's signed W4.2 ReplayVerdict (kind 30211) and
 // ExecutionTraceReceipt (kind 30210) events -> #authority two-leg escrow & rolling
-// 24h UTC daily caps (`psionic/lib/peer/pay.coax` + `pay/executor-settlement.coax`) ->
+// 24h UTC daily caps (`psionic/lib/peer/pay.coax` + `coax-libs/pay/executor-settlement.coax`) ->
 // real Breez Spark wallet bridge (`spark-settle-helper.sh` / Desktop Wallet RPC / dry-run) ->
 // append-only W2.1 SettlementReceipt ledger -> #authority reconciled settled feed &
 // NIP-PYLON kind 30201 pool aggregate (`psionic/lib/peer/settled-feed.coax`).

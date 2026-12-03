@@ -1,5 +1,5 @@
 // Referral & Promo Credit HTTP API + promo spend / activation / kickback helpers.
-// Policy decisions: pay/referral-policy.coax (#authority, 0 surviving mutants).
+// Policy decisions: coax-libs/pay/referral-policy.coax (#authority, 0 surviving mutants).
 // Wire serialization/parsing: coax/web/api/referral-wire.coax (0 surviving mutants).
 // Pure parameterized SQL + pg_advisory_xact_lock (ZERO PL/pgSQL functions).
 #include "api.h"

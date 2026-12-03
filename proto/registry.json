@@ -1131,11 +1131,11 @@
       "kind": "profile",
       "owner": "payments",
       "schema": "proto/coax-native/wallet-balance-v1.json",
-      "codec": "pay/wallet-balance-wire.coax",
-      "check": "coax/web/tool.sh pay/wallet-balance-profile.coax",
+      "codec": "coax-libs/pay/wallet-balance-wire.coax",
+      "check": "coax/web/tool.sh coax-libs/pay/wallet-balance-profile.coax",
       "step": "new",
       "tests": [
-        "pay/wallet-balance-profile.coax"
+        "coax-libs/pay/wallet-balance-profile.coax"
       ],
       "note": "Read-only native Spark observation: status 0 loading, 1 available, 2 missing seed, 3 locked, 4 unreadable seed, 5 unavailable. Sats is -1 except for a successful supply-bounded Bitcoin balance. No seed or SDK error text crosses the bridge."
     },
@@ -1144,13 +1144,13 @@
       "kind": "profile",
       "owner": "payments",
       "schema": "proto/coax-native/wallet-rpc-v1.json",
-      "codec": "pay/wallet-rpc.coax",
-      "check": "coax/bin/coax test pay/wallet-rpc.coax",
+      "codec": "coax-libs/pay/wallet-rpc.coax",
+      "check": "coax/bin/coax test coax-libs/pay/wallet-rpc.coax",
       "step": "new",
       "tests": [
-        "pay/wallet-rpc.coax"
+        "coax-libs/pay/wallet-rpc.coax"
       ],
-      "note": "Local loopback wallet RPC policy & receipt contract between OpenAgents Desktop, openagents CLI, and agent workers (#13901). Every spend is gated by pay/wallet-rpc.coax (#authority) and an explicit interactive approval prompt; seeds never cross the wire."
+      "note": "Local loopback wallet RPC policy & receipt contract between OpenAgents Desktop, openagents CLI, and agent workers (#13901). Every spend is gated by coax-libs/pay/wallet-rpc.coax (#authority) and an explicit interactive approval prompt; seeds never cross the wire."
     },
     {
       "id": "api-error-v1alpha1",
@@ -2514,7 +2514,7 @@
       "step": "unaudited",
       "files": [
         "services/api/wallet.c",
-        "pay/wallet-vault-store.coax"
+        "coax-libs/pay/wallet-vault-store.coax"
       ],
       "tests": [
         "coax/tests/nostr/vault_wallet_reference.py",
@@ -3803,12 +3803,12 @@
       "kind": "profile",
       "owner": "payments",
       "schema": "proto/coax-native/capability-receipt-v1.json",
-      "codec": "pay/receipt-policy.coax",
-      "check": "coax/bin/coax test pay/receipt-policy.coax --library",
+      "codec": "coax-libs/pay/receipt-policy.coax",
+      "check": "coax/bin/coax test coax-libs/pay/receipt-policy.coax --library",
       "step": "new",
       "tests": [
-        "pay/receipt-policy.coax",
-        "pay/payout-policy.coax"
+        "coax-libs/pay/receipt-policy.coax",
+        "coax-libs/pay/payout-policy.coax"
       ],
       "note": "Verifiable paid capability call receipt and public deterministic meter input (#14060); canonical key-sorted JCS carrying payment_hash and conservation-checked millisatoshi splits without prompt/response text or preimage."
     },
@@ -3817,11 +3817,11 @@
       "kind": "profile",
       "owner": "payments",
       "schema": "proto/coax-native/capability-payout-v1.json",
-      "codec": "pay/payout-policy.coax",
-      "check": "coax/bin/coax test pay/payout-policy.coax --library",
+      "codec": "coax-libs/pay/payout-policy.coax",
+      "check": "coax/bin/coax test coax-libs/pay/payout-policy.coax --library",
       "step": "new",
       "tests": [
-        "pay/payout-policy.coax"
+        "coax-libs/pay/payout-policy.coax"
       ],
       "note": "Idempotent Bitcoin/Lightning/Spark author payout settlement record (#14060); canonical key-sorted JCS enforcing paid + held == earned conservation and truthful real_bitcoin_moved proof."
     },
@@ -4190,11 +4190,11 @@
       "check": "coax/bin/coax test services/api/referral-wire.coax --library",
       "step": "new",
       "files": [
-        "pay/referral-policy.coax",
+        "coax-libs/pay/referral-policy.coax",
         "services/api/referral.c"
       ],
       "tests": [
-        "pay/referral-policy.coax",
+        "coax-libs/pay/referral-policy.coax",
         "services/api/referral-wire.coax",
         "services/api/tests/referral_e2e_test.sh"
       ],

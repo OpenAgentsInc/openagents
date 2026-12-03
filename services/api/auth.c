@@ -149,7 +149,7 @@ static const auth_rule RULES[] = {
   // ---- device keys (auth-device.c, auth-device-policy.coax, #13216)
   R("GET",  "/api/auth/devices", false, AP_HUMAN, "the device keys that hold your logins"),
   R("POST", "/api/auth/devices/", true, AP_HUMAN, "remove one device (its key is revoked and its logins end); push {service, token} or push/off: security notices to this login's device"),
-  // ---- the wallet's encrypted backup and daily limit (wallet.c, pay/wallet-policy.coax, #13217):
+  // ---- the wallet's encrypted backup and daily limit (wallet.c, coax-libs/pay/wallet-policy.coax, #13217):
   // reading, storing and deleting the backup and raising the limit are L2-fresh here and in the
   // policy; a payment past the limit is L2-fresh in the policy; the cancel link needs no login
   R("GET",  "/api/wallet", false, AP_HUMAN, "the daily limit, what the last 24 hours counted, a waiting raise, the backup's public facts"),
@@ -312,7 +312,7 @@ static const auth_rule RULES[] = {
   R("GET",  "/api/lightning/address/profile", false, AP_HUMAN, "your Nostr profile with this address in it, for your key to sign"),
   R("POST", "/api/lightning/address/profile", false, AP_HUMAN, "your signed profile, checked and passed on to the relays; we never sign it"),
   R("GET",  "/.well-known/nostr.json", false, AP_PUBLIC, "NIP-05: the key on the account that signed its address's profile"),
-  // ---- referrals & promo credit (referral.c, pay/referral-policy.coax)
+  // ---- referrals & promo credit (referral.c, coax-libs/pay/referral-policy.coax)
   R("GET",  "/api/v1/referral/lookup", false, AP_PUBLIC, "public referral code lookup and click recording"),
   R("GET",  "/api/v1/referral", false, AP_ACCOUNT, "your referral link, vanity toggle, grants, milestones and promo credit"),
   R("POST", "/api/v1/referral/redeem", false, AP_ACCOUNT, "bind a referral or campaign code within 7 days of signup"),

@@ -1,7 +1,7 @@
 // Lightning Addresses on the wire, what services/api/lnaddr.c writes itself (Protocol, GitHub
 // #13250): proto/openagents/api/v1alpha1/lnaddr.proto (profile api-routes) names the members.
 // The LNURL bodies (LUD-06/16/21, NIP-05) are coax/lib/lnaddr/lnurl.coax's and
-// pay/lnaddr-policy.coax's, through lnaddr-unit.c; the holder's routes' bodies are here. lnaddr.c
+// coax-libs/pay/lnaddr-policy.coax's, through lnaddr-unit.c; the holder's routes' bodies are here. lnaddr.c
 // calls the #export_c writers below through lnaddr-wire.generated.c and builds no body of its own:
 //   lnw_failed_write          500 on a wallet's route when a body did not fit (LUD-06's error)
 //   lnw_error_lines           a refusal's words as lines: "error WORDS"

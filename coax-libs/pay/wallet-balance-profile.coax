@@ -1,5 +1,5 @@
 #load "wallet-balance-wire.coax";
-#load "../coax/lib/sys/fs.coax";
+#load "../../coax/lib/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
   raw:[256]u8;out:[256]u8;n:=fs_read("proto/coax-native/wallet-balance-v1.json",raw[..]);if n<1 {return 1;}
   if raw[n-1]=='\n' {n-=1;}b:=wb_decode(cast(string)raw[0..<n]);

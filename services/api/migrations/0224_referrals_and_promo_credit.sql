@@ -2,7 +2,7 @@
 --
 -- Promo credit is strictly a non-withdrawable, non-transferable service discount in USD micros
 -- (inference.promo_credit), separate from paid Bitcoin/Lightning credit (inference.credit in msat).
--- All policy decisions live in pay/referral-policy.coax (#authority, 0 surviving mutants);
+-- All policy decisions live in coax-libs/pay/referral-policy.coax (#authority, 0 surviving mutants);
 -- this migration creates pure relational tables and indexes with zero new PL/pgSQL functions.
 
 CREATE SCHEMA IF NOT EXISTS referral;

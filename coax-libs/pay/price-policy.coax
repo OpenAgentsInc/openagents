@@ -4,9 +4,9 @@
 // NIP-X402 upfront Lightning settlement (`coax/lib/x402/settle.coax`) and exact,
 // conservation-preserving integer revenue splits across author, dependency author,
 // and platform (with zero dust lost to rounding).
-//   coax/bin/coax test pay/price-policy.coax --library
-//   coax/bin/coax mutate pay/price-policy.coax --library --root-only
-#load "../coax/lib/x402/settle.coax";
+//   coax/bin/coax test coax-libs/pay/price-policy.coax --library
+//   coax/bin/coax mutate coax-libs/pay/price-policy.coax --library --root-only
+#load "../../coax/lib/x402/settle.coax";
 #authority;
 
 PP_BPS_DENOM :: 10000;

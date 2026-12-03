@@ -6,7 +6,7 @@
 //      or with session_allow=true, WalletPay ALWAYS requires an explicit interactive
 //      approval card (ASK) — and is DENIED in non-interactive PLAN/DONT_ASK modes.
 //      Wallet seeds and private keys NEVER enter the worker; all spends also pass
-//      through Desktop's pay/wallet-rpc.coax (#authority) and Spark RPC approval dialog.
+//      through Desktop's coax-libs/pay/wallet-rpc.coax (#authority) and Spark RPC approval dialog.
 //   2. OpenAgentsCli enforces a closed 8-subcommand allowlist (nostr, pylon, project,
 //      dictate, transcribe, realm, vault, tasks), rejects unsafe argument characters,
 //      classifies read-only vs mutating/signing verbs, and makes vault secret access /

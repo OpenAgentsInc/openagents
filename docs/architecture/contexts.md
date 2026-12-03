@@ -28,7 +28,7 @@ today and the folder it owns as the layout settles (#13270, DDD.6).
 | **Room session and replication** | `metaverse/engine/session/`, `metaverse/engine/net/`, `coax/web/room/` | `coax/web/room/`, `metaverse/engine/net/`, `metaverse/engine/session/` (control, travel, party, region, compat) | Supporting | Engine, Protocol (`proto/`); Everglade rooms additionally depend on Combat rules, Characters, World, Creatures, Items, Identity (seat ticket ACL) | Authoritative simulation hosting, seat admission, checkpoints and travel sagas. |
 | **Realm authoring** | `metaverse/engine/editor/` (adapters in `apps/metaverse-engine-desktop/`, `metaverse/web/worldbuilder*.coax`, `coax/web/api/worldbuilder.c`, `coax/web/api/realms.c`) | Same, plus SQL `verse.realm_*`, `worldbuilder.*` | Supporting | Engine, Protocol (`proto/`), Chat and Coder (the desktop app embeds the chat), `components/` | WorldBuilder edits through `metaverse/engine/editor/edit.coax` (#13226); `metaverse/engine/editor/doc.coax` owns the realm document format (#13249). |
 | **Identity and auth** | `coax/web/api/auth*`, `coax/web/api/account-settings*`, `coax/native/account-*`, `coax/native/messaging-*`, `coax/native/nostr-*`, `coax/native/relay-session-*`, `coax/web/api/nostr-messaging*` and `coax/web/api/agent-wire.coax` (the account's agents and devices on the wire) | `coax/web/api/auth*.c`, `coax/web/api/auth-*-policy.coax`, SQL `auth.*` and legacy `signin.*`, `docs/auth/` | Generic (built in-house) | `coax/lib/` (crypto, web), Nostr (NIP-42/key auth) | Accounts, authenticators and sessions (`0142_auth_accounts.sql`), built in-house with no phone or third-party identity provider. |
-| **Payments and wallet** | `pay/` (DDD.9, #13320) | `pay/` (the money rules, below), adapters `coax/web/api/wallet.c`, `lnaddr*.c`, `makers.c` and the iOS wallet, SQL `pay.*`, `makers.*`, `auth.wallet_*`, `auth.credit_spends`, the NIP-KEYS treasury files (`coax/lib/nostr/nipkeys*.coax`, `nostr/tools/treasury.coax` and chapter 104's example: they sign and spend Bitcoin, #13369), libraries `coax/lib/bitcoin/`, `coax/lib/lightning/`, `coax/lib/lnaddr/` | Supporting | `coax/lib/bitcoin/`, `coax/lib/lightning/`, `coax/lib/lnaddr/`, Nostr, Identity | Bitcoin-only rails ([`docs/lightning/`](../lightning/README.md)); money policy files are `#authority`. |
+| **Payments and wallet** | `coax-libs/pay/` (DDD.9, #13320) | `coax-libs/pay/` (the money rules, below), adapters `services/api/wallet.c`, `lnaddr*.c`, `makers.c` and the iOS wallet, SQL `pay.*`, `makers.*`, `auth.wallet_*`, `auth.credit_spends`, the NIP-KEYS treasury files (`coax/lib/nostr/nipkeys*.coax`, `nostr/tools/treasury.coax` and chapter 104's example: they sign and spend Bitcoin, #13369), libraries `coax/lib/bitcoin/`, `coax/lib/lightning/`, `coax/lib/lnaddr/` | Supporting | `coax/lib/bitcoin/`, `coax/lib/lightning/`, `coax/lib/lnaddr/`, Nostr, Identity | Bitcoin-only rails ([`docs/lightning/`](../lightning/README.md)); money policy files are `#authority`. |
 | **Coder and agents** | `coder/`, `apps/coder-desktop/` (Coder Desktop), `coax/lib/agent/`, `coax/lib/boat/` and `coax/web/boat.coax` (the boat SDK and its tool for dev boxes, #13474), `coax/lib/microcoder/`, `coax/lib/gateway/`, `coax/lib/repo/` and `coax/web/repo/` (indexed repos, #13326), `coax/web/agent/` (the hosted runner) | Same, plus `apps/everglade-desktop/` (Golemancy view) | Core | `coax/lib/gateway/`, Psionic (via ACL), Nostr, Protocol (`proto/`), `coax/lib/` | Coding agent harness, session logs (`openagents.session.v1`), Router and Workers (`books/coder/`). |
 | **Chat** | `components/zeron/`, `metaverse/web/chat.coax`, `coax/web/api/chat.c`, `coax/web/api/chat-history*`, `coax/web/api/account-chat*`, `coax/web/api/gamebuilder-agent*`, `coax/web/api/environment*`, `coax/web/api/router*`, `coax/web/api/task-access-policy.coax` | Same, plus SQL `chat.*` | Supporting | Coder, Identity, Protocol (`proto/`), `components/` | Web and desktop chat surfaces over agent and user threads; account admission and transport adapters for Coder-owned native tasks. |
 | **Projects** | `coax/lib/project/api-wire.coax`, `coax/web/api/projects*`, `private.c`, `drops.c`, `coax/web/project/` | Same, plus SQL `projects.*`, `drops.*` | Supporting | Identity, Chat (existing saved transcripts through the API adapter), Payments, Nostr and Psionic (the landing page reads their published events), `coax/lib/` | Account-owned private Projects, instructions, knowledge and personal chat bindings; legacy member pages and drops retain their identities. |
@@ -124,7 +124,7 @@ DDD relationship kinds used here:
 | **Identity and auth -> Room session** | Seat ticket proves seat identity, while the client hello still supplies class and level | **Anticorruption layer (ACL)** | The signed seat ticket (#13248, #13259) carries identity plus the character context's class and level; the room never trusts the hello for rules facts. |
 | **Engine (the Metaverse Engine) -> World, Room and apps** | Shared code, but with 57 `engine-up` upward loads in `metaverse/engine/layer-allowlist.txt` into `metaverse/web/` and `metaverse/` | **Shared kernel** (strictly downward) | `coax/web/tool.sh layer-check` (#13264) blocks new upward loads; #13270 removes the remaining allowlisted ones. |
 | **Realm authoring -> World and zones** | Versioned realm document read by `metaverse/engine/editor/doc.coax` and written through `metaverse/engine/editor/edit.coax` (`realms.c` still holds separate SQL rules) | **Published language** | The versioned realm document (#13249) is the contract between authoring tools and world loaders. |
-| **Payments and wallet -> Nostr and callers** | Wallet logic in `pay/wallet.coax`, maker pay in `pay/makerpay-policy.coax`, LNURL in `coax/lib/lnaddr/` | **Open host service + published language** | One payments context folder, `pay/` (DDD.9, #13320), exposing an `#authority` policy API internally and LNURL / Nostr zaps externally. |
+| **Payments and wallet -> Nostr and callers** | Wallet logic in `coax-libs/pay/wallet.coax`, maker pay in `coax-libs/pay/makerpay-policy.coax`, LNURL in `coax/lib/lnaddr/` | **Open host service + published language** | One payments context folder, `coax-libs/pay/` (DDD.9, #13320), exposing an `#authority` policy API internally and LNURL / Nostr zaps externally. |
 | **Coder <- Psionic and third-party agents** | `proto/registry.json` holds 12 `external` rows (Claude Code, Codex, Cursor, ACP, MCP, LNURL, Nostr NIPs) alongside `coax/lib/gateway/` and `psionic.*` | **Anticorruption layer (ACL)** (keep and name) | Each `external` row's codec folder is the sole parser for that third-party format and outputs our own record types. |
 | **Coder -> Chat** | `metaverse/web/chat.coax` and `components/zeron/` render Coder threads and turns directly | **Conformist** | Same product family; Chat conforms to Coder's thread and turn model rather than translating it. |
 | **Coder -> Golemancy (`apps/everglade-desktop/`)** | `coder/golemancy/golems.coax` reads Coder session transcripts and presents agents as golems | **Anticorruption layer (ACL)** | Game terminology ("golem") over agent session records (`openagents.session.v1`) is an explicit view/translation layer. |
@@ -248,16 +248,16 @@ Every file that decides money, and where it lives:
 
 | Rule | File |
 | --- | --- |
-| The Spark wallet's payment rules (send, receive, buy) | `pay/wallet.coax` |
-| The wallet's backup card and daily limit, in the app | `pay/wallet-backup.coax`, `pay/wallet-vault.coax` |
-| The wallet's daily limit, backup and service credit, on the server | `pay/wallet-policy.coax`, `pay/wallet-vault-store.coax` |
-| Lightning Addresses | `pay/lnaddr-policy.coax` |
-| Tips and upgrades paid to a maker's own address | `pay/makerpay-policy.coax` |
-| Speech metering: free tier and prices | `pay/voice-meter.coax` |
+| The Spark wallet's payment rules (send, receive, buy) | `coax-libs/pay/wallet.coax` |
+| The wallet's backup card and daily limit, in the app | `coax-libs/pay/wallet-backup.coax`, `coax-libs/pay/wallet-vault.coax` |
+| The wallet's daily limit, backup and service credit, on the server | `coax-libs/pay/wallet-policy.coax`, `coax-libs/pay/wallet-vault-store.coax` |
+| Lightning Addresses | `coax-libs/pay/lnaddr-policy.coax` |
+| Tips and upgrades paid to a maker's own address | `coax-libs/pay/makerpay-policy.coax` |
+| Speech metering: free tier and prices | `coax-libs/pay/voice-meter.coax` |
 
 They stay elsewhere, on purpose:
 
-- Adapters stay with their host: `coax/web/api/wallet.c`, `lnaddr.c`, `makers.c`
+- Adapters stay with their host: `services/api/wallet.c`, `lnaddr.c`, `makers.c`
   and `inference.c` gather facts and answer HTTP; the iOS wallet and the web
   settings page draw and call.
 - Libraries stay in `coax/lib/`: `bitcoin/`, `lightning/` and `lnaddr/` (already
@@ -268,8 +268,7 @@ They stay elsewhere, on purpose:
   card (`coax/lib/gateway/rates.coax`, Coder) and the inference debit
   (`inference.finish` in SQL, Psionic and inference).
 
-Why root `pay/` and not `coax/lib/pay/`: these are product rules, not Coax
-libraries. Root folders already hold the other contexts' rules (`rules/`,
-`nostr/`, `psionic/`), and `coax/` is the toolchain's context, so a rule under
-`coax/lib/` would sit inside another context's folder. `layer-check`'s tests rule
-covers `pay/` as it covers `coax/web/api/`.
+Why `coax-libs/pay/` and not `coax/lib/pay/`: these are product rules, not
+generic Coax stdlib libraries, so they live in `coax-libs/` outside the `coax/`
+toolchain submodule. `layer-check`'s tests rule covers `coax-libs/pay/` as it
+covers `services/api/`.

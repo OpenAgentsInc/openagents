@@ -101,9 +101,9 @@ for m in nostr-messaging projects-wire cloud-tools-wire auth-identity-policy aut
   src="$m"; [[ "$m" != account-chat-wire ]] || src=account-chat-service
   "$work/source/coax/bin/coax" c "$here/$src.coax" --run-steps 250000000 --library --header "$stage/gen/$m.generated.h" > "$stage/gen/$m.generated.c"
 done
-# The money rules are the Payments context's (pay/, #13320): SOURCE:GENERATED.
+# The money rules are the Payments context's (coax-libs/pay/, #13320): SOURCE:GENERATED.
 for m in lnaddr-policy:lnaddr-policy wallet-policy:wallet-policy wallet-vault-store:wallet-vault referral-policy:referral-policy; do
-  "$work/source/coax/bin/coax" c "$work/source/pay/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
+  "$work/source/coax/bin/coax" c "$work/source/coax-libs/pay/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
 done
 # A world's own rules are its realm's Coax, the code its page runs (metaverse/worlds/splice-bots/, #13412), and the WorkOS Coax SDK (coax/lib/workos/, #14100): SOURCE:GENERATED from the root.
 for m in metaverse/worlds/splice-bots/world-api:splice-world metaverse/worlds/edit/world-policy:world-policy metaverse/engine/script/api/script-store:script-store metaverse/room/service-policy:service-policy coax-libs/workos/adapters/c_unit:workos-sdk; do

@@ -10,8 +10,8 @@ Breez Spark** under `#authority` Coax policy.
 
 OpenAgents keeps a clean architectural seam between **policy** and **wallet
 effects**:
-- **Money policy lives in `#authority` Coax** (`pay/wallet.coax`,
-  `pay/wallet-rpc.coax`, [`psionic/lib/peer/executor-settlement.coax`](../../psionic/lib/peer/executor-settlement.coax)):
+- **Money policy lives in `#authority` Coax** (`coax-libs/pay/wallet.coax`,
+  `coax-libs/pay/wallet-rpc.coax`, [`psionic/lib/peer/executor-settlement.coax`](../../psionic/lib/peer/executor-settlement.coax)):
   pure integer satoshi bounds, verdict gating, idempotency, rolling 24-hour UTC
   caps, default-OFF owner arming (`NEEDS_OWNER.md`), and truthful receipt
   invariants—zero keys, zero sockets, zero surviving mutants.

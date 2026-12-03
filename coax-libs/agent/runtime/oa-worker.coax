@@ -7316,7 +7316,7 @@ fww_tool_coax_intel :: (cwd: string, name: string, args_json: string, out_res: [
 
 // Talk to OpenAgents Desktop's local Spark wallet loopback RPC (Window+WalletRPC.swift).
 // Seeds and private keys NEVER enter the worker; WalletPay is bypass-immune in #authority members.coax
-// and double-gated by Desktop's pay/wallet-rpc.coax + interactive approval dialog.
+// and double-gated by Desktop's coax-libs/pay/wallet-rpc.coax + interactive approval dialog.
 fww_tool_wallet :: (name: string, args_json: string, out_res: [] u8, is_err: [] bool, wire_out: [] u8) -> int {
   is_err[0] = false;
   cpath_b: [FS_PATH_MAX] u8;

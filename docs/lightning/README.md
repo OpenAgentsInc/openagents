@@ -1,7 +1,7 @@
 # Lightning
 
 *The earlier iOS wallet sent and received through `Wallet/SparkHost.swift`
-and `pay/wallet.coax`. The Coax Native replacement's build 1069 restores
+and `coax-libs/pay/wallet.coax`. The Coax Native replacement's build 1069 restores
 only **More → Bitcoin balance**, with the same saved mainnet wallet. Its
 read-only adapter uses the pinned Swift SDK and leaves the payment screens
 excluded. See [the iOS guide](../../apps/ios/README.md).*

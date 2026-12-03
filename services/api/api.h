@@ -118,7 +118,7 @@ bool metaverse_packs_route(const request *q); // verse_packs.c: private human pa
 bool realms_route(const request *q);      // realms.c: build your own realm
 bool makers_route(const request *q);      // makers.c: a realm's maker and their claim
 bool upgrades_route(const request *q);    // makers.c: listed fairy upgrades, paid straight to their maker
-void makers_init(void);                   // checks makers.c's numbers against pay/makerpay-policy.coax
+void makers_init(void);                   // checks makers.c's numbers against coax-libs/pay/makerpay-policy.coax
 void makers_print_limits(FILE *out);      // api --limits: the tips and upgrades section of /docs/limits
 long mesh_post_json(const char *url, const char *body, size_t n, const char *header, long timeout_ms, char **data, size_t *count);   // mesh.c: one JSON POST; 0: no response
 bool router_route(const request *q);       // router.c: which computer and agent take a task (docs/router/README.md)
