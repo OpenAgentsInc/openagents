@@ -20,16 +20,13 @@ What every agent working in this repository needs to know. Read [INVARIANTS.md](
   - **Long sessions:** Persist baseline/delta metrics in a scratch ledger (`*_log.md`/`.json`) so context compactions lose zero state; after ~4–6 compactions or a shipped milestone, write a concise handoff and recommend a fresh chat.
 - **No third-party branding leaks.** Never display third-party/retired product names or logos (e.g., `Zeron`, Anthropic logo/API key next to Inkling) in OpenAgents UI or docs.
 
-## Git & Green-Main Pipeline
+## Git & Pre-Push Hooks
 
 - Work on `main` (unless the user explicitly asks for a PR / side branch). Commit only the files you changed, rebase onto `origin/main` before verifying and pushing, merge concurrent edits cleanly (version numbers, error codes, grammar), and remove temporary worktrees/branches.
 - Outside contributors work from a fork and open a PR ([CONTRIBUTING.md](CONTRIBUTING.md)); their local gate is `scripts/check.sh`.
 - **Hooks (`vendor/coax/coax/remote/hooks/`):** Enabled once per clone via `git config core.hooksPath vendor/coax/coax/remote/hooks` (inherited by worktrees).
   - `prepare-commit-msg` auto-appends `Agent: <id>` when `OA_AGENT_ID` / harness env is set; `commit-msg` rejects missing `Agent:` immediately at commit time (`OA_PREPUSH_HUMAN=1` for humans).
-  - `pre-push` (~10–20s, max 2m) refuses: stale-snapshot clobbers undoing another agent's work from the last 24h (excused when your commit message names the file/folder/commit), missing `Agent:` trailer, critical-file wipes/truncations (`AGENTS.md`, `INVARIANTS.md`, `contexts.txt` unless `Allow-Truncate: PATH: why`), and failing `tools-check`, `everglade-parity`, `wire-check`, `layer-check`, `state-keep`, `agent-reference --check`, `drive-hit-check`, `wgsl-module --site --check`, `changelog-page --check`, `coax check` on roots above changed `.coax` files, or touched suites (`coax test` + `coax mutate --changed` on `#authority` suites). Emergency only: `OA_PREPUSH_BYPASS="why" git push ...` (logged). Never `--no-verify`. Details: [docs/metaverse/green-main-pipeline.md](docs/metaverse/green-main-pipeline.md).
-- `coax/remote/after.sh state` shows `main`, `main-green`, recent runs, and the red list. When `main-green` is behind and you need a passing base, branch from `origin/main-green`.
-- Allowlist counts (`coax/remote/counts.sh show`: `parity-known`, `parity-gaps`, `wire-allowlist`, `tools-port.txt`, `layer-check`, `sql-rules-routes`) only fall. Raising one requires `Rebaseline: NAME: why`.
-- Check the red list before investigating a `main` failure. If it names your commit, fixing it takes priority over new work (unfixed culprits are reverted after 30 minutes).
+  - `pre-push` (~10–20s, max 2m) refuses: stale-snapshot clobbers undoing another agent's work from the last 24h (excused when your commit message names the file/folder/commit), missing `Agent:` trailer, critical-file wipes/truncations (`AGENTS.md`, `INVARIANTS.md`, `contexts.txt` unless `Allow-Truncate: PATH: why`), and failing `tools-check`, `wire-check`, `layer-check`, `state-keep`, `coax check` on roots above changed `.coax` files, or touched suites (`coax test` + `coax mutate --changed` on `#authority` suites). Emergency only: `OA_PREPUSH_BYPASS="why" git push ...` (logged). Never `--no-verify`.
 - Owner actions (taps, keys, payments, sign-offs) go in `NEEDS_OWNER.md`, not only in chat.
 
 ## Repository Map
@@ -59,11 +56,10 @@ The repository was reset in the Nuke (`0b401561a0`, 2026-10-27); never restore o
 
 ## Build, Test & Iteration Speed
 
-- **Start here for Coax:** [coax/start-here.md](coax/start-here.md). Run `./coax/bin/coax vocab NAME` or `./coax/bin/coax explain CODE` before guessing on compiler errors. Always invoke `./coax/bin/coax` (not bare `coax`).
-- **Getting the compiler fast:** `coax/build.sh` installs the published build from `~/.cache/coax-release` / release bucket / GitHub mirror in seconds (or APFS-clone `cp -c -R /Users/christopherdavid/work/openagents/coax/bin <wt>/coax/bin`). If missing, run `COAX_MUTATION=0 coax/build.sh` in background; in shallow clones run `git fetch --depth=2000 origin main` first ([coax/RELEASE.md](coax/RELEASE.md)).
-- **Heavy commands & remote build hosts:** Route heavy builds/suites through `coax/remote/remote.sh run --` (runs locally when Mac is idle, offloads automatically under load; `OA_REMOTE=1` forces host, `--local` forces Mac; [docs/metaverse/remote-builds.md](docs/metaverse/remote-builds.md)). The API suite (`services/api/test.sh`) always runs with `OA_REMOTE=1`. For web pages in a fresh worktree, fetch built pages with `coax/remote/pages.sh origin/main` (~10s) and rebuild only touched modules with `wasm.sh`.
-- **Fast targeted iteration:** Test only the units you touched (`./coax/bin/coax test FILE --only SUBSTR`, `psionic/check.sh --only UNIT`, `psionic/tests/check_elephant_slices.sh DIR`, `coax/tests/run.sh --part I/8`, `coax mutate FILE --changed`). Never rerun whole-model CPU weights as a routine check. Full command list: [docs/REPO-MAP.md](docs/REPO-MAP.md).
-- **Several small issues at once:** Code all fixes first, rebase onto `origin/main` before verifying (not after), fetch `pages.sh origin/main` before building modules, group suites via `coax/remote/check.sh only PATH`, rerun only failures, and commit one commit per issue.
+- **Start here for Coax:** [vendor/coax/coax/start-here.md](vendor/coax/coax/start-here.md). Run `./vendor/coax/coax/bin/coax vocab NAME` or `./vendor/coax/coax/bin/coax explain CODE` before guessing on compiler errors. Always invoke `./vendor/coax/coax/bin/coax` (not bare `coax`).
+- **Getting the compiler fast:** `vendor/coax/coax/build.sh` installs the published build from `~/.cache/coax-release` / release bucket / GitHub mirror in seconds. If missing, run `COAX_MUTATION=0 vendor/coax/coax/build.sh` in background.
+- **Fast targeted iteration:** Test only the units you touched (`./vendor/coax/coax/bin/coax test FILE --only SUBSTR`, `vendor/coax/coax/web/tool.sh suites --only PATH`, `vendor/coax/coax/bin/coax mutate FILE --changed`). Never rerun whole-model CPU weights as a routine check. Full command list: [docs/REPO-MAP.md](docs/REPO-MAP.md).
+- **Several small issues at once:** Code all fixes first, rebase onto `origin/main` before verifying (not after), rerun only failures, and commit one commit per issue.
 - **Check duration & progress:**
   - **One command takes at most 15 minutes.** Split longer checks into slices/shards (`coax mutate --shard`) or run faster units; never sit waiting indefinitely.
   - **Never repeat a passing result.** Don't rerun unchanged passing suites to "confirm" — cite the earlier result and commit.

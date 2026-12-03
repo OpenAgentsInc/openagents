@@ -197,11 +197,6 @@ small model or sign and verify a Nostr event), see
     [`/projects/verse`](https://openagents.com/projects/verse/index.md) tracks the
     Metaverse Engine and realms.
   - Each page has an `index.md` beside it for agents.
-  - Releases go through `coax/web/release.sh`: a clean build of
-    `origin/main-green` (the newest commit that passed the full check) goes
-    to staging, is smoked and walked, promoted to production and checked
-    again (briefly by default, the full walk with `--thorough`),
-    with automatic rollback.
 - **The iOS app** ([`apps/ios/`](apps/ios/README.md))
   is a native SwiftUI client backed by the shared Coax C core
   ([`apps/shared/antigravity/`](apps/shared/antigravity/)), pairing directly
