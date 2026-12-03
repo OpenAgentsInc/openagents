@@ -594,10 +594,10 @@ pages_of() {   # head: its pages into the shared store, once, in the background 
   ( "$here/pages.sh" build "$1" > "$results/$1/pages.log" 2>&1 && pl_say "after: ${1:0:10}'s pages are in the shared store" ) 8>&- 7>&- &
 }
 
-# The room's nightly fuzz (#13283, coax/web/room/fuzz/fuzz.sh long): at most every OA_AFTER_FUZZ_GAP
+# The room's nightly fuzz (#13283, metaverse/room/fuzz/fuzz.sh long): at most every OA_AFTER_FUZZ_GAP
 # seconds, on a head that went green, for OA_AFTER_FUZZ_HOURS on one host slot, in the background. A
 # crash, hang, leak or broken property files an issue with the log; the inputs it found come back in
-# RESULTS/HEAD/fuzz (each crash under coax/web/room/build/fuzz/artifacts there).
+# RESULTS/HEAD/fuzz (each crash under metaverse/room/build/fuzz/artifacts there).
 fuzz_of() {   # head
   [[ "${OA_AFTER_FUZZ:-0}" != 0 && -z "${OA_AFTER_CHECK:-}" ]] || return 0
   due last-fuzz "$fuzz_gap" || return 0
@@ -608,7 +608,7 @@ fuzz_of() {   # head
     OA_REMOTE_TIMEOUT=$(( fuzz_hours * 3600 + 1800 )) "$here/remote.sh" run --commit "$head" --out "$dir" --no-fallback -- coax/remote/check.sh fuzz "$fuzz_hours" > "$dir/out" 2>&1
     s=$?
     if (( s == 1 )); then
-      gh issue create --repo "$pl_repo" --title "Nightly fuzz: the room's fuzzers failed at ${head:0:10}" --body "\`coax/web/room/fuzz/fuzz.sh long $fuzz_hours\` on \`$head\` stopped on an input (#13283). Make it \`coax/web/room/fuzz/corpus/NAME/regress-WHAT\`, fix it, and add the case to wire-fuzz.coax when it is the room's. The inputs: \`$dir/\` on the coordinator's Mac.
+      gh issue create --repo "$pl_repo" --title "Nightly fuzz: the room's fuzzers failed at ${head:0:10}" --body "\`metaverse/room/fuzz/fuzz.sh long $fuzz_hours\` on \`$head\` stopped on an input (#13283). Make it \`metaverse/room/fuzz/corpus/NAME/regress-WHAT\`, fix it, and add the case to wire-fuzz.coax when it is the room's. The inputs: \`$dir/\` on the coordinator's Mac.
 
 \`\`\`
 $(tail -n 40 "$dir/out" 2> /dev/null | cut -c1-300)

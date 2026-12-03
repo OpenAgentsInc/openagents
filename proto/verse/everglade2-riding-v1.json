@@ -1,6 +1,6 @@
 {
   "identity": "everglade2-riding-v1",
-  "check": "coax/web/tool.sh coax/web/room/riding-profile.coax proto/verse/everglade2-riding-v1.json",
+  "check": "coax/web/tool.sh metaverse/room/riding-profile.coax proto/verse/everglade2-riding-v1.json",
   "base_session": "everglade-session-v7",
   "spec": "docs/protocol/everglade-riding-v1.md",
   "scope": "Everglade II only, in wire 7: a mount is a row of the session, an ask an E (use) kind, the answer an e entry of D told to the asker alone",

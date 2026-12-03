@@ -15,7 +15,7 @@
 > a place built round a middle as four typed features: `enclosure`,
 > `centre`, `layout` and `path`. Each takes its kind in a field of its own,
 > because the model API refuses one enum of more than about 90 values. A
-> layout eval (`coax/web/realm-layout-eval.coax`) scores what is laid out
+> layout eval (`metaverse/tools/realm-layout-eval.coax`) scores what is laid out
 > against 14 held-out prompts: 49% before, 95% after.
 
 You type or say what you want, such as "a flock of birds follows me", and

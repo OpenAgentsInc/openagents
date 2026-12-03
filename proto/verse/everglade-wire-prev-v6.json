@@ -1,6 +1,6 @@
 {
   "identity": "everglade-wire-prev-v6",
-  "check": "coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json",
+  "check": "coax/web/tool.sh metaverse/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json",
   "serves": 6,
   "under": 7,
   "base_session": "everglade-session-v7",

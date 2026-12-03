@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** The API signs a seat ticket and oa-room
 > checks it at join, so a page cannot claim another player's id
-> ([room-ticket.coax](../../coax/web/room/room-ticket.coax), #12712). The
+> ([room-ticket.coax](../../metaverse/room/room-ticket.coax), #12712). The
 > ticket names the room and the shard, and a shard seats only its own
 > tickets (#12717). The hello carries the wire version, and a room refuses
 > any other with `r 0 version` (chapter 98, #12788, commit 67b4f62448). A
@@ -41,7 +41,7 @@ join does the ones that belong to the room:
    `rl_join`).
 5. **Seat.** The seat takes the ticket's id, name and account bit.
 
-<!-- source: coax/web/room/room-ticket.coax seat-ticket -->
+<!-- source: metaverse/room/room-ticket.coax seat-ticket -->
 ```jai
 Ticket :: struct {
   ok: bool;
@@ -72,7 +72,7 @@ class. When a ticket exists, its name and account bit replace the hello's
 The ticket tests sign, check, expire and forge tickets:
 
 ```shell
-coax/bin/coax test --library coax/web/room/room.coax --only "ticket:" --steps 4000000000
+coax/bin/coax test --library metaverse/room/room.coax --only "ticket:" --steps 4000000000
 ```
 
 ```text

@@ -1,6 +1,6 @@
 {
   "identity": "everglade-healers-kit-v1",
-  "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-healers-kit-v1.json",
+  "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-healers-kit-v1.json",
   "base_session": "everglade-session-v7",
   "scope": "Everglade II only",
   "request": "U1 SEQ",

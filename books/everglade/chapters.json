@@ -41,7 +41,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/client/client.coax",
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -179,7 +179,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/client/client.coax",
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -225,7 +225,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/everglade2-cull-check.coax"
+        "metaverse/tools/everglade2-cull-check.coax"
       ]
     },
     {
@@ -266,8 +266,8 @@
       "source": [
         "metaverse/everglade/client/net.coax",
         "metaverse/everglade/client/net-core.coax",
-        "coax/web/room/room-everglade.coax",
-        "coax/web/room/net-proxy.coax"
+        "metaverse/room/room-everglade.coax",
+        "metaverse/room/net-proxy.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -288,14 +288,14 @@
         "aethyr:98"
       ],
       "source": [
-        "coax/web/room/room-checkpoint.coax",
-        "coax/web/room/e2-restart-check.coax"
+        "metaverse/room/room-checkpoint.coax",
+        "metaverse/room/e2-restart-check.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -319,7 +319,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -389,7 +389,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -412,7 +412,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -436,7 +436,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax",
+        "metaverse/room/room-everglade.coax",
         "metaverse/everglade/client/client.coax"
       ]
     },
@@ -462,7 +462,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax",
+        "metaverse/room/room-everglade.coax",
         "metaverse/everglade/client/client.coax"
       ]
     },
@@ -487,7 +487,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax",
+        "metaverse/room/room-everglade.coax",
         "metaverse/everglade/zone.coax"
       ]
     },
@@ -510,7 +510,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -559,7 +559,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/client/client.coax",
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -585,7 +585,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/client/client.coax",
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -667,7 +667,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/client/bag.coax",
-        "coax/web/room/room-items.coax",
+        "metaverse/room/room-items.coax",
         "coax/web/api/character-policy.coax"
       ]
     },
@@ -684,9 +684,9 @@
       "source": [
         "metaverse/engine/session/control.coax",
         "metaverse/engine/session/travel.coax",
-        "coax/web/room/room-directory.coax",
-        "coax/web/room/room-travel.coax",
-        "coax/web/room/room-fleet.coax",
+        "metaverse/room/room-directory.coax",
+        "metaverse/room/room-travel.coax",
+        "metaverse/room/room-fleet.coax",
         "metaverse/everglade/examples/many-rooms-travel.coax",
         "metaverse/everglade/examples/many-rooms-travel.out"
       ],
@@ -694,8 +694,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room-travel.coax",
-        "coax/web/room/room-directory.coax"
+        "metaverse/room/room-travel.coax",
+        "metaverse/room/room-directory.coax"
       ]
     },
     {
@@ -740,9 +740,9 @@
         30
       ],
       "source": [
-        "coax/web/release-set-policy.coax",
-        "coax/web/release-set.coax",
-        "coax/web/room/mmo-fault-policy.coax",
+        "metaverse/room/release-set-policy.coax",
+        "metaverse/room/release-set.coax",
+        "metaverse/room/mmo-fault-policy.coax",
         "metaverse/everglade/examples/release-set-gates.coax",
         "metaverse/everglade/examples/release-set-gates.out"
       ],
@@ -750,8 +750,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/release-set.coax",
-        "coax/web/room/mmo-fault.coax"
+        "metaverse/room/release-set.coax",
+        "metaverse/room/mmo-fault.coax"
       ]
     },
     {
@@ -764,11 +764,11 @@
         31
       ],
       "source": [
-        "coax/web/api/service-policy.coax",
+        "metaverse/room/service-policy.coax",
         "metaverse/engine/session/moderation.coax",
-        "coax/web/room/soak-policy.coax",
-        "coax/web/room/room-crash.coax",
-        "coax/web/room/room-observe.coax",
+        "metaverse/room/soak-policy.coax",
+        "metaverse/room/room-crash.coax",
+        "metaverse/room/room-observe.coax",
         "metaverse/everglade/examples/live-world-ops.coax",
         "metaverse/everglade/examples/live-world-ops.out"
       ],
@@ -777,8 +777,8 @@
       ],
       "adopted_by": [
         "coax/web/api/service.c",
-        "coax/web/room/room-mod.coax",
-        "coax/web/room/soak.coax"
+        "metaverse/room/room-mod.coax",
+        "metaverse/room/soak.coax"
       ]
     },
     {

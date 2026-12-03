@@ -4,8 +4,8 @@
 > offline and in a local room, side by side, and compares what the two pages
 > draw frame by frame, on local, 100 ms and 250 ms networks with 30 ms of
 > jitter and 2% loss, with bots in the room
-> ([coax/web/everglade-drift.coax](../../coax/web/everglade-drift.coax),
-> #12778). `coax/web/room/deploy.sh` runs it before every deploy, and a
+> ([metaverse/tools/everglade-drift.coax](../../metaverse/tools/everglade-drift.coax),
+> #12778). `metaverse/room/deploy.sh` runs it before every deploy, and a
 > failure stops the deploy. A local room's fixed dice
 > and bots walking clear of your abilities removed three causes of drift
 > (commit f54bb0f001). The 2026-11-05 handoff records later complete
@@ -63,7 +63,7 @@ frame of the other within a window (250 ms plus the round trip) has the same
 value within the probe's tolerance. A probe drifts when frames fail in a
 row:
 
-<!-- source: coax/web/everglade-drift.coax drift-bounds -->
+<!-- source: metaverse/tools/everglade-drift.coax drift-bounds -->
 ```jai
 DR_RUN :: 6;              // frames failing in a row that make a drift
 DR_YAW_JUMP :: 300;       // mrad the camera may turn in one frame
@@ -81,7 +81,7 @@ most 15% more of their frames than offline.
 ## Run it
 
 ```shell
-coax/web/room/build.sh
+metaverse/room/build.sh
 metaverse/web/build.sh
 coax/web/tool.sh everglade-drift --no-raid
 ```
@@ -120,7 +120,7 @@ Idle bots holding sockets measure nothing useful (research doc, section 15).
 ## Acceptance checks
 
 - `coax/web/tool.sh everglade-drift` exits 0 at local, 100 ms and 250 ms, and
-  a failure stops `coax/web/room/deploy.sh` (no switch skips it).
+  a failure stops `metaverse/room/deploy.sh` (no switch skips it).
 - A raid with 16 bots and 60 raiders holds tick p95 under its bound
   (chapter 99).
 

@@ -70,7 +70,7 @@ frames (`e2_heard_old_rest`) are explicitly refused (`eg_refuse(..., "rest")`).
 ## The checks
 
 ```shell
-coax/bin/coax test coax/web/room/room.coax --only "e2 rest" --steps 4000000000
+coax/bin/coax test metaverse/room/room.coax --only "e2 rest" --steps 4000000000
 coax/bin/coax test --library metaverse/rules/srd/timing-checks.coax
 ```
 

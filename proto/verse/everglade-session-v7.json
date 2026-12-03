@@ -111,7 +111,7 @@
     "ticket.owner": "the character's owner generation the API issued with the seat ticket: the room's saves carry it, and the API refuses an older one"
   },
   "ticket": {
-    "format": "v3.PID.ACCT.NAME64.ROOM.SHARD.EXPIRES.HP[xXP][wWANTED][gOWNER].MAC (coax/web/room/room-ticket.coax); MAC the hex HMAC-SHA256 of the rest under the room's ticket key",
+    "format": "v3.PID.ACCT.NAME64.ROOM.SHARD.EXPIRES.HP[xXP][wWANTED][gOWNER].MAC (metaverse/room/room-ticket.coax); MAC the hex HMAC-SHA256 of the rest under the room's ticket key",
     "key": "profile-check-key-not-a-secret-0123456789",
     "room": "everglade-2",
     "now": 1762190000000,
@@ -132,7 +132,7 @@
     "rebuild": ["breaking"],
     "travel": ["full", "room", "ticket", "busy"]
   },
-  "admission": "eg_admit (coax/web/room/room-everglade.coax): a hello whose version is below min or above version, or a P whose pins differ, is refused with r 0 version",
+  "admission": "eg_admit (metaverse/room/room-everglade.coax): a hello whose version is below min or above version, or a P whose pins differ, is refused with r 0 version",
   "unsupported": [
     "H 1, the wire before version 3: refused like any other version below min",
     "the realm.v1 chamber messages of docs/metaverse/openagents-verse-protocol.md (ActorAppear, ActorUpdate, SpatialDelta, transfer): not spoken by Everglade rooms",

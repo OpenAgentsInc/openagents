@@ -20,7 +20,7 @@ named. Paths are relative to the repository root.
 
 | Capability (section 17) | Where we are | Matters at our scale? | Issue |
 | --- | --- | --- | --- |
-| Headless runtime | oa-room steps each room's Everglade world with nothing drawn (`coax/web/room/room-host.c` `everglade_tick`; `room-world.c`; `build.sh` links the page's units). | Yes: it is the authority. Done for rooms; offline play doesn't use it yet. | #12784 |
+| Headless runtime | oa-room steps each room's Everglade world with nothing drawn (`metaverse/room/room-host.c` `everglade_tick`; `room-world.c`; `build.sh` links the page's units). | Yes: it is the authority. Done for rooms; offline play doesn't use it yet. | #12784 |
 | Stable identity model | Player id in the signed ticket (`room-ticket.coax` `Ticket`); seat `SS`, townsperson `100000 + I`, made things `200000 + EID` with ids that never repeat in a room's life (`everglade5e-room-rules.coax` `next_id`). Seat slots are reused with no generation. | Somewhat: on one TCP socket a late record can't overtake its `x`, but a reused seat can draw the old holder's last pose (chapter 91). | #12783 (comment) |
 | Explicit authority | The server owns HP, rolls, casts, deaths, the town and WANTED (`everglade-wire.coax` header). The page saves WANTED itself (`coax/web/api/player.c:364-394`); talk, doors, boats and boards are refused as `unbuilt` (`room-everglade.coax` `eg_heard`). | Yes: a page can clear its own WANTED level. | #12794, #12784 |
 | Command pipeline | Numbered intents; old and repeated inputs dropped; a 16-input queue; steps paced by `EG_BANK` and `EG_TICK_STEPS`; refusals with reasons (`room-everglade.coax` `eg_heard_input`, `rm_eg_input`). A cast waits at most 0.5 s for the inputs sent before it, with no client clock (`room-casts.coax`, 67b59c14e2). | Yes. Done for casts; interactions are still refused as `unbuilt`. | #12790 (closed), #12784 |
@@ -31,7 +31,7 @@ named. Paths are relative to the repository root.
 | Persistence boundary | HP, XP and place posted off the tick through a forked poster (`room-host.c` `vitals_post`). An entry is marked sent before the API answers, and a dropped post is only logged (`room-vitals.coax:136-141`, `room-host.c:424-430`). | Yes: XP decides levels 1 to 3. | #12793 |
 | Content and protocol versioning | `WIRE_VERSION :: 2` is never checked (`everglade-wire.coax`); edits carry a world version (`e edit VERSION`). | Yes: the runbook deploys oa-room before the page, so cached pages meet a new server. | #12788 |
 | Diagnostics | `/health`: tick p50 and p95, fan-out, rate-limited frames, slow sockets; a minute log with time by part and events dropped. | Yes, for the raid. | #12791 |
-| Realistic test harness | The drift check under shaped networks (`coax/web/everglade-drift.coax`); fighting raid bots (`raid-check.coax`); a shaping proxy (`net-proxy.coax`). No failure injection. | Yes. | #12778, #12711 |
+| Realistic test harness | The drift check under shaped networks (`metaverse/tools/everglade-drift.coax`); fighting raid bots (`raid-check.coax`); a shaping proxy (`net-proxy.coax`). No failure injection. | Yes. | #12778, #12711 |
 
 ## The development order
 

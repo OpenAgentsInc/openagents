@@ -1,14 +1,14 @@
 # 29. Many rooms
 
 > **Status: partly implemented.** Multi-shard directory heartbeats and path
-> routing live in [`coax/web/room/room-directory.coax`](../../coax/web/room/room-directory.coax),
+> routing live in [`metaverse/room/room-directory.coax`](../../metaverse/room/room-directory.coax),
 > single-owner leases and store fencing live in
 > [`metaverse/engine/session/control.coax`](../../metaverse/engine/session/control.coax),
 > crash-safe five-step travel lives in
 > [`metaverse/engine/session/travel.coax`](../../metaverse/engine/session/travel.coax)
-> and [`coax/web/room/room-travel.coax`](../../coax/web/room/room-travel.coax),
+> and [`metaverse/room/room-travel.coax`](../../metaverse/room/room-travel.coax),
 > and multi-town capacity harnesses live in
-> [`coax/web/room/room-fleet.coax`](../../coax/web/room/room-fleet.coax),
+> [`metaverse/room/room-fleet.coax`](../../metaverse/room/room-fleet.coax),
 > exercised by [`metaverse/everglade/examples/many-rooms-travel.coax`](../../metaverse/everglade/examples/many-rooms-travel.coax).
 > Dynamic 150-player zone scaling (`0003-150-a-zone.md`) and walk-through
 > cross-zone world portals remain in progress.
@@ -37,11 +37,11 @@ one room owner to another without split-brain twins or lost progress.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Shard directory & routing | 5-second signed reports (`s`, `g`, `e`, `r`, `h`), `/api/room/sK/` shard unsharding, draining flag `d` | [`coax/web/room/room-directory.coax`](../../coax/web/room/room-directory.coax) |
+| Shard directory & routing | 5-second signed reports (`s`, `g`, `e`, `r`, `h`), `/api/room/sK/` shard unsharding, draining flag `d` | [`metaverse/room/room-directory.coax`](../../metaverse/room/room-directory.coax) |
 | Owner lease & fencing | Monotonic `#counter` owner generations, directory-clock leases, `CONTROL_ELSEWHERE`, `CONTROL_STALE` | [`metaverse/engine/session/control.coax`](../../metaverse/engine/session/control.coax) |
 | Five-step travel protocol | Durable travel record, 8-second cutover/reservation hold (`TRAVEL_HOLD_MS`), crash recovery (`travel_recover`) | [`metaverse/engine/session/travel.coax`](../../metaverse/engine/session/travel.coax) |
-| Room travel integration | Handles `T SEQ CODE`, pauses casts, waits for durable vitals/checkpoint receipt, emits `g CODE`, carries auras | [`coax/web/room/room-travel.coax`](../../coax/web/room/room-travel.coax) |
-| Fleet capacity harness | Runs up to 16 towns × 16 seats (256 concurrent fighting bots) with injected SIGSTOP stalls | [`coax/web/room/room-fleet.coax`](../../coax/web/room/room-fleet.coax) |
+| Room travel integration | Handles `T SEQ CODE`, pauses casts, waits for durable vitals/checkpoint receipt, emits `g CODE`, carries auras | [`metaverse/room/room-travel.coax`](../../metaverse/room/room-travel.coax) |
+| Fleet capacity harness | Runs up to 16 towns × 16 seats (256 concurrent fighting bots) with injected SIGSTOP stalls | [`metaverse/room/room-fleet.coax`](../../metaverse/room/room-fleet.coax) |
 
 **What remains to ship:** Everglade II currently runs 16-seat rooms across 6
 production shards and supports instance-to-instance travel (`T SEQ CODE`) with
@@ -187,7 +187,7 @@ ok=true
 ```shell
 coax/bin/coax test --library metaverse/engine/session/control.coax
 coax/bin/coax test --library metaverse/engine/session/travel.coax
-coax/bin/coax test --library coax/web/room/room-fleet.coax
+coax/bin/coax test --library metaverse/room/room-fleet.coax
 coax/bin/coax run metaverse/everglade/examples/many-rooms-travel.coax
 ```
 

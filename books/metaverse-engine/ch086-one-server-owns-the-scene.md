@@ -1,7 +1,7 @@
 # 86. One server owns the scene
 
 > **Status: partly implemented.** The Everglade room server, oa-room
-> ([coax/web/room/](../../coax/web/room/room.coax)), steps every room's
+> ([metaverse/room/](../../metaverse/room/room.coax)), steps every room's
 > world headless at 30 Hz and starts from every declared default, checked by
 > `bin/room --start-check` (#12774, commit c3e170d689). The same tick also
 > runs in a Web Worker as the default local host (chapter 95, #12882);
@@ -66,7 +66,7 @@ So the host does two things before the first tick:
    `coax_default_t_RmServer`.
 2. It calls `rm_init`, which sets only what a declaration can't say.
 
-<!-- source: coax/web/room/room.coax server-start -->
+<!-- source: metaverse/room/room.coax server-start -->
 ```jai
 // The server at its start. The host first gives every field its declared default
 // (coax_default_t_RmServer, room-host.c server_new: the C host's memory is otherwise zeros, and a
@@ -95,8 +95,8 @@ Build the server and run the start check. The build script runs the same
 check and fails when it does.
 
 ```shell
-coax/web/room/build.sh
-coax/web/room/bin/room --start-check
+metaverse/room/build.sh
+metaverse/room/bin/room --start-check
 ```
 
 ```text
@@ -185,19 +185,19 @@ ok=true
 
 ## What exists today
 
-- [coax/web/room/room-host.c](../../coax/web/room/room-host.c): the
+- [metaverse/room/room-host.c](../../metaverse/room/room-host.c): the
   single-threaded host (TCP, WebSocket frames, the `poll` loop),
   `everglade_tick`, `server_new` and `start_check`.
-- [coax/web/room/room-everglade.coax](../../coax/web/room/room-everglade.coax):
+- [metaverse/room/room-everglade.coax](../../metaverse/room/room-everglade.coax):
   the rooms' simulation (`rm_eg_begin`, `rm_eg_input`, `rm_eg_moved`,
   `rm_eg_end`), 16 rooms of 16 seats a process at `EG_HZ` 30.
-- [coax/web/room/room-world.c](../../coax/web/room/room-world.c): each room's
+- [metaverse/room/room-world.c](../../metaverse/room/room-world.c): each room's
   headless Everglade world, built from the page's own units with nothing
   drawn.
 
 ## What is left
 
-- The shared tick lives in `coax/web/room/` and remains Everglade-specific.
+- The shared tick lives in `metaverse/room/` and remains Everglade-specific.
   Network profiles and lifecycle policy are shared, but commands, accepted
   results and replication still need shared interfaces (#12845).
 

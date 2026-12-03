@@ -120,7 +120,7 @@ rank, so the same trees stay as you walk, and a tree's own fade takes 10% of
 the share (`E2_FAR_BAND`) to go from whole to gone.
 
 The cull's effect, measured by
-[`coax/web/everglade2-cull-check.coax`](../../coax/web/everglade2-cull-check.coax)
+[`metaverse/tools/everglade2-cull-check.coax`](../../metaverse/tools/everglade2-cull-check.coax)
 at 2400 by 1400 on an Apple Metal 3 Mac (2026-11-08):
 
 | View | Pieces picked | Hidden by the cull | GPU off | GPU on |

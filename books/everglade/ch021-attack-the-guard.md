@@ -42,7 +42,7 @@ fights back using the exact same SRD 5.2.1 Fighter rules a player obeys.
 ### One `#authority` combat resolver
 
 `metaverse/everglade/server/battle.coax` carries `#authority` and is mutation-checked
-separately from the room host (`coax/web/room/battle-check.coax`). Every seat
+separately from the room host (`metaverse/room/battle-check.coax`). Every seat
 occupies `EGB_SEAT + seat` and every guard or monster occupies `EGB_BEAST0 + q`.
 When the guard's turn opens (`egb_patrol_turn`), the resolver checks distance
 to his threat target:
@@ -76,7 +76,7 @@ higher-level heroes survive by kiting, healing, and controlling conditions.
 ## The checks
 
 ```shell
-coax/bin/coax test --library coax/web/room/battle-check.coax
+coax/bin/coax test --library metaverse/room/battle-check.coax
 coax/bin/coax test --library metaverse/everglade/server/room-checks.coax --only "guard"
 ```
 

@@ -13,8 +13,8 @@
 //   coax c coax/web/api/ticket-sign.coax --run-steps 250000000 --library --header ticket-sign.generated.h
 #run_steps 250000000;
 #load "../../../metaverse/engine/session/seat-ticket.coax";
-#load "../room/room-write.coax";
-#load "../room/room-crash.coax";   // crash report v1: the one codec, for rooms.c and service.c (#13298)
-#load "soak-record.coax";   // capacity record v1: the one codec, for rooms.c (#13296)
+#load "../../../metaverse/room/room-write.coax";
+#load "../../../metaverse/room/room-crash.coax";   // crash report v1: the one codec, for rooms.c and service.c (#13298)
+#load "../../../metaverse/room/soak-record.coax";   // capacity record v1: the one codec, for rooms.c (#13296)
 #load "../../../metaverse/engine/session/room-report.coax";   // the receipts player.c answers a room's vitals and checkpoint posts with, and the readers of the vitals post (player.c) and the directory post (rooms.c) (Protocol E7 and E8, #13250)
 #load "../../../metaverse/engine/session/seat-class.coax";   // the EXT's class and level (#13259)

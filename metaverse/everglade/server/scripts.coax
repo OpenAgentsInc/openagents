@@ -33,7 +33,7 @@
 // its behavior says (e2mo_step). A script never writes a seat, a character or the ledger: the API has no
 // call that could (realm-script-api.md), and the only harm a script asks for is the rules' own strike.
 //   coax/bin/coax test coax/web/room/room.coax --only "e2 scripts"
-#load "../../../coax/web/room/room-scripts.coax";
+#load "../../room/room-scripts.coax";
 #load "../../engine/script/rows.coax";
 
 EGS_SEAT :: 1; EGS_MON :: 1000;   // a seat's and a monster's script ids

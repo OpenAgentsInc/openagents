@@ -10,7 +10,7 @@
 //   coax/web/tool.sh coax/web/api/tests/workers_checks.coax
 #load "api_harness.coax";
 #load "../../../lib/sys/args.coax";
-#load "../service-policy.coax";
+#load "../../../../metaverse/room/service-policy.coax";
 cxproc_wall_us :: () -> int #foreign #effects(all);
 
 WK_APIS :: 4;

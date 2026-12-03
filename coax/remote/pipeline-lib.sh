@@ -212,7 +212,7 @@ Filed by the service watch (\`coax/remote/pipeline-lib.sh pl_crash_issues\`, #13
 }
 
 # A night's capacity record (#13296, docs/deployment/soak.md) to each API in OA_SOAK_PUBLISH
-# (production's and staging's; 0: none), so the status page shows it: coax/web/room/soak.coax publish
+# (production's and staging's; 0: none), so the status page shows it: metaverse/room/soak.coax publish
 # posts it as a room's `capacity` write, signed with shard 1's write key (Secret Manager
 # oa-room-write-key-s1) or, while the API still takes it, the shared seat-ticket key. The key goes
 # from Secret Manager into the tool's environment and nowhere else. Without gcloud, a key or this
@@ -229,9 +229,9 @@ pl_soak_publish() {   # record-file
   [[ -n "$key" ]] || { pl_say "soak: no room key could be read: the record is not published ($rec)"; return 0; }
   for origin in ${OA_SOAK_PUBLISH:-https://openagents.com https://staging.openagents.com}; do
     if [[ "$name" == oa-room-write-key-s1 ]]; then
-      (cd "$root" && OA_ROOM_WRITE_KEY="$key" OA_ROOM_SHARD=1 coax/web/tool.sh coax/web/room/soak.coax publish "$rec" "$origin") > /dev/null 2>&1
+      (cd "$root" && OA_ROOM_WRITE_KEY="$key" OA_ROOM_SHARD=1 coax/web/tool.sh metaverse/room/soak.coax publish "$rec" "$origin") > /dev/null 2>&1
     else
-      (cd "$root" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh coax/web/room/soak.coax publish "$rec" "$origin") > /dev/null 2>&1
+      (cd "$root" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh metaverse/room/soak.coax publish "$rec" "$origin") > /dev/null 2>&1
     fi && pl_say "soak: the night's record is on $origin" || pl_say "soak: $origin did not take the night's record"
   done
 }

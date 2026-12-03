@@ -2,14 +2,14 @@
 
 > **Status: partly implemented.** The single release-set orchestrator and its
 > `#authority` policy live in
-> [`coax/web/release-set.coax`](../../coax/web/release-set.coax) and
-> [`coax/web/release-set-policy.coax`](../../coax/web/release-set-policy.coax)
+> [`metaverse/room/release-set.coax`](../../metaverse/room/release-set.coax) and
+> [`metaverse/room/release-set-policy.coax`](../../metaverse/room/release-set-policy.coax)
 > ([`docs/deployment/release-set.md`](../../docs/deployment/release-set.md)),
 > backed by [`coax/web/api/deploy.sh`](../../coax/web/api/deploy.sh),
-> [`coax/web/room/vm-deploy.sh`](../../coax/web/room/vm-deploy.sh),
+> [`metaverse/room/vm-deploy.sh`](../../metaverse/room/vm-deploy.sh),
 > [`coax/web/release.sh`](../../coax/web/release.sh), and pre-release fault
 > qualification in
-> [`coax/web/room/mmo-fault-policy.coax`](../../coax/web/room/mmo-fault-policy.coax),
+> [`metaverse/room/mmo-fault-policy.coax`](../../metaverse/room/mmo-fault-policy.coax),
 > exercised by [`metaverse/everglade/examples/release-set-gates.coax`](../../metaverse/everglade/examples/release-set-gates.coax).
 > Unattended zero-human production promotion and automated schema roll-downs
 > remain out of scope (production promotion is owner-authorized and database
@@ -39,10 +39,10 @@ content)` pins—strands every player in a reload loop (`#13163`, `#13387`).
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Release-set policy (`#authority`) | Enforces deploy/rollback order, wire & 3-pin gates, staging lock, pinned promotion, and 7-bit canary verdict | [`coax/web/release-set-policy.coax`](../../coax/web/release-set-policy.coax) |
-| Release-set CLI | `coax/web/tool.sh release-set ship\|rollback\|status\|page-wire` (`--staging` or production) | [`coax/web/release-set.coax`](../../coax/web/release-set.coax), [`docs/deployment/release-set.md`](../../docs/deployment/release-set.md) |
-| Part deploy scripts | Deploys API (`deploy.sh`), room VM canary/fleet/rollback (`vm-deploy.sh`), and web pages (`release.sh`) | [`coax/web/api/deploy.sh`](../../coax/web/api/deploy.sh), [`coax/web/room/vm-deploy.sh`](../../coax/web/room/vm-deploy.sh), [`coax/web/release.sh`](../../coax/web/release.sh) |
-| Fault qualification gate | Four bounded `mmo-fault-v2` slices (`durable`, `overlap`, `startup`, `isolation`); fails closed on timeout or truncation | [`coax/web/room/mmo-fault-policy.coax`](../../coax/web/room/mmo-fault-policy.coax) |
+| Release-set policy (`#authority`) | Enforces deploy/rollback order, wire & 3-pin gates, staging lock, pinned promotion, and 7-bit canary verdict | [`metaverse/room/release-set-policy.coax`](../../metaverse/room/release-set-policy.coax) |
+| Release-set CLI | `coax/web/tool.sh release-set ship\|rollback\|status\|page-wire` (`--staging` or production) | [`metaverse/room/release-set.coax`](../../metaverse/room/release-set.coax), [`docs/deployment/release-set.md`](../../docs/deployment/release-set.md) |
+| Part deploy scripts | Deploys API (`deploy.sh`), room VM canary/fleet/rollback (`vm-deploy.sh`), and web pages (`release.sh`) | [`coax/web/api/deploy.sh`](../../coax/web/api/deploy.sh), [`metaverse/room/vm-deploy.sh`](../../metaverse/room/vm-deploy.sh), [`coax/web/release.sh`](../../coax/web/release.sh) |
+| Fault qualification gate | Four bounded `mmo-fault-v2` slices (`durable`, `overlap`, `startup`, `isolation`); fails closed on timeout or truncation | [`metaverse/room/mmo-fault-policy.coax`](../../metaverse/room/mmo-fault-policy.coax) |
 
 **What remains to ship:** Staging deploys, staging bot canaries, pin/wire gates,
 staging locks, production single-shard canaries, and single-command rollbacks
@@ -108,8 +108,8 @@ canary immediately.
 runs the forward/reverse order rules, wire & three-pin gates, staging promotion
 and lock arbitration, canary regression verdict, and fail-closed fault
 qualification check directly against
-[`coax/web/release-set-policy.coax`](../../coax/web/release-set-policy.coax)
-and [`coax/web/room/mmo-fault-policy.coax`](../../coax/web/room/mmo-fault-policy.coax)
+[`metaverse/room/release-set-policy.coax`](../../metaverse/room/release-set-policy.coax)
+and [`metaverse/room/mmo-fault-policy.coax`](../../metaverse/room/mmo-fault-policy.coax)
 (committed transcript
 [`metaverse/everglade/examples/release-set-gates.out`](../../metaverse/everglade/examples/release-set-gates.out)):
 
@@ -171,8 +171,8 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library coax/web/release-set-policy.coax
-coax/bin/coax test --library coax/web/room/mmo-fault-policy.coax
+coax/bin/coax test --library metaverse/room/release-set-policy.coax
+coax/bin/coax test --library metaverse/room/mmo-fault-policy.coax
 coax/bin/coax run metaverse/everglade/examples/release-set-gates.coax
 ```
 

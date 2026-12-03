@@ -1,6 +1,6 @@
 {
  "identity": "room-reports-v1",
- "check": "coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json",
+ "check": "coax/web/tool.sh metaverse/room/report-profile.coax proto/verse/room-reports-v1.json",
  "codec": "metaverse/engine/session/room-report.coax",
  "doc": "docs/protocol/room-reports-v1.md",
  "scope": "What a room shard and the API say to each other outside the session wire: the vitals post and its receipt, the directory post, a drain's signed text, the control ask and its answer, and the checkpoint's receipt",
@@ -376,7 +376,7 @@
  ],
  "drain": [
   {
-   "from": "the test vector of coax/web/room/room-write.coax",
+   "from": "the test vector of metaverse/room/room-write.coax",
    "shard": 2,
    "at": 1762190000000,
    "wait": 300,

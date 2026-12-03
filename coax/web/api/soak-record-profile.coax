@@ -3,7 +3,7 @@
 // Every record's values make the file's bytes through the codec, the bytes check and read back to
 // the same values, the file's field list is the codec's, and every refused body is refused.
 #import "Basic";
-#load "soak-record.coax";
+#load "../../../metaverse/room/soak-record.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
 #load "../../lib/sys/args.coax";

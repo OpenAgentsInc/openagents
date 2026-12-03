@@ -1,7 +1,7 @@
 # 83. Inspect and profile a running realm
 
 > **Status: partly implemented.** Every realm in `realms.json` is measured
-> the same way. [coax/web/realm-perf.coax](../../coax/web/realm-perf.coax)
+> the same way. [metaverse/tools/realm-perf.coax](../../metaverse/tools/realm-perf.coax)
 > times each one in headless Chrome at three sizes and judges every case by
 > one rule: [metaverse/engine/core/frame-report.coax](../../metaverse/engine/core/frame-report.coax), the
 > 60 FPS rule and the frame statistics as one checked module, together with
@@ -395,7 +395,7 @@ holds.
   frames with no two alike, shuffled; and a frame's report.
 - `coax/bin/coax mutate metaverse/engine/core/frame-report.coax --library`: 86 mutants,
   86 killed.
-- `coax/bin/coax test coax/web/realm-perf.coax --library`: 153 of 153,
+- `coax/bin/coax test metaverse/tools/realm-perf.coax --library`: 153 of 153,
   with the rule's checks now on `frame_stats`. A run longer than its
   buffer is refused, not cut short.
 - `coax/web/tool.sh realm-perf https://openagents.com --only the-grid
@@ -422,7 +422,7 @@ holds.
 
 - [metaverse/engine/core/frame-report.coax](../../metaverse/engine/core/frame-report.coax): the 60 FPS
   rule, frame statistics and a frame's report.
-- [coax/web/realm-perf.coax](../../coax/web/realm-perf.coax): every realm's
+- [metaverse/tools/realm-perf.coax](../../metaverse/tools/realm-perf.coax): every realm's
   60 FPS cases, from `realms.json`.
 - [coax/web/perf.ts](../../coax/web/perf.ts): Everglade's scenes with a
   control page.

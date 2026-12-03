@@ -1,0 +1,165 @@
+// Impure host I/O runner procedures for coax/web/drive.coax (#effects(all) CLI & session shell).
+#load "../engine/agent/pin.coax";
+dv_world :: (s: [] DvS, op: string, out: [] Dv) -> bool {
+  w0 := dv_word(op, 0);
+  if !s[0].live { dv_s(out, "an edit needs the dev server, where the world's routes answer: start it (coax/web/serve.sh APP_DIR --listen 127.0.0.1:PORT) and add --live http://127.0.0.1:PORT"); return false; }
+  if s[0].world_n == 0 { dv_s(out, "this page shows no world with an ID (a world's page is /worlds/ID)"); return false; }
+  world := cast(string) s[0].world[0..<s[0].world_n];
+  rev := dv_int_signed(dv_eval(s, "String(globalThis.coaxial?.fieldProbe?.(0) ?? -1)"));
+  if rev < 0 { dv_s(out, "the page does not stand at a revision of its world yet: open it with --query edit, then `clock +500`"); return false; }
+  // the realm command of the same name, for the revision the page shows
+  argv: [24] string; n := 0; vb: [32] u8; rb: [24] u8;
+  verb := dv_cat2(ifx w0 == "world" then "world" else "world-", ifx w0 == "world" then "" else w0, vb[..]);
+  argv[0] = cast(string) s[0].cli[0..<s[0].cli_n]; argv[1] = "realm"; argv[2] = verb; argv[3] = world; n = 4;
+  k := 1;
+  // a route is one argument however many words its points take: "route FOE WHEN X Z, X Z"
+  last := ifx w0 == "route" then 3 else argv.count;
+  while dv_word(op, k).count > 0 && n < argv.count - 6 && k < last { argv[n] = dv_word(op, k); n += 1; k += 1; }
+  if w0 == "route" && dv_word(op, 3).count > 0 { argv[n] = dv_rest(op, 3); n += 1; }
+  read := dv_world_read(w0);
+  if !read && rev > 0 { rt: [1] Dv; dv_i(rt[..], rev); for c, i: dv_text(rt[..]) { rb[i] = c; } argv[n] = "--rev"; argv[n + 1] = cast(string) rb[0..<rt[0].n]; n += 2; }
+  argv[n] = "--origin"; argv[n + 1] = cast(string) s[0].origin[0..<s[0].origin_n]; n += 2;
+  if !read { argv[n] = "--json"; n += 1; }
+  ans: [1048576] u8; err: [8192] u8;
+  ran := proc_run(argv[0..<n], 60000, ans[..], err[..]);
+  if ran.status < 0 || ran.timed_out { dv_s(out, "the realm command did not run: build it (apps/cli/build.sh)"); return false; }
+  text := cast(string) ans[0..<ran.out_n];
+  if read { dv_s(out, text); if ran.status != 0 { dv_s(out, cast(string) err[0..<ran.err_n]); } return ran.status == 0; }
+  nodes: [4096] JvNode;
+  result := dv_member(text, "result", nodes[..]); state := dv_member(text, "state", nodes[..]); to := dv_int(dv_member(text, "rev", nodes[..]));
+  if result.count == 0 { dv_s(out, "the realm command gave no result: "); dv_s(out, text); dv_s(out, cast(string) err[0..<ran.err_n]); return false; }
+  dv_s(out, result);
+  if state != "done" { return state == "dry-run"; }
+  // the page takes the edit as an event: step until it stands at the new revision
+  waited := 0; at := rev;
+  while at < to && waited < s[0].within { dv_pass(s, 50); waited += 50; at = dv_int_signed(dv_eval(s, "String(globalThis.coaxial?.fieldProbe?.(0) ?? -1)")); }
+  dv_s(out, "\npage /worlds/"); dv_s(out, world); dv_s(out, " realm "); dv_s(out, world); dv_s(out, " rev "); dv_i(out, at);
+  dv_s(out, ifx at >= to then " (the page stands at the edit's revision" else " (the page has not reached the edit's revision"); dv_s(out, " after "); dv_i(out, waited); dv_s(out, " ms)");
+  return at >= to;
+}
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  loaded := args_load(a[..]);   // once: a second load lists every argument again
+  if loaded { kept := rs_keeper_call(a[..]); if kept >= 0 { return kept; } }
+  if loaded && args_count(a[..]) >= 3 && args_at(a[..], 0) == "native" {
+    nops: [DV_OPS] string; nn := 0; nwithin := 30000; nfile: [16384] u8; echo := false; ntoken := "";
+    j := 2;
+    while j < args_count(a[..]) {
+      if args_at(a[..], j) == "--within" && j + 1 < args_count(a[..]) { nwithin = dv_int(args_at(a[..], j + 1)); j += 2; continue; }
+      if args_at(a[..], j) == "--token" && j + 1 < args_count(a[..]) { ntoken = args_at(a[..], j + 1); j += 2; continue; }
+      // --ops FILE: the operations from a file, one a line (# a note), each echoed as `> OP` before its answer, as the web prints them
+      if args_at(a[..], j) == "--ops" && j + 1 < args_count(a[..]) {
+        fn := fs_read(args_at(a[..], j + 1), nfile[..]);
+        if fn <= 0 { tool_err("drive: cannot read the operations in "); tool_errln(args_at(a[..], j + 1)); return 2; }
+        at := 0;
+        while at < fn {
+          e := at;
+          while e < fn && nfile[e] != '\n' { e += 1; }
+          line := cast(string) nfile[at..<e];
+          at = e + 1;
+          if line.count == 0 || line[0] == '#' { continue; }
+          if nn >= nops.count { tool_errln("drive: at most 128 operations a run"); return 2; }
+          nops[nn] = line; nn += 1;
+        }
+        echo = true; j += 2; continue;
+      }
+      if nn >= nops.count { tool_errln("drive: at most 128 operations a run"); return 2; }
+      nops[nn] = args_at(a[..], j); nn += 1; j += 1;
+    }
+    return dv_native(args_at(a[..], 1), ntoken, nops[0..<nn], nwithin, echo);
+  }
+  if !loaded || args_count(a[..]) < 3 || args_at(a[..], 0) != "web" { return dv_usage(); }
+  app_dir := args_at(a[..], 1); path := args_at(a[..], 2);
+  query := ""; size := "1280x800"; port := -1; within := 30000; agent := true; live := "";
+  ops: [DV_OPS] string; n_ops := 0; ops_file: [16384] u8;
+  i := 3;
+  while i < args_count(a[..]) {
+    x := args_at(a[..], i);
+    if (x == "--query" || x == "--size" || x == "--port" || x == "--within") && i + 1 < args_count(a[..]) {
+      v := args_at(a[..], i + 1);
+      if x == "--query" { query = v; } else if x == "--size" { size = v; } else if x == "--port" { port = dv_int(v); } else { within = dv_int(v); }
+      i += 2; continue;
+    }
+    if x == "--live" && i + 1 < args_count(a[..]) { live = args_at(a[..], i + 1); i += 2; continue; }
+    if x == "--real-time" { agent = false; i += 1; continue; }
+    // --ops FILE: the run's operations from a file, one a line (a line that starts with # is a note), so a run repeats
+    if x == "--ops" && i + 1 < args_count(a[..]) {
+      fn := fs_read(args_at(a[..], i + 1), ops_file[..]);
+      if fn <= 0 { tool_err("drive: cannot read the operations in "); tool_errln(args_at(a[..], i + 1)); return 2; }
+      at := 0;
+      while at < fn {
+        e := at;
+        while e < fn && ops_file[e] != '\n' { e += 1; }
+        line := cast(string) ops_file[at..<e];
+        at = e + 1;
+        if line.count == 0 || line[0] == '#' { continue; }
+        if n_ops >= ops.count { tool_errln("drive: at most 128 operations a run"); return 2; }
+        ops[n_ops] = line; n_ops += 1;
+      }
+      i += 2; continue;
+    }
+    if n_ops >= ops.count { tool_errln("drive: at most 128 operations a run"); return 2; }
+    ops[n_ops] = x; n_ops += 1; i += 1;
+  }
+  wh := args_size(size);
+  if !wh.ok || within < 0 || (port >= 0 && port <= 9000) { tool_errln("drive: --size is WxH, --within a number of ms, --port above 9000"); return 2; }
+  selfb: [4096] u8; sn := cxproc_self_path(selfb[..]);
+  if sn <= 0 { tool_errln("drive: can't find the repository"); return 1; }
+  root := dv_root_dir(cast(string) selfb[0..<sn]);
+  s: [1] DvS; s[0].within = within; s[0].agent = agent;
+  t: [1] Dv; buf: [DV_FILE] u8;
+  // the page's app, from its index.html
+  dv_s(t[..], root); dv_s(t[..], "/"); dv_s(t[..], app_dir);
+  if dv_starts(path, "/worlds/") { dv_s(t[..], "/realms/"); dv_s(t[..], path[8..<path.count]); } else { dv_s(t[..], path); }
+  dv_s(t[..], "/index.html");
+  hn := fs_read(dv_text(t[..]), buf[..]);
+  app := ifx hn > 0 then dv_app_of(cast(string) buf[0..<hn]) else "";
+  if app.count == 0 { tool_err("drive: no page with data-app at "); tool_errln(dv_text(t[..])); return 2; }
+  appb: [128] u8; for c, k: app { appb[k] = c; } app = cast(string) appb[0..<app.count];
+  // refuse a build older than its sources
+  t[0].n = 0; dv_s(t[..], root); dv_s(t[..], "/"); dv_s(t[..], app_dir); dv_s(t[..], "/build/.drive/"); dv_s(t[..], app); dv_s(t[..], ".sources");
+  list: [DV_FILE] u8; ln := fs_read(dv_text(t[..]), list[..]);
+  t[0].n = 0; dv_s(t[..], root); dv_s(t[..], "/"); dv_s(t[..], app_dir); dv_s(t[..], "/build.sh");
+  scr: [DV_FILE] u8; scn := fs_read(dv_text(t[..]), scr[..]);
+  rb: [1] Dv; rebuild := dv_rebuild(ifx scn > 0 then cast(string) scr[0..<scn] else "", app_dir, app, rb[..]);
+  if ln <= 0 { tool_err("drive: refused: no build record for "); tool_err(app); tool_errln(" (build/.drive/APP.sources). Build it:"); tool_errln(rebuild); return 1; }
+  hex: [64] u8; ct: [1] Dv;
+  changed := dv_changed(cast(string) list[0..<ln], root, buf[..], hex[..], ct[..]);
+  if changed.count > 0 { tool_err("drive: refused: build/"); tool_err(app); tool_err(".wasm is older than its sources ("); tool_err(changed); tool_errln(" changed). Rebuild:"); tool_errln(rebuild); return 1; }
+  t[0].n = 0; dv_s(t[..], root); dv_s(t[..], "/"); dv_s(t[..], app_dir); dv_s(t[..], "/build/.drive/"); dv_s(t[..], app); dv_s(t[..], ".layout");
+  s[0].lay_n = fs_read(dv_text(t[..]), s[0].lay[..]);
+  // the world the page shows, and the realm command an edit is sent with
+  if dv_starts(path, "/worlds/") { wid := path[8..<path.count]; if wid.count <= s[0].world.count { for c, k: wid { s[0].world[k] = c; } s[0].world_n = wid.count; } }
+  ct2: [1] Dv; dv_s(ct2[..], root); dv_s(ct2[..], "/apps/cli/build/openagents");
+  for c, k: dv_text(ct2[..]) { if k < s[0].cli.count { s[0].cli[k] = c; } } s[0].cli_n = ct2[0].n;
+  if live.count > 0 {
+    // --live: the dev server already running at ORIGIN; nothing is started or stopped here
+    head := "http://127.0.0.1:";
+    lp := ifx dv_starts(live, head) then dv_int(live[head.count..<live.count]) else -1;
+    if lp <= 0 || live.count > s[0].origin.count { tool_errln("drive: --live is the dev server's origin, http://127.0.0.1:PORT"); return 2; }
+    for c, k: live { s[0].origin[k] = c; } s[0].origin_n = live.count;
+    s[0].live = true; s[0].port = lp;
+    return dv_session(s[..], path, query, wh, ops[0..<n_ops]);
+  }
+  // serve the app as built, on a free port above 9000
+  serve_sh: [1] Dv; dv_s(serve_sh[..], root); dv_s(serve_sh[..], "/coax/web/serve.sh");
+  appd: [1] Dv; dv_s(appd[..], root); dv_s(appd[..], "/"); dv_s(appd[..], app_dir);
+  for attempt: 0..<6 {
+    p := ifx port > 0 then port else 9100 + cast(int) ((proc_now_ns() / 1000 + attempt * 7919) % 800);
+    lb: [64] u8; lt: [1] Dv; dv_s(lt[..], "127.0.0.1:"); dv_i(lt[..], p);
+    h := proc_new();
+    ok := h >= 0 && proc_gentle(h);
+    for x: [6] string.[dv_text(serve_sh[..]), dv_text(appd[..]), "--static", "--cache", "0", "--listen"] { ok = ok && proc_arg(h, x); }
+    ok = ok && proc_arg(h, dv_text(lt[..]));
+    if !ok || proc_start(h) != 0 { if h >= 0 { r := proc_release(h); } continue; }
+    line: [4096] u8; m := proc_line(h, 15000, line[..]);
+    if m > 0 && dv_has(cast(string) line[0..<m], "coax serve: http://") { s[0].serve = h; s[0].port = p; break; }
+    k := proc_kill(h, 15); w := proc_wait(h, 2000); r := proc_release(h);
+    ignored := lb[0];
+    if port > 0 { break; }
+  }
+  if s[0].serve < 0 { tool_errln("drive: could not start coax/web/serve.sh on a free port above 9000"); return 1; }
+  status := dv_session(s[..], path, query, wh, ops[0..<n_ops]);
+  k := proc_kill(s[0].serve, 15); w := proc_wait(s[0].serve, 5000); r := proc_release(s[0].serve);
+  return status;
+}

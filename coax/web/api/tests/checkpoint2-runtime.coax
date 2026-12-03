@@ -57,7 +57,7 @@ c2_saved :: (t:[]Ap,pid:string)->CharacterCapture {
 c2_file :: (dir:string,name:string,text:string)->bool {b:[4200]u8;return fs_write(fs_join(dir,name,b[..]),text);}
 c2_read :: (dir:string,name:string,out:[]u8)->string {b:[4200]u8;n:=fs_read(fs_join(dir,name,b[..]),out);return ifx n>=0 then cast(string)out[0..<n] else "";}
 c2_room :: (t:[]Ap,bin:string,dir:string,proxy_port:int,port:[]int)->int {
-  b:[65536]u8;n:=fs_read("coax/web/room/dev/world-everglade.json",b[..]);
+  b:[65536]u8;n:=fs_read("metaverse/room/dev/world-everglade.json",b[..]);
   if n<=0||!c2_file(dir,"world-everglade.json",cast(string)b[0..<n])||!c2_file(dir,"room-control.txt","levels 1 2\n"){return -1;}
   l:=cxsock_listen(0);port[0]=cxsock_port(l);ignored_10:=cxsock_close(l);ps:[24]u8;
   cp:[1]Sb;sb(cp[..],"OA_ROOM_CHECKPOINT_URL=http://127.0.0.1:");sb_int(cp[..],proxy_port);sb(cp[..],"/checkpoint");

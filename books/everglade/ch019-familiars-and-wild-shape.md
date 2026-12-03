@@ -77,7 +77,7 @@ re-summoning replaces the prior familiar in place without leaking entity IDs.
 ## The checks
 
 ```shell
-coax/bin/coax test coax/web/room/room.coax --only "e2 familiar" --steps 4000000000
+coax/bin/coax test metaverse/room/room.coax --only "e2 familiar" --steps 4000000000
 coax/bin/coax test --library metaverse/everglade/client/client.coax --only cat
 ```
 

@@ -2,8 +2,8 @@
   "profile": "openagents.crash-report",
   "version": 3,
   "spec": "docs/deployment/crash-reports.md",
-  "codec": "coax/web/room/room-crash.coax",
-  "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v3.json",
+  "codec": "metaverse/room/room-crash.coax",
+  "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v3.json",
   "note": "Crash report v3 (#13379) is a native app's report: the iPhone and Mac apps' crashes as MetricKit hands them over on a later launch. The app posts a dump (below) to POST /api/playtest/app-crash, and the API makes the report from it with the codec and keeps it by bucket like every other report. Its frames carry no names: a frame is the binary and the frame's offset in it, `f BINARY +0xOFFSET`, and the `build` line is the UUID of the app's own binary, which names the dSYM that resolves its frames (coax/web/symbols.sh app-frame). The signature is the kind and the three innermost frames in the app's own binary, each BINARY+0xOFFSET (the three innermost of any binary when none is the app's). Offsets change with every build, so one bug in two builds lands in two buckets. A room's report stays v1 and a page's v2; `source app` is only ever v3. The Android app (#13379) sends the same dump from the tombstone the system keeps of a native crash (ApplicationExitInfo, apps/shared/host/android/crash-reports.c and crash-dump.coax): `app android`, the signal in Linux's numbering, and each frame's binary named by its GNU build ID in place of a UUID. Its `build` line is the build ID of the app's own library, which names the unstripped library kept for it (coax/web/symbols.sh android, android-frame). That widened `app` and `build` without a new version: every report made before it is still a v3 report, and the one codec on the server makes every report.",
   "dump": {
     "first": "appdump 1",

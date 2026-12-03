@@ -387,8 +387,6 @@ coax/web/api/test_private_sprints.py
 coax/web/api/test_realm_fork.py
 coax/web/api/test_realm_rights_asks.py
 coax/web/api/test_upgrades.py
-coax/web/room/build.sh
-coax/web/room/deploy.sh
 coax/web/smoke-compare.sh
 coax/web/tests/smoke_compare_test.sh
 psionic/fixtures/robotics/locomotion-gaussian/coefficient-inline.py

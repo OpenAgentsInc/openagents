@@ -21,7 +21,14 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
 [[ $# -ge 1 ]] || { echo "usage: coax/web/tool.sh NAME|FILE.coax [ARGS...]" >&2; exit 2; }
-src="$here/$1.coax"; [[ "$1" == *.coax ]] && src="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+src="$here/$1.coax"
+if [[ "$1" == *.coax ]]; then
+  src="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+elif [[ ! -f "$src" ]]; then
+  for dir in "$repo/metaverse/tools" "$repo/metaverse/room" "$repo/services/tools"; do
+    if [[ -f "$dir/$1.coax" ]]; then src="$dir/$1.coax"; break; fi
+  done
+fi
 shift
 name="$(basename "$src" .coax)"; p="$repo/coax/platform"
 # An explicitly selected, qualified compiler stays separate from the
@@ -58,7 +65,7 @@ elif [[ -s "$sources" ]]; then
     if [[ ! -e "$f" || "$f" -nt "$bin" ]]; then why="$f changed"; break; fi
   done < "$sources"
   [[ -n "$why" ]] || { changed="$(find "$(dirname "$src")" -maxdepth 1 -name '*.coax' -newer "$bin" -print -quit)"; [[ -z "$changed" ]] || why="$changed changed"; }
-elif changed="$(find "$src" "$(dirname "$src")" "$repo/coax" "$repo/metaverse-engine" "$repo/metaverse" "$repo/psionic" "$repo/apps" "$repo/proto" "$repo/os" -name '*.coax' -newer "$bin" -print -quit)"; [[ -n "$changed" ]]; then
+elif changed="$(find "$src" "$(dirname "$src")" "$repo/coax" "$repo/metaverse" "$repo/psionic" "$repo/apps" "$repo/proto" -name '*.coax' -newer "$bin" -print -quit)"; [[ -n "$changed" ]]; then
   why="$changed changed"
 fi
 if [[ -n "$why" ]]; then

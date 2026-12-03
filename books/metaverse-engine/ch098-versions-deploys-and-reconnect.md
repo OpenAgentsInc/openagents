@@ -111,12 +111,12 @@ player's ticket and the seat have different lifetimes:
 ## Run it
 
 ```shell
-coax/bin/coax test --library coax/web/room/room.coax --only "relay: a closed socket" --steps 4000000000
-coax/bin/coax test --library coax/web/room/room.coax --only "relay: a player's own silent" --steps 4000000000
-coax/bin/coax test --library coax/web/room/room.coax --only "vitals: a player back" --steps 4000000000
+coax/bin/coax test --library metaverse/room/room.coax --only "relay: a closed socket" --steps 4000000000
+coax/bin/coax test --library metaverse/room/room.coax --only "relay: a player's own silent" --steps 4000000000
+coax/bin/coax test --library metaverse/room/room.coax --only "vitals: a player back" --steps 4000000000
 ```
 
-The live check `coax/web/room/rejoin-check.coax` silences a bot's socket and
+The live check `metaverse/room/rejoin-check.coax` silences a bot's socket and
 brings it back, sends a late frame on the old socket, closes the new one and
 rejoins within the grace, and last closes for good and waits out the grace.
 

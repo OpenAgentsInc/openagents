@@ -1,6 +1,6 @@
 # 97. Interest without leaks
 
-> **Status: partly implemented.** [room-interest.coax](../../coax/web/room/room-interest.coax)
+> **Status: partly implemented.** [room-interest.coax](../../metaverse/room/room-interest.coax)
 > picks what each seat may receive each tick from a hashed grid of 32 m
 > cells: entities come in within 110 m and leave past 130 m, per seat and
 > entity pair; your own and room-wide ones are always picked; blocked

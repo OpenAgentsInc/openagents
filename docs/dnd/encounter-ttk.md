@@ -1,6 +1,6 @@
 # Encounter time to kill
 
-Written by `coax/web/tool.sh coax/web/room/encounter-sim.coax --write docs/dnd/encounter-ttk.md` (#13288): every
+Written by `coax/web/tool.sh metaverse/room/encounter-sim.coax --write docs/dnd/encounter-ttk.md` (#13288): every
 class at levels 1 to 6, alone, against the third wolf pack (three Wolves), the path's guard (a level 10 Fighter),
 the first pack (one Wolf), the second (two Wolves) and the goblin camp (its two Goblin Warriors, fought at their fire; the two archers, each on its own, stay on their perches),
 in the real room's rules, 32 fights (seeds 1 to 32) a row. Wins: fights where every foe fell first. TTK: the mean seconds from

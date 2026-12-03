@@ -1,7 +1,7 @@
 {
   "about": "Every wire and stored shape: its id, its owning context, its schema, the one codec file that may write it, and the command that checks it. coax/web/tool.sh wire-check holds the tree to this file. How to add a row: proto/README.md, \"Register a wire shape\". Plan: docs/protocol/2026-11-11-compliance-plan.md.",
   "no_frames": [
-    "coax/web/room/room-casts.coax",
+    "metaverse/room/room-casts.coax",
     "metaverse/everglade/server/arrows.coax",
     "metaverse/everglade/server/rest.coax",
     "metaverse/everglade/server/battle.coax",
@@ -9,22 +9,22 @@
     "metaverse/everglade/server/nav.coax",
     "metaverse/everglade/server/nav-checks.coax",
     "metaverse/everglade/server/zone-checks.coax",
-    "coax/web/room/room-everglade.coax",
-    "coax/web/room/room-fleet.coax",
-    "coax/web/room/room-games.coax",
-    "coax/web/room/room-handles.coax",
-    "coax/web/room/room-input-policy.coax",
-    "coax/web/room/room-interest.coax",
-    "coax/web/room/room-latency.coax",
-    "coax/web/room/room-math-check.coax",
-    "coax/web/room/room-observe.coax",
-    "coax/web/room/room-proof.coax",
-    "coax/web/room/room-sky.coax",
-    "coax/web/room/room-socket.coax",
-    "coax/web/room/room-stats.coax",
-    "coax/web/room/room-travel.coax",
-    "coax/web/room/room-work.coax",
-    "coax/web/room/room-wt.coax",
+    "metaverse/room/room-everglade.coax",
+    "metaverse/room/room-fleet.coax",
+    "metaverse/room/room-games.coax",
+    "metaverse/room/room-handles.coax",
+    "metaverse/room/room-input-policy.coax",
+    "metaverse/room/room-interest.coax",
+    "metaverse/room/room-latency.coax",
+    "metaverse/room/room-math-check.coax",
+    "metaverse/room/room-observe.coax",
+    "metaverse/room/room-proof.coax",
+    "metaverse/room/room-sky.coax",
+    "metaverse/room/room-socket.coax",
+    "metaverse/room/room-stats.coax",
+    "metaverse/room/room-travel.coax",
+    "metaverse/room/room-work.coax",
+    "metaverse/room/room-wt.coax",
     "metaverse/worlds/orbit-league/server/room.coax",
     "metaverse/worlds/orbit-league/server/room-checks.coax"
   ],
@@ -1325,7 +1325,7 @@
         "metaverse/everglade/server/seats.coax",
         "metaverse/everglade/server/send.coax",
         "metaverse/everglade/server/tick.coax",
-        "coax/web/room/room-blocks.coax"
+        "metaverse/room/room-blocks.coax"
       ],
       "check": "coax/web/tool.sh metaverse/web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
       "step": "S1",
@@ -1337,10 +1337,10 @@
       "owner": "room-session",
       "schema": "proto/verse/everglade-session-binary-v1.json",
       "codec": "metaverse/everglade/shared/wire-table.coax",
-      "check": "coax/web/tool.sh coax/web/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/wire-table-profile.coax"
+        "metaverse/room/wire-table-profile.coax"
       ],
       "note": "Everglade's session frames in binary (#13278), spoken on wire 7 by a page whose hello sets WIRE_HELLO_BINARY: one table of every frame and entry (opcode, fields, units, bits) and the one encoder and decoder that read it. The profile and its golden bytes are written from the table. Wire 7's text is the same table's other form (wt_bin, wt_text)."
     },
@@ -1360,10 +1360,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II Wild Companion: M1 SEQ FORM SLOT, m1 SEQ FORM, r SEQ familiar. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1373,10 +1373,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-find-familiar-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-find-familiar-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-find-familiar-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II Find Familiar: M3 SEQ FORM SLOT SPIRIT, m3 SEQ STATUS. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1386,10 +1386,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-lifecycle-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-lifecycle-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-lifecycle-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II familiar pocket, recall and release: M4 SEQ ORDER, m4 SEQ ORDER. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1399,10 +1399,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-step-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-step-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-step-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II familiar step: M5 SEQ, m5 SEQ. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1412,10 +1412,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-cure-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-cure-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-cure-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II familiar touch Cure Wounds: M6 SEQ SEAT, m6 SEQ. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1425,10 +1425,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-senses-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-senses-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-senses-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II familiar senses: M7 SEQ, m7 SEQ, m8 MODE. The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1438,10 +1438,10 @@
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-state-v1.json",
       "codec": "metaverse/everglade/server/wire-prev-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-state-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-familiar-state-v1.json",
       "step": "E1",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II familiar snapshot m2 TICK COUNT [OWNER FORM X Z HP MAX].... The room reads and writes it through this file; the page still has its own code (#13244, #13245)."
     },
@@ -1455,10 +1455,10 @@
         "metaverse/everglade/server/wire-prev-wire.coax",
         "metaverse/everglade/server/wire-prev.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-healers-kit-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade-healers-kit-v1.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II Healer's Kit before wire 7: U1 SEQ, u1 SEQ LEFT, r SEQ kit. The room still reads U1 and writes u1 with it for a wire 6 page, behind the previous wire's hooks (metaverse/everglade/server/wire-prev.coax, #13398); since wire 7 the ask and the answer are everglade2-familiar-v2's (#13245); docs/protocol/everglade-healers-kit-v1.md."
     },
@@ -1473,10 +1473,10 @@
         "metaverse/everglade/server/aid.coax",
         "metaverse/everglade/client/net.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade2-familiar-v2.json",
+      "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade2-familiar-v2.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/familiar-profile.coax"
+        "metaverse/room/familiar-profile.coax"
       ],
       "note": "Everglade II's familiars and Healer's Kit since wire 7 (#13276, #13245): each request an E kind (9 to 15), each answer an e entry of D told to the asker (e fam, e fam-cast, e kit), the familiar itself a row (WK_FAMILIAR, everglade-session-v7). One codec: the page writes the requests and reads the answers with it, the room reads and writes with it; docs/protocol/everglade-familiar-v2.md."
     },
@@ -1492,10 +1492,10 @@
         "metaverse/everglade/client/ride.coax",
         "metaverse/everglade/client/ride-view.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/riding-profile.coax proto/verse/everglade2-riding-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/riding-profile.coax proto/verse/everglade2-riding-v1.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/riding-profile.coax"
+        "metaverse/room/riding-profile.coax"
       ],
       "note": "Everglade II riding in wire 7 (#13268): a mount is a row (WK_MOUNT, everglade-session-v7), each ask an E kind (20 mount, 21 get down, 22 land), the answer an e entry of D told to the asker (e ride SEQ CODE MOUNT). One codec: the page writes the asks and reads the answers and rows with it, the room reads and writes with it; docs/protocol/everglade-riding-v1.md."
     },
@@ -1509,12 +1509,12 @@
         "metaverse/everglade/server/arrows.coax",
         "metaverse/everglade/client/range.coax",
         "metaverse/web/range-pane.coax",
-        "coax/web/room/room-items.coax"
+        "metaverse/room/room-items.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/range-profile.coax proto/verse/everglade2-range-v1.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/range-profile.coax"
+        "metaverse/room/range-profile.coax"
       ],
       "note": "Everglade II's Archery Range (#13507): the room's word on each of an archer's arrows on the range (e range ID MODE CM POINTS FACE), an e entry of D told to the archer alone, and the ask to clear the tally (E kind 23). An arrow in a face ends as a stuck arrow (aethyr-projectile-v1) whose BODY is the face. One codec: the room writes the answers and reads the ask, the page reads the answers and writes the ask; docs/protocol/everglade-range-v1.md. #13519: E kind 24 (FOOT, HORSE or DRAGON on riding's rules, answered as e ride), RESET also back to the line, e tally (the lasting tally from the character's record), and the page's words to its pane (pane HERE MODE RUN, e range, e tally; presses as message 740)."
     },
@@ -1543,12 +1543,12 @@
       "owner": "room-session",
       "schema": "proto/verse/room-relay-v2.json",
       "codec": "metaverse/engine/net/relay-wire.coax",
-      "check": "coax/web/tool.sh coax/web/room/relay-profile.coax proto/verse/room-relay-v2.json",
+      "check": "coax/web/tool.sh metaverse/room/relay-profile.coax proto/verse/room-relay-v2.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/relay-profile.coax"
+        "metaverse/room/relay-profile.coax"
       ],
-      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (coax/web/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: metaverse/everglade/client/net.coax, metaverse/web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
+      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (metaverse/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: metaverse/everglade/client/net.coax, metaverse/web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
     },
     {
       "id": "everglade2-combat-v2",
@@ -1560,10 +1560,10 @@
         "metaverse/everglade/server/guard.coax",
         "metaverse/everglade/server/creatures.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
+      "check": "coax/web/tool.sh metaverse/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
       "step": "E3",
       "tests": [
-        "coax/web/room/combat-profile.coax"
+        "metaverse/room/combat-profile.coax"
       ],
       "note": "Everglade II's path guard (g2, g3) and monsters (h2, h3). The room writes them and the page reads them through this file (#13246); docs/protocol/everglade-guard-monsters-v2.md."
     },
@@ -1576,10 +1576,10 @@
       "files": [
         "metaverse/everglade/server/wire-prev.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v5.json",
+      "check": "coax/web/tool.sh metaverse/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v5.json",
       "step": "E3",
       "tests": [
-        "coax/web/room/wire-prev-profile.coax"
+        "metaverse/room/wire-prev-profile.coax"
       ],
       "note": "A previous wire (#13398): what a wire 7 room writes a seat whose hello said wire 5 in place of the monsters' and the guard's rows and entries (g2 g3 h2 h3, as production's 01bdb405f0 reads them). Kept while production's page speaks wire 5 (WIRE_LIVE); deleted with its writers by the first change after production moves past it; docs/protocol/everglade-previous-wire.md."
     },
@@ -1592,10 +1592,10 @@
       "files": [
         "metaverse/everglade/server/wire-prev.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json",
+      "check": "coax/web/tool.sh metaverse/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json",
       "step": "E2",
       "tests": [
-        "coax/web/room/wire-prev-profile.coax"
+        "metaverse/room/wire-prev-profile.coax"
       ],
       "note": "A previous wire (#13398): what a wire 7 room writes a seat whose hello said wire 6 or older, and reads from it (the familiar frames m1 to m8 and M1 M3 to M7, and the kit's U1 and u1, in place of the rows, E kinds and e entries of #13276). Kept until production's page speaks wire 7 (WIRE_LIVE); a change that raises WIRE_VERSION adds a row beside it; docs/protocol/everglade-previous-wire.md."
     },
@@ -1605,10 +1605,10 @@
       "owner": "room-session",
       "schema": "proto/verse/everglade2-combat-v2.json",
       "codec": "metaverse/engine/net/projectile.coax",
-      "check": "coax/web/tool.sh coax/web/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
+      "check": "coax/web/tool.sh metaverse/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
       "step": "E3",
       "tests": [
-        "coax/web/room/combat-profile.coax"
+        "metaverse/room/combat-profile.coax"
       ],
       "note": "Projectiles over a room: F (page to room), a and d (room to pages), pinned in the combat profile beside the creature frames (#13246); docs/protocol/everglade-projectiles-v1.md."
     },
@@ -1618,10 +1618,10 @@
       "owner": "room-session",
       "schema": "proto/verse/aethyr-transport-v1.json",
       "codec": "metaverse/engine/net/transport.coax",
-      "check": "coax/web/tool.sh coax/web/room/transport-profile.coax proto/verse/aethyr-transport-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/transport-profile.coax proto/verse/aethyr-transport-v1.json",
       "step": "E3",
       "tests": [
-        "coax/web/room/transport-profile.coax"
+        "metaverse/room/transport-profile.coax"
       ],
       "note": "WebTransport framing: the mark byte and channel, 1,200-byte datagrams, and input datagrams that repeat the unacknowledged with the NET_SAME byte (#13176, #13246); docs/protocol/aethyr-transport-v1.md."
     },
@@ -1631,7 +1631,7 @@
       "owner": "room-session",
       "schema": "proto/verse/everglade-latency-v1.json",
       "codec": "metaverse/engine/net/latency.coax",
-      "check": "coax/web/tool.sh coax/web/room/latency-profile.coax proto/verse/everglade-latency-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/latency-profile.coax proto/verse/everglade-latency-v1.json",
       "step": "S1",
       "note": "The optional latency observation frame @1."
     },
@@ -1651,7 +1651,7 @@
       "owner": "room-session",
       "schema": "proto/verse/seat-ticket-v5.json",
       "codec": "metaverse/engine/session/seat-ticket.coax",
-      "check": "coax/web/tool.sh coax/web/room/seat-ticket-profile.coax proto/verse/seat-ticket-v5.json",
+      "check": "coax/web/tool.sh metaverse/room/seat-ticket-profile.coax proto/verse/seat-ticket-v5.json",
       "step": "E5",
       "note": "Seat ticket v5 (#13260): signed by the API's private key (BIP-340), checked by rooms with public keys only. The API calls the codec through coax/web/api/ticket-sign-unit.c; rooms through room-ticket.coax tk_check_keys."
     },
@@ -1661,11 +1661,11 @@
       "owner": "room-session",
       "schema": "proto/verse/seat-ticket-hmac-v1.json",
       "codec": "metaverse/engine/session/seat-ticket.coax",
-      "check": "coax/web/tool.sh coax/web/room/seat-ticket-hmac-profile.coax proto/verse/seat-ticket-hmac-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/seat-ticket-hmac-profile.coax proto/verse/seat-ticket-hmac-v1.json",
       "step": "E5",
-      "note": "Seat ticket HMAC v2, v3 and v4 (#13248): written by metaverse/engine/session/seat-ticket.coax seat_ticket_hmac_write (the API calls it) and checked by coax/web/room/room-ticket.coax tk_check, whose signers for dev rooms and checks (tk_sign and the rest) all call seat_ticket_hmac_write. The v4 envelope (resume_ticket_wrap, metaverse/engine/session/resume-envelope.coax) is pinned here too: the fixture's v4 ticket with its durable capture.",
+      "note": "Seat ticket HMAC v2, v3 and v4 (#13248): written by metaverse/engine/session/seat-ticket.coax seat_ticket_hmac_write (the API calls it) and checked by metaverse/room/room-ticket.coax tk_check, whose signers for dev rooms and checks (tk_sign and the rest) all call seat_ticket_hmac_write. The v4 envelope (resume_ticket_wrap, metaverse/engine/session/resume-envelope.coax) is pinned here too: the fixture's v4 ticket with its durable capture.",
       "files": [
-        "coax/web/room/room-ticket.coax"
+        "metaverse/room/room-ticket.coax"
       ]
     },
     {
@@ -1674,16 +1674,16 @@
       "owner": "room-session",
       "schema": "proto/verse/room-reports-v1.json",
       "codec": "metaverse/engine/session/room-report.coax",
-      "check": "coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/report-profile.coax proto/verse/room-reports-v1.json",
       "step": "E8",
       "files": [
-        "coax/web/room/room-vitals.coax",
-        "coax/web/room/room-directory.coax",
-        "coax/web/room/room-control.coax",
-        "coax/web/room/room-checkpoint.coax"
+        "metaverse/room/room-vitals.coax",
+        "metaverse/room/room-directory.coax",
+        "metaverse/room/room-control.coax",
+        "metaverse/room/room-checkpoint.coax"
       ],
       "tests": [
-        "coax/web/room/report-profile.coax"
+        "metaverse/room/report-profile.coax"
       ],
       "note": "What a room shard and the API say to each other outside the session wire (E7 and E8, #13250): the vitals post and its receipt, the directory post, a drain's signed text, the control ask and the lines of its answer, and the checkpoint's receipt. The room writes and reads them through this file, its local stand-in for the API answers with it, and the API writes both receipts through it (coax/web/api/ticket-sign.coax). The API reads both posts through this file too (the vitals post's head and lines in player.c, the directory post's shard, endpoint and health lines in rooms.c, through coax/web/api/ticket-sign.coax); the readers take from every text what C's sscanf and atoi took before, and only SQL still builds the control answer. The fixture holds posts a room wrote and receipts and control answers a running API gave. docs/protocol/room-reports-v1.md."
     },
@@ -1761,7 +1761,7 @@
       "check": "coax/web/tool.sh metaverse/everglade/model/tools/item-op-profile.coax proto/verse/everglade-item-op-v1.json",
       "step": "new",
       "files": [
-        "coax/web/room/room-items.coax",
+        "metaverse/room/room-items.coax",
         "coax/web/api/item-policy.coax"
       ],
       "tests": [
@@ -2063,12 +2063,12 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/room-write-v1.json",
-      "codec": "coax/web/room/room-write.coax",
+      "codec": "metaverse/room/room-write.coax",
       "files": [
-        "coax/web/room/room-post.coax",
-        "coax/web/room/room-write-tool.coax"
+        "metaverse/room/room-post.coax",
+        "metaverse/room/room-write-tool.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/room-write-tool.coax profile proto/verse/room-write-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/room-write-tool.coax profile proto/verse/room-write-v1.json",
       "step": "E5",
       "note": "Room writes v1 (#13260): each shard signs its writes to the API with its own key, the shard and purpose inside the signed bytes; the API checks through ticket-sign-unit.c (rooms.c room_write_signed)."
     },
@@ -2079,12 +2079,12 @@
       "schema": "proto/verse/everglade-content-ids-v1.json",
       "codec": "metaverse/everglade/model/content-ids.coax",
       "files": [
-        "coax/web/room/content-profile.coax"
+        "metaverse/room/content-profile.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/content-profile.coax proto/verse/everglade-content-ids-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/content-profile.coax proto/verse/everglade-content-ids-v1.json",
       "step": "new",
       "tests": [
-        "coax/web/room/content-profile.coax"
+        "metaverse/room/content-profile.coax"
       ],
       "note": "Content numbers (#13286): the number a wire frame or a save carries for an ability (a cast's SLOT in C and e cast), a spell (an event's SPELL), a creature template (a stat block), an item kind and a spawn (h2 and h3's M), each frozen under a key. The registry is the codec; class-kit.coax (xk_wire), creatures.coax (E2M_SPAWN) and the rules' tables are held to it by their checks. wire-check rule 7 fails on a row of the base's copy that is gone or changed. The P frame's content pin is sealed with the table's hash (everglade-wire.coax WIRE_CONTENT_IDS); docs/protocol/everglade-content-ids-v1.md."
     },
@@ -2095,12 +2095,12 @@
       "schema": "proto/verse/moderation-v1.json",
       "codec": "metaverse/engine/session/moderation.coax",
       "files": [
-        "coax/web/room/room-mod.coax",
-        "coax/web/room/moderation-profile.coax",
-        "coax/web/room/moderation-check.coax",
+        "metaverse/room/room-mod.coax",
+        "metaverse/room/moderation-profile.coax",
+        "metaverse/room/moderation-check.coax",
         "coax/web/api/moderation-policy.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/moderation-profile.coax proto/verse/moderation-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/moderation-profile.coax proto/verse/moderation-v1.json",
       "step": "new",
       "note": "Moderation v1 (#13302): a moderator's record (VERB PID MINUTES REASON), a room's command (X and the record), its report to the API (POST /api/playtest/room-mod-log, room-write purpose moderation) and receipt, and the room's answer to the moderator (q). The rules live in the codec file too. The API calls it through coax/web/api/moderation-policy.coax (player.c, room.c)."
     },
@@ -2109,13 +2109,13 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/crash-report-v1.json",
-      "codec": "coax/web/room/room-crash.coax",
+      "codec": "metaverse/room/room-crash.coax",
       "files": [
-        "coax/web/room/crash-profile.coax",
-        "coax/web/room/room-stats.coax",
+        "metaverse/room/crash-profile.coax",
+        "metaverse/room/room-stats.coax",
         "coax/web/api/ticket-sign.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v1.json",
+      "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v1.json",
       "step": "new",
       "tests": [
         "coax/web/api/test_jobs.py"
@@ -2130,12 +2130,12 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/crash-report-v2.json",
-      "codec": "coax/web/room/room-crash.coax",
+      "codec": "metaverse/room/room-crash.coax",
       "files": [
-        "coax/web/room/crash-profile.coax",
+        "metaverse/room/crash-profile.coax",
         "coax/web/api/ticket-sign.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v2.json",
+      "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v2.json",
       "step": "new",
       "tests": [
         "coax/web/api/test_jobs.py"
@@ -2147,12 +2147,12 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/crash-report-v3.json",
-      "codec": "coax/web/room/room-crash.coax",
+      "codec": "metaverse/room/room-crash.coax",
       "files": [
-        "coax/web/room/crash-profile.coax",
+        "metaverse/room/crash-profile.coax",
         "coax/web/api/ticket-sign.coax"
       ],
-      "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v3.json",
+      "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v3.json",
       "step": "new",
       "tests": [
         "coax/web/api/test_jobs.py"
@@ -2165,12 +2165,12 @@
     {
       "id": "capacity-record-v1",
       "kind": "profile",
-      "owner": "toolchain",
+      "owner": "room-session",
       "schema": "proto/verse/capacity-record-v1.json",
-      "codec": "coax/web/api/soak-record.coax",
+      "codec": "metaverse/room/soak-record.coax",
       "files": [
         "coax/web/api/soak-record-profile.coax",
-        "coax/web/room/soak.coax",
+        "metaverse/room/soak.coax",
         "coax/web/api/ticket-sign.coax"
       ],
       "check": "coax/web/tool.sh coax/web/api/soak-record-profile.coax proto/verse/capacity-record-v1.json",
@@ -2306,7 +2306,7 @@
       "files": [
         "apps/cli/realm-world.coax",
         "apps/cli/realm.coax",
-        "coax/web/drive.coax"
+        "metaverse/tools/drive.coax"
       ],
       "tests": [
         "proto/world/result-v1.json",
@@ -2374,8 +2374,8 @@
       "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "files": [
-        "coax/web/room/room-scripts.coax",
-        "coax/web/room/room-scripts-check.coax",
+        "metaverse/room/room-scripts.coax",
+        "metaverse/room/room-scripts-check.coax",
         "metaverse/everglade/server/scripts.coax",
         "metaverse/everglade/server/scripts-checks.coax"
       ],
@@ -2730,7 +2730,7 @@
       "files": [
         "metaverse/engine/editor/shell.coax",
         "coax/web/serve.c",
-        "coax/web/code-route-check.coax"
+        "metaverse/tools/code-route-check.coax"
       ],
       "tests": [
         "proto/world/code-v1.json",
@@ -3090,7 +3090,7 @@
         "metaverse/engine/host/pack-table.coax",
         "metaverse/engine/host/pack-table-face.coax",
         "metaverse/engine/host/pack-cells.coax",
-        "coax/web/room/room-catalog.coax",
+        "metaverse/room/room-catalog.coax",
         "metaverse/worlds/native/wasm-run.coax"
       ],
       "check": "coax/web/tool.sh metaverse/engine/tools/pack-profile.coax proto/verse/asset-pack-v2.json",
@@ -3460,7 +3460,7 @@
         "metaverse/engine/editor/spec-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
-      "note": "A realm's spec (#13250, E11 part 5): GET /api/playtest/realms/<slug>, text a line each, written in SQL (verse.realm_edit_spec). The profile names all 28 lines. spec.coax is the one reader: it gives each line's kind and its fields, and My Realm (read_spec), the realm edit layer (redit_read, redit_read_rows) and the CLI (forge_spec_value, cli_edit_read_moves) take them from it; each kept its own line splitter before. The fixture holds seven specs as the server answers them (a made realm to its owner, after a save, to a visitor and to nobody, a fork, a hand-built realm); spec-goldens.coax reads every line through the reader and requires it back byte for byte from its fields, and realm_record_checks.coax asks the API for them. Two stand-ins write a spec for checks and are not products: coax/web/cli-journey-fixture.coax and coax/web/room/room-dev.coax."
+      "note": "A realm's spec (#13250, E11 part 5): GET /api/playtest/realms/<slug>, text a line each, written in SQL (verse.realm_edit_spec). The profile names all 28 lines. spec.coax is the one reader: it gives each line's kind and its fields, and My Realm (read_spec), the realm edit layer (redit_read, redit_read_rows) and the CLI (forge_spec_value, cli_edit_read_moves) take them from it; each kept its own line splitter before. The fixture holds seven specs as the server answers them (a made realm to its owner, after a save, to a visitor and to nobody, a fork, a hand-built realm); spec-goldens.coax reads every line through the reader and requires it back byte for byte from its fields, and realm_record_checks.coax asks the API for them. Two stand-ins write a spec for checks and are not products: coax/web/cli-journey-fixture.coax and metaverse/room/room-dev.coax."
     },
     {
       "id": "realm-board-v1",
@@ -3732,10 +3732,10 @@
       "owner": "room-session",
       "schema": "proto/openagents/api/v1alpha1/rooms.proto#RoomsList",
       "codec": "metaverse/engine/net/rooms-list.coax",
-      "check": "coax/web/tool.sh coax/web/room/rooms-list-profile.coax proto/verse/api-routes-v1alpha1.json",
+      "check": "coax/web/tool.sh metaverse/room/rooms-list-profile.coax proto/verse/api-routes-v1alpha1.json",
       "step": "E8",
       "files": [
-        "coax/web/room/room-relay.coax"
+        "metaverse/room/room-relay.coax"
       ],
       "note": "GET /api/playtest/rooms/SLUG's answer. A room server writes it through the codec (rm_rooms) and the page reads join and with_full through it (metaverse/web/old/v1/everglade-join.coax); the API builds the same members in SQL (verse.room_list). The fixture holds a --dev room's answers and the API's: the profile writes the room's again for the same bytes and reads both, and routes-goldens.coax holds both to RoomsList (#13250)."
     },
@@ -3745,10 +3745,10 @@
       "owner": "room-session",
       "schema": "proto/openagents/api/v1alpha1/room_dev.proto",
       "codec": "metaverse/engine/session/player-answers.coax",
-      "check": "coax/web/tool.sh coax/web/room/dev-api-profile.coax proto/verse/api-routes-v1alpha1.json",
+      "check": "coax/web/tool.sh metaverse/room/dev-api-profile.coax proto/verse/api-routes-v1alpha1.json",
       "step": "E11",
       "files": [
-        "coax/web/room/room-dev.coax"
+        "metaverse/room/room-dev.coax"
       ],
       "note": "What a --dev room's local stand-in for the API answers (player, ticket, name, a realm's switch and settings, ok, a refusal): one writer, player-answers.coax. The fixture holds a --dev room's answers captured before the codec; the profile writes each again for the same bytes, and routes-goldens.coax holds the player, ticket and room-state answers to the API's own messages (player.proto) (#13250)."
     },
@@ -5022,9 +5022,9 @@
     {
       "id": "aethyr.everglade.drift-qualification.v1",
       "kind": "local",
-      "owner": "toolchain",
+      "owner": "realm-tools",
       "schema": "",
-      "codec": "coax/web/everglade-drift.coax",
+      "codec": "metaverse/tools/everglade-drift.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5170,9 +5170,9 @@
     {
       "id": "everglade.benchmark.v1",
       "kind": "local",
-      "owner": "toolchain",
+      "owner": "realm-tools",
       "schema": "",
-      "codec": "coax/web/everglade-benchmark.coax",
+      "codec": "metaverse/tools/everglade-benchmark.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5190,9 +5190,9 @@
     {
       "id": "everglade.summary.v1",
       "kind": "local",
-      "owner": "toolchain",
+      "owner": "realm-tools",
       "schema": "",
-      "codec": "coax/web/everglade-benchmark-stats.coax",
+      "codec": "metaverse/tools/everglade-benchmark-stats.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -6783,28 +6783,28 @@
     {
       "id": "openagents.sarah.synth_receipt.v1",
       "kind": "profile",
-      "owner": "toolchain",
+      "owner": "realm-tools",
       "schema": "proto/coder/sarah-mvp-v1.json",
-      "codec": "coax/web/sarah-lib.coax",
-      "check": "coax/bin/coax test coax/web/sarah-lib.coax --library",
+      "codec": "metaverse/tools/sarah-lib.coax",
+      "check": "coax/bin/coax test metaverse/tools/sarah-lib.coax --library",
       "step": "new",
       "tests": [
         "proto/coder/sarah-mvp-v1.json"
       ],
-      "note": "Audio-first synthesis, EBU R128 loudness normalization, Google STT V2 verbatim gate, and Vertex Gemini audio judge receipt emitted by coax/web/sarah.coax."
+      "note": "Audio-first synthesis, EBU R128 loudness normalization, Google STT V2 verbatim gate, and Vertex Gemini audio judge receipt emitted by metaverse/tools/sarah.coax."
     },
     {
       "id": "sarah-take-scoreboard.v1",
       "kind": "profile",
-      "owner": "toolchain",
+      "owner": "realm-tools",
       "schema": "proto/coder/sarah-mvp-v1.json",
-      "codec": "coax/web/sarah-lib.coax",
-      "check": "coax/bin/coax test coax/web/sarah-lib.coax --library",
+      "codec": "metaverse/tools/sarah-lib.coax",
+      "check": "coax/bin/coax test metaverse/tools/sarah-lib.coax --library",
       "step": "new",
       "tests": [
         "proto/coder/sarah-mvp-v1.json"
       ],
-      "note": "SQ-1 playback-first media take scoreboard emitted by coax/web/sarah.coax; advance stays false until owner playback, prosody, and verbatim STT all pass."
+      "note": "SQ-1 playback-first media take scoreboard emitted by metaverse/tools/sarah.coax; advance stays false until owner playback, prosody, and verbatim STT all pass."
     },
     {
       "id": "gbench-doctor.v1",

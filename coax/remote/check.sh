@@ -62,7 +62,7 @@
 #                                         what the API suite builds or runs (a fast run)
 #   coax/remote/check.sh tools [PROD]     reports and room
 #   coax/remote/check.sh fuzz [HOURS]     the room's fuzzers for HOURS (4) on OA_FUZZ_WORKERS (9) processes:
-#                                         after.sh's nightly run (coax/web/room/fuzz/fuzz.sh long, #13283)
+#                                         after.sh's nightly run (metaverse/room/fuzz/fuzz.sh long, #13283)
 #   coax/remote/check.sh soak [SECONDS [PLAYERS [DAY]]]
 #                                         the nightly soak (#13296, docs/deployment/soak.md): the room build, the
 #                                         soak's own check (a seeded slow tick and a seeded leak must each fail
@@ -217,9 +217,9 @@ coder_touched() {   # whether the change since $arg reaches daemon or Coax agent
   grep -qxF apps/daemon/host.coax "$out/affected"
 }
 # The room server builds room.coax and the controller's unit (room/build.sh, #13267).
-room_units='coax/web/room/room.coax metaverse/everglade/shared/everglade-step.coax'
+room_units='metaverse/room/room.coax metaverse/everglade/shared/everglade-step.coax'
 room_touched() {   # whether the change since $arg reaches the room build (yes when it can't tell)
-  grep -Eq "$web_whole|^coax/web/room/" "$out/changed" && return 0
+  grep -Eq "$web_whole|^metaverse/room/" "$out/changed" && return 0
   affected_files || return 0
   local u; for u in $room_units; do grep -qxF "$u" "$out/affected" && return 0; done
   return 1
@@ -284,7 +284,7 @@ reports() {
   step tools-check coax/web/tool.sh tools-check || status=1
   step remote-cleanup coax/remote/test-remote.sh || status=1
   step after-gates coax/remote/test-after.sh || status=1
-  step release-rules coax/web/room/test-vm-deploy.sh || status=1   # a promotion pins its build; a release holds staging (#13398)
+  step release-rules metaverse/room/test-vm-deploy.sh || status=1   # a promotion pins its build; a release holds staging (#13398)
   step serve-image coax/web/serve-parts.sh --check || status=1   # the production serve image's Dockerfile compiles serve.c with every part (#13447)
   step everglade-parity coax/web/tool.sh everglade-parity || status=1
   # Splice's page is built with its content tables' own bytes (#13404)
@@ -418,15 +418,15 @@ cards() { step realm-cards bun coax/web/og.ts --cards metaverse/web || status=1;
 # pinned docs/dnd/encounter-ttk.md, failing on a row moved more than its share (the log names each);
 # with PROD, Everglade II's pair against production's (e2_gate)
 room() {
-  step room-build coax/web/room/build.sh || { status=1; return; }
-  step room-webtransport coax/web/room/wt-check.sh 9441 || status=1
-  step encounter-ttk coax/web/tool.sh coax/web/room/encounter-sim.coax --check docs/dnd/encounter-ttk.md || status=1
-  step bot-bars coax/web/tool.sh coax/web/room/encounter-sim.coax --check-bars coax/web/room/bot-bars.coax || status=1   # the bots' bars are the classes' (#13296)
+  step room-build metaverse/room/build.sh || { status=1; return; }
+  step room-webtransport metaverse/room/wt-check.sh 9441 || status=1
+  step encounter-ttk coax/web/tool.sh metaverse/room/encounter-sim.coax --check docs/dnd/encounter-ttk.md || status=1
+  step bot-bars coax/web/tool.sh metaverse/room/encounter-sim.coax --check-bars metaverse/room/bot-bars.coax || status=1   # the bots' bars are the classes' (#13296)
   # the zone's cells (#13280, #13281): the committed manifest is what the land builds now, every spawn and named point
   # can be walked to, and a creature walks the named points' routes on the navigation cells
   step zone-cells coax/web/tool.sh metaverse/everglade/model/tools/zone-cells.coax --check metaverse/everglade/world/zone-cells.coax metaverse/everglade/content/everglade.content || status=1
   # The fuzzers' slice is off by default (owner, 2026-11-12: no fuzzing for now, #13283 closed); OA_FUZZ_SLICE=60 turns it on.
-  if [[ -n "${OA_FUZZ_SLICE:-}" ]]; then step room-fuzz coax/web/room/fuzz/fuzz.sh slice "$OA_FUZZ_SLICE" || status=1; fi
+  if [[ -n "${OA_FUZZ_SLICE:-}" ]]; then step room-fuzz metaverse/room/fuzz/fuzz.sh slice "$OA_FUZZ_SLICE" || status=1; fi
   [[ -z "${1:-}" ]] || e2_gate "$1" || status=1
 }
 # Everglade II against production (#13266, docs/metaverse/green-main-pipeline.md "Everglade II against
@@ -452,7 +452,7 @@ e2_gate() {   # prod
   # a hotfix release is a tag off main (release/NAME): ask for its commit by name
   git rev-parse -q --verify "$prod^{commit}" > /dev/null 2>&1 || git -C "$HOME/oa" fetch -q origin "$prod" 2> /dev/null || git -C "$HOME/oa" fetch -q origin 'refs/tags/release/*:refs/tags/release/*' 2> /dev/null
   git rev-parse -q --verify "$prod^{commit}" > /dev/null 2>&1 || { echo "e2-pair: production's commit $prod is not here; not judged" >> "$log"; return 0; }
-  [[ -x coax/web/room/bin/room ]] || { echo "e2 room" >> "$out/failed"; return 1; }
+  [[ -x metaverse/room/bin/room ]] || { echo "e2 room" >> "$out/failed"; return 1; }
   pt="$HOME/oa-e2/${prod:0:12}"
   # Production's room, its client and its compiler, once a host (the clone's lock: one checkout at a time).
   (
@@ -466,7 +466,7 @@ e2_gate() {   # prod
     command -v nix > /dev/null && tc=(nix shell nixpkgs#pkgsStatic.stdenv.cc nixpkgs#python3 nixpkgs#gnumake --command
       env CC="$(uname -m)-unknown-linux-musl-gcc" CXX="$(uname -m)-unknown-linux-musl-g++" COAX_LDFLAGS=-static)
     (cd "$pt/tree" && ${tc[@]+"${tc[@]}"} coax/build.sh > "$pt/compiler.log" 2>&1) || exit 1
-    (cd "$pt/tree" && coax/web/room/build.sh "$pt/room.new" > "$pt/build.log" 2>&1) || exit 1
+    (cd "$pt/tree" && metaverse/room/build.sh "$pt/room.new" > "$pt/build.log" 2>&1) || exit 1
     mv "$pt/room.new" "$pt/room"
     # The two newest productions stay.
     local old
@@ -481,9 +481,9 @@ e2_gate() {   # prod
     for n in 1 2 3 4 5 6 7 8; do port=$(( 20000 + RANDOM % 20000 )); curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/" 2> /dev/null || break; done
     # from its own tree: a room reads its content tables beside where it starts (metaverse/everglade/content/), and
     # production's room started in this commit's tree read this commit's tables, refused them and seated nobody
-    ( cd "$tree" && OA_ROOM_TICKET_KEY="$key" exec "$(e2_abs "$bin")" --port "$port" --dev "$tree/coax/web/room/dev" ) > "$w/$side-$r.room.log" 2>&1 & pid=$!
+    ( cd "$tree" && OA_ROOM_TICKET_KEY="$key" exec "$(e2_abs "$bin")" --port "$port" --dev "$tree/metaverse/room/dev" ) > "$w/$side-$r.room.log" 2>&1 & pid=$!
     for n in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/health" > /dev/null 2>&1 && break; read -r -t 0.1 < /dev/zero || true; done
-    (cd "$tree" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh coax/web/room/load.coax everglade2 "ws://localhost:$port" "$players" "$secs") > "$w/$side-$r.load" 2>&1
+    (cd "$tree" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh metaverse/room/load.coax everglade2 "ws://localhost:$port" "$players" "$secs") > "$w/$side-$r.load" 2>&1
     curl -fs "http://127.0.0.1:$port/health" > "$w/$side-$r.health" 2>&1
     kill "$pid" 2> /dev/null; wait "$pid" 2> /dev/null
     # side round holds ack_p95 bytes tick_p95
@@ -494,7 +494,7 @@ e2_gate() {   # prod
   }
   : > "$w/e2.tsv"; : > "$w/range.worse"
   for (( r = 1; r <= rounds; r++ )); do
-    e2_one head coax/web/room/bin/room "$root" "$r"
+    e2_one head metaverse/room/bin/room "$root" "$r"
     e2_one prod "$pt/room" "$pt/tree" "$r"
   done
   e2_range "$prod" || true
@@ -535,14 +535,14 @@ e2_gate() {   # prod
 e2_prev() {   # pt key
   local pt="$1" key="$2" secs="${OA_E2_PREV_SECONDS:-150}" players="${OA_E2_PREV_PLAYERS:-4}" side bin port pid n tree
   : > "$w/prev.worse"
-  [[ -f "$pt/tree/coax/web/room/bots.coax" ]] || { echo "e2 prev-wire: production's tree has no protocol bots; not judged" >> "$log"; return 0; }
+  [[ -f "$pt/tree/metaverse/room/bots.coax" ]] || { echo "e2 prev-wire: production's tree has no protocol bots; not judged" >> "$log"; return 0; }
   for side in head prod; do
-    bin="coax/web/room/bin/room"; [[ "$side" == head ]] || bin="$pt/room"
+    bin="metaverse/room/bin/room"; [[ "$side" == head ]] || bin="$pt/room"
     for n in 1 2 3 4 5 6 7 8; do port=$(( 20000 + RANDOM % 20000 )); curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/" 2> /dev/null || break; done
     tree="$root"; [[ "$side" == head ]] || tree="$pt/tree"
-    ( cd "$tree" && OA_ROOM_TICKET_KEY="$key" exec "$(e2_abs "$bin")" --port "$port" --dev "$tree/coax/web/room/dev" ) > "$w/prev-$side.room.log" 2>&1 & pid=$!   # from its own tree, as e2_one
+    ( cd "$tree" && OA_ROOM_TICKET_KEY="$key" exec "$(e2_abs "$bin")" --port "$port" --dev "$tree/metaverse/room/dev" ) > "$w/prev-$side.room.log" 2>&1 & pid=$!   # from its own tree, as e2_one
     for n in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/health" > /dev/null 2>&1 && break; read -r -t 0.1 < /dev/zero || true; done
-    (cd "$pt/tree" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh coax/web/room/bots.coax run "ws://localhost:$port" "$players" "$secs" --direct --realm pair-e2-prev --reconnect 0 --travel 0) > "$w/prev-$side.bots" 2>&1
+    (cd "$pt/tree" && OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh metaverse/room/bots.coax run "ws://localhost:$port" "$players" "$secs" --direct --realm pair-e2-prev --reconnect 0 --travel 0) > "$w/prev-$side.bots" 2>&1
     curl -fs "http://127.0.0.1:$port/vitals" > "$w/prev-$side.vitals" 2>&1 || curl -fs "http://127.0.0.1:$port/health" > "$w/prev-$side.vitals" 2>&1
     kill "$pid" 2> /dev/null; wait "$pid" 2> /dev/null
   done
@@ -580,13 +580,13 @@ e2_range() {   # prod
 # The previous pins (#13408, metaverse/everglade/shared/pins-prev.coax; docs/protocol/everglade-previous-pins.md):
 # production's page says its engine, its rules and its content pin, and this commit's room must seat
 # them: they are this build's own or the release before's that it names, over the same content tables.
-# "e2 prev-pins" when coax/web/room/pins-pair.coax says it does not: a pin raised twice in one release,
+# "e2 prev-pins" when metaverse/room/pins-pair.coax says it does not: a pin raised twice in one release,
 # or without the value production runs kept. e2_prev's bots then show the same room refusing them.
 e2_pins() {   # prod
   local prod="$1" tables="-" rc
   git show "$prod:metaverse/everglade/shared/everglade-wire.coax" > "$w/prod-wire.coax" 2> /dev/null || { echo "e2 prev-pins: production's wire file could not be read; not judged" >> "$log"; return 0; }
   ! git show "$prod:metaverse/everglade/content/everglade.content" > "$w/prod.content" 2> /dev/null || tables="$w/prod.content"
-  coax/web/tool.sh coax/web/room/pins-pair.coax "$w/prod-wire.coax" "$tables" "${prod:0:10}" > "$w/pins.out" 2>&1; rc=$?
+  coax/web/tool.sh metaverse/room/pins-pair.coax "$w/prod-wire.coax" "$tables" "${prod:0:10}" > "$w/pins.out" 2>&1; rc=$?
   sed 's/^/e2 prev-pins: /' "$w/pins.out" >> "$log"
   if [[ "$rc" -eq 1 ]]; then echo "e2 prev-pins" >> "$w/prev.worse"; elif [[ "$rc" -ne 0 ]]; then echo "e2 prev-pins: not judged" >> "$log"; fi
 }
@@ -620,7 +620,7 @@ reports_since() {
   fi
   # the release rules against a stand-in for the room VM (#13398)
   if grep -qE '^coax/web/(room/(vm-deploy|test-vm-deploy)\.sh|api/deploy\.sh|release-set)' "$out/changed"; then
-    step release-rules coax/web/room/test-vm-deploy.sh || status=1
+    step release-rules metaverse/room/test-vm-deploy.sh || status=1
   fi
   if grep -qv '\.md$' "$out/changed"; then
     step tools-check coax/web/tool.sh tools-check || status=1
@@ -690,17 +690,17 @@ run() {   # mode arg: one check
     reports) reports ;;
     visuals) visuals ;;
     room) room "$arg" ;;
-    fuzz) step fuzz coax/web/room/fuzz/fuzz.sh long "${arg:-4}" "${OA_FUZZ_WORKERS:-9}" || status=1 ;;
+    fuzz) step fuzz metaverse/room/fuzz/fuzz.sh long "${arg:-4}" "${OA_FUZZ_WORKERS:-9}" || status=1 ;;
     soak)   # also: PLAYERS DAY. The self-check first: a soak that can't fail is no check.
-        step room-build coax/web/room/build.sh || { status=1; return 0; }
-        step soak-self-check coax/web/tool.sh coax/web/room/soak.coax self-check coax/web/room/bin/room $(( 21000 + RANDOM % 9000 )) || { status=1; return 0; }
-        step soak coax/web/tool.sh coax/web/room/soak.coax run --origin "${OA_SOAK_ORIGIN:-https://staging.openagents.com}" \
+        step room-build metaverse/room/build.sh || { status=1; return 0; }
+        step soak-self-check coax/web/tool.sh metaverse/room/soak.coax self-check metaverse/room/bin/room $(( 21000 + RANDOM % 9000 )) || { status=1; return 0; }
+        step soak coax/web/tool.sh metaverse/room/soak.coax run --origin "${OA_SOAK_ORIGIN:-https://staging.openagents.com}" \
           --vitals "${OA_SOAK_VITALS:-https://room-staging.openagents.com/api/room/s1/vitals}" --env "${OA_SOAK_ENV:-staging}" \
           --players "${also[0]:-32}" --seconds "${arg:-7200}" ${also[1]:+--day "${also[1]}"} --commit "$(git rev-parse HEAD)" --out "$out/capacity.txt" || status=1 ;;
     api) api "${arg:-1/1}" ;;
     tools) reports; room "$arg" ;;
     e2) [[ -n "$arg" ]] || return 2
-        step room-build coax/web/room/build.sh || { status=1; return 0; }
+        step room-build metaverse/room/build.sh || { status=1; return 0; }
         e2_gate "$arg" || status=1 ;;
     counts) [[ -n "$arg" ]] || return 2
         counts_since "$arg" ;;

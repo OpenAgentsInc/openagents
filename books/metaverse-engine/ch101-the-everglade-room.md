@@ -83,8 +83,8 @@ work it can make, and counts what it drops:
 ## Run it
 
 ```shell
-coax/web/tool.sh coax/web/room/local.coax
-coax/web/tool.sh coax/web/room/room-proof.coax raid coax/web/room/bin/room 4 120
+coax/web/tool.sh metaverse/room/local.coax
+coax/web/tool.sh metaverse/room/room-proof.coax raid metaverse/room/bin/room 4 120
 ```
 
 `local.coax` runs a room server and the page against one world document on

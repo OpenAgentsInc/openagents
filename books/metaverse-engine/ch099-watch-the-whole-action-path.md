@@ -47,7 +47,7 @@ workload, and the worst room.
 Ask a running server for its health line:
 
 ```shell
-coax/web/room/bin/room --port 8987 &
+metaverse/room/bin/room --port 8987 &
 curl -s localhost:8987/health
 ```
 

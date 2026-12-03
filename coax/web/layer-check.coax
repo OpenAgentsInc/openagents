@@ -13,20 +13,20 @@
 // The rules, for a loading file that is not support code (below):
 //   engine-up     a file under metaverse/engine/ or rules/ (the SRD rules, out of the engine since #13270) loads from metaverse/, apps/, everglade/ or coax/web/
 //   everglade-up  a file under everglade/ loads from apps/
-//   tests         a file under metaverse/engine/, rules/, everglade/, coax/web/api/, coax/web/room/ or pay/ loads a file in a tests/ or
+//   tests         a file under metaverse/engine/, rules/, everglade/, coax/web/api/, metaverse/room/ or pay/ loads a file in a tests/ or
 //                 test/ folder, or a checks file beside it (X-checks.E, checks.E, test_X, test-X, X_test.E, X-test.E), with a
 //                 plain #load; `#load "FILE" #test;` is how a module loads its checks (#13383)
 //   context       a file in context A loads a file in context B (A != B) not in A's "may load" list in contexts.txt (#13317)
 //   model-effects a model file listed in metaverse/engine/model-files.txt declares #effects(all) (#13314)
 // And one gate with no allowlist (#13267 step 7, #13346): the room server's load closure (every file
-// coax/web/room/room.coax loads, directly or through another) has no Everglade v1 file, none named
+// metaverse/room/room.coax loads, directly or through another) has no Everglade v1 file, none named
 // metaverse/web/everglade-*.coax or metaverse/web/everglade5e*.coax. v1's room builds
 // frozen from metaverse/everglade/server/legacy/v1.sh's pin; Everglade II's room is metaverse/everglade/server/ and the
 // shared code both sides load is metaverse/everglade/shared/.
 // And one for the pages, with no allowlist (#13440; docs/research/summer-what-to-adapt.md, S6): rooms and
 // pages build separately, so room rules never ship to players. The load closure of every page (each module
 // metaverse/web/build.sh hands to wasm.sh, and LC_PAGE_ROOTS: the clients the apps build) has no
-// room-only file: none under coax/web/room/ or metaverse/everglade/server/, except a wire codec both ends speak
+// room-only file: none under metaverse/room/ or metaverse/everglade/server/, except a wire codec both ends speak
 // (a file named X-wire.coax). Check loads (`#load "FILE" #test;`) are not followed: a page does not link them.
 // What both sides need lives in metaverse/everglade/shared/, rules/ or the engine.
 // And one more with no allowlist (#13431; INVARIANTS.md "Authoring never writes durable state"): the
@@ -173,7 +173,7 @@ lc_resolve :: (dir: string, rel: string, out: [] u8) -> string {
 
 // ---- the room's closure (#13346)
 
-LC_ROOM :: "coax/web/room/room.coax";
+LC_ROOM :: "metaverse/room/room.coax";
 LC_ROOM_FILES :: 2048;    // files in the room's closure tracked
 // Whether path is an Everglade v1 file the room must not load.
 lc_v1 :: (path: string) -> bool {
@@ -228,10 +228,10 @@ LC_PAGE_DIR :: "metaverse/web";
 LC_PAGE_ROOTS :: [1] string.["metaverse/everglade/client/client.coax"];
 LC_PAGE_FILES :: 8192;    // files in the pages' closure tracked
 LC_PAGE_GROUPS :: 16384;  // files with a #load line tracked
-// Whether path is room-only: the room's host, transport and relay (coax/web/room/) or the game's
+// Whether path is room-only: the room's host, transport and relay (metaverse/room/) or the game's
 // authoritative half (metaverse/everglade/server/). A wire codec there (X-wire.coax) is what both ends speak.
 lc_room_only :: (path: string) -> bool {
-  if !lc_starts(path, "coax/web/room/") && !lc_starts(path, "metaverse/everglade/server/") { return false; }
+  if !lc_starts(path, "metaverse/room/") && !lc_starts(path, "metaverse/everglade/server/") { return false; }
   w := "-wire.coax";
   return !(path.count > w.count && cast(string) path[path.count - w.count..<path.count] == w);
 }
@@ -483,7 +483,7 @@ lc_context_allows :: (m: LcCtxMap, a: int, b: int) -> bool {
 lc_rule :: (from: string, to: string) -> int {
   if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/")) && (lc_starts(to, "metaverse/worlds/") || lc_starts(to, "metaverse/web/") || lc_starts(to, "verse/") || lc_starts(to, "apps/") || lc_starts(to, "metaverse/everglade/") || lc_starts(to, "coax/web/")) { return LC_UP_ENGINE; }
   if lc_starts(from, "metaverse/everglade/") && (lc_starts(to, "apps/") || lc_starts(to, "metaverse/web/")) { return LC_UP_EVERGLADE; }
-  if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/") || lc_starts(from, "metaverse/everglade/") || lc_starts(from, "coax/web/api/") || lc_starts(from, "coax/web/room/") || lc_starts(from, "pay/")) && (lc_in_tests(to) || lc_checks_file(to)) { return LC_TESTS; }
+  if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/") || lc_starts(from, "metaverse/everglade/") || lc_starts(from, "coax/web/api/") || lc_starts(from, "metaverse/room/") || lc_starts(from, "pay/")) && (lc_in_tests(to) || lc_checks_file(to)) { return LC_TESTS; }
   return 0;
 }
 // Including contexts.txt: fixed rules take precedence; otherwise cross-context disallowed loads return LC_CONTEXT.
@@ -633,7 +633,7 @@ lc_judge_with_contexts :: (loads: string, tools: string, allow: string, ctxs: Lc
     if !l.ok { continue; }
     if l.from != last {
       last = l.from;
-      in_fixed := lc_starts(l.from, "metaverse/engine/") || lc_starts(l.from, "metaverse/rules/") || lc_starts(l.from, "metaverse/everglade/") || lc_starts(l.from, "coax/web/api/") || lc_starts(l.from, "coax/web/room/") || lc_starts(l.from, "pay/");
+      in_fixed := lc_starts(l.from, "metaverse/engine/") || lc_starts(l.from, "metaverse/rules/") || lc_starts(l.from, "metaverse/everglade/") || lc_starts(l.from, "coax/web/api/") || lc_starts(l.from, "metaverse/room/") || lc_starts(l.from, "pay/");
       last_judged = in_fixed || (ctxs.n > 0 && lc_context_of(ctxs, l.from) >= 0);
       last_support = ifx last_judged then lc_support(l.from, tools) else false;
     }
@@ -1186,7 +1186,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_rule("metaverse/engine/ui/draw.coax", "metaverse/worlds/hud/frame.coax") == LC_UP_ENGINE && lc_rule("metaverse/engine/a.coax", "metaverse/everglade/zone.coax") == LC_UP_ENGINE && lc_rule("metaverse/engine/a.coax", "coax/web/wasm-chrome.coax") == LC_UP_ENGINE;
   #assert lc_rule("metaverse/engine/a.coax", "coax/lib/json/json.coax") == 0 && lc_rule("metaverse/engine/a.coax", "psionic/lib/a.coax") == 0 && lc_rule("metaverse/engine/a.coax", "metaverse/engine/b.coax") == 0;
   #assert lc_rule("metaverse/everglade/zone.coax", "metaverse/web/hud.coax") == LC_UP_EVERGLADE && lc_rule("metaverse/everglade/zone.coax", "metaverse/everglade/a.coax") == 0 && lc_rule("metaverse/everglade/zone.coax", "metaverse/engine/a.coax") == 0;
-  #assert lc_rule("metaverse/engine/move/walk.coax", "metaverse/engine/tests/walk-fixture.coax") == LC_TESTS && lc_rule("metaverse/everglade/a.coax", "coax/lib/tests/x.coax") == LC_TESTS && lc_rule("coax/web/api/a.coax", "coax/web/api/tests/x.coax") == LC_TESTS && lc_rule("coax/web/room/a.coax", "coax/web/room/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/lib/x.coax") == 0;
+  #assert lc_rule("metaverse/engine/move/walk.coax", "metaverse/engine/tests/walk-fixture.coax") == LC_TESTS && lc_rule("metaverse/everglade/a.coax", "coax/lib/tests/x.coax") == LC_TESTS && lc_rule("coax/web/api/a.coax", "coax/web/api/tests/x.coax") == LC_TESTS && lc_rule("metaverse/room/a.coax", "metaverse/room/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/lib/x.coax") == 0;
   // the other trees are not judged here
   #assert lc_rule("metaverse/rules/srd/a-probes.coax", "metaverse/worlds/experimental-hostiles.coax") == LC_UP_ENGINE && lc_rule("metaverse/rules/srd/a.coax", "metaverse/engine/tests/x.coax") == LC_TESTS && lc_rule("metaverse/rules/srd/a.coax", "metaverse/engine/core/math.coax") == 0;
   #assert lc_rule("metaverse/worlds/a.coax", "apps/b.coax") == 0 && lc_rule("coax/lib/a.coax", "coax/lib/tests/b.coax") == 0;
@@ -1204,7 +1204,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_judge("metaverse/everglade/server/room-everglade.coax:9:#load \"room-checks.coax\" #test;\n", "", "", used[..], LC_T_QUIET, g[..]) == 0 && g[LC_TESTS] == 0;
   // a fuzzer is support code: it loads the room's checks plainly
   h: [LC_RULES] int;
-  #assert lc_support_path("coax/web/room/fuzz/wire-fuzz.coax") && lc_judge("coax/web/room/fuzz/wire-fuzz.coax:4:#load \"../../../../metaverse/everglade/server/room-checks.coax\";\n", "", "", used[..], LC_T_QUIET, h[..]) == 0;
+  #assert lc_support_path("metaverse/room/fuzz/wire-fuzz.coax") && lc_judge("metaverse/room/fuzz/wire-fuzz.coax:4:#load \"../../../../metaverse/everglade/server/room-checks.coax\";\n", "", "", used[..], LC_T_QUIET, h[..]) == 0;
   // the SRD's ability checks are a module: loaded plainly, and judged like one
   #assert lc_named_module("metaverse/rules/srd/ability-checks.coax") && !lc_named_module("metaverse/rules/srd/ability-checks.coax.bak") && !lc_named_module("metaverse/rules/srd/dice-checks.coax");
   #assert !lc_checks_file("metaverse/rules/srd/ability-checks.coax") && !lc_support_path("metaverse/rules/srd/ability-checks.coax") && !lc_support_path("metaverse/rules/srd/check-training.coax") && !lc_support_path("metaverse/engine/anim/scene-check.coax") && lc_support_path("metaverse/rules/srd/dice-checks.coax");
@@ -1248,9 +1248,9 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_judge("metaverse/engine/a.coax:1:#load \"../worlds/b.coax\";\nmetaverse/engine/a.coax:2:#load \"../worlds/b.coax\";\nmetaverse/engine/a.coax:3:#load \"/x/metaverse/worlds/b.coax\";\n", "", "", fresh[..], LC_T_QUIET, f4[..]) == 1 && f4[LC_UP_ENGINE] == 1;
 }
 #test "the room's closure: an Everglade v1 file it reaches through another fails; metaverse/everglade/shared/ and v1's own loads do not (#13346)" {
-  loads := "coax/web/room/room.coax:3:#load \"room-a.coax\";\ncoax/web/room/room-a.coax:1:#load \"../../../metaverse/everglade/shared/everglade-wire.coax\";\nmetaverse/everglade/shared/everglade-wire.coax:2:#load \"everglade-forest-profile.coax\";\nmetaverse/web/everglade.coax:9:#load \"everglade5e-rules.coax\";\n";
+  loads := "metaverse/room/room.coax:3:#load \"room-a.coax\";\nmetaverse/room/room-a.coax:1:#load \"../everglade/shared/everglade-wire.coax\";\nmetaverse/everglade/shared/everglade-wire.coax:2:#load \"everglade-forest-profile.coax\";\nmetaverse/web/everglade.coax:9:#load \"everglade5e-rules.coax\";\n";
   #assert lc_room_v1(loads, LC_ROOM, LC_T_QUIET) == 0;
-  more := "coax/web/room/room-a.coax:2:#load \"../../../metaverse/web/old/v1/everglade-cast-rules.coax\";\nmetaverse/web/old/v1/everglade-cast-rules.coax:1:#load \"everglade5e-rules.coax\";\ncoax/web/room/room.coax:4:#load \"room-a.coax\";\n";
+  more := "metaverse/room/room-a.coax:2:#load \"../web/old/v1/everglade-cast-rules.coax\";\nmetaverse/web/old/v1/everglade-cast-rules.coax:1:#load \"everglade5e-rules.coax\";\nmetaverse/room/room.coax:4:#load \"room-a.coax\";\n";
   joined: [4096] u8; n := 0;
   for c: loads { joined[n] = c; n += 1; }
   for c: more { joined[n] = c; n += 1; }
@@ -1258,20 +1258,20 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_v1("metaverse/web/everglade5e.coax") && lc_v1("metaverse/web/everglade-wire.coax") && !lc_v1("metaverse/everglade/shared/move.coax") && !lc_v1("metaverse/everglade/shared/everglade-wire.coax");
 }
 #test "the pages' closure: a room-only file a page reaches through another fails; a wire codec, a check load and the room's own loads do not (#13440)" {
-  script := "old timed a \"$here/../../coax/web/wasm.sh\" \"$here/a.coax\" \"$here/a-face.c\" \"$here/build/a.wasm\" \\\n  \"$here/../../metaverse/everglade/client/step.coax\" \"$a/core/sticks.coax\" &\ntimed b \"$here/../../coax/web/wasm.sh\" \"$here/../../metaverse/everglade/client/client.coax\" \"$here/b-face.c\"\ntimed room \"$here/../../coax/web/tool.sh\" \"$here/../../coax/web/room/worker.coax\"\n";
+  script := "old timed a \"$here/../../coax/web/wasm.sh\" \"$here/a.coax\" \"$here/a-face.c\" \"$here/build/a.wasm\" \\\n  \"$here/../../metaverse/everglade/client/step.coax\" \"$a/core/sticks.coax\" &\ntimed b \"$here/../../coax/web/wasm.sh\" \"$here/../../metaverse/everglade/client/client.coax\" \"$here/b-face.c\"\ntimed room \"$here/../../coax/web/tool.sh\" \"$here/../../metaverse/room/worker.coax\"\n";
   rb: [1024] u8;
   rn := lc_page_roots(script, rb[..]);
   #assert rn > 0 && cast(string) rb[0..<rn] == "metaverse/web/a.coax\nmetaverse/everglade/client/step.coax\nmetaverse/everglade/client/client.coax\n";
   #assert lc_page_roots("timed c \"$here/../../coax/web/wasm.sh\" \"$out/c.wasm\"\n", rb[..]) == -1;   // a page it can't read
   roots := cast(string) rb[0..<rn];
-  loads := "metaverse/web/a.coax:1:#load \"../everglade/shared/move.coax\";\ncoax/web/room/room.coax:1:#load \"room-a.coax\";\nmetaverse/everglade/client/client.coax:2:#load \"net.coax\";\nmetaverse/everglade/client/net.coax:1:#load \"../server/creature-wire.coax\";\nmetaverse/everglade/client/net.coax:2:#load \"../server/room-checks.coax\" #test;\nmetaverse/everglade/server/creature-wire.coax:1:#load \"../shared/move.coax\";\n";
+  loads := "metaverse/web/a.coax:1:#load \"../everglade/shared/move.coax\";\nmetaverse/room/room.coax:1:#load \"room-a.coax\";\nmetaverse/everglade/client/client.coax:2:#load \"net.coax\";\nmetaverse/everglade/client/net.coax:1:#load \"../server/creature-wire.coax\";\nmetaverse/everglade/client/net.coax:2:#load \"../server/room-checks.coax\" #test;\nmetaverse/everglade/server/creature-wire.coax:1:#load \"../shared/move.coax\";\n";
   #assert lc_page_room(loads, roots, LC_T_QUIET) == 0;
-  more := "metaverse/everglade/shared/move.coax:1:#load \"../server/casts.coax\";\nmetaverse/everglade/shared/move.coax:2:#load \"../../../coax/web/room/room-interest.coax\";\nmetaverse/everglade/server/casts.coax:1:#load \"tick.coax\";\n";
+  more := "metaverse/everglade/shared/move.coax:1:#load \"../server/casts.coax\";\nmetaverse/everglade/shared/move.coax:2:#load \"../../../metaverse/room/room-interest.coax\";\nmetaverse/everglade/server/casts.coax:1:#load \"tick.coax\";\n";
   joined: [4096] u8; n := 0;
   for c: loads { joined[n] = c; n += 1; }
   for c: more { joined[n] = c; n += 1; }
   #assert lc_page_room(cast(string) joined[0..<n], roots, LC_T_QUIET) == 3;   // casts, the interest module, and tick through casts: each once, though two pages reach them
-  #assert lc_room_only("metaverse/everglade/server/casts.coax") && lc_room_only("coax/web/room/room.coax") && !lc_room_only("metaverse/everglade/server/creature-wire.coax") && !lc_room_only("metaverse/everglade/shared/move.coax") && !lc_room_only("metaverse/everglade/server-wire.coax");
+  #assert lc_room_only("metaverse/everglade/server/casts.coax") && lc_room_only("metaverse/room/room.coax") && !lc_room_only("metaverse/everglade/server/creature-wire.coax") && !lc_room_only("metaverse/everglade/shared/move.coax") && !lc_room_only("metaverse/everglade/server-wire.coax");
 }
 #test "the allowlist stays true and only shrinks" {
   used: [8] bool;
@@ -1291,7 +1291,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_reasoned("a  # why (#123)") && !lc_reasoned("a") && !lc_reasoned("a # #1234");
 }
 #test "contexts.txt: allowed loads pass, disallowed loads fail, allowlisted loads pass" {
-  ctext := "# contexts\nengine folders: metaverse/engine/ may load: toolchain\ncombat-rules folders: metaverse/rules/srd/ metaverse/engine/rules/srd/ may load: engine toolchain\nroom-session folders: metaverse/engine/session/ coax/web/room/ may load: combat-rules engine toolchain\npayments folders: pay/ coax/lib/bitcoin/ may load: toolchain\ntoolchain folders: coax/lib/ may load:\nworld folders: metaverse/everglade/world/ metaverse/everglade/server/ metaverse/everglade/client/ metaverse/everglade/server/legacy/ may load: engine combat-rules toolchain\n";
+  ctext := "# contexts\nengine folders: metaverse/engine/ may load: toolchain\ncombat-rules folders: metaverse/rules/srd/ metaverse/engine/rules/srd/ may load: engine toolchain\nroom-session folders: metaverse/engine/session/ metaverse/room/ may load: combat-rules engine toolchain\npayments folders: pay/ coax/lib/bitcoin/ may load: toolchain\ntoolchain folders: coax/lib/ may load:\nworld folders: metaverse/everglade/world/ metaverse/everglade/server/ metaverse/everglade/client/ metaverse/everglade/server/legacy/ may load: engine combat-rules toolchain\n";
   ctxs := lc_parse_contexts(ctext);
   #assert ctxs.ok && ctxs.n == 6;
   // longest prefix wins: metaverse/engine/rules/srd/ belongs to combat-rules, not engine; coax/lib/bitcoin/ to payments, not toolchain

@@ -336,7 +336,7 @@ From `ec-migrate`:
   moving back.
 - Goldens change only where a fix is visible, and the 60 FPS checks hold.
   Each migration commit above ran its realm's goldens or frame-rate checks.
-  `coax/web/realm-perf.coax` measures every realm
+  `metaverse/tools/realm-perf.coax` measures every realm
   ([chapter 83](ch083-inspect-and-profile-a-running-realm.md)).
 - The Grid's floor is one consistent world-space grid from any position.
   Holds: `cross-realm-floor.coax`, from 121 positions.

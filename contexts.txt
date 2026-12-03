@@ -15,7 +15,7 @@ world folders: metaverse/everglade/world/ metaverse/everglade/server/ metaverse/
 creatures folders: metaverse/everglade/model/ metaverse/everglade/server/ may load: combat-rules world engine toolchain
 items folders: metaverse/everglade/model/ metaverse/engine/session/ledger.coax coax/web/api/item-policy.coax may load: characters engine protocol toolchain
 quests folders: metaverse/everglade/model/ may load: characters world items combat-rules toolchain
-room-session folders: metaverse/engine/session/ metaverse/engine/net/ coax/web/room/ coax/web/api/moderation-policy.coax coax/web/api/ticket-sign.coax coax/web/api/checkpoint-resume-policy.coax coax/web/api/progress-policy.coax coax/web/compat/character-checkpoint.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
+room-session folders: metaverse/engine/session/ metaverse/engine/net/ metaverse/room/ coax/web/api/moderation-policy.coax coax/web/api/ticket-sign.coax coax/web/api/checkpoint-resume-policy.coax coax/web/api/progress-policy.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
 realm-authoring folders: metaverse/engine/editor/ metaverse/engine/script/api/ metaverse/worlds/edit/world-policy.coax metaverse/worlds/edit/world-files.coax metaverse/worlds/edit/realm-place-policy.coax metaverse/worlds/aethyrforge/ metaverse/web/worldbuilder coax/web/api/worldbuilder.c coax/web/api/realms.c coax/web/api/worlds.c coax/web/api/scripts.c coax/web/api/script- may load: engine protocol chat coder toolchain
 identity folders: coax/web/api/auth coax/web/api/account-settings coax/web/api/messaging/ coax/web/api/nostr-messaging coax/web/api/agent-wire.coax may load: nostr toolchain
 payments folders: pay/ psionic/lib/peer/executor-settlement.coax coax/lib/bitcoin/ coax/lib/lightning/ coax/lib/lnaddr/ coax/lib/nostr/nipkeys coax/lib/nostr/vault-wallet.coax nostr/examples/agent-treasury.coax nostr/examples/checks/agent-treasury.coax nostr/tools/treasury.coax may load: nostr identity toolchain
@@ -24,7 +24,7 @@ chat folders: coax/web/api/chat.c coax/web/api/chat-history coax/web/api/account
 projects folders: coax/lib/project/api-profile.coax coax/lib/project/api-wire.coax coax/lib/project/bindings-wire.coax coax/web/api/projects coax/web/api/private.c coax/web/api/drops.c coax/web/project/ may load: identity payments nostr psionic toolchain
 nostr folders: nostr/ coax/lib/nostr/ may load: toolchain
 psionic folders: psionic/ coax/lib/systemone/ coax/web/api/inference.c coax/web/api/mesh may load: nostr protocol payments toolchain
-engine folders: metaverse/engine/ metaverse/engine/session/lifecycle.coax coax/web/map-points.coax may load: toolchain
+engine folders: metaverse/engine/ metaverse/engine/session/lifecycle.coax metaverse/tools/map-points.coax may load: toolchain
 splice folders: metaverse/worlds/splice-bots/ may load: engine realm-authoring toolchain
 realm-seat folders: coax/lib/media/realm_seat.coax may load: realm-authoring toolchain
 realms folders: metaverse/worlds/haunt metaverse/worlds/home.coax metaverse/worlds/icecream/ metaverse/worlds/gpu/ may load: engine protocol toolchain

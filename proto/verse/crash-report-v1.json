@@ -2,8 +2,8 @@
   "profile": "openagents.crash-report",
   "version": 1,
   "spec": "docs/deployment/crash-reports.md",
-  "codec": "coax/web/room/room-crash.coax",
-  "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v1.json",
+  "codec": "metaverse/room/room-crash.coax",
+  "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v1.json",
   "note": "A crash report is lines of printable ASCII, each KEY VALUE, in the order of `lines`. A room builds its report from its signal handler's dump and addr2line's names; the API builds a page's from the page's crash event. The bucket is md5(SOURCE + ' ' + the sig line's value). A room's names are addr2line -a -f -i's answer: for each offset its own 0x line, then a function and its FILE:LINE for the code there and for each function it was inlined into.",
   "lines": [
     {

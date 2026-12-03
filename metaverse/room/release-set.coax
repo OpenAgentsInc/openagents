@@ -1,0 +1,849 @@
+// One release of the whole set (#13299, AAA P5.5; docs/deployment/release-set.md): the API, then the
+// rooms, then the page, in that order, under one version, with a canary before the rooms and one
+// command to move all three back. It runs the three deploys that exist (coax/web/api/deploy.sh,
+// metaverse/room/vm-deploy.sh, coax/web/release.sh) and decides nothing itself: the order, the pins
+// and the canary's verdict are release-set-policy.coax's.
+//
+//   coax/web/tool.sh release-set ship [--staging] [--canary K] [--canary-seconds 120] [--canary-players 32]
+//                                     [--skip-api] [--skip-page] [--seed-tick-us N]
+//     Ships this checkout's HEAD (committed, and on origin/main). In order:
+//       the API     api/deploy.sh (--staging: staging's only), unless the API already runs HEAD
+//       the rooms   the protocol bots play staging's shard for the canary's time (the others'
+//                   numbers), vm-deploy.sh deploy --staging puts the new room there, and the bots
+//                   play it again (the canary's). A canary that fails goes back (vm-deploy.sh
+//                   rollback --staging) and the release stops. In production the new room then goes
+//                   to shard K alone (vm-deploy.sh canary K; K: the emptiest shard unless given), its
+//                   windows are read beside the other shards' for the canary's time, and the rest
+//                   follow (vm-deploy.sh deploy) only when it holds; else vm-deploy.sh canary-back
+//       the page    only when every live shard runs the page's build (its pins); then release.sh
+//     --seed-tick-us N (with --staging): the new room is a seeded bad build, every tick N us longer:
+//     the canary must stop it (the release's own check). --skip-api, --skip-page: that part is taken
+//     as moved (a release that changes only the rooms).
+//     A page whose wire version a live shard does not speak ships only this way, with its rooms.
+//     The release holds staging's lock from its first step to its last (vm-deploy.sh lock): nobody
+//     else deploys to staging's room or API meanwhile. Production takes the release the set put on
+//     staging, by name (vm-deploy.sh canary K --release NAME, deploy --release NAME): when staging
+//     runs anything else by then, the promotion is refused (#13398).
+//     It writes the set's record (its version, what each part ran before and after, which parts
+//     moved) under OA_PIPELINE_DIR/release-sets/ENV/, and prints it. Exits 0 when all three moved,
+//     1 when it stopped (the record says where).
+//   coax/web/tool.sh release-set rollback [--staging] [--set VERSION]
+//     Moves back what the newest set (or VERSION) moved, the page first and the API last: the page's
+//     kept pages (coax/web/rollback.sh), the rooms' previous release (vm-deploy.sh rollback), the
+//     image the API's revision before ran (as a new revision). Only a part the set moved goes back.
+//     Migrations stay: an API release keeps its schema changes readable by the revision before it.
+//   coax/web/tool.sh release-set status [--staging]
+//     The three parts' builds, the shards' pins, and whether they are one set.
+//   coax/web/tool.sh release-set page-wire [--staging] [--was N] [--wire N]
+//     Whether this checkout's page may ship beside the rooms that run now (#13387): every live shard
+//     read must speak the page's wire version and seat its engine, rules and content pin (as its own
+//     build or the release before's, #13408). coax/web/release.sh runs it before it puts a page
+//     anywhere. --was N: the version the page before it speaks, which decides when no shard can be
+//     read (the same version ships; another does not). --wire N asks about another version than this
+//     checkout's (a question only: release.sh never passes it). Exits 0 when the page may ship, 1
+//     when it may not (each shard that does not speak it is named, with both versions).
+//   coax/web/tool.sh release-set promote-gate --release NAME --staging-runs NAME [--rooms-wire A-B] [--page-wire N]
+//                                             [--rooms-pins E,R,C] [--rooms-before E,R,C] [--page-pins E,R,C]
+//   coax/web/tool.sh release-set lock-gate --held 0|1 --token T --mine T --now S --until S --same-host 0|1 --alive 0|1 [--holder NAME --taker NAME]
+//   coax/web/tool.sh release-set previous-gate --current NAME --next NAME --previous NAME [--repair] [--bad]
+//     The rules vm-deploy.sh asks (release-set-policy.coax): whether a promotion may go (exit 0 or 1,
+//     with why; the rooms' wire range and pins, the pins of the release before they seat, and the live
+//     page's version and pins are read unless given: #13398, #13408), a lock's
+//     state (free, mine, stale, held, or yields: a soak's, which gives way to this taker), and what a promotion does to the rollback target (keep,
+//     replaced or none).
+// tool.sh: tls
+// tool.sh: run-steps 250000000
+#import "Basic";
+#load "release-set-policy.coax";
+#load "soak-record.coax";
+#load "../everglade/shared/everglade-wire.coax";   // WirePins: the build this checkout's page is
+#load "../everglade/shared/pins-prev.coax";       // the revision in a tables document's first line
+#load "../everglade/content/shipped.coax";        // the tables this checkout's page is built with: its content pin (#13381, #13408)
+#load "../../coax/lib/sys/tool.coax";
+#load "../../coax/lib/sys/args.coax";
+#load "../../coax/lib/sys/proc.coax";
+#load "../../coax/lib/sys/fs.coax";
+#load "../../coax/lib/net/http.coax";
+#load "../../coax/lib/json/json.coax";
+
+RL_OUT :: 262144;
+RL_SHARDS :: 6;
+cxproc_wall_us :: () -> int #foreign #effects(all);
+
+RlEnv :: struct { staging: bool; api: string; service: string; rooms: string; shards: int; name: string; }
+rl_env :: (staging: bool) -> RlEnv {
+  if staging { return RlEnv.{staging = true, api = "https://staging.openagents.com", service = "oa-api-staging", rooms = "https://room-staging.openagents.com", shards = 1, name = "staging"}; }
+  return RlEnv.{api = "https://openagents.com", service = "oa-api", rooms = "https://room.openagents.com", shards = RL_SHARDS, name = "production"};
+}
+// Text joined into a buffer.
+Rl :: struct { b: [4096] u8; n: int; }
+rl_s :: (t: [] Rl, s: string) { for c: s { if t[0].n < t[0].b.count { t[0].b[t[0].n] = c; t[0].n += 1; } } }
+rl_i :: (t: [] Rl, v: int) { d: [24] u8; rl_s(t, cast(string) d[0..<sr_int(d[..], 0, v)]); }
+rl_text :: (t: [] Rl) -> string { return cast(string) t[0].b[0..<t[0].n]; }
+rl_starts :: (s: string, p: string) -> bool { return s.count >= p.count && s[0..<p.count] == p; }
+rl_has :: (s: string, p: string) -> bool {
+  if p.count == 0 || p.count > s.count { return false; }
+  for i: 0..<s.count - p.count + 1 { if s[i..<i + p.count] == p { return true; } }
+  return false;
+}
+// The value after "KEY: " (or "KEY ") on a line of text; "" when there is no such line.
+rl_line :: (text: string, key: string, sep: u8) -> string {
+  at := 0;
+  while at < text.count {
+    end := at; while end < text.count && text[end] != '\n' { end += 1; }
+    if end - at > key.count && text[at..<at + key.count] == key && text[at + key.count] == sep {
+      from := at + key.count + 1; while from < end && text[from] == ' ' { from += 1; }
+      return text[from..<end];
+    }
+    at = end + 1;
+  }
+  return "";
+}
+#test "a line's value by its key" {
+  t := "current: 1afd85d5a2-20261112180000\nprevious: \nstaging: abc-1\ncanary: 3 abc-1\nset v1\n";
+  #assert rl_line(t, "current", ':') == "1afd85d5a2-20261112180000" && rl_line(t, "previous", ':') == "" && rl_line(t, "canary", ':') == "3 abc-1" && rl_line(t, "set", ' ') == "v1" && rl_line(t, "none", ':') == "";
+  #assert rl_has("abc", "bc") && !rl_has("abc", "bd") && !rl_has("a", "ab") && rl_starts("release 1", "release ") && !rl_starts("re", "release");
+}
+
+// A command run to its end from the repository's root, its lines shown as they come ("  | LINE")
+// and kept in out: its exit status (-1: it did not start; 124: it ran past timeout_s).
+rl_run :: (argv: [] string, timeout_s: int, out: [] u8, got: [] int) -> int {
+  h := proc_new(); ok := proc_err_to_out(h);
+  for a: argv { ok = ok && proc_arg(h, a); }
+  // gcloud as the automation account, as every deploy script here does
+  hb: [512] u8; home := proc_getenv("HOME", hb[..]); cb: [8] u8;
+  if proc_getenv("CLOUDSDK_CONFIG", cb[..]).count == 0 && home.count > 0 {
+    e: [1] Rl; rl_s(e[..], "CLOUDSDK_CONFIG="); rl_s(e[..], home); rl_s(e[..], "/work/.secrets/gcloud-sa-config");
+    ok = ok && proc_env(h, rl_text(e[..]));
+  }
+  got[0] = 0;
+  if !ok || proc_start(h) != 0 { r := proc_release(h); return -1; }
+  line: [8192] u8; until := proc_now_ms() + timeout_s * 1000; late := false;
+  while true {
+    n := proc_line(h, 1000, line[..]);
+    if n == PROC_TIMEOUT { if proc_now_ms() > until { late = true; break; } continue; }
+    if n < 0 && n != PROC_TOO_LONG { break; }
+    if n >= 0 {
+      print("  | %\n", cast(string) line[0..<n]);
+      for i: 0..<n { if got[0] < out.count { out[got[0]] = line[i]; got[0] += 1; } }
+      if got[0] < out.count { out[got[0]] = '\n'; got[0] += 1; }
+    }
+  }
+  if late { k := proc_kill(h, PROC_SIGTERM); w := proc_wait(h, 10000); if w == PROC_RUNNING { k = proc_kill(h, PROC_SIGKILL); w = proc_wait(h, 2000); } r := proc_release(h); return 124; }
+  st := proc_wait(h, 10000); r := proc_release(h);
+  return st;
+}
+rl_get :: (url: string, out: [] u8) -> string {
+  w: [1] HttpWork; none: [1] string;
+  g := http_do(w[..], "GET", url, none[0..<0], "", 15000, 0, out);
+  return ifx g.error == HTTP_OK && g.code == 200 then cast(string) out[0..<g.n] else "";
+}
+// A JSON body's string member.
+rl_member :: (text: string, key: string, out: [] u8) -> string {
+  nodes: [1024] JvNode; j: [1] Jv;
+  if !jv_parse(j[..], text, nodes[..]) { return ""; }
+  n := jv_str(j[0], jv_get(j[0], 0, key), out);
+  return ifx n < 0 then "" else cast(string) out[0..<n];
+}
+
+// ---- what runs now
+// The API's build (a commit) and revision, from its health.
+RlApi :: struct { build: [48] u8; build_n: int; rev: [96] u8; rev_n: int; }
+rl_api :: (e: RlEnv, a: [] RlApi) -> bool {
+  body: [4096] u8; u: [1] Rl; rl_s(u[..], e.api); rl_s(u[..], "/api/playtest/health");
+  t := rl_get(rl_text(u[..]), body[..]);
+  if t.count == 0 { return false; }
+  a[0].build_n = rl_member(t, "build", a[0].build[..]).count; a[0].rev_n = rl_member(t, "revision", a[0].rev[..]).count;
+  return a[0].build_n > 0;
+}
+// A shard's last window (its vitals), through the rooms' own address.
+rl_vitals :: (e: RlEnv, k: int, out: [] u8) -> string {
+  u: [1] Rl; rl_s(u[..], e.rooms); rl_s(u[..], "/api/room/s"); rl_i(u[..], k); rl_s(u[..], "/vitals");
+  return rl_get(rl_text(u[..]), out);
+}
+// The number after "KEY=" on a report's line times scale, rounded; -1 none.
+rl_value :: (text: string, key: string, scale: int) -> int {
+  v := rl_line(text, key, '=');
+  if v.count == 0 { return -1; }
+  whole := 0; frac := 0; div := 1; dot := false;
+  for c: v {
+    if c == '.' && !dot { dot = true; continue; }
+    if c < '0' || c > '9' { return -1; }
+    if dot { if div < 1000 { frac = frac * 10 + cast(int) (c - '0'); div *= 10; } } else { whole = whole * 10 + cast(int) (c - '0'); }
+  }
+  return whole * scale + (frac * scale + div / 2) / div;
+}
+// The pins this checkout's page says in P: its build's constants, with its content tables' revision
+// (metaverse/everglade/client/bag.coax: the tables it is built with, metaverse/everglade/content/shipped.coax).
+rl_page_pins :: () -> WirePins { return wire_pins_at(pprev_doc_rev(EC_SHIPPED)); }
+#test "this checkout's page says its content tables' revision in its content pin" {
+  #assert pprev_doc_rev(EC_SHIPPED) >= 1 && rl_page_pins().content == wire_content_pin(pprev_doc_rev(EC_SHIPPED)) && rl_page_pins().engine == WIRE_ENGINE && rl_page_pins().rules == WIRE_RULES;
+}
+// A report's pins: "build engine=E rules=R content=C wire=A-B schema=S".
+rl_pins :: (text: string, p: [] RsPins) -> bool {
+  l := rl_line(text, "build", ' ');
+  if l.count == 0 { return false; }
+  v: [5] int; keys := [4] string.["engine=", "rules=", "content=", "wire="];
+  for q: 0..<4 {
+    at := -1;
+    for i: 0..<l.count - keys[q].count + 1 { if at < 0 && l[i..<i + keys[q].count] == keys[q] && (i == 0 || l[i - 1] == ' ') { at = i + keys[q].count; } }
+    if at < 0 { return false; }
+    n := 0; any := false;
+    while at < l.count && l[at] >= '0' && l[at] <= '9' { n = n * 10 + cast(int) (l[at] - '0'); at += 1; any = true; }
+    if !any { return false; }
+    v[q] = n;
+    if q < 3 { continue; }
+    // wire=A-B: the versions the shard speaks
+    if at >= l.count || l[at] != '-' { return false; }
+    at += 1; n = 0; any = false;
+    while at < l.count && l[at] >= '0' && l[at] <= '9' { n = n * 10 + cast(int) (l[at] - '0'); at += 1; any = true; }
+    if !any { return false; }
+    v[4] = n;
+  }
+  p[0] = RsPins.{engine = v[0], rules = v[1], content = v[2], wire_lo = v[3], wire_hi = v[4]};
+  return true;
+}
+#test "a room's report: its numbers and its pins" {
+  r := "shard=1\nplayers=3\ntick p95 ms=2.97\ntransport refused frames a second=1.5\ncheckpoint unsaved age ms most=5100\nrefused engine=0\nbuild engine=4 rules=9 content=3 wire=5-5 schema=2\n";
+  p: [1] RsPins;
+  #assert rl_value(r, "tick p95 ms", 1000) == 2970 && rl_value(r, "transport refused frames a second", 10) == 15 && rl_value(r, "players", 1) == 3 && rl_value(r, "none", 1) == -1;
+  #assert rl_value("x=1.2345\n", "x", 1000) == 1234 && rl_value("x=abc\n", "x", 1) == -1 && rl_value("x=7\n", "x", 1000) == 7000;
+  #assert rl_pins(r, p[..]) && p[0].engine == 4 && p[0].rules == 9 && p[0].content == 3 && p[0].wire_lo == 5 && p[0].wire_hi == 5;
+  #assert rl_pins("build engine=4 rules=9 content=3 wire=5-12 schema=2\n", p[..]) && p[0].wire_lo == 5 && p[0].wire_hi == 12;
+  #assert !rl_pins("shard=1\n", p[..]) && !rl_pins("build engine=4 rules=9\n", p[..]) && !rl_pins("build engine= rules=9 content=3\n", p[..]);
+  // a report with no wire range, or half of one, is not read: its shard is not counted as speaking anything
+  #assert !rl_pins("build engine=4 rules=9 content=3 schema=2\n", p[..]) && !rl_pins("build engine=4 rules=9 content=3 wire=5 schema=2\n", p[..]) && !rl_pins("build engine=4 rules=9 content=3 wire=5- schema=2\n", p[..]) && !rl_pins("build engine=4 rules=9 content=3 wire=-5\n", p[..]);
+}
+// The release before's pins a report says its room still seats: "seats-before engine=E rules=R
+// content=C" (#13408). A report with no such line is a room from before that rule: it seats its own
+// build alone, so `own` is the answer. A line that is there and can't be read is no reading.
+rl_before :: (text: string, own: RsPins, p: [] RsPins) -> bool {
+  l := rl_line(text, "seats-before", ' ');
+  if l.count == 0 { p[0] = RsPins.{engine = own.engine, rules = own.rules, content = own.content}; return true; }
+  v: [3] int; keys := [3] string.["engine=", "rules=", "content="];
+  for q: 0..<3 {
+    at := -1;
+    for i: 0..<l.count - keys[q].count + 1 { if at < 0 && l[i..<i + keys[q].count] == keys[q] && (i == 0 || l[i - 1] == ' ') { at = i + keys[q].count; } }
+    if at < 0 { return false; }
+    n := 0; any := false;
+    while at < l.count && l[at] >= '0' && l[at] <= '9' { n = n * 10 + cast(int) (l[at] - '0'); at += 1; any = true; }
+    if !any { return false; }
+    v[q] = n;
+  }
+  p[0] = RsPins.{engine = v[0], rules = v[1], content = v[2]};
+  return true;
+}
+// "E,R,C" as three whole numbers; false when it is not that.
+rl_triple :: (t: string, p: [] RsPins) -> bool {
+  at := 0; v: [3] int;
+  for q: 0..<3 {
+    any := false;
+    while at < t.count && t[at] >= '0' && t[at] <= '9' { v[q] = v[q] * 10 + cast(int) (t[at] - '0'); at += 1; any = true; }
+    if !any { return false; }
+    if q < 2 { if at >= t.count || t[at] != ',' { return false; } at += 1; }
+  }
+  if at != t.count { return false; }
+  p[0] = RsPins.{engine = v[0], rules = v[1], content = v[2]};
+  return true;
+}
+// The number after "NAME :: " in a line of constants ("WIRE_ENGINE :: 1; WIRE_RULES :: 1; ..."): 0
+// when the line names no such constant with a whole number and a semicolon.
+rl_named_const :: (line: string, name: string) -> int {
+  for i: 0..<line.count - name.count - 4 + 1 {
+    if line[i..<i + name.count] != name || line[i + name.count..<i + name.count + 4] != " :: " { continue; }
+    if i > 0 && line[i - 1] != ' ' { continue; }
+    n := 0; at := i + name.count + 4; any := false;
+    while at < line.count && line[at] >= '0' && line[at] <= '9' { n = n * 10 + cast(int) (line[at] - '0'); at += 1; any = true; }
+    return ifx any && at < line.count && line[at] == ';' then n else 0;
+  }
+  return 0;
+}
+#test "the release before's pins from a report, three pins from E,R,C, and a named constant from its line" {
+  own := RsPins.{engine = 4, rules = 9, content = 3, wire_lo = 5, wire_hi = 6}; p: [1] RsPins;
+  #assert rl_before("build engine=4 rules=9 content=3 wire=5-6 schema=2\nseats-before engine=3 rules=9 content=2\n", own, p[..]) && p[0].engine == 3 && p[0].rules == 9 && p[0].content == 2;
+  // no such line: the room's own build
+  #assert rl_before("build engine=4 rules=9 content=3 wire=5-6 schema=2\n", own, p[..]) && p[0].engine == 4 && p[0].rules == 9 && p[0].content == 3;
+  #assert !rl_before("seats-before engine=3 rules=9\n", own, p[..]) && !rl_before("seats-before engine= rules=9 content=2\n", own, p[..]) && !rl_before("seats-before xengine=3 rules=9 content=2\n", own, p[..]);
+  #assert rl_triple("1,1,2", p[..]) && p[0].engine == 1 && p[0].rules == 1 && p[0].content == 2 && rl_triple("10,2,1000003", p[..]) && p[0].engine == 10 && p[0].content == 1000003;
+  #assert !rl_triple("1,1", p[..]) && !rl_triple("1,1,", p[..]) && !rl_triple("1,1,2,3", p[..]) && !rl_triple("", p[..]) && !rl_triple("a,b,c", p[..]) && !rl_triple("1,1,2x", p[..]);
+  l := "WIRE_ENGINE :: 2; WIRE_RULES :: 13; WIRE_CONTENT :: 4;\n";
+  #assert rl_named_const(l, "WIRE_ENGINE") == 2 && rl_named_const(l, "WIRE_RULES") == 13 && rl_named_const(l, "WIRE_CONTENT") == 4 && rl_named_const(l, "WIRE_VERSION") == 0;
+  #assert rl_named_const("XWIRE_RULES :: 3;", "WIRE_RULES") == 0 && rl_named_const("WIRE_RULES :: ;", "WIRE_RULES") == 0 && rl_named_const("WIRE_RULES :: 3", "WIRE_RULES") == 0 && rl_named_const("", "WIRE_RULES") == 0;
+}
+// The rooms' releases as vm-deploy.sh releases prints them, into out.
+rl_releases :: (out: [] u8) -> string {
+  got: [1] int; a := [2] string.["metaverse/room/vm-deploy.sh", "releases"];
+  st := rl_run(a[..], 300, out, got[..]);
+  return ifx st == 0 then cast(string) out[0..<got[0]] else "";
+}
+// The crash buckets on the API that name `release` (a room's).
+rl_crashes :: (e: RlEnv, release: string) -> int {
+  body: [RL_OUT] u8; u: [1] Rl; rl_s(u[..], e.api); rl_s(u[..], "/api/playtest/crashes");
+  t := rl_get(rl_text(u[..]), body[..]);
+  nodes: [8192] JvNode; j: [1] Jv;
+  if t.count == 0 || !jv_parse(j[..], t, nodes[..]) { return 0; }
+  list := jv_get(j[0], 0, "buckets"); n := 0; rb: [128] u8; sb: [16] u8;
+  for i: 0..<jv_len(j[0], list) {
+    b := jv_at(j[0], list, i);
+    rn := jv_str(j[0], jv_get(j[0], b, "release"), rb[..]); sn := jv_str(j[0], jv_get(j[0], b, "source"), sb[..]);
+    if rn > 0 && sn > 0 && cast(string) rb[0..<rn] == release && cast(string) sb[0..<sn] == "room" { n += 1; }
+  }
+  return n;
+}
+
+// ---- the canary
+// A shard's windows as they are read, and the policy's numbers from them: the middle (median) of the
+// windows' tick p50, p95 and ticks a second, the worst refusals and unsaved age.
+RL_WINDOWS :: 4096;
+RlAcc :: struct { p50: [RL_WINDOWS] int; p95: [RL_WINDOWS] int; hz: [RL_WINDOWS] int; n: int; refused: int = -1; unsaved: int = -1; }
+rl_sample :: (e: RlEnv, q: int, a: [] RlAcc) {
+  body: [32768] u8;
+  t := rl_vitals(e, q, body[..]);
+  p95 := rl_value(t, "tick p95 ms", 1000);
+  if t.count == 0 || p95 < 0 || a[0].n >= RL_WINDOWS { return; }
+  k := a[0].n; a[0].n += 1;
+  a[0].p50[k] = rl_value(t, "tick p50 ms", 1000); a[0].p95[k] = p95; a[0].hz[k] = rl_value(t, "ticks a second", 10);
+  refused := rl_value(t, "transport refused frames a second", 10); unsaved := rl_value(t, "checkpoint unsaved age ms most", 1);
+  if refused > a[0].refused { a[0].refused = refused; }
+  if unsaved > a[0].unsaved { a[0].unsaved = unsaved; }
+}
+rl_shard :: (a: [] RlAcc) -> RsShard {
+  s := RsShard.{windows = a[0].n, refused_ds = a[0].refused, unsaved_ms = a[0].unsaved};
+  s.tick_p50_us = rl_middle(a[0].p50[..], a[0].n); s.tick_p95_us = rl_middle(a[0].p95[..], a[0].n); s.ticks_ds = rl_middle(a[0].hz[..], a[0].n);
+  return s;
+}
+// The bots on staging's shard for `seconds`, the shard's windows read every 10 s once they have sat
+// (30 s in): the policy's numbers, with the seats and any refused build from the record they leave.
+rl_bots :: (e: RlEnv, players: int, seconds: int, file: string, s: [] RsShard) -> bool {
+  pb: [16] u8; sb: [16] u8; v: [1] Rl;
+  rl_s(v[..], e.rooms); rl_s(v[..], "/api/room/s1/vitals");
+  a := [17] string.["coax/web/tool.sh", "metaverse/room/soak.coax", "run", "--origin", e.api, "--vitals", rl_text(v[..]), "--players", cast(string) pb[0..<sr_int(pb[..], 0, players)],
+                    "--seconds", cast(string) sb[0..<sr_int(sb[..], 0, seconds)], "--reconnect", "0", "--travel", "0", "--out", file];
+  h := proc_new(); ok := proc_err_to_out(h);
+  for x: a { ok = ok && proc_arg(h, x); }
+  if !ok || proc_start(h) != 0 { r := proc_release(h); return false; }
+  acc: [1] RlAcc; line: [8192] u8;
+  t0 := proc_now_ms(); next := t0 + 30000; until := t0 + (seconds + 600) * 1000;
+  while proc_now_ms() < until {
+    n := proc_line(h, 500, line[..]);
+    if n >= 0 { print("  | %\n", cast(string) line[0..<n]); }
+    else if n != PROC_TIMEOUT && n != PROC_TOO_LONG { break; }
+    if proc_now_ms() >= next && proc_now_ms() < t0 + seconds * 1000 { next += 10000; rl_sample(e, 1, acc[..]); }
+  }
+  st := proc_wait(h, 10000); if st == PROC_RUNNING { k := proc_kill(h, PROC_SIGKILL); st = proc_wait(h, 2000); }
+  r := proc_release(h);
+  rec: [SR_BODY] u8; n := fs_read(file, rec[..]);
+  if st == 2 || n <= 0 || !soak_record_check(cast(string) rec[0..<n]) { return false; }
+  body := cast(string) rec[0..<n]; f: [160] u8;
+  s[0] = rl_shard(acc[..]);
+  s[0].seated = sr_num(soak_record_field(body, "seated", f[..])).v;
+  s[0].version_refused = ifx rl_has(soak_record_field(body, "verdict", f[..]), "version") then 1 else 0;
+  return true;
+}
+// Production's shards read every 10 s for `seconds`: the canary K's numbers, and the others' together.
+rl_watch :: (e: RlEnv, k: int, seconds: int, c: [] RsShard, o: [] RsShard) {
+  ca: [1] RlAcc; oa: [1] RlAcc;
+  until := proc_now_ms() + seconds * 1000;
+  while proc_now_ms() < until {
+    for q: 1..<e.shards + 1 { if q == k { rl_sample(e, q, ca[..]); } else { rl_sample(e, q, oa[..]); } }
+    proc_sleep(10000);
+  }
+  c[0] = rl_shard(ca[..]); o[0] = rl_shard(oa[..]);
+}
+rl_middle :: (v: [] int, n: int) -> int {
+  if n <= 0 { return -1; }
+  t: [RL_WINDOWS] int; m := 0;
+  for i: 0..<n { if v[i] >= 0 && m < RL_WINDOWS { t[m] = v[i]; m += 1; } }
+  if m == 0 { return -1; }
+  for i: 1..<m { x := t[i]; j := i; while j > 0 && t[j - 1] > x { t[j] = t[j - 1]; j -= 1; } t[j] = x; }
+  return t[m / 2];
+}
+#test "the middle of a shard's windows, the unread ones left out" {
+  v := [5] int.[900, 300, 20000, 400, 500];
+  #assert rl_middle(v[..], 5) == 500 && rl_middle(v[..], 0) == -1;
+  w := [4] int.[-1, 700, -1, 300];
+  #assert rl_middle(w[..], 4) == 700 && rl_middle(w[..], 1) == -1;
+}
+// The emptiest live shard: the canary when none is named.
+rl_emptiest :: (e: RlEnv) -> int {
+  best := -1; least := 1000000; body: [32768] u8;
+  for q: 1..<e.shards + 1 { n := rl_value(rl_vitals(e, q, body[..]), "players", 1); if n >= 0 && n <= least { least = n; best = q; } }
+  return best;
+}
+
+// ---- the record
+RlSet :: struct { version: [64] u8; version_n: int; moved: int; }
+rl_dir :: (e: RlEnv, out: [] u8) -> string {
+  t: [1] Rl; hb: [512] u8; db: [1024] u8;
+  d := proc_getenv("OA_PIPELINE_DIR", db[..]);
+  if d.count > 0 { rl_s(t[..], d); } else { rl_s(t[..], proc_getenv("HOME", hb[..])); rl_s(t[..], "/.openagents/pipeline"); }
+  mk := fs_mkdir(rl_text(t[..])); rl_s(t[..], "/release-sets"); mk = fs_mkdir(rl_text(t[..])); rl_s(t[..], "/"); rl_s(t[..], e.name); mk = fs_mkdir(rl_text(t[..]));
+  n := sr_put(out, 0, rl_text(t[..]));
+  return ifx n < 0 then "" else cast(string) out[0..<n];
+}
+rl_record :: (e: RlEnv, version: string, text: string) -> bool {
+  db: [1200] u8; p: [1] Rl; rl_s(p[..], rl_dir(e, db[..])); rl_s(p[..], "/"); rl_s(p[..], version); rl_s(p[..], ".txt");
+  l: [1] Rl; rl_s(l[..], rl_dir(e, db[..])); rl_s(l[..], "/latest");
+  return fs_write(rl_text(p[..]), text) && fs_write(rl_text(l[..]), version);
+}
+
+// ---- ship
+rl_ship :: (a: [] Args) -> int {
+  e := rl_env(args_has(a, "--staging"));
+  out: [RL_OUT] u8; got: [1] int;
+  seed := args_value(a, "--seed-tick-us", "");
+  if seed.count > 0 && !e.staging { tool_errln("release-set: a seeded bad build is staging's only (--staging)"); return 2; }
+  // this checkout's HEAD, committed and on main
+  g1 := [3] string.["git", "rev-parse", "HEAD"];
+  if rl_run(g1[..], 60, out[..], got[..]) != 0 || got[0] < 40 { tool_errln("release-set: run it from the repository's root"); return 2; }
+  hb: [40] u8; for i: 0..<40 { hb[i] = out[i]; } head := cast(string) hb[..];
+  g2 := [7] string.["git", "status", "--porcelain", "--untracked-files=no", "--", "coax", "everglade"];
+  if rl_run(g2[..], 60, out[..], got[..]) != 0 || got[0] > 0 { tool_errln("release-set: commit your changes first: a release ships a commit"); return 2; }
+  g3 := [5] string.["git", "merge-base", "--is-ancestor", head, "origin/main"];
+  if !e.staging && rl_run(g3[..], 60, out[..], got[..]) != 0 { tool_errln("release-set: HEAD is not on origin/main: production ships main's commits"); return 2; }
+  // the version: the commit and the time
+  vb: [64] u8; t := cxproc_wall_us() / 1000000;
+  vn := sr_put(vb[..], 0, head[0..<10]); vn = sr_put(vb[..], vn, "."); vn = sr_int(vb[..], vn, t);
+  version := cast(string) vb[0..<vn];
+  print("release set %: % (%)\n", version, head[0..<10], e.name);
+  // staging is this release's from here to its end
+  lk: [1] Rl;
+  if !rl_lock_take(version, lk[..]) {
+    print("release set %: STOPPED before anything moved: staging is held by another release (metaverse/room/vm-deploy.sh lock status)\n", version);
+    return 1;
+  }
+  st := rl_ship_locked(a, e, head, version, rl_text(lk[..]));
+  rl_lock_release(rl_text(lk[..]));
+  return st;
+}
+// The lock on staging (vm-deploy.sh lock): taken for the set `version`, its token into t. This
+// program is the lock's process: when it is gone, the lock is stale.
+rl_lock_take :: (version: string, t: [] Rl) -> bool {
+  out: [4096] u8; got: [1] int; h: [1] Rl; rl_s(h[..], "release-set "); rl_s(h[..], version);
+  ub: [64] u8; user := proc_getenv("USER", ub[..]); if user.count > 0 { rl_s(h[..], " by "); rl_s(h[..], user); }
+  c := [4] string.["metaverse/room/vm-deploy.sh", "lock", "take", rl_text(h[..])];
+  if rl_run(c[..], 300, out[..], got[..]) != 0 { return false; }
+  rl_s(t, rl_line(cast(string) out[0..<got[0]], "lock-token", ' '));
+  return t[0].n > 0;
+}
+rl_lock_release :: (token: string) {
+  out: [4096] u8; got: [1] int;
+  c := [4] string.["metaverse/room/vm-deploy.sh", "lock", "release", token];
+  if rl_run(c[..], 300, out[..], got[..]) != 0 { print("release-set: staging's lock was not released; metaverse/room/vm-deploy.sh lock status\n"); }
+}
+rl_ship_locked :: (a: [] Args, e: RlEnv, head: string, version: string, lock: string) -> int {
+  out: [RL_OUT] u8; got: [1] int;
+  seed := args_value(a, "--seed-tick-us", "");
+  rec: [1] Rl; rl_s(rec[..], "set "); rl_s(rec[..], version); rl_s(rec[..], "\nenv "); rl_s(rec[..], e.name); rl_s(rec[..], "\ncommit "); rl_s(rec[..], head); rl_s(rec[..], "\n");
+  moved := 0;
+  // ---- the API
+  api: [1] RlApi; has_api := rl_api(e, api[..]);
+  rl_s(rec[..], "api-before "); rl_s(rec[..], ifx has_api then cast(string) api[0].rev[0..<api[0].rev_n] else "-"); rl_s(rec[..], " "); rl_s(rec[..], ifx has_api then cast(string) api[0].build[0..<api[0].build_n] else "-"); rl_s(rec[..], "\n");
+  if args_has(a, "--skip-api") { print("  api: skipped (taken as moved)\n"); }
+  else if has_api && cast(string) api[0].build[0..<api[0].build_n] == head { print("  api: already runs %\n", head[0..<10]); }
+  else {
+    print("  api: % runs %; deploying\n", e.service, ifx has_api then cast(string) api[0].build[0..<api[0].build_n] else "nothing we can read");
+    d := [4] string.["coax/web/api/deploy.sh", "--lock", lock, "--staging"];
+    st := rl_run(ifx e.staging then d[..] else d[0..<3], 7200, out[..], got[..]);
+    after: [1] RlApi;
+    if st != 0 || !rl_api(e, after[..]) || cast(string) after[0].build[0..<after[0].build_n] != head {
+      print("release set %: STOPPED at the api (status %): nothing after it moved\n", version, st);
+      rl_s(rec[..], "moved 0\nstopped api\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+    rl_s(rec[..], "api-after "); rl_s(rec[..], cast(string) after[0].rev[0..<after[0].rev_n]); rl_s(rec[..], "\n");
+  }
+  moved += 1;
+  // ---- the rooms
+  if !rs_may(RS_ROOMS, moved) { return 2; }
+  rb: [2048] u8; before := rl_releases(rb[..]);
+  was: [1] Rl; rl_s(was[..], rl_line(before, ifx e.staging then "staging" else "current", ':'));
+  rl_s(rec[..], "rooms-before "); rl_s(rec[..], ifx was[0].n > 0 then rl_text(was[..]) else "-"); rl_s(rec[..], "\n");
+  seconds := sr_num(args_value(a, "--canary-seconds", "120")).v; players := sr_num(args_value(a, "--canary-players", "32")).v;
+  if seconds < 30 || players < 1 { tool_errln("release-set: --canary-seconds >= 30, --canary-players >= 1"); return 2; }
+  st_env := rl_env(true);
+  db: [1200] u8; fa: [1] Rl; rl_s(fa[..], rl_dir(e, db[..])); rl_s(fa[..], "/"); rl_s(fa[..], version); rl_s(fa[..], ".others.txt");
+  fb: [1] Rl; rl_s(fb[..], rl_dir(e, db[..])); rl_s(fb[..], "/"); rl_s(fb[..], version); rl_s(fb[..], ".canary.txt");
+  others: [1] RsShard; canary: [1] RsShard;
+  // The room staging runs now may be a wire version behind this checkout's bots (a release that raises
+  // the wire): it would refuse every one of them, so no numbers are taken before (#13398).
+  sp: [1] RsPins; sb: [32768] u8;
+  if rl_pins(rl_vitals(st_env, 1, sb[..]), sp[..]) && !rs_wire_speaks(WIRE_VERSION, sp[0].wire_lo, sp[0].wire_hi) {
+    others[0] = RsShard.{};
+    print("  rooms: staging's room speaks wire % to %, and this release's bots speak %: no bots before the new room; the canary is judged by itself\n", sp[0].wire_lo, sp[0].wire_hi, WIRE_VERSION);
+  } else {
+    print("  rooms: the bots on staging's shard as it is (% players, % s): the others' numbers\n", players, seconds);
+    if !rl_bots(st_env, players, seconds, rl_text(fa[..]), others[..]) { others[0] = RsShard.{}; print("  rooms: the bots left no record of the shard as it is: the canary is judged by itself\n"); }
+  }
+  print("  rooms: staging takes the new room%\n", ifx seed.count > 0 then " (a seeded bad build)" else "");
+  dr := [7] string.["metaverse/room/vm-deploy.sh", "deploy", "--staging", "--lock", lock, "--seed-tick-us", seed];
+  st := rl_run(ifx seed.count > 0 then dr[..] else dr[0..<5], 3600, out[..], got[..]);
+  if st != 0 {
+    print("release set %: STOPPED at the rooms: staging did not take the new room (status %)\n", version, st);
+    rl_s(rec[..], "moved 1\nstopped rooms\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+  }
+  rb2: [2048] u8; now_rel: [1] Rl; rl_s(now_rel[..], rl_line(rl_releases(rb2[..]), "staging", ':'));
+  print("  rooms: the bots on the canary (staging's shard on %)\n", rl_text(now_rel[..]));
+  if !rl_bots(st_env, players, seconds, rl_text(fb[..]), canary[..]) { canary[0] = RsShard.{}; }
+  canary[0].crashes = rl_crashes(st_env, rl_text(now_rel[..]));
+  bits := rs_canary(canary[0], others[0]); wb: [120] u8;
+  print("  rooms: canary tick p50 % us (others %), p95 % us (others %), ", canary[0].tick_p50_us, others[0].tick_p50_us, canary[0].tick_p95_us, others[0].tick_p95_us);
+  print("ticks a second % (others %) tenths, refused % (others %) tenths a second, seated % (others %), crashes %\n",
+        canary[0].ticks_ds, others[0].ticks_ds, canary[0].refused_ds, others[0].refused_ds, canary[0].seated, others[0].seated, canary[0].crashes);
+  if bits != 0 {
+    print("release set %: STOPPED at the canary: %. Staging goes back to its room; nothing after it moved\n", version, rs_c_words(bits, wb[..]));
+    back := [5] string.["metaverse/room/vm-deploy.sh", "rollback", "--staging", "--lock", lock];
+    bs := rl_run(back[..], 900, out[..], got[..]);
+    rl_s(rec[..], "moved 1\nstopped canary "); rl_s(rec[..], rs_c_words(bits, wb[..])); rl_s(rec[..], "\n"); w := rl_record(e, version, rl_text(rec[..]));
+    return 1;
+  }
+  if !e.staging {
+    k := sr_num(args_value(a, "--canary", "0")).v;
+    if k < 1 { k = rl_emptiest(e); }
+    if k < 1 || k > e.shards { tool_errln("release-set: no shard could be read for a canary"); rl_s(rec[..], "moved 1\nstopped canary unread\n"); w := rl_record(e, version, rl_text(rec[..])); return 1; }
+    kb: [8] u8; ks := cast(string) kb[0..<sr_int(kb[..], 0, k)];
+    print("  rooms: production's shard % takes the new room first\n", k);
+    // the release this set staged and its canary ran, by name: vm-deploy.sh refuses when staging runs anything else by now (#13398)
+    cn := [5] string.["metaverse/room/vm-deploy.sh", "canary", ks, "--release", rl_text(now_rel[..])];
+    if rl_run(cn[..], 1800, out[..], got[..]) != 0 {
+      back := [2] string.["metaverse/room/vm-deploy.sh", "canary-back"]; bs := rl_run(back[..], 900, out[..], got[..]);
+      print("release set %: STOPPED at the canary: shard % did not take % (refused, or not healthy); it is on production's room\n", version, k, rl_text(now_rel[..]));
+      rl_s(rec[..], "moved 1\nstopped canary unhealthy\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+    pc: [1] RsShard; po: [1] RsShard;
+    rl_watch(e, k, seconds, pc[..], po[..]);
+    pc[0].crashes = rl_crashes(e, rl_text(now_rel[..])); pc[0].seated = 0; po[0].seated = 0;
+    pbits := rs_canary(pc[0], po[0]);
+    print("  rooms: canary shard % tick p50 % us (the others %), p95 % us (%), ", k, pc[0].tick_p50_us, po[0].tick_p50_us, pc[0].tick_p95_us, po[0].tick_p95_us);
+    print("ticks a second % (%) tenths, refused % (%) tenths a second, crashes %\n", pc[0].ticks_ds, po[0].ticks_ds, pc[0].refused_ds, po[0].refused_ds, pc[0].crashes);
+    if pbits != 0 {
+      back := [2] string.["metaverse/room/vm-deploy.sh", "canary-back"]; bs := rl_run(back[..], 900, out[..], got[..]);
+      print("release set %: STOPPED at the canary: %. Shard % is back on production's room; the other shards never moved\n", version, rs_c_words(pbits, wb[..]), k);
+      rl_s(rec[..], "moved 1\nstopped canary "); rl_s(rec[..], rs_c_words(pbits, wb[..])); rl_s(rec[..], "\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+    print("  rooms: the canary holds; the other shards follow\n");
+    pr := [4] string.["metaverse/room/vm-deploy.sh", "deploy", "--release", rl_text(now_rel[..])];
+    if rl_run(pr[..], 7200, out[..], got[..]) != 0 {
+      print("release set %: STOPPED in the rooms: the promotion of % was refused, or a shard did not come back healthy. metaverse/room/vm-deploy.sh releases shows what runs; release-set rollback moves the rooms and the API back\n", version, rl_text(now_rel[..]));
+      rl_s(rec[..], "rooms-after "); rl_s(rec[..], rl_text(now_rel[..])); rl_s(rec[..], "\nmoved 3\nstopped rooms\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+  }
+  rl_s(rec[..], "rooms-after "); rl_s(rec[..], rl_text(now_rel[..])); rl_s(rec[..], "\n");
+  moved += 2;
+  // ---- the page: only onto shards that run its build
+  if !rs_may(RS_PAGE, moved) { return 2; }
+  if args_has(a, "--skip-page") { print("  page: skipped (taken as moved)\n"); }
+  else {
+    mine := rl_page_pins(); page := RsPins.{engine = mine.engine, rules = mine.rules, content = mine.content, wire_lo = WIRE_VERSION, wire_hi = WIRE_VERSION};
+    live := 0; matching := 0; body: [32768] u8;
+    for q: 1..<e.shards + 1 {
+      p: [1] RsPins;
+      if !rl_pins(rl_vitals(e, q, body[..]), p[..]) { continue; }
+      live += 1;
+      if rs_pins_match(page, p[0]) { matching += 1; } else { print("  page: shard % runs engine % rules % content % and speaks wire % to %; the page is % % % and speaks wire %\n", q, p[0].engine, p[0].rules, p[0].content, p[0].wire_lo, p[0].wire_hi, page.engine, page.rules, page.content, page.wire_hi); }
+    }
+    if !rs_pins_ship(matching, live) {
+      print("release set %: STOPPED at the page: % of % live shards run the page's build. The page would strand their players; the API and the rooms stay\n", version, matching, live);
+      rl_s(rec[..], "moved 3\nstopped page pins\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+    print("  page: every live shard (%) runs its build; releasing\n", live);
+    rp := [4] string.["coax/web/release.sh", "--ref", head, "--staging-only"];
+    ps := rl_run(ifx e.staging then rp[..] else rp[0..<3], 10800, out[..], got[..]);
+    if ps != 0 {
+      print("release set %: STOPPED at the page (release.sh status %): the API and the rooms stay; release-set rollback moves them back\n", version, ps);
+      rl_s(rec[..], "moved 3\nstopped page\n"); w := rl_record(e, version, rl_text(rec[..])); return 1;
+    }
+    rl_s(rec[..], "page-after "); rl_s(rec[..], head); rl_s(rec[..], "\n");
+    // production's kept pages: "rollback: coax/web/rollback.sh STAMP"
+    shown := cast(string) out[0..<got[0]]; mark := "coax/web/rollback.sh ";
+    for i: 0..<shown.count - mark.count { if shown[i..<i + mark.count] == mark { j := i + mark.count; k := j; while k < shown.count && shown[k] != ')' && shown[k] != '\n' && shown[k] != ' ' { k += 1; } rl_s(rec[..], "page-kept "); rl_s(rec[..], shown[j..<k]); rl_s(rec[..], "\n"); break; } }
+  }
+  moved += 4;
+  rl_s(rec[..], "moved 7\n");
+  if !rl_record(e, version, rl_text(rec[..])) { tool_errln("release-set: the set's record could not be written"); }
+  print("%", rl_text(rec[..]));
+  print("release set %: the API, the rooms and the page run % on %. To move all three back: coax/web/tool.sh release-set rollback%\n", version, head[0..<10], e.name, ifx e.staging then " --staging" else "");
+  return 0;
+}
+
+// ---- rollback
+rl_rollback :: (a: [] Args) -> int {
+  e := rl_env(args_has(a, "--staging"));
+  db: [1200] u8; lb: [128] u8; out: [RL_OUT] u8; got: [1] int;
+  version := args_value(a, "--set", "");
+  if version.count == 0 {
+    l: [1] Rl; rl_s(l[..], rl_dir(e, db[..])); rl_s(l[..], "/latest");
+    n := fs_read(rl_text(l[..]), lb[..]);
+    if n <= 0 { tool_errln("release-set: no set is recorded on this computer for that environment (--set VERSION names one)"); return 2; }
+    version = cast(string) lb[0..<n];
+  }
+  p: [1] Rl; rl_s(p[..], rl_dir(e, db[..])); rl_s(p[..], "/"); rl_s(p[..], version); rl_s(p[..], ".txt");
+  rb: [4096] u8; rn := fs_read(rl_text(p[..]), rb[..]);
+  if rn <= 0 { tool_err("release-set: no record of set "); tool_errln(version); return 2; }
+  rec := cast(string) rb[0..<rn];
+  moved := sr_num(rl_line(rec, "moved", ' ')).v;
+  if moved < 0 { moved = 0; }
+  print("release set %: moving back what it moved (%)\n", version, e.name);
+  failed := 0;
+  while true {
+    part := rs_back(moved);
+    if part == RS_DONE { break; }
+    if part == RS_PAGE {
+      kept := rl_line(rec, "page-kept", ' ');
+      if rl_line(rec, "page-after", ' ').count == 0 { print("  page: the set moved no page; nothing to restore\n"); }
+      else if kept.count > 0 { c := [2] string.["coax/web/rollback.sh", kept]; print("  page: the pages kept at %\n", kept); if rl_run(c[..], 1800, out[..], got[..]) != 0 { failed += 1; } }
+      else if e.staging {
+        // staging keeps no pages: the commit the API ran before is released there again
+        was := rl_line(rec, "api-before", ' '); at := 0; while at < was.count && was[at] != ' ' { at += 1; }
+        commit := ifx at + 1 < was.count then was[at + 1..<was.count] else "";
+        if commit.count == 40 { c := [4] string.["coax/web/release.sh", "--ref", commit, "--staging-only"]; print("  page: staging's pages from %\n", commit[0..<10]); if rl_run(c[..], 10800, out[..], got[..]) != 0 { failed += 1; } }
+        else { print("  page: the set's record names no earlier commit; staging's pages stay\n"); }
+      } else { print("  page: the release kept no pages to restore\n"); }
+      moved -= 4;
+    } else if part == RS_ROOMS {
+      if rl_line(rec, "rooms-after", ' ').count > 0 || rl_has(rec, "stopped rooms") {
+        c := [3] string.["metaverse/room/vm-deploy.sh", "rollback", "--staging"];
+        print("  rooms: the release before\n");
+        if rl_run(ifx e.staging then c[..] else c[0..<2], 7200, out[..], got[..]) != 0 { failed += 1; }
+      } else { print("  rooms: the set left them where they were\n"); }
+      moved -= 2;
+    } else {
+      was := rl_line(rec, "api-before", ' '); at := 0; while at < was.count && was[at] != ' ' { at += 1; }
+      rev := was[0..<at];
+      build := ifx at + 1 < was.count then was[at + 1..<was.count] else "";
+      if rl_line(rec, "api-after", ' ').count > 0 && rev.count > 1 {
+        // the image the revision before ran, as a new revision: the service's traffic stays on its
+        // latest, so the next deploy takes it as every deploy does
+        d := [10] string.["gcloud", "run", "revisions", "describe", rev, "--region", "us-central1", "--project", "openagentsgemini", "--format=value(spec.containers[0].image)"];
+        ib: [1024] u8; ig: [1] int; is := rl_run(d[..], 300, ib[..], ig[..]);
+        image := cast(string) ib[0..<ig[0]]; while image.count > 0 && (image[image.count - 1] == '\n' || image[image.count - 1] == ' ') { image = image[0..<image.count - 1]; }
+        t: [1] Rl; rl_s(t[..], "OA_BUILD_SHA="); rl_s(t[..], build);
+        c := [13] string.["gcloud", "run", "services", "update", e.service, "--image", image, "--update-env-vars", rl_text(t[..]), "--region", "us-central1", "--project", "openagentsgemini"];
+        print("  api: % runs the image of % (%) again\n", e.service, rev, ifx build.count >= 10 then build[0..<10] else build);
+        if is != 0 || image.count == 0 || rl_run(c[..], 1800, out[..], got[..]) != 0 { failed += 1; }
+      } else { print("  api: the set deployed no API; nothing to move back\n"); }
+      moved -= 1;
+    }
+  }
+  if failed > 0 { print("release set %: % part(s) did not move back; see the lines above\n", version, failed); return 1; }
+  print("release set %: moved back\n", version);
+  return 0;
+}
+
+// ---- status
+rl_status :: (a: [] Args) -> int {
+  e := rl_env(args_has(a, "--staging"));
+  api: [1] RlApi; body: [RL_OUT] u8; rb: [2048] u8;
+  has := rl_api(e, api[..]);
+  print("api    % %\n", ifx has then cast(string) api[0].build[0..<api[0].build_n] else "unread", ifx has then cast(string) api[0].rev[0..<api[0].rev_n] else "");
+  rel := rl_line(rl_releases(rb[..]), ifx e.staging then "staging" else "current", ':');
+  print("rooms  %\n", ifx rel.count > 0 then rel else "unread");
+  u: [1] Rl; rl_s(u[..], e.api); rl_s(u[..], "/status/");
+  page := rl_get(rl_text(u[..]), body[..]); build := ""; mark := "data-text=\"build ";
+  for i: 0..<page.count - mark.count - 40 { if page[i..<i + mark.count] == mark { build = page[i + mark.count..<i + mark.count + 40]; break; } }
+  print("page   %\n", ifx build.count > 0 then build else "unread");
+  mine := rl_page_pins(); live := 0; vb: [32768] u8;
+  for q: 1..<e.shards + 1 {
+    p: [1] RsPins;
+    if !rl_pins(rl_vitals(e, q, vb[..]), p[..]) { print("shard % unread\n", q); continue; }
+    live += 1;
+    note := ifx rs_pins_match(RsPins.{engine = mine.engine, rules = mine.rules, content = mine.content, wire_lo = WIRE_VERSION, wire_hi = WIRE_VERSION}, p[0]) then "" else " (not this checkout's page)";
+    print("shard % engine % rules % content % wire %-%", q, p[0].engine, p[0].rules, p[0].content, p[0].wire_lo, p[0].wire_hi); print("%\n", note);
+  }
+  // one set (rs_one_set): the rooms and the page on one commit, and the API on it or on a later commit that contains it
+  read := has && rel.count >= 10 && build.count == 40 && api[0].build_n >= 10;
+  rooms_is_page := read && build[0..<10] == rel[0..<10];
+  api_is := read && cast(string) api[0].build[0..<10] == rel[0..<10];
+  api_contains := false;
+  if read && rooms_is_page && !api_is {
+    gb: [1024] u8; gg: [1] int;
+    g := [5] string.["git", "merge-base", "--is-ancestor", build, cast(string) api[0].build[0..<api[0].build_n]];
+    api_contains = rl_run(g[..], 60, gb[..], gg[..]) == 0;
+  }
+  one := rs_one_set(read, rooms_is_page, api_is, api_contains);
+  print("%\n", rs_set_word(one, api_is, rooms_is_page));
+  return ifx one then 0 else 1;
+}
+
+// ---- the page's wire against the rooms that run now (#13387)
+// A shard's report is asked for up to three times, a second apart: one lost answer is not "no room".
+rl_page_wire :: (a: [] Args) -> int {
+  e := rl_env(args_has(a, "--staging"));
+  page := WIRE_VERSION;
+  asked := args_value(a, "--wire", "");
+  if asked.count > 0 { page = sr_num(asked).v; if page <= 0 { tool_errln("release-set: --wire N, a wire version"); return 2; } }
+  was := 0; before := args_value(a, "--was", "");
+  if before.count > 0 { was = sr_num(before).v; if was < 0 { was = 0; } }
+  // --wire N asks about another wire version than this checkout's: its pins are not this checkout's, so they are not held
+  pp := rl_page_pins(); mine := RsPins.{engine = pp.engine, rules = pp.rules, content = pp.content}; pinned := asked.count == 0;
+  live := 0; speaking := 0; seating := 0; body: [32768] u8;
+  for q: 1..<e.shards + 1 {
+    p: [1] RsPins; read := false; report := "";
+    for round: 0..<3 {
+      report = rl_vitals(e, q, body[..]);
+      if rl_pins(report, p[..]) { read = true; break; }
+      if round < 2 { proc_sleep(1000); }
+    }
+    if !read { continue; }
+    live += 1;
+    if rs_wire_speaks(page, p[0].wire_lo, p[0].wire_hi) { speaking += 1; }
+    else { print("  wire: %'s shard % speaks wire % to %; the page speaks wire %\n", e.name, q, p[0].wire_lo, p[0].wire_hi, page); }
+    // its three pins (#13408): the shard seats the page's build as its own or as the release before's
+    sb: [1] RsPins; has := rl_before(report, p[0], sb[..]);
+    if !has { sb[0] = RsPins.{}; }
+    if !pinned { seating += 1; }
+    else if rs_pins_read(sb[0]) && rs_rooms_seat(p[0], sb[0], mine) { seating += 1; }
+    else { print("  pins: %'s shard % runs engine % rules % content % and seats the release before's % % %; the page says % % %\n", e.name, q, p[0].engine, p[0].rules, p[0].content, sb[0].engine, sb[0].rules, sb[0].content, mine.engine, mine.rules, mine.content); }
+  }
+  if live > 0 && !rs_pins_ship(seating, live) {
+    print("page-wire: REFUSED. The page says engine % rules % content % and % of %'s % live shard(s) seat that build. Their players would be told to reload and be refused again. Ship it with its rooms: coax/web/tool.sh release-set ship%\n", mine.engine, mine.rules, mine.content, seating, e.name, live, ifx e.staging then " --staging" else "");
+    return 1;
+  }
+  if rs_wire_ship(speaking, live, page, was) {
+    if live > 0 { print("  wire: the page speaks wire %, and so do %'s % live shard(s)\n", page, e.name, live); }
+    else { print("  wire: no % shard could be read; the page speaks wire %, as the page before it does\n", e.name, page); }
+    return 0;
+  }
+  if live > 0 { print("page-wire: REFUSED. The page speaks wire % and % of %'s % live shard(s) do. Their players would be told to reload and be refused again. Ship it with its rooms: coax/web/tool.sh release-set ship%\n", page, speaking, e.name, live, ifx e.staging then " --staging" else ""); }
+  else { print("page-wire: REFUSED. No % shard could be read, and the page speaks wire % where the page before it speaks %. Ship it with its rooms: coax/web/tool.sh release-set ship%\n", e.name, page, was, ifx e.staging then " --staging" else ""); }
+  return 1;
+}
+
+// ---- the rules vm-deploy.sh asks (#13398)
+// The wire version the page production serves speaks: its build from /status/, and that commit's
+// WIRE_VERSION. 0 when either can't be read.
+// The commit of the page production serves, from /status/ (40 characters), into `to`; "" unread.
+rl_live_build :: (to: [] u8) -> string {
+  e := rl_env(false); body: [RL_OUT] u8;
+  u: [1] Rl; rl_s(u[..], e.api); rl_s(u[..], "/status/");
+  page := rl_get(rl_text(u[..]), body[..]); mark := "data-text=\"build ";
+  for i: 0..<page.count - mark.count - 40 {
+    if page[i..<i + mark.count] == mark { for k: 0..<40 { to[k] = page[i + mark.count + k]; } return cast(string) to[0..<40]; }
+  }
+  return "";
+}
+// The three pins the page production serves says (#13408): its commit's WIRE_ENGINE, WIRE_RULES and
+// WIRE_CONTENT, and the revision of the content tables it was built with (the first line of that
+// commit's metaverse/everglade/content/everglade.content; a commit with no tables says WIRE_CONTENT alone).
+// All zero when its build or its constants can't be read.
+rl_live_page_pins :: (build: string) -> RsPins {
+  if build.count != 40 { return RsPins.{}; }
+  out: [4096] u8; got: [1] int;
+  g := [7] string.["git", "grep", "-h", "^WIRE_ENGINE :: ", build, "--", "metaverse/everglade/shared/everglade-wire.coax"];
+  if rl_run(g[..], 60, out[..], got[..]) != 0 { return RsPins.{}; }
+  l := cast(string) out[0..<got[0]];
+  eng := rl_named_const(l, "WIRE_ENGINE"); rules := rl_named_const(l, "WIRE_RULES"); content := rl_named_const(l, "WIRE_CONTENT");
+  if eng <= 0 || rules <= 0 || content <= 0 { return RsPins.{}; }
+  tb: [4096] u8; tg: [1] int; rev := 0;
+  t := [7] string.["git", "grep", "-h", "^aethyr.content.v1 ", build, "--", "metaverse/everglade/content/everglade.content"];
+  if rl_run(t[..], 60, tb[..], tg[..]) == 0 { rev = pprev_doc_rev(cast(string) tb[0..<tg[0]]); }
+  return RsPins.{engine = eng, rules = rules, content = pprev_pin(content, rev)};
+}
+rl_live_page_wire :: (build: string) -> int {
+  if build.count != 40 { return 0; }
+  out: [4096] u8; got: [1] int;
+  g := [7] string.["git", "grep", "-h", "^WIRE_VERSION :: ", build, "--", "metaverse/everglade/shared/everglade-wire.coax"];
+  if rl_run(g[..], 60, out[..], got[..]) != 0 { return 0; }
+  return rl_wire_const(cast(string) out[0..<got[0]]);
+}
+// The number in "WIRE_VERSION :: N;...": 0 when the line is not that.
+rl_wire_const :: (line: string) -> int {
+  mark := "WIRE_VERSION :: ";
+  if !rl_starts(line, mark) { return 0; }
+  n := 0; at := mark.count; any := false;
+  while at < line.count && line[at] >= '0' && line[at] <= '9' { n = n * 10 + cast(int) (line[at] - '0'); at += 1; any = true; }
+  return ifx any && at < line.count && line[at] == ';' then n else 0;
+}
+// "A-B" as two whole numbers; false when it is not that.
+rl_range :: (t: string, v: [] int) -> bool {
+  at := 0; v[0] = 0; v[1] = 0;
+  for q: 0..<2 {
+    any := false;
+    while at < t.count && t[at] >= '0' && t[at] <= '9' { v[q] = v[q] * 10 + cast(int) (t[at] - '0'); at += 1; any = true; }
+    if !any { return false; }
+    if q == 0 { if at >= t.count || t[at] != '-' { return false; } at += 1; }
+  }
+  return at == t.count;
+}
+#test "a wire version from its line, and a range from A-B" {
+  #assert rl_wire_const("WIRE_VERSION :: 6;   // 6: rows\n") == 6 && rl_wire_const("WIRE_VERSION :: 12;") == 12 && rl_wire_const("WIRE_VERSION :: ;") == 0 && rl_wire_const("WIRE_VERSION :: 6") == 0 && rl_wire_const("WIRE_MIN :: 5;") == 0 && rl_wire_const("") == 0;
+  v: [2] int;
+  #assert rl_range("5-6", v[..]) && v[0] == 5 && v[1] == 6 && rl_range("10-12", v[..]) && v[0] == 10 && v[1] == 12;
+  #assert !rl_range("5", v[..]) && !rl_range("5-", v[..]) && !rl_range("-6", v[..]) && !rl_range("5-6x", v[..]) && !rl_range("", v[..]) && !rl_range("a-b", v[..]);
+}
+rl_promote_gate :: (a: [] Args) -> int {
+  pinned := args_value(a, "--release", ""); staging := args_value(a, "--staging-runs", "");
+  why := rs_promote(pinned, staging);
+  if why != RS_P_OK {
+    print("promote: REFUSED. %. Staging runs %; this promotion names %. Nothing in production changed\n", rs_p_word(why), ifx staging.count > 0 then staging else "nothing", ifx pinned.count > 0 then pinned else "no release");
+    return 1;
+  }
+  // the rooms' range and pins: staging's unit runs the release
+  w: [2] int; own: [1] RsPins; before: [1] RsPins;
+  given := args_value(a, "--rooms-wire", ""); gp := args_value(a, "--rooms-pins", ""); gb := args_value(a, "--rooms-before", "");
+  if given.count > 0 { if !rl_range(given, w[..]) { tool_errln("release-set: --rooms-wire A-B"); return 2; } }
+  if gp.count > 0 { if !rl_triple(gp, own[..]) { tool_errln("release-set: --rooms-pins E,R,C"); return 2; } }
+  if gb.count > 0 { if !rl_triple(gb, before[..]) { tool_errln("release-set: --rooms-before E,R,C"); return 2; } }
+  if given.count == 0 || gp.count == 0 || gb.count == 0 {
+    p: [1] RsPins; body: [32768] u8; read := false; report := "";
+    for round: 0..<3 { report = rl_vitals(rl_env(true), 1, body[..]); if rl_pins(report, p[..]) { read = true; break; } if round < 2 { proc_sleep(1000); } }
+    if read {
+      if given.count == 0 { w[0] = p[0].wire_lo; w[1] = p[0].wire_hi; }
+      if gp.count == 0 { own[0] = RsPins.{engine = p[0].engine, rules = p[0].rules, content = p[0].content}; }
+      if gb.count == 0 { sb: [1] RsPins; if rl_before(report, p[0], sb[..]) { before[0] = sb[0]; } }
+    }
+  }
+  // the live page: its wire version and its three pins, from the commit production's page was built from
+  page := 0; pins: [1] RsPins; lb: [40] u8; live := "";
+  pg := args_value(a, "--page-wire", ""); pp := args_value(a, "--page-pins", "");
+  if pg.count == 0 || pp.count == 0 { live = rl_live_build(lb[..]); }
+  if pg.count > 0 { page = sr_num(pg).v; } else { page = rl_live_page_wire(live); }
+  if pp.count > 0 { if !rl_triple(pp, pins[..]) { tool_errln("release-set: --page-pins E,R,C"); return 2; } } else { pins[0] = rl_live_page_pins(live); }
+  if !rs_rooms_beside(page, w[0], w[1]) {
+    if w[0] <= 0 { print("promote: REFUSED. The wire versions % speaks could not be read from staging's room. Nothing in production changed\n", pinned); }
+    else { print("promote: REFUSED. % speaks wire % to %, and the page production serves speaks wire %: every player on it would be refused. Release the version between first (docs/protocol/everglade-previous-wire.md). Nothing in production changed\n", pinned, w[0], w[1], page); }
+    return 1;
+  }
+  if !rs_pins_beside(pins[0], own[0], before[0]) {
+    if !rs_pins_read(own[0]) || !rs_pins_read(before[0]) { print("promote: REFUSED. The pins % runs and seats could not be read from staging's room. Nothing in production changed\n", pinned); }
+    else {
+      print("promote: REFUSED. % runs engine % rules % content % and seats the release before's % % %, and the page production serves says ", pinned, own[0].engine, own[0].rules, own[0].content, before[0].engine, before[0].rules, before[0].content);
+      print("engine % rules % content %: every player on it would be refused. Release the build between first (docs/protocol/everglade-previous-pins.md). Nothing in production changed\n", pins[0].engine, pins[0].rules, pins[0].content);
+    }
+    return 1;
+  }
+  if page > 0 { print("promote: % is what staging runs; it speaks wire % to %, and the live page speaks %\n", pinned, w[0], w[1], page); }
+  else { print("promote: % is what staging runs; it speaks wire % to %. The live page's version could not be read: not held against it\n", pinned, w[0], w[1]); }
+  if rs_pins_read(pins[0]) { print("promote: it seats engine % rules % content % (its own % % %), and the live page says % % %\n", before[0].engine, before[0].rules, before[0].content, own[0].engine, own[0].rules, own[0].content, pins[0].engine, pins[0].rules, pins[0].content); }
+  else { print("promote: it runs engine % rules % content %. The live page's pins could not be read: not held against it\n", own[0].engine, own[0].rules, own[0].content); }
+  return 0;
+}
+rl_lock_gate :: (a: [] Args) -> int {
+  state := rs_lock(args_value(a, "--held", "0") == "1", args_value(a, "--token", ""), args_value(a, "--mine", ""), sr_num(args_value(a, "--now", "0")).v,
+                   sr_num(args_value(a, "--until", "0")).v, args_value(a, "--same-host", "0") == "1", args_value(a, "--alive", "0") == "1");
+  words := [4] string.["free", "mine", "stale", "held"];
+  // a soak's live lock gives way to a taker that is not a soak (#13384)
+  if rs_lock_yields(state, args_value(a, "--holder", ""), args_value(a, "--taker", "")) { print("yields\n"); return 0; }
+  print("%\n", words[state]);
+  return 0;
+}
+rl_previous_gate :: (a: [] Args) -> int {
+  v := rs_previous(args_value(a, "--current", ""), args_value(a, "--next", ""), args_value(a, "--previous", ""), args_has(a, "--repair"), args_has(a, "--bad"));
+  words := [3] string.["keep", "replaced", "none"];
+  print("%\n", words[v]);
+  return 0;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) || args_count(a[..]) < 1 { tool_errln("usage: coax/web/tool.sh release-set ship|rollback|status|page-wire [--staging] ..."); return 2; }
+  cmd := args_at(a[..], 0);
+  if cmd == "ship" { return rl_ship(a[..]); }
+  if cmd == "rollback" { return rl_rollback(a[..]); }
+  if cmd == "status" { return rl_status(a[..]); }
+  if cmd == "page-wire" { return rl_page_wire(a[..]); }
+  if cmd == "promote-gate" { return rl_promote_gate(a[..]); }
+  if cmd == "lock-gate" { return rl_lock_gate(a[..]); }
+  if cmd == "previous-gate" { return rl_previous_gate(a[..]); }
+  tool_errln("release-set: ship, rollback, status or page-wire");
+  return 2;
+}

@@ -68,7 +68,7 @@ delta-v, propellant and time are computed, not invented.
   [thrust.coax](../../metaverse/engine/physics/thrust.coax),
   [rigid.coax](../../metaverse/engine/physics/sim/rigid.coax) and
   [drum.coax](../../metaverse/worlds/drum.coax); the room server in
-  [coax/web/room/room.coax](../../coax/web/room/room.coax).
+  [metaverse/room/room.coax](../../metaverse/room/room.coax).
 - Belt 2200: [belt.coax](../../metaverse/web/belt.coax) over
   [metaverse/engine/physics/orbit.coax](../../metaverse/engine/physics/orbit.coax),
   [spacecam.coax](../../metaverse/engine/cam/spacecam.coax) and

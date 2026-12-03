@@ -1,7 +1,7 @@
 {
   "identity": "room-relay-v2",
-  "check": "coax/web/tool.sh coax/web/room/relay-profile.coax proto/verse/room-relay-v2.json",
-  "scope": "The relay room's own frames, for every game that sits in a relay room (coax/web/room/room-relay.coax): Everglade's rooms, and the games whose frames the relay passes on unread",
+  "check": "coax/web/tool.sh metaverse/room/relay-profile.coax proto/verse/room-relay-v2.json",
+  "scope": "The relay room's own frames, for every game that sits in a relay room (metaverse/room/room-relay.coax): Everglade's rooms, and the games whose frames the relay passes on unread",
   "transport": "WebSocket text frames on /api/room/relay/GAME/CODE; fields one space apart; whole numbers in decimal",
   "doc": "docs/protocol/room-relay-v2.md",
   "codec": "metaverse/engine/net/relay-wire.coax",

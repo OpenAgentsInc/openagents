@@ -1,0 +1,86 @@
+#load "../engine/core/ids.coax";
+// The room's measured work budget. Both SDK hosts charge the same complete
+// simulation/serialization call. Transport remains separately socket-bounded.
+#load "work-budget.coax";
+#test "overload: only Everglade relay startup requires prepared worlds (#12841)" {
+  #assert !rm_work_request_ready("GET /api/room/relay/everglade/pair-e2-ready HTTP/1.1\r\n\r\n",false);
+  #assert rm_work_request_ready("GET /api/room/relay/everglade/pair-e2-ready HTTP/1.1\r\n\r\n",true);
+  #assert rm_work_request_ready("GET /api/room/relay/check/pair-e2-ready HTTP/1.1\r\n\r\n",false);
+  #assert rm_work_request_ready("GET /api/room/orbit-league/pair-e2-ready HTTP/1.1\r\n\r\n",false);
+  #assert !rm_work_request_ready("GET /api/room/s1/relay/everglade/pair-e2-ready HTTP/1.1\r\n\r\n",false);
+  #assert rm_work_request_ready("GET /api/room/s1/relay/everglade/pair-e2-ready HTTP/1.1\r\n\r\n",true);
+  #assert !rm_work_request_ready("GET /api/room/s1/s1/relay/everglade/pair-e2-ready HTTP/1.1\r\n\r\n",false);
+}
+rm_work_request_ready::(request:string,prepared:bool)->bool #export_c #effects(all) {
+  if rm_path_shard(request)>0{
+    line:[1024]u8;n:=rm_path_unshard(request,line[..]);
+    if n<0||n>=request.count{return false;}
+    return rm_work_request_ready(cast(string)line[0..<n],prepared);
+  }
+  game:[RELAY_NAME]u8;code:[RELAY_NAME]u8;ns:[2]int;
+  everglade:=rl_path(request,game[..],code[..],ns[..])&&cast(string)game[0..<ns[0]]==EVERGLADE;
+  return wb_startup_admit(everglade,prepared);
+}
+#test "overload: room debt defers only that room and earns no movement during the deferral (#12841)" #steps 3000000000 {
+  v:[1]RmServer;box:[1]EgInbox;k:=rc_test_room(v[..],"pair-e2-work-debt",1,false);
+  #assert rm_join(v[..],1,"GET /api/room/relay/everglade/pair-e2-work-other HTTP/1.1\r\n\r\n")==0;
+  other:=eg_room_at(v[..],v[0].conns[1].relay);#assert other!=k;
+  at:=v[0].mono_ms;tick:=v[0].eg[k].tick;
+  // two rooms live: each earns half the pool, so a tick over its 24 ms burst is a debt (#12936)
+  rm_work_done(v[..],k,30000);rm_clock(v[..],at+33,1762190000000+at+33);
+  rm_heard(v[..],0,"I 1 100 0 0 0 0 0 0");
+  #assert !rm_eg_begin(v[..],k)&&v[0].eg[k].tick==tick&&v[0].eg[k].seat[0].q_n==0&&v[0].eg[k].seat[0].bank==0;
+  #assert v[0].eg[k].seat[0].late==1&&v[0].eg[k].work[0].skipped==1;
+  #assert rm_eg_begin(v[..],other);
+  #assert rm_join(v[..],2,"GET /api/room/relay/everglade/pair-e2-work-debt HTTP/1.1\r\n\r\n")== -1;
+  #assert v[0].eg[k].work[0].refused==1;   // the join (v1's cast queue counted its busy cast too)
+  rm_clock(v[..],at+100,1762190000000+at+100);#assert rm_eg_begin(v[..],k)&&v[0].eg[k].tick==tick+1&&v[0].eg[k].seat[0].bank<=EG_TICK_STEPS;
+  rm_work_done(v[..],k,1000);
+  #assert rm_join(v[..],2,"GET /api/room/relay/everglade/pair-e2-work-debt HTTP/1.1\r\n\r\n")==1;
+}
+#test "overload: a lone room whose ticks cost 2 ms keeps 30 Hz and admits seats; at the pool's smallest share they defer (#12936)" #steps 3000000000 {
+  v:[1]RmServer;k:=rc_test_room(v[..],"pair-e2-work-lone",1,false);
+  at:=v[0].mono_ms;ran:=0;
+  for t:0..<60{
+    rm_clock(v[..],at+(t+1)*33,1762190000000+at+(t+1)*33);
+    if rm_eg_begin(v[..],k){ran+=1;rm_work_done(v[..],k,2000);}
+  }
+  #assert ran==60&&v[0].eg[k].work[0].skipped==0;
+  // a join's tick (whole snapshots) of 4 ms, past a sixteenth's 3 ms burst, still admits the next seat
+  rm_work_done(v[..],k,4000);
+  #assert rm_join(v[..],1,"GET /api/room/relay/everglade/pair-e2-work-lone HTTP/1.1\r\n\r\n")==1&&v[0].eg[k].work[0].refused==0;
+  // the same tick at the pool's smallest share (WB_ROOMS rooms' worth, work-budget.coax) is past it
+  b:[1]WorkBudget;wb_rate(b[..],wb_share(WB_ROOMS));ran=0;
+  for t:0..<60{if wb_ready(b[..],(t+1)*33){ran+=1;ignored:=wb_charge(b[..],2000);}}
+  #assert ran<60;
+}
+// Room k's budget, at its share of the process's pool among the rooms live now (work-budget.coax wb_share, #12936).
+rm_work_of::(v:[]RmServer,k:int)->[]WorkBudget {
+  live:=0;for q:0..<EG_ROOMS{if v[0].eg[q].live{live+=1;}}
+  b:=v[0].eg[k].work[..];wb_rate(b,wb_share(live));return b;
+}
+rm_work_done::(v:[]RmServer,k:int,cost_us:int) #export_c #effects(all) {
+  if !rm_eg_live(v,k){return;}
+  b:=rm_work_of(v,k);ignored_ready:=wb_ready(b,v[0].mono_ms);
+  ignored_charge:=wb_charge(b,cost_us);
+}
+rm_work_admit::(v:[]RmServer,k:int)->bool {
+  if !rm_eg_live(v,k){return false;}b:=rm_work_of(v,k);
+  return wb_admit(b,v[0].mono_ms);
+}
+rm_work_begin::(v:[]RmServer,k:int)->bool {
+  b:=rm_work_of(v,k);if wb_ready(b,v[0].mono_ms){return true;}
+  b[0].skipped+=1;
+  for s:0..<eg_cap(v, k){st:=v[0].eg[k].seat[s..<s+1];if !st[0].live{continue;}
+    st[0].late+=st[0].q_n;st[0].q_n=0;st[0].bank=0;st[0].sat_ms=v[0].mono_ms;st[0].earned=0;
+  }
+  return false;
+}
+// Process-wide gauges/totals, with the room of the largest measured tick.
+rm_work_stats::(v:[]RmServer,out:[]int) #export_c #effects(all) {
+  if out.count<8{return;}for i:0..<8{out[i]=0;}out[1]=WB_BURST;out[7]=-1;
+  for k:0..<EG_ROOMS{if !rm_eg_live(v,k){continue;}b:=v[0].eg[k].work[0];out[0]+=1;
+    if b.credit<out[1]{out[1]=b.credit;}if b.last>out[2]{out[2]=b.last;out[7]=k;}
+    out[3]+=b.skipped;out[4]+=b.refused;if b.retired{out[5]+=1;}out[6]+=b.last;
+  }
+}

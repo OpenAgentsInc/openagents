@@ -65,7 +65,7 @@ A table's first column is `id`. Another column is `NAME:int`, `NAME:text`, `NAME
 
 ## Wire and stored shapes
 
-The rows of `proto/registry.json` whose codec or files are this realm's (under `metaverse/everglade/`, `coax/web/room/`, `metaverse/engine/content/`, `metaverse/engine/session/`, `metaverse/engine/net/`, `metaverse/engine/agent/`). Each has one codec file; read a shape through it and never write its bytes by hand (proto/README.md).
+The rows of `proto/registry.json` whose codec or files are this realm's (under `metaverse/everglade/`, `metaverse/room/`, `metaverse/engine/content/`, `metaverse/engine/session/`, `metaverse/engine/net/`, `metaverse/engine/agent/`). Each has one codec file; read a shape through it and never write its bytes by hand (proto/README.md).
 
 | Id | Kind | Owner | Schema |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ The rows of `proto/registry.json` whose codec or files are this realm's (under `
 | `crash-report-v1` | profile | room-session | `proto/verse/crash-report-v1.json` |
 | `crash-report-v2` | profile | room-session | `proto/verse/crash-report-v2.json` |
 | `crash-report-v3` | profile | room-session | `proto/verse/crash-report-v3.json` |
-| `capacity-record-v1` | profile | toolchain | `proto/verse/capacity-record-v1.json` |
+| `capacity-record-v1` | profile | room-session | `proto/verse/capacity-record-v1.json` |
 | `script.frame.v1` | profile | engine | `proto/world/script-v1.json` |
 | `asset-pack-v2` | profile | realm-authoring | `proto/verse/asset-pack-v2.json` |
 | `rig-pack-v1` | profile | engine | `proto/aethyr/rig-pack-v1.json` |
@@ -204,4 +204,4 @@ table ability id name:text
 128|Rage
 ```
 
-reference sha256: 29042430dca239761486751b8415530db6d77ccbf5791155f092d3660183bd1f
+reference sha256: 279766e3765966531acba0ea41ab6c1246c758f3f64a3995d87b9bc59443ac91

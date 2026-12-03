@@ -20,7 +20,7 @@ tool_main :: ()->int #export_c #effects(all) {
   old:=fs_join(old_dir,"wire.coax",paths[2][..]);fresh:=fs_join(new_dir,"wire.coax",paths[3][..]);
   old_surface:=fs_join(dir,"legacy.surface",paths[4][..]);new_surface:=fs_join(dir,"candidate.surface",paths[5][..]);
   retained_path:[4096]u8;retained:=fs_join(dir,"published.surface",retained_path[..]);
-  facade:="coax/web/compat/everglade-wire.coax";
+  facade:="metaverse/room/compat/everglade-wire.coax";
   prefix:="WirePins :: struct {id:int;} WireCast :: struct {slot:int;} WireUse :: struct {id:int;}\n";
   source:[4096]u8;writer:[1]Jo;jo_start(writer[..],source[..]);jo_put(writer[..],prefix);jo_put(writer[..],"WireIn :: struct {seq:int;} Scratch :: struct {history:[2]int;}");
   if !fs_write(old,jo_text(writer[..])) || !cg_contract_emit(compiler,old,facade,old_surface,true) {return 2;}

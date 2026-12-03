@@ -1,7 +1,7 @@
 # 49. Rooms and presence
 
 > **Status: partly implemented.** Rooms, signed seat admission, replication,
-> interest and interpolation run in `coax/web/room/`. This overview directs
+> interest and interpolation run in `metaverse/room/`. This overview directs
 > you to the checked implementations in chapters 86–101. Presence and
 > lockstep remain separate trust profiles.
 

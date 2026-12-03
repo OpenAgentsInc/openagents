@@ -286,7 +286,7 @@ A file's name is the hash of its bytes before `deploy.sh` strips the
 comments from scripts and shaders, so the bytes served for `host.*.js` and
 `*.wgsl` hash to something else (the wasm and packs match their names). After
 the strip, `coax/web/tool.sh engine-served write SITE`
-([engine-served.coax](../../coax/web/engine-served.coax)) adds the served
+([engine-served.coax](../../metaverse/tools/engine-served.coax)) adds the served
 bytes' own hashes to the engine's script, `data-served="SHA256=PATH ..."`,
 so the manifest a publish pins carries them and its hash covers them.
 `engine-served check MANIFEST SITE` holds a pinned record to a site's files:
@@ -449,7 +449,7 @@ mutate` with no survivors), `coax/web/tool.sh
 coax/web/api/tests/realm_engine_pin.coax` (the same fixture through the SQL
 rule gives the same hash; first pin, publish, refused publishes keeping
 nothing, a fork on its parent's engine, a server without a bucket),
-`coax/bin/coax test coax/web/engine-served.coax --library`, the walkthrough
+`coax/bin/coax test metaverse/tools/engine-served.coax --library`, the walkthrough
 above,
 `test_realm_fork.py` (a save leaves visitors on the revision
 published, their `/doc` is its document, a visitor's fork copies it) and

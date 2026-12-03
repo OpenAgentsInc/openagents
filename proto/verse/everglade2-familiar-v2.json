@@ -1,6 +1,6 @@
 {
   "identity": "everglade2-familiar-v2",
-  "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade2-familiar-v2.json",
+  "check": "coax/web/tool.sh metaverse/room/familiar-profile.coax proto/verse/everglade2-familiar-v2.json",
   "base_session": "everglade-session-v7",
   "spec": "docs/protocol/everglade-familiar-v2.md",
   "scope": "Everglade II only, since wire 7: a familiar is a row of the session, a request an E (use) kind, an answer an e entry of D told to the asker alone",

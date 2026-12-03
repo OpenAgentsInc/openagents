@@ -3,9 +3,9 @@
 > **Status: partly implemented.** An Everglade II room saves each seat's
 > pose in its checkpoint and restores it at the next join (#13057, commit
 > `540c62b879`). The room's checkpoint code is in
-> [`coax/web/room/room-checkpoint.coax`](../../coax/web/room/room-checkpoint.coax)
+> [`metaverse/room/room-checkpoint.coax`](../../metaverse/room/room-checkpoint.coax)
 > and the check is
-> [`coax/web/room/e2-restart-check.coax`](../../coax/web/room/e2-restart-check.coax).
+> [`metaverse/room/e2-restart-check.coax`](../../metaverse/room/e2-restart-check.coax).
 > The measurements below are from a local room. Production restart recovery
 > also needs checkpoint tickets turned on in the API, which is an owner
 > step. Your character on every device is planned in Part IX. This chapter
@@ -95,7 +95,7 @@ With a drain in place of a kill, 4 of 4 players sat in a second room within
 
 ## The checks
 
-- `coax/web/tool.sh coax/web/room/e2-restart-check.coax --players 8 --walk 3`
+- `coax/web/tool.sh metaverse/room/e2-restart-check.coax --players 8 --walk 3`
   kills the room mid-run and measures the return.
 - The same check with `--drain` stops the room cleanly and expects every
   player in a second room.

@@ -6,7 +6,7 @@
 > `WK_EFFECT` rows with their cause, `T0` and `DUR` in
 > [`metaverse/everglade/shared/everglade-wire.coax`](../../metaverse/everglade/shared/everglade-wire.coax),
 > emitted by [`metaverse/everglade/server/send.coax`](../../metaverse/everglade/server/send.coax)
-> and interest-filtered in [`coax/web/room/room-blocks.coax`](../../coax/web/room/room-blocks.coax),
+> and interest-filtered in [`metaverse/room/room-blocks.coax`](../../metaverse/room/room-blocks.coax),
 > so a room shows `HELD · HOLD PERSON` with its seconds left (commit
 > 3370a41ddc). Your own lasting abilities show at your press and take the
 > room's entity as that cast (commit f54bb0f001).

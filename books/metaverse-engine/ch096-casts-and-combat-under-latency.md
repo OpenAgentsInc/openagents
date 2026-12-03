@@ -6,7 +6,7 @@
 > sight at a cast's start and at its release, waits at most half a second
 > for the inputs sent before a cast, stops a bar whose target falls or whose
 > caster is held, and orders each tick heals before harm
-> ([room-casts.coax](../../coax/web/room/room-casts.coax)). The page runs
+> ([room-casts.coax](../../metaverse/room/room-casts.coax)). The page runs
 > the same checks before it sends. `room-proof.coax cast` runs four players at
 > 250 ms with 2% loss. The rules are Everglade's; a shared `metaverse/engine/net`
 > module for other realms is not extracted.
@@ -54,7 +54,7 @@ CR_NEAR :: 2.5;           // m: an aim this close needs no line of sight (a pres
 
 The retired Everglade v1 timing and repair constants below are retained as a
 historical reference; live room cast handling runs in
-[`coax/web/room/room-casts.coax`](../../coax/web/room/room-casts.coax) and
+[`metaverse/room/room-casts.coax`](../../metaverse/room/room-casts.coax) and
 [`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax):
 
 <!-- historical excerpt: metaverse/web/old/v1/everglade-cast-rules.coax cast-rules -->
@@ -122,8 +122,8 @@ the press feel immediate; it doesn't make the result arrive sooner.
 
 ```shell
 coax/bin/coax test --library metaverse/everglade/shared/cast-rules-checks.coax
-coax/web/room/build.sh
-coax/web/tool.sh coax/web/room/room-proof.coax cast coax/web/room/bin/room 8881 250 30 20
+metaverse/room/build.sh
+coax/web/tool.sh metaverse/room/room-proof.coax cast metaverse/room/bin/room 8881 250 30 20
 ```
 
 The first command's last line:

@@ -5,7 +5,7 @@
 // (coax/web/room/soak-policy.coax).
 //   coax/bin/coax run metaverse/everglade/examples/live-world-ops.coax
 #import "Basic";
-#load "../../../coax/web/room/soak-policy.coax";
+#load "../../room/soak-policy.coax";
 #load "../../engine/session/moderation.coax";
 
 // book:begin live-world-ops

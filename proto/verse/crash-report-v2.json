@@ -2,8 +2,8 @@
   "profile": "openagents.crash-report",
   "version": 2,
   "spec": "docs/deployment/crash-reports.md",
-  "codec": "coax/web/room/room-crash.coax",
-  "check": "coax/web/tool.sh coax/web/room/crash-profile.coax proto/verse/crash-report-v2.json",
+  "codec": "metaverse/room/room-crash.coax",
+  "check": "coax/web/tool.sh metaverse/room/crash-profile.coax proto/verse/crash-report-v2.json",
   "note": "Crash report v2 (#13379) is a page's report whose frames carry their code offsets. It is v1's lines with two changes: the first line is `crash 2`, and a frame is `f NAME` or `f NAME +0xOFFSET`, OFFSET being the frame's byte offset in the module's file in lowercase hex (what the browser's stack prints after wasm-function[N]). The offset is what resolves to a Coax line after the fact, from the module's DWARF or wasm-objdump. The signature and so the bucket are v1's: the kind and the three innermost Coax functions' names, never an offset. A room's report stays v1 (proto/verse/crash-report-v1.json): its frames already carry FILE:LINE. The API builds a page's report as v2 and reads v1 and v2.",
   "lines": [
     {

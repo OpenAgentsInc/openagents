@@ -1180,7 +1180,7 @@
         "coax:18"
       ],
       "source": [
-        "coax/web/room/room.coax",
+        "metaverse/room/room.coax",
         "metaverse/engine/net/profile.coax",
         "metaverse/engine/session/party.coax",
         "metaverse/engine/session/travel.coax"
@@ -1190,8 +1190,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/web/room/build.sh",
-        "coax/web/room/encounter-sim.coax",
+        "metaverse/room/build.sh",
+        "metaverse/room/encounter-sim.coax",
         "metaverse/engine/net/realm.coax"
       ]
     },
@@ -1456,7 +1456,7 @@
         101
       ],
       "source": [
-        "coax/web/room/worker.coax",
+        "metaverse/room/worker.coax",
         "metaverse/engine/session/ledger.coax"
       ],
       "qualified_targets": [
@@ -2145,7 +2145,7 @@
       "source": [
         "metaverse/engine/core/frame-report.coax",
         "metaverse/engine/examples/profile-a-frame.coax",
-        "coax/web/realm-perf.coax",
+        "metaverse/tools/realm-perf.coax",
         "coax/web/golden-frames.coax",
         "coax/web/state-defaults.coax",
         "metaverse/engine/render/registry.coax",
@@ -2155,7 +2155,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/realm-perf.coax"
+        "metaverse/tools/realm-perf.coax"
       ]
     },
     {
@@ -2225,10 +2225,10 @@
         6
       ],
       "source": [
-        "coax/web/room/room.coax",
-        "coax/web/room/room-host.c",
-        "coax/web/room/room-everglade.coax",
-        "coax/web/room/room-world.c",
+        "metaverse/room/room.coax",
+        "metaverse/room/room-host.c",
+        "metaverse/room/room-everglade.coax",
+        "metaverse/room/room-world.c",
         "metaverse/engine/net/session.coax",
         "metaverse/engine/net/command.coax",
         "metaverse/engine/net/replication.coax",
@@ -2239,7 +2239,7 @@
       ],
       "adopted_by": [
         "metaverse/everglade/shared/everglade-wire.coax",
-        "coax/web/room/room-input-policy.coax",
+        "metaverse/room/room-input-policy.coax",
         "metaverse/engine/net/diagnostics.coax",
         "metaverse/engine/net/orbit-session.coax",
         "metaverse/engine/net/spawn.coax"
@@ -2259,7 +2259,7 @@
       "source": [
         "metaverse/everglade/shared/everglade-step.coax",
         "metaverse/everglade/server/battle.coax",
-        "coax/web/room/local.coax"
+        "metaverse/room/local.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -2270,8 +2270,8 @@
         "metaverse/web/carriers/everglade5e.coax",
         "metaverse/web/experimental-motion-native.coax",
         "metaverse/web/experimental-rest-activity-native.coax",
-        "coax/web/room/build.sh",
-        "coax/web/room/room.coax",
+        "metaverse/room/build.sh",
+        "metaverse/room/room.coax",
         "metaverse/everglade/client/everglade-step.coax"
       ]
     },
@@ -2285,16 +2285,16 @@
         86
       ],
       "source": [
-        "coax/web/room/room-ticket.coax",
-        "coax/web/room/room-relay.coax"
+        "metaverse/room/room-ticket.coax",
+        "metaverse/room/room-relay.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax",
-        "coax/web/room/room-post.coax",
-        "coax/web/room/room-socket.coax"
+        "metaverse/room/room.coax",
+        "metaverse/room/room-post.coax",
+        "metaverse/room/room-socket.coax"
       ]
     },
     {
@@ -2309,7 +2309,7 @@
         88
       ],
       "source": [
-        "coax/web/room/room-everglade.coax",
+        "metaverse/room/room-everglade.coax",
         "metaverse/everglade/server/input.coax",
         "metaverse/everglade/shared/everglade-wire.coax"
       ],
@@ -2317,7 +2317,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax",
+        "metaverse/room/room.coax",
         "metaverse/everglade/client/net-core.coax",
         "metaverse/everglade/server/creature-wire.coax",
         "metaverse/everglade/server/familiar-wire.coax",
@@ -2382,8 +2382,8 @@
       ],
       "source": [
         "metaverse/everglade/shared/everglade-wire.coax",
-        "coax/web/room/room-everglade.coax",
-        "coax/web/room/room-host.c"
+        "metaverse/room/room-everglade.coax",
+        "metaverse/room/room-host.c"
       ],
       "qualified_targets": [
         "cpu"
@@ -2424,15 +2424,15 @@
       "source": [
         "metaverse/everglade/shared/everglade-wire.coax",
         "metaverse/everglade/server/send.coax",
-        "coax/web/room/room-blocks.coax"
+        "metaverse/room/room-blocks.coax"
       ],
       "qualified_targets": [
         "cpu",
         "wasm"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax",
-        "coax/web/room/room-everglade.coax"
+        "metaverse/room/room.coax",
+        "metaverse/room/room-everglade.coax"
       ]
     },
     {
@@ -2447,10 +2447,10 @@
         89
       ],
       "source": [
-        "coax/web/room/room-worker.c",
-        "coax/web/room/room-tick.c",
+        "metaverse/room/room-worker.c",
+        "metaverse/room/room-tick.c",
         "coax/web/room-worker.js",
-        "coax/web/room/worker.coax"
+        "metaverse/room/worker.coax"
       ],
       "qualified_targets": [
         "wasm"
@@ -2470,16 +2470,16 @@
       ],
       "source": [
         "metaverse/everglade/shared/cast-limits.coax",
-        "coax/web/room/room-casts.coax",
-        "coax/web/room/cast-check.coax",
-        "coax/web/room/room-proof.coax"
+        "metaverse/room/room-casts.coax",
+        "metaverse/room/cast-check.coax",
+        "metaverse/room/room-proof.coax"
       ],
       "qualified_targets": [
         "cpu",
         "wasm"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax"
+        "metaverse/room/room.coax"
       ]
     },
     {
@@ -2493,14 +2493,14 @@
         92
       ],
       "source": [
-        "coax/web/room/room-interest.coax",
-        "coax/web/room/room-blocks.coax"
+        "metaverse/room/room-interest.coax",
+        "metaverse/room/room-blocks.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax"
+        "metaverse/room/room.coax"
       ]
     },
     {
@@ -2514,16 +2514,16 @@
         91
       ],
       "source": [
-        "coax/web/room/room-relay.coax",
-        "coax/web/room/room-vitals.coax",
-        "coax/web/room/rejoin-check.coax"
+        "metaverse/room/room-relay.coax",
+        "metaverse/room/room-vitals.coax",
+        "metaverse/room/rejoin-check.coax"
       ],
       "qualified_targets": [
         "cpu",
         "wasm"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax"
+        "metaverse/room/room.coax"
       ]
     },
     {
@@ -2537,15 +2537,15 @@
         92
       ],
       "source": [
-        "coax/web/room/room-host.c",
-        "coax/web/room/room-stats.coax",
-        "coax/web/room/room-stats.h"
+        "metaverse/room/room-host.c",
+        "metaverse/room/room-stats.coax",
+        "metaverse/room/room-stats.h"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax"
+        "metaverse/room/room.coax"
       ]
     },
     {
@@ -2562,12 +2562,12 @@
         95
       ],
       "source": [
-        "coax/web/everglade-drift.coax",
-        "coax/web/everglade-drift.js",
-        "coax/web/room/drift-bots.coax",
-        "coax/web/room/raid-check.coax",
-        "coax/web/room/load.coax",
-        "coax/web/room/net-proxy.coax"
+        "metaverse/tools/everglade-drift.coax",
+        "metaverse/tools/everglade-drift.js",
+        "metaverse/room/drift-bots.coax",
+        "metaverse/room/raid-check.coax",
+        "metaverse/room/load.coax",
+        "metaverse/room/net-proxy.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -2589,19 +2589,19 @@
         100
       ],
       "source": [
-        "coax/web/room/room-everglade.coax",
+        "metaverse/room/room-everglade.coax",
         "metaverse/everglade/server/seat.coax",
         "metaverse/everglade/server/progress.coax",
         "metaverse/everglade/server/battle.coax",
-        "coax/web/room/room-directory.coax",
-        "coax/web/room/local.coax",
-        "coax/web/room/room-proof.coax"
+        "metaverse/room/room-directory.coax",
+        "metaverse/room/local.coax",
+        "metaverse/room/room-proof.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/room/room.coax"
+        "metaverse/room/room.coax"
       ]
     },
     {

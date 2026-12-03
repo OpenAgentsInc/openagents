@@ -336,7 +336,7 @@ su_loads :: (text: string, path: string, a: [] SuArena, loads: [] string, tests:
   #assert !su_in("apps/cli/main.coax");
 }
 su_in :: (path: string) -> bool {
-  roots := [9] string.["metaverse/web/", "apps/coax-site/", "metaverse/worlds/", "metaverse/engine/", "metaverse/everglade/", "metaverse/rules/", "coax/web/", "coax/lib/", "pay/"];
+  roots := [11] string.["metaverse/web/", "apps/coax-site/", "metaverse/worlds/", "metaverse/engine/", "metaverse/everglade/", "metaverse/rules/", "metaverse/room/", "metaverse/tools/", "coax/web/", "coax/lib/", "pay/"];
   for r: roots { if su_starts(path, 0, r) { return !su_contains(path, "/."); } }
   return false;
 }

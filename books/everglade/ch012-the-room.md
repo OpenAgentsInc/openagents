@@ -6,10 +6,10 @@
 > on the shared client half in
 > [`metaverse/everglade/client/net-core.coax`](../../metaverse/everglade/client/net-core.coax).
 > The server's side is
-> [`coax/web/room/room-everglade.coax`](../../coax/web/room/room-everglade.coax),
+> [`metaverse/room/room-everglade.coax`](../../metaverse/room/room-everglade.coax),
 > the game-server modules in `metaverse/everglade/server/` (`tick.coax`, `battle.coax`,
 > `casts.coax`, `send.coax`, `guard.coax`, `riding.coax`, `familiar.coax`,
-> `rest.coax`), and `world2_*` in `coax/web/room/room-world.c`. Both step you
+> `rest.coax`), and `world2_*` in `metaverse/room/room-world.c`. Both step you
 > with [`metaverse/everglade/shared/move.coax`](../../metaverse/everglade/shared/move.coax).
 > The measurements below are from headless Chrome against a local room.
 > Real Chrome on two machines through the staging path is not checked yet.
@@ -133,7 +133,7 @@ With 13 other players in the room, a page held 60 frames a second: the
   for 11 minutes with two pages joining partway: no state frame was dropped,
   the 99th-percentile gap between states was 35 ms, and the room's memory
   stayed flat.
-- **A bad network.** [`net-proxy.coax`](../../coax/web/room/net-proxy.coax)
+- **A bad network.** [`net-proxy.coax`](../../metaverse/room/net-proxy.coax)
   sits between the pages and the room and adds 100 ms of delay, 20 ms of
   jitter and 1% loss. The journey still holds, and corrections stay under
   5 cm.

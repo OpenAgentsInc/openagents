@@ -15,16 +15,16 @@
 //   travel     a player's travel between two room processes, the first crashing after the route (#12850; ROOM_BIN only)
 // Admission, invites, stats, vitals and oa-room's side of the event need the seat-ticket key: test.sh sets
 // ROOM_KEY and OA_ROOM_TICKET_KEY to a local key unless they are set. With ROOM_BIN (a room server built by
-// coax/web/room/build.sh) it also runs the vitals fault check: Everglade II's bots (coax/web/room/bots.coax)
+// metaverse/room/build.sh) it also runs the vitals fault check: Everglade II's bots (metaverse/room/bots.coax)
 // fight in a room --dev whose vitals go to the API through a proxy (this program's `proxy` mode) that
 // answers 500 for 30 s while they fight and then holds two answers past the room's timeout; the API's
 // XP must end exactly the XP each seat earned.
-//   ROOM_BIN=coax/web/room/bin/room coax/web/api/test.sh
+//   ROOM_BIN=metaverse/room/bin/room coax/web/api/test.sh
 //   API=... PGURL=... PSQL=... SIGN=... ADMIN_KEY=... [ROOM_KEY=...] [ROOM_BIN=...] \
 //     coax/web/tool.sh coax/web/api/tests/room_checks.coax [admission|chat|events|moderation|invites|parties|items|stats|vitals|owner|travel|builds ...]
 // (from the repository root; no names runs them all, in that order).
 #load "api_harness.coax";
-#load "../../room/room-write.coax";   // a shard's own write key (#13260)
+#load "../../../../metaverse/room/room-write.coax";   // a shard's own write key (#13260)
 #load "../../../../metaverse/engine/session/moderation.coax";   // moderation's codec (#13302)
 #load "../../../../metaverse/everglade/model/events.coax";   // the domain events' codec (#13319)
 
@@ -893,7 +893,7 @@ ro_tool_built :: (tool: string) -> bool {
 // A room process (ROOM_BIN --dev) whose vitals and directory go to this API: its handle; its port in port[0].
 rp_room :: (t: [] Ap, bin: string, work: string, port: [] int, flog: [] FcLog) -> int {
   pb: [4200] u8; wf: [65536] u8; cb: [4200] u8;
-  world_n := fs_read("coax/web/room/dev/world-everglade.json", wf[..]);
+  world_n := fs_read("metaverse/room/dev/world-everglade.json", wf[..]);
   ok := world_n > 0 && fs_write(fs_join(work, "world-everglade.json", pb[..]), cast(string) wf[0..<world_n]);
   ok = ok && fs_write(fs_join(work, "room-control.txt", cb[..]), "levels 1 2\n");
   l := cxsock_listen(0); port[0] = cxsock_port(l); c := cxsock_close(l);
@@ -941,11 +941,11 @@ rc_parties_room :: (t: [] Ap, room_bin_in: string) {
   // The seat tool is built before the room starts. Alice's seat lasts 25 s and her HP must reach the
   // API within 30 s, in one of the room's vitals rounds (10 s apart): a first build of the tool on a
   // busy machine took most of that, and the round that noted her came too late.
-  ok = ok && ro_tool_built("coax/web/room/owner-seat.coax");
+  ok = ok && ro_tool_built("metaverse/room/owner-seat.coax");
   room := ifx ok then rp_room(t, sb_text(binb[..]), work_a, pa[..], la[..]) else -1;
   gq: [1] Sb; sb(gq[..], "select verse.room_owner_next('"); sb(gq[..], pl_id(alice)); sb(gq[..], "')");
   u: [1] Sb; secs: [16] u8; none: [1] string;
-  sa := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url(t, u[..], pa[0], pl_id(alice), "everglade2-pty-1", rc_num(ap_sql(t, sb_text(gq[..]), out[..]))), ap_num(25, secs[..])];
+  sa := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url(t, u[..], pa[0], pl_id(alice), "everglade2-pty-1", rc_num(ap_sql(t, sb_text(gq[..]), out[..]))), ap_num(25, secs[..])];
   seat := ifx room >= 0 then fc_start(sa[..], none[0..<0], "") else -1;
   // the room reports her HP and the directory has her in everglade2-pty-1
   vq: [1] Sb; sb(vq[..], "select count(*) from verse.room_vitals where who = '"); sb(vq[..], pl_id(alice)); sb(vq[..], "' and hp is not null");
@@ -965,7 +965,7 @@ rc_parties_room :: (t: [] Ap, room_bin_in: string) {
   jnamed := st == 200 && rc_is(ap_body(t), "room", "everglade2-pty-1") && jtk.count > 0;
   jdu: [1] Sb; sb(jdu[..], "ws://localhost:"); sb_int(jdu[..], pa[0]); sb(jdu[..], "/api/room/relay/everglade/everglade2-pty-1?t="); sb(jdu[..], jtk);
   jds: [16] u8;
-  jsd := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", sb_text(jdu[..]), ap_num(4, jds[..])];
+  jsd := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", sb_text(jdu[..]), ap_num(4, jds[..])];
   jsj: [4096] u8;
   jdj := ifx jnamed && room >= 0 then ro_seat_json(fc_start(jsd[..], none[0..<0], ""), 60000, jsj[..]) else "";
   ap_check(t, "parties (room): JOIN Alice: Dave's ticket names her room, and he sits in that real room with it", jnamed && ap_member_int(jdj, "seat", -1) >= 0, jdj);
@@ -1011,7 +1011,7 @@ rc_parties_room :: (t: [] Ap, room_bin_in: string) {
   ap_check(t, "parties (room): the party service down: a ticket for the realm is still made", st == 200 && ticket.count > 0 && placed.count > 0 && ap_kind(ap_body(t), "party_full") == 0, ap_body(t));
   // Dave sits in the room the ticket names (the API's own ticket, on the running room)
   du: [1] Sb; sb(du[..], "ws://localhost:"); sb_int(du[..], pb[0]); sb(du[..], "/api/room/relay/everglade/"); sb(du[..], placed); sb(du[..], "?t="); sb(du[..], ticket);
-  sd := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", sb_text(du[..]), ap_num(4, secs[..])];
+  sd := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", sb_text(du[..]), ap_num(4, secs[..])];
   sj: [4096] u8;
   dj := ifx room_b >= 0 then ro_seat_json(fc_start(sd[..], none[0..<0], ""), 30000, sj[..]) else "";
   ap_check(t, "parties (room): the party service down: Dave sits with that ticket", ap_member_int(dj, "seat", -1) >= 0, dj);
@@ -1712,11 +1712,11 @@ rc_fault_seeded :: (t: [] Ap, room_bin_in: string, seed:int) {
   }
   wb: [4096] u8; work := fs_temp("room-checks", wb[..]);
   pb: [4200] u8; wf: [65536] u8;
-  world_n := fs_read("coax/web/room/dev/world-everglade.json", wf[..]);
+  world_n := fs_read("metaverse/room/dev/world-everglade.json", wf[..]);
   ok := world_n > 0 && fs_write(fs_join(work, "world-everglade.json", pb[..]), cast(string) wf[0..<world_n]);
   cb: [4200] u8; control := fs_join(work, "room-control.txt", cb[..]);
   ok = ok && fs_write(control, "levels 1 2\n");
-  ok = ok && ro_tool_built("coax/web/room/bots.coax");   // built now: the faults are timed from the bots' start
+  ok = ok && ro_tool_built("metaverse/room/bots.coax");   // built now: the faults are timed from the bots' start
   // the proxy, this program in its proxy mode
   pa := [5] string.["coax/web/tool.sh", "coax/web/api/tests/room_checks.coax", "proxy", work, t[0].api];
   proxy := fc_start(pa[..], none[0..<0], "");
@@ -1745,7 +1745,7 @@ rc_fault_seeded :: (t: [] Ap, room_bin_in: string, seed:int) {
   url: [1] Sb; sb(url[..], "ws://127.0.0.1:"); sb_int(url[..], port);
   kb: [1] Sb; sb(kb[..], "OA_ROOM_TICKET_KEY="); sb(kb[..], t[0].room_key);
   nn: [8] u8; secs: [32] u8;
-  ca := [21] string.["coax/web/tool.sh", "coax/web/room/bots.coax", "room", sb_text(url[..]), ap_num(FC_N, nn[..]), "150", "1", "--direct", "--apart",
+  ca := [21] string.["coax/web/tool.sh", "metaverse/room/bots.coax", "room", sb_text(url[..]), ap_num(FC_N, nn[..]), "150", "1", "--direct", "--apart",
     "--realm", "pair-e2-flt", "--patrol", "195", "--calm", "10", "--reconnect", "0", "--travel", "0", "--stamp", ap_num(seed, secs[..])];
   cenv := [1] string.[sb_text(kb[..])];
   check := ifx room >= 0 then fc_start(ca[..], cenv[..], "") else -1;
@@ -1886,7 +1886,7 @@ rc_owner :: (t: [] Ap, room_bin_in: string) {
   sb(binb[..], room_bin_in);
   wb: [4096] u8; work := fs_temp("room-owner", wb[..]);
   pb: [4200] u8; wf: [65536] u8;
-  world_n := fs_read("coax/web/room/dev/world-everglade.json", wf[..]);
+  world_n := fs_read("metaverse/room/dev/world-everglade.json", wf[..]);
   ok := world_n > 0 && fs_write(fs_join(work, "world-everglade.json", pb[..]), cast(string) wf[0..<world_n]);
   cb: [4200] u8; ok = ok && fs_write(fs_join(work, "room-control.txt", cb[..]), "levels 1 2\n");
   l := cxsock_listen(0); port := cxsock_port(l); c := cxsock_close(l);
@@ -1901,7 +1901,7 @@ rc_owner :: (t: [] Ap, room_bin_in: string) {
   sb(q[..], "select verse.room_owner_next('"); sb(q[..], pid); sb(q[..], "')");
   g1 := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
   u: [1] Sb; secs: [16] u8;
-  sa := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url(t, u[..], port, pid, "pair-e2-owner", g1), ap_num(150, secs[..])];
+  sa := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url(t, u[..], port, pid, "pair-e2-owner", g1), ap_num(150, secs[..])];
   none: [1] string;
   seat := ifx room >= 0 then fc_start(sa[..], none[0..<0], "") else -1;
   // the room saves P as g1: a row for P
@@ -1954,7 +1954,7 @@ rc_owner :: (t: [] Ap, room_bin_in: string) {
 // A room process (ROOM_BIN --dev) for the travel check, its vitals to this API: its handle; its port in port[0].
 ro_room :: (t: [] Ap, bin: string, work: string, port: [] int, flog: [] FcLog) -> int {
   pb: [4200] u8; wf: [65536] u8; cb: [4200] u8;
-  world_n := fs_read("coax/web/room/dev/world-everglade.json", wf[..]);
+  world_n := fs_read("metaverse/room/dev/world-everglade.json", wf[..]);
   ok := world_n > 0 && fs_write(fs_join(work, "world-everglade.json", pb[..]), cast(string) wf[0..<world_n]);
   ok = ok && fs_write(fs_join(work, "room-control.txt", cb[..]), "levels 1 2\n");
   l := cxsock_listen(0); port[0] = cxsock_port(l); c := cxsock_close(l);
@@ -1989,7 +1989,7 @@ rc_travel :: (t: [] Ap, room_bin_in: string) {
   sb(q[..], "select verse.room_owner_next('"); sb(q[..], pid); sb(q[..], "')");
   g1 := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
   u: [1] Sb; secs: [16] u8;
-  sa := [5] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url(t, u[..], pa[0], pid, "pair-e2-a", g1), ap_num(40, secs[..]), "pair-e2-b"];
+  sa := [5] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url(t, u[..], pa[0], pid, "pair-e2-a", g1), ap_num(40, secs[..]), "pair-e2-b"];
   sj: [4096] u8;
   js := ifx room_a >= 0 && room_b >= 0 then ro_seat_json(fc_start(sa[..], none[0..<0], ""), 60000, sj[..]) else "";
   // the crash, right after the route
@@ -2059,7 +2059,7 @@ rc_travel_crash :: (t: [] Ap, room_bin_in: string) {
   // before prepare: A saves P, and dies with no T asked
   g1 := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
   u: [1] Sb; secs: [16] u8;
-  sa := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url(t, u[..], pa[0], pid, "pair-e2-a", g1), ap_num(30, secs[..])];
+  sa := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url(t, u[..], pa[0], pid, "pair-e2-a", g1), ap_num(30, secs[..])];
   seat := ifx room_a >= 0 && room_b >= 0 then fc_start(sa[..], none[0..<0], "") else -1;
   deadline := proc_now_ms() + 30000; saved := "";
   while seat >= 0 && saved == "" && proc_now_ms() < deadline { fc_drain(room_a, la[..]); saved = ap_sql(t, sb_text(vq[..]), hv[..]); if saved == "" { proc_sleep(300); } }
@@ -2084,7 +2084,7 @@ rc_travel_crash :: (t: [] Ap, room_bin_in: string) {
     if n > 0 { pport = ap_whole(cast(string) portb[0..<n]); } else { proc_sleep(100); }
   }
   wf: [65536] u8; cb: [4200] u8; fb: [4200] u8;
-  world_n := fs_read("coax/web/room/dev/world-everglade.json", wf[..]);
+  world_n := fs_read("metaverse/room/dev/world-everglade.json", wf[..]);
   ok := pport > 0 && world_n > 0 && fs_write(fs_join(work_c, "world-everglade.json", fb[..]), cast(string) wf[0..<world_n]);
   ok = ok && fs_write(fs_join(work_c, "room-control.txt", cb[..]), "levels 1 2\n");
   l := cxsock_listen(0); pc := cxsock_port(l); c := cxsock_close(l);
@@ -2097,7 +2097,7 @@ rc_travel_crash :: (t: [] Ap, room_bin_in: string) {
   while room_c >= 0 && proc_now_ms() - t0 < 2000 { fc_drain(room_c, lc[..]); proc_sleep(50); }
   g3 := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
   ops_before = rc_num(ap_sql(t, sb_text(ops[..]), out[..]));
-  st := [5] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url(t, u[..], pc, pid, "pair-e2-c", g3), ap_num(12, secs[..]), "pair-e2-d"];
+  st := [5] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url(t, u[..], pc, pid, "pair-e2-c", g3), ap_num(12, secs[..]), "pair-e2-d"];
   seat = ifx room_c >= 0 then fc_start(st[..], none[0..<0], "") else -1;
   // the API keeps what C posts after the T (3 s in), with no answer back; then C dies
   deadline = proc_now_ms() + 30000; n_ops = ops_before;
@@ -2340,7 +2340,7 @@ rc_region :: (t: [] Ap, api_bin: string, room_bin: string) {
     tk = ap_member(ap_body(t), "ticket", tkb[..]);
     du: [1] Sb; sb(du[..], "ws://localhost:"); sb_int(du[..], pa[0]); sb(du[..], "/api/room/relay/everglade/everglade2-region-1?t="); sb(du[..], tk);
     secs: [16] u8;
-    sd := [4] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", sb_text(du[..]), ap_num(4, secs[..])];
+    sd := [4] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", sb_text(du[..]), ap_num(4, secs[..])];
     sj: [4096] u8;
     dj := ifx room >= 0 then ro_seat_json(fc_start(sd[..], none[0..<0], ""), 60000, sj[..]) else "";
     sat := ap_member_int(dj, "seat", -1) >= 0;
@@ -2471,7 +2471,7 @@ rc_deploy :: (t: [] Ap, room_bin_in: string) {
   for b: 0..<BOTS {
     q: [1] Sb; sb(q[..], "select verse.room_owner_next('"); sb(q[..], cast(string) pids[b][0..<pid_n[b]]); sb(q[..], "')");
     g := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
-    sa := [6] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url_hp(t, u[..], pa[0], cast(string) pids[b][0..<pid_n[b]], "pair-e2-deploy", "7", g), ap_num(90, secs[..]), "--heal", heal];
+    sa := [6] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url_hp(t, u[..], pa[0], cast(string) pids[b][0..<pid_n[b]], "pair-e2-deploy", "7", g), ap_num(90, secs[..]), "--heal", heal];
     bots[b] = ifx room_a >= 0 then fc_start(sa[..], none[0..<0], "") else -1;
   }
   // The room's first save of each bot, in one of its vitals rounds (VITALS_EVERY_MS apart,
@@ -2555,7 +2555,7 @@ rc_deploy :: (t: [] Ap, room_bin_in: string) {
     q: [1] Sb; sb(q[..], "select verse.room_owner_next('"); sb(q[..], cast(string) pids[b][0..<pid_n[b]]); sb(q[..], "')");
     g := rc_num(ap_sql(t, sb_text(q[..]), out[..]));
     // the same Druid again (--heal names its class); the file is never written here, so it does not heal
-    sa := [6] string.["coax/web/tool.sh", "coax/web/room/owner-seat.coax", ro_url_hp(t, u[..], pb[0], cast(string) pids[b][0..<pid_n[b]], "pair-e2-deploy", cast(string) kept[b][0..<kept_n[b]], g), ap_num(12, secs[..]), "--heal", fs_join(work_b, "heal", hf2[..])];
+    sa := [6] string.["coax/web/tool.sh", "metaverse/room/owner-seat.coax", ro_url_hp(t, u[..], pb[0], cast(string) pids[b][0..<pid_n[b]], "pair-e2-deploy", cast(string) kept[b][0..<kept_n[b]], g), ap_num(12, secs[..]), "--heal", fs_join(work_b, "heal", hf2[..])];
     bots[b] = ifx room_b >= 0 then fc_start(sa[..], none[0..<0], "") else -1;
   }
   for b: 0..<BOTS {

@@ -25,7 +25,7 @@ players="${1:-4}"; secs="${2:-240}"; full="${3:-}"
 key="local-development-room-ticket-key-not-a-secret"
 work="$(mktemp -d "${TMPDIR:-/tmp}/loop-proof.XXXXXX")"
 # this checkout's room, built now: a binary left by another commit plays other tables and another wire
-coax/web/room/build.sh "$work/room" > "$work/build.log" 2>&1 || { tail -20 "$work/build.log"; echo "loop-proof: the room did not build"; exit 1; }
+metaverse/room/build.sh "$work/room" > "$work/build.log" 2>&1 || { tail -20 "$work/build.log"; echo "loop-proof: the room did not build"; exit 1; }
 classes="${LOOP_CLASSES:-4 11 8}"
 names=(Barbarian Bard Cleric Druid Fighter Monk Paladin Ranger Rogue Sorcerer Warlock Wizard)
 pids=""
@@ -35,9 +35,9 @@ run() {
   local name="$1" n="$2"; shift 2
   local port=0 q rp
   for q in 1 2 3 4 5 6 7 8; do port=$(( 20000 + RANDOM % 20000 )); curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/" 2> /dev/null || break; done
-  OA_ROOM_TICKET_KEY="$key" "$work/room" --port "$port" --dev "$root/coax/web/room/dev" > "$work/$name.room.log" 2>&1 & rp=$!
+  OA_ROOM_TICKET_KEY="$key" "$work/room" --port "$port" --dev "$root/metaverse/room/dev" > "$work/$name.room.log" 2>&1 & rp=$!
   for q in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/health" > /dev/null 2>&1 && break; read -r -t 0.1 < /dev/zero || true; done
-  OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh coax/web/room/bots.coax run "ws://localhost:$port" "$n" "$secs" --direct --zone --realm "pair-e2-loop-$name" --reconnect 0 --travel 0 "$@" > "$work/$name.bots.log" 2>&1
+  OA_ROOM_TICKET_KEY="$key" coax/web/tool.sh metaverse/room/bots.coax run "ws://localhost:$port" "$n" "$secs" --direct --zone --realm "pair-e2-loop-$name" --reconnect 0 --travel 0 "$@" > "$work/$name.bots.log" 2>&1
   kill "$rp" 2> /dev/null
   grep '^bots ' "$work/$name.bots.log" | tail -1 > "$work/$name.totals"
   [[ -s "$work/$name.totals" ]] || tail -20 "$work/$name.bots.log" > "$work/$name.fail"

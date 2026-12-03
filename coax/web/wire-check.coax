@@ -13,7 +13,7 @@
 // 2. A registered id ("NAME.vN", after a `schema` key or as a whole quoted string) is in a file
 //    other than its row's codec, its tests, or SQL the row lists because a test holds it to the
 //    codec's fixtures. #test blocks, comments and test files don't count.
-// 3. A coax/web/api/*.c file with a *_route function, or a coax/web/room/room-*.coax or
+// 3. A coax/web/api/*.c file with a *_route function, or a metaverse/room/room-*.coax or
 //    metaverse/everglade/server/*.coax or metaverse/worlds/orbit-league/server/*.coax file (the room's), is in no row (codec, schema or files), and for a room file not in the registry's no_frames list
 //    (the room files that build and read no wire bytes of their own).
 // 4. A file under proto/coder/, proto/verse/, proto/aethyrforge/, proto/aethyr/ or proto/world/ is in no row
@@ -233,7 +233,7 @@ wc_has_route :: (text: string) -> bool {
 wc_path_kind :: (path: string, has_route: bool) -> int {
   // a NAME.generated.c is its Coax source's output: the source is what a row names
   if wc_directly(path, "coax/web/api/") && wc_ends(path, ".c") { return ifx has_route && !wc_ends(path, ".generated.c") then WC_ROUTE else 0; }
-  if wc_directly(path, "coax/web/room/room-") && wc_ends(path, ".coax") { return WC_ROOM; }
+  if wc_directly(path, "metaverse/room/room-") && wc_ends(path, ".coax") { return WC_ROOM; }
   if wc_directly(path, "metaverse/everglade/server/") && wc_ends(path, ".coax") { return WC_ROOM; }   // Everglade's room (#13267)
   if wc_directly(path, "metaverse/worlds/orbit-league/server/") && wc_ends(path, ".coax") { return WC_ROOM; }   // Orbit League's room (#13347)
   if wc_starts(path, "proto/coder/") || wc_starts(path, "proto/verse/") || wc_starts(path, "proto/aethyrforge/") || wc_starts(path, "proto/aethyr/") || wc_starts(path, "proto/world/") || wc_starts(path, "proto/psionic/") { return WC_PROFILE; }
@@ -501,7 +501,7 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   if owner == "creatures" { return wc_under(codec, "metaverse/everglade/model/") || wc_under(codec, "metaverse/everglade/server/"); }
   if owner == "items" { return wc_under(codec, "metaverse/everglade/model/") || wc_under(codec, "metaverse/engine/session/ledger.coax"); }
   if owner == "quests" { return wc_under(codec, "metaverse/everglade/model/"); }
-  if owner == "room-session" { return (wc_under(codec, "metaverse/engine/session/") && !wc_under(codec, "metaverse/engine/session/ledger.coax")) || wc_under(codec, "metaverse/engine/net/") || wc_under(codec, "coax/web/room/")
+  if owner == "room-session" { return (wc_under(codec, "metaverse/engine/session/") && !wc_under(codec, "metaverse/engine/session/ledger.coax")) || wc_under(codec, "metaverse/engine/net/") || wc_under(codec, "metaverse/room/")
     // the session wire and the link input: the two files of metaverse/everglade/shared/ the room and the page both load (#13346)
     || codec == "metaverse/everglade/shared/everglade-wire.coax" || codec == "metaverse/everglade/shared/everglade-link-wire.coax" || codec == "metaverse/everglade/shared/wire-table.coax"; }
   if owner == "realm-authoring" { return wc_under(codec, "metaverse/engine/editor/") || wc_under(codec, "metaverse/worlds/aethyrforge/") || wc_under(codec, "metaverse/gamebuilder/") || wc_starts(codec, "metaverse/web/worldbuilder") || wc_under(codec, "coax/web/api/worldbuilder.c") || wc_under(codec, "coax/web/api/realms.c"); }
@@ -514,7 +514,7 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   if owner == "nostr" { return wc_under(codec, "nostr/") || (wc_under(codec, "coax/lib/nostr/") && codec != "coax/lib/nostr/vault-wallet.coax"); }
   if owner == "psionic" { return wc_under(codec, "psionic/") || wc_under(codec, "coax/lib/systemone/") || wc_under(codec, "coax/web/api/inference.c") || wc_starts(codec, "coax/web/api/mesh"); }   // /api/v1/systemone is a System One door
   if owner == "engine" { return wc_under(codec, "metaverse/engine/") && !wc_under(codec, "metaverse/engine/session/") && !wc_under(codec, "metaverse/engine/net/") && !wc_under(codec, "metaverse/engine/editor/"); }
-  if owner == "realm-tools" { return wc_under(codec, "metaverse/worlds/tools/"); }
+  if owner == "realm-tools" { return wc_under(codec, "metaverse/worlds/tools/") || wc_under(codec, "metaverse/tools/"); }
   if owner == "splice" { return wc_under(codec, "metaverse/worlds/splice-bots/"); }
   // the realms that keep records of their own (contexts.txt): Haunted House, the iOS home, Ice Cream's checks, the native realm host
   if owner == "realms" { return wc_starts(codec, "metaverse/worlds/haunt") || codec == "metaverse/worlds/home.coax" || wc_under(codec, "metaverse/worlds/icecream/") || wc_under(codec, "metaverse/worlds/gpu/"); }
@@ -525,7 +525,7 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
       && !wc_under(codec, "coax/lib/gateway/") && !wc_under(codec, "coax/lib/nostr/") && !wc_under(codec, "coax/lib/pay/")
       && !wc_under(codec, "coax/lib/bitcoin/") && !wc_under(codec, "coax/lib/lightning/") && !wc_under(codec, "coax/lib/lnaddr/")
       && !wc_starts(codec,"coax/web/api/account-settings") && !wc_starts(codec,"coax/web/api/messaging/")
-      && !wc_under(codec, "coax/lib/systemone/") && !wc_under(codec, "coax/web/room/") && !wc_starts(codec, "coax/web/api/auth") && codec != "coax/web/api/agent-wire.coax" && !wc_under(codec, "coax/lib/workos/")
+      && !wc_under(codec, "coax/lib/systemone/") && !wc_under(codec, "metaverse/room/") && !wc_starts(codec, "coax/web/api/auth") && codec != "coax/web/api/agent-wire.coax" && !wc_under(codec, "coax/lib/workos/")
       && !wc_under(codec, "coax/web/api/worldbuilder.c") && !wc_under(codec, "coax/web/api/realms.c")
       && !(wc_under(codec, "coax/web/api/chat.c") || wc_starts(codec, "coax/web/api/chat-history") || wc_starts(codec, "coax/web/api/account-chat") || wc_starts(codec, "coax/web/api/gamebuilder-agent")) && !wc_under(codec, "coax/web/api/private.c") && !wc_under(codec, "coax/web/api/drops.c") && !wc_under(codec, "coax/web/project/")
       && !wc_under(codec, "coax/web/api/inference.c") && !wc_starts(codec, "coax/web/api/mesh") && !wc_under(codec, "coax/web/api/analytics.c")
@@ -539,7 +539,7 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   #assert wc_owner_has("world", "metaverse/everglade/world/a") && wc_owner_has("world", "metaverse/everglade/server/a") && wc_owner_has("world", "metaverse/everglade/client/a");
   #assert wc_owner_has("creatures", "metaverse/everglade/model/a") && wc_owner_has("creatures", "metaverse/everglade/server/a") && !wc_owner_has("creatures", "metaverse/everglade/world/a");
   #assert wc_owner_has("items", "metaverse/everglade/model/a") && wc_owner_has("items", "metaverse/engine/session/ledger.coax") && wc_owner_has("quests", "metaverse/everglade/model/a");
-  #assert wc_owner_has("room-session", "metaverse/engine/net/a") && wc_owner_has("room-session", "coax/web/room/a") && wc_owner_has("room-session", "metaverse/everglade/shared/everglade-wire.coax");
+  #assert wc_owner_has("room-session", "metaverse/engine/net/a") && wc_owner_has("room-session", "metaverse/room/a") && wc_owner_has("room-session", "metaverse/everglade/shared/everglade-wire.coax");
   #assert wc_owner_has("room-session", "metaverse/everglade/shared/everglade-link-wire.coax") && wc_owner_has("room-session", "metaverse/everglade/shared/wire-table.coax") && !wc_owner_has("room-session", "metaverse/everglade/shared/other.coax");
   #assert wc_owner_has("realm-authoring", "metaverse/engine/editor/a") && wc_owner_has("realm-authoring", "metaverse/worlds/aethyrforge/a") && wc_owner_has("realm-authoring", "metaverse/web/worldbuilder-x.coax");
   #assert wc_owner_has("realm-authoring", "coax/web/api/worldbuilder.c") && wc_owner_has("realm-authoring", "coax/web/api/realms.c") && !wc_owner_has("realm-authoring", "coax/web/api/chat.c");
@@ -560,7 +560,7 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   // toolchain: everything under coax/ except each named path, and nothing outside coax/
   #assert wc_owner_has("toolchain", "coax/web/a") && !wc_owner_has("toolchain", "metaverse/rules/srd/a") && !wc_owner_has("toolchain", "coax");
   gone := [35] string.["coax/lib/agent/a", "coax/lib/inky/a", "coax/lib/microcoder/a", "coax/lib/repo/a", "coax/lib/tbench/a", "coax/lib/gbench/a", "coax/web/repo/a", "coax/web/agent/a", "coax/lib/gateway/a", "coax/lib/nostr/a", "coax/lib/pay/a",
-    "coax/lib/bitcoin/a", "coax/lib/lightning/a", "coax/lib/lnaddr/a", "coax/web/api/account-settings-x", "coax/web/api/messaging/a", "coax/lib/systemone/a", "coax/web/room/a",
+    "coax/lib/bitcoin/a", "coax/lib/lightning/a", "coax/lib/lnaddr/a", "coax/web/api/account-settings-x", "coax/web/api/messaging/a", "coax/lib/systemone/a", "metaverse/room/a",
     "coax/web/api/auth-x", "coax/web/api/agent-wire.coax", "coax/lib/workos/a", "coax/web/api/worldbuilder.c", "coax/web/api/realms.c", "coax/web/api/chat.c", "coax/web/api/chat-history-x",
     "coax/web/api/account-chat-x", "coax/web/api/private.c", "coax/web/api/drops.c", "coax/web/project/a", "coax/web/api/inference.c", "coax/web/api/mesh-x",
     "coax/web/api/analytics.c", "coax/web/api/email.c", "coax/web/api/jobs.c", "coax/web/api/access.c"];
@@ -948,7 +948,7 @@ tool_main :: () -> int #export_c #effects(all) {
 
 // A registry for the checks: a compliant shape with an API file and a room file, a family of
 // evidence records, a profile, a proto folder nothing imports, and a pending shape.
-WC_T_REG :: "{\"no_frames\":[\"coax/web/room/room-math.coax\"],\"shapes\":[{\"id\":\"a.log.v1\",\"kind\":\"proto\",\"owner\":\"coder\",\"schema\":\"proto/openagents/a/v1/a.proto#Log\",\"codec\":\"lib/a/log.coax\",\"check\":\"coax/bin/coax test lib/a/log.coax\",\"step\":\"S1\",\"tests\":[\"lib/a/oracle.py\"],\"keys\":[\"web/host.js\"],\"sql\":[\"db/0001_a.sql\",\"db/notsql.coax\"],\"files\":[\"coax/web/api/a.c\",\"coax/web/room/room-a.coax\"]},{\"id\":\"ev.*\",\"kind\":\"local\",\"owner\":\"psionic\",\"codec\":\"tools/ev/\",\"step\":\"S1\"},{\"id\":\"prof-v1\",\"kind\":\"profile\",\"owner\":\"world\",\"schema\":\"proto/verse/prof-v1.json\",\"codec\":\"lib/p.coax\",\"check\":\"coax/web/tool.sh lib/p-profile.coax\",\"step\":\"S1\"},{\"id\":\"old\",\"kind\":\"proto\",\"owner\":\"protocol\",\"schema\":\"proto/openagents/old/\",\"status\":\"no-consumer\",\"step\":\"S1\"},{\"id\":\"b.v2\",\"kind\":\"proto\",\"owner\":\"coder\",\"schema\":\"proto/coder/b-v2.json\",\"codec\":\"lib/b.coax\",\"status\":\"pending\",\"step\":\"C1\"}]}";
+WC_T_REG :: "{\"no_frames\":[\"metaverse/room/room-math.coax\"],\"shapes\":[{\"id\":\"a.log.v1\",\"kind\":\"proto\",\"owner\":\"coder\",\"schema\":\"proto/openagents/a/v1/a.proto#Log\",\"codec\":\"lib/a/log.coax\",\"check\":\"coax/bin/coax test lib/a/log.coax\",\"step\":\"S1\",\"tests\":[\"lib/a/oracle.py\"],\"keys\":[\"web/host.js\"],\"sql\":[\"db/0001_a.sql\",\"db/notsql.coax\"],\"files\":[\"coax/web/api/a.c\",\"metaverse/room/room-a.coax\"]},{\"id\":\"ev.*\",\"kind\":\"local\",\"owner\":\"psionic\",\"codec\":\"tools/ev/\",\"step\":\"S1\"},{\"id\":\"prof-v1\",\"kind\":\"profile\",\"owner\":\"world\",\"schema\":\"proto/verse/prof-v1.json\",\"codec\":\"lib/p.coax\",\"check\":\"coax/web/tool.sh lib/p-profile.coax\",\"step\":\"S1\"},{\"id\":\"old\",\"kind\":\"proto\",\"owner\":\"protocol\",\"schema\":\"proto/openagents/old/\",\"status\":\"no-consumer\",\"step\":\"S1\"},{\"id\":\"b.v2\",\"kind\":\"proto\",\"owner\":\"coder\",\"schema\":\"proto/coder/b-v2.json\",\"codec\":\"lib/b.coax\",\"status\":\"pending\",\"step\":\"C1\"}]}";
 WC_T_MODULES :: "{\"profiles\":{\"one\":[\"openagents/a/v1/a.proto\"]}}";
 WC_T_QUIET :: WcRun.{quiet = true};
 
@@ -984,7 +984,7 @@ WC_T_QUIET :: WcRun.{quiet = true};
   #assert wc_scanned("coder/tui/latest.coax") && wc_scanned("a/contest/b.coax") && wc_scanned("a/checker.coax");
   #assert wc_has_route("#include <x.h>\nstatic void chat_route(Req *r) {\n}\n") && wc_has_route("void a_route(void);\n") && !wc_has_route("  x = chat_route(r);\n// the a_route( function\n");
   #assert wc_path_kind("coax/web/api/chat.c", true) == WC_ROUTE && wc_path_kind("coax/web/api/sign.c", false) == 0 && wc_path_kind("coax/web/api/tests/x.c", true) == 0 && wc_path_kind("coax/web/api/mesh-policy.generated.c", true) == 0;
-  #assert wc_path_kind("coax/web/room/room-relay.coax", false) == WC_ROOM && wc_path_kind("coax/web/room/load.coax", false) == 0 && wc_path_kind("coax/web/room/room-tick.c", false) == 0;
+  #assert wc_path_kind("metaverse/room/room-relay.coax", false) == WC_ROOM && wc_path_kind("metaverse/room/load.coax", false) == 0 && wc_path_kind("metaverse/room/room-tick.c", false) == 0;
   #assert wc_path_kind("metaverse/everglade/server/guard.coax", false) == WC_ROOM && wc_path_kind("metaverse/everglade/server/legacy/x.coax", false) == 0 && wc_path_kind("metaverse/everglade/zone.coax", false) == 0;
   #assert wc_path_kind("metaverse/worlds/orbit-league/server/room.coax", false) == WC_ROOM && wc_path_kind("metaverse/worlds/orbit-league/server/x/y.coax", false) == 0 && wc_path_kind("metaverse/worlds/orbit-league/room.coax", false) == 0;
   #assert wc_path_kind("proto/verse/a.json", false) == WC_PROFILE && wc_path_kind("proto/coder/x/b.schema.json", false) == WC_PROFILE && wc_path_kind("proto/aethyr/a.json", false) == WC_PROFILE && wc_path_kind("proto/aethyrforge/a.json", false) == WC_PROFILE && wc_path_kind("proto/world/a.json", false) == WC_PROFILE;
@@ -1088,10 +1088,10 @@ WC_T_QUIET :: WcRun.{quiet = true};
   #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "coax/web/api/a.c", true) == 0;
   #assert wc_judge_path(d, m[0], "route coax/web/api/new.c  # C9 (#13250)\n", used[..], WC_T_QUIET, "coax/web/api/new.c", true) == 0 && used[0];
   #assert wc_judge_path(d, m[0], "room coax/web/api/new.c  # C9 (#13250)\n", used[..], WC_T_QUIET, "coax/web/api/new.c", true) == 1;
-  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "coax/web/room/room-new.coax", false) == 1;
-  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "coax/web/room/room-a.coax", false) == 0;
-  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "coax/web/room/room-math.coax", false) == 0;
-  #assert wc_judge_path(d, m[0], "x\nroom coax/web/room/room-new.coax  # E3 (#13246)\n", used[..], WC_T_QUIET, "coax/web/room/room-new.coax", false) == 0 && used[1];
+  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "metaverse/room/room-new.coax", false) == 1;
+  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "metaverse/room/room-a.coax", false) == 0;
+  #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "metaverse/room/room-math.coax", false) == 0;
+  #assert wc_judge_path(d, m[0], "x\nroom metaverse/room/room-new.coax  # E3 (#13246)\n", used[..], WC_T_QUIET, "metaverse/room/room-new.coax", false) == 0 && used[1];
   #assert wc_judge_path(d, m[0], "", used[..], WC_T_QUIET, "coax/web/serve.coax", false) == 0;
 }
 #test "rules 4 and 5: a profile with no checked row fails; a proto in no profile and not marked no-consumer fails" {
@@ -1229,10 +1229,10 @@ WC_T_QUIET :: WcRun.{quiet = true};
   #assert wc_judge_text(d[0], "", used[..], WC_T_QUIET, "app/x.coax", "\"a.log.v1\"") == 1;
   #assert wc_judge_text(d[0], "", used[..], WC_T_QUIET, "app/x.coax", "a.v1 \"a.log.v1\"") == 1;
   // wc_judge_path: route/room covered by pending row without check
-  pend_reg := "{\"shapes\":[{\"id\":\"p.v1\",\"kind\":\"proto\",\"owner\":\"coder\",\"codec\":\"lib/p.coax\",\"status\":\"pending\",\"step\":\"S1\",\"files\":[\"coax/web/api/p.c\",\"coax/web/room/room-p.coax\"]}]}";
+  pend_reg := "{\"shapes\":[{\"id\":\"p.v1\",\"kind\":\"proto\",\"owner\":\"coder\",\"codec\":\"lib/p.coax\",\"status\":\"pending\",\"step\":\"S1\",\"files\":[\"coax/web/api/p.c\",\"metaverse/room/room-p.coax\"]}]}";
   pn: [64] JvNode; pd: [1] Jv; mn2: [32] JvNode; md: [1] Jv;
   #assert jv_parse(pd[..], pend_reg, pn[..]) && jv_parse(md[..], WC_T_MODULES, mn2[..]);
-  #assert wc_judge_path(pd[0], md[0], "", used[..], WC_T_QUIET, "coax/web/api/p.c", true) == 0 && wc_judge_path(pd[0], md[0], "", used[..], WC_T_QUIET, "coax/web/room/room-p.coax", false) == 0;
+  #assert wc_judge_path(pd[0], md[0], "", used[..], WC_T_QUIET, "coax/web/api/p.c", true) == 0 && wc_judge_path(pd[0], md[0], "", used[..], WC_T_QUIET, "metaverse/room/room-p.coax", false) == 0;
   // wc_slug_word, wc_event_id_fault, wc_diagnostic_id_fault, wc_row_fault, wc_judge_owners
   #assert wc_slug_word("z") && !wc_slug_word("{") && wc_slug_word("az") && !wc_slug_word("a{") && !wc_slug_word("aA");
   #assert wc_event_id_fault(".a.b.v1", "characters").count > 0 && wc_event_id_fault("characters.a.ed.v1", "characters") == "";

@@ -36,7 +36,7 @@ fb_spawn :: (argv:[]string,session:string)->int {
 }
 fb_stop :: (h:int) {if h<0 {return;}k:=proc_kill(h,PROC_SIGTERM);w:=proc_wait(h,3000);if w==PROC_RUNNING {k=proc_kill(h,PROC_SIGKILL);w=proc_wait(h,1000);}r:=proc_release(h);}
 fb_open :: (c:[]Cdp,url:string)->bool {
-  script:[65536]u8;n:=fs_read("coax/web/everglade-drift.js",script[..]);if n<=0 {return false;}
+  script:[65536]u8;n:=fs_read("metaverse/tools/everglade-drift.js",script[..]);if n<=0 {return false;}
   params:[131072]u8;o:[1]Jo;
   if cdp_call(c,"Page.enable","",CDP_CALL_MS)<0 || cdp_call(c,"Emulation.setFocusEmulationEnabled","{\"enabled\":true}",CDP_CALL_MS)<0 {return false;}
   r:=cdp_call(c,"Network.setCookie","{\"name\":\"verse-automation\",\"value\":\"drift-check\",\"url\":\"http://127.0.0.1\"}",CDP_CALL_MS);
@@ -170,7 +170,7 @@ tool_main :: ()->int #export_c #effects(all) {
   original:[1048576]u8;n:=fs_read("metaverse/everglade/world/town-points.coax",original[..]);if n<0 {return 1;}
   if fb_command(session,"candidate")!=0 {return 1;}
   path:[1]FbText;rp:[1]FbText;sp:[1]FbText;fb_int(rp[..],port);fb_add(sp[..],"127.0.0.1:");fb_int(sp[..],port+1);
-  room_args:=[7]string.[fb_path(session,"room",path[..]),"--listen","127.0.0.1","--port",fb_text(rp[..]),"--dev","coax/web/room/dev"];
+  room_args:=[7]string.[fb_path(session,"room",path[..]),"--listen","127.0.0.1","--port",fb_text(rp[..]),"--dev","metaverse/room/dev"];
   room:=fb_spawn(room_args[..],session);
   page_args:=[9]string.["coax/web/serve.sh","metaverse/web","--static","--listen",fb_text(sp[..]),"--api",fb_text(rp[..]),"--cache","0"];
   page:=fb_spawn(page_args[..],session);

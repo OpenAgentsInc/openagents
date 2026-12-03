@@ -77,7 +77,7 @@ Archery Range distance bands: <= 15 m, <= 25 m, <= 40 m, <= 60 m, > 60 m
 ```shell
 coax/bin/coax test --library metaverse/everglade/shared/archery.coax
 coax/bin/coax test --library metaverse/everglade/range/score.coax
-coax/bin/coax test coax/web/room/room.coax --only "arrow" --steps 4000000000
+coax/bin/coax test metaverse/room/room.coax --only "arrow" --steps 4000000000
 ```
 
 ## What comes next

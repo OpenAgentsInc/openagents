@@ -11,7 +11,7 @@
 > [`metaverse/engine/session/checkpoint-policy.coax`](../../metaverse/engine/session/checkpoint-policy.coax),
 > and asymmetric v5 seat tickets live in
 > [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax)
-> and [`coax/web/room/room-ticket.coax`](../../coax/web/room/room-ticket.coax),
+> and [`metaverse/room/room-ticket.coax`](../../metaverse/room/room-ticket.coax),
 > exercised by [`coax/web/api/examples/accounts-character-persistence.coax`](../../coax/web/api/examples/accounts-character-persistence.coax).
 > Server-side Character Create appearance sync across devices and multiple
 > character slots per account remain to be built.
@@ -44,7 +44,7 @@ devices hold your session, and which room generation may advance your character.
 | Device-bound sessions | `dk_register` and `dk_refresh` enforce P-256 hardware proofs (`OA-Device-Proof`, ±60 s window, replay/revocation refusal) | [`coax/web/api/auth-device-policy.coax`](../../coax/web/api/auth-device-policy.coax) |
 | Character aggregate & route | `everglade.character.v2` codec (`who`, `class`, `xp`, `floor`, `bag`, `inv`, `worn`, `coin`, `quests`, `range`) and API merge rules | [`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax), [`coax/web/api/character-policy.coax`](../../coax/web/api/character-policy.coax) |
 | Fenced checkpoints | `room_checkpoint_input` & `room_checkpoint_decide`: 9 explicit outcomes (`applied`..`regression`) | [`metaverse/engine/session/checkpoint-policy.coax`](../../metaverse/engine/session/checkpoint-policy.coax) |
-| Asymmetric seat tickets | v5 tickets signed by API private key and verified by rooms using public keys only (`OA_ROOM_TICKET_PUBKEYS`) | [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax), [`coax/web/room/room-ticket.coax`](../../coax/web/room/room-ticket.coax) |
+| Asymmetric seat tickets | v5 tickets signed by API private key and verified by rooms using public keys only (`OA_ROOM_TICKET_PUBKEYS`) | [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax), [`metaverse/room/room-ticket.coax`](../../metaverse/room/room-ticket.coax) |
 
 **What remains to ship:** Class, XP, level floor, bag, worn gear, coin, quest
 stages, Archery Range tallies, and fenced room checkpoints all persist on the

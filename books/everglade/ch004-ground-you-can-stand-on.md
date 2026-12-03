@@ -238,7 +238,7 @@ In `metaverse/engine/world/terrain-tile.coax`:
   crack"`, which also shows that the unstitched edge would crack.
 
 In a headless browser,
-[`coax/web/everglade2-terrain-check.coax`](../../coax/web/everglade2-terrain-check.coax)
+[`metaverse/tools/everglade2-terrain-check.coax`](../../metaverse/tools/everglade2-terrain-check.coax)
 walks the glade, the path and the fine-to-coarse seam. It passes only on the
 pack route with no refusal and no memory growth.
 

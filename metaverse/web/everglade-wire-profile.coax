@@ -26,7 +26,7 @@
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/args.coax";
 #load "../../coax/lib/sys/fs.coax";
-#load "../../coax/web/room/room-ticket.coax";   // the seat ticket's reader (owner generation, #12834)
+#load "../room/room-ticket.coax";   // the seat ticket's reader (owner generation, #12834)
 
 WP_FIELDS :: 24;
 // The row's fields by name, each the codec's WS_* (everglade-wire.coax): the profile's "row" must list

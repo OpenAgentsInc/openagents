@@ -1,11 +1,11 @@
 # 95. Offline is a local server
 
 > **Status: partly implemented.** The local host runs in the browser
-> (#12784): `coax/web/room/worker.coax` builds the room
+> (#12784): `metaverse/room/worker.coax` builds the room
 > server's units to `build/everglade-room.wasm` with
-> [room-worker.c](../../coax/web/room/room-worker.c) in place of
+> [room-worker.c](../../metaverse/room/room-worker.c) in place of
 > `room-host.c`, both hosts include one tick
-> ([room-tick.c](../../coax/web/room/room-tick.c)), and
+> ([room-tick.c](../../metaverse/room/room-tick.c)), and
 > [room-worker.js](../../coax/web/room-worker.js) runs it in a Web Worker
 > behind a `local:` socket. Since #12882 every Everglade page plays on the
 > local host from its first frame, asks the rooms for a seat meanwhile, and
@@ -74,13 +74,13 @@ next to the 60 FPS rule of chapter 83.
 
 ## What it builds
 
-- `coax/web/room/room-worker.c` and `coax/web/room-worker.js`: the local
+- `metaverse/room/room-worker.c` and `coax/web/room-worker.js`: the local
   host. The worker fetches the same world document the page reads, keeps
   the 30 Hz beat, and stands in for the API's control lines
   (`?levels=off`, and `?raid=preview` as a room event).
-- `coax/web/room/room-tick.c`: the tick both hosts include.
-- `coax/web/room/room-math.c`: the sines, exponentials and powers both hosts
-  link, checked by `coax/web/room/room-math-check.coax`.
+- `metaverse/room/room-tick.c`: the tick both hosts include.
+- `metaverse/room/room-math.c`: the sines, exponentials and powers both hosts
+  link, checked by `metaverse/room/room-math-check.coax`.
 - Deletion of the page's offline-only simulation paths, with the count of
   room branches before and after.
 

@@ -2,18 +2,18 @@
 
 > **Status: partly implemented.** Thirty-day service levels, seven automated
 > alerts, and deploy-free runtime flags live in
-> [`coax/web/api/service-policy.coax`](../../coax/web/api/service-policy.coax)
+> [`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax)
 > and [`coax/web/api/service.c`](../../coax/web/api/service.c)
 > ([`docs/deployment/service-levels.md`](../../docs/deployment/service-levels.md)),
 > fail-closed live moderation lives in
 > [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax)
-> and [`coax/web/room/room-mod.coax`](../../coax/web/room/room-mod.coax),
+> and [`metaverse/room/room-mod.coax`](../../metaverse/room/room-mod.coax),
 > symbolicated crash bucketing lives in
-> [`coax/web/room/room-crash.coax`](../../coax/web/room/room-crash.coax)
+> [`metaverse/room/room-crash.coax`](../../metaverse/room/room-crash.coax)
 > ([`docs/deployment/crash-reports.md`](../../docs/deployment/crash-reports.md)),
 > and the nightly two-hour full-fleet soak lives in
-> [`coax/web/room/soak-policy.coax`](../../coax/web/room/soak-policy.coax) and
-> [`coax/web/room/soak.coax`](../../coax/web/room/soak.coax), exercised by
+> [`metaverse/room/soak-policy.coax`](../../metaverse/room/soak-policy.coax) and
+> [`metaverse/room/soak.coax`](../../metaverse/room/soak.coax), exercised by
 > [`metaverse/everglade/examples/live-world-ops.coax`](../../metaverse/everglade/examples/live-world-ops.coax).
 > Automated postmortem timelines, multi-region failover drills, and
 > self-healing shard autoscaling remain to be built.
@@ -44,11 +44,11 @@ regression into a tracked fix.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Service levels & alerts (`#authority`) | 3 SLOs (tick p99 ≤ 10 ms 99.9%, join ≤ 5 s 95%, checkpoint ≤ 15 s 99.9%), 7 alerts with runbooks, `maintenance` / `closed-sK` flags | [`coax/web/api/service-policy.coax`](../../coax/web/api/service-policy.coax), [`coax/web/api/service.c`](../../coax/web/api/service.c) |
-| Live room telemetry | 10-second signed `/api/playtest/room-stats` reports folded into per-minute rollups (`verse.room_minutes`) | [`coax/web/room/room-observe.coax`](../../coax/web/room/room-observe.coax), [`coax/web/room/room-stats.coax`](../../coax/web/room/room-stats.coax) |
-| Live moderation (`#authority`) | 8 moderator verbs (`look`..`unban`) gated by `ACCT 2`, outbox-logged before execution, refusing self-sanctions | [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax), [`coax/web/room/room-mod.coax`](../../coax/web/room/room-mod.coax) |
-| Crash reports & bucketing | Async-signal-safe room dump + `addr2line` Coax frames, Wasm `.syms` page crashes, 1-hour alert window, auto-filed GitHub issues | [`coax/web/room/room-crash.coax`](../../coax/web/room/room-crash.coax), [`docs/deployment/crash-reports.md`](../../docs/deployment/crash-reports.md) |
-| Nightly soak & self-check | 9-bit failure verdict (`empty`..`astray`), 2-hour staging fleet run with seeded slow-tick & leak self-check | [`coax/web/room/soak-policy.coax`](../../coax/web/room/soak-policy.coax), [`coax/web/room/soak.coax`](../../coax/web/room/soak.coax) |
+| Service levels & alerts (`#authority`) | 3 SLOs (tick p99 ≤ 10 ms 99.9%, join ≤ 5 s 95%, checkpoint ≤ 15 s 99.9%), 7 alerts with runbooks, `maintenance` / `closed-sK` flags | [`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax), [`coax/web/api/service.c`](../../coax/web/api/service.c) |
+| Live room telemetry | 10-second signed `/api/playtest/room-stats` reports folded into per-minute rollups (`verse.room_minutes`) | [`metaverse/room/room-observe.coax`](../../metaverse/room/room-observe.coax), [`metaverse/room/room-stats.coax`](../../metaverse/room/room-stats.coax) |
+| Live moderation (`#authority`) | 8 moderator verbs (`look`..`unban`) gated by `ACCT 2`, outbox-logged before execution, refusing self-sanctions | [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax), [`metaverse/room/room-mod.coax`](../../metaverse/room/room-mod.coax) |
+| Crash reports & bucketing | Async-signal-safe room dump + `addr2line` Coax frames, Wasm `.syms` page crashes, 1-hour alert window, auto-filed GitHub issues | [`metaverse/room/room-crash.coax`](../../metaverse/room/room-crash.coax), [`docs/deployment/crash-reports.md`](../../docs/deployment/crash-reports.md) |
+| Nightly soak & self-check | 9-bit failure verdict (`empty`..`astray`), 2-hour staging fleet run with seeded slow-tick & leak self-check | [`metaverse/room/soak-policy.coax`](../../metaverse/room/soak-policy.coax), [`metaverse/room/soak.coax`](../../metaverse/room/soak.coax) |
 
 **What remains to ship:** Per-minute SLO rollups, scheduled alert delivery,
 deploy-free runtime flags, outbox-logged moderation, symbolicated crash
@@ -114,9 +114,9 @@ that cannot fail is never allowed to declare a healthy night.
 [`metaverse/everglade/examples/live-world-ops.coax`](../../metaverse/everglade/examples/live-world-ops.coax)
 runs the 30-day SLO math, shard/DB/crash alert evaluation, runtime flag check,
 fail-closed moderation judge, and nightly soak verdict directly against
-[`coax/web/api/service-policy.coax`](../../coax/web/api/service-policy.coax),
+[`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax),
 [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax),
-and [`coax/web/room/soak-policy.coax`](../../coax/web/room/soak-policy.coax)
+and [`metaverse/room/soak-policy.coax`](../../metaverse/room/soak-policy.coax)
 (committed transcript
 [`metaverse/everglade/examples/live-world-ops.out`](../../metaverse/everglade/examples/live-world-ops.out)):
 
@@ -179,9 +179,9 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library coax/web/api/service-policy.coax
+coax/bin/coax test --library metaverse/room/service-policy.coax
 coax/bin/coax test --library metaverse/engine/session/moderation.coax
-coax/bin/coax test --library coax/web/room/soak-policy.coax
+coax/bin/coax test --library metaverse/room/soak-policy.coax
 coax/bin/coax run metaverse/everglade/examples/live-world-ops.coax
 ```
 

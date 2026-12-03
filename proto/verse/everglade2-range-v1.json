@@ -1,6 +1,6 @@
 {
   "identity": "everglade2-range-v1",
-  "check": "coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json",
+  "check": "coax/web/tool.sh metaverse/room/range-profile.coax proto/verse/everglade2-range-v1.json",
   "base_session": "everglade-session-v7",
   "spec": "docs/protocol/everglade-range-v1.md",
   "scope": "Everglade II's Archery Range (#13507): the room's word on each of an archer's arrows on the range, an e entry of D told to the archer alone, and the ask to clear the tally, an E (use) kind. An arrow in a face ends as a stuck arrow (aethyr-projectile-v1 d, KIND 1) whose BODY is the face. #13519: the ask to shoot on foot, from the range's horse or from its dragon (E kind 24, answered as riding's e ride), RESET back to the line, and the lasting tally from the character's record (e tally BEST, then each way's and band's shots, hits, points and golds), told to the archer alone",

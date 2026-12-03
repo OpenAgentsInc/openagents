@@ -1,7 +1,7 @@
 {
   "schema": "openagents.sarah.mvp_profile.v1",
   "owner": "toolchain",
-  "codec": "coax/web/sarah-lib.coax",
+  "codec": "metaverse/tools/sarah-lib.coax",
   "note": "Stored JSON contracts for the Coax-native Sarah audio-first synthesis receipt (openagents.sarah.synth_receipt.v1) and SQ-1 playback-first lip-sync take scoreboard (sarah-take-scoreboard.v1).",
   "goldens": [
     {

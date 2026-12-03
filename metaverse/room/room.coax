@@ -1,0 +1,943 @@
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
+#load "../engine/core/ids.coax";
+#load "../everglade/shared/everglade-handles.coax";
+#load "room-handles.coax";
+// The room server's decisions: which room a WebSocket's path names, who sits where, each realm's
+// tick and what each player hears. Two kinds of room share one host: the relay's rooms for any game
+// (room-relay.coax), Everglade II's among them, whose rooms the server simulates (room-everglade.coax,
+// metaverse/everglade/server/), and the games that host their own rooms on their own paths, each behind the one
+// registration in room-games.coax, which names them. Up to CONNS sockets.
+//
+// room-host.c moves the bytes: TCP, the RFC 6455 handshake and frames
+// (metaverse/worlds/voice-host/ws.c), and the clock. It calls the exports here and
+// sends what they write. (The Coax WebSocket server, coax/lib/net/ws_server.coax,
+// is #authority, and an authority file runs every loaded check on every
+// build within 20,000,000 steps; the games' physics checks run longer, so the
+// transport stays in the C host.)
+//   coax test --library metaverse/room/room.coax --steps 4000000000
+//   metaverse/room/build.sh && metaverse/room/bin/room --port 8830
+#load "room-relay.coax";
+#load "room-games.coax";   // the games on their own paths, behind one registration (#13347)
+#load "../everglade/server/battle.coax";   // Everglade II's battle: its layout and step over the SRD engine (#13346)
+#load "../everglade/shared/everglade-wire.coax";
+#load "../engine/session/compat.coax";   // sessions pinned to a build (#12839)
+#load "../engine/session/lifecycle.coax";   // the room's side of the session lifecycle: what it takes, how long it holds a seat (#12856)
+#load "../engine/session/travel.coax";   // one owner per character (its fence, control.coax) and travel's admission (#12834, #12850, #12845)
+#load "../engine/net/profile.coax";   // each realm's timing, trust, durability and fairness (#12845)
+#load "../engine/net/realm.coax";
+#load "../engine/net/command.coax";
+#load "../engine/net/session.coax";
+#load "../engine/net/diagnostics.coax";
+#load "../engine/net/transport.coax";   // WebSocket or WebTransport: the channel each frame goes on (#13176)
+#load "../engine/session/party.coax";   // a party's rules: who shows to whom (#12852, #12845)
+#load "room-interest.coax";   // who may receive what, each tick (#12789)
+#load "room-input-policy.coax";
+#load "room-blocks.coax";     // and who each seat blocks
+#load "room-everglade.coax";
+#load "room-wt.coax";   // the seats on WebTransport: state as one datagram a tick, outcomes on streams (#13176)
+#load "room-casts.coax";   // casts under latency: their phases and a tick's order (#12790)
+#load "../everglade/shared/cast-limits.coax";
+#load "room-sky.coax";
+#load "../engine/session/room-report.coax";   // the reports a shard and the API exchange: the one codec (Protocol E8, #13250)
+#load "../engine/session/player-answers.coax";   // the local API stand-in's bodies (room-dev.coax): the one writer (Protocol E11, #13250)
+#load "room-ticket.coax";
+#load "room-write.coax";   // this shard's own write key (#13260)
+#load "room-crash.coax";   // the crash report this shard posts after a crash (#13298)
+#load "room-vitals.coax";
+#load "room-checkpoint.coax";
+#load "../everglade/server/aid.coax";
+#load "../everglade/server/familiar.coax";
+#load "../engine/ai/steer.coax";   // the engine's NPC navigation and steering (#13074)
+#load "../everglade/server/guard.coax";   // Everglade II's path guard
+#load "../everglade/server/admin.coax";   // Everglade II's admin mode: a local room's only (--dev on 127.0.0.1)
+#load "../everglade/server/creatures.coax";   // Everglade II's wolves and goblins
+#load "../everglade/shared/archery.coax";   // Everglade II's ground and bodies for an arrow, the page's too (#13157)
+#load "../engine/net/projectile.coax";   // projectiles over a room: the launch, the flight, the end, the bodies' past
+#load "../everglade/server/riding.coax";   // riding: the zone's mounts, their step, asks and rows (#13268)
+#load "../everglade/server/arrows.coax";   // Everglade II's arrows: the room flies each one
+#load "../everglade/server/range-wire.coax";   // the Archery Range's tally: what each arrow on it scored, told to its archer (#13507)
+
+#load "../everglade/server/rest.coax";   // Everglade II rests, room-authoritative on the shared rules (#13046)
+#load "room-control.coax";
+#load "../engine/session/moderation.coax";   // moderation's rules and its one codec (#13302)
+#load "room-mod.coax";   // a moderator's commands, logged before they are done
+#load "room-items.coax";   // loot, quests and what is worn: the room's ledger operations (#13291, #13292)
+#load "background-budget.coax";
+#load "room-travel.coax";   // a player's travel between two rooms (#12850)
+#load "tests/travel-combat.coax" #test;   // what a fight left on a character crosses with it (#13282)
+#load "native-local-policy.coax";
+#load "room-directory.coax";
+#load "../everglade/shared/player-name.coax";   // a chosen name's shape, as the API's (the dev stand-in's player/name)
+#load "../engine/session/checkpoint-policy.coax";   // the API's checkpoint ordering, which the dev stand-in's store keeps too (#13057)
+#load "room-dev.coax";
+#load "room-stats.coax";   // what the server counts of its own work, for the admins' room view (#12791)
+#load "room-work.coax";
+#load "../engine/net/latency.coax";
+#load "room-latency.coax";
+
+CONNS :: 512;
+
+RmConn :: struct {
+  latency: [1] LatServer;
+  live: bool; seat: int = -1; relay: int = -1;
+  bin: bool;   // its page reads binary frames (its hello came as one: wire-table.coax, #13278)
+  game: int = -1; room: int = -1;   // a game's socket (room-games.coax): which game, and its room in that game's rooms
+  // a relay socket's rate limits (room-relay.coax rl_allow): tokens in thousandths, when they were refilled,
+  // whether it is over (since when, its last drop), frames dropped, and whether the host should close it
+  ftok: int; btok: int; refill_at: int; over: bool; over_since: int; last_drop: int; dropped: int; kicked: bool;
+  ticket: Ticket;      // who its seat ticket says it is (room-ticket.coax; ok false in a room that needs none)
+  waiting: int;        // bytes its socket still had waiting at the tick's start (the host's, rm_conn_waiting)
+  gen: SeatGeneration;            // an everglade seat's generation when this socket took it (room-relay.coax, #12792)
+}
+RmServer :: struct {
+  bg:[1]BgBudget;
+  conns: [CONNS] RmConn;
+  wt: [CONNS] RmWt;         // which sockets are WebTransport sessions, and their counts (room-wt.coax)
+  games: RmGames;           // the games on their own paths, each its own part (room-games.coax)
+  out: [2048] u8;    // the last frame written for the host to send
+  // the relay's rooms and the frames waiting to go out (room-relay below)
+  relays: [RELAYS] RelayRoom;
+  // the out buffer (#13278): each frame once, for one connection, with its WebSocket header before it,
+  // in the order they were written (room-relay.coax ob_put). The host sends each record's bytes as they are.
+  ob: [OB_BYTES] u8; ob_n: int; ob_at: int;   // the records' bytes: their end, and the next one the host takes
+  q_n: int; q_full: int;    // frames waiting, and frames the buffer had no room for
+  rout: [RELAY_FRAME] u8;   // the frame rm_relay_next took off the buffer
+  rto: [CONNS] bool;        // who it goes to: its one connection
+  rto_conn: int;            // that connection + 1 (0 none), so the next frame clears one flag
+  mono_ms: int; wall_ms: int;   // the host's clocks (rm_clock)
+  eg_test_ticks: int; eg_test_t0: int;   // the checks' ticks and their clock's start (room-everglade.coax eg_test_tick)
+  dropped: int;             // frames the rate limits dropped
+  jout: [RELAY_JSON] u8;    // rm_rooms' answer
+  eg: [EG_ROOMS] EgRoom;    // the everglade rooms' simulations (room-everglade.coax)
+  tkey: [TICKET_KEY] u8; tkey_n: int;   // the seat-ticket key (rm_ticket_key): set, an everglade join's ticket must check
+  tkey_must: bool;
+  tkeys: TicketKeys;   // the API's public keys for v5 tickets (rm_ticket_pubkeys, #13260): one, or two during a rotation
+  wkey: RoomWriteKey;  // this shard's write key (rm_write_key, room-write.coax, #13260): set, it signs every write instead of tkey
+  vit: RmVitals;                         // players' HP between visits (room-vitals.coax)
+  ck: RmCheckpoints;                     // schema 2's bounded durable captures and exact receipts
+  ctl: RmControl;                        // the API's word on pvp, edits and kicks (room-control.coax)
+  shard: int = 1;                        // which oa-room shard this is (rm_shard; room-directory.coax)
+  dir: RmDirectory;                      // what it last told the API's instance directory
+  drain: bool;                           // draining: no new seats, the directory told (room-directory.coax rm_drain_ask, #12797)
+  dir_gen: bool;                         // the directory report names this process's generation (OA_ROOM_DIR_GEN=1, #12797)
+  evc: RmEvents;                         // the realm's XP reward dial (metaverse/everglade/server/progress.coax)
+  ev: [EG_ROOMS] EvRoom;                 // each everglade room's XP, rises and rests (metaverse/everglade/server/progress.coax)
+  dev: RmDev;                            // --dev: the API's stand-in for local development (room-dev.coax)
+  adm: RmE2Admin;                        // Everglade II's admin lines, a local room's only (metaverse/everglade/server/admin.coax)
+  mod: RmMod;                            // moderators' commands and their log's outbox (room-mod.coax, #13302)
+  itm: RmItems;                          // the content tables, each seat's character and the ledger's outbox (room-items.coax, #13291)
+  st: RmStats;                           // refusals and rejoins, for the room view (room-stats.coax)
+  trv: RmTravels;                        // journeys from one room to another in flight (room-travel.coax)
+  e2land: [] E2MoveGround;               // Everglade II's planting, room-world.c's (metaverse/everglade/server/arrows.coax rm_e2_land)
+  zoo: [1] E2Zoo;                        // the creatures a room's monsters and guard are, from the content tables (metaverse/everglade/server/creatures.coax, #13293)
+  nav: [1] E2NavShared;                  // the navigation pages every Everglade room shares, and their builder (metaverse/everglade/server/nav.coax, #13281)
+  scr: [] EgScripts;                     // each Everglade room's realm scripts: the host's memory, only when a release names scripts (metaverse/everglade/server/scripts.coax, #13467)
+  scr_rows: EgsRows;                     // the scripts the release names, by its scripts table's rows
+  dice_pool: [1] RsDice;                 // where each room's rules' dice come from: the host's OS random key (rm_dice_key, #13258); never on the wire
+  // a zone of more than EG_SEATS seats (metaverse/everglade/server/seats.coax eg_zone_use, #13275): its battle's creatures and squares,
+  // the zone's storage as its seats are (EgRoom.seat); none in a process of rooms
+  zone_c: [] RsCreature; zone_occ: [] int;
+}
+
+// book:begin server-start
+// The server at its start. The host first gives every field its declared default
+// (coax_default_t_RmServer, room-host.c server_new: the C host's memory is otherwise zeros, and a
+// default such as the level cap's 2 would never hold), then calls this once. What it sets is what a
+// declared default can't say; rm_start_check holds the started server to the declarations (#12774).
+rm_init :: (v: [] RmServer) #export_c #effects(all) {
+  for i: 0..<CONNS { v[0].conns[i] = RmConn.{}; }
+  for r: 0..<RELAYS { v[0].relays[r].live = false; }
+  for k: 0..<EG_ROOMS { v[0].eg[k].live = false; v[0].eg[k].relay = -1; }
+  eg_seats_bind(v);   // each room's seats: its own, until a zone hands room 0 more (eg_zone_use)
+  v[0].ob_n = 0; v[0].ob_at = 0; v[0].q_n = 0; v[0].rto_conn = 0;
+  rm_games_init(v);
+  e2zoo_shipped(v);
+  v[0].dice_pool[0] = RsDice.{};
+}
+// book:end server-start
+
+// The rules' dice key (#13258): 64 bits from the operating system's random source, as two 32-bit
+// halves (0 up to 2^32), which both hosts give at their start (room-tick.c dice_key_in) and refuse to
+// run without. Each room's dice draw from it (rm_dice_draw); no frame carries it or anything made
+// from it. The world header's seed and a cast's are cosmetic (room-everglade.coax eg_room_of).
+rm_dice_key :: (v: [] RmServer, hi: int, lo: int) #export_c #effects(all) {
+  h: u64 = cast(u64) (hi & 0xFFFFFFFF); l: u64 = cast(u64) (lo & 0xFFFFFFFF);
+  v[0].dice_pool[0].state = v[0].dice_pool[0].state ^ ((h << 32) | l);
+  _ := rs_next(v[0].dice_pool[..]);
+}
+// A new room's dice state: the pool's next 64 bits (SplitMix64), a function of the key alone.
+rm_dice_draw :: (v: [] RmServer) -> u64 { return rs_next(v[0].dice_pool[..]); }
+
+// The server as the host started it, against the declared defaults: how many differ (0 holds). The
+// host runs it under --start-check (build.sh), so a zero-filled field the game reads as its default
+// fails the build, not a room.
+rm_start_check :: (v: [] RmServer) -> int #export_c #effects(all) {
+  bad := 0;
+  d := EvDials.{}; c := RmConn.{}; t := Ticket.{};
+  if v[0].evc.d.reward != d.reward { bad += 1; }
+  if v[0].shard != 1 { bad += 1; }
+  for k: 0..<EG_ROOMS {
+    if v[0].eg[k].relay != -1 { bad += 1; }
+  }
+  for i: 0..<CONNS {
+    x := v[0].conns[i];
+    if x.room != c.room || x.seat != c.seat || x.game != c.game || x.relay != c.relay || x.ticket.hp != t.hp || x.ticket.shard != t.shard { bad += 1; }
+  }
+  return bad;
+}
+
+// The room's size is one number: what the pages say (WIRE_SEATS) is what the room seats (#13263),
+// what its interest, its battle and its arrows' past hold a place each for, and what the table's
+// slots are counted from (#13275, docs/decisions/0007: no shape holds the number, so raising it is
+// raising these together).
+#test "start: a room seats WIRE_SEATS players, the number the pages say" {
+  #assert EG_SEATS == WIRE_SEATS && RELAY_SEATS == WIRE_SEATS;
+  #assert IM_SEATS == EG_SEATS && EGB_SEATS == EG_SEATS;
+  // a zone declares more, up to one number too (docs/decisions/0003-150-a-zone.md): what every seat-keyed table has room for
+  #assert EG_ZONE_SEATS == WIRE_ZONE_SEATS && IM_ZONE_SEATS == EG_ZONE_SEATS && EGB_ZONE_SEATS == EG_ZONE_SEATS && RELAY_ZONE_SEATS == EG_ZONE_SEATS;
+  #assert EG_SEAT_ROWS >= EG_ROOMS * EG_SEATS && EG_SEAT_ROWS >= EG_ZONE_SEATS && EG_ZONE_SEATS <= CONNS;
+  #assert EG_SEAT_WORDS == slot_set_words(EG_ZONE_SEATS) && IM_SEAT_WORDS == EG_SEAT_WORDS;
+  // the table: the players first, a slot a seat, then every other kind's slots after them, inside the table
+  #assert EG_SLOT_FOLK == EG_SEATS && EG_SLOT_AB < EG_SLOT_BOAT && EG_SLOT_DOORS + 1 == EG_SLOT_TREE && EG_SLOT_GUARD < WIRE_SLOTS && IM_ENTS == WIRE_ZSLOTS;
+  // a zone's seats past WIRE_SEATS: their rows after the layout's last slot, a slot each, and back
+  #assert wire_seat_slot(0) == 0 && wire_seat_slot(WIRE_SEATS - 1) == WIRE_SEATS - 1 && wire_seat_slot(WIRE_SEATS) == WIRE_SLOTS && wire_seat_slot(WIRE_ZONE_SEATS - 1) == WIRE_SLOTS + WIRE_ZMORE - 1 && wire_fam_slot(WIRE_SEATS) == WIRE_SLOTS + WIRE_ZMORE && wire_fam_slot(WIRE_ZONE_SEATS - 1) == WIRE_ZSLOTS - 1;
+  for s: 0..<WIRE_ZONE_SEATS { #assert wire_slot_seat(wire_seat_slot(s)) == s; }
+  #assert wire_slot_seat(WIRE_SEATS) == -1 && wire_slot_seat(WIRE_SLOTS - 1) == -1 && wire_slot_seat(-1) == -1 && wire_slot_seat(WIRE_ZSLOTS) == -1 && wire_slot_seat(wire_fam_slot(WIRE_SEATS)) == -1;
+}
+
+#test "start: rm_init keeps every declared default (the reward 100, seats -1)" {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  #assert rm_start_check(v[..]) == 0;
+  #assert v[0].evc.d.reward == 100 && v[0].conns[3].seat == -1;
+}
+
+// The seat-ticket key (the host's OA_ROOM_TICKET_KEY): from then on an everglade join's ticket must
+// be signed with it (room-ticket.coax), and with must a join without a ticket is refused too (until
+// every page asks for one, a ticketless join sits with no id). A key under 32 bytes is ignored.
+rm_ticket_key :: (v: [] RmServer, key: string, must: bool) #export_c #effects(all) {
+  if key.count < 32 || key.count > TICKET_KEY { return; }
+  v[0].tkey_must = must;
+  for i: 0..<key.count { v[0].tkey[i] = key[i]; }
+  v[0].tkey_n = key.count;
+}
+
+// The API's public keys for v5 seat tickets (the host's OA_ROOM_TICKET_PUBKEYS, #13260): one x-only key in
+// lowercase hex, or two joined by ',' while a key rotates. Set, an everglade join's ticket must check
+// (with must, a join without one is refused, as rm_ticket_key's). False, and nothing set, for any other text.
+rm_ticket_pubkeys :: (v: [] RmServer, text: string, must: bool) -> bool #export_c #effects(all) {
+  k := tk5_keys(text);
+  if k.n == 0 { return false; }
+  v[0].tkeys = k;
+  v[0].tkey_must = must;
+  return true;
+}
+// Whether this room checks seat tickets at all: an HMAC key (v2, v3, v4) or public keys (v5).
+rm_tickets_checked :: (v: [] RmServer) -> bool #effects(all) { return v[0].tkey_n > 0 || v[0].tkeys.n > 0; }
+
+// This shard's write key (the host's OA_ROOM_WRITE_KEY, "KID:KEYHEX", #13260): from then on every write
+// to the API (vitals, checkpoints, directory, stats, control) is signed with it, as this shard, and a
+// drain must be. False, and nothing set, for any other text or before the shard is named (rm_shard).
+rm_write_key :: (v: [] RmServer, text: string) -> bool #export_c #effects(all) {
+  k := rw_key(text);
+  if !k.ok || v[0].shard < 1 || v[0].shard > RW_SHARDS { return false; }
+  v[0].wkey = k;
+  return true;
+}
+// Whether this shard writes to the API at all: its own write key, or the shared seat-ticket key (until
+// the rollout turns that off, docs/deployment/room-keys.md).
+rm_writes :: (v: [] RmServer) -> bool #effects(all) { return v[0].wkey.ok || v[0].tkey_n > 0; }
+// The MAC of a write of purpose (room-write.coax rw_purpose_ok) into out: under this shard's write key
+// when it has one, else under the shared key over the body alone (the API's form before #13260).
+rm_write_mac :: (v: [] RmServer, purpose: string, body: string, out: [] u8) -> bool #effects(all) {
+  if v[0].wkey.ok {
+    k := v[0].wkey; kid: [8] u8;
+    for i: 0..<8 { kid[i] = k.kid[i]; }
+    return rw_mac(k.key[..], cast(string) kid[..], purpose, v[0].shard, body, out);
+  }
+  if v[0].tkey_n == 0 || body.count > RW_BODY || out.count < 64 { return false; }
+  key: [TICKET_KEY] u8; b: [RW_BODY] u8; h: [32] u8;
+  for i: 0..<v[0].tkey_n { key[i] = v[0].tkey[i]; }
+  for i: 0..<body.count { b[i] = body[i]; }
+  if hmac_sha256_checked(key[0..<v[0].tkey_n], b[0..<body.count], h[..], false) != SHA_OK { return false; }
+  rw_hex_of(h[..], out[0..<64]);
+  return true;
+}
+// The X-Room-Signer header's value, "SHARD KID", into out; "" when writes are signed the old way.
+rm_write_signer :: (v: [] RmServer, out: [] u8) -> string #export_c #effects(all) {
+  if !v[0].wkey.ok || out.count < 11 { return ""; }
+  n := rw_int(out, 0, v[0].shard); n = rw_put(out, n, " ");
+  for i: 0..<8 { if n >= 0 { out[n + i] = v[0].wkey.kid[i]; } }
+  if n < 0 { return ""; }
+  return cast(string) out[0..<n + 8];
+}
+
+#test "start: a shard's own write key signs its writes as that shard, and the API takes them (#13260)" {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  kb: [80] u8; key := room_write_key_text(RW_TEST_MASTER, 3, kb[..]);
+  v[0].shard = 0;
+  #assert !rm_writes(v[..]) && !rm_write_key(v[..], key);      // no shard named
+  sb: [16] u8; mac: [64] u8;
+  #assert rm_write_signer(v[..], sb[..]) == "" && !rm_write_mac(v[..], "stats", "x", mac[..]);
+  rm_shard(v[..], 3);
+  #assert !rm_write_key(v[..], key[0..<72]) && !rm_writes(v[..]);
+  #assert rm_write_key(v[..], key) && rm_writes(v[..]);
+  signer := rm_write_signer(v[..], sb[..]);
+  #assert signer.count == 10 && signer[0..<2] == "3 " && signer[2..<10] == key[0..<8];
+  #assert rm_write_signer(v[..], sb[0..<10]) == "";
+  #assert rm_write_mac(v[..], "stats", "s 3\n", mac[..]) && room_write_check(RW_TEST_MASTER, signer, "stats", "s 3\n", cast(string) mac[..]) == 3;
+  #assert room_write_check(RW_TEST_MASTER, signer, "vitals", "s 3\n", cast(string) mac[..]) == 0;
+  // the shared key's form, before a write key: the body alone
+  #assert !rm_write_mac(v[..], "stat", "s 3\n", mac[..]);
+  v[0].wkey = RoomWriteKey.{};
+  #assert !rm_writes(v[..]);
+  rm_ticket_key(v[..], "local-development-room-ticket-key-not-a-secret", true);
+  want: [64] u8;
+  #assert rm_writes(v[..]) && rm_write_mac(v[..], "stats", "s 3\n", mac[..]) && tk_mac("local-development-room-ticket-key-not-a-secret", "s 3\n", want[..]);
+  #assert cast(string) mac[..] == cast(string) want[..] && rm_write_signer(v[..], sb[..]) == "";
+}
+
+#test "start: the API's public keys turn ticket checks on; a bad list sets nothing (#13260)" #steps 4000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  #assert !rm_tickets_checked(v[..]);
+  #assert !rm_ticket_pubkeys(v[..], "zz", true) && !rm_tickets_checked(v[..]) && !v[0].tkey_must;
+  #assert rm_ticket_pubkeys(v[..], "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f,4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766", true);
+  #assert rm_tickets_checked(v[..]) && v[0].tkey_must && v[0].tkeys.n == 2 && v[0].tkey_n == 0;
+  w: [1] RmServer; rm_init(w[..]);
+  rm_ticket_key(w[..], "0123456789abcdef0123456789abcdef", false);
+  #assert rm_tickets_checked(w[..]) && w[0].tkeys.n == 0;
+}
+
+// A WebSocket asks to open with this request (the host has checked the
+// handshake): its seat, or -1 to refuse (no room's path, or full).
+rm_join :: (v: [] RmServer, conn: int, request: string) -> int #export_c #effects(all) {
+  if conn < 0 || conn >= CONNS { return -1; }
+  // /api/room/sN/...: shard N's (room-directory.coax); any other shard's is not this server's
+  shard := rm_path_shard(request);
+  if shard != 0 {
+    if shard != v[0].shard { return st_refuse(v, ST_SHARD); }
+    line: [1024] u8;
+    n := rm_path_unshard(request, line[..]);
+    if n < 0 { return -1; }
+    return rm_join_at(v, conn, cast(string) line[0..<n]);
+  }
+  return rm_join_at(v, conn, request);
+}
+rm_join_at :: (v: [] RmServer, conn: int, request: string) -> int {
+  if rl_is_path(request) { return rl_join(v, conn, request); }
+  return rm_games_join(v, conn, request);
+}
+// A text frame from a player: the relay's, or its game's.
+rm_heard :: (v: [] RmServer, conn: int, text: string) #export_c #effects(all) {
+  if conn < 0 || conn >= CONNS || !v[0].conns[conn].live { return; }
+  if v[0].conns[conn].relay >= 0 { rl_heard(v, conn, text); return; }
+  rm_games_heard(v, conn, text);
+}
+rm_left :: (v: [] RmServer, conn: int) #export_c #effects(all) {
+  if conn < 0 || conn >= CONNS { return; }
+  if v[0].conns[conn].live && v[0].conns[conn].relay >= 0 { rl_left(v, conn); }
+  v[0].conns[conn] = RmConn.{};
+}
+// The realms this server runs, each by its own profile (metaverse/engine/net/profile.coax) on the host's one beat:
+// the games on their own paths step on realm 0's (room-games.coax rm_games_beat: every beat, two
+// physics steps each, 120 Hz). Everglade steps every other beat, its seats earning
+// their steps by the clock (rm_eg_begin), and its progression waits for the API's receipts
+// (room-vitals.coax). Realm 2's number is a game's (room-games.coax), for observations only.
+RM_REALM_GAMES :: 0; RM_REALM_EVERGLADE :: 1;
+rm_profile :: (realm: int) -> NetProfile {
+  if realm == RM_REALM_EVERGLADE {
+    return NetProfile.{hz = EG_HZ, substeps = 1, trust = NET_TRUST_AUTHORITY, durable = NET_DURABLE_RECEIPTS, fair = NET_FAIR_EARNED};
+  }
+  return rm_games_beat();
+}
+rm_realm :: (realm:int)->NetRealm {
+  if realm==RM_REALM_EVERGLADE {
+    return NetRealm.{beat=rm_profile(realm),collision=NET_COLLIDE_CAPSULE,fields=WIRE_SF,
+      public_fields=(1<<WIRE_SF)-1,owner_fields=(1<<WIRE_SF)-1,party_fields=(1<<WS_HP)|(1<<WS_MAX)};
+  }
+  if realm==RM_REALM_GAMES {return rm_games_realm();}
+  return NetRealm.{};
+}
+// ABI observations use the realm's own room index. -1 means unavailable, including counters
+// that a realm does not maintain. No observation changes admission, timing or durability.
+rm_net_observation :: (v:[]RmServer,realm:int,room:int,metric:int)->int #export_c #effects(all) {
+  if realm==RM_REALM_EVERGLADE {
+    if room<0 || room>=EG_ROOMS || !v[0].eg[room].live {return -1;}
+    seats:=0;for s:0..<eg_cap(v, room) {if v[0].eg[room].seat[s].live {seats+=1;}}
+    return net_observation_metric(net_observe(rm_realm(realm),v[0].eg[room].initialized,
+      v[0].eg[room].live,v[0].eg[room].tick,seats,-1,-1,-1),metric);
+  }
+  return rm_games_observation(v,realm,room,metric);
+}
+// How many rooms realm has, for the host's diagnostic log: Everglade's, or a game's (0 for none).
+rm_net_rooms :: (realm:int)->int #export_c #effects(all) {
+  if realm==RM_REALM_EVERGLADE {return EG_ROOMS;}
+  return rm_games_rooms(realm);
+}
+
+#test "network diagnostics expose each running realm's selected contract without inventing counters" {
+  v:[1]RmServer;rm_init(v[..]);
+  #assert rm_join(v[..],1,"GET /api/room/relay/everglade/pair-e2-observed HTTP/1.1\r\n\r\n")>=0;
+  k:=eg_room_at(v[..],v[0].conns[1].relay);
+  #assert k>=0 && rm_net_observation(v[..],RM_REALM_EVERGLADE,k,0)==1;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,k,1)==30;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,k,4)==NET_COLLIDE_CAPSULE;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,k,5)==NET_DURABLE_RECEIPTS;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,k,9)==-1;
+  v[0].eg[k].initialized=false;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,k,0)==0;
+  #assert rm_net_observation(v[..],RM_REALM_EVERGLADE,EG_ROOMS,0)==-1;
+  #assert rm_net_observation(v[..],-1,0,0)==-1 && rm_net_observation(v[..],RM_REALM_GAMES,0,0)==-1;
+  #assert rm_net_rooms(RM_REALM_EVERGLADE)==EG_ROOMS && rm_net_rooms(-1)==0;
+}
+
+// The host, on beat number `beat`: whether realm steps on it.
+rm_realm_due :: (v: [] RmServer, realm: int, beat: int) -> bool #export_c #effects(all) { return net_due(rm_profile(realm), beat); }
+
+// One tick of the games on their own paths (room-games.coax); the relay's rooms have their own.
+rm_tick :: (v: [] RmServer) #export_c #effects(all) { rm_games_tick(v); }
+// What conn hears this tick, written to out: its length (0: nothing).
+rm_state :: (v: [] RmServer, conn: int) -> int #export_c #effects(all) {
+  if conn < 0 || conn >= CONNS || !v[0].conns[conn].live || v[0].conns[conn].relay >= 0 { return 0; }
+  return rm_games_state(v, conn);
+}
+// The host, each everglade tick: socket conn still has bytes waiting (everglade's rows wait while it does).
+rm_conn_waiting :: (v: [] RmServer, conn: int, bytes: int) #export_c #effects(all) { if conn >= 0 && conn < CONNS { v[0].conns[conn].waiting = bytes; } }
+rm_players :: (v: [] RmServer) -> int #export_c #effects(all) {
+  n := 0;
+  for i: 0..<CONNS { if v[0].conns[i].live { n += 1; } }
+  return n;
+}
+
+#test "profiles: the games on their own paths and Everglade run by their own profiles on the one beat" {
+  v: [1] RmServer;
+  o := rm_profile(RM_REALM_GAMES); e := rm_profile(RM_REALM_EVERGLADE);
+  #assert !net_authoritative(o) && net_authoritative(e) && o.hz == 60 && o.substeps == 2 && o.durable == NET_DURABLE_NONE;
+  #assert e.hz == EG_HZ && e.substeps == 1 && e.durable == NET_DURABLE_RECEIPTS && e.fair == NET_FAIR_EARNED;
+  no := 0; ne := 0;
+  for b: 0..<NET_BEAT_HZ { if rm_realm_due(v[..], RM_REALM_GAMES, b) { no += 1; } if rm_realm_due(v[..], RM_REALM_EVERGLADE, b) { ne += 1; } }
+  #assert no == 60 && ne == 30 && rm_realm_due(v[..], RM_REALM_EVERGLADE, 0) && !rm_realm_due(v[..], RM_REALM_EVERGLADE, 1);
+}
+
+// Seat tickets at the join (room-ticket.coax, #12712).
+tk_test_ask :: (r: [] u8, t: [] u8, n: int) -> string { return tk_test_ask_in(r, t, n, "pair-e2-tk"); }
+tk_test_ask_in :: (r: [] u8, t: [] u8, n: int, room: string) -> string {
+  k := tk_add(r, 0, "GET /api/room/relay/everglade/"); k = tk_add(r, k, room); k = tk_add(r, k, "?relay=x&t="); k = tk_add(r, k, cast(string) t[0..<n]); k = tk_add(r, k, " HTTP/1.1\r\n\r\n");
+  return cast(string) r[0..<k];
+}
+#test "ticket: with a key an everglade join needs this room's ticket; the seat carries its id, name and account, not the hello's" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  // no ticket, a forged one, another room's: no seat
+  #assert rm_join(v[..], 0, "GET /api/room/relay/everglade/pair-e2-tk HTTP/1.1\r\n\r\n") < 0;
+  #assert rm_join(v[..], 0, "GET /api/room/relay/everglade/pair-e2-tk?t=v2.p-0011223344556677.1.-.pair-e2-tk.1762190100000.-.0000000000000000000000000000000000000000000000000000000000000000 HTTP/1.1\r\n\r\n") < 0;
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", true, "Ash Vale", "pair-e2-zz", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) < 0;
+  // an expired one
+  n = tk_sign(key, "p-0011223344556677", true, "Ash Vale", "pair-e2-tk", now - 1, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) < 0;
+  // signed under another key (a forged id)
+  n = tk_sign("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", "p-0011223344556677", true, "Ash Vale", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) < 0;
+  // the real ones seat, and the hello cannot rename them or claim an account
+  n = tk_sign(key, "p-0011223344556677", true, "Ash Vale", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  box: [1] EgInbox;
+  eg_test_drain(v[..], box[..]);
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  #assert k >= 0;
+  rm_heard(v[..], 0, "H 6 ranger.2.1.0 druid 0 Someone Else");
+  rm_heard(v[..], 1, "H 6 ranger.0.0.0 druid 3 Guest");
+  eg_test_tick(v[..], k); eg_test_tick(v[..], k);
+  eg_test_drain(v[..], box[..]);
+  a := eg_test_of(box[..], 1);
+  #assert eg_test_has(a, ";n 0 p-0011223344556677 ranger.2.1.0 druid 2 Ash Vale") && eg_test_has(a, ";n 1 p-8899aabbccddeeff ranger.0.0.0 druid 1 -");
+}
+#test "ticket v5: a room with only the API's public keys seats a signed ticket and nothing its own key could sign (#13260)" #steps 4000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  #assert rm_ticket_pubkeys(v[..], "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f", true);
+  t: [TK5_TEXT] u8; r: [TK5_TEXT + 128] u8; h: [256] u8;
+  // an HMAC ticket, admin bit and all, from a key a room once held: no seat
+  n := tk_sign_admin_on("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "p-0011223344556677", "Ash Vale", "pair-e2-tk", 0, now + 60000, h[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], h[..], n)) < 0;
+  // a v5 ticket under another private key: no seat
+  s := tk5_test_sign(TK5_TEST_OTHER, "p-0011223344556677", 2, "Ash Vale", "pair-e2-tk", 1, now + 60000, -1, 0, 0, 0, "-", 1, "", t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], s.count)) < 0;
+  // another shard's: no seat
+  s = tk5_test_sign(TK5_TEST_SECRET, "p-0011223344556677", 1, "Ash Vale", "pair-e2-tk", 2, now + 60000, -1, 0, 0, 0, "-", 1, "", t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], s.count)) < 0;
+  // the API's: seated, with its id and name
+  s = tk5_test_sign(TK5_TEST_SECRET, "p-0011223344556677", 1, "Ash Vale", "pair-e2-tk", 1, now + 60000, -1, 0, 0, 0, "-", 1, "", t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], s.count)) == 0;
+  #assert cast(string) v[0].conns[0].ticket.pid[0..<v[0].conns[0].ticket.pid_n] == "p-0011223344556677" && v[0].conns[0].ticket.account && !v[0].conns[0].ticket.admin;
+}
+#test "ticket: a key without must lets a ticketless join sit with no id, but still refuses a forged ticket" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  rm_ticket_key(v[..], "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", false);
+  #assert rm_join(v[..], 0, "GET /api/room/relay/everglade/pair-e2-tk2 HTTP/1.1\r\n\r\n") == 0 && !v[0].conns[0].ticket.ok;
+  #assert rm_join(v[..], 1, "GET /api/room/relay/everglade/pair-e2-tk2?t=v2.p-0011223344556677.1.-.pair-e2-tk2.1762190100000.-.0000000000000000000000000000000000000000000000000000000000000000 HTTP/1.1\r\n\r\n") < 0;
+}
+#test "vitals: a player's HP when they leave comes back when they sit again, from this server's note or their ticket, and is posted signed" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  ci := EGB_SEAT;
+  full := v[0].eg[k].rules[0].b[0].c[ci].hp_max;
+  #assert full > 3 && v[0].eg[k].rules[0].b[0].c[ci].hp == full;
+  v[0].eg[k].rules[0].b[0].c[ci].hp = 3;
+  // a second player keeps the room up while the first reloads
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  rm_left(v[..], 0);
+  // posted: "t MS\nPID HP MAX XP\n", with the MAC of the body
+  #assert rm_vitals_due(v[..]) > 0;
+  body := cast(string) v[0].vit.out[0..<v[0].vit.out_n];
+  want: [64] u8;
+  #assert tk_mac(key, body, want[..]) && cast(string) want[..] == cast(string) v[0].vit.mac[..];
+  line: [64] u8; m := tk_add(line[..], 0, "p-0011223344556677 3 "); m = rv_int(line[..], m, full);
+  #assert body.count > m && body[0..<2] == "t " && eg_test_has(body, cast(string) line[0..<m]);
+  #assert rm_vitals_due(v[..]) == 0;   // posted once
+  // the reload: a fresh ticket with no HP, and this server's note gives the 3 back
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  #assert v[0].eg[k].rules[0].b[0].c[ci].hp == 3;
+}
+// Another server (no note): the ticket's HP. Its own check, as a check holds one RmServer (about
+// 16.6M of a check's 33,554,432 value slots; two left 200K, #12899).
+#test "vitals: a server with no note of a player seats them at their ticket's HP" #steps 2000000000 {
+  w: [1] RmServer;
+  now := 1762190000000;
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_init(w[..]); rm_clock(w[..], 0, now); rm_ticket_key(w[..], key, true);
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, 5, t[..]);
+  #assert rm_join(w[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  kw := eg_room_at(w[..], w[0].conns[0].relay);
+  #assert w[0].eg[kw].rules[0].b[0].c[EGB_SEAT].hp == 5;
+}
+#test "control: the API's pvp row reaches the rules, a changed edit stamp is said to every page, and a kicked player goes and can't sit again" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  #assert rm_control_due(v[..]) && !rm_control_due(v[..]) && cast(string) v[0].ctl.ask[0..<v[0].ctl.ask_n] == "t 1762190000000";
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  rm_heard(v[..], 0, "H 6 ranger.0.0.0 druid 0 -"); rm_heard(v[..], 1, "H 6 ranger.0.0.0 druid 0 -");   // placed once its hello comes
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  box: [1] EgInbox;
+  rm_control(v[..], "pvp 0\nedit 100\n");
+  #assert !v[0].eg[k].rules[0].pvp;
+  eg_test_tick(v[..], k); eg_test_tick(v[..], k); eg_test_drain(v[..], box[..]);
+  #assert !eg_test_has(eg_test_of(box[..], 1), "e edit");   // the first stamp is only learned
+  rm_control(v[..], "pvp 1\nedit 107\nkick p-0011223344556677\n");
+  #assert v[0].eg[k].rules[0].pvp && rm_relay_kicked(v[..], 0) && !rm_relay_kicked(v[..], 1);
+  eg_test_tick(v[..], k); eg_test_tick(v[..], k); eg_test_drain(v[..], box[..]);
+  #assert eg_test_has(eg_test_of(box[..], 1), "e edit 107");
+  rm_left(v[..], 0);
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) < 0;
+}
+#test "vitals: a player back in the same room within VITALS_PLACE_MS stands where they were, not at the gate" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  #assert rm_eg_back(v[..], k, SeatId.{value = 0}, 0) == 0;   // a first visit: the gate
+  rm_eg_moved(v[..], k, SeatId.{value = 0}, 0, 0, 0, -56, 0, 0, 0, 0, 1, 0, 0);
+  rm_heard(v[..], 0, "I 1 0 0 0 0 0 0 0");
+  rm_eg_moved(v[..], k, SeatId.{value = 0}, 1, 12.5, 0.25, -30, 1.5, 0, 0, 0, 1, 0, 0);
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  // A's socket goes silent (a network that dropped) and A's page opens a new one 7 s on: A's own seat,
+  // still where A stood (#12792)
+  rm_clock(v[..], 7000, now + 7000);
+  rm_heard(v[..], 1, "I 1 0 0 0 0 0 0 0");
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  s2 := rm_join(v[..], 2, tk_test_ask(r[..], t[..], n));
+  #assert s2 == 0 && rm_relay_kicked(v[..], 0) && v[0].eg[k].seat[0].placed && v[0].eg[k].seat[0].pose.x == 12.5 && v[0].eg[k].seat[0].pose.z == -30;
+  rm_left(v[..], 0);
+  // A's socket closes and the grace runs out: A's next join is a new seat, where A stood
+  rm_left(v[..], 2);
+  rm_clock(v[..], 7000 + EG_GRACE_MS + 1000, now + 7000 + EG_GRACE_MS + 1000);
+  #assert rm_eg_begin(v[..], k) && !v[0].eg[k].seat[0].live;
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  s4 := rm_join(v[..], 2, tk_test_ask(r[..], t[..], n));
+  #assert s4 >= 0 && !v[0].eg[k].seat[s4].placed;
+  #assert rm_eg_back(v[..], k, SeatId.{value = s4}, 0) == 1 && rm_eg_back(v[..], k, SeatId.{value = s4}, 1) == 12.5 && rm_eg_back(v[..], k, SeatId.{value = s4}, 2) == 0.25 && rm_eg_back(v[..], k, SeatId.{value = s4}, 3) == -30 && rm_eg_back(v[..], k, SeatId.{value = s4}, 4) == 1.5;
+  rm_left(v[..], 2);
+  // B leaves and comes back after VITALS_PLACE_MS: the gate
+  rm_left(v[..], 1);
+  rm_clock(v[..], 7000 + VITALS_PLACE_MS + 1000, now + 7000 + VITALS_PLACE_MS + 1000);
+  if rm_eg_begin(v[..], k) {}   // (the held seats' grace over)
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 600000 + VITALS_PLACE_MS, -1, t[..]);
+  s3 := rm_join(v[..], 1, tk_test_ask(r[..], t[..], n));
+  k = eg_room_at(v[..], v[0].conns[1].relay);
+  #assert s3 >= 0 && rm_eg_back(v[..], k, SeatId.{value = s3}, 0) == 0;
+  // A in another room: the gate there
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-other", now + 600000 + VITALS_PLACE_MS, -1, t[..]);
+  #assert rm_join(v[..], 3, tk_test_ask_in(r[..], t[..], n, "pair-e2-other")) >= 0;
+  ko := eg_room_at(v[..], v[0].conns[3].relay);
+  #assert ko != k && rm_eg_back(v[..], ko, SeatId.{value = v[0].conns[3].seat}, 0) == 0;
+}
+#test "relay: a player's own silent socket gives way to their new one (no twin in the town); one still talking stays" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  // a second tab while the first still talks: both stay
+  rm_clock(v[..], 1000, now + 1000);
+  rm_heard(v[..], 0, "I 1 0 0 0 0 0 0 0");
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  #assert !rm_relay_kicked(v[..], 0) && !rm_relay_kicked(v[..], 1);
+  // the first goes silent (its phone changed networks); the player's new socket takes its seat (#12792)
+  rm_clock(v[..], 6000, now + 6000);
+  rm_heard(v[..], 1, "I 1 0 0 0 0 0 0 0");
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 2, tk_test_ask(r[..], t[..], n)) == 0;
+  #assert rm_relay_kicked(v[..], 0) && !rm_relay_kicked(v[..], 1) && !rm_relay_kicked(v[..], 2);
+  // a frame still in flight on the old socket is dropped and counted; the host's close of it leaves the seat be
+  stale := rm_st_stale(v[..]);
+  rm_heard(v[..], 0, "I 9 100 0 0 0 0 0 0");
+  k := eg_room_at(v[..], v[0].conns[2].relay);
+  #assert rm_st_stale(v[..]) == stale + 1 && v[0].eg[k].seat[0].q_n == 0;
+  rm_left(v[..], 0);
+  #assert v[0].eg[k].seat[0].live && v[0].eg[k].seat[0].conn == 2;
+  // another player's silent socket is theirs: it stays
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 3, tk_test_ask(r[..], t[..], n)) == 2;
+  rm_clock(v[..], 12000, now + 12000);
+  rm_heard(v[..], 1, "I 2 0 0 0 0 0 0 0"); rm_heard(v[..], 2, "I 1 0 0 0 0 0 0 0");
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 4, tk_test_ask(r[..], t[..], n)) == 3;
+  #assert !rm_relay_kicked(v[..], 3) && !rm_relay_kicked(v[..], 1) && !rm_relay_kicked(v[..], 2);
+}
+// A ticket for player pid in room with owner generation owner (#12834), and the join's request line.
+rl_test_owned :: (r: [] u8, t: [] u8, key: string, pid: string, room: string, owner: int, now: int) -> string {
+  n := tk_sign_owner(key, pid, false, "", room, 0, now + 600000, -1, -1, 0, owner, t);
+  return tk_test_ask_in(r, t, n, room);
+}
+// What conns a and b heard since the last drain, into ba and bb (rl_heard_by for two).
+rl_test_heard2 :: (v: [] RmServer, a: int, ba: [] u8, na: [] int, b: int, bb: [] u8, nb: [] int) {
+  na[0] = 0; nb[0] = 0;
+  while true {
+    got := rm_relay_next(v);
+    if got == 0 { break; }
+    if v[0].rto[a] { if na[0] > 0 { ba[na[0]] = '|'; na[0] += 1; } for i: 0..<got { ba[na[0]] = v[0].rout[i]; na[0] += 1; } }
+    if v[0].rto[b] { if nb[0] > 0 { bb[nb[0]] = '|'; nb[0] += 1; } for i: 0..<got { bb[nb[0]] = v[0].rout[i]; nb[0] += 1; } }
+  }
+}
+#test "owner (#12834): a newer ticket takes its character's seat from a tab still talking, which is told elsewhere; an older ticket is refused" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8; box: [8192] u8;
+  a := "p-0011223344556677";
+  #assert rm_join(v[..], 0, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 3, now)) == 0;
+  #assert rm_join(v[..], 1, rl_test_owned(r[..], t[..], key, "p-8899aabbccddeeff", "pair-e2-tk", 9, now)) == 1;
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  _ := rl_heard_by(v[..], 0, box[..]); _ = rl_heard_by(v[..], 1, box[..]);
+  // a second tab (generation 4) while the first still talks: it takes the same seat, the first hears elsewhere
+  rm_clock(v[..], 1000, now + 1000);
+  rm_heard(v[..], 0, "I 1 0 0 0 0 0 0 0");
+  #assert rm_join(v[..], 2, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 4, now)) == 0;
+  #assert rm_relay_kicked(v[..], 0) && !rm_relay_kicked(v[..], 2) && v[0].eg[k].seat[0].conn == 2;
+  #assert eg_test_has(rl_heard_by(v[..], 0, box[..]), "r 0 elsewhere");
+  b := rl_heard_by(v[..], 1, box[..]);
+  #assert !eg_test_has(b, "j 0") && !eg_test_has(b, "l 0");
+  // the first tab's close leaves the seat be
+  rm_left(v[..], 0);
+  #assert v[0].eg[k].seat[0].live && v[0].eg[k].seat[0].conn == 2;
+  // a page that asked for its ticket before the second tab's (3): refused, and counted
+  #assert rm_join(v[..], 3, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 3, now)) == -1 && rm_st_refused(v[..], ST_ELSEWHERE) == 1;
+  #assert rm_st_reason(ST_ELSEWHERE) == "elsewhere";
+  // the player chose this tab again (a new ticket, 5): it takes the seat back, and the second hears elsewhere
+  rm_heard(v[..], 2, "I 1 0 0 0 0 0 0 0");
+  #assert rm_join(v[..], 4, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 5, now)) == 0;
+  #assert rm_relay_kicked(v[..], 2) && eg_test_has(rl_heard_by(v[..], 2, box[..]), "r 0 elsewhere");
+  // held seat: a closed socket's seat waits for its player, and an older ticket can't take it
+  rm_left(v[..], 2); rm_left(v[..], 4);
+  #assert eg_held(v[..], k, SeatId.{value = 0}) && rl_owner_newest(v[..], a) == 5;
+  #assert rm_join(v[..], 5, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 4, now)) == -1;
+  #assert rm_join(v[..], 5, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 6, now)) == 0 && !eg_held(v[..], k, SeatId.{value = 0});
+  // tickets with no generation keep the rule before: a second tab sits beside the first
+  c := "p-c0ffeec0ffeec0ff";
+  n := tk_sign(key, c, false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 6, tk_test_ask(r[..], t[..], n)) == 2;
+  rm_heard(v[..], 6, "I 1 0 0 0 0 0 0 0");
+  n = tk_sign(key, c, false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 7, tk_test_ask(r[..], t[..], n)) == 3 && !rm_relay_kicked(v[..], 6);
+}
+#test "owner (#12834): a newer ticket in another room here ends the character's seat in the first, held or not; an older one there is refused" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8; box: [8192] u8;
+  a := "p-0011223344556677";
+  #assert rm_join(v[..], 0, rl_test_owned(r[..], t[..], key, a, "pair-e2-a", 5, now)) == 0;
+  #assert rm_join(v[..], 1, rl_test_owned(r[..], t[..], key, "p-8899aabbccddeeff", "pair-e2-a", 2, now)) == 1;
+  ka := eg_room_at(v[..], v[0].conns[0].relay);
+  _ := rl_heard_by(v[..], 0, box[..]); _ = rl_heard_by(v[..], 1, box[..]);
+  // A logs in to pair-b with a newer ticket: their pair-a seat goes at once, its socket told elsewhere
+  #assert rm_join(v[..], 2, rl_test_owned(r[..], t[..], key, a, "pair-e2-b", 6, now)) == 0;
+  ha: [8192] u8; hb: [8192] u8; na: [1] int; nb: [1] int;
+  rl_test_heard2(v[..], 0, ha[..], na[..], 1, hb[..], nb[..]);
+  #assert rm_relay_kicked(v[..], 0) && !v[0].eg[ka].seat[0].live && eg_test_has(cast(string) ha[0..<na[0]], "r 0 elsewhere");
+  #assert eg_test_has(cast(string) hb[0..<nb[0]], "l 0") && !eg_test_has(cast(string) ha[0..<na[0]], "l 0");
+  // another player sits meanwhile; the old socket's close: no second l, and nobody else's seat changes
+  #assert rm_join(v[..], 3, rl_test_owned(r[..], t[..], key, "p-1111222233334444", "pair-e2-a", 1, now)) == 2;
+  _ = rl_heard_by(v[..], 1, box[..]);
+  rm_left(v[..], 0);
+  #assert v[0].eg[ka].seat[2].live && v[0].eg[ka].seat[1].live && !v[0].eg[ka].seat[0].live && !eg_test_has(rl_heard_by(v[..], 1, box[..]), "l ");
+  // A's old page asks pair-a again with its older ticket: refused
+  #assert rm_join(v[..], 4, rl_test_owned(r[..], t[..], key, a, "pair-e2-a", 5, now)) == -1 && rm_st_refused(v[..], ST_ELSEWHERE) == 1;
+  // A's pair-b socket closes (held), and A logs in to pair-a with a newer ticket: the held seat goes too
+  kb := eg_room_at(v[..], v[0].conns[2].relay);
+  rm_left(v[..], 2);
+  #assert eg_held(v[..], kb, SeatId.{value = 0});
+  #assert rm_join(v[..], 5, rl_test_owned(r[..], t[..], key, a, "pair-e2-a", 7, now)) == 0;
+  #assert !v[0].eg[kb].live && rl_owner_newest(v[..], a) == 7;
+}
+#test "owner (#12834): a vitals line fenced for good ends the character's seats of that owner here, each told elsewhere" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  rm_vitals_gen(v[..], now - 5000);
+  t: [256] u8; r: [512] u8; box: [8192] u8; b: [128] u8;
+  a := "p-0011223344556677";
+  #assert rm_join(v[..], 0, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 7, now)) == 0;
+  #assert rm_join(v[..], 1, rl_test_owned(r[..], t[..], key, "p-8899aabbccddeeff", "pair-e2-tk", 2, now)) == 1;
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  _ := rl_heard_by(v[..], 0, box[..]); _ = rl_heard_by(v[..], 1, box[..]);
+  #assert rm_vitals_due(v[..]) > 0 && eg_test_has(cast(string) v[0].vit.out[0..<v[0].vit.out_n], " 7\n");
+  rm_vitals_answer(v[..], 1, 200, rv_test_receipt(b[..], now - 5000, 1, "aa"));
+  // unchanged, nothing goes; VITALS_OWNER_MS on, the seated owners' lines go again
+  rm_clock(v[..], 1000, now + 1000);
+  #assert rm_vitals_due(v[..]) == 0;
+  rm_clock(v[..], VITALS_OWNER_MS, now + VITALS_OWNER_MS);
+  #assert rm_vitals_due(v[..]) > 0 && eg_test_has(cast(string) v[0].vit.out[0..<v[0].vit.out_n], " 7\n") && v[0].vit.fly_n == 2;
+  // the room was paused while A moved to a room on another shard; resumed, its line for A is fenced
+  rm_vitals_answer(v[..], 2, 200, rv_test_receipt(b[..], now - 5000, 2, "fd"));
+  #assert rm_vitals_stat(v[..], 11) == 1 && rm_vitals_stat(v[..], 12) == 1;
+  #assert !v[0].eg[k].seat[0].live && v[0].eg[k].seat[1].live && rm_relay_kicked(v[..], 0) && !rm_relay_kicked(v[..], 1);
+  ha: [8192] u8; hb: [8192] u8; na: [1] int; nb: [1] int;
+  rl_test_heard2(v[..], 0, ha[..], na[..], 1, hb[..], nb[..]);
+  #assert eg_test_has(cast(string) ha[0..<na[0]], "r 0 elsewhere") && eg_test_has(cast(string) hb[0..<nb[0]], "l 0");
+  rm_left(v[..], 0);
+  #assert !v[0].eg[k].seat[0].live;
+  // the page again with its ticket of that owner: refused, though no seat of A's is here; a newer one sits
+  #assert rm_join(v[..], 2, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 7, now)) == -1 && rm_st_refused(v[..], ST_ELSEWHERE) == 1;
+  #assert rm_join(v[..], 3, rl_test_owned(r[..], t[..], key, a, "pair-e2-tk", 8, now)) >= 0;
+}
+#test "travel (#12850): a player asks for another room here; a seat there is set aside, their seat cuts over, they're sent, and arrive with no twin" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8; box: [8192] u8;
+  a := "p-0011223344556677";
+  #assert rm_join(v[..], 0, rl_test_owned(r[..], t[..], key, a, "pair-e2-a", 3, now)) == 0;
+  #assert rm_join(v[..], 1, rl_test_owned(r[..], t[..], key, "p-8899aabbccddeeff", "pair-e2-a", 2, now)) == 1;
+  #assert rm_join(v[..], 2, rl_test_owned(r[..], t[..], key, "p-c0ffeec0ffeec0ff", "pair-e2-b", 2, now)) == 0;
+  #assert rm_join(v[..], 3, rl_test_owned(r[..], t[..], key, "p-1111222233334444", "pair-e2-c", 2, now)) == 0;
+  ka := eg_room_at(v[..], v[0].conns[0].relay); kb := eg_room_at(v[..], v[0].conns[2].relay);
+  rb := v[0].conns[2].relay; rc := v[0].conns[3].relay;
+  _ := rl_heard_by(v[..], 0, box[..]);
+  // not this realm's, or this room: refused, and A plays on
+  rm_heard(v[..], 0, "T 1 other-1"); rm_heard(v[..], 0, "T 2 pair-e2-a");
+  #assert eg_test_has(rl_heard_by(v[..], 0, box[..]), "r 2 room") && !eg_travelling(v[..], ka, SeatId.{value = 0});
+  // full: pair-c has one seat, taken
+  v[0].relays[rc].seats = 1;
+  rm_heard(v[..], 0, "T 3 pair-e2-c");
+  #assert eg_test_has(rl_heard_by(v[..], 0, box[..]), "r 3 full") && !eg_travelling(v[..], ka, SeatId.{value = 0}) && rm_travel_stat(v[..], 2) == 1;
+  // pair-b: one seat left, and it is set aside for A; A's intents stop, and its state is posted
+  v[0].relays[rb].seats = 2;
+  rm_vitals_gen(v[..], now - 5000);
+  rm_heard(v[..], 0, "T 4 pair-e2-b");
+  #assert eg_travelling(v[..], ka, SeatId.{value = 0}) && v[0].vit.flush && rv_find(v[..], a) >= 0;
+  // A's page hears g only once the API's receipt covers what was captured
+  #assert !eg_test_has(rl_heard_by(v[..], 0, box[..]), "g pair-e2-b") && rm_vitals_due(v[..]) > 0;
+  #assert !eg_test_has(rl_heard_by(v[..], 0, box[..]), "g pair-e2-b");
+  marks: [16] u8; for i: 0..<v[0].vit.fly_n { marks[i] = 0x61; }
+  b: [128] u8;
+  rm_vitals_answer(v[..], v[0].vit.batch, 200, rv_test_receipt(b[..], now - 5000, v[0].vit.batch, cast(string) marks[0..<v[0].vit.fly_n]));
+  #assert eg_test_has(rl_heard_by(v[..], 0, box[..]), "g pair-e2-b") && rm_travel_stat(v[..], 1) == 1;
+  q := v[0].eg[ka].seat[0].q_n;
+  rm_heard(v[..], 0, "I 1 0 100 0 0 0 0 0");
+  #assert v[0].eg[ka].seat[0].q_n == q && rm_travel_stat(v[..], 6) == 1;
+  // someone else's join to pair-b: the seat is A's
+  #assert rm_join(v[..], 4, rl_test_owned(r[..], t[..], key, "p-5555666677778888", "pair-e2-b", 2, now)) == -1 && rm_st_refused(v[..], ST_FULL) == 1;
+  // A's page leaves: the seat goes at once (B hears l, nothing held)
+  rm_left(v[..], 0);
+  #assert !v[0].eg[ka].seat[0].live && eg_test_has(rl_heard_by(v[..], 1, box[..]), "l 0");
+  // and joins pair-b with its new ticket: the set-aside seat, its HP from this server's note
+  hp := v[0].vit.v[rv_find(v[..], a)].hp;
+  s := rm_join(v[..], 5, rl_test_owned(r[..], t[..], key, a, "pair-e2-b", 4, now));
+  #assert s == 1 && rm_travel_stat(v[..], 4) == 1 && v[0].eg[kb].rules[0].b[0].c[EGB_SEAT + 1].hp == hp;
+}
+#test "travel (#12850): unsaved, no route; a page that never leaves gets its commands back after TRAVEL_MS, and the set-aside seat lapses" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8; box: [8192] u8;
+  a := "p-0011223344556677";
+  #assert rm_join(v[..], 0, rl_test_owned(r[..], t[..], key, a, "pair-e2-a", 3, now)) == 0;
+  #assert rm_join(v[..], 1, rl_test_owned(r[..], t[..], key, "p-c0ffeec0ffeec0ff", "pair-e2-b", 2, now)) == 0;
+  ka := eg_room_at(v[..], v[0].conns[0].relay);
+  v[0].relays[v[0].conns[1].relay].seats = 2;
+  rm_heard(v[..], 0, "T 1 pair-e2-b");
+  #assert eg_travelling(v[..], ka, SeatId.{value = 0});
+  // a second ask while cut over is dropped, not a second journey; no receipt ever comes (the API is
+  // down, or this room crashed before its post): no route
+  rm_heard(v[..], 0, "T 2 pair-e2-b");
+  #assert rm_travel_stat(v[..], 6) == 1 && rm_travel_stat(v[..], 1) == 0 && !eg_test_has(rl_heard_by(v[..], 0, box[..]), "g ");
+  rm_clock(v[..], TRAVEL_MS, now + TRAVEL_MS);
+  q := v[0].eg[ka].seat[0].q_n;
+  rm_heard(v[..], 0, "I 1 0 100 0 0 0 0 0");
+  #assert !eg_travelling(v[..], ka, SeatId.{value = 0}) && v[0].eg[ka].seat[0].q_n == q + 1 && rm_travel_stat(v[..], 5) == 1;
+  #assert rm_join(v[..], 2, rl_test_owned(r[..], t[..], key, "p-5555666677778888", "pair-e2-b", 2, now)) == 1;
+  // its close now holds the seat for it, as any page's (#12792)
+  rm_left(v[..], 0);
+  #assert eg_held(v[..], ka, SeatId.{value = 0});
+}
+// Ticks of room k, each draining what conn heard: whether any frame held part.
+rl_test_ticks :: (v: [] RmServer, k: int, ticks: int, conn: int, part: string) -> bool {
+  box: [65536] u8; any := false;
+  for i: 0..<ticks { eg_test_tick(v, k); if eg_test_has(rl_heard_by(v, conn, box[..]), part) { any = true; } }
+  return any;
+}
+#test "relay: a closed socket's seat is held for its player EG_GRACE_MS; their rejoin takes it back as it stood, after it the seat goes (#12792)" #steps 4000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8; box: [8192] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  rm_heard(v[..], 0, "H 6 ranger.2.1.0 druid 0 A"); rm_heard(v[..], 1, "H 6 ranger.0.0.0 druid 0 B");
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  for i: 0..<10 { eg_test_tick(v[..], k); }
+  // A is hurt, and walks a little; then A's socket closes
+  v[0].eg[k].rules[0].b[0].c[EGB_SEAT + 0].hp -= 3;
+  hp := v[0].eg[k].rules[0].b[0].c[EGB_SEAT + 0].hp;
+  for i: 1..<6 { m: [64] u8; q := put(m[..], 0, "I "); q = put_int(m[..], q, i); q = put(m[..], q, " 0 0 100 0 0 0 0"); rm_heard(v[..], 0, cast(string) m[0..<q]); eg_test_tick(v[..], k); }
+  x := v[0].eg[k].seat[0].pose.x;
+  _ := rl_heard_by(v[..], 1, box[..]);
+  rm_left(v[..], 0);
+  // held: B hears no l, and A stands in the world
+  v[0].eg_test_t0 += 5000;   // (the clock jumps on 5 s)
+  #assert !rl_test_ticks(v[..], k, 3, 1, "l 0") && eg_held(v[..], k, SeatId.{value = 0}) && v[0].eg[k].seat[0].pose.x == x && rl_people(v[..], v[0].eg[k].relay) == 2;
+  // A's page rejoins within the grace: the same seat, the next generation, the same HP; B hears no j
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 2, tk_test_ask(r[..], t[..], n)) == 0;
+  a := rl_heard_by(v[..], 2, box[..]);
+  #assert eg_test_has(a, "y 0 1 ") && eg_test_has(a, " 2|") && eg_test_has(a, "j 1") && v[0].conns[2].gen.value == 2 && v[0].eg[k].seat[0].gen.value == 2;
+  #assert !eg_held(v[..], k, SeatId.{value = 0}) && v[0].eg[k].seat[0].full && v[0].eg[k].seat[0].ack == 0 && rm_st_re_seat(v[..]) == 1;
+  #assert v[0].eg[k].rules[0].b[0].c[EGB_SEAT + 0].hp == hp && v[0].eg[k].seat[0].pose.x == x && v[0].eg[k].seat[0].placed;
+  rm_heard(v[..], 2, "H 6 ranger.2.1.0 druid 0 A");
+  #assert v[0].eg[k].rules[0].b[0].c[EGB_SEAT + 0].hp == hp;
+  rm_heard(v[..], 1, "I 1 0 0 0 0 0 0 0");
+  b := rl_heard_by(v[..], 1, box[..]);
+  #assert !eg_test_has(b, "j 0") && !eg_test_has(b, "l 0");
+  // its first D is a snapshot, and its inputs count from the new page's first
+  rm_heard(v[..], 2, "I 1 0 0 0 0 0 0 0");
+  eg_test_tick(v[..], k);
+  #assert v[0].eg[k].seat[0].ack == 1;
+  // closed again, and not back: at the grace's end the seat goes and B hears l
+  rm_left(v[..], 2);
+  v[0].eg_test_t0 += EG_GRACE_MS - 1000;
+  #assert !rl_test_ticks(v[..], k, 3, 1, "l 0") && eg_held(v[..], k, SeatId.{value = 0});
+  v[0].eg_test_t0 += 1000;
+  #assert rl_test_ticks(v[..], k, 3, 1, "l 0") && !v[0].eg[k].seat[0].live && rl_people(v[..], v[0].eg[k].relay) == 1;
+  // a kicked socket (over its limits, refused, an admin's kick) leaves at once
+  n = tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 600000, -1, t[..]);
+  #assert rm_join(v[..], 3, tk_test_ask(r[..], t[..], n)) == 0;
+  v[0].conns[3].kicked = true;
+  rm_left(v[..], 3);
+  #assert !v[0].eg[k].seat[0].live;
+  // the last player gone, the held seat keeps the room; its grace over, the room closes
+  rm_left(v[..], 1);
+  #assert v[0].eg[k].live && eg_held(v[..], k, SeatId.{value = 1});
+  v[0].eg_test_t0 += EG_GRACE_MS;
+  for i: 0..<3 { eg_test_tick(v[..], k); }
+  #assert !v[0].eg[k].live;
+}
+#test "glade: a hello from Character Create asks for the glade's clearing, even after its seat was put, any other the gate (#13018)" #steps 2000000000 {
+  v: [1] RmServer;
+  rm_init(v[..]);
+  now := 1762190000000;
+  rm_clock(v[..], 0, now);
+  key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  rm_ticket_key(v[..], key, true);
+  t: [256] u8; r: [512] u8;
+  n := tk_sign(key, "p-0011223344556677", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 0, tk_test_ask(r[..], t[..], n)) == 0;
+  n = tk_sign(key, "p-8899aabbccddeeff", false, "", "pair-e2-tk", now + 60000, -1, t[..]);
+  #assert rm_join(v[..], 1, tk_test_ask(r[..], t[..], n)) == 1;
+  k := eg_room_at(v[..], v[0].conns[0].relay);
+  rm_heard(v[..], 0, "H 6 ranger.0.0.0 druid 128 -");
+  rm_heard(v[..], 1, "H 6 ranger.0.0.0 druid 1 -");
+  #assert rm_eg_glade(v[..], k, SeatId.{value = 0}) && !rm_eg_glade(v[..], k, SeatId.{value = 1});
+  #assert !rm_eg_glade(v[..], k, SeatId.{value = 7}) && !rm_eg_glade(v[..], -1, SeatId.{value = 0});
+  // a seat put at the spawn before its hello came is put again when that hello is Character Create's
+  v[0].eg[k].seat[1].placed = true; v[0].eg[k].seat[1].checkpoint_hello = false;
+  rm_heard(v[..], 1, "H 6 ranger.0.0.0 druid 128 -");
+  #assert rm_eg_glade(v[..], k, SeatId.{value = 1}) && !v[0].eg[k].seat[1].placed;
+}

@@ -76,7 +76,7 @@ Despawned / room without patrol row -> E2G_NONE     (4)
 ```shell
 coax/bin/coax test --library metaverse/everglade/npc/guard-decision.coax
 coax/bin/coax test --library metaverse/everglade/npc/guard-replay.coax
-coax/bin/coax test coax/web/room/room.coax --only "guard" --steps 4000000000
+coax/bin/coax test metaverse/room/room.coax --only "guard" --steps 4000000000
 ```
 
 ## What comes next

@@ -290,7 +290,7 @@ timed garden "$here/../../coax/web/wasm.sh" "$here/garden.coax" "$here/garden-fa
   "$a/move/player.coax" "$m/grid.coax" &
 garden=$!
 # Everglade's offline room (#12784): the room server's simulation, built to wasm for the local host (coax/web/room-worker.js).
-timed everglade-room "$here/../../coax/web/tool.sh" "$here/../../coax/web/room/worker.coax" "$here/build/everglade-room.wasm" &
+timed everglade-room "$here/../../coax/web/tool.sh" "$here/../../metaverse/room/worker.coax" "$here/build/everglade-room.wasm" &
 everglade_room=$!
 # /worlds/fairy-forest: the park (metaverse/worlds/fairy-forest/forest.coax), with the player, thumbs and its stream (metaverse/worlds/fairy-forest/stream.coax).
 timed fairy "$here/../../coax/web/wasm.sh" "$here/fairy.coax" "$here/fairy-face.c" "$here/build/fairy.wasm" \

@@ -5,8 +5,8 @@
 // plus pre-release fault qualification slices (coax/web/room/mmo-fault-policy.coax).
 //   coax/bin/coax run metaverse/everglade/examples/release-set-gates.coax
 #import "Basic";
-#load "../../../coax/web/release-set-policy.coax";
-#load "../../../coax/web/room/mmo-fault-policy.coax";
+#load "../../room/release-set-policy.coax";
+#load "../../room/mmo-fault-policy.coax";
 
 // book:begin release-set-gates
 ship_run :: () -> bool {
