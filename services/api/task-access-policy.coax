@@ -1,8 +1,8 @@
 // Account API admission above the resident's independent HOST authority.
 // coax/bin/coax test services/api/task-access-policy.coax --library
-#load "../../coax/lib/agent/environment/task-wire.coax";
-#load "../../coax/lib/agent/environment/transcript-wire.coax";
-#load "../../coax/lib/agent/environment/offer-wire.coax";
+#load "../../coax-libs/agent/environment/task-wire.coax";
+#load "../../coax-libs/agent/environment/transcript-wire.coax";
+#load "../../coax-libs/agent/environment/offer-wire.coax";
 #authority;
 
 #test "task API admission requires a verified account and exclusive connection; Stop survives loss of funding" {

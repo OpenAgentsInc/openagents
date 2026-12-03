@@ -259,7 +259,7 @@ for cid in (C, C2):
     s, rb = cpage("GET", "record", query=f"?c={cid}")
     rpath = os.path.join(cwork, f"record-{cid}.jsonl")
     open(rpath, "w").write(rb if s == 200 else "")
-    rd = subprocess.run([os.path.join(REPO, "coax", "web", "tool.sh"), "coax/lib/agent/session/log-profile.coax", "--read", rpath],
+    rd = subprocess.run([os.path.join(REPO, "coax", "web", "tool.sh"), "coax-libs/agent/session/log-profile.coax", "--read", rpath],
                         cwd=REPO, capture_output=True, text=True, timeout=1200)
     check(f"chat: every line of conversation {cid}'s record reads through log.coax and is written back byte for byte",
           s == 200 and rd.returncode == 0, (s, rd.stdout[-2000:], rd.stderr[-800:]))

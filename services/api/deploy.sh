@@ -106,7 +106,7 @@ for m in lnaddr-policy:lnaddr-policy wallet-policy:wallet-policy wallet-vault-st
   "$work/source/coax/bin/coax" c "$work/source/pay/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
 done
 # A world's own rules are its realm's Coax, the code its page runs (metaverse/worlds/splice-bots/, #13412), and the WorkOS Coax SDK (coax/lib/workos/, #14100): SOURCE:GENERATED from the root.
-for m in metaverse/worlds/splice-bots/world-api:splice-world metaverse/worlds/edit/world-policy:world-policy metaverse/engine/script/api/script-store:script-store metaverse/room/service-policy:service-policy coax/lib/workos/adapters/c_unit:workos-sdk; do
+for m in metaverse/worlds/splice-bots/world-api:splice-world metaverse/worlds/edit/world-policy:world-policy metaverse/engine/script/api/script-store:script-store metaverse/room/service-policy:service-policy coax-libs/workos/adapters/c_unit:workos-sdk; do
   "$work/source/coax/bin/coax" c "$work/source/${m%%:*}.coax" --run-steps 250000000 --library --header "$stage/gen/${m##*:}.generated.h" > "$stage/gen/${m##*:}.generated.c"
 done
 # The authenticated connection broker uses the same Coax HOST carriage as the computers.

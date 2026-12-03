@@ -15,7 +15,7 @@
 //   coax test metaverse/web/project-catchup.coax --native-link project-verify.coax
 #import "Basic";
 #load "project.coax";
-#load "../../coax/tests/nostr/project_capacity_adapter.coax";
+#load "../../nostr/tests/project_capacity_adapter.coax";
 #load "../../coax/lib/json/json.coax";
 
 native_check :: (i: int, run: bool) -> int #export_c #effects(all) {

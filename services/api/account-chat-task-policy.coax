@@ -1,6 +1,6 @@
 // Account-owned native input, worker leases and enrollment identity. Runtime
 // effects supply facts; this module starts no agent and grants no HOST right.
-#load "../../coax/lib/agent/environment/task-wire.coax";
+#load "../../coax-libs/agent/environment/task-wire.coax";
 #load "../../coax/lib/crypto/sha256-memory.coax";
 #load "../../coax/lib/ui_core/core/text.coax";
 #authority;

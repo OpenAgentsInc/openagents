@@ -5,7 +5,7 @@
 // locally + against POST /api/v1/traces/check, uploads single-shot (<= 512 KiB)
 // or stateless chunked (> 512 KiB up to 16 MiB) to openagents.com, and exposes
 // account archive data-mining commands (`list`, `search`, `stats`, `show`).
-#load "../../coax/lib/agent/observe/atif-convert.coax";
+#load "../../coax-libs/agent/observe/atif-convert.coax";
 
 TRC_SINGLE_MAX :: 524288;      // 512 KiB single-shot POST /api/v1/traces
 TRC_CHUNK_BYTES :: 524288;     // 512 KiB per chunk (under HTTP_BODY_MAX = 1 MiB)

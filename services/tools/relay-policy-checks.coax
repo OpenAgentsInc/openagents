@@ -3,7 +3,7 @@
 // Socket, TLS, crash and independent signature checks remain relay_session.py.
 // coax test services/tools/relay-policy-checks.coax --library
 #run_steps 250000000;
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #load "../../nostr/relay/relay_connection.coax";
 #load "../../nostr/relay/relay_metadata.coax";
 #load "../../nostr/relay/relay_rate.coax";

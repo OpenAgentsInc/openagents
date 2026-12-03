@@ -3,8 +3,8 @@
  "version": 1,
  "package": "openagents.router.v2alpha1",
  "proto": "proto/openagents/router/v2alpha1/router.proto",
- "codec": "coax/lib/agent/router/wire.coax",
- "check": "coax/web/tool.sh coax/lib/agent/router/wire-goldens.coax proto/coder/router-v2alpha1.json",
+ "codec": "coax-libs/agent/router/wire.coax",
+ "check": "coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax proto/coder/router-v2alpha1.json",
  "transport": "JSON, one compact object: keys in field-number order after the schema, a zero, empty or false field without presence left out. System One Front v2alpha1 RoutePlanRequest and RoutePlan.",
  "about": "Each body goes through the generated JSON mapper (router-v2.pb) and wire.coax's rtr2_plan_request_read/write and rtr2_plan_read/write and comes back byte for byte.",
  "records": [

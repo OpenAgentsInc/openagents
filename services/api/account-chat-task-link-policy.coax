@@ -1,7 +1,7 @@
 // Pure admission for an immutable turn/task association. The primary router
 // codec supplies facts; decoded records never themselves grant execution.
 // coax/bin/coax test services/api/account-chat-task-link-policy.coax --library --traversal 1000000000
-#load "../../coax/lib/agent/environment/offer-wire.coax";
+#load "../../coax-libs/agent/environment/offer-wire.coax";
 #load "../../coax/lib/crypto/sha256-memory.coax";
 #authority;
 CTT_SCHEMA :: "openagents.chat.task.v1alpha1";

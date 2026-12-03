@@ -1,4 +1,4 @@
-#load "../../coax/lib/project/wire.coax";
+#load "../../coax-libs/project/wire.coax";
 #authority;
 #test "project chat needs an exact owned person thread and current project membership" {
  #assert pc_access(2,"a","a",true) && !pc_access(2,"a","b",true) && !pc_access(2,"a","a",false) && !pc_access(2,"","",true);

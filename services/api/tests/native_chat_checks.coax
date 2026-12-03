@@ -2,7 +2,7 @@
 // The native HOST/SDK fixture is not real provider inference or mobile proof.
 #load "../account-chat-task-route.coax";
 #load "../account-chat-native-fixture.coax";
-#load "../../../coax/lib/agent/environment/execution-fixtures.coax";
+#load "../../../coax-libs/agent/environment/execution-fixtures.coax";
 nct_answer :: (out:[]u8,claude:bool)->int #effects(all) {
  input:[1]ExInput;ex_test_input(input[..]);raw:[8192]u8;report:[RTR_REPORT_MAX]u8;h:[1]CtnRouter;body:[32768]u8;n:=ex_input_write(input[..],raw[..]);r:=ncf_station(EX_TEST_HASH,report[..]);now:=cxproc_wall_us()/1000;
  if n<1 || r<1 || !ctn_init(h[..],cast(string)raw[0..<n],now) || !ctn_report_add(h[..],EX_TEST_HASH,"Native fixture Mac",cast(string)report[0..<r]) || ctn_route_begin(h[..],now,body[..])<1 {return -1;}

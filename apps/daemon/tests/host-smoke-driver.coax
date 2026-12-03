@@ -4,7 +4,7 @@
 #load "../../../coax/lib/sys/fs.coax";
 #load "../../../coax/lib/sys/proc.coax";
 #load "../../../coax/lib/json/json.coax";
-#load "../../../coax/lib/agent/environment/preparation-wire.coax";
+#load "../../../coax-libs/agent/environment/preparation-wire.coax";
 #load "../../../coax/lib/sys/clock.coax";
 
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);

@@ -36,7 +36,7 @@ NIP-59.
 | File | What it does |
 | --- | --- |
 | [nostr/examples/differential.coax](../../nostr/examples/differential.coax) | The method in Coax: the relay's query against NIP-01's filter text over 500 generated cases, a seeded fault and its minimization |
-| [coax/lib/nostr/store.coax](../../coax/lib/nostr/store.coax) | `rsd_query`, the query that `nostr/relay/relay.coax` answers a REQ with |
+| [nostr/relay/store.coax](../../nostr/relay/store.coax) | `rsd_query`, the query that `nostr/relay/relay.coax` answers a REQ with |
 | [nostr/relay/filter_read.coax](../../nostr/relay/filter_read.coax), [filter.coax](../../coax/lib/nostr/filter.coax) | The REQ filter reader and `nf_match` (chapter 23) |
 | [coax/tests/nostr/relay_rust_differential.py](../../coax/tests/nostr/relay_rust_differential.py) | The Coax relay against the Rust relay, 114 observations, run by `rust_relay_differential.sh` in the sandbox `rust_relay_sandbox.sh` builds |
 | [coax/tests/nostr/relay_differential.py](../../coax/tests/nostr/relay_differential.py) | The Coax relay against relay.openagents.com's recorded answers to the project page's five REQs |

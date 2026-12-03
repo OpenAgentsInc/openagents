@@ -13,11 +13,11 @@ const legacy=await Bun.build({entrypoints:[join(root,'coax/web/unlock/gate.ts')]
 const assets=new Map([
  ['/',{path:join(import.meta.dir,'browser.html'),type:'text/html'}],
  ['/fixture.json',{path:join(root,'coax/tests/nostr/data/phrase-gate-draft-2026-10-28.json'),type:'application/json'}],
- ['/normal/phrase-gate-worker.js',{path:join(root,'coax/lib/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
- ['/observe/phrase-gate-worker.js',{path:join(root,'coax/lib/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
- ['/init-fail/phrase-gate-worker.js',{path:join(root,'coax/lib/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
+ ['/normal/phrase-gate-worker.js',{path:join(root,'coax-libs/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
+ ['/observe/phrase-gate-worker.js',{path:join(root,'coax-libs/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
+ ['/init-fail/phrase-gate-worker.js',{path:join(root,'coax-libs/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
  ['/init-fail/phrase-gate-worker.wasm',{path:resolve(observePath,'../init-fail.wasm'),type:'application/wasm'}],
- ['/missing/phrase-gate-worker.js',{path:join(root,'coax/lib/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
+ ['/missing/phrase-gate-worker.js',{path:join(root,'coax-libs/access/platform/phrase-gate-worker.js'),type:'application/javascript'}],
  ['/normal/phrase-gate-worker.wasm',{path:resolve(normalPath),type:'application/wasm'}],
  ['/observe/phrase-gate-worker.wasm',{path:resolve(observePath),type:'application/wasm'}],
 ]);

@@ -2,7 +2,7 @@
 // secret-redacting log reader, and immutable control-audit log for openagents-environment (#14174).
 // Uses coax/lib/agent/desktop/update.coax for Ed25519 manifest + SHA-256 archive verification
 // and lifecycle/drain/health-verdict rules.
-#load "../../coax/lib/agent/desktop/update.coax";
+#load "../../coax-libs/agent/desktop/update.coax";
 
 UP_DAEMON_VERSION_DEFAULT :: "0.2.0";
 UP_EXIT_RESTART :: 75;

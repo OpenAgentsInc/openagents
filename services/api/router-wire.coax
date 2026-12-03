@@ -8,8 +8,8 @@
 //   rw_finish  holds Google's answer to that request, picks what runs, and writes the decision
 //
 // The decision key never comes here, and nothing here opens a socket.
-#load "../../coax/lib/agent/router/decide.coax";
-#load "../../coax/lib/agent/engine/placement-policy.coax";
+#load "../../coax-libs/agent/router/decide.coax";
+#load "../../coax-libs/agent/engine/placement-policy.coax";
 
 RW_REQUEST :: 65536;        // a RouteRequest's JSON
 RW_GOOGLE :: 32768;         // the request for Google

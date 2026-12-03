@@ -45,7 +45,7 @@ mkdir -p "$stage/src"
 "$repo/coax/bin/coax" c "$here/seat-runner-wire.coax" --library --header "$stage/src/seat-runner-wire.h" > "$stage/src/seat-runner-wire.c"
 # Durable account turns use the owned codec; the runner carries no provider key for them.
 "$repo/coax/bin/coax" c "$repo/services/api/account-chat-turn-record.coax" --library --header "$stage/src/durable-runner-wire.h" > "$stage/src/durable-runner-wire.c"
-"$repo/coax/bin/coax" c "$repo/coax/lib/boat/sandbox-policy.coax" --library --header "$stage/src/sandbox-policy.h" > "$stage/src/sandbox-policy.c"
+"$repo/coax/bin/coax" c "$repo/coax-libs/boat/sandbox-policy.coax" --library --header "$stage/src/sandbox-policy.h" > "$stage/src/sandbox-policy.c"
 cp "$here/runner.c" "$here/sandbox-runner.c" "$here/chat-runner.c" "$here/seat-runner.c" "$here/engine-io.c" "$here/confine-native.c" "$repo/coax/platform/process-native.c" "$repo/coax/platform/process-native.h" "$stage/src/"
 # oa-seat, the hosted seats' engine (seat.coax, docs/metaverse/realm-seat.md slice 5): its C, the platform's C and the entropy policy
 mkdir -p "$stage/src/seat"

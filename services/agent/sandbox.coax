@@ -10,8 +10,8 @@
 //
 //   ./coax/bin/coax test services/agent/sandbox.coax
 #import "Basic";
-#load "../../coax/lib/boat/local.coax";
-#load "../../coax/lib/boat/sandbox-policy.coax";
+#load "../../coax-libs/boat/local.coax";
+#load "../../coax-libs/boat/sandbox-policy.coax";
 
 SB_LINE_CAP :: 65536;
 SB_ANS_CAP  :: 65536;

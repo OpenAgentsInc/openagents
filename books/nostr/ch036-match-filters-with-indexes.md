@@ -25,7 +25,7 @@ events match.
 | File | What it holds |
 | --- | --- |
 | `nostr/relay/store_index.coax` | New in this chapter: `NsiIndex`, `nsi_build`, `nsi_query`, its checks, and the generated check that compares the index with the scan |
-| `coax/lib/nostr/store.coax` | `rsd_query`, the scan: every record, `nf_match`, then `ns_store_insert` |
+| `nostr/relay/store.coax` | `rsd_query`, the scan: every record, `nf_match`, then `ns_store_insert` |
 | `nostr/relay/store_core.coax` | `ns_store_newer` (the order), `ns_store_insert` (the cut at the limit), `ns_store_visible` |
 | `nostr/relay/relay_server.coax` | `rs_limit`, `rs_cost`, `rs_req` and the limits `RS_MAX_SUBS`, `RS_MAX_FILTERS`, `RS_MAX_LIMIT`, `RS_MAX_COST` |
 | `coax/lib/nostr/filter.coax` | `nf_match`, chapter 23's matcher |

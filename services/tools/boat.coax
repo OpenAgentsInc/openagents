@@ -23,7 +23,7 @@
 
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/proc.coax";
-#load "../../coax/lib/boat/local.coax";
+#load "../../coax-libs/boat/local.coax";
 
 BxIo :: struct {
   out: [262144] u8;

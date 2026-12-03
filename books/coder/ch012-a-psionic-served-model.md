@@ -23,7 +23,7 @@ production for OpenAgents Desktop and `oa-worker`:
   quantizations, and hot-swappable LoRA adapters, `#14028`) with a 32,768-token
   Q8S/Q8_0 KV cache, FlashAttention, post-decode KV cache retention
   (`0fe366840e`), and zero API keys or outbound traffic.
-- **32K local budget tuning in `oa-worker` (`#14055`):** `coax/lib/agent/runtime/oa-worker.coax`
+- **32K local budget tuning in `oa-worker` (`#14055`):** `coax-libs/agent/runtime/oa-worker.coax`
   applies local-aware read/tool budgets (`FWW_LOCAL_TOOL_OUT_MAX = 8192`,
   `FWW_READ_LOCAL_LINES = 200`, `FWW_TURN_TOOLS_BUDGET_LOCAL = 16384`) and
   five-layer compaction so Inkling 2 Mini stays responsive inside 32K context.
@@ -42,10 +42,10 @@ inference on one and measures what owning both the harness and the server buys.
 ## The CLI adapter (legacy `--engine psionic`)
 
 The `--engine psionic` CLI verb invokes the legacy Microcoder worker
-(`coax/lib/agent/workers/legacy/mcworker.coax`, superseded by `coax/lib/agent/runtime/oa-worker.coax` for
+(`coax-libs/agent/workers/legacy/mcworker.coax`, superseded by `coax-libs/agent/runtime/oa-worker.coax` for
 OpenAgents Desktop) with `"local": true`, building a plan of one gateway
 (`mk_plan_local` in
-[microcoder_keys.coax](../../coax/lib/microcoder/keys.coax)):
+[microcoder_keys.coax](../../coax-libs/microcoder/keys.coax)):
 
 - The base URL is `PSIONIC_BASE_URL`, or `http://127.0.0.1:8080`.
 - The model is `PSIONIC_MODEL`, or `local`.
@@ -90,7 +90,7 @@ ok   status of an unknown ID exits 6
 
 ## What remains
 
-- **A Pylon as the server.** `coax/lib/gateway/pylon.coax` buys one free
+- **A Pylon as the server.** `coax-libs/gateway/pylon.coax` buys one free
   NIP-90 text job from a pinned Pylon. Its relay runtime (part b) isn't
   written, so it isn't in the plan yet.
 - **The prefix cache.** Microcoder's state changes from step to step, so the
@@ -121,7 +121,7 @@ ok   status of an unknown ID exits 6
 In addition to plain local or Pylon inference, `oa-worker` and OpenAgents
 Desktop run the live **hybrid executor** ([Psionic chapter 236](../../books/psionic/ch236-a-frozen-exact-core-with-a-learned-interface.md),
 [`psionic/lib/executor-desktop.coax`](../../psionic/lib/executor-desktop.coax),
-`coax/lib/agent/desktop/executor-store.coax` (retired in #14260)):
+`coax-libs/agent/desktop/executor-store.coax` (retired in #14260)):
 the real 16.38 GB `Inkling-2-Mini` GGUF on Apple Silicon Metal 4 paired with a
 hot-swappable rank-8 LoRA routing adapter that invokes frozen compiled weight
 cores while reusing the KV cache (`11/48 → 48/48` on held-out tasks, `0` silent
@@ -130,7 +130,7 @@ hallucinations; [W3.1 verification record](../../docs/verification/executor-w31-
 
 ## Sources
 
-- `coax/lib/agent/runtime/oa-worker.coax`, `coax/lib/agent/workers/legacy/inky.coax`, `psionic/lib/executor-desktop.coax`.
-- `coax/lib/microcoder/keys.coax` (`mk_plan_local`), `coax/lib/agent/workers/legacy/mcworker.coax` (legacy CLI adapter),
+- `coax-libs/agent/runtime/oa-worker.coax`, `coax-libs/agent/workers/legacy/inky.coax`, `psionic/lib/executor-desktop.coax`.
+- `coax-libs/microcoder/keys.coax` (`mk_plan_local`), `coax-libs/agent/workers/legacy/mcworker.coax` (legacy CLI adapter),
   `coder/tui/tests/local_model.py`.
-- `coax/lib/gateway/psionic.coax`, `coax/lib/gateway/pylon.coax`.
+- `coax/lib/gateway/psionic.coax`, `coax-libs/gateway/pylon.coax`.

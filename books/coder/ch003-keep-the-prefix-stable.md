@@ -13,21 +13,21 @@ bytes as turn `N`. Moving a timestamp, re-sorting MCP tools, or re-reading
 tokens and turns a 200 ms cached prefill into a multi-second cold prefill.
 
 OpenAgents enforces prefix stability in three `#authority` modules compiled into
-[`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax):
+[`coax-libs/agent/runtime/oa-worker.coax`](../../coax-libs/agent/runtime/oa-worker.coax):
 
-- **`coax/lib/agent/core/prompt_context.coax`:** freezes `git status`, user
+- **`coax-libs/agent/core/prompt_context.coax`:** freezes `git status`, user
   instructions, and the session date into `FlawedContextCache` on turn 1;
   `flawed_ctx_check_date_rollover` detects midnight rollovers without mutating
   the cached prefix mid-session, and `oa_build_prompt_profile` emits compact,
   capability-gated prompt profiles (`OA_CAP_CODER`, `OA_CAP_WALLET`, etc.) so
   unused packs never bloat the prefix.
-- **`coax/lib/agent/core/prompt_cache.coax`:** splits system prompt blocks across
+- **`coax-libs/agent/core/prompt_cache.coax`:** splits system prompt blocks across
   the `FLAWED_SBLK_BOUNDARY` sentinel into `FLAWED_STRAT_GLOBAL`,
   `FLAWED_STRAT_TOOL_BASED`, or `FLAWED_STRAT_ORG_FALLBACK`, then runs two-phase
   12-dimension cache-break forensics (`flawed_cbd_record` + `flawed_cbd_check`)
   to distinguish client mutations (`FLAWED_BREAK_CLIENT`) from 5-minute/1-hour
   TTL expiry or server eviction.
-- **`coax/lib/agent/engine/cache-policy.coax`:** models the 5-minute cloud
+- **`coax-libs/agent/engine/cache-policy.coax`:** models the 5-minute cloud
   prompt-cache TTL (`CP_CACHE_TTL_DEFAULT_MS = 300000`) and signals
   `CP_CACHE_EXPIRED_COMPACT` when an idle gap expires the cache on a large
   context (`>= 16,000` tokens), enabling honest idle compaction without extra
@@ -59,7 +59,7 @@ main :: () {
   st: [1] FlawedSessionState;
   _ = flawed_state_init(st[..], "/repo", "claude-opus-4-7");
   ctx: [1] FlawedContextCache;
-  _ = flawed_ctx_snapshot_git(ctx[..], "M coax/lib/agent/core/prompt_cache.coax", true, false, true);
+  _ = flawed_ctx_snapshot_git(ctx[..], "M coax-libs/agent/core/prompt_cache.coax", true, false, true);
   _ = flawed_ctx_snapshot_user(ctx[..], st[..], "# OpenAgents Rules", "2026-11-26", false);
 
   // Midnight date rollover leaves cached prefix intact until explicit boundary clear
@@ -103,7 +103,7 @@ main :: () {
   print("forensics turn 1: diff_mask=% break=%\n", m1, break_name(c1.reason));
   print("forensics turn 2: diff_mask=% break=%\n", m2, break_name(c2.reason));
 
-  // Cloud prompt-cache 5-minute TTL + idle compaction eligibility (coax/lib/agent/engine/cache-policy.coax)
+  // Cloud prompt-cache 5-minute TTL + idle compaction eligibility (coax-libs/agent/engine/cache-policy.coax)
   t_warm := cp_cache_status(1000, 200000, 0, 12000, 24000, true);
   t_exp := cp_cache_status(1000, 301000, 0, 12000, 8000, true);
   t_cmp := cp_cache_status(1000, 301000, 0, 12000, 24000, true);
@@ -137,7 +137,7 @@ The checked fixture is [prompt-cache.out](examples/prompt-cache.out).
 ## Done means
 
 - [x] Context freezing, wire prefix splitting, cache-break forensics, and cloud
-  TTL expiry pass `#authority` checks and are adopted by `coax/lib/agent/runtime/oa-worker.coax`.
+  TTL expiry pass `#authority` checks and are adopted by `coax-libs/agent/runtime/oa-worker.coax`.
 - [x] `books/coder/examples/prompt-cache.coax` matches `books/coder/examples/prompt-cache.out`
   in debug and release.
 - [ ] Server-side prefix-cache hit rate and prefill savings are benchmarked

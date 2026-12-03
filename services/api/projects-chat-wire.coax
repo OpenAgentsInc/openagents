@@ -1,4 +1,4 @@
-#load "../../coax/lib/project/api-wire.coax";
+#load "../../coax-libs/project/api-wire.coax";
 PR_CHAT_SCHEMA :: "openagents.projects.chat.v1alpha1";
 #test "Project chat writes are closed, bounded and fence both revisions" {
  b:[131072]u8;r:[1]PrRequest;n:=pr_chat_write("one",2,"Hi café",-1,b[..]);

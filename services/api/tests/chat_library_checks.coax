@@ -1,8 +1,8 @@
 // Disposable accounts against the real API and PostgreSQL; no owner's metadata.
 #run_steps 250000000;
 #load "auth_harness.coax";
-#load "../../../coax/lib/agent/chat-library-sync.coax";
-#load "../../../coax/lib/agent/workspace/wire.coax";
+#load "../../../coax-libs/agent/chat-library-sync.coax";
+#load "../../../coax-libs/agent/workspace/wire.coax";
 cl_checks :: (t:[]Ap,dir:string) {
  c:[1]Sb;body:[1]Sb;code:[6]u8;link:[64]u8;pb:[128]u8;
  ap_check(t,"chat metadata rejects anonymous access",ac_call(t,"GET","/api/chat/library/v1","","","","")==401,"");

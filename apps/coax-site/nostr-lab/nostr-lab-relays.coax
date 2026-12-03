@@ -15,7 +15,7 @@
 //   coax/bin/coax test metaverse/web/nostr-lab-relays.coax --only "nostr lab"
 #run_steps 250000000;   // secp256k1's signing tables, built at compile time (event_sign.coax)
 // The relay's own files (nostr/relay/, with store.coax beside the library): kept together.
-#load "../../../coax/lib/nostr/store.coax";
+#load "../../../nostr/relay/store.coax";
 #load "../../../nostr/relay/store_delete.coax";
 #load "../../../nostr/relay/relay_route.coax";
 #load "../../../nostr/relay/message_server.coax";

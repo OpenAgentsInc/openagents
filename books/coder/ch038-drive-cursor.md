@@ -26,7 +26,7 @@ Codex, Microcoder, Psionic). Cursor is chosen with `--engine cursor`,
 
 ## The client
 
-[coax/lib/agent/cursor/](../../coax/lib/agent/cursor/) is a pull-based
+[coax-libs/agent/cursor/](../../coax-libs/agent/cursor/) is a pull-based
 client in caller storage. The caller finds the CLI, starts `agent acp`,
 then calls `cu_initialize`, `cu_authenticate` and `cu_session_new` (or
 `cu_session_load` for a fork of a Cursor session), and polls with
@@ -93,15 +93,15 @@ ask, an ask is declined.
 ## Checks
 
 ```sh
-coax test coax/lib/agent/cursor/tests.coax --library   # requests, replay, approvals, kinds
-coax/lib/agent/cursor/smoke.sh                         # one live session, a declined command
+coax test coax-libs/agent/cursor/tests.coax --library   # requests, replay, approvals, kinds
+coax-libs/agent/cursor/smoke.sh                         # one live session, a declined command
 python3 coder/tui/smoke.py --live cursor               # two turns in the terminal UI
 ```
 
 The library checks replay a scrubbed ACP exchange. They are the documented
 protocol, not a byte capture of a live CLI. The pinned build is
 `CU_UPSTREAM_CURSOR_VERSION` in
-[cursor.coax](../../coax/lib/agent/cursor/cursor.coax).
+[cursor.coax](../../coax-libs/agent/cursor/cursor.coax).
 
 ## Dependencies
 
@@ -116,12 +116,12 @@ protocol, not a byte capture of a live CLI. The pinned build is
 - [ ] A live smoke passes against CLI build `2026.10.14-941492e` on a
   logged-in account.
 - [x] Approvals are answered by chapter 5's policy. The decision is
-  `cd_policy_decide` in [ceiling.coax](../../coax/lib/agent/engine/ceiling.coax); the client
+  `cd_policy_decide` in [ceiling.coax](../../coax-libs/agent/engine/ceiling.coax); the client
   only maps kinds and offered options.
 
 ## Sources
 
-- `coax/lib/agent/cursor/` and its [PARITY.md](../../coax/lib/agent/cursor/PARITY.md).
+- `coax-libs/agent/cursor/` and its [PARITY.md](../../coax-libs/agent/cursor/PARITY.md).
 - `coder/tui/cursor.coax`, `coder/tui/diff.coax`.
 - Cursor's ACP documentation, read 2026-11-03:
   [agent acp](https://cursor.com/docs/cli/acp),

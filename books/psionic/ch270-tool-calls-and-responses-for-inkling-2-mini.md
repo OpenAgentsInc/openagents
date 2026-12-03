@@ -4,7 +4,7 @@ Inkling 2 Mini's core strength is agentic coding, search, and tool use. A raw
 token stream is not enough for an agent harness: the server must separate
 native reasoning/thinking segments from final assistant text, parse structured
 tool calls reliably, constrain strict JSON-schema outputs so `openagents/core`
-(`oa-worker.coax`), Inky (`coax/lib/inky/`), and structured callers never
+(`oa-worker.coax`), Inky (`coax-libs/inky/`), and structured callers never
 receive markdown fences, raw tool-call JSON leaks, or prose wrappers, and
 stream typed Open Responses events over `/v1/responses` on both Metal 4 and
 CUDA.
@@ -65,8 +65,8 @@ InklingParseResult :: struct {
 
 ## Strict JSON schema & agent-loop compatibility
 
-Agent callers (`coax/lib/agent/core/` via `coder/tui/oa-worker.coax`, Inky via
-[`coax/lib/inky/loop.coax`](../../coax/lib/inky/loop.coax), and gateway
+Agent callers (`coax-libs/agent/core/` via `coder/tui/oa-worker.coax`, Inky via
+[`coax-libs/inky/loop.coax`](../../coax-libs/inky/loop.coax), and gateway
 clients via `coax/lib/gateway/psionic.coax` `gw_psionic_strict`; Microcoder is
 now deprecated `#13983`) request strict structured JSON through either:
 
@@ -103,7 +103,7 @@ In [`psionic/platform/inkling-serve.c`](../../psionic/platform/inkling-serve.c),
 `function_call` and `function_call_output` (`call_id`, `name`, `arguments`,
 `output`) alongside `reasoning.effort` and `tools[]`, stream live thinking
 tokens without Nagle or poll stalls (`d388bfb3f4`,
-[`coax/lib/inky/run-poll-host.coax`](../../coax/lib/inky/run-poll-host.coax)),
+[`coax-libs/inky/run-poll-host.coax`](../../coax-libs/inky/run-poll-host.coax)),
 retain post-decode KV cache and native tool-error propagation across turns
 (`0fe366840e`), suppress raw tool-call JSON leaks under `tool_choice=none`
 (`e7c3a80ae8`), maintain a multi-slot SWA-backed prefix cache with opt-in

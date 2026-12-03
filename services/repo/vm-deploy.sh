@@ -187,7 +187,7 @@ create() {
 # The release's name: the commit, "+" when the checkout had changes, and the time.
 release_name() {
   local c; c="$(git rev-parse --short=10 HEAD)"
-  [[ -z "$(git status --porcelain -- services/repo coax/lib/repo 2>/dev/null)" ]] || c="$c+"
+  [[ -z "$(git status --porcelain -- services/repo coax-libs/repo 2>/dev/null)" ]] || c="$c+"
   echo "$c-$(date -u +%Y%m%d%H%M%S)"
 }
 build() {   # the binary, on a build host (Debian 12 x86-64, as the VM is); prints its path

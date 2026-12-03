@@ -3,10 +3,10 @@
 // tool.sh: tls
 #load "cli_harness.coax";
 #load "auth_harness.coax";
-#load "../../../coax/lib/agent/environment/task-wire.coax";
+#load "../../../coax-libs/agent/environment/task-wire.coax";
 #load "../../../coax/lib/sys/clock.coax";
-#load "../../../coax/lib/agent/environment/transcript-client.coax";
-#load "../../../coax/lib/agent/environment/offer-wire.coax";
+#load "../../../coax-libs/agent/environment/transcript-client.coax";
+#load "../../../coax-libs/agent/environment/offer-wire.coax";
 TAPI_HOST :: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 TAPI_ID :: "0123456789abcdef0123456789abcdef";
 TAPI_PATH :: "/api/chat/task/v1alpha1?host=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";

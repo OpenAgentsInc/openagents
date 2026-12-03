@@ -9,7 +9,7 @@
 // stranger), NIP-AE's own test keys: TEST ONLY. The frames were signed in
 // Python (coax/tests/nostr/private_state_vectors.coax).
 #load "../../coax/lib/nostr/nipae.coax";
-#load "../../coax/lib/nostr/nipao.coax";
+#load "../../nostr/relay/nipao.coax";
 #import "Basic";
 
 AE_WORDS :: [15]string.["ok","input","event id","signature","kind","author","tags","decrypt","json","slug","address","shape","limit","stale","conflict"];

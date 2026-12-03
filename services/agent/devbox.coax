@@ -5,7 +5,7 @@
 // (BOAT_API_KEY, with BOAT_HOSTED=1); it holds no Claude credential, because the box has its own.
 //
 // A turn:
-//   1. the box comes up: resumed under the dev box policy when it is stopped (coax/lib/boat/
+//   1. the box comes up: resumed under the dev box policy when it is stopped (coax-libs/boat/
 //      policy.coax: 2 boxes at once, auto-stop 15 minutes to 24 hours, $5.00 a UTC day), else
 //      refused with the policy's words;
 //   2. the page gets the box's cost line as a tool event ("boat": today's spend, the cap, the
@@ -14,7 +14,7 @@
 //      engine runs there as a detached command: Coder's `run --json --engine claude` in the box's
 //      checkout, so a turn can run longer than any request;
 //   4. its output is followed through boat's attach stream (reconnecting from the stored offsets),
-//      read as Coder's session log (openagents.session.v1, coax/lib/agent/session/log.coax), and
+//      read as Coder's session log (openagents.session.v1, coax-libs/agent/session/log.coax), and
 //      passed on as the chat's events: a working line, a tool use per tool call, the reply;
 //   5. STOP kills the command on the box; the box stays up until its auto-stop.
 // A message that is only "/stop" stops the box itself (its disk stays); the next message starts it.
@@ -22,7 +22,7 @@
 //   coax/bin/coax test services/agent/devbox.coax
 
 #import "Basic";
-#load "../../coax/lib/boat/local.coax";
+#load "../../coax-libs/boat/local.coax";
 #load "engine-line.coax";
 
 TURN_LINE :: 1048576;
@@ -50,7 +50,7 @@ db_prompt_path :: (out: [] u8, turn: int) -> string {
 db_command :: (out: [] u8, turn: int, model: string) -> string {
   if turn <= 0 || !db_plain(model) { return ""; }
   pb: [256] u8; p := db_prompt_path(pb[..], turn);
-  n := json_raw(out, 0, "coax/web/tool.sh coax/lib/agent/runtime/oa-worker.coax --json --engine claude");
+  n := json_raw(out, 0, "coax/web/tool.sh coax-libs/agent/runtime/oa-worker.coax --json --engine claude");
   if model.count > 0 { n = json_raw(out, n, " --model "); n = json_raw(out, n, model); }
   n = json_raw(out, n, " \"$(cat "); n = json_raw(out, n, p); n = json_raw(out, n, ")\"; s=$?; rm -f "); n = json_raw(out, n, p); n = json_raw(out, n, "; exit $s");
   return ifx n < 0 then "" else cast(string) out[0..<n];

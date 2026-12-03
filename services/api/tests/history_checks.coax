@@ -3,7 +3,7 @@
 #load "auth_harness.coax";
 #load "../account-chat-wire.coax";
 #load "../chat-history-wire.coax";
-#load "../../../coax/lib/agent/accounts/wire.coax";
+#load "../../../coax-libs/agent/accounts/wire.coax";
 #load "../../../metaverse/engine/editor/world-edit.coax";
 
 chh_world_checks :: (t:[]Ap,account:string,auth:string,player:string) {

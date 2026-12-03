@@ -1,7 +1,7 @@
 // Real repository controls on the enrolled computer. The immutable enrollment
 // selects the root; this additive profile selects only its registered worktrees.
-#load "../../coax/lib/agent/workspace/native.coax";
-#load "../../coax/lib/agent/workspace/policy.coax";
+#load "../../coax-libs/agent/workspace/native.coax";
+#load "../../coax-libs/agent/workspace/policy.coax";
 ws_receipt :: (grant:string,command:string,suffix:string,out:[]u8)->string {b:[256]u8;n:=hs_cat(b[..],0,"workspace-");n=hs_cat(b[..],n,grant);n=hs_cat(b[..],n,"-");n=hs_cat(b[..],n,command);n=hs_cat(b[..],n,suffix);return es_path(cast(string)b[0..<n],out);}
 ws_managed_root :: (out:[]u8)->string {b:[1024]u8;home:=hs_home(b[..]);n:=hs_cat(out,0,home);n=hs_cat(out,n,"/.openagents/worktrees");return cast(string)out[0..<n];}
 ws_owned :: (path:string)->bool {b:[1400]u8;root:=ws_managed_root(b[..]);if path.count!=root.count+33 || path[0..<root.count]!=root || path[root.count]!='/' {return false;}return ea_id(path[root.count+1..<path.count],32);}

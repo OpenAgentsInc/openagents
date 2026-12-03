@@ -13,7 +13,7 @@
 //   coax/bin/coax test services/agent/chat-micro.coax
 
 #import "Basic";
-#load "../../coax/lib/microcoder/repo-tools.coax";
+#load "../../coax-libs/microcoder/repo-tools.coax";
 #load "../../coax/lib/gateway/rates.coax";
 #load "../../coax/lib/gateway/card.coax";
 #load "engine-line.coax";

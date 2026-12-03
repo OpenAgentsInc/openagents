@@ -1,6 +1,6 @@
 // Native transcript pages and verified exports use the shared client reducer,
 // session reader and account transport. No log field executes anything.
-#load "../../coax/lib/agent/environment/transcript-client.coax";
+#load "../../coax-libs/agent/environment/transcript-client.coax";
 ttcli_reader :: (a:[]Args,profile:string,host:string,task:string,out:[]u8)->string {
  explicit:=args_value(a,"--reader-id","");if explicit!="" {return explicit;}
  // One default CLI viewer per local host/profile/API/task. Polling reuses its

@@ -3,7 +3,7 @@
 // coax/bin/coax test coax/lib/gateway/tool-wire.coax --library
 #load "tool-types.coax";
 #load "../json/shape.coax";
-#load "../../../psionic/lib/responses/json.coax";
+#load "../json/tree.coax";
 #authority;
 
 #test "gateway tools: records preserve exact arguments result flag and owned decoded bytes" {

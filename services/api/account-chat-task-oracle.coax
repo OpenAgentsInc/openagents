@@ -1,6 +1,6 @@
 // Native primary-protobuf oracle; no provider, relay, account or credential.
 #load "account-chat-task-route.coax";
-#load "../../coax/lib/agent/environment/execution-fixtures.coax";
+#load "../../coax-libs/agent/environment/execution-fixtures.coax";
 #load "../../coax/lib/proto/importer.coax";
 #load "../../coax/lib/proto/golden-keys.coax";
 #load "../../coax/lib/sys/tool.coax";

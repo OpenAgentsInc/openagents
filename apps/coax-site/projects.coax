@@ -25,7 +25,7 @@
 #load "../../metaverse/web/textkeys.coax";
 #load "../../metaverse/web/projects/list.coax";
 #load "../../coax/web/analytics.coax";
-#load "../../coax/lib/project/draft.coax";
+#load "../../coax-libs/project/draft.coax";
 
 MAX_VERTICES :: 60000;
 MAX_SHOWN :: 256;

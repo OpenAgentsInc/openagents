@@ -3,7 +3,7 @@
 // explicit. This never grants a host, account, filesystem or tool permission.
 // coax/bin/coax test coax/lib/gateway/tool-arguments.coax --library
 #load "tool-wire.coax";
-#load "../../../psionic/lib/responses/schema.coax";
+#load "../json/schema.coax";
 #authority;
 GW_OFFER_TOOLS :: 32;
 

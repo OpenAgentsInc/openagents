@@ -47,10 +47,10 @@ metrics are not built yet; see [What is not built](#what-is-not-built).
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_open(text, secret, agent_x, owner_x, as_owner, w, a)` | NIP-AE's five validity rules, in order, for the agent or the owner |
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_head(records, d)`, `ae_accept(held, next)` | Head selection, and the same rule as a rollback refusal |
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_write_at(now, head)` | The next `created_at`, or a conflict |
-| [nipao.coax](../../coax/lib/nostr/nipao.coax) | `ao_admit(text, pairs, now, scratch)` | The relay's check of one observer frame |
-| [nipao.coax](../../coax/lib/nostr/nipao.coax) | `ps_route(text, pairs, now, scratch, snapshot)` | The relay's entry for private agent state: memory only, refused, or stored |
-| [nipao.coax](../../coax/lib/nostr/nipao.coax) | `ps_log(route, out)` | The audit line, which never names a frame |
-| [nipao.coax](../../coax/lib/nostr/nipao.coax) | `ao_open(text, secret, me_x, agent_x, w, a)` | The client's check and decryption of a frame |
+| [nipao.coax](../../nostr/relay/nipao.coax) | `ao_admit(text, pairs, now, scratch)` | The relay's check of one observer frame |
+| [nipao.coax](../../nostr/relay/nipao.coax) | `ps_route(text, pairs, now, scratch, snapshot)` | The relay's entry for private agent state: memory only, refused, or stored |
+| [nipao.coax](../../nostr/relay/nipao.coax) | `ps_log(route, out)` | The audit line, which never names a frame |
+| [nipao.coax](../../nostr/relay/nipao.coax) | `ao_open(text, secret, me_x, agent_x, w, a)` | The client's check and decryption of a frame |
 
 Both files are new with this chapter, and both are `#authority` files:
 `nipae.coax` decides who reads and writes an agent's memory and which
@@ -472,7 +472,7 @@ sender and the recipient. A frame has exactly one `p`, one `agent` and one
   by the owner, `p` is the agent, `agent` is the agent. The only control
   type is `cancel_turn`.
 
-<!-- source: coax/lib/nostr/nipao.coax codes -->
+<!-- source: nostr/relay/nipao.coax codes -->
 ```jai
 AO_FANOUT :: cast(u32)0;    // relay: fan out in memory; client: a frame it reads
 AO_DROP :: cast(u32)1;      // an unknown frame value: OK to the publisher, delivered to nobody
@@ -498,7 +498,7 @@ PS_STORED :: 0; PS_MEMORY :: 1; PS_DROPPED :: 2; PS_REFUSED :: 3; PS_EPHEMERAL :
 AO_REGION :: 131072;
 ```
 
-<!-- source: coax/lib/nostr/nipao.coax record -->
+<!-- source: nostr/relay/nipao.coax record -->
 ```jai
 // One ownership record, as 64-hex keys.
 AoPair :: struct {agent:string; owner:string;}
@@ -516,7 +516,7 @@ authorization: the relay must find the agent-owner pair in its own
 ownership records. NIP-AO recommends a window of ±5 minutes around the
 relay's clock:
 
-<!-- source: coax/lib/nostr/nipao.coax tags -->
+<!-- source: nostr/relay/nipao.coax tags -->
 ```jai
 // Exactly one p and one agent (64 hex each, written as plain hex, copied
 // out) and one frame. Returns the frame (AO_TELEMETRY, AO_CONTROL or
@@ -544,7 +544,7 @@ ao_tags :: (tags:string,p:[]u8,agent:[]u8)->int #effects(all) {
 }
 ```
 
-<!-- source: coax/lib/nostr/nipao.coax admit -->
+<!-- source: nostr/relay/nipao.coax admit -->
 ```jai
 ao_owns :: (pairs:[]AoPair,agent:string,owner:string)->bool #effects(all) {
   for q:pairs {if q.agent==agent && q.owner==owner {return true;}}
@@ -598,7 +598,7 @@ An engram is stored as it was signed: its content is ciphertext.
 The audit line names a stored event's kind, id and size, and a refusal's
 code. It writes nothing for a frame, whatever happened to it:
 
-<!-- source: coax/lib/nostr/nipao.coax route -->
+<!-- source: nostr/relay/nipao.coax route -->
 ```jai
 // The relay's entry for one EVENT. snapshot receives a stored event's
 // frame; a 24200 never touches it.
@@ -646,7 +646,7 @@ decrypts, `ao_open` checks that the frame is addressed to this client
 (`p`) and comes from the agent it trusts (`agent`). It ignores unknown
 telemetry kinds and control types, as NIP-AO requires:
 
-<!-- source: coax/lib/nostr/nipao.coax open -->
+<!-- source: nostr/relay/nipao.coax open -->
 ```jai
 ao_done :: (r:AoOpened,error:u32,w:[]AoWork)->AoOpened #effects(all) {
   for i:0..<AO_REGION {w[0].scratch[i]=0;w[0].body[i]=0;w[0].cipher[i]=0;w[0].cipher[AO_REGION+i]=0;}
@@ -1033,8 +1033,8 @@ line never names a frame, and every client refusal and payload field.
 ```shell
 coax/bin/coax test coax/lib/nostr/nipae.coax --library --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nipae.coax --root-only --library --run-steps 250000000
-coax/bin/coax test coax/lib/nostr/nipao.coax --library --run-steps 250000000
-coax/bin/coax mutate coax/lib/nostr/nipao.coax --root-only --library --run-steps 250000000
+coax/bin/coax test nostr/relay/nipao.coax --library --run-steps 250000000
+coax/bin/coax mutate nostr/relay/nipao.coax --root-only --library --run-steps 250000000
 ```
 
 On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 429 for `nipae.coax`, 353 for `nipao.coax`), and root-only `coax mutate`, run in four shards each, killed every mutant: 389 of 389 in `nipae.coax` and 318 of 318 in `nipao.coax`. None survived and none is marked equivalent. Earlier runs left survivors where a decision could not be observed: an overflow branch whose result equals an empty value's (tag values are now compared as JSON strings, not unescaped into a fixed buffer), initial values that every path overwrites, a type code no test could tell from another, a JSON policy whose larger limit only a body over 65,536 bytes shows, key-length checks that the conversation key repeats, and an author loop whose first byte was never the only difference. The code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `coax/tests/nostr/nipae_fixtures.coax` and `nipao_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The compiler was the cached release build `~/.cache/coax-release/bcefdc7f…`, not rebuilt in the worktree. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.

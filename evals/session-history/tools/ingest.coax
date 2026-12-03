@@ -9,7 +9,7 @@
 //   coax/web/tool.sh evals/session-history/tools/ingest.coax [--source all|claude|codex|openagents|antigravity|opencode] [--limit N] [--out DIR] [--home DIR] [--dry-run]
 //   coax/bin/coax test evals/session-history/tools/ingest.coax
 #import "Basic";
-#load "../../../coax/lib/agent/observe/atif-convert.coax";
+#load "../../../coax-libs/agent/observe/atif-convert.coax";
 
 // ---- Main CLI entrypoint
 

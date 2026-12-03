@@ -1,14 +1,14 @@
 // API effects call the one typed codec and bounded process library. Broker
 // credentials are installed server files and never part of an app response.
-#load "../../coax/lib/agent/environment/wire.coax";
-#load "../../coax/lib/agent/environment/enroll-wire.coax";
-#load "../../coax/lib/agent/accounts/wire.coax";
-#load "../../coax/lib/agent/workspace/wire.coax";
+#load "../../coax-libs/agent/environment/wire.coax";
+#load "../../coax-libs/agent/environment/enroll-wire.coax";
+#load "../../coax-libs/agent/accounts/wire.coax";
+#load "../../coax-libs/agent/workspace/wire.coax";
 #load "../../coax/lib/sys/proc.coax";
 #load "../../coax/lib/sys/fs.coax";
 #load "task-access-policy.coax";
 #load "account-chat-task-route.coax";
-#load "../../coax/lib/agent/environment/transcript-recovery-policy.coax";
+#load "../../coax-libs/agent/environment/transcript-recovery-policy.coax";
 
 ea_enroll_admit_c :: (kind: int, verified: bool, account: string, limited: bool, frozen: bool) -> bool #export_c #effects(all) { return ea_enroll_admit(kind, verified, account, limited, frozen); }
 ea_enroll_online_c :: (last_seen_ms: int, now_ms: int) -> bool #export_c #effects(all) { return ea_enroll_online(last_seen_ms, now_ms); }

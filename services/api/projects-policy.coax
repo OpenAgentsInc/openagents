@@ -1,5 +1,5 @@
 // Private Projects: identity, mutation and context admission. SQL stores facts only.
-#load "../../coax/lib/project/context-budget.coax";
+#load "../../coax-libs/project/context-budget.coax";
 #authority;
 #test "private projects belong to an exact verified person account" {
  #assert prp_access(2,true,"a","a") && !prp_access(2,false,"a","a") && !prp_access(2,true,"a","b") && !prp_access(2,true,"","");

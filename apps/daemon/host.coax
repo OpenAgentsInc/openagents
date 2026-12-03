@@ -42,8 +42,8 @@
 #load "host_grants.coax";
 #load "../../apps/cli/relay.coax";
 #load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/agent/session/log.coax";   // the session log's reader
-#load "../../coax/lib/agent/cli/json-output.coax";   // what --json prints (cj_*)
+#load "../../coax-libs/agent/session/log.coax";   // the session log's reader
+#load "../../coax-libs/agent/cli/json-output.coax";   // what --json prints (cj_*)
 #load "host-environment.coax";
 #load "host-workspace.coax";
 #load "host-workspace-selftest.coax";
@@ -56,9 +56,9 @@
 #load "host-daemon.coax";
 #load "host-runs.coax";
 #load "host-desktop.coax";
-#load "../../coax/lib/agent/environment/phone-agent-policy.coax";
-#load "../../coax/lib/agent/desktop/paths.coax";        // dc_join, dc_cat: ph_worker_path
-#load "../../coax/lib/agent/desktop/os-windows.coax";   // dc_list_has: ph_worker_path
+#load "../../coax-libs/agent/environment/phone-agent-policy.coax";
+#load "../../coax-libs/agent/desktop/paths.coax";        // dc_join, dc_cat: ph_worker_path
+#load "../../coax-libs/agent/desktop/os-windows.coax";   // dc_list_has: ph_worker_path
 #load "host-phone.coax";
 #load "host-agy.coax";
 #load "host-tailnet.coax";

@@ -210,7 +210,7 @@ initial query: it keeps the events `nf_match` accepts, inserts each in
 <!-- source: nostr/examples/filters.coax example -->
 ```jai
 #load "../../nostr/relay/filter_read.coax";
-#load "../../nostr/relay/store_policy.coax";
+#load "../../coax/lib/nostr/store_policy.coax";
 #import "Basic";
 
 READ :: [6] string.["ok", "json", "field", "type", "space", "invalid"];

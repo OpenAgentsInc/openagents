@@ -3,7 +3,7 @@
 // and uses #authority coax/lib/agent/environment/remote-reliability.coax (rr_exec_plan_read,
 // rr_exec_id_valid, rr_exec_can_kill) so long builds & GPU jobs survive client/network
 // disconnects and replay exact missing byte ranges from any cursor with zero dropped output.
-#load "../../coax/lib/agent/environment/remote-reliability.coax";
+#load "../../coax-libs/agent/environment/remote-reliability.coax";
 
 EX_BUF_MAX :: 262144;
 EX_CMD_MAX :: 16384;

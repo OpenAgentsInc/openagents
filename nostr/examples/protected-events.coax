@@ -2,7 +2,7 @@
 #load "../../nostr/relay/relay_server.coax";
 #load "../../coax/lib/nostr/nip42-event.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip70.coax";
+#load "../../nostr/relay/nip70.coax";
 #import "Basic";
 
 // The relay's clock and the client's (2026-10-28T19:13:41Z), as in

@@ -25,7 +25,7 @@
 // gw_plan_decide is the rule, pure, for tests; GwPlan runs it over GwCall.
 
 #load "rates.coax";
-#load "../agent/journal-file.coax";
+#load "../../../coax-libs/agent/journal-file.coax";
 
 GW_PLAN_MAX :: 3;
 GW_LOG_MAX :: 12;                // attempts and their retries logged for one request

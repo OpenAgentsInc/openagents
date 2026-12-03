@@ -5,7 +5,7 @@
 // chat.coax and chat-micro.coax load this, after engine-line.coax.
 #load "../../coax/lib/claude/claude.coax";   // ClOut and the JSON fields: loaded here too, so this part checks alone
 #load "engine-line.coax";
-#load "../../coax/lib/repo/wire.coax";
+#load "../../coax-libs/repo/wire.coax";
 
 // The next reply to call id, read into line: its status and raw body, or why there is none.
 ElReply :: struct { ok: bool; stopped: bool; late: bool; status: int; body: string; }

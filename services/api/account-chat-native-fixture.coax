@@ -1,11 +1,11 @@
 // Stateful process oracle for API handoff. Uses production preparation/task
 // stores; the controlled SDK below is a fixture, never a provider inference.
-#load "../../coax/lib/agent/environment/preparation-store.coax";
-#load "../../coax/lib/agent/environment/task-store.coax";
-#load "../../coax/lib/agent/environment/offer-wire.coax";
-#load "../../coax/lib/agent/environment/transcript-store.coax";
-#load "../../coax/lib/agent/router/wire.coax";
-#load "../../coax/lib/agent/accounts/wire.coax";
+#load "../../coax-libs/agent/environment/preparation-store.coax";
+#load "../../coax-libs/agent/environment/task-store.coax";
+#load "../../coax-libs/agent/environment/offer-wire.coax";
+#load "../../coax-libs/agent/environment/transcript-store.coax";
+#load "../../coax-libs/agent/router/wire.coax";
+#load "../../coax-libs/agent/accounts/wire.coax";
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/clock.coax";
 NCF_ACCOUNT :: "0123456789abcdef0123456789abcdef";

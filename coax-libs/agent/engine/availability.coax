@@ -1,0 +1,131 @@
+// Which engines automatic routing may pick (route.coax), for any owner: the
+// allowlist (CODER_ROUTE_ENGINES), which agent CLIs are installed, and each
+// engine's provider cooldown. A provider failure is a local, typed
+// observation: no prompt, credential or error prose is kept, only when it
+// happened and when it resets, in ~/.openagents/coder/availability-ENGINE.jsonl
+// ($CODER_HOME in place of $HOME when set). The rules are
+// availability-policy.coax (#authority). Moved from coder/tui/availability.coax;
+// the Coder session that failed keeps its own observability line.
+#load "availability-policy.coax";
+#load "../../../coax/lib/sys/fs.coax";
+
+#load "../../../coax/lib/sys/clock.coax";
+
+// The engines availability knows, in the policy's bit order: System One's four
+// (AGR_ENGINES), then Antigravity, which routing runs only when allowed and
+// nothing before it is eligible (availability-policy.coax).
+CA_ENGINES :: [5] string.["claude", "codex", "micro", "psionic", "antigravity"];
+CA_ENGINE_NUMBERS :: [5] int.[1, 2, 3, 4, 6];     // Coder's ENGINE_* (the turn runner's TR_*) for each
+
+// The engine number (ENGINE_*, TR_*) for a pick (ca_pick, agr_pick); -1 for none.
+ca_engine :: (pick: int) -> int {
+  numbers := CA_ENGINE_NUMBERS;
+  return ifx pick < 0 || pick >= numbers.count then -1 else numbers[pick];
+}
+
+#test "a pick is Coder's engine number" {
+  #assert ca_engine(-1) == -1 && ca_engine(0) == 1 && ca_engine(1) == 2 && ca_engine(2) == 3 && ca_engine(3) == 4;
+  #assert ca_engine(4) == 6 && ca_engine(5) == -1;
+}
+
+// agy via $CODER_AGY_BIN, PATH, managed ~/.openagents/runtimes/agy/active.json, or ~/.local/bin/agy.
+ca_agy_installed :: () -> bool {
+  eb: [1024] u8; env_bin := cl_getenv("CODER_AGY_BIN", eb[..]);
+  if env_bin.count > 0 && fs_exists(env_bin) { return true; }
+  if agr_on_path("agy") { return true; }
+  hb: [1024] u8; home := cl_getenv("HOME", hb[..]);
+  if home.count == 0 { home = cl_getenv("USERPROFILE", hb[..]); }
+  if home.count == 0 { return false; }
+  // Managed versioned installation under ~/.openagents/runtimes/agy/active.json (#13995)
+  apb: [1200] u8; apn := agr_cat(apb[..], 0, home); apn = agr_cat(apb[..], apn, "/.openagents/runtimes/agy/active.json");
+  fb: [512] u8; fn := fs_read(cast(string) apb[0..<apn], fb[..]);
+  if fn > 0 {
+    ab: [256] u8; ar := [1] ClArena.[ClArena.{buf = ab[..]}];
+    rid := cl_str(ar[..], cast(string) fb[0..<fn], "releaseId");
+    if rid.count == 64 {
+      ok_hex := true;
+      for c: rid { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { ok_hex = false; break; } }
+      if ok_hex {
+        mb: [1400] u8; mn := agr_cat(mb[..], 0, home);
+        mn = agr_cat(mb[..], mn, "/.openagents/runtimes/agy/releases/");
+        mn = agr_cat(mb[..], mn, rid);
+        mn_mac := agr_cat(mb[..], mn, "/antigravity");
+        if fs_exists(cast(string) mb[0..<mn_mac]) { return true; }
+        mn_win := agr_cat(mb[..], mn, "/agy.exe");
+        if fs_exists(cast(string) mb[0..<mn_win]) { return true; }
+      }
+    }
+  }
+  pb: [1100] u8; n := agr_cat(pb[..], 0, home); n = agr_cat(pb[..], n, "/.local/bin/agy");
+  return fs_exists(cast(string) pb[0..<n]);
+}
+
+// Where agent state lives: $CODER_HOME when set, else $HOME. Engines still
+// run with the real $HOME, so a lab can drive them on the person's own
+// logins without touching the person's sessions, Router or memory.
+ca_state_home :: (out: [] u8) -> string {
+  h := cl_getenv("CODER_HOME", out);
+  if h.count > 0 { return h; }
+  return cl_getenv("HOME", out);
+}
+
+// ~/.openagents/coder/sessions/../availability-ENGINE.jsonl, its folders made when missing; "" without a home.
+ca_path :: (engine: string, out: [] u8) -> string {
+  hb: [1024] u8; home := ca_state_home(hb[..]);
+  if home.count == 0 { return ""; }
+  n := agr_cat(out, 0, home);
+  n = agr_cat(out, n, "/.openagents"); m := fs_mkdir(cast(string) out[0..<n]);
+  n = agr_cat(out, n, "/coder"); m = fs_mkdir(cast(string) out[0..<n]);
+  n = agr_cat(out, n, "/sessions"); m = fs_mkdir(cast(string) out[0..<n]);
+  n = agr_cat(out, n, "/../availability-");
+  n = agr_cat(out, n, engine); n = agr_cat(out, n, ".jsonl");
+  return cast(string) out[0..<n];
+}
+
+// The engine failed recently, or its record cannot be read (which excludes it too).
+ca_recent :: (engine: string, now: int) -> bool {
+  pb: [1400] u8; path := ca_path(engine, pb[..]);
+  if path.count == 0 { return true; }
+  if !fs_exists(path) { return false; }
+  b: [65536] u8; n := fs_read(path, b[..]);
+  if n <= 0 || n >= b.count || b[n - 1] != 10 { return true; }
+  at := 0;
+  while at < n {
+    end := at; while end < n && b[end] != 10 { end += 1; }
+    line := cast(string) b[at..<end]; at = end + 1;
+    t := cl_int(line, "at"); r := cl_int(line, "reset");
+    if !t.ok || !r.ok || ca_blocked(t.value, r.value, now) { return true; }
+  }
+  return false;
+}
+
+// The engines automatic routing may pick, as bits of CA_ENGINES; allowed and blocked get their masks.
+ca_eligible :: (local: bool, allowed: [] int, blocked: [] int) -> int {
+  b: [256] u8; allowed[0] = ca_allowed(cl_getenv("CODER_ROUTE_ENGINES", b[..]));
+  installed := 4;
+  if agr_on_path("claude") { installed = installed | 1; }
+  if agr_on_path("codex") { installed = installed | 2; }
+  if local { installed = installed | 8; }
+  if (allowed[0] & 16) != 0 && ca_agy_installed() { installed = installed | 16; }
+  names := CA_ENGINES; now := cxproc_wall_us() / 1000000;
+  for i: 0..<4 { if ca_recent(names[i], now) { blocked[0] = blocked[0] | (1 << i); } }
+  if (allowed[0] & 16) != 0 && ca_recent(names[4], now) { blocked[0] = blocked[0] | 16; }
+  return allowed[0] & installed & (31 ^ blocked[0]);
+}
+
+// A provider failure of engine (a CA_ENGINES name) now: the cooldown is
+// kept until its typed reset when that is within a week, else a minute.
+// saved[0] says whether it reached the disk; the retry time is returned,
+// -1 for an engine routing never picks.
+ca_record :: (engine: string, provider_reset_s: int, saved: [] bool) -> int {
+  saved[0] = false;
+  if ca_index(engine) < 0 { return -1; }
+  pb: [1400] u8; path := ca_path(engine, pb[..]);
+  now := cxproc_wall_us() / 1000000;
+  reset := ca_typed_reset(now, provider_reset_s);
+  retry := ifx reset > now + 60 then reset else now + 60;
+  b: [256] u8; n := json_raw(b[..], 0, "{\"at\":"); n = json_write_int(b[..], n, now);
+  n = json_raw(b[..], n, ",\"reset\":"); n = json_write_int(b[..], n, retry); n = json_raw(b[..], n, "}\n");
+  saved[0] = path.count > 0 && fs_append_durable(path, cast(string) b[0..<n]);
+  return retry;
+}

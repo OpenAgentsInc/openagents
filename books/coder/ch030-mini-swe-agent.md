@@ -154,13 +154,13 @@ bounded count of bad replies. They differ in what the model sees.
 | What one step sends | The full message list, appended to on every step | The system prompt and one user message: the state as JSON, rebuilt every step (`mc_request` in [loop.coax](../../coax/lib/microcoder/loop.coax)) |
 | History kept | All of it | The last 12 actions, each with commands, exit codes and output (`MC_RECENT` in [state.coax](../../coax/lib/microcoder/state.coax)) |
 | Action format | A `bash` tool call per command, or one command in text | One `next_action` JSON object: `rationale`, `commands`, `view`, `finished`, `reply`, `ask`; a text fallback reads the object out of prose ([text_action.coax](../../coax/lib/microcoder/text_action.coax)) |
-| Commands | `bash -c` per command; process group killed on timeout | `/bin/sh` per command, 30 seconds each; the process group is killed past it ([tools.coax](../../coax/lib/microcoder/tools.coax)) |
+| Commands | `bash -c` per command; process group killed on timeout | `/bin/sh` per command, 30 seconds each; the process group is killed past it ([tools.coax](../../coax-libs/microcoder/tools.coax)) |
 | Reading files | Through commands such as `cat` and `sed` | Also a `view` list, up to 64 KB per file under the working directory |
 | Long output | Past 10,000 characters: first and last 5,000 plus a warning | First and last 6,000 bytes with a line that counts what was left out (`mc_write_cut`) |
 | Ending | The sentinel line in a command's output, exit 0 | `finished: true` with a `reply`, or `ask: question` |
 | Bad replies | 3 format errors in a row end the run | 3 schema failures in a row end the run as `bad_replies` |
 | Limits | Step, cost and wall time in configuration | None of its own beyond output caps; the person sets limits. An `idle` ending after 3 steps with nothing done |
-| Trajectory on disk | Saved after every step | Not yet; the run reports steps to the TUI and the Lab ([run.coax](../../coax/lib/microcoder/run.coax)) |
+| Trajectory on disk | Saved after every step | Not yet; the run reports steps to the TUI and the Lab ([run.coax](../../coax-libs/microcoder/run.coax)) |
 
 The largest difference is the prompt. mini-SWE-agent's prompt only grows, so
 each request shares its whole earlier prefix with the last one, and a provider
@@ -261,7 +261,7 @@ grader that only wants a patch.
 - Coder: [docs/coder/microcoder.md](../../docs/coder/microcoder.md),
   [`coax/lib/microcoder/loop.coax`](../../coax/lib/microcoder/loop.coax),
   [`state.coax`](../../coax/lib/microcoder/state.coax),
-  [`run.coax`](../../coax/lib/microcoder/run.coax),
-  [`tools.coax`](../../coax/lib/microcoder/tools.coax).
+  [`run.coax`](../../coax-libs/microcoder/run.coax),
+  [`tools.coax`](../../coax-libs/microcoder/tools.coax).
 - [Chapter plan](PLAN.md), Part VII; the shape follows the
   [DeepSeek Harness notes](../../psionic/docs/harness.md).

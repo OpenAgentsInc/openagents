@@ -13,7 +13,7 @@
 // without a line (seat-policy.coax's idle limit; the server closes the seat then too).
 // tool.sh: run-steps 250000000
 #import "Basic";
-#load "../../coax/lib/media/realm_seat.coax";
+#load "../../metaverse/tools/realm_seat.coax";
 #load "../../coax/lib/media/realm_seat_wire.coax";   // the first line (seat.proto): one reader
 
 eio_read_line :: (timeout_ms: int) -> int #foreign #effects(all);

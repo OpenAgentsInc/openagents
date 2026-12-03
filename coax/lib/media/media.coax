@@ -19,7 +19,7 @@
 // Coaxial page, or "") goes in build.
 #load "../net/cdp.coax";
 #load "../ui_core/layout/text.coax";
-#load "../../../metaverse/engine/ui/font.coax";
+#load "../ui_core/font-data.coax";
 
 MEDIA_PNG :: 25165824;   // the largest screenshot, 24 MiB
 
@@ -722,7 +722,7 @@ dk_ansi :: (code: u32) -> int {
   return '?';
 }
 dk_h_em :: (code: u32) -> int {
-  k := sans_index(code);
+  k := font_sans_index(code);
   if k < 0 || dk_ansi(code) == '?' { return 556; }
   return cast(int) SANS_WIDTH[k];
 }

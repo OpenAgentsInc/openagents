@@ -67,10 +67,10 @@ DRAFT = "> **Status: unimplemented — design draft.**"
 # file, and planned paths that must not duplicate a current owner.
 PROVENANCE = {}
 SUPERSEDED = {
-    "openagents/agent/journal": "coax/lib/agent/journal.coax",
-    "openagents/agent/session": "coax/lib/agent/session/",
-    "openagents/agent/members/engines": "coax/lib/agent/engine/",
-    "openagents/agent/fleet": "coax/lib/agent/observe/",
+    "openagents/agent/journal": "coax-libs/agent/journal.coax",
+    "openagents/agent/session": "coax-libs/agent/session/",
+    "openagents/agent/members/engines": "coax-libs/agent/engine/",
+    "openagents/agent/fleet": "coax-libs/agent/observe/",
     "openagents/agent/surfaces": "apps/",
     "openagents/wallet": "pay/ and apps/ios/OpenAgents/Wallet",
     "openagents/pay": "pay/",

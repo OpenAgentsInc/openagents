@@ -4,8 +4,8 @@
 #authority;
 #load "auth_policy.coax";
 #load "http_client_wire.coax";
-#load "../workos/pkce.coax";
-#load "../workos/url.coax";
+#load "../net/pkce.coax";
+#load "../net/url.coax";
 #load "../encoding/base64.coax";
 
 MCP_AUTH_STR_CAP :: 512;

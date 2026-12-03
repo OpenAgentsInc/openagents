@@ -1202,7 +1202,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/memory.coax"
+        "coax-libs/agent/engine/memory.coax"
       ]
     },
     {
@@ -6314,8 +6314,8 @@
         "cuda"
       ],
       "adopted_by": [
-        "coax/lib/inky/loop.coax",
-        "coax/lib/agent/runtime/oa-worker.coax"
+        "coax-libs/inky/loop.coax",
+        "coax-libs/agent/runtime/oa-worker.coax"
       ]
     },
     {
@@ -6337,7 +6337,7 @@
         "cuda"
       ],
       "adopted_by": [
-        "coax/lib/agent/runtime/oa-worker.coax"
+        "coax-libs/agent/runtime/oa-worker.coax"
       ]
     },
     {

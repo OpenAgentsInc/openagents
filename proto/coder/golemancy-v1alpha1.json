@@ -3,8 +3,8 @@
   "version": 1,
   "package": "openagents.coder.golemancy.v1alpha1",
   "proto": "proto/openagents/coder/golemancy/v1alpha1/records.proto",
-  "codec": "coax/lib/agent/ledger.coax",
-  "check": "coax/web/tool.sh coax/lib/agent/ledger-goldens.coax proto/coder/golemancy-v1alpha1.json",
+  "codec": "coax-libs/agent/ledger.coax",
+  "check": "coax/web/tool.sh coax-libs/agent/ledger-goldens.coax proto/coder/golemancy-v1alpha1.json",
   "transport": "files: ~/.openagents/usage/ai-calls.jsonl and ~/.openagents/everglade/next-issue/decisions.jsonl, one compact JSON object a line, each ended by \\n, keys in field-number order",
   "about": "Each line reads through ledger.coax and is written back byte for byte. The ai-call lines are taken from the ledger today's two writers (next.coax np_record and tiers.coax) wrote, so files on disk keep loading; the decision lines also go through the JSON mapper's reader and writer (C6, #13243).",
   "records": [

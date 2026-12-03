@@ -538,7 +538,7 @@ Every rule a browser meets is in two `#authority` files, each checked by
 record: pairing waits and limits, allow, deny, forget and epochs, what
 `browser.status` answers, the refusal code for each admission verdict, that
 only the key that started a thread may read or stop it, the two-job limit,
-and the job's arguments. [ceiling.coax](../../coax/lib/agent/engine/ceiling.coax) holds
+and the job's arguments. [ceiling.coax](../../coax-libs/agent/engine/ceiling.coax) holds
 the approval policy every engine answers by: each tool's effect, the
 verdicts, the roots, the `--realm-tools` exception, and Codex's sandbox.
 
@@ -547,7 +547,7 @@ browser: it sends one request and prints the reply's body. The smoke,
 [host_smoke.coax](../../apps/daemon/tests/host_smoke.coax), runs the relay and
 `coder host` as child processes and plays the browser with it. It runs a
 job on the echo engine first. Then it serves the same host on the claude
-engine, with [claude_standin.coax](../../coax/lib/agent/workers/tests/claude_standin.coax)
+engine, with [claude_standin.coax](../../coax-libs/agent/workers/tests/claude_standin.coax)
 first on `PATH` as `claude`. The stand-in speaks Claude Code's stream-json
 control protocol with no login and no model. Its realm job calls
 `realm_show`, a shell command, a file write and `realm_world_place`. The smoke

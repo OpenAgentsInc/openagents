@@ -34,11 +34,11 @@ before `OK`, and crash recovery that cuts only a partial last write.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [store_policy.coax](../../nostr/relay/store_policy.coax) | `ns_class`, `ns_before`, `ns_expired` | chapter 22's kind classes, the byte order of two IDs, and NIP-40 expiry (`#authority`) |
+| [store_policy.coax](../../coax/lib/nostr/store_policy.coax) | `ns_class`, `ns_before`, `ns_expired` | chapter 22's kind classes, the byte order of two IDs, and NIP-40 expiry (`#authority`) |
 | [store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_plan`, `ns_store_apply`, `ns_store_admit` | every decision: verified only, one record per ID, replacement, ephemeral, room; split into a plan and its application so a file can record the plan first (`#authority`) |
 | | `ns_store_duplicate`, `ns_store_compact`, `ns_store_room` | the same ID again; dropping replaced records and expired regular events when the table or arena is full |
 | [store_dedup_policy.coax](../../nostr/relay/store_dedup_policy.coax) | `ns_original_before` | the order of two exact originals: byte by byte, then the shorter first (`#authority`) |
-| [store.coax](../../coax/lib/nostr/store.coax) | `rsd_rec`, `rsd_verified`, `rsd_admit`, `rsd_query` | the relay's face: copies chapter 34's `RsAdmit` into a record and calls store_core |
+| [store.coax](../../nostr/relay/store.coax) | `rsd_rec`, `rsd_verified`, `rsd_admit`, `rsd_query` | the relay's face: copies chapter 34's `RsAdmit` into a record and calls store_core |
 | [store_file.coax](../../nostr/relay/store_file.coax) | `ns_file_header`, `ns_file_next`, `ns_file_replay_reason` | the file's framing and replay's reading rule (`#authority`) |
 | [store_recover.coax](../../nostr/relay/store_recover.coax) | `nsr_region`, `nsr_frame`, `nsr_replayed` | what replay does at each frame: read on, stop, cut or refuse (`#authority`) |
 | [store_saved.coax](../../nostr/relay/store_saved.coax) | `rsd_admit_saved`, `rsd_replay` | the glue: save before apply, and the replay loop over the host's file |
@@ -348,7 +348,7 @@ The whole program:
 
 <!-- source: nostr/examples/store-events.coax example -->
 ```jai
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #load "../../nostr/relay/store_file.coax";
 #load "../../nostr/relay/store_recover.coax";
 #load "../../coax/lib/nostr/event_sign.coax";

@@ -1460,7 +1460,7 @@
         "coax/tests/bitcoin/kvskip-store.py",
         "coax/lib/bitcoin/kvstream.coax",
         "bitcoin/platform/kvstream-file.coax",
-        "coax/tests/bitcoin/kvstream-native.coax",
+        "bitcoin/tests/kvstream-native.coax",
         "coax/tests/bitcoin/kvstream.py"
       ],
       "qualified_targets": [
@@ -2712,7 +2712,7 @@
       ],
       "adopted_by": [
         "apps/cli/pylon-settle.coax",
-        "coax/lib/agent/core/members.coax"
+        "coax-libs/agent/core/members.coax"
       ]
     },
     {

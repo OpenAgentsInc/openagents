@@ -3,7 +3,7 @@
 > **Status: partly implemented.** The emulator's core runs in Coax: a
 > parser state machine, a cell grid with history, scroll regions, the
 > alternate screen, wide characters and a text snapshot, in
-> `coax/lib/tui/vt.coax` with 8 checks. Coder runs `$ ` commands in a
+> `coax-libs/tui/vt.coax` with 8 checks. Coder runs `$ ` commands in a
 > pseudo-terminal the width of the screen and reads their output through
 > the emulator, so a program that checks for a terminal draws, a progress
 > bar reads as its last state, and colors leave no bytes behind. While a
@@ -20,7 +20,7 @@ grid of cells with scrollback, and a snapshot the model can read as text.
 
 ## The parser
 
-`vt_byte` in [vt.coax](../../coax/lib/tui/vt.coax) takes one byte at a
+`vt_byte` in [vt.coax](../../coax-libs/tui/vt.coax) takes one byte at a
 time, so a sequence split across two reads parses the same as one read. The
 states:
 
@@ -151,7 +151,7 @@ pseudo-terminal that reports its working directory after each command, so
 ## Checks
 
 ```sh
-coax test coax/lib/tui/vt.coax --library    # 19 checks: tui.coax's 11 and vt.coax's 8
+coax test coax-libs/tui/vt.coax --library    # 19 checks: tui.coax's 11 and vt.coax's 8
 python3 coder/tui/smoke.py                  # output as the screen shows it; a command on a terminal; typed input
 ```
 
@@ -162,6 +162,6 @@ titles with a sequence split across reads.
 
 ## Sources
 
-- `coax/lib/tui/vt.coax`; `coder/tui/coder.coax` (`cd_screen`).
+- `coax-libs/tui/vt.coax`; `coder/tui/coder.coax` (`cd_screen`).
 - [Chapter plan](PLAN.md), Part VIII.
 - [Chapter 33](ch033-toad.md): Toad's shell in a pseudo-terminal.

@@ -1,0 +1,109 @@
+// C11 ABI library compilation unit for coax-libs/convex-sync/ (#14160).
+// Exports pure #authority codecs, session state machine entry points, and
+// Option A1 sync-token helpers via `coax c coax-libs/convex-sync/c_unit.coax --library --header ...`.
+#load "session.coax";
+#load "sync_token.coax";
+
+cxs_c_u64_to_b64 :: (ts: u64, out: [] u8) -> int #export_c #effects(all) {
+  return cxs_u64_to_b64(ts, out);
+}
+
+cxs_c_b64_to_u64 :: (encoded: string, out_ts: [] u64) -> bool #export_c #effects(all) {
+  return cxs_b64_to_u64(encoded, out_ts);
+}
+
+cxs_c_ws_url :: (deployment_url: string, allow_insecure: bool, out: [] u8) -> int #export_c #effects(all) {
+  return cxs_ws_url(deployment_url, allow_insecure, out);
+}
+
+cxs_c_encode_connect :: (session_id: string, conn_count: int, last_close_reason: string,
+                         has_max_ts: bool, max_ts: u64, client_ts: int, out: [] u8) -> int #export_c #effects(all) {
+  return cxs_encode_connect(session_id, conn_count, last_close_reason, has_max_ts, max_ts, client_ts, out);
+}
+
+cxs_c_encode_authenticate :: (token_type: int, value: string, base_version: int, out: [] u8) -> int #export_c #effects(all) {
+  return cxs_encode_authenticate(token_type, value, base_version, out);
+}
+
+cxs_c_encode_mutation :: (request_id: int, udf_path: string, args_json: string, out: [] u8) -> int #export_c #effects(all) {
+  nodes: [256] JvNode;
+  return cxs_encode_mutation(request_id, udf_path, args_json, out, nodes[..]);
+}
+
+cxs_c_encode_action :: (request_id: int, udf_path: string, args_json: string, out: [] u8) -> int #export_c #effects(all) {
+  nodes: [256] JvNode;
+  return cxs_encode_action(request_id, udf_path, args_json, out, nodes[..]);
+}
+
+cxs_c_session_init :: (s: [] CxsSession, session_id: string) -> int #export_c #effects(all) {
+  return cxs_session_init(s, session_id);
+}
+
+cxs_c_session_set_auth :: (s: [] CxsSession, token_type: int, token: string) -> int #export_c #effects(all) {
+  return cxs_session_set_auth(s, token_type, token);
+}
+
+cxs_c_session_subscribe :: (s: [] CxsSession, udf_path: string, args_json: string, out_query_id: [] int) -> int #export_c #effects(all) {
+  nodes: [256] JvNode;
+  return cxs_session_subscribe(s, udf_path, args_json, nodes[..], out_query_id);
+}
+
+cxs_c_session_unsubscribe :: (s: [] CxsSession, query_id: int) -> int #export_c #effects(all) {
+  return cxs_session_unsubscribe(s, query_id);
+}
+
+cxs_c_session_mutation :: (s: [] CxsSession, udf_path: string, args_json: string, out_req_id: [] int) -> int #export_c #effects(all) {
+  nodes: [256] JvNode;
+  return cxs_session_mutation(s, udf_path, args_json, nodes[..], out_req_id);
+}
+
+cxs_c_session_on_connected :: (s: [] CxsSession, client_ts: int) -> int #export_c #effects(all) {
+  return cxs_session_on_connected(s, client_ts);
+}
+
+cxs_c_session_on_disconnected :: (s: [] CxsSession, reason: string) -> int #export_c #effects(all) {
+  return cxs_session_on_disconnected(s, reason);
+}
+
+cxs_c_session_pop_frame :: (s: [] CxsSession, out_buf: [] u8, out_kind: [] int) -> int #export_c #effects(all) {
+  nodes: [256] JvNode;
+  return cxs_session_pop_frame(s, out_buf, nodes[..], out_kind);
+}
+
+cxs_c_session_on_frame :: (s: [] CxsSession, raw: string, max_frame_bytes: int, chunk_buf: [] u8, out_kind: [] int) -> int #export_c #effects(all) {
+  d: [1] Jv;
+  nodes: [512] JvNode;
+  msg: [1] CxsServerMsg;
+  rc := cxs_session_on_frame(s, raw, max_frame_bytes, chunk_buf, d[..], nodes[..], msg[..]);
+  out_kind[0] = msg[0].kind;
+  return rc;
+}
+
+cxs_c_sync_token_read :: (raw: string, now_s: int, allow_insecure: bool, out: [] CxsSyncToken) -> bool #export_c #effects(all) {
+  return cxs_sync_token_read(raw, now_s, allow_insecure, out);
+}
+
+#test "c_unit exports compose cleanly without collisions" {
+  out: [1024] u8; ts_out: [1] u64;
+  #assert cxs_c_u64_to_b64(100, out[..]) == 12;
+  #assert cxs_c_b64_to_u64("ZAAAAAAAAAA=", ts_out[..]) && ts_out[0] == 100;
+  #assert cxs_c_ws_url("https://convex.openagents.com", false, out[..]) > 0;
+  #assert cxs_c_encode_connect("550e8400-e29b-41d4-a716-446655440000", 0, "InitialConnect", false, 0, 100, out[..]) > 0;
+  #assert cxs_c_encode_authenticate(CXS_AUTH_USER, "a.b.c", 0, out[..]) > 0;
+  #assert cxs_c_encode_mutation(1, "conversations:list", "{}", out[..]) > 0;
+  #assert cxs_c_encode_action(2, "actions:ping", "{}", out[..]) > 0;
+
+  tok: [1] CxsSyncToken;
+  #assert cxs_c_sync_token_read("{\"token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln\",\"convexUrl\":\"https://convex.openagents.com\",\"expiresAtMs\":2000000}", 1000, false, tok[..]);
+
+  s: [1] CxsSession; kind: [1] int; qid: [1] int; rid: [1] int; chunk: [256] u8;
+  #assert cxs_c_session_init(s[..], "550e8400-e29b-41d4-a716-446655440000") == CXS_OK;
+  #assert cxs_c_session_set_auth(s[..], CXS_AUTH_USER, "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln") == CXS_OK;
+  #assert cxs_c_session_subscribe(s[..], "a:b", "{}", qid[..]) == CXS_OK;
+  #assert cxs_c_session_mutation(s[..], "m:x", "{}", rid[..]) == CXS_OK;
+  #assert cxs_c_session_on_connected(s[..], 100) == CXS_OK;
+  #assert cxs_c_session_pop_frame(s[..], out[..], kind[..]) > 0 && kind[0] == CXS_OUT_CONNECT;
+  #assert cxs_c_session_on_frame(s[..], "{\"type\":\"Ping\"}", 1024, chunk[..], kind[..]) == CXS_OK && kind[0] == CXS_SRV_PING;
+  #assert cxs_c_session_unsubscribe(s[..], qid[0]) == CXS_OK;
+  #assert cxs_c_session_on_disconnected(s[..], "eof") == CXS_OK;
+}

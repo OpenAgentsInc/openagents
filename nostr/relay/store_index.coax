@@ -17,7 +17,7 @@
 // relay's whole graph under every mutation run. Its checks are below and in
 // nostr/examples/checks/match-indexes.coax (the five project REQs against
 // relay.openagents.com's recording).
-#load "../../coax/lib/nostr/store.coax";
+#load "store.coax";
 
 // Plans: which index answered a filter.
 NSI_REFUSED :: -1; NSI_NONE :: 0; NSI_ID :: 1; NSI_AUTHOR_KIND :: 2; NSI_AUTHOR :: 3; NSI_TAG :: 4; NSI_TIME :: 5;

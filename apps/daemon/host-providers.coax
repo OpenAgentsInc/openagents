@@ -1,6 +1,6 @@
 // Provider accounts are an explicit local extension of this one environment
 // grant. HOST owns admission; the shared Claude adapter owns local effects.
-#load "../../coax/lib/agent/accounts/claude.coax";
+#load "../../coax-libs/agent/accounts/claude.coax";
 PaManager :: struct {native:[1]PaNative;loaded:bool;stamp:int;grant_checked:int;}
 pa_store_file :: (out:[]u8)->string #effects(all) {return es_path("provider-accounts.json",out);}
 pa_root :: (out:[]u8)->string #effects(all) {return es_path("providers",out);}

@@ -13,7 +13,7 @@
 // partial last append is cut, any other damage refuses to start. Freshness
 // is not decided here: by itself an older copy of the file replays as a
 // valid, older store. The relay's --checkpoint (store_fresh.coax) refuses one.
-#load "../../coax/lib/nostr/store.coax";
+#load "store.coax";
 #load "store_file.coax";
 #load "store_recover.coax";
 #load "store_fresh.coax";

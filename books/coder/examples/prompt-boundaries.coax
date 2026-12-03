@@ -1,10 +1,10 @@
 // Chapter 6: A document tries to become the system prompt — Pre-trust RCE
 // gates, enterprise policy precedence, untrusted projectSettings opt-in refusal,
 // DNS-rebinding-safe SSRF guard, CRLF header check, and shell differential
-// prechecks (`coax/lib/agent/core/hooks.coax`, `config.coax`, `permissions.coax`,
-// `shell_sandbox.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax`).
+// prechecks (`coax-libs/agent/core/hooks.coax`, `config.coax`, `permissions.coax`,
+// `shell_sandbox.coax`, adopted by `coax-libs/agent/runtime/oa-worker.coax`).
 #import "Basic";
-#load "../../../coax/lib/agent/core/config.coax";
+#load "../../../coax-libs/agent/core/config.coax";
 
 // book:begin example
 main :: () {

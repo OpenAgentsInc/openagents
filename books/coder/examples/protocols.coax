@@ -1,9 +1,9 @@
 // Chapter 16: Speak the protocols — MCP scope/policy/OAuth/normalization/ToolSearch
-// (`coax/lib/agent/core/mcp.coax`) + NDJSON/stdout-guard/StructuredIO control protocol
-// (`coax/lib/agent/core/sdk_protocol.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax` & `coder/tui/coder.coax`).
+// (`coax-libs/agent/core/mcp.coax`) + NDJSON/stdout-guard/StructuredIO control protocol
+// (`coax-libs/agent/core/sdk_protocol.coax`, adopted by `coax-libs/agent/runtime/oa-worker.coax` & `coder/tui/coder.coax`).
 #import "Basic";
-#load "../../../coax/lib/agent/core/mcp.coax";
-#load "../../../coax/lib/agent/core/sdk_protocol.coax";
+#load "../../../coax-libs/agent/core/mcp.coax";
+#load "../../../coax-libs/agent/core/sdk_protocol.coax";
 
 // book:begin example
 main :: () {

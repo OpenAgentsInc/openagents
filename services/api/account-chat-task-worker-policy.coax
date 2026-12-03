@@ -1,8 +1,8 @@
 // Native effect/recovery rules. A retained Start fence never selects a new task.
 // coax/bin/coax test services/api/account-chat-task-worker-policy.coax --library --traversal 1000000000
 #load "account-chat-task-policy.coax";
-#load "../../coax/lib/agent/environment/preparation-wire.coax";
-#load "../../coax/lib/agent/environment/task-client-policy.coax";
+#load "../../coax-libs/agent/environment/preparation-wire.coax";
+#load "../../coax-libs/agent/environment/task-client-policy.coax";
 #authority;
 #test "native effects distinguish unstarted cancellation from uncertain dispatch" {
  #assert ctn_action(0,false,true,false,0,100,100)==1 && ctn_action(0,false,true,false,0,101,100)== -2;

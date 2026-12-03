@@ -1,0 +1,82 @@
+#load "tree.coax";
+#load "schema-checks.coax" #test;   // its checks, run by every suite that reaches the schema owner (#13586)
+#authority;
+#test "flat tool schemas admit primitive fields and reject unsupported promises" {
+    nodes:[128]RsNode;arena:[2048]u8;
+    text:="{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"enum\":[\"Paris\",\"Chicago\"]}},\"required\":[\"city\"],\"additionalProperties\":false}";
+    r:=rs_json(text,nodes[..],arena[..]);#assert r.ok && rs_schema(nodes[..],0);
+    bad:="{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"array\"}}}";r=rs_json(bad,nodes[..],arena[..]);#assert r.ok && !rs_schema(nodes[..],0);
+}
+rs_schema :: (nodes:[]RsNode,index:int)->bool #effects(all) {
+    keys:=[5]string.["type","properties","required","additionalProperties","description"];
+    if !rs_keys(nodes,index,keys[..]) || rs_string(nodes,rs_get(nodes,index,"type"))!="object" {return false;}
+    props:=rs_get(nodes,index,"properties");if !rs_kind(nodes,props,JSON_OBJECT) {return false;}
+    ap:=rs_get(nodes,index,"additionalProperties");
+    // Equivalent mutants below: the index of a key rs_get finds is past its parent's, so at least 1; ">=0" reads the same as ">0" or ">=1"
+    if ap>=0 && nodes[ap].kind!=JSON_TRUE && nodes[ap].kind!=JSON_FALSE {return false;}  // mutant: equivalent
+    i:=props+1;n:=0;while i<nodes[props].next {n+=1;if n>16 || nodes[i].key.count<1 || nodes[i].key.count>64 {return false;}
+        pk:=[3]string.["type","description","enum"];if !rs_keys(nodes,i,pk[..]) {return false;}kind:=rs_string(nodes,rs_get(nodes,i,"type"));if kind!="string" && kind!="number" && kind!="integer" && kind!="boolean" {return false;}
+        en:=rs_get(nodes,i,"enum");
+        // Equivalent mutants below: a found index is at least 1 (see the ap line above)
+        if en>=0 {  // mutant: equivalent
+            if kind!="string" || nodes[en].kind!=JSON_ARRAY {return false;}j:=en+1;count:=0;while j<nodes[en].next {if nodes[j].kind!=JSON_STRING || nodes[j].text.count>1024 {return false;}for k:en+1..<j {if nodes[k].text==nodes[j].text {return false;}}count+=1;j=nodes[j].next;}if count<1 || count>16 {return false;}
+        }
+        desc:=rs_get(nodes,i,"description");
+        // Equivalent mutants below: a found index is at least 1 (see the ap line above)
+        if desc>=0 && (nodes[desc].kind!=JSON_STRING || nodes[desc].text.count>1024) {return false;}  // mutant: equivalent
+        i=nodes[i].next;
+    }
+    required:=rs_get(nodes,index,"required");
+    // Equivalent mutants below: a found index is at least 1 (see the ap line above)
+    if required>=0 {  // mutant: equivalent
+        if nodes[required].kind!=JSON_ARRAY {return false;}j:=required+1;count:=0;
+        while j<nodes[required].next {
+            // Equivalent mutants below: a name rs_get finds in properties has an index past it, so at least 1; "<0" reads the same as "<=0" or "<1"
+            if nodes[j].kind!=JSON_STRING || rs_get(nodes,props,nodes[j].text)<0 {return false;}  // mutant: equivalent
+            for k:required+1..<j {if nodes[k].text==nodes[j].text {return false;}}
+            count+=1;  // mutant: equivalent (see the limit below: a count that never grows never passes it)
+            // Equivalent mutants below: at most 16 properties, each named once, so no 17th distinct required name exists; a count that never grows or a looser limit is never reached
+            if count>16 {return false;}  // mutant: equivalent
+            j=nodes[j].next;
+        }
+    }
+    desc:=rs_get(nodes,index,"description");
+    // Equivalent mutants below: a found index is at least 1 (see the ap line above)
+    if desc>=0 && (nodes[desc].kind!=JSON_STRING || nodes[desc].text.count>1024) {return false;}  // mutant: equivalent
+    return true;
+}
+rs_required :: (nodes:[]RsNode,schema:int,key:string)->bool #effects(all) {r:=rs_get(nodes,schema,"required");
+    // Equivalent mutants below: a found index is at least 1, so "<0" reads the same as "<=0" or "<1"
+    if r<0 {return false;}  // mutant: equivalent
+    i:=r+1;while i<nodes[r].next {if nodes[i].text==key {return true;}i=nodes[i].next;}return false;
+}
+rs_arguments :: (schema_nodes:[]RsNode,schema:int,body:string,nodes:[]RsNode,arena:[]u8)->bool #export_c #effects(all) {
+    r:=rs_json(body,nodes,arena);if !r.ok || nodes[0].kind!=JSON_OBJECT || body.count>8192 {return false;}
+    props:=rs_get(schema_nodes,schema,"properties");i:=props+1;while i<schema_nodes[props].next {
+        // Equivalent mutants below: a key rs_get finds under the root has an index of at least 1, so "<0" reads the same as "<=0" or "<1"
+        if rs_required(schema_nodes,schema,schema_nodes[i].key) && rs_get(nodes,0,schema_nodes[i].key)<0 {return false;}  // mutant: equivalent
+        i=schema_nodes[i].next;
+    }
+    ap:=rs_get(schema_nodes,schema,"additionalProperties");i=1;while i<nodes[0].next {field:=rs_get(schema_nodes,props,nodes[i].key);
+        // Equivalent mutants below: found indexes are at least 1, so "<0" and ">=0" read the same as "<=0"/"<1" and ">0"/">=1"
+        if field<0 {if ap>=0 && schema_nodes[ap].kind==JSON_FALSE {return false;}i=nodes[i].next;continue;}  // mutant: equivalent
+        kind:=rs_string(schema_nodes,rs_get(schema_nodes,field,"type"));actual:=nodes[i].kind;
+        if (kind=="string" && actual!=JSON_STRING) || ((kind=="number" || kind=="integer") && actual!=JSON_NUMBER) || (kind=="boolean" && actual!=JSON_TRUE && actual!=JSON_FALSE) {return false;}
+        if kind=="integer" && !json_int(nodes[i].text).ok {return false;}en:=rs_get(schema_nodes,field,"enum");
+        // Equivalent mutants below: a found index is at least 1
+        if en>=0 {  // mutant: equivalent
+            found:=false;j:=en+1;while j<schema_nodes[en].next {if schema_nodes[j].text==nodes[i].text {found=true;}j=schema_nodes[j].next;}if !found {return false;}
+        }
+        i=nodes[i].next;
+    }return true;
+}
+
+#test "tool argument admission checks required fields, types, enums, and additionalProperties" {
+    nodes:[128]RsNode;arena:[2048]u8;a:[64]RsNode;b:[1024]u8;
+    schema:="{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\",\"enum\":[\"Paris\",\"Chicago\"]}},\"required\":[\"city\"],\"additionalProperties\":false}";
+    #assert rs_json(schema,nodes[..],arena[..]).ok;
+    #assert rs_required(nodes[..],0,"city") && !rs_required(nodes[..],0,"x");
+    #assert rs_arguments(nodes[..],0,"{\"city\":\"Paris\"}",a[..],b[..]);
+    #assert !rs_arguments(nodes[..],0,"{}",a[..],b[..]) && !rs_arguments(nodes[..],0,"{\"city\":3}",a[..],b[..]);
+    #assert !rs_arguments(nodes[..],0,"{\"city\":\"Rome\"}",a[..],b[..]) && !rs_arguments(nodes[..],0,"{\"city\":\"Paris\",\"x\":1}",a[..],b[..]);
+}

@@ -330,7 +330,7 @@
       ],
       "source": [
         "coax/lib/nostr/metadata.coax",
-        "nostr/relay/store_policy.coax",
+        "coax/lib/nostr/store_policy.coax",
         "coax/lib/nostr/tags.coax",
         "nostr/examples/checks/kinds-tags.coax",
         "nostr/examples/kinds-tags.coax"
@@ -375,7 +375,7 @@
       ],
       "source": [
         "coax/lib/nostr/message.coax",
-        "coax/lib/nostr/message_agree.coax",
+        "nostr/relay/message_agree.coax",
         "nostr/relay/message_server.coax",
         "nostr/examples/relay-messages.coax",
         "nostr/examples/checks/relay-messages.coax"
@@ -632,7 +632,7 @@
         22
       ],
       "source": [
-        "coax/lib/nostr/store.coax",
+        "nostr/relay/store.coax",
         "nostr/relay/store_core.coax",
         "nostr/relay/store_dedup_policy.coax",
         "nostr/relay/store_dedup_rewrite.coax",
@@ -661,7 +661,7 @@
       ],
       "source": [
         "coax/lib/nostr/filter.coax",
-        "coax/lib/nostr/store.coax",
+        "nostr/relay/store.coax",
         "nostr/relay/store_index.coax",
         "nostr/examples/match-indexes.coax",
         "nostr/examples/checks/match-indexes.coax"
@@ -733,7 +733,7 @@
       "source": [
         "nostr/relay/relay_server.coax",
         "nostr/relay/store_core.coax",
-        "nostr/relay/store_policy.coax",
+        "coax/lib/nostr/store_policy.coax",
         "nostr/relay/store_delete.coax",
         "nostr/examples/delete-expire-vanish.coax",
         "nostr/examples/checks/delete-expire-vanish.coax"
@@ -755,7 +755,7 @@
         36
       ],
       "source": [
-        "coax/lib/nostr/nip45.coax",
+        "nostr/relay/nip45.coax",
         "nostr/relay/store_index.coax",
         "nostr/relay/message_server.coax",
         "nostr/examples/count-events.coax",
@@ -778,7 +778,7 @@
         36
       ],
       "source": [
-        "coax/lib/nostr/nip50.coax",
+        "nostr/relay/nip50.coax",
         "nostr/relay/filter_read.coax",
         "nostr/relay/store_index.coax",
         "nostr/examples/search.coax",
@@ -801,7 +801,7 @@
         38
       ],
       "source": [
-        "coax/lib/nostr/nip70.coax",
+        "nostr/relay/nip70.coax",
         "coax/tests/nostr/nip70_fixtures.coax",
         "nostr/examples/protected-events.coax",
         "nostr/examples/checks/protected-events.coax"
@@ -1374,7 +1374,7 @@
         49
       ],
       "source": [
-        "coax/lib/nostr/nip86.coax",
+        "nostr/relay/nip86.coax",
         "coax/lib/nostr/nip66.coax",
         "coax/lib/nostr/nip43.coax",
         "nostr/examples/relay-management.coax",
@@ -1805,7 +1805,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/microcoder.coax"
+        "coax-libs/agent/engine/microcoder.coax"
       ]
     },
     {
@@ -1942,7 +1942,7 @@
       ],
       "source": [
         "coax/lib/nostr/nipae.coax",
-        "coax/lib/nostr/nipao.coax",
+        "nostr/relay/nipao.coax",
         "coax/tests/nostr/private_state_vectors.py",
         "coax/tests/nostr/private_state_vectors.coax",
         "coax/tests/nostr/nipae_fixtures.coax",
@@ -1991,7 +1991,7 @@
       ],
       "source": [
         "nostr/relay/filter_read.coax",
-        "coax/lib/nostr/store.coax",
+        "nostr/relay/store.coax",
         "coax/tests/nostr/relay_differential.py",
         "coax/tests/nostr/relay_rust_differential.py",
         "nostr/examples/differential.coax",

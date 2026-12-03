@@ -8,7 +8,7 @@
 #load "../../coax/lib/nostr/nip75.coax";
 #load "../../coax/lib/nostr/nip47.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #load "../../nostr/relay/relay_route.coax";
 #load "../../coax/lib/nostr/filter.coax";
 #load "../../pay/wallet.coax";

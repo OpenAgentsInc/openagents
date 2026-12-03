@@ -31,7 +31,7 @@ the existing tool hooks and policy, then the same typed implementation;
 requests fail. The conservative shared MCP effect remains `run`; with a
 policy, foreign history is outside the session's room and asks the person,
 or is refused by the ceiling. Its implementation is
-[`coax/lib/agent/observe/claude-history.coax`](../../coax/lib/agent/observe/claude-history.coax)
+[`coax-libs/agent/observe/claude-history.coax`](../../coax-libs/agent/observe/claude-history.coax)
 with the file/CLI adapter in
 `coder/tui/session-reader.coax`.
 It reads local JSONL without calling Claude, starting an engine session,
@@ -214,10 +214,10 @@ recursion guard (`#14096`).
 
 ### Unified CC-parity subagents, background tasks, and `/goal` parity (`#14083`–`#14086`, `#14096`)
 
-Inside the unified `coax/lib/agent/core/` runtime (`oa-worker`), subagents,
+Inside the unified `coax-libs/agent/core/` runtime (`oa-worker`), subagents,
 background tasks, and goals reach Claude-Code parity in pure Coax:
 
-- **Subagent registry & built-in personas (`coax/lib/agent/core/agents.coax`, `subagent.coax`, `coder/tui/oa-subagent.coax`, `#14096`):**
+- **Subagent registry & built-in personas (`coax-libs/agent/core/agents.coax`, `subagent.coax`, `coder/tui/oa-subagent.coax`, `#14096`):**
   supports built-in `general`, `explore` (read-only Bash guard), `plan`,
   `verify`, `fork`, and custom Markdown+frontmatter personas discovered from
   `.openagents/agents/*.md` and `.claude/agents/*.md` under 6-tier precedence;
@@ -225,7 +225,7 @@ background tasks, and goals reach Claude-Code parity in pure Coax:
   background launch (`async_launched`) with `SendMessage` / `TaskStop` /
   `TaskOutput`, sidechain transcript persistence (`~/.openagents/subagents/`),
   and per-subagent Git worktree isolation with fail-closed cleanup.
-- **Background task runtime & Sleep (`coax/lib/agent/core/tasks.coax`, `#14083`–`#14085`):**
+- **Background task runtime & Sleep (`coax-libs/agent/core/tasks.coax`, `#14083`–`#14085`):**
   `#authority` task lifecycle, sleep/timer wakeups, and reactive completion
   delivery without busy-polling.
 - **`/goal` desktop parity (`apps/openagents-desktop/page/goal.coax`, `#14086`):**
@@ -380,8 +380,8 @@ python3 coder/tui/smoke.py        # fork carries the turns; a Claude Code fork r
 
 ## Sources
 
-- `coax/lib/agent/core/subagent.coax`, `coax/lib/agent/core/agents.coax`,
-  `coax/lib/agent/core/tasks.coax`, `coder/tui/oa-subagent.coax`,
+- `coax-libs/agent/core/subagent.coax`, `coax-libs/agent/core/agents.coax`,
+  `coax-libs/agent/core/tasks.coax`, `coder/tui/oa-subagent.coax`,
   `apps/openagents-desktop/page/goal.coax`.
 - `coder/tui/import.coax` (`ci_import_claude`, `ci_walk`, `ci_line`), `coder/tui/coder.coax` (`cd_fork_setup`, `cd_resume_cmd`, `cd_show_past`)
 - `coder/tui/session.coax` (`cs_turns_text`, `cs_sibling`), `coder/tui/coder.coax`

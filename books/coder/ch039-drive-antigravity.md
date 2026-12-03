@@ -20,7 +20,7 @@ like Cursor's print mode it is not the driver.
 
 ## One client, two agents
 
-[coax/lib/agent/cursor/](../../coax/lib/agent/cursor/) is the ACP client
+[coax-libs/agent/cursor/](../../coax-libs/agent/cursor/) is the ACP client
 (`cu_*`). A `CuAgent` names what differs between agents:
 
 | Field | Cursor | Antigravity |
@@ -31,10 +31,10 @@ like Cursor's print mode it is not the driver.
 | `resume` | `session/load` (replays history) | `session/resume` (replays nothing) |
 | `unset` (never passed to the child) | `CURSOR_API_KEY`, `CURSOR_AUTH_TOKEN` | none |
 
-[coax/lib/agent/engine/cursor.coax](../../coax/lib/agent/engine/cursor.coax)
+[coax-libs/agent/engine/cursor.coax](../../coax-libs/agent/engine/cursor.coax)
 is the ACP engine (`cue_*`). Its agent defaults to Cursor's, so a caller
 that never names one gets the old behaviour.
-[antigravity.coax](../../coax/lib/agent/engine/antigravity.coax) (`agy_*`)
+[antigravity.coax](../../coax-libs/agent/engine/antigravity.coax) (`agy_*`)
 is everything Antigravity adds:
 
 - `agy_program`: `agy` on `PATH`, else `~/.local/bin/agy`, where the
@@ -47,7 +47,7 @@ is everything Antigravity adds:
   `Cwd`, `TargetFile`, `AbsolutePath`, `DirectoryPath`).
 
 Coder's terminal (`coder/tui/cursor.coax`) and the turn runner
-(`coax/lib/agent/engine/run.coax`) keep one ACP engine. Switching between
+(`coax-libs/agent/engine/run.coax`) keep one ACP engine. Switching between
 Cursor and Antigravity closes the other agent's process.
 
 ## Sign-in
@@ -188,7 +188,7 @@ Cursor's `session/load` forks as well.
 
 ## Routing and desktop worker (`agyworker.coax`, `#13802`, `#14024`, `#14031`, `#14053`, `#14071`)
 
-On desktop, `coax/lib/agent/workers/agyworker.coax` (retired in #14260)
+On desktop, `coax-libs/agent/workers/agyworker.coax` (retired in #14260)
 exposes `agy acp` over the shared `mcworker-wire.coax` JSON-lines protocol with
 mid-turn steer (`session/prompt` without cancel), Edit-from-here rollback, and
 reactive wakeup holds. Three follow-ups hardened the driver:
@@ -209,10 +209,10 @@ reactive wakeup holds. Three follow-ups hardened the driver:
 ## Checks
 
 ```sh
-coax test coax/lib/agent/engine/antigravity.coax --library   # the agent, settings, resume, credentials file
-coax test coax/lib/agent/cursor/tests.coax --library         # the shared client
+coax test coax-libs/agent/engine/antigravity.coax --library   # the agent, settings, resume, credentials file
+coax test coax-libs/agent/cursor/tests.coax --library         # the shared client
 coax test coder/tui/coder.coax                               # Coder, Shift-Tab, the routing number
-coax mutate coax/lib/agent/engine/availability-policy.coax   # routing eligibility (#authority)
+coax mutate coax-libs/agent/engine/availability-policy.coax   # routing eligibility (#authority)
 coax/web/tool.sh coder/tui/agy_standin.coax                  # the stand-in agy, on PATH as agy
 ```
 
@@ -243,8 +243,8 @@ chapter's change.
 
 ## Sources
 
-- `coax/lib/agent/engine/antigravity.coax`, `coax/lib/agent/engine/cursor.coax`,
-  `coax/lib/agent/cursor/`.
+- `coax-libs/agent/engine/antigravity.coax`, `coax-libs/agent/engine/cursor.coax`,
+  `coax-libs/agent/cursor/`.
 - `coder/tui/agyworker.coax`, `coder/tui/cursor.coax`, `coder/tui/agy_standin.coax`.
 - google-antigravity/antigravity-cli `CHANGELOG.md` for 1.5.6, read
   2026-11-11, and `agy acp` as it answered on `coderos-4080`.

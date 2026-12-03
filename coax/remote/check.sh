@@ -80,12 +80,12 @@
 #                                         (a fast run; its own job); a change that reaches only
 #                                         Coder Desktop (apps/coder-desktop, evals/openagents-desktop,
 #                                         components) runs only its evals; a change that reaches
-#                                         the desktop core (coax/lib/agent/desktop) runs its smoke
+#                                         the desktop core (coax-libs/agent/desktop) runs its smoke
 #   coax/remote/check.sh desktop-linux    the consolidated Linux desktop host's build, headless smoke and flow, and real-input test (#13781)
 #   coax/remote/check.sh windows-build    the Windows desktop app and worker cross-compiled with zig for
 #                                         x64 and arm64; any compile or link error fails it (#13782)
 #   coax/remote/check.sh desktop-core     the portable desktop core's headless smoke (#13787:
-#                                         coax/lib/agent/desktop/smoke.coax; its unit checks are suites)
+#                                         coax-libs/agent/desktop/smoke.coax; its unit checks are suites)
 #
 # It writes build/pipeline/: MODE.log (the output), status, failed (one line
 # per failing suite or step), limits.txt (each compile-time limit note:
@@ -212,7 +212,7 @@ coder() {
   step daemon-checks coax/bin/coax test apps/daemon/host.coax --library || status=1
 }
 coder_touched() {   # whether the change since $arg reaches daemon or Coax agent runtime/workers
-  grep -Eq '^(apps/daemon/|coax/lib/agent/(core|runtime|workers|knowledge)/)' "$out/changed" && return 0
+  grep -Eq '^(apps/daemon/|coax-libs/agent/(core|runtime|workers|knowledge)/)' "$out/changed" && return 0
   affected_files || return 0
   grep -qxF apps/daemon/host.coax "$out/affected"
 }

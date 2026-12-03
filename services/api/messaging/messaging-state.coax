@@ -2,7 +2,7 @@
 // module owns replay, original verification, replacement, paging and staging.
 #load "messaging-store-wire.coax";
 #load "../../../coax/lib/nostr/client_journal.coax";
-#load "../../../coax/lib/nostr/store.coax";
+#load "../../../nostr/relay/store.coax";
 #load "../../../coax/lib/nostr/event_verify_fast.coax";
 #load "../../../coax/lib/crypto/sha256.coax";
 #load "../../../coax/lib/nostr/message.coax";

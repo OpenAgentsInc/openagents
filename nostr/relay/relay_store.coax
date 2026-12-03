@@ -29,8 +29,8 @@
 #load "store_saved.coax";
 #load "store_index.coax";
 #load "relay_route.coax";
-#load "../../coax/lib/nostr/nip45.coax";
-#load "../../coax/lib/nostr/nip50.coax";
+#load "nip45.coax";
+#load "nip50.coax";
 #load "../../coax/lib/nostr/nip77.coax";
 
 RD_TOMBS_EXTRA :: 8192;       // tombstones beyond the input's, for new requests (--tombstones)

@@ -25,7 +25,7 @@ effects**:
   the sidebar Wallet pane displays live Spark balance and receive address
   alongside read-only NIP-06 Nostr key metadata (`m/44'/1237'/0'/0/0`), while
   agent-initiated spending through `WalletPay` in
-  [`coax/lib/agent/core/members.coax`](../../coax/lib/agent/core/members.coax) is
+  [`coax-libs/agent/core/members.coax`](../../coax-libs/agent/core/members.coax) is
   `#forall`-proven bypass-immune: even in Allow All / BYPASS / AUTO mode,
   `WalletPay` always requires explicit interactive owner approval.
 

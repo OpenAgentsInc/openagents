@@ -4,7 +4,7 @@
 //       traces list | search QUERY | stats | show TRACE_ID [--steps]
 //  2) Encrypted GCS backup & sync of raw local agent histories (vault):
 //       traces inventory | backup | status | restore
-#load "../../coax/lib/agent/observe/transcripts.coax";
+#load "../../coax-libs/agent/observe/transcripts.coax";
 #load "traces-cloud.coax";
 
 TR_CLAUDE_WARN_DAYS :: 25;

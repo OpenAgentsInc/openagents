@@ -21,7 +21,7 @@
 //   coax/web/tool.sh coax/lib/microcoder/instructions-selftest.coax
 
 #load "../sys/fs.coax";
-#load "../nostr/json.coax";
+#load "../encoding/json.coax";
 
 MC_INSTR_MAX_DIRS :: 32;
 MC_INSTR_MAX_BYTES :: 4096;

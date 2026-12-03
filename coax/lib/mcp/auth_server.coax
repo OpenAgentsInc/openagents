@@ -9,7 +9,7 @@
 //     WWW-Authenticate Bearer challenges including resource_metadata
 #load "auth_wire.coax";
 #load "http_server.coax";
-#load "../workos/jwt.coax";
+#load "../net/jwt.coax";
 
 MCP_AUTH_MAX_TOKENS :: 16;
 

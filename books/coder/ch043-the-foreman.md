@@ -85,7 +85,7 @@ Hard invariants hold in every tier: an aggregate USD budget cap across the Forem
 
 OpenAgents Desktop keeps Coax in charge of UI state and wire encoding (`page/*.coax`, `mcworker-wire.coax`) and Swift (`Window.swift`, `Foreman.swift`, `ForemanOperator.swift`, `Worker.swift`, `Store.swift`) in charge of native windows, `CoderStore`, and worker subprocesses. The Foreman extends that exact architecture without adding a separate background daemon:
 
-- **Role separation on the wire:** `mww_request` in `coax/lib/agent/engine/mcworker-wire.coax` tags the Foreman worker with `"role":"foreman"` and its active permission tier. Regular chats never receive Foreman control tools, and a Foreman-spawned chat cannot spawn another Foreman.
+- **Role separation on the wire:** `mww_request` in `coax-libs/agent/engine/mcworker-wire.coax` tags the Foreman worker with `"role":"foreman"` and its active permission tier. Regular chats never receive Foreman control tools, and a Foreman-spawned chat cannot spawn another Foreman.
 - **Host-bridged control plane:** Instead of letting the Foreman touch `chats/*.json` directly on disk, Foreman control actions (`foreman_list_chats`, `foreman_read_chat`, `foreman_search_chats`, `foreman_search_repo`, `foreman_create_chat`, `foreman_send_chat`, `foreman_control_chat`, `foreman_resolve_ask`) travel over the same ticketed JSON-lines request/response channel already used by `MWW_ASK` and `MWW_DELEGATE` ([Chapter 41](ch041-worker-protocol-and-sub-agents.md)).
 - **Backward-compatible storage:** `CoderChat` in `index.json` gains optional fields (`role`, `managed_by`, `parent_id`), so existing chat histories load without migration.
 

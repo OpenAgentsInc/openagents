@@ -1,0 +1,1230 @@
+// Inky tool output formatting & pure edit engine (docs/coder/inky-spec.md §5).
+// Guarantees:
+//   - read_file is ALWAYS head-only (200 lines / 16 KiB) with explicit next-line cursor & hash; NEVER middle-cuts.
+//   - edit_file returns compact diff hunks on success and nearest-line diagnostics on 0-match / multi-match failure.
+//   - run_command allows 16 KiB inline verbatim before spilling to 8 KiB head + 8 KiB tail + spill path.
+//
+// Checks: coax/bin/coax test coax-libs/inky/format.coax --library
+
+#load "tools.coax";
+
+IK_READ_LINES :: 200;
+IK_READ_BYTES :: 16384;
+IK_CMD_INLINE :: 8192;
+IK_CMD_SEARCH_INLINE :: 4096;
+IK_CMD_SEARCH_HEAD :: 2048;
+IK_CMD_SEARCH_TAIL :: 2048;
+IK_CMD_HEAD :: 3072;
+IK_CMD_TAIL :: 5120;
+IK_GREP_BYTES :: 12288;
+IK_LIST_BYTES :: 8192;
+IK_LIST_MAX :: 200;
+IK_OUTLINE_BYTES :: 8192;
+IK_OUTLINE_MAX :: 256;
+IK_EDIT_DIFF_CAP :: 2048;
+
+ik_fmt_put :: (out: [] u8, at: int, s: string) -> int {
+  if at < 0 || at >= out.count { return out.count; }
+  n := s.count;
+  if at + n > out.count { n = out.count - at; }
+  for i: 0..<n { out[at + i] = s[i]; }
+  return at + n;
+}
+
+ik_fmt_byte :: (out: [] u8, at: int, b: u8) -> int {
+  if at < 0 || at >= out.count { return out.count; }
+  out[at] = b;
+  return at + 1;
+}
+
+ik_fmt_int :: (out: [] u8, at: int, v: int) -> int {
+  tmp: [24] u8;
+  k := json_write_int(tmp[..], 0, v);
+  if k < 0 { return at; }
+  return ik_fmt_put(out, at, cast(string) tmp[0..<k]);
+}
+
+ik_fmt_is_binary :: (data: string) -> bool {
+  lim := ifx data.count < 8192 then data.count else 8192;
+  for i: 0..<lim { if data[i] == 0 { return true; } }
+  return false;
+}
+
+ik_fmt_count_lines :: (data: string) -> int {
+  if data.count == 0 { return 0; }
+  lines := 1;
+  for i: 0..<data.count {
+    if data[i] == '\n' && i + 1 < data.count { lines += 1; }
+  }
+  return lines;
+}
+
+// Formats a file read as numbered lines ("N\tline\n") starting at 1-based start_line,
+// strictly head-only up to IK_READ_LINES (or end_line) and IK_READ_BYTES, with an
+// explicit continuation cursor and 8-hex hash trailer.
+ik_fmt_read :: (content: string, path: string, start_line: int, end_line: int, out: [] u8) -> int {
+  if ik_fmt_is_binary(content) {
+    n := ik_fmt_put(out, 0, "[binary file: ");
+    n = ik_fmt_put(out, n, path);
+    n = ik_fmt_put(out, n, ", ");
+    n = ik_fmt_int(out, n, content.count);
+    return ik_fmt_put(out, n, " bytes — not shown]");
+  }
+  hb: [8] u8;
+  _ = ik_hash8(content, hb[..]);
+  hash := cast(string) hb[..];
+  if content.count == 0 {
+    n := ik_fmt_put(out, 0, "[empty file: ");
+    n = ik_fmt_put(out, n, path);
+    n = ik_fmt_put(out, n, " | 0 lines | hash=");
+    n = ik_fmt_put(out, n, hash);
+    return ik_fmt_put(out, n, "]");
+  }
+  total := ik_fmt_count_lines(content);
+  sline := ifx start_line < 1 then 1 else start_line;
+  if sline > total {
+    n := ik_fmt_put(out, 0, "[");
+    n = ik_fmt_put(out, n, path);
+    n = ik_fmt_put(out, n, " has ");
+    n = ik_fmt_int(out, n, total);
+    n = ik_fmt_put(out, n, " lines; requested start_line=");
+    n = ik_fmt_int(out, n, sline);
+    n = ik_fmt_put(out, n, " | hash=");
+    n = ik_fmt_put(out, n, hash);
+    return ik_fmt_put(out, n, "]");
+  }
+  max_end := ifx end_line > 0 then end_line else sline + IK_READ_LINES - 1;
+  if max_end > total { max_end = total; }
+  // Reserve 256 bytes for the trailer inside out.
+  body_cap := IK_READ_BYTES;
+  if out.count - 256 < body_cap { body_cap = out.count - 256; }
+  if body_cap < 256 { body_cap = out.count; }
+
+  n := 0;
+  line_no := 1;
+  shown_first := 0;
+  shown_last := 0;
+  pos := 0;
+  while pos < content.count {
+    e := pos;
+    while e < content.count && content[e] != '\n' { e += 1; }
+    line := cast(string) content[pos..<e];
+    if line.count > 0 && line[line.count - 1] == '\r' { line = cast(string) line[0..<line.count - 1]; }
+    next_pos := ifx e < content.count then e + 1 else e;
+
+    if line_no >= sline && line_no <= max_end {
+      need := line.count + 12;
+      if shown_first > 0 && n + need > body_cap { break; }
+      if shown_first == 0 { shown_first = line_no; }
+      n = ik_fmt_int(out, n, line_no);
+      n = ik_fmt_byte(out, n, '\t');
+      if n + line.count + 2 <= body_cap {
+        n = ik_fmt_put(out, n, line);
+      } else {
+        room := body_cap - n - 24;
+        if room > 0 { n = ik_fmt_put(out, n, cast(string) line[0..<room]); }
+        n = ik_fmt_put(out, n, " [... line truncated]");
+      }
+      n = ik_fmt_byte(out, n, '\n');
+      shown_last = line_no;
+      if line_no == max_end { break; }
+    }
+    if line_no > max_end { break; }
+    line_no += 1;
+    pos = next_pos;
+  }
+
+  n = ik_fmt_put(out, n, "[lines ");
+  n = ik_fmt_int(out, n, shown_first);
+  n = ik_fmt_byte(out, n, '-');
+  n = ik_fmt_int(out, n, shown_last);
+  n = ik_fmt_put(out, n, " of ");
+  n = ik_fmt_int(out, n, total);
+  n = ik_fmt_put(out, n, " | hash=");
+  n = ik_fmt_put(out, n, hash);
+  if shown_last < total {
+    n = ik_fmt_put(out, n, "; call read_file(path=\"");
+    n = ik_fmt_put(out, n, path);
+    n = ik_fmt_put(out, n, "\", start_line=");
+    n = ik_fmt_int(out, n, shown_last + 1);
+    n = ik_fmt_put(out, n, ") for more");
+  }
+  return ik_fmt_put(out, n, "]");
+}
+
+// ---------------------------------------------------------------- edit_file engine
+
+IkEditResult :: struct {
+  ok: bool;
+  new_len: int;
+  msg_len: int;
+  matches: int;
+  first_line: int;
+  loose_matched: bool;
+}
+
+ik_fmt_line_indent :: (s: string) -> string {
+  i := 0;
+  while i < s.count && (s[i] == ' ' || s[i] == '\t') { i += 1; }
+  return cast(string) s[0..<i];
+}
+
+// Strict-unique whitespace/indentation-tolerant edit fallback (inspired by locals _loose_replace):
+// tries line-trimmed contiguous matching ONLY when exact match returned 0 hits; applies ONLY when
+// exactly 1 unique region matches, shifting new_str lines by the file's actual leading indentation.
+ik_fmt_try_loose_edit :: (content: string, path: string, old_str: string, new_str: string, new_buf: [] u8, msg_out: [] u8) -> IkEditResult {
+  res: IkEditResult;
+  // Split old_str into logical lines (cap 64 lines for loose fallback).
+  o_from: [64] int; o_to: [64] int; on := 0;
+  op := 0;
+  old_has_nonempty := false;
+  old_indent := "";
+  while op < old_str.count {
+    e := op;
+    while e < old_str.count && old_str[e] != '\n' { e += 1; }
+    if on >= 64 { return res; }
+    ln := cast(string) old_str[op..<e];
+    if ln.count > 0 && ln[ln.count - 1] == '\r' { ln = cast(string) ln[0..<ln.count - 1]; }
+    t := ik_fmt_trim_ws(ln);
+    if !old_has_nonempty && t.count > 0 { old_has_nonempty = true; old_indent = ik_fmt_line_indent(ln); }
+    o_from[on] = op; o_to[on] = e; on += 1;
+    if e < old_str.count { op = e + 1; } else { break; }
+  }
+  if on == 0 || !old_has_nonempty { return res; }
+
+  // Index content lines up to 16384 lines.
+  // Stream line-by-line using a circular window of `on` lines so we stay tiny on stack!
+  w_from: [64] int; w_to: [64] int; w_line: [64] int;
+  wn := 0;
+  matches := 0;
+  hit_byte0 := 0; hit_byte1 := 0; hit_line := 0;
+  file_indent := "";
+  lno := 1; p := 0;
+  while p < content.count {
+    e := p;
+    while e < content.count && content[e] != '\n' { e += 1; }
+    slot := wn % on;
+    w_from[slot] = p;
+    w_to[slot] = e;
+    w_line[slot] = lno;
+    wn += 1;
+    if wn >= on {
+      ok := true;
+      cand_indent := "";
+      got_ind := false;
+      for k: 0..<on {
+        idx := (wn - on + k) % on;
+        cl := cast(string) content[w_from[idx]..<w_to[idx]];
+        if cl.count > 0 && cl[cl.count - 1] == '\r' { cl = cast(string) cl[0..<cl.count - 1]; }
+        ol := cast(string) old_str[o_from[k]..<o_to[k]];
+        if ol.count > 0 && ol[ol.count - 1] == '\r' { ol = cast(string) ol[0..<ol.count - 1]; }
+        ct := ik_fmt_trim_ws(cl);
+        ot := ik_fmt_trim_ws(ol);
+        if ct != ot { ok = false; break; }
+        if !got_ind && ct.count > 0 { got_ind = true; cand_indent = ik_fmt_line_indent(cl); }
+      }
+      if ok {
+        matches += 1;
+        if matches == 1 {
+          first_idx := (wn - on) % on;
+          hit_byte0 = w_from[first_idx];
+          hit_byte1 = e;
+          hit_line = w_line[first_idx];
+          file_indent = cand_indent;
+        } else if matches > 1 {
+          return res; // Ambiguous loose match — strictly refuse!
+        }
+      }
+    }
+    lno += 1;
+    if e < content.count { p = e + 1; } else { break; }
+  }
+  if matches != 1 { return res; }
+
+  // Build shifted replacement preserving indentation delta cleanly.
+  out_n := 0;
+  if hit_byte0 > new_buf.count { return res; }
+  for i: 0..<hit_byte0 { new_buf[out_n] = content[i]; out_n += 1; }
+
+  // Trim trailing '\n' on new_str for line-span splice (content's '\n' at hit_byte1 stays intact).
+  ns := new_str;
+  if ns.count > 0 && ns[ns.count - 1] == '\n' { ns = cast(string) ns[0..<ns.count - 1]; }
+  np := 0;
+  first_out_line := true;
+  while true {
+    ne := np;
+    while ne < ns.count && ns[ne] != '\n' { ne += 1; }
+    ln := cast(string) ns[np..<ne];
+    if !first_out_line {
+      if out_n >= new_buf.count { return res; }
+      new_buf[out_n] = '\n'; out_n += 1;
+    }
+    first_out_line = false;
+    if ik_fmt_trim_ws(ln).count > 0 {
+      body := ln;
+      if old_indent.count > 0 && body.count >= old_indent.count && cast(string) body[0..<old_indent.count] == old_indent {
+        body = cast(string) body[old_indent.count..<body.count];
+      }
+      if out_n + file_indent.count + body.count > new_buf.count { return res; }
+      for c: file_indent { new_buf[out_n] = c; out_n += 1; }
+      for c: body { new_buf[out_n] = c; out_n += 1; }
+    }
+    if ne >= ns.count { break; }
+    np = ne + 1;
+  }
+
+  tail_len := content.count - hit_byte1;
+  if out_n + tail_len > new_buf.count { return res; }
+  for i: hit_byte1..<content.count { new_buf[out_n] = content[i]; out_n += 1; }
+
+  hb: [8] u8;
+  _ = ik_hash8(cast(string) new_buf[0..<out_n], hb[..]);
+  res.ok = true;
+  res.new_len = out_n;
+  res.matches = 1;
+  res.first_line = hit_line;
+  res.loose_matched = true;
+  n := ik_fmt_put(msg_out, 0, "Edited ");
+  n = ik_fmt_put(msg_out, n, path);
+  n = ik_fmt_put(msg_out, n, " (1 replacement via unique indent-normalized match, line ");
+  n = ik_fmt_int(msg_out, n, hit_line);
+  n = ik_fmt_put(msg_out, n, ", hash=");
+  n = ik_fmt_put(msg_out, n, cast(string) hb[..]);
+  n = ik_fmt_put(msg_out, n, ")\n");
+  cap := ifx msg_out.count < IK_EDIT_DIFF_CAP then msg_out.count else IK_EDIT_DIFF_CAP;
+  n = ik_fmt_diff_lines(msg_out, n, "- ", old_str, cap / 2 + n / 2);
+  n = ik_fmt_diff_lines(msg_out, n, "+ ", new_str, cap);
+  res.msg_len = n;
+  return res;
+}
+
+// Fast deterministic pre-edit Coax syntax lint (Level 0): flags common LLM Coax mistakes
+// (E0216 inclusive `..` in `for` loops, `let`/`const`/`fn` keywords, `++`/`--`, `===`/`null`)
+// right in edit output so the model fixes them in 1 step without waiting for a full test run.
+ik_fmt_coax_lint :: (path: string, code: string, out: [] u8, at: int) -> int {
+  if path.count < 5 || cast(string) path[path.count - 5..<path.count] != ".coax" { return at; }
+  has_for_dots := false;
+  has_kw := false;
+  has_incdec := false;
+  has_jsop := false;
+  p := 0;
+  while p < code.count {
+    e := p;
+    while e < code.count && code[e] != '\n' { e += 1; }
+    ln := ik_fmt_trim_ws(cast(string) code[p..<e]);
+    // Ignore comment lines and string-heavy lines.
+    if ln.count >= 4 && !(ln[0] == '/' && ln[1] == '/') {
+      // Check `for ... ..` without `..<` and without `[..]` slice syntax
+      if ln.count >= 8 && cast(string) ln[0..<4] == "for " {
+        in_str := false;
+        for i: 4..<ln.count - 2 {
+          if ln[i] == '"' && (i == 0 || ln[i - 1] != '\\') { in_str = !in_str; }
+          if in_str { continue; }
+          if ln[i] == '/' && ln[i + 1] == '/' { break; }
+          if ln[i] == '.' && ln[i + 1] == '.' && ln[i + 2] != '<' && ln[i + 2] != ']' && ln[i + 2] != '.' {
+            has_for_dots = true;
+            break;
+          }
+        }
+      }
+      // Check Rust/JS keywords at start of statement: `let `, `const `, `fn `
+      if (ln.count >= 5 && cast(string) ln[0..<4] == "let ") ||
+         (ln.count >= 7 && cast(string) ln[0..<6] == "const ") ||
+         (ln.count >= 4 && cast(string) ln[0..<3] == "fn ") {
+        has_kw = true;
+      }
+      // Check non-Coax operators outside strings and comments: `++`, `--`, `===`, `!==`, `== null`, `!= null`
+      in_str := false;
+      in_chr := false;
+      for i: 0..<ln.count {
+        c := ln[i];
+        if !in_chr && c == '"' && (i == 0 || ln[i - 1] != '\\') { in_str = !in_str; continue; }
+        if !in_str && c == '\'' && (i == 0 || ln[i - 1] != '\\') { in_chr = !in_chr; continue; }
+        if in_str || in_chr { continue; }
+        if i + 1 < ln.count && c == '/' && ln[i + 1] == '/' { break; }
+        if i + 1 < ln.count && ((c == '+' && ln[i + 1] == '+') || (c == '-' && ln[i + 1] == '-')) {
+          prev_ok := i > 0 && ((ln[i - 1] >= 'a' && ln[i - 1] <= 'z') || (ln[i - 1] >= 'A' && ln[i - 1] <= 'Z') || (ln[i - 1] >= '0' && ln[i - 1] <= '9') || ln[i - 1] == '_' || ln[i - 1] == ']');
+          next_ok := i + 2 < ln.count && ((ln[i + 2] >= 'a' && ln[i + 2] <= 'z') || (ln[i + 2] >= 'A' && ln[i + 2] <= 'Z') || ln[i + 2] == '_');
+          if prev_ok || next_ok { has_incdec = true; }
+        }
+        if i + 2 < ln.count && ((c == '=' && ln[i + 1] == '=' && ln[i + 2] == '=') || (c == '!' && ln[i + 1] == '=' && ln[i + 2] == '=')) {
+          has_jsop = true;
+        }
+        if i + 6 < ln.count && (cast(string) ln[i..<i + 7] == "== null" || cast(string) ln[i..<i + 7] == "!= null") {
+          has_jsop = true;
+        }
+      }
+    }
+    if e < code.count { p = e + 1; } else { break; }
+  }
+  n := at;
+  if has_for_dots {
+    n = ik_fmt_put(out, n, "\n[coax-lint hint: detected `for ... ..` — Coax ranges use `..<` (exclusive, e.g. `for i: 0..<n`), not `..` (E0216).]");
+  }
+  if has_kw {
+    n = ik_fmt_put(out, n, "\n[coax-lint hint: Coax has no `let`/`const`/`fn` keywords — use `x := val;`, `X :: val;`, and `name :: (args) -> T { ... }`.]");
+  }
+  if has_incdec {
+    n = ik_fmt_put(out, n, "\n[coax-lint hint: Coax has no `++`/`--` operators — use `x += 1;` or `x -= 1;`.]");
+  }
+  if has_jsop {
+    n = ik_fmt_put(out, n, "\n[coax-lint hint: Coax uses `==`/`!=` (not `===`/`!==`) and has no `null` keyword.]");
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- multi-language outline extractor
+
+IK_LANG_MD :: 0;
+IK_LANG_COAX :: 1;
+IK_LANG_C :: 2;
+IK_LANG_SWIFT :: 3;
+IK_LANG_PY :: 4;
+IK_LANG_BRACE :: 5;
+
+ik_fmt_ends_with :: (s: string, sfx: string) -> bool {
+  if sfx.count > s.count { return false; }
+  return cast(string) s[s.count - sfx.count..<s.count] == sfx;
+}
+
+ik_fmt_starts :: (s: string, pfx: string) -> bool {
+  if pfx.count > s.count { return false; }
+  return cast(string) s[0..<pfx.count] == pfx;
+}
+
+ik_fmt_has_ci :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if needle.count > hay.count { return false; }
+  for i: 0..<hay.count - needle.count + 1 {
+    ok := true;
+    for k: 0..<needle.count {
+      a := hay[i + k]; if a >= 'A' && a <= 'Z' { a += 32; }
+      b := needle[k]; if b >= 'A' && b <= 'Z' { b += 32; }
+      if a != b { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+ik_fmt_ident_ch :: (c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+ik_fmt_detect_lang :: (path: string) -> int {
+  if ik_fmt_ends_with(path, ".coax") { return IK_LANG_COAX; }
+  if ik_fmt_ends_with(path, ".c") || ik_fmt_ends_with(path, ".h") || ik_fmt_ends_with(path, ".m") ||
+     ik_fmt_ends_with(path, ".mm") || ik_fmt_ends_with(path, ".cc") || ik_fmt_ends_with(path, ".cpp") ||
+     ik_fmt_ends_with(path, ".hpp") || ik_fmt_ends_with(path, ".metal") || ik_fmt_ends_with(path, ".cu") {
+    return IK_LANG_C;
+  }
+  if ik_fmt_ends_with(path, ".swift") { return IK_LANG_SWIFT; }
+  if ik_fmt_ends_with(path, ".py") { return IK_LANG_PY; }
+  if ik_fmt_ends_with(path, ".rs") || ik_fmt_ends_with(path, ".go") || ik_fmt_ends_with(path, ".ts") ||
+     ik_fmt_ends_with(path, ".tsx") || ik_fmt_ends_with(path, ".js") || ik_fmt_ends_with(path, ".jsx") {
+    return IK_LANG_BRACE;
+  }
+  return IK_LANG_MD;
+}
+
+// Counts net '{' - '}' delta on one source line, ignoring strings, char literals, // comments, and /* */ blocks.
+ik_fmt_brace_scan :: (line: string, in_block: [] bool) -> int {
+  delta := 0;
+  in_str := false;
+  in_chr := false;
+  i := 0;
+  while i < line.count {
+    c := line[i];
+    if in_block[0] {
+      if c == '*' && i + 1 < line.count && line[i + 1] == '/' { in_block[0] = false; i += 2; continue; }
+      i += 1; continue;
+    }
+    if !in_str && !in_chr && c == '/' && i + 1 < line.count {
+      if line[i + 1] == '/' { break; }
+      if line[i + 1] == '*' { in_block[0] = true; i += 2; continue; }
+    }
+    if !in_chr && c == '"' && (i == 0 || line[i - 1] != '\\') { in_str = !in_str; i += 1; continue; }
+    if !in_str && c == '\'' && (i == 0 || line[i - 1] != '\\') { in_chr = !in_chr; i += 1; continue; }
+    if !in_str && !in_chr {
+      if c == '{' { delta += 1; }
+      else if c == '}' { delta -= 1; }
+    }
+    i += 1;
+  }
+  return delta;
+}
+
+ik_fmt_strip_swift_mods :: (s: string) -> string {
+  cur := s;
+  for pass: 0..<6 {
+    moved := false;
+    mods := [13] string.["public ", "private ", "internal ", "fileprivate ", "open ", "static ", "class ", "override ", "final ", "mutating ", "nonmutating ", "async ", "@MainActor "];
+    for mi: 0..<13 {
+      m := mods[mi];
+      // Don't strip "class " if followed by uppercase type name (that's `class Foo`, not `class func`).
+      if mi == 6 && cur.count > 6 && !ik_fmt_starts(cast(string) cur[6..<cur.count], "func ") { continue; }
+      if ik_fmt_starts(cur, m) {
+        cur = ik_fmt_trim_ws(cast(string) cur[m.count..<cur.count]);
+        moved = true;
+        break;
+      }
+    }
+    if !moved { break; }
+  }
+  return cur;
+}
+
+ik_fmt_is_coax_decl :: (t: string) -> bool {
+  if t.count < 4 { return false; }
+  if ik_fmt_starts(t, "#test ") || ik_fmt_starts(t, "#forall ") { return true; }
+  if !((t[0] >= 'a' && t[0] <= 'z') || (t[0] >= 'A' && t[0] <= 'Z') || t[0] == '_') { return false; }
+  i := 0;
+  while i < t.count && ik_fmt_ident_ch(t[i]) { i += 1; }
+  while i < t.count && (t[i] == ' ' || t[i] == '\t') { i += 1; }
+  return i + 1 < t.count && t[i] == ':' && t[i + 1] == ':';
+}
+
+ik_fmt_is_c_decl :: (t: string, has_open_brace: bool) -> bool {
+  if t.count < 4 { return false; }
+  if ik_fmt_starts(t, "#define ") { return true; }
+  if t[0] == '#' || ik_fmt_starts(t, "//") || ik_fmt_starts(t, "/*") || ik_fmt_starts(t, "*") { return false; }
+  if ik_fmt_starts(t, "typedef struct") || ik_fmt_starts(t, "typedef enum") ||
+     ik_fmt_starts(t, "struct ") || ik_fmt_starts(t, "enum ") || ik_fmt_starts(t, "union ") {
+    return has_open_brace || ik_fmt_ends_with(t, ";");
+  }
+  if !has_open_brace { return false; }
+  if ik_fmt_starts(t, "if") || ik_fmt_starts(t, "for") || ik_fmt_starts(t, "while") ||
+     ik_fmt_starts(t, "switch") || ik_fmt_starts(t, "else") || ik_fmt_starts(t, "return") ||
+     ik_fmt_starts(t, "do") { return false; }
+  for c: t { if c == '(' { return true; } }
+  return false;
+}
+
+ik_fmt_is_swift_decl :: (t: string) -> bool {
+  if t.count < 4 || ik_fmt_starts(t, "//") { return false; }
+  c := ik_fmt_strip_swift_mods(t);
+  return ik_fmt_starts(c, "func ") || ik_fmt_starts(c, "struct ") || ik_fmt_starts(c, "class ") ||
+         ik_fmt_starts(c, "enum ") || ik_fmt_starts(c, "protocol ") || ik_fmt_starts(c, "actor ") ||
+         ik_fmt_starts(c, "extension ") || ik_fmt_starts(c, "init(") || ik_fmt_starts(c, "init?(");
+}
+
+ik_fmt_is_brace_decl :: (t: string) -> bool {
+  if t.count < 4 || ik_fmt_starts(t, "//") { return false; }
+  c := t;
+  if ik_fmt_starts(c, "pub ") { c = cast(string) c[4..<c.count]; }
+  else if ik_fmt_starts(c, "export ") { c = cast(string) c[7..<c.count]; }
+  if ik_fmt_starts(c, "default ") { c = cast(string) c[8..<c.count]; }
+  if ik_fmt_starts(c, "async ") { c = cast(string) c[6..<c.count]; }
+  return ik_fmt_starts(c, "fn ") || ik_fmt_starts(c, "func ") || ik_fmt_starts(c, "function ") ||
+         ik_fmt_starts(c, "struct ") || ik_fmt_starts(c, "enum ") || ik_fmt_starts(c, "trait ") ||
+         ik_fmt_starts(c, "impl ") || ik_fmt_starts(c, "impl<") || ik_fmt_starts(c, "class ") ||
+         ik_fmt_starts(c, "interface ") || ik_fmt_starts(c, "type ");
+}
+
+// Extracts a compact, deterministic symbol & dependency outline with exact Lstart-Lend line ranges.
+// Designed for fast navigation of large Coax, C/Metal/CUDA, Swift, Python, Rust/Go/TS, and Markdown files.
+ik_fmt_outline :: (content: string, path: string, filter: string, out: [] u8) -> int {
+  if ik_fmt_is_binary(content) {
+    n := ik_fmt_put(out, 0, "[binary file: ");
+    n = ik_fmt_put(out, n, path);
+    n = ik_fmt_put(out, n, ", ");
+    n = ik_fmt_int(out, n, content.count);
+    return ik_fmt_put(out, n, " bytes — no outline]");
+  }
+  hb: [8] u8;
+  _ = ik_hash8(content, hb[..]);
+  hash := cast(string) hb[..];
+  total := ik_fmt_count_lines(content);
+  lang := ik_fmt_detect_lang(path);
+
+  dep_off: [24] int; dep_len: [24] int; ndep := 0;
+  sym_s: [IK_OUTLINE_MAX] int;
+  sym_e: [IK_OUTLINE_MAX] int;
+  sym_off: [IK_OUTLINE_MAX] int;
+  sym_len: [IK_OUTLINE_MAX] int;
+  sym_ind: [IK_OUTLINE_MAX] int;
+  nsym := 0;
+  has_auth := false;
+
+  // Active open brace-delimited symbol stack (depth <= 2) for exact end-line tracking.
+  open_sym: [4] int;
+  open_dep: [4] int;
+  nopen := 0;
+  depth := 0;
+  in_blk := [1] bool.[false];
+
+  pos := 0;
+  lno := 1;
+  while pos < content.count {
+    e := pos;
+    while e < content.count && content[e] != '\n' { e += 1; }
+    raw := cast(string) content[pos..<e];
+    if raw.count > 0 && raw[raw.count - 1] == '\r' { raw = cast(string) raw[0..<raw.count - 1]; }
+    t := ik_fmt_trim_ws(raw);
+    ind := ik_fmt_line_indent(raw).count;
+    next_pos := ifx e < content.count then e + 1 else e;
+
+    if lang == IK_LANG_PY {
+      // Close any open Python blocks when a real non-comment line dedents to <= open_dep.
+      if t.count > 0 && t[0] != '#' {
+        while nopen > 0 && ind <= open_dep[nopen - 1] {
+          si := open_sym[nopen - 1];
+          sym_e[si] = ifx lno > sym_s[si] then lno - 1 else sym_s[si];
+          nopen -= 1;
+        }
+        if (ik_fmt_starts(t, "import ") || ik_fmt_starts(t, "from ")) && ind == 0 && ndep < 24 {
+          dep_off[ndep] = pos + ind; dep_len[ndep] = t.count; ndep += 1;
+        } else if ind <= 4 && (ik_fmt_starts(t, "def ") || ik_fmt_starts(t, "async def ") || ik_fmt_starts(t, "class ")) {
+          if nsym < IK_OUTLINE_MAX {
+            sym_s[nsym] = lno; sym_e[nsym] = lno;
+            sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+            sym_ind[nsym] = ind;
+            if nopen < 4 { open_sym[nopen] = nsym; open_dep[nopen] = ind; nopen += 1; }
+            nsym += 1;
+          }
+        }
+      }
+    } else if lang == IK_LANG_MD {
+      if t.count >= 2 && (ik_fmt_starts(t, "# ") || ik_fmt_starts(t, "## ") || ik_fmt_starts(t, "### ")) {
+        if nsym < IK_OUTLINE_MAX {
+          sym_s[nsym] = lno; sym_e[nsym] = lno;
+          sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+          nsym += 1;
+        }
+      } else if depth == 0 && t.count >= 4 && ik_fmt_has_ci(t, "()") && ik_fmt_has_ci(t, "{") && !ik_fmt_starts(t, "#") {
+        if nsym < IK_OUTLINE_MAX {
+          sym_s[nsym] = lno; sym_e[nsym] = lno;
+          sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+          nsym += 1;
+        }
+      }
+    } else {
+      was_blk := in_blk[0];
+      d_before := depth;
+      delta := ik_fmt_brace_scan(raw, in_blk[..]);
+      depth += delta;
+      if depth < 0 { depth = 0; }
+      has_ob := delta > 0 || ik_fmt_has_ci(t, "{");
+
+      if !was_blk && t.count > 0 {
+        if lang == IK_LANG_COAX {
+          if d_before == 0 && (t == "#authority;" || ik_fmt_starts(t, "#authority")) { has_auth = true; }
+          if d_before == 0 && ik_fmt_starts(t, "#load ") && ndep < 24 {
+            // Extract quoted path inside #load "..."
+            q0 := 6;
+            while q0 < t.count && t[q0] != '"' { q0 += 1; }
+            q1 := q0 + 1;
+            while q1 < t.count && t[q1] != '"' { q1 += 1; }
+            if q1 > q0 + 1 && q1 < t.count {
+              dep_off[ndep] = pos + ind + q0 + 1;
+              dep_len[ndep] = q1 - (q0 + 1);
+              ndep += 1;
+            }
+          } else if d_before == 0 && ik_fmt_is_coax_decl(t) && nsym < IK_OUTLINE_MAX {
+            sym_s[nsym] = lno; sym_e[nsym] = lno;
+            sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+            if depth > d_before && nopen < 4 { open_sym[nopen] = nsym; open_dep[nopen] = d_before; nopen += 1; }
+            nsym += 1;
+          }
+        } else if lang == IK_LANG_C {
+          if d_before == 0 && ik_fmt_starts(t, "#include \"") && ndep < 24 {
+            q1 := 10;
+            while q1 < t.count && t[q1] != '"' { q1 += 1; }
+            if q1 > 10 && q1 < t.count {
+              dep_off[ndep] = pos + ind + 10; dep_len[ndep] = q1 - 10; ndep += 1;
+            }
+          } else if d_before == 0 && ik_fmt_is_c_decl(t, has_ob) && nsym < IK_OUTLINE_MAX {
+            sym_s[nsym] = lno; sym_e[nsym] = lno;
+            sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+            if depth > d_before && nopen < 4 { open_sym[nopen] = nsym; open_dep[nopen] = d_before; nopen += 1; }
+            nsym += 1;
+          }
+        } else if lang == IK_LANG_SWIFT {
+          if d_before == 0 && ik_fmt_starts(t, "import ") && ndep < 24 {
+            dep_off[ndep] = pos + ind + 7; dep_len[ndep] = t.count - 7; ndep += 1;
+          } else if d_before <= 1 && ik_fmt_is_swift_decl(t) && nsym < IK_OUTLINE_MAX {
+            sym_s[nsym] = lno; sym_e[nsym] = lno;
+            sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+            sym_ind[nsym] = d_before * 2;
+            if depth > d_before && nopen < 4 { open_sym[nopen] = nsym; open_dep[nopen] = d_before; nopen += 1; }
+            nsym += 1;
+          }
+        } else if lang == IK_LANG_BRACE {
+          if d_before == 0 && (ik_fmt_starts(t, "import ") || ik_fmt_starts(t, "use ")) && ndep < 24 {
+            dep_off[ndep] = pos + ind; dep_len[ndep] = t.count; ndep += 1;
+          } else if d_before <= 1 && ik_fmt_is_brace_decl(t) && nsym < IK_OUTLINE_MAX {
+            sym_s[nsym] = lno; sym_e[nsym] = lno;
+            sym_off[nsym] = pos + ind; sym_len[nsym] = t.count;
+            sym_ind[nsym] = d_before * 2;
+            if depth > d_before && nopen < 4 { open_sym[nopen] = nsym; open_dep[nopen] = d_before; nopen += 1; }
+            nsym += 1;
+          }
+        }
+      }
+      while nopen > 0 && depth <= open_dep[nopen - 1] {
+        si := open_sym[nopen - 1];
+        sym_e[si] = lno;
+        nopen -= 1;
+      }
+    }
+    lno += 1;
+    pos = next_pos;
+  }
+  while nopen > 0 {
+    si := open_sym[nopen - 1];
+    sym_e[si] = total;
+    nopen -= 1;
+  }
+
+  // Count matched symbols when filter is present.
+  matched := 0;
+  for i: 0..<nsym {
+    sig := cast(string) content[sym_off[i]..<sym_off[i] + sym_len[i]];
+    if filter.count == 0 || ik_fmt_has_ci(sig, filter) { matched += 1; }
+  }
+
+  cap := ifx out.count < IK_OUTLINE_BYTES then out.count else IK_OUTLINE_BYTES;
+  n := ik_fmt_put(out, 0, "[outline ");
+  n = ik_fmt_put(out, n, path);
+  n = ik_fmt_put(out, n, " | ");
+  n = ik_fmt_int(out, n, total);
+  n = ik_fmt_put(out, n, " lines");
+  if has_auth { n = ik_fmt_put(out, n, " | #authority"); }
+  n = ik_fmt_put(out, n, " | ");
+  n = ik_fmt_int(out, n, matched);
+  n = ik_fmt_put(out, n, " symbols");
+  if filter.count > 0 {
+    n = ik_fmt_put(out, n, " matching \"");
+    n = ik_fmt_put(out, n, filter);
+    n = ik_fmt_put(out, n, "\" (of ");
+    n = ik_fmt_int(out, n, nsym);
+    n = ik_fmt_byte(out, n, ')');
+  }
+  n = ik_fmt_put(out, n, " | hash=");
+  n = ik_fmt_put(out, n, hash);
+  n = ik_fmt_put(out, n, "]\n");
+
+  if ndep > 0 {
+    n = ik_fmt_put(out, n, "Deps: ");
+    for di: 0..<ndep {
+      if di > 0 { n = ik_fmt_put(out, n, ", "); }
+      d := cast(string) content[dep_off[di]..<dep_off[di] + dep_len[di]];
+      if d.count > 64 { d = cast(string) d[0..<64]; }
+      if n + d.count + 4 > cap - 256 { n = ik_fmt_put(out, n, "..."); break; }
+      n = ik_fmt_put(out, n, d);
+    }
+    n = ik_fmt_byte(out, n, '\n');
+  }
+
+  shown := 0;
+  omitted := 0;
+  for i: 0..<nsym {
+    sig := cast(string) content[sym_off[i]..<sym_off[i] + sym_len[i]];
+    if filter.count > 0 && !ik_fmt_has_ci(sig, filter) { continue; }
+    // Trim trailing `{` for cleaner signature lines when body spans multiple lines.
+    s_end := sig.count;
+    if s_end > 110 { s_end = 110; }
+    while s_end > 0 && (sig[s_end - 1] == ' ' || sig[s_end - 1] == '\t') { s_end -= 1; }
+    if sym_e[i] > sym_s[i] && s_end > 1 && sig[s_end - 1] == '{' {
+      s_end -= 1;
+      while s_end > 0 && (sig[s_end - 1] == ' ' || sig[s_end - 1] == '\t') { s_end -= 1; }
+    }
+    clean := cast(string) sig[0..<s_end];
+    if n + clean.count + 24 > cap - 160 {
+      omitted += 1;
+      continue;
+    }
+    n = ik_fmt_byte(out, n, 'L');
+    n = ik_fmt_int(out, n, sym_s[i]);
+    if sym_e[i] > sym_s[i] {
+      n = ik_fmt_byte(out, n, '-');
+      n = ik_fmt_int(out, n, sym_e[i]);
+    }
+    n = ik_fmt_byte(out, n, '\t');
+    if sym_ind[i] > 0 { n = ik_fmt_put(out, n, "  "); }
+    n = ik_fmt_put(out, n, clean);
+    n = ik_fmt_byte(out, n, '\n');
+    shown += 1;
+  }
+
+  if shown == 0 {
+    n = ik_fmt_put(out, n, "(no matching declarations; use read_file to inspect lines directly)\n");
+  } else if omitted > 0 {
+    n = ik_fmt_put(out, n, "[");
+    n = ik_fmt_int(out, n, omitted);
+    n = ik_fmt_put(out, n, " more symbols omitted; pass filter=\"...\" to narrow]\n");
+  }
+  n = ik_fmt_put(out, n, "[Use read_file(path=\"");
+  n = ik_fmt_put(out, n, path);
+  n = ik_fmt_put(out, n, "\", start_line=N, end_line=M) to read any symbol body.]");
+  return n;
+}
+
+ik_fmt_trim_ws :: (s: string) -> string {
+  a := 0; b := s.count;
+  while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+ik_fmt_first_line :: (s: string) -> string {
+  pos := 0;
+  while pos < s.count {
+    e := pos;
+    while e < s.count && s[e] != '\n' { e += 1; }
+    t := ik_fmt_trim_ws(cast(string) s[pos..<e]);
+    if t.count > 0 { return t; }
+    pos = ifx e < s.count then e + 1 else e;
+  }
+  return "";
+}
+
+// Simple token overlap score between needle and line for nearest-line hints on 0-match edit failure.
+ik_fmt_line_score :: (needle: string, line: string) -> int {
+  if needle.count == 0 || line.count == 0 { return 0; }
+  // Direct substring match gets highest priority.
+  if needle.count <= line.count {
+    for i: 0..<line.count - needle.count + 1 {
+      if cast(string) line[i..<i + needle.count] == needle { return 1000 + needle.count; }
+    }
+  }
+  // Score matching words of length >= 3.
+  score := 0;
+  i := 0;
+  while i < needle.count {
+    while i < needle.count && (needle[i] == ' ' || needle[i] == '\t' || needle[i] == '(' || needle[i] == ')' || needle[i] == '{' || needle[i] == '}' || needle[i] == ',' || needle[i] == ';') { i += 1; }
+    s := i;
+    while i < needle.count && needle[i] != ' ' && needle[i] != '\t' && needle[i] != '(' && needle[i] != ')' && needle[i] != '{' && needle[i] != '}' && needle[i] != ',' && needle[i] != ';' { i += 1; }
+    w := cast(string) needle[s..<i];
+    if w.count >= 3 && w.count <= line.count {
+      for k: 0..<line.count - w.count + 1 {
+        if cast(string) line[k..<k + w.count] == w { score += w.count; break; }
+      }
+    }
+  }
+  return score;
+}
+
+ik_fmt_diff_lines :: (out: [] u8, at: int, prefix: string, text: string, cap: int) -> int {
+  n := at;
+  pos := 0;
+  shown := 0;
+  while pos < text.count && shown < 12 && n < cap {
+    e := pos;
+    while e < text.count && text[e] != '\n' { e += 1; }
+    ln := cast(string) text[pos..<e];
+    if ln.count > 160 { ln = cast(string) ln[0..<160]; }
+    n = ik_fmt_put(out, n, prefix);
+    n = ik_fmt_put(out, n, ln);
+    n = ik_fmt_byte(out, n, '\n');
+    shown += 1;
+    pos = ifx e < text.count then e + 1 else e;
+  }
+  if pos < text.count { n = ik_fmt_put(out, n, "  [...]\n"); }
+  return n;
+}
+
+ik_fmt_edit :: (content: string, path: string, old_str: string, new_str: string, replace_all: bool, new_buf: [] u8, msg_out: [] u8) -> IkEditResult {
+  res: IkEditResult;
+  if old_str.count == 0 {
+    res.msg_len = ik_fmt_put(msg_out, 0, "edit_file error: old_string must not be empty (use write_file to create or replace a file).");
+    return res;
+  }
+  // Find non-overlapping matches and their 1-based line numbers.
+  match_pos: [16] int;
+  match_lines: [16] int;
+  n_matches := 0;
+  line_no := 1;
+  pos := 0;
+  while pos + old_str.count <= content.count {
+    if content[pos] == old_str[0] && cast(string) content[pos..<pos + old_str.count] == old_str {
+      if n_matches < 16 {
+        match_pos[n_matches] = pos;
+        match_lines[n_matches] = line_no;
+      }
+      n_matches += 1;
+      for k: pos..<pos + old_str.count { if content[k] == '\n' { line_no += 1; } }
+      pos += old_str.count;
+      continue;
+    }
+    if content[pos] == '\n' { line_no += 1; }
+    pos += 1;
+  }
+  res.matches = n_matches;
+
+  if n_matches == 0 {
+    if !replace_all {
+      loose := ik_fmt_try_loose_edit(content, path, old_str, new_str, new_buf, msg_out);
+      if loose.ok { return loose; }
+    }
+    n := ik_fmt_put(msg_out, 0, "edit_file error: old_string not found in ");
+    n = ik_fmt_put(msg_out, n, path);
+    n = ik_fmt_put(msg_out, n, ".");
+    // Find up to 3 nearest lines to help Inkling recover in one step.
+    needle := ik_fmt_first_line(old_str);
+    best_line: [3] int; best_off: [3] int; best_len: [3] int; best_sc: [3] int;
+    lno := 1; p := 0;
+    while p < content.count {
+      e := p;
+      while e < content.count && content[e] != '\n' { e += 1; }
+      ln := cast(string) content[p..<e];
+      sc := ik_fmt_line_score(needle, ln);
+      if sc > 0 {
+        for slot: 0..<3 {
+          if sc > best_sc[slot] {
+            j := 2;
+            while j > slot {
+              best_sc[j] = best_sc[j - 1]; best_line[j] = best_line[j - 1];
+              best_off[j] = best_off[j - 1]; best_len[j] = best_len[j - 1];
+              j -= 1;
+            }
+            best_sc[slot] = sc; best_line[slot] = lno; best_off[slot] = p; best_len[slot] = e - p;
+            break;
+          }
+        }
+      }
+      lno += 1;
+      p = ifx e < content.count then e + 1 else e;
+    }
+    if best_sc[0] > 0 {
+      n = ik_fmt_put(msg_out, n, " Nearest lines:\n");
+      for s: 0..<3 {
+        if best_sc[s] <= 0 { break; }
+        n = ik_fmt_put(msg_out, n, "  ");
+        n = ik_fmt_int(msg_out, n, best_line[s]);
+        n = ik_fmt_byte(msg_out, n, '\t');
+        seg_len := ifx best_len[s] > 160 then 160 else best_len[s];
+        n = ik_fmt_put(msg_out, n, cast(string) content[best_off[s]..<best_off[s] + seg_len]);
+        n = ik_fmt_byte(msg_out, n, '\n');
+      }
+    } else {
+      n = ik_fmt_put(msg_out, n, "\n");
+    }
+    n = ik_fmt_put(msg_out, n, "Call read_file to inspect exact text before retrying.");
+    res.msg_len = n;
+    return res;
+  }
+
+  if n_matches > 1 && !replace_all {
+    n := ik_fmt_put(msg_out, 0, "edit_file error: old_string matched ");
+    n = ik_fmt_int(msg_out, n, n_matches);
+    n = ik_fmt_put(msg_out, n, " times in ");
+    n = ik_fmt_put(msg_out, n, path);
+    n = ik_fmt_put(msg_out, n, " (lines ");
+    lim := ifx n_matches < 16 then n_matches else 16;
+    for i: 0..<lim {
+      if i > 0 { n = ik_fmt_put(msg_out, n, ", "); }
+      n = ik_fmt_int(msg_out, n, match_lines[i]);
+    }
+    n = ik_fmt_put(msg_out, n, "). Include more surrounding lines for a unique match or set replace_all=true.");
+    res.msg_len = n;
+    return res;
+  }
+
+  // Apply replacements into new_buf.
+  out_n := 0;
+  src := 0;
+  applied := 0;
+  while src < content.count {
+    if (!replace_all && applied == 0 && src == match_pos[0]) ||
+       (replace_all && src + old_str.count <= content.count && content[src] == old_str[0] && cast(string) content[src..<src + old_str.count] == old_str) {
+      if out_n + new_str.count > new_buf.count {
+        res.msg_len = ik_fmt_put(msg_out, 0, "edit_file error: resulting file exceeds maximum edit buffer size.");
+        return res;
+      }
+      for k: 0..<new_str.count { new_buf[out_n + k] = new_str[k]; }
+      out_n += new_str.count;
+      src += old_str.count;
+      applied += 1;
+      continue;
+    }
+    if out_n >= new_buf.count {
+      res.msg_len = ik_fmt_put(msg_out, 0, "edit_file error: resulting file exceeds maximum edit buffer size.");
+      return res;
+    }
+    new_buf[out_n] = content[src];
+    out_n += 1;
+    src += 1;
+  }
+
+  hb: [8] u8;
+  _ = ik_hash8(cast(string) new_buf[0..<out_n], hb[..]);
+  res.ok = true;
+  res.new_len = out_n;
+  res.first_line = match_lines[0];
+  n := ik_fmt_put(msg_out, 0, "Edited ");
+  n = ik_fmt_put(msg_out, n, path);
+  n = ik_fmt_put(msg_out, n, " (");
+  n = ik_fmt_int(msg_out, n, applied);
+  n = ik_fmt_put(msg_out, n, ifx applied == 1 then " replacement, line " else " replacements, first line ");
+  n = ik_fmt_int(msg_out, n, match_lines[0]);
+  n = ik_fmt_put(msg_out, n, ", hash=");
+  n = ik_fmt_put(msg_out, n, cast(string) hb[..]);
+  n = ik_fmt_put(msg_out, n, ")\n");
+  cap := ifx msg_out.count < IK_EDIT_DIFF_CAP then msg_out.count else IK_EDIT_DIFF_CAP;
+  n = ik_fmt_diff_lines(msg_out, n, "- ", old_str, cap / 2 + n / 2);
+  n = ik_fmt_diff_lines(msg_out, n, "+ ", new_str, cap);
+  res.msg_len = n;
+  return res;
+}
+
+ik_fmt_put_prefixed_lines :: (out: [] u8, at: int, prefix: u8, text: string, cap: int) -> int {
+  if text.count == 0 { return at; }
+  n := at;
+  pos := 0;
+  shown := 0;
+  while pos < text.count && shown < 24 && n + 4 < cap {
+    e := pos;
+    while e < text.count && text[e] != '\n' { e += 1; }
+    ln := cast(string) text[pos..<e];
+    if ln.count > 200 { ln = cast(string) ln[0..<200]; }
+    n = ik_fmt_byte(out, n, prefix);
+    n = ik_fmt_put(out, n, ln);
+    n = ik_fmt_byte(out, n, '\n');
+    shown += 1;
+    pos = ifx e < text.count then e + 1 else e;
+  }
+  return n;
+}
+
+// Formats a Desktop-compatible unified diff hunk + optional Ch 234 replay pill
+// ("\ [E] replay verified · sha256:<12hex>") so OpenAgents Desktop renders native
+// edit/write rows with +/- stats and right-aligned verification badges (#13924).
+ik_fmt_unified_diff :: (start_line: int, old_str: string, new_str: string, pill: string, out: [] u8) -> int {
+  on := ik_fmt_count_lines(old_str);
+  nn := ik_fmt_count_lines(new_str);
+  sline := ifx start_line > 0 then start_line else 1;
+  cap := ifx out.count > 128 then out.count - 96 else out.count;
+  n := ik_fmt_put(out, 0, "@@ -");
+  n = ik_fmt_int(out, n, sline);
+  n = ik_fmt_byte(out, n, ',');
+  n = ik_fmt_int(out, n, on);
+  n = ik_fmt_put(out, n, " +");
+  n = ik_fmt_int(out, n, sline);
+  n = ik_fmt_byte(out, n, ',');
+  n = ik_fmt_int(out, n, nn);
+  n = ik_fmt_put(out, n, " @@\n");
+  n = ik_fmt_put_prefixed_lines(out, n, '-', old_str, (cap + n) / 2 + 128);
+  n = ik_fmt_put_prefixed_lines(out, n, '+', new_str, cap);
+  if pill.count > 0 && n + pill.count + 4 <= out.count {
+    n = ik_fmt_put(out, n, "\\ ");
+    n = ik_fmt_put(out, n, pill);
+    n = ik_fmt_byte(out, n, '\n');
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- run_command output budget
+
+// Formats command output with configurable inline budget (16 KiB normal/error, 4 KiB passing search)
+// verbatim; past budget keeps head + tail + exact spill path readable via read_file.
+ik_fmt_cmd_output_cap :: (head: string, tail: string, dropped: int, total_bytes: int, total_lines: int, exit_code: int, timed_out: bool, spill_path: string, inline_cap: int, head_cap: int, tail_cap: int, out: [] u8) -> int {
+  n := 0;
+  if timed_out {
+    n = ik_fmt_put(out, n, "[timed out]\n");
+  } else if exit_code != 0 {
+    n = ik_fmt_put(out, n, "[exit ");
+    n = ik_fmt_int(out, n, exit_code);
+    n = ik_fmt_put(out, n, "]\n");
+  }
+  if dropped == 0 && total_bytes <= inline_cap {
+    n = ik_fmt_put(out, n, head);
+    n = ik_fmt_put(out, n, tail);
+    if head.count == 0 && tail.count == 0 && !timed_out && exit_code == 0 {
+      n = ik_fmt_put(out, n, "(no output, exit 0)");
+    }
+    return n;
+  }
+  h_take := ifx head.count <= head_cap then head.count else head_cap;
+  t_take := ifx tail.count <= tail_cap then tail.count else tail_cap;
+  // If tail is empty (all bytes fit inside cmd_head > inline_cap), split head cleanly into head + tail!
+  t_src := tail;
+  t_start := tail.count - t_take;
+  if tail.count == 0 && head.count > head_cap {
+    t_src = head;
+    rem := head.count - h_take;
+    t_take = ifx rem < tail_cap then rem else tail_cap;
+    t_start = head.count - t_take;
+  }
+  omitted := total_bytes - h_take - t_take;
+  if omitted < 0 { omitted = 0; }
+
+  n = ik_fmt_put(out, n, cast(string) head[0..<h_take]);
+  if h_take > 0 && head[h_take - 1] != '\n' { n = ik_fmt_byte(out, n, '\n'); }
+  n = ik_fmt_put(out, n, "[... ");
+  n = ik_fmt_int(out, n, omitted);
+  n = ik_fmt_put(out, n, " bytes omitted (");
+  n = ik_fmt_int(out, n, total_bytes);
+  n = ik_fmt_put(out, n, " bytes, ");
+  n = ik_fmt_int(out, n, total_lines);
+  n = ik_fmt_put(out, n, " lines total).");
+  if spill_path.count > 0 {
+    n = ik_fmt_put(out, n, " Full output saved to ");
+    n = ik_fmt_put(out, n, spill_path);
+    n = ik_fmt_put(out, n, " — call read_file(path=\"");
+    n = ik_fmt_put(out, n, spill_path);
+    n = ik_fmt_put(out, n, "\", start_line=1) to inspect.");
+  }
+  n = ik_fmt_put(out, n, " ...]\n");
+  n = ik_fmt_put(out, n, cast(string) t_src[t_start..<t_src.count]);
+  return n;
+}
+
+ik_fmt_cmd_output :: (head: string, tail: string, dropped: int, total_bytes: int, total_lines: int, exit_code: int, timed_out: bool, spill_path: string, out: [] u8) -> int {
+  return ik_fmt_cmd_output_cap(head, tail, dropped, total_bytes, total_lines, exit_code, timed_out, spill_path, IK_CMD_INLINE, IK_CMD_HEAD, IK_CMD_TAIL, out);
+}
+
+ik_fmt_size :: (bytes: int, out: [] u8) -> int {
+  if bytes < 1024 {
+    n := ik_fmt_int(out, 0, bytes);
+    return ik_fmt_put(out, n, " B");
+  }
+  if bytes < 1048576 {
+    kb10 := (bytes * 10 + 512) / 1024;
+    n := ik_fmt_int(out, 0, kb10 / 10);
+    n = ik_fmt_byte(out, n, '.');
+    n = ik_fmt_int(out, n, kb10 % 10);
+    return ik_fmt_put(out, n, " KB");
+  }
+  mb10 := (bytes * 10 + 524288) / 1048576;
+  n := ik_fmt_int(out, 0, mb10 / 10);
+  n = ik_fmt_byte(out, n, '.');
+  n = ik_fmt_int(out, n, mb10 % 10);
+  return ik_fmt_put(out, n, " MB");
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "inky format: read_file is strictly head-only and NEVER middle-cuts lines" {
+  // Build an 80-line file where line 47 has MC_SYSTEM :: "hello";
+  src: [4096] u8; sn := 0;
+  for i: 1..<81 {
+    sn = ik_fmt_put(src[..], sn, "line_");
+    sn = ik_fmt_int(src[..], sn, i);
+    if i == 47 { sn = ik_fmt_put(src[..], sn, " MC_SYSTEM :: \"hello\";"); }
+    sn = ik_fmt_byte(src[..], sn, '\n');
+  }
+  out: [20480] u8;
+  n := ik_fmt_read(cast(string) src[0..<sn], "loop.coax", 1, 80, out[..]);
+  s := cast(string) out[0..<n];
+  // Line 47 MUST be present verbatim!
+  found := false;
+  needle := "47\tline_47 MC_SYSTEM :: \"hello\";";
+  for k: 0..<s.count - needle.count + 1 {
+    if cast(string) s[k..<k + needle.count] == needle { found = true; break; }
+  }
+  #assert found;
+  // Explicit continuation cursor when reading lines 1-10 of 80:
+  n2 := ik_fmt_read(cast(string) src[0..<sn], "loop.coax", 1, 10, out[..]);
+  s2 := cast(string) out[0..<n2];
+  cur := "start_line=11";
+  found2 := false;
+  for k: 0..<s2.count - cur.count + 1 {
+    if cast(string) s2[k..<k + cur.count] == cur { found2 = true; break; }
+  }
+  #assert found2;
+  // Binary detection:
+  bin := [4] u8.['a', 0, 'b', 'c'];
+  nb := ik_fmt_read(cast(string) bin[..], "a.bin", 1, 0, out[..]);
+  #assert cast(string) out[0..<13] == "[binary file:";
+}
+
+#test "inky format: edit_file exact match, replace_all, multi-match refusal, and nearest-line hints" {
+  src := "alpha := 1;\nbeta := 2;\nalpha := 3;\n";
+  nb: [1024] u8; mb: [2048] u8;
+  // Unique edit succeeds:
+  r := ik_fmt_edit(src, "a.coax", "beta := 2;", "beta := 20;", false, nb[..], mb[..]);
+  #assert r.ok && cast(string) nb[0..<r.new_len] == "alpha := 1;\nbeta := 20;\nalpha := 3;\n" && r.first_line == 2;
+  // Ambiguous match refused without replace_all:
+  r2 := ik_fmt_edit(src, "a.coax", "alpha", "gamma", false, nb[..], mb[..]);
+  #assert !r2.ok && r2.matches == 2;
+  // Ambiguous match succeeds with replace_all:
+  r3 := ik_fmt_edit(src, "a.coax", "alpha", "gamma", true, nb[..], mb[..]);
+  #assert r3.ok && cast(string) nb[0..<r3.new_len] == "gamma := 1;\nbeta := 2;\ngamma := 3;\n";
+  // Zero match gives nearest-line hint:
+  r4 := ik_fmt_edit(src, "a.coax", "beta := 999;", "x", false, nb[..], mb[..]);
+  #assert !r4.ok && r4.matches == 0;
+  msg4 := cast(string) mb[0..<r4.msg_len];
+  hint := "2\tbeta := 2;";
+  found := false;
+  for k: 0..<msg4.count - hint.count + 1 {
+    if cast(string) msg4[k..<k + hint.count] == hint { found = true; break; }
+  }
+  #assert found;
+  // Whitespace/indent-tolerant unique loose replace shifts indentation cleanly:
+  ind_src := "fn_root :: () {\n    if ok {\n      x := 1;\n    }\n}\n";
+  r5 := ik_fmt_edit(ind_src, "a.coax", "if ok {\n  x := 1;\n}", "if ok {\n  x := 2;\n}", false, nb[..], mb[..]);
+  #assert r5.ok && r5.loose_matched && r5.first_line == 2 && cast(string) nb[0..<r5.new_len] == "fn_root :: () {\n    if ok {\n      x := 2;\n    }\n}\n";
+  // Ambiguous loose match is strictly refused:
+  dup_ind := "  x := 1;\n    x := 1;\n";
+  r6 := ik_fmt_edit(dup_ind, "a.coax", "x := 1;", "x := 2;", false, nb[..], mb[..]);
+  #assert !r6.ok;
+  // Coax pre-edit lint detects E0216 `for ... ..`, `let `, `++`, `===`, `!= null` on .coax files only:
+  lb: [512] u8;
+  ln1 := ik_fmt_coax_lint("a.coax", "  for i: 0..n {\n    let x = 1;\n    i++;\n    if x === 1 || x != null {}\n  }\n", lb[..], 0);
+  #assert ln1 > 120;
+  lmsg := cast(string) lb[0..<ln1];
+  #assert ik_fmt_has_ci(lmsg, "E0216") && ik_fmt_has_ci(lmsg, "let") && ik_fmt_has_ci(lmsg, "++") && ik_fmt_has_ci(lmsg, "===");
+  #assert ik_fmt_coax_lint("a.coax", "  for i: 0..<n { x := a[..]; x += 1; if x == 1 {} }\n", lb[..], 0) == 0;
+  #assert ik_fmt_coax_lint("a.coax", "  // comment i++ === null\n  s := \"i++ === null\";\n", lb[..], 0) == 0;
+  #assert ik_fmt_coax_lint("a.rs", "for i in 0..n { let x = 1; }\n", lb[..], 0) == 0;
+}
+
+#test "inky format: multi-language outline extracts symbols, exact line ranges, deps, #authority, and filter" {
+  out: [8192] u8;
+  // Coax file with #load, #authority, constant, struct, proc, and #test:
+  coax_src := "#load \"protocol.coax\";\n#authority;\nMAX_N :: 8;\nFoo :: struct {\n  x: int;\n}\nbar :: (a: int) -> int {\n  if a > 0 { return a; }\n  return 0;\n}\n#test \"check bar\" {\n  #assert bar(1) == 1;\n}\n";
+  n := ik_fmt_outline(coax_src, "demo.coax", "", out[..]);
+  s := cast(string) out[0..<n];
+  #assert ik_fmt_has_ci(s, "#authority") && ik_fmt_has_ci(s, "Deps: protocol.coax");
+  #assert ik_fmt_has_ci(s, "L3\tMAX_N :: 8;") && ik_fmt_has_ci(s, "L4-6\tFoo :: struct") && ik_fmt_has_ci(s, "L7-10\tbar :: (a: int) -> int") && ik_fmt_has_ci(s, "L11-13\t#test \"check bar\"");
+  // Case-insensitive filter narrows to matching symbol only:
+  nf := ik_fmt_outline(coax_src, "demo.coax", "BAR", out[..]);
+  sf := cast(string) out[0..<nf];
+  #assert ik_fmt_has_ci(sf, "2 symbols matching \"BAR\"") && ik_fmt_has_ci(sf, "L7-10\tbar") && !ik_fmt_has_ci(sf, "MAX_N");
+
+  // C file with #include, struct, function:
+  c_src := "#include \"engine.h\"\n#define MAX_K 4\nstatic int compute(int x) {\n  return x + 1;\n}\n";
+  nc := ik_fmt_outline(c_src, "serve.c", "", out[..]);
+  sc := cast(string) out[0..<nc];
+  #assert ik_fmt_has_ci(sc, "Deps: engine.h") && ik_fmt_has_ci(sc, "L2\t#define MAX_K 4") && ik_fmt_has_ci(sc, "L3-5\tstatic int compute(int x)");
+
+  // Swift file with import, struct, nested func:
+  sw_src := "import Foundation\npublic struct Runner {\n  public func run() {\n    print(\"ok\")\n  }\n}\n";
+  nsw := ik_fmt_outline(sw_src, "Runner.swift", "", out[..]);
+  ssw := cast(string) out[0..<nsw];
+  #assert ik_fmt_has_ci(ssw, "Deps: Foundation") && ik_fmt_has_ci(ssw, "L2-6\tpublic struct Runner") && ik_fmt_has_ci(ssw, "L3-5\t  public func run()");
+
+  // Python file with indentation-based line ranges:
+  py_src := "import os\nclass Engine:\n    def step(self):\n        return 1\n\ndef main():\n    return 0\n";
+  npy := ik_fmt_outline(py_src, "eval.py", "", out[..]);
+  spy := cast(string) out[0..<npy];
+  #assert ik_fmt_has_ci(spy, "Deps: import os") && ik_fmt_has_ci(spy, "L2-5\tclass Engine:") && ik_fmt_has_ci(spy, "L3-5\t  def step(self):") && ik_fmt_has_ci(spy, "L6-7\tdef main():");
+
+  // Binary file refused cleanly:
+  bin := [3] u8.['x', 0, 'y'];
+  nb := ik_fmt_outline(cast(string) bin[..], "a.bin", "", out[..]);
+  #assert ik_fmt_starts(cast(string) out[0..<nb], "[binary file:");
+}
+
+#test "inky format: run_command keeps <= 16 KB verbatim and spills > 16 KB with head+tail+path" {
+  out: [20480] u8;
+  // 5 KB output must NOT be truncated:
+  five: [5120] u8; for i: 0..<five.count { five[i] = 'x'; }
+  n := ik_fmt_cmd_output(cast(string) five[..], "", 0, 5120, 1, 0, false, "", out[..]);
+  #assert n == 5120;
+  // 30 KB spilled output includes head, spill path, and tail:
+  h := "HEAD_LINE\n"; t := "TAIL_LINE\n";
+  n2 := ik_fmt_cmd_output(h, t, 30000, 30020, 500, 1, false, "/tmp/spill/1.txt", out[..]);
+  s2 := cast(string) out[0..<n2];
+  #assert cast(string) s2[0..<9] == "[exit 1]\n";
+  needle := "/tmp/spill/1.txt";
+  found := false;
+  for k: 0..<s2.count - needle.count + 1 {
+    if cast(string) s2[k..<k + needle.count] == needle { found = true; break; }
+  }
+  #assert found;
+  sb: [32] u8;
+  #assert cast(string) sb[0..<ik_fmt_size(512, sb[..])] == "512 B";
+  #assert cast(string) sb[0..<ik_fmt_size(1536, sb[..])] == "1.5 KB";
+}

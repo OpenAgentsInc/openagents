@@ -49,11 +49,11 @@ other `key:value` extension ignored.
 | File | Procedure | What it does |
 | --- | --- | --- |
 | [filter_read.coax](../../nostr/relay/filter_read.coax) | `filter_read_search` | new: chapter 23's reader, plus the `search` key (`#authority`) |
-| [nip50.coax](../../coax/lib/nostr/nip50.coax) | `n50_next`, `n50_key`, `n50_tf` | new: words, a word's index key, and how often a word occurs |
-| [nip50.coax](../../coax/lib/nostr/nip50.coax) | `n50_parse` | new: a search string into terms and extensions |
-| [nip50.coax](../../coax/lib/nostr/nip50.coax) | `n50_build` | new: the word index over the store |
-| [nip50.coax](../../coax/lib/nostr/nip50.coax) | `n50_query`, `n50_score`, `n50_insert` | new: the answer, best first |
-| [nip50.coax](../../coax/lib/nostr/nip50.coax) | `n50_scan` | the same answer without the word index, which the relay uses |
+| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_next`, `n50_key`, `n50_tf` | new: words, a word's index key, and how often a word occurs |
+| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_parse` | new: a search string into terms and extensions |
+| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_build` | new: the word index over the store |
+| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_query`, `n50_score`, `n50_insert` | new: the answer, best first |
+| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_scan` | the same answer without the word index, which the relay uses |
 | [relay_store.coax](../../nostr/relay/relay_store.coax) | `rd_req`, `rd_req_filter`, `rd_sub_matches` | the relay's search: `REQ` admission, the stored answer and live delivery |
 | [store_index.coax](../../nostr/relay/store_index.coax) | `nsi_query_limit` | chapter 36's query, used when a search has no words |
 
@@ -105,7 +105,7 @@ word boundaries are not built.
 Content is read decoded: `\n` in the event's JSON is a newline, which
 separates words, not the letter `n`.
 
-<!-- source: coax/lib/nostr/nip50.coax words -->
+<!-- source: nostr/relay/nip50.coax words -->
 ```jai
 // The first word in text at or after at.
 n50_next :: (text: string, at: int) -> N50Word {
@@ -154,7 +154,7 @@ twice.
 At most 16 distinct terms fit (`N50_TERMS` refuses a seventeenth), and the
 folded copies must fit the caller's buffer (`N50_SPACE`).
 
-<!-- source: coax/lib/nostr/nip50.coax parse -->
+<!-- source: nostr/relay/nip50.coax parse -->
 ```jai
 // Reads a search string into q[0]: the distinct words of its fields, each
 // copied in lowercase into buf, and its key:value extensions.
@@ -202,7 +202,7 @@ Kinds 4 (NIP-04 messages), 1059 and 21059 (NIP-59 gift wraps) are not
 indexed. Their content is ciphertext, and a search never returns them.
 Kind 21059 is ephemeral, so the store never keeps it anyway.
 
-<!-- source: coax/lib/nostr/nip50.coax build -->
+<!-- source: nostr/relay/nip50.coax build -->
 ```jai
 // Builds the word index over every record's decoded content (buf must hold
 // the longest). False, and the index refused, when an array is too short.
@@ -256,7 +256,7 @@ the terms exactly, so a collision costs a read and never adds a result.
    `limit`, or 127. The limit applies after scoring, so `limit: 1` returns
    the best match, not the newest one.
 
-<!-- source: coax/lib/nostr/nip50.coax query -->
+<!-- source: nostr/relay/nip50.coax query -->
 ```jai
 // The score of decoded content: the sum of the terms' counts, or 0 when a
 // term is missing.
@@ -477,7 +477,7 @@ The whole program:
 
 <!-- source: nostr/examples/search.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip50.coax";
+#load "../../nostr/relay/nip50.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
@@ -782,7 +782,7 @@ index, and `relay_store.coax` checks the relay's search end to end on four
 signed events (best first, the limit after the order, kind 4 never, 17
 terms refused, live delivery only with every term). `relay_session.py`
 does the same against the running relay under ASan and UBSan. With
-`n50_scan` added, `coax mutate coax/lib/nostr/nip50.coax --root-only`
+`n50_scan` added, `coax mutate nostr/relay/nip50.coax --root-only`
 killed 502 of 502 mutants (the first run left 13 survivors, in the scan's
 no-term path, its limit and buffer checks and the comparison helper,
 which became asserts in the check itself).
@@ -798,7 +798,7 @@ including that nothing is written past the limit; and short arrays,
 content that doesn't fit, empty content and content found among an event
 object's keys.
 
-On 2026-11-01 they passed, and `coax mutate coax/lib/nostr/nip50.coax
+On 2026-11-01 they passed, and `coax mutate nostr/relay/nip50.coax
 --root-only` killed 434 of 434 mutants. The first run left 39 survivors.
 The fixes were checks (the field separators 8, 9, 13 and 14, a hash
 reduced modulo 2^31 - 1, a sentinel past the limit, a two-place shift,

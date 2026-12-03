@@ -25,5 +25,4 @@ context metaverse/engine/fx/spell-light.coax -> metaverse/rules/srd/battle.coax 
 context metaverse/engine/host/pack-stream.coax -> metaverse/engine/editor/pack.coax  # seeded (#13317)
 context metaverse/engine/host/page-stream.coax -> metaverse/engine/editor/page-pack.coax  # seeded (#13317)
 context metaverse/engine/world/resource-cost.coax -> metaverse/engine/editor/vertices.coax  # seeded (#13317)
-context coax/lib/media/media.coax -> metaverse/engine/ui/font.coax  # the stroke font moved from metaverse/web/ to the engine's UI, beside draw.coax; the load is as old (#13268)
 context metaverse/worlds/aethyrforge/scene-policy.coax -> metaverse/everglade/world/edits.coax  # the editor's scene policy reads Everglade's edit codec, which moved from verse/everglade/ into the world context; the load is as old (#13269, #14260)

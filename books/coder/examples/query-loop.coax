@@ -1,7 +1,7 @@
 // Chapter 1: The simplest loop — OpenAgents Core heartbeat query state machine
-// (`coax/lib/agent/core/query_loop.coax`, adopted by `coax/lib/agent/runtime/oa-worker.coax`).
+// (`coax-libs/agent/core/query_loop.coax`, adopted by `coax-libs/agent/runtime/oa-worker.coax`).
 #import "Basic";
-#load "../../../coax/lib/agent/core/query_loop.coax";
+#load "../../../coax-libs/agent/core/query_loop.coax";
 
 cont_name :: (c: u8) -> string {
   if c == FLAWED_CONT_NEXT_TURN { return "next_turn"; }

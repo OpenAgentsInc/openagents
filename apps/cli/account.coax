@@ -6,8 +6,8 @@
 #load "../../coax/lib/net/http.coax";
 #load "../../coax/lib/nostr/nip98_sign.coax";
 #load "../../coax/lib/qr/qr-memory.coax";
-#load "../../coax/lib/workos/flow.coax";
-#load "../../coax/lib/workos/adapters/http_native.coax";
+#load "../../coax-libs/workos/flow.coax";
+#load "../../coax-libs/workos/adapters/http_native.coax";
 #load "../../coax/lib/nostr/account_rules.coax";
 
 CLI_HTTP_MS :: 15000;

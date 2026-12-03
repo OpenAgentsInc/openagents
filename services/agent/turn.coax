@@ -24,7 +24,7 @@
 
 #import "Basic";
 #load "../../coax/lib/claude/claude.coax";
-#load "../../coax/lib/agent/engine/claude.coax";   // the shared Claude engine and the session record it writes
+#load "../../coax-libs/agent/engine/claude.coax";   // the shared Claude engine and the session record it writes
 #load "confine-host.coax";
 #load "engine-line.coax";      // the runner's lines, written by runner-wire.coax
 

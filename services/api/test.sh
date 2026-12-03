@@ -248,7 +248,7 @@ export OA_API_DATABASE="host=$work port=$port user=oa_analytics dbname=oa_analyt
 "$cli_coax" c "$here/../agent/seat-runner-wire.coax" --library --header "$work/seat-runner-wire.h" > "$work/seat-runner-wire.c"
 "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-error=unused-parameter -Wno-error=unused-but-set-variable -D_DEFAULT_SOURCE -fsanitize=address,undefined \
   -c -o "$work/seat-runner-wire.o" "$work/seat-runner-wire.c"
-"$cli_coax" c "$repo_root/coax/lib/boat/sandbox-policy.coax" --library --header "$work/sandbox-policy.h" > "$work/sandbox-policy.c"
+"$cli_coax" c "$repo_root/coax-libs/boat/sandbox-policy.coax" --library --header "$work/sandbox-policy.h" > "$work/sandbox-policy.c"
 "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-error=unused-parameter -Wno-error=unused-but-set-variable -D_DEFAULT_SOURCE -fsanitize=address,undefined \
   -c -o "$work/sandbox-policy.o" "$work/sandbox-policy.c"
 "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-error=unused-but-set-variable -D_DEFAULT_SOURCE -fsanitize=address,undefined \

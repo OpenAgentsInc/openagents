@@ -1,7 +1,7 @@
 // One immutable account turn -> native task association, composed from primary codecs.
 // Native codec oracle: coax/web/tool.sh services/api/account-chat-task-oracle.coax
 #load "account-chat-task-link-policy.coax";
-#load "../../coax/lib/agent/router/wire.coax";
+#load "../../coax-libs/agent/router/wire.coax";
 ctt_valid :: (t:CttTask)->bool #export_c #effects(all) {
  b:=t.binding;if !ex_binding_valid(b) || t.decision.count>RTR_DECISION_MAX || t.report.count>RTR_REPORT_MAX {return false;}
  nodes:[4096]JvNode;wire:[RTR_DECISION_MAX]u8;d:[1]RtrDecision;

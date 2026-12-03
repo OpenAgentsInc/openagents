@@ -21,7 +21,7 @@ def mask(text):
     return re.sub(pattern, lambda m: ''.join('\n' if c == '\n' else ' ' for c in m[0]), text)
 
 
-def declarations(root, entry='coax/lib/agent/engine/lab.coax'):
+def declarations(root, entry='coax-libs/agent/engine/lab.coax'):
     root = Path(root).resolve()
     files, result = {}, {}
     def visit(path):
@@ -58,7 +58,7 @@ def declarations(root, entry='coax/lib/agent/engine/lab.coax'):
     return result, list(files.values())
 
 
-def emit_subset(root, out, roots, entry='coax/lib/agent/engine/lab.coax'):
+def emit_subset(root, out, roots, entry='coax-libs/agent/engine/lab.coax'):
     """Write subset.coax + extraction.json, returning the manifest dictionary.
 
     roots are actual declaration names (complete types or procedures). Referenced

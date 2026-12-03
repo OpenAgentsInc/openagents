@@ -2,7 +2,7 @@
 // hashes at compile time in about 90,000 steps, near the default 100,000.
 #run_steps 1000000;
 // book:begin example
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #import "Basic";
 
 // Every event is admitted at NOW (2026-11-01T00:00:00Z); every REQ is asked

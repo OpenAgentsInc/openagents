@@ -5,13 +5,13 @@ with fail-closed defaults, explicit schema fields, deterministic ordering, and
 anti-shadowing boundaries.
 
 In OpenAgents, tool contracts and pool assembly live in
-[`coax/lib/agent/core/tool.coax`](../../coax/lib/agent/core/tool.coax), concurrency
-batching lives in [`coax/lib/agent/core/tool_exec.coax`](../../coax/lib/agent/core/tool_exec.coax),
+[`coax-libs/agent/core/tool.coax`](../../coax-libs/agent/core/tool.coax), concurrency
+batching lives in [`coax-libs/agent/core/tool_exec.coax`](../../coax-libs/agent/core/tool_exec.coax),
 and desktop/member capability packs (`OA_PACK_COAX_INTEL`, `OA_PACK_WALLET`,
 `OA_PACK_CLI`, `OA_PACK_METAVERSE`, `OA_PACK_AGENTS`, `OA_PACK_KNOWLEDGE`,
 `OA_PACK_CAPABILITY`, `OA_PACK_SESSIONS`) are governed by
-[`coax/lib/agent/core/members.coax`](../../coax/lib/agent/core/members.coax). All three
-compile into [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax).
+[`coax-libs/agent/core/members.coax`](../../coax-libs/agent/core/members.coax). All three
+compile into [`coax-libs/agent/runtime/oa-worker.coax`](../../coax-libs/agent/runtime/oa-worker.coax).
 
 ## Profile
 
@@ -42,7 +42,7 @@ This chapter's profile is `openagents-tool-capabilities-v1, bounded CPU; coder-o
 The runnable example [tool-capabilities.coax](examples/tool-capabilities.coax)
 exercises fail-closed defaults, UNC rejection, blanket MCP deny rules,
 anti-shadowing pool assembly, concurrency partitioning, and member-pack CLI
-validation directly against `coax/lib/agent/core/`.
+validation directly against `coax-libs/agent/core/`.
 
 <!-- source: books/coder/examples/tool-capabilities.coax example -->
 ```jai
@@ -125,12 +125,12 @@ The checked fixture is [tool-capabilities.out](examples/tool-capabilities.out).
 ## Checks and production adoption
 
 - `#authority` unit and mutation suites in
-  [`coax/lib/agent/core/tool.coax`](../../coax/lib/agent/core/tool.coax),
-  [`coax/lib/agent/core/tool_exec.coax`](../../coax/lib/agent/core/tool_exec.coax), and
-  [`coax/lib/agent/core/members.coax`](../../coax/lib/agent/core/members.coax).
-- Adopted live in [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax)
+  [`coax-libs/agent/core/tool.coax`](../../coax-libs/agent/core/tool.coax),
+  [`coax-libs/agent/core/tool_exec.coax`](../../coax-libs/agent/core/tool_exec.coax), and
+  [`coax-libs/agent/core/members.coax`](../../coax-libs/agent/core/members.coax).
+- Adopted live in [`coax-libs/agent/runtime/oa-worker.coax`](../../coax-libs/agent/runtime/oa-worker.coax)
   and the native Linux journaled worker
-  ([`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)).
+  ([`coax-libs/agent/native-profile.coax`](../../coax-libs/agent/native-profile.coax)).
 
 ## Done means
 
@@ -138,5 +138,5 @@ The checked fixture is [tool-capabilities.out](examples/tool-capabilities.out).
   built-ins, and concurrency batching isolates serial calls under `#authority`.
 - [x] `books/coder/examples/tool-capabilities.coax` matches
   `books/coder/examples/tool-capabilities.out` in debug and release.
-- [x] `coax/lib/agent/runtime/oa-worker.coax` mounts built-in and member packs through the
+- [x] `coax-libs/agent/runtime/oa-worker.coax` mounts built-in and member packs through the
   shared `#authority` policy.

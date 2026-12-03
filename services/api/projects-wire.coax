@@ -1,5 +1,5 @@
-#load "../../coax/lib/project/api-wire.coax";
-#load "../../coax/lib/project/bindings-wire.coax";
+#load "../../coax-libs/project/api-wire.coax";
+#load "../../coax-libs/project/bindings-wire.coax";
 #load "projects-chat-wire.coax";
 #load "projects-policy.coax";
 

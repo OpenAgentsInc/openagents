@@ -3,7 +3,7 @@
 > **Status: partly implemented.** OpenAgents Core implements hook-vs-rule
 > permission arbitration, the `StreamingToolExecutor` 3-level AbortController
 > tree, Stage A/B output spill budgeting, and multi-pack member tool dispatch
-> under `#authority` in `coax/lib/agent/runtime/oa-worker.coax`. Running bounded Coax/Wasm
+> under `#authority` in `coax-libs/agent/runtime/oa-worker.coax`. Running bounded Coax/Wasm
 > model-authored mini-programs as single batched tool calls inside `oa-worker`
 > remains open (tracked alongside plugin Wasm execution in [Chapter 15](ch015-plugins-with-owned-lifecycles.md)).
 
@@ -11,7 +11,7 @@ When a model issues multiple tool calls in a single turn—or chains tool calls
 together across workspace, CLI, wallet, and metaverse packs—the execution
 harness must preserve four invariants simultaneously:
 
-1. **Hook-vs-rule precedence (`coax/lib/agent/core/tool_exec.coax`, inc-4788):**
+1. **Hook-vs-rule precedence (`coax-libs/agent/core/tool_exec.coax`, inc-4788):**
    a `PreToolUse` hook returning `ALLOW` must NEVER override an explicit user
    or policy `DENY` rule. `flawed_resolve_hook_permission` enforces
    `FLAWED_RULE_DENY -> FLAWED_ARB_DENY` unconditionally.
@@ -21,13 +21,13 @@ harness must preserve four invariants simultaneously:
    without aborting the entire turn (`turn_aborted = false`), whereas a
    permission rejection (`FLAWED_ABORT_PERM_REJECT`) bubbles upward to halt the
    turn cleanly.
-3. **Two-stage output spill budgeting (`coax/lib/agent/core/tool_spill.coax`):**
+3. **Two-stage output spill budgeting (`coax-libs/agent/core/tool_spill.coax`):**
    Stage A (`flawed_classify_stage_a_spill`) spills oversized command outputs
    to disk while keeping unbounded `Read` outputs inline (preventing infinite
    `Read -> spill -> Read` loops); Stage B (`flawed_enforce_message_budget`)
    freezes per-message replacement decisions in `FlawedReplacementState` so
    prompt-cache bytes never shift across later turns.
-4. **Closed multi-pack dispatch (`coax/lib/agent/core/members.coax`):**
+4. **Closed multi-pack dispatch (`coax-libs/agent/core/members.coax`):**
    every member tool (`GameBuilder`, `OpenAgentsCli`, `WalletPay`,
    `CapabilityDraft`, `CapabilityEval`) enforces its own closed action
    allowlist and read-only vs. mutating classification before execution.
@@ -49,7 +49,7 @@ This chapter's profile is `openagents-tool-orchestration-v1, bounded CPU`:
 The runnable example [tool-orchestration.coax](examples/tool-orchestration.coax)
 exercises hook arbitration, `StreamingToolExecutor` sibling cancellation, Stage
 A/B spill budgeting, and `GameBuilder` member dispatch directly against
-`coax/lib/agent/core/`.
+`coax-libs/agent/core/`.
 
 <!-- source: books/coder/examples/tool-orchestration.coax example -->
 ```jai
@@ -116,7 +116,7 @@ The checked fixture is [tool-orchestration.out](examples/tool-orchestration.out)
 
 - [x] Hook-vs-rule arbitration, `StreamingToolExecutor` 3-level aborts, Stage
   A/B output spilling, and closed member-pack dispatch pass `#authority` checks
-  and run in `coax/lib/agent/runtime/oa-worker.coax`.
+  and run in `coax-libs/agent/runtime/oa-worker.coax`.
 - [x] `books/coder/examples/tool-orchestration.coax` matches
   `books/coder/examples/tool-orchestration.out` in debug and release.
 - [ ] Bounded model-written programs as single tool calls are wired into

@@ -1,7 +1,7 @@
 // Durable log compaction removes only expired ordinary events. Replacement
 // heads and all deletion, vanish and group-control history stay: they can
 // still prevent resurrection or reconstruct policy after their own expiry.
-#load "store_policy.coax";
+#load "../../coax/lib/nostr/store_policy.coax";
 #authority;
 #test "generation retention keeps current, previous and all foreign names" {
   #assert !rsc_prune_name("100", "100", "99") && !rsc_prune_name("99", "100", "99");

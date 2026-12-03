@@ -108,7 +108,7 @@ conversation, plans, tool calls and terminals are widgets inside it
 
 ## How Coder's terminal UI differs today
 
-Coder's terminal program is inline (chapter 36). `coax/lib/tui/tui.coax`
+Coder's terminal program is inline (chapter 36). `coax-libs/tui/tui.coax`
 redraws only a live region at the bottom, and finished turns go into the
 terminal's own scrollback, so the terminal's selection, search and copy keep
 working. There is no widget toolkit.
@@ -119,7 +119,7 @@ standard input closed, output read line by line through pipes, and a kill
 after two minutes (`coder/tui/coder.coax`, `cd_command_start`). Each command
 is a new process, so a `cd` does not carry over and an interactive program
 cannot run. Microcoder's commands work the same way, with a 30-second limit
-and the head and tail of the output kept (`coax/lib/microcoder/tools.coax`).
+and the head and tail of the output kept (`coax-libs/microcoder/tools.coax`).
 
 Coder drives its engines through each engine's own protocol: Claude Code
 through `coax/lib/claude/` and Codex through `coax/lib/codex/`.
@@ -212,5 +212,5 @@ from the published standards and checked against libghostty as an oracle
 - [src/toad/widgets/prompt.py](https://github.com/batrachianai/toad/blob/dd4f90e8b3700c3de80ad4b0eaa488ad0105e2c1/src/toad/widgets/prompt.py)
 - [src/toad/db.py](https://github.com/batrachianai/toad/blob/dd4f90e8b3700c3de80ad4b0eaa488ad0105e2c1/src/toad/db.py)
 - [src/toad/cli.py](https://github.com/batrachianai/toad/blob/dd4f90e8b3700c3de80ad4b0eaa488ad0105e2c1/src/toad/cli.py)
-- Coder's side: `coder/tui/coder.coax`, [coax/lib/tui/tui.coax](../../coax/lib/tui/tui.coax), [coax/lib/microcoder/tools.coax](../../coax/lib/microcoder/tools.coax), `coder/tui/smoke.py`.
+- Coder's side: `coder/tui/coder.coax`, [coax-libs/tui/tui.coax](../../coax-libs/tui/tui.coax), [coax-libs/microcoder/tools.coax](../../coax-libs/microcoder/tools.coax), `coder/tui/smoke.py`.
 - [Chapter plan](PLAN.md), Part VII; chapters [36](ch036-a-terminal-ui.md) and [37](ch037-a-terminal-inside-the-agent.md).

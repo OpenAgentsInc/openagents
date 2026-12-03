@@ -3,8 +3,8 @@
   "version": 1,
   "package": "openagents.repo.v1alpha1",
   "proto": "proto/openagents/repo/v1alpha1/repo.proto",
-  "codec": "coax/lib/repo/wire.coax",
-  "check": "coax/web/tool.sh coax/lib/repo/wire-goldens.coax proto/coder/repo-v1alpha1.json",
+  "codec": "coax-libs/repo/wire.coax",
+  "check": "coax/web/tool.sh coax-libs/repo/wire-goldens.coax proto/coder/repo-v1alpha1.json",
   "transport": "HTTP/1.1 bodies, Content-Type application/json: POST /api/repo/call and /api/repo/fetch take a RepoRequest and answer a RepoAnswer (coax/web/repo/serve.coax); keys in field-number order, a zero, empty or false field left out",
   "about": "Each body reads through wire.coax and is written back byte for byte (#13326).",
   "records": [

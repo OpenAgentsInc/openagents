@@ -1,7 +1,7 @@
 // C ABI compilation unit for oa-api Tier 1 Cloud Tools (#14127) and
 // Metered Cloud Sandbox Compute Pricing & Settlement (#14129).
-#load "../../coax/lib/cloud/tool-wire.coax";
-#load "../../coax/lib/cloud/compute-pricing-policy.coax";
+#load "../../coax-libs/cloud/tool-wire.coax";
+#load "../../coax-libs/cloud/compute-pricing-policy.coax";
 
 cld_c_tool_admit :: (kind: int, verified: bool, account: string, limited: bool, frozen: bool) -> bool #export_c #effects(all) {
   return cld_tool_admit(kind, verified, account, limited, frozen);

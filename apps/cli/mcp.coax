@@ -16,8 +16,8 @@
 // realm_find matches fields exactly and never matches words in a row's help.
 // Not here: Anime Lab tools (#12634), resources, prompts and paging.
 
-#load "../../coax/lib/agent/device/oasim-mcp.coax";
-#load "../../coax/lib/lean/lean-run-mcp.coax";
+#load "../../coax-libs/agent/device/oasim-mcp.coax";
+#load "../../coax-libs/lean/lean-run-mcp.coax";
 
 MCP_LINE :: 1048576;
 MCP_OUT :: 8388608;

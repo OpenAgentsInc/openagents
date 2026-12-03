@@ -1,9 +1,9 @@
 {
  "identity": "coder-session-reader-v1",
  "schema_id": "coder.session-reader.v1",
- "check": "coax/web/tool.sh coax/lib/agent/observe/session-reader-goldens.coax proto/coder/session-reader-v1.json",
+ "check": "coax/web/tool.sh coax-libs/agent/observe/session-reader-goldens.coax proto/coder/session-reader-v1.json",
  "schema": "proto/openagents/coder/session_reader/v1/reader.proto",
- "codec": "coax/lib/agent/observe/claude-history.coax",
+ "codec": "coax-libs/agent/observe/claude-history.coax",
  "doc": "docs/protocol/coder-session-reader-v1.md",
  "captured": "2026-11-13: what `coder session-read` of this tree printed in a throwaway home that held the three transcripts below (written for this fixture in Claude Code's record format: a conversation with tool calls and results, a short one, and one with a compaction summary, an unknown record and an image).",
  "transcripts": [

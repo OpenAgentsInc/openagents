@@ -25,7 +25,7 @@ authenticated author, so a third party cannot republish them to this relay.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip70.coax](../../coax/lib/nostr/nip70.coax) | `nip70_tagged(e)` | Whether a read event carries the `-` tag |
+| [nip70.coax](../../nostr/relay/nip70.coax) | `nip70_tagged(e)` | Whether a read event carries the `-` tag |
 | | `nip70_decide(tagged, accepts, authed, as_author)` | The rule as a table of four facts |
 | | `nip70_admit(text, accepts, auth, scratch)` | A relay's admission: read the event, find the tag, check reposts, apply the rule to the connection's keys |
 | | `nip70_prefix(d)`, `nip70_text(d)`, `nip70_reason(d, out)` | The `OK` message's reason |
@@ -40,7 +40,7 @@ list of [chapter 38](ch038-nip-42-authentication.md) (`RrAuth`, with
 `rr_authed` and `rr_authed_as` from `relay_route.coax`). It adds no JSON,
 hash or signature code of its own.
 
-<!-- source: coax/lib/nostr/nip70.coax codes -->
+<!-- source: nostr/relay/nip70.coax codes -->
 ```jai
 // nip70_tagged's answers.
 N70_PLAIN :: 0; N70_TAGGED :: 1; N70_EVENT :: 2;
@@ -71,7 +71,7 @@ than NIP-70 defines also counts. A relay that read it as unprotected could
 spread an event its author meant to keep, so the reading errs toward
 refusal. A `-` in a value position, as in `["t", "-"]`, doesn't count.
 
-<!-- source: coax/lib/nostr/nip70.coax tagged -->
+<!-- source: nostr/relay/nip70.coax tagged -->
 ```jai
 // Whether the event carries the "-" tag. Tags were checked by the event
 // reader as arrays of strings; a forged record that breaks that is
@@ -103,7 +103,7 @@ already there, so calling it twice gives the same tags. It refuses tags
 that are not an array of arrays of strings, the same shape the event reader
 accepts.
 
-<!-- source: coax/lib/nostr/nip70.coax protect -->
+<!-- source: nostr/relay/nip70.coax protect -->
 ```jai
 // The client's side: tags (a JSON array of arrays of strings) with ["-"]
 // appended, into out; unchanged, but for whitespace around it, when a "-"
@@ -141,7 +141,7 @@ A connection can hold several keys (chapter 38 keeps up to eight), so
 `as_author` asks whether any of them matches, not whether the first one
 does.
 
-<!-- source: coax/lib/nostr/nip70.coax decide -->
+<!-- source: nostr/relay/nip70.coax decide -->
 ```jai
 // The rule. tagged: the event has the "-" tag. accepts: this relay takes
 // protected events at all. authed: the connection has authenticated some
@@ -199,7 +199,7 @@ fields and refuses a mismatch as `invalid:`. It verifies no signature. A
 relay checks the signature first: a `pubkey` compared with the
 connection's keys means something only once the signature holds.
 
-<!-- source: coax/lib/nostr/nip70.coax admit -->
+<!-- source: nostr/relay/nip70.coax admit -->
 ```jai
 // A relay's NIP-70 admission of one EVENT on a connection whose
 // authenticated keys are auth. scratch holds the event's serialization and
@@ -244,7 +244,7 @@ names its target by ID only and is not affected.
 
 ### The answers
 
-<!-- source: coax/lib/nostr/nip70.coax reason -->
+<!-- source: nostr/relay/nip70.coax reason -->
 ```jai
 // The OK message's machine-readable prefix and its text.
 nip70_prefix :: (d:int)->string #effects(all) {
@@ -317,7 +317,7 @@ it even from key 1, and three broken events are refused.
 #load "../../nostr/relay/relay_server.coax";
 #load "../../coax/lib/nostr/nip42-event.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip70.coax";
+#load "../../nostr/relay/nip70.coax";
 #import "Basic";
 
 // The relay's clock and the client's (2026-10-28T19:13:41Z), as in
@@ -628,8 +628,8 @@ reason; and `nip70_protect` on empty, filled, already protected,
 whitespace-padded and malformed tags and on short outputs.
 
 ```shell
-coax/bin/coax test coax/lib/nostr/nip70.coax
-coax/bin/coax mutate coax/lib/nostr/nip70.coax --root-only
+coax/bin/coax test nostr/relay/nip70.coax
+coax/bin/coax mutate nostr/relay/nip70.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 221 checks, including the loaded files'

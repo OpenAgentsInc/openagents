@@ -1,5 +1,5 @@
 // book:begin example
-#load "../../coax/lib/nostr/nip45.coax";
+#load "../../nostr/relay/nip45.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 

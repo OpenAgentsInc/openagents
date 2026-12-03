@@ -25,6 +25,7 @@
 # moved: coax/web/project/ -> services/project/
 # moved: coax/web/voice/ -> services/voice/
 # moved: coax/web/unlock/ -> services/unlock/
+# moved: coax/lib/microcoder/ -> coax-libs/microcoder/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
 apps/ios/tools/app_store.py
 books/coax/check-examples.sh
@@ -36,8 +37,8 @@ coax/lib/gateway/fixtures/gen.py
 coax/lib/gateway/live.sh
 coax/lib/gateway/smoke.sh
 coax/lib/gateway/smoke_server.py
-coax/lib/microcoder/live.sh
-coax/lib/microcoder/tools_smoke.sh
+coax-libs/microcoder/live.sh
+coax-libs/microcoder/tools_smoke.sh
 coax/lib/nostr/fixtures/json_suite.py
 coax/lib/nostr/fixtures/nip42_events.ts
 coax/platform/tls-env.sh

@@ -2,7 +2,7 @@
 // credential, route and consent decision. No decrypted payload is inspected.
 #load "../../coax/lib/nostr/nipoa.coax";
 #load "../../coax/lib/nostr/nipaa.coax";
-#load "../../coax/lib/nostr/nipao.coax";
+#load "nipao.coax";
 #load "../../coax/lib/nostr/nipam.coax";
 #load "../../coax/lib/nostr/nipia.coax";
 #load "../../coax/lib/nostr/nipdv.coax";

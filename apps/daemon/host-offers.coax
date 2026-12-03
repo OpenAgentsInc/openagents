@@ -1,6 +1,6 @@
 // Read-only catalog warm-ups share the same SDK slots and native auth owners.
 // Cache buffers are ephemeral; no task, session log or execution receipt is made.
-#load "../../coax/lib/agent/environment/offer-wire.coax";
+#load "../../coax-libs/agent/environment/offer-wire.coax";
 XoCache :: struct {used:bool;grant:[64]u8;device:[64]u8;request:[1024]u8;nq:int;reply:[XO_MAX]u8;nr:int;expires:int;slot:int= -1;}
 XoHost :: struct {items:[XO_PROBES]XoCache;}
 

@@ -17,7 +17,7 @@
 // Nothing here runs anything from a repository: git reads objects of a bare mirror (repo.coax).
 //   coax/bin/coax test services/repo/serve.coax
 //   coax/web/tool.sh services/repo/serve-check.coax   the service, built and called over HTTP
-#load "../../coax/lib/repo/wire.coax";
+#load "../../coax-libs/repo/wire.coax";
 #load "grant-mac.coax";
 
 RS_CALL :: 1; RS_FETCH :: 2;

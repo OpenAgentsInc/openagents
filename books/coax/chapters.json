@@ -130,7 +130,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/lab.coax",
+        "coax-libs/agent/engine/lab.coax",
         "coax/lib/text/nfkc.coax"
       ]
     },
@@ -301,7 +301,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/lab.coax"
+        "coax-libs/agent/engine/lab.coax"
       ]
     },
     {
@@ -414,7 +414,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/lab.coax"
+        "coax-libs/agent/engine/lab.coax"
       ]
     },
     {
@@ -474,7 +474,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/lib/agent/engine/lab.coax"
+        "coax-libs/agent/engine/lab.coax"
       ]
     },
     {

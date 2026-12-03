@@ -8,8 +8,8 @@
 // A chat is "observe-only": the phone shows it read-only. They are this computer's owner's chats,
 // outside any workspace folder, so only a paired device of the owner sees their titles.
 
-#load "../../coax/lib/agent/observe/transcripts.coax";
-#load "../../coax/lib/agent/observe/antigravity.coax";
+#load "../../coax-libs/agent/observe/transcripts.coax";
+#load "../../coax-libs/agent/observe/antigravity.coax";
 
 AG_PREFIX :: "agy-";
 AG_MODEL :: "antigravity";

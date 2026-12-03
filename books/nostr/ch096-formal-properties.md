@@ -43,7 +43,7 @@ a count you can work out by hand.
 | [coax/lib/nostr/filter.coax](../../coax/lib/nostr/filter.coax) | `nf_match` and `nf_write` (chapter 23) |
 | [nostr/relay/relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_sub_open` and `rs_sub_matches`: a subscription's filters |
 | [nostr/relay/store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_admit`: replacement (chapter 35) |
-| [coax/lib/nostr/store.coax](../../coax/lib/nostr/store.coax), [store_index.coax](../../nostr/relay/store_index.coax) | `rsd_query`, the scan, and `nsi_query`, the indexed query (chapter 36) |
+| [nostr/relay/store.coax](../../nostr/relay/store.coax), [store_index.coax](../../nostr/relay/store_index.coax) | `rsd_query`, the scan, and `nsi_query`, the indexed query (chapter 36) |
 | [coax/lib/crypto/schnorr.coax](../../coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` (Bitcoin chapter 23) |
 | [coax/lib/nostr/event_sign.coax](../../coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` and the event reader's verification (Bitcoin chapter 24) |
 

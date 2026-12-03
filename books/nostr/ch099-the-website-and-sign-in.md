@@ -1061,7 +1061,7 @@ taught in this chapter (`#14097`–`#14103`,
   Coax WebAuthn Passkey or Nostr `L2`/`L2-fresh` step-up. The CLI adds WorkOS
   RFC 8628 device authorization alongside its NIP-98 key login.
 - **In-repo Sans-I/O Coax WorkOS SDK:** Pure `#authority` Coax helpers live in
-  `coax/lib/workos/` alongside the `coax/lib/workos/oagen-coax/` OpenAPI emitter
+  `coax-libs/workos/` alongside the `coax-libs/workos/oagen-coax/` OpenAPI emitter
   generating checked-in Sans-I/O codecs for all 269 endpoints.
 
 ## Summary

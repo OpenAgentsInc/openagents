@@ -5,11 +5,11 @@ shell sandbox constrain *what may actually run* on the host. Neither wall may
 be quietly weakened by user convenience modes or ambiguous shell syntax.
 
 In OpenAgents, approval and confinement logic lives across three `#authority`
-modules compiled into [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax)
+modules compiled into [`coax-libs/agent/runtime/oa-worker.coax`](../../coax-libs/agent/runtime/oa-worker.coax)
 (alongside CLI approval policy in `coder/tui/approvals.coax`
-and [`coax/lib/agent/engine/ceiling.coax`](../../coax/lib/agent/engine/ceiling.coax)):
+and [`coax-libs/agent/engine/ceiling.coax`](../../coax-libs/agent/engine/ceiling.coax)):
 
-- **Bypass-immune permission engine (`coax/lib/agent/core/permissions.coax`):**
+- **Bypass-immune permission engine (`coax-libs/agent/core/permissions.coax`):**
   evaluates the 7-step inner wall (1a–1g) before any mode shortcut applies.
   Editing protected paths such as `.git/hooks/pre-commit` triggers a
   bypass-immune `safetyCheck` that still yields `ASK` even in `BYPASS` mode;
@@ -17,13 +17,13 @@ and [`coax/lib/agent/engine/ceiling.coax`](../../coax/lib/agent/engine/ceiling.c
   approval racers (UI card vs. hook vs. SDK) cannot double-deliver; and
   `FlawedDenialTracker` trips a fallback-to-`ASK` circuit breaker after 3
   consecutive auto-classifier denials.
-- **Fail-closed shell AST & sandbox (`coax/lib/agent/core/shell_sandbox.coax`):**
+- **Fail-closed shell AST & sandbox (`coax-libs/agent/core/shell_sandbox.coax`):**
   treats parser aborts or overly complex commands as `FLAWED_AST_TOO_COMPLEX`,
   refuses to strip environment variables after wrapper commands (preventing
   HackerOne #3543050 env-prefix bypasses), gates per-command OS sandboxing via
   `flawed_should_use_sandbox`, and blocks bare-git config writes
   (`FLAWED_BAREGIT_DENY_WRITE` / `FLAWED_BAREGIT_POST_SCRUB`).
-- **Bypass-immune money & secret boundaries (`coax/lib/agent/core/members.coax`):**
+- **Bypass-immune money & secret boundaries (`coax-libs/agent/core/members.coax`):**
   `WalletPay` (satoshi spending), `OpenAgentsCli vault` secret retrieval, and
   `nostr` signing/publishing are `#authority`-proven bypass-immune: they ALWAYS
   require an interactive `ASK` card in `BYPASS`/`AUTO`/session-allow modes and
@@ -116,14 +116,14 @@ The checked fixture is [sandbox-approvals.out](examples/sandbox-approvals.out).
 ## Checks and production adoption
 
 - `#authority` unit and mutation suites in
-  [`coax/lib/agent/core/permissions.coax`](../../coax/lib/agent/core/permissions.coax),
-  [`coax/lib/agent/core/shell_sandbox.coax`](../../coax/lib/agent/core/shell_sandbox.coax),
-  and [`coax/lib/agent/core/members.coax`](../../coax/lib/agent/core/members.coax).
-- Adopted live in [`coax/lib/agent/runtime/oa-worker.coax`](../../coax/lib/agent/runtime/oa-worker.coax),
+  [`coax-libs/agent/core/permissions.coax`](../../coax-libs/agent/core/permissions.coax),
+  [`coax-libs/agent/core/shell_sandbox.coax`](../../coax-libs/agent/core/shell_sandbox.coax),
+  and [`coax-libs/agent/core/members.coax`](../../coax-libs/agent/core/members.coax).
+- Adopted live in [`coax-libs/agent/runtime/oa-worker.coax`](../../coax-libs/agent/runtime/oa-worker.coax),
   `coder/tui/coder.coax`, and
   `apps/openagents-desktop/page.coax`,
   with native Linux confinement in
-  [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax).
+  [`coax-libs/agent/native-profile.coax`](../../coax-libs/agent/native-profile.coax).
 
 ## Done means
 

@@ -1,11 +1,11 @@
 // Real signed HOST carriage, private files and native SDK process lifecycle.
 // The provider is the existing Coax stand-in: no external login/model call.
 #load "host-smoke-driver.coax";
-#load "../../../coax/lib/agent/environment/task-input.coax";
-#load "../../../coax/lib/agent/environment/task-wire.coax";
-#load "../../../coax/lib/agent/router/wire.coax";
-#load "../../../coax/lib/agent/environment/transcript-client.coax";
-#load "../../../coax/lib/agent/environment/offer-wire.coax";
+#load "../../../coax-libs/agent/environment/task-input.coax";
+#load "../../../coax-libs/agent/environment/task-wire.coax";
+#load "../../../coax-libs/agent/router/wire.coax";
+#load "../../../coax-libs/agent/environment/transcript-client.coax";
+#load "../../../coax-libs/agent/environment/offer-wire.coax";
 
 sm_offer_call :: (s:[]Sm,rp:[]Rp,key:string,grant:string,epoch:string,q:XoRequest) #effects(all) {
  packet:[1024]u8;n:=xo_request_write(q,packet[..]);p:[1200]u8;file:=sm_in_tmp(s,"offer-request.json",p[..]);

@@ -2,9 +2,9 @@
 // account-chat-task-policy and account-chat-task-link-policy supply admission.
 #load "account-chat-task-worker-policy.coax";
 #load "account-chat-task-wire.coax";
-#load "../../coax/lib/agent/router/native-choice.coax";
-#load "../../coax/lib/agent/router/native-account.coax";
-#load "../../coax/lib/agent/router/decide.coax";
+#load "../../coax-libs/agent/router/native-choice.coax";
+#load "../../coax-libs/agent/router/native-account.coax";
+#load "../../coax-libs/agent/router/decide.coax";
 CTN_REPORTS :: 16;
 CtnRouter :: struct {
  q:[1]RtrRequest;e:[1]RtrEligible;d:[1]RtrDecision;w:[1]RtrWork;

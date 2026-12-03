@@ -4,7 +4,7 @@
 > trajectory logging and SHA-256 `steps_digest` verification
 > (`coax/lib/nostr/atif/log.coax`), `#authority` gBench scoring, exact integer
 > Wilson 95% confidence intervals, scaffold-lock comparability, and dataset
-> distillation license gating (`coax/lib/gbench/policy.coax`), plus live
+> distillation license gating (`coax-libs/gbench/policy.coax`), plus live
 > repository pilot (`coder/tests/repository.coax`), gBench, Terminal-Bench 4.1,
 > session-history friction scorecards (`evals/session-history/README.md`), and
 > Gym A/B subagent benches. Controlled multi-engine ablations isolating each
@@ -26,7 +26,7 @@ three verifiable pillars:
    - `atif_write_manifest` emits a closed `openagents.atif-manifest.v1` object
      binding the artifact digest, byte size, `steps_digest`, step count, state,
      and coverage.
-2. **`#authority` benchmark scoring & comparability (`coax/lib/gbench/policy.coax`):**
+2. **`#authority` benchmark scoring & comparability (`coax-libs/gbench/policy.coax`):**
    - `gb_classify_outcome` separates genuine capability failures (`FAIL`) from
      infrastructure/harness errors (`INFRA_ERROR`) so broken environments never
      masquerade as model regressions.
@@ -41,11 +41,11 @@ three verifiable pillars:
    - **Repository pilot:** `coder/tests/repository.coax`
      and `coder/tests/repository-summary.coax`
      ([journey guide](../../docs/coder/repository-pilot.md)).
-   - **gBench & Terminal-Bench 4.1:** [`coax/lib/gbench/suites.coax`](../../coax/lib/gbench/suites.coax)
-     and [`coax/lib/tbench/suites.coax`](../../coax/lib/tbench/suites.coax).
+   - **gBench & Terminal-Bench 4.1:** [`coax-libs/gbench/suites.coax`](../../coax-libs/gbench/suites.coax)
+     and [`coax-libs/tbench/suites.coax`](../../coax-libs/tbench/suites.coax).
    - **ATIF-v1.8 session-history friction scorecard:**
      [`evals/session-history/README.md`](../../evals/session-history/README.md).
-   - **Desktop Gym A/B subagent bench:** `coax/lib/agent/desktop/gym.coax` (retired in #14260).
+   - **Desktop Gym A/B subagent bench:** `coax-libs/agent/desktop/gym.coax` (retired in #14260).
 
 ## Profile
 
@@ -61,7 +61,7 @@ This chapter's profile is `openagents-atif-gbench-v1, coder-repository-pilot-v1,
 ## Worked example
 
 The runnable example [measure-atif.coax](examples/measure-atif.coax) drives
-`coax/lib/nostr/atif/log.coax` and `coax/lib/gbench/policy.coax` directly.
+`coax/lib/nostr/atif/log.coax` and `coax-libs/gbench/policy.coax` directly.
 
 <!-- source: books/coder/examples/measure-atif.coax example -->
 ```jai
@@ -87,7 +87,7 @@ main :: () {
     step_id = 1,
     timestamp = "2026-11-26T00:00:01Z",
     source = ATIF_SOURCE_USER,
-    message = "Run coax/lib/agent/core/query_loop.coax checks",
+    message = "Run coax-libs/agent/core/query_loop.coax checks",
   }, sb[..]);
   n += atif_write_step_line(cast(string) sb[0..<sn], buf[n..<buf.count]);
 

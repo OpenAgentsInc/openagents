@@ -183,7 +183,7 @@ sc_measure :: (base: string, key_file: string, repo: string, n: int) -> int {
   head: [40] u8; for i: 0..<40 { head[i] = g.got.a.commit[i]; }
   hc := cast(string) head[..];
   print("measure: % at %\n", repo, hc);
-  reads := [6] string.["README.md", "AGENTS.md", "coax/lib/repo/repo.coax", "docs/repos/2026-11-11-indexed-repos.md\ncoax/lib/repo/rules.coax", "services/agent/chat.coax", "proto/README.md"];
+  reads := [6] string.["README.md", "AGENTS.md", "coax-libs/repo/repo.coax", "docs/repos/2026-11-11-indexed-repos.md\ncoax-libs/repo/rules.coax", "services/agent/chat.coax", "proto/README.md"];
   finds := [6] string.["rp_call", "wc_ask", "RG_LIFE", "tool_main ::", "indexed repo", "ScState"];
   rt: [400] int; ft: [400] int; most := ifx n > 400 then 400 else n; failed := 0;
   for i: 0..<most {

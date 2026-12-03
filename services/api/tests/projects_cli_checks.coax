@@ -3,7 +3,7 @@
 #load "cli_harness.coax";
 #load "auth_harness.coax";
 #load "../account-chat-wire.coax";
-#load "../../../coax/lib/project/api-wire.coax";
+#load "../../../coax-libs/project/api-wire.coax";
 
 pct_member :: (c:[]Sc,path:string,out:[]u8)->string {return ap_member(sc_text(c),path,out);}
 pct_checks :: (t:[]Ap,c:[]Sc,infer:string) {

@@ -31,7 +31,7 @@ prefixes, and route each frame from one connection.
 | [message_server.coax](../../nostr/relay/message_server.coax) | `ms_read`, `ms_write_ok`, `ms_write_notice` | chapter 24's relay codec: the client frame in, the reply out |
 | [relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_admit_read`, `rs_admit_policy`, `rs_admit_verified` | reads the event, recomputes its id and applies the policy; then admits only a verified result for the same id (`#authority`) |
 | | `rs_prefix`, `rs_text`, `rs_accepted` | each reason's prefix, text and verdict |
-| [store.coax](../../coax/lib/nostr/store.coax), [store_core.coax](../../nostr/relay/store_core.coax) | `rsd_admit` | the in-memory store's verdict: new, duplicate, superseded or full (store_core is `#authority`) |
+| [store.coax](../../nostr/relay/store.coax), [store_core.coax](../../nostr/relay/store_core.coax) | `rsd_admit` | the in-memory store's verdict: new, duplicate, superseded or full (store_core is `#authority`) |
 | [event.coax](../../coax/lib/nostr/event.coax) | `nostr_event_read`, `nostr_event_verify_vartime` | chapter 21's reader and BIP-340 verifier |
 | [store_admit.coax](../../nostr/relay/store_admit.coax) | `ns_admit_one` | exact-byte verification and single-event snapshot staging for the durable store (chapter 35) |
 | [relay.coax](../../nostr/relay/relay.coax) | `ry_message`, `ry_event` | the relay program: moves bytes and calls the procedures above |
@@ -229,7 +229,7 @@ The whole program:
 
 <!-- source: nostr/examples/relay-admit.coax example -->
 ```jai
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #load "../../nostr/relay/relay_route.coax";
 #load "../../coax/lib/nostr/event_sign.coax";
 #import "Basic";

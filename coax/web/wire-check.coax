@@ -490,9 +490,9 @@ wc_known_owner :: (owner: string) -> bool {
  for codec:[2]string.["services/api/messaging/messaging-store-wire.coax","services/api/messaging/nostr-send-wire.coax"] {#assert wc_owner_has("identity",codec) && !wc_owner_has("toolchain",codec) && !wc_owner_has("nostr",codec);}
 }
 #test "canonical Projects own their shared codec without claiming legacy toolchain codecs" {
- #assert wc_owner_has("projects","coax/lib/project/api-wire.coax") && !wc_owner_has("toolchain","coax/lib/project/api-wire.coax");
+ #assert wc_owner_has("projects","coax-libs/project/api-wire.coax") && !wc_owner_has("toolchain","coax-libs/project/api-wire.coax");
  #assert wc_owner_has("projects","services/api/projects-wire.coax") && !wc_owner_has("toolchain","services/api/projects-wire.coax");
- #assert !wc_owner_has("projects","coax/lib/project/wire.coax") && wc_owner_has("toolchain","coax/lib/project/wire.coax");
+ #assert !wc_owner_has("projects","coax/lib/json/wire.coax") && wc_owner_has("toolchain","coax/lib/json/wire.coax");
 }
 wc_owner_has :: (owner: string, codec: string) -> bool {
   if owner == "combat-rules" { return wc_under(codec, "metaverse/rules/srd/"); }
@@ -505,12 +505,12 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
     // the session wire and the link input: the two files of metaverse/everglade/shared/ the room and the page both load (#13346)
     || codec == "metaverse/everglade/shared/everglade-wire.coax" || codec == "metaverse/everglade/shared/everglade-link-wire.coax" || codec == "metaverse/everglade/shared/wire-table.coax"; }
   if owner == "realm-authoring" { return wc_under(codec, "metaverse/engine/editor/") || wc_under(codec, "metaverse/worlds/aethyrforge/") || wc_under(codec, "metaverse/gamebuilder/") || wc_starts(codec, "metaverse/web/worldbuilder") || wc_under(codec, "services/api/worldbuilder.c") || wc_under(codec, "services/api/realms.c"); }
-  if owner == "identity" { return wc_starts(codec, "services/api/auth") || wc_starts(codec,"services/api/account-settings") || wc_starts(codec,"services/api/messaging/") || codec == "services/api/agent-wire.coax" || wc_under(codec, "coax/lib/workos/"); }   // the account's agents, devices, messaging and WorkOS auth adapter (contexts.txt)
+  if owner == "identity" { return wc_starts(codec, "services/api/auth") || wc_starts(codec,"services/api/account-settings") || wc_starts(codec,"services/api/messaging/") || codec == "services/api/agent-wire.coax" || wc_under(codec, "coax-libs/workos/"); }   // the account's agents, devices, messaging and WorkOS auth adapter (contexts.txt)
   if owner == "payments" { return wc_under(codec, "pay/") || wc_under(codec, "coax/lib/pay/") || wc_under(codec, "coax/lib/bitcoin/") || wc_under(codec, "coax/lib/lightning/") || wc_under(codec, "coax/lib/lnaddr/")
     || codec == "coax/lib/nostr/vault-wallet.coax"; }   // the wallet backup's codec stays below Nostr (docs/architecture/contexts.md)
-  if owner == "coder" { return wc_under(codec, "coder/") || wc_under(codec, "apps/daemon/") || wc_under(codec, "coax/lib/agent/") || wc_under(codec, "coax/lib/boat/") || wc_under(codec, "coax/lib/inky/") || wc_under(codec, "coax/lib/microcoder/") || wc_under(codec, "coax/lib/gateway/") || wc_under(codec, "coax/lib/repo/") || wc_under(codec, "coax/lib/lean/") || wc_under(codec, "coax/lib/tbench/") || wc_under(codec, "coax/lib/gbench/") || wc_under(codec, "services/repo/") || wc_under(codec, "services/agent/"); }
+  if owner == "coder" { return wc_under(codec, "coder/") || wc_under(codec, "apps/daemon/") || wc_under(codec, "coax-libs/agent/") || wc_under(codec, "coax-libs/boat/") || wc_under(codec, "coax-libs/inky/") || (wc_under(codec, "coax/lib/microcoder/") || wc_under(codec, "coax-libs/microcoder/")) || (wc_under(codec, "coax/lib/gateway/") || wc_under(codec, "coax-libs/gateway/")) || wc_under(codec, "coax-libs/repo/") || wc_under(codec, "coax-libs/lean/") || wc_under(codec, "coax-libs/tbench/") || wc_under(codec, "coax-libs/gbench/") || wc_under(codec, "coax-libs/local/") || wc_under(codec, "coax-libs/cloud/") || wc_under(codec, "services/repo/") || wc_under(codec, "services/agent/"); }
   if owner == "chat" { return wc_under(codec, "services/api/chat.c") || wc_starts(codec, "services/api/chat-history") || wc_starts(codec, "services/api/account-chat") || wc_starts(codec, "services/api/gamebuilder-agent"); }
-  if owner == "projects" { return codec == "coax/lib/project/api-wire.coax" || codec == "coax/lib/project/api-profile.coax" || codec == "coax/lib/project/bindings-wire.coax" || wc_starts(codec,"services/api/projects") || wc_under(codec, "services/api/private.c") || wc_under(codec, "services/api/drops.c") || wc_under(codec, "services/project/"); }
+  if owner == "projects" { return codec == "coax-libs/project/api-wire.coax" || codec == "coax-libs/project/api-profile.coax" || codec == "coax-libs/project/bindings-wire.coax" || wc_starts(codec,"services/api/projects") || wc_under(codec, "services/api/private.c") || wc_under(codec, "services/api/drops.c") || wc_under(codec, "services/project/"); }
   if owner == "nostr" { return wc_under(codec, "nostr/") || (wc_under(codec, "coax/lib/nostr/") && codec != "coax/lib/nostr/vault-wallet.coax"); }
   if owner == "psionic" { return wc_under(codec, "psionic/") || wc_under(codec, "coax/lib/systemone/") || wc_under(codec, "services/api/inference.c") || wc_starts(codec, "services/api/mesh"); }   // /api/v1/systemone is a System One door
   if owner == "engine" { return wc_under(codec, "metaverse/engine/") && !wc_under(codec, "metaverse/engine/session/") && !wc_under(codec, "metaverse/engine/net/") && !wc_under(codec, "metaverse/engine/editor/"); }
@@ -520,12 +520,12 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   if owner == "realms" { return wc_starts(codec, "metaverse/worlds/haunt") || codec == "metaverse/worlds/home.coax" || wc_under(codec, "metaverse/worlds/icecream/") || wc_under(codec, "metaverse/worlds/gpu/"); }
   if owner == "protocol" { return wc_under(codec, "proto/"); }
   if owner == "toolchain" {
-    return wc_under(codec, "coax/") && codec != "coax/lib/project/api-wire.coax" && codec != "coax/lib/project/api-profile.coax" && codec != "coax/lib/project/bindings-wire.coax" && !wc_starts(codec,"services/api/projects") && !wc_under(codec, "coax/lib/agent/") && !wc_under(codec, "coax/lib/inky/") && !wc_under(codec, "coax/lib/microcoder/")
-      && !wc_under(codec, "coax/lib/repo/") && !wc_under(codec, "coax/lib/lean/") && !wc_under(codec, "coax/lib/tbench/") && !wc_under(codec, "coax/lib/gbench/") && !wc_under(codec, "services/repo/") && !wc_under(codec, "services/agent/")
-      && !wc_under(codec, "coax/lib/gateway/") && !wc_under(codec, "coax/lib/nostr/") && !wc_under(codec, "coax/lib/pay/")
+    return wc_under(codec, "coax/") && codec != "coax-libs/project/api-wire.coax" && codec != "coax-libs/project/api-profile.coax" && codec != "coax-libs/project/bindings-wire.coax" && !wc_starts(codec,"services/api/projects") && !wc_under(codec, "coax-libs/agent/") && !wc_under(codec, "coax-libs/inky/") && !(wc_under(codec, "coax/lib/microcoder/") || wc_under(codec, "coax-libs/microcoder/"))
+      && !wc_under(codec, "coax-libs/repo/") && !wc_under(codec, "coax-libs/lean/") && !wc_under(codec, "coax-libs/tbench/") && !wc_under(codec, "coax-libs/gbench/") && !wc_under(codec, "coax-libs/local/") && !wc_under(codec, "coax-libs/cloud/") && !wc_under(codec, "services/repo/") && !wc_under(codec, "services/agent/")
+      && !(wc_under(codec, "coax/lib/gateway/") || wc_under(codec, "coax-libs/gateway/")) && !wc_under(codec, "coax/lib/nostr/") && !wc_under(codec, "coax/lib/pay/")
       && !wc_under(codec, "coax/lib/bitcoin/") && !wc_under(codec, "coax/lib/lightning/") && !wc_under(codec, "coax/lib/lnaddr/")
       && !wc_starts(codec,"services/api/account-settings") && !wc_starts(codec,"services/api/messaging/")
-      && !wc_under(codec, "coax/lib/systemone/") && !wc_under(codec, "metaverse/room/") && !wc_starts(codec, "services/api/auth") && codec != "services/api/agent-wire.coax" && !wc_under(codec, "coax/lib/workos/")
+      && !wc_under(codec, "coax/lib/systemone/") && !wc_under(codec, "metaverse/room/") && !wc_starts(codec, "services/api/auth") && codec != "services/api/agent-wire.coax" && !wc_under(codec, "coax-libs/workos/")
       && !wc_under(codec, "services/api/worldbuilder.c") && !wc_under(codec, "services/api/realms.c")
       && !(wc_under(codec, "services/api/chat.c") || wc_starts(codec, "services/api/chat-history") || wc_starts(codec, "services/api/account-chat") || wc_starts(codec, "services/api/gamebuilder-agent")) && !wc_under(codec, "services/api/private.c") && !wc_under(codec, "services/api/drops.c") && !wc_under(codec, "services/project/")
       && !wc_under(codec, "services/api/inference.c") && !wc_starts(codec, "services/api/mesh") && !wc_under(codec, "services/api/analytics.c")
@@ -544,11 +544,11 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   #assert wc_owner_has("room-session", "metaverse/everglade/shared/everglade-link-wire.coax") && wc_owner_has("room-session", "metaverse/everglade/shared/wire-table.coax") && !wc_owner_has("room-session", "metaverse/everglade/shared/other.coax");
   #assert wc_owner_has("realm-authoring", "metaverse/engine/editor/a") && wc_owner_has("realm-authoring", "metaverse/worlds/aethyrforge/a") && wc_owner_has("realm-authoring", "metaverse/web/worldbuilder-x.coax");
   #assert wc_owner_has("realm-authoring", "services/api/worldbuilder.c") && wc_owner_has("realm-authoring", "services/api/realms.c") && !wc_owner_has("realm-authoring", "services/api/chat.c");
-  #assert wc_owner_has("identity", "services/api/auth-x.coax") && wc_owner_has("identity", "services/api/account-settings-x") && wc_owner_has("identity", "services/api/messaging/a") && wc_owner_has("identity", "services/api/agent-wire.coax") && wc_owner_has("identity", "coax/lib/workos/a");
+  #assert wc_owner_has("identity", "services/api/auth-x.coax") && wc_owner_has("identity", "services/api/account-settings-x") && wc_owner_has("identity", "services/api/messaging/a") && wc_owner_has("identity", "services/api/agent-wire.coax") && wc_owner_has("identity", "coax-libs/workos/a");
   #assert wc_owner_has("payments", "pay/a") && wc_owner_has("payments", "coax/lib/pay/a") && wc_owner_has("payments", "coax/lib/bitcoin/a") && wc_owner_has("payments", "coax/lib/lightning/a");
   #assert wc_owner_has("payments", "coax/lib/lnaddr/a") && wc_owner_has("payments", "coax/lib/nostr/vault-wallet.coax") && !wc_owner_has("payments", "coax/lib/nostr/a");
-  #assert wc_owner_has("coder", "coder/a") && wc_owner_has("coder", "apps/daemon/a") && wc_owner_has("coder", "coax/lib/agent/a") && wc_owner_has("coder", "coax/lib/boat/a") && wc_owner_has("coder", "coax/lib/inky/a") && wc_owner_has("coder", "coax/lib/microcoder/a");
-  #assert wc_owner_has("coder", "coax/lib/gateway/a") && wc_owner_has("coder", "coax/lib/repo/a") && wc_owner_has("coder", "coax/lib/tbench/a") && wc_owner_has("coder", "coax/lib/gbench/a") && wc_owner_has("coder", "services/repo/a") && wc_owner_has("coder", "services/agent/a");
+  #assert wc_owner_has("coder", "coder/a") && wc_owner_has("coder", "apps/daemon/a") && wc_owner_has("coder", "coax-libs/agent/a") && wc_owner_has("coder", "coax-libs/boat/a") && wc_owner_has("coder", "coax-libs/inky/a") && wc_owner_has("coder", "coax/lib/microcoder/a");
+  #assert wc_owner_has("coder", "coax/lib/gateway/a") && wc_owner_has("coder", "coax-libs/repo/a") && wc_owner_has("coder", "coax-libs/tbench/a") && wc_owner_has("coder", "coax-libs/gbench/a") && wc_owner_has("coder", "services/repo/a") && wc_owner_has("coder", "services/agent/a");
   #assert wc_owner_has("chat", "services/api/chat.c");
   #assert wc_owner_has("chat", "services/api/chat-history-x") && wc_owner_has("chat", "services/api/account-chat-x");
   #assert wc_owner_has("projects", "services/api/private.c") && wc_owner_has("projects", "services/api/drops.c") && wc_owner_has("projects", "services/project/a");
@@ -560,9 +560,9 @@ wc_owner_has :: (owner: string, codec: string) -> bool {
   #assert !wc_owner_has("ops", "services/api/chat.c") && !wc_owner_has("nobody", "services/api/analytics.c") && !wc_owner_has("nobody", "coax/web/a");
   // toolchain: everything under coax/ except each named path, and nothing outside coax/
   #assert wc_owner_has("toolchain", "coax/web/a") && !wc_owner_has("toolchain", "metaverse/rules/srd/a") && !wc_owner_has("toolchain", "coax");
-  gone := [35] string.["coax/lib/agent/a", "coax/lib/inky/a", "coax/lib/microcoder/a", "coax/lib/repo/a", "coax/lib/tbench/a", "coax/lib/gbench/a", "services/repo/a", "services/agent/a", "coax/lib/gateway/a", "coax/lib/nostr/a", "coax/lib/pay/a",
+  gone := [35] string.["coax-libs/agent/a", "coax-libs/inky/a", "coax/lib/microcoder/a", "coax-libs/repo/a", "coax-libs/tbench/a", "coax-libs/gbench/a", "services/repo/a", "services/agent/a", "coax/lib/gateway/a", "coax/lib/nostr/a", "coax/lib/pay/a",
     "coax/lib/bitcoin/a", "coax/lib/lightning/a", "coax/lib/lnaddr/a", "services/api/account-settings-x", "services/api/messaging/a", "coax/lib/systemone/a", "metaverse/room/a",
-    "services/api/auth-x", "services/api/agent-wire.coax", "coax/lib/workos/a", "services/api/worldbuilder.c", "services/api/realms.c", "services/api/chat.c", "services/api/chat-history-x",
+    "services/api/auth-x", "services/api/agent-wire.coax", "coax-libs/workos/a", "services/api/worldbuilder.c", "services/api/realms.c", "services/api/chat.c", "services/api/chat-history-x",
     "services/api/account-chat-x", "services/api/private.c", "services/api/drops.c", "services/project/a", "services/api/inference.c", "services/api/mesh-x",
     "services/api/analytics.c", "services/api/email.c", "services/api/jobs.c", "services/api/access.c"];
   for i: 0..<gone.count { #assert !wc_owner_has("toolchain", gone[i]); }
@@ -1019,7 +1019,7 @@ WC_T_QUIET :: WcRun.{quiet = true};
   d := r[0];
   for k: 0..<10 { #assert wc_row_fault(d, jv_at(d, 0, k)).count > 0; }
   #assert wc_row_fault(d, jv_at(d, 0, 10)) == "" && wc_row_fault(d, jv_at(d, 0, 11)) == "";
-  #assert wc_owner_has("coder", "coax/lib/repo/wire.coax") && wc_owner_has("coder", "services/agent/chat.coax") && !wc_owner_has("toolchain", "coax/lib/repo/wire.coax") && wc_owner_has("coder", "coder/tui/acp.coax") && wc_owner_has("coder", "coax/lib/agent/claude/") && !wc_owner_has("coder", "coax/lib/nostr/");
+  #assert wc_owner_has("coder", "coax-libs/repo/wire.coax") && wc_owner_has("coder", "services/agent/chat.coax") && !wc_owner_has("toolchain", "coax-libs/repo/wire.coax") && wc_owner_has("coder", "coder/tui/acp.coax") && wc_owner_has("coder", "coax-libs/agent/claude/") && !wc_owner_has("coder", "coax/lib/nostr/");
   #assert wc_owner_has("room-session", "metaverse/engine/session/relay.coax") && !wc_owner_has("room-session", "metaverse/engine/session/ledger.coax") && wc_owner_has("items", "metaverse/engine/session/ledger.coax");
   #assert wc_owner_has("projects", "services/project/project-publish.coax") && !wc_owner_has("toolchain", "services/project/x.coax");
   #assert wc_owner_has("toolchain", "coax/web/wire-check.coax") && !wc_owner_has("toolchain", "coax/lib/nostr/") && !wc_owner_has("toolchain", "services/api/auth.c");

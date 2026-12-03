@@ -1,5 +1,5 @@
 // Authenticated observation of leased snapshots of the existing session log.
-#load "../../coax/lib/agent/environment/transcript-store.coax";
+#load "../../coax-libs/agent/environment/transcript-store.coax";
 xh_root :: (out:[]u8)->string #effects(all) {return hs_path("task-transcripts",out);}
 xh_handle :: (h:[]HsHost,r:[]HbRpcRequest,signer:string,event:string,mailbox:string,w:[]HbWork,st:[]HsState,statebuf:[]u8,out:[]u8)->int #effects(all) {
  scope:=xs_scope(h,r,signer,event,mailbox,0,st,statebuf);if scope<0 {return 0;}

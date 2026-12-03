@@ -32,7 +32,7 @@ that survive a restart, and NIP-62 kind-62 requests to vanish.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [store_policy.coax](../../nostr/relay/store_policy.coax) | `ns_expired`, `ns_delete_id`, `ns_delete_address` | NIP-40's expiry test and NIP-09's two rules: same ID and author, never a kind 5; same address and author, no newer than the request (`#authority`) |
+| [store_policy.coax](../../coax/lib/nostr/store_policy.coax) | `ns_expired`, `ns_delete_id`, `ns_delete_address` | NIP-40's expiry test and NIP-09's two rules: same ID and author, never a kind 5; same address and author, no newer than the request (`#authority`) |
 | [relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_expiration`, `rs_live`, `rs_admit_policy` | reads the `expiration` tag and refuses an expired event at admission (`invalid: event has expired`) |
 | [store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_visible`, `ns_store_compact`, `ns_store_retire` | hides an expired record from queries, drops expired regular events at compaction, and retires a record |
 | [store_delete.coax](../../nostr/relay/store_delete.coax) | `nsd_read`, `nsd_covers`, `nsd_apply`, `nsd_plan`, `nsd_apply_plan`, `nsd_admit` | new in this chapter: reads a kind 5 or kind 62 request into tombstones, decides what each covers, retires it, and refuses covered events at admission (`#authority`) |
@@ -400,7 +400,7 @@ The whole program:
 
 <!-- source: nostr/examples/delete-expire-vanish.coax example -->
 ```jai
-#load "../../coax/lib/nostr/store.coax";
+#load "../../nostr/relay/store.coax";
 #load "../../nostr/relay/store_file.coax";
 #load "../../nostr/relay/store_recover.coax";
 #load "../../nostr/relay/store_delete.coax";

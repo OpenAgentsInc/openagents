@@ -35,7 +35,7 @@ requests (28934, 28936).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip86.coax](../../coax/lib/nostr/nip86.coax) | `n86_serve(p, http_method, content_type, authorization, url, body, now, out)` | The whole management endpoint for one request (`#authority`): HTTP status, reply body, and the policy changed only on success |
+| [nip86.coax](../../nostr/relay/nip86.coax) | `n86_serve(p, http_method, content_type, authorization, url, body, now, out)` | The whole management endpoint for one request (`#authority`): HTTP status, reply body, and the policy changed only on success |
 | | `n86_request`, `n86_dispatch` | Read the body as one request; apply it to the policy and write the reply |
 | | `n86_admit(p, pubkey, id, kind)` | What relay admission asks of the policy for one event |
 | [nip66.coax](../../coax/lib/nostr/nip66.coax) | `n66_read_relay`, `n66_read_monitor`, `n66_write_relay`, `n66_write_monitor` | Read and write kind 30166 and 10166 tags |
@@ -62,7 +62,7 @@ holds a `result` and, on failure, an `error`.
 The state is small and fixed in size. Each list holds at most eight
 entries, so a full list is a refusal and never an overwrite.
 
-<!-- source: coax/lib/nostr/nip86.coax policy -->
+<!-- source: nostr/relay/nip86.coax policy -->
 ```jai
 N86Text :: struct {b:[N86_MAX_TEXT]u8; n:int;}
 N86Entry :: struct {key:[32]u8; reason:N86Text;}
@@ -81,7 +81,7 @@ N86Policy :: struct {
 
 The methods built here, and the shape of the params each takes:
 
-<!-- source: coax/lib/nostr/nip86.coax methods -->
+<!-- source: nostr/relay/nip86.coax methods -->
 ```jai
 N86_METHODS :: [15]string.["supportedmethods","banpubkey","unbanpubkey","listbannedpubkeys",
   "allowpubkey","unallowpubkey","listallowedpubkeys","banevent","unbanevent","listbannedevents",
@@ -120,7 +120,7 @@ as are an unknown method and params of the wrong shape. The event ID is
 used up even when the body then refuses, because the admin did sign that
 request.
 
-<!-- source: coax/lib/nostr/nip86.coax serve -->
+<!-- source: nostr/relay/nip86.coax serve -->
 ```jai
 // The whole management endpoint for one HTTP request.
 n86_serve :: (p:[]N86Policy,http_method:string,content_type:string,authorization:string,
@@ -150,7 +150,7 @@ The reader takes one JSON object with a `method` string and a `params`
 array, each once. Other keys, such as a JSON-RPC `id`, are skipped. Each
 param is a string of at most 64 bytes or an integer.
 
-<!-- source: coax/lib/nostr/nip86.coax request -->
+<!-- source: nostr/relay/nip86.coax request -->
 ```jai
 // The body as one request: the method's index and its params, checked
 // against the method's shape. Other keys are skipped.
@@ -200,7 +200,7 @@ says. `unbanpubkey` does not allow, and `unallowpubkey` does not ban. For
 kinds, `allowkind` and `disallowkind` move a kind between the two lists in
 the same way; NIP-86 doesn't say, so that is this relay's choice.
 
-<!-- source: coax/lib/nostr/nip86.coax dispatch -->
+<!-- source: nostr/relay/nip86.coax dispatch -->
 ```jai
 // Apply one read request to the policy and write its reply. A refused
 // request changes nothing.
@@ -246,7 +246,7 @@ The relay's `EVENT` path asks the policy one question per event. A banned
 key refuses first. A non-empty allow list admits only its keys, and a
 non-empty allowed-kinds list admits only its kinds.
 
-<!-- source: coax/lib/nostr/nip86.coax admit -->
+<!-- source: nostr/relay/nip86.coax admit -->
 ```jai
 // What relay admission asks of the policy for one event: N86_ADMIT_OK or
 // the first rule that refuses it. A non-empty allow list admits only its
@@ -577,7 +577,7 @@ verified event means.
 
 <!-- source: nostr/examples/relay-management.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip86.coax";
+#load "../../nostr/relay/nip86.coax";
 #load "../../coax/lib/nostr/nip66.coax";
 #load "../../coax/lib/nostr/nip43.coax";
 #load "../../coax/lib/nostr/event_sign.coax";

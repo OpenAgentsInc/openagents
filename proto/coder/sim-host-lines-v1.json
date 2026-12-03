@@ -1,8 +1,8 @@
 {
  "identity": "simhost-lines-v1",
- "check": "coax/web/tool.sh coax/lib/agent/device/sim-wire-checks.coax proto/coder/sim-host-lines-v1.json",
- "codec": "coax/lib/agent/device/sim-wire.coax",
- "scope": "What the iOS Simulator helper (oasim serve, coax/lib/agent/device/sim-host.coax) and its clients say over its Unix socket (~/.openagents/sim/simhost.sock, mode 0600): one JSON object a line each way. The clients are OpenAgents Desktop's pane (client app, the person) and oasim's verbs (client oasim: an agent's shell; later oasim mcp). docs/desktop/ios-simulator-spec.md section 7.4; GitHub #13811.",
+ "check": "coax/web/tool.sh coax-libs/agent/device/sim-wire-checks.coax proto/coder/sim-host-lines-v1.json",
+ "codec": "coax-libs/agent/device/sim-wire.coax",
+ "scope": "What the iOS Simulator helper (oasim serve, coax-libs/agent/device/sim-host.coax) and its clients say over its Unix socket (~/.openagents/sim/simhost.sock, mode 0600): one JSON object a line each way. The clients are OpenAgents Desktop's pane (client app, the person) and oasim's verbs (client oasim: an agent's shell; later oasim mcp). docs/desktop/ios-simulator-spec.md section 7.4; GitHub #13811.",
  "captured": "2026-11-20, by coder/tui/simhost-check.coax (--wire-log) against a helper built from this tree, on a throwaway iPhone 17 (iOS 26.5, Xcode 26.6) the check created and deleted. Every line is what a program wrote; the check's two connections (app and agent) are kept in the order each end wrote or read them.",
  "framing": "A line ends with one line feed. Requests carry an id the reply echoes (id 0: no reply is wanted; a line the helper can't read gets an id-0 bad_args reply); events carry event and no id, and may carry op (the op they are about). Strings are escaped as coax/lib/json/json.coax jo_str writes them. A number is written bare when whole, else with up to four decimals, never with an exponent. Members are written in the codec's order (sim-wire.coax SW_F_*); the reader takes them in any order but refuses a member it does not know or one given twice.",
  "codes": [

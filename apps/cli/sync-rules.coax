@@ -1,6 +1,6 @@
 // Pure #authority argument, URL resolution, and status/error rules for `openagents sync` (#14160).
-#load "../../coax/lib/convex-sync/session.coax";
-#load "../../coax/lib/convex-sync/sync_token.coax";
+#load "../../coax-libs/convex-sync/session.coax";
+#load "../../coax-libs/convex-sync/sync_token.coax";
 #authority;
 
 SCLI_VERB_NONE :: 0;

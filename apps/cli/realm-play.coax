@@ -8,7 +8,7 @@
 // Each verb sends one action line to it and prints the observation it answers. One seat a
 // profile: a verb for another realm closes the old seat first. A seat closes after 10 minutes
 // without an action, on `realm leave`, or when its browser goes.
-#load "../../coax/lib/media/realm_seat.coax";
+#load "../../metaverse/tools/realm_seat.coax";
 #load "../../coax/lib/media/realm_seat_wire.coax";   // a seat's bodies on the server (seat.proto): one writer and reader
 
 SEAT_IDLE_MS :: 600000;
