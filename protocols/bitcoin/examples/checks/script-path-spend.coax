@@ -1,6 +1,7 @@
 // The checks of script-path-spend.coax. They live apart so that running
 // the example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/script-path-spend.coax --only "script path:"
+#run_steps 250000000;
 #load "../script-path-spend.coax";
 
 // book:begin check

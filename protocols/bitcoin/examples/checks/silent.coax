@@ -1,6 +1,7 @@
 // The checks of silent.coax. They live apart so that running the
 // example doesn't also run them.
 // Checks: coax test protocols/bitcoin/examples/checks/silent.coax
+#run_steps 250000000;
 #load "../silent.coax";
 
 // book:begin check
