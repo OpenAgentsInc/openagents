@@ -6,7 +6,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { UiDesktopKitPage } from "../client/pages/UiDesktopKitPage.ts"
+import { UiDesktopKitPage } from "@openagentsinc/ui/showcase"
 import { countFindMatches } from "@openagentsinc/ui/desktop-kit"
 
 describe("Root viewport scroll fix & Decompiled Desktop Kit UI", () => {

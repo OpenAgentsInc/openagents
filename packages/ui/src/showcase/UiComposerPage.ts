@@ -6,18 +6,18 @@ import {
   OAEditorEngine,
   OAEffortLevel,
   OARuntimeMode
-} from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { UiThemeMode } from "@openagentsinc/ui/contracts"
-import { Icon } from "@openagentsinc/ui/icons"
+} from "../composer/index.ts"
+import { OAComposer } from "../composer/prosemirror/index.ts"
+import { UiThemeMode } from "../contracts/index.ts"
+import { Icon } from "../icons/index.ts"
 import {
   Badge,
   Button,
   ButtonLink,
   Card,
   Switch
-} from "@openagentsinc/ui/primitives"
-import { ThemeToggle } from "@openagentsinc/ui/tokens"
+} from "../primitives/index.ts"
+import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiComposerPageProps = Schema.Struct({
   theme: UiThemeMode

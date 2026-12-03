@@ -1,8 +1,8 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { UiThemeMode } from "@openagentsinc/ui/contracts"
+import { OAComposer } from "../composer/prosemirror/index.ts"
+import { UiThemeMode } from "../contracts/index.ts"
 import {
   DesktopActivityDots,
   DesktopApprovalDock,
@@ -35,8 +35,8 @@ import {
   type DesktopProjectItem,
   type DesktopStarterPrompt,
   type DesktopThreadItem
-} from "@openagentsinc/ui/desktop-kit"
-import { Icon } from "@openagentsinc/ui/icons"
+} from "../desktop-kit/index.ts"
+import { Icon } from "../icons/index.ts"
 import {
   Badge,
   Button,
@@ -44,8 +44,8 @@ import {
   Card,
   SegmentedControl,
   Switch
-} from "@openagentsinc/ui/primitives"
-import { ThemeToggle } from "@openagentsinc/ui/tokens"
+} from "../primitives/index.ts"
+import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiDesktopKitPageProps = Schema.Struct({
   theme: UiThemeMode

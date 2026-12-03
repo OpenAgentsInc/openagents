@@ -161,10 +161,7 @@ import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
 } from "@openagentsinc/shared/workspace-flags.ts"
-import { UiShowcase } from "./pages/UiShowcase.ts"
-import { UiSidebarShowcase } from "./pages/UiSidebarShowcase.ts"
-import { UiComposerPage } from "./pages/UiComposerPage.ts"
-import { UiDesktopKitPage } from "./pages/UiDesktopKitPage.ts"
+import { UiComposerPage, UiDesktopKitPage, UiShowcase, UiSidebarShowcase } from "@openagentsinc/ui/showcase"
 import {
   DesktopCommandAck,
   DesktopHostStateQuery,

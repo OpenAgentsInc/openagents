@@ -20,9 +20,9 @@ import {
   Suggestions,
   TaskList,
   TerminalBlock
-} from "@openagentsinc/ui/ai"
-import { UiThemeMode } from "@openagentsinc/ui/contracts"
-import { Icon } from "@openagentsinc/ui/icons"
+} from "../ai/index.ts"
+import { UiThemeMode } from "../contracts/index.ts"
+import { Icon } from "../icons/index.ts"
 import {
   Alert,
   Avatar,
@@ -61,8 +61,8 @@ import {
   Tooltip,
   TransitionBox,
   TransitionGroup
-} from "@openagentsinc/ui/primitives"
-import { ThemeToggle } from "@openagentsinc/ui/tokens"
+} from "../primitives/index.ts"
+import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiShowcaseProps = Schema.Struct({
   theme: UiThemeMode

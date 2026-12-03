@@ -8,6 +8,12 @@
   "sideEffects": [
     "**/*.css"
   ],
+  "files": [
+    "dist",
+    "styles",
+    "LICENSE",
+    "README.md"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./contracts": "./src/contracts/index.ts",
@@ -21,6 +27,7 @@
     "./workbench": "./src/workbench/index.ts",
     "./desktop-kit": "./src/desktop-kit/index.ts",
     "./terminal": "./src/terminal/index.ts",
+    "./showcase": "./src/showcase/index.ts",
     "./styles/layers.css": "./styles/layers.css",
     "./styles/tokens.css": "./styles/variables-semantic.css",
     "./styles/tokens-standalone.css": "./styles/tokens-standalone.css",
@@ -32,8 +39,11 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "clean": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\"",
     "check": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config vitest.config.ts"
+    "build": "pnpm run clean && vite build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "test": "vitest run --config vitest.config.ts",
+    "pack:check": "pnpm run build && npm pack --dry-run"
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",

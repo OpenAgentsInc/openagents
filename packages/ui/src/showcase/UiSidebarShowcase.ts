@@ -2,8 +2,8 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { UiThemeMode } from "@openagentsinc/ui/contracts"
-import { Icon } from "@openagentsinc/ui/icons"
+import { UiThemeMode } from "../contracts/index.ts"
+import { Icon } from "../icons/index.ts"
 import {
   Badge,
   Button,
@@ -13,11 +13,11 @@ import {
   Input,
   Kbd,
   StatusDot
-} from "@openagentsinc/ui/primitives"
+} from "../primitives/index.ts"
 import {
   resolveTheme,
   ThemeToggle
-} from "@openagentsinc/ui/tokens"
+} from "../tokens/index.ts"
 import {
   AccountMenuAction,
   ServiceRail,
@@ -27,7 +27,7 @@ import {
   SidebarIconButton,
   SidebarPrimaryAction,
   SidebarSessionRow
-} from "@openagentsinc/ui/workbench"
+} from "../workbench/index.ts"
 
 const DemoSession = Schema.Struct({
   id: Schema.String,
