@@ -1,5 +1,6 @@
 // Firm reason: 5 (thin Electron packaging staging wrapper invoking psionic build scripts; holds no product logic)
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -49,9 +50,29 @@ export interface StagePsionicResult {
   readonly stagingDir: string
   readonly skipped: boolean
   readonly supported: boolean
-  readonly source: "skipped" | "unsupported" | "prebuilt" | "built"
+  readonly source: "skipped" | "unsupported" | "prebuilt" | "release" | "built"
   readonly stagedFiles: ReadonlyArray<string>
   readonly warning: string | null
+}
+
+export interface PinnedPsionicReleaseAsset {
+  readonly filename: string
+  readonly sha256: string
+}
+
+export const PINNED_PSIONIC_RELEASE: {
+  readonly repo: string
+  readonly tag: string
+  readonly assets: Readonly<Record<string, PinnedPsionicReleaseAsset>>
+} = {
+  repo: "OpenAgentsInc/psionic",
+  tag: "v0.1.0",
+  assets: {
+    "darwin-arm64": {
+      filename: "psionic-sidecar-v0.1.0-darwin-arm64.tar.gz",
+      sha256: "32bcf29a69fa3309c45cc77bbcf0436a96488d34bfbe2e6018fdb105f7d736d6"
+    }
+  }
 }
 
 export interface StagePsionicOptions {
@@ -422,6 +443,12 @@ export function findCoaxBinary(
   const cacheRoot = env["COAX_RELEASE_CACHE"]?.trim() || path.join(homeDir, ".cache", "coax-release")
   const provenanceScript = path.join(repoRoot, "coax", "provenance.sh")
   const hasProvenance = isExecutableFile(provenanceScript)
+  let coaxRoot = repoRoot
+  try {
+    coaxRoot = path.dirname(fs.realpathSync(path.join(repoRoot, "coax")))
+  } catch {
+    // keep repoRoot
+  }
 
   const verifyCoaxDir = (dir: string): string | null => {
     const bin = path.join(dir, "coax")
@@ -431,8 +458,8 @@ export function findCoaxBinary(
     const record = path.join(dir, "provenance.record")
     if (!isExecutableFile(helper) || !fs.existsSync(record)) return null
     try {
-      runExec("bash", [provenanceScript, "verify", repoRoot, bin, helper, record], {
-        cwd: repoRoot,
+      runExec("bash", [provenanceScript, "verify", coaxRoot, bin, helper, record], {
+        cwd: coaxRoot,
         env,
         stdio: ["ignore", "ignore", "ignore"]
       })
@@ -451,8 +478,8 @@ export function findCoaxBinary(
   // 2. Check the exact provenance-fingerprinted release cache entry before touching other worktrees.
   if (hasProvenance) {
     try {
-      const fp = runExec("bash", [provenanceScript, "fingerprint", repoRoot], {
-        cwd: repoRoot,
+      const fp = runExec("bash", [provenanceScript, "fingerprint", coaxRoot], {
+        cwd: coaxRoot,
         env,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"]
@@ -628,6 +655,74 @@ export function resolveWindowsCrossToolchain(
   return null
 }
 
+function sha256File(filePath: string): string {
+  const hash = crypto.createHash("sha256")
+  hash.update(fs.readFileSync(filePath))
+  return hash.digest("hex")
+}
+
+function downloadPinnedPsionicRelease(opts: {
+  readonly target: DesktopTarget
+  readonly env: NodeJS.ProcessEnv
+  readonly execFileSyncFn: typeof execFileSync
+  readonly log: (message: string) => void
+}): string | null {
+  const { target, env, execFileSyncFn, log } = opts
+  const asset = PINNED_PSIONIC_RELEASE.assets[target.target]
+  if (!asset) {
+    return null
+  }
+  const cacheRoot =
+    env["OA_PSIONIC_RELEASE_CACHE"]?.trim() ||
+    path.join(os.homedir(), ".cache", "openagents", "psionic-releases")
+  const releaseDir = path.join(cacheRoot, PINNED_PSIONIC_RELEASE.tag, target.target)
+  const unpackedDir = path.join(releaseDir, "unpacked")
+  const stampFile = path.join(releaseDir, ".verified.sha256")
+
+  if (
+    fs.existsSync(stampFile) &&
+    fs.readFileSync(stampFile, "utf8").trim() === asset.sha256 &&
+    fs.existsSync(unpackedDir)
+  ) {
+    return unpackedDir
+  }
+
+  const baseUrl =
+    env["OA_PSIONIC_RELEASE_BASE_URL"]?.trim() ||
+    `https://github.com/${PINNED_PSIONIC_RELEASE.repo}/releases/download/${PINNED_PSIONIC_RELEASE.tag}`
+  const url = `${baseUrl}/${asset.filename}`
+  fs.mkdirSync(releaseDir, { recursive: true })
+  const tmpTarball = path.join(releaseDir, `.${asset.filename}.${process.pid}.tmp`)
+  const tmpUnpack = path.join(releaseDir, `.unpacked.${process.pid}.tmp`)
+
+  try {
+    log(`Downloading pinned Psionic release ${PINNED_PSIONIC_RELEASE.tag} (${target.target}) from ${url}`)
+    execFileSyncFn("curl", ["-fsSL", "--retry", "2", "--max-time", "120", "-o", tmpTarball, url], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    const actualSha = sha256File(tmpTarball)
+    if (actualSha !== asset.sha256) {
+      throw new Error(
+        `SHA-256 mismatch for ${asset.filename}: expected ${asset.sha256}, got ${actualSha}`
+      )
+    }
+    fs.rmSync(tmpUnpack, { recursive: true, force: true })
+    fs.mkdirSync(tmpUnpack, { recursive: true })
+    execFileSyncFn("tar", ["-C", tmpUnpack, "-xzf", tmpTarball], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    fs.rmSync(unpackedDir, { recursive: true, force: true })
+    fs.renameSync(tmpUnpack, unpackedDir)
+    fs.writeFileSync(stampFile, `${asset.sha256}\n`, "utf8")
+    return unpackedDir
+  } finally {
+    fs.rmSync(tmpTarball, { force: true })
+    fs.rmSync(tmpUnpack, { recursive: true, force: true })
+  }
+}
+
 function resolvePrebuiltSourceDir(prebuiltRoot: string, target: DesktopTarget): string {
   const perTarget = path.join(prebuiltRoot, target.target)
   if (fs.existsSync(perTarget) && fs.statSync(perTarget).isDirectory()) {
@@ -798,16 +893,59 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     }
   }
 
-  // Build from source using psionic/platform/ build scripts.
-  const coaxBin = findCoaxBinary(repoRoot, env, { execFileSyncFn: runExec })
+  const psionicDirOverride = env["PSIONIC_DIR"]?.trim()
+  const forceSourceBuild = env["OA_PSIONIC_BUILD_FROM_SOURCE"] === "1" || Boolean(psionicDirOverride)
+
+  if (!forceSourceBuild) {
+    const releaseDir = downloadPinnedPsionicRelease({
+      target,
+      env,
+      execFileSyncFn: runExec,
+      log
+    })
+    if (releaseDir) {
+      const { stagedFiles, warning } = stageFromArtifactDir({
+        sourceDir: releaseDir,
+        stagingDir,
+        plan,
+        channel,
+        env,
+        hostPlatform,
+        execFileSyncFn: runExec,
+        warn
+      })
+      log(
+        `Staged pinned Psionic ${PINNED_PSIONIC_RELEASE.tag} release for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
+      )
+      return {
+        target,
+        plan,
+        stagingDir,
+        skipped: false,
+        supported: true,
+        source: "release",
+        stagedFiles,
+        warning
+      }
+    }
+  }
+
+  // Build from source using PSIONIC_DIR override or local psionic/platform/ build scripts.
+  const sourceRepoRoot = psionicDirOverride ? path.resolve(psionicDirOverride) : repoRoot
+  const coaxBin =
+    findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn: runExec }) ??
+    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn: runExec }) : null)
   if (!coaxBin) {
     throw new Error(
       `Coax compiler not found for Psionic staging (${target.target}). Run coax/build.sh, set COAX, or provide OA_PSIONIC_PREBUILT_DIR.`
     )
   }
 
-  const buildScript = path.join(repoRoot, plan.buildScriptRelPath!)
-  const workBuildDir = path.join(repoRoot, "psionic", "build", `stage-${target.target}`)
+  const coaxLibDir = fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
+    ? path.join(sourceRepoRoot, "coax", "lib")
+    : path.join(repoRoot, "coax", "lib")
+  const buildScript = path.join(sourceRepoRoot, plan.buildScriptRelPath!)
+  const workBuildDir = path.join(sourceRepoRoot, "psionic", "build", `stage-${target.target}`)
   fs.mkdirSync(workBuildDir, { recursive: true })
 
   if (plan.backend === "metal") {
@@ -817,15 +955,15 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       )
     }
     runExec("bash", [buildScript, workBuildDir], {
-      cwd: repoRoot,
-      env: { ...env, COAX: coaxBin },
+      cwd: sourceRepoRoot,
+      env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
       stdio: "inherit"
     })
-    const ergoBuildScript = path.join(repoRoot, "psionic", "platform", "ergo-metal-build.sh")
+    const ergoBuildScript = path.join(sourceRepoRoot, "psionic", "platform", "ergo-metal-build.sh")
     if (fs.existsSync(ergoBuildScript)) {
       runExec("bash", [ergoBuildScript, workBuildDir], {
-        cwd: repoRoot,
-        env: { ...env, COAX: coaxBin },
+        cwd: sourceRepoRoot,
+        env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
         stdio: "inherit"
       })
     }
@@ -876,6 +1014,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
   const buildEnv: NodeJS.ProcessEnv = {
     ...env,
     COAX: coaxBin,
+    COAX_LIB_DIR: coaxLibDir,
     TARGET: plan.cudaTarget ?? "linux",
     PTX_BUNDLE: nvccBin ? "1" : "0"
   }
@@ -905,7 +1044,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     }
 
     runExec("bash", [buildScript, workBuildDir], {
-      cwd: repoRoot,
+      cwd: sourceRepoRoot,
       env: buildEnv,
       stdio: "inherit"
     })

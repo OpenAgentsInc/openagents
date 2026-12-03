@@ -56,7 +56,7 @@ standing still—so late joiners always see him in the exact spot he stands.
 
 When a player asks the guard for directions, the request crosses the
 asynchronous decision boundary described in
-[Psionic chapters 28–32](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md).
+[Psionic chapters 28–32](../../vendor/psionic/books/psionic/ch028-a-decision-arrives-while-play-continues.md).
 `metaverse/everglade/npc/guard-decision.coax` bounds input text, enforces request-ID
 fences and tick deadlines, and falls back to an authored deterministic reply
 whenever a remote model misses its deadline.

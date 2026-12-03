@@ -1,3 +1,0 @@
-// Chapter20 HTTP entry; shared runtime also serves the chapter21 checker.
-#load "runtime.coax";
-main :: () {fm_serve();}

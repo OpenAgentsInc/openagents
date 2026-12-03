@@ -1,4 +1,0 @@
-grpo group: mixed=ok (A=[+1,-1,+1,-1]) all_zero=zero_variance_skipped
-guards: checker_ok=ok near_miss=checker_admission_failed train=ok aime_held_out=eval_leakage
-rollout drift: fp32=ok bf16_ssm=logprob_drift_refused
-zero-SFT 20-step GRPO: E[reward] 0.50 -> >0.90 (improved without SFT)

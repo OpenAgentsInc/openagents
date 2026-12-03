@@ -1,5 +1,0 @@
-stage2 275M: steps=38147 exact_tokens=100000071680
-stage3 64K: steps=47684 exact_tokens=100000595968
-stage2 810M public 12252 files: default=stage2_drift_refused override=ok
-stage3 pack: bins=2 tokens=131072 cp_inloop_eval=cp_eval_refused ulysses_diff=0
-eval gates: bf16_ssm=narrow_ssm_state_refused undeclared_128k=extrapolation_undeclared declared_128k=ok parity_beta2=-1 parity_beta1=0

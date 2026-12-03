@@ -1,9 +1,0 @@
-Olmicro 275M: params=275493760 non_embed=211268480 tensors=192 ctx64k=545456128 B (all_attn=2684354560 B) steps=161186/38147/47684 ckpts=212
-Olmicro 450M: params=454166976 non_embed=377096640 tensors=286 ctx64k=818184192 B (all_attn=4026531840 B) steps=179814/38147/47684 ckpts=230
-Olmicro 810M: params=810354816 non_embed=707594368 tensors=286 ctx64k=831062016 B (all_attn=4026531840 B) steps=269926/23842/23842 ckpts=300
-Olmicro 1.4B: params=1422110720 non_embed=1293660160 tensors=380 ctx64k=1108082688 B (all_attn=5368709120 B) steps=308433/11921/23842 ckpts=327
-Olmicro 2.7B: params=2688613632 non_embed=2534472960 tensors=568 ctx64k=1662124032 B (all_attn=8053063680 B) steps=604266/11921/23842 ckpts=638
-total released checkpoints across 5 sizes x 3 stages: 1707
-tokenizer olmo3 canary: ok ("2024" digit chunks: 2 -> [3, 1])
-tokenizer gpt2 refusal: pretokenizer_mismatch
-refusals: rope=rope ssm_bf16=ssm_dtype cadence12=cadence neg_eigval=neg_eigval stage2_step0=branch

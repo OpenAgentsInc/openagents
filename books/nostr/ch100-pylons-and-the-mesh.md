@@ -38,7 +38,7 @@ source audit, host key custody and owner approval are separate facts. See the
 
 `beacon.coax`, `decision.coax`, `queue.coax`, `nip42.coax`, `nip44.coax` and
 `opening.coax` are `#authority` files. `run.coax` decides nothing itself.
-[Psionic chapter 24](../../books/psionic/ch024-a-pylon-answers-decisions.md)
+[Psionic chapter 24](../../vendor/psionic/books/psionic/ch024-a-pylon-answers-decisions.md)
 runs the program; [chapter 82](ch082-pylons-environments-and-deploys.md)
 covers where Pylons run and how they are deployed.
 
@@ -836,7 +836,7 @@ The example runs without a relay. Psionic chapter 24's end-to-end harness,
 Coax relay and the Pylon with ASan and UBSan, starts the relay on
 `127.0.0.1`, an engine and the Pylon, which checks its engine against its
 reference set first (Psionic
-[chapter 218](../../books/psionic/ch218-a-pylon-checks-itself-before-serving.md)),
+[chapter 218](../../vendor/psionic/books/psionic/ch218-a-pylon-checks-itself-before-serving.md)),
 and a buyer written with independent code (`@noble/curves` and
 `nostr-effect`'s NIP-44). The Pylon authenticates with NIP-42, publishes its
 beacon, and answers sealed jobs. The relay is restarted midway.
@@ -879,14 +879,14 @@ Executor Network** across distinct physical devices:
 2. A second distinct machine (`validator_pubkey != worker_pubkey`,
    `validator_device_ref != worker_device_ref`) claims the receipt on the
    `cj-validate` lane, replays it bit-for-bit via
-   [Psionic chapter 234](../../books/psionic/ch234-exact-replay-as-a-verification-class.md),
+   [Psionic chapter 234](../../vendor/psionic/books/psionic/ch234-exact-replay-as-a-verification-class.md),
    and publishes a signed `ReplayVerdict` (`kind 30211` in the one-command
    pre-mainnet rehearsal `openagents pylon verify-relay` in
    `apps/cli/pylon-onboard.coax`, `#13963`; or NIP-32 `kind 1985`
    label form).
 3. `#authority` three-leg settlement policy (`#13961`,
    [Bitcoin chapter 123](../../books/bitcoin/ch123-paying-for-requests.md),
-   [Psionic chapter 238](../../books/psionic/ch238-pay-for-verified-work.md))
+   [Psionic chapter 238](../../vendor/psionic/books/psionic/ch238-pay-for-verified-work.md))
    releases worker (`200 sats`), validator (`50 sats`), and module-author
    royalty (up to `25%` cap) legs on live Bitcoin mainnet via Breez Spark
    (`0` sat fee, zero double-spend on restart) and publishes a reconciled
@@ -900,7 +900,7 @@ Executor Network** across distinct physical devices:
 - [20. NIP-44 encrypted payloads](ch020-nip-44-encrypted-payloads.md)
 - [38. NIP-42 authentication](ch038-nip-42-authentication.md)
 - [Psionic chapter 24, A Pylon answers
-  decisions](../../books/psionic/ch024-a-pylon-answers-decisions.md)
+  decisions](../../vendor/psionic/books/psionic/ch024-a-pylon-answers-decisions.md)
 
 ## Sources
 

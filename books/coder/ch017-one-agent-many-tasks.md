@@ -398,7 +398,7 @@ references.
 
 ## Sources
 
-- [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../books/psionic/README.md) on 2026-11-01.
+- [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
 - [Harness notes from DeepSeek Harness](../../psionic/docs/harness.md).
 - DeepSeek Harness team, "Exploring Super-agent Design: Towards a More
   Autonomous Agent System" (Yujia Qiao et al.), and its

@@ -356,8 +356,8 @@ python3 coder/tui/smoke.py        # fork carries the turns; a Claude Code fork r
 ## Dependencies
 
 - [Chapter 2](ch002-model-visible-means-logged.md): forks start from the log.
-- [Psionic chapter 176](../../books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md): prefix-state reuse on the server.
-- [Psionic chapter 174](../../books/psionic/ch174-clients-streams-and-background-jobs.md): asynchronous jobs in the client contract.
+- [Psionic chapter 176](../../vendor/psionic/books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md): prefix-state reuse on the server.
+- [Psionic chapter 174](../../vendor/psionic/books/psionic/ch174-clients-streams-and-background-jobs.md): asynchronous jobs in the client contract.
 - [Chapter 5](ch005-a-sandbox-and-approvals.md): grants and budgets.
 
 ## Done means
@@ -387,5 +387,5 @@ python3 coder/tui/smoke.py        # fork carries the turns; a Claude Code fork r
 - `coder/tui/session.coax` (`cs_turns_text`, `cs_sibling`), `coder/tui/coder.coax`
   (`cd_detach`, `cd_cmd_stop`, `cd_report_job`, the fork in `tool_main`),
   `coder/tui/mcp.coax` (`cd_claude_tool_call`), `coder/tui/smoke.py`.
-- [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../books/psionic/README.md) on 2026-11-01.
+- [Chapter plan](PLAN.md); moved from Part XXI of the [Psionic book](../../vendor/psionic/books/psionic/README.md) on 2026-11-01.
 - [Harness notes from DeepSeek Harness](../../psionic/docs/harness.md).

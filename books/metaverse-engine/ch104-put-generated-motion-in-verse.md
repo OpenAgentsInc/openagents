@@ -11,7 +11,7 @@
 > the web Grid playing it, a deadline in wall-clock time, and the Unitree G1
 > as its own embodiment.
 
-[Chapter 149](../../books/psionic/ch149-execute-motionbricks.md) generates motion tokens and
+[Chapter 149](../../vendor/psionic/books/psionic/ch149-execute-motionbricks.md) generates motion tokens and
 decodes them into a clip. This chapter hands that clip to a Metaverse
 character. You name a destination; Psionic generates a clip toward it,
 converts it to what the Metaverse expects, and writes it where the Metaverse's character
@@ -651,10 +651,10 @@ checks name a variable `turn`.
 
 - [Chapter plan](PLAN.md), Part XIV.
 - [NVIDIA survey](../../psionic/docs/targets/nvidia-breadth.md).
-- [Chapter 147](../../books/psionic/ch147-poses-have-conventions.md): conventions, conversion,
+- [Chapter 147](../../vendor/psionic/books/psionic/ch147-poses-have-conventions.md): conventions, conversion,
   retargeting and forward kinematics.
-- [Chapter 148](../../books/psionic/ch148-motion-tokens-become-poses.md): the continuity check.
-- [Chapter 149](../../books/psionic/ch149-execute-motionbricks.md): MotionBricks execution.
+- [Chapter 148](../../vendor/psionic/books/psionic/ch148-motion-tokens-become-poses.md): the continuity check.
+- [Chapter 149](../../vendor/psionic/books/psionic/ch149-execute-motionbricks.md): MotionBricks execution.
 - The OpenAgents Metaverse Engine's figures and animation
   ([Metaverse Engine chapter 14](../../books/metaverse-engine/ch014-figures-and-animation.md)).
 - [`metaverse/worlds/cast.coax`](../../metaverse/worlds/cast.coax) and

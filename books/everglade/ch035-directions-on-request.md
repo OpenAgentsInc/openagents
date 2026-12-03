@@ -56,7 +56,7 @@ keeps later prompt changes visible. Version 2 (2026-11-13, GitHub #13476)
 differs from [version 1](../../psionic/fixtures/guard-guide-requests-v1/) in one field:
 the model is `auto`, not `elephant-1`. The server asks Gemini Decision 1 first
 and Elephant behind it, and the decoder accepts either door's identity
-([chapter 29](../../books/psionic/ch029-a-guard-asks-a-pylon.md)). Version 1 stays as the request
+([chapter 29](../../vendor/psionic/books/psionic/ch029-a-guard-asks-a-pylon.md)). Version 1 stays as the request
 set of the dated live records. An evaluation row keeps the door that answered
 it, and a summary refuses rows from two doors.
 
@@ -162,7 +162,7 @@ request itself has been revoked. Quiet is an abstention, not a way around
 request eligibility.
 
 In a live consumer, cancellation must reclaim the HTTP slot and suppress its
-later callback, as [chapter 28](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md)
+later callback, as [chapter 28](../../vendor/psionic/books/psionic/ch028-a-decision-arrives-while-play-continues.md)
 requires. An ordinary frame tick must not change the semantic version, but each
 new Directions intent must. Cancel and re-request for the same goal cannot
 reuse the old intent's authority. Preserve the ticket sequence across resets.

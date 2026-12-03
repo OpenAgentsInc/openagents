@@ -1,2 +1,0 @@
-#load "../../lib/robotics/panda-jacobian.coax";
-wrong :: () {q:[7]pfku.Quantity(pfku.Metre,f64);out:[1]PjOutput;pj_forward(q[..],out[..]);}

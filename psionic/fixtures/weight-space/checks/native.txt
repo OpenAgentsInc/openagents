@@ -1,4 +1,0 @@
-native: mode 0, sanitizers 0: passed
-native: mode 0, sanitizers 1: passed
-native: mode 1, sanitizers 0: passed
-native: mode 1, sanitizers 1: passed

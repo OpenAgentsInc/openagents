@@ -106,9 +106,9 @@ ok   status of an unknown ID exits 6
 ## Dependencies
 
 - [Chapter 3](PLAN.md#i-the-loop) and [Chapter 9](ch009-microcoder.md).
-- Psionic [chapter 53](../../books/psionic/ch053-choosing-the-next-token.md),
-  [Psionic chapter 174](../../books/psionic/ch174-clients-streams-and-background-jobs.md) and
-  [Psionic chapter 176](../../books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md).
+- Psionic [chapter 53](../../vendor/psionic/books/psionic/ch053-choosing-the-next-token.md),
+  [Psionic chapter 174](../../vendor/psionic/books/psionic/ch174-clients-streams-and-background-jobs.md) and
+  [Psionic chapter 176](../../vendor/psionic/books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md).
 
 ## Done means
 
@@ -119,7 +119,7 @@ ok   status of an unknown ID exits 6
 ## Hybrid executor models (`hybrid-exec-v1`, W3.1 / W6.1)
 
 In addition to plain local or Pylon inference, `oa-worker` and OpenAgents
-Desktop run the live **hybrid executor** ([Psionic chapter 236](../../books/psionic/ch236-a-frozen-exact-core-with-a-learned-interface.md),
+Desktop run the live **hybrid executor** ([Psionic chapter 236](../../vendor/psionic/books/psionic/ch236-a-frozen-exact-core-with-a-learned-interface.md),
 [`psionic/lib/executor-desktop.coax`](../../psionic/lib/executor-desktop.coax),
 `coax-libs/agent/desktop/executor-store.coax` (retired in #14260)):
 the real 16.38 GB `Inkling-2-Mini` GGUF on Apple Silicon Metal 4 paired with a

@@ -248,7 +248,7 @@ builds what it uses.
 | Parts I–III: the land, the light, movement | The frame loop, terrain, collision, the renderer and budgets | [the Metaverse Engine](../../books/metaverse-engine/README.md) Parts I–III |
 | Part IV: other players | The room server, the shared step, signed seats, prediction and interest | Metaverse Engine Part XII, chapters [86](../../books/metaverse-engine/ch086-one-server-owns-the-scene.md) to [98](../../books/metaverse-engine/ch098-versions-deploys-and-reconnect.md) |
 | Parts V and VII: rules and action combat | One pipeline for every action, and one bearing from a body's conditions | [Metaverse Engine chapter 102](../../books/metaverse-engine/ch102-ask-act-present.md) |
-| Part VI: the guard | A decision that arrives while play continues, and a guard that asks a Pylon | [Psionic chapters 28](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md) to [Everglade chapters 34–36](ch034-measure-a-guard-decision.md) |
+| Part VI: the guard | A decision that arrives while play continues, and a guard that asks a Pylon | [Psionic chapters 28](../../vendor/psionic/books/psionic/ch028-a-decision-arrives-while-play-continues.md) to [Everglade chapters 34–36](ch034-measure-a-guard-decision.md) |
 | Signing in and your player key | Keys, signed events and HTTP auth | [Nostr chapters 21](../../books/nostr/ch021-events-ids-and-signatures.md) and [49](../../books/nostr/ch049-http-auth.md) |
 | Tips to a realm's maker | Lightning zaps and invoices | [Nostr chapter 71](../../books/nostr/ch071-lightning-zaps-and-goals.md), [Bitcoin chapter 114](../../books/bitcoin/ch114-invoices.md) |
 

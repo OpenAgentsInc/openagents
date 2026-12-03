@@ -50,7 +50,7 @@ subject to x(t_f) = x_target(t_f)    // position and velocity
 
 Direct shooting propagates with chapter 40 and adjusts `u` by Newton steps
 on the terminal residual; its sensitivities `∂x(t_f)/∂u` come from
-Psionic's [chapter 107](../../books/psionic/ch107-transform-functions-not-just-tensors.md)
+Psionic's [chapter 107](../../vendor/psionic/books/psionic/ch107-transform-functions-not-just-tensors.md)
 `jvp`/`vjp`. Collocation instead makes the states at nodes unknowns and
 enforces the dynamics as constraints, which handles long, sensitive arcs
 better. Both start from `orbit_lambert`'s impulsive solution. A flyby is

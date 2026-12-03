@@ -3,7 +3,7 @@
 Proposal, written 2026-11-01. This book builds Coder, OpenAgents' coding
 agent, in Coax, and studies the coding agents other teams publish. It starts
 from the harness chapters that began as Part XXI of
-[Psionic: ML From Scratch](../../books/psionic/README.md).
+[Psionic: ML From Scratch](../../vendor/psionic/books/psionic/README.md).
 
 ## Where this book came from
 
@@ -167,9 +167,9 @@ testing, the chapter names the chapter in Parts I–V that measures it.
 
 Psionic keeps a short part on serving a harness, because these need the
 model and the server: the prefix cache measured from the server side
-([176](../../books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md)),
+([176](../../vendor/psionic/books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md)),
 tool arguments constrained during generation
-([53](../../books/psionic/ch053-choosing-the-next-token.md)), decision models
+([53](../../vendor/psionic/books/psionic/ch053-choosing-the-next-token.md)), decision models
 that route work, verifier and candidate economics, and what a harness costs a
 served model in tokens. Those chapters link here for the harness itself.
 

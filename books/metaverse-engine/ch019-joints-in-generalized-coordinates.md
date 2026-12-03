@@ -1,7 +1,7 @@
 # 19. Joints in generalized coordinates
 
 > **Status: unimplemented — design draft.** Psionic's Panda controller
-> ([Psionic chapter 170](../../books/psionic/ch170-close-the-simulated-control-loop.md)) uses
+> ([Psionic chapter 170](../../vendor/psionic/books/psionic/ch170-close-the-simulated-control-loop.md)) uses
 > kinematics and a mass matrix supplied by MuJoCo; this chapter plans our own
 > articulated-body dynamics so the engine no longer needs an external
 > simulator. Nothing here runs yet.

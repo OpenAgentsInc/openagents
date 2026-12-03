@@ -43,10 +43,10 @@ The engineering profile refuses any module or parameter whose provenance is
 assistance) reads state and never writes it.
 
 Rollouts of chapters 40–46 batch through Psionic
-[chapter 107](../../books/psionic/ch107-transform-functions-not-just-tensors.md)'s
+[chapter 107](../../vendor/psionic/books/psionic/ch107-transform-functions-not-just-tensors.md)'s
 `vmap` on CPU and GPU, over [chapter 31](ch031-many-worlds-in-one-step.md)'s
 batched worlds. Learned surrogates for propagation and thermal steps follow
-Psionic [chapter 109](../../books/psionic/ch109-learn-a-physical-system.md)'s
+Psionic [chapter 109](../../vendor/psionic/books/psionic/ch109-learn-a-physical-system.md)'s
 method; each reports its error against the solver it replaces and refuses
 inputs outside its training envelope. A scenario becomes a training
 environment through Psionic chapter 242's checker and is replayed with

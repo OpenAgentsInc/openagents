@@ -1,2 +1,3 @@
 [packages]
 coax = "vendor/coax/coax/lib"
+psionic = "vendor/psionic/psionic/lib"

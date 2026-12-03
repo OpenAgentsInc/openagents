@@ -1027,7 +1027,7 @@ registered single-codec protobuf schemas in
 (`CompiledModuleManifest`, `ExecutionTraceReceipt`, `ReplayVerdict`,
 `TrainingWindowClaim`, `TrainingWindowVerdict`, and `CheckpointLineageRecord`),
 binding every promoted checkpoint and compiled weight module to its exact
-verification lineage ([Psionic chapters 272–274](../../books/psionic/ch274-the-quarantine-optimizer.md)).
+verification lineage ([Psionic chapters 272–274](../../vendor/psionic/books/psionic/ch274-the-quarantine-optimizer.md)).
 Live network publication of `NIP-EVAL` scorecards alongside `NIP-REG` and
 `NIP-PAY` is tracked in open issue `#14060`.
 

@@ -188,7 +188,7 @@ newest fresh online or draining beacon of each counted pylon at
 beacons tombstone old capacity; future observations do not" asserts that a
 newer beacon with `valid_until = 119` adds nothing to a window ending at
 120, and hides the older beacon of the same pylon too. Psionic
-[chapter 26](../../books/psionic/ch026-check-the-mesh.md) builds the
+[chapter 26](../../vendor/psionic/books/psionic/ch026-check-the-mesh.md) builds the
 aggregate.
 
 ## The receipt
@@ -310,7 +310,7 @@ job.
   [`psionic/lib/peer/settled-feed.coax`](../../psionic/lib/peer/settled-feed.coax)
   (`581/581` mutants killed, strictly excluding `real_bitcoin_moved == false`
   from `paid_msat.bitcoin`). See
-  [Psionic chapters 236–238](../../books/psionic/ch238-pay-for-verified-work.md),
+  [Psionic chapters 236–238](../../vendor/psionic/books/psionic/ch238-pay-for-verified-work.md),
   [Bitcoin chapter 123](../../books/bitcoin/ch123-paying-for-requests.md), and
   [the W4.3 mainnet settlement record](../../docs/verification/executor-w43-mainnet-settlement.md).
 - **NIP-ENV.** Environment definitions, lease admission, expiry and binding

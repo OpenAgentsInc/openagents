@@ -10,11 +10,10 @@ fi
 [[ $# -eq 0 || ( $# -eq 1 && $1 == --check ) ]] || exit 2
 python3 coax/tests/book_registry.py
 python3 vendor/coax/books/coax/check-structure.py
-python3 psionic/tests/book.py
-python3 psionic/tests/book.py --book metaverse-engine
-python3 psionic/tests/book.py --book nostr
-python3 psionic/tests/book.py --book coder
-python3 psionic/tests/book.py --book bitcoin
-python3 psionic/tests/book.py --book everglade
-python3 psionic/tests/book.py --book claude-code
+python3 scripts/check-book.py --book metaverse-engine
+python3 scripts/check-book.py --book nostr
+python3 scripts/check-book.py --book coder
+python3 scripts/check-book.py --book bitcoin
+python3 scripts/check-book.py --book everglade
+python3 scripts/check-book.py --book claude-code
 python3 scripts/book_routes.py --check

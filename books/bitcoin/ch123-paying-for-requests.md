@@ -231,7 +231,7 @@ receipt real+id: true real+no_id: false dry_run: true
   royalty leg capped at `25%` (`2500 bps`); broader agent-economy `NIP-REG` /
   `NIP-EVAL` / `NIP-PAY` live payout wiring is tracked in open issue `#14060`.
   See [the W4.3 mainnet settlement verification record](../../docs/verification/executor-w43-mainnet-settlement.md),
-  [Psionic chapter 238](../../books/psionic/ch238-pay-for-verified-work.md), and
+  [Psionic chapter 238](../../vendor/psionic/books/psionic/ch238-pay-for-verified-work.md), and
   [Nostr chapter 82](../../books/nostr/ch082-pylons-environments-and-deploys.md).
 - **Protocol schema:** `VerifiedPayoutIntent` and `SettlementReceipt` in
   [`proto/openagents/executor/v1alpha1/settlement.proto`](../../proto/openagents/executor/v1alpha1/settlement.proto).

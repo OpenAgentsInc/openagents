@@ -193,16 +193,16 @@
         "network": false
       },
       "chapters": [
-        "books/psionic/ch003-a-tensor-is-a-view-of-memory.md",
-        "books/psionic/ch038-a-tensor-program-becomes-an-execution-plan.md",
-        "books/psionic/ch106-differentiate-any-tensor-program.md",
-        "books/psionic/ch117-models-are-compositions-of-modules.md",
-        "books/psionic/ch118-one-trainer-for-every-model.md",
-        "books/psionic/ch122-a-checkpoint-holds-the-whole-experiment.md",
-        "books/psionic/ch124-adamw-and-explicit-precision.md"
+        "vendor/psionic/books/psionic/ch003-a-tensor-is-a-view-of-memory.md",
+        "vendor/psionic/books/psionic/ch038-a-tensor-program-becomes-an-execution-plan.md",
+        "vendor/psionic/books/psionic/ch106-differentiate-any-tensor-program.md",
+        "vendor/psionic/books/psionic/ch117-models-are-compositions-of-modules.md",
+        "vendor/psionic/books/psionic/ch118-one-trainer-for-every-model.md",
+        "vendor/psionic/books/psionic/ch122-a-checkpoint-holds-the-whole-experiment.md",
+        "vendor/psionic/books/psionic/ch124-adamw-and-explicit-precision.md"
       ],
       "evidence": [
-        "books/psionic/examples.json",
+        "vendor/psionic/books/psionic/examples.json",
         "psionic/fixtures/cnn-core/qualification.json",
         "psionic/fixtures/cnn/mlp-compatibility.json"
       ],
@@ -330,13 +330,13 @@
         "vendor/coax/books/coax/ch16-determinism.md",
         "vendor/coax/books/coax/ch17-gpu.md",
         "vendor/coax/books/coax/ch23-verification-boundaries.md",
-        "books/psionic/ch234-exact-replay-as-a-verification-class.md",
-        "books/psionic/ch238-pay-for-verified-work.md",
+        "vendor/psionic/books/psionic/ch234-exact-replay-as-a-verification-class.md",
+        "vendor/psionic/books/psionic/ch238-pay-for-verified-work.md",
         "books/bitcoin/ch123-paying-for-requests.md",
         "books/nostr/ch082-pylons-environments-and-deploys.md",
-        "books/psionic/ch272-bounded-training-windows-and-diloco.md",
-        "books/psionic/ch273-byzantine-verification-for-public-training.md",
-        "books/psionic/ch274-the-quarantine-optimizer.md"
+        "vendor/psionic/books/psionic/ch272-bounded-training-windows-and-diloco.md",
+        "vendor/psionic/books/psionic/ch273-byzantine-verification-for-public-training.md",
+        "vendor/psionic/books/psionic/ch274-the-quarantine-optimizer.md"
       ],
       "evidence": [
         "docs/books/capstones/executor-network-flywheel.md",

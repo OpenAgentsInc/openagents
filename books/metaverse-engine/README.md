@@ -5,7 +5,7 @@ units, state, input, replay, entities, queries, the camera, the renderer,
 physics, streaming, networking, the realm format, and the tools that create
 and edit realms. It is written in
 [Coax](../../vendor/coax/books/coax/README.md); the model engine beside them is
-[Psionic](../../books/psionic/README.md). The name and its history are in
+[Psionic](../../vendor/psionic/books/psionic/README.md). The name and its history are in
 [engine-name.md](../../docs/metaverse/engine-name.md).
 
 This book builds the engine from scratch, starting with the smallest
@@ -19,7 +19,7 @@ engine, from one headless server to the full Everglade room. Part XIII builds
 the action pipeline that every class and monster uses: ask, act, present, and
 the shared World of columns, systems and a spatial index. You need the Coax language (its book's
 Parts I–III). For Part IV, Psionic's tensor/compute chapters
-([3–6 and 37–38](../../books/psionic/ch037-a-coax-compute-subset.md)) are useful
+([3–6 and 37–38](../../vendor/psionic/books/psionic/ch037-a-coax-compute-subset.md)) are useful
 algorithmic reading, not a product dependency: the engine stays below Psionic
 and uses shared lower-level numerics or explicit caller boundaries.
 

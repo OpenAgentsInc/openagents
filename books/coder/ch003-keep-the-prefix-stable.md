@@ -5,7 +5,7 @@
 > capability-pack prompt profiles, and 5-minute cloud cache TTL expiry
 > detection on CPU. End-to-end server-side KV-cache hit-rate ablations across
 > multi-turn coding sessions remain open (see [Chapter 12](ch012-a-psionic-served-model.md)
-> and [Psionic chapter 176](../../books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md)).
+> and [Psionic chapter 176](../../vendor/psionic/books/psionic/ch176-paged-state-and-a-tiered-prefix-cache.md)).
 
 A prefix cache pays for itself only when turn `N+1` starts with the exact same
 bytes as turn `N`. Moving a timestamp, re-sorting MCP tools, or re-reading

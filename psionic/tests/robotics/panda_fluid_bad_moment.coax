@@ -1,2 +1,0 @@
-#load "../../lib/robotics/panda-fluid.coax";
-pfl_refusal_probe_moment :: ()->PfkStatus {m:pfku.Quantity(PflMoment,f64);x:pfku.Quantity(PmHingeGravity,f64)=m;return PfkStatus.ok;}

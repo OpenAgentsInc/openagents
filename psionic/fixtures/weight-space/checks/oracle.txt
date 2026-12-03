@@ -1,1 +1,0 @@
-weight-space oracle: artifact SHA-256, 180 decoder rows, development choices, 5 fine-tunes and 32 saved model trials agree

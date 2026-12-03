@@ -252,7 +252,7 @@ such session, 130 stopped.
 Beside `openagents coder`, the same CLI binary exposes the domains that close
 the Executor Network flywheel:
 
-- `openagents module` ([Psionic chapter 237](../../books/psionic/ch237-composable-weight-modules.md)):
+- `openagents module` ([Psionic chapter 237](../../vendor/psionic/books/psionic/ch237-composable-weight-modules.md)):
   inspect, verify, and link compiled weight modules in `~/.openagents/modules/`.
 - `openagents mcp --domains executor` ([`apps/cli/executor-mcp.coax`](../../apps/cli/executor-mcp.coax)):
   serve compiled weight modules to external MCP coding agents.

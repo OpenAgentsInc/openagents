@@ -1,8 +1,8 @@
 # 32. Differentiate a simulation
 
 > **Status: unimplemented — design draft.** Psionic already differentiates
-> an oscillator through its tape ([Psionic chapter 109](../../books/psionic/ch109-learn-a-physical-system.md)
-> and [Psionic chapter 111](../../books/psionic/ch111-recover-the-physics-from-the-motion.md)); this chapter plans
+> an oscillator through its tape ([Psionic chapter 109](../../vendor/psionic/books/psionic/ch109-learn-a-physical-system.md)
+> and [Psionic chapter 111](../../vendor/psionic/books/psionic/ch111-recover-the-physics-from-the-motion.md)); this chapter plans
 > gradients through the engine's solvers. Nothing here runs yet.
 
 With gradients of a simulation, a controller can be optimized by gradient

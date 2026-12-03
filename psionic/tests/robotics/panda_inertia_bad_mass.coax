@@ -1,2 +1,0 @@
-#load "../../lib/robotics/panda-inertia-types.coax";
-wrong :: (p:PmOutput)->pfku.Quantity(pfku.Kilogram,f64) {return p.hinge_hinge[0];}

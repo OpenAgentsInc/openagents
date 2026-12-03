@@ -1,4 +1,0 @@
-parsed 3 native events: reasoning(12 bytes), tool_call(17 bytes), message(10 bytes)
-malformed tool JSON refused
-strict next_action JSON schema verified (markdown fences refused)
-/v1/responses SSE frame formatted: 253 bytes (loop_count=3)

@@ -708,7 +708,7 @@ Chapter 1 supplies the drawn state; chapter 2 fixes camera and screen
 spaces. Chapters 8–10 supply ground, a moving character and a following
 camera. The shader library in [metaverse/engine/gpu/shader.coax](../../metaverse/engine/gpu/shader.coax)
 and [metaverse/engine/gpu/wgsl.coax](../../metaverse/engine/gpu/wgsl.coax), Coax's
-[GPU chapter](../../vendor/coax/books/coax/ch17-gpu.md), and Psionic’s [compute subset](../../books/psionic/ch037-a-coax-compute-subset.md)
+[GPU chapter](../../vendor/coax/books/coax/ch17-gpu.md), and Psionic’s [compute subset](../../vendor/psionic/books/psionic/ch037-a-coax-compute-subset.md)
 provide the checked shader operations and target lowering. Coax’s R9
 target interfaces and R10 browser slice supply the host boundaries.
 The earlier [native GPU record](../../docs/metaverse/native-gpu.md) explains

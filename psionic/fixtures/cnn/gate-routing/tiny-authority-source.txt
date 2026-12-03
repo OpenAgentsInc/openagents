@@ -1,3 +1,0 @@
-#authority;
-#test "tiny mutation argv acceptance" {#assert tiny_gate(0)==1;#assert tiny_gate(2)==3;}
-tiny_gate :: (x:int)->int {return x+1;}

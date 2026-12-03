@@ -1,6 +1,6 @@
 # 34. Measure a guard decision
 
-[Chapter 29](../../books/psionic/ch029-a-guard-asks-a-pylon.md) made Bram a shadow consumer.
+[Chapter 29](../../vendor/psionic/books/psionic/ch029-a-guard-asks-a-pylon.md) made Bram a shadow consumer.
 A valid synthetic answer proves that wiring works. It does not tell us whether
 a real Pylon answers in time, whether its answer is worth showing, or whether
 quiet local behavior would be better. This chapter makes those questions
@@ -66,7 +66,7 @@ main :: () {
 
 An observation needs the exact response contract of one of the two accepted
 doors (Gemini Decision 1, or the pinned Elephant checkpoint;
-[chapter 29](../../books/psionic/ch029-a-guard-asks-a-pylon.md)) and an elapsed time
+[chapter 29](../../vendor/psionic/books/psionic/ch029-a-guard-asks-a-pylon.md)) and an elapsed time
 strictly below eight seconds to count as covered. A late HTTP200 does not become
 usable because its option was sensible. An early 503 is an on-time refusal,
 not a covered answer. Missing cases remain missing; a duplicate case refuses

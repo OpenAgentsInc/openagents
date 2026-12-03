@@ -1,4 +1,0 @@
-speculate K=4: alpha=0.80 ok (1.82x) alpha=0.40 speculation_slower (0.89x)
-spec rollback: accepted=2 emitted=99 gdn_state_bits_exact=true residual_sum=1.0
-fim 64K: exact=ok over=budget_exceeded
-ship gates: base_fim=ok base_chat=base_model_chat_refused bf16_ssm=narrow_ssm_state_refused unquarantined=unquarantined_update

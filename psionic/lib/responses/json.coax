@@ -1,2 +1,0 @@
-// Re-exported from coax/lib/json/tree.coax (#module "coax.json.tree").
-#load "../../../coax/lib/json/tree.coax";

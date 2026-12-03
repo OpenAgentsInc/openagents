@@ -1,2 +1,0 @@
-#load "../../lib/robotics/locomotion-lqr.coax";
-main :: () {rows:[1]RgaStep;output:[1]RlpBlock;status:=rlp_block(0.5,rows[..],output[..]);}

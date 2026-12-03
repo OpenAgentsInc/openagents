@@ -1,3 +1,6 @@
 [submodule "vendor/coax"]
 	path = vendor/coax
 	url = https://github.com/OpenAgentsInc/coax.git
+[submodule "vendor/psionic"]
+	path = vendor/psionic
+	url = https://github.com/OpenAgentsInc/psionic.git

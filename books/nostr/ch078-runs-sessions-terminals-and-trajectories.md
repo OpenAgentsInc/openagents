@@ -1102,7 +1102,7 @@ In the coding-agent flywheel, opt-in, default-OFF `ATIF-v1.8` session logs are
 passed through `#authority` secret, PII, and BIP-39 mnemonic redaction
 (`openagents contribute submit`) before emitting `DatasetShardManifest` records
 defined in [`proto/openagents/executor/v1alpha1/training.proto`](../../proto/openagents/executor/v1alpha1/training.proto)
-for [Psionic chapter 272](../../books/psionic/ch272-bounded-training-windows-and-diloco.md)'s
+for [Psionic chapter 272](../../vendor/psionic/books/psionic/ch272-bounded-training-windows-and-diloco.md)'s
 Dataset Shard Authority and [Coder chapter 18](../../books/coder/ch018-consent-before-sharing.md).
 
 ## Sources

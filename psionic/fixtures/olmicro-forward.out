@@ -1,6 +1,0 @@
-GDN allow_neg_eigval reflection: S_0=(1, -1) -> S_1=(-0.9640269, 0.9640269)
-GDN BF16 state refusal: narrow_ssm_state
-NoPE gated attention pos=0 (gate=0 -> 0.5*v0): head0=(1.0, -2.0) head1=(1.0, -2.0)
-residency 275M@8GB/64K: ok (weights=526 MiB, ctx=521 MiB vs all_attn=2560 MiB, headroom=4841 MiB)
-residency 2.7B@16GB/64K: ok (weights=5129 MiB, ctx=1586 MiB vs all_attn=7680 MiB, headroom=5061 MiB)
-residency 2.7B@16GB/512K: context_limit (total=22075 MiB)

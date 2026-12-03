@@ -1,3 +1,0 @@
-looped 810M L=3: slots=25 pass0_slot=7 pass2_slot=17 zero_gate=ok active_gate=loop_identity_failed
-moe upcycle: dense_init_diff=0 balanced_90pct=ok collapsed_91pct=moe_router_collapse
-1M context 2.7B: q8_2g_4swa=ok (4898947072 B) bf16_6g=budget_exceeded (25820135424 B)

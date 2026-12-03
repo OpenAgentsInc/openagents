@@ -473,5 +473,5 @@ The chapter is done when:
 
 Chapters 1 (the clock), 5 (replay), 6 (entities), 7 (queries), 16 (budgets)
 and 45 (truth and observation kept apart). Psionic's public decision edge
-([Psionic chapter 27](../../books/psionic/ch027-a-public-mesh.md)) for remote
+([Psionic chapter 27](../../vendor/psionic/books/psionic/ch027-a-public-mesh.md)) for remote
 choices. Coax R13 typed clocks for stimulus stamps.

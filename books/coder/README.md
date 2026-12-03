@@ -16,7 +16,7 @@ The book builds the harness one measured piece at a time: a simple loop, a log
 that rebuilds every request, typed tools, a sandbox, condensing, programs as
 tool calls (Part I). It then adds engines: Coder's own pure-Coax runtime
 (`coax-libs/agent/core/` + `oa-worker`, superseding Inky and the deprecated
-Microcoder loop), local and hybrid models that [Psionic](../../books/psionic/README.md)
+Microcoder loop), local and hybrid models that [Psionic](../../vendor/psionic/books/psionic/README.md)
 serves, and the Claude Code, Codex, Cursor, or Antigravity CLIs a person
 already uses (Part II & Part VIII). Parts III and IV turn one session into
 one agent across many tasks and channels that stays online, following the
