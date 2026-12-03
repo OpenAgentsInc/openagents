@@ -1,9 +1,10 @@
 # docs/sarah
 
-Historical forensics, media/voice/lip-sync architecture audit, and completion plan for **Sarah** on the current Coax / Metaverse / Psionic repository.
+Product specifications, historical forensics, media/voice/lip-sync architecture audits, and validation receipts for **Sarah**.
 
 ## Documents & Artifacts
 
+- [`2026-12-03-sarah-quantum-risk-web-funnel-spec.md`](2026-12-03-sarah-quantum-risk-web-funnel-spec.md) — **active specification** (`openagents.sarah.quantum_funnel.v1`) for `https://openagents.com/sarah`: Gemini 4 Live (`@openagentsinc/voice`) + reusable `@openagentsinc/ui` voice/scorecard components, zero-form Quantum Risk Assessment funnel, full NIST PQC knowledge base, and the OpenAgents Quantum Hardening & agentic engineering service ladder.
 - [`2026-11-23-sarah-media-google-lipsync-audit.md`](2026-11-23-sarah-media-google-lipsync-audit.md) — full audit of the deleted `docs/sarah/` corpus, Google stack usage, lip-sync research, and phased completion plan.
 - [`sarah-direction.json`](sarah-direction.json) — canonical Sarah voice (`gemini-2.5-pro-tts` `Sulafat` primary / `Leda` alternate; `en-US-Chirp3-HD-Leda` realtime), gender anchor, visual direction, vertical-slice geometry, and audio targets (`openagents.sarah.avatar_direction.v2`).
 - [`receipts/2026-11-23-sarah-mvp-validation.md`](receipts/2026-11-23-sarah-mvp-validation.md) — initial live end-to-end MVP validation receipt (live `voice-host` `Leda` latency + Vertex portrait + Chirp 3 HD + Segmind Pruna vs. Kling A/B).
