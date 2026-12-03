@@ -615,6 +615,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
   if (model.jobs.length === 0) return null
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
   const runningCount = model.jobs.filter((j) => j.status === "running").length
+  if (runningCount === 0 && model.jobsStripExpanded !== true) return null
   const failedCount = model.jobs.filter((j) => j.status === "failed").length
   const expanded =
     model.jobsStripExpanded !== null ? model.jobsStripExpanded : runningCount > 0

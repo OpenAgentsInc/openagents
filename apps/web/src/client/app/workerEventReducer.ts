@@ -469,6 +469,13 @@ export const applyWorkerEvent = (
   }
 
   if (event.kind === "job_update") {
+    if (
+      model.conversationId.length > 0 &&
+      event.job.conversationId.length > 0 &&
+      event.job.conversationId !== model.conversationId
+    ) {
+      return { model, commands: [] }
+    }
     const prevJob = model.jobs.find((j) => j.id === event.job.id)
     const nextJobs = upsertBareBackgroundJobSnapshot(model.jobs, event.job)
     const isViewingThisJob =
@@ -494,7 +501,13 @@ export const applyWorkerEvent = (
   }
 
   if (event.kind === "jobs_sync") {
-    const nextJobs = mergeBareBackgroundJobsSync(model.jobs, event.jobs)
+    const scopedJobs =
+      model.conversationId.length > 0
+        ? event.jobs.filter(
+            (j) => j.conversationId.length === 0 || j.conversationId === model.conversationId
+          )
+        : event.jobs
+    const nextJobs = mergeBareBackgroundJobsSync(model.jobs, scopedJobs)
     const activeStillPresent =
       model.activeJobId !== null && nextJobs.some((j) => j.id === model.activeJobId)
     return {

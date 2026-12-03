@@ -120,6 +120,9 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             .toHaveAttribute("data-composer-engine", "prosemirror")
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+          yield* play.expect(Locator.testId("bare-cwd-trigger")).toExist()
+          // No duplicate legacy ModelPicker trigger rendered underneath OAComposer (#14330)
+          yield* play.expect(Locator.testId("bare-model-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("bare-input")).toExist()
           yield* play
             .expect(Locator.testId("bare-input"))
@@ -150,6 +153,66 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.click(Locator.testId("bare-submit"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+
+          // Completed background jobs auto-hide from idle chat & New chat clears running jobs (#14330)
+          dispatchBareWorkerEvent({
+            kind: "job_update",
+            job: {
+              id: "sh_done_1",
+              sessionId: "ses_done_1",
+              conversationId: "",
+              kind: "shell",
+              status: "completed",
+              title: "gh issue list",
+              command: "gh issue list",
+              shellId: "sh_done_1",
+              cwd: "/work/openagents",
+              outputPath: "",
+              pid: null,
+              exitCode: 0,
+              signal: "",
+              path: "",
+              model: "",
+              startedAtMs: 1_700_000_010_000,
+              endedAtMs: 1_700_000_011_000,
+              outputPreview: ""
+            }
+          })
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("bare-jobs-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toBeAbsent()
+
+          dispatchBareWorkerEvent({
+            kind: "job_update",
+            job: {
+              id: "sh_running_1",
+              sessionId: "ses_running_1",
+              conversationId: "",
+              kind: "shell",
+              status: "running",
+              title: "pnpm test",
+              command: "pnpm test",
+              shellId: "sh_running_1",
+              cwd: "/work/openagents",
+              outputPath: "",
+              pid: 4242,
+              exitCode: null,
+              signal: "",
+              path: "",
+              model: "",
+              startedAtMs: 1_700_000_020_000,
+              endedAtMs: null,
+              outputPreview: ""
+            }
+          })
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("bare-jobs-strip")).toExist()
+          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("1 job running")
+
+          yield* play.click(Locator.testId("bare-new-chat"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("bare-jobs-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toBeAbsent()
         } finally {
           registerDesktopComposer(null)
         }

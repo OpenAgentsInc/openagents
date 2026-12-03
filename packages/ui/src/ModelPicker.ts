@@ -427,6 +427,7 @@ export const ModelPickerProps = Schema.Struct({
   showManageButton: Schema.optional(Schema.Boolean),
   manageLabel: Schema.optional(Schema.String),
   canDownloadLocal: Schema.optional(Schema.Boolean),
+  hideTrigger: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
 export type ModelPickerProps = typeof ModelPickerProps.Type
@@ -607,48 +608,53 @@ export const ModelPicker = Html.component({
       ? `${chipLabel.provider} / ${chipLabel.model} (${chooseShortcutLabel})`
       : `${chipLabel.model} (${chooseShortcutLabel})`
 
-    return h.div.class("oa-model-picker").children(
-      // Quiet OpenCode-style composer model chip
-      h.button
-        .class("oa-model-trigger")
-        .attrs({
-          type: "button",
-          title: triggerTitle,
-          "aria-label": `Choose model: ${chipLabel.provider ? `${chipLabel.provider} / ` : ""}${chipLabel.model}`,
-          "aria-haspopup": "dialog",
-          "aria-expanded": props.open ? "true" : "false",
-          "data-testid": props.testId ?? "bare-model-trigger",
-          "data-local": currentOption?.local ? "true" : undefined
-        })
-        .prop("disabled", isDisabled)
-        .on("click", () => ModelPickerMessage.ClickedTrigger())
-        .children(
-          Icon(h, {
-            name: currentOption ? providerIconName(currentOption) : "sparkles",
-            size: 12,
-            className: "oa-model-trigger-icon"
-          }),
-          h.span.class("oa-model-trigger-copy").children(
-            chipLabel.provider
-              ? [
-                  h.span.class("oa-model-trigger-provider").children(chipLabel.provider),
-                  h.span.class("oa-model-trigger-slash").children("/")
-                ]
-              : null,
-            h.span.class("oa-model-trigger-name").children(chipLabel.model)
-          ),
-          chipBadge
-            ? Badge(h, {
-                color: badgeColorForTone(chipBadgeTone),
-                variant: "soft",
-                size: "sm",
-                pill: true,
-                className: "oa-model-trigger-badge",
-                children: chipBadge
+    return h.div
+      .class("oa-model-picker")
+      .style(props.hideTrigger ? { display: "contents" } : {})
+      .children(
+        // Quiet OpenCode-style composer model chip (hidden when OAComposer renders its own toolbar model trigger)
+        props.hideTrigger
+          ? null
+          : h.button
+              .class("oa-model-trigger")
+              .attrs({
+                type: "button",
+                title: triggerTitle,
+                "aria-label": `Choose model: ${chipLabel.provider ? `${chipLabel.provider} / ` : ""}${chipLabel.model}`,
+                "aria-haspopup": "dialog",
+                "aria-expanded": props.open ? "true" : "false",
+                "data-testid": props.testId ?? "bare-model-trigger",
+                "data-local": currentOption?.local ? "true" : undefined
               })
-            : null,
-          Icon(h, { name: "chevron-down", size: 12, className: "oa-model-trigger-chevron" })
-        ),
+              .prop("disabled", isDisabled)
+              .on("click", () => ModelPickerMessage.ClickedTrigger())
+              .children(
+                Icon(h, {
+                  name: currentOption ? providerIconName(currentOption) : "sparkles",
+                  size: 12,
+                  className: "oa-model-trigger-icon"
+                }),
+                h.span.class("oa-model-trigger-copy").children(
+                  chipLabel.provider
+                    ? [
+                        h.span.class("oa-model-trigger-provider").children(chipLabel.provider),
+                        h.span.class("oa-model-trigger-slash").children("/")
+                      ]
+                    : null,
+                  h.span.class("oa-model-trigger-name").children(chipLabel.model)
+                ),
+                chipBadge
+                  ? Badge(h, {
+                      color: badgeColorForTone(chipBadgeTone),
+                      variant: "soft",
+                      size: "sm",
+                      pill: true,
+                      className: "oa-model-trigger-badge",
+                      children: chipBadge
+                    })
+                  : null,
+                Icon(h, { name: "chevron-down", size: 12, className: "oa-model-trigger-chevron" })
+              ),
 
       // OpenCode-style searchable grouped model picker dialog
       Dialog(h, {

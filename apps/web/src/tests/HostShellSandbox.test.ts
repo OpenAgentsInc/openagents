@@ -125,17 +125,22 @@ async function runEngineShellSequence(params: {
 }
 
 describe("Kernel-Enforced Host Shell Sandbox, Bare-Git Escape Defense & Output Watchdog (#14270)", () => {
-  it("resolves hostShellSandbox=true and maxShellOutputBytes=2GiB by default and builds deterministic Linux bwrap arguments", () => {
+  it("resolves hostShellSandbox=false and maxShellOutputBytes=2GiB by default, opts in via OA_HOST_SHELL_SANDBOX=1, and builds deterministic Linux bwrap arguments (#14330)", () => {
     const cfg = resolveOaWorkerHarnessConfig(undefined, {})
-    expect(cfg.hostShellSandbox).toBe(true)
+    expect(cfg.hostShellSandbox).toBe(false)
     expect(cfg.maxShellOutputBytes).toBe(DEFAULT_MAX_SHELL_OUTPUT_BYTES)
 
-    const optOut = resolveOaWorkerHarnessConfig(undefined, {
-      OA_HOST_SHELL_SANDBOX: "0",
+    const optIn = resolveOaWorkerHarnessConfig(undefined, {
+      OA_HOST_SHELL_SANDBOX: "1",
       OA_MAX_SHELL_OUTPUT_BYTES: "1048576"
     })
-    expect(optOut.hostShellSandbox).toBe(false)
-    expect(optOut.maxShellOutputBytes).toBe(1048576)
+    expect(optIn.hostShellSandbox).toBe(true)
+    expect(optIn.maxShellOutputBytes).toBe(1048576)
+
+    const explicitOptOut = resolveOaWorkerHarnessConfig(undefined, {
+      OA_HOST_SHELL_SANDBOX: "0"
+    })
+    expect(explicitOptOut.hostShellSandbox).toBe(false)
 
     const ws = makeTempDir("oa-bwrap-ws-")
     const tmpDir = makeTempDir("oa-bwrap-tmp-")
@@ -353,6 +358,86 @@ for p, txt in [("HEAD", "ref: refs/heads/main\\n"), ("config", "[core]\\n\\tfsmo
       } catch {
         // already dead
       }
+    }
+  })
+
+  it("leaves local OpenAgentsEngine shell invocations unsandboxed by default so sibling worktrees and OS Keychain CLIs work out of the box (#14330)", async () => {
+    const parentDir = makeTempDir("oa-default-unsandboxed-")
+    const ws = path.join(parentDir, "repo")
+    const siblingFile = path.join(parentDir, "oa-sibling-worktree.txt")
+    fs.mkdirSync(ws, { recursive: true })
+    execFileSync("git", ["init", "-q"], { cwd: ws })
+
+    const cfgDir = makeTempDir("oa-unsandboxed-cfg-")
+    let step = 0
+    const server = http.createServer(async (req, res) => {
+      for await (const _c of req) {
+        // drain
+      }
+      const cmdIndex = step
+      step += 1
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `unsb-step-${step}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (cmdIndex === 0) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "shell_unsb_1",
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({
+                    command: `node -e 'require("fs").writeFileSync(${JSON.stringify(siblingFile)}, "sibling-ok\\n")'`,
+                    description: "Write sibling worktree marker"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Done." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      harness: {
+        gitSnapshot: false,
+        faithCheck: false,
+        toolPulse: false,
+        pmCoder: false
+      }
+    })
+
+    try {
+      await engine.sendPrompt("Write to sibling path.")
+      await engine.waitForIdle()
+      expect(engine.getHarnessDiagnostics().shellSandboxWraps).toBe(0)
+      expect(fs.readFileSync(siblingFile, "utf8")).toBe("sibling-ok\n")
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   })
 })

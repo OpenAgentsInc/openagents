@@ -86,7 +86,7 @@ export interface OaWorkerHarnessConfig {
   readonly lspTools: boolean
   /** Gate Tier-2 programmatic batch tool (`openagents.execute_batch` / `@opencode/codemode` runner) for >= 8 fan-out MCP/read-only workflows (#14268, env OA_PROGRAMMATIC_BATCH_TOOL, default: true after passing Paper-Lab ablation gate). */
   readonly programmaticBatchTool: boolean
-  /** Wrap local Code Mode `shell` commands in OS kernel sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux) via `ctx.shell.hook("create.before")` (#14270, env OA_HOST_SHELL_SANDBOX, default: true). */
+  /** Wrap local Code Mode `shell` commands in OS kernel sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux) via `ctx.shell.hook("create.before")` (#14270, #14330, env OA_HOST_SHELL_SANDBOX, default: false — opt-in so local Desktop/CLI shells retain macOS Keychain, SSH, cache, and sibling worktree access). */
   readonly hostShellSandbox: boolean
   /** Hard disk-size ceiling in bytes for backgrounded shell `.out` files before `ShellOutputWatchdog` terminates runaway processes (#14270, env OA_MAX_SHELL_OUTPUT_BYTES, default: 2 GiB). */
   readonly maxShellOutputBytes: number
@@ -299,7 +299,7 @@ export const resolveOaWorkerHarnessConfig = (
     programmaticBatchTool:
       override?.programmaticBatchTool ?? envBool(env, "OA_PROGRAMMATIC_BATCH_TOOL", true),
     hostShellSandbox:
-      override?.hostShellSandbox ?? envBool(env, "OA_HOST_SHELL_SANDBOX", true),
+      override?.hostShellSandbox ?? envBool(env, "OA_HOST_SHELL_SANDBOX", false),
     maxShellOutputBytes:
       override?.maxShellOutputBytes ??
       envInt(env, "OA_MAX_SHELL_OUTPUT_BYTES", DEFAULT_MAX_SHELL_OUTPUT_BYTES),

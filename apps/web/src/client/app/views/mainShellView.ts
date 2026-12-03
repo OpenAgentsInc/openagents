@@ -155,7 +155,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
     const runningSubagents = model.subagents.filter((s) => s.status === "running").length
     const hasSubagents = model.subagents.length > 0
     const runningJobs = model.jobs.filter((j) => j.status === "running").length
-    const hasJobs = model.jobs.length > 0
+    const showJobsHeaderPill =
+      runningJobs > 0 || (model.rightPaneMode === "jobs" && model.activeJobId !== null)
 
     return h.div
       .class("oa-bare-workspace")
@@ -230,7 +231,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
             ),
             (model.activeView !== "voice" &&
               (model.voice.status === "connected" || model.voice.status === "connecting")) ||
-            (model.activeView === "chat" && (hasJobs || hasSubagents))
+            (model.activeView === "chat" && (showJobsHeaderPill || hasSubagents))
               ? h.div.class("oa-bare-header-right").children(
                   model.voice.status === "connected" || model.voice.status === "connecting"
                     ? renderBareVoiceMiniPill(h, model.voice, {
@@ -244,7 +245,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                         onDisconnect: () => BareMsg.VoiceDisconnectRequested()
                       })
                     : null,
-                  model.activeView === "chat" && hasJobs
+                  model.activeView === "chat" && showJobsHeaderPill
                     ? Button(h, {
                         key: "bare-header-jobs-btn",
                         color: "secondary",
@@ -1044,9 +1045,11 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
                           }
                         }),
-                        h.span
-                          .class("oa-bare-context-sep")
-                          .attrs({ "aria-hidden": "true" }),
+                        RichComposer === null
+                          ? h.span
+                              .class("oa-bare-context-sep")
+                              .attrs({ "aria-hidden": "true" })
+                          : null,
                         ModelPicker(h, {
                           key: "bare-model-picker",
                           props: {
@@ -1056,6 +1059,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             favoriteModels: [...model.favoriteModels],
                             recentModels: [...model.recentModels],
                             disabled: isBusy,
+                            hideTrigger: RichComposer !== null,
                             showManageButton: true,
                             manageLabel: isElectronLocalModelHost()
                               ? "Manage models & local weights"

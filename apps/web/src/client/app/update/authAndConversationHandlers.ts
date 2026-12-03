@@ -755,8 +755,15 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           backgroundThreads: nextBackgroundThreads,
           subagents: [],
           activeSubagentId: null,
+          jobs: [],
+          activeJobId: null,
+          jobsStripExpanded: null,
+          jobStoppingId: null,
+          jobLoadingId: null,
           rightPaneMode:
-            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+            $.model.rightPaneMode === "subagent" || $.model.rightPaneMode === "jobs"
+              ? ("closed" as const)
+              : $.model.rightPaneMode,
           subagentsStripExpanded: null,
           subagentDraft: "",
           subagentSubmitting: false,
@@ -807,8 +814,15 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           backgroundThreads: stashed,
           subagents: [],
           activeSubagentId: null,
+          jobs: [],
+          activeJobId: null,
+          jobsStripExpanded: null,
+          jobStoppingId: null,
+          jobLoadingId: null,
           rightPaneMode:
-            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+            $.model.rightPaneMode === "subagent" || $.model.rightPaneMode === "jobs"
+              ? ("closed" as const)
+              : $.model.rightPaneMode,
           subagentsStripExpanded: null,
           subagentDraft: "",
           subagentSubmitting: false,
@@ -842,8 +856,15 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         backgroundThreads: stashed,
         subagents: [],
         activeSubagentId: null,
+        jobs: [],
+        activeJobId: null,
+        jobsStripExpanded: null,
+        jobStoppingId: null,
+        jobLoadingId: null,
         rightPaneMode:
-          $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          $.model.rightPaneMode === "subagent" || $.model.rightPaneMode === "jobs"
+            ? ("closed" as const)
+            : $.model.rightPaneMode,
         subagentsStripExpanded: null,
         subagentDraft: "",
         subagentSubmitting: false,
@@ -977,8 +998,15 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         backgroundThreads: stashed,
         subagents: [],
         activeSubagentId: null,
+        jobs: [],
+        activeJobId: null,
+        jobsStripExpanded: null,
+        jobStoppingId: null,
+        jobLoadingId: null,
         rightPaneMode:
-          $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          $.model.rightPaneMode === "subagent" || $.model.rightPaneMode === "jobs"
+            ? ("closed" as const)
+            : $.model.rightPaneMode,
         subagentsStripExpanded: null,
         subagentDraft: "",
         subagentSubmitting: false,

@@ -189,11 +189,14 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             return null;
           };
           // Ensure interactive auth (signed_in or click local_only if signed out)
-          let trigger = await waitFor(() => document.querySelector('[data-testid="bare-model-trigger"]'), 6000);
+          const findModelTrigger = () =>
+            document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
+            document.querySelector('[data-testid="bare-model-trigger"]');
+          let trigger = await waitFor(findModelTrigger, 6000);
           if (!trigger) {
             const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitFor(() => document.querySelector('[data-testid="bare-model-trigger"]'), 6000);
+            trigger = await waitFor(findModelTrigger, 6000);
           }
           let pickerRowFound = false;
           let pickerRowText = null;
@@ -201,7 +204,11 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           let replyText = null;
           let errorText = null;
           if (trigger) {
-            trigger.click();
+            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            } else {
+              trigger.click();
+            }
             const row = await waitFor(() => document.querySelector('[data-testid="model-picker-row-subq/subq-savant-latest"]'), 5000);
             if (row) {
               pickerRowFound = true;
@@ -260,22 +267,27 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 4000);
+          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 4000);
           if (!trigger) {
             const localBtn =
               (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
               document.querySelector('[data-testid="bare-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 6000);
+            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 6000);
           }
           if (trigger) {
-            trigger.click();
+            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            } else {
+              trigger.click();
+            }
             const fwRow = await waitForSelector('[data-testid="model-picker-row-fireworks/deepseek-v4p1-flash-1017-ultrafast"]', 5000);
             if (fwRow) {
               const rowText = fwRow.textContent?.trim() || "";
               fwRow.click();
               await new Promise((r) => setTimeout(r, 250));
-              const triggerTextAfter = document.querySelector('[data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
+              const triggerTextAfter =
+                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
               const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
               let replyText = null;
               let footerText = null;
@@ -334,16 +346,20 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 4000);
+          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 4000);
           if (!trigger) {
             const localBtn =
               (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
               document.querySelector('[data-testid="bare-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 6000);
+            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 6000);
           }
           if (trigger) {
-            trigger.click();
+            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            } else {
+              trigger.click();
+            }
             const ergoRow = await waitForSelector('[data-testid="model-picker-row-psionic/ergo-e32-maya-s"]', 5000);
             if (ergoRow) {
               const rowText = ergoRow.textContent?.trim() || "";
@@ -356,7 +372,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 newChatBtn.click();
                 await new Promise((r) => setTimeout(r, 350));
               }
-              const triggerTextAfter = document.querySelector('[data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
+              const triggerTextAfter =
+                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
               const sendAndWait = async (promptStr, prevCount, timeoutMs) => {
                 const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
                 if (!textarea) return { reply: null, metrics: null, err: "missing bare-input" };
@@ -633,6 +650,33 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           localStorage.removeItem("oa_smoke_parent_secret");
           isolationE2E = { artifactReport, mcpReport };
         }
+        let composerUxCheck = null;
+        {
+          const waitDom = async (pred, ms) => {
+            const until = Date.now() + ms;
+            while (Date.now() < until) {
+              const v = pred();
+              if (v) return v;
+              await new Promise((r) => setTimeout(r, 60));
+            }
+            return null;
+          };
+          let oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 2500);
+          if (!oaTrigger) {
+            const localBtn =
+              document.querySelector('[data-testid="bare-local-only-btn"]') ||
+              document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 4000);
+          }
+          composerUxCheck = {
+            hasOaModelTrigger: Boolean(oaTrigger),
+            hasDuplicateBareModelTrigger: Boolean(document.querySelector('[data-testid="bare-model-trigger"]')),
+            hasCwdTrigger: Boolean(document.querySelector('[data-testid="bare-cwd-trigger"]')),
+            hasIdleJobsStrip: Boolean(document.querySelector('[data-testid="bare-jobs-strip"]')),
+            hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="bare-header-jobs-btn"]'))
+          };
+        }
         const appChildren = document.getElementById("app")?.children.length ?? 0;
         const models = Array.isArray(ideState?.models) ? ideState.models : [];
         const localModel = ideState?.localModel ?? null;
@@ -662,6 +706,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           ergoLocalInModels: models.some((m) => m && m.id === ${JSON.stringify(ERGO_LOCAL_MODEL_OPTION_ID)}),
           ergoLocalE2E,
           isolationE2E,
+          composerUxCheck,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -695,6 +740,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly ergoLocalInModels: boolean
       readonly ergoLocalE2E: Record<string, unknown> | null
       readonly isolationE2E: Record<string, unknown> | null
+      readonly composerUxCheck: {
+        readonly hasOaModelTrigger: boolean
+        readonly hasDuplicateBareModelTrigger: boolean
+        readonly hasCwdTrigger: boolean
+        readonly hasIdleJobsStrip: boolean
+        readonly hasIdleJobsHeaderPill: boolean
+      } | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -767,6 +819,16 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           mcpParams["droppedHuge"] === false
       )
 
+    const composerUxOk = Boolean(
+      domCheck.composerUxCheck &&
+        domCheck.composerUxCheck.hasOaModelTrigger === true &&
+        domCheck.composerUxCheck.hasDuplicateBareModelTrigger === false &&
+        domCheck.composerUxCheck.hasCwdTrigger === true &&
+        domCheck.composerUxCheck.hasIdleJobsStrip === false &&
+        domCheck.composerUxCheck.hasIdleJobsHeaderPill === false
+    )
+    const harnessDiag = rt.engine.getHarnessDiagnostics()
+
     const ok =
       domCheck.hostAttr === "electron" &&
       domCheck.hasBridge &&
@@ -785,6 +847,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       psionicSmoke.ok &&
       ergoSmokeOk &&
       isolationSmokeOk &&
+      composerUxOk &&
+      harnessDiag.shellSandboxWraps === 0 &&
       clientReady
 
     console.log(
@@ -819,6 +883,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         ergoLocalInModels: domCheck.ergoLocalInModels,
         ergoLocalE2E: domCheck.ergoLocalE2E,
         isolationE2E: domCheck.isolationE2E,
+        composerUxCheck: domCheck.composerUxCheck,
+        shellSandboxWraps: harnessDiag.shellSandboxWraps,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,

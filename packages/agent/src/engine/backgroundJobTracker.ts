@@ -326,7 +326,15 @@ export function emitBackgroundJobUpdate(
   job: TrackedBackgroundJobState
 ): void {
   syncBackgroundShellTerminalMirror(ctx, job)
-  ctx.emit({ kind: "job_update", job: snapshotBackgroundJob(ctx, job) })
+  const belongsToActive =
+    (job.sessionId.length > 0 && belongsToActiveSession(ctx, job.sessionId)) ||
+    (job.conversationId.length > 0 &&
+      ctx.activeConversationId.length > 0 &&
+      job.conversationId === ctx.activeConversationId) ||
+    (job.sessionId.length === 0 && job.conversationId.length === 0)
+  if (belongsToActive) {
+    ctx.emit({ kind: "job_update", job: snapshotBackgroundJob(ctx, job) })
+  }
 }
 
 export async function fetchShellMetaAndTail(
@@ -449,26 +457,31 @@ export async function hydrateJobsForConversation(
   ctx: OpenAgentsEngineContext,
   conversationId?: string
 ): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
+  const targetConvId = conversationId?.trim() || ctx.activeConversationId
   const oc = await ctx.start().catch(() => null)
   if (!oc) {
-    const cached = [...ctx.backgroundJobs.values()].map((j) => snapshotBackgroundJob(ctx, j))
-    ctx.emit({ kind: "jobs_sync", parentSessionId: "", jobs: cached })
+    const cached = [...ctx.backgroundJobs.values()]
+      .filter((j) =>
+        targetConvId.length > 0
+          ? j.conversationId === targetConvId ||
+            (ctx.activeSessionId !== null && j.sessionId === ctx.activeSessionId)
+          : ctx.activeSessionId !== null && j.sessionId === ctx.activeSessionId
+      )
+      .map((j) => snapshotBackgroundJob(ctx, j))
+    ctx.emit({ kind: "jobs_sync", parentSessionId: ctx.activeSessionId ?? "", jobs: cached })
     return cached
   }
   const parentSid = await resolveParentSessionId(ctx, oc, conversationId)
-  const sessionDir = (parentSid ? ctx.sessionCwd.get(parentSid) : undefined) || ctx.cwd
+  if (!parentSid) {
+    ctx.emit({ kind: "jobs_sync", parentSessionId: "", jobs: [] })
+    return []
+  }
+  const sessionDir = ctx.sessionCwd.get(parentSid) || ctx.cwd
 
-  const [sessionJobs, runningJobs, listedShells] = await Promise.all([
-    parentSid
-      ? ctx.runPromise(
-          oc.experimental.job
-            .list({ sessionID: parentSid, descendants: true })
-            .pipe(Effect.catch(() => Effect.succeed([])))
-        )
-      : Promise.resolve([]),
+  const [sessionJobs, listedShells] = await Promise.all([
     ctx.runPromise(
       oc.experimental.job
-        .list({ status: "running" })
+        .list({ sessionID: parentSid, descendants: true })
         .pipe(Effect.catch(() => Effect.succeed([])))
     ),
     ctx.runPromise(
@@ -491,15 +504,23 @@ export async function hydrateJobsForConversation(
       const kind = mapBackgroundJobKind(info["kind"])
       if (kind === null) continue
       const tracked = upsertBackgroundJobFromInfo(ctx, info, kind)
-      if (tracked) includedIds.add(tracked.id)
+      if (
+        tracked &&
+        (tracked.sessionId === parentSid ||
+          (targetConvId.length > 0 && tracked.conversationId === targetConvId))
+      ) {
+        includedIds.add(tracked.id)
+      }
     }
   }
   ingestList(Array.isArray(sessionJobs) ? sessionJobs : [])
-  ingestList(Array.isArray(runningJobs) ? runningJobs : [])
 
-  // Also include any in-memory tracked jobs for this session or still running.
+  // Include any in-memory tracked jobs strictly belonging to this session/conversation.
   for (const job of ctx.backgroundJobs.values()) {
-    if (job.status === "running" || (parentSid && job.sessionId === parentSid)) {
+    if (
+      job.sessionId === parentSid ||
+      (targetConvId.length > 0 && job.conversationId === targetConvId)
+    ) {
       includedIds.add(job.id)
     }
   }

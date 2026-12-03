@@ -524,6 +524,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       $.model.activeJobId !== null || $.model.rightPaneMode === "jobs"
         ? $.evolve({
             activeJobId: null,
+            jobsStripExpanded: null,
             ...($.model.rightPaneMode === "jobs" ? { rightPaneMode: "closed" as const } : {})
           })
         : $.model,
@@ -532,6 +533,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       if ($.model.rightPaneMode === "jobs" && $.model.activeJobId !== null) {
         return $.evolve({
           activeJobId: null,
+          jobsStripExpanded: null,
           rightPaneMode: "closed" as const
         })
       }
