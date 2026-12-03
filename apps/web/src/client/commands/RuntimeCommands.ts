@@ -2,6 +2,8 @@ import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import { RuntimeHealthCheckResult } from "@openagentsinc/shared/agent-runtimes.ts"
 import { RuntimesTag } from "../queries/RuntimeQueries.ts"
+import { RuntimeHealthCheckEnvelopeSchema } from "../services/clientWireSchemas.ts"
+import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 
 export const TestRuntimeAck = UiSchema.TaggedEnum({
   Tested: { result: RuntimeHealthCheckResult },
@@ -14,17 +16,6 @@ export const DisconnectRuntimeAck = UiSchema.TaggedEnum({
   Failed: { runtimeId: Schema.String, message: Schema.String }
 })
 export type DisconnectRuntimeAck = typeof DisconnectRuntimeAck.Type
-
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
 
 export class TestRuntimeCommand extends Command.Service<TestRuntimeCommand>()(
   "openagents/TestRuntime",
@@ -57,11 +48,10 @@ export class TestRuntimeCommand extends Command.Service<TestRuntimeCommand>()(
         if (!res.ok) {
           return TestRuntimeAck.Failed({
             runtimeId,
-            message: await parseErrorMessage(res, "Health check failed")
+            message: await parseHttpErrorMessage(res, "Health check failed")
           })
         }
-        const data = (await res.json()) as { readonly result?: unknown }
-        const result = Schema.decodeUnknownSync(RuntimeHealthCheckResult)(data.result)
+        const { result } = await decodeResponseJson(res, RuntimeHealthCheckEnvelopeSchema)
         return TestRuntimeAck.Tested({ result })
       },
       catch: (err) =>
@@ -104,7 +94,7 @@ export class DisconnectRuntimeCommand extends Command.Service<DisconnectRuntimeC
         if (!res.ok) {
           return DisconnectRuntimeAck.Failed({
             runtimeId,
-            message: await parseErrorMessage(res, "Could not disconnect runtime")
+            message: await parseHttpErrorMessage(res, "Could not disconnect runtime")
           })
         }
         return DisconnectRuntimeAck.Disconnected({ runtimeId })

@@ -1,9 +1,29 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { DatabaseReader } from "../_generated/services";
+import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 import type conversationsTable from "../_generated/tables/conversations";
 import type turnsTable from "../_generated/tables/turns";
-import { canWriteTeamRole } from "./schemas";
+import { canWriteTeamRole, utf8ByteLength } from "./schemas";
+
+export const clampUtf8 = (
+  value: string,
+  maxBytes: number,
+): { readonly text: string; readonly truncated: boolean } => {
+  if (utf8ByteLength(value) <= maxBytes) {
+    return { text: value, truncated: false };
+  }
+  let lo = 0;
+  let hi = value.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (utf8ByteLength(value.slice(0, mid)) <= maxBytes) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return { text: value.slice(0, lo), truncated: true };
+};
 
 type ConversationDoc = typeof conversationsTable.Doc.Type;
 type TurnDoc = typeof turnsTable.Doc.Type;
@@ -239,4 +259,133 @@ export const findAccessibleTurnDoc = (
     }
 
     return null;
+  });
+
+export const ensureConversationDoc = (params: {
+  readonly accountId: string;
+  readonly externalId: string;
+  readonly title?: string | undefined;
+  readonly workspace?: string | undefined;
+  readonly sourceDevice?: string | undefined;
+  readonly teamId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly isShared?: boolean | undefined;
+  readonly forkedFromConversationId?: string | undefined;
+  readonly forkedAtTurnId?: string | undefined;
+  readonly parentSessionId?: string | undefined;
+  readonly isSideChat?: boolean | undefined;
+}): Effect.Effect<ConversationDoc, never, DatabaseReader | DatabaseWriter> =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const writer = yield* DatabaseWriter;
+    const accessible = yield* findAccessibleConversationDoc(
+      params.accountId,
+      params.externalId,
+      false,
+    );
+
+    if (accessible !== null) {
+      return accessible;
+    }
+
+    const now = Date.now();
+    const cleanProjectId = params.projectId?.trim() ?? "";
+    const resolvedTeamId = yield* resolveEffectiveTeamId(
+      params.accountId,
+      params.teamId,
+      cleanProjectId.length > 0 ? cleanProjectId : undefined,
+    );
+    const id = yield* writer
+      .table("conversations")
+      .insert({
+        accountId: params.accountId,
+        externalId: params.externalId,
+        title: params.title ?? "",
+        pinned: false,
+        archived: false,
+        revision: 1,
+        sourceDevice: params.sourceDevice ?? "web",
+        workspace: params.workspace ?? "",
+        lastEventSeq: 0,
+        ...(resolvedTeamId !== undefined ? { teamId: resolvedTeamId } : {}),
+        ...(cleanProjectId.length > 0 ? { projectId: cleanProjectId } : {}),
+        ...(params.isShared !== undefined ? { isShared: params.isShared } : {}),
+        ...(params.forkedFromConversationId !== undefined &&
+        params.forkedFromConversationId.trim().length > 0
+          ? { forkedFromConversationId: params.forkedFromConversationId.trim() }
+          : {}),
+        ...(params.forkedAtTurnId !== undefined &&
+        params.forkedAtTurnId.trim().length > 0
+          ? { forkedAtTurnId: params.forkedAtTurnId.trim() }
+          : {}),
+        ...(params.parentSessionId !== undefined &&
+        params.parentSessionId.trim().length > 0
+          ? { parentSessionId: params.parentSessionId.trim() }
+          : {}),
+        ...(params.isSideChat !== undefined ? { isSideChat: params.isSideChat } : {}),
+        createdMs: now,
+        updatedMs: now,
+      })
+      .pipe(Effect.orDie);
+
+    return yield* reader.table("conversations").get(id).pipe(Effect.orDie);
+  });
+
+export const resolveConversationDocForTurn = (params: {
+  readonly accountId: string;
+  readonly externalId: string;
+  readonly turnId?: string | undefined;
+  readonly title?: string | undefined;
+  readonly workspace?: string | undefined;
+  readonly sourceDevice?: string | undefined;
+  readonly teamId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly isShared?: boolean | undefined;
+}): Effect.Effect<ConversationDoc, never, DatabaseReader | DatabaseWriter> =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const accessible = yield* findAccessibleConversationDoc(
+      params.accountId,
+      params.externalId,
+      false,
+    );
+    if (accessible !== null) {
+      return accessible;
+    }
+
+    const cleanTurnId = params.turnId?.trim() ?? "";
+    if (cleanTurnId.length > 0) {
+      const existingTurn = yield* reader
+        .table("turns")
+        .index("by_account_turnId", (q) =>
+          q.eq("accountId", params.accountId).eq("turnId", cleanTurnId),
+        )
+        .first()
+        .pipe(Effect.orDie);
+      if (
+        Option.isSome(existingTurn) &&
+        existingTurn.value.conversationId.length > 0 &&
+        existingTurn.value.conversationId !== params.externalId
+      ) {
+        const canonical = yield* findAccessibleConversationDoc(
+          params.accountId,
+          existingTurn.value.conversationId,
+          false,
+        );
+        if (canonical !== null) {
+          return canonical;
+        }
+      }
+    }
+
+    return yield* ensureConversationDoc({
+      accountId: params.accountId,
+      externalId: params.externalId,
+      title: params.title,
+      workspace: params.workspace,
+      sourceDevice: params.sourceDevice,
+      teamId: params.teamId,
+      projectId: params.projectId,
+      isShared: params.isShared,
+    });
   });

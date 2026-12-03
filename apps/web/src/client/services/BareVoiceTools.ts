@@ -15,12 +15,14 @@ import type {
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
 import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
+import { Option, Schema } from "effect"
 import {
   type BareProjectItem,
   type BareProjectWorkspaceData,
   type BareTeamItem,
   parseBareProjectItem
 } from "../components/BareTeamsProjects.ts"
+import { BrowserStorage } from "./BrowserStorage.ts"
 
 export const VOICE_PREFS_STORAGE_KEY = "oa_bare_voice_prefs_v1"
 
@@ -29,38 +31,38 @@ export interface StoredVoicePrefs {
   readonly thinkingLevel: VoiceThinkingLevel
 }
 
+const StoredVoicePrefsWireSchema = Schema.Struct({
+  voiceName: Schema.optional(Schema.Unknown),
+  thinkingLevel: Schema.optional(Schema.Unknown)
+})
+
+const StoredVoicePrefsEncodeSchema = Schema.Struct({
+  voiceName: Schema.String,
+  thinkingLevel: Schema.Literals(["MINIMAL", "LOW", "MEDIUM", "HIGH"])
+})
+
 export function readStoredVoicePrefs(): StoredVoicePrefs {
   const defaults: StoredVoicePrefs = {
     voiceName: GEMINI_LIVE_DEFAULT_VOICE,
     thinkingLevel: "MINIMAL"
   }
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return defaults
-    const raw = window.localStorage.getItem(VOICE_PREFS_STORAGE_KEY)
-    if (!raw) return defaults
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    const voiceName =
-      typeof parsed["voiceName"] === "string" && parsed["voiceName"].trim().length > 0
-        ? parsed["voiceName"].trim()
-        : defaults.voiceName
-    const lvl = parsed["thinkingLevel"]
-    const thinkingLevel: VoiceThinkingLevel =
-      lvl === "MINIMAL" || lvl === "LOW" || lvl === "MEDIUM" || lvl === "HIGH"
-        ? lvl
-        : defaults.thinkingLevel
-    return { voiceName, thinkingLevel }
-  } catch {
-    return defaults
-  }
+  const parsedOpt = BrowserStorage.getSchemaItem(VOICE_PREFS_STORAGE_KEY, StoredVoicePrefsWireSchema)
+  if (Option.isNone(parsedOpt)) return defaults
+  const parsed = parsedOpt.value
+  const voiceName =
+    typeof parsed.voiceName === "string" && parsed.voiceName.trim().length > 0
+      ? parsed.voiceName.trim()
+      : defaults.voiceName
+  const lvl = parsed.thinkingLevel
+  const thinkingLevel: VoiceThinkingLevel =
+    lvl === "MINIMAL" || lvl === "LOW" || lvl === "MEDIUM" || lvl === "HIGH"
+      ? lvl
+      : defaults.thinkingLevel
+  return { voiceName, thinkingLevel }
 }
 
 export function writeStoredVoicePrefs(prefs: StoredVoicePrefs): void {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return
-    window.localStorage.setItem(VOICE_PREFS_STORAGE_KEY, JSON.stringify(prefs))
-  } catch {
-    // ignore storage errors in restricted contexts
-  }
+  BrowserStorage.setSchemaItem(VOICE_PREFS_STORAGE_KEY, StoredVoicePrefsEncodeSchema, prefs)
 }
 
 export interface VoiceAccountConversationSummary {

@@ -5,6 +5,15 @@ import {
   BriefingsListResponse,
   EMPTY_BRIEFINGS_LIST_RESPONSE
 } from "@openagentsinc/shared/briefings.ts"
+import {
+  MuteBriefingTopicWireSchema,
+  RunBriefingsNowWireSchema
+} from "../services/clientWireSchemas.ts"
+import {
+  decodeResponseJsonOrElse,
+  fetchSchemaJson,
+  parseHttpErrorMessage
+} from "../services/fetchSchemaJson.ts"
 
 export const BriefingsTag = Query.Tag("openagents/Briefings")
 
@@ -36,37 +45,18 @@ const toQueryError = (err: unknown): BriefingsQueryError => ({
   message: err instanceof Error ? err.message : String(err)
 })
 
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) {
-      return json.message.trim()
-    }
-  } catch {
-    // ignore JSON parse failures
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
 export const fetchBriefingsRest = (): Effect.Effect<
   BriefingsListResponse,
   BriefingsQueryError
 > =>
   Effect.tryPromise({
-    try: async (): Promise<BriefingsListResponse> => {
-      const res = await fetch("/api/briefings", {
+    try: () =>
+      fetchSchemaJson("/api/briefings", BriefingsListResponse, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
-      })
-      if (!res.ok) {
-        throw new Error(await parseErrorMessage(res, "Failed to load briefings"))
-      }
-      const raw = (await res.json()) as unknown
-      return Schema.decodeUnknownSync(BriefingsListResponse)(raw)
-    },
+        cache: "no-store",
+        errorFallback: "Failed to load briefings"
+      }),
     catch: toQueryError
   })
 
@@ -128,7 +118,7 @@ export class UpdateBriefingStatusCommand extends Command.Service<UpdateBriefingS
         if (!res.ok) {
           return UpdateBriefingStatusAck.Failed({
             itemId,
-            message: await parseErrorMessage(res, "Could not update briefing")
+            message: await parseHttpErrorMessage(res, "Could not update briefing")
           })
         }
         return UpdateBriefingStatusAck.Updated({ itemId, status })
@@ -184,13 +174,10 @@ export class MuteBriefingTopicCommand extends Command.Service<MuteBriefingTopicC
         if (!res.ok) {
           return MuteBriefingTopicAck.Failed({
             topic,
-            message: await parseErrorMessage(res, "Could not mute topic")
+            message: await parseHttpErrorMessage(res, "Could not mute topic")
           })
         }
-        const json = (await res.json().catch(() => ({}))) as {
-          readonly topic?: unknown
-          readonly mutedItems?: unknown
-        }
+        const json = await decodeResponseJsonOrElse(res, MuteBriefingTopicWireSchema, () => ({}))
         return MuteBriefingTopicAck.Muted({
           topic: typeof json.topic === "string" ? json.topic : topic,
           mutedItems: typeof json.mutedItems === "number" ? json.mutedItems : 0
@@ -234,13 +221,10 @@ export class RunBriefingsNowCommand extends Command.Service<RunBriefingsNowComma
         })
         if (!res.ok) {
           return RunBriefingsNowAck.Failed({
-            message: await parseErrorMessage(res, "Could not refresh briefings")
+            message: await parseHttpErrorMessage(res, "Could not refresh briefings")
           })
         }
-        const json = (await res.json().catch(() => ({}))) as {
-          readonly ingestedCount?: unknown
-          readonly sourcesChecked?: unknown
-        }
+        const json = await decodeResponseJsonOrElse(res, RunBriefingsNowWireSchema, () => ({}))
         return RunBriefingsNowAck.Completed({
           ingestedCount: typeof json.ingestedCount === "number" ? json.ingestedCount : 0,
           sourcesChecked: typeof json.sourcesChecked === "number" ? json.sourcesChecked : 0

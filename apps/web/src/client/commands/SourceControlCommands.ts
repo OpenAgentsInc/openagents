@@ -7,6 +7,8 @@ import {
   PullRequestReviewVerdict
 } from "@openagentsinc/shared/source-control.ts"
 import { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
+import { RequiredThreadEnvelopeSchema } from "../services/clientWireSchemas.ts"
+import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 
 export const SourceControlActionAck = UiSchema.TaggedEnum({
   Ok: { message: Schema.optional(Schema.String) },
@@ -26,16 +28,8 @@ export const WorkOnItemAck = UiSchema.TaggedEnum({
 })
 export type WorkOnItemAck = typeof WorkOnItemAck.Type
 
-const extractError = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
+const extractError = (res: Response, fallback: string): Promise<string> =>
+  parseHttpErrorMessage(res, fallback)
 
 const postJson = async (url: string, body: unknown): Promise<Response> =>
   fetch(url, {
@@ -303,8 +297,7 @@ export class GeneratePrReviewGuideCommand extends Command.Service<GeneratePrRevi
               message: await extractError(res, "Failed to generate review guide")
             })
           }
-          const json: unknown = await res.json()
-          const result = Schema.decodeUnknownSync(PullRequestReviewGuideResult)(json)
+          const result = await decodeResponseJson(res, PullRequestReviewGuideResult)
           return GenerateReviewGuideAck.Generated({ result })
         } catch (err) {
           return GenerateReviewGuideAck.Failed({
@@ -345,8 +338,7 @@ export class WorkOnPrCommand extends Command.Service<WorkOnPrCommand>()(
         if (!res.ok) {
           return WorkOnItemAck.Failed({ message: await extractError(res, "Failed to start work on PR") })
         }
-        const json = (await res.json()) as { thread?: unknown }
-        const thread = Schema.decodeUnknownSync(ProjectThreadSummary)(json.thread)
+        const { thread } = await decodeResponseJson(res, RequiredThreadEnvelopeSchema)
         return WorkOnItemAck.Spawned({ thread })
       } catch (err) {
         return WorkOnItemAck.Failed({ message: err instanceof Error ? err.message : String(err) })
@@ -496,8 +488,7 @@ export class WorkOnIssueCommand extends Command.Service<WorkOnIssueCommand>()(
           if (!res.ok) {
             return WorkOnItemAck.Failed({ message: await extractError(res, "Failed to start work on issue") })
           }
-          const json = (await res.json()) as { thread?: unknown }
-          const thread = Schema.decodeUnknownSync(ProjectThreadSummary)(json.thread)
+          const { thread } = await decodeResponseJson(res, RequiredThreadEnvelopeSchema)
           return WorkOnItemAck.Spawned({ thread })
         } catch (err) {
           return WorkOnItemAck.Failed({ message: err instanceof Error ? err.message : String(err) })

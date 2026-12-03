@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import schema from "./_generated/schema";
 import { DatabaseReader, DatabaseWriter } from "./_generated/services";
 import githubSpec from "./github.spec";
+import snapshotsSpec from "./snapshots.spec";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 
@@ -174,4 +175,69 @@ export default GroupImpl.make(schema, githubSpec).pipe(
   Layer.provide(getTokenInternal),
   Layer.provide(RequireAccount),
   GroupImpl.finalize,
+);
+
+// ---- Delegated snapshotsSpec GitHub Internal Procedures ----
+
+const getGitHubStatusInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "getGitHubStatusInternal",
+  ({ accountId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const existing = yield* reader
+        .table("githubStatus")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .first()
+        .pipe(Effect.orDie);
+      return Option.getOrNull(existing);
+    }),
+);
+
+const disconnectGitHubInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "disconnectGitHubInternal",
+  ({ accountId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const now = Date.now();
+
+      const status = yield* reader
+        .table("githubStatus")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isSome(status)) {
+        yield* writer
+          .table("githubStatus")
+          .patch(status.value._id, {
+            connected: false,
+            scopes: [],
+            needsReauth: false,
+            updatedMs: now,
+          })
+          .pipe(Effect.orDie);
+      }
+
+      const token = yield* reader
+        .table("githubTokens")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isSome(token)) {
+        yield* writer.table("githubTokens").delete(token.value._id);
+      }
+
+      return null;
+    }),
+);
+
+export const snapshotsGitHubInternalLayer = Layer.mergeAll(
+  getGitHubStatusInternal,
+  disconnectGitHubInternal,
 );

@@ -15,7 +15,10 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ConvexBrowserClient, readViteConvexUrl } from "../services/ConvexClientLayer.ts"
+import { decodeResponseJson } from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
+
+const SessionSnapshotFromJson = Schema.fromJsonString(SessionSnapshot)
 
 export const SessionStreamError = Schema.TaggedStruct("SessionStreamError", {
   message: Schema.String
@@ -317,7 +320,7 @@ export const createSseSessionStream = (
             signal: controller.signal
           })
           if (!res.ok || controller.signal.aborted) return
-          const snap = (await res.json()) as SessionSnapshot
+          const snap = await decodeResponseJson(res, SessionSnapshot)
           if (snapshotProgressed(lastSnapshot, snap)) {
             lastActivityAt = Date.now()
             emit(snap)
@@ -433,7 +436,9 @@ export const createSseSessionStream = (
                     .map((line) => (line.startsWith("data: ") ? line.slice(6) : line.slice(5)))
                   if (dataLines.length > 0) {
                     try {
-                      const parsed = JSON.parse(dataLines.join("\n")) as SessionSnapshot
+                      const parsed = Schema.decodeUnknownSync(SessionSnapshotFromJson)(
+                        dataLines.join("\n")
+                      )
                       gotFrameThisAttempt = true
                       consecutiveFailures = 0
                       retryDelayMs = INITIAL_RETRY_DELAY_MS

@@ -8,7 +8,9 @@ import {
   type ProviderAccountPublic
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { ConvexBrowserClient } from "../services/ConvexClientLayer.ts"
+import { ProviderAccountsListWireSchema } from "../services/clientWireSchemas.ts"
 import { invokeDesktopRpcEffect } from "../services/DesktopBridge.ts"
+import { fetchSchemaJson } from "../services/fetchSchemaJson.ts"
 
 export const ProviderAccountsTag = Query.Tag("openagents/ProviderAccounts")
 
@@ -123,23 +125,13 @@ export const fetchProviderAccountsRest = (
         cleanTeam.length > 0
           ? `/api/provider-accounts?teamId=${encodeURIComponent(cleanTeam)}`
           : "/api/provider-accounts"
-      const res = await fetch(url, {
+      const data = await fetchSchemaJson(url, ProviderAccountsListWireSchema, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        errorFallback: "Failed to load connected accounts"
       })
-      if (!res.ok) {
-        const errPayload = (await res.json().catch(() => null)) as { error?: string } | null
-        throw new Error(
-          errPayload?.error || `Failed to load connected accounts (HTTP ${res.status}).`
-        )
-      }
-      const data = (await res.json()) as {
-        readonly accounts?: ReadonlyArray<unknown>
-        readonly checkedAtMs?: number
-      }
-      const parsed = (Array.isArray(data.accounts) ? data.accounts : [])
+      const parsed = (data.accounts ?? [])
         .map(normalizeRawAccount)
         .filter((a): a is ProviderAccountPublic => a !== null)
       return {

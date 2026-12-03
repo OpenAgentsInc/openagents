@@ -6,6 +6,12 @@ import {
   OtlpExportConfig,
   OtlpProtocol
 } from "@openagentsinc/shared/diagnostics.ts"
+import { DiagnosticsOtlpEnvelopeSchema } from "../services/clientWireSchemas.ts"
+import {
+  decodeResponseJson,
+  fetchSchemaJson,
+  readHttpErrorDetail
+} from "../services/fetchSchemaJson.ts"
 
 export const DiagnosticsQueryError = Schema.TaggedStruct("DiagnosticsQueryError", {
   message: Schema.String
@@ -29,18 +35,11 @@ export class DiagnosticsQuery extends Query.Service<DiagnosticsQuery>()(
 ) {
   static readonly layerBrowser = this.toLayer(() =>
     Effect.tryPromise({
-      try: async (): Promise<DiagnosticsSnapshot> => {
-        const res = await fetch("/api/diagnostics", {
-          headers: { accept: "application/json" },
+      try: () =>
+        fetchSchemaJson("/api/diagnostics", DiagnosticsSnapshot, {
           credentials: "same-origin",
           cache: "no-store"
-        })
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`)
-        }
-        const raw = (await res.json()) as unknown
-        return Schema.decodeUnknownSync(DiagnosticsSnapshot)(raw)
-      },
+        }),
       catch: (err) => ({
         _tag: "DiagnosticsQueryError" as const,
         message: err instanceof Error ? err.message : String(err)
@@ -77,13 +76,11 @@ export class UpdateOtlpConfigCommand extends Command.Service<UpdateOtlpConfigCom
             ...(sampleRate !== undefined ? { sampleRate } : {})
           })
         })
-        const raw = (await res.json().catch(() => null)) as Record<string, unknown> | null
         if (!res.ok) {
-          const msg =
-            typeof raw?.["error"] === "string" ? raw["error"] : `HTTP ${res.status}`
-          return DiagnosticsOtlpMutationAck.Failed({ message: msg })
+          const detail = await readHttpErrorDetail(res)
+          return DiagnosticsOtlpMutationAck.Failed({ message: detail.message })
         }
-        const otlp = Schema.decodeUnknownSync(OtlpExportConfig)(raw?.["otlp"])
+        const { otlp } = await decodeResponseJson(res, DiagnosticsOtlpEnvelopeSchema)
         return DiagnosticsOtlpMutationAck.Saved({ otlp })
       } catch (err) {
         return DiagnosticsOtlpMutationAck.Failed({

@@ -3,31 +3,19 @@ import { Effect, Layer, Redacted, Schema } from "effect"
 import {
   DisconnectProviderAccountAck,
   ProviderAccountMutationAck,
-  ProviderAccountPublic,
   ProviderBackend,
   ProviderOAuthCallbackMode,
   ProviderOAuthKind,
   StartProviderOAuthAck
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { ProviderAccountsTag } from "../queries/ProviderAccountQueries.ts"
+import {
+  ProviderAccountEnvelopeSchema,
+  StartProviderOAuthWireSchema
+} from "../services/clientWireSchemas.ts"
 import { invokeDesktopRpc, isDesktopHost } from "../services/DesktopBridge.ts"
+import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
-
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
-const decodeAccountOrThrow = (raw: unknown): ProviderAccountPublic => {
-  const decoded = Schema.decodeUnknownSync(ProviderAccountPublic)(raw)
-  return decoded
-}
 
 export class StartProviderOAuthCommand extends Command.Service<StartProviderOAuthCommand>()(
   "openagents/StartProviderOAuth",
@@ -77,25 +65,11 @@ export class StartProviderOAuthCommand extends Command.Service<StartProviderOAut
         )
         if (!res.ok) {
           return StartProviderOAuthAck.Failed({
-            message: await parseErrorMessage(res, "Could not start sign-in flow")
+            message: await parseHttpErrorMessage(res, "Could not start sign-in flow")
           })
         }
-        const data = (await res.json()) as {
-          readonly flowId: string
-          readonly provider: ProviderOAuthKind
-          readonly authorizeUrl: string
-          readonly redirectUri: string
-          readonly callbackMode: ProviderOAuthCallbackMode
-          readonly expiresAtMs: number
-        }
-        return StartProviderOAuthAck.Started({
-          flowId: data.flowId,
-          provider: data.provider,
-          authorizeUrl: data.authorizeUrl,
-          redirectUri: data.redirectUri,
-          callbackMode: data.callbackMode,
-          expiresAtMs: data.expiresAtMs
-        })
+        const data = await decodeResponseJson(res, StartProviderOAuthWireSchema)
+        return StartProviderOAuthAck.Started(data)
       },
       catch: (err) =>
         StartProviderOAuthAck.Failed({
@@ -153,13 +127,11 @@ export class CompleteProviderOAuthCommand extends Command.Service<CompleteProvid
         )
         if (!res.ok) {
           return ProviderAccountMutationAck.Failed({
-            message: await parseErrorMessage(res, "Could not complete sign-in")
+            message: await parseHttpErrorMessage(res, "Could not complete sign-in")
           })
         }
-        const data = (await res.json()) as { readonly account?: unknown }
-        return ProviderAccountMutationAck.Saved({
-          account: decodeAccountOrThrow(data.account)
-        })
+        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
+        return ProviderAccountMutationAck.Saved({ account })
       },
       catch: (err) =>
         ProviderAccountMutationAck.Failed({
@@ -259,13 +231,11 @@ export class SaveProviderCredentialCommand extends Command.Service<SaveProviderC
         })
         if (!res.ok) {
           return ProviderAccountMutationAck.Failed({
-            message: await parseErrorMessage(res, "Could not save provider credentials")
+            message: await parseHttpErrorMessage(res, "Could not save provider credentials")
           })
         }
-        const data = (await res.json()) as { readonly account?: unknown }
-        return ProviderAccountMutationAck.Saved({
-          account: decodeAccountOrThrow(data.account)
-        })
+        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
+        return ProviderAccountMutationAck.Saved({ account })
       },
       catch: (err) =>
         ProviderAccountMutationAck.Failed({
@@ -306,7 +276,7 @@ export class DisconnectProviderAccountCommand extends Command.Service<Disconnect
         )
         if (!res.ok) {
           return DisconnectProviderAccountAck.Failed({
-            message: await parseErrorMessage(res, "Could not disconnect provider account")
+            message: await parseHttpErrorMessage(res, "Could not disconnect provider account")
           })
         }
         return DisconnectProviderAccountAck.Disconnected({ providerAccountId })
@@ -363,13 +333,11 @@ export class RefreshProviderAccountCommand extends Command.Service<RefreshProvid
         )
         if (!res.ok) {
           return ProviderAccountMutationAck.Failed({
-            message: await parseErrorMessage(res, "Could not refresh provider account")
+            message: await parseHttpErrorMessage(res, "Could not refresh provider account")
           })
         }
-        const data = (await res.json()) as { readonly account?: unknown }
-        return ProviderAccountMutationAck.Saved({
-          account: decodeAccountOrThrow(data.account)
-        })
+        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
+        return ProviderAccountMutationAck.Saved({ account })
       },
       catch: (err) =>
         ProviderAccountMutationAck.Failed({

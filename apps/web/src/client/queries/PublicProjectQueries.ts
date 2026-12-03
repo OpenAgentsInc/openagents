@@ -8,6 +8,7 @@ import {
   PublicProjectGraphPayload,
   PublicTeamDetailPayload
 } from "@openagentsinc/shared/public-projects.ts"
+import { decodeResponseJson, readHttpErrorDetail } from "../services/fetchSchemaJson.ts"
 
 export const PublicProjectsTag = Query.Tag("openagents/PublicProjects")
 
@@ -33,34 +34,25 @@ const toQueryError = (err: unknown, fallbackStatus = 500): PublicProjectQueryErr
   }
 }
 
-const fetchJsonRaw = (url: string): Effect.Effect<unknown, PublicProjectQueryError> =>
+const fetchPublicSchema = <A>(
+  url: string,
+  schema: Schema.Decoder<A, never>
+): Effect.Effect<A, PublicProjectQueryError> =>
   Effect.tryPromise({
-    try: async (): Promise<unknown> => {
+    try: async (): Promise<A> => {
       const res = await fetch(url, {
         method: "GET",
         headers: { accept: "application/json" },
         cache: "no-store"
       })
       if (!res.ok) {
-        let msg = `Request failed (${res.status})`
-        try {
-          const json = (await res.json()) as { readonly error?: unknown }
-          if (typeof json.error === "string" && json.error.trim().length > 0) {
-            msg = json.error.trim()
-          }
-        } catch {
-          // ignore JSON parse errors
-        }
-        throw { _tag: "PublicProjectQueryError", status: res.status, message: msg }
+        const detail = await readHttpErrorDetail(res, `Request failed (${res.status})`)
+        throw { _tag: "PublicProjectQueryError", status: detail.status, message: detail.message }
       }
-      return (await res.json()) as unknown
+      return decodeResponseJson(res, schema)
     },
     catch: (err) => toQueryError(err)
   })
-
-const decodeGraph = Schema.decodeUnknownSync(PublicProjectGraphPayload)
-const decodeTeam = Schema.decodeUnknownSync(PublicTeamDetailPayload)
-const decodeProject = Schema.decodeUnknownSync(PublicProjectDetailPayload)
 
 export class PublicGraphQuery extends Query.Service<PublicGraphQuery>()(
   "openagents/PublicGraphQuery",
@@ -82,14 +74,7 @@ export class PublicGraphQuery extends Query.Service<PublicGraphQuery>()(
       params.set("focus", focusProjectSlug.trim())
     }
     const qs = params.toString()
-    return fetchJsonRaw(`/api/public/graph${qs ? `?${qs}` : ""}`).pipe(
-      Effect.flatMap((raw) =>
-        Effect.try({
-          try: () => decodeGraph(raw),
-          catch: (err) => toQueryError(err)
-        })
-      )
-    )
+    return fetchPublicSchema(`/api/public/graph${qs ? `?${qs}` : ""}`, PublicProjectGraphPayload)
   })
 
   static readonly layerSsr = this.toLayer(({ focusProjectSlug }) =>
@@ -117,13 +102,9 @@ export class PublicTeamQuery extends Query.Service<PublicTeamQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(({ teamSlug }) =>
-    fetchJsonRaw(`/api/public/teams/${encodeURIComponent(teamSlug.trim())}`).pipe(
-      Effect.flatMap((raw) =>
-        Effect.try({
-          try: () => decodeTeam(raw),
-          catch: (err) => toQueryError(err)
-        })
-      )
+    fetchPublicSchema(
+      `/api/public/teams/${encodeURIComponent(teamSlug.trim())}`,
+      PublicTeamDetailPayload
     )
   )
 
@@ -163,15 +144,9 @@ export class PublicProjectQuery extends Query.Service<PublicProjectQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(({ teamSlug, projectSlug }) =>
-    fetchJsonRaw(
-      `/api/public/teams/${encodeURIComponent(teamSlug.trim())}/projects/${encodeURIComponent(projectSlug.trim())}`
-    ).pipe(
-      Effect.flatMap((raw) =>
-        Effect.try({
-          try: () => decodeProject(raw),
-          catch: (err) => toQueryError(err)
-        })
-      )
+    fetchPublicSchema(
+      `/api/public/teams/${encodeURIComponent(teamSlug.trim())}/projects/${encodeURIComponent(projectSlug.trim())}`,
+      PublicProjectDetailPayload
     )
   )
 

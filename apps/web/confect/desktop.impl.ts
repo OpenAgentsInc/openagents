@@ -7,6 +7,8 @@ import { DatabaseReader, DatabaseWriter } from "./_generated/services";
 import desktopSpec, { DesktopRefusalError } from "./desktop.spec";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
+import { desktopExecInternalLayer } from "./shared/desktopExecInternal";
+import { desktopHostsInternalLayer } from "./shared/desktopHostsInternal";
 import {
   DESKTOP_DEFAULT_GRANT_TTL_MS,
   DESKTOP_DEFAULT_TIMEOUT_MS,
@@ -926,4 +928,9 @@ export default GroupImpl.make(schema, desktopSpec).pipe(
   Layer.provide(listAudit),
   Layer.provide(RequireAccount),
   GroupImpl.finalize,
+);
+
+export const snapshotsDesktopInternalLayer = Layer.mergeAll(
+  desktopHostsInternalLayer,
+  desktopExecInternalLayer,
 );

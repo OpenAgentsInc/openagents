@@ -6,6 +6,17 @@ import {
   SovereignIdentityStatus,
   type SovereignIdentityStatus as SovereignIdentityStatusType
 } from "@openagentsinc/shared/sovereign-identity.ts"
+import {
+  AtifExportEnvelopeSchema,
+  Nip98SignInWireSchema,
+  NipAgentExportEnvelopeSchema,
+  UpdateDataRightsWireSchema
+} from "../services/clientWireSchemas.ts"
+import {
+  decodeResponseJson,
+  fetchSchemaJson,
+  parseHttpErrorMessage
+} from "../services/fetchSchemaJson.ts"
 
 export const SovereignIdentityTag = Query.Tag("openagents/SovereignIdentity")
 
@@ -47,37 +58,18 @@ const toQueryError = (err: unknown): SovereignIdentityQueryError => ({
   message: err instanceof Error ? err.message : String(err)
 })
 
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) {
-      return json.message.trim()
-    }
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
 export const fetchSovereignIdentityRest = (): Effect.Effect<
   SovereignIdentityStatusType,
   SovereignIdentityQueryError
 > =>
   Effect.tryPromise({
-    try: async (): Promise<SovereignIdentityStatusType> => {
-      const res = await fetch("/api/identity/sovereign", {
+    try: () =>
+      fetchSchemaJson("/api/identity/sovereign", SovereignIdentityStatus, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
-      })
-      if (!res.ok) {
-        throw new Error(await parseErrorMessage(res, "Failed to load sovereign identity status"))
-      }
-      const raw = (await res.json()) as unknown
-      return Schema.decodeUnknownSync(SovereignIdentityStatus)(raw)
-    },
+        cache: "no-store",
+        errorFallback: "Failed to load sovereign identity status"
+      }),
     catch: toQueryError
   })
 
@@ -140,15 +132,10 @@ export class UpdateDataRightsCommand extends Command.Service<UpdateDataRightsCom
         })
         if (!res.ok) {
           return UpdateDataRightsAck.Failed({
-            message: await parseErrorMessage(res, "Could not update data-rights preferences")
+            message: await parseHttpErrorMessage(res, "Could not update data-rights preferences")
           })
         }
-        const json = (await res.json()) as {
-          readonly dataRights?: {
-            readonly ownerEncryptedDefault?: boolean
-            readonly allowRedactedEvalSharing?: boolean
-          }
-        }
+        const json = await decodeResponseJson(res, UpdateDataRightsWireSchema)
         return UpdateDataRightsAck.Updated({
           ownerEncryptedDefault:
             json.dataRights?.ownerEncryptedDefault ?? args.ownerEncryptedDefault ?? true,
@@ -237,31 +224,37 @@ export class ExportSovereignBundleCommand extends Command.Service<ExportSovereig
         ])
         if (!atifRes.ok) {
           return ExportSovereignBundleAck.Failed({
-            message: await parseErrorMessage(atifRes, "Could not export encrypted NIP-ATIF bundle")
+            message: await parseHttpErrorMessage(
+              atifRes,
+              "Could not export encrypted NIP-ATIF bundle"
+            )
           })
         }
         if (!agentRes.ok) {
           return ExportSovereignBundleAck.Failed({
-            message: await parseErrorMessage(agentRes, "Could not export NIP-AGENT definition")
+            message: await parseHttpErrorMessage(agentRes, "Could not export NIP-AGENT definition")
           })
         }
-        const atifJson = (await atifRes.json()) as {
-          readonly bundle?: {
-            readonly canonicalDigestSha256?: string
-            readonly traceCount?: number
-          }
-        }
-        const agentJson = (await agentRes.json()) as {
-          readonly definition?: { readonly digestSha256?: string }
-        }
+        const atifRaw: unknown = await atifRes.json()
+        const agentRaw: unknown = await agentRes.json()
+        const atifJson = Schema.decodeUnknownSync(AtifExportEnvelopeSchema)(atifRaw)
+        const agentJson = Schema.decodeUnknownSync(NipAgentExportEnvelopeSchema)(agentRaw)
+        const atifRecord =
+          typeof atifRaw === "object" && atifRaw !== null && "bundle" in atifRaw
+            ? (atifRaw as { readonly bundle?: unknown }).bundle ?? null
+            : null
+        const agentRecord =
+          typeof agentRaw === "object" && agentRaw !== null && "definition" in agentRaw
+            ? (agentRaw as { readonly definition?: unknown }).definition ?? null
+            : null
         const atifDigest = atifJson.bundle?.canonicalDigestSha256 ?? ""
         const agentDigest = agentJson.definition?.digestSha256 ?? ""
         const traceCount = atifJson.bundle?.traceCount ?? 0
 
         triggerBrowserJsonDownload(`openagents-sovereign-bundle-${Date.now()}.json`, {
           format: "openagents.sovereign-export.v1",
-          nipAtif: atifJson.bundle ?? null,
-          nipAgent: agentJson.definition ?? null
+          nipAtif: atifRecord,
+          nipAgent: agentRecord
         })
 
         return ExportSovereignBundleAck.Exported({
@@ -340,10 +333,10 @@ export class SignInWithNostrCommand extends Command.Service<SignInWithNostrComma
         })
         if (!res.ok) {
           return NostrSignInAck.Failed({
-            message: await parseErrorMessage(res, "Nostr NIP-98 verification failed")
+            message: await parseHttpErrorMessage(res, "Nostr NIP-98 verification failed")
           })
         }
-        const json = (await res.json()) as { readonly npub?: string }
+        const json = await decodeResponseJson(res, Nip98SignInWireSchema)
         return NostrSignInAck.SignedIn({
           npub: typeof json.npub === "string" ? json.npub : "",
           next: next || "/chat"

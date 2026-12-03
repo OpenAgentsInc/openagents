@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
 import {
   ConvexAdminClient,
@@ -34,6 +33,7 @@ import {
   shouldAutoUnsettleThread,
   shouldAutoWakeThread
 } from "@openagentsinc/shared/thread-hygiene.ts"
+import { canonicalSyncDigest } from "@openagentsinc/shared/sync-digest.ts"
 import {
   AUTO_RESUME_COOLDOWN_MS,
   AUTO_RESUME_MAX_AGE_MS,
@@ -71,30 +71,6 @@ export interface AppendEventInput {
   readonly sourceDevice?: string | undefined
   readonly workspace?: string | undefined
 }
-
-const sha256Hex = (value: string): string =>
-  createHash("sha256").update(value).digest("hex")
-
-const computeSyncDigest = (req: CloudSyncRequest): string =>
-  sha256Hex(
-    JSON.stringify({
-      conversation: req.conversation,
-      turn: req.turn ?? "",
-      title: req.title ?? "",
-      pinned: req.pinned ?? null,
-      archived: req.archived ?? null,
-      compute: req.compute ?? "cloud",
-      model: req.model ?? "",
-      costMsat: req.costMsat ?? 0,
-      sourceDevice: req.sourceDevice ?? "",
-      workspace: req.workspace ?? "",
-      userText: req.userText ?? "",
-      output: req.output ?? "",
-      stopReason: req.stopReason ?? "",
-      error: req.error ?? "",
-      events: req.events ?? []
-    })
-  )
 
 const buildCloudEvent = (
   eventId: number,
@@ -1026,7 +1002,7 @@ export class SessionEventStore extends Context.Service<
                 )
               )
             }
-            const digest = computeSyncDigest(req)
+            const digest = canonicalSyncDigest(req)
             const rKey = syncKey(account, operation)
             const prior = syncReceipts.get(rKey)
             if (prior) {

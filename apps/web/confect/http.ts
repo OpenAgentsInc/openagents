@@ -6,6 +6,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import refs from "./_generated/refs";
 import { MutationRunner, QueryRunner } from "./_generated/services";
 
@@ -52,21 +54,142 @@ const verifyInternalSecret = (
   return null;
 };
 
-const isNonNegativeFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
+const NonEmptyTrimmedString = Schema.String.check(
+  Schema.makeFilter((s: string) => s.trim().length > 0, {
+    description: "Non-empty trimmed string",
+  }),
+);
+
+const NonNegativeFiniteNumber = Schema.Number.check(
+  Schema.makeFilter((n: number) => Number.isFinite(n) && n >= 0, {
+    description: "Non-negative finite number",
+  }),
+);
+
+const OptionalNonNegativeFloorOption = Schema.optional(
+  Schema.NullOr(NonNegativeFiniteNumber),
+);
+
+const floorOptionalNumber = (
+  value: number | null | undefined,
+): number | undefined =>
+  typeof value === "number" ? Math.floor(value) : undefined;
+
+const NonNegativeNumberFromString = Schema.NumberFromString.check(
+  Schema.makeFilter((n: number) => Number.isFinite(n) && n >= 0, {
+    description: "Non-negative query number",
+  }),
+);
 
 const parseQueryNumber = (
   raw: string | null,
-): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false } => {
+):
+  | { readonly ok: true; readonly value: number | undefined }
+  | { readonly ok: false } => {
   if (raw === null || raw.trim().length === 0) {
     return { ok: true, value: undefined };
   }
-  const parsed = Number(raw.trim());
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  const decoded = Schema.decodeUnknownOption(NonNegativeNumberFromString)(
+    raw.trim(),
+  );
+  if (Option.isNone(decoded)) {
     return { ok: false };
   }
-  return { ok: true, value: Math.floor(parsed) };
+  return { ok: true, value: Math.floor(decoded.value) };
 };
+
+const JsonObjectEnvelopeSchema = Schema.Record(Schema.String, Schema.Unknown);
+
+const decodeJsonRequestBody = <
+  S extends Schema.Top & { readonly DecodingServices: never },
+>(
+  req: HttpServerRequest.HttpServerRequest,
+  bodySchema: S,
+  validationError: string,
+): Effect.Effect<
+  | { readonly ok: true; readonly value: S["Type"] }
+  | { readonly ok: false; readonly response: HttpServerResponse.HttpServerResponse }
+> =>
+  Effect.gen(function* () {
+    const bodyResult = yield* req.json.pipe(Effect.result);
+    if (bodyResult._tag === "Failure") {
+      return {
+        ok: false as const,
+        response: HttpServerResponse.jsonUnsafe(
+          { error: "invalid_json" },
+          { status: 400 },
+        ),
+      };
+    }
+    const objOpt = Schema.decodeUnknownOption(JsonObjectEnvelopeSchema)(
+      bodyResult.success,
+    );
+    if (Option.isNone(objOpt)) {
+      return {
+        ok: false as const,
+        response: HttpServerResponse.jsonUnsafe(
+          { error: "invalid_json" },
+          { status: 400 },
+        ),
+      };
+    }
+    const decoded = Schema.decodeUnknownOption(bodySchema)(objOpt.value);
+    if (Option.isNone(decoded)) {
+      return {
+        ok: false as const,
+        response: HttpServerResponse.jsonUnsafe(
+          { error: validationError },
+          { status: 400 },
+        ),
+      };
+    }
+    return { ok: true as const, value: decoded.value };
+  });
+
+const RevokeSessionBodySchema = Schema.Struct({
+  accountId: NonEmptyTrimmedString,
+  sid: NonEmptyTrimmedString,
+  reason: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const AccountBalanceBodySchema = Schema.Struct({
+  accountId: NonEmptyTrimmedString,
+  paidMsat: NonNegativeFiniteNumber,
+  promoMicros: NonNegativeFiniteNumber,
+  promoNearestExpiryMs: Schema.NullOr(NonNegativeFiniteNumber),
+  updatedMs: Schema.optional(NonNegativeFiniteNumber),
+});
+
+const ReferralStatsBodySchema = Schema.Struct({
+  accountId: NonEmptyTrimmedString,
+  code: NonEmptyTrimmedString,
+  vanityHandle: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingCount: NonNegativeFiniteNumber,
+  activatedCount: NonNegativeFiniteNumber,
+  earnedMicros: NonNegativeFiniteNumber,
+  kickbackMicros: NonNegativeFiniteNumber,
+  updatedMs: Schema.optional(NonNegativeFiniteNumber),
+});
+
+const AuthRateLimitMagicStartBodySchema = Schema.Struct({
+  emailHash: NonEmptyTrimmedString,
+  limit: OptionalNonNegativeFloorOption,
+  windowMs: OptionalNonNegativeFloorOption,
+  nowMs: OptionalNonNegativeFloorOption,
+});
+
+const AuthRateLimitMagicVerifyBodySchema = Schema.Struct({
+  emailHash: NonEmptyTrimmedString,
+  shortLimit: OptionalNonNegativeFloorOption,
+  shortWindowMs: OptionalNonNegativeFloorOption,
+  hourlyLimit: OptionalNonNegativeFloorOption,
+  hourlyWindowMs: OptionalNonNegativeFloorOption,
+  nowMs: OptionalNonNegativeFloorOption,
+});
+
+const AuthRateLimitMagicResetBodySchema = Schema.Struct({
+  emailHash: NonEmptyTrimmedString,
+});
 
 const revokeSessionRoute = HttpRouter.add(
   "POST",
@@ -76,32 +199,20 @@ const revokeSessionRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const accountId =
-      typeof body["accountId"] === "string" ? body["accountId"].trim() : "";
-    const sid = typeof body["sid"] === "string" ? body["sid"].trim() : "";
-    const reason =
-      typeof body["reason"] === "string" && body["reason"].trim().length > 0
-        ? body["reason"].trim()
-        : undefined;
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      RevokeSessionBodySchema,
+      "accountId and sid are required",
+    );
+    if (!parsed.ok) return parsed.response;
 
-    if (accountId.length === 0 || sid.length === 0) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "accountId and sid are required" },
-        { status: 400 },
-      );
-    }
+    const accountId = parsed.value.accountId.trim();
+    const sid = parsed.value.sid.trim();
+    const reason =
+      typeof parsed.value.reason === "string" &&
+      parsed.value.reason.trim().length > 0
+        ? parsed.value.reason.trim()
+        : undefined;
 
     const { runMutation } = yield* MutationRunner;
     const result = yield* runMutation(
@@ -129,51 +240,24 @@ const projectAccountBalanceRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const accountId =
-      typeof body["accountId"] === "string" ? body["accountId"].trim() : "";
-    const paidMsat = body["paidMsat"];
-    const promoMicros = body["promoMicros"];
-    const promoNearestExpiryMs = body["promoNearestExpiryMs"];
-    const updatedMs = body["updatedMs"];
-
-    if (
-      accountId.length === 0 ||
-      !isNonNegativeFiniteNumber(paidMsat) ||
-      !isNonNegativeFiniteNumber(promoMicros) ||
-      (promoNearestExpiryMs !== null &&
-        !isNonNegativeFiniteNumber(promoNearestExpiryMs)) ||
-      (updatedMs !== undefined && !isNonNegativeFiniteNumber(updatedMs))
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        {
-          error:
-            "accountId, non-negative paidMsat, promoMicros, and nullable promoNearestExpiryMs are required",
-        },
-        { status: 400 },
-      );
-    }
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      AccountBalanceBodySchema,
+      "accountId, non-negative paidMsat, promoMicros, and nullable promoNearestExpiryMs are required",
+    );
+    if (!parsed.ok) return parsed.response;
 
     const { runMutation } = yield* MutationRunner;
     const balance = yield* runMutation(
       refs.internal.accounts.upsertBalanceInternal,
       {
-        accountId,
-        paidMsat,
-        promoMicros,
-        promoNearestExpiryMs,
-        ...(updatedMs !== undefined ? { updatedMs } : {}),
+        accountId: parsed.value.accountId.trim(),
+        paidMsat: parsed.value.paidMsat,
+        promoMicros: parsed.value.promoMicros,
+        promoNearestExpiryMs: parsed.value.promoNearestExpiryMs,
+        ...(parsed.value.updatedMs !== undefined
+          ? { updatedMs: parsed.value.updatedMs }
+          : {}),
       },
     ).pipe(Effect.orDie);
 
@@ -192,73 +276,33 @@ const projectReferralStatsRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const accountId =
-      typeof body["accountId"] === "string" ? body["accountId"].trim() : "";
-    const code = typeof body["code"] === "string" ? body["code"].trim() : "";
-    const rawVanity = body["vanityHandle"];
-    const pendingCount = body["pendingCount"];
-    const activatedCount = body["activatedCount"];
-    const earnedMicros = body["earnedMicros"];
-    const kickbackMicros = body["kickbackMicros"];
-    const updatedMs = body["updatedMs"];
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      ReferralStatsBodySchema,
+      "accountId, code, and non-negative pendingCount, activatedCount, earnedMicros, kickbackMicros are required",
+    );
+    if (!parsed.ok) return parsed.response;
 
-    if (
-      rawVanity !== undefined &&
-      rawVanity !== null &&
-      typeof rawVanity !== "string"
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "vanityHandle must be a string when provided" },
-        { status: 400 },
-      );
-    }
     const vanityHandle =
-      typeof rawVanity === "string" && rawVanity.trim().length > 0
-        ? rawVanity.trim()
+      typeof parsed.value.vanityHandle === "string" &&
+      parsed.value.vanityHandle.trim().length > 0
+        ? parsed.value.vanityHandle.trim()
         : undefined;
-
-    if (
-      accountId.length === 0 ||
-      code.length === 0 ||
-      !isNonNegativeFiniteNumber(pendingCount) ||
-      !isNonNegativeFiniteNumber(activatedCount) ||
-      !isNonNegativeFiniteNumber(earnedMicros) ||
-      !isNonNegativeFiniteNumber(kickbackMicros) ||
-      (updatedMs !== undefined && !isNonNegativeFiniteNumber(updatedMs))
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        {
-          error:
-            "accountId, code, and non-negative pendingCount, activatedCount, earnedMicros, kickbackMicros are required",
-        },
-        { status: 400 },
-      );
-    }
 
     const { runMutation } = yield* MutationRunner;
     const referralStats = yield* runMutation(
       refs.internal.accounts.upsertReferralStatsInternal,
       {
-        accountId,
-        code,
+        accountId: parsed.value.accountId.trim(),
+        code: parsed.value.code.trim(),
         ...(vanityHandle !== undefined ? { vanityHandle } : {}),
-        pendingCount,
-        activatedCount,
-        earnedMicros,
-        kickbackMicros,
-        ...(updatedMs !== undefined ? { updatedMs } : {}),
+        pendingCount: parsed.value.pendingCount,
+        activatedCount: parsed.value.activatedCount,
+        earnedMicros: parsed.value.earnedMicros,
+        kickbackMicros: parsed.value.kickbackMicros,
+        ...(parsed.value.updatedMs !== undefined
+          ? { updatedMs: parsed.value.updatedMs }
+          : {}),
       },
     ).pipe(Effect.orDie);
 
@@ -360,11 +404,6 @@ const analyticsStatsRoute = HttpRouter.add(
   }),
 );
 
-const readOptionalPositiveNumber = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? Math.floor(value)
-    : undefined;
-
 const authRateLimitMagicStartRoute = HttpRouter.add(
   "POST",
   "/internal/auth-rate-limit/magic-start",
@@ -373,35 +412,22 @@ const authRateLimitMagicStartRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const emailHash =
-      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
-    if (emailHash.length === 0) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "emailHash is required" },
-        { status: 400 },
-      );
-    }
-    const limit = readOptionalPositiveNumber(body["limit"]);
-    const windowMs = readOptionalPositiveNumber(body["windowMs"]);
-    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      AuthRateLimitMagicStartBodySchema,
+      "emailHash is required",
+    );
+    if (!parsed.ok) return parsed.response;
+
+    const limit = floorOptionalNumber(parsed.value.limit);
+    const windowMs = floorOptionalNumber(parsed.value.windowMs);
+    const nowMs = floorOptionalNumber(parsed.value.nowMs);
 
     const { runMutation } = yield* MutationRunner;
     const decision = yield* runMutation(
       refs.internal.authRateLimits.checkAndConsumeMagicStart,
       {
-        emailHash,
+        emailHash: parsed.value.emailHash.trim(),
         ...(limit !== undefined ? { limit } : {}),
         ...(windowMs !== undefined ? { windowMs } : {}),
         ...(nowMs !== undefined ? { nowMs } : {}),
@@ -420,37 +446,24 @@ const authRateLimitMagicVerifyCheckRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const emailHash =
-      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
-    if (emailHash.length === 0) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "emailHash is required" },
-        { status: 400 },
-      );
-    }
-    const shortLimit = readOptionalPositiveNumber(body["shortLimit"]);
-    const shortWindowMs = readOptionalPositiveNumber(body["shortWindowMs"]);
-    const hourlyLimit = readOptionalPositiveNumber(body["hourlyLimit"]);
-    const hourlyWindowMs = readOptionalPositiveNumber(body["hourlyWindowMs"]);
-    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      AuthRateLimitMagicVerifyBodySchema,
+      "emailHash is required",
+    );
+    if (!parsed.ok) return parsed.response;
+
+    const shortLimit = floorOptionalNumber(parsed.value.shortLimit);
+    const shortWindowMs = floorOptionalNumber(parsed.value.shortWindowMs);
+    const hourlyLimit = floorOptionalNumber(parsed.value.hourlyLimit);
+    const hourlyWindowMs = floorOptionalNumber(parsed.value.hourlyWindowMs);
+    const nowMs = floorOptionalNumber(parsed.value.nowMs);
 
     const { runQuery } = yield* QueryRunner;
     const decision = yield* runQuery(
       refs.internal.authRateLimits.checkMagicVerifyAllowed,
       {
-        emailHash,
+        emailHash: parsed.value.emailHash.trim(),
         ...(shortLimit !== undefined ? { shortLimit } : {}),
         ...(shortWindowMs !== undefined ? { shortWindowMs } : {}),
         ...(hourlyLimit !== undefined ? { hourlyLimit } : {}),
@@ -471,37 +484,24 @@ const authRateLimitMagicVerifyFailRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const emailHash =
-      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
-    if (emailHash.length === 0) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "emailHash is required" },
-        { status: 400 },
-      );
-    }
-    const shortLimit = readOptionalPositiveNumber(body["shortLimit"]);
-    const shortWindowMs = readOptionalPositiveNumber(body["shortWindowMs"]);
-    const hourlyLimit = readOptionalPositiveNumber(body["hourlyLimit"]);
-    const hourlyWindowMs = readOptionalPositiveNumber(body["hourlyWindowMs"]);
-    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      AuthRateLimitMagicVerifyBodySchema,
+      "emailHash is required",
+    );
+    if (!parsed.ok) return parsed.response;
+
+    const shortLimit = floorOptionalNumber(parsed.value.shortLimit);
+    const shortWindowMs = floorOptionalNumber(parsed.value.shortWindowMs);
+    const hourlyLimit = floorOptionalNumber(parsed.value.hourlyLimit);
+    const hourlyWindowMs = floorOptionalNumber(parsed.value.hourlyWindowMs);
+    const nowMs = floorOptionalNumber(parsed.value.nowMs);
 
     const { runMutation } = yield* MutationRunner;
     const recorded = yield* runMutation(
       refs.internal.authRateLimits.recordMagicVerifyFailure,
       {
-        emailHash,
+        emailHash: parsed.value.emailHash.trim(),
         ...(shortLimit !== undefined ? { shortLimit } : {}),
         ...(shortWindowMs !== undefined ? { shortWindowMs } : {}),
         ...(hourlyLimit !== undefined ? { hourlyLimit } : {}),
@@ -522,31 +522,17 @@ const authRateLimitMagicVerifyResetRoute = HttpRouter.add(
     const authErr = verifyInternalSecret(req.headers);
     if (authErr !== null) return authErr;
 
-    const bodyResult = yield* req.json.pipe(Effect.result);
-    if (
-      bodyResult._tag === "Failure" ||
-      typeof bodyResult.success !== "object" ||
-      bodyResult.success === null
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "invalid_json" },
-        { status: 400 },
-      );
-    }
-    const body = bodyResult.success as Record<string, unknown>;
-    const emailHash =
-      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
-    if (emailHash.length === 0) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "emailHash is required" },
-        { status: 400 },
-      );
-    }
+    const parsed = yield* decodeJsonRequestBody(
+      req,
+      AuthRateLimitMagicResetBodySchema,
+      "emailHash is required",
+    );
+    if (!parsed.ok) return parsed.response;
 
     const { runMutation } = yield* MutationRunner;
     const cleared = yield* runMutation(
       refs.internal.authRateLimits.resetMagicVerify,
-      { emailHash },
+      { emailHash: parsed.value.emailHash.trim() },
     ).pipe(Effect.orDie);
 
     return HttpServerResponse.jsonUnsafe(cleared);

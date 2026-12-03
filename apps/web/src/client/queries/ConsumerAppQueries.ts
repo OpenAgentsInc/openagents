@@ -6,6 +6,7 @@ import {
   EMPTY_CONSUMER_APPS_LIST_RESPONSE,
   type ConsumerAppsListResponse
 } from "@openagentsinc/shared/consumer-oauth.ts"
+import { fetchSchemaJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 
 export const ConsumerAppsTag = Query.Tag("openagents/ConsumerApps")
 
@@ -25,35 +26,18 @@ const toQueryError = (err: unknown): ConsumerAppsQueryError => ({
   message: err instanceof Error ? err.message : String(err)
 })
 
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
 export const fetchConsumerAppsRest = (): Effect.Effect<
   ConsumerAppsListResponse,
   ConsumerAppsQueryError
 > =>
   Effect.tryPromise({
-    try: async (): Promise<ConsumerAppsListResponse> => {
-      const res = await fetch("/api/consumer-apps", {
+    try: () =>
+      fetchSchemaJson("/api/consumer-apps", ConsumerAppsListResponseSchema, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
-      })
-      if (!res.ok) {
-        throw new Error(await parseErrorMessage(res, "Failed to load connected consumer apps"))
-      }
-      const raw = (await res.json()) as unknown
-      return Schema.decodeUnknownSync(ConsumerAppsListResponseSchema)(raw)
-    },
+        cache: "no-store",
+        errorFallback: "Failed to load connected consumer apps"
+      }),
     catch: toQueryError
   })
 
@@ -107,7 +91,7 @@ export class DisconnectConsumerAppCommand extends Command.Service<DisconnectCons
         if (!res.ok) {
           return DisconnectConsumerAppAck.Failed({
             provider,
-            message: await parseErrorMessage(res, "Could not disconnect consumer app")
+            message: await parseHttpErrorMessage(res, "Could not disconnect consumer app")
           })
         }
         return DisconnectConsumerAppAck.Disconnected({ provider })

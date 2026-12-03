@@ -14,6 +14,7 @@ import {
   PullRequestInboxStateFilter,
   PullRequestReviewGuideResult
 } from "@openagentsinc/shared/source-control.ts"
+import { fetchSchemaJson } from "../services/fetchSchemaJson.ts"
 
 export const SourceControlQueryError = Schema.TaggedStruct("SourceControlQueryError", {
   message: Schema.String
@@ -37,16 +38,21 @@ const toQueryError = (err: unknown): SourceControlQueryError => ({
   message: err instanceof Error ? err.message : String(err)
 })
 
-const parseErrorText = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
+const fetchSourceControl = <A>(
+  url: string,
+  schema: Schema.Decoder<A, never>,
+  errorFallback: string,
+  cache?: RequestCache | undefined
+): Effect.Effect<A, SourceControlQueryError> =>
+  Effect.tryPromise({
+    try: () =>
+      fetchSchemaJson(url, schema, {
+        credentials: "same-origin",
+        ...(cache !== undefined ? { cache } : {}),
+        errorFallback
+      }),
+    catch: toQueryError
+  })
 
 export class ProjectPrDetailQuery extends Query.Service<ProjectPrDetailQuery>()(
   "openagents/ProjectPrDetailQuery",
@@ -62,20 +68,11 @@ export class ProjectPrDetailQuery extends Query.Service<ProjectPrDetailQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(({ projectId, prId }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/prs/${encodeURIComponent(prId)}/detail`,
-          { credentials: "same-origin", headers: { accept: "application/json" } }
-        )
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load pull request detail"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(ProjectPrDetailResponse)(json)
-      },
-      catch: toQueryError
-    })
+    fetchSourceControl(
+      `/api/projects/${encodeURIComponent(projectId)}/prs/${encodeURIComponent(prId)}/detail`,
+      ProjectPrDetailResponse,
+      "Failed to load pull request detail"
+    )
   )
 
   static readonly layerSsr = this.toLayer(() =>
@@ -97,23 +94,14 @@ export class ProjectPrReviewGuideQuery extends Query.Service<ProjectPrReviewGuid
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ projectId, prId, headSha }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const qs = headSha ? `?headSha=${encodeURIComponent(headSha)}` : ""
-        const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/prs/${encodeURIComponent(prId)}/review-guide${qs}`,
-          { credentials: "same-origin", headers: { accept: "application/json" } }
-        )
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load review guide"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(PullRequestReviewGuideResult)(json)
-      },
-      catch: toQueryError
-    })
-  )
+  static readonly layerBrowser = this.toLayer(({ projectId, prId, headSha }) => {
+    const qs = headSha ? `?headSha=${encodeURIComponent(headSha)}` : ""
+    return fetchSourceControl(
+      `/api/projects/${encodeURIComponent(projectId)}/prs/${encodeURIComponent(prId)}/review-guide${qs}`,
+      PullRequestReviewGuideResult,
+      "Failed to load review guide"
+    )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed({ guide: null, stale: false, currentHeadSha: null })
@@ -135,26 +123,17 @@ export class ProjectIssuesQuery extends Query.Service<ProjectIssuesQuery>()(
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ projectId, tracker, state, query }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const params = new URLSearchParams()
-        params.set("tracker", tracker)
-        params.set("state", state)
-        if (query.trim().length > 0) params.set("query", query.trim())
-        const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/issues?${params.toString()}`,
-          { credentials: "same-origin", headers: { accept: "application/json" } }
-        )
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load project issues"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(IssueListResult)(json)
-      },
-      catch: toQueryError
-    })
-  )
+  static readonly layerBrowser = this.toLayer(({ projectId, tracker, state, query }) => {
+    const params = new URLSearchParams()
+    params.set("tracker", tracker)
+    params.set("state", state)
+    if (query.trim().length > 0) params.set("query", query.trim())
+    return fetchSourceControl(
+      `/api/projects/${encodeURIComponent(projectId)}/issues?${params.toString()}`,
+      IssueListResult,
+      "Failed to load project issues"
+    )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed({ items: [], nextCursor: null, trackers: [] })
@@ -176,23 +155,14 @@ export class ProjectIssueDetailQuery extends Query.Service<ProjectIssueDetailQue
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ projectId, tracker, scope, key }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const qs = scope.trim().length > 0 ? `?scope=${encodeURIComponent(scope.trim())}` : ""
-        const res = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(tracker)}/${encodeURIComponent(key)}${qs}`,
-          { credentials: "same-origin", headers: { accept: "application/json" } }
-        )
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load issue details"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(ProjectIssueDetailResponse)(json)
-      },
-      catch: toQueryError
-    })
-  )
+  static readonly layerBrowser = this.toLayer(({ projectId, tracker, scope, key }) => {
+    const qs = scope.trim().length > 0 ? `?scope=${encodeURIComponent(scope.trim())}` : ""
+    return fetchSourceControl(
+      `/api/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(tracker)}/${encodeURIComponent(key)}${qs}`,
+      ProjectIssueDetailResponse,
+      "Failed to load issue details"
+    )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed({ issue: null })
@@ -214,28 +184,19 @@ export class InboxPullRequestsQuery extends Query.Service<InboxPullRequestsQuery
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ q, state, projectId, sort }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const params = new URLSearchParams()
-        params.set("state", state)
-        params.set("sort", sort)
-        if (q.trim().length > 0) params.set("q", q.trim())
-        if (projectId.trim().length > 0) params.set("projectId", projectId.trim())
-        const res = await fetch(`/api/inbox/pull-requests?${params.toString()}`, {
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { accept: "application/json" }
-        })
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load pull requests inbox"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(InboxPullRequestsResponse)(json)
-      },
-      catch: toQueryError
-    })
-  )
+  static readonly layerBrowser = this.toLayer(({ q, state, projectId, sort }) => {
+    const params = new URLSearchParams()
+    params.set("state", state)
+    params.set("sort", sort)
+    if (q.trim().length > 0) params.set("q", q.trim())
+    if (projectId.trim().length > 0) params.set("projectId", projectId.trim())
+    return fetchSourceControl(
+      `/api/inbox/pull-requests?${params.toString()}`,
+      InboxPullRequestsResponse,
+      "Failed to load pull requests inbox",
+      "no-store"
+    )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed({
@@ -261,28 +222,19 @@ export class InboxIssuesQuery extends Query.Service<InboxIssuesQuery>()(
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ q, status, tracker, projectId }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const params = new URLSearchParams()
-        params.set("status", status)
-        params.set("tracker", tracker)
-        if (q.trim().length > 0) params.set("q", q.trim())
-        if (projectId.trim().length > 0) params.set("projectId", projectId.trim())
-        const res = await fetch(`/api/inbox/issues?${params.toString()}`, {
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { accept: "application/json" }
-        })
-        if (!res.ok) {
-          throw new Error(await parseErrorText(res, "Failed to load issues inbox"))
-        }
-        const json: unknown = await res.json()
-        return Schema.decodeUnknownSync(InboxIssuesResponse)(json)
-      },
-      catch: toQueryError
-    })
-  )
+  static readonly layerBrowser = this.toLayer(({ q, status, tracker, projectId }) => {
+    const params = new URLSearchParams()
+    params.set("status", status)
+    params.set("tracker", tracker)
+    if (q.trim().length > 0) params.set("q", q.trim())
+    if (projectId.trim().length > 0) params.set("projectId", projectId.trim())
+    return fetchSourceControl(
+      `/api/inbox/issues?${params.toString()}`,
+      InboxIssuesResponse,
+      "Failed to load issues inbox",
+      "no-store"
+    )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed({ items: [], projects: [], trackers: [] })

@@ -554,80 +554,80 @@ const updateThreadStateForAccount = (params: {
       });
     }
     const now = Date.now();
-    const patch: Record<string, unknown> = { updatedMs: now };
-    if (params.title !== undefined && params.title.trim().length > 0) {
-      patch["title"] = params.title.trim().slice(0, 160);
-    }
-    if (params.branchName !== undefined && params.branchName.trim().length > 0) {
-      patch["branchName"] = params.branchName.trim().slice(0, 120);
-    }
-    if (params.executionTarget !== undefined) {
-      patch["executionTarget"] = params.executionTarget;
-    }
-    if (params.desktopHostId !== undefined) {
-      patch["desktopHostId"] =
-        params.desktopHostId === null || params.desktopHostId.trim().length === 0
-          ? undefined
-          : params.desktopHostId.trim();
-    }
-    if (params.triageState !== undefined) {
-      patch["triageState"] = params.triageState;
-    }
-    if (params.triageSummary !== undefined) {
-      patch["triageSummary"] = params.triageSummary.slice(0, 400);
-    }
-    if (params.blockedQuestion !== undefined) {
-      patch["blockedQuestion"] =
-        params.blockedQuestion === null
-          ? undefined
-          : params.blockedQuestion.slice(0, 500);
-    }
-    if (params.progressDone !== undefined) {
-      patch["progressDone"] = Math.max(0, Math.floor(params.progressDone));
-    }
-    if (params.progressTotal !== undefined) {
-      patch["progressTotal"] = Math.max(0, Math.floor(params.progressTotal));
-    }
-    if (params.threadModel !== undefined && params.threadModel.trim().length > 0) {
-      patch["threadModel"] = params.threadModel.trim();
-    }
-    if (params.threadEffort !== undefined) {
-      patch["threadEffort"] = params.threadEffort;
-    }
-    if (params.providerAccountId !== undefined) {
-      patch["providerAccountId"] =
-        params.providerAccountId === null || params.providerAccountId.trim().length === 0
-          ? undefined
-          : params.providerAccountId.trim();
-    }
-    if (params.harness !== undefined) {
-      patch["harness"] = params.harness;
-    }
-    if (params.providerCapabilities !== undefined) {
-      patch["providerCapabilities"] = params.providerCapabilities;
-    }
-    if (params.unread !== undefined) {
-      patch["unread"] = params.unread;
-    }
-    if (params.snoozedUntilMs !== undefined) {
-      patch["snoozedUntilMs"] =
-        params.snoozedUntilMs === null ? undefined : params.snoozedUntilMs;
-    }
-    if (params.settledAtMs !== undefined) {
-      patch["settledAtMs"] =
-        params.settledAtMs === null ? undefined : params.settledAtMs;
-    }
+    const patchedTitle =
+      params.title !== undefined && params.title.trim().length > 0
+        ? params.title.trim().slice(0, 160)
+        : undefined;
 
     yield* writer
       .table("conversations")
-      .patch(prev._id, patch as any)
+      .patch(prev._id, {
+        updatedMs: now,
+        ...(patchedTitle !== undefined ? { title: patchedTitle } : {}),
+        ...(params.branchName !== undefined && params.branchName.trim().length > 0
+          ? { branchName: params.branchName.trim().slice(0, 120) }
+          : {}),
+        ...(params.executionTarget !== undefined
+          ? { executionTarget: params.executionTarget }
+          : {}),
+        ...(params.desktopHostId !== undefined
+          ? {
+              desktopHostId:
+                params.desktopHostId === null || params.desktopHostId.trim().length === 0
+                  ? undefined
+                  : params.desktopHostId.trim(),
+            }
+          : {}),
+        ...(params.triageState !== undefined ? { triageState: params.triageState } : {}),
+        ...(params.triageSummary !== undefined
+          ? { triageSummary: params.triageSummary.slice(0, 400) }
+          : {}),
+        ...(params.blockedQuestion !== undefined
+          ? {
+              blockedQuestion:
+                params.blockedQuestion === null
+                  ? undefined
+                  : params.blockedQuestion.slice(0, 500),
+            }
+          : {}),
+        ...(params.progressDone !== undefined
+          ? { progressDone: Math.max(0, Math.floor(params.progressDone)) }
+          : {}),
+        ...(params.progressTotal !== undefined
+          ? { progressTotal: Math.max(0, Math.floor(params.progressTotal)) }
+          : {}),
+        ...(params.threadModel !== undefined && params.threadModel.trim().length > 0
+          ? { threadModel: params.threadModel.trim() }
+          : {}),
+        ...(params.threadEffort !== undefined ? { threadEffort: params.threadEffort } : {}),
+        ...(params.providerAccountId !== undefined
+          ? {
+              providerAccountId:
+                params.providerAccountId === null ||
+                params.providerAccountId.trim().length === 0
+                  ? undefined
+                  : params.providerAccountId.trim(),
+            }
+          : {}),
+        ...(params.harness !== undefined ? { harness: params.harness } : {}),
+        ...(params.providerCapabilities !== undefined
+          ? { providerCapabilities: params.providerCapabilities }
+          : {}),
+        ...(params.unread !== undefined ? { unread: params.unread } : {}),
+        ...(params.snoozedUntilMs !== undefined
+          ? {
+              snoozedUntilMs:
+                params.snoozedUntilMs === null ? undefined : params.snoozedUntilMs,
+            }
+          : {}),
+        ...(params.settledAtMs !== undefined
+          ? { settledAtMs: params.settledAtMs === null ? undefined : params.settledAtMs }
+          : {}),
+      })
       .pipe(Effect.orDie);
 
     const nextTriage = params.triageState ?? prev.triageState;
-    const nextTitle =
-      typeof patch["title"] === "string"
-        ? patch["title"]
-        : prev.title || "Project thread";
+    const nextTitle = patchedTitle ?? (prev.title || "Project thread");
     const nextQuestion =
       params.blockedQuestion !== undefined
         ? params.blockedQuestion ?? undefined

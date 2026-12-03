@@ -655,6 +655,16 @@ export const STATIC_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> 
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
+  "authWorkosRoutes",
+  "githubAuthRoutes",
+  "conversationSyncRoutes",
+  "sessionControlRoutes",
+  "teamsRoutes",
+  "projectsRoutes",
+  "projectAutomationRoutes",
+  "desktopHostRoutes",
+  "memoryChatInternalRoutes",
+  "traceRoutes",
   "providerAccountRoutes",
   "providerExecutionRoutes",
   "workspaceProxyRoutes",

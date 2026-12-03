@@ -1,3 +1,4 @@
+import { canonicalSyncDigest } from "@openagentsinc/shared/sync-digest";
 import { FunctionImpl, GroupImpl } from "@confect/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,17 +9,30 @@ import { DatabaseReader, DatabaseWriter } from "./_generated/services";
 import type turnEventsTable from "./_generated/tables/turnEvents";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
-import { findAccessibleConversationDoc } from "./shared/conversationAccess";
+import {
+  clampUtf8,
+  findAccessibleConversationDoc,
+  resolveConversationDocForTurn,
+} from "./shared/conversationAccess";
+import {
+  computeInferenceCostMicros,
+  deductManagedCloudTurnCreditsInTx,
+  isManagedProviderAccountId,
+  usdMicrosToCostMsat,
+} from "./shared/credits";
+import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   INLINE_PAYLOAD_CAP_BYTES,
   isComputeCostValid,
   resolveCompletedTurnState,
-  sha256Hex,
   TURN_STATE_CANCELLED,
+  TURN_STATE_COMPLETED,
   TURN_STATE_FAILED,
   TURN_STATE_RUNNING,
+  TURN_STATE_WAITING_APPROVAL,
   utf8ByteLength,
 } from "./shared/schemas";
+import snapshotsSpec, { InternalSyncReplySchema } from "./snapshots.spec";
 import syncSpec, {
   CloudSyncReplySchema,
   InvalidSyncRequestError,
@@ -26,45 +40,6 @@ import syncSpec, {
 } from "./sync.spec";
 
 const CC_SYNC_REPLY_SCHEMA = "openagents.chat.sync-reply.v2";
-
-const canonicalSyncDigest = (args: {
-  readonly operation: string;
-  readonly conversation: string;
-  readonly turn?: string | undefined;
-  readonly title?: string | undefined;
-  readonly pinned?: boolean | undefined;
-  readonly archived?: boolean | undefined;
-  readonly compute?: string | undefined;
-  readonly model?: string | undefined;
-  readonly costMsat?: number | undefined;
-  readonly sourceDevice?: string | undefined;
-  readonly workspace?: string | undefined;
-  readonly userText?: string | undefined;
-  readonly output?: string | undefined;
-  readonly stopReason?: string | undefined;
-  readonly error?: string | undefined;
-  readonly events?: ReadonlyArray<unknown> | undefined;
-}): string =>
-  sha256Hex(
-    JSON.stringify({
-      operation: args.operation,
-      conversation: args.conversation,
-      turn: args.turn ?? null,
-      title: args.title ?? null,
-      pinned: args.pinned ?? null,
-      archived: args.archived ?? null,
-      compute: args.compute ?? "cloud",
-      model: args.model ?? "",
-      costMsat: args.costMsat ?? 0,
-      sourceDevice: args.sourceDevice ?? "",
-      workspace: args.workspace ?? "",
-      userText: args.userText ?? null,
-      output: args.output ?? null,
-      stopReason: args.stopReason ?? null,
-      error: args.error ?? null,
-      events: args.events ?? [],
-    }),
-  );
 
 const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
   Effect.gen(function* () {
@@ -509,3 +484,555 @@ export default GroupImpl.make(schema, syncSpec).pipe(
   Layer.provide(RequireAccount),
   GroupImpl.finalize,
 );
+
+// ---- Delegated snapshotsSpec Internal Sync Procedure ----
+
+const applySyncInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "applySyncInternal",
+  (args) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+
+      const operation = args.operation.trim();
+      const conversationId = args.conversation.trim();
+      if (operation.length === 0 || conversationId.length === 0) {
+        return {
+          ok: false,
+          status: 400,
+          message: "sync operation and conversation must be non-empty",
+          reply: null,
+          events: [],
+        };
+      }
+
+      const compute = args.compute ?? "cloud";
+      const costMsat = args.costMsat ?? 0;
+      if (!isComputeCostValid(compute, costMsat)) {
+        return {
+          ok: false,
+          status: 400,
+          message: `Invalid compute/cost provenance: compute=${compute}, costMsat=${costMsat}`,
+          reply: null,
+          events: [],
+        };
+      }
+
+      const digest = canonicalSyncDigest(args);
+      const existingOp = yield* reader
+        .table("syncOperations")
+        .index("by_account_op", (q) =>
+          q.eq("accountId", args.accountId).eq("operation", operation),
+        )
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isSome(existingOp)) {
+        if (existingOp.value.digest !== digest) {
+          return {
+            ok: false,
+            status: 409,
+            message: `Idempotency conflict for operation ${operation}: payload digest mismatch`,
+            reply: null,
+            events: [],
+          };
+        }
+        const decoded = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(InternalSyncReplySchema),
+        )(existingOp.value.responseJson).pipe(Effect.orDie);
+        return {
+          ok: true,
+          status: 200,
+          message: "",
+          reply: { ...decoded, replayed: true },
+          events: [],
+        };
+      }
+
+      const now = Date.now();
+      const conv = yield* resolveConversationDocForTurn({
+        accountId: args.accountId,
+        externalId: conversationId,
+        turnId: args.turn,
+        title: args.title,
+        workspace: args.workspace,
+        sourceDevice: args.sourceDevice,
+      });
+      const resolvedConversationId = conv.externalId;
+
+      const metaChanged =
+        args.title !== undefined ||
+        args.pinned !== undefined ||
+        args.archived !== undefined;
+      const nextRevision = metaChanged ? conv.revision + 1 : conv.revision;
+      const sourceDevice = args.sourceDevice ?? (conv.sourceDevice || "web");
+      const workspace = args.workspace ?? conv.workspace;
+      const turnId =
+        args.turn && args.turn.trim().length > 0 ? args.turn.trim() : "";
+      const model = args.model ?? "";
+
+      const items: Array<{
+        readonly kind: typeof turnEventsTable.Fields.Type.kind;
+        text: string;
+        readonly toolId: string;
+        readonly toolName: string;
+        readonly toolArgs: string;
+        readonly diff: string;
+        readonly failed: boolean;
+        readonly approvalStatus: typeof turnEventsTable.Fields.Type.approvalStatus;
+        readonly ticket?: number;
+        readonly question?: boolean;
+        readonly options?: ReadonlyArray<string>;
+        usage: typeof turnEventsTable.Fields.Type.usage;
+        costMsat: number;
+        readonly stopReason: string;
+        readonly createdMs: number;
+      }> = [];
+
+      if (args.userText && args.userText.length > 0) {
+        items.push({
+          kind: "user_message",
+          text: clampUtf8(args.userText, INLINE_PAYLOAD_CAP_BYTES).text,
+          toolId: "",
+          toolName: "",
+          toolArgs: "",
+          diff: "",
+          failed: false,
+          approvalStatus: "",
+          usage: null,
+          costMsat,
+          stopReason: "",
+          createdMs: now,
+        });
+      }
+
+      for (const ev of args.events ?? []) {
+        const t = clampUtf8(ev.text ?? "", INLINE_PAYLOAD_CAP_BYTES).text;
+        const rem = Math.max(0, INLINE_PAYLOAD_CAP_BYTES - utf8ByteLength(t));
+        const d = clampUtf8(ev.diff ?? "", rem).text;
+        const evCostMsat =
+          compute === "local"
+            ? 0
+            : typeof ev.costMsat === "number" &&
+                Number.isInteger(ev.costMsat) &&
+                ev.costMsat >= 0
+              ? ev.costMsat
+              : costMsat;
+        const prevItem = items[items.length - 1];
+        if (
+          (ev.kind === "text_delta" || ev.kind === "thinking_delta") &&
+          prevItem !== undefined &&
+          prevItem.kind === ev.kind &&
+          prevItem.costMsat === evCostMsat &&
+          d.length === 0 &&
+          prevItem.diff.length === 0 &&
+          utf8ByteLength(prevItem.text) + utf8ByteLength(t) <= INLINE_PAYLOAD_CAP_BYTES
+        ) {
+          prevItem.text = `${prevItem.text}${t}`;
+          continue;
+        }
+        items.push({
+          kind: ev.kind,
+          text: t,
+          toolId: ev.toolId ?? "",
+          toolName: ev.toolName ?? "",
+          toolArgs: ev.toolArgs ?? "",
+          diff: d,
+          failed: ev.failed ?? false,
+          approvalStatus: ev.approvalStatus ?? "",
+          ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+          ...(ev.question !== undefined ? { question: ev.question } : {}),
+          ...(ev.options !== undefined ? { options: ev.options } : {}),
+          usage: ev.usage ?? null,
+          costMsat: evCostMsat,
+          stopReason: ev.stopReason ?? "",
+          createdMs: ev.createdMs ?? now,
+        });
+      }
+
+      if (
+        args.output &&
+        args.output.length > 0 &&
+        !(args.events ?? []).some((e) => e.kind === "completed")
+      ) {
+        items.push({
+          kind: "completed",
+          text: clampUtf8(args.output, INLINE_PAYLOAD_CAP_BYTES).text,
+          toolId: "",
+          toolName: "",
+          toolArgs: "",
+          diff: "",
+          failed: false,
+          approvalStatus: "",
+          usage: null,
+          costMsat,
+          stopReason: args.stopReason ?? "finished",
+          createdMs: now,
+        });
+      }
+
+      let lastEventSeq = conv.lastEventSeq;
+      let latestTs = conv.updatedMs;
+      let terminalState: number | undefined;
+      let terminalStopReason: string | undefined;
+      let terminalError: string | undefined;
+      const insertedEvents = [];
+
+      const ownerAccountId = conv.accountId;
+      const existingTurn =
+        turnId.length > 0
+          ? yield* reader
+              .table("turns")
+              .index("by_account_turnId", (q) =>
+                q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+              )
+              .first()
+              .pipe(Effect.orDie)
+          : Option.none();
+
+      const turnAlreadyTerminalForBilling =
+        Option.isSome(existingTurn) &&
+        (existingTurn.value.state === TURN_STATE_COMPLETED ||
+          existingTurn.value.state === TURN_STATE_CANCELLED);
+      const turnProviderAccountIdForBilling = Option.isSome(existingTurn)
+        ? existingTurn.value.request.providerAccountId
+        : undefined;
+      const turnModelForBilling =
+        Option.isSome(existingTurn) && existingTurn.value.model.trim().length > 0
+          ? existingTurn.value.model.trim()
+          : undefined;
+      const turnUserPromptCharsForBilling = Option.isSome(existingTurn)
+        ? existingTurn.value.request.task.length
+        : 0;
+
+      const effectiveProviderAccountId =
+        turnProviderAccountIdForBilling ?? conv.providerAccountId;
+      const effectiveModelForBilling =
+        (model.trim().length > 0 ? model.trim() : undefined) ??
+        turnModelForBilling ??
+        conv.threadModel ??
+        "google/gemini-4-neon";
+
+      if (
+        compute !== "local" &&
+        isManagedProviderAccountId(effectiveProviderAccountId)
+      ) {
+        for (const item of items) {
+          if (item.kind !== "usage" || item.usage === null) continue;
+          const stepMicros =
+            typeof item.usage.costUsdMicros === "number" &&
+            Number.isFinite(item.usage.costUsdMicros) &&
+            item.usage.costUsdMicros > 0
+              ? Math.trunc(item.usage.costUsdMicros)
+              : computeInferenceCostMicros({
+                  model: effectiveModelForBilling,
+                  inputTokens: item.usage.input,
+                  outputTokens: item.usage.output + item.usage.reasoning,
+                  cachedInputTokens: item.usage.cacheRead,
+                });
+          if (item.usage.costUsdMicros === undefined && stepMicros > 0) {
+            item.usage = { ...item.usage, costUsdMicros: stepMicros };
+          }
+          if (item.costMsat === 0 && stepMicros > 0) {
+            item.costMsat = usdMicrosToCostMsat(stepMicros);
+          }
+        }
+      }
+
+      const batchHasBillableTerminal = items.some(
+        (ev) =>
+          (ev.kind === "completed" && ev.failed !== true) ||
+          ev.kind === "cancelled",
+      );
+      const priorTurnEventsForBilling =
+        batchHasBillableTerminal &&
+        (compute === "sandbox" || compute === "cloud") &&
+        turnId.length > 0
+          ? yield* reader
+              .table("turnEvents")
+              .index("by_turn_seq", (q) =>
+                q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+              )
+              .collect()
+              .pipe(Effect.orDie)
+          : [];
+
+      let deductedCostMsat = 0;
+      if (batchHasBillableTerminal) {
+        const deduction = yield* deductManagedCloudTurnCreditsInTx({
+          accountId: ownerAccountId,
+          conversationId: resolvedConversationId,
+          turnId,
+          compute,
+          providerAccountId: effectiveProviderAccountId,
+          model: effectiveModelForBilling,
+          turnAlreadyTerminal: turnAlreadyTerminalForBilling,
+          priorTurnEvents: priorTurnEventsForBilling,
+          currentEvents: items,
+          userPromptChars: turnUserPromptCharsForBilling,
+          nowMs: now,
+        });
+        deductedCostMsat = deduction.costMsat;
+        const termIdx = items.findIndex(
+          (ev) =>
+            (ev.kind === "completed" && ev.failed !== true) ||
+            ev.kind === "cancelled",
+        );
+        if (deduction.deductedMicros > 0 && termIdx >= 0) {
+          const termEv = items[termIdx]!;
+          if (termEv.costMsat === 0) {
+            termEv.costMsat = deduction.costMsat;
+          }
+          if (!deduction.breakdown.hadUsageEvents) {
+            items.splice(termIdx, 0, {
+              kind: "usage",
+              text: "",
+              toolId: "",
+              toolName: "",
+              toolArgs: "",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              usage: {
+                input: deduction.breakdown.inputTokens,
+                output: deduction.breakdown.outputTokens,
+                cacheRead: deduction.breakdown.cachedTokens,
+                cacheWrite: 0,
+                reasoning: deduction.breakdown.reasoningTokens,
+                costUsdMicros: deduction.deductedMicros,
+              },
+              costMsat: deduction.costMsat,
+              stopReason:
+                termEv.kind === "cancelled"
+                  ? termEv.stopReason || "stopped"
+                  : termEv.stopReason,
+              createdMs: termEv.createdMs,
+            });
+          }
+        }
+      }
+
+      for (const ev of items) {
+        lastEventSeq += 1;
+        if (ev.createdMs > latestTs) latestTs = ev.createdMs;
+        if (ev.kind === "approval") {
+          if (ev.approvalStatus === "requested") {
+            terminalState = TURN_STATE_WAITING_APPROVAL;
+          } else if (
+            ev.approvalStatus === "approved" ||
+            ev.approvalStatus === "denied"
+          ) {
+            terminalState = TURN_STATE_RUNNING;
+          }
+        } else if (ev.kind === "completed") {
+          terminalState = resolveCompletedTurnState(ev.stopReason);
+          terminalStopReason = ev.stopReason || "finished";
+          if (terminalState === TURN_STATE_FAILED) {
+            terminalError = ev.text || ev.stopReason || "error";
+          }
+        } else if (ev.kind === "failed") {
+          terminalState = TURN_STATE_FAILED;
+          terminalStopReason = ev.stopReason || "failed";
+          terminalError = ev.text || ev.stopReason || "failed";
+        } else if (ev.kind === "cancelled") {
+          terminalState = TURN_STATE_CANCELLED;
+          terminalStopReason = ev.stopReason || "cancelled";
+        }
+
+        const docId = yield* writer
+          .table("turnEvents")
+          .insert({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            turnId,
+            sequence: lastEventSeq,
+            kind: ev.kind,
+            text: ev.text,
+            toolId: ev.toolId,
+            toolName: ev.toolName,
+            toolArgs: ev.toolArgs,
+            diff: ev.diff,
+            failed: ev.failed,
+            approvalStatus: ev.approvalStatus,
+            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+            ...(ev.question !== undefined ? { question: ev.question } : {}),
+            ...(ev.options !== undefined ? { options: ev.options } : {}),
+            compute,
+            model: model || effectiveModelForBilling,
+            costMsat: ev.costMsat,
+            sourceDevice,
+            workspace,
+            usage: ev.usage,
+            stopReason: ev.stopReason,
+            createdMs: ev.createdMs,
+          })
+          .pipe(Effect.orDie);
+
+        const doc = yield* reader.table("turnEvents").get(docId).pipe(Effect.orDie);
+        insertedEvents.push(doc);
+      }
+
+      if (Option.isSome(existingTurn)) {
+        const curState = existingTurn.value.state;
+        const alreadyTerminal =
+          curState === TURN_STATE_COMPLETED ||
+          curState === TURN_STATE_FAILED ||
+          curState === TURN_STATE_CANCELLED;
+        const shouldPatchState =
+          terminalState !== undefined &&
+          (!alreadyTerminal ||
+            terminalState === TURN_STATE_COMPLETED ||
+            terminalState === TURN_STATE_FAILED ||
+            terminalState === TURN_STATE_CANCELLED);
+
+        yield* writer
+          .table("turns")
+          .patch(existingTurn.value._id, {
+            ...(shouldPatchState && terminalState !== undefined
+              ? { state: terminalState }
+              : {}),
+            ...(terminalStopReason !== undefined
+              ? { stopReason: terminalStopReason }
+              : args.stopReason !== undefined
+                ? { stopReason: args.stopReason }
+                : {}),
+            ...(terminalError !== undefined
+              ? { error: terminalError }
+              : args.error !== undefined
+                ? { error: args.error }
+                : {}),
+            ...(deductedCostMsat > 0
+              ? { costMsat: deductedCostMsat }
+              : costMsat > 0 && existingTurn.value.costMsat === 0
+                ? { costMsat }
+                : {}),
+            updatedMs: Math.max(existingTurn.value.updatedMs, latestTs, now),
+          })
+          .pipe(Effect.orDie);
+      }
+
+      const endedTurn =
+        terminalState === TURN_STATE_COMPLETED ||
+        terminalState === TURN_STATE_FAILED ||
+        terminalState === TURN_STATE_CANCELLED;
+
+      yield* writer
+        .table("conversations")
+        .patch(conv._id, {
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
+          ...(args.archived !== undefined ? { archived: args.archived } : {}),
+          sourceDevice,
+          workspace,
+          revision: nextRevision,
+          lastEventSeq,
+          ...(endedTurn ? { activeTurnId: undefined } : {}),
+          updatedMs: Math.max(latestTs, now),
+        })
+        .pipe(Effect.orDie);
+
+      const reply = {
+        schema: CC_SYNC_REPLY_SCHEMA,
+        conversation: resolvedConversationId,
+        turn: turnId,
+        revision: nextRevision,
+        lastEventSeq,
+        replayed: false,
+      };
+
+      yield* writer
+        .table("syncOperations")
+        .insert({
+          accountId: args.accountId,
+          operation,
+          digest,
+          responseJson: JSON.stringify(reply),
+          createdMs: now,
+        })
+        .pipe(Effect.orDie);
+
+      const threadTitle = args.title ?? conv.title ?? "OpenAgents";
+      for (const ev of items) {
+        if (ev.kind === "approval" && ev.approvalStatus === "requested") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            ...(conv.projectId !== undefined
+              ? { projectId: conv.projectId }
+              : {}),
+            ...(turnId.length > 0 ? { turnId } : {}),
+            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+            threadTitle,
+            triggerKind: "approval_pending",
+            detail:
+              ev.text ||
+              (ev.toolName.trim().length > 0
+                ? `Approve ${ev.toolName.trim()}`
+                : ev.question === true
+                  ? "Agent has a question"
+                  : "Approval required"),
+            ...(conv.snoozedUntilMs !== undefined
+              ? { snoozedUntilMs: conv.snoozedUntilMs }
+              : {}),
+            nowMs: ev.createdMs,
+          });
+        } else if (ev.kind === "completed") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            ...(conv.projectId !== undefined
+              ? { projectId: conv.projectId }
+              : {}),
+            ...(turnId.length > 0 ? { turnId } : {}),
+            threadTitle,
+            triggerKind: "turn_completed",
+            detail: ev.text || undefined,
+            ...(conv.snoozedUntilMs !== undefined
+              ? { snoozedUntilMs: conv.snoozedUntilMs }
+              : {}),
+            nowMs: ev.createdMs,
+          });
+        } else if (ev.kind === "failed") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            ...(conv.projectId !== undefined
+              ? { projectId: conv.projectId }
+              : {}),
+            ...(turnId.length > 0 ? { turnId } : {}),
+            threadTitle,
+            triggerKind: "turn_failed",
+            detail: ev.text || ev.stopReason || "failed",
+            ...(conv.snoozedUntilMs !== undefined
+              ? { snoozedUntilMs: conv.snoozedUntilMs }
+              : {}),
+            nowMs: ev.createdMs,
+          });
+        } else if (ev.kind === "cancelled") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            ...(conv.projectId !== undefined
+              ? { projectId: conv.projectId }
+              : {}),
+            ...(turnId.length > 0 ? { turnId } : {}),
+            threadTitle,
+            triggerKind: "turn_cancelled",
+            nowMs: ev.createdMs,
+          });
+        }
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        message: "",
+        reply,
+        events: insertedEvents,
+      };
+    }),
+);
+
+export const snapshotsSyncInternalLayer = applySyncInternal;

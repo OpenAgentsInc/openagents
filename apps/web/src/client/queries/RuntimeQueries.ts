@@ -4,6 +4,7 @@ import {
   AgentRuntimesListResponse,
   EMPTY_AGENT_RUNTIMES_LIST_RESPONSE
 } from "@openagentsinc/shared/agent-runtimes.ts"
+import { fetchSchemaJson } from "../services/fetchSchemaJson.ts"
 
 export const RuntimesTag = Query.Tag("openagents/AgentRuntimes")
 
@@ -27,20 +28,12 @@ export const fetchRuntimesRest = (
         cleanTeam.length > 0
           ? `/api/runtimes?teamId=${encodeURIComponent(cleanTeam)}`
           : "/api/runtimes"
-      const res = await fetch(url, {
+      return fetchSchemaJson(url, AgentRuntimesListResponse, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        errorFallback: "Failed to load connected runtimes"
       })
-      if (!res.ok) {
-        const errPayload = (await res.json().catch(() => null)) as { error?: string } | null
-        throw new Error(
-          errPayload?.error || `Failed to load connected runtimes (HTTP ${res.status}).`
-        )
-      }
-      const raw = (await res.json()) as unknown
-      return Schema.decodeUnknownSync(AgentRuntimesListResponse)(raw)
     },
     catch: toQueryError
   })

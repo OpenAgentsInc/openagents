@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect"
 import {
   DEFAULT_VOICE_SETTINGS,
   StreamingSpeechChunker,
@@ -10,6 +11,7 @@ import {
   type VoiceSettings,
   type VoiceSnapshot
 } from "@openagentsinc/shared/voice.ts"
+import { BrowserStorage } from "./BrowserStorage.ts"
 import { invokeDesktopRpc, isDesktopHost, subscribeDesktopEvents } from "./DesktopBridge.ts"
 import {
   invokeMobileRpc,
@@ -79,25 +81,27 @@ interface SpeechRecognitionCtor {
 
 const STORAGE_KEY = "oa.voice.settings.v1"
 
+const StoredVoiceSettingsWireSchema = Schema.Record(Schema.String, Schema.Unknown)
+
+const PersistedVoiceSettingsSchema = Schema.Struct({
+  autoSpeak: Schema.Boolean,
+  speechRate: Schema.Number,
+  vadSilenceCommitMs: Schema.Number,
+  bargeInSensitivity: Schema.Literals(["low", "normal", "high"]),
+  microphoneDeviceId: Schema.String,
+  silenceFiltering: Schema.Boolean,
+  removeFillerWords: Schema.Boolean,
+  customDictionary: Schema.Array(Schema.String)
+})
+
 const loadPersistedSettings = (): VoiceSettings => {
-  if (typeof window === "undefined") return DEFAULT_VOICE_SETTINGS
-  try {
-    const raw = window.localStorage?.getItem(STORAGE_KEY)
-    if (!raw) return DEFAULT_VOICE_SETTINGS
-    const parsed = JSON.parse(raw) as Partial<VoiceSettings>
-    return normalizeVoiceSettings(parsed)
-  } catch {
-    return DEFAULT_VOICE_SETTINGS
-  }
+  const parsedOpt = BrowserStorage.getSchemaItem(STORAGE_KEY, StoredVoiceSettingsWireSchema)
+  if (Option.isNone(parsedOpt)) return DEFAULT_VOICE_SETTINGS
+  return normalizeVoiceSettings(parsedOpt.value as Partial<VoiceSettings>)
 }
 
 const persistSettings = (settings: VoiceSettings): void => {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(settings))
-  } catch {
-    // ignore private browsing quota errors
-  }
+  BrowserStorage.setSchemaItem(STORAGE_KEY, PersistedVoiceSettingsSchema, settings)
 }
 
 const getSpeechRecognitionCtor = (): SpeechRecognitionCtor | null => {

@@ -66,6 +66,24 @@ import {
   type WorkspaceDiffSource
 } from "@openagentsinc/shared/workspace.ts"
 import { ConvexBrowserClient, type ConvexConnection } from "../services/ConvexClientLayer.ts"
+import {
+  AuthMeWireSchema,
+  ConversationsEnvelopeSchema,
+  EnvironmentsEnvelopeSchema,
+  HealthWireSchema,
+  ProjectMcpConnectorRawWireSchema,
+  ProjectMcpConnectorsWireSchema,
+  ProjectMcpToolsWireSchema,
+  ProjectsEnvelopeSchema,
+  ProjectWorkflowsPartialWireSchema,
+  ProjectWorkspaceEnvelopeSchema,
+  TeamsEnvelopeSchema
+} from "../services/clientWireSchemas.ts"
+import {
+  decodeResponseJsonOrElse,
+  fetchSchemaJson,
+  HttpJsonError
+} from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
 import { PlatformCapabilitiesQuery } from "../services/PlatformCapabilities.ts"
 import { DesktopQueriesWeb } from "./DesktopQueries.ts"
@@ -170,45 +188,14 @@ const queryError = (
 
 const isBuiltInEnvId = (id: string): boolean => id === DEFAULT_ENV_ID || id === EMPTY_ENV_ID
 
-class HttpFetchError extends Error {
-  readonly status: number
-  readonly code: string | undefined
-  constructor(message: string, status: number, code?: string | undefined) {
-    super(message)
-    this.status = status
-    this.code = code
-  }
-}
-
-const fetchJson = <T>(url: string): Effect.Effect<T, WorkspaceQueryError> =>
+const fetchJson = <A>(
+  url: string,
+  schema: Schema.Decoder<A, never>
+): Effect.Effect<A, WorkspaceQueryError> =>
   Effect.tryPromise({
-    try: async () => {
-      const res = await fetch(url, { headers: { accept: "application/json" } })
-      if (!res.ok) {
-        const text = await res.text().catch(() => "")
-        let message = text.slice(0, 200) || `HTTP ${res.status}`
-        let code: string | undefined = undefined
-        if (text.trim().length > 0) {
-          try {
-            const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; code?: unknown }
-            if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-              message = parsed.error.trim()
-            } else if (typeof parsed.message === "string" && parsed.message.trim().length > 0) {
-              message = parsed.message.trim()
-            }
-            if (typeof parsed.code === "string" && parsed.code.trim().length > 0) {
-              code = parsed.code.trim()
-            }
-          } catch {
-            // keep plain text fallback
-          }
-        }
-        throw new HttpFetchError(message, res.status, code)
-      }
-      return (await res.json()) as T
-    },
+    try: () => fetchSchemaJson(url, schema),
     catch: (err) =>
-      err instanceof HttpFetchError
+      err instanceof HttpJsonError
         ? queryError(err.message, err.status, err.code)
         : queryError(err instanceof Error ? err.message : String(err))
   })
@@ -406,32 +393,29 @@ export class AuthStatusQuery extends Query.Service<AuthStatusQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<Record<string, unknown>>("/api/auth/me").pipe(
+    fetchJson("/api/auth/me", AuthMeWireSchema).pipe(
       Effect.map((raw) => {
-        const principal = (raw["principal"] ?? {}) as Record<string, unknown>
-        const github = (raw["github"] ?? {}) as Record<string, unknown>
-        const rawScopes = Array.isArray(github["scopes"])
-          ? github["scopes"].filter((x): x is string => typeof x === "string")
-          : []
-        const email = typeof principal["email"] === "string" ? principal["email"] : null
+        const principal = raw.principal ?? {}
+        const github = raw.github ?? {}
+        const email = typeof principal.email === "string" ? principal.email : null
         const accountId =
-          typeof principal["accountId"] === "string" && principal["accountId"].trim().length > 0
-            ? principal["accountId"].trim()
+          typeof principal.accountId === "string" && principal.accountId.trim().length > 0
+            ? principal.accountId.trim()
             : null
         return {
           checked: true,
-          authenticated: raw["authenticated"] === true,
-          signedIn: raw["signedIn"] === true,
-          isAdmin: raw["isAdmin"] === true || isAdminEmail(email),
-          authRequired: raw["mode"] === "required",
-          workosEnabled: raw["workosEnabled"] === true,
+          authenticated: raw.authenticated === true,
+          signedIn: raw.signedIn === true,
+          isAdmin: raw.isAdmin === true || isAdminEmail(email),
+          authRequired: raw.mode === "required",
+          workosEnabled: raw.workosEnabled === true,
           accountId,
-          label: typeof principal["label"] === "string" ? principal["label"] : "",
+          label: typeof principal.label === "string" ? principal.label : "",
           email,
-          githubConnected: github["connected"] === true,
-          githubNeedsReauth: github["needsReauth"] === true,
-          githubLogin: typeof github["login"] === "string" ? github["login"] : null,
-          githubScopes: rawScopes
+          githubConnected: github.connected === true,
+          githubNeedsReauth: github.needsReauth === true,
+          githubLogin: typeof github.login === "string" ? github.login : null,
+          githubScopes: [...(github.scopes ?? [])]
         }
       })
     )
@@ -461,10 +445,7 @@ export const EnvironmentsListResult = Schema.Struct({
 export type EnvironmentsListResult = typeof EnvironmentsListResult.Type
 
 export const fetchEnvironmentsRest = (): Effect.Effect<EnvironmentsListResult, WorkspaceQueryError> =>
-  fetchJson<{
-    environments?: ReadonlyArray<SandboxEnvironment>
-    cachedRepos?: ReadonlyArray<string>
-  }>("/api/environments").pipe(
+  fetchJson("/api/environments", EnvironmentsEnvelopeSchema).pipe(
     Effect.map((data) => ({
       environments: [...ensureBuiltInEnvironments(data.environments ?? [])],
       cachedRepos: [...(data.cachedRepos ?? [])]
@@ -587,7 +568,7 @@ export const fetchConversationsRest = (opts?: {
   if (opts?.projectId && opts.projectId.trim().length > 0) qs.set("projectId", opts.projectId.trim())
   const suffix = qs.toString()
   const url = suffix.length > 0 ? `/api/v1/conversations?${suffix}` : "/api/v1/conversations"
-  return fetchJson<{ conversations?: ReadonlyArray<ConversationSummary> }>(url).pipe(
+  return fetchJson(url, ConversationsEnvelopeSchema).pipe(
     Effect.map((data) => ({
       conversations: (data.conversations ?? []).filter((conv) => {
         if (!isNonEmptyConversation(conv)) return false
@@ -855,20 +836,17 @@ export class HealthQuery extends Query.Service<HealthQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<Record<string, unknown>>("/api/health").pipe(
+    fetchJson("/api/health", HealthWireSchema).pipe(
       Effect.map((raw) => {
-        const worker = (raw["worker"] ?? {}) as Record<string, unknown>
-        const rawCached = Array.isArray(raw["cachedRepos"])
-          ? raw["cachedRepos"].filter((x): x is string => typeof x === "string")
-          : []
+        const worker = raw.worker ?? {}
         return {
-          ok: raw["ok"] === true,
-          controlPlaneOk: raw["controlPlaneOk"] !== false,
-          storageMode: typeof raw["storageMode"] === "string" ? raw["storageMode"] : "memory",
-          backendMode: typeof raw["backendMode"] === "string" ? raw["backendMode"] : "unattached",
-          workerLabel: typeof worker["label"] === "string" ? worker["label"] : "Control plane ready",
-          activeSessions: typeof raw["activeSessions"] === "number" ? raw["activeSessions"] : 0,
-          cachedRepos: rawCached
+          ok: raw.ok === true,
+          controlPlaneOk: raw.controlPlaneOk !== false,
+          storageMode: typeof raw.storageMode === "string" ? raw.storageMode : "memory",
+          backendMode: typeof raw.backendMode === "string" ? raw.backendMode : "unattached",
+          workerLabel: typeof worker.label === "string" ? worker.label : "Control plane ready",
+          activeSessions: typeof raw.activeSessions === "number" ? raw.activeSessions : 0,
+          cachedRepos: [...(raw.cachedRepos ?? [])]
         }
       })
     )
@@ -896,8 +874,9 @@ export const fetchWorkspaceTreeRest = ({
   const trimmedSession = sessionId.trim()
   const suffix =
     trimmedSession.length > 0 ? `&sessionId=${encodeURIComponent(trimmedSession)}` : ""
-  return fetchJson<WorkspaceTreeResponse>(
-    `/api/workspace/tree?dir=${encodeURIComponent(dir)}${suffix}`
+  return fetchJson(
+    `/api/workspace/tree?dir=${encodeURIComponent(dir)}${suffix}`,
+    WorkspaceTreeResponse
   )
 }
 
@@ -928,8 +907,9 @@ export const fetchWorkspaceFileRest = ({
   const trimmedSession = sessionId.trim()
   const suffix =
     trimmedSession.length > 0 ? `&sessionId=${encodeURIComponent(trimmedSession)}` : ""
-  return fetchJson<WorkspaceFileResponse>(
-    `/api/workspace/file?path=${encodeURIComponent(path)}${suffix}`
+  return fetchJson(
+    `/api/workspace/file?path=${encodeURIComponent(path)}${suffix}`,
+    WorkspaceFileResponse
   )
 }
 
@@ -983,7 +963,7 @@ export const fetchWorkspaceDiffRest = ({
   if (ignoreWhitespace) params.set("ignoreWhitespace", "1")
   if (repoDir && repoDir.trim().length > 0) params.set("repoDir", repoDir.trim())
   const q = params.toString()
-  return fetchJson<WorkspaceDiffResponse>(`/api/workspace/diff${q.length > 0 ? `?${q}` : ""}`)
+  return fetchJson(`/api/workspace/diff${q.length > 0 ? `?${q}` : ""}`, WorkspaceDiffResponse)
 }
 
 export class WorkspaceDiffQuery extends Query.Service<WorkspaceDiffQuery>()(
@@ -1020,7 +1000,7 @@ export class WorkspaceDiffQuery extends Query.Service<WorkspaceDiffQuery>()(
 }
 
 const fetchDesktopHostsRest = (): Effect.Effect<DesktopHostsResponse, WorkspaceQueryError> =>
-  fetchJson<DesktopHostsResponse>("/api/desktop/hosts")
+  fetchJson("/api/desktop/hosts", DesktopHostsResponse)
 
 const mapConvexDesktopHosts = (
   summaries: ReadonlyArray<{
@@ -1178,7 +1158,7 @@ export const ProjectsListResult = ProjectsListResponse
 export type ProjectsListResult = ProjectsListResponse
 
 const fetchTeamsRest = (): Effect.Effect<TeamsListResponse, WorkspaceQueryError> =>
-  fetchJson<TeamsListResponse>("/api/teams").pipe(
+  fetchJson("/api/teams", TeamsEnvelopeSchema).pipe(
     Effect.map((data) => ({
       teams: [...(data.teams ?? [])],
       pendingInvitations: [...(data.pendingInvitations ?? [])]
@@ -1188,7 +1168,7 @@ const fetchTeamsRest = (): Effect.Effect<TeamsListResponse, WorkspaceQueryError>
 const fetchTeamDetailsRest = (
   teamId: string
 ): Effect.Effect<TeamDetails | null, WorkspaceQueryError> =>
-  fetchJson<TeamDetails>(`/api/teams/${encodeURIComponent(teamId)}`).pipe(
+  fetchJson(`/api/teams/${encodeURIComponent(teamId)}`, TeamDetails).pipe(
     Effect.catch((err) => (err.status === 404 ? Effect.succeed(null) : Effect.fail(err)))
   )
 
@@ -1201,7 +1181,7 @@ const fetchProjectsRest = (opts?: {
   if (opts?.includeArchived) qs.set("includeArchived", "true")
   const suffix = qs.toString()
   const url = suffix.length > 0 ? `/api/projects?${suffix}` : "/api/projects"
-  return fetchJson<{ projects?: ReadonlyArray<ProjectRecord> }>(url).pipe(
+  return fetchJson(url, ProjectsEnvelopeSchema).pipe(
     Effect.map((data) => ({ projects: [...(data.projects ?? [])] }))
   )
 }
@@ -1577,8 +1557,12 @@ export class UsageSummaryQuery extends Query.Service<UsageSummaryQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<UsageSummary>("/api/v1/usage/summary").pipe(
-      Effect.catch(() => Effect.succeed(emptyUsageSummary("cloud")))
+    fetchJson("/api/v1/usage/summary", UsageSummary).pipe(
+      Effect.catch((err) =>
+        err.status === 401 || (err.status !== undefined && err.status >= 500)
+          ? Effect.fail(err)
+          : Effect.succeed(emptyUsageSummary("cloud"))
+      )
     )
   )
 
@@ -1597,9 +1581,13 @@ export class IntrospectQuery extends Query.Service<IntrospectQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<unknown>("/api/v1/control/sessions").pipe(
+    fetchJson("/api/v1/control/sessions", Schema.Unknown).pipe(
       Effect.map((raw) => normalizeIntrospectList(raw)),
-      Effect.catch(() => Effect.succeed(emptyIntrospectList()))
+      Effect.catch((err) =>
+        err.status === 401 || (err.status !== undefined && err.status >= 500)
+          ? Effect.fail(err)
+          : Effect.succeed(emptyIntrospectList())
+      )
     )
   )
 
@@ -1616,8 +1604,9 @@ export type ProjectWorkspaceResult = typeof ProjectWorkspaceResult.Type
 const fetchProjectWorkspaceRest = (
   projectId: string
 ): Effect.Effect<ProjectWorkspaceResult, WorkspaceQueryError> =>
-  fetchJson<{ workspace?: ProjectWorkspaceBundle | null }>(
-    `/api/projects/${encodeURIComponent(projectId)}/workspace`
+  fetchJson(
+    `/api/projects/${encodeURIComponent(projectId)}/workspace`,
+    ProjectWorkspaceEnvelopeSchema
   ).pipe(
     Effect.map((data) => ({ workspace: data.workspace ?? null })),
     Effect.catch((err) =>
@@ -2025,13 +2014,16 @@ export class ProjectMcpStateQuery extends Query.Service<ProjectMcpStateQuery>()(
                     : `Could not load connectors (HTTP ${connRes.status}).`
               }
             }
-            const connData = (await connRes.json().catch(() => ({}))) as {
-              readonly connectors?: ReadonlyArray<Record<string, unknown>>
-            }
-            const rawConns = Array.isArray(connData.connectors) ? connData.connectors : []
-            const connectors = rawConns
-              .map((item) => normalizeProjectMcpConnectorSummary(item))
-              .filter((item): item is ProjectMcpConnectorSummary => item !== null)
+            const connData = await decodeResponseJsonOrElse(
+              connRes,
+              ProjectMcpConnectorsWireSchema,
+              () => ({})
+            )
+            const rawConns = connData.connectors ?? []
+            const connectors: Array<ProjectMcpConnectorSummary> = rawConns
+              .map((item) => Schema.decodeUnknownOption(ProjectMcpConnectorRawWireSchema)(item))
+              .filter(Option.isSome)
+              .map((opt) => normalizeProjectMcpConnectorSummary(opt.value))
 
             if (connectors.length === 0) {
               return { connectors: [], tools: [], authChallenges: [], error: null }
@@ -2044,11 +2036,11 @@ export class ProjectMcpStateQuery extends Query.Service<ProjectMcpStateQuery>()(
             if (!toolsRes || !toolsRes.ok) {
               return { connectors, tools: [], authChallenges: [], error: null }
             }
-            const toolsData = (await toolsRes.json().catch(() => ({}))) as {
-              readonly tools?: ReadonlyArray<Record<string, unknown>>
-              readonly authRequired?: ReadonlyArray<Record<string, unknown>>
-              readonly errors?: ReadonlyArray<{ readonly connectorId?: string; readonly message?: string }>
-            }
+            const toolsData = await decodeResponseJsonOrElse(
+              toolsRes,
+              ProjectMcpToolsWireSchema,
+              () => ({})
+            )
             const tools: Array<ProjectMcpToolSummary> = (
               Array.isArray(toolsData.tools) ? toolsData.tools : []
             )
@@ -2163,7 +2155,11 @@ export class ProjectWorkflowsQuery extends Query.Service<ProjectWorkflowsQuery>(
                     : `Could not load workflows (HTTP ${res.status}).`
               }
             }
-            const raw = (await res.json().catch(() => null)) as Partial<ProjectWorkflowsSnapshot> | null
+            const raw = await decodeResponseJsonOrElse(
+              res,
+              Schema.NullOr(ProjectWorkflowsPartialWireSchema),
+              () => null
+            )
             if (!raw || typeof raw !== "object") {
               return EMPTY_PROJECT_WORKFLOWS_SNAPSHOT(clean)
             }

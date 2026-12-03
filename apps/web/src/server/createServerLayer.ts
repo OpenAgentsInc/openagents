@@ -92,25 +92,35 @@ import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { PublicProjectService } from "./PublicProjectService.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
+import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
 import { CapabilityRoutes } from "./routes/capabilityRoutes.ts"
 import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConsumerOAuthRoutes } from "./routes/consumerOAuthRoutes.ts"
+import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
+import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
+import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
+import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
+import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
+import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
 import { PublicProjectRoutes } from "./routes/publicProjectRoutes.ts"
 import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
+import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
 import { SourceControlRoutes } from "./routes/sourceControlRoutes.ts"
+import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TerminalRoutes } from "./routes/terminalRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
+import { TraceRoutes } from "./routes/traceRoutes.ts"
 import { UpdateRoutes } from "./routes/updateRoutes.ts"
 import { WebReaderRoutes } from "./routes/webReaderRoutes.ts"
 import { WorkbenchRoutes } from "./routes/workbenchRoutes.ts"
@@ -484,6 +494,16 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AgentReadyRoutes,
     ChatAuthGuard,
     ApiRoutes,
+    AuthWorkosRoutes,
+    GithubAuthRoutes,
+    ConversationSyncRoutes,
+    SessionControlRoutes,
+    TeamsRoutes,
+    ProjectsRoutes,
+    ProjectAutomationRoutes,
+    DesktopHostRoutes,
+    MemoryChatInternalRoutes,
+    TraceRoutes,
     MobilePushRoutes,
     ComposerRoutes,
     HandoffRoutes,

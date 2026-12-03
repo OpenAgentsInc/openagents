@@ -7,6 +7,11 @@ import {
   normalizeNotificationPreferences
 } from "@openagentsinc/shared/mobile-notifications.ts"
 import { ConvexBrowserClient } from "../services/ConvexClientLayer.ts"
+import {
+  MobilePushSettingsWireSchema,
+  normalizeMobilePushSettingsWire
+} from "../services/clientWireSchemas.ts"
+import { fetchSchemaJson } from "../services/fetchSchemaJson.ts"
 
 export const MobilePushSettingsTag = Query.Tag("openagents/MobilePushSettings")
 
@@ -32,27 +37,18 @@ export const fetchMobilePushSettingsRest = (): Effect.Effect<
 > =>
   Effect.tryPromise({
     try: async () => {
-      const res = await fetch("/api/mobile/push/devices", {
+      const raw = await fetchSchemaJson("/api/mobile/push/devices", MobilePushSettingsWireSchema, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        errorFallback: `Failed to load notification settings`
+      }).catch(async (err) => {
+        if (err instanceof Error && err.message.endsWith(")") && !err.message.endsWith(".")) {
+          throw new Error(`${err.message}.`)
+        }
+        throw err
       })
-      if (!res.ok) {
-        const errPayload = (await res.json().catch(() => null)) as { error?: string } | null
-        throw new Error(
-          errPayload?.error || `Failed to load notification settings (HTTP ${res.status}).`
-        )
-      }
-      const raw = (await res.json()) as Partial<MobilePushSettingsResult>
-      return {
-        preferences: normalizeNotificationPreferences(
-          DEFAULT_NOTIFICATION_PREFERENCES,
-          raw.preferences
-        ),
-        devices: Array.isArray(raw.devices) ? [...raw.devices] : [],
-        updatedAtMs: typeof raw.updatedAtMs === "number" ? raw.updatedAtMs : Date.now()
-      }
+      return normalizeMobilePushSettingsWire(raw)
     },
     catch: toQueryError
   })

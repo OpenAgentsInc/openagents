@@ -29,11 +29,13 @@ import {
   ThreadExecutionTarget,
   ThreadTriageState
 } from "@openagentsinc/shared/teams-projects.ts"
+import { clearWorkspaceContextHint, writeSessionEnvHint, writeWorkspaceContextHint } from "../services/LocalCache.ts"
 import {
-  clearWorkspaceContextHint,
-  writeSessionEnvHint,
-  writeWorkspaceContextHint
-} from "../services/LocalCache.ts"
+  AuthorizeUrlEnvelopeSchema, ConversationCreatedEnvelopeSchema, DesktopTokenEnvelopeSchema,
+  EnvironmentSavedEnvelopeSchema, InviteTeamMemberEnvelopeSchema, MagicVerifyEnvelopeSchema,
+  MultiModelLaunchEnvelopeSchema, ProjectEnvelopeSchema, TeamEnvelopeSchema, ThreadEnvelopeSchema
+} from "../services/clientWireSchemas.ts"
+import { decodeResponseJson, decodeResponseJsonOrElse, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
 import {
@@ -738,7 +740,7 @@ export class CreateConversationCommand extends Command.Service<CreateConversatio
         if (!res.ok) {
           return CreateConversationAck.Failed({ message: `HTTP ${res.status}` })
         }
-        const data = (await res.json()) as { conversation?: { id?: string; title?: string } }
+        const data = await decodeResponseJson(res, ConversationCreatedEnvelopeSchema)
         const id = data.conversation?.id
         if (!id) {
           return CreateConversationAck.Failed({ message: "Missing conversation id" })
@@ -884,7 +886,7 @@ export class SaveEnvironmentCommand extends Command.Service<SaveEnvironmentComma
             const text = await res.text().catch(() => "")
             return SaveEnvironmentAck.Failed({ message: text.slice(0, 200) || `HTTP ${res.status}` })
           }
-          const data = (await res.json()) as { environment?: { id?: string } }
+          const data = await decodeResponseJson(res, EnvironmentSavedEnvelopeSchema)
           return SaveEnvironmentAck.Saved({ id: data.environment?.id ?? id ?? "" })
         } catch (err) {
           return SaveEnvironmentAck.Failed({
@@ -939,26 +941,11 @@ export class DisconnectGitHubCommand extends Command.Service<DisconnectGitHubCom
   static readonly layerNoop = this.toLayer(() => Effect.succeed(CommandAck.Ok()))
 }
 
-const extractErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const raw = await res.text()
-    if (!raw) return fallback
-    try {
-      const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown }
-      if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-        return parsed.error.trim()
-      }
-      if (typeof parsed.message === "string" && parsed.message.trim().length > 0) {
-        return parsed.message.trim()
-      }
-    } catch {
-      // plain text fallback
-    }
-    return raw.slice(0, 200) || fallback
-  } catch {
-    return fallback
-  }
-}
+const extractErrorMessage = (res: Response, fallback: string): Promise<string> =>
+  parseHttpErrorMessage(res, fallback, {
+    appendStatusToFallback: false,
+    allowPlainTextFallback: true
+  })
 
 export const LoginOrgChoice = Schema.Struct({
   id: Schema.String,
@@ -1042,7 +1029,7 @@ export class VerifyMagicAuthCommand extends Command.Service<VerifyMagicAuthComma
           )
           return MagicVerifyAck.Failed({ message })
         }
-        const data = (await res.json().catch(() => ({}))) as { next?: unknown }
+        const data = await decodeResponseJsonOrElse(res, MagicVerifyEnvelopeSchema, () => ({}))
         const dest =
           typeof data.next === "string" && data.next.startsWith("/") && !data.next.startsWith("//")
             ? data.next
@@ -1089,7 +1076,7 @@ export class MintDesktopTokenCommand extends Command.Service<MintDesktopTokenCom
           const text = await res.text().catch(() => "")
           return MintDesktopTokenAck.Failed({ message: text.slice(0, 200) || `HTTP ${res.status}` })
         }
-        const data = (await res.json()) as { command?: string; origin?: string; expiresAtMs?: number }
+        const data = await decodeResponseJson(res, DesktopTokenEnvelopeSchema)
         if (typeof data.command !== "string" || data.command.length === 0) {
           return MintDesktopTokenAck.Failed({ message: "Missing bridge command in server response." })
         }
@@ -1355,7 +1342,7 @@ export class CreateTeamCommand extends Command.Service<CreateTeamCommand>()(
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { team?: TeamSummary }
+        const data = await decodeResponseJson(res, TeamEnvelopeSchema)
         if (!data.team) return SaveTeamAck.Failed({ message: "Missing team in response." })
         return SaveTeamAck.Saved({ team: data.team })
       } catch (err) {
@@ -1415,7 +1402,7 @@ export class UpdateTeamCommand extends Command.Service<UpdateTeamCommand>()(
               message: await extractErrorMessage(res, `HTTP ${res.status}`)
             })
           }
-          const data = (await res.json()) as { team?: TeamSummary }
+          const data = await decodeResponseJson(res, TeamEnvelopeSchema)
           if (!data.team) return SaveTeamAck.Failed({ message: "Missing team in response." })
           return SaveTeamAck.Saved({ team: data.team })
         } catch (err) {
@@ -1457,7 +1444,7 @@ export class InviteTeamMemberCommand extends Command.Service<InviteTeamMemberCom
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { kind?: "added" | "invited" }
+        const data = await decodeResponseJson(res, InviteTeamMemberEnvelopeSchema)
         return InviteTeamMemberAck.Done({
           kind: data.kind === "added" ? "added" : "invited",
           email: email.trim().toLowerCase()
@@ -1550,7 +1537,7 @@ export class AcceptTeamInvitationCommand extends Command.Service<AcceptTeamInvit
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { team?: TeamSummary }
+        const data = await decodeResponseJson(res, TeamEnvelopeSchema)
         if (!data.team) return SaveTeamAck.Failed({ message: "Missing team in response." })
         return SaveTeamAck.Saved({ team: data.team })
       } catch (err) {
@@ -1694,7 +1681,7 @@ export class SaveProjectCommand extends Command.Service<SaveProjectCommand>()(
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { project?: ProjectRecord }
+        const data = await decodeResponseJson(res, ProjectEnvelopeSchema)
         if (!data.project) return SaveProjectAck.Failed({ message: "Missing project in response." })
         return SaveProjectAck.Saved({ project: data.project })
       } catch (err) {
@@ -1733,7 +1720,7 @@ export class ArchiveProjectCommand extends Command.Service<ArchiveProjectCommand
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { project?: ProjectRecord }
+        const data = await decodeResponseJson(res, ProjectEnvelopeSchema)
         if (!data.project) return SaveProjectAck.Failed({ message: "Missing project in response." })
         return SaveProjectAck.Saved({ project: data.project })
       } catch (err) {
@@ -1915,7 +1902,7 @@ export class SendCoordinatorMessageCommand extends Command.Service<SendCoordinat
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as CoordinatorMessageResponse
+        const data = await decodeResponseJson(res, CoordinatorMessageResponse)
         return CoordinatorMessageAck.Handled({ response: data })
       } catch (err) {
         return CoordinatorMessageAck.Failed({
@@ -1977,7 +1964,7 @@ export class LaunchCoordinatorPlanCommand extends Command.Service<LaunchCoordina
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as CoordinatorMessageResponse
+        const data = await decodeResponseJson(res, CoordinatorMessageResponse)
         return CoordinatorMessageAck.Handled({ response: data })
       } catch (err) {
         return CoordinatorMessageAck.Failed({
@@ -2169,7 +2156,7 @@ export class StartProjectMcpOAuthCommand extends Command.Service<StartProjectMcp
             message: await extractErrorMessage(res, `OAuth start failed (HTTP ${res.status})`)
           })
         }
-        const data = (await res.json().catch(() => ({}))) as { readonly authorizeUrl?: string }
+        const data = await decodeResponseJsonOrElse(res, AuthorizeUrlEnvelopeSchema, () => ({}))
         const safeAuthorizeUrl =
           typeof data.authorizeUrl === "string"
             ? parseSafeOAuthAuthorizeUrl(data.authorizeUrl)
@@ -2258,7 +2245,7 @@ export class SpawnProjectThreadCommand extends Command.Service<SpawnProjectThrea
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { thread?: ProjectThreadSummary }
+        const data = await decodeResponseJson(res, ThreadEnvelopeSchema)
         if (!data.thread) return SpawnProjectThreadAck.Failed({ message: "Missing thread in response." })
         return SpawnProjectThreadAck.Spawned({ thread: data.thread })
       } catch (err) {
@@ -2548,9 +2535,10 @@ export class UploadLibraryFileCommand extends Command.Service<UploadLibraryFileC
           })
         })
         if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { readonly error?: string }
           return CommandAck.Failed({
-            message: data.error || `Upload failed (HTTP ${res.status})`
+            message: await parseHttpErrorMessage(res, `Upload failed (HTTP ${res.status})`, {
+              appendStatusToFallback: false
+            })
           })
         }
         return CommandAck.Ok()
@@ -2686,7 +2674,7 @@ export class RunRoutineNowCommand extends Command.Service<RunRoutineNowCommand>(
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { thread?: ProjectThreadSummary }
+        const data = await decodeResponseJson(res, ThreadEnvelopeSchema)
         if (!data.thread) return SpawnProjectThreadAck.Failed({ message: "Missing thread in response." })
         return SpawnProjectThreadAck.Spawned({ thread: data.thread })
       } catch (err) {
@@ -2777,7 +2765,7 @@ export class UpdateProjectMemoryCommand extends Command.Service<UpdateProjectMem
             message: await extractErrorMessage(res, `HTTP ${res.status}`)
           })
         }
-        const data = (await res.json()) as { project?: ProjectRecord }
+        const data = await decodeResponseJson(res, ProjectEnvelopeSchema)
         if (!data.project) return SaveProjectAck.Failed({ message: "Missing project in response." })
         return SaveProjectAck.Saved({ project: data.project })
       } catch (err) {
@@ -3453,7 +3441,7 @@ export class LaunchMultiModelCommand extends Command.Service<LaunchMultiModelCom
             message: extracted || res.statusText || `HTTP ${res.status}`
           })
         }
-        const raw = (await res.json()) as { launched?: unknown }
+        const raw = await decodeResponseJson(res, MultiModelLaunchEnvelopeSchema)
         const decoded = Schema.decodeUnknownOption(Schema.Array(MultiModelLaunchedSessionSchema))(
           raw.launched ?? []
         )

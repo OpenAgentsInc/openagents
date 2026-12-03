@@ -858,14 +858,10 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  */
 export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/public/desktop-host-bridge.mjs": 14072,
-  "apps/web/src/sandbox/bridge-server.ts": 7433,
-  "apps/web/src/server/apiRoutes.ts": 7040,
   "apps/web/src/client/App.ts": 6865,
   "apps/web/src/tests/BareApp.test.ts": 5938,
-  "apps/web/src/server/SessionHub.ts": 5906,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,
-  "apps/web/confect/snapshots.impl.ts": 4118,
   "apps/web/src/server/DesktopHostHub.ts": 3845,
   "apps/web/src/client/pages/ProjectWorkspacePage.ts": 3702,
   "apps/web/src/client/commands/SessionCommands.ts": 3643,

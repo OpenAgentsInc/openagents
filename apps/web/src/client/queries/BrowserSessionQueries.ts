@@ -5,6 +5,7 @@ import {
   type BrowserSessionsListResponse
 } from "@openagentsinc/shared/browser-policy.ts"
 import { BrowserSessionsListResponseSchema } from "@openagentsinc/shared/browser-policy-schema.ts"
+import { fetchSchemaJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 
 export const BrowserSessionsTag = Query.Tag("openagents/BrowserSessions")
 
@@ -24,35 +25,18 @@ const toQueryError = (err: unknown): BrowserSessionsQueryError => ({
   message: err instanceof Error ? err.message : String(err)
 })
 
-const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { readonly error?: unknown; readonly message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) return json.message.trim()
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
 export const fetchBrowserSessionsRest = (): Effect.Effect<
   BrowserSessionsListResponse,
   BrowserSessionsQueryError
 > =>
   Effect.tryPromise({
-    try: async (): Promise<BrowserSessionsListResponse> => {
-      const res = await fetch("/api/browser-sessions", {
+    try: () =>
+      fetchSchemaJson("/api/browser-sessions", BrowserSessionsListResponseSchema, {
         method: "GET",
-        headers: { accept: "application/json" },
         credentials: "same-origin",
-        cache: "no-store"
-      })
-      if (!res.ok) {
-        throw new Error(await parseErrorMessage(res, "Failed to load browser sessions"))
-      }
-      const raw = (await res.json()) as unknown
-      return Schema.decodeUnknownSync(BrowserSessionsListResponseSchema)(raw)
-    },
+        cache: "no-store",
+        errorFallback: "Failed to load browser sessions"
+      }),
     catch: toQueryError
   })
 
@@ -113,7 +97,7 @@ export class WipeBrowserSessionCommand extends Command.Service<WipeBrowserSessio
         if (!res.ok) {
           return WipeBrowserSessionAck.Failed({
             sessionId,
-            message: await parseErrorMessage(res, "Could not wipe browser session")
+            message: await parseHttpErrorMessage(res, "Could not wipe browser session")
           })
         }
         return WipeBrowserSessionAck.Wiped({ sessionId })

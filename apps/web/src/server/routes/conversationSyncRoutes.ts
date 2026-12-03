@@ -1,0 +1,641 @@
+/**
+ * Cloud Conversation Sync, Internal Sandbox Callback/Recovery, Usage Summary, Credit Ledger, and Account SSE routes.
+ */
+import { Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { HttpRouter, HttpServerResponse } from "effect/http"
+import {
+  CC_CONV_DETAIL_SCHEMA,
+  CC_CONV_LIST_SCHEMA,
+  CloudSyncEventInput,
+  CloudSyncRequest,
+  CreateConversationRequest,
+  foldCloudEventsToSnapshot,
+  UpdateConversationMetaRequest
+} from "@openagentsinc/shared/cloud-wire.ts"
+import {
+  computeCloudTurnCostBreakdown,
+  isManagedProviderAccountId,
+  usdMicrosToCostMsat
+} from "@openagentsinc/shared/credits.ts"
+import { parseUsageLimitFromCloudEvent } from "@openagentsinc/shared/provider-adapter-core.ts"
+import {
+  isConversationRunning,
+  isNonEmptyConversation,
+  parseWorkspaceCheckpoint
+} from "@openagentsinc/shared/turn-recovery.ts"
+import { loadAllConversationEvents } from "../SessionEventStore.ts"
+import {
+  ApiRouteSharedContext,
+  ApiRouteSharedContextLive,
+  decodeJsonBody,
+  encodeSseFrame,
+  jsonError,
+  jsonResponse,
+  mapAnyError,
+  parseCursor,
+  readSessionId,
+  reapStaleConversations,
+  resolveSandboxCallbackUrl,
+  sanitizeStaleConversation,
+  sseHeaders,
+  ssePing,
+  verifySandboxBridgeToken
+} from "../http/apiRouteHelpers.ts"
+import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
+
+const ROUTE_LIST_CONVERSATIONS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/conversations",
+  authScope: "authenticated",
+  summary: "List account or team/project conversations with stale-turn reaping"
+}
+
+const ROUTE_CREATE_CONVERSATION: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/conversations",
+  authScope: "authenticated",
+  summary: "Create a new cloud-synced conversation record"
+}
+
+const ROUTE_SANDBOX_EVENTS: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/internal/sandbox/events",
+  authScope: "internal_secret",
+  summary: "Ingest sandbox turn event batches and apply managed cloud turn metering"
+}
+
+const ROUTE_SANDBOX_CHECKPOINT: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/internal/sandbox/checkpoint",
+  authScope: "internal_secret",
+  summary: "Persist a sandbox workspace git checkpoint for durable turn recovery"
+}
+
+const ROUTE_SANDBOX_RECOVER: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/internal/sandbox/recover",
+  authScope: "internal_secret",
+  summary: "Trigger active turn recovery when a sandbox bridge starts or reconnects"
+}
+
+const ROUTE_GET_CONVERSATION: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/conversations/:id",
+  authScope: "authenticated",
+  summary: "Fetch conversation metadata, event log, and folded session snapshot"
+}
+
+const ROUTE_PATCH_CONVERSATION_META: DeclaredRouteSpec = {
+  method: "PATCH",
+  path: "/api/v1/conversations/:id/meta",
+  authScope: "authenticated",
+  summary: "Update conversation title, pin/archive flags, or workspace metadata"
+}
+
+const ROUTE_LIST_CONVERSATION_EVENTS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/conversations/:id/events",
+  authScope: "authenticated",
+  summary: "List incremental conversation events after a cursor event id"
+}
+
+const ROUTE_STREAM_CONVERSATION: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/conversations/:id/stream",
+  authScope: "authenticated",
+  summary: "Stream incremental conversation events over Server-Sent Events"
+}
+
+const ROUTE_APPLY_SYNC: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/sync",
+  authScope: "authenticated",
+  summary: "Apply an idempotent client cloud-sync event batch"
+}
+
+const ROUTE_USAGE_SUMMARY: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/usage/summary",
+  authScope: "authenticated",
+  summary: "Fetch daily/monthly token & USD usage summary, credit balance, and active run count"
+}
+
+const ROUTE_CREDITS_LEDGER: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/credits/ledger",
+  authScope: "authenticated",
+  summary: "List paginated USD credit ledger entries and account balance"
+}
+
+const ROUTE_ACCOUNT_STREAM: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/account/stream",
+  authScope: "authenticated",
+  summary: "Stream account-wide conversation and state change notifications over SSE"
+}
+
+export const CONVERSATION_SYNC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  ROUTE_LIST_CONVERSATIONS,
+  ROUTE_CREATE_CONVERSATION,
+  ROUTE_SANDBOX_EVENTS,
+  ROUTE_SANDBOX_CHECKPOINT,
+  ROUTE_SANDBOX_RECOVER,
+  ROUTE_GET_CONVERSATION,
+  ROUTE_PATCH_CONVERSATION_META,
+  ROUTE_LIST_CONVERSATION_EVENTS,
+  ROUTE_STREAM_CONVERSATION,
+  ROUTE_APPLY_SYNC,
+  ROUTE_USAGE_SUMMARY,
+  ROUTE_CREDITS_LEDGER,
+  ROUTE_ACCOUNT_STREAM
+]
+
+const SandboxEventsIngestRequest = Schema.Struct({
+  accountId: Schema.String,
+  conversation: Schema.String,
+  turn: Schema.String,
+  operation: Schema.String,
+  model: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
+  providerAccountId: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  events: Schema.Array(CloudSyncEventInput)
+})
+
+const SandboxCheckpointRequest = Schema.Struct({
+  accountId: Schema.String,
+  conversation: Schema.String,
+  turn: Schema.String,
+  checkpoint: Schema.Unknown
+})
+
+const SandboxRecoverRequest = Schema.Struct({
+  reason: Schema.optional(Schema.String)
+})
+
+export const ConversationSyncRoutes = HttpRouter.addAll(
+  Effect.gen(function*() {
+    const {
+      store,
+      hub,
+      teamProjectStore,
+      creditLedger,
+      providerAccountServiceOpt,
+      authenticate
+    } = yield* ApiRouteSharedContext
+
+    return [
+      declareRoute(
+        ROUTE_LIST_CONVERSATIONS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const url = new URL(req.url, "http://localhost")
+            const archivedParam = url.searchParams.get("archived")
+            const includeArchivedParam = url.searchParams.get("includeArchived")
+            const includeArchived =
+              archivedParam === "true" ||
+              archivedParam === "1" ||
+              includeArchivedParam === "true" ||
+              includeArchivedParam === "1"
+            const nonEmptyOnly = url.searchParams.get("nonEmpty") === "true"
+            const limitRaw = Number(url.searchParams.get("limit") ?? "100")
+            const limit =
+              Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 500) : 100
+            const teamId = (url.searchParams.get("teamId") ?? "").trim() || undefined
+            const projectId = (url.searchParams.get("projectId") ?? "").trim() || undefined
+            if (teamId !== undefined && store.mode === "memory") {
+              const team = yield* teamProjectStore.getTeam(principal.accountId, teamId)
+              if (team === null) {
+                return yield* jsonResponse({
+                  schema: CC_CONV_LIST_SCHEMA,
+                  conversations: []
+                })
+              }
+            }
+            const fetchLimit = nonEmptyOnly ? Math.min(250, Math.max(limit * 2, 100)) : limit
+            const conversations = yield* store.listConversations(principal.accountId, {
+              includeArchived,
+              limit: fetchLimit,
+              teamId,
+              projectId
+            })
+            const nowMs = Date.now()
+            yield* reapStaleConversations(store, principal.accountId, conversations, nowMs)
+            const sanitized = conversations.map((c) => sanitizeStaleConversation(c, nowMs))
+            const cleanedConversations = nonEmptyOnly
+              ? sanitized.filter((c) => isNonEmptyConversation(c, { nowMs })).slice(0, limit)
+              : sanitized
+            return yield* jsonResponse({
+              schema: CC_CONV_LIST_SCHEMA,
+              conversations: cleanedConversations
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_CREATE_CONVERSATION,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const payload = yield* decodeJsonBody(CreateConversationRequest, req).pipe(
+              Effect.orElseSucceed(() => ({}) as CreateConversationRequest)
+            )
+            const conversation = yield* store.createConversation(principal.accountId, payload)
+            return yield* jsonResponse({ schema: CC_CONV_DETAIL_SCHEMA, conversation }, 201)
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_SANDBOX_EVENTS,
+        (req) =>
+          Effect.gen(function*() {
+            if (!verifySandboxBridgeToken(req)) {
+              return yield* jsonError(401, "Unauthorized sandbox callback")
+            }
+            const payload = yield* decodeJsonBody(SandboxEventsIngestRequest, req)
+            const accountId = payload.accountId.trim()
+            const conversation = payload.conversation.trim()
+            const turn = payload.turn.trim()
+            const operation = payload.operation.trim()
+            if (
+              accountId.length === 0 ||
+              conversation.length === 0 ||
+              !/^[a-zA-Z0-9._-]{1,64}$/.test(conversation) ||
+              turn.length === 0 ||
+              operation.length === 0
+            ) {
+              return yield* jsonError(400, "Invalid sandbox event ingest payload")
+            }
+            const reply = yield* store.applySync(accountId, {
+              operation,
+              conversation,
+              turn,
+              compute: "sandbox",
+              costMsat: 0,
+              model: payload.model,
+              sourceDevice: "sandbox",
+              workspace: payload.workspace,
+              title: payload.title,
+              events: [...payload.events]
+            })
+            if (
+              !reply.replayed &&
+              creditLedger.mode === "memory" &&
+              isManagedProviderAccountId(payload.providerAccountId)
+            ) {
+              const terminalEv = payload.events.find(
+                (ev) =>
+                  (ev.kind === "completed" && ev.failed !== true) ||
+                  ev.kind === "cancelled"
+              )
+              if (terminalEv) {
+                const convHistory = yield* store
+                  .listEvents(accountId, conversation, 0, 500)
+                  .pipe(Effect.orElseSucceed(() => []))
+                const turnRows = convHistory.filter((row) => row.turn === turn)
+                const usageEvents: Array<{
+                  readonly input: number
+                  readonly output: number
+                  readonly cacheRead?: number | undefined
+                  readonly reasoning?: number | undefined
+                }> = []
+                let streamedTextChars = 0
+                let completionText = ""
+                let userPromptChars = 0
+                for (const row of turnRows.length > 0 ? turnRows : payload.events) {
+                  if (row.usage) {
+                    usageEvents.push(row.usage)
+                  }
+                  const rowText = row.text ?? ""
+                  if (row.kind === "user_message" && rowText.length > userPromptChars) {
+                    userPromptChars = rowText.length
+                  } else if (row.kind === "text_delta" || row.kind === "thinking_delta") {
+                    streamedTextChars += rowText.length
+                  } else if (row.kind === "completed" && rowText.length > completionText.length) {
+                    completionText = rowText
+                  }
+                }
+                const effModel = payload.model || "google/gemini-4-neon"
+                const stopReason =
+                  terminalEv.stopReason ||
+                  (terminalEv.kind === "cancelled" ? "stopped" : "finished")
+                const breakdown = computeCloudTurnCostBreakdown({
+                  model: effModel,
+                  usageEvents,
+                  completionText,
+                  streamedTextChars,
+                  userPromptChars,
+                  isCancelled: terminalEv.kind === "cancelled"
+                })
+                if (breakdown.costMicros > 0) {
+                  const deductRes = yield* creditLedger
+                    .deduct({
+                      accountId,
+                      amountMicros: breakdown.costMicros,
+                      reason: `sandbox_turn:${turn}`,
+                      model: effModel,
+                      conversationId: conversation,
+                      turnId: turn,
+                      stopReason,
+                      inputTokens: breakdown.inputTokens,
+                      outputTokens: breakdown.outputTokens,
+                      cachedTokens: breakdown.cachedTokens,
+                      reasoningTokens: breakdown.reasoningTokens
+                    })
+                    .pipe(Effect.orElseSucceed(() => null))
+                  if (deductRes && deductRes.deductedMicros > 0 && !breakdown.hadUsageEvents) {
+                    yield* store
+                      .appendEvent(accountId, {
+                        conversation,
+                        turn,
+                        event: {
+                          kind: "usage",
+                          usage: {
+                            input: breakdown.inputTokens,
+                            output: breakdown.outputTokens,
+                            cacheRead: breakdown.cachedTokens,
+                            cacheWrite: 0,
+                            reasoning: breakdown.reasoningTokens,
+                            costUsdMicros: deductRes.deductedMicros
+                          },
+                          stopReason:
+                            terminalEv.kind === "cancelled" ? stopReason : undefined
+                        },
+                        compute: "sandbox",
+                        model: effModel,
+                        costMsat: usdMicrosToCostMsat(deductRes.deductedMicros),
+                        sourceDevice: "sandbox",
+                        workspace: payload.workspace
+                      })
+                      .pipe(Effect.ignore)
+                  }
+                }
+              }
+            }
+            if (providerAccountServiceOpt._tag === "Some") {
+              for (const ev of payload.events) {
+                if (ev.kind !== "failed") continue
+                const limit = parseUsageLimitFromCloudEvent(ev)
+                if (limit?.providerAccountId) {
+                  yield* providerAccountServiceOpt.value
+                    .markAccountStatus(accountId, limit.providerAccountId, {
+                      status: "rate_limited",
+                      statusDetail: limit.message,
+                      ...(limit.resetAtMs !== undefined ? { resetAtMs: limit.resetAtMs } : {})
+                    })
+                    .pipe(Effect.ignore)
+                }
+              }
+            }
+            return yield* jsonResponse({
+              ok: true,
+              lastEventId: reply.lastEventId,
+              replayed: reply.replayed
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_SANDBOX_CHECKPOINT,
+        (req) =>
+          Effect.gen(function*() {
+            if (!verifySandboxBridgeToken(req)) {
+              return yield* jsonError(401, "Unauthorized sandbox checkpoint")
+            }
+            const payload = yield* decodeJsonBody(SandboxCheckpointRequest, req)
+            const accountId = payload.accountId.trim()
+            const conversation = payload.conversation.trim()
+            const turn = payload.turn.trim()
+            const checkpoint = parseWorkspaceCheckpoint(payload.checkpoint)
+            if (
+              accountId.length === 0 ||
+              conversation.length === 0 ||
+              !/^[a-zA-Z0-9._-]{1,64}$/.test(conversation) ||
+              turn.length === 0 ||
+              checkpoint === undefined
+            ) {
+              return yield* jsonError(400, "Invalid sandbox checkpoint payload")
+            }
+            const saved = yield* store.saveTurnCheckpoint(accountId, turn, checkpoint)
+            return yield* jsonResponse({ ok: true, saved, repos: checkpoint.repos.length })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_SANDBOX_RECOVER,
+        (req) =>
+          Effect.gen(function*() {
+            if (!verifySandboxBridgeToken(req)) {
+              return yield* jsonError(401, "Unauthorized sandbox recovery")
+            }
+            const payload = yield* decodeJsonBody(SandboxRecoverRequest, req).pipe(
+              Effect.orElseSucceed(() => ({}) as typeof SandboxRecoverRequest.Type)
+            )
+            const callbackUrl = resolveSandboxCallbackUrl(req)
+            const summary = yield* hub.recoverActiveTurns({
+              reason: payload.reason ?? "bridge_startup",
+              callbackUrl
+            })
+            return yield* jsonResponse({
+              ok: true,
+              recovered: summary.recovered,
+              skipped: summary.skipped
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_GET_CONVERSATION,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const id = yield* readSessionId
+            const conversation = yield* store.getConversation(principal.accountId, id)
+            if (!conversation) return yield* jsonError(404, "Conversation not found")
+            const events = yield* loadAllConversationEvents(store, principal.accountId, id)
+            const snapshot = foldCloudEventsToSnapshot(id, conversation, events, {
+              nowMs: Date.now()
+            })
+            return yield* jsonResponse({
+              schema: CC_CONV_DETAIL_SCHEMA,
+              conversation,
+              events,
+              snapshot
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PATCH_CONVERSATION_META,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const id = yield* readSessionId
+            const payload = yield* decodeJsonBody(UpdateConversationMetaRequest, req)
+            const conversation = yield* store.updateConversationMeta(
+              principal.accountId,
+              id,
+              payload
+            )
+            return yield* jsonResponse({ schema: CC_CONV_DETAIL_SCHEMA, conversation })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_LIST_CONVERSATION_EVENTS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const id = yield* readSessionId
+            const after = parseCursor(req)
+            const events = yield* store.listEvents(principal.accountId, id, after, 512)
+            return yield* jsonResponse({
+              conversation: id,
+              afterEventId: after,
+              events
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_STREAM_CONVERSATION,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const id = yield* readSessionId
+            const after = parseCursor(req)
+            const events = yield* store.subscribeConversation(principal.accountId, id, after)
+            const dataFrames = events.pipe(
+              Stream.map((ev) => encodeSseFrame("chat_event", ev.eventId, ev))
+            )
+            const pings = Stream.fromSchedule(Schedule.spaced(Duration.seconds(15))).pipe(
+              Stream.map(() => ssePing)
+            )
+            return HttpServerResponse.stream(Stream.merge(dataFrames, pings), {
+              status: 200,
+              headers: sseHeaders
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_APPLY_SYNC,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const payload = yield* decodeJsonBody(CloudSyncRequest, req)
+            const reply = yield* store.applySync(principal.accountId, payload)
+            return yield* jsonResponse(reply, 200)
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_USAGE_SUMMARY,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const nowMs = Date.now()
+            const convs = yield* store
+              .listConversations(principal.accountId, {})
+              .pipe(Effect.catch(() => Effect.succeed([])))
+            yield* reapStaleConversations(store, principal.accountId, convs, nowMs)
+            let activeRuns = 0
+            for (const conv of convs) {
+              if (isConversationRunning(conv, { nowMs })) {
+                activeRuns += 1
+              }
+            }
+            const [creditSummary, usageAgg] = yield* Effect.all([
+              creditLedger.getAccountSummary(principal.accountId, nowMs),
+              creditLedger.getUsageSummary(principal.accountId, nowMs)
+            ])
+            return yield* jsonResponse(
+              {
+                updatedAtMs: nowMs,
+                source: "cloud",
+                todayTokens: usageAgg.todayTokens,
+                todayInputTokens: usageAgg.todayInputTokens,
+                todayOutputTokens: usageAgg.todayOutputTokens,
+                todayCachedTokens: usageAgg.todayCachedTokens,
+                todayUsdMicros: usageAgg.todayUsdMicros,
+                monthUsdMicros: usageAgg.monthUsdMicros,
+                usdCreditsMicros: creditSummary.balanceUsdMicros,
+                creditsExpiresAtMs: creditSummary.nearestExpiryMs,
+                starterClaimed: creditSummary.starterClaimed,
+                starterCapReached: creditSummary.starterCapReached,
+                activeRuns,
+                activeSessionContextPct: 0,
+                providers: []
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_CREDITS_LEDGER,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const nowMs = Date.now()
+            const url = new URL(req.url, "http://localhost")
+            const rawLimit = url.searchParams.get("limit")
+            const rawBefore = url.searchParams.get("beforeMs") ?? url.searchParams.get("before_ms")
+            const parsedLimit =
+              rawLimit !== null && rawLimit.trim().length > 0 ? Number(rawLimit) : undefined
+            const parsedBefore =
+              rawBefore !== null && rawBefore.trim().length > 0 ? Number(rawBefore) : undefined
+            const limit =
+              parsedLimit !== undefined && Number.isFinite(parsedLimit) && parsedLimit > 0
+                ? Math.min(200, Math.max(1, Math.trunc(parsedLimit)))
+                : undefined
+            const beforeMs =
+              parsedBefore !== undefined && Number.isFinite(parsedBefore) && parsedBefore > 0
+                ? Math.trunc(parsedBefore)
+                : undefined
+            const [creditSummary, page] = yield* Effect.all([
+              creditLedger.getAccountSummary(principal.accountId, nowMs),
+              creditLedger.listLedgerEntries(principal.accountId, {
+                ...(limit !== undefined ? { limit } : {}),
+                ...(beforeMs !== undefined ? { beforeMs } : {})
+              })
+            ])
+            return yield* jsonResponse(
+              {
+                accountId: principal.accountId,
+                balanceUsdMicros: creditSummary.balanceUsdMicros,
+                nearestExpiryMs: creditSummary.nearestExpiryMs,
+                entries: page.entries,
+                hasMore: page.hasMore,
+                nextBeforeMs: page.nextBeforeMs
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_ACCOUNT_STREAM,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const after = parseCursor(req)
+            const feed = yield* store.subscribeAccount(principal.accountId, after)
+            const dataFrames = feed.pipe(
+              Stream.map((ev) => encodeSseFrame("account_event", ev.id, ev))
+            )
+            const pings = Stream.fromSchedule(Schedule.spaced(Duration.seconds(15))).pipe(
+              Stream.map(() => ssePing)
+            )
+            return HttpServerResponse.stream(Stream.merge(dataFrames, pings), {
+              status: 200,
+              headers: sseHeaders
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      )
+    ]
+  })
+).pipe(Layer.provide(ApiRouteSharedContextLive))

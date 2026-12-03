@@ -1500,34 +1500,24 @@ const recordDispatchOutcomeInternal = FunctionImpl.make(
           .first()
           .pipe(Effect.orDie);
         if (Option.isNone(devOpt)) continue;
-        const patch: Record<string, unknown> = { updatedMs: dispatchedMs };
-        if (upd.lastAggregateJson !== undefined) {
-          patch["lastAggregateJson"] =
-            upd.lastAggregateJson === null ? undefined : upd.lastAggregateJson;
-        }
-        if (upd.lastLiveActivityDeliveryMs !== undefined) {
-          patch["lastLiveActivityDeliveryMs"] = upd.lastLiveActivityDeliveryMs;
-        }
-        if (upd.liveActivityEndedAtMs !== undefined) {
-          patch["liveActivityEndedAtMs"] = upd.liveActivityEndedAtMs;
-        }
-        if (upd.invalidatePushToken) {
-          patch["pushToken"] = undefined;
-          patch["tokenInvalidatedAtMs"] = dispatchedMs;
-        }
-        if (upd.invalidateLiveActivityToken) {
-          patch["liveActivityUpdateToken"] = undefined;
-          patch["liveActivityArmedAtMs"] = undefined;
-          patch["liveActivityEndedAtMs"] = dispatchedMs;
-        }
-        if (upd.invalidatePushToStartToken) {
-          patch["liveActivityPushToStartToken"] = undefined;
-          patch["tokenInvalidatedAtMs"] = dispatchedMs;
-        }
-        yield* writer
-          .table("mobilePushDevices")
-          .patch(devOpt.value._id, patch as any)
-          .pipe(Effect.orDie);
+        const endedAt = upd.invalidateLiveActivityToken ? dispatchedMs : upd.liveActivityEndedAtMs;
+        const invAt = upd.invalidatePushToken || upd.invalidatePushToStartToken ? dispatchedMs : undefined;
+        yield* writer.table("mobilePushDevices").patch(devOpt.value._id, {
+          updatedMs: dispatchedMs,
+          ...(upd.lastAggregateJson !== undefined
+            ? { lastAggregateJson: upd.lastAggregateJson === null ? undefined : upd.lastAggregateJson }
+            : {}),
+          ...(upd.lastLiveActivityDeliveryMs !== undefined
+            ? { lastLiveActivityDeliveryMs: upd.lastLiveActivityDeliveryMs }
+            : {}),
+          ...(endedAt !== undefined ? { liveActivityEndedAtMs: endedAt } : {}),
+          ...(upd.invalidatePushToken ? { pushToken: undefined } : {}),
+          ...(upd.invalidateLiveActivityToken
+            ? { liveActivityUpdateToken: undefined, liveActivityArmedAtMs: undefined }
+            : {}),
+          ...(upd.invalidatePushToStartToken ? { liveActivityPushToStartToken: undefined } : {}),
+          ...(invAt !== undefined ? { tokenInvalidatedAtMs: invAt } : {}),
+        }).pipe(Effect.orDie);
       }
 
       return null;

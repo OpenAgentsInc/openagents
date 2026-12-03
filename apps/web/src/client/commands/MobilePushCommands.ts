@@ -3,10 +3,14 @@ import { Effect, Layer, Schema } from "effect"
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   MobilePushSettingsResult,
-  normalizeNotificationPreferences,
   NotificationPreferencesPatch
 } from "@openagentsinc/shared/mobile-notifications.ts"
 import { MobilePushSettingsTag } from "../queries/MobilePushQueries.ts"
+import {
+  MobilePushSettingsWireSchema,
+  normalizeMobilePushSettingsWire
+} from "../services/clientWireSchemas.ts"
+import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 import {
   getInitialMobileMeta,
   isMobileHost,
@@ -25,19 +29,6 @@ export const MobilePushDeviceRemoveAck = UiSchema.TaggedEnum({
   Failed: { message: Schema.String }
 })
 export type MobilePushDeviceRemoveAck = typeof MobilePushDeviceRemoveAck.Type
-
-const extractError = async (res: Response, fallback: string): Promise<string> => {
-  try {
-    const json = (await res.json()) as { error?: unknown; message?: unknown }
-    if (typeof json.error === "string" && json.error.trim().length > 0) return json.error.trim()
-    if (typeof json.message === "string" && json.message.trim().length > 0) {
-      return json.message.trim()
-    }
-  } catch {
-    // ignore
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
 
 export class UpdateNotificationPreferencesCommand extends Command.Service<UpdateNotificationPreferencesCommand>()(
   "openagents/UpdateNotificationPreferences",
@@ -71,19 +62,12 @@ export class UpdateNotificationPreferencesCommand extends Command.Service<Update
         })
         if (!res.ok) {
           return MobilePushMutationAck.Failed({
-            message: await extractError(res, "Could not save notification preferences")
+            message: await parseHttpErrorMessage(res, "Could not save notification preferences")
           })
         }
-        const data = (await res.json()) as Partial<MobilePushSettingsResult>
+        const data = await decodeResponseJson(res, MobilePushSettingsWireSchema)
         return MobilePushMutationAck.Saved({
-          settings: {
-            preferences: normalizeNotificationPreferences(
-              DEFAULT_NOTIFICATION_PREFERENCES,
-              data.preferences
-            ),
-            devices: Array.isArray(data.devices) ? [...data.devices] : [],
-            updatedAtMs: typeof data.updatedAtMs === "number" ? data.updatedAtMs : Date.now()
-          }
+          settings: normalizeMobilePushSettingsWire(data)
         })
       } catch (err) {
         return MobilePushMutationAck.Failed({
@@ -136,7 +120,7 @@ export class UnregisterPushDeviceCommand extends Command.Service<UnregisterPushD
         )
         if (!res.ok) {
           return MobilePushDeviceRemoveAck.Failed({
-            message: await extractError(res, "Could not remove device")
+            message: await parseHttpErrorMessage(res, "Could not remove device")
           })
         }
         return MobilePushDeviceRemoveAck.Removed({ deviceId })
@@ -207,16 +191,9 @@ export class SyncMobilePushDeviceCommand extends Command.Service<SyncMobilePushD
         credentials: "same-origin"
       }).catch(() => null)
       if (res && res.ok) {
-        const data = (await res.json()) as Partial<MobilePushSettingsResult>
+        const data = await decodeResponseJson(res, MobilePushSettingsWireSchema)
         return MobilePushMutationAck.Saved({
-          settings: {
-            preferences: normalizeNotificationPreferences(
-              DEFAULT_NOTIFICATION_PREFERENCES,
-              data.preferences
-            ),
-            devices: Array.isArray(data.devices) ? [...data.devices] : [registered],
-            updatedAtMs: typeof data.updatedAtMs === "number" ? data.updatedAtMs : Date.now()
-          }
+          settings: normalizeMobilePushSettingsWire(data, [registered])
         })
       }
       return MobilePushMutationAck.Saved({

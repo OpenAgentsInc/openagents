@@ -108,6 +108,17 @@ COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
 COPY src/sandbox/handoff.ts ./src/sandbox/handoff.ts
 COPY src/sandbox/providers.ts ./src/sandbox/providers.ts
 COPY src/sandbox/provider-drivers.ts ./src/sandbox/provider-drivers.ts
+COPY src/sandbox/bridge-types.ts ./src/sandbox/bridge-types.ts
+COPY src/sandbox/bridge-state.ts ./src/sandbox/bridge-state.ts
+COPY src/sandbox/bridge-checkpoints.ts ./src/sandbox/bridge-checkpoints.ts
+COPY src/sandbox/bridge-git-hydration.ts ./src/sandbox/bridge-git-hydration.ts
+COPY src/sandbox/bridge-persistence.ts ./src/sandbox/bridge-persistence.ts
+COPY src/sandbox/bridge-worker-proc.ts ./src/sandbox/bridge-worker-proc.ts
+COPY src/sandbox/bridge-local-gateway.ts ./src/sandbox/bridge-local-gateway.ts
+COPY src/sandbox/bridge-local-proxies.ts ./src/sandbox/bridge-local-proxies.ts
+COPY src/sandbox/bridge-turn-runner.ts ./src/sandbox/bridge-turn-runner.ts
+COPY src/sandbox/bridge-session-routes.ts ./src/sandbox/bridge-session-routes.ts
+COPY src/sandbox/bridge-turn-recovery.ts ./src/sandbox/bridge-turn-recovery.ts
 COPY src/sandbox/bridge-server.ts ./src/sandbox/bridge-server.ts
 COPY packages/shared/ ./packages/shared/
 RUN mkdir -p ./node_modules/@openagentsinc \
