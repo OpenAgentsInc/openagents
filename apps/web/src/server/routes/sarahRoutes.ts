@@ -1,8 +1,12 @@
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { GEMINI_LIVE_DEFAULT_VOICE, VOICE_PRESETS } from "@openagentsinc/voice/contracts"
+import { Auth, AuthError } from "../Auth.ts"
+import { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import { SarahHostedBroker } from "../hosted/HostedSeams.ts"
 import { SARAH_PROSPECT_COOKIE_NAME, SarahFunnelService } from "../SarahFunnelService.ts"
+import { listGitHubReposForToken } from "../SarahRepoAndArchive.ts"
+import { WorkOSService } from "../WorkOSContract.ts"
 import {
   declareRoute,
   SARAH_PUBLIC_ROUTE_AUTH_SPECS,
@@ -62,6 +66,14 @@ function resolveClientIp(req: HttpServerRequest.HttpServerRequest): string {
   return "127.0.0.1"
 }
 
+function resolveVercelOidcToken(req: HttpServerRequest.HttpServerRequest): string | null {
+  const headerVal = req.headers["x-vercel-oidc-token"]
+  if (typeof headerVal === "string" && headerVal.trim().length > 0) {
+    return headerVal.trim()
+  }
+  return null
+}
+
 function isAllowedSameOrigin(req: HttpServerRequest.HttpServerRequest): boolean {
   const secFetchSite = req.headers["sec-fetch-site"]
   if (
@@ -74,7 +86,6 @@ function isAllowedSameOrigin(req: HttpServerRequest.HttpServerRequest): boolean 
   }
   const originHeader = req.headers["origin"]
   if (typeof originHeader !== "string" || originHeader.trim().length === 0) {
-    // Same-origin fetch from SSR/tests without explicit cross-origin header
     return true
   }
   try {
@@ -119,6 +130,67 @@ export const SarahRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const funnel = yield* SarahFunnelService
     const broker = yield* SarahHostedBroker
+    const authOpt = yield* Effect.serviceOption(Auth)
+    const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
+    const workosOpt = yield* Effect.serviceOption(WorkOSService)
+
+    const requireSignedInAccount = (req: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function*() {
+        if (authOpt._tag === "None") {
+          return yield* Effect.fail(
+            new AuthError("Sign in or create an OpenAgents account first to attach a repository.", 401)
+          )
+        }
+        const auth = authOpt.value
+        const principal = yield* auth.resolveHeaders(req.headers, req.method)
+        // Require a real signed-in session (cookie/bearer/oauth), never anonymous dev_local, unless explicitly overridden in local dev
+        if (principal.authMethod === "dev_local") {
+          return yield* Effect.fail(
+            new AuthError("Create or sign into an OpenAgents account to attach a repository and sync to your workspace.", 401)
+          )
+        }
+        return principal
+      })
+
+    const resolveGitHubCredentialsForPrincipal = (principal: {
+      readonly accountId: string
+      readonly label: string
+      readonly email?: string | undefined
+      readonly workosUserId?: string | undefined
+      readonly organizationId?: string | undefined
+    }) =>
+      Effect.gen(function*() {
+        if (workosOpt._tag === "Some" && workosOpt.value.enabled && principal.workosUserId) {
+          const creds = yield* workosOpt.value
+            .getGitHubCredentials({
+              userId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              fallbackName: principal.label,
+              fallbackEmail: principal.email
+            })
+            .pipe(Effect.orElseSucceed(() => null))
+          if (creds) {
+            return {
+              connected: true,
+              login: creds.login || null,
+              accessToken: Redacted.value(creds.token)
+            }
+          }
+        }
+        if (ghStoreOpt._tag === "Some") {
+          const stored = yield* ghStoreOpt.value
+            .get(principal.accountId)
+            .pipe(Effect.orElseSucceed(() => null))
+          if (stored) {
+            return {
+              connected: true,
+              login: stored.login || null,
+              accessToken: Redacted.value(stored.token)
+            }
+          }
+        }
+        return { connected: false, login: null as string | null, accessToken: null as string | null }
+      })
 
     return [
       declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.initSession, (req) =>
@@ -167,7 +239,8 @@ export const SarahRoutes = HttpRouter.addAll(
             prospectRef: resolved.session.prospectRef,
             clientIp: resolveClientIp(req),
             origin: typeof req.headers["origin"] === "string" ? req.headers["origin"] : null,
-            voiceName: requestedVoice
+            voiceName: requestedVoice,
+            oidcToken: resolveVercelOidcToken(req)
           })
 
           if (!minted.ok) {
@@ -186,7 +259,10 @@ export const SarahRoutes = HttpRouter.addAll(
           return yield* jsonResponse(
             {
               ok: true,
+              ...(minted.transport ? { transport: minted.transport } : {}),
               authToken: minted.authToken,
+              ...(minted.wsUrl ? { wsUrl: minted.wsUrl } : {}),
+              ...(minted.wsProtocols ? { wsProtocols: minted.wsProtocols } : {}),
               expiresAt: minted.expiresAt,
               model: minted.model,
               voiceName: minted.voiceName,
@@ -273,7 +349,8 @@ export const SarahRoutes = HttpRouter.addAll(
           })
           const turn = yield* funnel.handleTextTurn({
             session: resolved.session,
-            message
+            message,
+            oidcToken: resolveVercelOidcToken(req)
           })
           return yield* jsonResponse(
             {
@@ -285,6 +362,97 @@ export const SarahRoutes = HttpRouter.addAll(
             200,
             resolved.setCookieHeader
           )
+        })
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.recordVoiceTurn, (req) =>
+        Effect.gen(function*() {
+          if (!isAllowedSameOrigin(req)) {
+            return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+          }
+          const body = yield* readJsonRecord(req)
+          const cookieToken = readCookieValue(req.headers, SARAH_PROSPECT_COOKIE_NAME)
+          const bodyToken =
+            typeof body["sessionToken"] === "string" ? body["sessionToken"].trim() : null
+          const resolved = funnel.getOrCreateSession({
+            cookieToken,
+            routeSessionToken: bodyToken
+          })
+          const out = yield* funnel.recordCompletedVoiceTurn({
+            session: resolved.session,
+            userText: typeof body["userText"] === "string" ? body["userText"] : "",
+            assistantText: typeof body["assistantText"] === "string" ? body["assistantText"] : "",
+            userAudioWavBase64:
+              typeof body["userAudioWavBase64"] === "string" ? body["userAudioWavBase64"] : null,
+            userAudioSampleRateHz:
+              typeof body["userAudioSampleRateHz"] === "number"
+                ? body["userAudioSampleRateHz"]
+                : 16_000,
+            userAudioDurationMs:
+              typeof body["userAudioDurationMs"] === "number" ? body["userAudioDurationMs"] : 0,
+            assistantAudioWavBase64:
+              typeof body["assistantAudioWavBase64"] === "string"
+                ? body["assistantAudioWavBase64"]
+                : null,
+            assistantAudioSampleRateHz:
+              typeof body["assistantAudioSampleRateHz"] === "number"
+                ? body["assistantAudioSampleRateHz"]
+                : 24_000,
+            assistantAudioDurationMs:
+              typeof body["assistantAudioDurationMs"] === "number"
+                ? body["assistantAudioDurationMs"]
+                : 0
+          })
+          return yield* jsonResponse(
+            { ok: true, savedAudio: out.savedAudio, snapshot: out.snapshot },
+            200,
+            resolved.setCookieHeader
+          )
+        })
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.listRecordings, () =>
+        Effect.gen(function*() {
+          const params = yield* HttpRouter.params
+          const rawToken = (params["sessionToken"] ?? "").trim()
+          const session = funnel.resolveSessionByToken(rawToken)
+          if (!session) {
+            return yield* jsonResponse(
+              { ok: false, error: "Invalid or expired Sarah session token." },
+              404
+            )
+          }
+          return yield* jsonResponse({
+            ok: true,
+            textTurnCount: session.transcripts.length,
+            audioRecordingCount: session.audioRecordings.length,
+            transcripts: session.transcripts,
+            audioRecordings: session.audioRecordings
+          })
+        })
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.downloadAudio, () =>
+        Effect.gen(function*() {
+          const params = yield* HttpRouter.params
+          const rawToken = (params["sessionToken"] ?? "").trim()
+          const audioId = (params["audioId"] ?? "").trim()
+          const session = funnel.resolveSessionByToken(rawToken)
+          if (!session || !audioId) {
+            return yield* jsonResponse({ ok: false, error: "Audio recording not found." }, 404)
+          }
+          const wavBytes = yield* funnel.readAudioTurnWav({ session, audioId })
+          if (!wavBytes) {
+            return yield* jsonResponse({ ok: false, error: "Audio WAV blob not found." }, 404)
+          }
+          return HttpServerResponse.uint8Array(wavBytes, {
+            status: 200,
+            contentType: "audio/wav",
+            headers: {
+              ...NO_STORE_HEADERS,
+              "content-disposition": `inline; filename="${audioId}.wav"`
+            }
+          })
         })
       ),
 
@@ -309,6 +477,132 @@ export const SarahRoutes = HttpRouter.addAll(
             }
           })
         })
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.listGitHubRepos, (req) =>
+        requireSignedInAccount(req).pipe(
+          Effect.flatMap((principal) =>
+            Effect.gen(function*() {
+              const gh = yield* resolveGitHubCredentialsForPrincipal(principal)
+              const repos = gh.accessToken
+                ? yield* Effect.promise(() =>
+                    listGitHubReposForToken({ accessToken: gh.accessToken! })
+                  )
+                : []
+              return yield* jsonResponse({
+                ok: true,
+                accountId: principal.accountId,
+                githubConnected: gh.connected,
+                githubLogin: gh.login,
+                repos
+              })
+            })
+          ),
+          Effect.catchTag("AuthError", (err) =>
+            jsonResponse({ ok: false, error: err.message }, err.status)
+          )
+        )
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.analyzeRepo, (req) =>
+        requireSignedInAccount(req).pipe(
+          Effect.flatMap((principal) =>
+            Effect.gen(function*() {
+              if (!isAllowedSameOrigin(req)) {
+                return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+              }
+              const body = yield* readJsonRecord(req)
+              const repoSlug = typeof body["repoSlug"] === "string" ? body["repoSlug"].trim() : ""
+              const branch = typeof body["branch"] === "string" ? body["branch"].trim() : null
+              const focusNotes =
+                typeof body["focusNotes"] === "string" ? body["focusNotes"].trim() : null
+              const cookieToken = readCookieValue(req.headers, SARAH_PROSPECT_COOKIE_NAME)
+              const bodyToken =
+                typeof body["sessionToken"] === "string" ? body["sessionToken"].trim() : null
+              const resolved = funnel.getOrCreateSession({
+                cookieToken,
+                routeSessionToken: bodyToken
+              })
+              const gh = yield* resolveGitHubCredentialsForPrincipal(principal)
+              const analyzed = yield* funnel.analyzeAndSyncRepository({
+                session: resolved.session,
+                accountId: principal.accountId,
+                repoSlug,
+                branch,
+                focusNotes,
+                githubAccessToken: gh.accessToken
+              })
+              if (!analyzed.ok) {
+                return yield* jsonResponse(
+                  { ok: false, error: analyzed.error, snapshot: resolved.snapshot },
+                  analyzed.status,
+                  resolved.setCookieHeader
+                )
+              }
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  conversationId: analyzed.conversationId,
+                  chatPath: `/chat/${analyzed.conversationId}`,
+                  receipt: analyzed.receipt,
+                  workspaceMessages: analyzed.workspaceMessages,
+                  snapshot: analyzed.snapshot
+                },
+                200,
+                resolved.setCookieHeader
+              )
+            })
+          ),
+          Effect.catchTag("AuthError", (err) =>
+            jsonResponse({ ok: false, error: err.message }, err.status)
+          )
+        )
+      ),
+
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.repoWorkspaceChat, (req) =>
+        requireSignedInAccount(req).pipe(
+          Effect.flatMap((principal) =>
+            Effect.gen(function*() {
+              if (!isAllowedSameOrigin(req)) {
+                return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+              }
+              const body = yield* readJsonRecord(req)
+              const message = typeof body["message"] === "string" ? body["message"].trim() : ""
+              if (!message) {
+                return yield* jsonResponse({ ok: false, error: "Message is required." }, 400)
+              }
+              const cookieToken = readCookieValue(req.headers, SARAH_PROSPECT_COOKIE_NAME)
+              const bodyToken =
+                typeof body["sessionToken"] === "string" ? body["sessionToken"].trim() : null
+              const resolved = funnel.getOrCreateSession({
+                cookieToken,
+                routeSessionToken: bodyToken
+              })
+              const chatOut = yield* funnel.sendSyncedWorkspaceChat({
+                session: resolved.session,
+                accountId: principal.accountId,
+                message,
+                oidcToken: resolveVercelOidcToken(req)
+              })
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  conversationId: chatOut.conversationId,
+                  chatPath: `/chat/${chatOut.conversationId}`,
+                  reply: chatOut.reply,
+                  mode: chatOut.mode,
+                  workspaceMessages: chatOut.workspaceMessages,
+                  snapshot: chatOut.snapshot
+                },
+                200,
+                resolved.setCookieHeader
+              )
+            })
+          ),
+          Effect.catchTag("AuthError", (err) =>
+            jsonResponse({ ok: false, error: err.message }, err.status)
+          )
+        )
       )
     ]
   })

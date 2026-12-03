@@ -604,6 +604,7 @@ export const foldCloudEventsToSnapshot = (
       readonly desktopHostId?: string | undefined
       readonly branchName?: string | undefined
       readonly updatedAtMs?: number | undefined
+      readonly isShared?: boolean | undefined
     })
     | null,
   events: ReadonlyArray<CloudChatEvent>,

@@ -709,7 +709,8 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
       "send_exposure_brief",
       "create_payment_link",
       "escalate_to_founder",
-      "log_moment"
+      "log_moment",
+      "open_repo_audit_flow"
     ])
 
     const setup = buildSetupMessage(SARAH_QUANTUM_VOICE_CONFIG)
@@ -725,7 +726,130 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     })
     expect(customInstruction).toContain("AI advisor for OpenAgents")
     expect(customInstruction).toContain("X25519MLKEM768")
-    expect(customInstruction).toContain("Leda")
+    expect(customInstruction).toContain("Sarah (Bright)")
     expect(customInstruction).toContain("Overall tier: HIGH_HNDL")
+  })
+
+  it("omits Sulafat from user-facing preset labels, encodes 44-byte RIFF WAV audio, and drives Vercel AI Gateway Realtime over ai-gateway-realtime.v1", async () => {
+    const { formatVoiceDisplayName } = await import("./src/contracts.ts")
+    const { encodePcm16Base64, encodePcm16ChunksToWavBytes } = await import("./src/audio.ts")
+    const { mintVercelAiGatewayRealtimeSecret } = await import("./src/tokens.ts")
+
+    for (const preset of VOICE_PRESETS) {
+      expect(preset.name.toLowerCase()).not.toContain("sulafat")
+    }
+    expect(formatVoiceDisplayName("Sulafat")).toBe("Sarah")
+    expect(formatVoiceDisplayName("Leda")).toBe("Sarah (Bright)")
+
+    const sampleChunk = encodePcm16Base64(new Int16Array([1000, -1000, 2000, -2000]))
+    const wav = encodePcm16ChunksToWavBytes([sampleChunk], 24_000)
+    expect(wav.wavBytes.byteLength).toBe(44 + 8)
+    expect(new TextDecoder().decode(wav.wavBytes.subarray(0, 4))).toBe("RIFF")
+    expect(new TextDecoder().decode(wav.wavBytes.subarray(8, 12))).toBe("WAVE")
+
+    const secret = await mintVercelAiGatewayRealtimeSecret({
+      apiKey: "vck_test_gateway_key",
+      model: "google/gemini-3.8-live",
+      fetchImpl: (async (_input, init) => {
+        const headers = new Headers(init?.headers)
+        expect(headers.get("Authorization")).toBe("Bearer vck_test_gateway_key")
+        return new Response(
+          JSON.stringify({ token: "vcst_ephemeral_test_123", expiresAt: 1_800_000_000 }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }) as typeof fetch
+    })
+    expect(secret.token).toBe("vcst_ephemeral_test_123")
+    expect(secret.wsUrl).toBe(
+      "wss://ai-gateway.vercel.sh/v4/ai/realtime-model?ai-model-id=google%2Fgemini-3.8-live"
+    )
+    expect(secret.wsProtocols).toEqual([
+      "ai-gateway-realtime.v1",
+      "ai-gateway-auth.vcst_ephemeral_test_123"
+    ])
+
+    let seenUrl = ""
+    let seenProtocols: ReadonlyArray<string> | undefined
+    const completedTurns: Array<{
+      readonly userText: string
+      readonly assistantText: string
+      readonly assistantAudioWavBase64?: string | null | undefined
+    }> = []
+    let socketRef: MockWebSocket | null = null
+
+    const session = new GeminiLiveVoiceSession({
+      enableMic: false,
+      createWebSocket: (url, protocols) => {
+        seenUrl = url
+        seenProtocols = protocols
+        const ws = new MockWebSocket()
+        socketRef = ws
+        queueMicrotask(() => {
+          ws.open()
+          queueMicrotask(() => {
+            ws.receive({ type: "session-created", sessionId: "sess_gw_1" })
+          })
+        })
+        return ws
+      },
+      onToolCall: async (call) => ({
+        result: { ok: true, probed: call.args["domain"] },
+        summary: "Probed PQ TLS"
+      }),
+      onTurnCompleted: (t) => completedTurns.push(t)
+    })
+
+    await session.connect({
+      transport: "ai_gateway",
+      authToken: secret.token,
+      wsUrl: secret.wsUrl,
+      wsProtocols: secret.wsProtocols,
+      model: secret.model
+    })
+
+    expect(seenUrl).toBe(secret.wsUrl)
+    expect(seenProtocols).toEqual(secret.wsProtocols)
+    expect(socketRef).not.toBeNull()
+    expect(socketRef!.sent[0]?.["type"]).toBe("session-update")
+
+    session.sendText("Check openagents.com")
+    socketRef!.receive({
+      type: "function-call-arguments-done",
+      responseId: "resp_1",
+      itemId: "item_1",
+      callId: "call_gw_1",
+      name: "probe_domain_pq_tls",
+      arguments: JSON.stringify({ domain: "openagents.com" })
+    })
+    socketRef!.receive({ type: "response-done", responseId: "resp_1", status: "completed" })
+
+    await new Promise((r) => setTimeout(r, 20))
+    expect(
+      socketRef!.sent.some(
+        (p: Record<string, unknown>) =>
+          p["type"] === "conversation-item-create" &&
+          (p["item"] as Record<string, unknown>)?.["type"] === "function-call-output"
+      )
+    ).toBe(true)
+
+    socketRef!.receive({
+      type: "audio-delta",
+      responseId: "resp_2",
+      itemId: "item_2",
+      delta: sampleChunk
+    })
+    socketRef!.receive({
+      type: "audio-transcript-delta",
+      responseId: "resp_2",
+      itemId: "item_2",
+      delta: "openagents.com negotiates X25519MLKEM768!"
+    })
+    socketRef!.receive({ type: "response-done", responseId: "resp_2", status: "completed" })
+
+    expect(completedTurns).toHaveLength(1)
+    expect(completedTurns[0]?.userText).toBe("Check openagents.com")
+    expect(completedTurns[0]?.assistantText).toBe("openagents.com negotiates X25519MLKEM768!")
+    expect(Boolean(completedTurns[0]?.assistantAudioWavBase64)).toBe(true)
+    await session.disconnect()
   })
 })

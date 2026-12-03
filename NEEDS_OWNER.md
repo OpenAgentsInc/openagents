@@ -2,6 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Top up Vercel AI Gateway credits on `open-agents` team for live `/sarah` voice & text (`openagents.com/sarah`, 2026-12-03)
+
+- [ ] `openagents.com/sarah` is wired end-to-end to **Vercel AI Gateway** (`AI_GATEWAY_API_KEY` provisioned on Vercel Production & Preview via `openagents-sarah`, routing realtime voice via `POST /v1/realtime/client-secrets` + `wss://ai-gateway.vercel.sh/v4/ai/realtime-model?ai-model-id=google%2Fgemini-3.8-live` and text turns via `POST /v1/chat/completions` on `google/gemini-4-neon-fast`). Live `GET https://ai-gateway.vercel.sh/v1/credits` reports `balance: "-0.001022641"` (`$92.46` used), causing Vercel AI Gateway to return HTTP `402` (`"AI Gateway requires a positive credit balance for all requests (including BYOK requests)"`) until topped up at `https://vercel.com/open-agents/~/ai-gateway?modal=top-up` (and optionally add a Google AI Studio BYOK key under AI Gateway → Bring Your Own Key if zero-markup BYOK routing is desired for `google/gemini-3.8-live`, since Realtime Live uses the Gemini Developer API rather than Vertex AI).
+
 ## Redeploy self-hosted `relay` and `room` GCP VM TLS listeners for `X25519MLKEM768` (`OpenAgentsInc/pqc#1`, 2026-12-03)
 
 - [ ] All 15 edge/web/auth/Convex/voice/docs/coax domains already negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`). On the two self-hosted GCP VM services still negotiating classical `X25519`:

@@ -1,10 +1,13 @@
 import {
   BrowserAudioInput,
   BrowserAudioOutput,
+  encodePcm16ChunksToWavBase64,
   type AudioInputAdapter,
   type AudioOutputAdapter
 } from "./audio.ts"
 import {
+  AI_GATEWAY_DEFAULT_REALTIME_MODEL,
+  formatVoiceDisplayName,
   INITIAL_VOICE_SESSION_SNAPSHOT,
   SARAH_VOICE_CONFIG,
   VoiceError,
@@ -14,8 +17,17 @@ import {
   type VoiceSessionSnapshot,
   type VoiceToolCall,
   type VoiceToolResult,
-  type VoiceTranscriptEntry
+  type VoiceTranscriptEntry,
+  type VoiceTransportKind
 } from "./contracts.ts"
+import {
+  buildAiGatewayAudioAppendMessage,
+  buildAiGatewayFunctionOutputMessages,
+  buildAiGatewayResponseCancelMessage,
+  buildAiGatewaySessionUpdateMessage,
+  buildAiGatewayTextItemMessages,
+  parseAiGatewayServerMessage
+} from "./aiGatewayProtocol.ts"
 import {
   buildAudioInputMessage,
   buildAudioStreamEndMessage,
@@ -24,8 +36,14 @@ import {
   buildSetupMessage,
   buildTextInputMessage,
   buildToolResponseMessage,
+  GEMINI_LIVE_INPUT_SAMPLE_RATE,
+  GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   parseServerMessage
 } from "./protocol.ts"
+import {
+  buildVercelAiGatewayRealtimeProtocols,
+  buildVercelAiGatewayRealtimeUrl
+} from "./tokens.ts"
 
 export const DEFAULT_VOICE_CONNECT_TIMEOUT_MS = 15_000
 
@@ -37,12 +55,21 @@ export interface VoiceWebSocketLike {
   removeEventListener?: ((type: string, listener: (event: unknown) => void) => void) | undefined
 }
 
-export type VoiceWebSocketFactory = (url: string) => VoiceWebSocketLike
+export type VoiceWebSocketFactory = (
+  url: string,
+  protocols?: ReadonlyArray<string>
+) => VoiceWebSocketLike
 
 export interface CompletedVoiceTurn {
   readonly userText: string
   readonly assistantText: string
   readonly actions: ReadonlyArray<VoiceActionRecord>
+  readonly userAudioWavBase64?: string | null | undefined
+  readonly userAudioSampleRateHz?: number | undefined
+  readonly userAudioDurationMs?: number | undefined
+  readonly assistantAudioWavBase64?: string | null | undefined
+  readonly assistantAudioSampleRateHz?: number | undefined
+  readonly assistantAudioDurationMs?: number | undefined
 }
 
 export interface VoiceConnectOptions {
@@ -120,8 +147,11 @@ export class GeminiLiveVoiceSession {
   private activeAssistantEntryId: string | null = null
   private turnUserText = ""
   private turnAssistantText = ""
+  private turnUserPcmChunks: Array<string> = []
+  private turnAssistantPcmChunks: Array<string> = []
   private turnActionIds = new Set<string>()
   private awaitingPostToolResponse = false
+  private activeTransport: VoiceTransportKind = "gemini_direct"
   private readonly runningToolAborts = new Map<string, AbortController>()
   private lastLevelEmitMs = 0
   private closedByClient = false
@@ -131,7 +161,10 @@ export class GeminiLiveVoiceSession {
       ...SARAH_VOICE_CONFIG,
       ...(options.config ?? {})
     }
-    this.createWebSocket = options.createWebSocket ?? ((url) => new WebSocket(url))
+    this.createWebSocket =
+      options.createWebSocket ??
+      ((url, protocols) =>
+        protocols && protocols.length > 0 ? new WebSocket(url, [...protocols]) : new WebSocket(url))
     this.nowMs = options.nowMs ?? (() => Date.now())
     this.enableMic = options.enableMic !== false
     this.connectTimeoutMs = Math.max(
@@ -248,17 +281,57 @@ export class GeminiLiveVoiceSession {
   private flushCompletedTurn(): void {
     const userText = this.turnUserText.trim()
     const assistantText = this.turnAssistantText.trim()
-    if (!userText && !assistantText && this.turnActionIds.size === 0) return
+    const userChunks = this.turnUserPcmChunks
+    const assistantChunks = this.turnAssistantPcmChunks
+    if (
+      !userText &&
+      !assistantText &&
+      this.turnActionIds.size === 0 &&
+      userChunks.length === 0 &&
+      assistantChunks.length === 0
+    ) {
+      return
+    }
     const turnActions = this.snapshot.actions.filter((a) => this.turnActionIds.has(a.id))
     this.turnUserText = ""
     this.turnAssistantText = ""
+    this.turnUserPcmChunks = []
+    this.turnAssistantPcmChunks = []
     this.turnActionIds = new Set<string>()
     this.awaitingPostToolResponse = false
-    if (this.onTurnCompleted && (userText.length > 0 || assistantText.length > 0)) {
+    if (
+      this.onTurnCompleted &&
+      (userText.length > 0 ||
+        assistantText.length > 0 ||
+        userChunks.length > 0 ||
+        assistantChunks.length > 0)
+    ) {
+      const userWav =
+        userChunks.length > 0
+          ? encodePcm16ChunksToWavBase64(userChunks, GEMINI_LIVE_INPUT_SAMPLE_RATE)
+          : null
+      const assistantWav =
+        assistantChunks.length > 0
+          ? encodePcm16ChunksToWavBase64(assistantChunks, GEMINI_LIVE_OUTPUT_SAMPLE_RATE)
+          : null
       this.onTurnCompleted({
         userText,
         assistantText,
-        actions: turnActions
+        actions: turnActions,
+        userAudioWavBase64: userWav?.wavBase64 ?? null,
+        ...(userWav
+          ? {
+              userAudioSampleRateHz: GEMINI_LIVE_INPUT_SAMPLE_RATE,
+              userAudioDurationMs: userWav.durationMs
+            }
+          : {}),
+        assistantAudioWavBase64: assistantWav?.wavBase64 ?? null,
+        ...(assistantWav
+          ? {
+              assistantAudioSampleRateHz: GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
+              assistantAudioDurationMs: assistantWav.durationMs
+            }
+          : {})
       })
     }
   }
@@ -298,12 +371,18 @@ export class GeminiLiveVoiceSession {
     this.lastUserSpeechMs = null
     this.turnUserText = ""
     this.turnAssistantText = ""
+    this.turnUserPcmChunks = []
+    this.turnAssistantPcmChunks = []
     this.turnActionIds = new Set<string>()
     this.awaitingPostToolResponse = false
+    const isAiGateway =
+      grant.transport === "ai_gateway" || Boolean(grant.authToken?.startsWith("vcst_"))
+    this.activeTransport = isAiGateway ? "ai_gateway" : "gemini_direct"
 
     this.update({
       status: "connecting",
       activity: "idle",
+      ...(grant.model ? { model: grant.model } : {}),
       error: null,
       micNotice: null,
       ttfaMs: null,
@@ -329,8 +408,15 @@ export class GeminiLiveVoiceSession {
     }
 
     const timeoutMs = Math.max(1, options?.connectTimeoutMs ?? this.connectTimeoutMs)
-    const wsUrl = buildGeminiLiveWebSocketUrl(grant)
-    const ws = this.createWebSocket(wsUrl)
+    const wsUrl = isAiGateway
+      ? (grant.wsUrl ??
+        buildVercelAiGatewayRealtimeUrl(grant.model ?? AI_GATEWAY_DEFAULT_REALTIME_MODEL))
+      : buildGeminiLiveWebSocketUrl(grant)
+    const wsProtocols = isAiGateway
+      ? (grant.wsProtocols ??
+        (grant.authToken ? buildVercelAiGatewayRealtimeProtocols(grant.authToken) : undefined))
+      : undefined
+    const ws = this.createWebSocket(wsUrl, wsProtocols)
     this.ws = ws
 
     await new Promise<void>((resolve, reject) => {
@@ -352,6 +438,10 @@ export class GeminiLiveVoiceSession {
 
       const onOpen = () => {
         if (this.ws !== ws) return
+        if (this.activeTransport === "ai_gateway") {
+          ws.send(JSON.stringify(buildAiGatewaySessionUpdateMessage(this.config)))
+          return
+        }
         const setup = buildSetupMessage({
           ...this.config,
           ...(this.snapshot.resumptionHandle
@@ -590,21 +680,33 @@ export class GeminiLiveVoiceSession {
         })
 
         if (this.ws && this.ws.readyState === WS_OPEN) {
-          this.ws.send(
-            JSON.stringify(
-              buildToolResponseMessage(
-                [
-                  {
-                    id: call.id,
-                    name: call.name,
-                    response: toolResult.result,
-                    scheduling: toolResult.scheduling ?? "WHEN_IDLE"
-                  }
-                ],
-                allowScheduling
+          if (this.activeTransport === "ai_gateway") {
+            const outMsgs = buildAiGatewayFunctionOutputMessages({
+              callId: call.id,
+              name: call.name,
+              response: toolResult.result,
+              triggerResponse: this.runningToolAborts.size === 0
+            })
+            for (const m of outMsgs) {
+              this.ws.send(JSON.stringify(m))
+            }
+          } else {
+            this.ws.send(
+              JSON.stringify(
+                buildToolResponseMessage(
+                  [
+                    {
+                      id: call.id,
+                      name: call.name,
+                      response: toolResult.result,
+                      scheduling: toolResult.scheduling ?? "WHEN_IDLE"
+                    }
+                  ],
+                  allowScheduling
+                )
               )
             )
-          )
+          }
         }
       })()
     }
@@ -629,14 +731,20 @@ export class GeminiLiveVoiceSession {
       return
     }
 
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return
+    let events
+    if (this.activeTransport === "ai_gateway") {
+      events = parseAiGatewayServerMessage(text)
+    } else {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        return
+      }
+      events = parseServerMessage(parsed)
     }
 
-    for (const ev of parseServerMessage(parsed)) {
+    for (const ev of events) {
       switch (ev.kind) {
         case "setup_complete": {
           this.update({
@@ -718,6 +826,9 @@ export class GeminiLiveVoiceSession {
           } else if (this.snapshot.activity !== "speaking") {
             this.update({ activity: "speaking" })
           }
+          if (this.turnAssistantPcmChunks.length < 3_600) {
+            this.turnAssistantPcmChunks.push(ev.base64)
+          }
           this.audioOutput?.enqueuePcm16Base64(ev.base64, ev.sampleRate)
           break
         }
@@ -788,7 +899,17 @@ export class GeminiLiveVoiceSession {
             if (rmsLevel > SPEECH_RMS_THRESHOLD && this.snapshot.activity !== "speaking") {
               this.lastUserSpeechMs = this.nowMs()
             }
-            this.ws.send(JSON.stringify(buildAudioInputMessage(pcm16Base64)))
+            if (
+              (rmsLevel > SPEECH_RMS_THRESHOLD * 0.45 || this.activeUserEntryId !== null) &&
+              this.turnUserPcmChunks.length < 3_600
+            ) {
+              this.turnUserPcmChunks.push(pcm16Base64)
+            }
+            const wireMsg =
+              this.activeTransport === "ai_gateway"
+                ? buildAiGatewayAudioAppendMessage(pcm16Base64)
+                : buildAudioInputMessage(pcm16Base64)
+            this.ws.send(JSON.stringify(wireMsg))
           }
         },
         onLevel: (rmsLevel) => {
@@ -806,7 +927,7 @@ export class GeminiLiveVoiceSession {
       const msg = err instanceof Error ? err.message : String(err)
       this.update({
         micActive: false,
-        micNotice: `Mic unavailable (${msg}) — you can still type prompts below to talk with ${this.config.voiceName}.`
+        micNotice: `Mic unavailable (${msg}) — you can still type prompts below to talk with ${formatVoiceDisplayName(this.config.voiceName)}.`
       })
     }
   }
@@ -824,7 +945,9 @@ export class GeminiLiveVoiceSession {
     this.audioInput?.setMuted(muted)
     if (muted && this.ws && this.ws.readyState === WS_OPEN) {
       try {
-        this.ws.send(JSON.stringify(buildAudioStreamEndMessage()))
+        if (this.activeTransport === "gemini_direct") {
+          this.ws.send(JSON.stringify(buildAudioStreamEndMessage()))
+        }
       } catch {
         // ignore
       }
@@ -847,7 +970,13 @@ export class GeminiLiveVoiceSession {
     this.turnUserText = trimmed
     this.lastUserSpeechMs = this.nowMs()
     this.update({ activity: "thinking" })
-    this.ws.send(JSON.stringify(buildTextInputMessage(trimmed)))
+    if (this.activeTransport === "ai_gateway") {
+      for (const m of buildAiGatewayTextItemMessages(trimmed)) {
+        this.ws.send(JSON.stringify(m))
+      }
+    } else {
+      this.ws.send(JSON.stringify(buildTextInputMessage(trimmed)))
+    }
     return true
   }
 
@@ -857,6 +986,9 @@ export class GeminiLiveVoiceSession {
   sendContextUpdate(text: string): boolean {
     const trimmed = text.trim()
     if (!trimmed || !this.ws || this.ws.readyState !== WS_OPEN) return false
+    if (this.activeTransport === "ai_gateway") {
+      return true
+    }
     this.ws.send(JSON.stringify(buildContextUpdateMessage(trimmed)))
     return true
   }
@@ -864,6 +996,13 @@ export class GeminiLiveVoiceSession {
   interrupt(): void {
     this.awaitingPostToolResponse = false
     this.audioOutput?.flush()
+    if (this.activeTransport === "ai_gateway" && this.ws && this.ws.readyState === WS_OPEN) {
+      try {
+        this.ws.send(JSON.stringify(buildAiGatewayResponseCancelMessage()))
+      } catch {
+        // ignore
+      }
+    }
     this.finalizeTranscript("assistant")
     this.flushCompletedTurn()
     if (this.snapshot.status === "connected") {

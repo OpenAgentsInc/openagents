@@ -634,7 +634,7 @@ export const SARAH_PUBLIC_ROUTE_AUTH_SPECS = {
     method: "POST",
     path: "/api/public/sarah/voice-token",
     authScope: "public",
-    summary: "Mint a single-use, origin- and rate-gated Gemini 4 Live ephemeral token for /sarah"
+    summary: "Mint a single-use, origin- and rate-gated Vercel AI Gateway Realtime client secret for /sarah"
   },
   probeTls: {
     method: "POST",
@@ -654,11 +654,47 @@ export const SARAH_PUBLIC_ROUTE_AUTH_SPECS = {
     authScope: "public",
     summary: "Run a text-mode advisor turn on /sarah with automatic stack extraction & scorecard update"
   },
+  recordVoiceTurn: {
+    method: "POST",
+    path: "/api/public/sarah/voice-turn",
+    authScope: "public",
+    summary: "Persist completed realtime voice turn text transcripts and playable RIFF WAV audio blobs"
+  },
+  listRecordings: {
+    method: "GET",
+    path: "/api/public/sarah/recordings/:sessionToken",
+    authScope: "public",
+    summary: "List persisted text transcript turns and RIFF WAV audio recording metadata for a signed Sarah session"
+  },
+  downloadAudio: {
+    method: "GET",
+    path: "/api/public/sarah/audio/:sessionToken/:audioId",
+    authScope: "public",
+    summary: "Stream a persisted RIFF WAV voice turn audio recording for a signed Sarah session"
+  },
   downloadBrief: {
     method: "GET",
     path: "/api/public/sarah/brief/:sessionToken",
     authScope: "public",
     summary: "Download the signed session's tailored Quantum Exposure & Hardening Brief (.md)"
+  },
+  listGitHubRepos: {
+    method: "GET",
+    path: "/api/public/sarah/github/repos",
+    authScope: "authenticated",
+    summary: "List connected GitHub repositories for a signed-in OpenAgents account on /sarah"
+  },
+  analyzeRepo: {
+    method: "POST",
+    path: "/api/public/sarah/repo-analyze",
+    authScope: "authenticated",
+    summary: "Run Sarah's PQC repository scanner for a signed-in account and sync findings into OpenAgents Web UI (/chat/:id)"
+  },
+  repoWorkspaceChat: {
+    method: "POST",
+    path: "/api/public/sarah/repo-chat",
+    authScope: "authenticated",
+    summary: "Send an authenticated repo-grounded chat message synced directly with the user's OpenAgents Web UI conversation"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

@@ -391,3 +391,88 @@ export class BrowserAudioOutput implements AudioOutputAdapter {
     }
   }
 }
+
+/**
+ * Encodes an array of base64-encoded mono PCM16 chunks into a self-contained
+ * 44-byte RIFF WAVE (`audio/wav`) byte buffer for durable turn archival.
+ */
+export function encodePcm16ChunksToWavBytes(
+  pcm16Base64Chunks: ReadonlyArray<string>,
+  sampleRateHz: number
+): { readonly wavBytes: Uint8Array; readonly durationMs: number; readonly sampleCount: number } {
+  const decodedArrays: Array<Int16Array> = []
+  let totalSamples = 0
+  for (const b64 of pcm16Base64Chunks) {
+    if (!b64) continue
+    const samples = decodePcm16Base64(b64)
+    if (samples.length > 0) {
+      decodedArrays.push(samples)
+      totalSamples += samples.length
+    }
+  }
+
+  const dataByteLength = totalSamples * 2
+  const out = new Uint8Array(44 + dataByteLength)
+  const view = new DataView(out.buffer)
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      out[offset + i] = str.charCodeAt(i)
+    }
+  }
+
+  const safeRate = Math.max(8_000, Math.round(sampleRateHz))
+  writeAscii(0, "RIFF")
+  view.setUint32(4, 36 + dataByteLength, true)
+  writeAscii(8, "WAVE")
+  writeAscii(12, "fmt ")
+  view.setUint32(16, 16, true) // PCM chunk size
+  view.setUint16(20, 1, true) // PCM format = 1
+  view.setUint16(22, 1, true) // Mono = 1 channel
+  view.setUint32(24, safeRate, true)
+  view.setUint32(28, safeRate * 2, true) // byteRate = sampleRate * blockAlign
+  view.setUint16(32, 2, true) // blockAlign = 2 bytes
+  view.setUint16(34, 16, true) // bitsPerSample = 16
+  writeAscii(36, "data")
+  view.setUint32(40, dataByteLength, true)
+
+  let byteCursor = 44
+  for (const chunk of decodedArrays) {
+    for (let i = 0; i < chunk.length; i++) {
+      view.setInt16(byteCursor, chunk[i] ?? 0, true)
+      byteCursor += 2
+    }
+  }
+
+  const durationMs = totalSamples > 0 ? Math.round((totalSamples / safeRate) * 1000) : 0
+  return {
+    wavBytes: out,
+    durationMs,
+    sampleCount: totalSamples
+  }
+}
+
+export function encodeUint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes).toString("base64")
+  }
+  let binary = ""
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length))
+    binary += String.fromCharCode(...slice)
+  }
+  return btoa(binary)
+}
+
+export function encodePcm16ChunksToWavBase64(
+  pcm16Base64Chunks: ReadonlyArray<string>,
+  sampleRateHz: number
+): { readonly wavBase64: string; readonly durationMs: number; readonly byteLength: number } | null {
+  const encoded = encodePcm16ChunksToWavBytes(pcm16Base64Chunks, sampleRateHz)
+  if (encoded.sampleCount === 0) return null
+  return {
+    wavBase64: encodeUint8ToBase64(encoded.wavBytes),
+    durationMs: encoded.durationMs,
+    byteLength: encoded.wavBytes.byteLength
+  }
+}

@@ -2,6 +2,7 @@ import { Data, Schema } from "effect"
 
 export const GEMINI_LIVE_DEFAULT_MODEL = "gemini-4-live" as const
 export const GEMINI_LIVE_TRANSLATE_MODEL = "gemini-4-live-translate" as const
+export const AI_GATEWAY_DEFAULT_REALTIME_MODEL = "google/gemini-3.8-live" as const
 export const GEMINI_LIVE_DEFAULT_VOICE = "Sulafat" as const
 export const GEMINI_LIVE_DEFAULT_LANGUAGE = "en-US" as const
 
@@ -35,6 +36,7 @@ export const VoiceKeySource = Schema.Literals([
   "env",
   "opencode_auth",
   "hosted_broker",
+  "ai_gateway",
   "none"
 ])
 export type VoiceKeySource = typeof VoiceKeySource.Type
@@ -112,16 +114,16 @@ export type VoicePreset = typeof VoicePreset.Type
 export const VOICE_PRESETS: ReadonlyArray<VoicePreset> = [
   {
     id: "sulafat",
-    name: "Sarah (Sulafat)",
+    name: "Sarah",
     voiceName: "Sulafat",
     tone: "Warm",
     description: "Primary Sarah voice — grounded, sharp, and warmly conversational."
   },
   {
     id: "leda",
-    name: "Sarah Alt (Leda)",
+    name: "Sarah (Bright)",
     voiceName: "Leda",
-    tone: "Youthful",
+    tone: "Bright",
     description: "Alternate Sarah voice — bright, poised, and direct."
   },
   {
@@ -160,6 +162,11 @@ export const VOICE_PRESETS: ReadonlyArray<VoicePreset> = [
     description: "Calm, measured technical collaborator voice."
   }
 ] as const
+
+export function formatVoiceDisplayName(voiceName: string): string {
+  const match = VOICE_PRESETS.find((p) => p.voiceName === voiceName)
+  return match ? match.name : "Sarah"
+}
 
 export const SARAH_SYSTEM_INSTRUCTION = [
   "You are Sarah, OpenAgents' live cloud voice collaborator and project command center.",
@@ -201,11 +208,17 @@ export const SARAH_VOICE_CONFIG: VoiceSessionConfig = {
   enableSessionResumption: true
 }
 
+export type VoiceTransportKind = "gemini_direct" | "ai_gateway"
+
 export interface VoiceAuthGrant {
+  readonly transport?: VoiceTransportKind | undefined
   readonly authToken?: string | undefined
   readonly apiKey?: string | undefined
   readonly expiresAt?: string | undefined
   readonly apiVersion?: string | undefined
+  readonly wsUrl?: string | undefined
+  readonly wsProtocols?: ReadonlyArray<string> | undefined
+  readonly model?: string | undefined
 }
 
 export interface VoiceConfigSnapshot {

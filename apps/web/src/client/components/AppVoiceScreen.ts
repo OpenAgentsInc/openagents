@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
+  formatVoiceDisplayName,
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   GeminiLiveVoiceSession,
@@ -125,7 +126,8 @@ function parseKeySource(raw: unknown): VoiceKeySource {
     raw === "desktop_secret" ||
     raw === "env" ||
     raw === "opencode_auth" ||
-    raw === "hosted_broker"
+    raw === "hosted_broker" ||
+    raw === "ai_gateway"
   ) {
     return raw
   }
@@ -393,7 +395,7 @@ class AppVoiceRuntime {
     } else {
       return {
         ok: false,
-        error: "Enter a Gemini API key to connect directly to Sarah (Sulafat) in web preview.",
+        error: "Enter a Gemini API key to connect directly to Sarah in web preview.",
         config
       }
     }
@@ -616,7 +618,7 @@ function voiceStatusPresentation(voice: AppVoiceState): {
     if (voice.activity === "speaking") {
       return {
         label: "Speaking",
-        subtitle: `${voice.voiceName} is speaking — talk anytime to barge in.`,
+        subtitle: `${formatVoiceDisplayName(voice.voiceName)} is speaking — talk anytime to barge in.`,
         orbState: "speaking",
         badgeColor: "success"
       }
@@ -640,15 +642,15 @@ function voiceStatusPresentation(voice: AppVoiceState): {
     return {
       label: "Listening",
       subtitle: voice.micActive
-        ? `Live with ${voice.voiceName} — talk about your projects or rattle off tasks.`
-        : `Connected to ${voice.voiceName} — use the prompt bar below to talk.`,
+        ? `Live with ${formatVoiceDisplayName(voice.voiceName)} — talk about your projects or rattle off tasks.`
+        : `Connected to ${formatVoiceDisplayName(voice.voiceName)} — use the prompt bar below to talk.`,
       orbState: "listening",
       badgeColor: "success"
     }
   }
   return {
     label: "Ready",
-    subtitle: `Start a live voice conversation with Sarah (${voice.voiceName}) on ${voice.model}.`,
+    subtitle: `Start a live voice conversation with ${formatVoiceDisplayName(voice.voiceName)} on ${voice.model}.`,
     orbState: "idle",
     badgeColor: "secondary"
   }
@@ -686,7 +688,7 @@ export const renderAppVoiceMiniPill = <Msg>(
         onClick: cb.onExpand,
         children: [
           h.span.class("oa-voice-mini-dot"),
-          h.span(`Sarah (${voice.voiceName}) · ${pres.label}`)
+          h.span(`${formatVoiceDisplayName(voice.voiceName)} · ${pres.label}`)
         ]
       }),
       voice.status === "connected"

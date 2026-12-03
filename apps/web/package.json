@@ -27,7 +27,7 @@
     "oa:project": "node scripts/oa-project.mjs",
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",
-    "check": "tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
+    "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
     "check:standalone": "node scripts/build-standalone-clis.mjs --check",
     "check:ui": "node scripts/check-ui-only.mjs",
     "check:arch": "node scripts/check-architecture.mjs",

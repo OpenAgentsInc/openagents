@@ -1,5 +1,10 @@
 import { Context, Effect, Layer } from "effect"
-import { mintGeminiEphemeralToken } from "@openagentsinc/voice/tokens"
+import { lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
+import { SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION } from "@openagentsinc/voice"
+import {
+  mintGeminiEphemeralToken,
+  mintVercelAiGatewayRealtimeSecret
+} from "@openagentsinc/voice/tokens"
 import type {
   DealEvaluationResult,
   ExposureProfile,
@@ -271,7 +276,10 @@ export class HostedCatalogOverlay extends Context.Service<
 
 export interface SarahVoiceTokenGrant {
   readonly ok: true
+  readonly transport?: "ai_gateway" | "gemini_direct" | undefined
   readonly authToken: string
+  readonly wsUrl?: string | undefined
+  readonly wsProtocols?: ReadonlyArray<string> | undefined
   readonly expiresAt: string
   readonly model: string
   readonly voiceName: string
@@ -291,6 +299,8 @@ export interface SarahTextReplyInput {
   readonly profile: ExposureProfile
   readonly probes: ReadonlyArray<TlsProbeReceipt>
   readonly scorecard: QuantumExposureScorecard
+  readonly oidcToken?: string | null | undefined
+  readonly repoContext?: string | null | undefined
 }
 
 export interface SarahTextReplyOutput {
@@ -334,6 +344,7 @@ export interface SarahHostedBrokerApi {
     readonly clientIp: string
     readonly origin: string | null
     readonly voiceName: string
+    readonly oidcToken?: string | null | undefined
   }) => Effect.Effect<SarahVoiceTokenGrant | SarahVoiceTokenRefusal>
   readonly generateTextReply?:
     | ((input: SarahTextReplyInput) => Effect.Effect<SarahTextReplyOutput | null>)
@@ -362,17 +373,15 @@ export class SarahHostedBroker extends Context.Service<
     const ipMintTimestamps = new Map<string, Array<number>>()
     const maxMintsPerHourPerIp = parsePositiveInt(env["OA_SARAH_MAX_VOICE_TOKENS_PER_HOUR"], 10)
 
-    const resolveGeminiKey = (): string =>
-      (
-        env["SARAH_GEMINI_API_KEY"] ??
-        env["GEMINI_API_KEY"] ??
-        env["GOOGLE_API_KEY"] ??
-        ""
-      ).trim()
+    const resolveGatewayKey = (): string => (env["AI_GATEWAY_API_KEY"] ?? "").trim()
+    const resolveDirectGeminiKey = (): string =>
+      (env["SARAH_GEMINI_API_KEY"] ?? env["GEMINI_API_KEY"] ?? "").trim()
+    const realtimeModel = (env["OA_SARAH_REALTIME_MODEL"] ?? "google/gemini-3.8-live").trim()
+    const textModel = (env["OA_SARAH_TEXT_MODEL"] ?? "google/gemini-4-neon-fast").trim()
 
     return SarahHostedBroker.of({
       mode: "self_host",
-      isVoiceConfigured: () => resolveGeminiKey().length > 0,
+      isVoiceConfigured: () => resolveGatewayKey().length > 0 || resolveDirectGeminiKey().length > 0,
       mintVoiceToken: (input) =>
         Effect.promise(async () => {
           const now = Date.now()
@@ -385,12 +394,46 @@ export class SarahHostedBroker extends Context.Service<
               retryAfterSeconds: 60
             }
           }
-          const apiKey = resolveGeminiKey()
+
+          const gatewayKey = resolveGatewayKey()
+          if (gatewayKey) {
+            try {
+              const minted = await mintVercelAiGatewayRealtimeSecret({
+                apiKey: gatewayKey,
+                model: realtimeModel,
+                expiresAfterSeconds: 300,
+                timeoutMs: 8_000
+              })
+              recent.push(now)
+              ipMintTimestamps.set(input.clientIp, recent)
+              return {
+                ok: true as const,
+                transport: "ai_gateway" as const,
+                authToken: minted.token,
+                wsUrl: minted.wsUrl,
+                wsProtocols: minted.wsProtocols,
+                expiresAt: minted.expiresAt,
+                model: minted.model,
+                voiceName: input.voiceName,
+                mode: "live" as const
+              }
+            } catch (err) {
+              return {
+                ok: false as const,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to mint Vercel AI Gateway realtime client secret."
+              }
+            }
+          }
+
+          const apiKey = resolveDirectGeminiKey()
           if (!apiKey) {
             return {
               ok: false as const,
               error:
-                "Live Gemini 4 voice is not configured on this server (missing SARAH_GEMINI_API_KEY). You can chat with Sarah immediately via the text bar below."
+                "Live voice requires AI_GATEWAY_API_KEY on the server. You can chat with Sarah immediately via the text bar below."
             }
           }
           try {
@@ -405,6 +448,7 @@ export class SarahHostedBroker extends Context.Service<
             ipMintTimestamps.set(input.clientIp, recent)
             return {
               ok: true as const,
+              transport: "gemini_direct" as const,
               authToken: minted.name,
               expiresAt: minted.expireTime,
               model: "gemini-4-live",
@@ -414,8 +458,79 @@ export class SarahHostedBroker extends Context.Service<
           } catch (err) {
             return {
               ok: false as const,
-              error: err instanceof Error ? err.message : "Failed to mint ephemeral Gemini Live token."
+              error: err instanceof Error ? err.message : "Failed to mint ephemeral voice token."
             }
+          }
+        }),
+      generateTextReply: (input) =>
+        Effect.promise(async () => {
+          const bearer =
+            resolveGatewayKey() ||
+            (input.oidcToken ?? "").trim() ||
+            (env["VERCEL_OIDC_TOKEN"] ?? "").trim()
+          if (!bearer) return null
+
+          const kbFacts = lookupPqcKnowledge(input.message)
+            .map((f) => `- ${f.title}: ${f.summary}`)
+            .join("\n")
+          const probesSummary =
+            input.probes.length > 0
+              ? input.probes
+                  .map(
+                    (p) =>
+                      `${p.domain}: pqReady=${String(p.pqReady)}, group=${p.negotiatedGroup ?? "none"}, tls=${p.tlsVersion ?? "none"}`
+                  )
+                  .join("; ")
+              : "none"
+          const repoBlock = input.repoContext ? `\n\n## Attached Repository Scan\n${input.repoContext}` : ""
+
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 8_000)
+          try {
+            const res = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${bearer}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                model: textModel,
+                messages: [
+                  {
+                    role: "system",
+                    content: `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
+                  },
+                  ...input.history.slice(-8).map((turn) => ({
+                    role: turn.role,
+                    content: turn.text
+                  })),
+                  {
+                    role: "user",
+                    content: input.message
+                  }
+                ],
+                temperature: 0.35,
+                max_tokens: 450
+              }),
+              signal: controller.signal
+            })
+            if (!res.ok) return null
+            const data = (await res.json()) as {
+              readonly choices?: ReadonlyArray<{
+                readonly message?: { readonly content?: string | null }
+              }>
+            }
+            const content = data.choices?.[0]?.message?.content?.trim() ?? ""
+            if (!content) return null
+            return {
+              reply: content,
+              mode: "live" as const,
+              suggestedOfferId: input.scorecard.recommendedOfferId
+            }
+          } catch {
+            return null
+          } finally {
+            clearTimeout(timer)
           }
         }),
       createPaymentLink: (input) =>

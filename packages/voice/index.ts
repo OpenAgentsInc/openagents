@@ -1,6 +1,7 @@
 export * from "./src/contracts.ts"
 export * from "./src/sarahQuantum.ts"
 export * from "./src/protocol.ts"
+export * from "./src/aiGatewayProtocol.ts"
 export * from "./src/audio.ts"
 export * from "./src/client.ts"
 export * from "./src/tokens.ts"

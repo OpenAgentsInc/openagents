@@ -7,48 +7,47 @@ import {
   SARAH_SERVICE_CATALOG,
   SarahOfferId,
   TlsProbeReceipt,
-  computeQuantumExposureScorecard,
-  renderQuantumExposureBriefMarkdown,
-  type DealEvaluationResult,
-  type ExposureProfile
+  computeQuantumExposureScorecard
 } from "@openagentsinc/shared/sarah-funnel.ts"
 import { PQC_KNOWLEDGE_FACTS, lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
 import {
-  GEMINI_LIVE_DEFAULT_MODEL,
+  AI_GATEWAY_DEFAULT_REALTIME_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
-  GeminiLiveVoiceSession,
-  SARAH_QUANTUM_FUNNEL_TOOLS,
-  SARAH_QUANTUM_VOICE_CONFIG,
   VOICE_PRESETS,
   VoiceActionRecord,
   VoiceActivityState,
   VoiceConnectionStatus,
   VoiceTranscriptEntry,
-  buildSarahQuantumSystemInstruction,
-  type VoiceSessionSnapshot,
-  type VoiceToolCall,
-  type VoiceToolResult,
-  type VoiceWebSocketFactory
+  formatVoiceDisplayName
 } from "@openagentsinc/voice"
 import { Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
+import { Alert, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
 import {
   LiveVoiceTranscript,
   QuantumExposureScorecardView,
   SarahEmployeeCardView,
   SarahPqcKnowledgeSourcesView,
+  SarahRepoAuditView,
   SarahServiceCatalogView,
   VoiceActionRail,
   VoiceControlDock,
-  VoiceStageOrb
+  VoiceStageOrb,
+  overallTierTag
 } from "@openagentsinc/ui/voice"
+import {
+  sarahFunnelController,
+  setSarahVoiceTestOverrides,
+  type SarahVoiceTestOverrides
+} from "./sarahClientController.ts"
+
+export { sarahFunnelController, setSarahVoiceTestOverrides, type SarahVoiceTestOverrides }
 
 /**
  * Public voice-first Quantum Risk Assessment & Lead-Generation Funnel at
  * `https://openagents.com/sarah` (`openagents.sarah.quantum_funnel.v1`).
  */
 
-export const SarahCanvasTab = Schema.Literals(["scorecard", "services", "knowledge"])
+export const SarahCanvasTab = Schema.Literals(["scorecard", "repo", "services", "knowledge"])
 export type SarahCanvasTab = typeof SarahCanvasTab.Type
 
 export const SarahPageProps = Schema.Struct({
@@ -71,6 +70,53 @@ const DealQuoteStateSchema = Schema.Struct({
   escalationReason: Schema.NullOr(Schema.String)
 })
 
+const AudioRecordingSchema = Schema.Struct({
+  audioId: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  sampleRateHz: Schema.Number,
+  durationMs: Schema.Number,
+  byteLength: Schema.Number,
+  transcriptText: Schema.String,
+  atIso: Schema.String,
+  audioUrl: Schema.String
+})
+
+const ConnectedRepoItemSchema = Schema.Struct({
+  fullName: Schema.String,
+  defaultBranch: Schema.String,
+  private: Schema.Boolean,
+  language: Schema.NullOr(Schema.String)
+})
+
+const RepoFindingSchema = Schema.Struct({
+  severity: Schema.Literals(["urgent", "action_needed", "watch", "safe"]),
+  surface: Schema.String,
+  file: Schema.String,
+  detail: Schema.String,
+  remediation: Schema.String
+})
+
+const RepoAuditSchema = Schema.Struct({
+  repoSlug: Schema.String,
+  branch: Schema.String,
+  privateRepo: Schema.Boolean,
+  focusNotes: Schema.NullOr(Schema.String),
+  scannedAtIso: Schema.String,
+  totalTreeFiles: Schema.Number,
+  filesInspected: Schema.Array(Schema.String),
+  detectedLanguages: Schema.Array(Schema.String),
+  pqcReadySignals: Schema.Array(Schema.String),
+  findings: Schema.Array(RepoFindingSchema)
+})
+
+const WorkspaceMessageSchema = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant", "tool"]),
+  text: Schema.String,
+  toolName: Schema.optional(Schema.String),
+  atIso: Schema.String
+})
+
 const SarahPageModel = Schema.Struct({
   sessionToken: Schema.NullOr(Schema.String),
   voiceConfigured: Schema.Boolean,
@@ -86,6 +132,8 @@ const SarahPageModel = Schema.Struct({
   ttfaMs: Schema.NullOr(Schema.Number),
   voiceError: Schema.NullOr(Schema.String),
   transcripts: Schema.Array(VoiceTranscriptEntry),
+  textTurnCount: Schema.Number,
+  audioRecordings: Schema.Array(AudioRecordingSchema),
   actions: Schema.Array(VoiceActionRecord),
   promptDraft: Schema.String,
   textBusy: Schema.Boolean,
@@ -105,7 +153,31 @@ const SarahPageModel = Schema.Struct({
   briefSentMessage: Schema.NullOr(Schema.String),
   actionBusy: Schema.Boolean,
   actionError: Schema.NullOr(Schema.String),
-  kbQuery: Schema.String
+  kbQuery: Schema.String,
+  accountChecked: Schema.Boolean,
+  accountSignedIn: Schema.Boolean,
+  accountLabel: Schema.String,
+  accountEmail: Schema.NullOr(Schema.String),
+  workosEnabled: Schema.Boolean,
+  githubConnected: Schema.Boolean,
+  githubLogin: Schema.NullOr(Schema.String),
+  authEmailDraft: Schema.String,
+  authCodeSent: Schema.Boolean,
+  authCodeDraft: Schema.String,
+  authDevCodeHint: Schema.NullOr(Schema.String),
+  authBusy: Schema.Boolean,
+  authError: Schema.NullOr(Schema.String),
+  connectedRepos: Schema.Array(ConnectedRepoItemSchema),
+  repoSlugDraft: Schema.String,
+  repoBranchDraft: Schema.String,
+  repoNotesDraft: Schema.String,
+  repoScanBusy: Schema.Boolean,
+  repoError: Schema.NullOr(Schema.String),
+  repoAudit: Schema.NullOr(RepoAuditSchema),
+  linkedConversationId: Schema.NullOr(Schema.String),
+  workspaceMessages: Schema.Array(WorkspaceMessageSchema),
+  workspaceChatDraft: Schema.String,
+  workspaceChatBusy: Schema.Boolean
 })
 export type SarahPageModel = typeof SarahPageModel.Type
 
@@ -130,7 +202,21 @@ export const SarahPageMessage = UiSchema.TaggedEnum({
   ChangeLeadCompany: { value: Schema.String },
   SaveLeadAndSendBrief: {},
   RequestCheckoutLink: {},
-  EscalateToFounder: {}
+  EscalateToFounder: {},
+  ChangeAuthEmail: { value: Schema.String },
+  ChangeAuthCode: { value: Schema.String },
+  StartMagicAuth: {},
+  VerifyMagicAuth: {},
+  ResetMagicAuth: {},
+  OpenOAuthPopup: { provider: Schema.Literals(["GitHubOAuth", "GoogleOAuth"]) },
+  ConnectGitHub: {},
+  PickConnectedRepo: { fullName: Schema.String },
+  ChangeRepoSlug: { value: Schema.String },
+  ChangeRepoBranch: { value: Schema.String },
+  ChangeRepoNotes: { value: Schema.String },
+  RunRepoAudit: {},
+  ChangeWorkspaceChatDraft: { value: Schema.String },
+  SendWorkspaceChat: {}
 })
 export type SarahPageMessage = typeof SarahPageMessage.Type
 
@@ -152,445 +238,6 @@ const SARAH_QUICK_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text
     text: "Walk me through OpenAgents' Quantum Hardening packages and how fast your fleet ships a CycloneDX CBOM and hybrid TLS."
   }
 ]
-
-interface ServerSessionSnapshotPayload {
-  readonly sessionToken?: string
-  readonly voiceConfigured?: boolean
-  readonly profile?: ExposureProfile
-  readonly probes?: ReadonlyArray<TlsProbeReceipt>
-  readonly scorecard?: QuantumExposureScorecard
-  readonly lead?: {
-    readonly name: string | null
-    readonly email: string | null
-    readonly company: string | null
-  }
-  readonly activeQuote?: DealEvaluationResult | null
-  readonly paymentUrl?: string | null
-  readonly paymentMode?: "live" | "dry_run" | null
-  readonly escalated?: boolean
-  readonly transcripts?: ReadonlyArray<{
-    readonly role: "user" | "assistant"
-    readonly text: string
-    readonly atIso: string
-  }>
-}
-
-export interface SarahVoiceTestOverrides {
-  readonly createWebSocket?: VoiceWebSocketFactory | undefined
-  readonly enableMic?: boolean | undefined
-}
-
-let testVoiceOverrides: SarahVoiceTestOverrides | null = null
-export function setSarahVoiceTestOverrides(overrides: SarahVoiceTestOverrides | null): void {
-  testVoiceOverrides = overrides
-}
-
-class SarahFunnelClientController {
-  private readonly listeners = new Set<(patch: Record<string, unknown>) => void>()
-  private session: GeminiLiveVoiceSession | null = null
-  private sessionUnsub: (() => void) | null = null
-  private sessionToken: string | null = null
-  private profile: ExposureProfile = INITIAL_EXPOSURE_PROFILE
-  private probes: ReadonlyArray<TlsProbeReceipt> = []
-  private scorecard: QuantumExposureScorecard = computeQuantumExposureScorecard(INITIAL_EXPOSURE_PROFILE, [])
-  private voiceName: string = GEMINI_LIVE_DEFAULT_VOICE
-  private textTurnSeq = 0
-
-  subscribe(listener: (patch: Record<string, unknown>) => void): () => void {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-
-  private emit(patch: Record<string, unknown>): void {
-    for (const fn of this.listeners) {
-      fn(patch)
-    }
-  }
-
-  private applyServerSnapshot(
-    snap: ServerSessionSnapshotPayload | undefined,
-    extra?: Record<string, unknown>
-  ): void {
-    if (!snap) {
-      if (extra) this.emit(extra)
-      return
-    }
-    if (typeof snap.sessionToken === "string") {
-      this.sessionToken = snap.sessionToken
-    }
-    if (snap.profile) this.profile = snap.profile
-    if (snap.probes) this.probes = snap.probes
-    if (snap.scorecard) this.scorecard = snap.scorecard
-
-    const patch: Record<string, unknown> = {
-      ...(typeof snap.sessionToken === "string" ? { sessionToken: snap.sessionToken } : {}),
-      ...(typeof snap.voiceConfigured === "boolean" ? { voiceConfigured: snap.voiceConfigured } : {}),
-      ...(snap.probes ? { probes: [...snap.probes] } : {}),
-      ...(snap.scorecard
-        ? {
-            scorecard: snap.scorecard,
-            selectedOfferId: snap.activeQuote?.offerId ?? snap.scorecard.recommendedOfferId
-          }
-        : {}),
-      ...(snap.activeQuote !== undefined ? { activeQuote: snap.activeQuote } : {}),
-      ...(snap.paymentUrl !== undefined ? { paymentUrl: snap.paymentUrl } : {}),
-      ...(snap.paymentMode !== undefined ? { paymentMode: snap.paymentMode } : {}),
-      ...(typeof snap.escalated === "boolean" ? { escalationSent: snap.escalated } : {}),
-      ...(snap.lead
-        ? {
-            ...(snap.lead.name ? { leadName: snap.lead.name } : {}),
-            ...(snap.lead.email ? { leadEmail: snap.lead.email, leadSaved: true } : {}),
-            ...(snap.lead.company ? { leadCompany: snap.lead.company } : {})
-          }
-        : {}),
-      ...(snap.transcripts && !this.session
-        ? {
-            transcripts: snap.transcripts.map((t, i) => ({
-              id: `srv-turn-${i}`,
-              role: t.role,
-              text: t.text,
-              final: true,
-              timestampMs: Date.parse(t.atIso) || Date.now()
-            }))
-          }
-        : {}),
-      ...(extra ?? {})
-    }
-    this.emit(patch)
-  }
-
-  async initialize(routeSessionToken?: string): Promise<void> {
-    if (typeof window === "undefined") return
-    try {
-      const res = await fetch("/api/public/sarah/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(routeSessionToken ? { sessionToken: routeSessionToken } : {})
-        })
-      })
-      const data = (await res.json()) as { readonly ok?: boolean; readonly snapshot?: ServerSessionSnapshotPayload }
-      if (data.ok && data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
-      }
-    } catch {
-      // Non-fatal offline init
-    }
-  }
-
-  setVoiceName(voiceName: string): void {
-    this.voiceName = voiceName
-  }
-
-  private emitVoiceSnapshot(s: VoiceSessionSnapshot): void {
-    this.emit({
-      voiceStatus: s.status,
-      voiceActivity: s.activity,
-      voiceName: s.voiceName,
-      muted: s.muted,
-      micActive: s.micActive,
-      micNotice: s.micNotice,
-      inputLevel: s.inputLevel,
-      outputLevel: s.outputLevel,
-      ttfaMs: s.ttfaMs,
-      voiceError: s.error,
-      transcripts: [...s.transcripts],
-      actions: [...s.actions]
-    })
-  }
-
-  private async handleLiveToolCall(call: VoiceToolCall): Promise<VoiceToolResult> {
-    if (call.name === "lookup_pqc_reference") {
-      const query = typeof call.args["query"] === "string" ? call.args["query"] : ""
-      this.emit({ kbQuery: query })
-    }
-    try {
-      const res = await fetch("/api/public/sarah/tool-call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          toolName: call.name,
-          args: call.args
-        })
-      })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly result?: Record<string, unknown>
-        readonly snapshot?: ServerSessionSnapshotPayload
-      }
-      if (data.snapshot) {
-        const switchTab =
-          call.name === "create_payment_link" || call.name === "deal_rules_evaluate"
-            ? { activeTab: "services" as const }
-            : call.name === "lookup_pqc_reference"
-              ? { activeTab: "knowledge" as const }
-              : {}
-        this.applyServerSnapshot(data.snapshot, switchTab)
-      }
-      const resultObj = data.result ?? { ok: Boolean(data.ok) }
-      return {
-        result: resultObj,
-        status: data.ok === false ? "error" : "done",
-        summary:
-          typeof resultObj["summary"] === "string"
-            ? resultObj["summary"]
-            : typeof resultObj["error"] === "string"
-              ? resultObj["error"]
-              : call.name.replaceAll("_", " ")
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Tool request failed"
-      return {
-        result: { ok: false, error: message },
-        status: "error",
-        summary: message
-      }
-    }
-  }
-
-  async connectVoice(voiceName: string = this.voiceName): Promise<void> {
-    this.voiceName = voiceName
-    await this.disconnectVoice()
-    this.emit({ voiceStatus: "connecting", voiceError: null })
-
-    try {
-      const res = await fetch("/api/public/sarah/voice-token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          voiceName
-        })
-      })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly authToken?: string
-        readonly error?: string
-        readonly snapshot?: ServerSessionSnapshotPayload
-      }
-      if (data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
-      }
-      if (!data.ok || typeof data.authToken !== "string") {
-        this.emit({
-          voiceStatus: "idle",
-          voiceError:
-            data.error ??
-            "Live voice token unavailable — you can still ask Sarah anything in the text bar below."
-        })
-        return
-      }
-
-      const contextSummary = `Current overall exposure tier: ${this.scorecard.overallTier.toUpperCase()} (${this.scorecard.completenessPct}% captured). Recommended offer: ${this.scorecard.recommendedOfferId}.`
-      const session = new GeminiLiveVoiceSession({
-        config: {
-          ...SARAH_QUANTUM_VOICE_CONFIG,
-          voiceName,
-          systemInstruction: buildSarahQuantumSystemInstruction({
-            voiceName,
-            contextSummary
-          }),
-          tools: SARAH_QUANTUM_FUNNEL_TOOLS
-        },
-        ...(testVoiceOverrides?.createWebSocket
-          ? { createWebSocket: testVoiceOverrides.createWebSocket }
-          : {}),
-        ...(testVoiceOverrides?.enableMic !== undefined
-          ? { enableMic: testVoiceOverrides.enableMic }
-          : {}),
-        onToolCall: (call) => this.handleLiveToolCall(call)
-      })
-      this.session = session
-      this.sessionUnsub = session.subscribe((snap) => {
-        if (this.session === session) {
-          this.emitVoiceSnapshot(snap)
-        }
-      })
-      await session.connect({ authToken: data.authToken })
-    } catch (err) {
-      this.emit({
-        voiceStatus: "error",
-        voiceError: err instanceof Error ? err.message : "Failed to connect live voice."
-      })
-    }
-  }
-
-  async disconnectVoice(): Promise<void> {
-    const prev = this.session
-    this.session = null
-    this.sessionUnsub?.()
-    this.sessionUnsub = null
-    if (prev) {
-      await prev.disconnect()
-      this.emit({
-        voiceStatus: "idle",
-        voiceActivity: "idle",
-        micActive: false,
-        inputLevel: 0,
-        outputLevel: 0
-      })
-    }
-  }
-
-  toggleMute(nextMuted: boolean): void {
-    this.session?.setMuted(nextMuted)
-    this.emit({ muted: nextMuted })
-  }
-
-  interruptVoice(): void {
-    this.session?.interrupt()
-  }
-
-  async sendPromptText(text: string): Promise<void> {
-    const trimmed = text.trim()
-    if (!trimmed) return
-
-    if (this.session && this.session.getSnapshot().status === "connected") {
-      this.session.sendText(trimmed)
-      return
-    }
-
-    const seq = ++this.textTurnSeq
-    this.emit({ textBusy: true, actionError: null })
-    try {
-      const res = await fetch("/api/public/sarah/turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          message: trimmed
-        })
-      })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly error?: string
-        readonly snapshot?: ServerSessionSnapshotPayload
-      }
-      if (seq !== this.textTurnSeq) return
-      if (!data.ok) {
-        this.emit({
-          textBusy: false,
-          actionError: data.error ?? "Could not complete advisor turn."
-        })
-        return
-      }
-      this.applyServerSnapshot(data.snapshot, { textBusy: false })
-    } catch (err) {
-      if (seq !== this.textTurnSeq) return
-      this.emit({
-        textBusy: false,
-        actionError: err instanceof Error ? err.message : "Network error sending message."
-      })
-    }
-  }
-
-  async runDomainProbe(domain: string): Promise<void> {
-    const trimmed = domain.trim()
-    if (!trimmed) return
-    this.emit({ probeBusy: true, actionError: null })
-    try {
-      const res = await fetch("/api/public/sarah/tls-probe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          domain: trimmed
-        })
-      })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly probe?: TlsProbeReceipt
-        readonly snapshot?: ServerSessionSnapshotPayload
-        readonly error?: string
-      }
-      if (data.snapshot) {
-        this.applyServerSnapshot(data.snapshot, {
-          probeBusy: false,
-          domainDraft: data.ok ? "" : trimmed
-        })
-      } else {
-        this.emit({
-          probeBusy: false,
-          actionError: data.error ?? data.probe?.error ?? "TLS probe failed."
-        })
-      }
-    } catch (err) {
-      this.emit({
-        probeBusy: false,
-        actionError: err instanceof Error ? err.message : "TLS probe failed."
-      })
-    }
-  }
-
-  async callServerTool(
-    toolName: string,
-    args: Record<string, unknown>,
-    extraPatch?: Record<string, unknown>
-  ): Promise<void> {
-    this.emit({ actionBusy: true, actionError: null, briefSentMessage: null })
-    try {
-      const res = await fetch("/api/public/sarah/tool-call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          toolName,
-          args
-        })
-      })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly result?: Record<string, unknown>
-        readonly snapshot?: ServerSessionSnapshotPayload
-      }
-      const errStr =
-        data.ok === false && typeof data.result?.["error"] === "string"
-          ? (data.result["error"] as string)
-          : null
-      this.applyServerSnapshot(data.snapshot, {
-        actionBusy: false,
-        actionError: errStr,
-        ...(data.ok ? (extraPatch ?? {}) : {})
-      })
-    } catch (err) {
-      this.emit({
-        actionBusy: false,
-        actionError: err instanceof Error ? err.message : "Request failed."
-      })
-    }
-  }
-
-  downloadCurrentBrief(lead: {
-    readonly name: string
-    readonly company: string
-    readonly activeQuote: DealEvaluationResult | null
-  }): void {
-    if (typeof document === "undefined") return
-    const md = renderQuantumExposureBriefMarkdown({
-      generatedAtIso: new Date().toISOString(),
-      company: lead.company || null,
-      contactName: lead.name || null,
-      profile: this.profile,
-      probes: this.probes,
-      scorecard: this.scorecard,
-      quote: lead.activeQuote
-    })
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "openagents-quantum-exposure-brief.md"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  }
-}
-
-export const sarahFunnelController = new SarahFunnelClientController()
 
 const makeSarahRuntimeSubscription = (routeSessionToken: string | undefined) =>
   Subscription.make(
@@ -634,6 +281,8 @@ const initialSarahModel = (props: SarahPageProps): SarahPageModel => {
     ttfaMs: null,
     voiceError: null,
     transcripts: [],
+    textTurnCount: 0,
+    audioRecordings: [],
     actions: [],
     promptDraft: "",
     textBusy: false,
@@ -653,56 +302,82 @@ const initialSarahModel = (props: SarahPageProps): SarahPageModel => {
     briefSentMessage: null,
     actionBusy: false,
     actionError: null,
-    kbQuery: ""
+    kbQuery: "",
+    accountChecked: false,
+    accountSignedIn: false,
+    accountLabel: "",
+    accountEmail: null,
+    workosEnabled: false,
+    githubConnected: false,
+    githubLogin: null,
+    authEmailDraft: "",
+    authCodeSent: false,
+    authCodeDraft: "",
+    authDevCodeHint: null,
+    authBusy: false,
+    authError: null,
+    connectedRepos: [],
+    repoSlugDraft: "",
+    repoBranchDraft: "main",
+    repoNotesDraft: "",
+    repoScanBusy: false,
+    repoError: null,
+    repoAudit: null,
+    linkedConversationId: null,
+    workspaceMessages: [],
+    workspaceChatDraft: "",
+    workspaceChatBusy: false
   }
 }
 
 function sarahOrbPresentation(model: SarahPageModel): {
   readonly label: string
-  readonly badgeColor: "success" | "info" | "warning" | "danger" | "secondary"
+  readonly sqClass: string
   readonly orbState: string
   readonly heading: string
   readonly subtitle: string
 } {
+  const displayName = formatVoiceDisplayName(model.voiceName)
   if (model.voiceStatus === "connecting" || model.voiceStatus === "reconnecting") {
     return {
-      label: "Connecting",
-      badgeColor: "info",
+      label: "CONNECTING",
+      sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
       orbState: "connecting",
-      heading: `Connecting to Sarah (${model.voiceName})...`,
-      subtitle: "Opening single-use ephemeral Gemini 4 Live session..."
+      heading: `Connecting to ${displayName}...`,
+      subtitle: "Opening Vercel AI Gateway realtime voice session..."
     }
   }
   if (model.voiceStatus === "connected") {
     if (model.voiceActivity === "speaking") {
       return {
-        label: "Speaking",
-        badgeColor: "success",
+        label: "SPEAKING",
+        sqClass: "oa-sarah-sq oa-sarah-sq-ok",
         orbState: "speaking",
-        heading: `Sarah (${model.voiceName})`,
-        subtitle: "Speaking — interrupt anytime to ask about your stack, TLS, or pricing."
+        heading: displayName,
+        subtitle: "Speaking — interrupt anytime to ask about your stack, TLS, repo, or pricing."
       }
     }
     if (model.muted) {
       return {
-        label: "Muted",
-        badgeColor: "warning",
+        label: "MUTED",
+        sqClass: "oa-sarah-sq oa-sarah-sq-warn",
         orbState: "idle",
-        heading: `Sarah (${model.voiceName}) · Muted`,
+        heading: `${displayName} · Muted`,
         subtitle: "Microphone muted — unmute or type in the bar below."
       }
     }
     return {
-      label: "Listening",
-      badgeColor: "success",
+      label: "LIVE VOICE",
+      sqClass: "oa-sarah-sq oa-sarah-sq-ok",
       orbState: "listening",
-      heading: `Live with Sarah (${model.voiceName})`,
-      subtitle: "Describe your stack casually — your Quantum Exposure Scorecard updates live on the right."
+      heading: `Live with ${displayName}`,
+      subtitle:
+        "Describe your stack casually — your Quantum Exposure Scorecard updates live on the right."
     }
   }
   return {
-    label: "Ready · No Forms",
-    badgeColor: "secondary",
+    label: "READY · NO FORMS",
+    sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
     orbState: "idle",
     heading: "Quantum Risk Assessment with Sarah",
     subtitle:
@@ -720,63 +395,50 @@ export const SarahPage = Html.component({
   subscriptions: ({ props }) => [makeSarahRuntimeSubscription(props.sessionToken)],
   update: {
     RuntimePatched: ($, { patch }) => $.evolve(patch as Partial<SarahPageModel>),
-
     SelectTab: ($, { tab }) => $.evolve({ activeTab: tab }),
-
     SelectVoice: ($, { voiceName }) => {
       sarahFunnelController.setVoiceName(voiceName)
       return $.evolve({ voiceName })
     },
-
     ConnectVoice: ($) => {
       void sarahFunnelController.connectVoice($.model.voiceName)
       return $.evolve({ voiceStatus: "connecting", voiceError: null })
     },
-
     DisconnectVoice: ($) => {
       void sarahFunnelController.disconnectVoice()
       return $.evolve({ voiceStatus: "idle", voiceActivity: "idle" })
     },
-
     ToggleMute: ($) => {
       const next = !$.model.muted
       sarahFunnelController.toggleMute(next)
       return $.evolve({ muted: next })
     },
-
     InterruptVoice: ($) => {
       sarahFunnelController.interruptVoice()
       return $.model
     },
-
     ChangePromptDraft: ($, { value }) => $.evolve({ promptDraft: value }),
-
     SendPrompt: ($) => {
       const text = $.model.promptDraft.trim()
       if (!text) return $.model
       void sarahFunnelController.sendPromptText(text)
       return $.evolve({ promptDraft: "" })
     },
-
     QuickPrompt: ($, { text }) => {
       void sarahFunnelController.sendPromptText(text)
       return $.model
     },
-
     ChangeDomainDraft: ($, { value }) => $.evolve({ domainDraft: value }),
-
     RunDomainProbe: ($) => {
       const domain = $.model.domainDraft.trim()
       if (!domain) return $.model
       void sarahFunnelController.runDomainProbe(domain)
       return $.evolve({ probeBusy: true, actionError: null })
     },
-
     SelectOffer: ($, { offerId }) => {
       void sarahFunnelController.callServerTool("deal_rules_evaluate", { offerId })
       return $.evolve({ selectedOfferId: offerId, paymentUrl: null })
     },
-
     JumpRecommendedOffer: ($, { offerId }) => {
       void sarahFunnelController.callServerTool("deal_rules_evaluate", { offerId })
       return $.evolve({
@@ -785,7 +447,6 @@ export const SarahPage = Html.component({
         paymentUrl: null
       })
     },
-
     DownloadBrief: ($) => {
       sarahFunnelController.downloadCurrentBrief({
         name: $.model.leadName,
@@ -794,11 +455,9 @@ export const SarahPage = Html.component({
       })
       return $.model
     },
-
     ChangeLeadName: ($, { value }) => $.evolve({ leadName: value, actionError: null }),
     ChangeLeadEmail: ($, { value }) => $.evolve({ leadEmail: value, actionError: null }),
     ChangeLeadCompany: ($, { value }) => $.evolve({ leadCompany: value, actionError: null }),
-
     SaveLeadAndSendBrief: ($) => {
       const name = $.model.leadName.trim()
       const email = $.model.leadEmail.trim()
@@ -815,13 +474,12 @@ export const SarahPage = Html.component({
           { email, company },
           {
             briefSentMessage:
-              "Your tailored Quantum Exposure Brief has been recorded — click Download Brief (.md) anytime for your local copy."
+              "Your tailored Quantum Exposure Brief has been recorded — click Brief (.md) anytime for your local copy."
           }
         )
       })()
       return $.evolve({ actionBusy: true, actionError: null })
     },
-
     RequestCheckoutLink: ($) => {
       const name = $.model.leadName.trim()
       const email = $.model.leadEmail.trim()
@@ -844,7 +502,6 @@ export const SarahPage = Html.component({
       })()
       return $.evolve({ actionBusy: true, actionError: null })
     },
-
     EscalateToFounder: ($) => {
       const name = $.model.leadName.trim()
       const email = $.model.leadEmail.trim()
@@ -863,17 +520,67 @@ export const SarahPage = Html.component({
         })
       })()
       return $.evolve({ actionBusy: true, actionError: null })
+    },
+    ChangeAuthEmail: ($, { value }) => $.evolve({ authEmailDraft: value, authError: null }),
+    ChangeAuthCode: ($, { value }) => $.evolve({ authCodeDraft: value, authError: null }),
+    StartMagicAuth: ($) => {
+      void sarahFunnelController.startMagicAuth($.model.authEmailDraft)
+      return $.evolve({ authBusy: true, authError: null })
+    },
+    VerifyMagicAuth: ($) => {
+      void sarahFunnelController.verifyMagicAuth($.model.authEmailDraft, $.model.authCodeDraft)
+      return $.evolve({ authBusy: true, authError: null })
+    },
+    ResetMagicAuth: ($) => {
+      sarahFunnelController.resetMagicAuth()
+      return $.evolve({ authCodeSent: false, authCodeDraft: "", authDevCodeHint: null })
+    },
+    OpenOAuthPopup: ($, { provider }) => {
+      sarahFunnelController.openOAuthPopup(provider)
+      return $.model
+    },
+    ConnectGitHub: ($) => {
+      void sarahFunnelController.connectGitHub()
+      return $.model
+    },
+    PickConnectedRepo: ($, { fullName }) => {
+      const match = $.model.connectedRepos.find((r) => r.fullName === fullName)
+      return $.evolve({
+        repoSlugDraft: fullName,
+        repoBranchDraft: match?.defaultBranch ?? "main",
+        repoError: null
+      })
+    },
+    ChangeRepoSlug: ($, { value }) => $.evolve({ repoSlugDraft: value, repoError: null }),
+    ChangeRepoBranch: ($, { value }) => $.evolve({ repoBranchDraft: value, repoError: null }),
+    ChangeRepoNotes: ($, { value }) => $.evolve({ repoNotesDraft: value, repoError: null }),
+    RunRepoAudit: ($) => {
+      void sarahFunnelController.runRepoAudit({
+        repoSlug: $.model.repoSlugDraft,
+        branch: $.model.repoBranchDraft,
+        focusNotes: $.model.repoNotesDraft
+      })
+      return $.evolve({ repoScanBusy: true, repoError: null })
+    },
+    ChangeWorkspaceChatDraft: ($, { value }) => $.evolve({ workspaceChatDraft: value }),
+    SendWorkspaceChat: ($) => {
+      const msg = $.model.workspaceChatDraft.trim()
+      if (!msg) return $.model
+      void sarahFunnelController.sendWorkspaceChat(msg)
+      return $.evolve({ workspaceChatDraft: "", workspaceChatBusy: true })
     }
   },
 
   view: (h, model) => {
     const pres = sarahOrbPresentation(model)
+    const tierInfo = overallTierTag(model.scorecard.overallTier)
     const isConnected = model.voiceStatus === "connected"
     const isConnecting =
       model.voiceStatus === "connecting" || model.voiceStatus === "reconnecting"
     const kbFacts = model.kbQuery.trim()
       ? lookupPqcKnowledge(model.kbQuery)
       : PQC_KNOWLEDGE_FACTS
+    const effectiveTextCount = Math.max(model.textTurnCount, model.transcripts.length)
 
     return h.div
       .class("oa-sarah-page")
@@ -882,7 +589,7 @@ export const SarahPage = Html.component({
         "data-voice-status": model.voiceStatus
       })
       .children(
-        // Top Header Bar
+        // Architectural Top Header Bar
         h.header.class("oa-sarah-header").children(
           h.div.class("oa-sarah-brand").children(
             h.a
@@ -890,42 +597,27 @@ export const SarahPage = Html.component({
               .attrs({ href: "/", "data-native-nav": "true", "data-testid": "sarah-home-link" })
               .children(
                 h.span.class("inline-flex items-center gap-2").children(
-                  OpenAgentsMark(h, { size: 18 }),
+                  OpenAgentsMark(h, { size: 17 }),
                   h.span("OpenAgents")
                 )
               ),
-            Badge(h, {
-              size: "sm",
-              color: "info",
-              variant: "soft",
-              pill: true,
-              attrs: { "data-testid": "sarah-ai-disclosure-badge" },
-              children: "Sarah · AI Security & Sales Advisor"
-            }),
-            Badge(h, {
-              size: "sm",
-              color: pres.badgeColor,
-              variant: "soft",
-              pill: true,
-              attrs: { "data-testid": "sarah-voice-status-badge" },
-              children: pres.label
-            }),
-            Badge(h, {
-              size: "sm",
-              color: "secondary",
-              variant: "outline",
-              pill: true,
-              children: GEMINI_LIVE_DEFAULT_MODEL
-            }),
+            h.span
+              .class("oa-sarah-mono-tag")
+              .attrs({ "data-testid": "sarah-ai-disclosure-badge" })
+              .children(
+                h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
+                h.span("SARAH · AI SECURITY & SALES ADVISOR")
+              ),
+            h.span
+              .class("oa-sarah-mono-tag")
+              .attrs({ "data-testid": "sarah-voice-status-badge" })
+              .children(h.span.class(pres.sqClass), h.span(pres.label)),
+            h.span.class("oa-sarah-mono-tag").children(`AI GATEWAY · ${AI_GATEWAY_DEFAULT_REALTIME_MODEL}`),
             model.ttfaMs !== null
-              ? Badge(h, {
-                  size: "sm",
-                  color: "info",
-                  variant: "soft",
-                  pill: true,
-                  attrs: { "data-testid": "sarah-ttfa-badge" },
-                  children: `${Math.round(model.ttfaMs)} ms TTFA`
-                })
+              ? h.span
+                  .class("oa-sarah-mono-tag")
+                  .attrs({ "data-testid": "sarah-ttfa-badge" })
+                  .children(`${Math.round(model.ttfaMs)} MS TTFA`)
               : null
           ),
           h.div.class("oa-voice-selectors").children(
@@ -935,7 +627,7 @@ export const SarahPage = Html.component({
                 value: model.voiceName,
                 size: "xs",
                 variant: "outline",
-                ariaLabel: "Sarah voice preset",
+                ariaLabel: "Sarah voice tone",
                 testId: "sarah-voice-preset-select",
                 items: VOICE_PRESETS.slice(0, 2).map((preset) => ({
                   value: preset.voiceName,
@@ -958,7 +650,7 @@ export const SarahPage = Html.component({
           )
         ),
 
-        // Full-Height 50/50 Split Shell
+        // Full-Height Architectural Split Shell
         h.main.class("oa-sarah-split").children(
           // Left Pane: Voice Stage, Live Transcript, Employee Authority Card & Control Dock
           h.section
@@ -1007,7 +699,7 @@ export const SarahPage = Html.component({
 
                 LiveVoiceTranscript(h, {
                   transcripts: model.transcripts,
-                  assistantSpeakerName: "Sarah (AI · OpenAgents)",
+                  assistantSpeakerName: "Sarah · OpenAgents",
                   emptyLabel:
                     "Start talking with Sarah or pick a starter scenario below — no signup or form required:",
                   showQuickChips: true,
@@ -1042,48 +734,107 @@ export const SarahPage = Html.component({
               })
             ),
 
-          // Right Pane: Interactive Assessment Scorecard, Service Offerings & Curated PQC KB
+          // Right Pane: openagents.com Architectural Telemetry + Scorecard, Repo Audit & Synced Chat, Services, KB
           h.section
             .class("oa-sarah-right")
-            .attrs({ "aria-label": "Quantum Exposure Assessment & Service Offerings" })
+            .attrs({ "aria-label": "Quantum Exposure Assessment, Repo Audit & Service Offerings" })
             .children(
+              // 4-Cell Telemetry Strip (openagents.com .countdown grid aesthetic)
+              h.div
+                .class("oa-sarah-telemetry-strip")
+                .attrs({ "data-testid": "sarah-telemetry-strip" })
+                .children(
+                  h.div.class("oa-sarah-telemetry-cell").children(
+                    h.span.class("oa-sarah-telemetry-label").children("EXPOSURE POSTURE"),
+                    h.span.class("oa-sarah-telemetry-val").children(tierInfo.label)
+                  ),
+                  h.div.class("oa-sarah-telemetry-cell").children(
+                    h.span.class("oa-sarah-telemetry-label").children("PROFILE COVERAGE"),
+                    h.span
+                      .class("oa-sarah-telemetry-val")
+                      .children(`${model.scorecard.completenessPct}% MAPPED`)
+                  ),
+                  h.div.class("oa-sarah-telemetry-cell").children(
+                    h.span.class("oa-sarah-telemetry-label").children("WORKSPACE & REPO"),
+                    h.span.class("oa-sarah-telemetry-val").children(
+                      model.repoAudit
+                        ? model.repoAudit.repoSlug
+                        : model.accountSignedIn
+                          ? "READY · ATTACH REPO"
+                          : "SIGN IN · REPO GATE"
+                    )
+                  ),
+                  h.div.class("oa-sarah-telemetry-cell").children(
+                    h.span.class("oa-sarah-telemetry-label").children("SAVED ARCHIVE"),
+                    h.span
+                      .class("oa-sarah-telemetry-val")
+                      .attrs({ "data-testid": "sarah-archive-count-val" })
+                      .children(
+                        `${effectiveTextCount} TXT · ${model.audioRecordings.length} WAV`
+                      )
+                  )
+                ),
+
+              // Architectural Zero-Radius Tabs Bar
               h.div.class("oa-sarah-tabs-bar").attrs({ role: "tablist" }).children(
-                Button(h, {
-                  size: "xs",
-                  variant: model.activeTab === "scorecard" ? "solid" : "ghost",
-                  color: model.activeTab === "scorecard" ? "primary" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "sarah-tab-scorecard" },
-                  onClick: () => SarahPageMessage.SelectTab({ tab: "scorecard" }),
-                  children: [
-                    Icon(h, { name: "shield", size: 12 }),
-                    h.span(`Exposure Scorecard (${model.scorecard.completenessPct}%)`)
-                  ]
-                }),
-                Button(h, {
-                  size: "xs",
-                  variant: model.activeTab === "services" ? "solid" : "ghost",
-                  color: model.activeTab === "services" ? "primary" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "sarah-tab-services" },
-                  onClick: () => SarahPageMessage.SelectTab({ tab: "services" }),
-                  children: [
-                    Icon(h, { name: "briefcase", size: 12 }),
-                    h.span("Hardening & OpenAgents Services")
-                  ]
-                }),
-                Button(h, {
-                  size: "xs",
-                  variant: model.activeTab === "knowledge" ? "solid" : "ghost",
-                  color: model.activeTab === "knowledge" ? "primary" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "sarah-tab-knowledge" },
-                  onClick: () => SarahPageMessage.SelectTab({ tab: "knowledge" }),
-                  children: [
-                    Icon(h, { name: "file-text", size: 12 }),
-                    h.span("NIST PQC Knowledge Base")
-                  ]
-                })
+                h.div
+                  .class(
+                    `oa-sarah-tab-item${model.activeTab === "scorecard" ? " oa-sarah-tab-item-active" : ""}`
+                  )
+                  .children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: model.activeTab === "scorecard" ? "primary" : "secondary",
+                      attrs: { "data-testid": "sarah-tab-scorecard" },
+                      onClick: () => SarahPageMessage.SelectTab({ tab: "scorecard" }),
+                      children: `01 · Exposure (${model.scorecard.completenessPct}%)`
+                    })
+                  ),
+                h.div
+                  .class(
+                    `oa-sarah-tab-item${model.activeTab === "repo" ? " oa-sarah-tab-item-active" : ""}`
+                  )
+                  .children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: model.activeTab === "repo" ? "primary" : "secondary",
+                      attrs: { "data-testid": "sarah-tab-repo" },
+                      onClick: () => SarahPageMessage.SelectTab({ tab: "repo" }),
+                      children: model.repoAudit
+                        ? `02 · Repo & Chat (${model.repoAudit.repoSlug})`
+                        : "02 · Repo Audit & Chat"
+                    })
+                  ),
+                h.div
+                  .class(
+                    `oa-sarah-tab-item${model.activeTab === "services" ? " oa-sarah-tab-item-active" : ""}`
+                  )
+                  .children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: model.activeTab === "services" ? "primary" : "secondary",
+                      attrs: { "data-testid": "sarah-tab-services" },
+                      onClick: () => SarahPageMessage.SelectTab({ tab: "services" }),
+                      children: "03 · Hardening & Services"
+                    })
+                  ),
+                h.div
+                  .class(
+                    `oa-sarah-tab-item${model.activeTab === "knowledge" ? " oa-sarah-tab-item-active" : ""}`
+                  )
+                  .children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: model.activeTab === "knowledge" ? "primary" : "secondary",
+                      attrs: { "data-testid": "sarah-tab-knowledge" },
+                      onClick: () => SarahPageMessage.SelectTab({ tab: "knowledge" }),
+                      children: "04 · NIST PQC Reference"
+                    })
+                  )
               ),
 
               h.div.class("oa-sarah-canvas-scroll").children(
@@ -1093,40 +844,94 @@ export const SarahPage = Html.component({
                       domainDraft: model.domainDraft,
                       probeBusy: model.probeBusy,
                       probes: model.probes,
+                      repoConnectedSlug: model.repoAudit?.repoSlug ?? null,
                       onChangeDomainDraft: (value) =>
                         SarahPageMessage.ChangeDomainDraft({ value }),
                       onRunProbe: () => SarahPageMessage.RunDomainProbe(),
+                      onOpenRepoAudit: () => SarahPageMessage.SelectTab({ tab: "repo" }),
                       onViewRecommendedOffer: (offerId) =>
                         SarahPageMessage.JumpRecommendedOffer({ offerId }),
                       onDownloadBrief: () => SarahPageMessage.DownloadBrief()
                     })
-                  : model.activeTab === "services"
-                    ? SarahServiceCatalogView(h, {
-                        recommendedOfferId: model.scorecard.recommendedOfferId,
-                        selectedOfferId: model.selectedOfferId,
-                        activeQuote: model.activeQuote,
-                        paymentUrl: model.paymentUrl,
-                        paymentMode: model.paymentMode,
-                        leadName: model.leadName,
-                        leadEmail: model.leadEmail,
-                        leadCompany: model.leadCompany,
-                        leadSaved: model.leadSaved,
-                        escalationSent: model.escalationSent,
-                        briefSentMessage: model.briefSentMessage,
-                        actionBusy: model.actionBusy,
-                        actionError: model.actionError,
-                        onSelectOffer: (offerId) => SarahPageMessage.SelectOffer({ offerId }),
-                        onChangeLeadName: (value) => SarahPageMessage.ChangeLeadName({ value }),
-                        onChangeLeadEmail: (value) => SarahPageMessage.ChangeLeadEmail({ value }),
-                        onChangeLeadCompany: (value) =>
-                          SarahPageMessage.ChangeLeadCompany({ value }),
-                        onSaveLeadAndSendBrief: () => SarahPageMessage.SaveLeadAndSendBrief(),
-                        onRequestCheckoutLink: () => SarahPageMessage.RequestCheckoutLink(),
-                        onEscalateToFounder: () => SarahPageMessage.EscalateToFounder()
+                  : model.activeTab === "repo"
+                    ? SarahRepoAuditView(h, {
+                        accountChecked: model.accountChecked,
+                        accountSignedIn: model.accountSignedIn,
+                        accountLabel: model.accountLabel,
+                        accountEmail: model.accountEmail,
+                        workosEnabled: model.workosEnabled,
+                        githubConnected: model.githubConnected,
+                        githubLogin: model.githubLogin,
+                        authEmailDraft: model.authEmailDraft,
+                        authCodeSent: model.authCodeSent,
+                        authCodeDraft: model.authCodeDraft,
+                        authDevCodeHint: model.authDevCodeHint,
+                        authBusy: model.authBusy,
+                        authError: model.authError,
+                        repos: model.connectedRepos,
+                        repoSlugDraft: model.repoSlugDraft,
+                        repoBranchDraft: model.repoBranchDraft,
+                        repoNotesDraft: model.repoNotesDraft,
+                        repoScanBusy: model.repoScanBusy,
+                        repoError: model.repoError,
+                        repoAudit: model.repoAudit,
+                        linkedConversationId: model.linkedConversationId,
+                        workspaceMessages: model.workspaceMessages,
+                        workspaceChatDraft: model.workspaceChatDraft,
+                        workspaceChatBusy: model.workspaceChatBusy,
+                        audioRecordings: model.audioRecordings,
+                        textTurnCount: effectiveTextCount,
+                        onChangeAuthEmail: (value) =>
+                          SarahPageMessage.ChangeAuthEmail({ value }),
+                        onChangeAuthCode: (value) => SarahPageMessage.ChangeAuthCode({ value }),
+                        onStartMagicAuth: () => SarahPageMessage.StartMagicAuth(),
+                        onVerifyMagicAuth: () => SarahPageMessage.VerifyMagicAuth(),
+                        onResetMagicAuth: () => SarahPageMessage.ResetMagicAuth(),
+                        onOpenOAuthPopup: (provider) =>
+                          SarahPageMessage.OpenOAuthPopup({ provider }),
+                        onConnectGitHub: () => SarahPageMessage.ConnectGitHub(),
+                        onPickConnectedRepo: (fullName) =>
+                          SarahPageMessage.PickConnectedRepo({ fullName }),
+                        onChangeRepoSlug: (value) => SarahPageMessage.ChangeRepoSlug({ value }),
+                        onChangeRepoBranch: (value) =>
+                          SarahPageMessage.ChangeRepoBranch({ value }),
+                        onChangeRepoNotes: (value) =>
+                          SarahPageMessage.ChangeRepoNotes({ value }),
+                        onRunRepoAudit: () => SarahPageMessage.RunRepoAudit(),
+                        onChangeWorkspaceChatDraft: (value) =>
+                          SarahPageMessage.ChangeWorkspaceChatDraft({ value }),
+                        onSendWorkspaceChat: () => SarahPageMessage.SendWorkspaceChat()
                       })
-                    : SarahPqcKnowledgeSourcesView(h, {
-                        facts: kbFacts
-                      })
+                    : model.activeTab === "services"
+                      ? SarahServiceCatalogView(h, {
+                          recommendedOfferId: model.scorecard.recommendedOfferId,
+                          selectedOfferId: model.selectedOfferId,
+                          activeQuote: model.activeQuote,
+                          paymentUrl: model.paymentUrl,
+                          paymentMode: model.paymentMode,
+                          leadName: model.leadName,
+                          leadEmail: model.leadEmail,
+                          leadCompany: model.leadCompany,
+                          leadSaved: model.leadSaved,
+                          escalationSent: model.escalationSent,
+                          briefSentMessage: model.briefSentMessage,
+                          actionBusy: model.actionBusy,
+                          actionError: model.actionError,
+                          onSelectOffer: (offerId) => SarahPageMessage.SelectOffer({ offerId }),
+                          onChangeLeadName: (value) =>
+                            SarahPageMessage.ChangeLeadName({ value }),
+                          onChangeLeadEmail: (value) =>
+                            SarahPageMessage.ChangeLeadEmail({ value }),
+                          onChangeLeadCompany: (value) =>
+                            SarahPageMessage.ChangeLeadCompany({ value }),
+                          onSaveLeadAndSendBrief: () =>
+                            SarahPageMessage.SaveLeadAndSendBrief(),
+                          onRequestCheckoutLink: () => SarahPageMessage.RequestCheckoutLink(),
+                          onEscalateToFounder: () => SarahPageMessage.EscalateToFounder()
+                        })
+                      : SarahPqcKnowledgeSourcesView(h, {
+                          facts: kbFacts
+                        })
               )
             )
         )

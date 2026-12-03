@@ -227,3 +227,122 @@ export async function listGeminiPrebuiltVoices(
         : null
   return { voices, nextPageToken }
 }
+
+export const AI_GATEWAY_HTTP_BASE = "https://ai-gateway.vercel.sh"
+export const AI_GATEWAY_REALTIME_BASE = "https://ai-gateway.vercel.sh/v4/ai"
+export const AI_GATEWAY_REALTIME_SUBPROTOCOL = "ai-gateway-realtime.v1"
+export const AI_GATEWAY_AUTH_SUBPROTOCOL_PREFIX = "ai-gateway-auth."
+
+export function buildVercelAiGatewayRealtimeUrl(
+  modelId: string,
+  baseURL: string = AI_GATEWAY_REALTIME_BASE
+): string {
+  const cleanBase = baseURL.replace(/\/+$/, "").replace(/^http/, "ws")
+  const url = new URL(`${cleanBase}/realtime-model`)
+  url.searchParams.set("ai-model-id", modelId)
+  return url.toString()
+}
+
+export function buildVercelAiGatewayRealtimeProtocols(token: string): ReadonlyArray<string> {
+  return [AI_GATEWAY_REALTIME_SUBPROTOCOL, `${AI_GATEWAY_AUTH_SUBPROTOCOL_PREFIX}${token}`]
+}
+
+export interface MintAiGatewayRealtimeSecretOptions {
+  readonly apiKey: string
+  readonly model?: string | undefined
+  readonly expiresAfterSeconds?: number | undefined
+  readonly baseURL?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export interface MintedAiGatewayRealtimeSecret {
+  readonly token: string
+  readonly wsUrl: string
+  readonly wsProtocols: ReadonlyArray<string>
+  readonly model: string
+  readonly expiresAt: string
+}
+
+/**
+ * Mints a single-use, short-lived `vcst_` client secret from Vercel AI Gateway
+ * (`POST /v1/realtime/client-secrets`, max `expiresIn: 300`) so the browser can
+ * open a normalized AI Gateway Realtime WebSocket without exposing `AI_GATEWAY_API_KEY`.
+ */
+export async function mintVercelAiGatewayRealtimeSecret(
+  options: MintAiGatewayRealtimeSecretOptions
+): Promise<MintedAiGatewayRealtimeSecret> {
+  const apiKey = options.apiKey.trim()
+  if (!apiKey) {
+    throw new VoiceError({
+      code: "auth_missing",
+      message: "AI_GATEWAY_API_KEY is required to mint a Vercel AI Gateway realtime client secret."
+    })
+  }
+  const fetchFn = options.fetchImpl ?? globalThis.fetch
+  const model = (options.model ?? "google/gemini-3.8-live").trim()
+  const expiresIn = Math.max(30, Math.min(300, Math.round(options.expiresAfterSeconds ?? 300)))
+  const baseHttp = (options.baseURL ?? AI_GATEWAY_HTTP_BASE).replace(/\/+$/, "")
+
+  const parsed = await runFetchWithVoiceTimeout({
+    timeoutMs: options.timeoutMs,
+    operationLabel: "Minting Vercel AI Gateway realtime client secret",
+    run: async (signal) => {
+      const response = await fetchFn(`${baseHttp}/v1/realtime/client-secrets`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "ai-gateway-protocol-version": "0.0.1",
+          "ai-gateway-auth-method": "api-key"
+        },
+        body: JSON.stringify({
+          model,
+          expiresIn
+        }),
+        signal
+      })
+
+      if (!response.ok) {
+        const rawText = await response.text().catch(() => "")
+        let cleanDetail = rawText.slice(0, 320)
+        try {
+          const errJson = JSON.parse(rawText) as { error?: { message?: string } }
+          if (typeof errJson?.error?.message === "string") {
+            cleanDetail = errJson.error.message
+          }
+        } catch {
+          // keep raw text snippet
+        }
+        throw new VoiceError({
+          code: "token_mint_failed",
+          message: `Vercel AI Gateway realtime token failed (HTTP ${response.status})${cleanDetail ? `: ${cleanDetail}` : ""}`
+        })
+      }
+
+      return (await response.json()) as Record<string, unknown>
+    }
+  })
+
+  const token = typeof parsed["token"] === "string" ? parsed["token"].trim() : ""
+  if (!token) {
+    throw new VoiceError({
+      code: "token_mint_failed",
+      message: "Vercel AI Gateway client-secrets response omitted token."
+    })
+  }
+
+  const expiresAtSec = typeof parsed["expiresAt"] === "number" ? parsed["expiresAt"] : null
+  const expiresAt =
+    expiresAtSec !== null
+      ? new Date(expiresAtSec * 1000).toISOString()
+      : new Date(Date.now() + expiresIn * 1000).toISOString()
+
+  return {
+    token,
+    wsUrl: buildVercelAiGatewayRealtimeUrl(model),
+    wsProtocols: buildVercelAiGatewayRealtimeProtocols(token),
+    model,
+    expiresAt
+  }
+}
