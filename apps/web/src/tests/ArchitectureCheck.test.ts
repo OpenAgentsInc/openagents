@@ -191,5 +191,6 @@ describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake 
     expect(result.routeFilesAudited).toBeGreaterThanOrEqual(12)
     expect(result.totalRoutesAudited).toBeGreaterThanOrEqual(200)
     expect(result.testFilesAudited).toBeGreaterThan(50)
+    expect(result.hygieneFilesAudited).toBeGreaterThanOrEqual(400)
   })
 })

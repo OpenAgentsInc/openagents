@@ -17,22 +17,43 @@ const PUBLIC_DIRS = [
   "src/mcp",
   "src/sandbox",
   "src/server",
+  "public",
+  "scripts",
   "../../packages/shared/src",
   "../../packages/ui/styles",
   "../../packages/ui/src",
   "../../packages/agent/src",
+  "../../packages/voice/src",
+  "../../packages/effect-acp/src",
+  "../../packages/effect-3d/src",
+  "../../apps/desktop",
+  "../../apps/ios",
+  "../../apps/android",
   "confect",
   "convex",
   "evals"
 ]
 
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "out",
+  "build",
+  "Generated",
+  ".gradle",
+  ".kotlin",
+  "DerivedData",
+  ".build"
+])
+
 const PUBLIC_ROOT_FILES = ["Dockerfile.sandbox"]
 
 /**
  * Explicitly hosted-only files that remain strictly in private `OpenAgentsInc/openagents.com`
- * (excluded from public migration in CONSOL-2).
+ * (excluded from public migration in CONSOL-2), plus this gate script's own regex definitions.
  */
-const PRIVATE_ONLY_FILES = new Set([])
+const PRIVATE_ONLY_FILES = new Set(["scripts/check-public-boundary.mjs"])
 
 const TEXT_EXTENSIONS = new Set([
   ".ts",
@@ -44,7 +65,14 @@ const TEXT_EXTENSIONS = new Set([
   ".css",
   ".md",
   ".html",
-  ".base"
+  ".base",
+  ".swift",
+  ".kt",
+  ".kts",
+  ".xml",
+  ".plist",
+  ".entitlements",
+  ".sh"
 ])
 
 const FORBIDDEN_RULES = [
@@ -55,7 +83,7 @@ const FORBIDDEN_RULES = [
   },
   {
     id: "gcp-project-id",
-    pattern: /\bopenagentsgemini\b/,
+    pattern: /(?<![A-Za-z0-9_-])openagentsgemini(?![A-Za-z0-9_-])/,
     message: "Hardcoded GCP project ID must stay in private deploy/ ops or env vars"
   },
   {
@@ -84,7 +112,7 @@ function walk(dirRel, out) {
   const abs = path.join(ROOT, dirRel)
   if (!fs.existsSync(abs)) return
   for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue
+    if (SKIP_DIRS.has(entry.name)) continue
     const rel = path.posix.join(dirRel, entry.name)
     if (entry.isDirectory()) {
       walk(rel, out)

@@ -1,3 +1,4 @@
+// Firm reason: 1 (headless browser/CDP glue verifying staged phrase-gate DOM/Wasm/WebCrypto behavior)
 // Verify the actual HTTPS public-fixture service and its selected revision.
 import{existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync}from'node:fs';import{tmpdir}from'node:os';import{join,resolve}from'node:path';
 const[url,mode,artifact,reportPath]=process.argv.slice(2);if(!reportPath||!['baseline','experimental'].includes(mode))throw Error('usage URL baseline|experimental ARTIFACT REPORT');

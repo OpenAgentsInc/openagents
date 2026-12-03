@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies complete nostr_sign_step declassification closure outside Coax)
 """The whole Nostr signing entry under classification v4 (#4828).
 
 Runs the large profile over nostr_sign_step, the signer's complete closure,

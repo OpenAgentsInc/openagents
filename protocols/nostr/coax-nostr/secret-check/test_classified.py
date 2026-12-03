@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: adversarial classified-root negative controls outside Coax)
 """Source-bound classified root controls; no target or production claims."""
 import copy
 import ctypes as C

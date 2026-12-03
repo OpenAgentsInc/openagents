@@ -520,19 +520,11 @@ export const buildHeadlessChromiumArgs = (opts: {
   readonly userDataDir: string
   readonly noSandbox: boolean
 }): ReadonlyArray<string> => [
-  "--headless=new",
-  "--remote-debugging-port=0",
-  "--remote-debugging-address=127.0.0.1",
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--use-mock-keychain",
-  "--password-store=basic",
-  "--disable-gpu",
-  "--disable-dev-shm-usage",
-  "--mute-audio",
-  "--disable-background-networking",
-  "--disable-sync",
-  "--metrics-recording-only",
+  "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+  "--no-first-run", "--no-default-browser-check",
+  "--use-mock-keychain", "--password-store=basic",
+  "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio",
+  "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
   ...(opts.noSandbox ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
   `--user-data-dir=${opts.userDataDir}`,
   "about:blank"

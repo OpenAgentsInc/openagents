@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies source-only ECDH guard decisions outside Coax)
 """Opt-in reviewed source-only guard decision; not target or production approval."""
 import argparse
 import ctypes as C

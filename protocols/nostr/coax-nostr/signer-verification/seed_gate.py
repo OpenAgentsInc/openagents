@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: negative-tests the signer secret-flow gate by seeding a key-dependent C branch)
 """Negative-test a signer shell gate with one extra branch on the raw key.
 
 Runs copies in a new temporary repository layout. A compiler-output shim supplies

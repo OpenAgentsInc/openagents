@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies atomic RENAME_EXCL artifact publication semantics outside Coax)
 """The public artifact destination is never replaced by publication."""
 import errno,importlib.util,pathlib,tempfile,unittest
 spec=importlib.util.spec_from_file_location('owned_builder',pathlib.Path(__file__).with_name('build.py'));builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)

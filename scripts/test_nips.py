@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies upstream NIP SHA-256 inventory and local index invariants)
 """Regression checks for source bytes, full inventory and local index policy."""
 import json
 from pathlib import Path

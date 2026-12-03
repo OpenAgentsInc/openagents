@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: builds experimental ECDH library and verifies exported symbol isolation outside Coax)
 """Build one experimental owner-only ECDH library, refusing exposed internals."""
 import argparse,ctypes,hashlib,json,os,pathlib,platform,shutil,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[3];COMPILER=ROOT/'vendor/coax/coax/bin/coax';P=ROOT/'vendor/coax/coax/lib/crypto/platform'

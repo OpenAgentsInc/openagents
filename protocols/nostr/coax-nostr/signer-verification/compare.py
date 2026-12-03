@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: measures compiled signer secret flow under Valgrind memcheck across build profiles)
 """Measure signer secret flow under two native build profiles; never approve crypto.
 
 Tooling only. The signer and all cryptographic decisions remain in Coax.

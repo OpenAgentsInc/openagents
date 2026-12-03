@@ -9,75 +9,10 @@
 # (tools-check), so a tool written since is Coax or says its Firm reason:.
 # A folder that has moved since says so in a line "# moved: OLD/ -> NEW/", and a
 # listed path under NEW/ must have been tracked there under OLD/.
-# moved: apps/aethyrforge-desktop/ -> apps/metaverse-engine-desktop/
-# moved: verse/ -> metaverse/worlds/
-# moved: aethyr/forge/ -> metaverse/engine/editor/
-# moved: aethyr/ -> metaverse/engine/
-# moved: metaverse/ -> metaverse/worlds/
-# moved: metaverse-engine/ -> metaverse/engine/
-# moved: tools/coax-nostr/ -> protocols/nostr/coax-nostr/
-# moved: tools/coax-unicode/ -> coax/tests/unicode-tools/
 # moved: apps/openagents-ios/ -> apps/ios/
-# moved: coax/book/ -> books/coax/
-# moved: aethyr/book/ -> books/metaverse-engine/
-# moved: coax/web/api/ -> services/api/
-# moved: coax/web/agent/ -> services/agent/
-# moved: coax/web/project/ -> services/project/
-# moved: coax/web/voice/ -> services/voice/
-# moved: coax/web/unlock/ -> services/unlock/
-# moved: coax/lib/microcoder/ -> runtime/microcoder/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
 apps/ios/tools/app_store.py
-runtime/microcoder/live.sh
-runtime/microcoder/tools_smoke.sh
 scripts/join-pylon.sh
 scripts/nips.py
-scripts/prepare-confidential-oracle.sh
-scripts/probe-confidential-pylon.sh
 scripts/publish-coax-book.py
 scripts/pylon-fetch-model.py
-scripts/test_nips.py
-protocols/nostr/coax-nostr/ecdh-owned-guards/check.py
-protocols/nostr/coax-nostr/ecdh-owned-guards/run.py
-protocols/nostr/coax-nostr/ecdh-owned/build.py
-protocols/nostr/coax-nostr/ecdh-owned/test_publication.py
-protocols/nostr/coax-nostr/ecdh-public-guards/check.py
-protocols/nostr/coax-nostr/ecdh-public-guards/run.py
-protocols/nostr/coax-nostr/guard-binding/check.py
-protocols/nostr/coax-nostr/guard-binding/run.py
-protocols/nostr/coax-nostr/large-source-audit/aggregate.py
-protocols/nostr/coax-nostr/large-source-audit/check.py
-protocols/nostr/coax-nostr/large-source-audit/test_correspondence.py
-protocols/nostr/coax-nostr/large-source-audit/test_large_closure.py
-protocols/nostr/coax-nostr/large-source-audit/test_public_views.py
-protocols/nostr/coax-nostr/large-source-audit/test_signer_entry.py
-protocols/nostr/coax-nostr/pbkdf2/browser.ts
-protocols/nostr/coax-nostr/phrase-gate/browser.ts
-protocols/nostr/coax-nostr/phrase-gate/build.ts
-protocols/nostr/coax-nostr/phrase-gate/extra-vectors.ts
-protocols/nostr/coax-nostr/phrase-gate/server.cjs
-protocols/nostr/coax-nostr/phrase-gate/stage.ts
-protocols/nostr/coax-nostr/phrase-gate/staging-browser.ts
-protocols/nostr/coax-nostr/phrase-gate/test_phrase_gate.py
-protocols/nostr/coax-nostr/public-guard-binding/check.py
-protocols/nostr/coax-nostr/public-guard-binding/run.py
-protocols/nostr/coax-nostr/public-view-check/aggregate.py
-protocols/nostr/coax-nostr/public-view-check/check.py
-protocols/nostr/coax-nostr/public-view-check/test_public_views.py
-protocols/nostr/coax-nostr/secret-check/aggregate.py
-protocols/nostr/coax-nostr/secret-check/check.py
-protocols/nostr/coax-nostr/secret-check/test_aggregate.py
-protocols/nostr/coax-nostr/secret-check/test_classified.py
-protocols/nostr/coax-nostr/secret-check/test_source_policy.py
-protocols/nostr/coax-nostr/signer-verification/compare.py
-protocols/nostr/coax-nostr/signer-verification/seed_gate.py
-protocols/nostr/coax-nostr/signer-verification/test_compare.py
-protocols/nostr/coax-nostr/timing/browser.ts
-protocols/nostr/coax-nostr/zeroize/test_zeroize.py
-
-# 2026-11-02: found by tools-check's first enforced run (release.sh) with neither a
-# Firm reason: line nor a place on this list; written after the 2026-10-30 rule or
-# missed by the first sweep. Each is ported, or gets a Firm reason: header and leaves.
-scripts/book_routes.py
-scripts/test_publish_coax_book.py
-scripts/tests/test_book_routes.py

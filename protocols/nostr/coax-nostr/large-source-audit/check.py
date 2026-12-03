@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: external ctypes/hash audit driver verifying Coax classification outputs)
 """Optional audit I/O driver. All language parsing, flow and admission are Coax."""
 import argparse
 import ctypes as C

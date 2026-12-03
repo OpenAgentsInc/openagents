@@ -1,3 +1,4 @@
+// Firm reason: 2 (independent oracle: stages clean baseline/experimental fixture bundles without test hooks outside Coax)
 // Assemble only the two public fixture artifacts, never compiler/test hooks.
 import{mkdirSync,cpSync,copyFileSync,writeFileSync}from'node:fs';import{join,resolve}from'node:path';
 const directory=resolve(process.argv[2]??'coax/bin/phrase-gate-cloud'),build=join(directory,'build');mkdirSync(directory,{recursive:true});

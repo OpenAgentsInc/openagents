@@ -4,7 +4,6 @@ import {
   McpAppCspConfigSchema,
   resolveBuiltInMcpAppHtml
 } from "./mcp-apps.ts"
-import type { ActivityItem, ToolCallEntry } from "./wire.ts"
 
 /**
  * Browser-safe schemas and pure extractors for inline MCP `2026-07-28`
@@ -392,10 +391,22 @@ export const extractMcpAppFromToolOutput = (
   }
 }
 
+export interface ExtractableToolCall {
+  readonly id: string
+  readonly command: string
+  readonly output: string
+}
+
+export interface ExtractableActivityItem {
+  readonly id: string
+  readonly command: string
+  readonly output?: string | undefined
+}
+
 export interface ExtractableChatMessage {
   readonly id: string
-  readonly tools: ReadonlyArray<ToolCallEntry>
-  readonly activity?: ReadonlyArray<ActivityItem> | undefined
+  readonly tools: ReadonlyArray<ExtractableToolCall>
+  readonly activity?: ReadonlyArray<ExtractableActivityItem> | undefined
   readonly mcpElicitations?: ReadonlyArray<McpMessageElicitation> | undefined
   readonly mcpApps?: ReadonlyArray<McpMessageApp> | undefined
 }

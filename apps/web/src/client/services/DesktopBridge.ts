@@ -1,6 +1,15 @@
 import { Effect, Queue, Stream } from "effect"
 import type { DesktopOS } from "@openagentsinc/shared/desktop-bridge.ts"
-import type { SyncTokenResponse } from "./ConvexClientLayer.ts"
+
+export interface SyncTokenResponse {
+  readonly token: string
+  readonly expiresAtMs: number
+  readonly issuer: string
+  readonly audience: string
+  readonly accountId: string
+  readonly sid: string
+  readonly convexUrl: string | null
+}
 
 export interface DesktopBridgeEvent {
   readonly topic: string

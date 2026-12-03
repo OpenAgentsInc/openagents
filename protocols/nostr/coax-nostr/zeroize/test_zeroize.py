@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: inspects compiled binaries and verifies explicit secret-buffer zeroization outside Coax)
 """Explicit identified-buffer erasure checks; never a hidden-copy guarantee."""
 import ctypes as C
 import hashlib

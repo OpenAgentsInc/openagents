@@ -1,3 +1,4 @@
+// Firm reason: 3 (isolated Node HTTP reference fixture server for cross-profile phrase-gate browser verification)
 // Isolated public-fixture service. No project keys, relay fetch or host imports.
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'public'),mode=process.env.GATE_PROFILE??'baseline';

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: adversarial physical-closure checks for classification profile outside Coax)
 """Adversarial physical-closure checks for the provisional large profile."""
 import json
 import subprocess

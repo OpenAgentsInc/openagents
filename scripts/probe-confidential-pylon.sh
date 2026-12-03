@@ -1,4 +1,5 @@
 #!/bin/sh
+# Firm reason: 2 (independent operational attestation verifier oracle; never a product admission or signing path)
 # Optional operational oracle, never a product admission or signing path.
 set -eu
 umask 077

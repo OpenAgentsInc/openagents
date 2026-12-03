@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: adversarial public-view taint and effect checks outside Coax)
 """Source-bound view premises and public-only taint/effect adversarial cases."""
 import copy
 import hashlib

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies aggregate source, alias, and bounded-control secret audits outside Coax)
 """Actual aggregate source, alias and bounded-control audit integration."""
 import ctypes as C
 import json

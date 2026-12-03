@@ -1,3 +1,4 @@
+# Firm reason: 2 (independent oracle: tiny-fixture checks for book-route receipt verification)
 """Independent, tiny-fixture checks for book-route evidence and selective reuse.
 
 These tests never run a real Coax compiler, numerical gate, model or network.

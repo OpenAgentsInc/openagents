@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: outer trust-anchor runner verifying reviewed ECDH guard bindings outside Coax)
 """Reviewed outer trust anchor for one conditional source-only decision."""
 import argparse
 import hashlib

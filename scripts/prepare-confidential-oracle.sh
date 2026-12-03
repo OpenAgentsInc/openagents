@@ -1,4 +1,5 @@
 #!/bin/sh
+# Firm reason: 3 (stages the pinned historical Rust attestation reference oracle we test against; never product runtime)
 # Export only the already-qualified historical testing oracle, never the old app.
 set -eu
 umask 077

@@ -20,9 +20,8 @@ import os from "node:os"
 import path from "node:path"
 
 const ORIGIN = (process.env.OA_DESKTOP_ORIGIN || "https://openagents.com").trim().replace(/\/+$/, "")
-const BRIDGE_URL = (process.env.OA_SANDBOX_BRIDGE_URL || "https://oa-sandbox-bridge-ezxz4mgdsq-uc.a.run.app")
-  .trim()
-  .replace(/\/+$/, "")
+const BRIDGE_URL = (process.env.OA_SANDBOX_BRIDGE_URL || "").trim().replace(/\/+$/, "")
+const GCP_PROJECT = (process.env.OA_GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || "").trim()
 const ACCOUNT_ID = (process.env.OA_EVAL_ACCOUNT_ID || "wos_user_01KF9W8PTHZDMKV7K20X6YAKPY").trim()
 
 const parseEnvFile = (filePath) => {
@@ -48,13 +47,14 @@ const loadTokens = () => {
   if (!userToken) {
     throw new Error("OA_DESKTOP_TOKEN env var or ~/.openagents/desktop-bridge/bridge.env required")
   }
+  if (!BRIDGE_URL) {
+    throw new Error("OA_SANDBOX_BRIDGE_URL env var required")
+  }
+  const secretArgs = ["secrets", "versions", "access", "latest", "--secret=oa-sandbox-bridge-token"]
+  if (GCP_PROJECT) secretArgs.push(`--project=${GCP_PROJECT}`)
   const bridgeToken =
     (process.env.OA_SANDBOX_BRIDGE_TOKEN || "").trim() ||
-    execFileSync(
-      "gcloud",
-      ["secrets", "versions", "access", "latest", "--secret=oa-sandbox-bridge-token", "--project=openagentsgemini"],
-      { encoding: "utf8" }
-    ).trim()
+    execFileSync("gcloud", secretArgs, { encoding: "utf8" }).trim()
   return { userToken, bridgeToken }
 }
 

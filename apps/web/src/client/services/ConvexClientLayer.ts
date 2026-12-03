@@ -3,20 +3,13 @@ import { Context, Effect, Exit, Layer, Scope } from "effect"
 import {
   getInitialDesktopMeta,
   invokeDesktopSyncToken,
-  type DesktopSyncTokenResult
+  type DesktopSyncTokenResult,
+  type SyncTokenResponse
 } from "./DesktopBridge.ts"
 
-const TOKEN_REFRESH_SAFETY_MS = 60_000
+export type { SyncTokenResponse }
 
-export interface SyncTokenResponse {
-  readonly token: string
-  readonly expiresAtMs: number
-  readonly issuer: string
-  readonly audience: string
-  readonly accountId: string
-  readonly sid: string
-  readonly convexUrl: string | null
-}
+const TOKEN_REFRESH_SAFETY_MS = 60_000
 
 export type SyncTokenOverrideResult = DesktopSyncTokenResult
 

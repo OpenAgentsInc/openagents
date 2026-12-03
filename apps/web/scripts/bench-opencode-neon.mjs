@@ -356,12 +356,14 @@ async function resolveLiveNeonEndpoint() {
   }
   let project = (process.env["OA_VERTEX_PROJECT"] ?? process.env["GOOGLE_CLOUD_PROJECT"] ?? "").trim()
   if (!project) {
-    project =
-      execFileSync("gcloud", ["config", "get-value", "project"], {
-        encoding: "utf8",
-        timeout: 10_000,
-        stdio: ["ignore", "pipe", "pipe"]
-      }).trim() || "openagentsgemini"
+    project = execFileSync("gcloud", ["config", "get-value", "project"], {
+      encoding: "utf8",
+      timeout: 10_000,
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim()
+  }
+  if (!project) {
+    throw new Error("Set OA_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT (or configure `gcloud config set project`).")
   }
   const inferenceUrl =
     explicitUrl ||

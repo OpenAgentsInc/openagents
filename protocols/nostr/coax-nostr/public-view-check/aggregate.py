@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: aggregates public-view classification audit results outside Coax)
 """Aggregate profile audit I/O; source/dataflow/guard decisions remain Coax."""
 import argparse
 import ctypes as C

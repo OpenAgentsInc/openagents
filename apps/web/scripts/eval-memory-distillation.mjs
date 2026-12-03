@@ -30,19 +30,14 @@ import {
 const resolveApiKey = () => {
   const fromEnv = (process.env.OA_GEMINI_DECISIONS_KEY || process.env.GEMINI_API_KEY || "").trim()
   if (fromEnv) return fromEnv
+  const gcpProject = (process.env.OA_GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || "").trim()
   try {
-    return execFileSync(
-      "gcloud",
-      [
-        "secrets",
-        "versions",
-        "access",
-        "latest",
-        "--secret=oa-gemini-decisions-key",
-        "--project=openagentsgemini"
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-    ).trim()
+    const args = ["secrets", "versions", "access", "latest", "--secret=oa-gemini-decisions-key"]
+    if (gcpProject) args.push(`--project=${gcpProject}`)
+    return execFileSync("gcloud", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim()
   } catch {
     try {
       return execFileSync(

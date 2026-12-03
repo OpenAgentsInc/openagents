@@ -1,3 +1,4 @@
+# Firm reason: 2 (independent oracle: adversarial completeness checks for Valgrind secret-flow observations)
 """Adversarial checks of measurement completeness, not crypto approval."""
 import tempfile
 import unittest

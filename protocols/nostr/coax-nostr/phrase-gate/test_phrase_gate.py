@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: cross-checks native, Wasm, and browser phrase-gate rounds outside Coax)
 """Public experimental gate fixtures: real full-round native/Wasm/browser paths."""
 import ctypes as C
 import hashlib

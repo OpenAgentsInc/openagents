@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Firm reason: 5 (thin wrapper: compiles tools_smoke.coax against a scratch folder and runs it)
 # The Microcoder tools against a scratch folder with three Swift files.
 #   runtime/microcoder/tools_smoke.sh
 set -euo pipefail

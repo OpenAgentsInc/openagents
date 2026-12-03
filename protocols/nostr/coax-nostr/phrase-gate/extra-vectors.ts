@@ -1,3 +1,4 @@
+// Firm reason: 3 (runs independent Node reference crypto against browser/Wasm phrase-gate packets and boundary vectors)
 // Independent Node crypto composition, solely public negative/boundary fixtures.
 import{seal,openEntry,context,phrase,pointer}from'../../../coax/tests/nostr/phrase_gate_reference.ts';
 import{readFileSync}from'node:fs';

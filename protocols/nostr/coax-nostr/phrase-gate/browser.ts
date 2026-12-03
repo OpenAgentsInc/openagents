@@ -1,3 +1,4 @@
+// Firm reason: 1 (headless browser/CDP glue driving isolated Wasm phrase-gate fixture verification)
 // Actual isolated Chrome/CDP fixture runner; no visible window or user profile.
 import{existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync,cpSync,mkdirSync}from'node:fs';
 import{tmpdir}from'node:os';import{join,resolve}from'node:path';

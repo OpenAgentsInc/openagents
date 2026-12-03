@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies lexer-token admission and conditional-compilation rejection outside Coax)
 """Focused lexer-token admission tests with a conditional-capable compiler."""
 import ctypes as C
 import json

@@ -1,3 +1,4 @@
+// Firm reason: 1 (headless browser/CDP glue driving Web Worker Wasm PBKDF2 verification)
 // Headless Chrome/CDP only; never opens a visible window or takes focus.
 import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';

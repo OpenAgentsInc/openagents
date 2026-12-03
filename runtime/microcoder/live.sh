@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Firm reason: 5 (thin wrapper: compiles live.coax against a scratch folder and runs it with provider credentials)
 # Live Microcoder smoke on Vertex gemini-4-hydrogen (falling back to the
 # Gemini API and OpenRouter): "what is 2+2" in one step, and "how many Swift
 # files are in this folder" in one command on a scratch folder of three. Credentials as in

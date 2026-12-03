@@ -1,3 +1,4 @@
+// Firm reason: 2 (independent oracle: builds normal and fault-injected Wasm fixtures and verifies symbol absence outside Coax)
 // Python-free isolated public-fixture build. Never edits the production site.
 import{readFileSync,writeFileSync,mkdirSync,copyFileSync}from'node:fs';import{resolve,join}from'node:path';import{createHash}from'node:crypto';
 const root=resolve(import.meta.dir,'../../..'),destination=resolve(process.argv[2]??join(root,'coax/bin/phrase-gate-stage')),release=process.argv.includes('--release'),compiler=process.env.COAX_TEST_COMPILER??join(root,'coax/bin/coax');

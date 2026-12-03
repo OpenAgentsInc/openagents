@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent book-route metadata and receipt verification oracle; never product runtime)
 """Qualify bounded book routes and reuse only precisely matching observations.
 
 Maintenance tooling, never product runtime. --check reads metadata only.

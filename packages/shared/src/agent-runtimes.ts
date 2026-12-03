@@ -1255,10 +1255,4 @@ export const AcpRegistryWhatsNewResult = Schema.Struct({
 })
 export type AcpRegistryWhatsNewResult = typeof AcpRegistryWhatsNewResult.Type
 
-export {
-  resolveAdaptiveWorkbenchTabs,
-  type AdaptiveWorkbenchMode,
-  type AdaptiveWorkbenchTabPlan
-} from "./right-panel.ts"
-
 export type { ProviderKindType, ProviderPermissionMode }

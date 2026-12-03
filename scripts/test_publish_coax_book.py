@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: offline provenance and redirect regression checks for book publishing)
 """Offline publication provenance regressions; no credentials or GitBook access."""
 import contextlib
 import copy

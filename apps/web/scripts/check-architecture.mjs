@@ -12,13 +12,16 @@
  *   3. Anti-Flake Test Linting: Flags `setTimeout`/`setInterval`/`Effect.sleep`
  *      polling loops and long wall-clock sleeps (>= 100ms without `TestClock`)
  *      in `src/tests/` unless explicitly annotated with `// arch-allow-timer: <reason>`.
- *   4. Effect & Secret Boundary Hygiene:
+ *   4. Effect & Secret Boundary Hygiene across `src/{client,server,mcp,sandbox,acp}/`,
+ *      `confect/`, and `convex/`:
  *      - No `process.env` reads in `src/client/`.
  *      - No direct `Effect.runSync`/`Effect.runPromise` inside `Effect.gen` bodies.
  *      - Secret providers & secret routes must NEVER import `SessionEventStore` or
  *        write to `appendEvent`/`turnEvents`.
- *   5. Lightweight Orphan / Dead-Module Check across `src/server/routes/`,
- *      `src/server/secrets/`, and `src/ui/ai/`.
+ *   5. Lightweight Orphan / Dead-Module Check across `src/server/{routes,secrets}/`,
+ *      `src/client/{services,components,pages,commands,queries}/`, and `packages/ui/src/ai/`.
+ *   6. Monolith line-count ratchet, duplicate script guard, and Tarjan circular-import
+ *      SCC detection across `packages/<pkg>/src` and `apps/web/src/{client,server,mcp,acp}`.
  */
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -607,6 +610,23 @@ export const auditEffectHygiene = (relPath, content) => {
   return violations
 }
 
+const collectStaticImportSpecifiers = (filePath, content) => {
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true)
+  const specs = []
+  const visit = (node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specs.push(node.moduleSpecifier.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return specs
+}
+
 const collectImportSpecifiers = (filePath, content) => {
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true)
   const specs = []
@@ -617,6 +637,14 @@ const collectImportSpecifiers = (filePath, content) => {
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
       specs.push(node.moduleSpecifier.text)
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      specs.push(node.arguments[0].text)
     }
     ts.forEachChild(node, visit)
   }
@@ -699,11 +727,27 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     violations.push(...auditTestFile(rel, content))
   }
 
-  // 4. Effect & boundary hygiene across src/{client,server,mcp}/
-  const hygieneDirs = ["src/client", "src/server", "src/mcp"]
+  // 4. Effect & boundary hygiene across src/{client,server,mcp,sandbox,acp}/, confect/, and convex/
+  const hygieneDirs = [
+    "src/client",
+    "src/server",
+    "src/mcp",
+    "src/sandbox",
+    "src/acp",
+    "confect",
+    "convex"
+  ]
   let hygieneFilesAudited = 0
   for (const sub of hygieneDirs) {
-    const files = (await walk(path.join(rootDir, sub))).filter((f) => f.endsWith(".ts"))
+    const subDir = path.join(rootDir, sub)
+    let files = []
+    try {
+      files = (await walk(subDir)).filter(
+        (f) => f.endsWith(".ts") && !f.endsWith(".d.ts") && !f.includes(`${path.sep}_generated${path.sep}`)
+      )
+    } catch {
+      continue
+    }
     for (const abs of files) {
       hygieneFilesAudited += 1
       const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
@@ -712,18 +756,24 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     }
   }
 
-  // 5. Lightweight dead-file / orphan-module check across routes, secrets, and ui/ai
+  // 5. Lightweight dead-file / orphan-module check across server/{routes,secrets}, client/*, and ui/ai
+  const isNonTestTsFile = (f) =>
+    f.endsWith(".ts") &&
+    !f.endsWith(".d.ts") &&
+    !f.endsWith(".test.ts") &&
+    !f.endsWith(".spec.ts") &&
+    !f.includes(`${path.sep}src${path.sep}tests${path.sep}`)
   const uiPkgSrcDir = path.resolve(rootDir, "../../packages/ui/src")
   const extraSrcFiles = []
   for (const extraDir of [uiPkgSrcDir, path.resolve(rootDir, "../../apps/desktop/src")]) {
     try {
-      extraSrcFiles.push(...(await walk(extraDir)).filter((f) => f.endsWith(".ts")))
+      extraSrcFiles.push(...(await walk(extraDir)).filter(isNonTestTsFile))
     } catch {
       // optional when running outside full monorepo
     }
   }
   const allSrcFiles = [
-    ...(await walk(path.join(rootDir, "src"))).filter((f) => f.endsWith(".ts")),
+    ...(await walk(path.join(rootDir, "src"))).filter(isNonTestTsFile),
     ...extraSrcFiles
   ]
   const referencedTargets = new Set()
@@ -755,23 +805,31 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     }
   }
 
+  // Pending removal in #14320 (currently imported only by test suites).
+  const legacyOrphanAllowlist = new Set(["src/client/services/DesktopLayers.ts"])
   const orphanCheckDirs = [
     path.join(rootDir, "src/server/routes"),
     path.join(rootDir, "src/server/secrets"),
+    path.join(rootDir, "src/client/services"),
+    path.join(rootDir, "src/client/components"),
+    path.join(rootDir, "src/client/pages"),
+    path.join(rootDir, "src/client/commands"),
+    path.join(rootDir, "src/client/queries"),
     path.resolve(rootDir, "../../packages/ui/src/ai")
   ]
   for (const dir of orphanCheckDirs) {
     let entries = []
     try {
-      entries = (await walk(dir)).filter((f) => f.endsWith(".ts"))
+      entries = (await walk(dir)).filter(isNonTestTsFile)
     } catch {
       continue
     }
     for (const abs of entries) {
       if (path.basename(abs) === "index.ts") continue
+      const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+      if (legacyOrphanAllowlist.has(rel)) continue
       if (!referencedTargets.has(abs)) {
-        const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
-        violations.push(`${rel}: orphan module is not imported anywhere in src/`)
+        violations.push(`${rel}: orphan module is not imported anywhere in non-test src/`)
       }
     }
   }
@@ -948,70 +1006,85 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     // ignore if running outside monorepo layout
   }
 
-  // Zero circular import SCCs across packages/agent/src/**/*.ts (Tarjan's algorithm, #14269)
-  const agentSrcRoot = path.join(monorepoRoot, "packages/agent/src")
-  try {
-    const agentFiles = (await walkRatchetFiles(agentSrcRoot)).filter(
-      (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".spec.ts")
-    )
-    const fileSet = new Set(agentFiles.map((f) => path.resolve(f)))
-    const adj = new Map()
-    const relImportRe = /(?:from|import)\s+["'](\.[^"']+)["']/g
-    for (const abs of agentFiles) {
-      const src = await fs.readFile(abs, "utf8")
-      const edges = new Set()
-      let m
-      while ((m = relImportRe.exec(src)) !== null) {
-        const rawTarget = m[1]
-        const resolved = path.resolve(path.dirname(abs), rawTarget)
-        const candidate = fileSet.has(resolved)
-          ? resolved
-          : fileSet.has(`${resolved}.ts`)
-            ? `${resolved}.ts`
-            : null
-        if (candidate && candidate !== abs) edges.add(candidate)
+  // Zero circular import SCCs across packages/*/src and apps/web/src/{client,server,mcp,acp} (Tarjan's algorithm, #14269, #14323)
+  const sccTargetDirs = [
+    "packages/shared/src",
+    "packages/ui/src",
+    "packages/agent/src",
+    "packages/voice/src",
+    "packages/effect-acp/src",
+    "packages/effect-3d/src",
+    "apps/web/src/client",
+    "apps/web/src/server",
+    "apps/web/src/mcp",
+    "apps/web/src/acp"
+  ]
+  for (const targetRel of sccTargetDirs) {
+    const targetRoot = path.join(monorepoRoot, targetRel)
+    try {
+      const targetFiles = (await walkRatchetFiles(targetRoot)).filter(
+        (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".spec.ts")
+      )
+      if (targetFiles.length === 0) continue
+      const fileSet = new Set(targetFiles.map((f) => path.resolve(f)))
+      const adj = new Map()
+      for (const abs of targetFiles) {
+        const src = await fs.readFile(abs, "utf8")
+        const edges = new Set()
+        for (const rawTarget of collectStaticImportSpecifiers(abs, src)) {
+          if (!rawTarget.startsWith(".")) continue
+          const resolved = path.resolve(path.dirname(abs), rawTarget)
+          const candidate = fileSet.has(resolved)
+            ? resolved
+            : fileSet.has(`${resolved}.ts`)
+              ? `${resolved}.ts`
+              : fileSet.has(path.join(resolved, "index.ts"))
+                ? path.join(resolved, "index.ts")
+                : null
+          if (candidate && candidate !== abs) edges.add(candidate)
+        }
+        adj.set(abs, [...edges])
       }
-      adj.set(abs, [...edges])
-    }
-    let nextIndex = 0
-    const indices = new Map()
-    const lowlink = new Map()
-    const onStack = new Set()
-    const stack = []
-    const strongConnect = (v) => {
-      indices.set(v, nextIndex)
-      lowlink.set(v, nextIndex)
-      nextIndex += 1
-      stack.push(v)
-      onStack.add(v)
-      for (const w of adj.get(v) ?? []) {
-        if (!indices.has(w)) {
-          strongConnect(w)
-          lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)))
-        } else if (onStack.has(w)) {
-          lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)))
+      let nextIndex = 0
+      const indices = new Map()
+      const lowlink = new Map()
+      const onStack = new Set()
+      const stack = []
+      const strongConnect = (v) => {
+        indices.set(v, nextIndex)
+        lowlink.set(v, nextIndex)
+        nextIndex += 1
+        stack.push(v)
+        onStack.add(v)
+        for (const w of adj.get(v) ?? []) {
+          if (!indices.has(w)) {
+            strongConnect(w)
+            lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)))
+          } else if (onStack.has(w)) {
+            lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)))
+          }
+        }
+        if (lowlink.get(v) === indices.get(v)) {
+          const comp = []
+          while (true) {
+            const w = stack.pop()
+            onStack.delete(w)
+            comp.push(path.relative(monorepoRoot, w).replaceAll(path.sep, "/"))
+            if (w === v) break
+          }
+          if (comp.length > 1) {
+            violations.push(
+              `Circular import SCC in ${targetRel}: ${comp.sort().join(" <-> ")}`
+            )
+          }
         }
       }
-      if (lowlink.get(v) === indices.get(v)) {
-        const comp = []
-        while (true) {
-          const w = stack.pop()
-          onStack.delete(w)
-          comp.push(path.relative(monorepoRoot, w).replaceAll(path.sep, "/"))
-          if (w === v) break
-        }
-        if (comp.length > 1) {
-          violations.push(
-            `Circular import SCC in packages/agent/src: ${comp.sort().join(" <-> ")}`
-          )
-        }
+      for (const v of targetFiles) {
+        if (!indices.has(v)) strongConnect(v)
       }
+    } catch {
+      // ignore if running outside monorepo layout
     }
-    for (const v of agentFiles) {
-      if (!indices.has(v)) strongConnect(v)
-    }
-  } catch {
-    // ignore if running outside monorepo layout
   }
 
   return violations

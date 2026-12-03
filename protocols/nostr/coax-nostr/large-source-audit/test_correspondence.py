@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Firm reason: 2 (independent oracle: verifies correspondence between classification profiles outside Coax)
 """Check scoped correspondence with the checked-operation-corrected v2 profile,
 plus this profile's checked-operation range rules (large-delta.json)."""
 import hashlib

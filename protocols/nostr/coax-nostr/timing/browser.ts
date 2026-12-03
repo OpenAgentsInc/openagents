@@ -1,3 +1,4 @@
+// Firm reason: 1 (headless browser/CDP glue observing COOP/COEP high-resolution Wasm timing)
 // Headless-only actual Chrome/Wasm observer. No visible app window.
 import{mkdtempSync,readFileSync,writeFileSync,existsSync,rmSync}from'node:fs';
 import{tmpdir}from'node:os';import{join,resolve}from'node:path';
