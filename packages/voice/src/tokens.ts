@@ -2,12 +2,15 @@ import { VoiceError } from "./contracts.ts"
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
+export const DEFAULT_VOICE_TOKEN_TIMEOUT_MS = 10_000
+
 export interface MintEphemeralTokenOptions {
   readonly apiKey: string
   readonly uses?: number | undefined
   readonly expireMinutes?: number | undefined
   readonly newSessionExpireMinutes?: number | undefined
   readonly nowMs?: number | undefined
+  readonly timeoutMs?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }
 
@@ -15,6 +18,60 @@ export interface MintedEphemeralToken {
   readonly name: string
   readonly expireTime: string
   readonly newSessionExpireTime: string
+}
+
+async function runFetchWithVoiceTimeout<T>(options: {
+  readonly timeoutMs?: number | undefined
+  readonly operationLabel: string
+  readonly run: (signal: AbortSignal) => Promise<T>
+}): Promise<T> {
+  const timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_VOICE_TOKEN_TIMEOUT_MS)
+  const controller = new AbortController()
+  let timedOut = false
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true
+      const timeoutError = new VoiceError({
+        code: "request_timeout",
+        message: `${options.operationLabel} timed out after ${timeoutMs}ms.`
+      })
+      try {
+        controller.abort(timeoutError)
+      } catch {
+        // ignore abort errors
+      }
+      reject(timeoutError)
+    }, timeoutMs)
+  })
+
+  try {
+    const task = options.run(controller.signal)
+    task.catch(() => {})
+    return await Promise.race([task, timeoutPromise])
+  } catch (err) {
+    if (err instanceof VoiceError) {
+      throw err
+    }
+    if (
+      timedOut ||
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      throw new VoiceError({
+        code: "request_timeout",
+        message: `${options.operationLabel} timed out after ${timeoutMs}ms.`,
+        cause: err
+      })
+    }
+    throw err
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId)
+      timeoutId = null
+    }
+  }
 }
 
 /**
@@ -39,28 +96,36 @@ export async function mintGeminiEphemeralToken(
   const expireTime = new Date(now + expireMinutes * 60_000).toISOString()
   const newSessionExpireTime = new Date(now + newSessionExpireMinutes * 60_000).toISOString()
 
-  const response = await fetchFn(`${GEMINI_API_BASE}/auth_tokens`, {
-    method: "POST",
-    headers: {
-      "x-goog-api-key": apiKey,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      uses: options.uses ?? 1,
-      expireTime,
-      newSessionExpireTime
-    })
+  const parsed = await runFetchWithVoiceTimeout({
+    timeoutMs: options.timeoutMs,
+    operationLabel: "Minting Gemini Live ephemeral token",
+    run: async (signal) => {
+      const response = await fetchFn(`${GEMINI_API_BASE}/auth_tokens`, {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          uses: options.uses ?? 1,
+          expireTime,
+          newSessionExpireTime
+        }),
+        signal
+      })
+
+      if (!response.ok) {
+        const detail = (await response.text().catch(() => "")).slice(0, 300)
+        throw new VoiceError({
+          code: "token_mint_failed",
+          message: `Failed to mint Gemini Live ephemeral token (HTTP ${response.status})${detail ? `: ${detail}` : ""}`
+        })
+      }
+
+      return (await response.json()) as Record<string, unknown>
+    }
   })
 
-  if (!response.ok) {
-    const detail = (await response.text().catch(() => "")).slice(0, 300)
-    throw new VoiceError({
-      code: "token_mint_failed",
-      message: `Failed to mint Gemini Live ephemeral token (HTTP ${response.status})${detail ? `: ${detail}` : ""}`
-    })
-  }
-
-  const parsed = (await response.json()) as Record<string, unknown>
   const name = typeof parsed["name"] === "string" ? parsed["name"].trim() : ""
   if (!name) {
     throw new VoiceError({
@@ -84,12 +149,17 @@ export interface GeminiPrebuiltVoiceEntry {
   readonly description?: string | undefined
 }
 
-export async function listGeminiPrebuiltVoices(options: {
+export interface ListGeminiPrebuiltVoicesOptions {
   readonly apiKey: string
   readonly pageSize?: number | undefined
   readonly pageToken?: string | undefined
+  readonly timeoutMs?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
-}): Promise<{
+}
+
+export async function listGeminiPrebuiltVoices(
+  options: ListGeminiPrebuiltVoicesOptions
+): Promise<{
   readonly voices: ReadonlyArray<GeminiPrebuiltVoiceEntry>
   readonly nextPageToken: string | null
 }> {
@@ -106,16 +176,23 @@ export async function listGeminiPrebuiltVoices(options: {
   if (options.pageSize) url.searchParams.set("pageSize", String(options.pageSize))
   if (options.pageToken) url.searchParams.set("pageToken", options.pageToken)
 
-  const response = await fetchFn(url.toString(), {
-    headers: { "x-goog-api-key": apiKey }
+  const parsed = await runFetchWithVoiceTimeout({
+    timeoutMs: options.timeoutMs,
+    operationLabel: "Listing Gemini prebuilt voices",
+    run: async (signal) => {
+      const response = await fetchFn(url.toString(), {
+        headers: { "x-goog-api-key": apiKey },
+        signal
+      })
+      if (!response.ok) {
+        throw new VoiceError({
+          code: "protocol_error",
+          message: `Failed to list Gemini prebuilt voices (HTTP ${response.status})`
+        })
+      }
+      return (await response.json()) as Record<string, unknown>
+    }
   })
-  if (!response.ok) {
-    throw new VoiceError({
-      code: "protocol_error",
-      message: `Failed to list Gemini prebuilt voices (HTTP ${response.status})`
-    })
-  }
-  const parsed = (await response.json()) as Record<string, unknown>
   const rawVoices = Array.isArray(parsed["voices"]) ? parsed["voices"] : []
   const voices: Array<GeminiPrebuiltVoiceEntry> = []
   for (const item of rawVoices) {

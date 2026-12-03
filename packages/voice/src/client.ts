@@ -7,6 +7,7 @@ import {
 import {
   INITIAL_VOICE_SESSION_SNAPSHOT,
   SARAH_VOICE_CONFIG,
+  VoiceError,
   type VoiceActionRecord,
   type VoiceAuthGrant,
   type VoiceSessionConfig,
@@ -26,11 +27,14 @@ import {
   parseServerMessage
 } from "./protocol.ts"
 
+export const DEFAULT_VOICE_CONNECT_TIMEOUT_MS = 15_000
+
 export interface VoiceWebSocketLike {
   readonly readyState: number
   send: (data: string) => void
   close: (code?: number, reason?: string) => void
   addEventListener: (type: string, listener: (event: unknown) => void) => void
+  removeEventListener?: ((type: string, listener: (event: unknown) => void) => void) | undefined
 }
 
 export type VoiceWebSocketFactory = (url: string) => VoiceWebSocketLike
@@ -41,12 +45,17 @@ export interface CompletedVoiceTurn {
   readonly actions: ReadonlyArray<VoiceActionRecord>
 }
 
+export interface VoiceConnectOptions {
+  readonly connectTimeoutMs?: number | undefined
+}
+
 export interface GeminiLiveVoiceSessionOptions {
   readonly config?: Partial<VoiceSessionConfig> | undefined
   readonly createWebSocket?: VoiceWebSocketFactory | undefined
   readonly audioInput?: AudioInputAdapter | undefined
   readonly audioOutput?: AudioOutputAdapter | undefined
   readonly enableMic?: boolean | undefined
+  readonly connectTimeoutMs?: number | undefined
   readonly nowMs?: (() => number) | undefined
   readonly onSnapshot?: ((snapshot: VoiceSessionSnapshot) => void) | undefined
   readonly onToolCall?: (
@@ -55,6 +64,8 @@ export interface GeminiLiveVoiceSessionOptions {
   ) => Promise<VoiceToolResult>
   readonly onTurnCompleted?: ((turn: CompletedVoiceTurn) => void) | undefined
 }
+
+export type VoiceSessionOptions = GeminiLiveVoiceSessionOptions
 
 const WS_OPEN = 1
 const MAX_TRANSCRIPTS = 100
@@ -86,6 +97,7 @@ export class GeminiLiveVoiceSession {
   private readonly createWebSocket: VoiceWebSocketFactory
   private readonly nowMs: () => number
   private readonly enableMic: boolean
+  private readonly connectTimeoutMs: number
   private readonly onToolCall:
     | ((call: VoiceToolCall, signal: AbortSignal) => Promise<VoiceToolResult>)
     | undefined
@@ -96,8 +108,13 @@ export class GeminiLiveVoiceSession {
   private audioOutput: AudioOutputAdapter | null
   private readonly injectedAudioOutput: boolean
   private ws: VoiceWebSocketLike | null = null
+  private detachSocketListeners: (() => void) | null = null
+  private pendingConnectReject: ((err: VoiceError) => void) | null = null
+  private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private snapshot: VoiceSessionSnapshot
   private turnSeq = 0
+  private connectSeq = 0
   private lastUserSpeechMs: number | null = null
   private activeUserEntryId: string | null = null
   private activeAssistantEntryId: string | null = null
@@ -117,6 +134,10 @@ export class GeminiLiveVoiceSession {
     this.createWebSocket = options.createWebSocket ?? ((url) => new WebSocket(url))
     this.nowMs = options.nowMs ?? (() => Date.now())
     this.enableMic = options.enableMic !== false
+    this.connectTimeoutMs = Math.max(
+      1,
+      options.connectTimeoutMs ?? DEFAULT_VOICE_CONNECT_TIMEOUT_MS
+    )
     this.onToolCall = options.onToolCall
     this.onTurnCompleted = options.onTurnCompleted
     this.audioInput = options.audioInput ?? null
@@ -242,8 +263,35 @@ export class GeminiLiveVoiceSession {
     }
   }
 
-  async connect(grant: VoiceAuthGrant): Promise<void> {
+  private clearConnectTimeout(): void {
+    if (this.connectTimeoutTimer !== null) {
+      clearTimeout(this.connectTimeoutTimer)
+      this.connectTimeoutTimer = null
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+  }
+
+  private clearSessionTimers(): void {
+    this.clearConnectTimeout()
+    this.clearReconnectTimer()
+  }
+
+  async connect(grant: VoiceAuthGrant, options?: VoiceConnectOptions): Promise<void> {
+    const targetSeq = this.connectSeq + 2
     await this.disconnect()
+    if (this.connectSeq + 1 !== targetSeq) {
+      throw new VoiceError({
+        code: "session_disconnected",
+        message: "Voice session disconnected before handshake completed."
+      })
+    }
+    this.connectSeq = targetSeq
     this.closedByClient = false
     this.activeUserEntryId = null
     this.activeAssistantEntryId = null
@@ -280,6 +328,7 @@ export class GeminiLiveVoiceSession {
       })
     }
 
+    const timeoutMs = Math.max(1, options?.connectTimeoutMs ?? this.connectTimeoutMs)
     const wsUrl = buildGeminiLiveWebSocketUrl(grant)
     const ws = this.createWebSocket(wsUrl)
     this.ws = ws
@@ -289,15 +338,19 @@ export class GeminiLiveVoiceSession {
       const settleOk = () => {
         if (settled) return
         settled = true
+        this.clearConnectTimeout()
+        this.pendingConnectReject = null
         resolve()
       }
-      const settleErr = (err: Error) => {
+      const settleErr = (err: VoiceError) => {
         if (settled) return
         settled = true
+        this.clearConnectTimeout()
+        this.pendingConnectReject = null
         reject(err)
       }
 
-      ws.addEventListener("open", () => {
+      const onOpen = () => {
         if (this.ws !== ws) return
         const setup = buildSetupMessage({
           ...this.config,
@@ -306,23 +359,42 @@ export class GeminiLiveVoiceSession {
             : {})
         })
         ws.send(JSON.stringify(setup))
-      })
+      }
 
-      ws.addEventListener("message", (rawEvent: unknown) => {
+      const onMessage = (rawEvent: unknown) => {
         if (this.ws !== ws) return
         void this.handleIncomingMessage(rawEvent, settleOk)
-      })
+      }
 
-      ws.addEventListener("error", () => {
+      const onError = () => {
         if (this.ws !== ws) return
         const message = "Gemini Live WebSocket connection failed."
-        this.update({ status: "error", activity: "idle", error: message })
-        settleErr(new Error(message))
-      })
-
-      ws.addEventListener("close", (rawEvent: unknown) => {
-        if (this.ws !== ws) return
+        detach()
         this.ws = null
+        this.clearSessionTimers()
+        this.abortRunningTools()
+        void this.stopMic()
+        try {
+          ws.close(1011, "websocket_error")
+        } catch {
+          // ignore
+        }
+        this.update({
+          status: "error",
+          activity: "idle",
+          micActive: false,
+          inputLevel: 0,
+          outputLevel: 0,
+          error: message
+        })
+        settleErr(new VoiceError({ code: "websocket_error", message }))
+      }
+
+      const onClose = (rawEvent: unknown) => {
+        if (this.ws !== ws) return
+        detach()
+        this.ws = null
+        this.clearSessionTimers()
         this.abortRunningTools()
         void this.stopMic()
         const rec =
@@ -333,6 +405,39 @@ export class GeminiLiveVoiceSession {
           typeof rec.reason === "string" && rec.reason.trim().length > 0
             ? rec.reason.trim()
             : null
+
+        if (!settled) {
+          if (this.closedByClient) {
+            this.update({
+              status: "idle",
+              activity: "idle",
+              micActive: false,
+              inputLevel: 0,
+              outputLevel: 0
+            })
+            settleErr(
+              new VoiceError({
+                code: "session_disconnected",
+                message: "Voice session disconnected before handshake completed."
+              })
+            )
+            return
+          }
+          const errText = reason
+            ? `Voice session closed (${rec.code ?? "error"}): ${reason}`
+            : `Voice session closed before setup completed (code ${rec.code ?? "unknown"}).`
+          this.update({
+            status: "error",
+            activity: "idle",
+            micActive: false,
+            inputLevel: 0,
+            outputLevel: 0,
+            error: errText
+          })
+          settleErr(new VoiceError({ code: "websocket_error", message: errText }))
+          return
+        }
+
         const unexpected = !this.closedByClient && rec.code !== 1000 && rec.code !== 1005
         if (unexpected) {
           const errText = reason
@@ -346,7 +451,6 @@ export class GeminiLiveVoiceSession {
             outputLevel: 0,
             error: errText
           })
-          settleErr(new Error(errText))
         } else {
           this.update({
             status: "idle",
@@ -355,9 +459,54 @@ export class GeminiLiveVoiceSession {
             inputLevel: 0,
             outputLevel: 0
           })
-          settleOk()
         }
-      })
+      }
+
+      const detach = () => {
+        ws.removeEventListener?.("open", onOpen)
+        ws.removeEventListener?.("message", onMessage)
+        ws.removeEventListener?.("error", onError)
+        ws.removeEventListener?.("close", onClose)
+        if (this.detachSocketListeners === detach) {
+          this.detachSocketListeners = null
+        }
+      }
+
+      this.detachSocketListeners = detach
+      this.pendingConnectReject = settleErr
+      this.connectTimeoutTimer = setTimeout(() => {
+        if (settled) return
+        const timeoutErr = new VoiceError({
+          code: "connection_timeout",
+          message: `Gemini Live voice handshake timed out after ${timeoutMs}ms.`
+        })
+        detach()
+        if (this.ws === ws) {
+          this.ws = null
+        }
+        this.clearSessionTimers()
+        this.abortRunningTools()
+        void this.stopMic()
+        try {
+          ws.close(1000, "connect_timeout")
+        } catch {
+          // ignore
+        }
+        this.update({
+          status: "error",
+          activity: "idle",
+          micActive: false,
+          inputLevel: 0,
+          outputLevel: 0,
+          error: timeoutErr.message
+        })
+        settleErr(timeoutErr)
+      }, timeoutMs)
+
+      ws.addEventListener("open", onOpen)
+      ws.addEventListener("message", onMessage)
+      ws.addEventListener("error", onError)
+      ws.addEventListener("close", onClose)
     })
   }
 
@@ -723,19 +872,18 @@ export class GeminiLiveVoiceSession {
   }
 
   async disconnect(): Promise<void> {
+    this.connectSeq += 1
     if (this.awaitingPostToolResponse) {
       this.awaitingPostToolResponse = false
       this.flushCompletedTurn()
     }
     this.closedByClient = true
-    this.abortRunningTools()
-    await this.stopMic()
-    if (this.audioOutput) {
-      await this.audioOutput.close()
-      if (!this.injectedAudioOutput) {
-        this.audioOutput = null
-      }
-    }
+    this.clearSessionTimers()
+    const rejectPendingConnect = this.pendingConnectReject
+    this.pendingConnectReject = null
+    const detach = this.detachSocketListeners
+    this.detachSocketListeners = null
+    detach?.()
     if (this.ws) {
       const socket = this.ws
       this.ws = null
@@ -743,6 +891,14 @@ export class GeminiLiveVoiceSession {
         socket.close(1000, "client_disconnect")
       } catch {
         // ignore
+      }
+    }
+    this.abortRunningTools()
+    await this.stopMic()
+    if (this.audioOutput) {
+      await this.audioOutput.close()
+      if (!this.injectedAudioOutput) {
+        this.audioOutput = null
       }
     }
     this.lastUserSpeechMs = null
@@ -755,6 +911,14 @@ export class GeminiLiveVoiceSession {
       inputLevel: 0,
       outputLevel: 0
     })
+    if (rejectPendingConnect) {
+      rejectPendingConnect(
+        new VoiceError({
+          code: "session_disconnected",
+          message: "Voice session disconnected before handshake completed."
+        })
+      )
+    }
   }
 }
 

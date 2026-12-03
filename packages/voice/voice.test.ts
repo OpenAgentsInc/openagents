@@ -18,7 +18,8 @@ import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   SARAH_VOICE_CONFIG,
-  VOICE_PRESETS
+  VOICE_PRESETS,
+  VoiceError
 } from "./src/contracts.ts"
 import {
   buildAudioInputMessage,
@@ -29,18 +30,42 @@ import {
   buildToolResponseMessage,
   parseServerMessage
 } from "./src/protocol.ts"
-import { mintGeminiEphemeralToken } from "./src/tokens.ts"
+import { listGeminiPrebuiltVoices, mintGeminiEphemeralToken } from "./src/tokens.ts"
 
 class MockWebSocket implements VoiceWebSocketLike {
   readyState = 0
   readonly sent: Array<Record<string, unknown>> = []
   closed = false
+  closeCode: number | undefined = undefined
+  closeReason: string | undefined = undefined
   private readonly handlers = new Map<string, Array<(ev: unknown) => void>>()
 
   addEventListener(type: string, listener: (event: unknown) => void): void {
     const arr = this.handlers.get(type) ?? []
     arr.push(listener)
     this.handlers.set(type, arr)
+  }
+
+  removeEventListener(type: string, listener: (event: unknown) => void): void {
+    const arr = this.handlers.get(type)
+    if (!arr) return
+    const next = arr.filter((fn) => fn !== listener)
+    if (next.length === 0) {
+      this.handlers.delete(type)
+    } else {
+      this.handlers.set(type, next)
+    }
+  }
+
+  listenerCount(type?: string): number {
+    if (type !== undefined) {
+      return this.handlers.get(type)?.length ?? 0
+    }
+    let total = 0
+    for (const arr of this.handlers.values()) {
+      total += arr.length
+    }
+    return total
   }
 
   send(data: string): void {
@@ -50,6 +75,8 @@ class MockWebSocket implements VoiceWebSocketLike {
   close(code = 1000, reason = ""): void {
     if (this.closed) return
     this.closed = true
+    this.closeCode = code
+    this.closeReason = reason
     this.readyState = 3
     this.emit("close", { code, reason })
   }
@@ -64,7 +91,7 @@ class MockWebSocket implements VoiceWebSocketLike {
   }
 
   private emit(type: string, event: unknown): void {
-    for (const fn of this.handlers.get(type) ?? []) {
+    for (const fn of [...(this.handlers.get(type) ?? [])]) {
       fn(event)
     }
   }
@@ -453,5 +480,213 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(capturedUrl).toBe("https://generativelanguage.googleapis.com/v1beta/auth_tokens")
     expect(capturedHeader).toBe("fake-api-key")
     expect(minted.name).toBe("auth_tokens/ephemeral-xyz")
+  })
+
+  it("rejects stalled WebSocket handshakes after connectTimeoutMs, closes socket, and detaches all listeners", async () => {
+    let stalledSocket: MockWebSocket | null = null
+    const session = new GeminiLiveVoiceSession({
+      enableMic: false,
+      connectTimeoutMs: 25,
+      createWebSocket: () => {
+        stalledSocket = new MockWebSocket()
+        queueMicrotask(() => {
+          // Socket opens and sends setup, but server never sends setupComplete
+          stalledSocket?.open()
+        })
+        return stalledSocket
+      },
+      audioOutput: {
+        enqueuePcm16Base64: () => {},
+        flush: () => {},
+        close: async () => {}
+      }
+    })
+
+    let caught: unknown = null
+    try {
+      await session.connect({ authToken: "auth_tokens/stalled" })
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught).toBeInstanceOf(VoiceError)
+    expect((caught as VoiceError).code).toBe("connection_timeout")
+    expect((caught as VoiceError).message).toContain("timed out after 25ms")
+    expect(stalledSocket).not.toBeNull()
+    expect(stalledSocket!.closed).toBe(true)
+    expect(stalledSocket!.closeReason).toBe("connect_timeout")
+    expect(stalledSocket!.listenerCount()).toBe(0)
+    expect(session.getSnapshot().status).toBe("error")
+    expect(session.getSnapshot().error).toContain("timed out after 25ms")
+
+    // Per-call connectTimeoutMs override also enforces deadline when socket never opens
+    let unopenedSocket: MockWebSocket | null = null
+    const session2 = new GeminiLiveVoiceSession({
+      enableMic: false,
+      createWebSocket: () => {
+        unopenedSocket = new MockWebSocket()
+        return unopenedSocket
+      },
+      audioOutput: {
+        enqueuePcm16Base64: () => {},
+        flush: () => {},
+        close: async () => {}
+      }
+    })
+    await expect(
+      session2.connect({ authToken: "auth_tokens/unopened" }, { connectTimeoutMs: 20 })
+    ).rejects.toMatchObject({
+      _tag: "VoiceError",
+      code: "connection_timeout"
+    })
+    expect(unopenedSocket!.closed).toBe(true)
+    expect(unopenedSocket!.listenerCount()).toBe(0)
+  })
+
+  it("rejects in-flight connect() cleanly and detaches all socket listeners on mid-handshake or post-connect disconnect()", async () => {
+    let midSocket: MockWebSocket | null = null
+    let resolveOpened: (() => void) | null = null
+    const openedPromise = new Promise<void>((resolve) => {
+      resolveOpened = resolve
+    })
+    const session = new GeminiLiveVoiceSession({
+      enableMic: false,
+      connectTimeoutMs: 5_000,
+      createWebSocket: () => {
+        midSocket = new MockWebSocket()
+        queueMicrotask(() => {
+          midSocket?.open()
+          resolveOpened?.()
+        })
+        return midSocket
+      },
+      audioOutput: {
+        enqueuePcm16Base64: () => {},
+        flush: () => {},
+        close: async () => {}
+      }
+    })
+
+    const pendingConnect = session.connect({ authToken: "auth_tokens/mid-disconnect" })
+    await openedPromise
+    expect(midSocket).not.toBeNull()
+    expect(midSocket!.listenerCount()).toBe(4)
+
+    await session.disconnect()
+
+    await expect(pendingConnect).rejects.toMatchObject({
+      _tag: "VoiceError",
+      code: "session_disconnected"
+    })
+    expect(midSocket!.closed).toBe(true)
+    expect(midSocket!.listenerCount()).toBe(0)
+    expect(session.getSnapshot().status).toBe("idle")
+
+    // Immediate disconnect() before internal cleanup finishes also aborts cleanly
+    const immediateConnect = session.connect({ authToken: "auth_tokens/immediate-cancel" })
+    await session.disconnect()
+    await expect(immediateConnect).rejects.toMatchObject({
+      _tag: "VoiceError",
+      code: "session_disconnected"
+    })
+
+    // Verify full connect -> disconnect also detaches all 4 listeners and ignores stale events
+    let liveSocket: MockWebSocket | null = null
+    const liveSession = new GeminiLiveVoiceSession({
+      enableMic: false,
+      createWebSocket: () => {
+        liveSocket = new MockWebSocket()
+        queueMicrotask(() => {
+          liveSocket?.open()
+          liveSocket?.receive({ setupComplete: {} })
+        })
+        return liveSocket
+      },
+      audioOutput: {
+        enqueuePcm16Base64: () => {},
+        flush: () => {},
+        close: async () => {}
+      }
+    })
+
+    await liveSession.connect({ authToken: "auth_tokens/live-clean" })
+    expect(liveSocket!.listenerCount()).toBe(4)
+    expect(liveSession.getSnapshot().status).toBe("connected")
+
+    await liveSession.disconnect()
+    expect(liveSocket!.listenerCount()).toBe(0)
+    expect(liveSession.getSnapshot().status).toBe("idle")
+
+    // Late message on detached socket must be a no-op
+    liveSocket!.receive({ serverContent: { outputTranscription: { text: "ghost reply" } } })
+    expect(liveSession.getSnapshot().transcripts).toEqual([])
+  })
+
+  it("enforces bounded timeoutMs via AbortSignal on mintGeminiEphemeralToken and listGeminiPrebuiltVoices", async () => {
+    let mintSignalAborted = false
+    await expect(
+      mintGeminiEphemeralToken({
+        apiKey: "test-api-key",
+        timeoutMs: 20,
+        fetchImpl: async (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                mintSignalAborted = true
+                reject(new DOMException("The operation was aborted.", "AbortError"))
+              },
+              { once: true }
+            )
+          })
+      })
+    ).rejects.toMatchObject({
+      _tag: "VoiceError",
+      code: "request_timeout"
+    })
+    expect(mintSignalAborted).toBe(true)
+
+    let voicesSignalAborted = false
+    await expect(
+      listGeminiPrebuiltVoices({
+        apiKey: "test-api-key",
+        timeoutMs: 20,
+        fetchImpl: async (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                voicesSignalAborted = true
+                reject(new DOMException("The operation was aborted.", "AbortError"))
+              },
+              { once: true }
+            )
+          })
+      })
+    ).rejects.toMatchObject({
+      _tag: "VoiceError",
+      code: "request_timeout"
+    })
+    expect(voicesSignalAborted).toBe(true)
+
+    // Successful listGeminiPrebuiltVoices passes AbortSignal and parses catalog
+    let passedSignal = null as AbortSignal | null
+    const listed = await listGeminiPrebuiltVoices({
+      apiKey: "test-api-key",
+      timeoutMs: 1_000,
+      fetchImpl: async (_input, init) => {
+        passedSignal = init?.signal ?? null
+        return new Response(
+          JSON.stringify({
+            voices: [{ id: "Sulafat", display_name: "Sulafat", language_code: "en-US" }],
+            next_page_token: null
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+    })
+    expect(passedSignal).not.toBeNull()
+    expect(passedSignal?.aborted).toBe(false)
+    expect(listed.voices.map((v) => v.id)).toEqual(["Sulafat"])
   })
 })

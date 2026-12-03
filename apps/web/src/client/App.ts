@@ -208,17 +208,14 @@ import {
 } from "./services/PlatformCapabilities.ts"
 import { voiceService } from "./services/VoiceService.ts"
 
-interface LatestVoiceChatContext {
-  readonly sessionId: string
-  readonly running: boolean
-  readonly activeTurn: number
-  readonly messageCount: number
-  readonly environmentId: string
-  readonly repos: ReadonlyArray<EnvironmentRepo>
-  readonly setupCommand: string
+const findLastAssistantMessage = (
+  messages: ReadonlyArray<ChatMessage>
+): ChatMessage | undefined => {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]!.role === "assistant") return messages[i]
+  }
+  return undefined
 }
-
-let latestVoiceChatContext: LatestVoiceChatContext | null = null
 
 export const ExecutionMode = Schema.Literals(["ask", "plan", "auto"])
 export type ExecutionMode = typeof ExecutionMode.Type
@@ -268,6 +265,7 @@ export const AppModel = Schema.Struct({
   projectsRefresh: Schema.Number,
   authRefresh: Schema.Number,
   balanceRefresh: Schema.Number,
+  nowMs: Schema.Number,
   introspectRefresh: Schema.Number,
   sidebarRefresh: Schema.Number,
   desktopRefresh: Schema.Number,
@@ -422,6 +420,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedProjectSettings: {},
   OpenedSettings: { section: SettingsSection },
   RefreshedBalance: {},
+  SyncedBalanceClock: {},
   RefreshedIntrospect: {},
   RequestedSignOut: {},
   SettledSignOut: { result: CommandAck },
@@ -531,6 +530,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   ReceivedVoiceFinalTranscript: { text: Schema.String },
   ReceivedVoiceAutoSubmit: { text: Schema.String },
+  UpdatedSessionAssistantVoice: { sessionId: Schema.String, messageId: Schema.String, text: Schema.String, complete: Schema.Boolean },
   OpenedExternalSession: { session: IntrospectSessionRecord },
   ClosedExternalSession: {},
   PickedSuggestion: {
@@ -1306,6 +1306,16 @@ const SpeakMessageCommand = Command.make(
     })
 )
 
+const FeedVoiceAssistantStreamCommand = Command.make(
+  "openagents/VoiceFeedAssistantStream",
+  { args: { itemId: Schema.String, fullText: Schema.String, complete: Schema.Boolean }, mode: "queue" },
+  ({ itemId, fullText, complete }) =>
+    Effect.sync(() => {
+      if (typeof window !== "undefined") voiceService.feedAssistantStream(itemId, fullText, complete)
+      return Component.noop
+    })
+)
+
 const SaveVoiceSettingsCommand = Command.make(
   "openagents/VoiceSaveSettings",
   {
@@ -1316,29 +1326,27 @@ const SaveVoiceSettingsCommand = Command.make(
       microphoneDeviceId: Schema.optional(Schema.String),
       silenceFiltering: Schema.optional(Schema.Boolean),
       removeFillerWords: Schema.optional(Schema.Boolean),
-      customDictionary: Schema.optional(Schema.Array(Schema.String))
+      customDictionary: Schema.optional(Schema.Array(Schema.String)),
+      feedItemId: Schema.optional(Schema.String),
+      feedFullText: Schema.optional(Schema.String),
+      feedComplete: Schema.optional(Schema.Boolean)
     },
     mode: "switch"
   },
-  ({
-    autoSpeak,
-    speechRate,
-    vadSilenceCommitMs,
-    microphoneDeviceId,
-    silenceFiltering,
-    removeFillerWords,
-    customDictionary
-  }) =>
+  (s) =>
     Effect.promise(async () => {
       await voiceService.saveSettings({
-        ...(autoSpeak !== undefined ? { autoSpeak } : {}),
-        ...(speechRate !== undefined ? { speechRate } : {}),
-        ...(vadSilenceCommitMs !== undefined ? { vadSilenceCommitMs } : {}),
-        ...(microphoneDeviceId !== undefined ? { microphoneDeviceId } : {}),
-        ...(silenceFiltering !== undefined ? { silenceFiltering } : {}),
-        ...(removeFillerWords !== undefined ? { removeFillerWords } : {}),
-        ...(customDictionary !== undefined ? { customDictionary } : {})
+        ...(s.autoSpeak !== undefined ? { autoSpeak: s.autoSpeak } : {}),
+        ...(s.speechRate !== undefined ? { speechRate: s.speechRate } : {}),
+        ...(s.vadSilenceCommitMs !== undefined ? { vadSilenceCommitMs: s.vadSilenceCommitMs } : {}),
+        ...(s.microphoneDeviceId !== undefined ? { microphoneDeviceId: s.microphoneDeviceId } : {}),
+        ...(s.silenceFiltering !== undefined ? { silenceFiltering: s.silenceFiltering } : {}),
+        ...(s.removeFillerWords !== undefined ? { removeFillerWords: s.removeFillerWords } : {}),
+        ...(s.customDictionary !== undefined ? { customDictionary: s.customDictionary } : {})
       })
+      if (s.feedItemId && s.feedFullText && typeof window !== "undefined") {
+        voiceService.feedAssistantStream(s.feedItemId, s.feedFullText, Boolean(s.feedComplete))
+      }
       return Component.noop
     })
 )
@@ -1736,8 +1744,14 @@ export const App = Html.component({
     session: {
       query: SessionStream,
       dropPrevious: true,
-      args: ({ model }) =>
-        isChatRoute(model.route) ? { sessionId: model.sessionId } : undefined
+      args: ({ model }) => (isChatRoute(model.route) ? { sessionId: model.sessionId } : undefined),
+      onChange: (result) => {
+        if (!AsyncResult.isSuccess(result)) return undefined
+        const last = findLastAssistantMessage(result.value.messages)
+        return last && last.text.length > 0
+          ? AppMessage.UpdatedSessionAssistantVoice({ sessionId: result.value.sessionId, messageId: last.id, text: last.text, complete: !last.streaming })
+          : undefined
+      }
     },
     splitSession: {
       query: SessionStream,
@@ -1774,7 +1788,9 @@ export const App = Html.component({
     balance: {
       query: AccountBalancesQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route) ? { refresh: model.balanceRefresh } : undefined
+        isChatWorkspaceRoute(model.route) ? { refresh: model.balanceRefresh } : undefined,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? AppMessage.SyncedBalanceClock() : undefined
     },
     usage: {
       query: UsageSummaryQuery,
@@ -1879,6 +1895,7 @@ export const App = Html.component({
     projectsRefresh: 0,
     authRefresh: 0,
     balanceRefresh: 0,
+    nowMs: 0,
     introspectRefresh: 0,
     sidebarRefresh: 0,
     desktopRefresh: 0,
@@ -2053,7 +2070,8 @@ export const App = Html.component({
     },
     HydratedBrowser: ($, { isMobile, isUltrawide }) => {
       const ultrawide = Boolean(isUltrawide)
-      if ($.model.authRefresh !== 0) return $.evolve({ isMobile, isUltrawide: ultrawide })
+      const nowMs = Date.now()
+      if ($.model.authRefresh !== 0) return $.evolve({ isMobile, isUltrawide: ultrawide, nowMs })
       const savedCtx = readWorkspaceContextHint()
       const routeProjectId =
         $.model.route._tag === "ProjectWorkspace" ? $.model.route.params.id : null
@@ -2073,6 +2091,7 @@ export const App = Html.component({
         pinnedReferenceTabs: readLocalPinnedReferenceTabs(),
         authRefresh: 1,
         balanceRefresh: 1,
+        nowMs,
         envRefresh: 1,
         teamsRefresh: 1,
         projectsRefresh: 1,
@@ -2649,7 +2668,10 @@ export const App = Html.component({
           () => Component.noop
         )
       ),
-    RefreshedBalance: ($) => $.evolve({ balanceRefresh: $.model.balanceRefresh + 1 }),
+    RefreshedBalance: ($) =>
+      $.evolve({ balanceRefresh: $.model.balanceRefresh + 1, nowMs: Date.now() }),
+    SyncedBalanceClock: ($) =>
+      typeof window === "undefined" ? $.model : $.evolve({ nowMs: Date.now() }),
     RefreshedIntrospect: ($) => $.evolve({ introspectRefresh: $.model.introspectRefresh + 1 }),
     RequestedSignOut: ($) =>
       $.evolve({
@@ -3038,76 +3060,78 @@ export const App = Html.component({
     StoppedVoice: ($) => $.run(StopVoiceCommand.make()),
     ToggledSpeakMessage: ($, { messageId, text }) =>
       $.run(SpeakMessageCommand.make({ messageId, text })),
-    UpdatedVoiceSettings: (
-      $,
-      {
-        autoSpeak,
-        speechRate,
-        vadSilenceCommitMs,
-        microphoneDeviceId,
-        silenceFiltering,
-        removeFillerWords,
-        customDictionary
-      }
-    ) =>
-      $.evolve({
-        ...(autoSpeak !== undefined ? { voiceAutoSpeak: autoSpeak } : {}),
-        ...(speechRate !== undefined ? { voiceSpeechRate: speechRate } : {}),
-        ...(vadSilenceCommitMs !== undefined ? { voiceVadSilenceMs: vadSilenceCommitMs } : {}),
-        ...(microphoneDeviceId !== undefined
-          ? { voiceMicrophoneDeviceId: microphoneDeviceId }
-          : {}),
-        ...(silenceFiltering !== undefined ? { voiceSilenceFiltering: silenceFiltering } : {}),
-        ...(removeFillerWords !== undefined
-          ? { voiceRemoveFillerWords: removeFillerWords }
-          : {}),
-        ...(customDictionary !== undefined
-          ? { voiceCustomDictionary: [...customDictionary] }
-          : {})
+    UpdatedVoiceSettings: ($, s) => {
+      const lastAsst =
+        s.autoSpeak === true &&
+        !$.model.voiceAutoSpeak &&
+        !$.model.voiceDuplexActive &&
+        AsyncResult.isSuccess($.queries.session) &&
+        $.queries.session.value.sessionId === $.model.sessionId
+          ? findLastAssistantMessage($.queries.session.value.messages)
+          : undefined
+      return $.evolve({
+        ...(s.autoSpeak !== undefined ? { voiceAutoSpeak: s.autoSpeak } : {}),
+        ...(s.speechRate !== undefined ? { voiceSpeechRate: s.speechRate } : {}),
+        ...(s.vadSilenceCommitMs !== undefined ? { voiceVadSilenceMs: s.vadSilenceCommitMs } : {}),
+        ...(s.microphoneDeviceId !== undefined ? { voiceMicrophoneDeviceId: s.microphoneDeviceId } : {}),
+        ...(s.silenceFiltering !== undefined ? { voiceSilenceFiltering: s.silenceFiltering } : {}),
+        ...(s.removeFillerWords !== undefined ? { voiceRemoveFillerWords: s.removeFillerWords } : {}),
+        ...(s.customDictionary !== undefined ? { voiceCustomDictionary: [...s.customDictionary] } : {})
       }).run(
         SaveVoiceSettingsCommand.make({
-          ...(autoSpeak !== undefined ? { autoSpeak } : {}),
-          ...(speechRate !== undefined ? { speechRate } : {}),
-          ...(vadSilenceCommitMs !== undefined ? { vadSilenceCommitMs } : {}),
-          ...(microphoneDeviceId !== undefined ? { microphoneDeviceId } : {}),
-          ...(silenceFiltering !== undefined ? { silenceFiltering } : {}),
-          ...(removeFillerWords !== undefined ? { removeFillerWords } : {}),
-          ...(customDictionary !== undefined ? { customDictionary: [...customDictionary] } : {})
+          ...(s.autoSpeak !== undefined ? { autoSpeak: s.autoSpeak } : {}),
+          ...(s.speechRate !== undefined ? { speechRate: s.speechRate } : {}),
+          ...(s.vadSilenceCommitMs !== undefined ? { vadSilenceCommitMs: s.vadSilenceCommitMs } : {}),
+          ...(s.microphoneDeviceId !== undefined ? { microphoneDeviceId: s.microphoneDeviceId } : {}),
+          ...(s.silenceFiltering !== undefined ? { silenceFiltering: s.silenceFiltering } : {}),
+          ...(s.removeFillerWords !== undefined ? { removeFillerWords: s.removeFillerWords } : {}),
+          ...(s.customDictionary !== undefined ? { customDictionary: [...s.customDictionary] } : {}),
+          ...(lastAsst && lastAsst.text.length > 0
+            ? { feedItemId: lastAsst.id, feedFullText: lastAsst.text, feedComplete: !lastAsst.streaming }
+            : {})
         })
-      ),
-    ReceivedVoiceSnapshot: (
-      $,
-      {
-        state,
-        duplexActive,
-        level,
-        partial,
-        error,
-        speakingMessageId,
-        autoSpeak,
-        speechRate,
-        vadSilenceCommitMs,
-        microphoneDeviceId,
-        silenceFiltering,
-        removeFillerWords,
-        customDictionary
+      )
+    },
+    ReceivedVoiceSnapshot: ($, snapMsg) => {
+      const newlyEnabled =
+        (snapMsg.duplexActive && !$.model.voiceDuplexActive) ||
+        (snapMsg.autoSpeak && !$.model.voiceAutoSpeak)
+      const evolved = $.evolve({
+        voiceState: snapMsg.state,
+        voiceDuplexActive: snapMsg.duplexActive,
+        voiceLevel: snapMsg.level,
+        voicePartial: snapMsg.partial,
+        voiceError: snapMsg.error,
+        speakingMessageId: snapMsg.speakingMessageId,
+        voiceAutoSpeak: snapMsg.autoSpeak,
+        voiceSpeechRate: snapMsg.speechRate,
+        voiceVadSilenceMs: snapMsg.vadSilenceCommitMs,
+        voiceMicrophoneDeviceId: snapMsg.microphoneDeviceId,
+        voiceSilenceFiltering: snapMsg.silenceFiltering,
+        voiceRemoveFillerWords: snapMsg.removeFillerWords,
+        voiceCustomDictionary: [...snapMsg.customDictionary]
+      })
+      if (newlyEnabled && AsyncResult.isSuccess($.queries.session)) {
+        const snap = $.queries.session.value
+        const last = snap.sessionId === $.model.sessionId ? findLastAssistantMessage(snap.messages) : undefined
+        if (last && last.text.length > 0) {
+          return evolved.run(
+            FeedVoiceAssistantStreamCommand.make({
+              itemId: last.id,
+              fullText: last.text,
+              complete: !last.streaming
+            })
+          )
+        }
       }
-    ) =>
-      $.evolve({
-        voiceState: state,
-        voiceDuplexActive: duplexActive,
-        voiceLevel: level,
-        voicePartial: partial,
-        voiceError: error,
-        speakingMessageId,
-        voiceAutoSpeak: autoSpeak,
-        voiceSpeechRate: speechRate,
-        voiceVadSilenceMs: vadSilenceCommitMs,
-        voiceMicrophoneDeviceId: microphoneDeviceId,
-        voiceSilenceFiltering: silenceFiltering,
-        voiceRemoveFillerWords: removeFillerWords,
-        voiceCustomDictionary: [...customDictionary]
-      }),
+      return evolved
+    },
+    UpdatedSessionAssistantVoice: ($, { sessionId, messageId, text, complete }) =>
+      ($.model.voiceDuplexActive || $.model.voiceAutoSpeak) &&
+      sessionId === $.model.sessionId &&
+      text.length > 0
+        ? $.run(FeedVoiceAssistantStreamCommand.make({ itemId: messageId, fullText: text, complete }))
+        : $.model,
     ReceivedVoiceFinalTranscript: ($, { text }) =>
       text.trim().length > 0
         ? $.run(PrefillComposerCommand.make({ text: text.trim(), append: true }))
@@ -3115,28 +3139,58 @@ export const App = Html.component({
     ReceivedVoiceAutoSubmit: ($, { text }) => {
       const cleaned = text.trim()
       if (cleaned.length === 0 || $.model.sessionId.length === 0) return $.model
-      const ctx = latestVoiceChatContext
-      const envId = ctx?.environmentId ?? $.model.activeEnvId ?? FALLBACK_ENVIRONMENTS[0]!.id
-      const repos = ctx ? [...ctx.repos] : [...FALLBACK_ENVIRONMENTS[0]!.repos]
-      const setupCommand = ctx?.setupCommand ?? ""
-      const messageCount = ctx?.messageCount ?? 0
-      if (ctx?.running) {
+      const snapshot = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+      const baseMessages = snapshot?.messages ?? []
+      const showOptimistic =
+        $.model.pendingPrompt !== null &&
+        $.model.pendingPrompt.sessionId === $.model.sessionId &&
+        baseMessages.length <= $.model.pendingPrompt.minCount
+      const status = showOptimistic ? "running" : (snapshot?.status ?? "starting")
+      const running = status === "running" || status === "waiting_approval"
+      const activeTurn = snapshot?.activeTurn ?? 0
+      const messageCount = baseMessages.length
+      const allEnvironments = ensureBuiltInEnvironments(
+        AsyncResult.isSuccess($.queries.environments) && $.queries.environments.value.environments.length > 0
+          ? $.queries.environments.value.environments
+          : FALLBACK_ENVIRONMENTS,
+        0
+      )
+      const teams = AsyncResult.isSuccess($.queries.teams) ? $.queries.teams.value.teams : []
+      const projects = AsyncResult.isSuccess($.queries.projects) ? $.queries.projects.value.projects : []
+      const activeTeam = $.model.activeTeamId ? (teams.find((t) => t.id === $.model.activeTeamId) ?? null) : null
+      const activeProject = $.model.activeProjectId
+        ? (projects.find((p) => p.id === $.model.activeProjectId) ?? null)
+        : null
+      const sessionProject = snapshot?.projectId ? (projects.find((p) => p.id === snapshot.projectId) ?? null) : null
+      const effectiveProject = activeProject ?? (messageCount > 0 ? sessionProject : null)
+      const authStatus = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = authStatus?.accountId ?? authStatus?.email ?? null
+      const preferredEnvId =
+        $.model.activeEnvId ??
+        (snapshot?.environmentId?.trim() || null) ??
+        readSessionEnvHint($.model.sessionId, acctKey) ??
+        (effectiveProject === null && activeTeam === null ? (readWorkspaceContextHint(acctKey).activeEnvId ?? null) : null)
+      const activeEnv = resolveActiveEnvironment({
+        environments: allEnvironments,
+        activeEnvId: preferredEnvId,
+        activeTeam,
+        activeProject: effectiveProject,
+        teams,
+        projects
+      })
+      const envId = activeEnv.id
+      const repos =
+        activeProject && activeProject.repos.length > 0 ? [...activeProject.repos] : [...activeEnv.repos]
+      const setupCommand = activeEnv.setupCommand
+      if (running) {
         return $.evolve({
           pendingSteers: [
             ...$.model.pendingSteers.filter((p) => p.sessionId === $.model.sessionId),
-            {
-              sessionId: $.model.sessionId,
-              text: cleaned,
-              minCount: messageCount
-            }
+            { sessionId: $.model.sessionId, text: cleaned, minCount: messageCount }
           ]
         }).run(
           Command.map(
-            SteerCommand.make({
-              sessionId: $.model.sessionId,
-              steer: cleaned,
-              turn: ctx.activeTurn
-            }),
+            SteerCommand.make({ sessionId: $.model.sessionId, steer: cleaned, turn: activeTurn }),
             () => Component.noop
           )
         )
@@ -5060,7 +5114,7 @@ export const App = Html.component({
     const activeAccountPromoMicros =
       accountBalance !== null
         ? accountBalance.promoNearestExpiryMs === null ||
-            Date.now() < accountBalance.promoNearestExpiryMs
+            model.nowMs < accountBalance.promoNearestExpiryMs
           ? Math.max(0, accountBalance.promoMicros)
           : 0
         : null
@@ -5258,37 +5312,6 @@ export const App = Html.component({
       }
     }
     const promptHistory = buildPromptHistoryEntries(displayMessages)
-
-    if (inChat && typeof window !== "undefined") {
-      latestVoiceChatContext = {
-        sessionId: model.sessionId,
-        running,
-        activeTurn: snapshot?.activeTurn ?? 0,
-        messageCount: baseMessages.length,
-        environmentId: activeEnv.id,
-        repos:
-          activeProject && activeProject.repos.length > 0
-            ? [...activeProject.repos]
-            : [...activeEnv.repos],
-        setupCommand: activeEnv.setupCommand
-      }
-      if (model.voiceDuplexActive || model.voiceAutoSpeak) {
-        let lastAssistant: ChatMessage | undefined = undefined
-        for (let i = baseMessages.length - 1; i >= 0; i -= 1) {
-          if (baseMessages[i]!.role === "assistant") {
-            lastAssistant = baseMessages[i]
-            break
-          }
-        }
-        if (lastAssistant && lastAssistant.text.length > 0) {
-          voiceService.feedAssistantStream(
-            lastAssistant.id,
-            lastAssistant.text,
-            !lastAssistant.streaming
-          )
-        }
-      }
-    }
 
     if (!inChat) {
       const isScrollableUiShowcase = isUiRoute || isUiComposerRoute || isUiDesktopKitRoute

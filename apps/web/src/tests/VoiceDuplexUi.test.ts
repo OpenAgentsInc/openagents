@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { Router } from "effect/ui"
-import { HtmlPlay } from "effect/ui/html/testing"
+import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { afterEach } from "vitest"
 import { App } from "../client/App.ts"
@@ -14,7 +14,10 @@ import {
 } from "../client/commands/SessionCommands.ts"
 import { DesktopHostStateQuery } from "../client/queries/DesktopQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
+import {
+  AccountBalancesQuery,
+  WorkspaceQueriesSsr
+} from "../client/queries/WorkspaceQueries.ts"
 import {
   setDesktopBridgeTestAdapter,
   type DesktopBridgeEvent
@@ -177,8 +180,8 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
 
-          // 1. Click Mic dictation button -> active bar renders
-          yield* play.click(Locator.testId("composer-mic-btn"))
+          // 1. Start dictation -> active waveform bar renders via voiceEventsSubscription
+          yield* Effect.promise(() => voiceService.toggleDictation())
           yield* TestClock.adjust("50 millis")
           expect(voiceCalls).toContain("startDictation")
           yield* play.expect(Locator.testId("composer-voice-bar")).toExist()
@@ -203,7 +206,7 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
           expect(spokenTexts[0]).toContain("Code block omitted.")
 
           // 4. Start Live Voice Duplex -> autoSubmit triggers a real turn immediately
-          yield* play.click(Locator.testId("composer-live-voice-btn"))
+          yield* Effect.promise(() => voiceService.toggleDuplex())
           yield* TestClock.adjust("50 millis")
           expect(voiceCalls).toContain("startDuplex")
 
@@ -295,4 +298,178 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
     expect(mobileFinals).toEqual(["Ship iOS voice parity"])
     unsubMob()
   })
+
+  it.effect(
+    "streams assistant deltas into voiceService.feedAssistantStream via update/Command handlers while keeping SSR view() pure",
+    () =>
+      Effect.gen(function* () {
+        const fedStreams: Array<{
+          readonly itemId: string
+          readonly fullText: string
+          readonly complete: boolean
+        }> = []
+
+        setVoiceTestAdapter({
+          host: "desktop",
+          supported: true,
+          feedAssistantStream: (itemId, fullText, complete) => {
+            fedStreams.push({ itemId, fullText, complete })
+          }
+        })
+
+        // 1. SSR render of a populated conversation must be 100% pure and never touch voiceService
+        const ssrLayer = Layer.mergeAll(
+          Router.memory({ routes: AppRoute, url: "/chat/voice-test-session" }),
+          TestHost.layer(),
+          WorkspaceQueriesSsr,
+          SessionCommandsNoop,
+          SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
+          DesktopHostStateQuery.toLayer(() => Effect.succeed(null))
+        )
+        const ssrRes = yield* ssr(App, Router.props(AppRoute)).pipe(Effect.provide(ssrLayer))
+        expect(ssrRes.html.length).toBeGreaterThan(0)
+        expect(fedStreams).toEqual([])
+
+        // 2. Client live stream: enabling Live Voice Duplex feeds existing & subsequent streaming deltas via Command
+        let latestSnap: SessionSnapshot = {
+          ...sampleSnapshot,
+          seq: 1,
+          status: "running",
+          messages: [
+            sampleSnapshot.messages[0]!,
+            {
+              id: "m-stream-1",
+              role: "assistant",
+              turn: 1,
+              thinking: "",
+              text: "First streaming sentence.",
+              tools: [],
+              ending: null,
+              streaming: true
+            }
+          ]
+        }
+        const streamListeners = new Set<(snap: SessionSnapshot) => void>()
+        const pushSnapshot = (next: SessionSnapshot) => {
+          latestSnap = next
+          for (const fn of streamListeners) {
+            fn(next)
+          }
+        }
+
+        const liveLayer = Layer.mergeAll(
+          Router.memory({ routes: AppRoute, url: "/chat/voice-test-session" }),
+          TestHost.layer(),
+          WorkspaceQueriesSsr,
+          SessionCommandsNoop,
+          SessionStream.toLayer(() =>
+            Stream.callback<SessionSnapshot>((queue) =>
+              Effect.acquireRelease(
+                Effect.sync(() => {
+                  Queue.offerUnsafe(queue, latestSnap)
+                  const onSnap = (snap: SessionSnapshot) => {
+                    Queue.offerUnsafe(queue, snap)
+                  }
+                  streamListeners.add(onSnap)
+                  return () => {
+                    streamListeners.delete(onSnap)
+                  }
+                }),
+                (cleanup) => Effect.sync(cleanup)
+              )
+            )
+          ),
+          DesktopHostStateQuery.toLayer(() => Effect.succeed(null))
+        )
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.text("First streaming sentence.")).toExist()
+          expect(fedStreams).toEqual([])
+
+          // Enable Live Voice Duplex -> initial in-flight assistant message is fed via Command
+          yield* Effect.promise(() => voiceService.toggleDuplex())
+          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.testId("composer-voice-bar")).toExist()
+          expect(fedStreams).toEqual([
+            { itemId: "m-stream-1", fullText: "First streaming sentence.", complete: false }
+          ])
+
+          // Push next assistant delta + completion -> queries.session.onChange triggers FeedVoiceAssistantStreamCommand
+          pushSnapshot({
+            ...sampleSnapshot,
+            seq: 2,
+            status: "ready",
+            messages: [
+              sampleSnapshot.messages[0]!,
+              {
+                id: "m-stream-1",
+                role: "assistant",
+                turn: 1,
+                thinking: "",
+                text: "First streaming sentence. Second sentence complete!",
+                tools: [],
+                ending: "finished",
+                streaming: false
+              }
+            ]
+          })
+          yield* TestClock.adjust("50 millis")
+          yield* play
+            .expect(Locator.text("First streaming sentence. Second sentence complete!"))
+            .toExist()
+          expect(fedStreams).toEqual([
+            { itemId: "m-stream-1", fullText: "First streaming sentence.", complete: false },
+            {
+              itemId: "m-stream-1",
+              fullText: "First streaming sentence. Second sentence complete!",
+              complete: true
+            }
+          ])
+        }).pipe(Effect.provide(liveLayer))
+      })
+  )
+
+  it.effect(
+    "evaluates promo credit expiry deterministically via model.nowMs rather than wall-clock Date.now() in view()",
+    () =>
+      Effect.gen(function* () {
+        const makeBalanceLayer = (promoNearestExpiryMs: number) =>
+          Layer.mergeAll(
+            Router.memory({ routes: AppRoute, url: "/settings/usage" }),
+            TestHost.layer(),
+            WorkspaceQueriesSsr,
+            SessionCommandsNoop,
+            SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
+            DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+            AccountBalancesQuery.toLayer(() =>
+              Stream.succeed({
+                balance: {
+                  accountId: "wos_promo_test",
+                  paidMsat: 0,
+                  pendingMsat: 0,
+                  promoMicros: 15_000_000,
+                  promoNearestExpiryMs,
+                  updatedAtMs: 1_700_000_000_000
+                }
+              })
+            )
+          )
+
+        // Expired promo (expiry < hydrated model.nowMs) evaluates to $0.00
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$0.00")
+        }).pipe(Effect.provide(makeBalanceLayer(Date.now() - 60_000)))
+
+        // Unexpired promo (expiry > hydrated model.nowMs) evaluates to $15.00
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$15.00")
+        }).pipe(Effect.provide(makeBalanceLayer(Date.now() + 86_400_000)))
+      })
+  )
 })

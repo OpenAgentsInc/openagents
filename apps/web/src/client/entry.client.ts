@@ -1,8 +1,8 @@
-import { Router } from "effect/ui"
+import { Router, type Component, type Renderer, type View } from "effect/ui"
 import { DevTools } from "@effect/ui-devtools"
-import { BrowserHost, BrowserRouter, HtmlHydrate } from "effect/ui/html"
-import { Effect, Layer } from "effect"
-import { App } from "./App.ts"
+import { BrowserHost, BrowserRouter, HtmlHydrate, type Html } from "effect/ui/html"
+import { Cause, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { App, AppModel } from "./App.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
 import { makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
@@ -85,6 +85,194 @@ const focusComposerIfIdle = () => {
   el?.focus()
 }
 
+export type ParsedHydrationState =
+  | { readonly kind: "empty" }
+  | { readonly kind: "valid"; readonly state: Renderer.State }
+  | { readonly kind: "invalid"; readonly error: unknown }
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+export const parseHydrationState = (
+  rawText: string | null | undefined,
+  options?: {
+    readonly rootPath?: string | undefined
+    readonly modelSchema?: Schema.Top | undefined
+    readonly hasQueries?: boolean | undefined
+  }
+): ParsedHydrationState => {
+  if (!rawText || rawText.trim().length === 0) {
+    return { kind: "empty" }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText)
+  } catch (error) {
+    return { kind: "invalid", error }
+  }
+  if (!isPlainRecord(parsed)) {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state payload must be a JSON object.")
+    }
+  }
+  if (
+    parsed["~deferred"] !== undefined &&
+    (!Array.isArray(parsed["~deferred"]) ||
+      !parsed["~deferred"].every((item) => typeof item === "string"))
+  ) {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~deferred must be an array of strings.")
+    }
+  }
+  if (parsed["~key"] !== undefined && typeof parsed["~key"] !== "string") {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~key must be a string.")
+    }
+  }
+  if (parsed["~static"] !== undefined && typeof parsed["~static"] !== "boolean") {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~static must be a boolean.")
+    }
+  }
+  if (parsed["~reported"] !== undefined && !isPlainRecord(parsed["~reported"])) {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~reported must be a JSON object.")
+    }
+  }
+  if (parsed["~status"] !== undefined && !isPlainRecord(parsed["~status"])) {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~status must be a JSON object.")
+    }
+  }
+  if (parsed["~query"] !== undefined && !isPlainRecord(parsed["~query"])) {
+    return {
+      kind: "invalid",
+      error: new Error("SSR #state.~query must be a JSON object.")
+    }
+  }
+
+  const baseRootPath = options?.rootPath ?? "/App"
+  const effectiveRootPath =
+    typeof parsed["~key"] === "string" && parsed["~key"].length > 0
+      ? `${baseRootPath}[${parsed["~key"]}]`
+      : baseRootPath
+  const deferred = Array.isArray(parsed["~deferred"]) ? parsed["~deferred"] : []
+
+  if (
+    options?.modelSchema !== undefined &&
+    Object.prototype.hasOwnProperty.call(parsed, effectiveRootPath) &&
+    !deferred.includes(effectiveRootPath)
+  ) {
+    const rootEntry = parsed[effectiveRootPath]
+    const hasQueries = options.hasQueries !== false
+    if (!isPlainRecord(rootEntry)) {
+      return {
+        kind: "invalid",
+        error: new Error(`SSR #state["${effectiveRootPath}"] must be an object.`)
+      }
+    }
+    const rawModel = hasQueries ? rootEntry["model"] : rootEntry
+    if (hasQueries && !isPlainRecord(rootEntry["queries"])) {
+      return {
+        kind: "invalid",
+        error: new Error(`SSR #state["${effectiveRootPath}"].queries must be an object.`)
+      }
+    }
+    try {
+      Schema.decodeUnknownSync(Schema.toCodecJson(options.modelSchema as Schema.Codec<unknown>))(
+        rawModel
+      )
+    } catch (error) {
+      return { kind: "invalid", error }
+    }
+  }
+
+  return { kind: "valid", state: parsed as Renderer.State }
+}
+
+export const mountOrHydrateClientRoot = <
+  Name extends string,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  V extends View.Elements,
+  RP = never
+>(options: {
+  readonly component: Component.Members<Name, Props, Model, Msg, Events, R, V, any> &
+    BrowserHost.HtmlRoot<V>
+  readonly props: Component.PropsInput<Props, never, RP>
+  readonly rootEl: Element
+  readonly rawStateText?: string | null | undefined
+  readonly modelSchema?: Schema.Top | undefined
+  readonly hasQueries?: boolean | undefined
+  readonly hydrateImpl?: typeof HtmlHydrate.hydrateEffect | undefined
+  readonly onWarn?: ((message: string, cause: unknown) => void) | undefined
+}): Effect.Effect<
+  "hydrated" | "mounted",
+  never,
+  Exclude<R | RP, Html.Host> | Scope.Scope
+> =>
+  Effect.gen(function* () {
+    const warn = options.onWarn ?? ((message: string, cause: unknown) => console.warn(message, cause))
+    const hydrateFn = options.hydrateImpl ?? HtmlHydrate.hydrateEffect
+    const parsedState = parseHydrationState(options.rawStateText, {
+      rootPath: `/${options.component.definition.name}`,
+      modelSchema: options.modelSchema,
+      hasQueries: options.hasQueries
+    })
+
+    if (parsedState.kind === "valid") {
+      const parentScope = yield* Effect.scope
+      const hydrateScope = yield* Scope.fork(parentScope, "sequential")
+      const hydrated = yield* Effect.gen(function* () {
+        const root = yield* hydrateFn(
+          options.component,
+          options.props,
+          options.rootEl,
+          parsedState.state
+        )
+        yield* root.adopted
+        return true
+      }).pipe(
+        Scope.provide(hydrateScope),
+        Effect.catchCause((cause) =>
+          Scope.close(hydrateScope, Exit.failCause(cause)).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                warn(
+                  "[entry.client] Hydration failed; falling back to BrowserHost.mountEffect:",
+                  Cause.squash(cause)
+                )
+                options.rootEl.replaceChildren()
+              })
+            ),
+            Effect.as(false)
+          )
+        )
+      )
+      if (hydrated) {
+        return "hydrated" as const
+      }
+    } else if (parsedState.kind === "invalid") {
+      warn(
+        "[entry.client] Invalid #state payload; falling back to BrowserHost.mountEffect:",
+        parsedState.error
+      )
+      options.rootEl.replaceChildren()
+    }
+
+    yield* BrowserHost.mountEffect(options.component, options.props, options.rootEl)
+    return "mounted" as const
+  })
+
 const Main = Layer.effectDiscard(
   Effect.gen(function*() {
     installNativeServerRouteGuard()
@@ -94,20 +282,18 @@ const Main = Layer.effectDiscard(
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     const stateEl = document.getElementById("state")
-    if (stateEl?.textContent) {
-      const root = yield* HtmlHydrate.hydrateEffect(
-        App,
-        Router.props(AppRoute),
-        rootEl,
-        JSON.parse(stateEl.textContent)
-      )
-      yield* root.adopted
-      focusComposerIfIdle()
-    } else {
-      yield* BrowserHost.mountEffect(App, Router.props(AppRoute), rootEl)
-      focusComposerIfIdle()
-    }
+    yield* mountOrHydrateClientRoot({
+      component: App,
+      props: Router.props(AppRoute),
+      rootEl,
+      rawStateText: stateEl?.textContent,
+      modelSchema: AppModel,
+      hasQueries: true
+    })
+    focusComposerIfIdle()
   })
 ).pipe(Layer.provide(Services))
 
-Layer.launch(Main).pipe(Effect.runFork)
+if (import.meta.env.MODE !== "test") {
+  Layer.launch(Main).pipe(Effect.runFork)
+}
