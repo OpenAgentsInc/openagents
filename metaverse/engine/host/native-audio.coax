@@ -1,8 +1,0 @@
-// The Linux/native SDK receives the exact same PCM/WAV and allocation
-// authorities as the browser reactor, plus measured bank source admission.
-#load "audio-carrier.coax";
-#load "audio-bank.coax";
-#load "audio-session.coax";
-#load "audio-encoded.coax";
-#load "audio-decode.coax";
-#load "audio-samples.coax";

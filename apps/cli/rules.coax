@@ -211,3 +211,133 @@ cli_pylon_log :: (text: string) -> PylonLog #effects(all) {
   }
   return p;
 }
+
+#load "../../coax/lib/text/base64.coax";
+
+EXIT_MISSING :: 8;
+
+// Who sees a realm (migrations/0099_realm_visibility.sql).
+#test "visibilities" {
+  #assert cli_visibility_ok("private") && cli_visibility_ok("unlisted") && cli_visibility_ok("public");
+  #assert !cli_visibility_ok("") && !cli_visibility_ok("Public") && !cli_visibility_ok("listed") && !cli_visibility_ok("publics");
+}
+cli_visibility_ok :: (s: string) -> bool #effects(all) { return s == "private" || s == "unlisted" || s == "public"; }
+
+// on or off: 1, 0, or -1 for anything else.
+#test "on and off" {
+  #assert cli_onoff("on") == 1 && cli_onoff("off") == 0 && cli_onoff("On") == -1 && cli_onoff("") == -1 && cli_onoff("1") == -1;
+}
+cli_onoff :: (s: string) -> int #effects(all) {
+  if s == "on" { return 1; }
+  if s == "off" { return 0; }
+  return -1;
+}
+
+// The access flags an admin turns on or off (0090).
+#test "flag names" {
+  #assert cli_flag_ok("realm_invites");
+  #assert !cli_flag_ok("") && !cli_flag_ok("realm-invites") && !cli_flag_ok("auth_v2") && !cli_flag_ok("realm_invitesx");
+}
+cli_flag_ok :: (s: string) -> bool #effects(all) { return s == "realm_invites"; }
+
+// A count in bounds as typed: plain decimal digits, no sign, at most 18; -1 otherwise.
+#test "counts in bounds" {
+  #assert cli_count("1", 1, 1000) == 1 && cli_count("1000", 1, 1000) == 1000 && cli_count("90", 1, 90) == 90 && cli_count("007", 1, 90) == 7;
+  #assert cli_count("0", 1, 1000) == -1 && cli_count("1001", 1, 1000) == -1 && cli_count("91", 1, 90) == -1;
+  #assert cli_count("", 1, 9) == -1 && cli_count("-1", -5, 9) == -1 && cli_count("1x", 1, 9) == -1 && cli_count("x", 0, 9) == -1;
+  #assert cli_count("1234567890", 0, 2000000000) == 1234567890 && cli_count("1234567890123456789", 0, 2000000000) == -1;
+  #assert cli_count("123456789012345678", 0, 999999999999999999) == 123456789012345678 && cli_count("1000000000000000000", 0, 9000000000000000000) == -1 && cli_count("", 0, 9) == -1;
+  #assert cli_count("1:", 0, 1000) == -1 && cli_count("/", 0, 9) == -1 && cli_count(":", 0, 9) == -1 && cli_count("0", 0, 0) == 0 && cli_count("5", 5, 5) == 5 && cli_count("4", 5, 9) == -1;
+}
+cli_count :: (s: string, lo: int, hi: int) -> int #effects(all) {
+  if s.count < 1 || s.count > 18 { return -1; }
+  v := 0;
+  for c: s {
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  if v < lo || v > hi { return -1; }
+  return v;
+}
+
+// 64 lowercase-or-uppercase hex digits: a pubkey as the server names it.
+#test "pubkey hex" {
+  h := "9f4b4c7e00000000000000000000000000000000000000000000000000000000";
+  #assert cli_hex64(h) && cli_hex64("ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789");
+  #assert !cli_hex64(h[0..<63]) && !cli_hex64("") && !cli_hex64("g000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("/000000000000000000000000000000000000000000000000000000000000000") && !cli_hex64(":000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("@000000000000000000000000000000000000000000000000000000000000000") && !cli_hex64("G000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("`000000000000000000000000000000000000000000000000000000000000000");
+}
+cli_hex64 :: (s: string) -> bool #effects(all) {
+  if s.count != 64 { return false; }
+  for c: s {
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false; }
+  }
+  return true;
+}
+
+// Who an admin names as a creator: a pubkey (64 hex) or an account id (e-, n- or w- and 16 to 64
+// hex), the shapes access.add takes; anything else is a usage error before any request.
+#test "who" {
+  #assert cli_who_ok("n-9f4b4c7e00000000000000000000000000000000000000000000000000000000");
+  #assert cli_who_ok("e-0123456789abcdef") && cli_who_ok("w-0123456789abcdef0123") && cli_who_ok("9f4b4c7e00000000000000000000000000000000000000000000000000000000");
+  #assert !cli_who_ok("e-0123456789abcde") && !cli_who_ok("x-0123456789abcdef") && !cli_who_ok("n_0123456789abcdef") && !cli_who_ok("");
+  #assert !cli_who_ok("n-0123456789abcdeg") && !cli_who_ok("n-0123456789ABCDEF") && !cli_who_ok("n-");
+  #assert cli_who_ok("n-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !cli_who_ok("n-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+  #assert !cli_who_ok("n-g123456789abcdef") && !cli_who_ok("p-0123456789abcdef") && !cli_who_ok("n-0123456789abcd/f") && !cli_who_ok("n-0123456789abcd:f") && !cli_who_ok("n-0123456789abcd`f");
+}
+cli_who_ok :: (s: string) -> bool #effects(all) {
+  if cli_hex64(s) { return true; }
+  if s.count < 18 || s.count > 66 || s[1] != '-' { return false; }
+  if s[0] != 'e' && s[0] != 'n' && s[0] != 'w' { return false; }
+  for c: s[2..<s.count] {
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
+  }
+  return true;
+}
+
+// What GET /api/admin/access says, counted: its F (flag), I (invite), R (request) and C (creator)
+// rows (migrations/0090_realm_invites.sql, access.admin_lines).
+AccessSum :: struct { invites_flag: int = -1; invites: int; live: int; requests: int; waiting: int; creators: int; }
+#test "access rows counted" {
+  t := "F|realm_invites|1\nF|old_flag|0\nI|3|1|0|99|live|for kiki\nI|2|1|1|99|used|\nR|5|npub1x|note|a@b.c|waiting|9\nR|4|npub1y|n||approved|8\nC|n-ab|admin|7\nC|p-cd|grandfather|6\n";
+  s := cli_access_sum(t);
+  #assert s.invites_flag == 1 && s.invites == 2 && s.live == 1 && s.requests == 2 && s.waiting == 1 && s.creators == 2;
+  e := cli_access_sum("");
+  #assert e.invites_flag == -1 && e.invites == 0 && e.creators == 0 && e.waiting == 0;
+  o := cli_access_sum("F|old_flag|1\nF|realm_invites|0\nX|1\nI|1|1|0|1|revoked|x|live\nR|1|n|a|b|declined|1\nC|w-1|invite|1");
+  #assert o.invites_flag == 0 && o.invites == 1 && o.live == 0 && o.requests == 1 && o.waiting == 0 && o.creators == 1;
+  #assert cli_access_sum("\nC|x").creators == 1;
+  #assert cli_field("a|b|c", 0) == "a" && cli_field("a|b|c", 2) == "c" && cli_field("a|b|c", 3) == "" && cli_field("|x", 0) == "" && cli_field("a||c", 1) == "";
+}
+cli_access_sum :: (text: string) -> AccessSum #effects(all) {
+  s: AccessSum;
+  at := 0;
+  for end: 0..<text.count + 1 {
+    if end < text.count && text[end] != '\n' { continue; }
+    line := text[at..<end];
+    kind := cli_field(line, 0);
+    if kind == "F" {
+      on := ifx cli_field(line, 2) == "1" then 1 else 0;
+      if cli_field(line, 1) == "realm_invites" { s.invites_flag = on; }
+    }
+    if kind == "I" { s.invites += 1; if cli_field(line, 5) == "live" { s.live += 1; } }
+    if kind == "R" { s.requests += 1; if cli_field(line, 5) == "waiting" { s.waiting += 1; } }
+    if kind == "C" { s.creators += 1; }
+    at = end + 1;
+  }
+  return s;
+}
+// The k-th '|' field of a line, or "".
+cli_field :: (line: string, k: int) -> string #effects(all) {
+  at := 0; seen := 0;
+  for i: 0..<line.count + 1 {
+    if i == line.count || line[i] == '|' {
+      if seen == k { return line[at..<i]; }
+      seen += 1; at = i + 1;
+    }
+  }
+  return "";
+}

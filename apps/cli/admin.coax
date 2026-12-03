@@ -206,11 +206,7 @@ admin_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "creator" { return admin_creator(a, r, profile); }
   if verb == "grandfather" { return admin_post(a, r, profile, "/api/admin/access/grandfather", "{}"); }
   if verb == "realms" { return admin_realms(a, r, profile); }
-  if verb == "realm" {
-    if positional(a, 2) != "visibility" { return fail(r, EXIT_USAGE, "admin realm visibility SLUG private|unlisted|public"); }
-    return realm_visibility(a, r, profile, 3);
-  }
   if verb == "keys" { return admin_keys(a, r, profile); }
   if verb == "key" { return admin_key(a, r, profile); }
-  return fail(r, EXIT_USAGE, "admin: access, flag, invite, requests, approve, decline, creators, creator, grandfather, realms, realm, keys or key");
+  return fail(r, EXIT_USAGE, "admin: access, flag, invite, requests, approve, decline, creators, creator, grandfather, realms, keys or key");
 }

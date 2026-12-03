@@ -1,3 +1,0 @@
-// One physical source graph owns the producer and renderer facade.
-#load "../villa.coax";
-#load "../../engine/render/host/native-host.coax";

@@ -1,3 +1,0 @@
---vertices metaverse_bg_vs,metaverse_fx_vs
---fragments metaverse_bg_fs,metaverse_fx_fs
---bindings metaverse/web/gpu/verse.bindings --strip metaverse_

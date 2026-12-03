@@ -1,3 +1,0 @@
-// Library entry for the independent C ABI oracle, no effects or model calls.
-#load "../../guard-guide-session.coax";
-#load "../../guard-guide-fixtures.coax";

@@ -45,7 +45,6 @@ if $link_c; then
   echo "$here/build/openagents"
   exit 0
 fi
-(cd "$repo" && COAX="$coax" "$repo/coax/web/tool.sh" metaverse/engine/tools/agent-help-build.coax --check) > /dev/null
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 if $only_cli; then
   cache="${COAX_TOOL_CACHE:-$HOME/.cache/coax-tools}"; key=""
@@ -86,9 +85,6 @@ mkdir -p "$here/build"
   "$repo/psionic/build/parakeet/libpsionic-parakeet.a" "${libs[@]}" ${dlibs[@]+"${dlibs[@]}"} -lpthread -lm
 mv -f "$work/openagents" "$here/build/openagents"
 mv -f "$work/openagents-dictate" "$here/build/openagents-dictate"
-if [[ -x "$repo/metaverse/gamebuilder/cli/build.sh" ]]; then
-  COAX="$coax" "$repo/metaverse/gamebuilder/cli/build.sh" > /dev/null
-fi
 if [[ "$(uname -s)" == Linux ]]; then
   (cd "$repo" && COAX="$coax" coax/web/tool.sh apps/cli/dictate-stream-build.coax) > /dev/null
 fi

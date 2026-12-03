@@ -148,43 +148,10 @@ nostr/coax-nostr/signer-verification/seed_gate.py
 nostr/coax-nostr/signer-verification/test_compare.py
 nostr/coax-nostr/timing/browser.ts
 nostr/coax-nostr/zeroize/test_zeroize.py
-metaverse/worlds/benchmarks/run.py
-metaverse/worlds/deadgears/bench.sh
-metaverse/worlds/deadgears/page-bench.sh
-metaverse/worlds/icecream/test.sh
-metaverse/worlds/icecream/tools/browser-trace.ts
-metaverse/worlds/icecream/tools/prefixes.py
-metaverse/worlds/test_guard_ai.sh
-metaverse/worlds/test_home.py
-metaverse/worlds/test_voice.sh
-metaverse/worlds/tools/check_haunt_doors.py
-metaverse/worlds/tools/pack_cast.py
-metaverse/worlds/tools/pack_grid.py
-metaverse/worlds/tools/pack_haunt.py
-metaverse/worlds/tools/pack_realm.py
-metaverse/worlds/tools/pack_sandbox.py
-metaverse/worlds/tools/people.py
-metaverse/worlds/tools/test_pack_style.py
-metaverse/worlds/voice-host/build.sh
-metaverse/worlds/voice-host/deploy.sh
-metaverse/worlds/voice-host/run.sh
-metaverse/worlds/voice-host/test.sh
 
 # 2026-11-02: found by tools-check's first enforced run (release.sh) with neither a
 # Firm reason: line nor a place on this list; written after the 2026-10-30 rule or
 # missed by the first sweep. Each is ported, or gets a Firm reason: header and leaves.
-books/metaverse-engine/tools/move-from-psionic.py
-metaverse/engine/tests/check_collide.py
-metaverse/engine/tests/check_ground.sh
-metaverse/engine/tests/check_ground_contact.sh
-metaverse/engine/tests/check_ground_ray.sh
-metaverse/engine/tests/check_native_gameplay.py
-metaverse/engine/tests/check_render_native.py
-metaverse/engine/tests/check_walk.py
-metaverse/engine/tests/qualify_book.py
-metaverse/engine/tests/test_follower_hosts_tooling.py
-metaverse/engine/tests/test_native_gameplay_runner.py
-metaverse/engine/tests/test_qualify_book.py
 services/api/eval-builder.sh
 services/api/eval_builder.py
 services/api/makers.sh
@@ -201,17 +168,3 @@ services/api/test_upgrades.py
 scripts/book_routes.py
 scripts/test_publish_coax_book.py
 scripts/tests/test_book_routes.py
-metaverse/worlds/benchmarks/loop.py
-metaverse/worlds/benchmarks/tails.py
-metaverse/worlds/benchmarks/test_tails.py
-metaverse/worlds/gpu/display.sh
-metaverse/worlds/gpu/frame-check.sh
-metaverse/worlds/gpu/light-check.sh
-metaverse/worlds/gpu/realm.sh
-metaverse/worlds/gpu/shader-check.sh
-metaverse/worlds/gpu/window.sh
-metaverse/worlds/kms/build.sh
-metaverse/worlds/kms/run.sh
-metaverse/worlds/native/build.sh
-metaverse/worlds/native/check.sh
-metaverse/worlds/native/musl-math.sh

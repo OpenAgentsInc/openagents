@@ -1,3 +1,0 @@
---vertices droprealm_bg_vs,droprealm_scene_vs,droprealm_fx_vs
---fragments droprealm_bg_fs,droprealm_scene_fs,droprealm_fx_fs
---bindings metaverse/web/gpu/droprealm.bindings --strip droprealm_

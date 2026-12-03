@@ -1,3 +1,0 @@
---vertices oneshot_bg_vs,oneshot_fx_vs
---fragments oneshot_bg_fs,oneshot_fx_fs
---bindings metaverse/web/gpu/oneshot.bindings --strip oneshot_

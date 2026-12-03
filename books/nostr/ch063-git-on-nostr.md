@@ -425,7 +425,7 @@ reaches the fold.
 
 The fold's own check, "the fold of a captured relay transcript equals
 model.ts fold() and tables.ts, byte for byte", in
-[project-checks.coax](../../apps/coax-site/project-checks.coax),
+`project-checks.coax`,
 compares its tables for a captured relay transcript with those of the
 TypeScript model. The verification record
 [2026-10-31-project-fold-typed.md](../../docs/verification/2026-10-31-project-fold-typed.md)

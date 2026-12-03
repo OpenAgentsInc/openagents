@@ -1,3 +1,0 @@
-// One Coax owner for shared DSP/codec authorities and the observation tool.
-#load "native-audio.coax";
-#load "check-linux-audio-demand.coax";

@@ -83,7 +83,7 @@
           "inputs": [
             "vendor/coax/books/coax/examples/ch24_workflow/host.c",
             "vendor/coax/books/coax/examples/ch24_workflow/run.sh",
-            "proto/descriptors/ios-home.pb"
+            "vendor/coax/books/coax/examples/ios-home.pb"
           ],
           "stdout": "vendor/coax/books/coax/examples/ch24_workflow/run.out",
           "exit_status": 0,
@@ -96,78 +96,6 @@
             "BOOK_SANITIZE": "0"
           },
           "timeout": 180
-        }
-      ]
-    },
-    {
-      "id": "aethyr-core-replay",
-      "title": "Metaverse Engine fixed steps, input and replay",
-      "book": "metaverse-engine",
-      "scope": "Run CPU engine-core examples for fixed-step scheduling at four frame rates, one queued press consumed once, and a recorded walk replayed to the same digest with an identified planted divergence.",
-      "limitations": [
-        "The small teaching session does not qualify a rendered or playable full realm, general rigid-body simulation or Forge artifacts.",
-        "Browser/Wasm parity belongs to a separate retained harness. This CPU route starts no server, WebGPU page or audio playback.",
-        "Existing component consumers such as metaverse/worlds/gridwalk.coax keep their recorded adoption scope. These examples neither migrate a whole realm nor add an adopted_by relationship."
-      ],
-      "prerequisites": {
-        "compiler": "An existing Coax executable with native C emission, supplied with --coax. Receipts bind its actual bytes and options; the runner does not build it.",
-        "commands": [
-          "python3",
-          "cc"
-        ],
-        "hardware": "CPU terminal; retained observations are Apple silicon/macOS. Another host requires its own matching receipt. No GPU or browser is required.",
-        "data": [],
-        "network": false
-      },
-      "chapters": [
-        "vendor/coax/books/coax/ch11-writing-checks.md",
-        "vendor/coax/books/coax/ch16-determinism.md",
-        "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
-        "books/metaverse-engine/ch003-state-starts-from-its-defaults.md",
-        "books/metaverse-engine/ch004-input-becomes-typed-actions.md",
-        "books/metaverse-engine/ch005-replay-a-session-exactly.md"
-      ],
-      "evidence": [
-        "books/metaverse-engine/examples.json",
-        "metaverse/engine/tests/book-chapter9-qualification.json",
-        "metaverse/worlds/gridwalk.coax"
-      ],
-      "steps": [
-        {
-          "id": "fixed-step",
-          "kind": "coax-run",
-          "source": "metaverse/engine/examples/frame-rates.coax",
-          "stdout": "metaverse/engine/fixtures/frame-rates.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "one-press",
-          "kind": "coax-run",
-          "source": "metaverse/engine/examples/one-press.coax",
-          "stdout": "metaverse/engine/fixtures/one-press.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "replay-walk",
-          "kind": "coax-run",
-          "source": "metaverse/engine/examples/replay-a-walk.coax",
-          "stdout": "metaverse/engine/fixtures/replay-a-walk.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
         }
       ]
     },
@@ -549,72 +477,6 @@
           "kind": "coax-run",
           "source": "books/coder/examples/memory-lifecycle.coax",
           "stdout": "books/coder/examples/memory-lifecycle.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        }
-      ]
-    },
-    {
-      "id": "everglade-world-srd-dragon",
-      "title": "Everglade: terrain seams, SRD d20 rolls, and Adult Red Dragon flight & Shapechange",
-      "book": "everglade",
-      "scope": "Run all three implemented Everglade teaching examples in debug and release: Ch 4 zero-seam terrain tiles, Ch 14 SRD 5.2.1 d20/modifier/refusal rules, and Ch 33 Adult Red Dragon flight, 60-ft Fire Breath cone, Recharge 5-6, and Shapechange CR refusal.",
-      "limitations": [
-        "Offline CPU rules, terrain, and flight verification; does not start WebGPU rendering, browser rooms, or live multiplayer sockets."
-      ],
-      "prerequisites": {
-        "compiler": "An existing Coax executable with native C emission, supplied with --coax. Receipts bind its actual bytes and options; the runner does not build it.",
-        "commands": [
-          "python3",
-          "cc"
-        ],
-        "hardware": "CPU terminal; no GPU or browser is required.",
-        "data": [],
-        "network": false
-      },
-      "chapters": [
-        "books/everglade/ch004-ground-you-can-stand-on.md",
-        "books/everglade/ch014-ability-scores-proficiency-and-the-d20.md",
-        "books/everglade/ch033-lets-build-a-dragon.md"
-      ],
-      "evidence": [
-        "books/everglade/examples.json",
-        "books/everglade/chapters.json"
-      ],
-      "steps": [
-        {
-          "id": "terrain-seams",
-          "kind": "coax-run",
-          "source": "metaverse/everglade/examples/terrain-seams.coax",
-          "stdout": "metaverse/everglade/examples/terrain-seams.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "srd-d20-rolls",
-          "kind": "coax-run",
-          "source": "metaverse/everglade/examples/srd-d20-rolls.coax",
-          "stdout": "metaverse/everglade/examples/srd-d20-rolls.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "dragon-flight-breath",
-          "kind": "coax-run",
-          "source": "metaverse/everglade/examples/dragon-flight-breath.coax",
-          "stdout": "metaverse/everglade/examples/dragon-flight-breath.out",
           "exit_status": 0,
           "modes": [
             "debug",

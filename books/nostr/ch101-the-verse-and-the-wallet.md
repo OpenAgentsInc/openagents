@@ -14,14 +14,14 @@ The registry's `adopted_by` entry names `apps/shared/host/apple/SparkWallet.swif
 and `apps/openagents-desktop/Window+Wallet.swift`, which directly call the
 existing wallet rules. It records adoption of that component, not adoption of
 the offline NIP-MV, zap or Wallet Connect exchange. Live integration depends
-on [the Metaverse Engine's rooms and presence](../../books/metaverse-engine/ch049-rooms-and-presence.md)
+on the Metaverse Engine's rooms and presence
 and the [application exits](COMPLETION.md#4-connect-the-offline-integrations-to-applications).
 
 ## What this chapter teaches
 
 - Presence: NIP-MV pose frames published to a Coax relay, sent to every
   subscription that asks for the world, and drawn a fixed delay behind, as
-  [Metaverse Engine chapter 49](../../books/metaverse-engine/ch049-rooms-and-presence.md) plans.
+  Metaverse Engine chapter 49 plans.
 - The latency budget: when a move made on one screen is drawn on another,
   worked out on a fixed clock.
 - An in-world zap from the zap request to the counted receipt, with the
@@ -73,12 +73,12 @@ In production today:
 - **Presence and Lobby.** Realms on the web post their position over HTTP to
   [services/api/room.c](../../services/api/room.c), which answers with the
   others from SQL. Fairy Forest
-  ([fairyroom.coax](../../metaverse/web/fairy/fairyroom.coax)) posts every
+  (fairyroom.coax) posts every
   0.25 seconds and draws the ten nearest others.
   [coax/web/presence-pair.coax](../../coax/web/presence-pair.coax) runs
   two headless Chromes and fails when either sees the other move later
   than its millisecond budget. In addition, the **GameBuilder Nostr Lobby**
-  (`#14045`, [`metaverse/gamebuilder/core/lobby.coax`](../../metaverse/gamebuilder/core/lobby.coax))
+  (`#14045`, `metaverse/gamebuilder/core/lobby.coax`)
   runs live over `wss://relay.openagents.com` using NIP-42 AUTH, NIP-38 kind
   `30315` presence (`150 s` expiration), kind `42` lobby chat (`6 h`
   expiration), and NIP-56 kind `1984` reports.
@@ -781,8 +781,8 @@ equivalent:
   experience](ch085-live-media-worlds-and-experience.md)
 - [71. Lightning zaps and goals](ch071-lightning-zaps-and-goals.md)
 - [72. Wallet Connect](ch072-wallet-connect.md)
-- [Metaverse Engine chapter 49, Rooms and
-  presence](../../books/metaverse-engine/ch049-rooms-and-presence.md) is required for the
+- Metaverse Engine chapter 49, Rooms and
+  presence is required for the
   later live room integration, not this chapter's qualified offline example.
 
 ## Sources

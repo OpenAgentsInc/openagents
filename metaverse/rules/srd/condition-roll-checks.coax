@@ -1,3 +1,0 @@
-// The checks of condition-rolls.coax are condition-roll-tests.coax, which condition-rolls.coax loads as tests
-// so that every suite with the battle runs them (#13586); this file keeps the suite and its name.
-#load "battle.coax";

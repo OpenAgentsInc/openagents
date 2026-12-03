@@ -2093,8 +2093,7 @@
       ],
       "adopted_by": [
         "apps/cli/project-landing.coax",
-        "apps/cli/project.coax",
-        "apps/coax-site/project.coax"
+        "apps/cli/project.coax"
       ]
     },
     {

@@ -1,3 +1,0 @@
---vertices builder_bg_vs,builder_fx_vs
---fragments builder_bg_fs,builder_fx_fs
---bindings metaverse/web/gpu/builder.bindings --strip builder_

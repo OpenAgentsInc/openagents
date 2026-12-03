@@ -86,11 +86,8 @@ origin_file :: (profile: string, out: [] u8) -> string {
 }
 // --origin as given ("" when there is none; it may be a bad one).
 acct_explicit_origin :: (a: [] Args) -> string {
-  verb := positional(a,1);
-  realm_command := positional(a,0) == "realm" && rc_find(verb) >= 0;
-  has_origin := ifx realm_command then rc_has(a,verb,"--origin") else args_has(a,"--origin");
-  if !has_origin { return ""; }
-  o := ifx realm_command then rc_option(a,verb,"--origin","") else args_value(a,"--origin","");
+  if !args_has(a, "--origin") { return ""; }
+  o := args_value(a, "--origin", "");
   return ifx o.count > 0 then o else "-";
 }
 // The origin this profile keeps (a login's, or kept after --origin), into out; "" when none.
@@ -738,7 +735,6 @@ cli_access :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
 // events (the server takes each event once).
 #load "../../coax/lib/json/json.coax";
 #load "../../coax/lib/nostr/nip98_sign.coax";
-#load "commands.coax";
 
 API_OUT :: 262144;       // the most of an answer a command keeps
 API_BODY_MAX :: 16384;   // ordinary command bodies; document uploads have their own bounded buffer

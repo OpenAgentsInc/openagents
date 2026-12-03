@@ -1,4 +1,0 @@
-// Check the production media shader through a standalone Coax suite.
-#module "metaverse.engine.render.media.display.checks";
-#load "../media.coax";
-main :: () {}

@@ -1,3 +1,0 @@
---vertices valley_lab_bg_vs,valley_lab_scene_vs,valley_lab_fx_vs
---fragments valley_lab_bg_fs,valley_lab_scene_fs,valley_lab_fx_fs
---bindings metaverse/web/gpu/valleylab.bindings --strip valley_lab_

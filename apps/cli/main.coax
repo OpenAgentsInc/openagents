@@ -37,16 +37,11 @@
 #load "chat.coax";
 #load "sync.coax";
 #load "tasks.coax";
-#load "realm.coax";
-#load "realm-play.coax";
 #load "referral.coax";
 #load "admin.coax";
 #load "transcribe.coax";
 #load "dictate-launch.coax";
-#load "labs.coax";
-#load "help.coax";
 #load "mcp.coax";
-#load "skill.coax";
 #load "vault.coax";
 #load "traces.coax";
 #load "wallet.coax";
@@ -94,11 +89,9 @@ usage :: () {
   account_usage();
   referral_usage();
   agent_usage();
-  realm_usage();
   admin_usage();
   transcribe_usage();
   dictate_usage();
-  labs_usage();
   desktop_usage();
   browser_usage();
   contribute_usage();
@@ -108,8 +101,6 @@ usage :: () {
   mcp_usage();
   print("%\n", "Other:");
   print("%\n", "  version, help");
-  for topic:AGENT_HELP_TOPICS {print("  help % [--all]\n",topic);}
-  print("%\n", "  help field PATH");
   print("%\n", "");
   print("%\n", "Every command takes --json. Keys are kept in ~/.openagents/cli/keys/PROFILE, mode 0600.");
   print("%\n", "OPENAGENTS_KEYCHAIN=1 uses the macOS Keychain instead (it asks for your password after each rebuild).");
@@ -125,26 +116,18 @@ tool_main :: () -> int #export_c #effects(all) {
   if !args_load(a[..]) { tool_errln("openagents: arguments too long"); return EXIT_USAGE; }
   domain := positional(a[..], 0);
   verb := positional(a[..], 1);
-  if domain=="help" && verb!="" {return agent_help_main(a[..],r[..]);}
-  realm_command := domain == "realm" && rc_find(verb) >= 0;
-  anime_command := domain == "labs" && verb == "anime";
-  anim_command := domain == "labs" && verb == "anim";
-  anim_args := an_parse(a[..]);
-  anime_args := aa_parse(a[..]);
-  r[0].json = ifx realm_command then rc_has(a[..],verb,"--json") else ifx anime_command then anime_args.json else ifx anim_command then anim_args.json else args_has(a[..],"--json");
-  profile := ifx realm_command then rc_option(a[..],verb,"--profile","") else ifx anime_command then anime_args.profile else ifx anim_command then anim_args.profile else args_value(a[..],"--profile","");
-  if anim_command && anim_args.err!="" {return fail(r[..],EXIT_USAGE,anim_args.err);}
-  if anime_command && anime_args.err!="" {return fail(r[..],EXIT_USAGE,anime_args.err);}
+  r[0].json = args_has(a[..], "--json");
+  profile := args_value(a[..], "--profile", "");
   env: [64] u8;
   if profile == "" { profile = proc_getenv("OPENAGENTS_PROFILE", env[..]); }
   if profile == "" { profile = "default"; }
   if !cli_profile_ok(profile) { return fail(r[..], EXIT_USAGE, "--profile is 1 to 32 of a-z, 0-9, - and _"); }
-  help := ifx realm_command then rc_has(a[..],verb,"--help") else ifx anime_command then anime_args.help else ifx anim_command then anim_args.help else args_has(a[..],"--help");
+  help := args_has(a[..], "--help");
   if domain == "" || domain == "help" || help || domain == "-h" { usage(); return ifx domain == "" && !help then EXIT_USAGE else EXIT_OK; }
   if domain == "version" { rep_str(r[..], "openagents", CLI_VERSION); return rep_done(r[..], EXIT_OK); }
   code := cli_dispatch(a[..], r[..], profile, domain, verb);
   // A profile with no origin of its own keeps an explicit --origin that worked, as login does.
-  if !anime_command {acct_keep_origin(a[..], profile, domain, code);}
+  acct_keep_origin(a[..], profile, domain, code);
   return code;
 }
 
@@ -170,7 +153,6 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "chat" { return chat_main(a,r,profile,verb); }
   if domain == "sync" { return sync_main(a, r, profile, verb); }
   if domain == "tasks" { return tasks_main(a,r,profile,verb); }
-  if domain == "realm" { return realm_main(a, r, profile, verb); }
   if domain == "admin" { return admin_main(a, r, profile, verb); }
   if domain == "transcribe" { return transcribe_main(a, r, verb); }
   if domain == "dictate" { return dictate_launch(a, r); }
@@ -180,9 +162,6 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "module" { return module_main(a, r, profile, verb); }
   if domain == "executor" { return executor_main(a, r, profile, verb); }
   if domain == "models" { return models_main(a, r, verb); }
-  if domain == "labs" { return labs_main(a, r, profile, verb); }
   if domain == "mcp" { return mcp_main(a, r, profile); }
-  if domain == "skill" { return skill_main(a, r, verb); }
-  if domain == "seat-hold" { return seat_hold_main(a, r, profile); }   // hidden: the seat realm play starts (realm-play.coax)
   return fail(r, EXIT_USAGE, "unknown command (openagents help)");
 }

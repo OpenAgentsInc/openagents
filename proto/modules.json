@@ -81,20 +81,6 @@
       "openagents/host/v1/host.proto",
       "openagents/reach/v1/reach.proto"
     ],
-    "metareal": [
-      "openagents/engine/v1/agent.proto",
-      "openagents/engine/v1/assets.proto",
-      "openagents/engine/v1/control.proto",
-      "openagents/engine/v1/hud.proto",
-      "openagents/engine/v1/scene.proto",
-      "openagents/engine/v1/state.proto"
-    ],
-    "verse": [
-      "openagents/verse/presence/v1alpha1/presence.proto"
-    ],
-    "ios-home": [
-      "openagents/metareal/home/v1alpha1/home.proto"
-    ],
     "nostr-event": [
       "nostr/event/v1alpha1/event.proto",
       "nostr/nip42/v1alpha1/auth.proto"
@@ -118,12 +104,6 @@
       "nostr/block/cw/v1alpha1/window.proto",
       "nostr/block/dv/v1alpha1/visibility.proto",
       "nostr/block/wp/v1alpha1/workspace.proto"
-    ],
-    "haunt": [
-      "openagents/metareal/haunt/v1alpha1/haunt.proto"
-    ],
-    "voice": [
-      "openagents/voice/v1alpha1/voice.proto"
     ],
     "systemone": [
       "openagents/decision/v1alpha1/systemone.proto"
@@ -176,17 +156,6 @@
       "openagents/coder/stream/v1/reply.proto",
       "openagents/coder/route/v2/route.proto"
     ],
-    "verse-npc": [
-      "openagents/verse/npc/v1alpha1/ask.proto"
-    ],
-    "verse-doc": [
-      "openagents/verse/doc/v1alpha1/realm.proto",
-      "openagents/verse/doc/v1alpha1/record.proto",
-      "openagents/verse/doc/v1alpha1/route.proto",
-      "openagents/verse/doc/v1alpha1/made.proto",
-      "openagents/verse/doc/v1alpha1/builder.proto",
-      "openagents/verse/doc/v1alpha1/edits.proto"
-    ],
     "repo": [
       "openagents/repo/v1alpha1/repo.proto"
     ],
@@ -203,7 +172,6 @@
       "openagents/api/v1alpha1/access.proto",
       "openagents/api/v1alpha1/admin.proto",
       "openagents/api/v1alpha1/analytics.proto",
-      "openagents/api/v1alpha1/anime.proto",
       "openagents/api/v1alpha1/auth.proto",
       "openagents/api/v1alpha1/auth_device.proto",
       "openagents/api/v1alpha1/auth_life.proto",
@@ -218,15 +186,10 @@
       "openagents/api/v1alpha1/player.proto",
       "openagents/api/v1alpha1/private.proto",
       "openagents/api/v1alpha1/room.proto",
-      "openagents/api/v1alpha1/room_dev.proto",
-      "openagents/api/v1alpha1/rooms.proto",
       "openagents/api/v1alpha1/villa.proto",
-      "openagents/api/v1alpha1/worldbuilder.proto",
       "openagents/ops/email/v1alpha1/email.proto",
       "openagents/ops/jobs/v1alpha1/jobs.proto",
-      "openagents/ops/service/v1alpha1/service.proto",
-      "openagents/verse/packs/v1alpha1/packs.proto",
-      "openagents/verse/seat/v1alpha1/seat.proto"
+      "openagents/ops/service/v1alpha1/service.proto"
     ],
     "cli-local": [
       "openagents/cli/dictation/v1/event.proto",
@@ -285,19 +248,6 @@
       "openagents.reach.",
       "openagents.engine."
     ],
-    "metareal": [
-      "openagents.engine."
-    ],
-    "verse": [
-      "openagents.verse.",
-      "openagents.engine.",
-      "openagents.options."
-    ],
-    "ios-home": [
-      "openagents.metareal.home.",
-      "openagents.engine.",
-      "openagents.options."
-    ],
     "nostr-event": [
       "nostr.event.",
       "openagents.options.",
@@ -330,13 +280,6 @@
       "nostr.block.cw.",
       "nostr.block.dv.",
       "nostr.block.wp."
-    ],
-    "haunt": [
-      "openagents.metareal.haunt."
-    ],
-    "voice": [
-      "openagents.voice.",
-      "openagents.options."
     ],
     "systemone": [
       "openagents.decision.v1alpha1",
@@ -408,14 +351,6 @@
       "openagents.coder.observability.v2",
       "openagents.coder.stream.v1",
       "openagents.coder.route.v2",
-      "openagents.options.v1alpha1"
-    ],
-    "verse-npc": [
-      "openagents.verse.npc.v1alpha1",
-      "openagents.options.v1alpha1"
-    ],
-    "verse-doc": [
-      "openagents.verse.doc.v1alpha1",
       "openagents.options.v1alpha1"
     ],
     "repo": [

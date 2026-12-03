@@ -1,2 +1,0 @@
-// Shared scene sampling and admission diagnostics.
-#load "../../engine/anim/scene-sample.coax";

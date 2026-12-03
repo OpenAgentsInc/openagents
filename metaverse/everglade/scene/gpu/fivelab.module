@@ -1,3 +1,0 @@
---vertices fivelab_bg_vs,fivelab_scene_vs,fivelab_fx_vs
---fragments fivelab_bg_fs,fivelab_scene_fs,fivelab_fx_fs
---bindings metaverse/everglade/scene/gpu/fivelab.bindings --strip fivelab_

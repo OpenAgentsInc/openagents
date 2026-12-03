@@ -1,4 +1,0 @@
-// 5E MMO's shaders (fivemmo.coax): Everglade's, every entry and binding as everglade.wgsl has them,
-// since the page draws Everglade's ground, city and people. build.sh writes
-// metaverse/web/fivemmo.wgsl from this with coax/web/wgsl-module.coax (fivemmo.module).
-#load "everglade-v1/gpu.coax";

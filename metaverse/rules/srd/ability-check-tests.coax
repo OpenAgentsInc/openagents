@@ -1,4 +1,0 @@
-// The checks of ability-check-math.coax and ability-checks.coax are ability-checks-tests.coax, which
-// ability-checks.coax loads as tests so that every suite with the battle runs them (#13586); this file
-// keeps the suite and its name.
-#load "battle.coax";

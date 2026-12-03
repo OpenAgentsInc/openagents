@@ -5,7 +5,7 @@
 // fold's own checks, with the captured transcript, are in
 // metaverse/web/project-checks.coax.
 #load "../../apps/coax-site/project-fold.coax";
-#load "../../metaverse/web/home-capacity.coax";
+HOME_ISSUES :: 512;
 #assert HOME_ISSUES == FOLD_ISSUES; // the homepage takes every row the fold hands up (newland-network.coax hn_project)
 LF_TEST_KEY :: "9ef92e341b43ebc5617a75cf7eca7e2e30fae41e08a0614a344d851d98731575";
 
