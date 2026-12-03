@@ -805,17 +805,19 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     }
   }
 
-  // Pending removal in #14320 (currently imported only by test suites).
-  const legacyOrphanAllowlist = new Set(["src/client/services/DesktopLayers.ts"])
+  const legacyOrphanAllowlist = new Set()
   const orphanCheckDirs = [
     path.join(rootDir, "src/server/routes"),
     path.join(rootDir, "src/server/secrets"),
     path.join(rootDir, "src/client/services"),
+    path.join(rootDir, "src/client/slices"),
     path.join(rootDir, "src/client/components"),
     path.join(rootDir, "src/client/pages"),
     path.join(rootDir, "src/client/commands"),
     path.join(rootDir, "src/client/queries"),
-    path.resolve(rootDir, "../../packages/ui/src/ai")
+    path.resolve(rootDir, "../../packages/ui/src/ai"),
+    path.resolve(rootDir, "../../packages/ui/src/workbench"),
+    path.resolve(rootDir, "../../packages/ui/src/voice")
   ]
   for (const dir of orphanCheckDirs) {
     let entries = []
@@ -858,7 +860,7 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  */
 export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/public/desktop-host-bridge.mjs": 13000,
-  "apps/web/src/client/App.ts": 6770,
+  "apps/web/src/client/App.ts": 1860,
   "apps/web/src/tests/BareApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,
@@ -872,7 +874,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/public/openagents-mcp.mjs": 2980,
   "apps/web/src/sandbox/providers.ts": 2965,
   "packages/effect-3d/src/prefabs/tensor-viz.ts": 2964,
-  "apps/web/src/client/pages/SettingsPage.ts": 2938,
+  "apps/web/src/client/pages/SettingsPage.ts": 2530,
   "apps/desktop/src/main/desktop.test.ts": 2815,
   "apps/web/src/server/SessionEventStore.ts": 2690,
   "packages/shared/src/provider-adapter-core.ts": 2641,
@@ -880,10 +882,10 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/ui/src/ai/OAComposer.ts": 2576,
   "apps/web/src/sandbox/preview-manager.ts": 2526,
   "packages/shared/src/coordinator-decision.ts": 2468,
-  "apps/web/src/client/services/BareConvexSync.ts": 2320,
+  "apps/web/src/client/services/BareConvexSync.ts": 1700,
   "apps/web/src/mcp/ProgressiveGateway.ts": 2301,
   "apps/web/src/server/GitHubWebhookService.ts": 2298,
-  "apps/web/src/client/queries/WorkspaceQueries.ts": 2287,
+  "apps/web/src/client/queries/WorkspaceQueries.ts": 2185,
   "apps/web/src/tests/SandboxProviderProxySecurity.test.ts": 2281,
   "apps/web/src/server/ConsumerOAuthService.ts": 2226,
   "apps/web/src/tests/MemoryLedger.test.ts": 2133,
@@ -912,7 +914,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/server/runtimes/RemoteRuntimeAdapter.ts": 1664,
   "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
   "apps/web/src/server/ProjectWorkspaceStore.ts": 1648,
-  "apps/web/src/client/components/Sidebar.ts": 1643,
+  "apps/web/src/client/components/Sidebar.ts": 1550,
   "packages/ui/src/DiffView.ts": 1576,
   "packages/shared/src/workspace-core.ts": 1560,
   "apps/web/src/sandbox/pty-manager.ts": 1526,

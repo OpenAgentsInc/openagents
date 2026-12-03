@@ -12,9 +12,7 @@ import {
 } from "@openagentsinc/shared/desktop-host.ts"
 import {
   builtInEnvironments,
-  DEFAULT_ENV_ID,
   DEFAULT_PREBAKED_REPOS,
-  EMPTY_ENV_ID,
   ensureBuiltInEnvironments,
   SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
@@ -86,6 +84,12 @@ import {
 } from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
 import { PlatformCapabilitiesQuery } from "../services/PlatformCapabilities.ts"
+import {
+  mapConvexConversations,
+  mapConvexEnvironments
+} from "../services/SharedSyncNormalizer.ts"
+
+export { mapConvexConversations, mapConvexEnvironments }
 import { DesktopQueriesWeb } from "./DesktopQueries.ts"
 import {
   DiagnosticsQueriesBrowser,
@@ -185,8 +189,6 @@ const queryError = (
   ...(status !== undefined ? { status } : {}),
   ...(code !== undefined && code.length > 0 ? { code } : {})
 })
-
-const isBuiltInEnvId = (id: string): boolean => id === DEFAULT_ENV_ID || id === EMPTY_ENV_ID
 
 const fetchJson = <A>(
   url: string,
@@ -452,45 +454,6 @@ export const fetchEnvironmentsRest = (): Effect.Effect<EnvironmentsListResult, W
     }))
   )
 
-export const mapConvexEnvironments = (
-  docs: ReadonlyArray<{
-    readonly envId: string
-    readonly teamId?: string | undefined
-    readonly name: string
-    readonly description: string
-    readonly image: string
-    readonly repos: ReadonlyArray<{
-      readonly slug: string
-      readonly ref?: string | undefined
-      readonly dir?: string | undefined
-    }>
-    readonly setupCommand: string
-    readonly isDefault: boolean
-    readonly updatedMs: number
-  }>
-): EnvironmentsListResult => {
-  const mapped: Array<SandboxEnvironment> = docs.map((doc) => ({
-    id: doc.envId,
-    ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
-    name: doc.name,
-    description: doc.description,
-    image: doc.image,
-    repos: doc.repos.map((r) => ({
-      slug: r.slug,
-      ...(r.ref !== undefined ? { ref: r.ref } : {}),
-      ...(r.dir !== undefined ? { dir: r.dir } : {})
-    })),
-    setupCommand: doc.setupCommand,
-    isDefault: doc.isDefault,
-    builtIn: isBuiltInEnvId(doc.envId),
-    updatedAtMs: doc.updatedMs
-  }))
-  return {
-    environments: [...ensureBuiltInEnvironments(mapped)],
-    cachedRepos: DEFAULT_PREBAKED_REPOS.map((r) => r.slug)
-  }
-}
-
 export class EnvironmentsQuery extends Query.Service<EnvironmentsQuery>()(
   "openagents/EnvironmentsQuery",
   {
@@ -580,75 +543,6 @@ export const fetchConversationsRest = (opts?: {
     }))
   )
 }
-
-export const mapConvexConversations = (
-  docs: ReadonlyArray<{
-    readonly externalId: string
-    readonly accountId: string
-    readonly revision: number
-    readonly title: string
-    readonly sourceDevice: string
-    readonly workspace: string
-    readonly teamId?: string | undefined
-    readonly projectId?: string | undefined
-    readonly isShared?: boolean | undefined
-    readonly branchName?: string | undefined
-    readonly pinned: boolean
-    readonly archived: boolean
-    readonly archivedAtMs?: number | undefined
-    readonly settledAtMs?: number | undefined
-    readonly snoozedUntilMs?: number | undefined
-    readonly autoSettleOptOut?: boolean | undefined
-    readonly forkedFromConversationId?: string | undefined
-    readonly forkedAtTurnId?: string | undefined
-    readonly lastReadAtMs?: number | undefined
-    readonly unread?: boolean | undefined
-    readonly parentSessionId?: string | undefined
-    readonly isSideChat?: boolean | undefined
-    readonly lastEventSeq: number
-    readonly activeTurnId?: string | undefined
-    readonly createdMs: number
-    readonly updatedMs: number
-  }>
-): ConversationsListResult => ({
-  conversations: docs
-    .map((doc) => ({
-      id: doc.externalId,
-      account: doc.accountId,
-      revision: doc.revision,
-      title: doc.title,
-      sourceDevice: doc.sourceDevice,
-      workspace: doc.workspace,
-      ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
-      ...(doc.projectId !== undefined ? { projectId: doc.projectId } : {}),
-      ...(doc.isShared !== undefined ? { isShared: doc.isShared } : {}),
-      ...(doc.branchName !== undefined && doc.branchName.length > 0
-        ? { branchName: doc.branchName }
-        : {}),
-      pinned: doc.pinned,
-      archived: doc.archived,
-      ...(doc.archivedAtMs !== undefined ? { archivedAtMs: doc.archivedAtMs } : {}),
-      ...(doc.settledAtMs !== undefined ? { settledAtMs: doc.settledAtMs } : {}),
-      ...(doc.snoozedUntilMs !== undefined ? { snoozedUntilMs: doc.snoozedUntilMs } : {}),
-      ...(doc.autoSettleOptOut !== undefined ? { autoSettleOptOut: doc.autoSettleOptOut } : {}),
-      ...(doc.forkedFromConversationId !== undefined
-        ? { forkedFromConversationId: doc.forkedFromConversationId }
-        : {}),
-      ...(doc.forkedAtTurnId !== undefined ? { forkedAtTurnId: doc.forkedAtTurnId } : {}),
-      ...(doc.lastReadAtMs !== undefined ? { lastReadAtMs: doc.lastReadAtMs } : {}),
-      ...(doc.unread !== undefined ? { unread: doc.unread } : {}),
-      ...(doc.parentSessionId !== undefined ? { parentSessionId: doc.parentSessionId } : {}),
-      ...(doc.isSideChat !== undefined ? { isSideChat: doc.isSideChat } : {}),
-      lastEventId: doc.lastEventSeq,
-      ...(doc.activeTurnId !== undefined && doc.activeTurnId.length > 0
-        ? { activeTurnId: doc.activeTurnId }
-        : {}),
-      createdAtMs: doc.createdMs,
-      updatedAtMs: doc.updatedMs
-    }))
-    .filter((conv) => isNonEmptyConversation(conv)),
-  confirmed: true
-})
 
 export class ConversationsQuery extends Query.Service<ConversationsQuery>()(
   "openagents/ConversationsQuery",

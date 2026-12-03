@@ -19,6 +19,12 @@ import { Input } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
 import { AppearanceThemeSection } from "@openagentsinc/ui/tokens"
+import {
+  SettingsAccountCard,
+  SettingsCreditsSummaryCard,
+  SettingsProviderEndpointCard,
+  SettingsSectionHeader
+} from "@openagentsinc/ui/workbench"
 import { formatBareEnvironmentSummary } from "../../components/BareEnvironments.ts"
 import { type BareModel, DEFAULT_BARE_MODELS } from "../schemas.ts"
 import {
@@ -120,50 +126,30 @@ export const renderBareSettingsPane = (
     .attrs({ "data-testid": "bare-settings-view" })
     .children(
       h.div.class("oa-bare-settings-inner").children(
-        h.div.class("flex flex-col gap-1").children(
-          h.h2.class("text-lg font-semibold text-primary").children("Settings"),
-          h.p
-            .class("text-xs text-secondary")
-            .children("Manage your account, appearance, credits, default model, and tool approvals.")
-        ),
+        SettingsSectionHeader(h, {
+          title: "Settings",
+          description: "Manage your account, appearance, credits, default model, and tool approvals."
+        }),
 
         h.div.class("flex flex-col gap-3").children(
           // 1. Account
-          Item(h, { variant: "outline" }).children(
-            h.span.class("oa-sidebar-avatar").children(opts.accountInitials),
-            ItemContent(h, [
-              ItemTitle(h, opts.accountLabel),
-              ItemDescription(
-                h,
-                opts.accountEmail ??
-                  (isLocalOnly
-                    ? "Offline · Inkling 2 Mini ($0.00)"
-                    : "Signed in to OpenAgents")
-              )
-            ]),
-            ItemActions(h, [
-              isLocalOnly
-                ? Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "xs",
-                    attrs: { "data-testid": "bare-settings-signin-btn" },
-                    onClick: BareMsg.RequestedSignInFromLocalOnly(),
-                    children: [
-                      Icon(h, { name: "cloud", size: 12 }),
-                      h.span("Sign in for Cloud Models & Sync")
-                    ]
-                  })
-                : Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: { "data-testid": "bare-settings-signout" },
-                    onClick: BareMsg.RequestedLogout(),
-                    children: [Icon(h, { name: "log-out", size: 12 }), h.span("Sign out")]
-                  })
-            ])
-          ),
+          SettingsAccountCard(h, {
+            initials: opts.accountInitials,
+            label: opts.accountLabel,
+            description:
+              opts.accountEmail ??
+              (isLocalOnly
+                ? "Offline · Inkling 2 Mini ($0.00)"
+                : "Signed in to OpenAgents"),
+            signedIn: !isLocalOnly,
+            signInLabel: "Sign in for Cloud Models & Sync",
+            signInIcon: "cloud",
+            signInTestId: "bare-settings-signin-btn",
+            onSignIn: BareMsg.RequestedSignInFromLocalOnly(),
+            signOutIcon: "log-out",
+            signOutTestId: "bare-settings-signout",
+            onSignOut: BareMsg.RequestedLogout()
+          }),
 
           // 2. Appearance (8 selectable, live-previewable workspace themes)
           AppearanceThemeSection(h, {
@@ -272,41 +258,21 @@ export const renderBareSettingsPane = (
             : null,
 
           // 3. Usage & Credits (USD only)
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Usage & Credits"),
-              ItemDescription(h, creditsDescription)
-            ]),
-            ItemActions(h, [
-              h.span
-                .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                .attrs({ "data-testid": "bare-settings-credits-amount" })
-                .children(balanceText),
-              canClaim
-                ? Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "xs",
-                    attrs: { "data-testid": "bare-settings-claim-btn" },
-                    onClick: BareMsg.CreditsClickedOpenClaim(),
-                    children: `Claim $${STARTER_CREDIT_DOLLARS}`
-                  })
-                : null,
-              !isLocalOnly
-                ? Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: {
-                      "data-testid": "bare-settings-credits-refresh",
-                      "aria-label": "Refresh credit balance"
-                    },
-                    onClick: BareMsg.CreditsClickedRefresh(),
-                    children: "Refresh"
-                  })
-                : null
-            ])
-          ),
+          SettingsCreditsSummaryCard(h, {
+            title: "Usage & Credits",
+            layout: "inline",
+            amountDisplay: balanceText,
+            description: creditsDescription,
+            amountTestId: "bare-settings-credits-amount",
+            canClaim,
+            claimLabel: `Claim $${STARTER_CREDIT_DOLLARS}`,
+            claimTestId: "bare-settings-claim-btn",
+            onClaim: BareMsg.CreditsClickedOpenClaim(),
+            showRefresh: !isLocalOnly,
+            refreshTestId: "bare-settings-credits-refresh",
+            refreshAriaLabel: "Refresh credit balance",
+            onRefresh: BareMsg.CreditsClickedRefresh()
+          }),
 
           // 3. Default Model
           Item(h, { variant: "outline" }).children(
@@ -365,94 +331,44 @@ export const renderBareSettingsPane = (
                   else if (fw.keySource === "opencode_auth") connectedMetaParts.push("via OpenCode auth")
                 }
                 const errLine = model.fireworksError ?? fw?.error ?? null
-                return h.section
-                  .key("bare-settings-fireworks")
-                  .class("oa-bare-local-card")
-                  .attrs({ "data-testid": "bare-settings-fireworks" })
-                  .children(
-                    h.div.class("oa-bare-local-header").children(
-                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                        h.div.class("flex items-center gap-2").children(
-                          h.h3
-                            .class("text-sm font-semibold text-primary")
-                            .children("Fireworks AI (DeepSeek V4.1 Flash Ultra-fast)"),
-                          Badge(h, {
-                            color: statusBadge.color,
-                            variant: "soft",
-                            size: "sm",
-                            pill: true,
-                            attrs: { "data-testid": "bare-fireworks-status-badge" },
-                            children: statusBadge.label
-                          })
-                        ),
-                        h.p
-                          .class("text-xs text-secondary")
-                          .children(
-                            "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1M ctx) directly through Fireworks AI using your API key."
-                          )
-                      )
-                    ),
-                    h.div.class("flex flex-col gap-2 pt-1").children(
-                      h.div.class("flex items-center gap-2").children(
-                        h.div.class("flex-1 min-w-0").children(
-                          Input(h, {
-                            value: model.fireworksApiKeyDraft,
-                            placeholder: fw?.hasApiKey
-                              ? "API key saved — paste a new key to replace"
-                              : "fw_...",
-                            type: "password",
-                            size: "sm",
-                            variant: "outline",
-                            ariaLabel: "Fireworks AI API key",
-                            testId: "bare-fireworks-key-input",
-                            onInput: (value) => BareMsg.FireworksApiKeyDraftChanged({ value })
-                          })
-                        ),
-                        Button(h, {
-                          color: "primary",
-                          variant: "solid",
-                          size: "sm",
-                          disabled:
-                            model.fireworksActionBusy || model.fireworksApiKeyDraft.trim().length === 0,
-                          attrs: { "data-testid": "bare-fireworks-save-btn" },
-                          onClick: BareMsg.FireworksClickedSaveAndTest(),
-                          children: model.fireworksActionBusy ? "Testing…" : "Save & Test"
-                        }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: "outline",
-                          size: "sm",
-                          disabled: model.fireworksActionBusy || !fw?.hasApiKey,
-                          attrs: { "data-testid": "bare-fireworks-test-btn" },
-                          onClick: BareMsg.FireworksClickedTest(),
-                          children: "Test"
-                        }),
-                        fw?.keySource === "desktop_secret"
-                          ? Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "sm",
-                              disabled: model.fireworksActionBusy,
-                              attrs: { "data-testid": "bare-fireworks-clear-btn" },
-                              onClick: BareMsg.FireworksClickedClearApiKey(),
-                              children: "Clear"
-                            })
-                          : null
-                      ),
-                      connectedMetaParts.length > 0
-                        ? h.div
-                            .class("text-xs text-secondary")
-                            .attrs({ "data-testid": "bare-fireworks-meta" })
-                            .children(`Ready: ${connectedMetaParts.join(" · ")}`)
-                        : null,
-                      errLine
-                        ? h.div
-                            .class("text-xs text-danger")
-                            .attrs({ "data-testid": "bare-fireworks-error" })
-                            .children(errLine)
-                        : null
-                    )
-                  )
+                return SettingsProviderEndpointCard(h, {
+                  cardKey: "bare-settings-fireworks",
+                  testId: "bare-settings-fireworks",
+                  title: "Fireworks AI (DeepSeek V4.1 Flash Ultra-fast)",
+                  description:
+                    "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1M ctx) directly through Fireworks AI using your API key.",
+                  statusLabel: statusBadge.label,
+                  statusColor: statusBadge.color,
+                  statusBadgeTestId: "bare-fireworks-status-badge",
+                  inputValue: model.fireworksApiKeyDraft,
+                  inputPlaceholder: fw?.hasApiKey
+                    ? "API key saved — paste a new key to replace"
+                    : "fw_...",
+                  inputType: "password",
+                  inputAriaLabel: "Fireworks AI API key",
+                  inputTestId: "bare-fireworks-key-input",
+                  onInput: (value) => BareMsg.FireworksApiKeyDraftChanged({ value }),
+                  saveLabel: model.fireworksActionBusy ? "Testing…" : "Save & Test",
+                  saveDisabled:
+                    model.fireworksActionBusy || model.fireworksApiKeyDraft.trim().length === 0,
+                  saveTestId: "bare-fireworks-save-btn",
+                  onSave: BareMsg.FireworksClickedSaveAndTest(),
+                  testLabel: "Test",
+                  testDisabled: model.fireworksActionBusy || !fw?.hasApiKey,
+                  testTestId: "bare-fireworks-test-btn",
+                  onTest: BareMsg.FireworksClickedTest(),
+                  showClear: fw?.keySource === "desktop_secret",
+                  clearDisabled: model.fireworksActionBusy,
+                  clearTestId: "bare-fireworks-clear-btn",
+                  onClear: BareMsg.FireworksClickedClearApiKey(),
+                  metaText:
+                    connectedMetaParts.length > 0
+                      ? `Ready: ${connectedMetaParts.join(" · ")}`
+                      : null,
+                  metaTestId: "bare-fireworks-meta",
+                  errorText: errLine,
+                  errorTestId: "bare-fireworks-error"
+                })
               })()
             : null,
 
@@ -479,80 +395,37 @@ export const renderBareSettingsPane = (
                   if (es.latencyMs !== null) connectedMetaParts.push(`${es.latencyMs}ms`)
                 }
                 const errLine = model.ergoError ?? es?.error ?? null
-                return h.section
-                  .key("bare-settings-ergo-server")
-                  .class("oa-bare-local-card")
-                  .attrs({ "data-testid": "bare-settings-ergo-server" })
-                  .children(
-                    h.div.class("oa-bare-local-header").children(
-                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                        h.div.class("flex items-center gap-2").children(
-                          h.h3
-                            .class("text-sm font-semibold text-primary")
-                            .children("Amazon Ergo 1.1T (Psionic Server)"),
-                          Badge(h, {
-                            color: statusBadge.color,
-                            variant: "soft",
-                            size: "sm",
-                            pill: true,
-                            attrs: { "data-testid": "bare-ergo-status-badge" },
-                            children: statusBadge.label
-                          })
-                        ),
-                        h.p
-                          .class("text-xs text-secondary")
-                          .children(
-                            "Connect OpenAgents Desktop to a running psionic-ergo-tp16-dspark --serve endpoint (SSH tunnel or remote URL)."
-                          )
-                      )
-                    ),
-                    h.div.class("flex flex-col gap-2 pt-1").children(
-                      h.div.class("flex items-center gap-2").children(
-                        h.div.class("flex-1 min-w-0").children(
-                          Input(h, {
-                            value: model.ergoUrlDraft,
-                            placeholder: DEFAULT_ERGO_URL_PLACEHOLDER,
-                            type: "url",
-                            size: "sm",
-                            variant: "outline",
-                            ariaLabel: "Psionic Ergo server URL",
-                            testId: "bare-ergo-url-input",
-                            onInput: (value) => BareMsg.ErgoUrlDraftChanged({ value })
-                          })
-                        ),
-                        Button(h, {
-                          color: "primary",
-                          variant: "solid",
-                          size: "sm",
-                          disabled: model.ergoActionBusy,
-                          attrs: { "data-testid": "bare-ergo-save-btn" },
-                          onClick: BareMsg.ErgoClickedSaveAndTest(),
-                          children: model.ergoActionBusy ? "Testing…" : "Save & Test"
-                        }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: "outline",
-                          size: "sm",
-                          disabled: model.ergoActionBusy || !es?.configured,
-                          attrs: { "data-testid": "bare-ergo-test-btn" },
-                          onClick: BareMsg.ErgoClickedTest(),
-                          children: "Ping"
-                        })
-                      ),
-                      connectedMetaParts.length > 0
-                        ? h.div
-                            .class("text-xs text-secondary")
-                            .attrs({ "data-testid": "bare-ergo-meta" })
-                            .children(`Ready: ${connectedMetaParts.join(" · ")}`)
-                        : null,
-                      errLine
-                        ? h.div
-                            .class("text-xs text-danger")
-                            .attrs({ "data-testid": "bare-ergo-error" })
-                            .children(errLine)
-                        : null
-                    )
-                  )
+                return SettingsProviderEndpointCard(h, {
+                  cardKey: "bare-settings-ergo-server",
+                  testId: "bare-settings-ergo-server",
+                  title: "Amazon Ergo 1.1T (Psionic Server)",
+                  description:
+                    "Connect OpenAgents Desktop to a running psionic-ergo-tp16-dspark --serve endpoint (SSH tunnel or remote URL).",
+                  statusLabel: statusBadge.label,
+                  statusColor: statusBadge.color,
+                  statusBadgeTestId: "bare-ergo-status-badge",
+                  inputValue: model.ergoUrlDraft,
+                  inputPlaceholder: DEFAULT_ERGO_URL_PLACEHOLDER,
+                  inputType: "url",
+                  inputAriaLabel: "Psionic Ergo server URL",
+                  inputTestId: "bare-ergo-url-input",
+                  onInput: (value) => BareMsg.ErgoUrlDraftChanged({ value }),
+                  saveLabel: model.ergoActionBusy ? "Testing…" : "Save & Test",
+                  saveDisabled: model.ergoActionBusy,
+                  saveTestId: "bare-ergo-save-btn",
+                  onSave: BareMsg.ErgoClickedSaveAndTest(),
+                  testLabel: "Ping",
+                  testDisabled: model.ergoActionBusy || !es?.configured,
+                  testTestId: "bare-ergo-test-btn",
+                  onTest: BareMsg.ErgoClickedTest(),
+                  metaText:
+                    connectedMetaParts.length > 0
+                      ? `Ready: ${connectedMetaParts.join(" · ")}`
+                      : null,
+                  metaTestId: "bare-ergo-meta",
+                  errorText: errLine,
+                  errorTestId: "bare-ergo-error"
+                })
               })()
             : null,
 
@@ -577,93 +450,41 @@ export const renderBareSettingsPane = (
                   if (sq.latencyMs !== null) metaParts.push(`${sq.latencyMs}ms`)
                 }
                 const errLine = model.subqError ?? sq?.error ?? null
-                return h.section
-                  .key("bare-settings-subq")
-                  .class("oa-bare-local-card")
-                  .attrs({ "data-testid": "bare-settings-subq" })
-                  .children(
-                    h.div.class("oa-bare-local-header").children(
-                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                        h.div.class("flex items-center gap-2").children(
-                          h.h3
-                            .class("text-sm font-semibold text-primary")
-                            .children("SubQ Savant (4M Context · BYOK)"),
-                          Badge(h, {
-                            color: statusBadge.color,
-                            variant: "soft",
-                            size: "sm",
-                            pill: true,
-                            attrs: { "data-testid": "bare-subq-status-badge" },
-                            children: statusBadge.label
-                          })
-                        ),
-                        h.p
-                          .class("text-xs text-secondary")
-                          .children(
-                            "Connect OpenAgents Desktop directly to SubQ Savant (https://api.subq.ai/v1) using your SubQ API key."
-                          )
-                      )
-                    ),
-                    h.div.class("flex flex-col gap-2 pt-1").children(
-                      h.div.class("flex items-center gap-2").children(
-                        h.div.class("flex-1 min-w-0").children(
-                          Input(h, {
-                            value: model.subqApiKeyDraft,
-                            placeholder: sq?.configured
-                              ? "SubQ API key saved (enter new key to replace)"
-                              : "Enter SubQ API key (sk-proj-...)",
-                            type: "password",
-                            size: "sm",
-                            variant: "outline",
-                            ariaLabel: "SubQ API key",
-                            testId: "bare-subq-apikey-input",
-                            onInput: (value) => BareMsg.SubqApiKeyDraftChanged({ value })
-                          })
-                        ),
-                        Button(h, {
-                          color: "primary",
-                          variant: "solid",
-                          size: "sm",
-                          disabled: model.subqActionBusy || model.subqApiKeyDraft.trim().length === 0,
-                          attrs: { "data-testid": "bare-subq-save-btn" },
-                          onClick: BareMsg.SubqClickedSaveAndTest(),
-                          children: model.subqActionBusy ? "Testing…" : "Save & Test"
-                        }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: "outline",
-                          size: "sm",
-                          disabled: model.subqActionBusy || !sq?.configured,
-                          attrs: { "data-testid": "bare-subq-test-btn" },
-                          onClick: BareMsg.SubqClickedTest(),
-                          children: "Test"
-                        }),
-                        sq?.configured
-                          ? Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "sm",
-                              disabled: model.subqActionBusy,
-                              attrs: { "data-testid": "bare-subq-clear-btn" },
-                              onClick: BareMsg.SubqClickedClearKey(),
-                              children: "Clear"
-                            })
-                          : null
-                      ),
-                      metaParts.length > 0
-                        ? h.div
-                            .class("text-xs text-secondary")
-                            .attrs({ "data-testid": "bare-subq-meta" })
-                            .children(`Ready: ${metaParts.join(" · ")}`)
-                        : null,
-                      errLine
-                        ? h.div
-                            .class("text-xs text-danger")
-                            .attrs({ "data-testid": "bare-subq-error" })
-                            .children(errLine)
-                        : null
-                    )
-                  )
+                return SettingsProviderEndpointCard(h, {
+                  cardKey: "bare-settings-subq",
+                  testId: "bare-settings-subq",
+                  title: "SubQ Savant (4M Context · BYOK)",
+                  description:
+                    "Connect OpenAgents Desktop directly to SubQ Savant (https://api.subq.ai/v1) using your SubQ API key.",
+                  statusLabel: statusBadge.label,
+                  statusColor: statusBadge.color,
+                  statusBadgeTestId: "bare-subq-status-badge",
+                  inputValue: model.subqApiKeyDraft,
+                  inputPlaceholder: sq?.configured
+                    ? "SubQ API key saved (enter new key to replace)"
+                    : "Enter SubQ API key (sk-proj-...)",
+                  inputType: "password",
+                  inputAriaLabel: "SubQ API key",
+                  inputTestId: "bare-subq-apikey-input",
+                  onInput: (value) => BareMsg.SubqApiKeyDraftChanged({ value }),
+                  saveLabel: model.subqActionBusy ? "Testing…" : "Save & Test",
+                  saveDisabled:
+                    model.subqActionBusy || model.subqApiKeyDraft.trim().length === 0,
+                  saveTestId: "bare-subq-save-btn",
+                  onSave: BareMsg.SubqClickedSaveAndTest(),
+                  testLabel: "Test",
+                  testDisabled: model.subqActionBusy || !sq?.configured,
+                  testTestId: "bare-subq-test-btn",
+                  onTest: BareMsg.SubqClickedTest(),
+                  showClear: Boolean(sq?.configured),
+                  clearDisabled: model.subqActionBusy,
+                  clearTestId: "bare-subq-clear-btn",
+                  onClear: BareMsg.SubqClickedClearKey(),
+                  metaText: metaParts.length > 0 ? `Ready: ${metaParts.join(" · ")}` : null,
+                  metaTestId: "bare-subq-meta",
+                  errorText: errLine,
+                  errorTestId: "bare-subq-error"
+                })
               })()
             : null,
 

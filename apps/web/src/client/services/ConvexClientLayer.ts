@@ -3,11 +3,16 @@ import { Context, Effect, Exit, Layer, Scope } from "effect"
 import {
   getInitialDesktopMeta,
   invokeDesktopSyncToken,
-  type DesktopSyncTokenResult,
-  type SyncTokenResponse
+  type DesktopSyncTokenResult
 } from "./DesktopBridge.ts"
+import {
+  normalizeConvexDeploymentUrl,
+  parseSyncTokenResponse,
+  readViteConvexUrl,
+  type SyncTokenResponse
+} from "./SharedSyncNormalizer.ts"
 
-export type { SyncTokenResponse }
+export { parseSyncTokenResponse, readViteConvexUrl, type SyncTokenResponse }
 
 const TOKEN_REFRESH_SAFETY_MS = 60_000
 
@@ -42,49 +47,7 @@ export interface ConvexBrowserClientConfig {
   ) => Effect.Effect<WebSocketClient.WebSocketClient>
 }
 
-const normalizeUrl = (raw: string | null | undefined): string | null => {
-  const trimmed = (raw ?? "").trim().replace(/\/+$/, "")
-  return trimmed.length > 0 && /^https?:\/\//i.test(trimmed) ? trimmed : null
-}
-
-export const readViteConvexUrl = (): string | null => {
-  try {
-    const env = (import.meta as unknown as {
-      readonly env?: Record<string, string | undefined>
-    }).env
-    return normalizeUrl(env?.["VITE_CONVEX_URL"])
-  } catch {
-    return null
-  }
-}
-
-export const parseSyncTokenResponse = (raw: unknown): SyncTokenResponse | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>
-  const token = rec["token"]
-  const expiresAtMs = rec["expiresAtMs"]
-  const accountId = rec["accountId"]
-  const sid = rec["sid"]
-  if (
-    typeof token !== "string" ||
-    token.length === 0 ||
-    typeof expiresAtMs !== "number" ||
-    !Number.isFinite(expiresAtMs) ||
-    typeof accountId !== "string" ||
-    accountId.length === 0
-  ) {
-    return null
-  }
-  return {
-    token,
-    expiresAtMs,
-    issuer: typeof rec["issuer"] === "string" ? rec["issuer"] : "",
-    audience: typeof rec["audience"] === "string" ? rec["audience"] : "",
-    accountId,
-    sid: typeof sid === "string" ? sid : "",
-    convexUrl: normalizeUrl(typeof rec["convexUrl"] === "string" ? rec["convexUrl"] : null)
-  }
-}
+const normalizeUrl = normalizeConvexDeploymentUrl
 
 export class ConvexBrowserClient extends Context.Service<
   ConvexBrowserClient,

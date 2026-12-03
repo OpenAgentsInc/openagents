@@ -1,22 +1,13 @@
 import { Query } from "effect/ui"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
-import type { SessionSnapshotPayload } from "../../../confect/snapshots.spec.ts"
-import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
-import {
-  CC_EVENT_SCHEMA,
-  foldCloudEventsToSnapshot,
-  type CloudChatEvent
-} from "@openagentsinc/shared/cloud-wire.ts"
-import {
-  isTurnActivityStale,
-  TURN_STATE_RUNNING,
-  TURN_STATE_WAITING_APPROVAL
-} from "@openagentsinc/shared/turn-recovery.ts"
 import { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ConvexBrowserClient, readViteConvexUrl } from "../services/ConvexClientLayer.ts"
 import { decodeResponseJson } from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
+import { foldConvexSnapshotToSessionSnapshot } from "../services/SharedSyncNormalizer.ts"
+
+export { foldConvexSnapshotToSessionSnapshot }
 
 const SessionSnapshotFromJson = Schema.fromJsonString(SessionSnapshot)
 
@@ -88,178 +79,6 @@ const snapshotProgressed = (
     }
   }
   return false
-}
-
-/**
- * Pure deterministic fold from Confect's reactive `snapshots:getSessionSnapshot` payload
- * (`conversation` + ordered `turnEvents` + live `streamDeltas` + `latestTurn`)
- * into a UI-ready `SessionSnapshot`.
- */
-export const foldConvexSnapshotToSessionSnapshot = (
-  sessionId: string,
-  payload: SessionSnapshotPayload,
-  opts?: {
-    readonly defaultModel?: string | undefined
-    readonly nowMs?: number | undefined
-  }
-): SessionSnapshot => {
-  const conv = payload.conversation
-  const latestTurn = payload.latestTurn
-  const defaultModel = latestTurn?.model || opts?.defaultModel || "google/gemini-4-neon"
-
-  const durableEvents: Array<CloudChatEvent> = payload.events.map((doc) => ({
-    schema: CC_EVENT_SCHEMA,
-    eventId: doc.sequence,
-    conversation: doc.conversationId,
-    turn: doc.turnId,
-    sequence: doc.sequence,
-    kind: doc.kind,
-    text: doc.text,
-    toolId: doc.toolId,
-    toolName: doc.toolName,
-    toolArgs: doc.toolArgs,
-    diff: doc.diff,
-    failed: doc.failed,
-    approvalStatus: doc.approvalStatus,
-    ...(doc.ticket !== undefined ? { ticket: doc.ticket } : {}),
-    ...(doc.question !== undefined ? { question: doc.question } : {}),
-    ...(doc.options !== undefined ? { options: [...doc.options] } : {}),
-    compute: doc.compute,
-    model: doc.model,
-    costMsat: doc.costMsat,
-    sourceDevice: doc.sourceDevice,
-    workspace: doc.workspace,
-    usage: doc.usage,
-    stopReason: doc.stopReason,
-    createdAtMs: doc.createdMs
-  }))
-
-  const baseSeq =
-    durableEvents.length > 0
-      ? durableEvents[durableEvents.length - 1]!.eventId
-      : (conv?.lastEventSeq ?? 0)
-
-  const deltaEvents: Array<CloudChatEvent> = payload.streamDeltas.map((delta, idx) => ({
-    schema: CC_EVENT_SCHEMA,
-    eventId: baseSeq + idx + 1,
-    conversation: delta.conversationId,
-    turn: delta.turnId,
-    sequence: baseSeq + idx + 1,
-    kind: delta.kind,
-    text: delta.text,
-    toolId: "",
-    toolName: "",
-    toolArgs: "",
-    diff: "",
-    failed: false,
-    approvalStatus: "",
-    compute: latestTurn?.compute ?? "sandbox",
-    model: latestTurn?.model ?? defaultModel,
-    costMsat: 0,
-    sourceDevice: conv?.sourceDevice ?? "web",
-    workspace: conv?.workspace ?? latestTurn?.workspace ?? "",
-    usage: null,
-    stopReason: "",
-    createdAtMs: delta.createdMs
-  }))
-
-  const lastDurableEventMs =
-    durableEvents.length > 0 ? durableEvents[durableEvents.length - 1]!.createdAtMs : 0
-  const lastDeltaMs =
-    deltaEvents.length > 0 ? deltaEvents[deltaEvents.length - 1]!.createdAtMs : 0
-  const latestTurnActivityMs = Math.max(
-    lastDurableEventMs,
-    lastDeltaMs,
-    latestTurn?.updatedMs ?? 0
-  )
-  const effectiveActivityMs =
-    latestTurnActivityMs > 0 ? latestTurnActivityMs : (conv?.updatedMs ?? 0)
-
-  const effectiveNowMs = opts?.nowMs ?? Date.now()
-  const folded = foldCloudEventsToSnapshot(
-    sessionId,
-    conv
-      ? {
-        title: conv.title,
-        workspace: conv.workspace,
-        lastEventId: conv.lastEventSeq,
-        updatedAtMs: conv.updatedMs,
-        ...(conv.teamId !== undefined ? { teamId: conv.teamId } : {}),
-        ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {})
-      }
-      : null,
-    [...durableEvents, ...deltaEvents],
-    {
-      defaultCwd: conv?.workspace || latestTurn?.workspace || "",
-      defaultModel,
-      workerPid: null,
-      nowMs: effectiveNowMs
-    }
-  )
-
-  const effectiveSeq = Math.max(
-    folded.seq,
-    (conv?.lastEventSeq ?? 0) + payload.streamDeltas.length
-  )
-
-  let effectiveStatus = folded.status
-  if (latestTurn !== null) {
-    const hasTerminalForLatest = payload.events.some(
-      (ev) =>
-        ev.turnId === latestTurn.turnId &&
-        (ev.kind === "completed" || ev.kind === "failed" || ev.kind === "cancelled")
-    )
-    if (!hasTerminalForLatest) {
-      if (
-        latestTurn.state === TURN_STATE_WAITING_APPROVAL &&
-        !isTurnActivityStale(effectiveActivityMs, {
-          nowMs: opts?.nowMs,
-          waitingApproval: true
-        })
-      ) {
-        effectiveStatus = "waiting_approval"
-      } else if (
-        latestTurn.state === TURN_STATE_RUNNING &&
-        effectiveStatus === "ready" &&
-        !isTurnActivityStale(effectiveActivityMs, { nowMs: opts?.nowMs })
-      ) {
-        effectiveStatus = "running"
-      }
-    }
-  }
-
-  if (
-    (effectiveStatus === "running" || effectiveStatus === "waiting_approval") &&
-    isTurnActivityStale(effectiveActivityMs, {
-      nowMs: opts?.nowMs,
-      waitingApproval: effectiveStatus === "waiting_approval"
-    })
-  ) {
-    const settledMessages = folded.messages.map((m) =>
-      m.streaming
-        ? settleMessageActivity(m, {
-          ending: m.ending ?? "interrupted",
-          nowMs: effectiveActivityMs,
-          markUnfinishedInterrupted: true
-        })
-        : m
-    )
-    return {
-      ...folded,
-      seq: effectiveSeq,
-      status: "ready",
-      messages: settledMessages,
-      pendingPermit: null,
-      phase: null,
-      phaseDetail: null
-    }
-  }
-
-  return {
-    ...folded,
-    seq: effectiveSeq,
-    status: effectiveStatus
-  }
 }
 
 export const createSseSessionStream = (

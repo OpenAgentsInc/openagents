@@ -22,12 +22,27 @@ import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
 } from "@openagentsinc/shared/workspace-flags.ts"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
 import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Select, Switch } from "@openagentsinc/ui/primitives"
+import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
 import { AppearanceThemeSection, applyColorTheme, DEFAULT_COLOR_THEME_ID, getActiveColorTheme, getColorThemeSpec, readStoredColorTheme } from "@openagentsinc/ui/tokens"
-import { KeybindingOverrideEntry, KeybindingsEditor } from "@openagentsinc/ui/workbench"
+import {
+  DEFAULT_VOICE_DICTIONARY_SUGGESTIONS,
+  KeybindingOverrideEntry,
+  KeybindingsEditor,
+  renderVoiceSettingsPanel,
+  SettingsAccountCard,
+  SettingsCreditsSummaryCard,
+  SettingsSectionHeader
+} from "@openagentsinc/ui/workbench"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
 import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
 import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserSessionsSection.ts"
@@ -227,12 +242,7 @@ const DEFAULT_MIC_DEVICE: MicDeviceItem = {
   label: "System default"
 }
 
-const SUGGESTED_DICTIONARY_TERMS: ReadonlyArray<string> = [
-  "Effect",
-  "Confect",
-  "oa-worker",
-  "libghostty"
-]
+const SUGGESTED_DICTIONARY_TERMS: ReadonlyArray<string> = DEFAULT_VOICE_DICTIONARY_SUGGESTIONS
 
 const MIC_LOOPBACK_MAX_SECONDS = 10
 
@@ -1561,36 +1571,18 @@ export const SettingsPage = Html.component({
         .class("flex flex-col gap-3")
         .attrs({ "data-testid": "account-settings-panel" })
         .children(
-          Item(h, { variant: "outline" }).children(
-            h.span.class("oa-sidebar-avatar").children(props.initials),
-            ItemContent(h, [
-              ItemTitle(h, displayName),
-              props.userEmail ? ItemDescription(h, props.userEmail) : null
-            ]),
-            props.signedIn
-              ? ItemActions(h, [
-                Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "xs",
-                  attrs: { "data-testid": "account-modal-signout-btn" },
-                  onClick: SettingsPageMessage.ClickedSignOut(),
-                  children: [Icon(h, { name: "log-out", size: 12 }), h.span("Sign out")]
-                })
-              ])
-              : props.workosEnabled && props.authChecked === true
-                ? ItemActions(h, [
-                  Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "xs",
-                    attrs: { "data-testid": "settings-signin-btn" },
-                    onClick: SettingsPageMessage.ClickedSignIn(),
-                    children: "Sign in"
-                  })
-                ])
-                : null
-          ),
+          SettingsAccountCard(h, {
+            initials: props.initials,
+            label: displayName,
+            description: props.userEmail,
+            signedIn: props.signedIn,
+            showSignInWhenSignedOut: props.workosEnabled && props.authChecked === true,
+            signInTestId: "settings-signin-btn",
+            onSignIn: SettingsPageMessage.ClickedSignIn(),
+            signOutIcon: "log-out",
+            signOutTestId: "account-modal-signout-btn",
+            onSignOut: SettingsPageMessage.ClickedSignOut()
+          }),
 
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [
@@ -1870,411 +1862,51 @@ export const SettingsPage = Html.component({
             : null
         )
 
-    const renderVoiceSection = () => {
-      const currentMicId = props.voiceMicrophoneDeviceId ?? "default"
-      const micItems: Array<MicDeviceItem> = model.micDevices.some(
-        (d) => d.value === currentMicId
+    const renderVoiceSection = () =>
+      renderVoiceSettingsPanel(
+        h,
+        {
+          microphoneDeviceId: props.voiceMicrophoneDeviceId ?? "default",
+          micDevices: model.micDevices,
+          micEnumerating: model.micEnumerating,
+          micTestPhase: model.micTestPhase,
+          micTestElapsedSec: model.micTestElapsedSec,
+          micTestMaxSec: MIC_LOOPBACK_MAX_SECONDS,
+          micTestLevel: model.micTestLevel,
+          micTestPlaying: model.micTestPlaying,
+          micTestStatus: model.micTestStatus,
+          silenceFiltering: props.voiceSilenceFiltering !== false,
+          removeFillerWords: Boolean(props.voiceRemoveFillerWords),
+          customDictionary: props.voiceCustomDictionary ?? [],
+          dictionaryDraft: model.dictionaryDraft,
+          suggestedTerms: SUGGESTED_DICTIONARY_TERMS,
+          autoSpeak: Boolean(props.voiceAutoSpeak),
+          speechRate: props.voiceSpeechRate ?? 1,
+          vadSilenceMs: props.voiceVadSilenceMs ?? 1200
+        },
+        {
+          onSelectMicrophone: (deviceId) =>
+            SettingsPageMessage.SelectedVoiceMicrophone({ deviceId }),
+          onRefreshMicrophones: SettingsPageMessage.ClickedRefreshMicrophones(),
+          onStartMicTest: SettingsPageMessage.ClickedStartMicTest(),
+          onStopMicTest: SettingsPageMessage.ClickedStopMicTest(),
+          onToggleMicPlayback: SettingsPageMessage.ClickedToggleMicPlayback(),
+          onDiscardMicTest: SettingsPageMessage.ClickedDiscardMicTest(),
+          onToggleSilenceFiltering: (enabled) =>
+            SettingsPageMessage.ToggledVoiceSilenceFiltering({ enabled }),
+          onToggleRemoveFillerWords: (enabled) =>
+            SettingsPageMessage.ToggledVoiceRemoveFillerWords({ enabled }),
+          onChangeDictionaryDraft: (value) =>
+            SettingsPageMessage.UpdatedDictionaryDraft({ value }),
+          onAddDictionaryTerms: SettingsPageMessage.ClickedAddDictionaryTerms(),
+          onAddSuggestedTerm: (term) => SettingsPageMessage.ClickedAddSuggestedTerm({ term }),
+          onRemoveDictionaryTerm: (term) =>
+            SettingsPageMessage.ClickedRemoveDictionaryTerm({ term }),
+          onToggleAutoSpeak: (enabled) => SettingsPageMessage.ToggledVoiceAutoSpeak({ enabled }),
+          onSelectSpeechRate: (rate) => SettingsPageMessage.SelectedVoiceSpeechRate({ rate }),
+          onSelectVadSilence: (ms) => SettingsPageMessage.SelectedVoiceVadSilence({ ms })
+        }
       )
-        ? [...model.micDevices]
-        : [
-            ...model.micDevices,
-            { value: currentMicId, label: `Saved device (${currentMicId.slice(0, 12)})` }
-          ]
-      const silenceFiltering = props.voiceSilenceFiltering !== false
-      const removeFillerWords = Boolean(props.voiceRemoveFillerWords)
-      const dictionaryTerms = props.voiceCustomDictionary ?? []
-      const dictionaryLower = new Set(dictionaryTerms.map((term) => term.toLowerCase()))
-      const remainingSuggestions = SUGGESTED_DICTIONARY_TERMS.filter(
-        (term) => !dictionaryLower.has(term.toLowerCase())
-      )
-      const levelPct = Math.min(100, Math.max(4, Math.round(model.micTestLevel * 100)))
-
-      return h.div
-        .class("flex flex-col gap-3")
-        .attrs({ "data-testid": "account-voice-panel" })
-        .children(
-          // 1. Microphone Input Selector
-          Item(h, {
-            variant: "outline",
-            attrs: { "data-testid": "voice-mic-section" }
-          }).children(
-            ItemMedia(h, { icon: "mic", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Microphone input"),
-              ItemDescription(
-                h,
-                "Choose which audio input device OpenAgents uses for voice dictation and Live Duplex."
-              ),
-              h.div.class("mt-2.5 flex flex-wrap items-center gap-2").children(
-                h.div.class("min-w-48 flex-1 sm:max-w-xs").children(
-                  Select(h, {
-                    key: "voice-mic-select",
-                    props: {
-                      value: currentMicId,
-                      items: micItems,
-                      size: "sm",
-                      block: true,
-                      ariaLabel: "Microphone input device",
-                      testId: "voice-mic-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) =>
-                        SettingsPageMessage.SelectedVoiceMicrophone({ deviceId: value })
-                    }
-                  })
-                ),
-                Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "xs",
-                  loading: model.micEnumerating,
-                  attrs: {
-                    "aria-label": "Refresh microphones",
-                    "data-testid": "voice-mic-refresh-btn"
-                  },
-                  onClick: SettingsPageMessage.ClickedRefreshMicrophones(),
-                  children: [
-                    Icon(h, { name: "refresh", size: 12 }),
-                    h.span(model.micEnumerating ? "Scanning…" : "Refresh")
-                  ]
-                })
-              )
-            ])
-          ),
-
-          // 2. Test Microphone (10-second local loopback / level preview)
-          Item(h, {
-            variant: "outline",
-            attrs: { "data-testid": "voice-mic-test-section" }
-          }).children(
-            ItemMedia(h, { icon: "radio", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Test microphone"),
-              ItemDescription(
-                h,
-                "Record up to 10 seconds locally to check input level and play back on this device. Audio never leaves your browser."
-              ),
-              model.micTestPhase !== "idle" || model.micTestStatus !== null
-                ? h.div
-                    .attrs({ "data-testid": "voice-mic-test-status" })
-                    .class(
-                      "mt-2.5 flex flex-col gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-2.5"
-                    )
-                    .children(
-                      h.div.class("flex flex-wrap items-center justify-between gap-2 text-xs").children(
-                        h.span
-                          .class(
-                            model.micTestPhase === "error"
-                              ? "text-danger"
-                              : "text-secondary"
-                          )
-                          .children(
-                            model.micTestStatus ??
-                              (model.micTestPhase === "recording"
-                                ? `Recording (${model.micTestElapsedSec}s / ${MIC_LOOPBACK_MAX_SECONDS}s)…`
-                                : "Ready")
-                          ),
-                        model.micTestPhase === "recording"
-                          ? h.span
-                              .class("font-mono text-[11px] text-primary tabular-nums")
-                              .children(
-                                `${model.micTestElapsedSec}s / ${MIC_LOOPBACK_MAX_SECONDS}s`
-                              )
-                          : null
-                      ),
-                      model.micTestPhase === "recording"
-                        ? h.div
-                            .attrs({
-                              "data-testid": "voice-mic-level-bar",
-                              role: "progressbar",
-                              "aria-label": "Microphone input level",
-                              "aria-valuemin": "0",
-                              "aria-valuemax": "100",
-                              "aria-valuenow": String(levelPct)
-                            })
-                            .class(
-                              "h-1.5 w-full overflow-hidden rounded-full bg-surface-tertiary"
-                            )
-                            .children(
-                              h.div
-                                .class("h-full rounded-full bg-primary transition-[width] duration-100")
-                                .style({ width: `${levelPct}%` })
-                            )
-                        : null,
-                      model.micTestPhase === "ready"
-                        ? h.div.class("flex flex-wrap items-center gap-2").children(
-                            Button(h, {
-                              color: "secondary",
-                              variant: "outline",
-                              size: "xs",
-                              attrs: { "data-testid": "voice-mic-play-btn" },
-                              onClick: SettingsPageMessage.ClickedToggleMicPlayback(),
-                              children: [
-                                Icon(h, {
-                                  name: model.micTestPlaying ? "square" : "volume-2",
-                                  size: 12
-                                }),
-                                h.span(model.micTestPlaying ? "Pause" : "Play back")
-                              ]
-                            }),
-                            Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "xs",
-                              attrs: { "data-testid": "voice-mic-discard-btn" },
-                              onClick: SettingsPageMessage.ClickedDiscardMicTest(),
-                              children: "Discard"
-                            })
-                          )
-                        : null
-                    )
-                : null
-            ]),
-            ItemActions(h, [
-              model.micTestPhase === "recording" || model.micTestPhase === "starting"
-                ? Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.micTestPhase === "starting",
-                    attrs: { "data-testid": "voice-mic-stop-btn" },
-                    onClick: SettingsPageMessage.ClickedStopMicTest(),
-                    children: [Icon(h, { name: "square", size: 11 }), h.span("Stop")]
-                  })
-                : Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: { "data-testid": "voice-mic-test-btn" },
-                    onClick: SettingsPageMessage.ClickedStartMicTest(),
-                    children: [
-                      Icon(h, {
-                        name: model.micTestPhase === "ready" ? "rotate-ccw" : "mic",
-                        size: 12
-                      }),
-                      h.span(model.micTestPhase === "ready" ? "Test again" : "Test microphone")
-                    ]
-                  })
-            ])
-          ),
-
-          // 3. Transcription & Cleanup toggles
-          h.section
-            .attrs({ "data-testid": "voice-cleanup-section" })
-            .class("flex flex-col gap-2")
-            .children(
-              h.span
-                .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-                .children("Transcription & Cleanup"),
-              Item(h, { variant: "outline" }).children(
-                ItemContent(h, [
-                  ItemTitle(h, "Silence filtering"),
-                  ItemDescription(
-                    h,
-                    "Skip background noise and low-energy silence before transcribing speech."
-                  )
-                ]),
-                ItemActions(h, [
-                  Switch(h, {
-                    checked: silenceFiltering,
-                    ariaLabel: "Silence filtering",
-                    testId: "voice-silence-filtering-switch",
-                    onCheckedChange: (enabled) =>
-                      SettingsPageMessage.ToggledVoiceSilenceFiltering({ enabled })
-                  })
-                ])
-              ),
-              Item(h, { variant: "outline" }).children(
-                ItemContent(h, [
-                  ItemTitle(h, "Remove filler words"),
-                  ItemDescription(
-                    h,
-                    "Automatically strip spoken hesitation fillers like \"um\" and \"uh\" from transcripts."
-                  )
-                ]),
-                ItemActions(h, [
-                  Switch(h, {
-                    checked: removeFillerWords,
-                    ariaLabel: "Remove filler words",
-                    testId: "voice-remove-filler-words-switch",
-                    onCheckedChange: (enabled) =>
-                      SettingsPageMessage.ToggledVoiceRemoveFillerWords({ enabled })
-                  })
-                ])
-              )
-            ),
-
-          // 4. Custom Dictionary
-          Item(h, {
-            variant: "outline",
-            attrs: { "data-testid": "voice-dictionary-section" }
-          }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Custom dictionary"),
-              ItemDescription(
-                h,
-                "Add project names, frameworks, and technical identifiers so speech cleanup preserves their exact spelling."
-              ),
-              h.div.class("mt-2.5 flex items-center gap-2").children(
-                h.div.class("min-w-0 flex-1").children(
-                  Input(h, {
-                    value: model.dictionaryDraft,
-                    size: "sm",
-                    placeholder: "Effect, Confect, oa-worker, libghostty",
-                    ariaLabel: "Add custom dictionary terms",
-                    testId: "voice-dictionary-input",
-                    onInput: (value) =>
-                      SettingsPageMessage.UpdatedDictionaryDraft({ value }),
-                    onKeyDown: ({ key, composing }) =>
-                      key === "Enter" && !composing
-                        ? SettingsPageMessage.ClickedAddDictionaryTerms()
-                        : undefined
-                  })
-                ),
-                Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "sm",
-                  disabled: model.dictionaryDraft.trim().length === 0,
-                  attrs: { "data-testid": "voice-dictionary-add-btn" },
-                  onClick: SettingsPageMessage.ClickedAddDictionaryTerms(),
-                  children: [Icon(h, { name: "plus", size: 12 }), h.span("Add")]
-                })
-              ),
-              dictionaryTerms.length > 0
-                ? h.div
-                    .attrs({ "data-testid": "voice-dictionary-terms" })
-                    .class("mt-2.5 flex flex-wrap gap-1.5")
-                    .children(
-                      ...dictionaryTerms.map((term) =>
-                        h.span
-                          .key(`dict-${term}`)
-                          .attrs({ "data-testid": `voice-dictionary-term-${term}` })
-                          .class(
-                            "inline-flex items-center gap-1 rounded-md border border-default bg-surface-secondary py-0.5 pr-1 pl-2 font-mono text-xs text-primary"
-                          )
-                          .children(
-                            h.span(term),
-                            Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "3xs",
-                              uniform: true,
-                              attrs: {
-                                "aria-label": `Remove ${term}`,
-                                "data-testid": `voice-dictionary-remove-${term}`
-                              },
-                              onClick: SettingsPageMessage.ClickedRemoveDictionaryTerm({ term }),
-                              children: Icon(h, { name: "x", size: 11 })
-                            })
-                          )
-                      )
-                    )
-                : h.p
-                    .class("mt-2 text-xs text-tertiary")
-                    .children("No custom dictionary terms added yet."),
-              remainingSuggestions.length > 0
-                ? h.div.class("mt-2 flex flex-wrap items-center gap-1.5").children(
-                    h.span.class("text-[11px] text-tertiary").children("Quick add:"),
-                    ...remainingSuggestions.map((term) =>
-                      Button(h, {
-                        key: `suggest-${term}`,
-                        color: "secondary",
-                        variant: "ghost",
-                        size: "2xs",
-                        attrs: { "data-testid": `voice-dictionary-suggest-${term}` },
-                        onClick: SettingsPageMessage.ClickedAddSuggestedTerm({ term }),
-                        children: [Icon(h, { name: "plus", size: 10 }), h.span(term)]
-                      })
-                    )
-                  )
-                : null
-            ])
-          ),
-
-          // 5. Playback & Live Duplex Controls
-          Item(h, { variant: "outline" }).children(
-            ItemMedia(h, { icon: "volume-2", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Auto-speak replies"),
-              ItemDescription(
-                h,
-                "Automatically read assistant replies aloud during voice and Live Duplex sessions."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: Boolean(props.voiceAutoSpeak),
-                ariaLabel: "Auto-speak replies",
-                label: "Auto-speak",
-                testId: "voice-autospeak-switch",
-                onCheckedChange: (enabled) =>
-                  SettingsPageMessage.ToggledVoiceAutoSpeak({ enabled })
-              })
-            ])
-          ),
-
-          h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
-            Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Speech rate"),
-                ItemDescription(h, "Playback speed for spoken assistant replies."),
-                h.div.class("pt-2").children(
-                  SegmentedControl(h, {
-                    key: "voice-rate-control",
-                    value: String(props.voiceSpeechRate ?? 1),
-                    size: "sm",
-                    ariaLabel: "Voice speech rate",
-                    testId: "voice-rate-control",
-                    options: [
-                      { value: "0.85", label: "0.85×" },
-                      { value: "1", label: "1.0×" },
-                      { value: "1.15", label: "1.15×" },
-                      { value: "1.3", label: "1.3×" }
-                    ],
-                    onChange: (rate) => SettingsPageMessage.SelectedVoiceSpeechRate({ rate })
-                  })
-                )
-              ])
-            ),
-            Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Silence commit"),
-                ItemDescription(
-                  h,
-                  "Pause duration before Live Voice submits your spoken turn."
-                ),
-                h.div.class("pt-2").children(
-                  SegmentedControl(h, {
-                    key: "voice-vad-control",
-                    value: String(props.voiceVadSilenceMs ?? 1200),
-                    size: "sm",
-                    ariaLabel: "Live Voice silence timeout",
-                    testId: "voice-vad-control",
-                    options: [
-                      { value: "800", label: "0.8s" },
-                      { value: "1200", label: "1.2s" },
-                      { value: "1800", label: "1.8s" }
-                    ],
-                    onChange: (ms) => SettingsPageMessage.SelectedVoiceVadSilence({ ms })
-                  })
-                )
-              ])
-            )
-          ),
-
-          Item(h, { variant: "muted" }).children(
-            ItemMedia(h, { icon: "radio", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Keyboard shortcuts"),
-              ItemDescription(
-                h,
-                "Press ⌥Space in any conversation to toggle voice dictation, or ⌥⇧Space to start a Live Voice Duplex session."
-              )
-            ])
-          )
-        )
-    }
 
     const renderUsageSection = () => {
       const ctxPct = Math.min(
@@ -2509,44 +2141,18 @@ export const SettingsPage = Html.component({
           "data-usage-tab": model.usageTab
         })
         .children(
-          // OpenAgents Credits Header Card
-          Item(h, { variant: "outline" }).children(
-            ItemMedia(h, { icon: "credit-card", size: 16 }),
-            ItemContent(h, [
-              ItemTitle(
-                h,
-                h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                  h.span("OpenAgents Credits"),
-                  Badge(h, {
-                    color:
-                      effectiveCreditsMicros > 0 || hasActiveSyncedCredit
-                        ? "success"
-                        : "secondary",
-                    variant: "soft",
-                    size: "sm",
-                    children: "USD"
-                  })
-                )
-              ),
-              h.div
-                .class(
-                  "mt-1 font-mono text-2xl font-semibold tracking-tight text-primary tabular-nums"
-                )
-                .attrs({ "data-testid": "account-credits-amount" })
-                .children(resolvedBalanceDisplay),
-              ItemDescription(h, balanceDescription)
-            ]),
-            ItemActions(h, [
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                attrs: { "data-testid": "account-credits-refresh-btn" },
-                onClick: SettingsPageMessage.ClickedRefreshBalance(),
-                children: [Icon(h, { name: "refresh", size: 12 }), h.span("Refresh")]
-              })
-            ])
-          ),
+          SettingsCreditsSummaryCard(h, {
+            title: "OpenAgents Credits",
+            layout: "hero",
+            showUsdBadge: true,
+            usdBadgeActive: effectiveCreditsMicros > 0 || hasActiveSyncedCredit,
+            amountDisplay: resolvedBalanceDisplay,
+            description: balanceDescription,
+            amountTestId: "account-credits-amount",
+            refreshWithIcon: true,
+            refreshTestId: "account-credits-refresh-btn",
+            onRefresh: SettingsPageMessage.ClickedRefreshBalance()
+          }),
 
           // Cost | Tokens | Limits Segmented Tabs + Environment / Provider Filter Pills
           h.div.class("flex flex-col gap-2.5").children(
@@ -2804,10 +2410,10 @@ export const SettingsPage = Html.component({
               ),
 
             h.div.class("flex min-w-0 flex-1 flex-col gap-5").children(
-              h.div.class("flex flex-col gap-1").children(
-                h.h2.class("text-lg font-semibold text-primary").children(activeNav.title),
-                h.p.class("text-xs text-secondary").children(activeNav.description)
-              ),
+              SettingsSectionHeader(h, {
+                title: activeNav.title,
+                description: activeNav.description
+              }),
 
               model.error !== null
                 ? Alert(h, { color: "danger", variant: "soft", description: model.error })
