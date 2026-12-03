@@ -242,10 +242,10 @@ const buildRoutingQuestions = (
     route: {
       type: "choice",
       instructions:
-        "Choose the best execution route for this turn given the user message, active project/environment repos, live connected personal computers (with spare capacity, OS/GPU, tools, and local repo checkouts), recent exchange, and active runs. CRITICAL: ONLY choose simple_chat for unambiguous pure greetings, thanks, small talk, or standalone general trivia with ZERO connection to the configured repos, active project, GitHub issues/PRs, git history, codebase work done so far, or verifying/re-checking a previous answer. ANY question about project progress, work done so far, GitHub issues/PRs, commits, branches, codebase architecture/comparisons, or skeptical verification follow-ups ('are you sure?', 'so no work has been done on those?', 'really?') MUST route to connected_device (when an online connected computer has spare_capacity > 0 and has the repo or requested hardware/OS) or cloud_sandbox — NEVER simple_chat! Choose cloud_sandbox when all connected computers are offline/saturated, when NO connected computer has the needed repo locally, when the user asks for a cloud container, or when a container setup_command is required.",
+        "Choose the best execution route for this turn given the user message, active project/environment repos, live connected personal computers (with spare capacity, OS/GPU, tools, and local repo checkouts), recent exchange, and active runs. Choose simple_chat for greetings, thanks, small talk, general trivia, AND pure in-conversation follow-ups that can be answered directly from the conversation already in context without reading repository files, running commands, or checking git/GitHub (e.g. 'the questions above that you wanted me to answer, give me the first few now', 'summarize what you just said', 'explain option 2', 'rephrase that', 'let us talk through the design questions'). By contrast, ANY request to inspect/edit repo files, run builds/tests/commands, check project progress/git history/commits/branches/GitHub issues/PRs, or skeptical verification follow-ups ('are you sure?', 'so no work has been done on those?', 'really?') MUST route to connected_device (when an online connected computer has spare_capacity > 0 and has the repo or requested hardware/OS) or cloud_sandbox — NEVER simple_chat! Choose cloud_sandbox when all connected computers are offline/saturated, when NO connected computer has the needed repo locally, when the user asks for a cloud container, or when a container setup_command is required.",
       criteria: {
         simple_chat:
-          "Pure greeting, thanks, small talk, or standalone general trivia completely unrelated to configured repos, active project work/progress, GitHub issues/PRs, code, git history, or verifying prior claims",
+          "Pure greeting, thanks, small talk, general trivia, OR a pure in-conversation follow-up answerable solely from the existing conversation messages (e.g. answering/listing/prioritizing questions already discussed above, summarizing/rephrasing/explaining prior assistant messages) with no need to read repo files, run tools, or check git/GitHub",
         prior_conversation:
           "Explicitly recalling or summarizing earlier OpenAgents chat conversations (e.g. 'what did we talk about in our last chat?') without needing repository files, git history, or GitHub issue/PR verification",
         connected_device:
@@ -259,12 +259,12 @@ const buildRoutingQuestions = (
     needs_cloud_container: {
       type: "noul",
       instructions:
-        "Does this turn require a cloud Linux sandbox container (including checking repo code/git/GitHub issues/PRs/progress when no spare connected computer has the repo)? Answer NO only for pure simple chat, pure prior conversation recall, or when an online spare connected computer already has the needed repo/hardware.",
+        "Does this turn require a cloud Linux sandbox container (including checking repo code/git/GitHub issues/PRs/progress when no spare connected computer has the repo)? Answer NO for pure simple chat, pure in-conversation follow-ups answerable directly from the thread above, pure prior conversation recall, or when an online spare connected computer already has the needed repo/hardware.",
       criteria: {
         true_description:
           "Yes — requires cloud sandbox container for repo/git/GitHub/code inspection, verification, or execution (no spare connected computer has the repo, user asked for cloud container, or hybrid)",
         false_description:
-          "No — pure simple chat/prior chat recall needing no repo/GitHub/computer, OR can run directly on an online connected computer with spare capacity and the needed repo/hardware"
+          "No — pure simple chat, in-conversation follow-up answerable from the messages above, or prior chat recall needing no repo/GitHub/computer, OR can run directly on an online connected computer with spare capacity and the needed repo/hardware"
       }
     },
     can_use_connected_device: {

@@ -16,6 +16,7 @@ import {
   parseSandboxBootDecisionResponse
 } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
+import { shouldSyncCachedRepoSynchronously } from "../sandbox/bridge-git-hydration.ts"
 
 const makeDecisionJson = (opts: {
   readonly ws: number
@@ -480,6 +481,26 @@ describe("Gemini Decision 1 Sandbox Boot Router", () => {
       assert.include(out, "GitHub CLI auth: authenticated")
     } finally {
       fs.rmSync(tmpAuth, { force: true })
+    }
+  })
+
+  it("never blocks synchronously on git fetch when warm cache already has main or requested branch", () => {
+    const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cache-sync-test-"))
+    try {
+      const headsDir = path.join(tmpCache, ".git", "refs", "heads")
+      fs.mkdirSync(headsDir, { recursive: true })
+      fs.writeFileSync(path.join(headsDir, "main"), "deadbeef\n")
+      fs.writeFileSync(path.join(headsDir, "feat-cached"), "cafebabe\n")
+
+      // Default `main` and already-cached non-default branches refresh in the background
+      assert.strictEqual(shouldSyncCachedRepoSynchronously(tmpCache, "main"), false)
+      assert.strictEqual(shouldSyncCachedRepoSynchronously(tmpCache, ""), false)
+      assert.strictEqual(shouldSyncCachedRepoSynchronously(tmpCache, "feat-cached"), false)
+
+      // Only an explicit non-default branch missing from local cache blocks synchronously
+      assert.strictEqual(shouldSyncCachedRepoSynchronously(tmpCache, "feat-not-cached-yet"), true)
+    } finally {
+      fs.rmSync(tmpCache, { recursive: true, force: true })
     }
   })
 })

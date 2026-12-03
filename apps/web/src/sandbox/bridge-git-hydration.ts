@@ -446,6 +446,25 @@ export const seedCachedCoaxBin = (
   }
 }
 
+/**
+ * Whether refreshing a warm cached repo from GitHub should block hydration
+ * synchronously before starting the turn.
+ *
+ * Never block on `main` (or any branch already present in the warm cache):
+ * hydrate immediately from the local cache and let `refreshCachedRepo` sync
+ * latest commits in the background. Only block synchronously when the caller
+ * explicitly requested a non-default branch that does not exist locally yet.
+ */
+export const shouldSyncCachedRepoSynchronously = (
+  cachedDir: string,
+  targetRef: string
+): boolean => {
+  const ref = targetRef.trim()
+  if (ref.length === 0 || ref === "main") return false
+  const localHead = path.join(cachedDir, ".git", "refs", "heads", ref)
+  return !fs.existsSync(localHead)
+}
+
 export const refreshCachedRepo = async (
   cachedDir: string,
   slug: string,
@@ -633,11 +652,16 @@ export const hydrateSingleRepo = async (
 
   if (cachedDir && fs.existsSync(path.join(cachedDir, ".git"))) {
     const targetRef = repo.ref || "main"
-    // Refresh the shared /workspace-cache repo once per TTL so every session hydrates
-    // latest origin HEAD via alternates with ZERO duplicate packfile bytes in tmpfs.
+    // Never block a turn waiting on `git fetch` when the warm cache already has
+    // the repo/branch on disk: refresh in the background and hydrate immediately.
+    // Only block synchronously for an explicit non-default ref missing from cache.
     if (auth || targetRef !== "main") {
-      onStage?.("syncing")
-      await refreshCachedRepo(cachedDir, repo.slug, targetRef, env)
+      if (shouldSyncCachedRepoSynchronously(cachedDir, targetRef)) {
+        onStage?.("syncing")
+        await refreshCachedRepo(cachedDir, repo.slug, targetRef, env)
+      } else {
+        void refreshCachedRepo(cachedDir, repo.slug, targetRef, env).catch(() => {})
+      }
     }
     onStage?.("cloning")
     let hydrated = await hydrateFromCachedRepoZeroCopy(
