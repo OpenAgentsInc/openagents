@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Thin CLI & ESM module shim forwarding to canonical apps/web/public/desktop-host-bridge.mjs
+// Firm reason: 5 (Thin CLI & ESM module shim forwarding to canonical apps/web/public/desktop-host-bridge.mjs, #14322).
 import path from "node:path"
 import { parseArgs, startDesktopHostBridge } from "../public/desktop-host-bridge.mjs"
 

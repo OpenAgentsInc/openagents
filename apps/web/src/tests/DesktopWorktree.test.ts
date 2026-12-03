@@ -235,10 +235,9 @@ describe("WP-B: Isolated Per-Thread Git Worktrees on Connected Desktop Hosts", (
     const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
     assert.isAtMost(bridgeShim.split("\n").length, 50)
-    assert.strictEqual(
-      fs.readFileSync(path.resolve("public/oa-desktop.cjs"), "utf8"),
-      fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
-    )
+    const oaDesktopShim = fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
+    assert.isTrue(oaDesktopShim.includes("../../public/oa-desktop.cjs"))
+    assert.isAtMost(oaDesktopShim.split("\n").length, 50)
 
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = await import("../../public/desktop-host-bridge.mjs")

@@ -96,14 +96,12 @@ describe("NIP-HOST + NIP-REACH + NIP-TERM Desktop Host Relay (#14152)", () => {
       assert.include(tokBody.command, "/oa-desktop.cjs")
       assert.include(tokBody.command, "~/.openagents/bin/desktop-host-bridge.mjs")
       assert.include(tokBody.command, "~/.openagents/bin/oa-desktop")
-      assert.strictEqual(
-        fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"), "utf8"),
-        fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
-      )
-      assert.strictEqual(
-        fs.readFileSync(path.resolve("public/oa-desktop.cjs"), "utf8"),
-        fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
-      )
+      const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
+      assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
+      assert.isAtMost(bridgeShim.split("\n").length, 50)
+      const oaDesktopShim = fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
+      assert.isTrue(oaDesktopShim.includes("../../public/oa-desktop.cjs"))
+      assert.isAtMost(oaDesktopShim.split("\n").length, 50)
 
       // 2. Register desktop host using minted Bearer token
       const hostId = "a".repeat(64)

@@ -398,16 +398,13 @@ describe("Opt-In Read-Only Desktop Chat History (oa-desktop chats)", () => {
   })
 
   it("enforces --allow-chat-history / OA_ALLOW_CHAT_HISTORY=1 opt-in in desktop-host-bridge.mjs and never invokes shell", async () => {
-    // Verify public/ and scripts/ desktop-host-bridge.mjs remain byte-for-byte identical
-    assert.strictEqual(
-      fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"), "utf8"),
-      fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
-    )
-    // Verify public/ and src/sandbox/ oa-desktop.cjs remain byte-for-byte identical
-    assert.strictEqual(
-      fs.readFileSync(path.resolve("public/oa-desktop.cjs"), "utf8"),
-      fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
-    )
+    // Verify scripts/desktop-host-bridge.mjs and src/sandbox/oa-desktop.cjs are thin forwarding shims to public/
+    const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
+    assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
+    assert.isAtMost(bridgeShim.split("\n").length, 50)
+    const oaDesktopShim = fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
+    assert.isTrue(oaDesktopShim.includes("../../public/oa-desktop.cjs"))
+    assert.isAtMost(oaDesktopShim.split("\n").length, 50)
 
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = await import("../../public/desktop-host-bridge.mjs")

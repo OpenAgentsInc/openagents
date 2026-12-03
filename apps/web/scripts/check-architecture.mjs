@@ -857,7 +857,7 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  * and never raise them. Any new file exceeding the ceiling fails `check:arch`.
  */
 export const LEGACY_FILE_LINE_RATCHET = {
-  "apps/web/public/desktop-host-bridge.mjs": 14072,
+  "apps/web/public/desktop-host-bridge.mjs": 13000,
   "apps/web/src/client/App.ts": 6865,
   "apps/web/src/tests/BareApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
@@ -869,7 +869,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/confect/projectWorkspace.impl.ts": 3566,
   "apps/web/src/server/AgentReadyData.ts": 3178,
   "apps/web/src/sandbox/workspace.ts": 3135,
-  "apps/web/public/openagents-mcp.mjs": 2998,
+  "apps/web/public/openagents-mcp.mjs": 2980,
   "apps/web/src/sandbox/providers.ts": 2965,
   "packages/effect-3d/src/prefabs/tensor-viz.ts": 2964,
   "apps/web/src/client/pages/SettingsPage.ts": 2938,
@@ -1010,7 +1010,8 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     "apps/web/src/client",
     "apps/web/src/server",
     "apps/web/src/mcp",
-    "apps/web/src/acp"
+    "apps/web/src/acp",
+    "apps/web/src/standalone"
   ]
   for (const targetRel of sccTargetDirs) {
     const targetRoot = path.join(monorepoRoot, targetRel)

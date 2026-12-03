@@ -1054,9 +1054,11 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
   describe("oa-chats.cjs CLI parity & Sandbox bridge-server /local/chats/* E2E proxy", () => {
     it("keeps public/oa-chats.cjs and src/sandbox/oa-chats.cjs byte-for-byte identical and handles CLI args/formatting", async () => {
       const rootDir = path.resolve(import.meta.dirname, "..", "..")
-      const sandboxBuf = await fs.readFile(path.join(rootDir, "src/sandbox/oa-chats.cjs"))
+      const sandboxSrc = await fs.readFile(path.join(rootDir, "src/sandbox/oa-chats.cjs"), "utf8")
       const publicBuf = await fs.readFile(path.join(rootDir, "public/oa-chats.cjs"))
-      expect(Buffer.compare(sandboxBuf, publicBuf)).toBe(0)
+      expect(sandboxSrc).toContain("../../public/oa-chats.cjs")
+      expect(sandboxSrc.split("\n").length).toBeLessThanOrEqual(50)
+      expect(publicBuf.byteLength).toBeGreaterThan(500)
 
       const oaChats = require(path.join(rootDir, "src/sandbox/oa-chats.cjs"))
       const parsedSearch = oaChats.parseCliArgs([
@@ -1257,7 +1259,9 @@ rl.on("line", async (line) => {
   if (!msg || typeof msg.task !== "string") return
 
   const authFile = process.env.OA_DESKTOP_AUTH_FILE || ""
-  const authRaw = JSON.parse(fs.readFileSync(authFile, "utf8"))
+  const authRaw = authFile
+    ? JSON.parse(fs.readFileSync(authFile, "utf8"))
+    : { baseUrl: process.env.OA_SANDBOX_BASE_URL, secret: process.env.OA_SANDBOX_SESSION_SECRET }
 
   const runCmd = async (argv) => {
     let out = ""

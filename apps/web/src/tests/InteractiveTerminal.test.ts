@@ -556,10 +556,13 @@ describe("WP-3.2 Desktop Host Bridge PTY Parity & Authenticated /api/terminal/se
       assert.isAbove(spec.summary.trim().length, 10)
     }
 
-    const scriptBytes = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"))
+    const scriptShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     const publicBytes = fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"))
-    assert.isTrue(scriptBytes.equals(publicBytes), "public/desktop-host-bridge.mjs must mirror scripts/desktop-host-bridge.mjs byte-for-byte")
-    assert.include(scriptBytes.toString("utf8"), DESKTOP_PTY_CAPABILITY)
+    assert.isTrue(
+      scriptShim.includes("../public/desktop-host-bridge.mjs") && scriptShim.split("\n").length <= 50,
+      "scripts/desktop-host-bridge.mjs must be a thin forwarding shim to public/desktop-host-bridge.mjs"
+    )
+    assert.include(publicBytes.toString("utf8"), DESKTOP_PTY_CAPABILITY)
   })
 
   it("enforces strict tenant isolation (401 unauth, uniform 404 outsider, 403 team desktop, 200 owner/team cloud) and proxies Cloud Sandbox & Desktop Host transparently", async () => {

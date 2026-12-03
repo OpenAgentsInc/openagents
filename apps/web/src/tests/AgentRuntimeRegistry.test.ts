@@ -1293,12 +1293,13 @@ rl.on("line", (line) => {
 // ---- 6. Desktop Host Bridge ACP Installer, Prober & Byte-Identical Parity Tests ----
 
 describe("Desktop Host Bridge ACP Installer, Local Prober & Parity (#44 / ACP-3)", () => {
-  it("keeps scripts/desktop-host-bridge.mjs and public/desktop-host-bridge.mjs 100% byte-identical", () => {
+  it("keeps scripts/desktop-host-bridge.mjs as a thin forwarding shim to public/desktop-host-bridge.mjs", () => {
     const scriptsPath = path.resolve(process.cwd(), "scripts/desktop-host-bridge.mjs")
     const publicPath = path.resolve(process.cwd(), "public/desktop-host-bridge.mjs")
-    const scriptsBuf = fsSync.readFileSync(scriptsPath)
-    const publicBuf = fsSync.readFileSync(publicPath)
-    expect(Buffer.compare(scriptsBuf, publicBuf)).toBe(0)
+    const scriptsSrc = fsSync.readFileSync(scriptsPath, "utf8")
+    expect(scriptsSrc).toContain("../public/desktop-host-bridge.mjs")
+    expect(scriptsSrc.split("\n").length).toBeLessThanOrEqual(50)
+    expect(fsSync.existsSync(publicPath)).toBe(true)
     expect(DESKTOP_ACP_RUNTIME_CAPABILITY).toBe("acp_runtimes")
   })
 

@@ -77,9 +77,9 @@ COPY --from=build /out-oa-worker /usr/local/bin/oa-worker
 COPY --from=build /out-gitguard /usr/local/bin/gitguard
 
 COPY src/sandbox/git-credential-oa.cjs /usr/local/bin/git-credential-oa
-COPY src/sandbox/oa-desktop.cjs /usr/local/bin/oa-desktop
-COPY src/sandbox/oa-chats.cjs /usr/local/bin/oa-chats
-COPY src/sandbox/oa-mcp.cjs /usr/local/bin/oa-mcp
+COPY public/oa-desktop.cjs /usr/local/bin/oa-desktop
+COPY public/oa-chats.cjs /usr/local/bin/oa-chats
+COPY public/oa-mcp.cjs /usr/local/bin/oa-mcp
 COPY src/sandbox/oa-workspace.cjs /usr/local/bin/oa-workspace
 RUN chmod 0755 /usr/local/bin/git-credential-oa /usr/local/bin/oa-desktop /usr/local/bin/oa-chats /usr/local/bin/oa-mcp /usr/local/bin/oa-workspace /usr/local/bin/oa-worker /usr/local/bin/gitguard
 

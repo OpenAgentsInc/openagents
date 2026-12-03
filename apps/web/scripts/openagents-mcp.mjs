@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Thin CLI & ESM module shim forwarding to canonical apps/web/public/openagents-mcp.mjs
+// Firm reason: 5 (Thin CLI & ESM module shim forwarding to canonical apps/web/public/openagents-mcp.mjs, #14322).
 import path from "node:path"
 import readline from "node:readline"
 import { handleJsonRpcMessage, resolveMcpConfig } from "../public/openagents-mcp.mjs"

@@ -597,11 +597,10 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       )!
       assert.include(callToolDesc.signature, "arguments?: Record<string, unknown> | null")
 
-      // Verify public/oa-mcp.cjs stays byte-identical to src/sandbox/oa-mcp.cjs
-      assert.strictEqual(
-        fs.readFileSync(path.resolve("public/oa-mcp.cjs"), "utf8"),
-        fs.readFileSync(path.resolve("src/sandbox/oa-mcp.cjs"), "utf8")
-      )
+      // Verify src/sandbox/oa-mcp.cjs is a thin forwarding shim to canonical public/oa-mcp.cjs
+      const oaMcpShim = fs.readFileSync(path.resolve("src/sandbox/oa-mcp.cjs"), "utf8")
+      assert.isTrue(oaMcpShim.includes("../../public/oa-mcp.cjs"))
+      assert.isAtMost(oaMcpShim.split("\n").length, 50)
     } finally {
       if (prevBridge === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
       else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridge

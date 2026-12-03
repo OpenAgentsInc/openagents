@@ -17,6 +17,7 @@ const PUBLIC_DIRS = [
   "src/mcp",
   "src/sandbox",
   "src/server",
+  "src/standalone",
   "public",
   "scripts",
   "../../packages/shared/src",

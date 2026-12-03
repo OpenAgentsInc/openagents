@@ -59,10 +59,12 @@ const makeVirtualFs = (files: Record<string, string>, executables: ReadonlyArray
 }
 
 describe("Passive Local Workstation CLI Discovery (desktop-host-bridge.mjs) (#27)", () => {
-  it("keeps scripts/desktop-host-bridge.mjs and public/desktop-host-bridge.mjs byte-for-byte identical", () => {
+  it("keeps scripts/desktop-host-bridge.mjs as a thin forwarding shim to public/desktop-host-bridge.mjs", () => {
     const scriptsSrc = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     const publicSrc = fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"), "utf8")
-    expect(publicSrc).toBe(scriptsSrc)
+    expect(scriptsSrc).toContain("../public/desktop-host-bridge.mjs")
+    expect(scriptsSrc.split("\n").length).toBeLessThanOrEqual(50)
+    expect(publicSrc.length).toBeGreaterThan(1000)
   })
 
   it("keeps src/shared/desktop-host-telemetry.ts strictly zero-import and round-trips cli_auth tags", () => {

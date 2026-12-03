@@ -559,10 +559,12 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
   }, 30_000)
 
   it("verifies desktop-host-bridge.mjs byte identity, local preview tunnel proxy_http/snapshot, and SSRF/control-port blocking", async () => {
-    // Byte-for-byte parity between scripts/ and public/
+    // Thin forwarding shim between scripts/ and canonical public/
     const scriptsCopy = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     const publicCopy = fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"), "utf8")
-    assert.strictEqual(scriptsCopy, publicCopy)
+    assert.isTrue(scriptsCopy.includes("../public/desktop-host-bridge.mjs"))
+    assert.isAtMost(scriptsCopy.split("\n").length, 50)
+    assert.isAbove(publicCopy.length, 1000)
 
     // Codec roundtrip
     const encoded = encodeDesktopPreviewCommand({

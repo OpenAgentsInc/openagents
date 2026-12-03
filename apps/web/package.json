@@ -28,12 +28,14 @@
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",
     "check": "tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
+    "check:standalone": "node scripts/build-standalone-clis.mjs --check",
     "check:ui": "node scripts/check-ui-only.mjs",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",
     "test": "vitest run --exclude 'confect/**/*.spec.ts' --exclude 'examples/**'",
     "build": "vite build",
+    "build:standalone": "node scripts/build-standalone-clis.mjs",
     "build:app": "vite build --config vite.app.config.ts && node scripts/build-app.mjs",
     "build:bare": "pnpm run build:app",
     "build:mobile": "vite build --config vite.mobile.config.ts && node scripts/build-mobile.mjs",
@@ -48,7 +50,7 @@
     "eval:all": "node scripts/eval-all.mjs",
     "report:client": "node scripts/metrics/client-metrics.mjs",
     "scenarios:prove": "node scripts/prove-scenario.mjs",
-    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm build:mobile"
+    "verify": "pnpm run build:standalone && pnpm run check:standalone && pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm build:mobile"
   },
   "dependencies": {
     "@confect/cli": "10.6.0",
