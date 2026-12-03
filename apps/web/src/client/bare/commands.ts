@@ -27,6 +27,8 @@ import {
   parseBareBackgroundJobDetail,
   parseBareCreditsPayload,
   parseBareSubagentDetail,
+  parseClaudeDelegatePrefs,
+  parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
   parseFireworksEndpointStatus,
   parseSubqEndpointStatus
@@ -425,6 +427,153 @@ export const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworks
       })
     } catch (err) {
       return BareMsg.FireworksActionSettled({
+        ok: false,
+        status: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+export const saveClaudeDelegateConfigCmd = Command.make(
+  "openagents/SaveClaudeDelegateConfig",
+  {
+    args: {
+      enabled: Schema.optional(Schema.Boolean),
+      binaryPath: Schema.optional(Schema.String),
+      authMode: Schema.optional(Schema.Literals(["local_cli", "api_key"])),
+      model: Schema.optional(Schema.String),
+      permissionMode: Schema.optional(Schema.Literals(["default", "acceptEdits", "plan"])),
+      maxBudgetUsd: Schema.optional(Schema.Number),
+      worktreeByDefault: Schema.optional(Schema.Boolean)
+    }
+  },
+  (params) =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeSetConfig", params)
+        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
+        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          prefs,
+          error: status?.error ?? null
+        })
+      } catch (err) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+export const saveClaudeDelegateApiKeyCmd = Command.make(
+  "openagents/SaveClaudeDelegateApiKey",
+  {
+    args: {
+      apiKey: Schema.String
+    }
+  },
+  ({ apiKey }) =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeSetApiKey", {
+          apiKey
+        })
+        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
+        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          prefs,
+          clearApiKeyDraft: Boolean(status?.hasApiKey),
+          error: status?.error ?? null
+        })
+      } catch (err) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+export const clearClaudeDelegateApiKeyCmd = Command.make(
+  "openagents/ClearClaudeDelegateApiKey",
+  {},
+  () =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeClearApiKey")
+        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
+        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          prefs,
+          clearApiKeyDraft: true,
+          error: status?.error ?? null
+        })
+      } catch (err) {
+        return BareMsg.ClaudeDelegateActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+export const testClaudeDelegateCmd = Command.make("openagents/TestClaudeDelegate", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.ClaudeDelegateActionSettled({
+        ok: false,
+        status: null,
+        error: "Electron desktop bridge is not available."
+      })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeTest")
+      const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
+      const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
+      return BareMsg.ClaudeDelegateActionSettled({
+        ok: res?.["ok"] === true,
+        status,
+        prefs,
+        error: status?.error ?? null
+      })
+    } catch (err) {
+      return BareMsg.ClaudeDelegateActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)

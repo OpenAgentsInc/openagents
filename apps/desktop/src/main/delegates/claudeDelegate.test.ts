@@ -1,9 +1,11 @@
 // Firm reason: 6 (Approved apps/desktop unit tests for Claude Agent SDK delegate manager, plugin, and packaging hygiene, #14283).
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import type { ExternalSubagentEvent } from "@openagentsinc/agent"
+import { createDesktopStore } from "../storage.ts"
 import {
   buildClaudeSubprocessEnv,
   ClaudeDelegateManager,
@@ -404,5 +406,43 @@ describe("ClaudeDelegateManager lifecycle, streaming, permissions, worktrees & r
     const reg = buildClaudeDelegateNamespaceRegistration(manager)
     expect(reg.namespace).toBe(CLAUDE_DELEGATE_DYNAMIC_NAMESPACE)
     expect(reg.tools[0]?.name).toBe(CLAUDE_DELEGATE_TOOL_NAME)
+  })
+
+  it("persists Claude delegate prefs and encrypted secret in DesktopStore (#14284)", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-claude-store-"))
+    const dbPath = path.join(tmpDir, "desktop.sqlite")
+    const store = createDesktopStore(dbPath)
+    try {
+      expect(store.getPrefs().claudeDelegateEnabled).toBe(false)
+      expect(store.getPrefs().claudeDelegateAuthMode).toBe("local_cli")
+      expect(store.getPrefs().claudeDelegatePermissionMode).toBe("default")
+      expect(store.getPrefs().claudeDelegateMaxBudgetUsd).toBe(5)
+
+      const updated = store.savePrefs({
+        claudeDelegateEnabled: true,
+        claudeDelegateBinaryPath: "/Users/test/.local/bin/claude",
+        claudeDelegateAuthMode: "api_key",
+        claudeDelegateModel: "claude-sonnet-4-6",
+        claudeDelegatePermissionMode: "acceptEdits",
+        claudeDelegateMaxBudgetUsd: 12.5,
+        claudeDelegateWorktreeByDefault: true
+      })
+      expect(updated.claudeDelegateEnabled).toBe(true)
+      expect(updated.claudeDelegateBinaryPath).toBe("/Users/test/.local/bin/claude")
+      expect(updated.claudeDelegateAuthMode).toBe("api_key")
+      expect(updated.claudeDelegateModel).toBe("claude-sonnet-4-6")
+      expect(updated.claudeDelegatePermissionMode).toBe("acceptEdits")
+      expect(updated.claudeDelegateMaxBudgetUsd).toBe(12.5)
+      expect(updated.claudeDelegateWorktreeByDefault).toBe(true)
+
+      store.setSecret("claude_delegate.apiKey", "sk-ant-test-secret")
+      expect(store.hasSecret("claude_delegate.apiKey")).toBe(true)
+      expect(store.getSecret("claude_delegate.apiKey")).toBe("sk-ant-test-secret")
+      store.deleteSecret("claude_delegate.apiKey")
+      expect(store.hasSecret("claude_delegate.apiKey")).toBe(false)
+    } finally {
+      store.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

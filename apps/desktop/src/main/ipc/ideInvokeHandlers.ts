@@ -33,6 +33,8 @@ import {
   type GitReviewSnapshot
 } from "../ide/git.ts"
 import { revealInFileManager } from "../native.ts"
+import { syncClaudeDelegateDynamicNamespace } from "../delegates/claudeDelegatePlugin.ts"
+import { CLAUDE_DELEGATE_API_KEY_SECRET_NAME } from "../delegates/claudeDelegateTypes.ts"
 import {
   ERGO_API_KEY_SECRET_NAME,
   FIREWORKS_API_KEY_SECRET_NAME,
@@ -117,7 +119,15 @@ export async function handleIdeInvokeWithContext(
         process.env["SUBQ_API_KEY"] ??
         null
       const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
-      const [git, worktreeInfo, localModel, ergoStatus, subqStatus, fireworksStatus] =
+      const [
+        git,
+        worktreeInfo,
+        localModel,
+        ergoStatus,
+        subqStatus,
+        fireworksStatus,
+        claudeDelegateStatus
+      ] =
         await Promise.all([
           ctx.refreshGitStatusAndPush(),
           listGitWorktreesAndBranches(rt.activeCwd),
@@ -141,11 +151,13 @@ export async function handleIdeInvokeWithContext(
                 apiKey: fwKey.apiKey,
                 keySource: fwKey.source
               })
-            : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none"))
+            : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none")),
+          rt.claudeDelegate.probeStatus().catch(() => null)
         ])
       rt.ergoStatus = ergoStatus
       rt.subqStatus = subqStatus
       rt.fireworksStatus = fireworksStatus
+      rt.claudeDelegateStatus = claudeDelegateStatus
       return {
         platform: "electron",
         cwd: rt.activeCwd,
@@ -154,6 +166,7 @@ export async function handleIdeInvokeWithContext(
         ergoStatus,
         subqStatus,
         fireworksStatus,
+        claudeDelegateStatus,
         models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
         localModel,
         git,
@@ -307,6 +320,98 @@ export async function handleIdeInvokeWithContext(
         models
       })
       return { ok: true, fireworksStatus: status, models }
+    }
+
+    case "delegateClaudeGetStatus": {
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeSetConfig": {
+      const patch: Partial<typeof rt.prefs> = {}
+      if (typeof params["enabled"] === "boolean") {
+        (patch as Record<string, unknown>)["claudeDelegateEnabled"] = params["enabled"]
+      }
+      if (typeof params["binaryPath"] === "string") {
+        (patch as Record<string, unknown>)["claudeDelegateBinaryPath"] = params["binaryPath"].trim()
+      }
+      if (params["authMode"] === "local_cli" || params["authMode"] === "api_key") {
+        (patch as Record<string, unknown>)["claudeDelegateAuthMode"] = params["authMode"]
+      }
+      if (typeof params["model"] === "string") {
+        (patch as Record<string, unknown>)["claudeDelegateModel"] = params["model"].trim()
+      }
+      if (
+        params["permissionMode"] === "default" ||
+        params["permissionMode"] === "acceptEdits" ||
+        params["permissionMode"] === "plan"
+      ) {
+        (patch as Record<string, unknown>)["claudeDelegatePermissionMode"] = params["permissionMode"]
+      }
+      if (typeof params["maxBudgetUsd"] === "number" && Number.isFinite(params["maxBudgetUsd"])) {
+        (patch as Record<string, unknown>)["claudeDelegateMaxBudgetUsd"] = params["maxBudgetUsd"]
+      }
+      if (typeof params["worktreeByDefault"] === "boolean") {
+        (patch as Record<string, unknown>)["claudeDelegateWorktreeByDefault"] =
+          params["worktreeByDefault"]
+      }
+      rt.prefs = rt.store.savePrefs(patch)
+      await syncClaudeDelegateDynamicNamespace(rt.engine, rt.claudeDelegate).catch(() => undefined)
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME)
+      }
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeClearApiKey": {
+      rt.store.deleteSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME)
+      const status = await rt.claudeDelegate.probeStatus()
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: true, claudeDelegateStatus: status, prefs: rt.prefs }
+    }
+
+    case "delegateClaudeTest": {
+      const status = await rt.claudeDelegate.probeStatus({ runLiveStartupProbe: true })
+      rt.claudeDelegateStatus = status
+      ctx.pushIdeEventToWeb({
+        kind: "claude_delegate_status",
+        claudeDelegateStatus: status,
+        prefs: rt.prefs
+      })
+      return { ok: status.ready, claudeDelegateStatus: status, prefs: rt.prefs }
     }
 
     case "voiceGetConfig": {

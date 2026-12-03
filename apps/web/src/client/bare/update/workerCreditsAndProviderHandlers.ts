@@ -36,6 +36,7 @@ import {
   ApplyBareUpdate,
   CheckBareUpdate,
   claimBareCreditsCmd,
+  clearClaudeDelegateApiKeyCmd,
   clearFireworksApiKeyCmd,
   connectBareGitHubCmd,
   fetchBareCreditsCmd,
@@ -43,6 +44,9 @@ import {
   fetchLocalModelStateCmd,
   persistBareTeamId,
   readStoredBareTeamId,
+  saveClaudeDelegateApiKeyCmd,
+  saveClaudeDelegateConfigCmd,
+  testClaudeDelegateCmd,
   ScheduleBareStreamFlush,
   PickBareCwd,
   probeErgoEndpointCmd,
@@ -931,6 +935,144 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-fireworks"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      return $.evolve({
+        settingsOpen: true,
+        modelPickerOpen: false
+      })
+    },
+
+    ClaudeDelegateStatusReceived: ($, { status, prefs }) =>
+      $.evolve({
+        claudeDelegateStatus: status,
+        claudeDelegateError: status.error,
+        ...(prefs
+          ? {
+              claudeDelegateBinaryPathDraft: prefs.binaryPath,
+              claudeDelegateModelDraft: prefs.model,
+              claudeDelegateMaxBudgetDraft: String(prefs.maxBudgetUsd),
+              claudeDelegatePermissionMode: prefs.permissionMode,
+              claudeDelegateWorktreeByDefault: prefs.worktreeByDefault
+            }
+          : {})
+      }),
+
+    ClaudeDelegateToggledEnabled: ($, { enabled }) =>
+      $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(saveClaudeDelegateConfigCmd.make({ enabled })),
+
+    ClaudeDelegateAuthModeSelected: ($, { authMode }) =>
+      $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(saveClaudeDelegateConfigCmd.make({ authMode })),
+
+    ClaudeDelegatePermissionModeSelected: ($, { permissionMode }) =>
+      $.evolve({
+        claudeDelegatePermissionMode: permissionMode,
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(saveClaudeDelegateConfigCmd.make({ permissionMode })),
+
+    ClaudeDelegateToggledWorktreeDefault: ($, { worktreeByDefault }) =>
+      $.evolve({
+        claudeDelegateWorktreeByDefault: worktreeByDefault,
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(saveClaudeDelegateConfigCmd.make({ worktreeByDefault })),
+
+    ClaudeDelegateBinaryPathDraftChanged: ($, { value }) =>
+      $.evolve({
+        claudeDelegateBinaryPathDraft: value,
+        claudeDelegateError: null
+      }),
+
+    ClaudeDelegateModelDraftChanged: ($, { value }) =>
+      $.evolve({
+        claudeDelegateModelDraft: value,
+        claudeDelegateError: null
+      }),
+
+    ClaudeDelegateBudgetDraftChanged: ($, { value }) =>
+      $.evolve({
+        claudeDelegateMaxBudgetDraft: value,
+        claudeDelegateError: null
+      }),
+
+    ClaudeDelegateApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        claudeDelegateApiKeyDraft: value,
+        claudeDelegateError: null
+      }),
+
+    ClaudeDelegateClickedSaveConfig: ($) => {
+      const parsedBudget = Number.parseFloat($.model.claudeDelegateMaxBudgetDraft.trim())
+      const maxBudgetUsd =
+        Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 5
+      return $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(
+        saveClaudeDelegateConfigCmd.make({
+          binaryPath: $.model.claudeDelegateBinaryPathDraft.trim(),
+          model: $.model.claudeDelegateModelDraft.trim(),
+          permissionMode: $.model.claudeDelegatePermissionMode,
+          maxBudgetUsd,
+          worktreeByDefault: $.model.claudeDelegateWorktreeByDefault
+        })
+      )
+    },
+
+    ClaudeDelegateClickedSaveApiKey: ($) => {
+      const apiKey = $.model.claudeDelegateApiKeyDraft.trim()
+      if (apiKey.length === 0) return $.model
+      return $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(saveClaudeDelegateApiKeyCmd.make({ apiKey }))
+    },
+
+    ClaudeDelegateClickedClearApiKey: ($) =>
+      $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(clearClaudeDelegateApiKeyCmd.make()),
+
+    ClaudeDelegateClickedTest: ($) =>
+      $.evolve({
+        claudeDelegateActionBusy: true,
+        claudeDelegateError: null
+      }).run(testClaudeDelegateCmd.make()),
+
+    ClaudeDelegateActionSettled: ($, { status, prefs, clearApiKeyDraft, error }) =>
+      $.evolve({
+        claudeDelegateActionBusy: false,
+        claudeDelegateError: error,
+        ...(clearApiKeyDraft ? { claudeDelegateApiKeyDraft: "" } : {}),
+        ...(status !== null ? { claudeDelegateStatus: status } : {}),
+        ...(prefs
+          ? {
+              claudeDelegateBinaryPathDraft: prefs.binaryPath,
+              claudeDelegateModelDraft: prefs.model,
+              claudeDelegateMaxBudgetDraft: String(prefs.maxBudgetUsd),
+              claudeDelegatePermissionMode: prefs.permissionMode,
+              claudeDelegateWorktreeByDefault: prefs.worktreeByDefault
+            }
+          : {})
+      }),
+
+    RequestedOpenClaudeDelegateSettings: ($) => {
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>(
+            '[data-testid="bare-settings-claude-delegate"]'
+          )
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }

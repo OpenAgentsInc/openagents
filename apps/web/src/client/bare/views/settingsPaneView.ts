@@ -53,6 +53,7 @@ export const renderBareSettingsPane = (
   const showErgoServerCard = isElectronLocalModelHost()
   const showSubqCard = isElectronLocalModelHost()
   const showFireworksCard = isElectronLocalModelHost()
+  const showExternalDelegatesCard = isElectronLocalModelHost()
   const credits = model.credits
   const byokOrLocalBadge = activeModelIsSubq
     ? "BYOK (SubQ)"
@@ -560,6 +561,234 @@ export const renderBareSettingsPane = (
                         ? h.div
                             .class("text-xs text-danger")
                             .attrs({ "data-testid": "bare-subq-error" })
+                            .children(errLine)
+                        : null
+                    )
+                  )
+              })()
+            : null,
+
+          // 3c. External Delegates (Claude Code via Agent SDK) — Electron-only, opt-in
+          showExternalDelegatesCard
+            ? (() => {
+                const cd = model.claudeDelegateStatus
+                const enabled = cd?.enabled === true
+                const authMode = cd?.authMode ?? "local_cli"
+                const statusBadge: {
+                  readonly label: string
+                  readonly color: "secondary" | "success" | "warning" | "danger" | "info"
+                } = model.claudeDelegateActionBusy
+                  ? { label: "Checking…", color: "info" }
+                  : !enabled
+                    ? { label: "Disabled", color: "secondary" }
+                    : cd?.ready
+                      ? { label: "Ready", color: "success" }
+                      : { label: cd?.binaryPath ? "Needs setup" : "CLI missing", color: "warning" }
+                const metaParts: Array<string> = []
+                if (cd?.binaryPath) metaParts.push(cd.binaryPath)
+                if (cd?.detectedVersion) metaParts.push(`v${cd.detectedVersion}`)
+                if (cd?.activeRuns && cd.activeRuns > 0) {
+                  metaParts.push(`${cd.activeRuns} active`)
+                }
+                const errLine = model.claudeDelegateError ?? cd?.error ?? null
+                return h.section
+                  .key("bare-settings-claude-delegate")
+                  .class("oa-bare-local-card")
+                  .attrs({ "data-testid": "bare-settings-claude-delegate" })
+                  .children(
+                    h.div.class("oa-bare-local-header").children(
+                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                        h.div.class("flex items-center gap-2").children(
+                          h.h3
+                            .class("text-sm font-semibold text-primary")
+                            .children("External Delegates — Claude Code (Agent SDK)"),
+                          Badge(h, {
+                            color: statusBadge.color,
+                            variant: "soft",
+                            size: "sm",
+                            pill: true,
+                            attrs: { "data-testid": "bare-claude-delegate-status-badge" },
+                            children: statusBadge.label
+                          })
+                        ),
+                        h.p
+                          .class("text-xs text-secondary")
+                          .children(
+                            "Opt-in local delegation via your installed `claude` CLI using the Claude Agent SDK. Invocable by OpenAgents (`delegate_claude`) or directly via `/claude` and `@claude`."
+                          )
+                      ),
+                      Switch(h, {
+                        checked: enabled,
+                        disabled: model.claudeDelegateActionBusy,
+                        ariaLabel: "Enable Claude Code delegate",
+                        testId: "bare-claude-delegate-enable-switch",
+                        onCheckedChange: (checked) =>
+                          BareMsg.ClaudeDelegateToggledEnabled({ enabled: checked })
+                      })
+                    ),
+                    h.div.class("flex flex-col gap-2 pt-1").children(
+                      h.div.class("flex flex-wrap items-center gap-2").children(
+                        h.span.class("text-xs text-secondary").children("Auth:"),
+                        Button(h, {
+                          color: authMode === "local_cli" ? "primary" : "secondary",
+                          variant: authMode === "local_cli" ? "solid" : "outline",
+                          size: "xs",
+                          disabled: model.claudeDelegateActionBusy,
+                          attrs: { "data-testid": "bare-claude-delegate-auth-local" },
+                          onClick: BareMsg.ClaudeDelegateAuthModeSelected({ authMode: "local_cli" }),
+                          children: "Local CLI login"
+                        }),
+                        Button(h, {
+                          color: authMode === "api_key" ? "primary" : "secondary",
+                          variant: authMode === "api_key" ? "solid" : "outline",
+                          size: "xs",
+                          disabled: model.claudeDelegateActionBusy,
+                          attrs: { "data-testid": "bare-claude-delegate-auth-apikey" },
+                          onClick: BareMsg.ClaudeDelegateAuthModeSelected({ authMode: "api_key" }),
+                          children: "API Key"
+                        }),
+                        h.span.class("text-xs text-secondary pl-2").children("Permissions:"),
+                        ...(
+                          [
+                            ["default", "Ask"],
+                            ["acceptEdits", "Accept edits"],
+                            ["plan", "Plan only"]
+                          ] as const
+                        ).map(([mode, label]) =>
+                          Button(h, {
+                            key: `cd-perm-${mode}`,
+                            color: model.claudeDelegatePermissionMode === mode ? "primary" : "secondary",
+                            variant: model.claudeDelegatePermissionMode === mode ? "solid" : "outline",
+                            size: "xs",
+                            disabled: model.claudeDelegateActionBusy,
+                            attrs: { "data-testid": `bare-claude-delegate-perm-${mode}` },
+                            onClick: BareMsg.ClaudeDelegatePermissionModeSelected({
+                              permissionMode: mode
+                            }),
+                            children: label
+                          })
+                        )
+                      ),
+                      authMode === "api_key"
+                        ? h.div.class("flex items-center gap-2").children(
+                            h.div.class("flex-1 min-w-0").children(
+                              Input(h, {
+                                value: model.claudeDelegateApiKeyDraft,
+                                placeholder: cd?.hasApiKey
+                                  ? "API key saved — paste a new key to replace"
+                                  : "sk-ant-...",
+                                type: "password",
+                                size: "sm",
+                                variant: "outline",
+                                ariaLabel: "Claude delegate API key",
+                                testId: "bare-claude-delegate-apikey-input",
+                                onInput: (value) =>
+                                  BareMsg.ClaudeDelegateApiKeyDraftChanged({ value })
+                              })
+                            ),
+                            Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "sm",
+                              disabled:
+                                model.claudeDelegateActionBusy ||
+                                model.claudeDelegateApiKeyDraft.trim().length === 0,
+                              attrs: { "data-testid": "bare-claude-delegate-apikey-save" },
+                              onClick: BareMsg.ClaudeDelegateClickedSaveApiKey(),
+                              children: "Save Key"
+                            }),
+                            cd?.hasApiKey
+                              ? Button(h, {
+                                  color: "secondary",
+                                  variant: "ghost",
+                                  size: "sm",
+                                  disabled: model.claudeDelegateActionBusy,
+                                  attrs: { "data-testid": "bare-claude-delegate-apikey-clear" },
+                                  onClick: BareMsg.ClaudeDelegateClickedClearApiKey(),
+                                  children: "Clear"
+                                })
+                              : null
+                          )
+                        : null,
+                      h.div.class("flex flex-wrap items-center gap-2").children(
+                        h.div.class("flex-1 min-w-[160px]").children(
+                          Input(h, {
+                            value: model.claudeDelegateBinaryPathDraft,
+                            placeholder: cd?.binaryPath || "Auto-detect `claude` in PATH",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "Claude CLI binary path",
+                            testId: "bare-claude-delegate-binary-input",
+                            onInput: (value) =>
+                              BareMsg.ClaudeDelegateBinaryPathDraftChanged({ value })
+                          })
+                        ),
+                        h.div.class("w-40").children(
+                          Input(h, {
+                            value: model.claudeDelegateModelDraft,
+                            placeholder: "Model (CLI default)",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "Claude delegate default model",
+                            testId: "bare-claude-delegate-model-input",
+                            onInput: (value) => BareMsg.ClaudeDelegateModelDraftChanged({ value })
+                          })
+                        ),
+                        h.div.class("w-24").children(
+                          Input(h, {
+                            value: model.claudeDelegateMaxBudgetDraft,
+                            placeholder: "USD cap",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "Max budget USD per delegated run",
+                            testId: "bare-claude-delegate-budget-input",
+                            onInput: (value) => BareMsg.ClaudeDelegateBudgetDraftChanged({ value })
+                          })
+                        ),
+                        Button(h, {
+                          color: "secondary",
+                          variant: "outline",
+                          size: "sm",
+                          disabled: model.claudeDelegateActionBusy,
+                          attrs: { "data-testid": "bare-claude-delegate-save-config" },
+                          onClick: BareMsg.ClaudeDelegateClickedSaveConfig(),
+                          children: "Save"
+                        }),
+                        Button(h, {
+                          color: "primary",
+                          variant: "outline",
+                          size: "sm",
+                          disabled: model.claudeDelegateActionBusy,
+                          attrs: { "data-testid": "bare-claude-delegate-test-btn" },
+                          onClick: BareMsg.ClaudeDelegateClickedTest(),
+                          children: model.claudeDelegateActionBusy ? "Testing…" : "Test Connection"
+                        })
+                      ),
+                      h.div.class("flex items-center justify-between gap-2 pt-0.5").children(
+                        h.span
+                          .class("text-xs text-secondary")
+                          .children("Isolate delegated edits in a git worktree by default"),
+                        Switch(h, {
+                          checked: model.claudeDelegateWorktreeByDefault,
+                          disabled: model.claudeDelegateActionBusy,
+                          ariaLabel: "Isolate Claude delegate edits in git worktree by default",
+                          testId: "bare-claude-delegate-worktree-switch",
+                          onCheckedChange: (checked) =>
+                            BareMsg.ClaudeDelegateToggledWorktreeDefault({
+                              worktreeByDefault: checked
+                            })
+                        })
+                      ),
+                      metaParts.length > 0
+                        ? h.div
+                            .class("text-xs text-secondary")
+                            .attrs({ "data-testid": "bare-claude-delegate-meta" })
+                            .children(`CLI: ${metaParts.join(" · ")}`)
+                        : null,
+                      errLine
+                        ? h.div
+                            .class("text-xs text-danger")
+                            .attrs({ "data-testid": "bare-claude-delegate-error" })
                             .children(errLine)
                         : null
                     )

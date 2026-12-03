@@ -24,6 +24,10 @@ import {
 import {
   BareAuthRpcAck,
   BareBackgroundJobState,
+  BareClaudeDelegateAuthMode,
+  BareClaudeDelegatePermissionMode,
+  BareClaudeDelegatePrefsSnapshot,
+  BareClaudeDelegateStatus,
   BareConversationItem,
   BareConversationLoadResult,
   BareConversationSyncPayload,
@@ -214,6 +218,30 @@ export const BareMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenFireworksSettings: {},
+  ClaudeDelegateStatusReceived: {
+    status: BareClaudeDelegateStatus,
+    prefs: Schema.optional(Schema.NullOr(BareClaudeDelegatePrefsSnapshot))
+  },
+  ClaudeDelegateToggledEnabled: { enabled: Schema.Boolean },
+  ClaudeDelegateAuthModeSelected: { authMode: BareClaudeDelegateAuthMode },
+  ClaudeDelegatePermissionModeSelected: { permissionMode: BareClaudeDelegatePermissionMode },
+  ClaudeDelegateToggledWorktreeDefault: { worktreeByDefault: Schema.Boolean },
+  ClaudeDelegateBinaryPathDraftChanged: { value: Schema.String },
+  ClaudeDelegateModelDraftChanged: { value: Schema.String },
+  ClaudeDelegateBudgetDraftChanged: { value: Schema.String },
+  ClaudeDelegateApiKeyDraftChanged: { value: Schema.String },
+  ClaudeDelegateClickedSaveConfig: {},
+  ClaudeDelegateClickedSaveApiKey: {},
+  ClaudeDelegateClickedClearApiKey: {},
+  ClaudeDelegateClickedTest: {},
+  ClaudeDelegateActionSettled: {
+    ok: Schema.Boolean,
+    status: Schema.NullOr(BareClaudeDelegateStatus),
+    prefs: Schema.optional(Schema.NullOr(BareClaudeDelegatePrefsSnapshot)),
+    clearApiKeyDraft: Schema.optional(Schema.Boolean),
+    error: Schema.NullOr(Schema.String)
+  },
+  RequestedOpenClaudeDelegateSettings: {},
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 

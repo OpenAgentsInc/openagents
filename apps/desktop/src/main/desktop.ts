@@ -325,25 +325,16 @@ function ensureRuntime(): DesktopRuntime {
   const claudeDelegate = new ClaudeDelegateManager({
     appVersion: getDisplayAppVersion(),
     getConfig: () => {
-      const p = getCurrentPrefs() as unknown as Record<string, unknown>
+      const p = getCurrentPrefs()
       return {
         ...DEFAULT_CLAUDE_DELEGATE_CONFIG,
-        enabled: p["claudeDelegateEnabled"] === true,
-        binaryPath: typeof p["claudeDelegateBinaryPath"] === "string" ? p["claudeDelegateBinaryPath"] : "",
-        authMode: p["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli",
-        model: typeof p["claudeDelegateModel"] === "string" ? p["claudeDelegateModel"] : "",
-        permissionMode:
-          p["claudeDelegatePermissionMode"] === "acceptEdits" ||
-          p["claudeDelegatePermissionMode"] === "plan"
-            ? p["claudeDelegatePermissionMode"]
-            : "default",
-        maxBudgetUsd:
-          typeof p["claudeDelegateMaxBudgetUsd"] === "number" &&
-          Number.isFinite(p["claudeDelegateMaxBudgetUsd"]) &&
-          p["claudeDelegateMaxBudgetUsd"] > 0
-            ? p["claudeDelegateMaxBudgetUsd"]
-            : DEFAULT_CLAUDE_DELEGATE_CONFIG.maxBudgetUsd,
-        worktreeByDefault: p["claudeDelegateWorktreeByDefault"] === true
+        enabled: p.claudeDelegateEnabled,
+        binaryPath: p.claudeDelegateBinaryPath,
+        authMode: p.claudeDelegateAuthMode,
+        model: p.claudeDelegateModel,
+        permissionMode: p.claudeDelegatePermissionMode,
+        maxBudgetUsd: p.claudeDelegateMaxBudgetUsd,
+        worktreeByDefault: p.claudeDelegateWorktreeByDefault
       }
     },
     getApiKey: () =>

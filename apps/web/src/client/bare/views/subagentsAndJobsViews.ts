@@ -224,6 +224,12 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
                             .class("oa-subagent-card-name")
                             .attrs({ title: sub.description || sub.title })
                             .children(sub.description || sub.title),
+                          sub.runtime
+                            ? h.span
+                                .class("oa-subagent-card-wt")
+                                .attrs({ "data-testid": `bare-subagent-card-runtime-${sub.id}` })
+                                .children(sub.runtime)
+                            : null,
                           showWt
                             ? h.span
                                 .class("oa-subagent-card-wt")
@@ -403,16 +409,33 @@ export const renderSubagentTranscriptPane = (
             Icon(h, { name: "bot", size: 11 }),
             h.span(agentBadge)
           ),
+          sub.runtime
+            ? h.span
+                .class("oa-subagent-meta-chip")
+                .attrs({ "data-testid": "bare-subagent-runtime-chip" })
+                .children(h.span(sub.runtime))
+            : null,
           wt.length > 0
             ? h.span
                 .class("oa-subagent-meta-chip")
-                .attrs({ title: sub.directory })
+                .attrs({ title: sub.worktreePath || sub.directory })
                 .children(Icon(h, { name: "git-branch", size: 11 }), h.span(wt))
             : null,
           sub.toolCount > 0
             ? h.span.class("oa-subagent-meta-text").children(
                 `${sub.toolCount} ${sub.toolCount === 1 ? "tool" : "tools"}`
               )
+            : null,
+          sub.turns !== undefined && sub.turns > 0
+            ? h.span.class("oa-subagent-meta-text").children(
+                `${sub.turns} ${sub.turns === 1 ? "turn" : "turns"}`
+              )
+            : null,
+          sub.costUsd !== undefined && sub.costUsd > 0
+            ? h.span
+                .class("oa-subagent-meta-text")
+                .attrs({ "data-testid": "bare-subagent-cost" })
+                .children(`$${sub.costUsd.toFixed(4)}`)
             : null,
           elapsed.length > 0
             ? h.span.class("oa-subagent-meta-text").children(elapsed)

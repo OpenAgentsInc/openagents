@@ -34,6 +34,8 @@ import {
   type BareModel,
   type BareWorkerEvent,
   isBareInteractiveAuth,
+  parseClaudeDelegatePrefs,
+  parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
   parseFireworksEndpointStatus,
   parseSubqEndpointStatus
@@ -1110,6 +1112,19 @@ export const bareLocalModelSubscription = Subscription.make(
                 Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
               }
             }
+            if (ev["kind"] === "claude_delegate_status") {
+              const parsedDelegate = parseClaudeDelegateStatus(ev["claudeDelegateStatus"])
+              const parsedPrefs = parseClaudeDelegatePrefs(ev["prefs"])
+              if (parsedDelegate) {
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.ClaudeDelegateStatusReceived({
+                    status: parsedDelegate,
+                    prefs: parsedPrefs
+                  })
+                )
+              }
+            }
           })
           return () => {
             disposed = true
@@ -1145,6 +1160,17 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsedFw = parseFireworksEndpointStatus(ideRes?.["fireworksStatus"])
               if (parsedFw) {
                 Queue.offerUnsafe(queue, BareMsg.FireworksStatusReceived({ status: parsedFw }))
+              }
+              const parsedDelegate = parseClaudeDelegateStatus(ideRes?.["claudeDelegateStatus"])
+              const parsedDelegatePrefs = parseClaudeDelegatePrefs(ideRes?.["prefs"])
+              if (parsedDelegate) {
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.ClaudeDelegateStatusReceived({
+                    status: parsedDelegate,
+                    prefs: parsedDelegatePrefs
+                  })
+                )
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.

@@ -48,6 +48,10 @@ export const BareSubagentState = Schema.Struct({
   waitingPermission: Schema.Boolean,
   reply: Schema.String,
   errorText: Schema.String,
+  runtime: Schema.optional(Schema.String),
+  costUsd: Schema.optional(Schema.Number),
+  turns: Schema.optional(Schema.Number),
+  worktreePath: Schema.optional(Schema.String),
   activity: Schema.Array(ActivityItem)
 })
 export type BareSubagentState = typeof BareSubagentState.Type
@@ -67,7 +71,11 @@ export const BareSubagentSnapshot = Schema.Struct({
   currentAction: Schema.String,
   waitingPermission: Schema.Boolean,
   reply: Schema.String,
-  errorText: Schema.String
+  errorText: Schema.String,
+  runtime: Schema.optional(Schema.String),
+  costUsd: Schema.optional(Schema.Number),
+  turns: Schema.optional(Schema.Number),
+  worktreePath: Schema.optional(Schema.String)
 })
 export type BareSubagentSnapshot = typeof BareSubagentSnapshot.Type
 
@@ -176,7 +184,19 @@ export const parseBareSubagentSnapshot = (raw: unknown): BareSubagentSnapshot | 
     currentAction: asString(r["currentAction"]),
     waitingPermission: asBool(r["waitingPermission"]),
     reply: asString(r["reply"]),
-    errorText: asString(r["errorText"])
+    errorText: asString(r["errorText"]),
+    ...(typeof r["runtime"] === "string" && r["runtime"].trim().length > 0
+      ? { runtime: r["runtime"].trim() }
+      : {}),
+    ...(typeof r["costUsd"] === "number" && Number.isFinite(r["costUsd"])
+      ? { costUsd: r["costUsd"] }
+      : {}),
+    ...(typeof r["turns"] === "number" && Number.isFinite(r["turns"])
+      ? { turns: Math.max(0, Math.trunc(r["turns"])) }
+      : {}),
+    ...(typeof r["worktreePath"] === "string" && r["worktreePath"].trim().length > 0
+      ? { worktreePath: r["worktreePath"].trim() }
+      : {})
   }
 }
 
@@ -1085,6 +1105,86 @@ export const parseFireworksEndpointStatus = (raw: unknown): BareFireworksEndpoin
   }
 }
 
+export const BareClaudeDelegateAuthMode = Schema.Literals(["local_cli", "api_key"])
+export type BareClaudeDelegateAuthMode = typeof BareClaudeDelegateAuthMode.Type
+
+export const BareClaudeDelegatePermissionMode = Schema.Literals(["default", "acceptEdits", "plan"])
+export type BareClaudeDelegatePermissionMode = typeof BareClaudeDelegatePermissionMode.Type
+
+export const BareClaudeDelegateStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  configured: Schema.Boolean,
+  ready: Schema.Boolean,
+  binaryPath: Schema.NullOr(Schema.String),
+  detectedVersion: Schema.NullOr(Schema.String),
+  minMcpInitializeVersionMet: Schema.Boolean,
+  authMode: BareClaudeDelegateAuthMode,
+  hasApiKey: Schema.Boolean,
+  hasLocalCliAuth: Schema.Boolean,
+  activeRuns: Schema.Number,
+  error: Schema.NullOr(Schema.String),
+  checkedAtMs: Schema.Number
+})
+export type BareClaudeDelegateStatus = typeof BareClaudeDelegateStatus.Type
+
+export const BareClaudeDelegatePrefsSnapshot = Schema.Struct({
+  enabled: Schema.Boolean,
+  binaryPath: Schema.String,
+  authMode: BareClaudeDelegateAuthMode,
+  model: Schema.String,
+  permissionMode: BareClaudeDelegatePermissionMode,
+  maxBudgetUsd: Schema.Number,
+  worktreeByDefault: Schema.Boolean
+})
+export type BareClaudeDelegatePrefsSnapshot = typeof BareClaudeDelegatePrefsSnapshot.Type
+
+export const parseClaudeDelegateStatus = (raw: unknown): BareClaudeDelegateStatus | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r["enabled"] !== "boolean" && typeof r["ready"] !== "boolean") return null
+  const strOrNull = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+  const authMode: BareClaudeDelegateAuthMode =
+    r["authMode"] === "api_key" ? "api_key" : "local_cli"
+  return {
+    enabled: asBool(r["enabled"]),
+    configured: asBool(r["configured"]),
+    ready: asBool(r["ready"]),
+    binaryPath: strOrNull(r["binaryPath"]),
+    detectedVersion: strOrNull(r["detectedVersion"]),
+    minMcpInitializeVersionMet: asBool(r["minMcpInitializeVersionMet"]),
+    authMode,
+    hasApiKey: asBool(r["hasApiKey"]),
+    hasLocalCliAuth: asBool(r["hasLocalCliAuth"]),
+    activeRuns: Math.max(0, Math.trunc(asNumber(r["activeRuns"], 0))),
+    error: strOrNull(r["error"]),
+    checkedAtMs: asNumber(r["checkedAtMs"], 0)
+  }
+}
+
+export const parseClaudeDelegatePrefs = (raw: unknown): BareClaudeDelegatePrefsSnapshot | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r["claudeDelegateEnabled"] !== "boolean") return null
+  const authMode: BareClaudeDelegateAuthMode =
+    r["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli"
+  const permissionMode: BareClaudeDelegatePermissionMode =
+    r["claudeDelegatePermissionMode"] === "acceptEdits" ||
+    r["claudeDelegatePermissionMode"] === "plan"
+      ? r["claudeDelegatePermissionMode"]
+      : "default"
+  const rawBudget = asNumber(r["claudeDelegateMaxBudgetUsd"], 5)
+  return {
+    enabled: asBool(r["claudeDelegateEnabled"]),
+    binaryPath: asString(r["claudeDelegateBinaryPath"]).trim(),
+    authMode,
+    model: asString(r["claudeDelegateModel"]).trim(),
+    permissionMode,
+    maxBudgetUsd: Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 5,
+    worktreeByDefault: asBool(r["claudeDelegateWorktreeByDefault"])
+  }
+}
+
 export const BareLocalModelHardware = Schema.Struct({
   probed: Schema.Boolean,
   supported: Schema.Boolean,
@@ -1311,6 +1411,15 @@ export const BareModel = Schema.Struct({
   fireworksApiKeyDraft: Schema.String,
   fireworksActionBusy: Schema.Boolean,
   fireworksError: Schema.NullOr(Schema.String),
+  claudeDelegateStatus: Schema.NullOr(BareClaudeDelegateStatus),
+  claudeDelegateBinaryPathDraft: Schema.String,
+  claudeDelegateModelDraft: Schema.String,
+  claudeDelegateMaxBudgetDraft: Schema.String,
+  claudeDelegatePermissionMode: BareClaudeDelegatePermissionMode,
+  claudeDelegateWorktreeByDefault: Schema.Boolean,
+  claudeDelegateApiKeyDraft: Schema.String,
+  claudeDelegateActionBusy: Schema.Boolean,
+  claudeDelegateError: Schema.NullOr(Schema.String),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,

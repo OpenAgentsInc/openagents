@@ -39,6 +39,13 @@ export interface DesktopPrefs {
   readonly localModelDsparkEnabled: boolean
   readonly localOnlyMode: boolean
   readonly ergoEndpointUrl: string
+  readonly claudeDelegateEnabled: boolean
+  readonly claudeDelegateBinaryPath: string
+  readonly claudeDelegateAuthMode: "local_cli" | "api_key"
+  readonly claudeDelegateModel: string
+  readonly claudeDelegatePermissionMode: "default" | "acceptEdits" | "plan"
+  readonly claudeDelegateMaxBudgetUsd: number
+  readonly claudeDelegateWorktreeByDefault: boolean
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -56,7 +63,14 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelPrewarm: true,
   localModelDsparkEnabled: true,
   localOnlyMode: false,
-  ergoEndpointUrl: ""
+  ergoEndpointUrl: "",
+  claudeDelegateEnabled: false,
+  claudeDelegateBinaryPath: "",
+  claudeDelegateAuthMode: "local_cli",
+  claudeDelegateModel: "",
+  claudeDelegatePermissionMode: "default",
+  claudeDelegateMaxBudgetUsd: 5,
+  claudeDelegateWorktreeByDefault: false
 }
 
 export interface PersistedThemeSnapshot {
@@ -355,7 +369,36 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       ergoEndpointUrl:
         typeof raw["ergoEndpointUrl"] === "string"
           ? raw["ergoEndpointUrl"].trim()
-          : DEFAULT_DESKTOP_PREFS.ergoEndpointUrl
+          : DEFAULT_DESKTOP_PREFS.ergoEndpointUrl,
+      claudeDelegateEnabled:
+        typeof raw["claudeDelegateEnabled"] === "boolean"
+          ? raw["claudeDelegateEnabled"]
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateEnabled,
+      claudeDelegateBinaryPath:
+        typeof raw["claudeDelegateBinaryPath"] === "string"
+          ? raw["claudeDelegateBinaryPath"].trim()
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateBinaryPath,
+      claudeDelegateAuthMode:
+        raw["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli",
+      claudeDelegateModel:
+        typeof raw["claudeDelegateModel"] === "string"
+          ? raw["claudeDelegateModel"].trim()
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateModel,
+      claudeDelegatePermissionMode:
+        raw["claudeDelegatePermissionMode"] === "acceptEdits" ||
+        raw["claudeDelegatePermissionMode"] === "plan"
+          ? raw["claudeDelegatePermissionMode"]
+          : "default",
+      claudeDelegateMaxBudgetUsd: (() => {
+        const n = Number(raw["claudeDelegateMaxBudgetUsd"])
+        return Number.isFinite(n) && n > 0
+          ? Math.max(0.1, Math.min(500, Math.round(n * 100) / 100))
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateMaxBudgetUsd
+      })(),
+      claudeDelegateWorktreeByDefault:
+        typeof raw["claudeDelegateWorktreeByDefault"] === "boolean"
+          ? raw["claudeDelegateWorktreeByDefault"]
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateWorktreeByDefault
     }
   }
 
@@ -422,7 +465,39 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       ergoEndpointUrl:
         typeof patch.ergoEndpointUrl === "string"
           ? patch.ergoEndpointUrl.trim()
-          : prev.ergoEndpointUrl
+          : prev.ergoEndpointUrl,
+      claudeDelegateEnabled:
+        typeof patch.claudeDelegateEnabled === "boolean"
+          ? patch.claudeDelegateEnabled
+          : prev.claudeDelegateEnabled,
+      claudeDelegateBinaryPath:
+        typeof patch.claudeDelegateBinaryPath === "string"
+          ? patch.claudeDelegateBinaryPath.trim()
+          : prev.claudeDelegateBinaryPath,
+      claudeDelegateAuthMode:
+        patch.claudeDelegateAuthMode === "api_key" || patch.claudeDelegateAuthMode === "local_cli"
+          ? patch.claudeDelegateAuthMode
+          : prev.claudeDelegateAuthMode,
+      claudeDelegateModel:
+        typeof patch.claudeDelegateModel === "string"
+          ? patch.claudeDelegateModel.trim()
+          : prev.claudeDelegateModel,
+      claudeDelegatePermissionMode:
+        patch.claudeDelegatePermissionMode === "default" ||
+        patch.claudeDelegatePermissionMode === "acceptEdits" ||
+        patch.claudeDelegatePermissionMode === "plan"
+          ? patch.claudeDelegatePermissionMode
+          : prev.claudeDelegatePermissionMode,
+      claudeDelegateMaxBudgetUsd:
+        typeof patch.claudeDelegateMaxBudgetUsd === "number" &&
+        Number.isFinite(patch.claudeDelegateMaxBudgetUsd) &&
+        patch.claudeDelegateMaxBudgetUsd > 0
+          ? Math.max(0.1, Math.min(500, Math.round(patch.claudeDelegateMaxBudgetUsd * 100) / 100))
+          : prev.claudeDelegateMaxBudgetUsd,
+      claudeDelegateWorktreeByDefault:
+        typeof patch.claudeDelegateWorktreeByDefault === "boolean"
+          ? patch.claudeDelegateWorktreeByDefault
+          : prev.claudeDelegateWorktreeByDefault
     }
     setJson("desktop.prefs", next)
     return next
