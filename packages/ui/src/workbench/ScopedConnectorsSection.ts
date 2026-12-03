@@ -668,6 +668,7 @@ export const ScopedConnectorsSection = Html.component({
                 h.div.class("flex flex-wrap items-center gap-3").children(
                   props.scope !== "account"
                     ? SegmentedControl(h, {
+                        key: `mount-visibility-${props.scope}-${props.scopeId}`,
                         value: model.visibility,
                         size: "sm",
                         ariaLabel: "Mount visibility",
@@ -680,6 +681,7 @@ export const ScopedConnectorsSection = Html.component({
                       })
                     : null,
                   SegmentedControl(h, {
+                    key: `mount-access-mode-${props.scope}-${props.scopeId}`,
                     value: model.accessMode,
                     size: "sm",
                     ariaLabel: "Mount access mode",
@@ -694,6 +696,7 @@ export const ScopedConnectorsSection = Html.component({
                     onChange: (value) => ScopedConnectorsSectionMessage.PickedAccessMode({ value })
                   }),
                   SegmentedControl(h, {
+                    key: `mount-sync-mode-${props.scope}-${props.scopeId}`,
                     value: model.syncMode,
                     size: "sm",
                     ariaLabel: "Mount sync mode",
