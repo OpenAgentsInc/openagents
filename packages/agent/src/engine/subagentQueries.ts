@@ -98,6 +98,15 @@ export async function resolveParentSessionId(
 
 export async function getSubagentDetail(this: OpenAgentsEngineInternals, childSessionId: string): Promise<EngineSubagentDetail | null> {
   const cleanId = childSessionId.trim()
+  if (cleanId.length === 0) return null
+  const extAdapter = this.findExternalSubagentAdapter(cleanId)
+  if (extAdapter) {
+    try {
+      return await extAdapter.getDetail(cleanId)
+    } catch {
+      return null
+    }
+  }
   if (!cleanId.startsWith("ses_")) return null
   const oc = await this.start().catch(() => null)
   if (!oc) {
@@ -202,24 +211,73 @@ export async function hydrateSubagentsForConversation(
   conversationId?: string,
   knownChildIds?: ReadonlyArray<string>
 ): Promise<ReadonlyArray<EngineSubagentDetail>> {
+  const targetConvId = conversationId?.trim() || this.activeConversationId
+  const externalDetails: Array<EngineSubagentDetail> = []
+  const seenExternalIds = new Set<string>()
+  for (const adapter of this.externalSubagentAdapters) {
+    try {
+      const listedExt = await adapter.listForConversation(targetConvId)
+      for (const item of listedExt) {
+        if (item && typeof item.id === "string" && item.id.length > 0 && !seenExternalIds.has(item.id)) {
+          seenExternalIds.add(item.id)
+          externalDetails.push(item)
+        }
+      }
+    } catch {
+      // Ignore individual adapter failures during hydration so native & sibling adapters still render.
+    }
+  }
+  if (knownChildIds && knownChildIds.length > 0) {
+    for (const rawId of knownChildIds) {
+      const cid = rawId.trim()
+      if (cid.length === 0 || seenExternalIds.has(cid)) continue
+      const extAdapter = this.findExternalSubagentAdapter(cid)
+      if (!extAdapter) continue
+      try {
+        const detail = await extAdapter.getDetail(cid)
+        if (detail && !seenExternalIds.has(detail.id)) {
+          seenExternalIds.add(detail.id)
+          externalDetails.push(detail)
+        }
+      } catch {
+        // Best-effort lookup
+      }
+    }
+  }
+
   const oc = await this.start().catch(() => null)
-  if (!oc) return []
+  if (!oc) {
+    if (externalDetails.length > 0) {
+      externalDetails.sort((a, b) => a.startedAtMs - b.startedAtMs)
+      this.emit({
+        kind: "subagents_sync",
+        parentSessionId: this.activeSessionId ?? targetConvId,
+        subagents: externalDetails
+      })
+    }
+    return externalDetails
+  }
   const parentSid = await this.resolveParentSessionId(oc, conversationId, knownChildIds)
   if (!parentSid) {
+    const directDetails: Array<EngineSubagentDetail> = [...externalDetails]
     if (knownChildIds && knownChildIds.length > 0) {
-      const directDetails: Array<EngineSubagentDetail> = []
       for (const id of knownChildIds) {
+        if (seenExternalIds.has(id.trim())) continue
         const detail = await this.getSubagentDetail(id)
-        if (detail) directDetails.push(detail)
+        if (detail && !seenExternalIds.has(detail.id)) {
+          seenExternalIds.add(detail.id)
+          directDetails.push(detail)
+        }
       }
-      if (directDetails.length > 0) {
-        this.emit({
-          kind: "subagents_sync",
-          parentSessionId: directDetails[0]!.parentSessionId,
-          subagents: directDetails
-        })
-        return directDetails
-      }
+    }
+    directDetails.sort((a, b) => a.startedAtMs - b.startedAtMs)
+    if (directDetails.length > 0) {
+      this.emit({
+        kind: "subagents_sync",
+        parentSessionId: directDetails[0]!.parentSessionId || targetConvId,
+        subagents: directDetails
+      })
+      return directDetails
     }
     this.emit({ kind: "subagents_sync", parentSessionId: "", subagents: [] })
     return []
@@ -264,8 +322,9 @@ export async function hydrateSubagentsForConversation(
     }
   }
 
-  const details: Array<EngineSubagentDetail> = []
+  const details: Array<EngineSubagentDetail> = [...externalDetails]
   for (const cid of childIds) {
+    if (seenExternalIds.has(cid)) continue
     const detail = await this.getSubagentDetail(cid)
     if (detail) details.push(detail)
   }
@@ -358,6 +417,14 @@ export async function stopSubagent(
   childSessionId: string
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
   const cleanId = childSessionId.trim()
+  const extAdapter = this.findExternalSubagentAdapter(cleanId)
+  if (extAdapter) {
+    try {
+      return await extAdapter.stop(cleanId)
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
   if (!cleanId.startsWith("ses_")) {
     return { ok: false, error: "Invalid subagent session ID." }
   }
@@ -394,7 +461,18 @@ export async function sendSubagentMessage(
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
   const cleanId = childSessionId.trim()
   const cleanText = text.trim()
-  if (!cleanId.startsWith("ses_") || cleanText.length === 0) {
+  if (cleanId.length === 0 || cleanText.length === 0) {
+    return { ok: false, error: "Subagent session ID and message are required." }
+  }
+  const extAdapter = this.findExternalSubagentAdapter(cleanId)
+  if (extAdapter) {
+    try {
+      return await extAdapter.sendMessage(cleanId, cleanText)
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  if (!cleanId.startsWith("ses_")) {
     return { ok: false, error: "Subagent session ID and message are required." }
   }
   const oc = await this.start().catch(() => null)

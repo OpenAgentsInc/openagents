@@ -65,6 +65,8 @@ import {
   type EngineSubagentSnapshot,
   type EngineTurnStats,
   type EngineUsageSnapshot,
+  type ExternalSubagentAdapter,
+  type ExternalSubagentEvent,
   type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions
@@ -191,6 +193,8 @@ export class OpenAgentsEngine {
   private readonly trackedToolsBySession = new Map<string, Map<string, TrackedToolCall>>()
   /** @internal */ readonly subagents = new Map<string, TrackedSubagentState>()
   /** @internal */ readonly subagentTrackedTools = new Map<string, Map<string, TrackedToolCall>>()
+  /** @internal */ readonly externalSubagentAdapters: Array<ExternalSubagentAdapter> = []
+  /** @internal */ readonly pendingExternalContextNotesByConv = new Map<string, Array<string>>()
   /** @internal */ readonly backgroundJobs = new Map<string, TrackedBackgroundJobState>()
   /** @internal */ readonly shellInfoById = new Map<string, TrackedShellMeta>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
@@ -279,6 +283,74 @@ export class OpenAgentsEngine {
     this.requireAuth = options.requireAuth !== false
     this.authHeader = options.initialAuthHeader?.trim() || null
     this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
+    if (options.externalSubagentAdapters && options.externalSubagentAdapters.length > 0) {
+      for (const adapter of options.externalSubagentAdapters) {
+        this.registerExternalSubagentAdapter(adapter)
+      }
+    }
+  }
+
+  registerExternalSubagentAdapter(adapter: ExternalSubagentAdapter): () => void {
+    const cleanPrefix = adapter.idPrefix.trim()
+    if (cleanPrefix.length === 0) {
+      throw new Error("ExternalSubagentAdapter.idPrefix must be non-empty.")
+    }
+    const existingIdx = this.externalSubagentAdapters.findIndex((a) => a.idPrefix === cleanPrefix)
+    if (existingIdx >= 0) {
+      this.externalSubagentAdapters[existingIdx] = adapter
+    } else {
+      this.externalSubagentAdapters.push(adapter)
+    }
+    return () => {
+      const idx = this.externalSubagentAdapters.indexOf(adapter)
+      if (idx >= 0) this.externalSubagentAdapters.splice(idx, 1)
+    }
+  }
+
+  /** @internal */
+  findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null {
+    const clean = subagentId.trim()
+    if (clean.length === 0) return null
+    for (const adapter of this.externalSubagentAdapters) {
+      if (clean.startsWith(adapter.idPrefix)) return adapter
+    }
+    return null
+  }
+
+  emitExternalSubagentEvent(event: ExternalSubagentEvent): void {
+    this.emit(event)
+  }
+
+  nextExternalTicket(): number {
+    const ticket = this.nextTicket
+    this.nextTicket += 1
+    return ticket
+  }
+
+  getActiveConversationId(): string {
+    return this.activeConversationId
+  }
+
+  getActiveSessionId(): string | null {
+    return this.activeSessionId
+  }
+
+  /**
+   * Queues an append-only context handoff note (e.g. from a direct `/claude` delegation)
+   * to be prepended to the next user prompt in `conversationId` without mutating the
+   * frozen session-start system prompt (preserving Law 1 prefix-cache immutability).
+   */
+  queueConversationContextNote(conversationId: string, note: string): void {
+    const conv = conversationId.trim() || this.activeConversationId
+    const text = note.trim()
+    if (text.length === 0) return
+    const key = conv || "__default__"
+    const existing = this.pendingExternalContextNotesByConv.get(key)
+    if (existing) {
+      existing.push(text)
+    } else {
+      this.pendingExternalContextNotesByConv.set(key, [text])
+    }
   }
 
   getCwd(): string {
@@ -1013,10 +1085,18 @@ export class OpenAgentsEngine {
           }
         })
 
+      const noteKey = targetConvId || "__default__"
+      const queuedNotes = self.pendingExternalContextNotesByConv.get(noteKey)
+      let effectivePrompt = prompt
+      if (queuedNotes && queuedNotes.length > 0) {
+        self.pendingExternalContextNotesByConv.delete(noteKey)
+        effectivePrompt = `${queuedNotes.join("\n\n")}\n\n${prompt}`
+      }
+
       self.beginActiveTurn(sessionID)
       yield* oc.sessions.prompt({
         sessionID,
-        text: prompt,
+        text: effectivePrompt,
         delivery: opts?.delivery ?? "steer",
         ...(files.length > 0 ? { files } : {})
       })

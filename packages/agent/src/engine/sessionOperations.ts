@@ -28,16 +28,38 @@ export async function replyPermission(
   sessionId?: string,
   message?: string
 ): Promise<boolean> {
+  const cleanRequestId = requestId.trim()
+  if (!cleanRequestId) return false
+  for (const adapter of this.externalSubagentAdapters) {
+    if (!adapter.replyPermission) continue
+    try {
+      const handled = await adapter.replyPermission(cleanRequestId, decision, sessionId, message)
+      if (handled) {
+        this.emit({
+          kind: "permission_replied",
+          id: cleanRequestId,
+          sessionId: sessionId?.trim() || (this.activeSessionId ?? ""),
+          reply: decision,
+          ...(this.activeConversationId.length > 0
+            ? { conversationId: this.activeConversationId }
+            : {})
+        })
+        return true
+      }
+    } catch {
+      // Continue checking other adapters / native OpenCode permission bridge.
+    }
+  }
   if (!this.opencode) return false
   const targetSession = sessionId?.trim()
     ? Session.ID.make(sessionId.trim())
     : this.activeSessionId
-  if (!targetSession || !requestId.trim()) return false
+  if (!targetSession) return false
   try {
     await Effect.runPromise(
       this.opencode.permission.reply({
         sessionID: targetSession,
-        requestID: Permission.ID.make(requestId.trim()),
+        requestID: Permission.ID.make(cleanRequestId),
         decision,
         ...(message ? { message } : {})
       })

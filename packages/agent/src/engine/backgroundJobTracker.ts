@@ -579,6 +579,17 @@ export function closeEffect(this: OpenAgentsEngineInternals): Effect.Effect<void
     self.closed = true
     self.finishActiveTurn()
     self.lspWorkspaceManager.dispose()
+    const adapters = [...self.externalSubagentAdapters]
+    if (adapters.length > 0) {
+      yield* Effect.promise(async () => {
+        await Promise.race([
+          Promise.allSettled(
+            adapters.map((adapter) => Promise.resolve(adapter.close?.()))
+          ),
+          new Promise<void>((resolve) => setTimeout(resolve, 5000))
+        ])
+      }).pipe(Effect.ignore)
+    }
     self.opencode = null
     self.bootPromise = null
     const scope = self.hostScope

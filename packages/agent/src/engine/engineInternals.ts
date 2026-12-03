@@ -23,6 +23,8 @@ import type {
   EngineSubagentSnapshot,
   EngineTurnStats,
   EngineUsageSnapshot,
+  ExternalSubagentAdapter,
+  ExternalSubagentEvent,
   InferencePrewarmResult,
   OpenAgentsEngineEvent,
   OpenAgentsEngineOptions
@@ -94,6 +96,8 @@ export interface OpenAgentsEngineInternals {
   readonly trackedToolsBySession: Map<string, Map<string, TrackedToolCall>>
   readonly subagents: Map<string, TrackedSubagentState>
   readonly subagentTrackedTools: Map<string, Map<string, TrackedToolCall>>
+  readonly externalSubagentAdapters: Array<ExternalSubagentAdapter>
+  readonly pendingExternalContextNotesByConv: Map<string, Array<string>>
   readonly backgroundJobs: Map<string, TrackedBackgroundJobState>
   readonly shellInfoById: Map<string, TrackedShellMeta>
   readonly recentTools: Array<{
@@ -137,6 +141,8 @@ export interface OpenAgentsEngineInternals {
   hydrateSubagentsForConversation(conversationId?: string, knownChildIds?: ReadonlyArray<string>): Promise<ReadonlyArray<EngineSubagentDetail>>
   hydrateJobsForConversation(conversationId?: string): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>>
   emit(event: OpenAgentsEngineEvent): void
+  emitExternalSubagentEvent(event: ExternalSubagentEvent): void
+  findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null
   resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext
   waitForProviderReady(oc: OpenCode.Interface): Effect.Effect<void>
   resolveConversationForSession(sessionID: string): string

@@ -530,6 +530,8 @@ export {
   type EngineSubagentStatus,
   type EngineTurnStats,
   type EngineUsageSnapshot,
+  type ExternalSubagentAdapter,
+  type ExternalSubagentEvent,
   type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions

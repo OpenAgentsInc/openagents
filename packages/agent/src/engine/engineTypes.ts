@@ -133,6 +133,14 @@ export interface EngineSubagentSnapshot {
   readonly waitingPermission: boolean
   readonly reply: string
   readonly errorText: string
+  /** Optional external runtime identifier (e.g. `"claude-sdk"`). */
+  readonly runtime?: string | undefined
+  /** Optional total USD cost reported by an external runtime. */
+  readonly costUsd?: number | undefined
+  /** Optional turn count reported by an external runtime. */
+  readonly turns?: number | undefined
+  /** Optional isolated git worktree directory used for the run. */
+  readonly worktreePath?: string | undefined
 }
 
 export interface EngineSubagentDetail extends EngineSubagentSnapshot {
@@ -271,6 +279,10 @@ export type OpenAgentsEngineEvent =
       readonly resources: ReadonlyArray<string>
       readonly message: string
       readonly conversationId?: string | undefined
+      /** When true, the UI should default focus to Decline and avoid one-key approve shortcuts. */
+      readonly defaultToNo?: boolean | undefined
+      /** When true, the UI must not offer a persistent "always allow" choice. */
+      readonly suppressAlwaysAllowRule?: boolean | undefined
     }
   | {
       readonly kind: "permission_replied"
@@ -296,6 +308,45 @@ export type OpenAgentsEngineEvent =
       readonly summary: string
       readonly conversationId?: string | undefined
     }
+
+export type ExternalSubagentEvent = Extract<
+  OpenAgentsEngineEvent,
+  | { readonly kind: "subagent_spawned" }
+  | { readonly kind: "subagent_update" }
+  | { readonly kind: "subagent_activity" }
+  | { readonly kind: "permission_asked" }
+  | { readonly kind: "permission_replied" }
+>
+
+/**
+ * Vendor-neutral host adapter allowing external agent runtimes (e.g. Claude Agent SDK)
+ * to participate in `OpenAgentsEngine`'s subagent hydration, inspection, live streaming,
+ * cancellation, follow-up messaging, and interactive permission approvals (#14282).
+ */
+export interface ExternalSubagentAdapter {
+  /** Unique subagent ID prefix owned by this adapter (e.g. `"ext_claude_"`). */
+  readonly idPrefix: string
+  readonly listForConversation: (
+    conversationId: string
+  ) => Promise<ReadonlyArray<EngineSubagentDetail>> | ReadonlyArray<EngineSubagentDetail>
+  readonly getDetail: (
+    subagentId: string
+  ) => Promise<EngineSubagentDetail | null> | EngineSubagentDetail | null
+  readonly stop: (
+    subagentId: string
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>
+  readonly sendMessage: (
+    subagentId: string,
+    text: string
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>
+  readonly replyPermission?: (
+    requestId: string,
+    decision: "once" | "always" | "reject",
+    sessionId?: string,
+    message?: string
+  ) => Promise<boolean> | boolean
+  readonly close?: () => Promise<void> | void
+}
 
 export interface OpenAgentsEngineOptions {
   /** Initial workspace working directory. */
@@ -332,6 +383,8 @@ export interface OpenAgentsEngineOptions {
   }) => void) | undefined
   /** Optional extra OpenCode Effect plugins (e.g. MCP, custom tools, providers). */
   readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
+  /** Optional external subagent adapters routed by `idPrefix` (#14282). */
+  readonly externalSubagentAdapters?: ReadonlyArray<ExternalSubagentAdapter> | undefined
   /** Optional local Psionic inference provider plugin configuration (opt-in). */
   readonly psionic?: PsionicProviderPluginOptions | undefined
   /** Optional SubQ Savant BYOK provider plugin configuration (opt-in). */
