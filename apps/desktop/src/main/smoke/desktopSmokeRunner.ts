@@ -202,7 +202,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               const input = await waitFor(() => document.querySelector('[data-testid="bare-input"]'), 4000);
               if (input) {
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-                if (setter) setter.call(input, "Reply with exactly: DESKTOP-SUBQ-VERIFIED");
+                if (input instanceof window.HTMLTextAreaElement && setter) setter.call(input, "Reply with exactly: DESKTOP-SUBQ-VERIFIED");
                 else input.value = "Reply with exactly: DESKTOP-SUBQ-VERIFIED";
                 input.dispatchEvent(new Event("input", { bubbles: true }));
                 const submitBtn = await waitFor(() => {
@@ -270,7 +270,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               let footerText = null;
               if (textarea) {
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-                if (setter) setter.call(textarea, "Reply with exactly: FIREWORKS_DESKTOP_OK");
+                if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, "Reply with exactly: FIREWORKS_DESKTOP_OK");
                 else textarea.value = "Reply with exactly: FIREWORKS_DESKTOP_OK";
                 textarea.dispatchEvent(new Event("input", { bubbles: true }));
                 await new Promise((r) => setTimeout(r, 150));
@@ -343,7 +343,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
                 if (!textarea) return { reply: null, metrics: null, err: "missing bare-input" };
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-                if (setter) setter.call(textarea, promptStr);
+                if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, promptStr);
                 else textarea.value = promptStr;
                 textarea.dispatchEvent(new Event("input", { bubbles: true }));
                 await new Promise((r) => setTimeout(r, 150));
