@@ -1,8 +1,15 @@
 import { Session } from "@opencode/schema"
-import { Effect } from "effect"
 import { CALL_DYNAMIC_TOOL_NAME } from "../dynamicTools.ts"
 import { removeTerminalMirror } from "../sessionArtifacts.ts"
 import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
+import {
+  emitBackgroundJobUpdate,
+  findBackgroundJobByShellId,
+  recordShellInfo,
+  refreshShellJobMetadataAndTail,
+  upsertBackgroundJob,
+  upsertBackgroundJobFromInfo
+} from "./backgroundJobTracker.ts"
 import {
   extractBackgroundOutputPathFromText,
   extractEpochMs,
@@ -12,14 +19,25 @@ import {
   mapJobStatusToSubagentStatus,
   mapShellStatusToBackgroundJobStatus
 } from "./engineHelpers.ts"
-import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
+import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import { parseModelRef, resolveProviderDisplayLabel } from "./openCodeLayer.ts"
 import {
   extractToolContentText,
   formatToolCommandLabel
 } from "./sessionContextParsers.ts"
+import { persistSessionTranscriptMirrorEffect } from "./sessionOperations.ts"
+import { syncBackgroundParentWakeups } from "./subagentQueries.ts"
+import {
+  belongsToActiveSession,
+  emitSubagentUpdateIfActive,
+  handleSubagentEvent,
+  upsertSubagent
+} from "./subagentTracker.ts"
 
-export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { readonly type: string; readonly data: unknown }): void {
+export function handleOpenCodeEvent(
+  ctx: OpenAgentsEngineContext,
+  event: { readonly type: string; readonly data: unknown }
+): void {
   const data =
     typeof event.data === "object" && event.data !== null
       ? (event.data as Record<string, unknown>)
@@ -42,7 +60,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             : ""
       const knownParent =
         parentSessionId.length > 0 &&
-        (this.managedSessions.has(parentSessionId) || this.belongsToActiveSession(parentSessionId))
+        (ctx.managedSessions.has(parentSessionId) || belongsToActiveSession(ctx, parentSessionId))
       if (childSessionId.length > 0 && knownParent) {
         const timeRec =
           typeof info["time"] === "object" && info["time"] !== null
@@ -58,7 +76,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
               ? info["title"].trim()
               : ""
         const agent = typeof info["agent"] === "string" ? info["agent"].trim() : ""
-        const sub = this.upsertSubagent(childSessionId, {
+        const sub = upsertSubagent(ctx, childSessionId, {
           parentSessionId,
           ...(agent.length > 0 ? { agent } : {}),
           ...(description.length > 0 ? { title: description, description } : {}),
@@ -67,16 +85,16 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           endedAtMs,
           ...(status !== "running" ? { currentAction: "", waitingPermission: false } : {})
         })
-        this.emitSubagentUpdateIfActive(sub)
+        emitSubagentUpdateIfActive(ctx, sub)
       }
     } else if (info) {
       const jobKind = mapBackgroundJobKind(info["kind"])
       if (jobKind !== null) {
-        const job = this.upsertBackgroundJobFromInfo(info, jobKind)
+        const job = upsertBackgroundJobFromInfo(ctx, info, jobKind)
         if (job !== null) {
-          this.emitBackgroundJobUpdate(job)
+          emitBackgroundJobUpdate(ctx, job)
           if (job.kind === "shell" && job.shellId.length > 0) {
-            void this.refreshShellJobMetadataAndTail(job.id).catch(() => undefined)
+            void refreshShellJobMetadataAndTail(ctx, job.id).catch(() => undefined)
           }
         }
       }
@@ -91,7 +109,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         ? (data["info"] as Record<string, unknown>)
         : null
     if (info) {
-      this.recordShellInfo(info)
+      recordShellInfo(ctx, info)
     }
     return
   }
@@ -101,21 +119,21 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const exitCode = typeof data["exit"] === "number" && Number.isFinite(data["exit"]) ? data["exit"] : null
       const rawStatus = typeof data["status"] === "string" ? data["status"] : "exited"
       const now = Date.now()
-      const meta = this.shellInfoById.get(shellId)
+      const meta = ctx.shellInfoById.get(shellId)
       if (meta) {
         meta.status = rawStatus
         meta.exitCode = exitCode
         meta.endedAtMs = now
       }
-      const matched = this.findBackgroundJobByShellId(shellId)
+      const matched = findBackgroundJobByShellId(ctx, shellId)
       if (matched) {
         matched.exitCode = exitCode
         if (matched.status === "running") {
           matched.status = mapShellStatusToBackgroundJobStatus(rawStatus, exitCode)
         }
         if (matched.endedAtMs === null) matched.endedAtMs = now
-        this.emitBackgroundJobUpdate(matched)
-        void this.refreshShellJobMetadataAndTail(matched.id).catch(() => undefined)
+        emitBackgroundJobUpdate(ctx, matched)
+        void refreshShellJobMetadataAndTail(ctx, matched.id).catch(() => undefined)
       }
     }
     return
@@ -123,12 +141,12 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
   if (event.type === "shell.deleted") {
     const shellId = typeof data["id"] === "string" ? data["id"].trim() : ""
     if (shellId.length > 0) {
-      const matched = this.findBackgroundJobByShellId(shellId)
-      const sid = matched?.sessionId || (this.activeSessionId ?? "")
+      const matched = findBackgroundJobByShellId(ctx, shellId)
+      const sid = matched?.sessionId || (ctx.activeSessionId ?? "")
       if (sid.length > 0) {
-        removeTerminalMirror(sid, shellId, this.options.sessionsDir)
+        removeTerminalMirror(sid, shellId, ctx.options.sessionsDir)
       }
-      this.shellInfoById.delete(shellId)
+      ctx.shellInfoById.delete(shellId)
     }
     return
   }
@@ -147,9 +165,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             (f): f is Record<string, unknown> => typeof f === "object" && f !== null
           )
         : []
-      if (formId.length > 0 && (this.managedSessions.has(formSid) || formSid === this.activeSessionId)) {
-        const convIdForForm = this.resolveConversationForSession(formSid)
-        this.emit({
+      if (formId.length > 0 && (ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId)) {
+        const convIdForForm = ctx.resolveConversationForSession(formSid)
+        ctx.emit({
           kind: "question_asked",
           id: formId,
           sessionId: formSid,
@@ -169,14 +187,14 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
     const parentID = typeof data["parentID"] === "string" ? data["parentID"] : ""
     const knownParent =
       parentID.length > 0 &&
-      (this.managedSessions.has(parentID) || this.belongsToActiveSession(parentID))
+      (ctx.managedSessions.has(parentID) || belongsToActiveSession(ctx, parentID))
     if (sessionID.length > 0 && knownParent) {
       const title = typeof data["title"] === "string" ? data["title"].trim() : ""
       const agent = typeof data["agent"] === "string" ? data["agent"].trim() : ""
       const directory = extractLocationDirectory(data)
       // Match any pending parent `subagent` tool call so the child immediately gets its full prompt.
       let matchedPrompt = ""
-      const parentTools = this.getTrackedTools(parentID)
+      const parentTools = ctx.getTrackedTools(parentID)
       for (const tracked of parentTools.values()) {
         if (
           tracked.name === "subagent" &&
@@ -189,7 +207,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           break
         }
       }
-      const sub = this.upsertSubagent(sessionID, {
+      const sub = upsertSubagent(ctx, sessionID, {
         parentSessionId: parentID,
         ...(agent.length > 0 ? { agent } : {}),
         ...(title.length > 0 ? { title, description: title } : {}),
@@ -198,42 +216,42 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         status: "running",
         startedAtMs: Date.now()
       })
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
     }
     return
   }
 
   // 3. Route child subagent events to the child tracker before parent-session filtering.
   if (sessionID.length > 0) {
-    const childSub = this.subagents.get(sessionID)
+    const childSub = ctx.subagents.get(sessionID)
     if (childSub) {
-      this.handleSubagentEvent(childSub, event.type, data)
+      handleSubagentEvent(ctx, childSub, event.type, data)
       return
     }
   }
 
   // 4. Filter unrelated sessions, but still capture terminal wakeups for known background parent sessions.
-  if (sessionID.length > 0 && !this.managedSessions.has(sessionID) && sessionID !== this.activeSessionId) {
+  if (sessionID.length > 0 && !ctx.managedSessions.has(sessionID) && sessionID !== ctx.activeSessionId) {
     if (
       event.type === "session.execution.succeeded" ||
       event.type === "session.execution.failed" ||
       event.type === "session.execution.interrupted"
     ) {
-      const bgConvId = this.sessionToConv.get(sessionID) ?? ""
-      void this.syncBackgroundParentWakeups(sessionID, bgConvId, true).catch(() => undefined)
+      const bgConvId = ctx.sessionToConv.get(sessionID) ?? ""
+      void syncBackgroundParentWakeups(ctx, sessionID, bgConvId, true).catch(() => undefined)
     }
     return
   }
 
-  const convId = this.resolveConversationForSession(sessionID)
+  const convId = ctx.resolveConversationForSession(sessionID)
   const convField = convId.length > 0 ? { conversationId: convId } : {}
-  const trackedTools = this.getTrackedTools(sessionID)
+  const trackedTools = ctx.getTrackedTools(sessionID)
 
   const ensureActiveTurnStarted = () => {
-    const targetSid = sessionID || (this.activeSessionId ?? "")
-    if (targetSid.length > 0 && !this.activeSessions.has(targetSid)) {
-      this.beginActiveTurn(targetSid, true)
-      this.emit({
+    const targetSid = sessionID || (ctx.activeSessionId ?? "")
+    if (targetSid.length > 0 && !ctx.activeSessions.has(targetSid)) {
+      ctx.beginActiveTurn(targetSid, true)
+      ctx.emit({
         kind: "turn_started",
         sessionId: targetSid,
         autonomous: true,
@@ -252,8 +270,8 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const delta = typeof data["delta"] === "string" ? data["delta"] : ""
       if (delta.length > 0 && !isOpaqueSubqReasoningToken(delta)) {
         ensureActiveTurnStarted()
-        this.recordTurnDeltaTiming(sessionID)
-        this.emit({ kind: "thought", text: delta, ...convField })
+        ctx.recordTurnDeltaTiming(sessionID)
+        ctx.emit({ kind: "thought", text: delta, ...convField })
       }
       break
     }
@@ -263,10 +281,10 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       if (delta.length > 0) {
         ensureActiveTurnStarted()
         if (delta.trim().length > 0) {
-          this.acknowledgedSessions.delete(sessionID)
+          ctx.acknowledgedSessions.delete(sessionID)
         }
-        this.recordTurnDeltaTiming(sessionID)
-        this.emit({ kind: "reply", text: delta, ...convField })
+        ctx.recordTurnDeltaTiming(sessionID)
+        ctx.emit({ kind: "reply", text: delta, ...convField })
       }
       break
     }
@@ -278,7 +296,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         trackedTools.set(id, {
           id,
           name,
-          ticket: this.nextTicket++,
+          ticket: ctx.nextTicket++,
           startedAtMs: Date.now(),
           command: name,
           filePath: ""
@@ -296,7 +314,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       let tracked = trackedTools.get(id) ?? {
         id,
         name: "tool",
-        ticket: this.nextTicket++,
+        ticket: ctx.nextTicket++,
         startedAtMs: Date.now(),
         command: "tool",
         filePath: ""
@@ -339,13 +357,13 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             : "Subagent"
         const prompt = typeof input["prompt"] === "string" ? input["prompt"] : ""
         const existingChildId = typeof input["sessionID"] === "string" ? input["sessionID"].trim() : ""
-        const parentSid = sessionID || (this.activeSessionId ?? "")
+        const parentSid = sessionID || (ctx.activeSessionId ?? "")
         tracked.subagentInput = { agent, description, prompt, sessionId: existingChildId }
         if (existingChildId.length > 0) tracked.subagentChildId = existingChildId
         if (id.length > 0) trackedTools.set(id, tracked)
         const subId = existingChildId || `pending:${id || tracked.ticket}`
         if (existingChildId.length > 0) {
-          const existingSub = this.upsertSubagent(existingChildId, {
+          const existingSub = upsertSubagent(ctx, existingChildId, {
             parentSessionId: parentSid,
             agent,
             description,
@@ -353,9 +371,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             ...(prompt.length > 0 ? { prompt } : {}),
             status: "running"
           })
-          this.emitSubagentUpdateIfActive(existingSub)
+          emitSubagentUpdateIfActive(ctx, existingSub)
         }
-        this.emit({
+        ctx.emit({
           kind: "subagent_spawned",
           ticket: tracked.ticket,
           id: subId,
@@ -363,7 +381,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           agent,
           description,
           prompt,
-          directory: this.sessionCwd.get(parentSid) ?? this.cwd,
+          directory: ctx.sessionCwd.get(parentSid) ?? ctx.cwd,
           status: "running",
           ...convField
         })
@@ -372,9 +390,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       if (id.length > 0) trackedTools.set(id, tracked)
       if (
         tracked.name !== "read" &&
-        !(tracked.name === "ack_notification" && this.autonomousSessions.has(sessionID))
+        !(tracked.name === "ack_notification" && ctx.autonomousSessions.has(sessionID))
       ) {
-        this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
+        ctx.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
       }
       break
     }
@@ -391,9 +409,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
               : data
         const childId = typeof prog["sessionID"] === "string" ? prog["sessionID"].trim() : ""
         if (childId.length > 0) {
-          const parentSid = sessionID || (this.activeSessionId ?? "")
+          const parentSid = sessionID || (ctx.activeSessionId ?? "")
           tracked.subagentChildId = childId
-          const sub = this.upsertSubagent(childId, {
+          const sub = upsertSubagent(ctx, childId, {
             parentSessionId: parentSid,
             agent: tracked.subagentInput?.agent || "general",
             description: tracked.subagentInput?.description || "Subagent",
@@ -401,7 +419,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             prompt: tracked.subagentInput?.prompt || "",
             status: "running"
           })
-          this.emit({
+          ctx.emit({
             kind: "subagent_spawned",
             ticket: tracked.ticket,
             id: childId,
@@ -413,7 +431,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             status: sub.status,
             ...convField
           })
-          this.emitSubagentUpdateIfActive(sub)
+          emitSubagentUpdateIfActive(ctx, sub)
         }
       }
       break
@@ -426,19 +444,19 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const name = tracked?.name ?? "tool"
       const output = extractToolContentText(data["content"])
       const now = Date.now()
-      this.recentTools.unshift({
+      ctx.recentTools.unshift({
         name,
         command: tracked?.command || tracked?.filePath || name,
         ok: true,
         atMs: now
       })
-      if (this.recentTools.length > 24) this.recentTools.length = 24
+      if (ctx.recentTools.length > 24) ctx.recentTools.length = 24
       if (name === "ack_notification" && output.trim() === "Acknowledged.") {
-        this.acknowledgedSessions.add(sessionID)
+        ctx.acknowledgedSessions.add(sessionID)
         break
       }
       if (name === "read") {
-        this.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
+        ctx.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
       } else if (name === "subagent") {
         const meta =
           typeof data["metadata"] === "object" && data["metadata"] !== null
@@ -451,9 +469,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         const agent = tracked?.subagentInput?.agent || "general"
         const description = tracked?.subagentInput?.description || "Subagent"
         const prompt = tracked?.subagentInput?.prompt || ""
-        const parentSid = sessionID || (this.activeSessionId ?? "")
+        const parentSid = sessionID || (ctx.activeSessionId ?? "")
         if (childId.length > 0) {
-          const sub = this.upsertSubagent(childId, {
+          const sub = upsertSubagent(ctx, childId, {
             parentSessionId: parentSid,
             agent,
             description,
@@ -461,9 +479,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             prompt,
             status: "running"
           })
-          this.emit({
+          ctx.emit({
             kind: "subagent_spawned",
-            ticket: tracked?.ticket ?? this.nextTicket++,
+            ticket: tracked?.ticket ?? ctx.nextTicket++,
             id: childId,
             parentSessionId: sub.parentSessionId,
             agent: sub.agent,
@@ -474,9 +492,9 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             output,
             ...convField
           })
-          this.emitSubagentUpdateIfActive(sub)
+          emitSubagentUpdateIfActive(ctx, sub)
         } else {
-          this.emit({
+          ctx.emit({
             kind: "command",
             command: tracked?.command || name,
             exit: 0,
@@ -501,24 +519,24 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           const shellId = meta["shellID"].trim()
           const pid = typeof meta["pid"] === "number" && Number.isFinite(meta["pid"]) ? meta["pid"] : null
           const outputPath = extractBackgroundOutputPathFromText(output)
-          const bgJob = this.upsertBackgroundJob(shellId, {
-            sessionId: sessionID || (this.activeSessionId ?? ""),
-            conversationId: convId || this.activeConversationId,
+          const bgJob = upsertBackgroundJob(ctx, shellId, {
+            sessionId: sessionID || (ctx.activeSessionId ?? ""),
+            conversationId: convId || ctx.activeConversationId,
             kind: "shell",
             status: "running",
             title: tracked?.command || "Background shell",
             command: tracked?.command || "",
             shellId,
-            cwd: this.sessionCwd.get(sessionID) ?? this.cwd,
+            cwd: ctx.sessionCwd.get(sessionID) ?? ctx.cwd,
             ...(outputPath.length > 0 ? { outputPath } : {}),
             ...(pid !== null ? { pid } : {}),
             startedAtMs: tracked?.startedAtMs ?? now,
             endedAtMs: null
           })
-          this.emitBackgroundJobUpdate(bgJob)
-          void this.refreshShellJobMetadataAndTail(bgJob.id).catch(() => undefined)
+          emitBackgroundJobUpdate(ctx, bgJob)
+          void refreshShellJobMetadataAndTail(ctx, bgJob.id).catch(() => undefined)
         }
-        this.emit({
+        ctx.emit({
           kind: "command",
           command: tracked?.command || name,
           exit: exitCode,
@@ -534,7 +552,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
             : null
         const exitCode = typeof meta?.["exit"] === "number" ? meta["exit"] : 0
         const timedOut = meta?.["timeout"] === true
-        this.evaluateEngineFireLoopToolOutcome(
+        ctx.evaluateEngineFireLoopToolOutcome(
           sessionID,
           name,
           tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
@@ -560,41 +578,41 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const isGenericInterrupt =
         errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
       const fireLoopErr =
-        this.fireLoopHaltedSessions.has(sessionID) && isGenericInterrupt
-          ? this.fireLoopHaltSummaryBySession.get(sessionID) ||
-            this.fireLoopHaltReasonBySession.get(sessionID) ||
+        ctx.fireLoopHaltedSessions.has(sessionID) && isGenericInterrupt
+          ? ctx.fireLoopHaltSummaryBySession.get(sessionID) ||
+            ctx.fireLoopHaltReasonBySession.get(sessionID) ||
             ""
           : ""
       const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
       const contentOut = extractToolContentText(data["content"])
       const now = Date.now()
-      this.recentTools.unshift({
+      ctx.recentTools.unshift({
         name,
         command: tracked?.command || tracked?.filePath || name,
         ok: false,
         atMs: now
       })
-      if (this.recentTools.length > 24) this.recentTools.length = 24
+      if (ctx.recentTools.length > 24) ctx.recentTools.length = 24
       if (name === "read") {
-        this.emit({ kind: "view", path: tracked?.filePath || "file", found: false, ...convField })
+        ctx.emit({ kind: "view", path: tracked?.filePath || "file", found: false, ...convField })
       } else if (name === "subagent") {
-        const parentSid = sessionID || (this.activeSessionId ?? "")
+        const parentSid = sessionID || (ctx.activeSessionId ?? "")
         const childId = tracked?.subagentChildId || `pending:${id || tracked?.ticket || 0}`
-        this.emit({
+        ctx.emit({
           kind: "subagent_spawned",
-          ticket: tracked?.ticket ?? this.nextTicket++,
+          ticket: tracked?.ticket ?? ctx.nextTicket++,
           id: childId,
           parentSessionId: parentSid,
           agent: tracked?.subagentInput?.agent || "general",
           description: tracked?.subagentInput?.description || "Subagent",
           prompt: tracked?.subagentInput?.prompt || "",
-          directory: this.sessionCwd.get(parentSid) ?? this.cwd,
+          directory: ctx.sessionCwd.get(parentSid) ?? ctx.cwd,
           status: "failed",
           output: contentOut || errMsg,
           ...convField
         })
       } else {
-        this.emit({
+        ctx.emit({
           kind: "command",
           command: tracked?.command || name,
           exit: 1,
@@ -603,7 +621,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           ...convField
         })
       }
-      this.evaluateEngineFireLoopToolOutcome(
+      ctx.evaluateEngineFireLoopToolOutcome(
         sessionID,
         name,
         tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
@@ -623,10 +641,10 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         : []
       const message = typeof data["message"] === "string" ? data["message"] : ""
       if (id.length > 0) {
-        this.emit({
+        ctx.emit({
           kind: "permission_asked",
           id,
-          sessionId: sessionID || (this.activeSessionId ?? ""),
+          sessionId: sessionID || (ctx.activeSessionId ?? ""),
           action,
           resources,
           message,
@@ -641,10 +659,10 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const rawReply = data["reply"]
       const reply = rawReply === "always" || rawReply === "reject" ? rawReply : "once"
       if (requestID.length > 0) {
-        this.emit({
+        ctx.emit({
           kind: "permission_replied",
           id: requestID,
-          sessionId: sessionID || (this.activeSessionId ?? ""),
+          sessionId: sessionID || (ctx.activeSessionId ?? ""),
           reply,
           ...convField
         })
@@ -669,30 +687,30 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       const cacheRead = num(cache?.["read"])
       const cacheWrite = num(cache?.["write"])
       const cost = num(data["cost"])
-      const usageModel = (sessionID ? this.sessionModel.get(sessionID) : undefined) ?? this.selectedModel
-      const nextSessionId = sessionID || (this.activeSessionId ?? "")
+      const usageModel = (sessionID ? ctx.sessionModel.get(sessionID) : undefined) ?? ctx.selectedModel
+      const nextSessionId = sessionID || (ctx.activeSessionId ?? "")
       const sameSession =
-        this.usage.sessionId === "" ||
+        ctx.usage.sessionId === "" ||
         nextSessionId === "" ||
-        this.usage.sessionId === nextSessionId
-      const baseInput = sameSession ? this.usage.inputTokens : 0
-      const baseOutput = sameSession ? this.usage.outputTokens : 0
-      const baseReasoning = sameSession ? this.usage.reasoningTokens : 0
-      const baseCacheRead = sameSession ? this.usage.cacheReadTokens : 0
-      const baseCacheWrite = sameSession ? this.usage.cacheWriteTokens : 0
-      const baseCost = sameSession ? this.usage.costUsd : 0
+        ctx.usage.sessionId === nextSessionId
+      const baseInput = sameSession ? ctx.usage.inputTokens : 0
+      const baseOutput = sameSession ? ctx.usage.outputTokens : 0
+      const baseReasoning = sameSession ? ctx.usage.reasoningTokens : 0
+      const baseCacheRead = sameSession ? ctx.usage.cacheReadTokens : 0
+      const baseCacheWrite = sameSession ? ctx.usage.cacheWriteTokens : 0
+      const baseCost = sameSession ? ctx.usage.costUsd : 0
       if (event.type === "session.usage.recorded") {
         if (reasoning > 0 && nextSessionId) {
-          this.latestStepReasoningTokensBySession.set(nextSessionId, reasoning)
+          ctx.latestStepReasoningTokensBySession.set(nextSessionId, reasoning)
         }
-        const turnAcc = this.turnPerfBySession.get(nextSessionId)
+        const turnAcc = ctx.turnPerfBySession.get(nextSessionId)
         if (turnAcc) {
           turnAcc.usageOutputTokens += output
           turnAcc.usageReasoningTokens += reasoning
           if (input > 0) turnAcc.usagePromptTokens = input
           if (cacheRead > 0) turnAcc.usageCachedTokens = cacheRead
         }
-        this.usage = {
+        ctx.usage = {
           sessionId: nextSessionId,
           model: usageModel,
           inputTokens: baseInput + input,
@@ -703,7 +721,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           costUsd: baseCost + cost
         }
       } else {
-        this.usage = {
+        ctx.usage = {
           sessionId: nextSessionId,
           model: usageModel,
           inputTokens: Math.max(baseInput, input),
@@ -714,47 +732,47 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           costUsd: Math.max(baseCost, cost)
         }
       }
-      this.emit({ kind: "usage", ...this.usage, ...convField })
+      ctx.emit({ kind: "usage", ...ctx.usage, ...convField })
       break
     }
 
     case "session.execution.succeeded": {
-      this.emitFireLoopSummaryReplyOnce(sessionID, convField)
-      const wasQuietAck = this.acknowledgedSessions.has(sessionID)
-      const stats = this.finalizeTurnStats(sessionID)
-      this.markTurnInactive(sessionID)
-      if (!wasQuietAck && this.opencode && sessionID) {
-        void Effect.runPromise(
-          this.persistSessionTranscriptMirrorEffect(this.opencode, Session.ID.make(sessionID))
-        ).catch(() => undefined)
+      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
+      const wasQuietAck = ctx.acknowledgedSessions.has(sessionID)
+      const stats = ctx.finalizeTurnStats(sessionID)
+      ctx.markTurnInactive(sessionID)
+      if (!wasQuietAck && ctx.opencode && sessionID) {
+        ctx.runFork(
+          persistSessionTranscriptMirrorEffect(ctx, ctx.opencode, Session.ID.make(sessionID))
+        )
       }
-      this.emit({
+      ctx.emit({
         kind: "ended",
         ending: wasQuietAck ? "acknowledged" : "finished",
         text: "",
         ...(stats !== undefined ? { stats } : {}),
         ...convField
       })
-      this.resolveTurnDone(sessionID)
+      ctx.resolveTurnDone(sessionID)
       break
     }
 
     case "session.execution.interrupted": {
-      if (this.preemptedSteerSessions.delete(sessionID)) {
+      if (ctx.preemptedSteerSessions.delete(sessionID)) {
         break
       }
-      const haltSummary = this.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
-      this.emitFireLoopSummaryReplyOnce(sessionID, convField)
-      const stats = this.finalizeTurnStats(sessionID)
-      this.markTurnInactive(sessionID)
-      this.emit({
+      const haltSummary = ctx.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
+      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
+      const stats = ctx.finalizeTurnStats(sessionID)
+      ctx.markTurnInactive(sessionID)
+      ctx.emit({
         kind: "ended",
         ending: "interrupted",
         text: haltSummary,
         ...(stats !== undefined ? { stats } : {}),
         ...convField
       })
-      this.resolveTurnDone(sessionID)
+      ctx.resolveTurnDone(sessionID)
       break
     }
 
@@ -767,30 +785,30 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         typeof errObj?.["message"] === "string" ? errObj["message"] : ""
       if (
         rawErrMsg.includes("steer_preempted_idle_sample") ||
-        this.preemptedSteerSessions.delete(sessionID)
+        ctx.preemptedSteerSessions.delete(sessionID)
       ) {
         break
       }
       const activeRef = parseModelRef(
-        (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
-          (this.lastRequestedModel || this.selectedModel)
+        (sessionID ? ctx.sessionModel.get(sessionID) : undefined) ??
+          (ctx.lastRequestedModel || ctx.selectedModel)
       )
       const providerLabel = resolveProviderDisplayLabel(activeRef)
       const message =
         typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
           ? errObj["message"].trim()
           : `${providerLabel} request failed.`
-      this.emitFireLoopSummaryReplyOnce(sessionID, convField)
-      const stats = this.finalizeTurnStats(sessionID)
-      this.markTurnInactive(sessionID)
-      this.emit({
+      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
+      const stats = ctx.finalizeTurnStats(sessionID)
+      ctx.markTurnInactive(sessionID)
+      ctx.emit({
         kind: "ended",
         ending: "error",
         text: message,
         ...(stats !== undefined ? { stats } : {}),
         ...convField
       })
-      this.resolveTurnDone(sessionID)
+      ctx.resolveTurnDone(sessionID)
       break
     }
 

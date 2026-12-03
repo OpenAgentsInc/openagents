@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import path from "node:path"
 import {
   AbsolutePath,
   Location,
-  OpenCode
+  type OpenCode
 } from "@opencode/sdk/effect"
 import {
   Agent,
@@ -11,15 +10,12 @@ import {
 } from "@opencode/schema"
 import {
   Duration,
-  Effect,
-  Scope
+  Effect
 } from "effect"
 import {
-  DynamicToolRegistry,
-  type DynamicNamespaceRegistration
+  type DynamicNamespaceRegistration,
+  type DynamicToolRegistry
 } from "./dynamicTools.ts"
-import { LspWorkspaceManager } from "./lspNamespace.ts"
-import { DEFAULT_NEON_MODEL_ID } from "./neonProviderPlugin.ts"
 import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
@@ -32,36 +28,29 @@ import {
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
   FIREWORKS_PROVIDER_ID
 } from "./fireworksProviderPlugin.ts"
-import { createEmptyHarnessDiagnostics, DEFAULT_NEON_CONTEXT_TOKENS, resolveOaWorkerHarnessConfig, type OaHarnessDiagnostics } from "./oaHarnessCore.ts"
-import { OlmicroShadowSidecarCoordinator, type ShadowSidecarObservation } from "./sidecars/olmicroLayer2Sidecars.ts"
+import {
+  DEFAULT_NEON_CONTEXT_TOKENS,
+  type OaHarnessDiagnostics
+} from "./oaHarnessCore.ts"
+import {
+  type OlmicroShadowSidecarCoordinator,
+  type ShadowSidecarObservation
+} from "./sidecars/olmicroLayer2Sidecars.ts"
 import {
   ConversationSearchIndex,
   resolveOpenAgentsSearchDbPath,
   type IndexConversationInput
 } from "./conversationSearch.ts"
 import { type ActiveProviderAndContext } from "./oaWorkerHarnessPlugin.ts"
-import {
-  makeFireLoopMonitor,
-  type FireLoopMonitorApi
-} from "./FireLoopMonitor.ts"
-import {
-  type TrackedBackgroundJobState,
-  type TrackedShellMeta,
-  type TrackedSubagentState,
-  type TrackedToolCall
-} from "./engine/engineHelpers.ts"
+import { type TrackedToolCall } from "./engine/engineHelpers.ts"
 import {
   type EngineBackgroundJobDetail,
-  type EngineBackgroundJobKind,
   type EngineBackgroundJobSnapshot,
   type EngineDiagnosticsSnapshot,
   type EngineImageAttachment,
   type EngineRecallPair,
-  type EngineSubagentActivityDelta,
   type EngineSubagentDetail,
-  type EngineSubagentSnapshot,
   type EngineTurnStats,
-  type EngineUsageSnapshot,
   type ExternalSubagentAdapter,
   type ExternalSubagentEvent,
   type InferencePrewarmResult,
@@ -73,37 +62,25 @@ import {
   parseModelRef,
   resolvePsionicActiveContextTokens
 } from "./engine/openCodeLayer.ts"
-import {
-  canonicalDir,
-  defaultConfigBaseDir
-} from "./engine/sessionContextParsers.ts"
+import { canonicalDir } from "./engine/sessionContextParsers.ts"
 import {
   bootEffect as bootEffectFn,
-  prewarmInferenceConnection as prewarmInferenceConnectionFn,
-  waitForProviderReady as waitForProviderReadyFn
+  prewarmInferenceConnection as prewarmInferenceConnectionFn
 } from "./engine/bootAndPrewarm.ts"
 import {
   close as closeFn,
   closeEffect as closeEffectFn,
-  detailBackgroundJob as detailBackgroundJobFn,
-  emitBackgroundJobUpdate as emitBackgroundJobUpdateFn,
-  fetchShellMetaAndTail as fetchShellMetaAndTailFn,
-  findBackgroundJobByShellId as findBackgroundJobByShellIdFn,
   getActiveLspProcessCount as getActiveLspProcessCountFn,
   getActiveLspServiceCount as getActiveLspServiceCountFn,
   getJobDetail as getJobDetailFn,
   hydrateJobsForConversation as hydrateJobsForConversationFn,
   listJobs as listJobsFn,
-  recordShellInfo as recordShellInfoFn,
-  refreshShellJobMetadataAndTail as refreshShellJobMetadataAndTailFn,
-  snapshotBackgroundJob as snapshotBackgroundJobFn,
-  stopJob as stopJobFn,
-  syncBackgroundShellTerminalMirror as syncBackgroundShellTerminalMirrorFn,
-  upsertBackgroundJob as upsertBackgroundJobFn,
-  upsertBackgroundJobFromInfo as upsertBackgroundJobFromInfoFn
+  stopJob as stopJobFn
 } from "./engine/backgroundJobTracker.ts"
-import type { OpenAgentsEngineInternals } from "./engine/engineInternals.ts"
-import { handleOpenCodeEvent as handleOpenCodeEventFn } from "./engine/eventProjector.ts"
+import {
+  createOpenAgentsEngineContext,
+  type OpenAgentsEngineContext
+} from "./engine/engineInternals.ts"
 import {
   askSideQuestion as askSideQuestionFn,
   compactSession as compactSessionFn,
@@ -113,7 +90,6 @@ import {
   getSessionContext as getSessionContextFn,
   listMcpServers as listMcpServersFn,
   listSavedPermissions as listSavedPermissionsFn,
-  persistSessionTranscriptMirrorEffect as persistSessionTranscriptMirrorEffectFn,
   removeSavedPermission as removeSavedPermissionFn,
   replyPermission as replyPermissionFn,
   replyQuestion as replyQuestionFn,
@@ -130,213 +106,129 @@ import {
   listSubagents as listSubagentsFn,
   queueConversationContextNote as queueConversationContextNoteFn,
   registerExternalSubagentAdapter as registerExternalSubagentAdapterFn,
-  resolveParentSessionId as resolveParentSessionIdFn,
   sendSubagentMessage as sendSubagentMessageFn,
-  stopSubagent as stopSubagentFn,
-  syncBackgroundParentWakeups as syncBackgroundParentWakeupsFn
+  stopSubagent as stopSubagentFn
 } from "./engine/subagentQueries.ts"
-import {
-  belongsToActiveSession as belongsToActiveSessionFn,
-  closeSubagentRunningThoughts as closeSubagentRunningThoughtsFn,
-  detailSubagent as detailSubagentFn,
-  emitSubagentActivityIfActive as emitSubagentActivityIfActiveFn,
-  emitSubagentUpdateIfActive as emitSubagentUpdateIfActiveFn,
-  handleSubagentEvent as handleSubagentEventFn,
-  promoteSubagentInterimReply as promoteSubagentInterimReplyFn,
-  snapshotSubagent as snapshotSubagentFn,
-  upsertSubagent as upsertSubagentFn
-} from "./engine/subagentTracker.ts"
 
 export * from "./engine/engineTypes.ts"
 export * from "./engine/sessionContextParsers.ts"
 export * from "./engine/openCodeLayer.ts"
 
 export class OpenAgentsEngine {
-  private readonly options: OpenAgentsEngineOptions
-  /** @internal */ readonly apiOrigin: string
-  /** @internal */ readonly databasePath: string
-  /** @internal */ readonly configDir: string
-  /** @internal */ readonly effectiveSessionsDir: string | undefined
-  /** @internal */ readonly effectiveProjectsDir: string | undefined
-  /** @internal */ readonly effectiveSearchDbPath: string | undefined
-  /** @internal */ readonly requireAuth: boolean
+  private readonly ctx: OpenAgentsEngineContext
 
-  private cwd: string
-  private selectedModel: string = DEFAULT_NEON_MODEL_ID
-  private lastRequestedModel: string = DEFAULT_NEON_MODEL_ID
-  private authHeader: string | null
-  /** @internal */ pinnedContext = ""
-  /** @internal */ timezoneOverride = ""
-
-  /** @internal */ hostScope: Scope.Closeable | null = null
-  private opencode: OpenCode.Interface | null = null
-  private bootPromise: Promise<OpenCode.Interface> | null = null
-  private closed = false
-
-  private activeConversationId = ""
-  private activeSessionId: Session.ID | null = null
-  /** @internal */ nextTicket = 1
-
-  private readonly managedSessions = new Set<string>()
-  private readonly activeSessions = new Set<string>()
-  private readonly autonomousSessions = new Set<string>()
-  /** @internal */ readonly acknowledgedSessions = new Set<string>()
-  private readonly activeTurnDoneBySession = new Map<
-    string,
-    { readonly promise: Promise<void>; readonly resolve: () => void }
-  >()
-  private readonly convToSession = new Map<string, Session.ID>()
-  private readonly sessionToConv = new Map<string, string>()
-  private readonly sessionCwd = new Map<string, string>()
-  private readonly sessionModel = new Map<string, string>()
-  /** @internal */ readonly seededRecallConversations = new Set<string>()
-  private readonly trackedToolsBySession = new Map<string, Map<string, TrackedToolCall>>()
-  /** @internal */ readonly subagents = new Map<string, TrackedSubagentState>()
-  /** @internal */ readonly subagentTrackedTools = new Map<string, Map<string, TrackedToolCall>>()
-  /** @internal */ readonly externalSubagentAdapters: Array<ExternalSubagentAdapter> = []
-  /** @internal */ readonly pendingExternalContextNotesByConv = new Map<string, Array<string>>()
-  /** @internal */ readonly backgroundJobs = new Map<string, TrackedBackgroundJobState>()
-  /** @internal */ readonly shellInfoById = new Map<string, TrackedShellMeta>()
-  private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
-  private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
-  private readonly dynamicToolRegistry = new DynamicToolRegistry()
-  /** @internal */ readonly lspWorkspaceManager = new LspWorkspaceManager()
-  /** @internal */ readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
-  /** @internal */ readonly ownsSidecarCoordinator: boolean
-  /** @internal */ readonly manualCompactionSessions = new Set<string>()
-  /** @internal */ readonly manualCompactionWaiters = new Map<string, () => void>()
-  private readonly fireLoopMonitor: FireLoopMonitorApi
-  private readonly fireLoopHaltedSessions = new Set<string>()
-  private readonly fireLoopHaltReasonBySession = new Map<string, string>()
-  private readonly fireLoopHaltSummaryBySession = new Map<string, string>()
-  private readonly fireLoopReplyEmittedSessions = new Set<string>()
-  private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
-  /** @internal */ readonly samplingRepeatBumpLevelBySession = new Map<string, 1 | 2>()
-  private readonly activeStreamPhaseBySession = new Map<
-    string,
-    "no_output" | "thinking" | "tool_call" | "streaming"
-  >()
-  private readonly activeStreamCancellerBySession = new Map<string, () => void>()
-  private readonly preemptedSteerSessions = new Set<string>()
-  private readonly latestStepReasoningTokensBySession = new Map<string, number>()
-  private readonly pendingApprovalSessions = new Set<string>()
-  private harnessTurnHaltResetter: ((sessionID: string) => void) | null = null
-  private localTelemetry: PsionicTurnTelemetry | null = null
-  /** @internal */ readonly lastPrewarmAtByEndpoint = new Map<string, number>()
-  /** @internal */ readonly inFlightPrewarmByEndpoint = new Map<string, Promise<InferencePrewarmResult>>()
-  private readonly turnPerfBySession = new Map<
-    string,
-    {
-      startPerfMs: number
-      firstDeltaPerfMs: number | null
-      lastDeltaPerfMs: number | null
-      deltaChunks: number
-      llmCalls: number
-      firstTtftMs: number
-      sumDecodeMs: number
-      sumOutputTokens: number
-      sumReasoningTokens: number
-      promptTokens: number
-      cachedTokens: number
-      dsparkActive: boolean
-      avgAccept?: number | undefined
-      sumRequestRawBytes: number
-      sumRequestWireBytes: number
-      sumCompressMs: number
-      model: string
-      usageOutputTokens: number
-      usageReasoningTokens: number
-      usagePromptTokens: number
-      usageCachedTokens: number
-    }
-  >()
-  private usage: EngineUsageSnapshot = {
-    sessionId: "",
-    model: DEFAULT_NEON_MODEL_ID,
-    inputTokens: 0,
-    outputTokens: 0,
-    reasoningTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    costUsd: 0
-  }
+  /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
+  readonly startEffect: Effect.Effect<OpenCode.Interface, Error>
 
   constructor(options: OpenAgentsEngineOptions) {
-    this.options = options
-    const baseCfg = defaultConfigBaseDir()
-    const defaultConfigDir = path.join(baseCfg, "opencode")
-    this.cwd = options.cwd.trim().length > 0 ? canonicalDir(options.cwd) : process.cwd()
-    this.apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
-    this.databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
-    this.configDir =
-      typeof options.configDir === "string" && options.configDir.trim().length > 0
-        ? options.configDir.trim()
-        : defaultConfigDir
-    const isCustomConfigDir = path.resolve(this.configDir) !== path.resolve(defaultConfigDir)
-    this.effectiveSessionsDir =
-      options.sessionsDir ?? (isCustomConfigDir ? path.join(this.configDir, "sessions") : undefined)
-    this.effectiveProjectsDir =
-      options.projectsDir ?? (isCustomConfigDir ? path.join(this.configDir, "projects") : undefined)
-    this.effectiveSearchDbPath =
-      options.searchDbPath ??
-      (isCustomConfigDir
-        ? path.join(this.configDir, "agent", "conversation-search.sqlite")
-        : undefined)
-    this.requireAuth = options.requireAuth !== false
-    this.authHeader = options.initialAuthHeader?.trim() || null
-    this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
-    this.ownsSidecarCoordinator = options.sidecarCoordinator === undefined
-    this.sidecarCoordinator = options.sidecarCoordinator ?? new OlmicroShadowSidecarCoordinator({ initialMode: resolveOaWorkerHarnessConfig(options.harness).olmicroSidecarMode, databasePath: this.databasePath })
+    this.ctx = createOpenAgentsEngineContext(options, {
+      start: () => this.start(),
+      setAuthHeader: (header) => this.setAuthHeader(header),
+      emit: (event) => this.emit(event),
+      resolveActiveProviderAndContext: (sessionID) =>
+        this.resolveActiveProviderAndContext(sessionID),
+      resolveConversationForSession: (sessionID) =>
+        this.resolveConversationForSession(sessionID),
+      getTrackedTools: (sessionID) => this.getTrackedTools(sessionID),
+      emitFireLoopSummaryReplyOnce: (sessionID, convField) =>
+        this.emitFireLoopSummaryReplyOnce(sessionID, convField),
+      triggerFireLoopHalt: (sessionID, triggerKind, reason, summary) =>
+        this.triggerFireLoopHalt(sessionID, triggerKind, reason, summary),
+      evaluateEngineFireLoopToolOutcome: (
+        sessionID,
+        toolName,
+        toolArgs,
+        output,
+        failed,
+        exitCode,
+        nowMs
+      ) =>
+        this.evaluateEngineFireLoopToolOutcome(
+          sessionID,
+          toolName,
+          toolArgs,
+          output,
+          failed,
+          exitCode,
+          nowMs
+        ),
+      beginActiveTurn: (sessionId, autonomous) => this.beginActiveTurn(sessionId, autonomous),
+      recordHttpTurnTelemetry: (telemetry) => this.recordHttpTurnTelemetry(telemetry),
+      recordTurnDeltaTiming: (sessionId) => this.recordTurnDeltaTiming(sessionId),
+      finalizeTurnStats: (sessionId) => this.finalizeTurnStats(sessionId),
+      markTurnInactive: (sessionId) => this.markTurnInactive(sessionId),
+      resolveTurnDone: (sessionId) => this.resolveTurnDone(sessionId),
+      finishActiveTurn: (sessionId) => this.finishActiveTurn(sessionId)
+    })
+
+    this.startEffect = Effect.tryPromise({
+      try: () => this.start(),
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+    })
+
     if (options.externalSubagentAdapters) {
-      for (const adapter of options.externalSubagentAdapters) this.registerExternalSubagentAdapter(adapter)
+      for (const adapter of options.externalSubagentAdapters) {
+        this.registerExternalSubagentAdapter(adapter)
+      }
     }
   }
 
   registerExternalSubagentAdapter(adapter: ExternalSubagentAdapter): () => void {
-    return registerExternalSubagentAdapterFn.call(this as unknown as OpenAgentsEngineInternals, adapter)
+    return registerExternalSubagentAdapterFn(this.ctx, adapter)
   }
 
   /** @internal */
   findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null {
-    return findExternalSubagentAdapterFn.call(this as unknown as OpenAgentsEngineInternals, subagentId)
+    return findExternalSubagentAdapterFn(this.ctx, subagentId)
   }
 
-  emitExternalSubagentEvent(event: ExternalSubagentEvent): void { this.emit(event) }
-  nextExternalTicket(): number { return this.nextTicket++ }
-  getActiveConversationId(): string { return this.activeConversationId }
-  getActiveSessionId(): string | null { return this.activeSessionId }
+  emitExternalSubagentEvent(event: ExternalSubagentEvent): void {
+    this.emit(event)
+  }
+
+  nextExternalTicket(): number {
+    return this.ctx.nextTicket++
+  }
+
+  getActiveConversationId(): string {
+    return this.ctx.activeConversationId
+  }
+
+  getActiveSessionId(): string | null {
+    return this.ctx.activeSessionId
+  }
 
   queueConversationContextNote(conversationId: string, note: string): void {
-    queueConversationContextNoteFn.call(this as unknown as OpenAgentsEngineInternals, conversationId, note)
+    queueConversationContextNoteFn(this.ctx, conversationId, note)
   }
 
   getCwd(): string {
-    return this.cwd
+    return this.ctx.cwd
   }
 
   getModel(): string {
-    return this.selectedModel
+    return this.ctx.selectedModel
   }
 
   setModel(model: string): void {
     const clean = model.trim()
     if (clean.length > 0) {
-      this.selectedModel = clean
-      this.lastRequestedModel = clean
-      this.usage = { ...this.usage, model: clean }
+      this.ctx.selectedModel = clean
+      this.ctx.lastRequestedModel = clean
+      this.ctx.usage = { ...this.ctx.usage, model: clean }
     }
   }
 
   getDynamicToolRegistry(): DynamicToolRegistry {
-    return this.dynamicToolRegistry
+    return this.ctx.dynamicToolRegistry
   }
 
   async connectDynamicNamespace(registration: DynamicNamespaceRegistration): Promise<void> {
-    await this.dynamicToolRegistry.connectNamespace(registration)
+    await this.ctx.dynamicToolRegistry.connectNamespace(registration)
   }
 
   async disconnectDynamicNamespace(namespace: string): Promise<boolean> {
-    return this.dynamicToolRegistry.disconnectNamespace(namespace)
+    return this.ctx.dynamicToolRegistry.disconnectNamespace(namespace)
   }
 
   /**
@@ -346,7 +238,7 @@ export class OpenAgentsEngine {
   syncCloudConversationsToSearchIndex(
     conversations: ReadonlyArray<Omit<IndexConversationInput, "source">>
   ): { readonly total: number; readonly reindexedCount: number } {
-    const dbPath = resolveOpenAgentsSearchDbPath(this.effectiveSearchDbPath)
+    const dbPath = resolveOpenAgentsSearchDbPath(this.ctx.effectiveSearchDbPath)
     const idx = new ConversationSearchIndex(dbPath)
     try {
       return idx.upsertBatch(
@@ -362,58 +254,70 @@ export class OpenAgentsEngine {
 
   getDiagnostics(): EngineDiagnosticsSnapshot {
     return {
-      cwd: this.cwd,
-      model: this.selectedModel,
-      activeConversationId: this.activeConversationId,
-      activeSessionId: this.activeSessionId,
-      turnActive: this.activeSessionId
-        ? this.activeSessions.has(this.activeSessionId)
-        : this.activeSessions.size > 0,
-      usage: this.usage,
-      recentTools: [...this.recentTools],
-      harness: { ...this.harnessDiagnostics },
-      localTelemetry: this.localTelemetry
+      cwd: this.ctx.cwd,
+      model: this.ctx.selectedModel,
+      activeConversationId: this.ctx.activeConversationId,
+      activeSessionId: this.ctx.activeSessionId,
+      turnActive: this.ctx.activeSessionId
+        ? this.ctx.activeSessions.has(this.ctx.activeSessionId)
+        : this.ctx.activeSessions.size > 0,
+      usage: this.ctx.usage,
+      recentTools: [...this.ctx.recentTools],
+      harness: { ...this.ctx.harnessDiagnostics },
+      localTelemetry: this.ctx.localTelemetry
     }
   }
 
   getLocalTelemetry(): PsionicTurnTelemetry | null {
-    return this.localTelemetry
+    return this.ctx.localTelemetry
   }
 
-  getHarnessDiagnostics(): OaHarnessDiagnostics { return { ...this.harnessDiagnostics } }
-  getSidecarCoordinator(): OlmicroShadowSidecarCoordinator { return this.sidecarCoordinator }
-  getSidecarShadowObservations(sessionId?: string | undefined): ReadonlyArray<ShadowSidecarObservation> { return this.sidecarCoordinator.listObservations(sessionId) }
+  getHarnessDiagnostics(): OaHarnessDiagnostics {
+    return { ...this.ctx.harnessDiagnostics }
+  }
+
+  getSidecarCoordinator(): OlmicroShadowSidecarCoordinator {
+    return this.ctx.sidecarCoordinator
+  }
+
+  getSidecarShadowObservations(
+    sessionId?: string | undefined
+  ): ReadonlyArray<ShadowSidecarObservation> {
+    return this.ctx.sidecarCoordinator.listObservations(sessionId)
+  }
 
   isTurnActive(conversationId?: string): boolean {
     if (conversationId !== undefined) {
       const clean = conversationId.trim()
       if (clean.length === 0) return false
-      const sid = this.convToSession.get(clean)
-      return sid !== undefined && this.activeSessions.has(sid)
+      const sid = this.ctx.convToSession.get(clean)
+      return sid !== undefined && this.ctx.activeSessions.has(sid)
     }
-    return this.activeSessions.size > 0
+    return this.ctx.activeSessions.size > 0
   }
 
   setAuthHeader(header: string | null): void {
     const clean = header?.trim() ?? ""
-    this.authHeader = clean.length > 0 ? clean : null
+    this.ctx.authHeader = clean.length > 0 ? clean : null
   }
 
   setAccessToken(token: string | null): void {
     const clean = token?.trim() ?? ""
-    this.authHeader = clean.length > 0 ? `Bearer ${clean}` : null
+    this.ctx.authHeader = clean.length > 0 ? `Bearer ${clean}` : null
   }
 
   setPinnedContext(pinned: string): void {
-    this.pinnedContext = pinned
+    this.ctx.pinnedContext = pinned
   }
 
   setTimezone(timezone: string): void {
-    this.timezoneOverride = timezone.trim()
+    this.ctx.timezoneOverride = timezone.trim()
   }
 
   setCwd(nextCwd: string): boolean {
-    if (this.activeSessionId && this.activeSessions.has(this.activeSessionId)) return false
+    if (this.ctx.activeSessionId && this.ctx.activeSessions.has(this.ctx.activeSessionId)) {
+      return false
+    }
     const trimmed = nextCwd.trim()
     if (trimmed.length === 0) return false
     const canonical = canonicalDir(trimmed)
@@ -422,67 +326,61 @@ export class OpenAgentsEngine {
     } catch {
       return false
     }
-    if (canonical === this.cwd) return true
-    this.cwd = canonical
-    if (this.activeConversationId.length === 0) {
-      this.activeSessionId = null
+    if (canonical === this.ctx.cwd) return true
+    this.ctx.cwd = canonical
+    if (this.ctx.activeConversationId.length === 0) {
+      this.ctx.activeSessionId = null
     }
     return true
   }
 
   setConversation(conversationId: string): void {
     const clean = conversationId.trim()
-    this.activeConversationId = clean
-    this.activeSessionId = clean.length > 0 ? (this.convToSession.get(clean) ?? null) : null
+    this.ctx.activeConversationId = clean
+    this.ctx.activeSessionId =
+      clean.length > 0 ? (this.ctx.convToSession.get(clean) ?? null) : null
     if (clean.length === 0) {
       this.emit({ kind: "subagents_sync", parentSessionId: "", subagents: [] })
     }
-    if (this.options.autoPrewarmOnSessionSwitch === true) {
+    if (this.ctx.options.autoPrewarmOnSessionSwitch === true) {
       void this.prewarmInferenceConnection().catch(() => undefined)
     }
   }
 
-  /**
-   * Proactively establishes TLS/HTTP2 & keep-alive pooling to `/api/v1/inference` ahead of `req#1`
-   * without sending billable inference tokens or throwing when offline/signed out (#14257).
-   */
   private emit(event: OpenAgentsEngineEvent): void {
     if (event.kind === "permission_asked" || event.kind === "question_asked") {
-      if (event.sessionId) this.pendingApprovalSessions.add(event.sessionId)
+      if (event.sessionId) this.ctx.pendingApprovalSessions.add(event.sessionId)
     } else if (event.kind === "permission_replied" || event.kind === "ended") {
-      const sid = "sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : this.activeSessionId
-      if (sid) this.pendingApprovalSessions.delete(String(sid))
+      const sid =
+        "sessionId" in event && typeof event.sessionId === "string"
+          ? event.sessionId
+          : this.ctx.activeSessionId
+      if (sid) this.ctx.pendingApprovalSessions.delete(String(sid))
     }
-    this.options.onEvent?.(event)
+    this.ctx.options.onEvent?.(event)
   }
 
-  /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
-  readonly startEffect: Effect.Effect<OpenCode.Interface, Error> = Effect.tryPromise({
-    try: () => this.start(),
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
-  })
-
   async start(): Promise<OpenCode.Interface> {
-    if (this.closed) throw new Error("OpenAgentsEngine is closed.")
-    if (this.opencode) return this.opencode
-    if (this.bootPromise) return this.bootPromise
+    if (this.ctx.closed) throw new Error("OpenAgentsEngine is closed.")
+    if (this.ctx.opencode) return this.ctx.opencode
+    if (this.ctx.bootPromise) return this.ctx.bootPromise
 
-    this.bootPromise = Effect.runPromise(this.bootEffect())
+    this.ctx.bootPromise = this.ctx.runPromise(bootEffectFn(this.ctx))
     try {
-      const oc = await this.bootPromise
-      this.opencode = oc
+      const oc = await this.ctx.bootPromise
+      this.ctx.opencode = oc
       this.emit({ kind: "ready" })
       return oc
     } catch (err) {
-      this.bootPromise = null
+      this.ctx.bootPromise = null
       throw err
     }
   }
 
-  /** @internal */ resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext {
+  private resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext {
     const rawModel =
-      (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
-      (this.lastRequestedModel || this.selectedModel)
+      (sessionID ? this.ctx.sessionModel.get(sessionID) : undefined) ??
+      (this.ctx.lastRequestedModel || this.ctx.selectedModel)
     const ref = parseModelRef(rawModel)
     if (ref.providerID === FIREWORKS_PROVIDER_ID) {
       return {
@@ -495,8 +393,8 @@ export class OpenAgentsEngine {
         providerID: PSIONIC_PROVIDER_ID,
         contextTokens: resolvePsionicActiveContextTokens(
           String(ref.id),
-          this.options.psionic,
-          this.options.harness?.contextWindowTokens
+          this.ctx.options.psionic,
+          this.ctx.options.harness?.contextWindowTokens
         )
       }
     }
@@ -508,26 +406,26 @@ export class OpenAgentsEngine {
     }
     return {
       providerID: String(ref.providerID),
-      contextTokens: this.options.harness?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
+      contextTokens: this.ctx.options.harness?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
     }
   }
 
   private resolveConversationForSession(sessionID: string): string {
     if (sessionID.length > 0) {
-      const mapped = this.sessionToConv.get(sessionID)
+      const mapped = this.ctx.sessionToConv.get(sessionID)
       if (mapped !== undefined) return mapped
-      if (sessionID === this.activeSessionId) return this.activeConversationId
+      if (sessionID === this.ctx.activeSessionId) return this.ctx.activeConversationId
       return ""
     }
-    return this.activeConversationId
+    return this.ctx.activeConversationId
   }
 
-  /** @internal */ getTrackedTools(sessionID: string): Map<string, TrackedToolCall> {
+  private getTrackedTools(sessionID: string): Map<string, TrackedToolCall> {
     const key = sessionID.length > 0 ? sessionID : "__default__"
-    let map = this.trackedToolsBySession.get(key)
+    let map = this.ctx.trackedToolsBySession.get(key)
     if (!map) {
       map = new Map<string, TrackedToolCall>()
-      this.trackedToolsBySession.set(key, map)
+      this.ctx.trackedToolsBySession.set(key, map)
     }
     return map
   }
@@ -537,11 +435,11 @@ export class OpenAgentsEngine {
     convField: { readonly conversationId?: string }
   ): void {
     const cleanSid = sessionID.trim()
-    if (!cleanSid || !this.fireLoopHaltedSessions.has(cleanSid)) return
-    if (this.fireLoopReplyEmittedSessions.has(cleanSid)) return
-    const summary = this.fireLoopHaltSummaryBySession.get(cleanSid) ?? ""
+    if (!cleanSid || !this.ctx.fireLoopHaltedSessions.has(cleanSid)) return
+    if (this.ctx.fireLoopReplyEmittedSessions.has(cleanSid)) return
+    const summary = this.ctx.fireLoopHaltSummaryBySession.get(cleanSid) ?? ""
     if (summary.length === 0) return
-    this.fireLoopReplyEmittedSessions.add(cleanSid)
+    this.ctx.fireLoopReplyEmittedSessions.add(cleanSid)
     this.emit({
       kind: "reply",
       text: summary,
@@ -556,10 +454,10 @@ export class OpenAgentsEngine {
     summary: string
   ): void {
     const cleanSid = sessionID.trim()
-    if (!cleanSid || this.fireLoopHaltedSessions.has(cleanSid)) return
-    this.fireLoopHaltedSessions.add(cleanSid)
-    this.fireLoopHaltReasonBySession.set(cleanSid, reason)
-    this.fireLoopHaltSummaryBySession.set(cleanSid, summary)
+    if (!cleanSid || this.ctx.fireLoopHaltedSessions.has(cleanSid)) return
+    this.ctx.fireLoopHaltedSessions.add(cleanSid)
+    this.ctx.fireLoopHaltReasonBySession.set(cleanSid, reason)
+    this.ctx.fireLoopHaltSummaryBySession.set(cleanSid, summary)
     const convId = this.resolveConversationForSession(cleanSid)
     const convField = convId ? { conversationId: convId } : {}
     this.emit({
@@ -570,13 +468,10 @@ export class OpenAgentsEngine {
       summary,
       ...convField
     })
-    if (this.opencode) {
-      const oc = this.opencode
-      // Defer `sessions.interrupt` past the current turn so `execute.before`'s `Tool.Error`
-      // settles with the real halt reason before OpenCode aborts the session, and emit the
-      // summary `reply` right before `ended` so trailing `command` failures never bury it.
+    if (this.ctx.opencode) {
+      const oc = this.ctx.opencode
       const runInterrupt = () => {
-        void Effect.runPromise(
+        this.ctx.runFork(
           oc.sessions.interrupt({ sessionID: Session.ID.make(cleanSid), resume: false }).pipe(Effect.ignore)
         )
       }
@@ -590,7 +485,7 @@ export class OpenAgentsEngine {
     }
   }
 
-  /** @internal */ evaluateEngineFireLoopToolOutcome(
+  private evaluateEngineFireLoopToolOutcome(
     sessionID: string,
     toolName: string,
     toolArgs: string,
@@ -599,10 +494,9 @@ export class OpenAgentsEngine {
     exitCode: number,
     nowMs: number
   ): void {
-    if (!sessionID || this.fireLoopHaltedSessions.has(sessionID)) return
-    if (this.options.fireLoop?.enabled === false) return
+    if (!sessionID || this.ctx.fireLoopHaltedSessions.has(sessionID)) return
+    if (this.ctx.options.fireLoop?.enabled === false) return
 
-    // Catch repeated identical empty-output commands even if harness loop breaker is disabled
     const cleanOut = output.trim()
     const isEmptyShell =
       !failed &&
@@ -610,11 +504,11 @@ export class OpenAgentsEngine {
       (cleanOut === "" || cleanOut === "(no output)")
     if (isEmptyShell) {
       const sig = `${toolName}::${toolArgs.replace(/\s+/g, " ").trim()}`
-      const prev = this.emptyOutputStreakBySession.get(sessionID)
+      const prev = this.ctx.emptyOutputStreakBySession.get(sessionID)
       const count = prev && prev.sig === sig ? prev.count + 1 : 1
-      this.emptyOutputStreakBySession.set(sessionID, { sig, count })
+      this.ctx.emptyOutputStreakBySession.set(sessionID, { sig, count })
       if (count >= 4) {
-        this.harnessDiagnostics.fireLoopHalts += 1
+        this.ctx.harnessDiagnostics.fireLoopHalts += 1
         this.triggerFireLoopHalt(
           sessionID,
           "empty_output_loop",
@@ -624,10 +518,10 @@ export class OpenAgentsEngine {
         return
       }
     } else {
-      this.emptyOutputStreakBySession.delete(sessionID)
+      this.ctx.emptyOutputStreakBySession.delete(sessionID)
     }
 
-    const verdict = this.fireLoopMonitor.recordEventSync(sessionID, {
+    const verdict = this.ctx.fireLoopMonitor.recordEventSync(sessionID, {
       kind: "tool_result",
       toolName,
       toolArgs,
@@ -637,7 +531,7 @@ export class OpenAgentsEngine {
       createdAtMs: nowMs
     })
     if (verdict.shouldHalt) {
-      this.harnessDiagnostics.fireLoopHalts += 1
+      this.ctx.harnessDiagnostics.fireLoopHalts += 1
       const summary = [
         `[FireLoop] Stopped this turn automatically (${verdict.triggerKind ?? "loop"}).`,
         `- ${verdict.summary}`,
@@ -654,17 +548,18 @@ export class OpenAgentsEngine {
   }
 
   private beginActiveTurn(sessionId: string, autonomous = false): void {
-    this.managedSessions.add(sessionId)
-    this.activeSessions.add(sessionId)
+    this.ctx.managedSessions.add(sessionId)
+    this.ctx.activeSessions.add(sessionId)
     if (autonomous) {
-      this.autonomousSessions.add(sessionId)
+      this.ctx.autonomousSessions.add(sessionId)
     } else {
-      this.autonomousSessions.delete(sessionId)
+      this.ctx.autonomousSessions.delete(sessionId)
     }
-    this.acknowledgedSessions.delete(sessionId)
+    this.ctx.acknowledgedSessions.delete(sessionId)
     const activeModel =
-      this.sessionModel.get(sessionId) ?? (this.lastRequestedModel || this.selectedModel)
-    this.turnPerfBySession.set(sessionId, {
+      this.ctx.sessionModel.get(sessionId) ??
+      (this.ctx.lastRequestedModel || this.ctx.selectedModel)
+    this.ctx.turnPerfBySession.set(sessionId, {
       startPerfMs: performance.now(),
       firstDeltaPerfMs: null,
       lastDeltaPerfMs: null,
@@ -686,13 +581,13 @@ export class OpenAgentsEngine {
       usagePromptTokens: 0,
       usageCachedTokens: 0
     })
-    this.fireLoopMonitor.resetRunSync(sessionId)
-    this.fireLoopHaltedSessions.delete(sessionId)
-    this.fireLoopHaltReasonBySession.delete(sessionId)
-    this.fireLoopHaltSummaryBySession.delete(sessionId)
-    this.fireLoopReplyEmittedSessions.delete(sessionId)
-    this.emptyOutputStreakBySession.delete(sessionId)
-    const prev = this.activeTurnDoneBySession.get(sessionId)
+    this.ctx.fireLoopMonitor.resetRunSync(sessionId)
+    this.ctx.fireLoopHaltedSessions.delete(sessionId)
+    this.ctx.fireLoopHaltReasonBySession.delete(sessionId)
+    this.ctx.fireLoopHaltSummaryBySession.delete(sessionId)
+    this.ctx.fireLoopReplyEmittedSessions.delete(sessionId)
+    this.ctx.emptyOutputStreakBySession.delete(sessionId)
+    const prev = this.ctx.activeTurnDoneBySession.get(sessionId)
     if (prev) {
       prev.resolve()
     }
@@ -700,13 +595,13 @@ export class OpenAgentsEngine {
     const promise = new Promise<void>((resolve) => {
       resolveFn = resolve
     })
-    this.activeTurnDoneBySession.set(sessionId, { promise, resolve: resolveFn })
+    this.ctx.activeTurnDoneBySession.set(sessionId, { promise, resolve: resolveFn })
   }
 
-  /** @internal */ recordHttpTurnTelemetry(telemetry: PsionicTurnTelemetry): void {
-    const sid = telemetry.sessionId || this.activeSessionId || ""
+  private recordHttpTurnTelemetry(telemetry: PsionicTurnTelemetry): void {
+    const sid = telemetry.sessionId || this.ctx.activeSessionId || ""
     if (!sid) return
-    const acc = this.turnPerfBySession.get(sid)
+    const acc = this.ctx.turnPerfBySession.get(sid)
     if (!acc) return
     if (acc.llmCalls === 0) {
       acc.firstTtftMs = Math.max(0, Math.round(telemetry.prefillMs))
@@ -716,7 +611,7 @@ export class OpenAgentsEngine {
     acc.sumOutputTokens += Math.max(0, Math.round(telemetry.completionTokens))
     acc.sumReasoningTokens += Math.max(0, Math.round(telemetry.reasoningTokens))
     if (telemetry.reasoningTokens > 0) {
-      this.latestStepReasoningTokensBySession.set(sid, Math.round(telemetry.reasoningTokens))
+      this.ctx.latestStepReasoningTokensBySession.set(sid, Math.round(telemetry.reasoningTokens))
     }
     if (telemetry.promptTokens > 0) acc.promptTokens = telemetry.promptTokens
     if (telemetry.cachedTokens > 0) acc.cachedTokens = telemetry.cachedTokens
@@ -734,10 +629,10 @@ export class OpenAgentsEngine {
     }
   }
 
-  /** @internal */ recordTurnDeltaTiming(sessionId: string): void {
-    const sid = sessionId || this.activeSessionId || ""
+  private recordTurnDeltaTiming(sessionId: string): void {
+    const sid = sessionId || this.ctx.activeSessionId || ""
     if (!sid) return
-    const acc = this.turnPerfBySession.get(sid)
+    const acc = this.ctx.turnPerfBySession.get(sid)
     if (!acc) return
     const now = performance.now()
     if (acc.firstDeltaPerfMs === null) acc.firstDeltaPerfMs = now
@@ -745,14 +640,14 @@ export class OpenAgentsEngine {
     acc.deltaChunks += 1
   }
 
-  /** @internal */ finalizeTurnStats(sessionId: string): EngineTurnStats | undefined {
-    const sid = sessionId || this.activeSessionId || ""
+  private finalizeTurnStats(sessionId: string): EngineTurnStats | undefined {
+    const sid = sessionId || this.ctx.activeSessionId || ""
     if (!sid) return undefined
-    const acc = this.turnPerfBySession.get(sid)
-    this.turnPerfBySession.delete(sid)
+    const acc = this.ctx.turnPerfBySession.get(sid)
+    this.ctx.turnPerfBySession.delete(sid)
     if (!acc) return undefined
 
-    const model = this.sessionModel.get(sid) ?? acc.model ?? this.selectedModel
+    const model = this.ctx.sessionModel.get(sid) ?? acc.model ?? this.ctx.selectedModel
     if (acc.llmCalls > 0) {
       const outputTokens =
         acc.sumOutputTokens > 0
@@ -831,39 +726,39 @@ export class OpenAgentsEngine {
 
   private markTurnInactive(sessionId: string): void {
     if (sessionId.length > 0) {
-      this.activeSessions.delete(sessionId)
-      this.autonomousSessions.delete(sessionId)
-      this.acknowledgedSessions.delete(sessionId)
-      this.trackedToolsBySession.delete(sessionId)
-      this.fireLoopHaltedSessions.delete(sessionId)
-      this.fireLoopHaltReasonBySession.delete(sessionId)
-      this.fireLoopHaltSummaryBySession.delete(sessionId)
-      this.fireLoopReplyEmittedSessions.delete(sessionId)
-      this.emptyOutputStreakBySession.delete(sessionId)
-      this.harnessTurnHaltResetter?.(sessionId)
+      this.ctx.activeSessions.delete(sessionId)
+      this.ctx.autonomousSessions.delete(sessionId)
+      this.ctx.acknowledgedSessions.delete(sessionId)
+      this.ctx.trackedToolsBySession.delete(sessionId)
+      this.ctx.fireLoopHaltedSessions.delete(sessionId)
+      this.ctx.fireLoopHaltReasonBySession.delete(sessionId)
+      this.ctx.fireLoopHaltSummaryBySession.delete(sessionId)
+      this.ctx.fireLoopReplyEmittedSessions.delete(sessionId)
+      this.ctx.emptyOutputStreakBySession.delete(sessionId)
+      this.ctx.harnessTurnHaltResetter?.(sessionId)
     }
   }
 
   private resolveTurnDone(sessionId: string): void {
     if (sessionId.length > 0) {
-      const entry = this.activeTurnDoneBySession.get(sessionId)
+      const entry = this.ctx.activeTurnDoneBySession.get(sessionId)
       if (entry) {
-        this.activeTurnDoneBySession.delete(sessionId)
+        this.ctx.activeTurnDoneBySession.delete(sessionId)
         entry.resolve()
       }
     }
   }
 
-  /** @internal */ finishActiveTurn(sessionId?: string): void {
+  private finishActiveTurn(sessionId?: string): void {
     if (sessionId !== undefined && sessionId.length > 0) {
       this.markTurnInactive(sessionId)
       this.resolveTurnDone(sessionId)
       return
     }
-    this.activeSessions.clear()
-    this.trackedToolsBySession.clear()
-    const entries = Array.from(this.activeTurnDoneBySession.values())
-    this.activeTurnDoneBySession.clear()
+    this.ctx.activeSessions.clear()
+    this.ctx.trackedToolsBySession.clear()
+    const entries = Array.from(this.ctx.activeTurnDoneBySession.values())
+    this.ctx.activeTurnDoneBySession.clear()
     for (const entry of entries) {
       entry.resolve()
     }
@@ -878,21 +773,21 @@ export class OpenAgentsEngine {
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
     }
   ): Effect.Effect<Session.ID, unknown> {
-    const self = this
+    const ctx = this.ctx
     return Effect.gen(function* () {
       const explicitConvId = opts?.conversationId?.trim() ?? ""
-      const convId = explicitConvId.length > 0 ? explicitConvId : self.activeConversationId
+      const convId = explicitConvId.length > 0 ? explicitConvId : ctx.activeConversationId
 
       let sessionId: Session.ID | null =
         convId.length > 0
-          ? (self.convToSession.get(convId) ?? null)
-          : self.activeSessionId && !self.sessionToConv.has(self.activeSessionId)
-            ? self.activeSessionId
+          ? (ctx.convToSession.get(convId) ?? null)
+          : ctx.activeSessionId && !ctx.sessionToConv.has(ctx.activeSessionId)
+            ? ctx.activeSessionId
             : null
 
       if (!sessionId && convId.length > 0) {
         const listed = yield* oc.sessions
-          .list({ directory: AbsolutePath.make(self.cwd), limit: 50 })
+          .list({ directory: AbsolutePath.make(ctx.cwd), limit: 50 })
           .pipe(Effect.catch(() => Effect.succeed(null)))
         const sessions = listed && Array.isArray(listed.data) ? listed.data : []
         const matched = sessions.find((item) => {
@@ -901,19 +796,19 @@ export class OpenAgentsEngine {
         })
         if (matched && typeof matched.id === "string") {
           sessionId = Session.ID.make(matched.id)
-          self.convToSession.set(convId, sessionId)
-          self.sessionToConv.set(sessionId, convId)
+          ctx.convToSession.set(convId, sessionId)
+          ctx.sessionToConv.set(sessionId, convId)
         }
       }
 
-      const requestedModel = opts?.model ?? self.selectedModel
+      const requestedModel = opts?.model ?? ctx.selectedModel
       const modelRef = parseModelRef(requestedModel)
       const requestedAgent = opts?.agent?.trim() ?? ""
 
       if (!sessionId) {
-        const autoTitle = self.options.autoTitle === true
+        const autoTitle = ctx.options.autoTitle === true
         const created = yield* oc.sessions.create({
-          location: Location.Ref.make({ directory: AbsolutePath.make(self.cwd) }),
+          location: Location.Ref.make({ directory: AbsolutePath.make(ctx.cwd) }),
           ...(!autoTitle
             ? { title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents" }
             : {}),
@@ -923,19 +818,19 @@ export class OpenAgentsEngine {
         })
         sessionId = created.id
         if (convId.length > 0) {
-          self.convToSession.set(convId, sessionId)
-          self.sessionToConv.set(sessionId, convId)
+          ctx.convToSession.set(convId, sessionId)
+          ctx.sessionToConv.set(sessionId, convId)
         }
       }
 
-      self.managedSessions.add(sessionId)
-      self.sessionCwd.set(sessionId, self.cwd)
-      self.sessionModel.set(sessionId, requestedModel)
-      if (self.activeConversationId === "" || self.activeConversationId === convId) {
+      ctx.managedSessions.add(sessionId)
+      ctx.sessionCwd.set(sessionId, ctx.cwd)
+      ctx.sessionModel.set(sessionId, requestedModel)
+      if (ctx.activeConversationId === "" || ctx.activeConversationId === convId) {
         if (convId.length > 0) {
-          self.activeConversationId = convId
+          ctx.activeConversationId = convId
         }
-        self.activeSessionId = sessionId
+        ctx.activeSessionId = sessionId
       }
 
       if (requestedAgent.length > 0) {
@@ -953,7 +848,7 @@ export class OpenAgentsEngine {
       })
 
       const recall = opts?.recall ?? []
-      if (recall.length > 0 && (!convId || !self.seededRecallConversations.has(convId))) {
+      if (recall.length > 0 && (!convId || !ctx.seededRecallConversations.has(convId))) {
         const existingCtx = yield* oc.sessions
           .context({ sessionID: sessionId })
           .pipe(Effect.catch(() => Effect.succeed([])))
@@ -978,7 +873,7 @@ export class OpenAgentsEngine {
             resume: false
           })
         }
-        if (convId) self.seededRecallConversations.add(convId)
+        if (convId) ctx.seededRecallConversations.add(convId)
       }
 
       return sessionId
@@ -997,15 +892,16 @@ export class OpenAgentsEngine {
     }
   ): Effect.Effect<void> {
     const self = this
-    const targetConvId = opts?.conversationId?.trim() || self.activeConversationId
+    const ctx = this.ctx
+    const targetConvId = opts?.conversationId?.trim() || ctx.activeConversationId
     const convField = targetConvId.length > 0 ? { conversationId: targetConvId } : {}
     let boundSessionId: Session.ID | null = null
     return Effect.gen(function* () {
-      const requestedModel = opts?.model ?? self.selectedModel
+      const requestedModel = opts?.model ?? ctx.selectedModel
       const targetRef = parseModelRef(requestedModel)
       if (
-        self.requireAuth &&
-        !self.authHeader &&
+        ctx.requireAuth &&
+        !ctx.authHeader &&
         targetRef.providerID !== PSIONIC_PROVIDER_ID &&
         targetRef.providerID !== SUBQ_PROVIDER_ID &&
         targetRef.providerID !== FIREWORKS_PROVIDER_ID
@@ -1018,7 +914,7 @@ export class OpenAgentsEngine {
         })
         return
       }
-      self.lastRequestedModel = requestedModel
+      ctx.lastRequestedModel = requestedModel
 
       const oc = yield* self.startEffect
       const sessionID = yield* self.ensureSessionEffect(oc, {
@@ -1043,10 +939,10 @@ export class OpenAgentsEngine {
         })
 
       const noteKey = targetConvId || "__default__"
-      const queuedNotes = self.pendingExternalContextNotesByConv.get(noteKey)
+      const queuedNotes = ctx.pendingExternalContextNotesByConv.get(noteKey)
       let effectivePrompt = prompt
       if (queuedNotes && queuedNotes.length > 0) {
-        self.pendingExternalContextNotesByConv.delete(noteKey)
+        ctx.pendingExternalContextNotesByConv.delete(noteKey)
         effectivePrompt = `${queuedNotes.join("\n\n")}\n\n${prompt}`
       }
 
@@ -1088,35 +984,37 @@ export class OpenAgentsEngine {
       readonly delivery?: "steer" | "queue" | undefined
     }
   ): Promise<void> {
-    await Effect.runPromise(this.sendPromptEffect(prompt, opts))
+    await this.ctx.runPromise(this.sendPromptEffect(prompt, opts))
   }
 
   steerEffect(text: string): Effect.Effect<void, unknown> {
-    const self = this
+    const ctx = this.ctx
     return Effect.gen(function* () {
-      if (!self.opencode || !self.activeSessionId) return
-      const sidStr = String(self.activeSessionId)
-      self.autonomousSessions.delete(sidStr)
-      self.acknowledgedSessions.delete(sidStr)
-      const phase = self.activeStreamPhaseBySession.get(sidStr)
-      const canceller = self.activeStreamCancellerBySession.get(sidStr)
+      if (!ctx.opencode || !ctx.activeSessionId) return
+      const oc = ctx.opencode
+      const activeSid = ctx.activeSessionId
+      const sidStr = String(activeSid)
+      ctx.autonomousSessions.delete(sidStr)
+      ctx.acknowledgedSessions.delete(sidStr)
+      const phase = ctx.activeStreamPhaseBySession.get(sidStr)
+      const canceller = ctx.activeStreamCancellerBySession.get(sidStr)
       if (canceller && (phase === "no_output" || phase === "thinking")) {
-        self.preemptedSteerSessions.add(sidStr)
-        self.harnessDiagnostics.steerPreemptions += 1
-        self.activeStreamCancellerBySession.delete(sidStr)
-        self.activeStreamPhaseBySession.delete(sidStr)
+        ctx.preemptedSteerSessions.add(sidStr)
+        ctx.harnessDiagnostics.steerPreemptions += 1
+        ctx.activeStreamCancellerBySession.delete(sidStr)
+        ctx.activeStreamPhaseBySession.delete(sidStr)
         try {
           canceller()
         } catch {
           // ignore stream abort errors
         }
-        yield* self.opencode.sessions
-          .wait({ sessionID: self.activeSessionId })
+        yield* oc.sessions
+          .wait({ sessionID: activeSid })
           .pipe(Effect.timeoutOption(Duration.millis(500)), Effect.ignore)
-        self.preemptedSteerSessions.delete(sidStr)
+        ctx.preemptedSteerSessions.delete(sidStr)
       }
-      yield* self.opencode.sessions.prompt({
-        sessionID: self.activeSessionId,
+      yield* oc.sessions.prompt({
+        sessionID: activeSid,
         text,
         delivery: "steer"
       })
@@ -1124,37 +1022,38 @@ export class OpenAgentsEngine {
   }
 
   async steer(text: string): Promise<void> {
-    await Effect.runPromise(this.steerEffect(text))
+    await this.ctx.runPromise(this.steerEffect(text))
   }
 
   interruptEffect(conversationId?: string): Effect.Effect<void> {
-    const self = this
+    const ctx = this.ctx
     return Effect.gen(function* () {
-      if (!self.opencode) return
+      if (!ctx.opencode) return
       const clean = conversationId?.trim() ?? ""
       const target =
-        clean.length > 0 ? (self.convToSession.get(clean) ?? null) : self.activeSessionId
+        clean.length > 0 ? (ctx.convToSession.get(clean) ?? null) : ctx.activeSessionId
       if (!target) return
-      yield* self.opencode.sessions
+      yield* ctx.opencode.sessions
         .interrupt({ sessionID: target, resume: false })
         .pipe(Effect.ignore)
     })
   }
 
   async interrupt(conversationId?: string): Promise<void> {
-    await Effect.runPromise(this.interruptEffect(conversationId))
+    await this.ctx.runPromise(this.interruptEffect(conversationId))
   }
 
   interruptAllEffect(): Effect.Effect<void> {
-    const self = this
+    const ctx = this.ctx
     return Effect.gen(function* () {
-      if (!self.opencode) return
-      const targets = new Set<string>(self.activeSessions)
-      if (self.activeSessionId) {
-        targets.add(self.activeSessionId)
+      if (!ctx.opencode) return
+      const oc = ctx.opencode
+      const targets = new Set<string>(ctx.activeSessions)
+      if (ctx.activeSessionId) {
+        targets.add(ctx.activeSessionId)
       }
       for (const sid of targets) {
-        yield* self.opencode.sessions
+        yield* oc.sessions
           .interrupt({ sessionID: Session.ID.make(sid), resume: false })
           .pipe(Effect.ignore)
       }
@@ -1162,81 +1061,15 @@ export class OpenAgentsEngine {
   }
 
   async interruptAll(): Promise<void> {
-    await Effect.runPromise(this.interruptAllEffect())
+    await this.ctx.runPromise(this.interruptAllEffect())
   }
-
 
   async prewarmInferenceConnection(opts?: {
     readonly force?: boolean
     readonly model?: string
+    readonly timeoutMs?: number
   }): Promise<InferencePrewarmResult> {
-    return prewarmInferenceConnectionFn.call(this as unknown as OpenAgentsEngineInternals, opts)
-  }
-
-  private bootEffect(): Effect.Effect<OpenCode.Interface, Error> {
-    return bootEffectFn.call(this as unknown as OpenAgentsEngineInternals)
-  }
-
-  /** @internal */
-  waitForProviderReady(oc: OpenCode.Interface): Effect.Effect<void> {
-    return waitForProviderReadyFn.call(this as unknown as OpenAgentsEngineInternals, oc)
-  }
-
-  /** @internal */
-  snapshotSubagent(sub: TrackedSubagentState): EngineSubagentSnapshot {
-    return snapshotSubagentFn.call(this as unknown as OpenAgentsEngineInternals, sub)
-  }
-
-  /** @internal */
-  detailSubagent(sub: TrackedSubagentState): EngineSubagentDetail {
-    return detailSubagentFn.call(this as unknown as OpenAgentsEngineInternals, sub)
-  }
-
-  /** @internal */
-  belongsToActiveSession(parentSessionId: string): boolean {
-    return belongsToActiveSessionFn.call(this as unknown as OpenAgentsEngineInternals, parentSessionId)
-  }
-
-  /** @internal */
-  upsertSubagent(
-    id: string,
-    patch: Parameters<OpenAgentsEngineInternals["upsertSubagent"]>[1]
-  ): TrackedSubagentState {
-    return upsertSubagentFn.call(this as unknown as OpenAgentsEngineInternals, id, patch)
-  }
-
-  /** @internal */
-  emitSubagentUpdateIfActive(sub: TrackedSubagentState): void {
-    emitSubagentUpdateIfActiveFn.call(this as unknown as OpenAgentsEngineInternals, sub)
-  }
-
-  /** @internal */
-  emitSubagentActivityIfActive(sub: TrackedSubagentState, delta: EngineSubagentActivityDelta): void {
-    emitSubagentActivityIfActiveFn.call(this as unknown as OpenAgentsEngineInternals, sub, delta)
-  }
-
-  /** @internal */
-  closeSubagentRunningThoughts(sub: TrackedSubagentState, nowMs: number): void {
-    closeSubagentRunningThoughtsFn.call(this as unknown as OpenAgentsEngineInternals, sub, nowMs)
-  }
-
-  /** @internal */
-  promoteSubagentInterimReply(sub: TrackedSubagentState): void {
-    promoteSubagentInterimReplyFn.call(this as unknown as OpenAgentsEngineInternals, sub)
-  }
-
-  /** @internal */
-  handleSubagentEvent(
-    sub: TrackedSubagentState,
-    eventType: string,
-    data: Record<string, unknown>
-  ): void {
-    handleSubagentEventFn.call(this as unknown as OpenAgentsEngineInternals, sub, eventType, data)
-  }
-
-  /** @internal */
-  handleOpenCodeEvent(event: { readonly type: string; readonly data: unknown }): void {
-    handleOpenCodeEventFn.call(this as unknown as OpenAgentsEngineInternals, event)
+    return prewarmInferenceConnectionFn(this.ctx, opts)
   }
 
   async replyPermission(
@@ -1245,7 +1078,7 @@ export class OpenAgentsEngine {
     sessionId?: string,
     message?: string
   ): Promise<boolean> {
-    return replyPermissionFn.call(this as unknown as OpenAgentsEngineInternals, requestId, decision, sessionId, message)
+    return replyPermissionFn(this.ctx, requestId, decision, sessionId, message)
   }
 
   async replyQuestion(
@@ -1253,230 +1086,128 @@ export class OpenAgentsEngine {
     answer: Record<string, string | ReadonlyArray<string>>,
     sessionId?: string
   ): Promise<boolean> {
-    return replyQuestionFn.call(this as unknown as OpenAgentsEngineInternals, formId, answer, sessionId)
+    return replyQuestionFn(this.ctx, formId, answer, sessionId)
   }
 
   getConfigFilePath(): string {
-    return getConfigFilePathFn.call(this as unknown as OpenAgentsEngineInternals)
+    return getConfigFilePathFn(this.ctx)
   }
 
   async compactSession(): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return compactSessionFn.call(this as unknown as OpenAgentsEngineInternals)
+    return compactSessionFn(this.ctx)
   }
 
   async forkSession(): Promise<{ readonly ok: boolean; readonly sessionId?: string; readonly error?: string }> {
-    return forkSessionFn.call(this as unknown as OpenAgentsEngineInternals)
+    return forkSessionFn(this.ctx)
   }
 
   async revertLastTurn(includeFiles = true): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return revertLastTurnFn.call(this as unknown as OpenAgentsEngineInternals, includeFiles)
+    return revertLastTurnFn(this.ctx, includeFiles)
   }
 
   async exportSessionMarkdown(): Promise<{ readonly ok: boolean; readonly markdown: string; readonly error?: string }> {
-    return exportSessionMarkdownFn.call(this as unknown as OpenAgentsEngineInternals)
+    return exportSessionMarkdownFn(this.ctx)
   }
 
   async listSavedPermissions(): Promise<
     ReadonlyArray<{ readonly id: string; readonly action: string; readonly resource: string }>
   > {
-    return listSavedPermissionsFn.call(this as unknown as OpenAgentsEngineInternals)
+    return listSavedPermissionsFn(this.ctx)
   }
 
   async removeSavedPermission(id: string): Promise<boolean> {
-    return removeSavedPermissionFn.call(this as unknown as OpenAgentsEngineInternals, id)
+    return removeSavedPermissionFn(this.ctx, id)
   }
 
   async listMcpServers(): Promise<
     ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>
   > {
-    return listMcpServersFn.call(this as unknown as OpenAgentsEngineInternals)
+    return listMcpServersFn(this.ctx)
   }
 
   async toggleMcpServer(name: string, connect: boolean): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return toggleMcpServerFn.call(this as unknown as OpenAgentsEngineInternals, name, connect)
+    return toggleMcpServerFn(this.ctx, name, connect)
   }
 
   async askSideQuestion(
     question: string
   ): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> {
-    return askSideQuestionFn.call(this as unknown as OpenAgentsEngineInternals, question)
-  }
-
-  /** @internal */
-  persistSessionTranscriptMirrorEffect(
-    oc: OpenCode.Interface,
-    sid: Session.ID,
-    knownParentSessionId?: string
-  ): Effect.Effect<void, never> {
-    return persistSessionTranscriptMirrorEffectFn.call(
-      this as unknown as OpenAgentsEngineInternals,
-      oc,
-      sid,
-      knownParentSessionId
-    )
+    return askSideQuestionFn(this.ctx, question)
   }
 
   waitForIdleEffect(conversationId?: string): Effect.Effect<void, unknown> {
-    return waitForIdleEffectFn.call(this as unknown as OpenAgentsEngineInternals, conversationId)
+    return waitForIdleEffectFn(this.ctx, conversationId)
   }
 
   async waitForIdle(conversationId?: string): Promise<void> {
-    return waitForIdleFn.call(this as unknown as OpenAgentsEngineInternals, conversationId)
+    return waitForIdleFn(this.ctx, conversationId)
   }
 
   async waitForIdleTree(conversationId?: string): Promise<void> {
-    return waitForIdleTreeFn.call(this as unknown as OpenAgentsEngineInternals, conversationId)
+    return waitForIdleTreeFn(this.ctx, conversationId)
   }
 
   async getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {
-    return getSessionContextFn.call(this as unknown as OpenAgentsEngineInternals, sessionId)
-  }
-
-  /** @internal */
-  async resolveParentSessionId(
-    oc: OpenCode.Interface,
-    conversationId?: string,
-    knownChildIds?: ReadonlyArray<string>
-  ): Promise<Session.ID | null> {
-    return resolveParentSessionIdFn.call(
-      this as unknown as OpenAgentsEngineInternals,
-      oc,
-      conversationId,
-      knownChildIds
-    )
+    return getSessionContextFn(this.ctx, sessionId)
   }
 
   async getSubagentDetail(childSessionId: string): Promise<EngineSubagentDetail | null> {
-    return getSubagentDetailFn.call(this as unknown as OpenAgentsEngineInternals, childSessionId)
+    return getSubagentDetailFn(this.ctx, childSessionId)
   }
 
   async hydrateSubagentsForConversation(
     conversationId?: string,
     knownChildIds?: ReadonlyArray<string>
   ): Promise<ReadonlyArray<EngineSubagentDetail>> {
-    return hydrateSubagentsForConversationFn.call(
-      this as unknown as OpenAgentsEngineInternals,
-      conversationId,
-      knownChildIds
-    )
-  }
-
-  /** @internal */
-  async syncBackgroundParentWakeups(
-    parentSessionId: string,
-    knownConversationId: string,
-    notify: boolean
-  ): Promise<void> {
-    return syncBackgroundParentWakeupsFn.call(
-      this as unknown as OpenAgentsEngineInternals,
-      parentSessionId,
-      knownConversationId,
-      notify
-    )
+    return hydrateSubagentsForConversationFn(this.ctx, conversationId, knownChildIds)
   }
 
   async listSubagents(): Promise<ReadonlyArray<EngineSubagentDetail>> {
-    return listSubagentsFn.call(this as unknown as OpenAgentsEngineInternals)
+    return listSubagentsFn(this.ctx)
   }
 
   async stopSubagent(childSessionId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return stopSubagentFn.call(this as unknown as OpenAgentsEngineInternals, childSessionId)
+    return stopSubagentFn(this.ctx, childSessionId)
   }
 
   async sendSubagentMessage(
     childSessionId: string,
     text: string
   ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return sendSubagentMessageFn.call(this as unknown as OpenAgentsEngineInternals, childSessionId, text)
-  }
-
-  /** @internal */
-  snapshotBackgroundJob(job: TrackedBackgroundJobState): EngineBackgroundJobSnapshot {
-    return snapshotBackgroundJobFn.call(this as unknown as OpenAgentsEngineInternals, job)
-  }
-
-  /** @internal */
-  detailBackgroundJob(job: TrackedBackgroundJobState): EngineBackgroundJobDetail {
-    return detailBackgroundJobFn.call(this as unknown as OpenAgentsEngineInternals, job)
-  }
-
-  /** @internal */
-  findBackgroundJobByShellId(shellId: string): TrackedBackgroundJobState | null {
-    return findBackgroundJobByShellIdFn.call(this as unknown as OpenAgentsEngineInternals, shellId)
-  }
-
-  /** @internal */
-  recordShellInfo(info: Record<string, unknown>): void {
-    recordShellInfoFn.call(this as unknown as OpenAgentsEngineInternals, info)
-  }
-
-  /** @internal */
-  upsertBackgroundJob(
-    id: string,
-    patch: Parameters<OpenAgentsEngineInternals["upsertBackgroundJob"]>[1]
-  ): TrackedBackgroundJobState {
-    return upsertBackgroundJobFn.call(this as unknown as OpenAgentsEngineInternals, id, patch)
-  }
-
-  /** @internal */
-  upsertBackgroundJobFromInfo(
-    info: Record<string, unknown>,
-    kind: EngineBackgroundJobKind
-  ): TrackedBackgroundJobState | null {
-    return upsertBackgroundJobFromInfoFn.call(this as unknown as OpenAgentsEngineInternals, info, kind)
-  }
-
-  /** @internal */
-  syncBackgroundShellTerminalMirror(job: TrackedBackgroundJobState): void {
-    syncBackgroundShellTerminalMirrorFn.call(this as unknown as OpenAgentsEngineInternals, job)
-  }
-
-  /** @internal */
-  emitBackgroundJobUpdate(job: TrackedBackgroundJobState): void {
-    emitBackgroundJobUpdateFn.call(this as unknown as OpenAgentsEngineInternals, job)
-  }
-
-  /** @internal */
-  async fetchShellMetaAndTail(oc: OpenCode.Interface, job: TrackedBackgroundJobState): Promise<void> {
-    return fetchShellMetaAndTailFn.call(this as unknown as OpenAgentsEngineInternals, oc, job)
-  }
-
-  /** @internal */
-  async refreshShellJobMetadataAndTail(jobId: string): Promise<void> {
-    return refreshShellJobMetadataAndTailFn.call(this as unknown as OpenAgentsEngineInternals, jobId)
+    return sendSubagentMessageFn(this.ctx, childSessionId, text)
   }
 
   async hydrateJobsForConversation(
     conversationId?: string
   ): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
-    return hydrateJobsForConversationFn.call(this as unknown as OpenAgentsEngineInternals, conversationId)
+    return hydrateJobsForConversationFn(this.ctx, conversationId)
   }
 
   async listJobs(): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
-    return listJobsFn.call(this as unknown as OpenAgentsEngineInternals)
+    return listJobsFn(this.ctx)
   }
 
   async getJobDetail(jobId: string): Promise<EngineBackgroundJobDetail | null> {
-    return getJobDetailFn.call(this as unknown as OpenAgentsEngineInternals, jobId)
+    return getJobDetailFn(this.ctx, jobId)
   }
 
   async stopJob(jobId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return stopJobFn.call(this as unknown as OpenAgentsEngineInternals, jobId)
+    return stopJobFn(this.ctx, jobId)
   }
 
   getActiveLspServiceCount(): number {
-    return getActiveLspServiceCountFn.call(this as unknown as OpenAgentsEngineInternals)
+    return getActiveLspServiceCountFn(this.ctx)
   }
 
   getActiveLspProcessCount(): number {
-    return getActiveLspProcessCountFn.call(this as unknown as OpenAgentsEngineInternals)
+    return getActiveLspProcessCountFn(this.ctx)
   }
 
   closeEffect(): Effect.Effect<void> {
-    return closeEffectFn.call(this as unknown as OpenAgentsEngineInternals)
+    return closeEffectFn(this.ctx)
   }
 
   async close(): Promise<void> {
-    return closeFn.call(this as unknown as OpenAgentsEngineInternals)
+    return closeFn(this.ctx)
   }
 }

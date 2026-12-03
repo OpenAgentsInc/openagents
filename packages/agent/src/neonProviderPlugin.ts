@@ -27,9 +27,9 @@ import {
   isTransientNeonError
 } from "./oaHarnessCore.ts"
 import {
-  wrapPsionicResponseForTelemetry,
-  type PsionicTurnTelemetry
-} from "./psionicProviderPlugin.ts"
+  wrapProviderResponseForTelemetry as wrapPsionicResponseForTelemetry,
+  type ProviderTurnTelemetry as PsionicTurnTelemetry
+} from "./providers/openAiCompatiblePlugin.ts"
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"

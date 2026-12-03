@@ -1,12 +1,11 @@
 import { Session } from "@opencode/schema"
-import { Effect } from "effect"
 import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
 import {
   extractLocationDirectory,
   type TrackedSubagentState,
   type TrackedToolCall
 } from "./engineHelpers.ts"
-import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
+import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type {
   EngineSubagentActivityDelta,
   EngineSubagentDetail,
@@ -17,8 +16,29 @@ import {
   extractToolContentText,
   formatToolCommandLabel
 } from "./sessionContextParsers.ts"
+import { persistSessionTranscriptMirrorEffect } from "./sessionOperations.ts"
 
-export function snapshotSubagent(this: OpenAgentsEngineInternals, sub: TrackedSubagentState): EngineSubagentSnapshot {
+export type SubagentPatch = Partial<{
+  readonly parentSessionId: string
+  readonly agent: string
+  readonly title: string
+  readonly description: string
+  readonly prompt: string
+  readonly directory: string
+  readonly status: EngineSubagentStatus
+  readonly startedAtMs: number
+  readonly endedAtMs: number | null
+  readonly toolCount: number
+  readonly currentAction: string
+  readonly waitingPermission: boolean
+  readonly reply: string
+  readonly errorText: string
+}>
+
+export function snapshotSubagent(
+  _ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState
+): EngineSubagentSnapshot {
   return {
     id: sub.id,
     parentSessionId: sub.parentSessionId,
@@ -38,49 +58,40 @@ export function snapshotSubagent(this: OpenAgentsEngineInternals, sub: TrackedSu
   }
 }
 
-export function detailSubagent(this: OpenAgentsEngineInternals, sub: TrackedSubagentState): EngineSubagentDetail {
+export function detailSubagent(
+  ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState
+): EngineSubagentDetail {
   return {
-    ...this.snapshotSubagent(sub),
+    ...snapshotSubagent(ctx, sub),
     activity: [...sub.activity]
   }
 }
 
-export function belongsToActiveSession(this: OpenAgentsEngineInternals, parentSessionId: string): boolean {
-  if (!this.activeSessionId) return true
-  if (parentSessionId === this.activeSessionId) return true
+export function belongsToActiveSession(
+  ctx: OpenAgentsEngineContext,
+  parentSessionId: string
+): boolean {
+  if (!ctx.activeSessionId) return true
+  if (parentSessionId === ctx.activeSessionId) return true
   let cursor = parentSessionId
   const seen = new Set<string>()
   while (cursor.length > 0 && !seen.has(cursor)) {
     seen.add(cursor)
-    const parentSub = this.subagents.get(cursor)
+    const parentSub = ctx.subagents.get(cursor)
     if (!parentSub) break
-    if (parentSub.parentSessionId === this.activeSessionId) return true
+    if (parentSub.parentSessionId === ctx.activeSessionId) return true
     cursor = parentSub.parentSessionId
   }
   return false
 }
 
 export function upsertSubagent(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   id: string,
-  patch: Partial<{
-    readonly parentSessionId: string
-    readonly agent: string
-    readonly title: string
-    readonly description: string
-    readonly prompt: string
-    readonly directory: string
-    readonly status: EngineSubagentStatus
-    readonly startedAtMs: number
-    readonly endedAtMs: number | null
-    readonly toolCount: number
-    readonly currentAction: string
-    readonly waitingPermission: boolean
-    readonly reply: string
-    readonly errorText: string
-  }>
+  patch: SubagentPatch
 ): TrackedSubagentState {
-  const existing = this.subagents.get(id)
+  const existing = ctx.subagents.get(id)
   if (existing) {
     if (patch.parentSessionId && patch.parentSessionId.length > 0) {
       existing.parentSessionId = patch.parentSessionId
@@ -92,7 +103,10 @@ export function upsertSubagent(
     if (patch.directory && patch.directory.length > 0) existing.directory = patch.directory
     if (patch.status !== undefined) existing.status = patch.status
     if (patch.startedAtMs !== undefined && patch.startedAtMs > 0) {
-      existing.startedAtMs = existing.startedAtMs > 0 ? Math.min(existing.startedAtMs, patch.startedAtMs) : patch.startedAtMs
+      existing.startedAtMs =
+        existing.startedAtMs > 0
+          ? Math.min(existing.startedAtMs, patch.startedAtMs)
+          : patch.startedAtMs
     }
     if (patch.endedAtMs !== undefined) existing.endedAtMs = patch.endedAtMs
     if (patch.toolCount !== undefined) existing.toolCount = Math.max(existing.toolCount, patch.toolCount)
@@ -104,12 +118,12 @@ export function upsertSubagent(
   }
   const created: TrackedSubagentState = {
     id,
-    parentSessionId: patch.parentSessionId || (this.activeSessionId ?? ""),
+    parentSessionId: patch.parentSessionId || (ctx.activeSessionId ?? ""),
     agent: patch.agent || "general",
     title: patch.title || patch.description || "Subagent",
     description: patch.description || patch.title || "Subagent",
     prompt: patch.prompt || "",
-    directory: patch.directory || this.cwd,
+    directory: patch.directory || ctx.cwd,
     status: patch.status ?? "running",
     startedAtMs: patch.startedAtMs && patch.startedAtMs > 0 ? patch.startedAtMs : Date.now(),
     endedAtMs: patch.endedAtMs ?? null,
@@ -121,23 +135,34 @@ export function upsertSubagent(
     activity: [],
     nextActSeq: 0
   }
-  this.subagents.set(id, created)
+  ctx.subagents.set(id, created)
   return created
 }
 
-export function emitSubagentUpdateIfActive(this: OpenAgentsEngineInternals, sub: TrackedSubagentState): void {
-  if (this.belongsToActiveSession(sub.parentSessionId)) {
-    this.emit({ kind: "subagent_update", subagent: this.snapshotSubagent(sub) })
+export function emitSubagentUpdateIfActive(
+  ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState
+): void {
+  if (belongsToActiveSession(ctx, sub.parentSessionId)) {
+    ctx.emit({ kind: "subagent_update", subagent: snapshotSubagent(ctx, sub) })
   }
 }
 
-export function emitSubagentActivityIfActive(this: OpenAgentsEngineInternals, sub: TrackedSubagentState, delta: EngineSubagentActivityDelta): void {
-  if (this.belongsToActiveSession(sub.parentSessionId)) {
-    this.emit({ kind: "subagent_activity", subagentId: sub.id, delta })
+export function emitSubagentActivityIfActive(
+  ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState,
+  delta: EngineSubagentActivityDelta
+): void {
+  if (belongsToActiveSession(ctx, sub.parentSessionId)) {
+    ctx.emit({ kind: "subagent_activity", subagentId: sub.id, delta })
   }
 }
 
-export function closeSubagentRunningThoughts(this: OpenAgentsEngineInternals, sub: TrackedSubagentState, nowMs: number): void {
+export function closeSubagentRunningThoughts(
+  _ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState,
+  nowMs: number
+): void {
   for (let i = 0; i < sub.activity.length; i += 1) {
     const item = sub.activity[i]
     if (item && item.kind === "thought" && item.running === true) {
@@ -154,7 +179,10 @@ export function closeSubagentRunningThoughts(this: OpenAgentsEngineInternals, su
   }
 }
 
-export function promoteSubagentInterimReply(this: OpenAgentsEngineInternals, sub: TrackedSubagentState): void {
+export function promoteSubagentInterimReply(
+  _ctx: OpenAgentsEngineContext,
+  sub: TrackedSubagentState
+): void {
   const trimmed = sub.reply.trim()
   if (trimmed.length > 0) {
     sub.nextActSeq += 1
@@ -169,16 +197,16 @@ export function promoteSubagentInterimReply(this: OpenAgentsEngineInternals, sub
 }
 
 export function handleSubagentEvent(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   sub: TrackedSubagentState,
   eventType: string,
   data: Record<string, unknown>
 ): void {
   const now = Date.now()
-  let toolMap = this.subagentTrackedTools.get(sub.id)
+  let toolMap = ctx.subagentTrackedTools.get(sub.id)
   if (!toolMap) {
     toolMap = new Map<string, TrackedToolCall>()
-    this.subagentTrackedTools.set(sub.id, toolMap)
+    ctx.subagentTrackedTools.set(sub.id, toolMap)
   }
 
   switch (eventType) {
@@ -187,8 +215,8 @@ export function handleSubagentEvent(
       sub.endedAtMs = null
       sub.waitingPermission = false
       if (!sub.currentAction) sub.currentAction = "Working…"
-      this.emitSubagentActivityIfActive(sub, { kind: "status", status: "running" })
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "status", status: "running" })
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
@@ -196,8 +224,8 @@ export function handleSubagentEvent(
       const dir = extractLocationDirectory(data)
       if (dir.length > 0 && dir !== sub.directory) {
         sub.directory = dir
-        this.emitSubagentActivityIfActive(sub, { kind: "moved", directory: dir })
-        this.emitSubagentUpdateIfActive(sub)
+        emitSubagentActivityIfActive(ctx, sub, { kind: "moved", directory: dir })
+        emitSubagentUpdateIfActive(ctx, sub)
       }
       break
     }
@@ -207,7 +235,7 @@ export function handleSubagentEvent(
       if (title.length > 0) {
         sub.title = title
         if (sub.description === "Subagent") sub.description = title
-        this.emitSubagentUpdateIfActive(sub)
+        emitSubagentUpdateIfActive(ctx, sub)
       }
       break
     }
@@ -215,7 +243,7 @@ export function handleSubagentEvent(
     case "session.reasoning.delta": {
       const delta = typeof data["delta"] === "string" ? data["delta"] : ""
       if (delta.length === 0 || isOpaqueSubqReasoningToken(delta)) break
-      if (sub.reply.length > 0) this.promoteSubagentInterimReply(sub)
+      if (sub.reply.length > 0) promoteSubagentInterimReply(ctx, sub)
       const tail = sub.activity[sub.activity.length - 1]
       if (tail && tail.kind === "thought" && tail.running === true) {
         sub.activity[sub.activity.length - 1] = {
@@ -234,20 +262,20 @@ export function handleSubagentEvent(
       }
       const actionChanged = sub.currentAction !== "Thinking…"
       sub.currentAction = "Thinking…"
-      this.emitSubagentActivityIfActive(sub, { kind: "thought", text: delta })
-      if (actionChanged) this.emitSubagentUpdateIfActive(sub)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "thought", text: delta })
+      if (actionChanged) emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
     case "session.text.delta": {
       const delta = typeof data["delta"] === "string" ? data["delta"] : ""
       if (delta.length === 0) break
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
       sub.reply += delta
       const actionChanged = sub.currentAction !== "Responding…"
       sub.currentAction = "Responding…"
-      this.emitSubagentActivityIfActive(sub, { kind: "reply", text: delta })
-      if (actionChanged) this.emitSubagentUpdateIfActive(sub)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "reply", text: delta })
+      if (actionChanged) emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
@@ -258,7 +286,7 @@ export function handleSubagentEvent(
         toolMap.set(id, {
           id,
           name,
-          ticket: this.nextTicket++,
+          ticket: ctx.nextTicket++,
           startedAtMs: now,
           command: name,
           filePath: ""
@@ -276,7 +304,7 @@ export function handleSubagentEvent(
       const tracked = toolMap.get(id) ?? {
         id: id || `sub-call-${++sub.nextActSeq}`,
         name: "tool",
-        ticket: this.nextTicket++,
+        ticket: ctx.nextTicket++,
         startedAtMs: now,
         command: "tool",
         filePath: ""
@@ -286,8 +314,8 @@ export function handleSubagentEvent(
       tracked.filePath = formatted.filePath
       if (id.length > 0) toolMap.set(id, tracked)
 
-      this.closeSubagentRunningThoughts(sub, now)
-      if (sub.reply.length > 0) this.promoteSubagentInterimReply(sub)
+      closeSubagentRunningThoughts(ctx, sub, now)
+      if (sub.reply.length > 0) promoteSubagentInterimReply(ctx, sub)
       sub.toolCount += 1
       sub.currentAction = formatted.command
 
@@ -300,14 +328,14 @@ export function handleSubagentEvent(
           running: true,
           startedAtMs: now
         })
-        this.emitSubagentActivityIfActive(sub, {
+        emitSubagentActivityIfActive(ctx, sub, {
           kind: "ask",
           id: tracked.id,
           command: tracked.command,
           filePath: tracked.filePath
         })
       }
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
@@ -317,7 +345,7 @@ export function handleSubagentEvent(
       toolMap.delete(id)
       const name = tracked?.name ?? "tool"
       const output = extractToolContentText(data["content"])
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
 
       if (name === "read") {
         const readPath = tracked?.filePath || "file"
@@ -329,7 +357,7 @@ export function handleSubagentEvent(
           found: true,
           running: false
         })
-        this.emitSubagentActivityIfActive(sub, {
+        emitSubagentActivityIfActive(ctx, sub, {
           kind: "view",
           id: itemId,
           path: readPath,
@@ -370,7 +398,7 @@ export function handleSubagentEvent(
             running: false
           })
         }
-        this.emitSubagentActivityIfActive(sub, {
+        emitSubagentActivityIfActive(ctx, sub, {
           kind: "command",
           id: id || tracked?.id || `sub-cmd-${sub.nextActSeq}`,
           command: cmd,
@@ -379,7 +407,7 @@ export function handleSubagentEvent(
           output
         })
       }
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
@@ -396,14 +424,14 @@ export function handleSubagentEvent(
       const isGenericInterrupt =
         errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
       const fireLoopErr =
-        this.fireLoopHaltedSessions.has(sub.id) && isGenericInterrupt
-          ? this.fireLoopHaltSummaryBySession.get(sub.id) ||
-            this.fireLoopHaltReasonBySession.get(sub.id) ||
+        ctx.fireLoopHaltedSessions.has(sub.id) && isGenericInterrupt
+          ? ctx.fireLoopHaltSummaryBySession.get(sub.id) ||
+            ctx.fireLoopHaltReasonBySession.get(sub.id) ||
             ""
           : ""
       const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
       const contentOut = extractToolContentText(data["content"])
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
 
       if (name === "read") {
         const readPath = tracked?.filePath || "file"
@@ -415,7 +443,7 @@ export function handleSubagentEvent(
           found: false,
           running: false
         })
-        this.emitSubagentActivityIfActive(sub, {
+        emitSubagentActivityIfActive(ctx, sub, {
           kind: "view",
           id: itemId,
           path: readPath,
@@ -451,7 +479,7 @@ export function handleSubagentEvent(
             running: false
           })
         }
-        this.emitSubagentActivityIfActive(sub, {
+        emitSubagentActivityIfActive(ctx, sub, {
           kind: "command",
           id: id || tracked?.id || `sub-cmd-${sub.nextActSeq}`,
           command: cmd,
@@ -460,7 +488,7 @@ export function handleSubagentEvent(
           output: out
         })
       }
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
@@ -473,9 +501,9 @@ export function handleSubagentEvent(
       const message = typeof data["message"] === "string" ? data["message"] : ""
       sub.waitingPermission = true
       sub.currentAction = "Waiting for approval"
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
       if (id.length > 0) {
-        this.emit({
+        ctx.emit({
           kind: "permission_asked",
           id,
           sessionId: sub.id,
@@ -493,9 +521,9 @@ export function handleSubagentEvent(
       const reply = rawReply === "always" || rawReply === "reject" ? rawReply : "once"
       sub.waitingPermission = false
       if (sub.currentAction === "Waiting for approval") sub.currentAction = "Working…"
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentUpdateIfActive(ctx, sub)
       if (requestID.length > 0) {
-        this.emit({
+        ctx.emit({
           kind: "permission_replied",
           id: requestID,
           sessionId: sub.id,
@@ -506,7 +534,7 @@ export function handleSubagentEvent(
     }
 
     case "session.execution.succeeded": {
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
       for (let i = 0; i < sub.activity.length; i += 1) {
         const item = sub.activity[i]
         if (item && item.running === true) {
@@ -518,18 +546,23 @@ export function handleSubagentEvent(
       sub.endedAtMs = now
       sub.currentAction = ""
       sub.waitingPermission = false
-      this.emitSubagentActivityIfActive(sub, { kind: "status", status: "completed" })
-      this.emitSubagentUpdateIfActive(sub)
-      if (this.opencode) {
-        void Effect.runPromise(
-          this.persistSessionTranscriptMirrorEffect(this.opencode, Session.ID.make(sub.id), sub.parentSessionId)
-        ).catch(() => undefined)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "status", status: "completed" })
+      emitSubagentUpdateIfActive(ctx, sub)
+      if (ctx.opencode) {
+        ctx.runFork(
+          persistSessionTranscriptMirrorEffect(
+            ctx,
+            ctx.opencode,
+            Session.ID.make(sub.id),
+            sub.parentSessionId
+          )
+        )
       }
       break
     }
 
     case "session.execution.interrupted": {
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
       for (let i = 0; i < sub.activity.length; i += 1) {
         const item = sub.activity[i]
         if (item && item.running === true) {
@@ -541,13 +574,13 @@ export function handleSubagentEvent(
       sub.endedAtMs = now
       sub.currentAction = ""
       sub.waitingPermission = false
-      this.emitSubagentActivityIfActive(sub, { kind: "status", status: "stopped" })
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "status", status: "stopped" })
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 
     case "session.execution.failed": {
-      this.closeSubagentRunningThoughts(sub, now)
+      closeSubagentRunningThoughts(ctx, sub, now)
       for (let i = 0; i < sub.activity.length; i += 1) {
         const item = sub.activity[i]
         if (item && item.running === true) {
@@ -568,8 +601,8 @@ export function handleSubagentEvent(
       sub.errorText = errMsg
       sub.currentAction = ""
       sub.waitingPermission = false
-      this.emitSubagentActivityIfActive(sub, { kind: "status", status: "failed", errorText: errMsg })
-      this.emitSubagentUpdateIfActive(sub)
+      emitSubagentActivityIfActive(ctx, sub, { kind: "status", status: "failed", errorText: errMsg })
+      emitSubagentUpdateIfActive(ctx, sub)
       break
     }
 

@@ -1,13 +1,19 @@
+import path from "node:path"
 import type { OpenCode } from "@opencode/sdk/effect"
 import type { Session } from "@opencode/schema"
-import type { Effect, Scope } from "effect"
-import type { DynamicToolRegistry } from "../dynamicTools.ts"
-import type { FireLoopMonitorApi } from "../FireLoopMonitor.ts"
-import type { LspWorkspaceManager } from "../lspNamespace.ts"
-import type { OaHarnessDiagnostics } from "../oaHarnessCore.ts"
+import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
+import { DynamicToolRegistry } from "../dynamicTools.ts"
+import { makeFireLoopMonitor, type FireLoopMonitorApi } from "../FireLoopMonitor.ts"
+import { LspWorkspaceManager } from "../lspNamespace.ts"
+import { DEFAULT_NEON_MODEL_ID } from "../neonProviderPlugin.ts"
+import {
+  createEmptyHarnessDiagnostics,
+  resolveOaWorkerHarnessConfig,
+  type OaHarnessDiagnostics
+} from "../oaHarnessCore.ts"
 import type { ActiveProviderAndContext } from "../oaWorkerHarnessPlugin.ts"
-import type { PsionicTurnTelemetry } from "../psionicProviderPlugin.ts"
-import type { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
+import type { ProviderTurnTelemetry } from "../providers/openAiCompatiblePlugin.ts"
+import { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type {
   TrackedBackgroundJobState,
   TrackedShellMeta,
@@ -15,21 +21,43 @@ import type {
   TrackedToolCall
 } from "./engineHelpers.ts"
 import type {
-  EngineBackgroundJobDetail,
-  EngineBackgroundJobKind,
-  EngineBackgroundJobSnapshot,
-  EngineBackgroundJobStatus,
-  EngineSubagentActivityDelta,
-  EngineSubagentDetail,
-  EngineSubagentSnapshot,
   EngineTurnStats,
   EngineUsageSnapshot,
   ExternalSubagentAdapter,
-  ExternalSubagentEvent,
   InferencePrewarmResult,
   OpenAgentsEngineEvent,
   OpenAgentsEngineOptions
 } from "./engineTypes.ts"
+import { canonicalDir, defaultConfigBaseDir } from "./sessionContextParsers.ts"
+
+export interface EngineRuntimeRunner {
+  readonly managedRuntime: ManagedRuntime.ManagedRuntime<never, never>
+  readonly runPromise: <A, E>(effect: Effect.Effect<A, E, never>) => Promise<A>
+  readonly runSync: <A, E>(effect: Effect.Effect<A, E, never>) => A
+  readonly runFork: <A, E>(effect: Effect.Effect<A, E, never>) => void
+  readonly dispose: () => Promise<void>
+}
+
+export const createEngineRuntimeRunner = (): EngineRuntimeRunner => {
+  const managedRuntime = ManagedRuntime.make(Layer.empty)
+  let disposed = false
+  return {
+    managedRuntime,
+    runPromise: <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
+      disposed ? Effect.runPromise(effect) : managedRuntime.runPromise(effect),
+    runSync: <A, E>(effect: Effect.Effect<A, E, never>): A =>
+      disposed ? Effect.runSync(effect) : managedRuntime.runSync(effect),
+    runFork: <A, E>(effect: Effect.Effect<A, E, never>): void => {
+      if (disposed) return
+      void managedRuntime.runPromise(effect).catch(() => undefined)
+    },
+    dispose: async (): Promise<void> => {
+      if (disposed) return
+      disposed = true
+      await managedRuntime.dispose().catch(() => undefined)
+    }
+  }
+}
 
 export interface TurnPerfState {
   startPerfMs: number
@@ -55,7 +83,47 @@ export interface TurnPerfState {
   usageCachedTokens: number
 }
 
-export interface OpenAgentsEngineInternals {
+export interface OpenAgentsEngineCallbacks {
+  start(): Promise<OpenCode.Interface>
+  setAuthHeader(header: string | null): void
+  emit(event: OpenAgentsEngineEvent): void
+  resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext
+  resolveConversationForSession(sessionID: string): string
+  getTrackedTools(sessionID: string): Map<string, TrackedToolCall>
+  emitFireLoopSummaryReplyOnce(
+    sessionID: string,
+    convField: { readonly conversationId?: string }
+  ): void
+  triggerFireLoopHalt(
+    sessionID: string,
+    triggerKind: string,
+    reason: string,
+    summary: string
+  ): void
+  evaluateEngineFireLoopToolOutcome(
+    sessionID: string,
+    toolName: string,
+    toolArgs: string,
+    output: string,
+    failed: boolean,
+    exitCode: number,
+    nowMs: number
+  ): void
+  beginActiveTurn(sessionId: string, autonomous?: boolean): void
+  recordHttpTurnTelemetry(telemetry: ProviderTurnTelemetry): void
+  recordTurnDeltaTiming(sessionId: string): void
+  finalizeTurnStats(sessionId: string): EngineTurnStats | undefined
+  markTurnInactive(sessionId: string): void
+  resolveTurnDone(sessionId: string): void
+  finishActiveTurn(sessionId?: string): void
+}
+
+export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
+  readonly runtime: EngineRuntimeRunner
+  readonly runPromise: EngineRuntimeRunner["runPromise"]
+  readonly runSync: EngineRuntimeRunner["runSync"]
+  readonly runFork: EngineRuntimeRunner["runFork"]
+
   readonly options: OpenAgentsEngineOptions
   readonly apiOrigin: string
   readonly databasePath: string
@@ -130,120 +198,126 @@ export interface OpenAgentsEngineInternals {
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
   harnessTurnHaltResetter: ((sessionID: string) => void) | null
-  localTelemetry: PsionicTurnTelemetry | null
+  localTelemetry: ProviderTurnTelemetry | null
   readonly lastPrewarmAtByEndpoint: Map<string, number>
   readonly inFlightPrewarmByEndpoint: Map<string, Promise<InferencePrewarmResult>>
   readonly turnPerfBySession: Map<string, TurnPerfState>
   usage: EngineUsageSnapshot
+}
 
-  start(): Promise<OpenCode.Interface>
-  setAuthHeader(header: string | null): void
-  closeEffect(): Effect.Effect<void>
-  waitForIdle(conversationId?: string): Promise<void>
-  getSubagentDetail(childSessionId: string): Promise<EngineSubagentDetail | null>
-  hydrateSubagentsForConversation(conversationId?: string, knownChildIds?: ReadonlyArray<string>): Promise<ReadonlyArray<EngineSubagentDetail>>
-  hydrateJobsForConversation(conversationId?: string): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>>
-  emit(event: OpenAgentsEngineEvent): void
-  emitExternalSubagentEvent(event: ExternalSubagentEvent): void
-  findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null
-  resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext
-  waitForProviderReady(oc: OpenCode.Interface): Effect.Effect<void>
-  resolveConversationForSession(sessionID: string): string
-  getTrackedTools(sessionID: string): Map<string, TrackedToolCall>
-  emitFireLoopSummaryReplyOnce(
-    sessionID: string,
-    convField: { readonly conversationId?: string }
-  ): void
-  triggerFireLoopHalt(
-    sessionID: string,
-    triggerKind: string,
-    reason: string,
-    summary: string
-  ): void
-  evaluateEngineFireLoopToolOutcome(
-    sessionID: string,
-    toolName: string,
-    toolArgs: string,
-    output: string,
-    failed: boolean,
-    exitCode: number,
-    nowMs: number
-  ): void
-  beginActiveTurn(sessionId: string, autonomous?: boolean): void
-  recordHttpTurnTelemetry(telemetry: PsionicTurnTelemetry): void
-  recordTurnDeltaTiming(sessionId: string): void
-  finalizeTurnStats(sessionId: string): EngineTurnStats | undefined
-  markTurnInactive(sessionId: string): void
-  resolveTurnDone(sessionId: string): void
-  finishActiveTurn(sessionId?: string): void
-  snapshotSubagent(sub: TrackedSubagentState): EngineSubagentSnapshot
-  detailSubagent(sub: TrackedSubagentState): EngineSubagentDetail
-  belongsToActiveSession(parentSessionId: string): boolean
-  upsertSubagent(
-    id: string,
-    patch: Partial<Omit<TrackedSubagentState, "id">>
-  ): TrackedSubagentState
-  emitSubagentUpdateIfActive(sub: TrackedSubagentState): void
-  emitSubagentActivityIfActive(sub: TrackedSubagentState, delta: EngineSubagentActivityDelta): void
-  closeSubagentRunningThoughts(sub: TrackedSubagentState, nowMs: number): void
-  promoteSubagentInterimReply(sub: TrackedSubagentState): void
-  handleSubagentEvent(
-    sub: TrackedSubagentState,
-    eventType: string,
-    data: Record<string, unknown>
-  ): void
-  handleOpenCodeEvent(event: { readonly type: string; readonly data: unknown }): void
-  persistSessionTranscriptMirrorEffect(
-    oc: OpenCode.Interface,
-    sid: Session.ID,
-    knownParentSessionId?: string
-  ): Effect.Effect<void, never>
-  waitForIdleEffect(conversationId?: string): Effect.Effect<void, unknown>
-  getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>>
-  resolveParentSessionId(
-    oc: OpenCode.Interface,
-    conversationId?: string,
-    knownChildIds?: ReadonlyArray<string>
-  ): Promise<Session.ID | null>
-  syncBackgroundParentWakeups(
-    parentSessionId: string,
-    knownConversationId: string,
-    notify: boolean
-  ): Promise<void>
-  snapshotBackgroundJob(job: TrackedBackgroundJobState): EngineBackgroundJobSnapshot
-  detailBackgroundJob(job: TrackedBackgroundJobState): EngineBackgroundJobDetail
-  findBackgroundJobByShellId(shellId: string): TrackedBackgroundJobState | null
-  recordShellInfo(info: Record<string, unknown>): void
-  upsertBackgroundJob(
-    id: string,
-    patch: {
-      readonly sessionId?: string | undefined
-      readonly conversationId?: string | undefined
-      readonly kind: EngineBackgroundJobKind
-      readonly status: EngineBackgroundJobStatus
-      readonly title?: string | undefined
-      readonly command?: string | undefined
-      readonly cwd?: string | undefined
-      readonly shellId?: string | undefined
-      readonly path?: string | undefined
-      readonly model?: string | undefined
-      readonly outputPath?: string | undefined
-      readonly output?: string | undefined
-      readonly outputBytes?: number | undefined
-      readonly outputTruncated?: boolean | undefined
-      readonly tailPreview?: string | undefined
-      readonly exitCode?: number | null | undefined
-      readonly signal?: string | undefined
-      readonly startedAtMs?: number | undefined
-      readonly endedAtMs?: number | null | undefined
+export const createOpenAgentsEngineContext = (
+  options: OpenAgentsEngineOptions,
+  callbacks: OpenAgentsEngineCallbacks
+): OpenAgentsEngineContext => {
+  const baseCfg = defaultConfigBaseDir()
+  const defaultConfigDir = path.join(baseCfg, "opencode")
+  const cwd = options.cwd.trim().length > 0 ? canonicalDir(options.cwd) : process.cwd()
+  const apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
+  const databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
+  const configDir =
+    typeof options.configDir === "string" && options.configDir.trim().length > 0
+      ? options.configDir.trim()
+      : defaultConfigDir
+  const isCustomConfigDir = path.resolve(configDir) !== path.resolve(defaultConfigDir)
+  const effectiveSessionsDir =
+    options.sessionsDir ?? (isCustomConfigDir ? path.join(configDir, "sessions") : undefined)
+  const effectiveProjectsDir =
+    options.projectsDir ?? (isCustomConfigDir ? path.join(configDir, "projects") : undefined)
+  const effectiveSearchDbPath =
+    options.searchDbPath ??
+    (isCustomConfigDir
+      ? path.join(configDir, "agent", "conversation-search.sqlite")
+      : undefined)
+  const requireAuth = options.requireAuth !== false
+  const authHeader = options.initialAuthHeader?.trim() || null
+  const fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
+  const ownsSidecarCoordinator = options.sidecarCoordinator === undefined
+  const sidecarCoordinator =
+    options.sidecarCoordinator ??
+    new OlmicroShadowSidecarCoordinator({
+      initialMode: resolveOaWorkerHarnessConfig(options.harness).olmicroSidecarMode,
+      databasePath
+    })
+  const runtime = createEngineRuntimeRunner()
+
+  return {
+    ...callbacks,
+    runtime,
+    runPromise: runtime.runPromise,
+    runSync: runtime.runSync,
+    runFork: runtime.runFork,
+    options,
+    apiOrigin,
+    databasePath,
+    configDir,
+    effectiveSessionsDir,
+    effectiveProjectsDir,
+    effectiveSearchDbPath,
+    requireAuth,
+    cwd,
+    selectedModel: DEFAULT_NEON_MODEL_ID,
+    lastRequestedModel: DEFAULT_NEON_MODEL_ID,
+    authHeader,
+    pinnedContext: "",
+    timezoneOverride: "",
+    hostScope: null,
+    opencode: null,
+    bootPromise: null,
+    closed: false,
+    activeConversationId: "",
+    activeSessionId: null,
+    nextTicket: 1,
+    managedSessions: new Set<string>(),
+    activeSessions: new Set<string>(),
+    autonomousSessions: new Set<string>(),
+    acknowledgedSessions: new Set<string>(),
+    activeTurnDoneBySession: new Map(),
+    convToSession: new Map<string, Session.ID>(),
+    sessionToConv: new Map<string, string>(),
+    sessionCwd: new Map<string, string>(),
+    sessionModel: new Map<string, string>(),
+    seededRecallConversations: new Set<string>(),
+    trackedToolsBySession: new Map<string, Map<string, TrackedToolCall>>(),
+    subagents: new Map<string, TrackedSubagentState>(),
+    subagentTrackedTools: new Map<string, Map<string, TrackedToolCall>>(),
+    externalSubagentAdapters: [],
+    pendingExternalContextNotesByConv: new Map<string, Array<string>>(),
+    backgroundJobs: new Map<string, TrackedBackgroundJobState>(),
+    shellInfoById: new Map<string, TrackedShellMeta>(),
+    recentTools: [],
+    harnessDiagnostics: createEmptyHarnessDiagnostics(),
+    dynamicToolRegistry: new DynamicToolRegistry(),
+    lspWorkspaceManager: new LspWorkspaceManager(),
+    sidecarCoordinator,
+    ownsSidecarCoordinator,
+    manualCompactionSessions: new Set<string>(),
+    manualCompactionWaiters: new Map<string, () => void>(),
+    fireLoopMonitor,
+    fireLoopHaltedSessions: new Set<string>(),
+    fireLoopHaltReasonBySession: new Map<string, string>(),
+    fireLoopHaltSummaryBySession: new Map<string, string>(),
+    fireLoopReplyEmittedSessions: new Set<string>(),
+    emptyOutputStreakBySession: new Map<string, { sig: string; count: number }>(),
+    samplingRepeatBumpLevelBySession: new Map<string, 1 | 2>(),
+    activeStreamPhaseBySession: new Map(),
+    activeStreamCancellerBySession: new Map<string, () => void>(),
+    preemptedSteerSessions: new Set<string>(),
+    latestStepReasoningTokensBySession: new Map<string, number>(),
+    pendingApprovalSessions: new Set<string>(),
+    harnessTurnHaltResetter: null,
+    localTelemetry: null,
+    lastPrewarmAtByEndpoint: new Map<string, number>(),
+    inFlightPrewarmByEndpoint: new Map<string, Promise<InferencePrewarmResult>>(),
+    turnPerfBySession: new Map<string, TurnPerfState>(),
+    usage: {
+      sessionId: "",
+      model: DEFAULT_NEON_MODEL_ID,
+      inputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0
     }
-  ): TrackedBackgroundJobState
-  upsertBackgroundJobFromInfo(
-    info: Record<string, unknown>,
-    kind: EngineBackgroundJobKind
-  ): TrackedBackgroundJobState | null
-  syncBackgroundShellTerminalMirror(job: TrackedBackgroundJobState): void
-  emitBackgroundJobUpdate(job: TrackedBackgroundJobState): void
-  fetchShellMetaAndTail(oc: OpenCode.Interface, job: TrackedBackgroundJobState): Promise<void>
-  refreshShellJobMetadataAndTail(jobId: string): Promise<void>
+  }
 }

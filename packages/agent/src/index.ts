@@ -88,10 +88,30 @@ export {
   type FireworksProviderPluginOptions
 } from "./fireworksProviderPlugin.ts"
 export {
+  buildOpenAiCompatibleHeaders,
+  buildOpenAiCompatibleModelInfo,
+  buildOpenAiCompatibleProviderEntry,
   classifyDescriptorHttpError,
+  computeProviderTurnTelemetry,
   createDescriptorProviderPlugin,
+  createOpenAiCompatibleTelemetryTracker,
+  ensureStreamIncludeUsage,
+  extractProviderServerMetricsFromPayload,
+  extractProviderUsageFromPayload,
   normalizeDescriptorBaseUrl,
-  type DescriptorProviderRuntimeConfig
+  readJsonRequestBody,
+  stripForeignThoughtSignaturesInBody,
+  wrapProviderResponseForTelemetry,
+  ZERO_OPENAI_COMPAT_MODEL_COST,
+  type BuildOpenAiCompatibleHeadersOptions,
+  type DescriptorProviderRuntimeConfig,
+  type OpenAiCompatibleModelBuilderInput,
+  type OpenAiCompatibleTelemetryTracker,
+  type ProviderRawUsage,
+  type ProviderServerMetrics,
+  type ProviderTurnTelemetry,
+  type TrackedOpenAiRequestMeta,
+  type WrapProviderResponseTelemetryOptions
 } from "./providers/openAiCompatiblePlugin.ts"
 export {
   createConvexSyncPlugin,

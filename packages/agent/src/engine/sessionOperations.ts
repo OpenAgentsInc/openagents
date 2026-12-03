@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
+import { AbsolutePath, Location, type OpenCode } from "@opencode/sdk/effect"
 import {
   Form,
   Permission,
@@ -18,11 +18,11 @@ import {
 import { FIREWORKS_PROVIDER_ID } from "../fireworksProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
-import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
+import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
 
 export async function replyPermission(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   requestId: string,
   decision: "once" | "always" | "reject",
   sessionId?: string,
@@ -30,18 +30,18 @@ export async function replyPermission(
 ): Promise<boolean> {
   const cleanRequestId = requestId.trim()
   if (!cleanRequestId) return false
-  for (const adapter of this.externalSubagentAdapters) {
+  for (const adapter of ctx.externalSubagentAdapters) {
     if (!adapter.replyPermission) continue
     try {
       const handled = await adapter.replyPermission(cleanRequestId, decision, sessionId, message)
       if (handled) {
-        this.emit({
+        ctx.emit({
           kind: "permission_replied",
           id: cleanRequestId,
-          sessionId: sessionId?.trim() || (this.activeSessionId ?? ""),
+          sessionId: sessionId?.trim() || (ctx.activeSessionId ?? ""),
           reply: decision,
-          ...(this.activeConversationId.length > 0
-            ? { conversationId: this.activeConversationId }
+          ...(ctx.activeConversationId.length > 0
+            ? { conversationId: ctx.activeConversationId }
             : {})
         })
         return true
@@ -50,14 +50,15 @@ export async function replyPermission(
       // Continue checking other adapters / native OpenCode permission bridge.
     }
   }
-  if (!this.opencode) return false
+  if (!ctx.opencode) return false
   const targetSession = sessionId?.trim()
     ? Session.ID.make(sessionId.trim())
-    : this.activeSessionId
+    : ctx.activeSessionId
   if (!targetSession) return false
+  const oc = ctx.opencode
   try {
-    await Effect.runPromise(
-      this.opencode.permission.reply({
+    await ctx.runPromise(
+      oc.permission.reply({
         sessionID: targetSession,
         requestID: Permission.ID.make(cleanRequestId),
         decision,
@@ -71,37 +72,38 @@ export async function replyPermission(
 }
 
 export async function replyQuestion(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   formId: string,
   answer: Record<string, string | ReadonlyArray<string>>,
   sessionId?: string
 ): Promise<boolean> {
-  if (!this.opencode) return false
+  if (!ctx.opencode) return false
   const targetSession = sessionId?.trim()
     ? Session.ID.make(sessionId.trim())
-    : this.activeSessionId
+    : ctx.activeSessionId
   if (!targetSession || !formId.trim()) return false
+  const oc = ctx.opencode
   try {
-    await Effect.runPromise(
-      this.opencode.sessions.form.reply({
+    await ctx.runPromise(
+      oc.sessions.form.reply({
         sessionID: targetSession,
         formID: Form.ID.make(formId.trim()),
         answer: answer as Form.Answer
       })
     )
-    this.pendingApprovalSessions.delete(String(targetSession))
+    ctx.pendingApprovalSessions.delete(String(targetSession))
     return true
   } catch {
     return false
   }
 }
 
-export function getConfigFilePath(this: OpenAgentsEngineInternals): string {
-  const file = path.join(this.configDir, "opencode.json")
+export function getConfigFilePath(ctx: OpenAgentsEngineContext): string {
+  const file = path.join(ctx.configDir, "opencode.json")
   try {
-    fs.mkdirSync(this.configDir, { recursive: true })
+    fs.mkdirSync(ctx.configDir, { recursive: true })
     if (!fs.existsSync(file)) {
-      const ref = parseModelRef(this.selectedModel)
+      const ref = parseModelRef(ctx.selectedModel)
       fs.writeFileSync(
         file,
         `${JSON.stringify(
@@ -121,53 +123,58 @@ export function getConfigFilePath(this: OpenAgentsEngineInternals): string {
   return file
 }
 
-export async function compactSession(this: OpenAgentsEngineInternals): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await this.start().catch(() => null)
-  if (!oc || !this.activeSessionId) {
+export async function compactSession(
+  ctx: OpenAgentsEngineContext
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const oc = await ctx.start().catch(() => null)
+  if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to compact." }
   }
-  const sid = this.activeSessionId
-  this.manualCompactionSessions.add(sid)
+  const sid = ctx.activeSessionId
+  ctx.manualCompactionSessions.add(sid)
   const hookDone = new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
-      this.manualCompactionWaiters.delete(sid)
+      ctx.manualCompactionWaiters.delete(sid)
       resolve()
     }, 2_500)
-    this.manualCompactionWaiters.set(sid, () => {
+    ctx.manualCompactionWaiters.set(sid, () => {
       clearTimeout(timer)
       resolve()
     })
   })
   try {
-    await Effect.runPromise(oc.sessions.compact({ sessionID: sid }))
+    await ctx.runPromise(oc.sessions.compact({ sessionID: sid }))
     await hookDone
-    await Effect.runPromise(oc.sessions.wait({ sessionID: sid }).pipe(Effect.ignore))
+    await ctx.runPromise(oc.sessions.wait({ sessionID: sid }).pipe(Effect.ignore))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   } finally {
-    this.manualCompactionWaiters.delete(sid)
-    this.manualCompactionSessions.delete(sid)
+    ctx.manualCompactionWaiters.delete(sid)
+    ctx.manualCompactionSessions.delete(sid)
   }
 }
 
-export async function forkSession(this: OpenAgentsEngineInternals): Promise<{ readonly ok: boolean; readonly sessionId?: string; readonly error?: string }> {
-  const oc = await this.start().catch(() => null)
-  if (!oc || !this.activeSessionId) {
+export async function forkSession(
+  ctx: OpenAgentsEngineContext
+): Promise<{ readonly ok: boolean; readonly sessionId?: string; readonly error?: string }> {
+  const oc = await ctx.start().catch(() => null)
+  if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to fork." }
   }
   try {
-    const parentModel = this.sessionModel.get(this.activeSessionId)
-    const forked = await Effect.runPromise(oc.sessions.fork({ sessionID: this.activeSessionId }))
-    this.activeSessionId = forked.id
-    this.managedSessions.add(forked.id)
-    this.sessionCwd.set(forked.id, this.cwd)
+    const activeSid = ctx.activeSessionId
+    const parentModel = ctx.sessionModel.get(activeSid)
+    const forked = await ctx.runPromise(oc.sessions.fork({ sessionID: activeSid }))
+    ctx.activeSessionId = forked.id
+    ctx.managedSessions.add(forked.id)
+    ctx.sessionCwd.set(forked.id, ctx.cwd)
     if (parentModel) {
-      this.sessionModel.set(forked.id, parentModel)
+      ctx.sessionModel.set(forked.id, parentModel)
     }
-    if (this.activeConversationId) {
-      this.convToSession.set(this.activeConversationId, forked.id)
-      this.sessionToConv.set(forked.id, this.activeConversationId)
+    if (ctx.activeConversationId) {
+      ctx.convToSession.set(ctx.activeConversationId, forked.id)
+      ctx.sessionToConv.set(forked.id, ctx.activeConversationId)
     }
     return { ok: true, sessionId: forked.id }
   } catch (err) {
@@ -175,17 +182,21 @@ export async function forkSession(this: OpenAgentsEngineInternals): Promise<{ re
   }
 }
 
-export async function revertLastTurn(this: OpenAgentsEngineInternals, includeFiles = true): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await this.start().catch(() => null)
-  if (!oc || !this.activeSessionId) {
+export async function revertLastTurn(
+  ctx: OpenAgentsEngineContext,
+  includeFiles = true
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const oc = await ctx.start().catch(() => null)
+  if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to revert." }
   }
-  if (this.activeSessions.has(this.activeSessionId)) {
+  const activeSid = ctx.activeSessionId
+  if (ctx.activeSessions.has(activeSid)) {
     return { ok: false, error: "Cannot revert while a turn is running." }
   }
   try {
-    const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: this.activeSessionId }))
-    const items = Array.isArray(ctx) ? ctx : []
+    const contextItems = await ctx.runPromise(oc.sessions.context({ sessionID: activeSid }))
+    const items = Array.isArray(contextItems) ? contextItems : []
     let lastUserId = ""
     for (let i = items.length - 1; i >= 0; i--) {
       const entry = items[i] as Record<string, unknown> | undefined
@@ -197,34 +208,37 @@ export async function revertLastTurn(this: OpenAgentsEngineInternals, includeFil
     if (!lastUserId) {
       return { ok: false, error: "No user turn found to revert." }
     }
-    await Effect.runPromise(
+    await ctx.runPromise(
       oc.sessions.revert.stage({
-        sessionID: this.activeSessionId,
+        sessionID: activeSid,
         messageID: SessionMessage.ID.make(lastUserId),
         files: includeFiles
       })
     )
-    await Effect.runPromise(oc.sessions.revert.commit({ sessionID: this.activeSessionId }))
+    await ctx.runPromise(oc.sessions.revert.commit({ sessionID: activeSid }))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
 }
 
-export async function exportSessionMarkdown(this: OpenAgentsEngineInternals): Promise<{ readonly ok: boolean; readonly markdown: string; readonly error?: string }> {
-  const oc = await this.start().catch(() => null)
-  if (!oc || !this.activeSessionId) {
+export async function exportSessionMarkdown(
+  ctx: OpenAgentsEngineContext
+): Promise<{ readonly ok: boolean; readonly markdown: string; readonly error?: string }> {
+  const oc = await ctx.start().catch(() => null)
+  if (!oc || !ctx.activeSessionId) {
     return { ok: false, markdown: "", error: "No active session to export." }
   }
+  const activeSid = ctx.activeSessionId
   try {
-    const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: this.activeSessionId }))
-    const items = Array.isArray(ctx) ? ctx : []
+    const contextItems = await ctx.runPromise(oc.sessions.context({ sessionID: activeSid }))
+    const items = Array.isArray(contextItems) ? contextItems : []
     const lines: Array<string> = [
       `# OpenAgents Session Transcript`,
       ``,
-      `- **Session ID:** \`${this.activeSessionId}\``,
-      `- **Model:** \`${this.selectedModel}\``,
-      `- **Workspace:** \`${this.cwd}\``,
+      `- **Session ID:** \`${activeSid}\``,
+      `- **Model:** \`${ctx.selectedModel}\``,
+      `- **Workspace:** \`${ctx.cwd}\``,
       `- **Exported:** ${new Date().toISOString()}`,
       ``
     ]
@@ -255,13 +269,13 @@ export async function exportSessionMarkdown(this: OpenAgentsEngineInternals): Pr
   }
 }
 
-export async function listSavedPermissions(this: OpenAgentsEngineInternals): Promise<
-  ReadonlyArray<{ readonly id: string; readonly action: string; readonly resource: string }>
-> {
-  const oc = await this.start().catch(() => null)
+export async function listSavedPermissions(
+  ctx: OpenAgentsEngineContext
+): Promise<ReadonlyArray<{ readonly id: string; readonly action: string; readonly resource: string }>> {
+  const oc = await ctx.start().catch(() => null)
   if (!oc) return []
   try {
-    const list = await Effect.runPromise(oc.permission.saved.list())
+    const list = await ctx.runPromise(oc.permission.saved.list())
     return (Array.isArray(list) ? list : []).map((item) => {
       const rec = item as unknown as Record<string, unknown>
       return {
@@ -275,11 +289,14 @@ export async function listSavedPermissions(this: OpenAgentsEngineInternals): Pro
   }
 }
 
-export async function removeSavedPermission(this: OpenAgentsEngineInternals, id: string): Promise<boolean> {
-  const oc = await this.start().catch(() => null)
+export async function removeSavedPermission(
+  ctx: OpenAgentsEngineContext,
+  id: string
+): Promise<boolean> {
+  const oc = await ctx.start().catch(() => null)
   if (!oc || !id.trim()) return false
   try {
-    await Effect.runPromise(
+    await ctx.runPromise(
       oc.permission.saved.remove({ id: PermissionSaved.ID.make(id.trim()) })
     )
     return true
@@ -288,14 +305,14 @@ export async function removeSavedPermission(this: OpenAgentsEngineInternals, id:
   }
 }
 
-export async function listMcpServers(this: OpenAgentsEngineInternals): Promise<
-  ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>
-> {
-  const oc = await this.start().catch(() => null)
+export async function listMcpServers(
+  ctx: OpenAgentsEngineContext
+): Promise<ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>> {
+  const oc = await ctx.start().catch(() => null)
   if (!oc) return []
   try {
-    const res = await Effect.runPromise(
-      oc.mcp.list({ location: { directory: this.cwd } })
+    const res = await ctx.runPromise(
+      oc.mcp.list({ location: { directory: ctx.cwd } })
     )
     const data = Array.isArray(res?.data) ? res.data : []
     return data.map((entry) => {
@@ -322,12 +339,16 @@ export async function listMcpServers(this: OpenAgentsEngineInternals): Promise<
   }
 }
 
-export async function toggleMcpServer(this: OpenAgentsEngineInternals, name: string, connect: boolean): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await this.start().catch(() => null)
+export async function toggleMcpServer(
+  ctx: OpenAgentsEngineContext,
+  name: string,
+  connect: boolean
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const oc = await ctx.start().catch(() => null)
   if (!oc || !name.trim()) return { ok: false, error: "MCP server name required." }
   try {
-    const input = { server: name.trim(), location: { directory: this.cwd } }
-    await Effect.runPromise(connect ? oc.mcp.connect(input) : oc.mcp.disconnect(input))
+    const input = { server: name.trim(), location: { directory: ctx.cwd } }
+    await ctx.runPromise(connect ? oc.mcp.connect(input) : oc.mcp.disconnect(input))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -338,44 +359,44 @@ export async function toggleMcpServer(this: OpenAgentsEngineInternals, name: str
  * Ephemeral `/btw` side-question in an isolated session (never pollutes the active coding thread).
  */
 export async function askSideQuestion(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   question: string
 ): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> {
   const clean = question.trim()
   if (!clean) return { ok: false, answer: "", error: "Question is empty." }
-  const targetRef = parseModelRef(this.selectedModel)
+  const targetRef = parseModelRef(ctx.selectedModel)
   if (
-    this.requireAuth &&
-    !this.authHeader &&
+    ctx.requireAuth &&
+    !ctx.authHeader &&
     targetRef.providerID !== PSIONIC_PROVIDER_ID &&
     targetRef.providerID !== SUBQ_PROVIDER_ID &&
     targetRef.providerID !== FIREWORKS_PROVIDER_ID
   ) {
     return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
   }
-  const oc = await this.start().catch((err) => {
+  const oc = await ctx.start().catch((err) => {
     throw err
   })
   try {
-    const created = await Effect.runPromise(
+    const created = await ctx.runPromise(
       oc.sessions.create({
-        location: Location.Ref.make({ directory: AbsolutePath.make(this.cwd) }),
+        location: Location.Ref.make({ directory: AbsolutePath.make(ctx.cwd) }),
         title: `BTW: ${clean.slice(0, 40)}`,
         model: targetRef
       })
     )
-    this.sessionCwd.set(created.id, this.cwd)
-    this.sessionModel.set(created.id, this.selectedModel)
-    await Effect.runPromise(
+    ctx.sessionCwd.set(created.id, ctx.cwd)
+    ctx.sessionModel.set(created.id, ctx.selectedModel)
+    await ctx.runPromise(
       oc.sessions.prompt({
         sessionID: created.id,
         text: `Answer concisely as a quick side-note without modifying files unless explicitly asked:\n\n${clean}`,
         delivery: "steer"
       })
     )
-    await Effect.runPromise(oc.sessions.wait({ sessionID: created.id }))
-    const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: created.id }))
-    const items = Array.isArray(ctx) ? ctx : []
+    await ctx.runPromise(oc.sessions.wait({ sessionID: created.id }))
+    const contextItems = await ctx.runPromise(oc.sessions.context({ sessionID: created.id }))
+    const items = Array.isArray(contextItems) ? contextItems : []
     let answer = ""
     for (let i = items.length - 1; i >= 0; i--) {
       const entry = items[i] as Record<string, unknown> | undefined
@@ -412,12 +433,11 @@ export async function askSideQuestion(
 }
 
 export function persistSessionTranscriptMirrorEffect(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   oc: OpenCode.Interface,
   sid: Session.ID,
   knownParentSessionId?: string
 ): Effect.Effect<void, never> {
-  const self = this
   return Effect.gen(function* () {
     const items = yield* oc.sessions
       .context({ sessionID: sid })
@@ -430,23 +450,23 @@ export function persistSessionTranscriptMirrorEffect(
     const sidStr = String(sid)
     const parentSid = knownParentSessionId?.trim() || ""
     const convId =
-      self.sessionToConv.get(sidStr) ||
-      (parentSid ? self.sessionToConv.get(parentSid) : undefined) ||
+      ctx.sessionToConv.get(sidStr) ||
+      (parentSid ? ctx.sessionToConv.get(parentSid) : undefined) ||
       sidStr
-    const wsRoot = self.sessionCwd.get(sidStr) ?? self.cwd
+    const wsRoot = ctx.sessionCwd.get(sidStr) ?? ctx.cwd
 
     const mirror = writeSanitizedTranscriptMirror({
       workspaceRoot: wsRoot,
       conversationId: convId,
       ...(parentSid ? { subagentId: sidStr } : {}),
       entries,
-      projectsRoot: self.effectiveProjectsDir
+      projectsRoot: ctx.effectiveProjectsDir
     })
 
     if (!parentSid) {
       const firstUserText = entries.find((e) => e.role === "user")?.text?.slice(0, 96) ?? ""
       const title = firstUserText || convId
-      const dbPath = resolveOpenAgentsSearchDbPath(self.effectiveSearchDbPath)
+      const dbPath = resolveOpenAgentsSearchDbPath(ctx.effectiveSearchDbPath)
       const searchIdx = new ConversationSearchIndex(dbPath)
       try {
         searchIdx.upsertConversation({
@@ -465,37 +485,43 @@ export function persistSessionTranscriptMirrorEffect(
   }).pipe(Effect.catch(() => Effect.void))
 }
 
-export function waitForIdleEffect(this: OpenAgentsEngineInternals, conversationId?: string): Effect.Effect<void, unknown> {
-  const self = this
+export function waitForIdleEffect(
+  ctx: OpenAgentsEngineContext,
+  conversationId?: string
+): Effect.Effect<void, unknown> {
   return Effect.gen(function* () {
-    if (!self.opencode) return
+    if (!ctx.opencode) return
+    const oc = ctx.opencode
     const clean = conversationId?.trim() ?? ""
     const targets: Array<Session.ID> = []
     if (clean.length > 0) {
-      const sid = self.convToSession.get(clean)
+      const sid = ctx.convToSession.get(clean)
       if (sid) targets.push(sid)
-    } else if (self.activeSessionId) {
-      targets.push(self.activeSessionId)
+    } else if (ctx.activeSessionId) {
+      targets.push(ctx.activeSessionId)
     } else {
-      for (const sid of self.activeSessions) {
+      for (const sid of ctx.activeSessions) {
         targets.push(Session.ID.make(sid))
       }
     }
     for (const sid of targets) {
-      yield* self.opencode.sessions.wait({ sessionID: sid })
-      const pending = self.activeTurnDoneBySession.get(sid)?.promise
+      yield* oc.sessions.wait({ sessionID: sid })
+      const pending = ctx.activeTurnDoneBySession.get(sid)?.promise
       if (pending) {
         yield* Effect.promise(() => pending).pipe(
           Effect.timeoutOption(Duration.seconds(10))
         )
       }
-      yield* self.persistSessionTranscriptMirrorEffect(self.opencode, sid)
+      yield* persistSessionTranscriptMirrorEffect(ctx, oc, sid)
     }
   })
 }
 
-export async function waitForIdle(this: OpenAgentsEngineInternals, conversationId?: string): Promise<void> {
-  await Effect.runPromise(this.waitForIdleEffect(conversationId))
+export async function waitForIdle(
+  ctx: OpenAgentsEngineContext,
+  conversationId?: string
+): Promise<void> {
+  await ctx.runPromise(waitForIdleEffect(ctx, conversationId))
 }
 
 /**
@@ -503,41 +529,47 @@ export async function waitForIdle(this: OpenAgentsEngineInternals, conversationI
  * (plus subsequent `<background-result kind="subagent">` parent wakeup turns), using reactive
  * `oc.sessions.wait` with zero polling loops (#14263, #14266).
  */
-export async function waitForIdleTree(this: OpenAgentsEngineInternals, conversationId?: string): Promise<void> {
-  const oc = await this.start()
+export async function waitForIdleTree(
+  ctx: OpenAgentsEngineContext,
+  conversationId?: string
+): Promise<void> {
+  const oc = await ctx.start()
   for (let round = 0; round < 16; round += 1) {
-    await this.waitForIdle(conversationId)
+    await waitForIdle(ctx, conversationId)
     const parentSid =
-      (conversationId?.trim() ? this.convToSession.get(conversationId.trim()) : undefined) ??
-      this.activeSessionId
+      (conversationId?.trim() ? ctx.convToSession.get(conversationId.trim()) : undefined) ??
+      ctx.activeSessionId
     if (!parentSid) break
     const runningChildren: Array<Session.ID> = []
-    for (const sub of this.subagents.values()) {
+    for (const sub of ctx.subagents.values()) {
       if (sub.parentSessionId === parentSid && sub.status === "running") {
         runningChildren.push(Session.ID.make(sub.id))
       }
     }
-    if (runningChildren.length === 0 && !this.activeSessions.has(parentSid)) {
+    if (runningChildren.length === 0 && !ctx.activeSessions.has(parentSid)) {
       // Yield one microtask turn so any just-completed child's synthetic `<background-result>`
       // wakeup can enqueue on `parentSid` before we inspect `activeSessions` a final time.
-      await Effect.runPromise(oc.sessions.wait({ sessionID: parentSid }))
-      if (!this.activeSessions.has(parentSid)) {
-        const newlyRunning = [...this.subagents.values()].some(
+      await ctx.runPromise(oc.sessions.wait({ sessionID: parentSid }))
+      if (!ctx.activeSessions.has(parentSid)) {
+        const newlyRunning = [...ctx.subagents.values()].some(
           (sub) => sub.parentSessionId === parentSid && sub.status === "running"
         )
         if (!newlyRunning) break
       }
     }
     for (const childId of runningChildren) {
-      await Effect.runPromise(oc.sessions.wait({ sessionID: childId }).pipe(Effect.ignore))
+      await ctx.runPromise(oc.sessions.wait({ sessionID: childId }).pipe(Effect.ignore))
     }
   }
 }
 
-export async function getSessionContext(this: OpenAgentsEngineInternals, sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {
-  const oc = await this.start()
-  const target = sessionId ?? this.activeSessionId
+export async function getSessionContext(
+  ctx: OpenAgentsEngineContext,
+  sessionId?: Session.ID
+): Promise<ReadonlyArray<unknown>> {
+  const oc = await ctx.start()
+  const target = sessionId ?? ctx.activeSessionId
   if (!target) return []
-  const res = await Effect.runPromise(oc.sessions.context({ sessionID: target }))
+  const res = await ctx.runPromise(oc.sessions.context({ sessionID: target }))
   return Array.isArray(res) ? res : []
 }

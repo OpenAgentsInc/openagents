@@ -102,74 +102,62 @@ export const Fragment = (props: {
     }
   })
 
-const buildIntrinsic = (tag: IntrinsicTag, props: Record<string, unknown>): JsxBlueprint => {
-  switch (tag) {
-    case "scene":
-      return Scene(props as unknown as SceneProps)
-    case "group":
-      return Group(props as unknown as GroupProps)
-    case "camera":
-      return Camera(props as unknown as CameraProps)
-    case "ambientLight":
-      return AmbientLight(props as unknown as AmbientLightProps)
-    case "directionalLight":
-      return DirectionalLight(props as unknown as DirectionalLightProps)
-    case "mesh":
-      return Mesh(props as unknown as MeshProps)
-    case "box":
-      return Box(props as unknown as BoxProps)
-    case "tensor-matrix":
-      return TensorMatrix(props as unknown as TensorMatrixProps)
-    case "expert-field":
-      return ExpertField(props as unknown as ExpertFieldProps)
-    case "attention-arcs":
-      return AttentionArcs(props as unknown as AttentionArcsProps)
-    case "ring-cylinder":
-      return RingCylinder(props as unknown as RingCylinderProps)
-    case "bar-spectrum":
-      return BarSpectrum(props as unknown as BarSpectrumProps)
-    case "grid-plane":
-      return GridPlane(props as unknown as GridPlaneProps)
-    case "monolith":
-      return MonolithBox(props as unknown as MonolithBoxProps)
-    case "pylon":
-      return PylonMesh(props as unknown as PylonMeshProps)
-    case "node-graph":
-      return NodeGraph(props as unknown as NodeGraphProps)
-    case "data-conduit":
-      return DataConduit(props as unknown as DataConduitProps)
-    case "hudOverlay":
-      return HudOverlay(props as unknown as HudOverlayProps)
-    case "hudFrame":
-      return HudFrame(props as unknown as HudFrameProps)
-    case "reticle":
-      return Reticle(props as unknown as ReticleProps)
-    case "telemetryTrace":
-      return TelemetryTrace(props as unknown as TelemetryTraceProps)
-    case "segmentedMeter":
-      return SegmentedMeter(props as unknown as SegmentedMeterProps)
-    case "leaderCallout":
-      return LeaderCallout(props as unknown as LeaderCalloutProps)
-    case "advisoryBanner":
-      return AdvisoryBanner(props as unknown as AdvisoryBannerProps)
-    case "msdfText":
-      return MsdfText(props as unknown as MsdfTextProps)
-  }
+type IntrinsicBuilderMap = {
+  readonly [K in IntrinsicTag]: (props: IntrinsicElementsMap[K]) => JsxBlueprint
 }
 
-export const jsx = <T extends IntrinsicTag | ComponentFn<any>>(
-  type: T,
-  props: T extends IntrinsicTag
-    ? IntrinsicElementsMap[T]
-    : T extends ComponentFn<infer P>
-      ? P
-      : Record<string, unknown>,
+const INTRINSIC_BUILDERS: IntrinsicBuilderMap = {
+  scene: Scene,
+  group: Group,
+  camera: Camera,
+  ambientLight: AmbientLight,
+  directionalLight: DirectionalLight,
+  mesh: Mesh,
+  box: Box,
+  "tensor-matrix": TensorMatrix,
+  "expert-field": ExpertField,
+  "attention-arcs": AttentionArcs,
+  "ring-cylinder": RingCylinder,
+  "bar-spectrum": BarSpectrum,
+  "grid-plane": GridPlane,
+  monolith: MonolithBox,
+  pylon: PylonMesh,
+  "node-graph": NodeGraph,
+  "data-conduit": DataConduit,
+  hudOverlay: HudOverlay,
+  hudFrame: HudFrame,
+  reticle: Reticle,
+  telemetryTrace: TelemetryTrace,
+  segmentedMeter: SegmentedMeter,
+  leaderCallout: LeaderCallout,
+  advisoryBanner: AdvisoryBanner,
+  msdfText: MsdfText
+}
+
+const buildIntrinsic = <K extends IntrinsicTag>(
+  tag: K,
+  props: IntrinsicElementsMap[K]
+): JsxBlueprint => INTRINSIC_BUILDERS[tag](props)
+
+export function jsx<K extends IntrinsicTag>(
+  type: K,
+  props: IntrinsicElementsMap[K],
   _key?: string | number
-): JsxBlueprint => {
+): JsxBlueprint
+export function jsx<P>(
+  type: ComponentFn<P>,
+  props: P,
+  _key?: string | number
+): JsxBlueprint
+export function jsx<K extends IntrinsicTag>(
+  type: K | ComponentFn<IntrinsicElementsMap[K]>,
+  props: IntrinsicElementsMap[K],
+  _key?: string | number
+): JsxBlueprint {
   if (typeof type === "function") {
     return type(props)
   }
-  return buildIntrinsic(type as IntrinsicTag, (props ?? {}) as Record<string, unknown>)
+  return buildIntrinsic(type, props)
 }
 
 export const jsxs = jsx

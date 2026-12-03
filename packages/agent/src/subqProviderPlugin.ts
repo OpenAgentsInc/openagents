@@ -7,14 +7,18 @@
  * compatibility, strict temperature normalization (Savant rejects `temperature !== 1`),
  * and dynamic API key injection from Desktop secure storage or `SUBQ_API_KEY`.
  */
-import { Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { type Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Money } from "@opencode/schema"
 import { Effect } from "effect"
-import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
-  wrapPsionicResponseForTelemetry,
-  type PsionicTurnTelemetry
-} from "./psionicProviderPlugin.ts"
+  buildOpenAiCompatibleHeaders,
+  buildOpenAiCompatibleModelInfo,
+  buildOpenAiCompatibleProviderEntry,
+  createOpenAiCompatibleTelemetryTracker,
+  readJsonRequestBody,
+  stripForeignThoughtSignaturesInBody,
+  type ProviderTurnTelemetry
+} from "./providers/openAiCompatiblePlugin.ts"
 
 export const SUBQ_PROVIDER_ID = "subq"
 export const DEFAULT_SUBQ_MODEL_ID = "subq-savant-latest"
@@ -101,7 +105,7 @@ export interface SubqProviderPluginOptions {
   /** Optional base URL override (defaults to `https://api.subq.ai/v1`). */
   readonly getBaseUrl?: (() => string | null | undefined) | undefined
   /** Optional per-request HTTP TTFT/decode telemetry listener for message footers & diagnostics. */
-  readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
 }
 
 /**
@@ -172,15 +176,21 @@ export const normalizeSubqRequestBody = (
     else next["modalities"] = filtered
   }
 
-  if (Array.isArray(next["messages"])) {
-    const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])
-    if (sigStripped.mutated) {
-      next["messages"] = sigStripped.messages
-    }
-  }
+  stripForeignThoughtSignaturesInBody(next)
 
   return next
 }
+
+const SUBQ_MODEL_COST: Model.Info["cost"] = [
+  {
+    input: Money.USDPerMillionTokens.make(0.1),
+    output: Money.USDPerMillionTokens.make(0.5),
+    cache: {
+      read: Money.USDPerMillionTokens.make(0.01),
+      write: Money.USDPerMillionTokens.zero
+    }
+  }
+]
 
 export const createSubqProviderPlugin = (
   options: SubqProviderPluginOptions = {}
@@ -190,61 +200,37 @@ export const createSubqProviderPlugin = (
     effect: (ctx) =>
       Effect.gen(function* () {
         const providerID = Provider.ID.make(SUBQ_PROVIDER_ID)
-        const requestStartPerf = new WeakMap<Request, number>()
-        const requestMeta = new WeakMap<
-          Request,
-          { readonly modelId: string; readonly sessionId?: string | undefined }
-        >()
+        const telemetryTracker = createOpenAiCompatibleTelemetryTracker()
 
-        const models: Array<Model.Info> = SUBQ_MODELS.map((spec) => {
-          const base = Model.Info.default(providerID, Model.ID.make(spec.id))
-          return {
-            ...base,
+        const models: Array<Model.Info> = SUBQ_MODELS.map((spec) =>
+          buildOpenAiCompatibleModelInfo({
+            providerID,
+            modelId: spec.id,
             name: spec.name,
-            enabled: true,
-            capabilities: {
-              ...base.capabilities,
-              tools: true,
-              temperature: false,
-              input: ["text", "image"] as const,
-              output: ["text"] as const
-            },
+            contextLimit: spec.contextLimit,
+            outputLimit: spec.outputLimit,
+            supportsTools: true,
+            supportsTemperature: false,
+            supportsImages: true,
             compatibility: {
               reasoningField: "reasoning",
               maxTokensField: "max_tokens"
             },
-            limit: {
-              context: spec.contextLimit,
-              output: spec.outputLimit
-            },
-            cost: [
-              {
-                input: Money.USDPerMillionTokens.make(0.1),
-                output: Money.USDPerMillionTokens.make(0.5),
-                cache: {
-                  read: Money.USDPerMillionTokens.make(0.01),
-                  write: Money.USDPerMillionTokens.zero
-                }
-              }
-            ]
-          }
-        })
+            cost: SUBQ_MODEL_COST
+          })
+        )
 
         yield* ctx.provider.transform((editor) => {
-          editor.add({
-            info: {
-              ...Provider.Info.empty(providerID),
+          editor.add(
+            buildOpenAiCompatibleProviderEntry({
+              providerID,
               name: "SubQ",
-              activation: "enabled",
-              package: "@opencode/ai/providers/openai-compatible",
-              settings: {
-                baseURL: resolveSubqBaseUrl(options.getBaseUrl?.()),
-                // Placeholder satisfies provider activation; live key is injected in http.request.
-                apiKey: "subq-runtime-managed"
-              }
-            },
-            models
-          })
+              baseURL: resolveSubqBaseUrl(options.getBaseUrl?.()),
+              // Placeholder satisfies provider activation; live key is injected in http.request.
+              apiKey: "subq-runtime-managed",
+              models
+            })
+          )
         })
 
         yield* ctx.session.hook(
@@ -264,47 +250,36 @@ export const createSubqProviderPlugin = (
                 )
               }
 
-              let bodyText =
-                event.request.method === "GET" || event.request.method === "HEAD"
-                  ? undefined
-                  : yield* Effect.promise(() => event.request.clone().text())
+              const { bodyText: initialBodyText, parsedBody } = yield* readJsonRequestBody(
+                event.request
+              )
+              let bodyText = initialBodyText
 
               let resolvedModelId = DEFAULT_SUBQ_MODEL_ID
-              if (bodyText !== undefined) {
-                try {
-                  const parsed = JSON.parse(bodyText) as unknown
-                  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-                    const normalized = normalizeSubqRequestBody(parsed as Record<string, unknown>)
-                    if (typeof normalized["model"] === "string") {
-                      resolvedModelId = normalized["model"]
-                    }
-                    bodyText = JSON.stringify(normalized)
-                  }
-                } catch {
-                  // Leave non-JSON bodies untouched.
+              if (parsedBody !== null) {
+                const normalized = normalizeSubqRequestBody(parsedBody)
+                if (typeof normalized["model"] === "string") {
+                  resolvedModelId = normalized["model"]
                 }
+                bodyText = JSON.stringify(normalized)
               }
 
               const targetUrl = resolveSubqChatCompletionsUrl(options.getBaseUrl?.())
-              const headers = new Headers(event.request.headers)
-              headers.delete("content-length")
-              headers.set(
-                "authorization",
-                rawKey.toLowerCase().startsWith("bearer ") ? rawKey : `Bearer ${rawKey}`
-              )
-              headers.set("x-openagents-client", "opencode-v2-effect")
+              const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
+                apiKey: rawKey,
+                clientHeader: "opencode-v2-effect"
+              })
 
-              const nextRequest = new Request(targetUrl, {
+              event.request = telemetryTracker.buildTrackedRequest({
+                targetUrl,
                 method: event.request.method,
                 headers,
-                ...(bodyText !== undefined ? { body: bodyText } : {})
+                bodyText,
+                meta: {
+                  modelId: `${SUBQ_PROVIDER_ID}/${resolvedModelId}`,
+                  ...(event.sessionID ? { sessionId: event.sessionID } : {})
+                }
               })
-              requestStartPerf.set(nextRequest, performance.now())
-              requestMeta.set(nextRequest, {
-                modelId: `${SUBQ_PROVIDER_ID}/${resolvedModelId}`,
-                ...(event.sessionID ? { sessionId: event.sessionID } : {})
-              })
-              event.request = nextRequest
             }),
           { providerID: SUBQ_PROVIDER_ID }
         )
@@ -313,16 +288,8 @@ export const createSubqProviderPlugin = (
           "http.response",
           (event) =>
             Effect.sync(() => {
-              if (!options.onTelemetry) return
-              const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
-              const meta = requestMeta.get(event.request)
-              event.response = wrapPsionicResponseForTelemetry(event.response, {
-                startPerfMs,
-                isDsparkActive: () => false,
-                onTelemetry: options.onTelemetry,
-                emitFallbackWithoutUsage: true,
-                ...(meta?.modelId ? { modelId: meta.modelId } : {}),
-                ...(meta?.sessionId ? { sessionId: meta.sessionId } : {})
+              event.response = telemetryTracker.wrapResponse(event.request, event.response, {
+                onTelemetry: options.onTelemetry
               })
             }),
           { providerID: SUBQ_PROVIDER_ID }

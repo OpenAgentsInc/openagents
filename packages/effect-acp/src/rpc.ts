@@ -301,10 +301,12 @@ export const makeAcpRpcConnection = (
     const nextIdRef = yield* Ref.make(1)
     const pendingOutgoing = new Map<string, PendingOutgoingRequest>()
     const handlers = new Map<string, AcpRpcRequestHandler>()
-    const inFlightIncoming = new Map<
-      string,
-      { readonly id: AcpRequestId; readonly fiber: Fiber.Fiber<void, never>; replied: boolean }
-    >()
+    interface InFlightIncomingEntry {
+      readonly id: AcpRequestId
+      fiber: Option.Option<Fiber.Fiber<void, never>>
+      replied: boolean
+    }
+    const inFlightIncoming = new Map<string, InFlightIncomingEntry>()
     const notificationListeners = new Set<(notification: JsonRpcNotification) => void>()
     const notificationPubSub = yield* PubSub.unbounded<JsonRpcNotification>()
     let fallbackHandler: AcpRpcFallbackRequestHandler | undefined
@@ -347,15 +349,12 @@ export const makeAcpRpcConnection = (
           return
         }
 
-        const entry: {
-          readonly id: AcpRequestId
-          fiber: Fiber.Fiber<void, never>
-          replied: boolean
-        } = {
+        const entry: InFlightIncomingEntry = {
           id: msg.id,
-          fiber: undefined as unknown as Fiber.Fiber<void, never>,
+          fiber: Option.none(),
           replied: false
         }
+        inFlightIncoming.set(key, entry)
 
         const run = Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -415,8 +414,11 @@ export const makeAcpRpcConnection = (
         )
 
         const fiber = yield* Effect.forkScoped(run)
-        entry.fiber = fiber
-        inFlightIncoming.set(key, entry)
+        if (!entry.replied && inFlightIncoming.has(key)) {
+          entry.fiber = Option.some(fiber)
+        } else if (!entry.replied) {
+          yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped)
+        }
       })
 
     const dispatchIncomingMessage = (msg: JsonRpcMessage): Effect.Effect<void, never, Scope.Scope> =>
@@ -456,7 +458,9 @@ export const makeAcpRpcConnection = (
             const inFlight = inFlightIncoming.get(key)
             if (inFlight && !inFlight.replied) {
               inFlightIncoming.delete(key)
-              yield* Fiber.interrupt(inFlight.fiber).pipe(Effect.forkScoped)
+              if (Option.isSome(inFlight.fiber)) {
+                yield* Fiber.interrupt(inFlight.fiber.value).pipe(Effect.forkScoped)
+              }
             }
           }
           // Per ACP-JSONRPC-006 / ACP-CANCEL-211: notifications never receive responses
@@ -524,7 +528,9 @@ export const makeAcpRpcConnection = (
       const incomingEntries = [...inFlightIncoming.values()]
       inFlightIncoming.clear()
       for (const entry of incomingEntries) {
-        yield* Fiber.interrupt(entry.fiber).pipe(Effect.ignore)
+        if (Option.isSome(entry.fiber)) {
+          yield* Fiber.interrupt(entry.fiber.value).pipe(Effect.ignore)
+        }
       }
       yield* PubSub.shutdown(notificationPubSub)
       yield* transport.close.pipe(Effect.ignore)

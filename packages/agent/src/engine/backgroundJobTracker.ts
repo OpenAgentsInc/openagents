@@ -1,4 +1,4 @@
-import { OpenCode } from "@opencode/sdk/effect"
+import type { OpenCode } from "@opencode/sdk/effect"
 import { Shell } from "@opencode/schema"
 import { Effect, Exit, Scope } from "effect"
 import {
@@ -17,15 +17,44 @@ import {
   type TrackedBackgroundJobState,
   type TrackedShellMeta
 } from "./engineHelpers.ts"
-import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
+import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type {
   EngineBackgroundJobDetail,
   EngineBackgroundJobKind,
   EngineBackgroundJobSnapshot,
   EngineBackgroundJobStatus
 } from "./engineTypes.ts"
+import { resolveParentSessionId } from "./subagentQueries.ts"
+import { belongsToActiveSession } from "./subagentTracker.ts"
 
-export function snapshotBackgroundJob(this: OpenAgentsEngineInternals, job: TrackedBackgroundJobState): EngineBackgroundJobSnapshot {
+export interface BackgroundJobPatch {
+  readonly sessionId?: string | undefined
+  readonly conversationId?: string | undefined
+  readonly kind: EngineBackgroundJobKind
+  readonly status: EngineBackgroundJobStatus
+  readonly title?: string | undefined
+  readonly command?: string | undefined
+  readonly shellId?: string | undefined
+  readonly cwd?: string | undefined
+  readonly outputPath?: string | undefined
+  readonly pid?: number | null | undefined
+  readonly exitCode?: number | null | undefined
+  readonly signal?: string | undefined
+  readonly path?: string | undefined
+  readonly model?: string | undefined
+  readonly startedAtMs?: number | undefined
+  readonly endedAtMs?: number | null | undefined
+  readonly outputPreview?: string | undefined
+  readonly output?: string | undefined
+  readonly outputBytes?: number | undefined
+  readonly outputTruncated?: boolean | undefined
+  readonly tailPreview?: string | undefined
+}
+
+export function snapshotBackgroundJob(
+  _ctx: OpenAgentsEngineContext,
+  job: TrackedBackgroundJobState
+): EngineBackgroundJobSnapshot {
   return {
     id: job.id,
     sessionId: job.sessionId,
@@ -48,25 +77,34 @@ export function snapshotBackgroundJob(this: OpenAgentsEngineInternals, job: Trac
   }
 }
 
-export function detailBackgroundJob(this: OpenAgentsEngineInternals, job: TrackedBackgroundJobState): EngineBackgroundJobDetail {
+export function detailBackgroundJob(
+  ctx: OpenAgentsEngineContext,
+  job: TrackedBackgroundJobState
+): EngineBackgroundJobDetail {
   return {
-    ...this.snapshotBackgroundJob(job),
+    ...snapshotBackgroundJob(ctx, job),
     output: job.output,
     outputBytes: job.outputBytes,
     outputTruncated: job.outputTruncated
   }
 }
 
-export function findBackgroundJobByShellId(this: OpenAgentsEngineInternals, shellId: string): TrackedBackgroundJobState | null {
-  const direct = this.backgroundJobs.get(shellId)
+export function findBackgroundJobByShellId(
+  ctx: OpenAgentsEngineContext,
+  shellId: string
+): TrackedBackgroundJobState | null {
+  const direct = ctx.backgroundJobs.get(shellId)
   if (direct && (direct.shellId === shellId || direct.id === shellId)) return direct
-  for (const job of this.backgroundJobs.values()) {
+  for (const job of ctx.backgroundJobs.values()) {
     if (job.shellId === shellId) return job
   }
   return null
 }
 
-export function recordShellInfo(this: OpenAgentsEngineInternals, info: Record<string, unknown>): void {
+export function recordShellInfo(
+  ctx: OpenAgentsEngineContext,
+  info: Record<string, unknown>
+): void {
   const id = typeof info["id"] === "string" ? info["id"].trim() : ""
   if (id.length === 0) return
   const timeRec =
@@ -89,8 +127,8 @@ export function recordShellInfo(this: OpenAgentsEngineInternals, info: Record<st
     startedAtMs,
     endedAtMs
   }
-  this.shellInfoById.set(id, meta)
-  const matched = this.findBackgroundJobByShellId(id)
+  ctx.shellInfoById.set(id, meta)
+  const matched = findBackgroundJobByShellId(ctx, id)
   if (matched) {
     if (meta.command.length > 0 && matched.command.length === 0) matched.command = meta.command
     if (meta.command.length > 0 && matched.title.length === 0) matched.title = meta.command
@@ -100,47 +138,27 @@ export function recordShellInfo(this: OpenAgentsEngineInternals, info: Record<st
     if (meta.exitCode !== null) matched.exitCode = meta.exitCode
     if (meta.signal.length > 0) matched.signal = meta.signal
     if (meta.endedAtMs !== null && matched.endedAtMs === null) matched.endedAtMs = meta.endedAtMs
-    this.emitBackgroundJobUpdate(matched)
+    emitBackgroundJobUpdate(ctx, matched)
   }
 }
 
 export function upsertBackgroundJob(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   id: string,
-  patch: {
-    readonly sessionId?: string | undefined
-    readonly conversationId?: string | undefined
-    readonly kind: EngineBackgroundJobKind
-    readonly status: EngineBackgroundJobStatus
-    readonly title?: string | undefined
-    readonly command?: string | undefined
-    readonly shellId?: string | undefined
-    readonly cwd?: string | undefined
-    readonly outputPath?: string | undefined
-    readonly pid?: number | null | undefined
-    readonly exitCode?: number | null | undefined
-    readonly signal?: string | undefined
-    readonly path?: string | undefined
-    readonly model?: string | undefined
-    readonly startedAtMs?: number | undefined
-    readonly endedAtMs?: number | null | undefined
-    readonly outputPreview?: string | undefined
-    readonly output?: string | undefined
-    readonly outputBytes?: number | undefined
-    readonly outputTruncated?: boolean | undefined
-  }
+  patch: BackgroundJobPatch
 ): TrackedBackgroundJobState {
-  const existing = this.backgroundJobs.get(id)
+  const existing = ctx.backgroundJobs.get(id)
   const shellMeta =
     patch.shellId && patch.shellId.length > 0
-      ? this.shellInfoById.get(patch.shellId)
-      : this.shellInfoById.get(id)
+      ? ctx.shellInfoById.get(patch.shellId)
+      : ctx.shellInfoById.get(id)
   const sessionId = patch.sessionId || existing?.sessionId || ""
   const conversationId =
     patch.conversationId ||
-    (sessionId.length > 0 ? this.sessionToConv.get(sessionId) ?? "" : "") ||
+    (sessionId.length > 0 ? ctx.sessionToConv.get(sessionId) ?? "" : "") ||
     existing?.conversationId ||
     ""
+  const previewPatch = patch.outputPreview ?? patch.tailPreview
   if (existing) {
     if (sessionId.length > 0) existing.sessionId = sessionId
     if (conversationId.length > 0) existing.conversationId = conversationId
@@ -166,10 +184,13 @@ export function upsertBackgroundJob(
     if (patch.path !== undefined && patch.path.length > 0) existing.path = patch.path
     if (patch.model !== undefined && patch.model.length > 0) existing.model = patch.model
     if (patch.startedAtMs !== undefined && patch.startedAtMs > 0) {
-      existing.startedAtMs = existing.startedAtMs > 0 ? Math.min(existing.startedAtMs, patch.startedAtMs) : patch.startedAtMs
+      existing.startedAtMs =
+        existing.startedAtMs > 0
+          ? Math.min(existing.startedAtMs, patch.startedAtMs)
+          : patch.startedAtMs
     }
     if (patch.endedAtMs !== undefined) existing.endedAtMs = patch.endedAtMs
-    if (patch.outputPreview !== undefined) existing.outputPreview = patch.outputPreview
+    if (previewPatch !== undefined) existing.outputPreview = previewPatch
     if (patch.output !== undefined) existing.output = patch.output
     if (patch.outputBytes !== undefined) existing.outputBytes = patch.outputBytes
     if (patch.outputTruncated !== undefined) existing.outputTruncated = patch.outputTruncated
@@ -196,7 +217,7 @@ export function upsertBackgroundJob(
     title,
     command,
     shellId: patch.shellId || (patch.kind === "shell" && id.startsWith("sh_") ? id : ""),
-    cwd: patch.cwd || shellMeta?.cwd || (sessionId ? this.sessionCwd.get(sessionId) ?? this.cwd : this.cwd),
+    cwd: patch.cwd || shellMeta?.cwd || (sessionId ? ctx.sessionCwd.get(sessionId) ?? ctx.cwd : ctx.cwd),
     outputPath: patch.outputPath || shellMeta?.file || "",
     pid: patch.pid ?? shellMeta?.pid ?? null,
     exitCode: patch.exitCode ?? shellMeta?.exitCode ?? null,
@@ -205,17 +226,17 @@ export function upsertBackgroundJob(
     model: patch.model || "",
     startedAtMs: patch.startedAtMs ?? shellMeta?.startedAtMs ?? Date.now(),
     endedAtMs: patch.endedAtMs ?? shellMeta?.endedAtMs ?? null,
-    outputPreview: patch.outputPreview ?? "",
+    outputPreview: previewPatch ?? "",
     output: patch.output ?? "",
     outputBytes: patch.outputBytes ?? 0,
     outputTruncated: patch.outputTruncated ?? false
   }
-  this.backgroundJobs.set(id, created)
+  ctx.backgroundJobs.set(id, created)
   return created
 }
 
 export function upsertBackgroundJobFromInfo(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   info: Record<string, unknown>,
   kind: EngineBackgroundJobKind
 ): TrackedBackgroundJobState | null {
@@ -223,11 +244,11 @@ export function upsertBackgroundJobFromInfo(
   const sessionId = typeof info["sessionID"] === "string" ? info["sessionID"].trim() : ""
   if (id.length === 0) return null
   const knownParent =
-    this.backgroundJobs.has(id) ||
+    ctx.backgroundJobs.has(id) ||
     (sessionId.length > 0 &&
-      (this.managedSessions.has(sessionId) ||
-        this.belongsToActiveSession(sessionId) ||
-        this.subagents.has(sessionId)))
+      (ctx.managedSessions.has(sessionId) ||
+        belongsToActiveSession(ctx, sessionId) ||
+        ctx.subagents.has(sessionId)))
   const status = mapJobStatusToSubagentStatus(info["status"])
   if (!knownParent && status !== "running") return null
 
@@ -249,13 +270,13 @@ export function upsertBackgroundJobFromInfo(
       : ""
   const assetPath = typeof info["path"] === "string" ? info["path"].trim() : ""
   const model = typeof info["model"] === "string" ? info["model"].trim() : ""
-  const subParent = sessionId.length > 0 ? this.subagents.get(sessionId) : undefined
+  const subParent = sessionId.length > 0 ? ctx.subagents.get(sessionId) : undefined
   const effectiveSessionId = subParent?.parentSessionId || sessionId
   const convId =
-    (effectiveSessionId.length > 0 ? this.sessionToConv.get(effectiveSessionId) ?? "" : "") ||
-    (this.belongsToActiveSession(effectiveSessionId) ? this.activeConversationId : "")
+    (effectiveSessionId.length > 0 ? ctx.sessionToConv.get(effectiveSessionId) ?? "" : "") ||
+    (belongsToActiveSession(ctx, effectiveSessionId) ? ctx.activeConversationId : "")
 
-  return this.upsertBackgroundJob(id, {
+  return upsertBackgroundJob(ctx, id, {
     sessionId: effectiveSessionId,
     conversationId: convId,
     kind,
@@ -270,9 +291,12 @@ export function upsertBackgroundJobFromInfo(
   })
 }
 
-export function syncBackgroundShellTerminalMirror(this: OpenAgentsEngineInternals, job: TrackedBackgroundJobState): void {
+export function syncBackgroundShellTerminalMirror(
+  ctx: OpenAgentsEngineContext,
+  job: TrackedBackgroundJobState
+): void {
   if (job.kind !== "shell") return
-  const targetSessionId = job.sessionId || (this.activeSessionId ?? "")
+  const targetSessionId = job.sessionId || (ctx.activeSessionId ?? "")
   const targetShellId = job.shellId || job.id
   if (!targetSessionId || !targetShellId) return
   let scrollback = job.output
@@ -284,35 +308,38 @@ export function syncBackgroundShellTerminalMirror(this: OpenAgentsEngineInternal
       sessionId: targetSessionId,
       shellId: targetShellId,
       pid: job.pid,
-      cwd: job.cwd || this.cwd,
+      cwd: job.cwd || ctx.cwd,
       active: job.status === "running",
       lastCommand: job.command || job.title,
       lastExitCode: job.exitCode,
       startedAt: job.startedAtMs,
       scrollback,
-      sessionsRoot: resolveOpenAgentsSessionsRoot(this.effectiveSessionsDir)
+      sessionsRoot: resolveOpenAgentsSessionsRoot(ctx.effectiveSessionsDir)
     })
   } catch {
     // Terminal mirror I/O must never disrupt background job tracking.
   }
 }
 
-export function emitBackgroundJobUpdate(this: OpenAgentsEngineInternals, job: TrackedBackgroundJobState): void {
-  this.syncBackgroundShellTerminalMirror(job)
-  this.emit({ kind: "job_update", job: this.snapshotBackgroundJob(job) })
+export function emitBackgroundJobUpdate(
+  ctx: OpenAgentsEngineContext,
+  job: TrackedBackgroundJobState
+): void {
+  syncBackgroundShellTerminalMirror(ctx, job)
+  ctx.emit({ kind: "job_update", job: snapshotBackgroundJob(ctx, job) })
 }
 
 export async function fetchShellMetaAndTail(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   oc: OpenCode.Interface,
   job: TrackedBackgroundJobState
 ): Promise<void> {
   if (job.kind !== "shell" || !job.shellId.startsWith("sh_")) return
   const sid = Shell.ID.make(job.shellId)
-  const dir = (job.cwd || this.sessionCwd.get(job.sessionId) || this.cwd).trim()
+  const dir = (job.cwd || ctx.sessionCwd.get(job.sessionId) || ctx.cwd).trim()
   const loc = dir.length > 0 ? { directory: dir } : undefined
 
-  const shellRes = await Effect.runPromise(
+  const shellRes = await ctx.runPromise(
     oc.shell
       .get({ id: sid, ...(loc ? { location: loc } : {}) })
       .pipe(
@@ -340,7 +367,7 @@ export async function fetchShellMetaAndTail(
     }
   }
 
-  const firstOut = await Effect.runPromise(
+  const firstOut = await ctx.runPromise(
     oc.shell
       .output({ id: sid, cursor: 0, limit: MAX_JOB_OUTPUT_BYTES, ...(loc ? { location: loc } : {}) })
       .pipe(
@@ -358,7 +385,7 @@ export async function fetchShellMetaAndTail(
     let outData = firstOut.data
     if (outData.size > MAX_JOB_OUTPUT_BYTES) {
       const tailCursor = Math.max(0, outData.size - MAX_JOB_OUTPUT_BYTES)
-      const tailOut = await Effect.runPromise(
+      const tailOut = await ctx.runPromise(
         oc.shell
           .output({
             id: sid,
@@ -378,7 +405,7 @@ export async function fetchShellMetaAndTail(
     job.outputTruncated = outData.size > MAX_JOB_OUTPUT_BYTES || outData.truncated
     const preview = extractJobTailPreviewLine(cleanOutput)
     if (preview.length > 0) job.outputPreview = preview
-    this.syncBackgroundShellTerminalMirror(job)
+    syncBackgroundShellTerminalMirror(ctx, job)
     return
   }
 
@@ -393,55 +420,58 @@ export async function fetchShellMetaAndTail(
       if (preview.length > 0) job.outputPreview = preview
     }
   }
-  this.syncBackgroundShellTerminalMirror(job)
+  syncBackgroundShellTerminalMirror(ctx, job)
 }
 
-export async function refreshShellJobMetadataAndTail(this: OpenAgentsEngineInternals, jobId: string): Promise<void> {
-  const job = this.backgroundJobs.get(jobId)
-  const oc = this.opencode
+export async function refreshShellJobMetadataAndTail(
+  ctx: OpenAgentsEngineContext,
+  jobId: string
+): Promise<void> {
+  const job = ctx.backgroundJobs.get(jobId)
+  const oc = ctx.opencode
   if (!job || !oc) return
   const prevPreview = job.outputPreview
   const prevPid = job.pid
   const prevExit = job.exitCode
   const prevStatus = job.status
-  await this.fetchShellMetaAndTail(oc, job)
+  await fetchShellMetaAndTail(ctx, oc, job)
   if (
     job.outputPreview !== prevPreview ||
     job.pid !== prevPid ||
     job.exitCode !== prevExit ||
     job.status !== prevStatus
   ) {
-    this.emitBackgroundJobUpdate(job)
+    emitBackgroundJobUpdate(ctx, job)
   }
 }
 
 export async function hydrateJobsForConversation(
-  this: OpenAgentsEngineInternals,
+  ctx: OpenAgentsEngineContext,
   conversationId?: string
 ): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
-  const oc = await this.start().catch(() => null)
+  const oc = await ctx.start().catch(() => null)
   if (!oc) {
-    const cached = [...this.backgroundJobs.values()].map((j) => this.snapshotBackgroundJob(j))
-    this.emit({ kind: "jobs_sync", parentSessionId: "", jobs: cached })
+    const cached = [...ctx.backgroundJobs.values()].map((j) => snapshotBackgroundJob(ctx, j))
+    ctx.emit({ kind: "jobs_sync", parentSessionId: "", jobs: cached })
     return cached
   }
-  const parentSid = await this.resolveParentSessionId(oc, conversationId)
-  const sessionDir = (parentSid ? this.sessionCwd.get(parentSid) : undefined) || this.cwd
+  const parentSid = await resolveParentSessionId(ctx, oc, conversationId)
+  const sessionDir = (parentSid ? ctx.sessionCwd.get(parentSid) : undefined) || ctx.cwd
 
   const [sessionJobs, runningJobs, listedShells] = await Promise.all([
     parentSid
-      ? Effect.runPromise(
+      ? ctx.runPromise(
           oc.experimental.job
             .list({ sessionID: parentSid, descendants: true })
             .pipe(Effect.catch(() => Effect.succeed([])))
         )
       : Promise.resolve([]),
-    Effect.runPromise(
+    ctx.runPromise(
       oc.experimental.job
         .list({ status: "running" })
         .pipe(Effect.catch(() => Effect.succeed([])))
     ),
-    Effect.runPromise(
+    ctx.runPromise(
       oc.shell
         .list(sessionDir ? { location: { directory: sessionDir } } : undefined)
         .pipe(Effect.catch(() => Effect.succeed(null)))
@@ -450,7 +480,7 @@ export async function hydrateJobsForConversation(
 
   if (listedShells && Array.isArray(listedShells.data)) {
     for (const sh of listedShells.data) {
-      this.recordShellInfo(sh as unknown as Record<string, unknown>)
+      recordShellInfo(ctx, sh as unknown as Record<string, unknown>)
     }
   }
 
@@ -460,7 +490,7 @@ export async function hydrateJobsForConversation(
       const info = raw as unknown as Record<string, unknown>
       const kind = mapBackgroundJobKind(info["kind"])
       if (kind === null) continue
-      const tracked = this.upsertBackgroundJobFromInfo(info, kind)
+      const tracked = upsertBackgroundJobFromInfo(ctx, info, kind)
       if (tracked) includedIds.add(tracked.id)
     }
   }
@@ -468,7 +498,7 @@ export async function hydrateJobsForConversation(
   ingestList(Array.isArray(runningJobs) ? runningJobs : [])
 
   // Also include any in-memory tracked jobs for this session or still running.
-  for (const job of this.backgroundJobs.values()) {
+  for (const job of ctx.backgroundJobs.values()) {
     if (job.status === "running" || (parentSid && job.sessionId === parentSid)) {
       includedIds.add(job.id)
     }
@@ -476,10 +506,10 @@ export async function hydrateJobsForConversation(
 
   const jobs: Array<TrackedBackgroundJobState> = []
   for (const id of includedIds) {
-    const job = this.backgroundJobs.get(id)
+    const job = ctx.backgroundJobs.get(id)
     if (!job) continue
     if (job.kind === "shell" && (job.status === "running" || job.outputPreview.length === 0)) {
-      await this.fetchShellMetaAndTail(oc, job).catch(() => undefined)
+      await fetchShellMetaAndTail(ctx, oc, job).catch(() => undefined)
     }
     jobs.push(job)
   }
@@ -490,8 +520,8 @@ export async function hydrateJobsForConversation(
     return b.startedAtMs - a.startedAtMs
   })
 
-  const snapshots = jobs.map((j) => this.snapshotBackgroundJob(j))
-  this.emit({
+  const snapshots = jobs.map((j) => snapshotBackgroundJob(ctx, j))
+  ctx.emit({
     kind: "jobs_sync",
     parentSessionId: parentSid ?? "",
     jobs: snapshots
@@ -499,17 +529,22 @@ export async function hydrateJobsForConversation(
   return snapshots
 }
 
-export async function listJobs(this: OpenAgentsEngineInternals): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
-  return this.hydrateJobsForConversation(this.activeConversationId)
+export async function listJobs(
+  ctx: OpenAgentsEngineContext
+): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
+  return hydrateJobsForConversation(ctx, ctx.activeConversationId)
 }
 
-export async function getJobDetail(this: OpenAgentsEngineInternals, jobId: string): Promise<EngineBackgroundJobDetail | null> {
+export async function getJobDetail(
+  ctx: OpenAgentsEngineContext,
+  jobId: string
+): Promise<EngineBackgroundJobDetail | null> {
   const cleanId = jobId.trim()
   if (cleanId.length === 0) return null
-  const oc = await this.start().catch(() => null)
-  let job = this.backgroundJobs.get(cleanId) ?? null
+  const oc = await ctx.start().catch(() => null)
+  let job = ctx.backgroundJobs.get(cleanId) ?? null
   if (!job && oc) {
-    const allJobs = await Effect.runPromise(
+    const allJobs = await ctx.runPromise(
       oc.experimental.job.list().pipe(Effect.catch(() => Effect.succeed([])))
     )
     for (const raw of Array.isArray(allJobs) ? allJobs : []) {
@@ -517,13 +552,13 @@ export async function getJobDetail(this: OpenAgentsEngineInternals, jobId: strin
       if (info["id"] !== cleanId) continue
       const kind = mapBackgroundJobKind(info["kind"])
       if (kind !== null) {
-        job = this.upsertBackgroundJobFromInfo(info, kind)
+        job = upsertBackgroundJobFromInfo(ctx, info, kind)
       }
     }
   }
   if (!job) return null
   if (oc) {
-    await this.fetchShellMetaAndTail(oc, job).catch(() => undefined)
+    await fetchShellMetaAndTail(ctx, oc, job).catch(() => undefined)
   } else if (job.kind === "shell" && job.outputPath.length > 0) {
     const fromFile = readBoundedTailFromFile(job.outputPath, MAX_JOB_OUTPUT_BYTES)
     if (fromFile !== null) {
@@ -534,26 +569,29 @@ export async function getJobDetail(this: OpenAgentsEngineInternals, jobId: strin
       if (preview.length > 0) job.outputPreview = preview
     }
   }
-  return this.detailBackgroundJob(job)
+  return detailBackgroundJob(ctx, job)
 }
 
-export async function stopJob(this: OpenAgentsEngineInternals, jobId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+export async function stopJob(
+  ctx: OpenAgentsEngineContext,
+  jobId: string
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
   const cleanId = jobId.trim()
   if (cleanId.length === 0) {
     return { ok: false, error: "Background job ID is required." }
   }
-  const oc = await this.start().catch(() => null)
+  const oc = await ctx.start().catch(() => null)
   if (!oc) return { ok: false, error: "Engine not started." }
   try {
-    await Effect.runPromise(
+    await ctx.runPromise(
       oc.experimental.job.cancel({ id: cleanId }).pipe(Effect.ignore)
     )
-    const existing = this.backgroundJobs.get(cleanId)
+    const existing = ctx.backgroundJobs.get(cleanId)
     if (existing) {
       existing.status = "stopped"
       existing.endedAtMs = Date.now()
-      await this.fetchShellMetaAndTail(oc, existing).catch(() => undefined)
-      this.emitBackgroundJobUpdate(existing)
+      await fetchShellMetaAndTail(ctx, oc, existing).catch(() => undefined)
+      emitBackgroundJobUpdate(ctx, existing)
     }
     return { ok: true }
   } catch (err) {
@@ -561,28 +599,27 @@ export async function stopJob(this: OpenAgentsEngineInternals, jobId: string): P
   }
 }
 
-export function getClient(this: OpenAgentsEngineInternals): OpenCode.Interface | null {
-  return this.opencode
+export function getClient(ctx: OpenAgentsEngineContext): OpenCode.Interface | null {
+  return ctx.opencode
 }
 
-export function getActiveLspServiceCount(this: OpenAgentsEngineInternals): number {
-  return this.lspWorkspaceManager.getActiveServiceCount()
+export function getActiveLspServiceCount(ctx: OpenAgentsEngineContext): number {
+  return ctx.lspWorkspaceManager.getActiveServiceCount()
 }
 
-export function getActiveLspProcessCount(this: OpenAgentsEngineInternals): number {
-  return this.lspWorkspaceManager.getActiveProcessCount()
+export function getActiveLspProcessCount(ctx: OpenAgentsEngineContext): number {
+  return ctx.lspWorkspaceManager.getActiveProcessCount()
 }
 
-export function closeEffect(this: OpenAgentsEngineInternals): Effect.Effect<void> {
-  const self = this
+export function closeEffect(ctx: OpenAgentsEngineContext): Effect.Effect<void> {
   return Effect.gen(function* () {
-    self.closed = true
-    self.finishActiveTurn()
-    self.lspWorkspaceManager.dispose()
-    if (self.ownsSidecarCoordinator) {
-      self.sidecarCoordinator.close()
+    ctx.closed = true
+    ctx.finishActiveTurn()
+    ctx.lspWorkspaceManager.dispose()
+    if (ctx.ownsSidecarCoordinator) {
+      ctx.sidecarCoordinator.close()
     }
-    const adapters = [...self.externalSubagentAdapters]
+    const adapters = [...ctx.externalSubagentAdapters]
     if (adapters.length > 0) {
       yield* Effect.promise(async () => {
         await Promise.race([
@@ -593,16 +630,17 @@ export function closeEffect(this: OpenAgentsEngineInternals): Effect.Effect<void
         ])
       }).pipe(Effect.ignore)
     }
-    self.opencode = null
-    self.bootPromise = null
-    const scope = self.hostScope
-    self.hostScope = null
+    ctx.opencode = null
+    ctx.bootPromise = null
+    const scope = ctx.hostScope
+    ctx.hostScope = null
     if (scope) {
       yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
     }
   })
 }
 
-export async function close(this: OpenAgentsEngineInternals): Promise<void> {
-  await Effect.runPromise(this.closeEffect())
+export async function close(ctx: OpenAgentsEngineContext): Promise<void> {
+  await ctx.runPromise(closeEffect(ctx))
+  await ctx.runtime.dispose()
 }

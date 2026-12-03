@@ -16,57 +16,60 @@ import {
   SUBQ_PROVIDER_ID,
   type SubqProviderPluginOptions
 } from "../subqProviderPlugin.ts"
-import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
+import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import {
   DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
   type InferencePrewarmResult
 } from "./engineTypes.ts"
-import {
-  makeOpenAgentsOpenCodeLayer
-} from "./openCodeLayer.ts"
+import { handleOpenCodeEvent } from "./eventProjector.ts"
+import { makeOpenAgentsOpenCodeLayer } from "./openCodeLayer.ts"
 
-export async function prewarmInferenceConnection(this: OpenAgentsEngineInternals, opts?: {
-  readonly force?: boolean | undefined
-  readonly timeoutMs?: number | undefined
-}): Promise<InferencePrewarmResult> {
-  if (this.closed) {
+export async function prewarmInferenceConnection(
+  ctx: OpenAgentsEngineContext,
+  opts?: {
+    readonly force?: boolean | undefined
+    readonly model?: string | undefined
+    readonly timeoutMs?: number | undefined
+  }
+): Promise<InferencePrewarmResult> {
+  if (ctx.closed) {
     return { warmed: false, skippedReason: "closed", elapsedMs: 0 }
   }
-  const active = this.resolveActiveProviderAndContext(this.activeSessionId ?? undefined)
+  const active = ctx.resolveActiveProviderAndContext(ctx.activeSessionId ?? undefined)
   if (active.providerID !== OPENAGENTS_PROVIDER_ID) {
     return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
   }
-  let authHeader = this.authHeader?.trim() ?? ""
-  if (authHeader.length === 0 && this.options.refreshAuthHeader) {
-    const refreshed = await Promise.resolve(this.options.refreshAuthHeader({ force: false })).catch(
+  let authHeader = ctx.authHeader?.trim() ?? ""
+  if (authHeader.length === 0 && ctx.options.refreshAuthHeader) {
+    const refreshed = await Promise.resolve(ctx.options.refreshAuthHeader({ force: false })).catch(
       () => null
     )
     if (typeof refreshed === "string" && refreshed.trim().length > 0) {
       authHeader = refreshed.trim()
-      this.setAuthHeader(authHeader)
+      ctx.setAuthHeader(authHeader)
     }
   }
-  if (this.requireAuth && authHeader.length === 0) {
+  if (ctx.requireAuth && authHeader.length === 0) {
     return { warmed: false, skippedReason: "unauthenticated", elapsedMs: 0 }
   }
 
-  const endpointUrl = resolveInferenceEndpointUrl(this.apiOrigin, this.options.inferenceUrl)
-  const inFlight = this.inFlightPrewarmByEndpoint.get(endpointUrl)
+  const endpointUrl = resolveInferenceEndpointUrl(ctx.apiOrigin, ctx.options.inferenceUrl)
+  const inFlight = ctx.inFlightPrewarmByEndpoint.get(endpointUrl)
   if (inFlight) {
     return inFlight
   }
 
   const cooldownMs = Math.max(
     0,
-    Math.floor(this.options.prewarmCooldownMs ?? DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS)
+    Math.floor(ctx.options.prewarmCooldownMs ?? DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS)
   )
   const now = Date.now()
-  const lastAt = this.lastPrewarmAtByEndpoint.get(endpointUrl)
+  const lastAt = ctx.lastPrewarmAtByEndpoint.get(endpointUrl)
   if (!opts?.force && lastAt !== undefined && now - lastAt < cooldownMs) {
     return { warmed: false, skippedReason: "cooldown", elapsedMs: 0 }
   }
 
-  const fetchFn = this.options.prewarmFetchImpl ?? globalThis.fetch
+  const fetchFn = ctx.options.prewarmFetchImpl ?? globalThis.fetch
   const timeoutMs = Math.max(250, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 5_000)))
   const t0 = performance.now()
 
@@ -86,7 +89,7 @@ export async function prewarmInferenceConnection(this: OpenAgentsEngineInternals
       })
       await resp.body?.cancel().catch(() => undefined)
       const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
-      this.lastPrewarmAtByEndpoint.set(endpointUrl, Date.now())
+      ctx.lastPrewarmAtByEndpoint.set(endpointUrl, Date.now())
       return {
         warmed: true,
         status: resp.status,
@@ -100,145 +103,144 @@ export async function prewarmInferenceConnection(this: OpenAgentsEngineInternals
         elapsedMs
       }
     } finally {
-      this.inFlightPrewarmByEndpoint.delete(endpointUrl)
+      ctx.inFlightPrewarmByEndpoint.delete(endpointUrl)
     }
   })()
 
-  this.inFlightPrewarmByEndpoint.set(endpointUrl, run)
+  ctx.inFlightPrewarmByEndpoint.set(endpointUrl, run)
   return run
 }
 
-export function bootEffect(this: OpenAgentsEngineInternals): Effect.Effect<OpenCode.Interface, Error> {
-  const self = this
+export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode.Interface, Error> {
   return Effect.gen(function* () {
     const scope = yield* Scope.make()
-    self.hostScope = scope
+    ctx.hostScope = scope
 
-    const psionicOptions: PsionicProviderPluginOptions | undefined = self.options.psionic
+    const psionicOptions: PsionicProviderPluginOptions | undefined = ctx.options.psionic
       ? {
-          ...self.options.psionic,
+          ...ctx.options.psionic,
           shouldBumpSampling: (sessionID) => {
-            const harnessLevel = sessionID ? (self.samplingRepeatBumpLevelBySession.get(sessionID) ?? 0) : 0
-            const ext = self.options.psionic?.shouldBumpSampling?.(sessionID)
+            const harnessLevel = sessionID ? (ctx.samplingRepeatBumpLevelBySession.get(sessionID) ?? 0) : 0
+            const ext = ctx.options.psionic?.shouldBumpSampling?.(sessionID)
             const extLevel = ext === 2 ? 2 : ext === true || ext === 1 ? 1 : 0
             return Math.max(harnessLevel, extLevel) as 0 | 1 | 2
           },
           onTelemetry: (telemetry) => {
-            self.localTelemetry = telemetry
-            self.recordHttpTurnTelemetry(telemetry)
-            self.options.psionic?.onTelemetry?.(telemetry)
+            ctx.localTelemetry = telemetry
+            ctx.recordHttpTurnTelemetry(telemetry)
+            ctx.options.psionic?.onTelemetry?.(telemetry)
           }
         }
       : undefined
 
-    const subqOptions: SubqProviderPluginOptions | undefined = self.options.subq
+    const subqOptions: SubqProviderPluginOptions | undefined = ctx.options.subq
       ? {
-          ...self.options.subq,
+          ...ctx.options.subq,
           onTelemetry: (telemetry) => {
-            self.recordHttpTurnTelemetry(telemetry)
-            self.options.subq?.onTelemetry?.(telemetry)
+            ctx.recordHttpTurnTelemetry(telemetry)
+            ctx.options.subq?.onTelemetry?.(telemetry)
           }
         }
       : undefined
 
-    const fireworksOptions: FireworksProviderPluginOptions | undefined = self.options.fireworks
+    const fireworksOptions: FireworksProviderPluginOptions | undefined = ctx.options.fireworks
       ? {
-          ...self.options.fireworks,
+          ...ctx.options.fireworks,
           onTelemetry: (telemetry) => {
-            self.recordHttpTurnTelemetry(telemetry)
-            self.options.fireworks?.onTelemetry?.(telemetry)
+            ctx.recordHttpTurnTelemetry(telemetry)
+            ctx.options.fireworks?.onTelemetry?.(telemetry)
           }
         }
       : undefined
 
     const layer = makeOpenAgentsOpenCodeLayer({
-      ...self.options,
+      ...ctx.options,
       ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
       ...(subqOptions !== undefined ? { subq: subqOptions } : {}),
       ...(fireworksOptions !== undefined ? { fireworks: fireworksOptions } : {}),
       onNeonTelemetry: (telemetry) => {
-        self.recordHttpTurnTelemetry(telemetry)
-        self.options.onNeonTelemetry?.(telemetry)
+        ctx.recordHttpTurnTelemetry(telemetry)
+        ctx.options.onNeonTelemetry?.(telemetry)
       },
       onStreamLoopAborted: () => {
-        self.harnessDiagnostics.streamLoopsAborted += 1
+        ctx.harnessDiagnostics.streamLoopsAborted += 1
       },
       onStreamPhaseChange: (sessionId, phase) => {
         if (sessionId) {
-          self.activeStreamPhaseBySession.set(sessionId, phase)
+          ctx.activeStreamPhaseBySession.set(sessionId, phase)
         }
       },
       registerActiveStreamCanceller: (sessionId, cancel) => {
         if (!sessionId) return
         if (cancel) {
-          self.activeStreamCancellerBySession.set(sessionId, cancel)
+          ctx.activeStreamCancellerBySession.set(sessionId, cancel)
         } else {
-          self.activeStreamCancellerBySession.delete(sessionId)
-          self.activeStreamPhaseBySession.delete(sessionId)
+          ctx.activeStreamCancellerBySession.delete(sessionId)
+          ctx.activeStreamPhaseBySession.delete(sessionId)
         }
       },
       consumeLatestStepReasoningTokens: (sessionID) => {
-        const val = self.latestStepReasoningTokensBySession.get(sessionID)
+        const val = ctx.latestStepReasoningTokensBySession.get(sessionID)
         if (val !== undefined) {
-          self.latestStepReasoningTokensBySession.delete(sessionID)
+          ctx.latestStepReasoningTokensBySession.delete(sessionID)
         }
         return val
       },
-      apiOrigin: self.apiOrigin,
-      databasePath: self.databasePath,
-      configDir: self.configDir,
-      requireAuth: self.requireAuth,
-      resolveConversationId: (sessionId) => self.sessionToConv.get(sessionId) ?? null,
-      getAuthHeader: () => self.authHeader,
-      ...(self.options.refreshAuthHeader !== undefined
+      apiOrigin: ctx.apiOrigin,
+      databasePath: ctx.databasePath,
+      configDir: ctx.configDir,
+      requireAuth: ctx.requireAuth,
+      resolveConversationId: (sessionId) => ctx.sessionToConv.get(sessionId) ?? null,
+      getAuthHeader: () => ctx.authHeader,
+      ...(ctx.options.refreshAuthHeader !== undefined
         ? {
             refreshAuthHeader: async (opts: { readonly force: boolean }) => {
-              const header = await Promise.resolve(self.options.refreshAuthHeader!(opts))
+              const header = await Promise.resolve(ctx.options.refreshAuthHeader!(opts))
               if (typeof header === "string" && header.trim().length > 0) {
-                self.setAuthHeader(header)
+                ctx.setAuthHeader(header)
               }
               return header
             }
           }
         : {}),
-      getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
-      getPinnedContext: () => self.pinnedContext,
-      getTimezone: () => self.timezoneOverride,
-      getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
-      harnessDiagnostics: self.harnessDiagnostics,
-      isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
+      getCwd: (sessionID) => (sessionID ? (ctx.sessionCwd.get(sessionID) ?? ctx.cwd) : ctx.cwd),
+      getPinnedContext: () => ctx.pinnedContext,
+      getTimezone: () => ctx.timezoneOverride,
+      getActiveProviderAndContext: (sessionID) => ctx.resolveActiveProviderAndContext(sessionID),
+      harnessDiagnostics: ctx.harnessDiagnostics,
+      isManualCompactionInFlight: (sessionID) => !!sessionID && ctx.manualCompactionSessions.has(sessionID),
       onCompactionCompleted: (sessionID) => {
-        const waiter = self.manualCompactionWaiters.get(sessionID)
+        const waiter = ctx.manualCompactionWaiters.get(sessionID)
         if (waiter) {
-          self.manualCompactionWaiters.delete(sessionID)
+          ctx.manualCompactionWaiters.delete(sessionID)
           waiter()
         }
       },
       onFireLoopHalt: (halt) => {
-        self.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
+        ctx.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
       },
       onSamplingRepeatBumpChange: (sessionID, active, level) => {
         if (!sessionID) return
         if (active) {
-          self.samplingRepeatBumpLevelBySession.set(sessionID, level === 2 ? 2 : 1)
+          ctx.samplingRepeatBumpLevelBySession.set(sessionID, level === 2 ? 2 : 1)
         } else {
-          self.samplingRepeatBumpLevelBySession.delete(sessionID)
+          ctx.samplingRepeatBumpLevelBySession.delete(sessionID)
         }
       },
       registerTurnHaltReset: (resetFn) => {
-        self.harnessTurnHaltResetter = resetFn
+        ctx.harnessTurnHaltResetter = resetFn
       },
-      isAutonomousTurn: (sessionID) => !!sessionID && self.autonomousSessions.has(sessionID),
+      isAutonomousTurn: (sessionID) => !!sessionID && ctx.autonomousSessions.has(sessionID),
       hasPendingSessionApproval: (sessionID) =>
-        !!sessionID && self.pendingApprovalSessions.has(String(sessionID)),
+        !!sessionID && ctx.pendingApprovalSessions.has(String(sessionID)),
       onTurnAcknowledged: (sessionID) => {
         if (sessionID) {
-          self.acknowledgedSessions.add(sessionID)
+          ctx.acknowledgedSessions.add(sessionID)
         }
       },
-      dynamicToolRegistry: self.dynamicToolRegistry,
-      lspWorkspaceManager: self.lspWorkspaceManager,
-      sidecarCoordinator: self.sidecarCoordinator
+      dynamicToolRegistry: ctx.dynamicToolRegistry,
+      lspWorkspaceManager: ctx.lspWorkspaceManager,
+      sidecarCoordinator: ctx.sidecarCoordinator
     })
 
     const services = yield* Layer.buildWithScope(layer, scope).pipe(
@@ -246,7 +248,7 @@ export function bootEffect(this: OpenAgentsEngineInternals): Effect.Effect<OpenC
     )
     const oc = Context.get(services, OpenCode.Service)
 
-    yield* self.waitForProviderReady(oc)
+    yield* waitForProviderReady(ctx, oc)
 
     // Subscribe to OpenCode's Effect Stream of live server events in the host Scope,
     // and wait for the initial `server.connected` handshake before accepting prompts.
@@ -259,7 +261,7 @@ export function bootEffect(this: OpenAgentsEngineInternals): Effect.Effect<OpenC
             yield* Deferred.succeed(streamConnected, undefined)
             return
           }
-          self.handleOpenCodeEvent(ev)
+          handleOpenCodeEvent(ctx, ev)
         })
       ),
       Effect.ignore,
@@ -273,29 +275,31 @@ export function bootEffect(this: OpenAgentsEngineInternals): Effect.Effect<OpenC
   }).pipe(
     Effect.onError(() =>
       Effect.suspend(() => {
-        const scope = self.hostScope
-        self.hostScope = null
+        const scope = ctx.hostScope
+        ctx.hostScope = null
         return scope ? Scope.close(scope, Exit.void).pipe(Effect.ignore) : Effect.void
       })
     )
   )
 }
 
-export function waitForProviderReady(this: OpenAgentsEngineInternals, oc: OpenCode.Interface): Effect.Effect<void> {
-  const self = this
+export function waitForProviderReady(
+  ctx: OpenAgentsEngineContext,
+  oc: OpenCode.Interface
+): Effect.Effect<void> {
   return Effect.gen(function* () {
     const deadline = Date.now() + 15_000
-    while (Date.now() < deadline && !self.closed) {
+    while (Date.now() < deadline && !ctx.closed) {
       const ready = yield* oc.model.list().pipe(
         Effect.map((res) => {
           const models = Array.isArray(res.data) ? res.data : []
           const hasNeon = models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
           const hasPsionic =
-            !self.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
+            !ctx.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
           const hasSubq =
-            !self.options.subq || models.some((m) => m.providerID === SUBQ_PROVIDER_ID)
+            !ctx.options.subq || models.some((m) => m.providerID === SUBQ_PROVIDER_ID)
           const hasFireworks =
-            !self.options.fireworks || models.some((m) => m.providerID === FIREWORKS_PROVIDER_ID)
+            !ctx.options.fireworks || models.some((m) => m.providerID === FIREWORKS_PROVIDER_ID)
           return hasNeon && hasPsionic && hasSubq && hasFireworks
         }),
         Effect.catch(() => Effect.succeed(false))

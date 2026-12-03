@@ -8,14 +8,18 @@
  * dynamic BYOK API key injection, request normalization, streaming usage telemetry,
  * and fail-fast retry policy for auth/schema errors.
  */
-import { Model, Plugin, Provider } from "@opencode/plugin/effect"
-import { Money } from "@opencode/schema"
+import { type Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
-import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
-  wrapPsionicResponseForTelemetry,
-  type PsionicTurnTelemetry
-} from "./psionicProviderPlugin.ts"
+  buildOpenAiCompatibleHeaders,
+  buildOpenAiCompatibleModelInfo,
+  buildOpenAiCompatibleProviderEntry,
+  createOpenAiCompatibleTelemetryTracker,
+  ensureStreamIncludeUsage,
+  readJsonRequestBody,
+  stripForeignThoughtSignaturesInBody,
+  type ProviderTurnTelemetry
+} from "./providers/openAiCompatiblePlugin.ts"
 
 export const FIREWORKS_PROVIDER_ID = "fireworks"
 export const FIREWORKS_DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
@@ -166,27 +170,8 @@ export const normalizeFireworksRequestBody = (
     next["frequency_penalty"] = 0
   }
 
-  if (next["stream"] === true) {
-    const existingOpts =
-      typeof next["stream_options"] === "object" &&
-      next["stream_options"] !== null &&
-      !Array.isArray(next["stream_options"])
-        ? (next["stream_options"] as Record<string, unknown>)
-        : {}
-    if (existingOpts["include_usage"] !== true) {
-      next["stream_options"] = {
-        ...existingOpts,
-        include_usage: true
-      }
-    }
-  }
-
-  if (Array.isArray(next["messages"])) {
-    const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])
-    if (sigStripped.mutated) {
-      next["messages"] = sigStripped.messages
-    }
-  }
+  ensureStreamIncludeUsage(next)
+  stripForeignThoughtSignaturesInBody(next)
 
   return next
 }
@@ -197,7 +182,7 @@ export interface FireworksProviderPluginOptions {
   /** Optional base URL override (defaults to `https://api.fireworks.ai/inference/v1`). */
   readonly getBaseUrl?: (() => string | null | undefined) | undefined
   /** Optional telemetry sink for per-message tok/s, TTFT, and token usage metrics. */
-  readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
 }
 
 const FIREWORKS_PLACEHOLDER_API_KEY = "fireworks-dynamic-key"
@@ -210,60 +195,32 @@ export const createFireworksProviderPlugin = (
     effect: (ctx) =>
       Effect.gen(function* () {
         const providerID = Provider.ID.make(FIREWORKS_PROVIDER_ID)
-        const requestStartPerf = new WeakMap<Request, number>()
-        const requestMeta = new WeakMap<
-          Request,
-          { readonly modelId: string; readonly sessionId?: string | undefined }
-        >()
+        const telemetryTracker = createOpenAiCompatibleTelemetryTracker()
 
         yield* ctx.provider.transform((editor) => {
-          const models: Array<Model.Info> = FIREWORKS_MODELS.map((spec) => {
-            const modelID = Model.ID.make(spec.id)
-            const base = Model.Info.default(providerID, modelID)
-            return {
-              ...base,
+          const models: Array<Model.Info> = FIREWORKS_MODELS.map((spec) =>
+            buildOpenAiCompatibleModelInfo({
+              providerID,
+              modelId: spec.id,
               name: spec.name,
-              enabled: true,
-              capabilities: {
-                ...base.capabilities,
-                tools: true,
-                temperature: true,
-                input: spec.supportsImages ? ["text", "image"] : ["text"],
-                output: ["text"]
-              },
-              compatibility: {
-                reasoningField: "reasoning_content"
-              },
-              limit: {
-                context: spec.contextLimit,
-                output: spec.outputLimit
-              },
-              cost: [
-                {
-                  input: Money.USDPerMillionTokens.zero,
-                  output: Money.USDPerMillionTokens.zero,
-                  cache: {
-                    read: Money.USDPerMillionTokens.zero,
-                    write: Money.USDPerMillionTokens.zero
-                  }
-                }
-              ]
-            }
-          })
+              contextLimit: spec.contextLimit,
+              outputLimit: spec.outputLimit,
+              supportsTools: true,
+              supportsTemperature: true,
+              supportsImages: spec.supportsImages,
+              compatibility: { reasoningField: "reasoning_content" }
+            })
+          )
 
-          editor.add({
-            info: {
-              ...Provider.Info.empty(providerID),
+          editor.add(
+            buildOpenAiCompatibleProviderEntry({
+              providerID,
               name: "Fireworks AI",
-              activation: "enabled",
-              package: "@opencode/ai/providers/openai-compatible",
-              settings: {
-                baseURL: options.getBaseUrl?.()?.trim() || FIREWORKS_DEFAULT_BASE_URL,
-                apiKey: FIREWORKS_PLACEHOLDER_API_KEY
-              }
-            },
-            models
-          })
+              baseURL: options.getBaseUrl?.()?.trim() || FIREWORKS_DEFAULT_BASE_URL,
+              apiKey: FIREWORKS_PLACEHOLDER_API_KEY,
+              models
+            })
+          )
         })
 
         yield* ctx.session.hook(
@@ -282,36 +239,19 @@ export const createFireworksProviderPlugin = (
                 )
               }
 
-              let bodyText =
-                event.request.method === "GET" || event.request.method === "HEAD"
-                  ? undefined
-                  : yield* Effect.promise(() => event.request.clone().text())
-
-              let parsedBody: Record<string, unknown> | null = null
-              if (bodyText !== undefined) {
-                try {
-                  const parsed = JSON.parse(bodyText) as unknown
-                  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-                    parsedBody = parsed as Record<string, unknown>
-                  }
-                } catch {
-                  // Leave non-JSON bodies untouched.
-                }
-              }
+              const { bodyText: initialBodyText, parsedBody } = yield* readJsonRequestBody(
+                event.request
+              )
+              let bodyText = initialBodyText
 
               const targetUrl = resolveFireworksChatCompletionsUrl(options.getBaseUrl?.())
-              const headers = new Headers(event.request.headers)
-              headers.delete("content-length")
-              headers.set(
-                "authorization",
-                apiKey.toLowerCase().startsWith("bearer ") ? apiKey : `Bearer ${apiKey}`
-              )
-              if (parsedBody?.["stream"] === true) {
-                headers.set("accept", "text/event-stream")
-              }
-              if (bodyText !== undefined && !headers.has("content-type")) {
-                headers.set("content-type", "application/json")
-              }
+              const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
+                apiKey,
+                isStream: parsedBody?.["stream"] === true,
+                setStreamAcceptHeader: true,
+                hasBody: bodyText !== undefined,
+                ensureJsonContentType: true
+              })
 
               let logicalModelId = `${FIREWORKS_PROVIDER_ID}/${FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID}`
               if (parsedBody !== null) {
@@ -325,17 +265,16 @@ export const createFireworksProviderPlugin = (
                 bodyText = JSON.stringify(normalizeFireworksRequestBody(parsedBody))
               }
 
-              const nextRequest = new Request(targetUrl, {
+              event.request = telemetryTracker.buildTrackedRequest({
+                targetUrl,
                 method: event.request.method,
                 headers,
-                ...(bodyText !== undefined ? { body: bodyText } : {})
+                bodyText,
+                meta: {
+                  modelId: logicalModelId,
+                  ...(event.sessionID ? { sessionId: event.sessionID } : {})
+                }
               })
-              requestStartPerf.set(nextRequest, performance.now())
-              requestMeta.set(nextRequest, {
-                modelId: logicalModelId,
-                ...(event.sessionID ? { sessionId: event.sessionID } : {})
-              })
-              event.request = nextRequest
             }),
           { providerID: FIREWORKS_PROVIDER_ID }
         )
@@ -344,16 +283,8 @@ export const createFireworksProviderPlugin = (
           "http.response",
           (event) =>
             Effect.sync(() => {
-              if (!options.onTelemetry) return
-              const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
-              const meta = requestMeta.get(event.request)
-              event.response = wrapPsionicResponseForTelemetry(event.response, {
-                startPerfMs,
-                isDsparkActive: () => false,
-                onTelemetry: options.onTelemetry,
-                emitFallbackWithoutUsage: true,
-                ...(meta?.modelId ? { modelId: meta.modelId } : {}),
-                ...(meta?.sessionId ? { sessionId: meta.sessionId } : {})
+              event.response = telemetryTracker.wrapResponse(event.request, event.response, {
+                onTelemetry: options.onTelemetry
               })
             }),
           { providerID: FIREWORKS_PROVIDER_ID }
