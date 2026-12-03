@@ -612,7 +612,9 @@ export const SessionControlRoutes = HttpRouter.addAll(
             const payload = yield* decodeJsonBody(SteerRequest, req)
             const snap = yield* hub.steer(id, payload, {
               accountId: principal.accountId,
-              accountKind: principal.kind
+              accountKind: principal.kind,
+              label: principal.label,
+              email: principal.email
             })
             if (cacheKey) storeCachedIdempotentResponse(cacheKey, 200, snap)
             return yield* jsonResponse(snap)

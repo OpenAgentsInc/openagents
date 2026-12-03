@@ -79,6 +79,8 @@ export interface MessageRowOptions<Msg> {
   readonly hasFindMatch?: boolean | undefined
   readonly isActiveFindMatch?: boolean | undefined
   readonly activeFindOccurrenceIndex?: number | null | undefined
+  readonly showUserAuthor?: boolean | undefined
+  readonly currentAccountId?: string | null | undefined
   readonly onForkFromMessage?:
     | ((args: { readonly messageId: string; readonly turn: number }) => Msg)
     | undefined
@@ -139,6 +141,16 @@ const buildMcpAppResourceFetchUrl = (
  *   unboxed 15/24 editorial Markdown, Desktop live WorkingRow while streaming,
  *   calm "Stopped" meta line when interrupted, and reserved 32px footer lane.
  */
+const formatAuthorInitials = (name: string): string => {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((p) => p.length > 0)
+  if (parts.length === 0) return "?"
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase()
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase()
+}
+
 export const renderMessageRow = <Msg>(
   h: Html.H<Msg>,
   msg: ChatMessage,
@@ -158,6 +170,12 @@ export const renderMessageRow = <Msg>(
       options?.findOpen && options.findQuery && options.findQuery.trim().length > 0
         ? options.findQuery
         : ""
+    const author = options?.showUserAuthor ? msg.author : undefined
+    const isCurrentUser =
+      author !== undefined &&
+      typeof options?.currentAccountId === "string" &&
+      options.currentAccountId.length > 0 &&
+      options.currentAccountId === author.accountId
     return Message(h, {
       align: "end",
       attrs: {
@@ -168,6 +186,36 @@ export const renderMessageRow = <Msg>(
       }
     }).children(
       MessageContent(h).children(
+        author !== undefined
+          ? h.div
+              .attrs({
+                "data-testid": "user-message-author",
+                "data-author-id": author.accountId
+              })
+              .class("mb-1 flex items-center justify-end gap-1.5 px-1 text-[11px] font-medium text-secondary")
+              .children(
+                h.span
+                  .class("truncate max-w-[200px]")
+                  .children(isCurrentUser ? `${author.name} (you)` : author.name),
+                author.avatarUrl
+                  ? h.img
+                      .attrs({
+                        src: author.avatarUrl,
+                        alt: author.name,
+                        "data-testid": "user-message-avatar"
+                      })
+                      .class("h-5 w-5 shrink-0 rounded-full object-cover border border-default")
+                  : h.span
+                      .attrs({
+                        "aria-hidden": "true",
+                        "data-testid": "user-message-avatar"
+                      })
+                      .class(
+                        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-default bg-surface-secondary text-[9px] font-semibold tracking-tight text-primary"
+                      )
+                      .children(formatAuthorInitials(author.name))
+              )
+          : null,
         Bubble(h, { align: "end", variant: "muted" }).children(
           BubbleContent(h, {
             children: h.div.class("flex flex-col gap-2").children(

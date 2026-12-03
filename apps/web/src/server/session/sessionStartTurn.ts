@@ -3,7 +3,11 @@ import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import { defaultCapabilitiesForRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
+  buildMultiplayerPinnedContext,
   buildRecallHistory,
+  collectMessageParticipants,
+  formatMultiplayerSpeakerTask,
+  hasMultipleMessageAuthors,
   makeTurnId,
   SB_MAX_PER_ACCT
 } from "@openagentsinc/shared/cloud-wire.ts"
@@ -64,6 +68,7 @@ import {
   type ChatMessage,
   type ContextChipRecord,
   type FileAttachmentRef,
+  type MessageAuthor,
   type SessionSnapshot
 } from "@openagentsinc/shared/wire.ts"
 import type { RecallPair, SandboxBridgeError } from "../SandboxBridge.ts"
@@ -437,7 +442,26 @@ export const createStartTurnHandler = (
             : cur.model && cur.model.trim().length > 0
               ? cur.model.trim()
               : defaultCloudModel
-      const baseRecall = buildRecallHistory(cur.messages)
+      const speakerName =
+        ctx?.label?.trim() ||
+        (ctx?.email?.trim() ? ctx.email.trim().split("@")[0] ?? "" : "")
+      const speakerAuthor: MessageAuthor | undefined =
+        speakerName.length > 0
+          ? {
+              accountId,
+              name: speakerName,
+              ...(ctx?.email?.trim() ? { email: ctx.email.trim() } : {})
+            }
+          : undefined
+      const isMultiplayer = Boolean(
+        activeTeamId ||
+          preExistingConv?.teamId ||
+          preExistingConv?.isShared ||
+          cur.teamId ||
+          cur.isShared ||
+          hasMultipleMessageAuthors(cur.messages, accountId)
+      )
+      const baseRecall = buildRecallHistory(cur.messages, { includeAuthors: isMultiplayer })
       const completedPriorMessages = cur.messages.filter(
         (m) => m.role === "assistant" && !m.streaming
       ).length
@@ -493,6 +517,17 @@ export const createStartTurnHandler = (
         pinnedContext = appendExtraPinnedContext(
           "",
           req.extraPinnedContext,
+          MAX_PINNED_CONTEXT_BYTES
+        )
+      }
+      if (isMultiplayer && speakerAuthor !== undefined) {
+        const multiplayerContext = buildMultiplayerPinnedContext(
+          collectMessageParticipants(cur.messages, speakerAuthor),
+          speakerAuthor
+        )
+        pinnedContext = appendExtraPinnedContext(
+          pinnedContext,
+          multiplayerContext,
           MAX_PINNED_CONTEXT_BYTES
         )
       }
@@ -959,6 +994,7 @@ export const createStartTurnHandler = (
         turn: nextTurn,
         thinking: "",
         text: rawTask,
+        ...(speakerAuthor !== undefined ? { author: speakerAuthor } : {}),
         ...(persistedAttachments.length > 0 ? { attachments: [...persistedAttachments] } : {}),
         ...(persistedFileAttachments.length > 0
           ? { fileAttachments: [...persistedFileAttachments] }
@@ -1002,18 +1038,19 @@ export const createStartTurnHandler = (
       })
 
       const effectiveUserToolArgs =
-        hasRichComposerContext || resolvedSessionEnvId !== undefined
+        hasRichComposerContext || resolvedSessionEnvId !== undefined || speakerAuthor !== undefined
           ? encodeComposerContextToolArgs({
               attachments: persistedAttachments,
               fileAttachments: persistedFileAttachments,
               contextChips,
               ...(resolvedSessionEnvId !== undefined
                 ? { environmentId: resolvedSessionEnvId }
-                : {})
+                : {}),
+              ...(speakerAuthor !== undefined ? { author: speakerAuthor } : {})
             })
           : persistedAttachmentsJson
       const effectiveUserToolName =
-        hasRichComposerContext || resolvedSessionEnvId !== undefined
+        hasRichComposerContext || resolvedSessionEnvId !== undefined || speakerAuthor !== undefined
           ? COMPOSER_CONTEXT_TOOL_NAME
           : persistedContextToolName
 
@@ -1074,8 +1111,12 @@ export const createStartTurnHandler = (
           .catch(() => {})
       }
 
+      const dispatchedTask =
+        isMultiplayer && speakerAuthor !== undefined
+          ? formatMultiplayerSpeakerTask(task, speakerAuthor)
+          : task
       const taskPayload = {
-        task,
+        task: dispatchedTask,
         ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
         session: sessionId,
         cwd,

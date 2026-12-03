@@ -2479,6 +2479,7 @@ export const ProjectWorkspacePage = Html.component({
                 )
                 : renderTranscript(h, coordDisplayMessages, {
                   sessionId: coordSessionId,
+                  multiplayer: Boolean(workspace?.project.teamId),
                   running: coordRunning,
                   modelLabel: effectiveCoordModel,
                   ...(effectiveCoordProviderLabel !== undefined

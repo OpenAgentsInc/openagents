@@ -43,6 +43,15 @@ import {
   type SandboxBridgeError,
   WorkerBackend
 } from "./SandboxBridge.ts"
+import {
+  COMPOSER_CONTEXT_TOOL_NAME,
+  encodeComposerContextToolArgs
+} from "@openagentsinc/shared/composer.ts"
+import {
+  formatMultiplayerSpeakerTask,
+  hasMultipleMessageAuthors
+} from "@openagentsinc/shared/cloud-wire.ts"
+import type { MessageAuthor } from "@openagentsinc/shared/wire.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import { SessionUploadStore } from "./SessionUploadStore.ts"
 import {
@@ -500,7 +509,30 @@ export class SessionHub extends Context.Service<
             const id = req.id && req.id.length > 0 ? req.id : `steer-${Date.now()}`
             const cur = managed.snapshot
             const turnNum = req.turn ?? cur.activeTurn
-            const nextMessages = appendSteerMessage(managed, cur.messages, steer, turnNum)
+            const steerSpeakerName =
+              ctx?.label?.trim() ||
+              (ctx?.email?.trim() ? ctx.email.trim().split("@")[0] ?? "" : "")
+            const steerAuthor: MessageAuthor | undefined =
+              steerSpeakerName.length > 0
+                ? {
+                    accountId,
+                    name: steerSpeakerName,
+                    ...(ctx?.email?.trim() ? { email: ctx.email.trim() } : {})
+                  }
+                : undefined
+            const steerToolArgs =
+              steerAuthor !== undefined
+                ? encodeComposerContextToolArgs({ author: steerAuthor })
+                : undefined
+            const isMultiplayerSteer = Boolean(
+              cur.teamId || cur.isShared || hasMultipleMessageAuthors(cur.messages, accountId)
+            )
+            const nextMessages = appendSteerMessage(managed, cur.messages, steer, turnNum).map(
+              (m, idx, arr) =>
+                idx === arr.length - 1 && m.role === "user" && steerAuthor !== undefined
+                  ? { ...m, author: steerAuthor }
+                  : m
+            )
             stateMgr.publish(managed, {
               ...cur,
               seq: cur.seq + 1,
@@ -514,7 +546,10 @@ export class SessionHub extends Context.Service<
                 event: {
                   kind: "approval",
                   approvalStatus: "steered",
-                  text: steer
+                  text: steer,
+                  ...(steerToolArgs !== undefined
+                    ? { toolName: COMPOSER_CONTEXT_TOOL_NAME, toolArgs: steerToolArgs }
+                    : {})
                 },
                 compute: attachedWorker?.mode === "local_worker" ? "local" : "sandbox",
                 model: managed.snapshot.model,
@@ -526,7 +561,10 @@ export class SessionHub extends Context.Service<
             }
             const steerPayload = {
               id,
-              steer,
+              steer:
+                isMultiplayerSteer && steerAuthor !== undefined
+                  ? formatMultiplayerSpeakerTask(steer, steerAuthor)
+                  : steer,
               turn: req.turn ?? managed.snapshot.activeTurn
             }
             if (useDirect && backend.direct) {

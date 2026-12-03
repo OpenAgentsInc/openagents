@@ -67,6 +67,7 @@ import {
   decodeAttachmentsToolArgs,
   type ChatMessage,
   type InferenceStats,
+  type MessageAuthor,
   type PendingPermit,
   type QueuedTurnItem,
   type SessionHandoffSummary,
@@ -702,12 +703,14 @@ export const foldCloudEventsToSnapshot = (
             : decodeAttachmentsToolArgs(ev.toolName, ev.toolArgs)
         const fileAttachments = composerCtx?.fileAttachments ?? []
         const contextChips = composerCtx?.contextChips ?? []
+        const author = composerCtx?.author
         messages.push({
           id: `msg-${msgSeq}`,
           role: "user",
           turn: turnNum,
           thinking: "",
           text: stripInternalCoordinatorPreamble(ev.text),
+          ...(author !== undefined ? { author } : {}),
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           ...(fileAttachments.length > 0 ? { fileAttachments: [...fileAttachments] } : {}),
           ...(contextChips.length > 0 ? { contextChips: [...contextChips] } : {}),
@@ -865,6 +868,8 @@ export const foldCloudEventsToSnapshot = (
             messages[messages.length - 1] = settleMessageActivity(prev, { nowMs: eventTimeMs })
           }
           const cleanSteerText = stripInternalCoordinatorPreamble(ev.text)
+          const steerCtx = decodeComposerContextToolArgs(ev.toolName, ev.toolArgs)
+          const steerAuthor = steerCtx?.author
           const tail = messages[messages.length - 1]
           if (!(tail && tail.role === "user" && tail.text === cleanSteerText)) {
             msgSeq += 1
@@ -874,6 +879,7 @@ export const foldCloudEventsToSnapshot = (
               turn: turnNum,
               thinking: "",
               text: cleanSteerText,
+              ...(steerAuthor !== undefined ? { author: steerAuthor } : {}),
               tools: [],
               ending: null,
               streaming: false
@@ -1103,6 +1109,7 @@ export const foldCloudEventsToSnapshot = (
     ...(environmentId !== undefined ? { environmentId } : {}),
     ...(conv?.teamId !== undefined ? { teamId: conv.teamId } : {}),
     ...(conv?.projectId !== undefined ? { projectId: conv.projectId } : {}),
+    ...(conv?.isShared !== undefined ? { isShared: conv.isShared } : {}),
     ...(queuedTurns.length > 0 ? { queuedTurns: [...queuedTurns] } : {})
   }
 }
@@ -1110,20 +1117,83 @@ export const foldCloudEventsToSnapshot = (
 const FALLBACK_RECALL_TASK = "[Prior conversation turn]"
 const FALLBACK_ATTACHMENT_TASK = "[User sent an attachment]"
 
+export const hasMultipleMessageAuthors = (
+  messages: ReadonlyArray<ChatMessage>,
+  extraAccountId?: string | undefined
+): boolean => {
+  const ids = new Set<string>()
+  for (const msg of messages) {
+    if (msg.role === "user" && msg.author?.accountId) {
+      ids.add(msg.author.accountId)
+      if (ids.size > 1) return true
+    }
+  }
+  if (extraAccountId && extraAccountId.trim().length > 0) {
+    ids.add(extraAccountId.trim())
+  }
+  return ids.size > 1
+}
+
+export const collectMessageParticipants = (
+  messages: ReadonlyArray<ChatMessage>,
+  currentSpeaker?: MessageAuthor | undefined
+): ReadonlyArray<MessageAuthor> => {
+  const byId = new Map<string, MessageAuthor>()
+  for (const msg of messages) {
+    if (msg.role === "user" && msg.author?.accountId) {
+      byId.set(msg.author.accountId, msg.author)
+    }
+  }
+  if (currentSpeaker && currentSpeaker.accountId.trim().length > 0) {
+    byId.set(currentSpeaker.accountId, currentSpeaker)
+  }
+  return Array.from(byId.values())
+}
+
+export const formatMultiplayerSpeakerTask = (
+  task: string,
+  speaker: MessageAuthor
+): string => {
+  const name = speaker.name.trim()
+  if (name.length === 0) return task
+  const tag = speaker.email?.trim() ? `[Speaker: ${name} <${speaker.email.trim()}>]` : `[Speaker: ${name}]`
+  return `${tag}\n${task}`
+}
+
+export const buildMultiplayerPinnedContext = (
+  participants: ReadonlyArray<MessageAuthor>,
+  currentSpeaker: MessageAuthor
+): string => {
+  const roster = participants
+    .map((p) => (p.email?.trim() ? `${p.name} (${p.email.trim()})` : p.name))
+    .join(", ")
+  const lines = [
+    "## Multiplayer Conversation",
+    roster.length > 0 ? `Participants: ${roster}` : `Participants: ${currentSpeaker.name}`,
+    `Current speaker: ${currentSpeaker.name}`,
+    "Multiple people share this conversation. User messages are prefixed with `[Speaker: Name]` or `[Name]:` so you know who said each message. Address the current speaker appropriately and keep track of each participant's questions and decisions."
+  ]
+  return lines.join("\n")
+}
+
 export const buildRecallHistory = (
-  messages: ReadonlyArray<ChatMessage>
+  messages: ReadonlyArray<ChatMessage>,
+  opts?: { readonly includeAuthors?: boolean | undefined }
 ): ReadonlyArray<{ readonly task: string; readonly reply: string }> => {
+  const includeAuthors = opts?.includeAuthors === true
   const recall: Array<{ readonly task: string; readonly reply: string }> = []
   let pendingUser: string | null = null
   for (const msg of messages) {
     if (msg.role === "user") {
       const trimmed = msg.text.trim()
-      const normalized =
+      const baseText =
         trimmed.length > 0
           ? msg.text
           : (msg.attachments?.length ?? 0) > 0
             ? FALLBACK_ATTACHMENT_TASK
             : FALLBACK_RECALL_TASK
+      const authorName = includeAuthors ? msg.author?.name?.trim() : ""
+      const normalized = authorName ? `[${authorName}]: ${baseText}` : baseText
       if (pendingUser !== null) {
         recall.push({ task: pendingUser, reply: "(interrupted)" })
       }

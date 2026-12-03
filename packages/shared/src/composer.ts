@@ -20,6 +20,7 @@ import {
   FileAttachmentRef,
   FileAttachmentStatus,
   ImageAttachment,
+  MessageAuthor,
   QueuedTurnItem
 } from "./wire.ts"
 
@@ -1149,16 +1150,27 @@ export const encodeComposerContextToolArgs = (input: {
   readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
   readonly contextChips?: ReadonlyArray<ContextChipRecord> | undefined
   readonly environmentId?: string | undefined
+  readonly author?: MessageAuthor | undefined
 }): string | undefined => {
   const attachments = input.attachments ?? []
   const fileAttachments = stripFileAttachmentExtractedTextForEvent(input.fileAttachments ?? [])
   const contextChips = input.contextChips ?? []
   const environmentId = (input.environmentId ?? "").trim()
+  const author =
+    input.author && input.author.accountId.trim().length > 0 && input.author.name.trim().length > 0
+      ? {
+          accountId: input.author.accountId.trim(),
+          name: input.author.name.trim(),
+          ...(input.author.email?.trim() ? { email: input.author.email.trim() } : {}),
+          ...(input.author.avatarUrl?.trim() ? { avatarUrl: input.author.avatarUrl.trim() } : {})
+        }
+      : undefined
   if (
     attachments.length === 0 &&
     fileAttachments.length === 0 &&
     contextChips.length === 0 &&
-    environmentId.length === 0
+    environmentId.length === 0 &&
+    author === undefined
   ) {
     return undefined
   }
@@ -1166,7 +1178,8 @@ export const encodeComposerContextToolArgs = (input: {
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
     ...(contextChips.length > 0 ? { contextChips } : {}),
-    ...(environmentId.length > 0 ? { environmentId } : {})
+    ...(environmentId.length > 0 ? { environmentId } : {}),
+    ...(author !== undefined ? { author } : {})
   })
 }
 
@@ -1178,6 +1191,7 @@ export const decodeComposerContextToolArgs = (
   readonly fileAttachments: ReadonlyArray<FileAttachmentRef>
   readonly contextChips: ReadonlyArray<ContextChipRecord>
   readonly environmentId?: string | undefined
+  readonly author?: MessageAuthor | undefined
 } | null => {
   if (toolName !== COMPOSER_CONTEXT_TOOL_NAME || toolArgs.trim().length === 0) return null
   try {
@@ -1186,6 +1200,7 @@ export const decodeComposerContextToolArgs = (
       fileAttachments?: unknown
       contextChips?: unknown
       environmentId?: unknown
+      author?: unknown
     }
     const attachments: Array<ImageAttachment> = []
     if (Array.isArray(parsed.attachments)) {
@@ -1212,11 +1227,15 @@ export const decodeComposerContextToolArgs = (
       typeof parsed.environmentId === "string" && parsed.environmentId.trim().length > 0
         ? parsed.environmentId.trim()
         : undefined
+    const decodedAuthor =
+      parsed.author !== undefined ? Schema.decodeUnknownOption(MessageAuthor)(parsed.author) : null
+    const author = decodedAuthor && decodedAuthor._tag === "Some" ? decodedAuthor.value : undefined
     return {
       attachments,
       fileAttachments,
       contextChips,
-      ...(environmentId !== undefined ? { environmentId } : {})
+      ...(environmentId !== undefined ? { environmentId } : {}),
+      ...(author !== undefined ? { author } : {})
     }
   } catch {
     return null

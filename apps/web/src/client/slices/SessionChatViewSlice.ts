@@ -316,6 +316,13 @@ export const renderActiveSessionChatMain = (
           : renderTranscript(h, displayMessages, {
               sessionId: model.sessionId,
               projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
+              multiplayer: Boolean(
+                snapshot?.teamId ||
+                  snapshot?.isShared ||
+                  effectiveProject?.teamId ||
+                  effectiveTeamId ||
+                  model.activeTeamId
+              ),
               running,
               providerLabel: activeProviderLabel,
               theme: resolveTheme(model.theme),

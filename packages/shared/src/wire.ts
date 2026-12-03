@@ -201,12 +201,21 @@ export const QueuedTurnItem = Schema.Struct({
 })
 export type QueuedTurnItem = typeof QueuedTurnItem.Type
 
+export const MessageAuthor = Schema.Struct({
+  accountId: Schema.String,
+  name: Schema.String,
+  email: Schema.optional(Schema.String),
+  avatarUrl: Schema.optional(Schema.String)
+})
+export type MessageAuthor = typeof MessageAuthor.Type
+
 export const ChatMessage = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
   turn: Schema.Number,
   thinking: Schema.String,
   text: Schema.String,
+  author: Schema.optional(MessageAuthor),
   attachments: Schema.optional(Schema.Array(ImageAttachment)),
   fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
   contextChips: Schema.optional(Schema.Array(ContextChipRecord)),
@@ -289,6 +298,7 @@ export const SessionSnapshot = Schema.Struct({
   environmentId: Schema.optional(Schema.NullOr(Schema.String)),
   teamId: Schema.optional(Schema.NullOr(Schema.String)),
   projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  isShared: Schema.optional(Schema.Boolean),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem))
 })
 export type SessionSnapshot = typeof SessionSnapshot.Type

@@ -624,6 +624,7 @@ export const ProjectThreadDetail = Html.component({
               : renderTranscript(h, messages, {
                 sessionId: thread.conversationId,
                 projectId: props.projectId,
+                multiplayer: Boolean(snapshot?.teamId || snapshot?.isShared),
                 running,
                 providerLabel:
                   snapshot?.providerLabel ??

@@ -1,5 +1,6 @@
 import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
+import { hasMultipleMessageAuthors } from "@openagentsinc/shared/cloud-wire.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import type { ActivityLogDisplayMode } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage, InferenceStats } from "@openagentsinc/shared/wire.ts"
@@ -41,6 +42,8 @@ export const renderTranscript = <Msg>(
   options?: {
     readonly sessionId?: string | undefined
     readonly projectId?: string | null | undefined
+    readonly multiplayer?: boolean | undefined
+    readonly currentAccountId?: string | null | undefined
     readonly running?: boolean | undefined
     readonly providerLabel?: string | undefined
     readonly theme?: "dark" | "light" | undefined
@@ -80,6 +83,7 @@ export const renderTranscript = <Msg>(
   }
 ) => {
   const keys = messages.map((m) => m.id)
+  const showUserAuthors = Boolean(options?.multiplayer || hasMultipleMessageAuthors(messages))
 
   let lastAssistantIndex = -1
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -228,6 +232,8 @@ export const renderTranscript = <Msg>(
                     activeFindOccurrenceIndex: isActiveFindMatch
                       ? options?.activeFindOccurrenceIndex
                       : null,
+                    showUserAuthor: showUserAuthors,
+                    currentAccountId: options?.currentAccountId,
                     onForkFromMessage: options?.onForkFromMessage,
                     onEditPrompt: options?.onEditPrompt,
                     onRetryPrompt: options?.onRetryPrompt,
