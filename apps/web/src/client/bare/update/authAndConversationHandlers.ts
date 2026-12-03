@@ -1,4 +1,5 @@
 import { Command, type Component } from "effect/ui"
+import { parseComposerDelegateCommand } from "@openagentsinc/shared/composer.ts"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../../components/DesktopIdeWorkbench.ts"
@@ -42,6 +43,7 @@ import {
   scrollThreadToBottom
 } from "../bridge.ts"
 import {
+  delegateDirectClaudeCmd,
   extractKnownSubagentIdsFromMessages,
   fetchBareTeamsProjectsCmd,
   fetchLocalModelStateCmd,
@@ -140,13 +142,51 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
     })
     return cmds.length > 0 ? tr.run(...cmds) : tr
   }
+  const delegateParsed =
+    stagedAttachments.length === 0 ? parseComposerDelegateCommand(trimmed) : null
+  if (delegateParsed?.kind === "direct" || delegateParsed?.kind === "direct_missing_task") {
+    if (!isElectronLocalModelHost()) {
+      return $.evolve({
+        attachmentError: "Claude Code direct delegation is only available in OpenAgents Desktop."
+      })
+    }
+    if ($.model.claudeDelegateStatus?.enabled !== true) {
+      return $.evolve({
+        attachmentError:
+          "Claude Code delegate is disabled. Enable it in Settings → External Delegates."
+      })
+    }
+    if ($.model.claudeDelegateStatus?.ready !== true) {
+      return $.evolve({
+        attachmentError:
+          $.model.claudeDelegateStatus?.error ||
+          "Claude Code delegate needs setup in Settings → External Delegates."
+      })
+    }
+    if (delegateParsed.kind === "direct_missing_task") {
+      return $.evolve({
+        attachmentError: "Usage: /claude [--worktree] [--model <id>] [--plan] <task>"
+      })
+    }
+  }
+
   // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
-  // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
-  if ($.model.authState === "local_only" && !isCloudAuthBypassModel($.model.selectedModel)) {
+  // Direct local `/claude` delegation bypasses OpenAgents cloud auth cleanly.
+  if (
+    delegateParsed?.kind !== "direct" &&
+    $.model.authState === "local_only" &&
+    !isCloudAuthBypassModel($.model.selectedModel)
+  ) {
     return $.model
   }
-  const workerPrompt =
+  const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
+  const workerPrompt =
+    delegateParsed?.kind === "inline_mention" &&
+    isElectronLocalModelHost() &&
+    $.model.claudeDelegateStatus?.enabled === true
+      ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using external_agents.delegate_claude (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+      : baseWorkerPrompt
   const titleSource =
     trimmed.length > 0
       ? trimmed
@@ -205,11 +245,23 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
     scrollThreadToBottom(true)
     focusBareInput(true)
   })
-  const submitCmd = SubmitBarePrompt.make({
-    conversationId,
-    text: workerPrompt,
-    ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
-  })
+  const submitCmd =
+    delegateParsed?.kind === "direct"
+      ? delegateDirectClaudeCmd.make({
+          conversationId,
+          description: delegateParsed.description,
+          task: delegateParsed.task,
+          ...(delegateParsed.worktree !== undefined ? { worktree: delegateParsed.worktree } : {}),
+          ...(delegateParsed.model ? { model: delegateParsed.model } : {}),
+          ...(delegateParsed.permissionMode
+            ? { permissionMode: delegateParsed.permissionMode }
+            : {})
+        })
+      : SubmitBarePrompt.make({
+          conversationId,
+          text: workerPrompt,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
+        })
   const nextTransition = $.evolve({
     conversationId,
     conversations: nextConversations,

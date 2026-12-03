@@ -431,6 +431,92 @@ export function handleDesktopMessageWithContext(ctx: DesktopMessageContext, raw:
       return
     }
 
+    case "delegateDirect": {
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+      const convField = conversationId.length > 0 ? { conversationId } : {}
+      const task = typeof body["task"] === "string" ? body["task"].trim() : ""
+      const description =
+        typeof body["description"] === "string" && body["description"].trim().length > 0
+          ? body["description"].trim()
+          : task.slice(0, 64) || "Claude Code delegate"
+      if (task.length === 0) {
+        ctx.pushSubmitAckToWeb(id, false)
+        return
+      }
+      if (!rt.prefs.claudeDelegateEnabled) {
+        ctx.pushSubmitAckToWeb(id, true)
+        ctx.pushEventToWeb({
+          kind: "ended",
+          ending: "error",
+          text: "Claude Code delegate is disabled. Enable it in Settings → External Delegates.",
+          ...convField
+        })
+        return
+      }
+      const worktreeRaw = body["worktree"]
+      const worktree =
+        typeof worktreeRaw === "boolean" || typeof worktreeRaw === "string"
+          ? worktreeRaw
+          : undefined
+      const model =
+        typeof body["model"] === "string" && body["model"].trim().length > 0
+          ? body["model"].trim()
+          : undefined
+      const permissionMode =
+        body["permissionMode"] === "default" ||
+        body["permissionMode"] === "acceptEdits" ||
+        body["permissionMode"] === "plan"
+          ? body["permissionMode"]
+          : undefined
+      rt.replyPreviewByConv.delete(conversationId || "__default__")
+      ctx.pushSubmitAckToWeb(id, true)
+      void rt.claudeDelegate
+        .runTask({
+          ...(conversationId.length > 0 ? { conversationId } : {}),
+          description,
+          prompt: task,
+          ...(worktree !== undefined ? { worktree } : {}),
+          ...(model ? { model } : {}),
+          ...(permissionMode ? { permissionMode } : {}),
+          direct: true
+        })
+        .then((outcome) => {
+          if (outcome.ok) {
+            const summaryText =
+              outcome.reply.trim() ||
+              `Claude Code delegate finished (${outcome.subagentId}).`
+            ctx.pushEventToWeb({
+              kind: "reply",
+              text: summaryText,
+              ...convField
+            })
+            ctx.pushEventToWeb({
+              kind: "ended",
+              ending: "finished",
+              text: "",
+              ...convField
+            })
+          } else {
+            ctx.pushEventToWeb({
+              kind: "ended",
+              ending: outcome.status === "stopped" ? "interrupted" : "error",
+              text: outcome.errorText || "Claude Code delegate run failed.",
+              ...convField
+            })
+          }
+        })
+        .catch((err: unknown) => {
+          ctx.pushEventToWeb({
+            kind: "ended",
+            ending: "error",
+            text: err instanceof Error ? err.message : String(err),
+            ...convField
+          })
+        })
+      return
+    }
+
     default:
       return
   }

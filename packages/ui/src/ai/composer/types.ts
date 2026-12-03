@@ -8,6 +8,7 @@ import {
 } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   ComposerDispatchMode,
+  ComposerExternalDelegate,
   ComposerMentionFile,
   ComposerMentionPr,
   ComposerMentionThread,
@@ -458,6 +459,7 @@ export const OAComposerProps = Schema.Struct({
   mentionFiles: Schema.optional(Schema.Array(ComposerMentionFile)),
   mentionPrs: Schema.optional(Schema.Array(ComposerMentionPr)),
   mentionThreads: Schema.optional(Schema.Array(ComposerMentionThread)),
+  externalDelegates: Schema.optional(Schema.Array(ComposerExternalDelegate)),
   promptHistory: Schema.optional(Schema.Array(ComposerHistoryItemSchema)),
   promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
   initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
@@ -715,5 +717,7 @@ export const popoverItemIcon = (item: ComposerPopoverItem): IconName => {
       return contextChipIconName("model")
     case "slash":
       return contextChipIconName("slash")
+    case "delegate":
+      return "bot"
   }
 }

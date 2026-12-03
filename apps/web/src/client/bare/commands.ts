@@ -582,6 +582,45 @@ export const testClaudeDelegateCmd = Command.make("openagents/TestClaudeDelegate
   })
 )
 
+export const delegateDirectClaudeCmd = Command.make(
+  "openagents/DelegateDirectClaude",
+  {
+    args: {
+      conversationId: Schema.optional(Schema.String),
+      description: Schema.String,
+      task: Schema.String,
+      worktree: Schema.optional(Schema.Union([Schema.Boolean, Schema.String])),
+      model: Schema.optional(Schema.String),
+      permissionMode: Schema.optional(Schema.Literals(["default", "acceptEdits", "plan"]))
+    }
+  },
+  (args) =>
+    Effect.promise<BareMsg>(
+      () =>
+        new Promise((resolve) => {
+          const convId = args.conversationId?.trim() ?? ""
+          const ackConv = convId.length > 0 ? { conversationId: convId } : {}
+          ensureNativeDispatchers()
+          const id = nextBareRequestId("delegate")
+          pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted, ...ackConv })))
+          const payload: Record<string, unknown> = {
+            id,
+            method: "delegateDirect",
+            ...(convId.length > 0 ? { conversationId: convId } : {}),
+            description: args.description,
+            task: args.task,
+            ...(args.worktree !== undefined ? { worktree: args.worktree } : {}),
+            ...(args.model ? { model: args.model } : {}),
+            ...(args.permissionMode ? { permissionMode: args.permissionMode } : {})
+          }
+          if (!postNativeMessage(payload)) {
+            pendingAcks.delete(id)
+            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
+          }
+        })
+    )
+)
+
 export const fetchLocalModelStateCmd = Command.make("openagents/FetchLocalModelState", {}, () =>
   Effect.promise<BareMsg>(async () => {
     if (!isElectronLocalModelHost()) {

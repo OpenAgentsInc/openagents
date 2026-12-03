@@ -1237,10 +1237,44 @@ export const OAComposer = Html.component({
         files: $.props.mentionFiles ?? [],
         prs: $.props.mentionPrs ?? [],
         threads: $.props.mentionThreads ?? [],
+        externalDelegates: $.props.externalDelegates ?? [],
         models
       })
       const picked = items[Math.max(0, Math.min(items.length - 1, index))]
       if (!picked) return $.model
+
+      if (picked.kind === "delegate") {
+        const replacedDelegate = replaceTriggerRange(
+          $.model.prompt,
+          trigger.rangeStart,
+          trigger.rangeEnd,
+          `${picked.mention} `
+        )
+        return $.evolve({
+          prompt: replacedDelegate.nextText,
+          promptSyncVersion: $.model.promptSyncVersion + 1,
+          mentionIndex: 0,
+          mentionDismissedForPrompt: null,
+          dismissedTriggerFrom: null
+        })
+      }
+
+      if (picked.kind === "slash" && (picked.command === "claude" || picked.command === "delegate")) {
+        const insertPrefix = picked.command === "delegate" ? "/delegate claude " : "/claude "
+        const replacedCmd = replaceTriggerRange(
+          $.model.prompt,
+          trigger.rangeStart,
+          trigger.rangeEnd,
+          insertPrefix
+        )
+        return $.evolve({
+          prompt: replacedCmd.nextText,
+          promptSyncVersion: $.model.promptSyncVersion + 1,
+          mentionIndex: 0,
+          mentionDismissedForPrompt: null,
+          dismissedTriggerFrom: null
+        })
+      }
 
       const replaced = replaceTriggerRange(
         $.model.prompt,
@@ -1992,6 +2026,7 @@ export const OAComposer = Html.component({
             files: props.mentionFiles ?? [],
             prs: props.mentionPrs ?? [],
             threads: props.mentionThreads ?? [],
+            externalDelegates: props.externalDelegates ?? [],
             models
           })
         : []

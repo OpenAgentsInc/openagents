@@ -1084,6 +1084,18 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                         title: c.title || "Untitled conversation",
                         kind: "thread" as const
                       }))
+                      const externalDelegates =
+                        isElectronLocalModelHost() && model.claudeDelegateStatus?.enabled === true
+                          ? [
+                              {
+                                id: "claude",
+                                label: "@claude",
+                                mention: "@claude",
+                                slashCommand: "claude" as const,
+                                detail: "Delegate task to local Claude Code (Agent SDK)"
+                              }
+                            ]
+                          : []
                       const oaVoiceState =
                         model.voice.status === "error"
                           ? ("error" as const)
@@ -1106,6 +1118,16 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               })
                               .children(
                                 h.span(model.attachmentError),
+                                model.attachmentError.includes("External Delegates")
+                                  ? Button(h, {
+                                      color: "primary",
+                                      variant: "ghost",
+                                      size: "2xs",
+                                      attrs: { "data-testid": "bare-open-delegate-settings-btn" },
+                                      onClick: BareMsg.RequestedOpenClaudeDelegateSettings(),
+                                      children: "Open Settings"
+                                    })
+                                  : null,
                                 Button(h, {
                                   color: "secondary",
                                   variant: "ghost",
@@ -1145,6 +1167,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             allowMultiModel: false,
                             promptHistory,
                             mentionThreads,
+                            ...(externalDelegates.length > 0 ? { externalDelegates } : {}),
                             voiceState: oaVoiceState,
                             voiceDuplexActive: model.voice.status === "connected",
                             voiceLevel: Math.max(model.voice.inputLevel, model.voice.outputLevel),
