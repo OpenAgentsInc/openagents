@@ -20,7 +20,7 @@
 // second, is older than DR_DETACHED_MS) the daemon gives that same yes, so a run
 // goes on after Coder quits. Coder's own answer to an ask the daemon already
 // answered carries a stale ticket, which the worker ignores (mc_run_answer_owned).
-#load "../../coax-libs/agent/engine/mcworker-wire.coax";
+#load "../../runtime/agent/engine/mcworker-wire.coax";
 
 DR_MAX :: 12;                  // workers running at once: Coder says so when a start is refused
 DR_CHUNK :: 65536;

@@ -30,7 +30,7 @@
 // the caller's. Storing the policy and wiring n86_admit into the relay's
 // EVENT path are the relay's.
 #load "@coax/nostr/event.coax";
-#load "../../../coax-libs/cloud/nip98.coax";
+#load "../../../runtime/cloud/nip98.coax";
 #load "../../../vendor/coax/coax/tests/nostr/nip86_fixtures.coax";
 #authority;
 

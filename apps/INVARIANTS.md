@@ -49,7 +49,7 @@ WebSocket binary message, encoded and decoded only by the generated Coax codec
   missing decider can fail to steer audio, but can't stall it.
 - **Who may be heard and what speech may cost are `#authority`.**
   `metaverse/worlds/voice-floor.coax` (consent, input floor, routes by explicit binding
-  only, never by reading the words) and `coax-libs/pay/voice-meter.coax` (free tier
+  only, never by reading the words) and `runtime/pay/voice-meter.coax` (free tier
   and price; no provider call for a turn the meter refuses) run with zero
   surviving mutants.
 - **Only the voice host calls a speech provider.** The phone and web clients

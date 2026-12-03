@@ -1,11 +1,11 @@
 # 13. Choose an engine
 
 > **Status: partly implemented.** Routing has expanded in two layers:
-> (1) the CLI router (`coax-libs/agent/engine/route.coax`) asks Gemini Decision
+> (1) the CLI router (`runtime/agent/engine/route.coax`) asks Gemini Decision
 > 1 first, then local Elephant or mammoth-1 (44/44 on the 44-message CLI set);
 > and (2) the unified **System One Front v2** (`openagents.router.v2alpha1`
 > `RoutePlan` in [`protocols/proto/openagents/router/v2alpha1/router.proto`](../../../protocols/proto/openagents/router/v2alpha1/router.proto)
-> and [`coax-libs/agent/router/`](../../../coax-libs/agent/router/README.md), `#14056`)
+> and [`runtime/agent/router/`](../../../runtime/agent/router/README.md), `#14056`)
 > routes across all 8 OpenAgents capability packs, compute tiers
 > (`local_inkling`, `cloud_fast`, `cloud_deep`, `remote_station`), and opt-in
 > external CLI delegation (`#14071`), scoring **66/66** on the tuned set and
@@ -24,7 +24,7 @@ typed decision from System One, not a keyword rule.
 
 ## The request
 
-[coax-libs/agent/engine/route.coax](../../../coax-libs/agent/engine/route.coax),
+[runtime/agent/engine/route.coax](../../../runtime/agent/engine/route.coax),
 the router every agent owner shares, sends the task and this machine's
 environment as the state:
 
@@ -48,7 +48,7 @@ The labels split Claude Code and Codex by the job's shape: work that spans
 files or needs understanding first goes to Claude Code, and quick contained
 jobs go to Codex. They don't split by whether the task mentions code. A
 plain question or small talk goes to Microcoder. The unified delegation router
-([`coax-libs/agent/router/`](../../../coax-libs/agent/router/README.md)) builds on
+([`runtime/agent/router/`](../../../runtime/agent/router/README.md)) builds on
 these same shape-based labels; earlier labels that split by "code" sent
 refactors and one-line edits near 50/50.
 
@@ -165,7 +165,7 @@ With `oa-worker` owning primary turns across local Inkling, OpenAgents Cloud,
 and capability packs (`#14053`, `#14056`, `#14071`), routing generalized from
 picking one of four coding CLIs into `openagents.router.v2alpha1`
 ([`protocols/proto/openagents/router/v2alpha1/router.proto`](../../../protocols/proto/openagents/router/v2alpha1/router.proto))
-implemented in [`coax-libs/agent/router/`](../../../coax-libs/agent/router/README.md):
+implemented in [`runtime/agent/router/`](../../../runtime/agent/router/README.md):
 
 - **Code decides eligibility first (`policy.coax`):** stale station reports
   (>2 min), keep-clear flags, disk floors, max agents, logged-out accounts, and
@@ -260,10 +260,10 @@ No message in it needs the psionic engine, so that answer has no check yet.
 
 ## Sources
 
-- `coax-libs/agent/router/` (`decide.coax`, `policy.coax`, `ask.coax`,
+- `runtime/agent/router/` (`decide.coax`, `policy.coax`, `ask.coax`,
   `wire.coax`, `station.coax`, `eval.coax`, `replay-check.coax`,
   `wire-goldens.coax`) and `protocols/proto/openagents/router/v2alpha1/router.proto`.
-- `coax-libs/agent/engine/route.coax`, `route-policy.coax`, `availability.coax` and
+- `runtime/agent/engine/route.coax`, `route-policy.coax`, `availability.coax` and
   `availability-policy.coax` (the CLI router); `coder/tui/route.coax`
   (Coder's consent gate around it), `coder/tui/route-labels.tsv`,
   `coder/tui/route_eval.py`.

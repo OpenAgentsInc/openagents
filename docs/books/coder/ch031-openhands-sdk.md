@@ -187,7 +187,7 @@ pull request starts an evaluation of that many instances
 
 - **A persistent tmux terminal.** Microcoder runs each command in its own
   process and kills the process group at the deadline
-  ([tools.coax](../../../coax-libs/microcoder/tools.coax)). That keeps every step
+  ([tools.coax](../../../runtime/microcoder/tools.coax)). That keeps every step
   replayable from the log, with no hidden shell state. A persistent session
   is a change chapter 21 can measure, not the default.
 - **The model's own risk label as an input to approval.** Coder's approvals
@@ -257,7 +257,7 @@ Benchmarks at `542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2`:
 - [`benchmarks/utils/failure_classifier.py`](https://github.com/OpenHands/benchmarks/blob/542cb71c860c11d6a70238a1dd4b4ac7a3e0d4d2/benchmarks/utils/failure_classifier.py)
 
 Coder: [`vendor/coax/coax/lib/microcoder/loop.coax`](../../../vendor/coax/coax/lib/microcoder/loop.coax),
-[`tools.coax`](../../../coax-libs/microcoder/tools.coax),
+[`tools.coax`](../../../runtime/microcoder/tools.coax),
 [`vendor/coax/coax/lib/codex/tests.coax`](../../../vendor/coax/coax/lib/codex/tests.coax),
 [docs/coder/microcoder.md](../../coder/microcoder.md).
 [Chapter plan](PLAN.md), Part VII; the shape follows the

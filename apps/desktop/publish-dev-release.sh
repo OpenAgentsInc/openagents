@@ -56,7 +56,7 @@ size="$(wc -c < "$zip_path" | tr -d ' ')"
 gh_repo="${OA_RELEASE_REPO:-OpenAgentsInc/openagents}"
 asset_url="https://github.com/${gh_repo}/releases/download/dev-latest/${zip_name}"
 
-oa_dev_schema="$(sed -n 's/^OA_DEV_RELEASE_SCHEMA :: "\([^"]*\)";/\1/p' "$repo/coax-libs/agent/desktop/app-update.coax" | head -n 1)"
+oa_dev_schema="$(sed -n 's/^OA_DEV_RELEASE_SCHEMA :: "\([^"]*\)";/\1/p' "$repo/runtime/agent/desktop/app-update.coax" | head -n 1)"
 python3 - "$manifest_path" "$oa_dev_schema" "$commit" "$version" "$build_num" "$published_at" "$arch" "$asset_url" "$sha256" "$size" <<'PY'
 import json, sys
 out, schema_id, commit, version, build_s, pub, arch, url, sha, size_s = sys.argv[1:]

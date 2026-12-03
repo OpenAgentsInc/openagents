@@ -1,6 +1,6 @@
 // Authenticated preparation above the existing HOST carriage and resident
 // lifetime lock. Preparation stores input; the separate task owner handles Start.
-#load "../../coax-libs/agent/environment/preparation-store.coax";
+#load "../../runtime/agent/environment/preparation-store.coax";
 
 xp_root :: (out:[]u8)->string #effects(all) {return hs_path("execution-input",out);}
 // -1 silent, 0 refused, 1 admitted. Explicit environment enable supplies the

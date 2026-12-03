@@ -6,8 +6,8 @@
 // against the shared atomic receipts ledger ~/.openagents/coder/scheduled-runs.jsonl and persists admitted
 // webhook delivery IDs atomically to ~/.openagents/coder/webhook-dedup.jsonl, launching headless worker runs
 // via host-runs.coax (dr_start) even when OpenAgents.app is quit.
-#load "../../coax-libs/agent/desktop/scheduled.coax";
-#load "../../coax-libs/agent/desktop/webhook-auth.coax";
+#load "../../runtime/agent/desktop/scheduled.coax";
+#load "../../runtime/agent/desktop/webhook-auth.coax";
 
 SC_TASKS_MAX :: 32;
 SC_WEBHOOK_DEFAULT_PORT :: 47391;

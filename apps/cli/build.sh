@@ -74,7 +74,7 @@ fi
 "$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
 "$coax" c "$here/main.coax" --library > "$work/openagents.c"   # main.coax declares its #run_steps
 "$coax" c "$here/dictate-host.coax" --library > "$work/dictate-host.c"
-"$coax" c "$repo/coax-libs/dictation/dictation.coax" --library --header "$work/dictation.h" > "$work/dictation.c"
+"$coax" c "$repo/runtime/dictation/dictation.coax" --library --header "$work/dictation.h" > "$work/dictation.c"
 COAX="$coax" COAX_CC="${cc[0]}" "$repo/vendor/psionic/psionic/platform/parakeet-build.sh" "$repo/vendor/psionic/psionic/build/parakeet" "$repo" > /dev/null
 mkdir -p "$here/build"
 # shellcheck disable=SC2086

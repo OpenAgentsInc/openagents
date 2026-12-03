@@ -2,10 +2,10 @@
 
 > **Status: partly implemented.** OpenAgents implements `#authority` MCP policy,
 > session expiry, OAuth XAA/Step-Up guards, name normalization, and ToolSearch
-> scoring (`coax-libs/agent/core/mcp.coax`), headless NDJSON/stdout-guard/StructuredIO
-> control protocols (`coax-libs/agent/core/sdk_protocol.coax`), plus live stdio/HTTP
+> scoring (`runtime/agent/core/mcp.coax`), headless NDJSON/stdout-guard/StructuredIO
+> control protocols (`runtime/agent/core/sdk_protocol.coax`), plus live stdio/HTTP
 > MCP (`coder/tui/mcp.coax`, `coder/tui/mcp_http.coax`) and ACP
-> (`coder/tui/acp.coax`, `coax-libs/agent/workers/agyworker.coax`). Full OAuth browser dance
+> (`coder/tui/acp.coax`, `runtime/agent/workers/agyworker.coax`). Full OAuth browser dance
 > over every remote MCP server and end-to-end ACP multi-client conformance remain
 > open.
 
@@ -15,12 +15,12 @@ over stdio or streamable HTTP; and desktop or daemon hosts speak newline-delimit
 JSON (`mcworker-wire.coax` and headless SDK control frames) to worker processes.
 
 OpenAgents implements protocol invariants in two `#authority` modules compiled
-into [`coax-libs/agent/runtime/oa-worker.coax`](../../../coax-libs/agent/runtime/oa-worker.coax), alongside
+into [`runtime/agent/runtime/oa-worker.coax`](../../../runtime/agent/runtime/oa-worker.coax), alongside
 live CLI/TUI protocol transports in `coder/tui/acp.coax`,
 `coder/tui/mcp.coax`, and
 `coder/tui/mcp_http.coax`:
 
-- **MCP policy, transport resilience & ToolSearch (`coax-libs/agent/core/mcp.coax`):**
+- **MCP policy, transport resilience & ToolSearch (`runtime/agent/core/mcp.coax`):**
   - 7-scope policy (`flawed_mcp_scope_allowed`) enforces strict enterprise
     managed-only gates while permitting SDK-supplied servers when explicitly
     authorized.
@@ -36,7 +36,7 @@ live CLI/TUI protocol transports in `coder/tui/acp.coax`,
   - `flawed_mcp_normalize_name` normalizes `claude.ai` and MCP server names
     deterministically, while `flawed_tool_search_score_term` scores deferred
     MCP tools without polluting the prompt cache.
-- **Headless NDJSON, stdout guard & StructuredIO (`coax-libs/agent/core/sdk_protocol.coax`):**
+- **Headless NDJSON, stdout guard & StructuredIO (`runtime/agent/core/sdk_protocol.coax`):**
   - `flawed_ndjson_escape_terminators` escapes UTF-8 `U+2028`/`U+2029` line
     separators in one pass so NDJSON streams never split mid-record.
   - `flawed_stdout_guard_classify_line` diverts stray non-JSON text to stderr
@@ -50,7 +50,7 @@ live CLI/TUI protocol transports in `coder/tui/acp.coax`,
   - `coder/tui/mcp.coax` and
     `coder/tui/mcp_http.coax` serve and call
     MCP tools and resources over stdio and HTTP.
-  - [`coax-libs/agent/engine/mcworker-wire.coax`](../../../coax-libs/agent/engine/mcworker-wire.coax)
+  - [`runtime/agent/engine/mcworker-wire.coax`](../../../runtime/agent/engine/mcworker-wire.coax)
     carries typed NDJSON frames between OpenAgents Desktop and `oa-worker`,
     `oa-subagent`, `agyworker`, `claudeworker`, and `inky` (see
     [Chapter 41](ch041-worker-protocol-and-sub-agents.md)).
@@ -70,7 +70,7 @@ This chapter's profile is `openagents-protocols-v1 (MCP, SDK NDJSON, ACP), bound
 ## Worked example
 
 The runnable example [protocols.coax](examples/protocols.coax) exercises
-`coax-libs/agent/core/mcp.coax` and `coax-libs/agent/core/sdk_protocol.coax` directly.
+`runtime/agent/core/mcp.coax` and `runtime/agent/core/sdk_protocol.coax` directly.
 
 <!-- source: docs/books/coder/examples/protocols.coax example -->
 ```jai
@@ -140,7 +140,7 @@ The checked fixture is [protocols.out](examples/protocols.out).
 ## Done means
 
 - [x] MCP scope/auth/normalization/ToolSearch and NDJSON/StructuredIO control
-  invariants pass `#authority` checks and are adopted by `coax-libs/agent/runtime/oa-worker.coax`
+  invariants pass `#authority` checks and are adopted by `runtime/agent/runtime/oa-worker.coax`
   and `coder/tui/coder.coax`.
 - [x] `docs/books/coder/examples/protocols.coax` matches `docs/books/coder/examples/protocols.out` in
   debug and release.

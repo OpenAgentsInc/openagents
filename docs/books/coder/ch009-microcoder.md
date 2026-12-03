@@ -4,13 +4,13 @@
 > `coder/tui/mcworker.coax`) still runs for `coder run "TASK" --engine micro`
 > and deterministic recorded-stream replay, but was formally deprecated for
 > primary desktop sessions in `#13983`: first succeeded by **Inky**
-> (`coax-libs/inky/`, `coder/tui/inky.coax`, `#13979`–`#13982`) for native
+> (`runtime/inky/`, `coder/tui/inky.coax`, `#13979`–`#13982`) for native
 > Inkling 2.0 streaming/tool calls, and then by the unified 24-layer pure-Coax
-> **`coax-libs/agent/core/`** agent runtime (`coder/tui/oa-worker.coax`,
+> **`runtime/agent/core/`** agent runtime (`coder/tui/oa-worker.coax`,
 > `#14050`–`#14057`), which now owns primary turns across local Psionic
 > Metal/CUDA, OpenAgents Cloud, and Vertex/Gemini.
 
-## Evolution: Microcoder → Inky → Unified `coax-libs/agent/core/` (`oa-worker`)
+## Evolution: Microcoder → Inky → Unified `runtime/agent/core/` (`oa-worker`)
 
 Microcoder proved that a small, zero-dependency Coax loop can drive frontier
 and local models without wrapping a third-party agent CLI. Production desktop
@@ -20,14 +20,14 @@ truncation, and lack of a unified permission/hook/subagent/compaction core.
 OpenAgents replaced it in two steps while preserving the shared
 `mcworker-wire.coax` host boundary:
 
-1. **Inky (`coax-libs/inky/`, `coder/tui/inky.coax`, `#13979`–`#13982`):** an
+1. **Inky (`runtime/inky/`, `coder/tui/inky.coax`, `#13979`–`#13982`):** an
    I/O-free pure-Coax loop (`IkLoop`) tailored to local Inkling 2.0 on Psionic
    Metal 4 and CUDA with native `<|content_text|>` / `<|content_thinking|>`
    streaming, parallel `GwToolStep` calls, 2-stage compaction, and post-decode
    KV reuse. Phase 5 (`#13983`) deprecated `mcworker` as the default desktop
    worker.
-2. **Unified `coax-libs/agent/core/` (`coder/tui/oa-worker.coax`, `#14050`–`#14057`):**
-   a complete 24-layer pure-Coax autonomous agent harness (`coax-libs/agent/core/core.coax`)
+2. **Unified `runtime/agent/core/` (`coder/tui/oa-worker.coax`, `#14050`–`#14057`):**
+   a complete 24-layer pure-Coax autonomous agent harness (`runtime/agent/core/core.coax`)
    with `#authority` zero-survivor mutation boundaries across atoms/scheduler
    (`ids.coax`, `scheduler.coax`), tool contracts (`tool.coax`, `tool_exec.coax`,
    `tool_spill.coax`), prompt-cache boundaries (`prompt_cache.coax`), SSE
@@ -77,7 +77,7 @@ block, a command written as a string or an object.
 
 Commands run in the working directory with a timeout and capped output, and
 `view` reads capped files under it
-([tools.coax](../../../coax-libs/microcoder/tools.coax)). Writes go through
+([tools.coax](../../../runtime/microcoder/tools.coax)). Writes go through
 commands, so every change shows in the transcript.
 
 ## Endings
@@ -100,18 +100,18 @@ the next step's notes so the model can correct itself.
 
 ## In Coder
 
-[run.coax](../../../coax-libs/microcoder/run.coax) makes the loop pollable:
+[run.coax](../../../runtime/microcoder/run.coax) makes the loop pollable:
 `mc_run_start`, then `mc_run_poll` returns events (an attempt, more reply
 text, a command and its output, a file viewed, the ending), and
 `mc_run_stop` ends it. The reply streams out of the `reply` member of a
 partial action as the bytes arrive.
 
 Coder runs the loop in a worker process of its own,
-[coder/tui/mcworker.coax](../../../coax-libs/agent/workers/legacy/mcworker.coax), and talks to it in
+[coder/tui/mcworker.coax](../../../runtime/agent/workers/legacy/mcworker.coax), and talks to it in
 JSON lines the way it talks to the Claude Code and Codex CLIs. The worker
 keeps the conversation (the last six turns, each cut to 1,200 bytes, passed
 as `conversation` in the facts) and owns the credentials.
-[microcoder_keys.coax](../../../coax-libs/microcoder/keys.coax) reads them as
+[microcoder_keys.coax](../../../runtime/microcoder/keys.coax) reads them as
 the desktop Lab does: files under `~/work/.secrets` go into curl's child
 environment only, and Vertex's token is minted by gcloud from a
 service-account key file with a gcloud config of its own. The plan is every
@@ -173,9 +173,9 @@ the unit check's and the smoke's `coder stop` checks'.
 ## Checks
 
 ```sh
-coax test coax-libs/microcoder/run.coax --library   # the loop, state, actions, tools and gateways: 83 checks
-coax-libs/microcoder/tools_smoke.sh           # commands and views in a real directory
-coax-libs/microcoder/live.sh                  # one live run on the plan
+coax test runtime/microcoder/run.coax --library   # the loop, state, actions, tools and gateways: 83 checks
+runtime/microcoder/tools_smoke.sh           # commands and views in a real directory
+runtime/microcoder/live.sh                  # one live run on the plan
 python3 coder/tui/smoke.py --live microcoder # two turns in the terminal UI; the second needs the first
 python3 coder/tui/smoke.py                   # the Vertex recording replayed twice, with no credentials;
                                              # asked, bad_replies, no_capacity and idle through coder run
@@ -203,8 +203,8 @@ python3 coder/tui/smoke.py                   # the Vertex recording replayed twi
 Microcoder's edit and tool loop now wires directly into the four W2.2 Class-E
 compiled weight modules (`oa-exec-diff-verify`, `oa-exec-json-schema`,
 `oa-exec-dep-sched`, `oa-exec-arith-budget`) via
-[`coax-libs/microcoder/executor-guard.coax`](../../../coax-libs/microcoder/executor-guard.coax)
-and [`coax-libs/microcoder/executor-bench.coax`](../../../coax-libs/microcoder/executor-bench.coax).
+[`runtime/microcoder/executor-guard.coax`](../../../runtime/microcoder/executor-guard.coax)
+and [`runtime/microcoder/executor-bench.coax`](../../../runtime/microcoder/executor-bench.coax).
 Before a patch or tool payload takes effect, the exact compiled core verifies
 hunk/line offsets, JSON schemas, DAG ordering, and satoshi/token budgets with
 zero silent hallucinations ([W6.1 verification record](../../verification/executor-w61-coding-agent.md)).
@@ -214,9 +214,9 @@ zero silent hallucinations ([W6.1 verification record](../../verification/execut
 - `vendor/coax/coax/lib/microcoder/` (`loop.coax`, `state.coax`, `action.coax`,
   `text_action.coax`, `tools.coax`, `run.coax`, `executor-guard.coax`,
   `executor-bench.coax`) — deprecated legacy engine (`#13983`).
-- `coax-libs/inky/` (`loop.coax`, `run.coax`, `compact.coax`, `tools.coax`) and
+- `runtime/inky/` (`loop.coax`, `run.coax`, `compact.coax`, `tools.coax`) and
   `coder/tui/inky.coax` — native Inkling 2.0 loop (`#13979`–`#13982`).
-- `coax-libs/agent/core/` (`core.coax`, `query_loop.coax`, `compaction.coax`,
+- `runtime/agent/core/` (`core.coax`, `query_loop.coax`, `compaction.coax`,
   `permissions.coax`, `members.coax`, `agents.coax`) and
   `coder/tui/oa-worker.coax` — unified 24-layer pure-Coax runtime (`#14050`–`#14057`).
 - `coder/tui/mcworker.coax`, `coder/tui/microcoder_keys.coax`,

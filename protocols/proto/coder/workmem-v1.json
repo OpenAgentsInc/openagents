@@ -2,7 +2,7 @@
   "profile": "openagents.workmem",
   "id": "openagents.workmem.v1",
   "source": "coax/lib/agent/workmem/store.coax",
-  "check": "coax/web/tool.sh coax-libs/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json",
+  "check": "coax/web/tool.sh runtime/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json",
   "spec": "coax/lib/agent/workmem/README.md",
   "transport": "a file, DIR/log.jsonl (for a Coder session DIR is ~/.openagents/coder/sessions/ID.workmem): one JSON object a line, each ended by \\n; compact (no spaces), keys in the order below. A text named by a sha256 is the file DIR/text/SHA256.",
   "about": "A run of a coding agent on one requirement, written by hand, not by the codec. Each line applied to a store is accepted; its values written through store.coax are its line byte for byte; the views, the finish rule's answer and the tree digest of the store they make are the ones below. The lines under refused are each refused by that store.",

@@ -9,9 +9,9 @@
 // book:begin client
 #load "@coax/nostr/nip06.coax";
 #load "@coax/nostr/nip98_sign.coax";
-#load "../../../coax-libs/cloud/nip98.coax";
-#load "../../../coax-libs/cloud/auth-policy.coax";
-#load "../../../coax-libs/cloud/agent-policy.coax";
+#load "../../../runtime/cloud/nip98.coax";
+#load "../../../runtime/cloud/auth-policy.coax";
+#load "../../../runtime/cloud/agent-policy.coax";
 #load "@coax/nostr/account_rules.coax";
 #import "Basic";
 

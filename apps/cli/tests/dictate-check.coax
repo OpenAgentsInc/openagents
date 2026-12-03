@@ -14,7 +14,7 @@
 #load "@coax/sys/tool.coax";
 #load "@coax/sys/fs.coax";
 #load "@coax/sys/proc.coax";
-#load "../../../coax-libs/dictation/wav.coax";
+#load "../../../runtime/dictation/wav.coax";
 
 Run :: struct { out: [131072] u8; out_n: int; err: [16384] u8; err_n: int; status: int; ms: int; }
 

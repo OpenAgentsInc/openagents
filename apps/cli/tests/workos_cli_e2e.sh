@@ -68,7 +68,7 @@ elif command -v bunx >/dev/null 2>&1; then emu_cmd=(bunx @workos/emulate)
 else emu_cmd=(npx --yes @workos/emulate); fi
 
 NO_UPDATE_NOTIFIER=1 WORKOS_EMULATE_DISABLE_UPDATE_CHECK=1 \
-  "${emu_cmd[@]}" --port "$emu_port" --seed "$repo/coax-libs/workos/tests/emulate_seed.yaml" >"$work/emu.log" 2>&1 &
+  "${emu_cmd[@]}" --port "$emu_port" --seed "$repo/runtime/workos/tests/emulate_seed.yaml" >"$work/emu.log" 2>&1 &
 emu_pid=$!
 emu_base="http://127.0.0.1:$emu_port"
 for _ in $(seq 1 50); do curl -fsS "$emu_base/health" >/dev/null 2>&1 && break; sleep 0.1; done

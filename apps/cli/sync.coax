@@ -1,8 +1,8 @@
 // Real-time Convex WebSocket sync commands (`openagents sync ...`) wired to
 // coax/lib/convex-sync/ and Option A1 POST /api/auth/sync-token (#14160).
 // Supports both WorkOS Option A1 Bearer sessions and NIP-98 profile keys.
-#load "../../coax-libs/convex-sync/transport.coax";
-#load "../../coax-libs/convex-sync/sync_token.coax";
+#load "../../runtime/convex-sync/transport.coax";
+#load "../../runtime/convex-sync/sync_token.coax";
 #load "sync-rules.coax";
 
 SCLI_JSON_NODES :: 2048;

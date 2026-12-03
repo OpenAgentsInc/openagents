@@ -1,7 +1,7 @@
 {
  "identity": "microcoder-journal-ajr1",
- "check": "coax/web/tool.sh coax-libs/agent/journal-profile.coax protocols/proto/coder/microcoder-journal-ajr1.json",
- "codec": "coax-libs/agent/journal.coax",
+ "check": "coax/web/tool.sh runtime/agent/journal-profile.coax protocols/proto/coder/microcoder-journal-ajr1.json",
+ "codec": "runtime/agent/journal.coax",
  "doc": "docs/protocol/microcoder-journal-ajr1.md",
  "scope": "Microcoder's durable journal, ~/.openagents/coder/sessions/worker-US.ajr: frames appended one after another, each chained to the one before by SHA-256",
  "layout": {

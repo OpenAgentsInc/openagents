@@ -3,7 +3,7 @@
 // Hard privacy invariant: default is strictly OFF. Zero bytes leave the machine
 // unless explicitly enabled AND previewed/verified through #authority
 // coax/lib/agent/redact-trajectory.coax.
-#load "../../coax-libs/agent/redact-trajectory.coax";
+#load "../../runtime/agent/redact-trajectory.coax";
 
 contribute_usage :: () {
   print("  openagents contribute status                      Show global opt-in status (default OFF)\n");

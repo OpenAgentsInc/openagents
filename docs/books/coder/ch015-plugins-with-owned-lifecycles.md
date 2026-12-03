@@ -97,7 +97,7 @@ non-zero refuses the call, and its output is the reason the agent sees:
   `{"answer":true}` or `{"answer":false,"why":...}`. A refused command
   doesn't run; the model sees it with `refused` and the reason in its next
   state, and the run goes on (`mc_run_answer` in
-  [run.coax](../../../coax-libs/microcoder/run.coax)).
+  [run.coax](../../../runtime/microcoder/run.coax)).
 
 A `tool_call` hook that allows a call and prints nothing adds no row to the
 transcript; the log still has its line.

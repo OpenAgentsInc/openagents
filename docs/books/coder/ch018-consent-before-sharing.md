@@ -1,11 +1,11 @@
 # 18. Consent before sharing
 
 > **Status: partly implemented.** OpenAgents enforces a hash-chained consent
-> ledger (`coax-libs/agent/engine/consent-gate.coax`, `coder/tui/gate.coax`,
+> ledger (`runtime/agent/engine/consent-gate.coax`, `coder/tui/gate.coax`,
 > Protocol C12 fixture `protocols/proto/coder/consent-memory-ledgers-v1.json`) gating
 > outbound routing and session content sent to System One, paired with
 > `#authority` bypass-immune spending and signing checks in
-> `coax-libs/agent/core/members.coax`. Exposing grant/revocation controls directly in
+> `runtime/agent/core/members.coax`. Exposing grant/revocation controls directly in
 > OpenAgents Desktop UI and extending consent envelopes to every third-party
 > cloud provider remain open (see [Chapter 42](ch042-beyond-the-desktop-app.md)).
 
@@ -17,11 +17,11 @@ hash-chained ledger before any bytes move.
 
 OpenAgents implements consent enforcement across two production layers:
 
-1. **Hash-chained consent gate (`coax-libs/agent/engine/consent-gate.coax`,
+1. **Hash-chained consent gate (`runtime/agent/engine/consent-gate.coax`,
    `coder/tui/gate.coax`, backed by `vendor/coax/coax/lib/consent.coax`):**
    - Stores `~/.openagents/coder/consent/events.jsonl` via one canonical JSONL
      codec (`gt_line` / `gt_unline`, checked by
-     [`coax-libs/agent/engine/ledger-profile.coax`](../../../coax-libs/agent/engine/ledger-profile.coax)
+     [`runtime/agent/engine/ledger-profile.coax`](../../../runtime/agent/engine/ledger-profile.coax)
      against [`protocols/proto/coder/consent-memory-ledgers-v1.json`](../../../protocols/proto/coder/consent-memory-ledgers-v1.json)).
    - Before `cg_route` sends a task to remote System One (`GT_SYSTEM_ONE`),
      `cg_session_to_so` replays the ledger (`cs_replay`), checks active grants
@@ -33,7 +33,7 @@ OpenAgents implements consent enforcement across two production layers:
      revocation (`cs_revoke`) that records honest accounting (`sends`, `bytes`)
      of what already left the machine rather than pretending past sends can be
      recalled.
-2. **Member-pack bypass-immune approval boundary (`coax-libs/agent/core/members.coax`):**
+2. **Member-pack bypass-immune approval boundary (`runtime/agent/core/members.coax`):**
    - `oa_member_is_bypass_immune` ensures irreversible outbound value/identity
      actions—`WalletPay` (satoshi spending), `OpenAgentsCli vault` secret
      reads, and `OpenAgentsCli nostr` signing/publishing—cannot be silently
@@ -41,7 +41,7 @@ OpenAgents implements consent enforcement across two production layers:
 
 ## Profile
 
-This chapter's profile is `cs-consent-v1 + consent-gate.coax + coax-libs/agent/core/members.coax; coder consent gates System One routing and remembered facts`:
+This chapter's profile is `cs-consent-v1 + consent-gate.coax + runtime/agent/core/members.coax; coder consent gates System One routing and remembered facts`:
 
 - Sends without a covering grant are refused (`none`) and never enter the sink.
 - Grants are scoped by destination, purpose, class bitmask, and tick window
@@ -53,13 +53,13 @@ This chapter's profile is `cs-consent-v1 + consent-gate.coax + coax-libs/agent/c
 - `cs_verify` and `cs_replay` validate the entire SHA-256 chain and reject
   single-field tampering (`digest`).
 - `WalletPay` and `nostr publish` remain bypass-immune in
-  `coax-libs/agent/core/members.coax`.
+  `runtime/agent/core/members.coax`.
 
 ## Worked example
 
 The runnable example [consent-gate.coax](examples/consent-gate.coax) drives
 the shared `CsLedger` consent engine backing `consent-gate.coax` and
-`coder/tui/gate.coax` alongside `coax-libs/agent/core/members.coax`.
+`coder/tui/gate.coax` alongside `runtime/agent/core/members.coax`.
 
 <!-- source: docs/books/coder/examples/consent-gate.coax example -->
 ```jai
@@ -147,7 +147,7 @@ To verify the on-disk JSONL codec (`gt_line` / `gt_unline`) against real
 recorded CLI ledgers and refused malformed lines:
 
 ```shell
-vendor/coax/coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
+vendor/coax/coax/web/tool.sh runtime/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
 ```
 
 ## What remains

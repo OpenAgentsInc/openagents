@@ -17,8 +17,8 @@
 // moves WebSocket bytes and writes the tables. It replaces
 // coax/web/project/landing.ts, landing-reader.ts and pylons.ts
 // (docs/verification/2026-11-01-project-page-coax.md).
-#load "../../coax-libs/project/landing-browser.coax";
-#load "../../coax-libs/project/landing-fold.coax";
+#load "../../runtime/project/landing-browser.coax";
+#load "../../runtime/project/landing-fold.coax";
 
 // ---- where the featured projects stand on the grid ---------------------------------
 

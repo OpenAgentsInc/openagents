@@ -1,5 +1,5 @@
 // openagents wallet: talk to OpenAgents Desktop's local Spark wallet RPC (#13901).
-// Every spend routes through Desktop's coax-libs/pay/wallet-rpc.coax (#authority) and a
+// Every spend routes through Desktop's runtime/pay/wallet-rpc.coax (#authority) and a
 // non-bypassable interactive approval prompt; seeds never enter the CLI.
 
 wallet_usage :: () {

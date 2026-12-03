@@ -34,16 +34,16 @@ and `openagents login` joins a computer's key to an account.
 | File | Procedure | What it does |
 | --- | --- | --- |
 | [nip98_sign.coax](../../../vendor/coax/coax/lib/nostr/nip98_sign.coax) | `n98s_header(key, aux, nonce, created_at, url, method, body, bind, out)` | The signer: the `Authorization` value for one request, for any URL, method and body (`#authority`) |
-| [nip98.coax](../../../coax-libs/cloud/nip98.coax), nostr.c | `nip98_check_coax`, `nip98_check` | The API's NIP-98 check (chapter 49) and the C shim the routes call |
+| [nip98.coax](../../../runtime/cloud/nip98.coax), nostr.c | `nip98_check_coax`, `nip98_check` | The API's NIP-98 check (chapter 49) and the C shim the routes call |
 | auth.c | `resolve`, `auth_gate` | Who is asking, from the request's one credential, and whether the route's rule admits them |
 | | `nostr_challenge`, `nostr_login`, `auth_logged_in` | `POST /api/auth/nostr/challenge`, `POST /api/auth/nostr`, and the session and cookie every login ends in |
-| [auth-policy.coax](../../../coax-libs/cloud/auth-policy.coax) | `ap_credentials`, `ap_admit`, `ap_limited_admit`, `ap_session` | The decisions `auth.c` asks for: one credential, a route's rule, an email session's limits, a session's clocks (`#authority`) |
+| [auth-policy.coax](../../../runtime/cloud/auth-policy.coax) | `ap_credentials`, `ap_admit`, `ap_limited_admit`, `ap_session` | The decisions `auth.c` asks for: one credential, a route's rule, an email session's limits, a session's clocks (`#authority`) |
 | 0146_auth_login.sql | `auth.nostr_challenge`, `auth.nostr_spend` | The challenge row, and spending a challenge and an event ID together |
 | `login.coax`, `key.js` | `lg_key`, `lg_signed`; `sign` | The `/login` page's key login, and the page JavaScript that asks the NIP-07 extension to sign |
 | [account.coax](../../../apps/cli/account.coax) | `acct_call`, `cli_login`, `cli_logout` | The CLI: every request signed with `n98s_header`, and the device login |
 | [account_rules.coax](../../../vendor/coax/coax/lib/nostr/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
 | agents.c | `device` | The API's `/api/auth/device/` routes |
-| [agent-policy.coax](../../../coax-libs/cloud/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
+| [agent-policy.coax](../../../runtime/cloud/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
 | 0098_cli_callers.sql, 0147_auth_agents.sql | `auth.device_start`, `auth.device_poll`, `auth.device_look`; `auth.device_link` | The device request's table and its rules |
 | `private.coax` | `pv_device_due`, `pv_device_approve` | The `/login/device` page: the computer's name, and APPROVE |
 | [nip01-verify.coax](../../../protocols/nostr/nip/nip01-verify.coax) | `nv_run` | The `/nip/01` page's verifier: the shared event reader and BIP-340 on the page's captured event and its edited copies |
@@ -369,9 +369,9 @@ The client. `sign` makes a header the way the CLI's `acct_call` does:
 ```jai
 #load "@coax/nostr/nip06.coax";
 #load "@coax/nostr/nip98_sign.coax";
-#load "../../../coax-libs/cloud/nip98.coax";
-#load "../../../coax-libs/cloud/auth-policy.coax";
-#load "../../../coax-libs/cloud/agent-policy.coax";
+#load "../../../runtime/cloud/nip98.coax";
+#load "../../../runtime/cloud/auth-policy.coax";
+#load "../../../runtime/cloud/agent-policy.coax";
 #load "@coax/nostr/account_rules.coax";
 #import "Basic";
 
@@ -1028,9 +1028,9 @@ not repeated for this chapter.
 
 ### The API's own tests
 
-[auth_checks.coax](../../../coax-libs/cloud/tests/auth_checks.coax) drives the
+[auth_checks.coax](../../../runtime/cloud/tests/auth_checks.coax) drives the
 real login routes against Postgres, and
-[cli_auth.coax](../../../coax-libs/cloud/tests/cli_auth.coax) drives the device
+[cli_auth.coax](../../../runtime/cloud/tests/cli_auth.coax) drives the device
 routes. They run in the API's `test.sh`, which needs Postgres and a build
 host, and were not run for this chapter. The `/login` page's own checks are
 in `login.coax`: the challenge, the request to `key.js`, the signed login,
@@ -1061,7 +1061,7 @@ taught in this chapter (`#14097`–`#14103`,
   Coax WebAuthn Passkey or Nostr `L2`/`L2-fresh` step-up. The CLI adds WorkOS
   RFC 8628 device authorization alongside its NIP-98 key login.
 - **In-repo Sans-I/O Coax WorkOS SDK:** Pure `#authority` Coax helpers live in
-  `coax-libs/workos/` alongside the `coax-libs/workos/oagen-coax/` OpenAPI emitter
+  `runtime/workos/` alongside the `runtime/workos/oagen-coax/` OpenAPI emitter
   generating checked-in Sans-I/O codecs for all 269 endpoints.
 
 ## Summary

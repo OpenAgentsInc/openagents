@@ -24,7 +24,7 @@
       ],
       "adopted_by": [
         "apps/cli/main.coax",
-        "coax-libs/project/project-names.coax"
+        "runtime/project/project-names.coax"
       ]
     },
     {
@@ -550,8 +550,8 @@
       ],
       "adopted_by": [
         "protocols/nostr/nip/nip01-verify.coax",
-        "coax-libs/cloud/nip98.coax",
-        "coax-libs/project/landing-nostr.coax"
+        "runtime/cloud/nip98.coax",
+        "runtime/project/landing-nostr.coax"
       ]
     },
     {
@@ -639,7 +639,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax-libs/project/project-names.coax",
+        "runtime/project/project-names.coax",
         "vendor/psionic/psionic/lib/pylon/run.coax"
       ]
     },
@@ -2712,7 +2712,7 @@
       ],
       "adopted_by": [
         "apps/cli/pylon-settle.coax",
-        "coax-libs/agent/core/members.coax"
+        "runtime/agent/core/members.coax"
       ]
     },
     {

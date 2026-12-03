@@ -14,12 +14,12 @@
 // in the openagents checkout the command runs in, or --dir DIR. Its key is
 // ~/work/.secrets/openagents-project-SLUG.key (64 hex digits), or --key FILE;
 // its public key must be project.json's pubkey.
-#load "../../coax-libs/project/project-fold.coax";
-#load "../../coax-libs/project/project-names.coax";
+#load "../../runtime/project/project-fold.coax";
+#load "../../runtime/project/project-names.coax";
 #load "@coax/json/json.coax";
 #load "project-rules.coax";
 #load "project-write.coax";
-#load "../../coax-libs/project/project-publish.coax";
+#load "../../runtime/project/project-publish.coax";
 #load "review-rules.coax";
 #load "project-review.coax";
 #load "project-page.coax";

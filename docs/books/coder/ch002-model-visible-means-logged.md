@@ -9,15 +9,15 @@ OpenAgents implements this contract across two complementary `#authority`
 modules:
 
 1. **Append-only conversation transcript DAG**
-   ([`coax-libs/agent/core/transcript_dag.coax`](../../../coax-libs/agent/core/transcript_dag.coax)):
+   ([`runtime/agent/core/transcript_dag.coax`](../../../runtime/agent/core/transcript_dag.coax)):
    stores main-chain turns, isolates sidechain subagent entries so they never
    corrupt `head_uuid`, supports `/rewind` branching and snip relinking,
    severs history cleanly at `FLAWED_SYS_COMPACT_BOUNDARY`, and recovers valid
    JSONL prefixes after truncated writes.
 2. **Durable AJR1 hash-chained journal**
-   ([`coax-libs/agent/journal.coax`](../../../coax-libs/agent/journal.coax), wired to
-   disk in [`coax-libs/agent/journal-file.coax`](../../../coax-libs/agent/journal-file.coax)
-   and [`coax-libs/agent/journal-flow.coax`](../../../coax-libs/agent/journal-flow.coax)):
+   ([`runtime/agent/journal.coax`](../../../runtime/agent/journal.coax), wired to
+   disk in [`runtime/agent/journal-file.coax`](../../../runtime/agent/journal-file.coax)
+   and [`runtime/agent/journal-flow.coax`](../../../runtime/agent/journal-flow.coax)):
    prepares exact binary frames (`AJR1` magic + sequence + group + kind +
    length + previous SHA-256 + payload + frame SHA-256). Only an acknowledged
    `aj_commit(..., true)` advances the chain head; an unacknowledged write
@@ -43,8 +43,8 @@ This chapter's profile is `openagents-transcript-ajr1-v1, bounded CPU; coder-own
 ## Worked example
 
 The runnable example [transcript-log.coax](examples/transcript-log.coax)
-exercises both `coax-libs/agent/core/transcript_dag.coax` and
-`coax-libs/agent/journal.coax`: main-chain vs. sidechain appends, snipping,
+exercises both `runtime/agent/core/transcript_dag.coax` and
+`runtime/agent/journal.coax`: main-chain vs. sidechain appends, snipping,
 compact boundaries, sync-failure poisoning, single-bit tamper rejection, and
 out-of-order replay refusal.
 
@@ -70,7 +70,7 @@ main :: () {
   // Part B: Durable AJR1 hash-chained journal frames — intent committed only after sync
   state: AjState;
   f0: [256] u8;
-  p0 := aj_prepare(state, AjKind.command_intent, 0, "coax test coax-libs/agent/core/query_loop.coax", f0[..], false);
+  p0 := aj_prepare(state, AjKind.command_intent, 0, "coax test runtime/agent/core/query_loop.coax", f0[..], false);
   failed := aj_commit(state, f0[0..<p0.count], false);
   print("ajr1 sync-fail: poisoned=% seq=% retry_prepare_ok=%\n",
     failed.failed, failed.sequence, aj_prepare(failed, AjKind.context, 0, "", f0[..], false).ok);
@@ -117,11 +117,11 @@ matching byte-for-byte in debug and release.
 ## Checks and production adoption
 
 - `#authority` checks in
-  [`coax-libs/agent/core/transcript_dag.coax`](../../../coax-libs/agent/core/transcript_dag.coax)
-  and [`coax-libs/agent/journal.coax`](../../../coax-libs/agent/journal.coax).
-- Adopted in [`coax-libs/agent/runtime/oa-worker.coax`](../../../coax-libs/agent/runtime/oa-worker.coax) and
+  [`runtime/agent/core/transcript_dag.coax`](../../../runtime/agent/core/transcript_dag.coax)
+  and [`runtime/agent/journal.coax`](../../../runtime/agent/journal.coax).
+- Adopted in [`runtime/agent/runtime/oa-worker.coax`](../../../runtime/agent/runtime/oa-worker.coax) and
   [`apps/daemon/host.coax`](../../../apps/daemon/host.coax), with native Linux host
-  verification in [`coax-libs/agent/native-profile.coax`](../../../coax-libs/agent/native-profile.coax)
+  verification in [`runtime/agent/native-profile.coax`](../../../runtime/agent/native-profile.coax)
   and `coder/tests/journal-worker.coax`.
 
 ## Done means

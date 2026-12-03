@@ -1,6 +1,6 @@
 // Enrolled computers (environments): list, enroll (with auto-discovered local git workspace),
 // and remove. Uses the same account session/NIP-98 transport as `projects`.
-#load "../../coax-libs/agent/environment/enroll-wire.coax";
+#load "../../runtime/agent/environment/enroll-wire.coax";
 
 environments_usage :: () {
   print("%\n", "Enrolled computers (login first; --origin and --profile choose the account):");

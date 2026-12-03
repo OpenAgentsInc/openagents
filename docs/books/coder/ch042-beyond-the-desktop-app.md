@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** Chapters 40 and 41 document the unified
 > native GPU desktop app (`apps/openagents-desktop/`) and its JSON-lines worker
-> wire driving `oa-worker` (`coax-libs/agent/core/`), local Psionic Metal/CUDA
+> wire driving `oa-worker` (`runtime/agent/core/`), local Psionic Metal/CUDA
 > Inkling, OpenAgents Cloud, and opt-in delegated workers (`oa-subagent`,
 > `agyworker`, `claudeworker`). Most of this chapter's roadmap now ships on
 > `main`—Linux/Windows Vulkan carriers, resident `coder-host` converged onto
@@ -25,7 +25,7 @@ mobile devices.
 ## Implemented and verified
 
 - **Universal Introspection sidebar & live inspector (`#14066`):**
-  `coax-libs/agent/desktop/introspect.coax` (retired in #14260)
+  `runtime/agent/desktop/introspect.coax` (retired in #14260)
   defines a pure-Coax, zero-allocation session and machine model
   (`IS_KIND_DESKTOP`, `IS_KIND_TUI`, `IS_KIND_HARNESS`, `IS_KIND_REMOTE`) with
   parsers for `tmux list-panes`, `ps` rows, external local harnesses, and
@@ -51,13 +51,13 @@ mobile devices.
   [`apps/daemon/host-phone.coax`](../../../apps/daemon/host-phone.coax) let runs
   survive closing `OpenAgents.app`, reattach to live streams, and deliver Stop
   to host-owned runs.
-  [`coax-libs/agent/environment/phone-agent-policy.coax`](../../../coax-libs/agent/environment/phone-agent-policy.coax)
+  [`runtime/agent/environment/phone-agent-policy.coax`](../../../runtime/agent/environment/phone-agent-policy.coax)
   (`#authority`) promotes `oa-worker` (`oa.core.v1`: `oa:auto`,
   `oa:gemini-4-neon`, optional `$0` `oa:inkling-2-mini`) as the primary engine
   across local and Tailscale-connected hosts.
 - **Opt-in Claude sub-agent delegation (`#14104`):**
-  `coax-libs/agent/workers/claudeworker.coax` (retired in #14260) and
-  [`coax-libs/agent/runtime/oa-subagent.coax`](../../../coax-libs/agent/runtime/oa-subagent.coax) ship on
+  `runtime/agent/workers/claudeworker.coax` (retired in #14260) and
+  [`runtime/agent/runtime/oa-subagent.coax`](../../../runtime/agent/runtime/oa-subagent.coax) ship on
   macOS `--minimal` and Linux with a non-interactive `--auth` probe (hard 5 s
   deadline, `SSH_CONNECTION=1`, `NO_OPEN_BROWSER=1`), live sign-in status in
   `Settings -> Agent`, mapped permission modes (`Allow All -> bypassPermissions`,
@@ -65,9 +65,9 @@ mobile devices.
   `Ask/Don't Ask -> dontAsk`), and System One v2 router `available_delegates`
   planning (`#14056`, `#14071`).
 - **Conversational capability authoring & two-arm ATIF-v1.8 evals (`#14059`):**
-  [`coax-libs/agent/desktop/capability-author.coax`](../../../coax-libs/agent/desktop/capability-author.coax)
-  and `OA_PACK_CAPABILITY` (`coax-libs/agent/core/members.coax`,
-  `coax-libs/agent/runtime/oa-worker.coax`) let OpenAgents draft a `SKILL.md` in chat, run a
+  [`runtime/agent/desktop/capability-author.coax`](../../../runtime/agent/desktop/capability-author.coax)
+  and `OA_PACK_CAPABILITY` (`runtime/agent/core/members.coax`,
+  `runtime/agent/runtime/oa-worker.coax`) let OpenAgents draft a `SKILL.md` in chat, run a
   real baseline-vs-candidate two-arm eval measuring latency via `proc_now_ms()`
   and canonical `ATIF-v1.8` SHA-256 `steps_digest`, render an `#authority`
   Promotion Verdict Card, and activate promoted local skills on the next turn
@@ -76,11 +76,11 @@ mobile devices.
 - **Interactive approvals, Plan Mode, Full Auto & Operator Vault (`#13873`, `#14063`, `#14057`):**
   `apps/openagents-desktop/page/permit.coax`
   renders inline permission/question cards, while `#authority`
-  [`coax-libs/agent/desktop/full-auto.coax`](../../../coax-libs/agent/desktop/full-auto.coax)
+  [`runtime/agent/desktop/full-auto.coax`](../../../runtime/agent/desktop/full-auto.coax)
   and
-  `coax-libs/agent/desktop/operator-vault.coax` (retired in #14260)
+  `runtime/agent/desktop/operator-vault.coax` (retired in #14260)
   enable opt-in Full Auto and Operator Vault autofill while keeping `WalletPay`
-  bypass-immune in `coax-libs/agent/core/members.coax`.
+  bypass-immune in `runtime/agent/core/members.coax`.
 - **Multimodal attachments, workspace panes & Gym benchmarks (`#13992`, `#14040`, `#14105`):**
   `oa-worker` reads images with dimension/byte caps, while desktop ships the
   embedded terminal (`page/termpane.coax`), File Viewer (`page/filepane.coax`),
@@ -105,14 +105,14 @@ Pure-Coax policy, introspection, capability-authoring, and desktop page checks
 run directly without a window server:
 
 ```sh
-vendor/coax/coax/bin/coax test coax-libs/agent/desktop/introspect.coax --library
-vendor/coax/coax/bin/coax test coax-libs/agent/desktop/capability-author.coax --library
-vendor/coax/coax/bin/coax test coax-libs/agent/desktop/full-auto.coax --library
-vendor/coax/coax/bin/coax test coax-libs/agent/desktop/operator-vault.coax --library
-vendor/coax/coax/bin/coax test coax-libs/agent/environment/phone-agent-policy.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/desktop/introspect.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/desktop/capability-author.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/desktop/full-auto.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/desktop/operator-vault.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/environment/phone-agent-policy.coax --library
 vendor/coax/coax/bin/coax test apps/openagents-desktop/page/checks/introspect-checks.coax --library
 vendor/coax/coax/bin/coax test apps/openagents-desktop/page/checks/agents-checks.coax --library
-vendor/coax/coax/bin/coax test coax-libs/agent/workers/claudeworker.coax --library
+vendor/coax/coax/bin/coax test runtime/agent/workers/claudeworker.coax --library
 ```
 
 ## Still open

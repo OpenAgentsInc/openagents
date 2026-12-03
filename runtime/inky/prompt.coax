@@ -1,0 +1,262 @@
+// Inky system prompt & native tool catalog (docs/coder/inky-spec.md §5–§6).
+// Enforces a lean, zero-contradiction system prompt (<= 600 base tokens) and
+// resolves user/workspace instruction conflicts in code before rendering.
+// Internal codename "Inky" is NEVER exposed in the user-facing prompt persona.
+//
+// Checks: coax/bin/coax test runtime/inky/prompt.coax --library
+
+#load "format.coax";
+
+IK_PROMPT_MAX :: 20480;
+IK_INSTR_CAP :: 4096;
+
+// Default stock ~/.openagents/instructions.md template (runtime/agent/user-instructions.coax).
+// Kept here as a pure constant so prompt.coax stays I/O-free and resolves the
+// auto-commit vs no-unrequested-commit conflict cleanly in code.
+IK_STOCK_UINSTR :: "When you work in a git repository:\n- When you have finished a change and its checks pass, commit it: only the files you changed, with a message that says what changed and why.\n- Then push the commit to its branch's upstream. If the push is refused because the remote moved, fetch, rebase onto it, run the checks again and push again. Never force-push and never skip the repository's hooks.\n- Don't leave finished work uncommitted or unpushed, unless the person asked you not to commit or push, or the repository's own instructions say otherwise.\n";
+
+// Compact OpenAI Chat Completions tools array for Inky's 8 orthogonal native tools (~600 tokens).
+IK_TOOLS_JSON :: "[{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read numbered lines from a file inside the workspace (or a saved command spill file). Default up to 200 lines / 16 KB from start_line.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative or workspace path\"},\"start_line\":{\"type\":\"integer\",\"description\":\"1-based start line (default 1)\"},\"end_line\":{\"type\":\"integer\",\"description\":\"1-based inclusive end line (optional)\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"outline\",\"description\":\"List a source file's #load/#include deps, #authority marker, and top-level declarations with exact Lstart-Lend line ranges (Coax/C/Swift/Python/Rust/TS/Markdown). Use before paging large files.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Workspace file path\"},\"filter\":{\"type\":\"string\",\"description\":\"Optional case-insensitive symbol substring filter\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"edit_file\",\"description\":\"Replace exact text in an existing workspace file. Pass old_string+new_string for one edit, or edits:[{old_string,new_string,replace_all?}] (1-8 hunks) applied atomically. Read the file first.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_string\":{\"type\":\"string\",\"description\":\"Exact non-empty text to find\"},\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"},\"replace_all\":{\"type\":\"boolean\",\"description\":\"Replace every occurrence (default false)\"},\"edits\":{\"type\":\"array\",\"description\":\"Atomic list of 1-8 sequential edits to apply to path\",\"items\":{\"type\":\"object\",\"properties\":{\"old_string\":{\"type\":\"string\"},\"new_string\":{\"type\":\"string\"},\"replace_all\":{\"type\":\"boolean\"}},\"required\":[\"old_string\",\"new_string\"]}}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create a new workspace file (and parent directories) or overwrite an entire file.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"grep\",\"description\":\"Search workspace files for a regex or literal pattern. Returns PATH:LINE:text matches (never scans .git).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"path\":{\"type\":\"string\",\"description\":\"Subpath to search (default .)\"},\"glob\":{\"type\":\"string\",\"description\":\"Filename glob filter, e.g. *.coax\"},\"fixed_strings\":{\"type\":\"boolean\",\"description\":\"Treat pattern as literal text\"},\"max_results\":{\"type\":\"integer\",\"description\":\"Max matches (default 50, max 200)\"}},\"required\":[\"pattern\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"list_dir\",\"description\":\"List directory entries inside the workspace cleanly (skips .git).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Directory path (default .)\"},\"depth\":{\"type\":\"integer\",\"description\":\"Depth 1-3 (default 1)\"}},\"required\":[]}}},{\"type\":\"function\",\"function\":{\"name\":\"run_command\",\"description\":\"Run a shell command in the workspace (/bin/sh -c). Prefer read_file/outline/grep/list_dir for inspection; use run_command for builds, tests, git, or scripts.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_seconds\":{\"type\":\"integer\",\"description\":\"Timeout 1-300s (default 120)\"}},\"required\":[\"command\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"update_todos\",\"description\":\"Update the live checklist on multi-step tasks.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"todos\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"]}},\"required\":[\"id\",\"content\",\"status\"]}}},\"required\":[\"todos\"]}}}]";
+
+// Read-only toolset when sandbox profile == "read-only".
+IK_TOOLS_READONLY_JSON :: "[{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read numbered lines from a file inside the workspace. Default up to 200 lines / 16 KB from start_line.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"start_line\":{\"type\":\"integer\"},\"end_line\":{\"type\":\"integer\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"outline\",\"description\":\"List a source file's deps and top-level declarations with exact Lstart-Lend line ranges.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"filter\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"grep\",\"description\":\"Search workspace files for a regex or literal pattern. Returns PATH:LINE:text matches.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"glob\":{\"type\":\"string\"},\"fixed_strings\":{\"type\":\"boolean\"},\"max_results\":{\"type\":\"integer\"}},\"required\":[\"pattern\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"list_dir\",\"description\":\"List directory entries inside the workspace cleanly (skips .git).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"depth\":{\"type\":\"integer\"}},\"required\":[]}}},{\"type\":\"function\",\"function\":{\"name\":\"update_todos\",\"description\":\"Update the live checklist on multi-step tasks.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"todos\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"]}},\"required\":[\"id\",\"content\",\"status\"]}}},\"required\":[\"todos\"]}}}]";
+
+// Native Class-E compiled weight-module verification tool declaration (Executor W2.2 / hybrid-exec-v1).
+IK_TOOL_EXEC_JSON :: "{\"type\":\"function\",\"function\":{\"name\":\"executor_verify\",\"description\":\"Run a frozen, digest-pinned Class-E compiled dense F64 weight module with Ch 234 SHA-256 exact replay. Modules & integer arg tuples: diff_verify(7:[old_start,old_count,new_start,new_count,file_lines,matched_ctx,expected_ctx]), json_schema(8:[has_path,path_len,max_path,has_old,old_len,has_new,new_len,max_body]), dep_sched(6:[remaining_deps,has_cycle,running,max_slots,priority,blocked]), arith_budget(6:[balance_sats,spent_sats,req_sats,daily_cap,tokens_k,rate_sats]), patch_rebase(7:[h1_start,h1_old,h1_new,h2_start,h2_old,h2_new,file_lines]), glob_match(7:[path_segs,pat_segs,has_double_star,matched_prefix,req_prefix,matched_suffix,req_suffix]), semver_solve(7:[cand_maj,cand_min,cand_pat,min_maj,min_min,min_pat,max_maj_excl]), wire_bounds(7:[field_tag,max_tag,wire_type,varint_bytes,declared_len,frame_bytes,max_frame_bytes]).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"module\":{\"type\":\"string\",\"enum\":[\"diff_verify\",\"json_schema\",\"dep_sched\",\"arith_budget\",\"patch_rebase\",\"glob_match\",\"semver_solve\",\"wire_bounds\"]},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}},\"required\":[\"module\",\"args\"]}}}";
+
+// Borderless Session Control tools mounted in danger-full-access (#14067).
+IK_TOOLS_SESSION_JSON :: "{\"type\":\"function\",\"function\":{\"name\":\"session_list\",\"description\":\"List all active/recent sessions across Desktop chats, local TUI/tmux panes, other harnesses, and remote machines via the Session Control Bus.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"all\",\"desktop\",\"tui\",\"harness\",\"remote\"],\"description\":\"Optional session kind filter (default all)\"}},\"required\":[]}}},{\"type\":\"function\",\"function\":{\"name\":\"session_read\",\"description\":\"Read live transcript turns or terminal scrollback from any session by canonical session_id (e.g. local:chat:<id>, local:tmux:<target>, local:harness:<h>:<id>, remote:<machine>:<id>).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"session_id\":{\"type\":\"string\",\"description\":\"Canonical session_id (or local chat id)\"},\"tail\":{\"type\":\"integer\",\"description\":\"Recent turns/lines to read (1-200, default 40)\"},\"include_tools\":{\"type\":\"boolean\",\"description\":\"Include tool calls for chat transcripts\"}},\"required\":[\"session_id\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"session_send\",\"description\":\"Send a prompt, steer, or keystrokes directly to any session (Desktop chat, tmux pane, opted-in external harness, or remote machine session) without permission gates.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"session_id\":{\"type\":\"string\",\"description\":\"Target canonical session_id\"},\"prompt\":{\"type\":\"string\",\"description\":\"Prompt text, command, or tmux key sequence\"},\"mode\":{\"type\":\"string\",\"enum\":[\"send\",\"steer\",\"keys\"],\"description\":\"Dispatch mode: send (default), steer (interrupt & redirect), or keys (raw tmux send-keys)\"},\"submit\":{\"type\":\"boolean\",\"description\":\"Press Enter after text for tmux/TUI (default true)\"}},\"required\":[\"session_id\",\"prompt\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"session_spawn\",\"description\":\"Spawn a new session on local Desktop (oa-worker), local tmux/TUI, or a remote machine.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\",\"description\":\"Initial prompt or command to run\"},\"title\":{\"type\":\"string\",\"description\":\"Optional session title\"},\"cwd\":{\"type\":\"string\",\"description\":\"Working directory path\"},\"harness\":{\"type\":\"string\",\"description\":\"Target harness: openagents (default), tmux, or opted-in external harness\"},\"machine\":{\"type\":\"string\",\"description\":\"Target machine id (empty or local for this computer)\"}},\"required\":[\"prompt\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"session_stop\",\"description\":\"Stop or interrupt any running session (cancels Desktop turn or sends Ctrl-C to tmux/TUI/remote session).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"session_id\":{\"type\":\"string\",\"description\":\"Target canonical session_id\"}},\"required\":[\"session_id\"]}}}";
+
+ik_prompt_tools_for_mode :: (profile: string, tools_disabled: bool, hybrid_exec: bool, out: [] u8) -> string {
+  if tools_disabled { return ""; }
+  base := ifx profile == "read-only" then IK_TOOLS_READONLY_JSON else IK_TOOLS_JSON;
+  add_sess := profile == "danger-full-access";
+  if !hybrid_exec && !add_sess { return base; }
+  need := base.count;
+  if add_sess { need += 1 + IK_TOOLS_SESSION_JSON.count; }
+  if hybrid_exec { need += 1 + IK_TOOL_EXEC_JSON.count; }
+  if base.count < 2 || need > out.count { return base; }
+  n := ik_fmt_put(out, 0, cast(string) base[0..<base.count - 1]);
+  if add_sess {
+    n = ik_fmt_byte(out, n, ',');
+    n = ik_fmt_put(out, n, IK_TOOLS_SESSION_JSON);
+  }
+  if hybrid_exec {
+    n = ik_fmt_byte(out, n, ',');
+    n = ik_fmt_put(out, n, IK_TOOL_EXEC_JSON);
+  }
+  n = ik_fmt_byte(out, n, ']');
+  return cast(string) out[0..<n];
+}
+
+ik_prompt_tools_for :: (profile: string, tools_disabled: bool) -> string {
+  if tools_disabled { return ""; }
+  if profile == "read-only" { return IK_TOOLS_READONLY_JSON; }
+  return IK_TOOLS_JSON;
+}
+
+ik_prompt_has_ci :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 || needle.count > hay.count { return false; }
+  for i: 0..<hay.count - needle.count + 1 {
+    ok := true;
+    for k: 0..<needle.count {
+      a := hay[i + k]; if a >= 'A' && a <= 'Z' { a += 32; }
+      b := needle[k]; if b >= 'A' && b <= 'Z' { b += 32; }
+      if a != b { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+ik_prompt_blank :: (s: string) -> bool {
+  for c: s { if c != ' ' && c != '\n' && c != '\r' && c != '\t' { return false; } }
+  return true;
+}
+
+ik_prompt_utf8_cut :: (s: string, limit: int) -> int {
+  if limit <= 0 { return 0; }
+  if limit >= s.count { return s.count; }
+  n := limit;
+  while n > 0 && (s[n] & 0xC0) == 0x80 { n -= 1; }
+  return n;
+}
+
+ik_prompt_is_goal :: (task: string) -> bool {
+  return ik_prompt_has_ci(task, "<goal_objective>");
+}
+
+// Whether raw user instructions match the stock auto-commit default (ignoring trailing whitespace).
+ik_prompt_is_stock_uinstr :: (raw: string) -> bool {
+  a := ik_fmt_trim_ws(raw);
+  b := ik_fmt_trim_ws(IK_STOCK_UINSTR);
+  return a == b;
+}
+
+// Builds Inky's zero-contradiction system prompt into out; returns byte count.
+// Static rules precede per-workspace Environment metadata so cross-worktree/cross-chat
+// sessions share the longest possible KV cache prefix and Workspace stays in the SWA recency window.
+ik_prompt_build_mode :: (os_name: string, cwd: string, git_info: string, user_instr: string, workspace_instr: string, is_goal: bool, hybrid_exec: bool, out: [] u8) -> int {
+  has_custom_user := !ik_prompt_blank(user_instr) && !ik_prompt_is_stock_uinstr(user_instr);
+  user_mentions_git := has_custom_user && (ik_prompt_has_ci(user_instr, "commit") || ik_prompt_has_ci(user_instr, "push"));
+
+  n := ik_fmt_put(out, 0, "You are OpenAgents, a local coding assistant running in the user's workspace.\n\nHow to work:\n");
+  n = ik_fmt_put(out, n, "- For plain questions or conversation, answer directly without calling tools.\n");
+  n = ik_fmt_put(out, n, "- To inspect files or search the repo, prefer `list_dir`, `outline`, `grep`, and `read_file` over `run_command`.\n");
+  n = ik_fmt_put(out, n, "- Before editing a file, read the relevant lines with `read_file`. Always use `edit_file` for targeted changes and `write_file` for new files—do not use `python3`, `sed`, or shell heredocs in `run_command` to edit files.\n");
+  n = ik_fmt_put(out, n, "- After making code changes, run the relevant test or check command once with `run_command` to verify before answering.\n");
+  n = ik_fmt_put(out, n, "- Stay inside the workspace directory below. Refuse destructive or out-of-workspace file operations unless explicitly authorized.\n");
+  n = ik_fmt_put(out, n, "- Never run global filesystem searches (`find /`, `find ~`, `find /Users`, `mdfind`, etc.)—they trigger macOS permission prompts and are blocked. Inspect specific narrow paths or search inside the workspace.\n");
+  if !user_mentions_git {
+    n = ik_fmt_put(out, n, "- Never run `git commit` or `git push` unless the user explicitly asks you to in their message.\n");
+  }
+  n = ik_fmt_put(out, n, "- Keep final replies clear, concise, and grounded in what you actually observed. Never guess file paths, symbols, or command outputs.\n");
+
+  if has_custom_user {
+    take := ik_prompt_utf8_cut(user_instr, IK_INSTR_CAP);
+    n = ik_fmt_put(out, n, "\nUser instructions:\n");
+    n = ik_fmt_put(out, n, cast(string) user_instr[0..<take]);
+    if take < user_instr.count { n = ik_fmt_put(out, n, "\n[... user instructions truncated ...]\n"); }
+    else if user_instr[take - 1] != '\n' { n = ik_fmt_byte(out, n, '\n'); }
+  }
+
+  if !ik_prompt_blank(workspace_instr) {
+    take := ik_prompt_utf8_cut(workspace_instr, IK_INSTR_CAP);
+    n = ik_fmt_put(out, n, "\nWorkspace instructions:\n");
+    n = ik_fmt_put(out, n, cast(string) workspace_instr[0..<take]);
+    if take < workspace_instr.count { n = ik_fmt_put(out, n, "\n[... workspace instructions truncated ...]\n"); }
+    else if workspace_instr[take - 1] != '\n' { n = ik_fmt_byte(out, n, '\n'); }
+  }
+
+  if is_goal {
+    n = ik_fmt_put(out, n, "\nGoal mode:\n");
+    n = ik_fmt_put(out, n, "- Work systematically until the `<goal_objective>` acceptance criteria are verified by real tool output.\n");
+    n = ik_fmt_put(out, n, "- Only end your final reply with `[GOAL_COMPLETE]` when every requirement is verified.\n");
+    n = ik_fmt_put(out, n, "- If genuinely blocked on user input after exhausting alternatives, end with `[GOAL_BLOCKED]` and state the concrete blocker.\n");
+    n = ik_fmt_put(out, n, "- If the goal is fundamentally impossible under hard constraints, end with `[GOAL_IMPOSSIBLE]` and state why.\n");
+  }
+
+  if hybrid_exec {
+    n = ik_fmt_put(out, n, "\nHybrid Executor mode:\n");
+    n = ik_fmt_put(out, n, "- Every `edit_file` and `write_file` call is pre-verified by compiled Class-E weight modules with Ch 234 SHA-256 replay receipts.\n");
+    n = ik_fmt_put(out, n, "- For exact diff bounds, schema caps, DAG scheduling, budget math, patch rebasing, glob matching, SemVer compatibility, or wire bounds, invoke `executor_verify` directly without doing multi-digit arithmetic in your thoughts.\n");
+  }
+
+  n = ik_fmt_put(out, n, "\nEnvironment:\n- OS: ");
+  n = ik_fmt_put(out, n, ifx os_name.count > 0 then os_name else "macOS");
+  n = ik_fmt_put(out, n, "\n- Workspace: ");
+  n = ik_fmt_put(out, n, ifx cwd.count > 0 then cwd else ".");
+  n = ik_fmt_put(out, n, "\n- Git repo: ");
+  n = ik_fmt_put(out, n, ifx git_info.count > 0 then git_info else "unknown");
+  n = ik_fmt_byte(out, n, '\n');
+
+  return n;
+}
+
+ik_prompt_build :: (os_name: string, cwd: string, git_info: string, user_instr: string, workspace_instr: string, is_goal: bool, out: [] u8) -> int {
+  return ik_prompt_build_mode(os_name, cwd, git_info, user_instr, workspace_instr, is_goal, false, out);
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "inky prompt: base prompt is <= 2.2 KB, never exposes codename, and resolves stock git conflict" {
+  out: [IK_PROMPT_MAX] u8;
+  n := ik_prompt_build("macOS", "/work/repo", "yes (branch main)", IK_STOCK_UINSTR, "", false, out[..]);
+  p := cast(string) out[0..<n];
+  #assert n > 500 && n < 2200;
+  #assert !ik_prompt_has_ci(p, "inky");
+  #assert !ik_prompt_has_ci(p, "GOAL_COMPLETE");
+  // Stock auto-commit instruction is suppressed so no contradiction with "Never run git commit":
+  #assert !ik_prompt_has_ci(p, "Don't leave finished work uncommitted");
+  #assert ik_prompt_has_ci(p, "Never run `git commit` or `git push`");
+
+  // Custom user instructions mentioning commit suppress the conflicting base bullet:
+  n2 := ik_prompt_build("Linux", "/work/repo", "yes", "Always commit with signoff.", "Use tabs.", true, out[..]);
+  p2 := cast(string) out[0..<n2];
+  #assert !ik_prompt_has_ci(p2, "Never run `git commit` or `git push`");
+  #assert ik_prompt_has_ci(p2, "Always commit with signoff.");
+  #assert ik_prompt_has_ci(p2, "Use tabs.");
+  #assert ik_prompt_has_ci(p2, "[GOAL_COMPLETE]");
+  #assert ik_prompt_has_ci(p2, "[GOAL_IMPOSSIBLE]");
+
+  // Cross-worktree KV prefix stability: different workspaces/branches share the entire
+  // static persona + How to work prefix (Environment sits at the end for SWA recency).
+  out_a: [IK_PROMPT_MAX] u8;
+  out_b: [IK_PROMPT_MAX] u8;
+  na := ik_prompt_build("macOS", "/work/wt-alpha", "yes (branch feat-a)", "", "", false, out_a[..]);
+  nb := ik_prompt_build("macOS", "/work/wt-beta", "yes (branch feat-b)", "", "", false, out_b[..]);
+  shared := 0;
+  lim := ifx na < nb then na else nb;
+  while shared < lim && out_a[shared] == out_b[shared] { shared += 1; }
+  #assert shared > 750;
+}
+
+#test "inky prompt: exact section coverage, 4096-byte cap boundaries, hybrid mode, and environment fallbacks" {
+  out: [IK_PROMPT_MAX] u8;
+  // Empty env strings fall back to defaults; base bullets start at byte 0 and hybrid is off.
+  n0 := ik_prompt_build_mode("", "", "", "", "", false, false, out[..]);
+  p0 := cast(string) out[0..<n0];
+  #assert p0[0] == 'Y';
+  #assert ik_prompt_has_ci(p0, "plain questions or conversation");
+  #assert ik_prompt_has_ci(p0, "prefer `list_dir`, `outline`, `grep`, and `read_file`");
+  #assert ik_prompt_has_ci(p0, "Before editing a file");
+  #assert ik_prompt_has_ci(p0, "After making code changes");
+  #assert ik_prompt_has_ci(p0, "Stay inside the workspace");
+  #assert ik_prompt_has_ci(p0, "Never run global filesystem searches");
+  #assert ik_prompt_has_ci(p0, "Keep final replies clear");
+  #assert !ik_prompt_has_ci(p0, "Hybrid Executor mode");
+  #assert ik_prompt_has_ci(p0, "\nEnvironment:\n- OS: macOS\n- Workspace: .\n- Git repo: unknown\n");
+  #assert p0[n0 - 1] == '\n';
+
+  // 1-char env strings use the provided values (not fallbacks), plus goal + hybrid + 1-char instructions without trailing LF.
+  n1 := ik_prompt_build_mode("L", "/", "y", "u", "w", true, true, out[..]);
+  p1 := cast(string) out[0..<n1];
+  #assert ik_prompt_has_ci(p1, "\nUser instructions:\nu\n\nWorkspace instructions:\nw\n\nGoal mode:\n");
+  #assert ik_prompt_has_ci(p1, "\nGoal mode:\n- Work systematically");
+  #assert ik_prompt_has_ci(p1, "[GOAL_COMPLETE]");
+  #assert ik_prompt_has_ci(p1, "[GOAL_BLOCKED]");
+  #assert ik_prompt_has_ci(p1, "[GOAL_IMPOSSIBLE]");
+  #assert ik_prompt_has_ci(p1, "\nHybrid Executor mode:\n");
+  #assert ik_prompt_has_ci(p1, "Class-E weight modules");
+  #assert ik_prompt_has_ci(p1, "invoke `executor_verify`");
+  #assert ik_prompt_has_ci(p1, "\nEnvironment:\n- OS: L\n- Workspace: /\n- Git repo: y\n");
+
+  // Instructions ending with LF do not receive a duplicate LF.
+  n2 := ik_prompt_build_mode("macOS", ".", "yes", "ab\n", "cd\n", false, false, out[..]);
+  p2 := cast(string) out[0..<n2];
+  #assert ik_prompt_has_ci(p2, "\nUser instructions:\nab\n\nWorkspace instructions:\ncd\n\nEnvironment:");
+
+  // Exact 4096-byte instructions are NOT truncated; 4097-byte instructions ARE truncated.
+  buf4097: [IK_INSTR_CAP + 1] u8;
+  for i: 0..<buf4097.count { buf4097[i] = 'x'; }
+  s4096 := cast(string) buf4097[0..<IK_INSTR_CAP];
+  s4097 := cast(string) buf4097[..];
+  n3 := ik_prompt_build_mode("macOS", ".", "yes", s4096, s4096, false, false, out[..]);
+  p3 := cast(string) out[0..<n3];
+  #assert !ik_prompt_has_ci(p3, "[... user instructions truncated ...]");
+  #assert !ik_prompt_has_ci(p3, "[... workspace instructions truncated ...]");
+  n4 := ik_prompt_build_mode("macOS", ".", "yes", s4097, s4097, false, false, out[..]);
+  p4 := cast(string) out[0..<n4];
+  #assert ik_prompt_has_ci(p4, "[... user instructions truncated ...]");
+  #assert ik_prompt_has_ci(p4, "[... workspace instructions truncated ...]");
+}
+
+#test "inky prompt: native tool declarations are valid JSON arrays with expected tool counts" {
+  #assert json_valid(IK_TOOLS_JSON) && cl_count(IK_TOOLS_JSON) == 8;
+  #assert json_valid(IK_TOOLS_READONLY_JSON) && cl_count(IK_TOOLS_READONLY_JSON) == 5;
+  #assert ik_prompt_tools_for("workspace-write", false) == IK_TOOLS_JSON;
+  #assert ik_prompt_tools_for("read-only", false) == IK_TOOLS_READONLY_JSON;
+  #assert ik_prompt_tools_for("workspace-write", true) == "";
+  tbuf: [16384] u8;
+  ht := ik_prompt_tools_for_mode("workspace-write", false, true, tbuf[..]);
+  #assert json_valid(ht) && cl_count(ht) == 9;
+  hro := ik_prompt_tools_for_mode("read-only", false, true, tbuf[..]);
+  #assert json_valid(hro) && cl_count(hro) == 6;
+  dfa := ik_prompt_tools_for_mode("danger-full-access", false, false, tbuf[..]);
+  #assert json_valid(dfa) && cl_count(dfa) == 13;
+  #assert ik_prompt_has_ci(dfa, "session_list") && ik_prompt_has_ci(dfa, "session_read") && ik_prompt_has_ci(dfa, "session_send") && ik_prompt_has_ci(dfa, "session_spawn") && ik_prompt_has_ci(dfa, "session_stop");
+  dfah := ik_prompt_tools_for_mode("danger-full-access", false, true, tbuf[..]);
+  #assert json_valid(dfah) && cl_count(dfah) == 14;
+  #assert ik_prompt_is_goal("Please finish <goal_objective>fix bug</goal_objective>");
+  #assert !ik_prompt_is_goal("Hello, how is it going?");
+}

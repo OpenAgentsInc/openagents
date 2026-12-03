@@ -61,7 +61,7 @@ chapter's whole path:
   for each request to the OpenAgents API. It signs in C with
   libsecp256k1, and it talks to the API over HTTPS, not to a relay.
 - **The API's check of those requests is Coax.**
-  [coax-libs/cloud/nip98.coax](../../../coax-libs/cloud/nip98.coax) is compiled into
+  [runtime/cloud/nip98.coax](../../../runtime/cloud/nip98.coax) is compiled into
   the API and checks every NIP-98 header (chapter 49).
 - **The `openagents` command line** signs its NIP-98 requests with
   [nip98_sign.coax](../../../vendor/coax/coax/lib/nostr/nip98_sign.coax).

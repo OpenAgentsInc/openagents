@@ -4,7 +4,7 @@
   "package": "openagents.session.log.v1alpha1",
   "proto": "protocols/proto/openagents/session/log/v1alpha1/log.proto",
   "source": "coax/lib/agent/session/log.coax",
-  "check": "coax/web/tool.sh coax-libs/agent/session/log-profile.coax protocols/proto/coder/session-log-v1.json",
+  "check": "coax/web/tool.sh runtime/agent/session/log-profile.coax protocols/proto/coder/session-log-v1.json",
   "spec": "docs/protocol/session-log-v1.md",
   "transport": "a file, ~/.openagents/coder/sessions/ID.jsonl: one JSON object a line, each ended by \\n; compact (no spaces), keys in the order below; strings escaped as NIP-01 serializes an event",
   "about": "Each line's values, written through log.coax, are its line byte for byte; the line read back has exactly those fields. The lines were written by hand from what Coder, coder import, the desktop app and the turn runner wrote before this file (C1, #13238).",

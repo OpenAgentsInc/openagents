@@ -3,7 +3,7 @@
 // TMPDIR=/tmp vendor/coax/coax/web/tool.sh coder/tui/local-provider-smoke.coax
 // The short temporary root fits the macOS Unix socket path limit.
 #load "host-smoke-driver.coax";
-#load "../../../coax-libs/agent/environment/local-request.coax";
+#load "../../../runtime/agent/environment/local-request.coax";
 tool_main :: ()->int #export_c #effects(all) {
  s:[1]Sm;rp:[1]Rp;cwd:[1024]u8;repo:=fs_cwd(cwd[..]);s[0].nrepo=sm_cat(s[0].repo[..],0,repo);
  s[0].ncoder=sm_cat(s[0].coder[..],0,repo);s[0].ncoder=sm_cat(s[0].coder[..],s[0].ncoder,"/vendor/coax/coax/web/tool.sh");

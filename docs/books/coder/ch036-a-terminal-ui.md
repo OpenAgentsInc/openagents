@@ -13,7 +13,7 @@ Codex run: an inline live region at the bottom (status, the streaming reply,
 the composer), with finished turns written into the terminal's own
 scrollback so selection, search and copy keep working. No full-screen
 takeover and no widget toolkit. The rendering library is
-`coax-libs/tui/tui.coax`; the program is `coder/tui/coder.coax`.
+`runtime/tui/tui.coax`; the program is `coder/tui/coder.coax`.
 
 ## What runs
 
@@ -44,7 +44,7 @@ so Coder does not maintain a separate list of models.
 ### The pieces
 
 Each piece is a few functions in
-[coax-libs/tui/tui.coax](../../../coax-libs/tui/tui.coax), and the program wires
+[runtime/tui/tui.coax](../../../runtime/tui/tui.coax), and the program wires
 them together in `coder/tui/coder.coax`.
 
 **Output.** Everything the program writes goes into a `TuiOut` buffer
@@ -133,7 +133,7 @@ list every window with a bar and its reset time:
 Coder reads plan usage directly from each provider's usage endpoint. Claude's comes from
 `api.anthropic.com/api/oauth/usage` (the five-hour Session and the
 seven-day Week), read by the same code that reads the usage of a computer's
-Claude accounts for the phone (`coax-libs/agent/accounts/claude.coax`), in a
+Claude accounts for the phone (`runtime/agent/accounts/claude.coax`), in a
 child process of Coder, so the token never reaches the terminal UI. On macOS
 the token is the Keychain item `Claude Code-credentials`, read without a
 dialog; only when there is no such item does Coder read `.credentials.json`
@@ -249,7 +249,7 @@ tests for calc.py". The first recap took about 1.5 seconds.
 ## Sources
 
 - [Chapter plan](PLAN.md), Part VIII.
-- `coax-libs/tui/tui.coax`: keys, width, the composer, the live region,
+- `runtime/tui/tui.coax`: keys, width, the composer, the live region,
   Markdown and the highlighter.
 - `coder/tui/`: `coder.coax` (the program), `codex.coax`, `microcoder.coax`,
   `mcworker.coax`, `diff.coax`, `session.coax`, `smoke.py`.

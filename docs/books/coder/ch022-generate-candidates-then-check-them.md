@@ -2,10 +2,10 @@
 
 > **Status: partly implemented.** OpenAgents implements two production
 > `#authority` two-arm baseline-vs-candidate evaluation and promotion gates—for
-> local conversational capability authoring (`coax-libs/agent/desktop/capability-gate.coax`,
+> local conversational capability authoring (`runtime/agent/desktop/capability-gate.coax`,
 > `capability-author.coax`, `capability-eval.coax`, adopted directly by
-> `coax-libs/agent/runtime/oa-worker.coax`) and for gBench Inkling serving/LoRA hillclimbing
-> (`coax-libs/gbench/policy.coax`, `coax-libs/gbench/hillclimb.coax`). Multi-candidate
+> `runtime/agent/runtime/oa-worker.coax`) and for gBench Inkling serving/LoRA hillclimbing
+> (`runtime/gbench/policy.coax`, `runtime/gbench/hillclimb.coax`). Multi-candidate
 > best-of-N coding patch repair loops under a shared wall/token budget remain
 > open.
 
@@ -18,10 +18,10 @@ held-out coverage and a verified ATIF-v1.8 trace digest.
 OpenAgents ships two `#authority` promotion gates in production:
 
 1. **Local Capability Authoring Promotion Gate
-   (`coax-libs/agent/desktop/capability-gate.coax`, wired into
-   `coax-libs/agent/desktop/capability-author.coax`,
-   `coax-libs/agent/desktop/capability-eval.coax`, and
-   `coax-libs/agent/runtime/oa-worker.coax`, `#13896`, `#14059`):**
+   (`runtime/agent/desktop/capability-gate.coax`, wired into
+   `runtime/agent/desktop/capability-author.coax`,
+   `runtime/agent/desktop/capability-eval.coax`, and
+   `runtime/agent/runtime/oa-worker.coax`, `#13896`, `#14059`):**
    - `cap_valid_slug` validates capability slugs (`[a-z0-9-]`, 2..48 chars, no
      leading/trailing/double dashes, no path traversal).
    - `cap_admit_promotion` compares baseline vs. candidate across positive and
@@ -31,8 +31,8 @@ OpenAgents ships two `#authority` promotion gates in production:
    - Passing capabilities promote directly into `<skills_dir>/<slug>/` with
      `eval.atif.jsonl` and `evidence.json`; rejected candidates preserve their
      rejection evidence without touching the live Skills repertoire.
-2. **gBench Two-Arm Hillclimb Promotion Gate (`coax-libs/gbench/policy.coax` &
-   `coax-libs/gbench/hillclimb.coax`):**
+2. **gBench Two-Arm Hillclimb Promotion Gate (`runtime/gbench/policy.coax` &
+   `runtime/gbench/hillclimb.coax`):**
    - `gb_admit_hillclimb` compares a challenger Inkling variation or serving
      policy (reasoning effort, LoRA overlay, quantization, speculative lookup)
      against the current champion.
@@ -56,8 +56,8 @@ This chapter's profile is `openagents-candidate-promotion-v1 (capability-gate.co
 ## Worked example
 
 The runnable example [candidate-eval.coax](examples/candidate-eval.coax)
-drives both `coax-libs/agent/desktop/capability-gate.coax` and
-`coax-libs/gbench/policy.coax` directly.
+drives both `runtime/agent/desktop/capability-gate.coax` and
+`runtime/gbench/policy.coax` directly.
 
 <!-- source: docs/books/coder/examples/candidate-eval.coax example -->
 ```jai
@@ -86,7 +86,7 @@ main :: () {
   print("cap gate no atif: %\n", cap_verdict_label(cap_admit_promotion(cand_no_atif)));
   print("cap gate latency: %\n", cap_verdict_label(cap_admit_promotion(cand_slow)));
 
-  // Part B: gBench two-arm hillclimb gate (`coax-libs/gbench/policy.coax`)
+  // Part B: gBench two-arm hillclimb gate (`runtime/gbench/policy.coax`)
   base := GbHillclimbEval.{
     scaffolds_match = true, atif_verified = true, golden_regressed = false,
     cand_harness_errors = 0, graded_total = 30,
@@ -152,7 +152,7 @@ To run the real two-arm shell execution, ATIF-v1.8 logging, promotion, and
 rejection evidence pipeline end-to-end:
 
 ```shell
-vendor/coax/coax/web/tool.sh coax-libs/agent/desktop/capability-eval.coax selftest
+vendor/coax/coax/web/tool.sh runtime/agent/desktop/capability-eval.coax selftest
 ```
 
 ## What remains

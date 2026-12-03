@@ -10,8 +10,8 @@ Breez Spark** under `#authority` Coax policy.
 
 OpenAgents keeps a clean architectural seam between **policy** and **wallet
 effects**:
-- **Money policy lives in `#authority` Coax** (`coax-libs/pay/wallet.coax`,
-  `coax-libs/pay/wallet-rpc.coax`, [`vendor/psionic/psionic/lib/peer/executor-settlement.coax`](../../../vendor/psionic/psionic/lib/peer/executor-settlement.coax)):
+- **Money policy lives in `#authority` Coax** (`runtime/pay/wallet.coax`,
+  `runtime/pay/wallet-rpc.coax`, [`vendor/psionic/psionic/lib/peer/executor-settlement.coax`](../../../vendor/psionic/psionic/lib/peer/executor-settlement.coax)):
   pure integer satoshi bounds, verdict gating, idempotency, rolling 24-hour UTC
   caps, default-OFF owner arming (`NEEDS_OWNER.md`), and truthful receipt
   invariants—zero keys, zero sockets, zero surviving mutants.
@@ -25,7 +25,7 @@ effects**:
   the sidebar Wallet pane displays live Spark balance and receive address
   alongside read-only NIP-06 Nostr key metadata (`m/44'/1237'/0'/0/0`), while
   agent-initiated spending through `WalletPay` in
-  [`coax-libs/agent/core/members.coax`](../../../coax-libs/agent/core/members.coax) is
+  [`runtime/agent/core/members.coax`](../../../runtime/agent/core/members.coax) is
   `#forall`-proven bypass-immune: even in Allow All / BYPASS / AUTO mode,
   `WalletPay` always requires explicit interactive owner approval.
 

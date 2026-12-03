@@ -1,9 +1,9 @@
 // Routed tasks share the resident's slots, Agent interface, native engines,
 // permission controls and session log. No second process/model/tool runner.
-#load "../../coax-libs/agent/router/policy.coax";
-#load "../../coax-libs/agent/environment/task-store.coax";
-#load "../../coax-libs/agent/environment/task-input.coax";
-#load "../../coax-libs/agent/environment/transcript-policy.coax";
+#load "../../runtime/agent/router/policy.coax";
+#load "../../runtime/agent/environment/task-store.coax";
+#load "../../runtime/agent/environment/task-input.coax";
+#load "../../runtime/agent/environment/transcript-policy.coax";
 
 xt_root :: (out:[]u8)->string #effects(all) {return hs_path("execution-tasks",out);}
 // Preparation is consumed by an accepted Start. Relay history must never

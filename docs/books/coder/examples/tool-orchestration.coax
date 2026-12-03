@@ -1,11 +1,11 @@
 // Chapter 8: Programs as tool calls — Hook-vs-rule arbitration,
 // StreamingToolExecutor 3-level AbortController tree, Stage A/B output spill
-// budget (`coax-libs/agent/core/tool_exec.coax`, `coax-libs/agent/core/tool_spill.coax`),
-// and multi-pack member admission (`coax-libs/agent/core/members.coax`).
+// budget (`runtime/agent/core/tool_exec.coax`, `runtime/agent/core/tool_spill.coax`),
+// and multi-pack member admission (`runtime/agent/core/members.coax`).
 #import "Basic";
-#load "../../../../coax-libs/agent/core/tool_exec.coax";
-#load "../../../../coax-libs/agent/core/tool_spill.coax";
-#load "../../../../coax-libs/agent/core/members.coax";
+#load "../../../../runtime/agent/core/tool_exec.coax";
+#load "../../../../runtime/agent/core/tool_spill.coax";
+#load "../../../../runtime/agent/core/members.coax";
 
 arb_name :: (a: u8) -> string {
   if a == FLAWED_ARB_ALLOW { return "allow"; }

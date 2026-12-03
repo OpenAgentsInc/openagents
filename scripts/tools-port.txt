@@ -25,11 +25,11 @@
 # moved: coax/web/project/ -> services/project/
 # moved: coax/web/voice/ -> services/voice/
 # moved: coax/web/unlock/ -> services/unlock/
-# moved: coax/lib/microcoder/ -> coax-libs/microcoder/
+# moved: coax/lib/microcoder/ -> runtime/microcoder/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
 apps/ios/tools/app_store.py
-coax-libs/microcoder/live.sh
-coax-libs/microcoder/tools_smoke.sh
+runtime/microcoder/live.sh
+runtime/microcoder/tools_smoke.sh
 scripts/join-pylon.sh
 scripts/nips.py
 scripts/prepare-confidential-oracle.sh

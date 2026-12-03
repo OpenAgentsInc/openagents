@@ -41,7 +41,7 @@ requests (28934, 28936).
 | [nip66.coax](../../../vendor/coax/coax/lib/nostr/nip66.coax) | `n66_read_relay`, `n66_read_monitor`, `n66_write_relay`, `n66_write_monitor` | Read and write kind 30166 and 10166 tags |
 | | `n66_median(events, trusted, url, which)` | The median round-trip time for one relay over the newest event of each trusted monitor |
 | [nip43.coax](../../../vendor/coax/coax/lib/nostr/nip43.coax) | `n43_self`, `n43_members`, `n43_change`, `n43_request` | The relay's key from its NIP-11 document; member lists and add and remove events signed by that key; join and leave requests (`#authority`) |
-| [nip98.coax](../../../coax-libs/cloud/nip98.coax) | `nip98_check_coax` | Chapter 49's NIP-98 check, which `n86_serve` calls unchanged |
+| [nip98.coax](../../../runtime/cloud/nip98.coax) | `nip98_check_coax` | Chapter 49's NIP-98 check, which `n86_serve` calls unchanged |
 
 The helpers and data for each file's checks are in
 `vendor/coax/coax/tests/nostr/nip86_fixtures.coax`, `nip66_fixtures.coax` and

@@ -201,7 +201,7 @@ directory, concatenates them in that order, and does not walk past the root
   itself does not change the documented full-access default.
 - **Codex's patch format as Coder's edit tool.** Microcoder edits through
   commands so every write shows in the transcript
-  (`coax-libs/microcoder/tools.coax`). The `apply_patch` grammar
+  (`runtime/microcoder/tools.coax`). The `apply_patch` grammar
   (`codex-rs/apply-patch/src/parser.rs`) is a candidate edit tool, kept only
   if it wins in chapter 21.
 

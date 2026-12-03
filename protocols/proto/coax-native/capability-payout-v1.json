@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "openagents.capability.payout.v1",
-  "description": "Idempotent author Lightning/Spark payout record written in canonical key-sorted RFC 8785 JCS by coax-libs/pay/payout-policy.coax (#14060). Bitcoin networks only; real_bitcoin_moved=true requires a positive settled_at and non-zero 64-hex settlement_commitment.",
+  "description": "Idempotent author Lightning/Spark payout record written in canonical key-sorted RFC 8785 JCS by runtime/pay/payout-policy.coax (#14060). Bitcoin networks only; real_bitcoin_moved=true requires a positive settled_at and non-zero 64-hex settlement_commitment.",
   "type": "object",
   "additionalProperties": false,
   "required": [

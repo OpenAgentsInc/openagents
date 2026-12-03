@@ -1,5 +1,5 @@
 // Script-facing native offers; product flows still select automatically.
-#load "../../coax-libs/agent/environment/offer-wire.coax";
+#load "../../runtime/agent/environment/offer-wire.coax";
 tmo_main :: (a:[]Args,r:[]Rep,profile:string,host:string)->int {
  id:=args_value(a,"--operation-id","");generated:[32]u8;if id=="" {random:[16]u8;if cxrand_draw(random[..],16)!=0 || !cli_hex(random[..],generated[..]) {return fail(r,EXIT_FAIL,"cannot make a native offer probe ID");}id=cast(string)generated[..];}
  q:=XoRequest.{probe=id,engine=args_value(a,"--engine","claude"),account=args_value(a,"--provider-account","system")};if !ea_id(host,64) || !xo_request_valid(q) {return fail(r,EXIT_USAGE,"expected an enrolled host, native engine, provider account and 32-character operation ID");}

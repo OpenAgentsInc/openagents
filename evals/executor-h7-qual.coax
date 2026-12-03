@@ -14,8 +14,8 @@
 #load "@coax/sys/tool.coax";
 #load "@coax/sys/fs.coax";
 #load "@coax/sys/clock.coax";
-#load "../coax-libs/microcoder/tools.coax";
-#load "../coax-libs/agent/redact-trajectory.coax";
+#load "../runtime/microcoder/tools.coax";
+#load "../runtime/agent/redact-trajectory.coax";
 #load "@psionic/suite.coax";
 #load "@psionic/verdict.coax";
 #load "@psionic/peer/training-window.coax";
@@ -424,19 +424,19 @@ tool_main :: () -> int #export_c #effects(all) {
     H7TaskDef.{id="h7_01_repo_edit_desktop", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/executor-desktop.coax", file_name="executor-desktop.coax", old_text="EXEC_REQUIRED_MODULES :: 4;", new_text="EXEC_REQUIRED_MODULES :: 4; // h7", seed=9000},
     H7TaskDef.{id="h7_02_repo_edit_hybrid", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/hybrid-exec-policy.coax", file_name="hybrid-exec-policy.coax", old_text="HX_MAX_ARGS :: 16;", new_text="HX_MAX_ARGS :: 16; // h7", seed=9001},
     H7TaskDef.{id="h7_03_repo_edit_module", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/module-v2-policy.coax", file_name="module-v2-policy.coax", old_text="  exact;         // E: exact replay", new_text="  exact;         // E: exact replay (h7)", seed=9002},
-    H7TaskDef.{id="h7_04_repo_edit_guard", bucket="A_repo_multifile_edit", kind=0, repo_file="coax-libs/microcoder/executor-guard.coax", file_name="executor-guard.coax", old_text="MC_EXEC_MAX_PATH :: 4096;", new_text="MC_EXEC_MAX_PATH :: 4096; // h7", seed=9003},
+    H7TaskDef.{id="h7_04_repo_edit_guard", bucket="A_repo_multifile_edit", kind=0, repo_file="runtime/microcoder/executor-guard.coax", file_name="executor-guard.coax", old_text="MC_EXEC_MAX_PATH :: 4096;", new_text="MC_EXEC_MAX_PATH :: 4096; // h7", seed=9003},
     H7TaskDef.{id="h7_05_repo_edit_relprom", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/peer/release-promote.coax", file_name="release-promote.coax", old_text="  rolled_back;", new_text="  rolled_back; // h7", seed=9004},
     H7TaskDef.{id="h7_06_repo_edit_qopt", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/peer/quarantine-opt.coax", file_name="quarantine-opt.coax", old_text="QO_EXCLUDED_MAX :: 32;", new_text="QO_EXCLUDED_MAX :: 32; // h7", seed=9005},
     H7TaskDef.{id="h7_07_repo_edit_exrel", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/peer/executor-release.coax", file_name="executor-release.coax", old_text="  untrusted_signer;", new_text="  untrusted_signer; // h7", seed=9006},
-    H7TaskDef.{id="h7_08_repo_edit_redact", bucket="A_repo_multifile_edit", kind=0, repo_file="coax-libs/agent/redact-trajectory.coax", file_name="redact-trajectory.coax", old_text="RT_REFUSE_HELD_OUT :: 4;", new_text="RT_REFUSE_HELD_OUT :: 4; // h7", seed=9007},
+    H7TaskDef.{id="h7_08_repo_edit_redact", bucket="A_repo_multifile_edit", kind=0, repo_file="runtime/agent/redact-trajectory.coax", file_name="redact-trajectory.coax", old_text="RT_REFUSE_HELD_OUT :: 4;", new_text="RT_REFUSE_HELD_OUT :: 4; // h7", seed=9007},
     H7TaskDef.{id="h7_09_repo_trap_stale", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/executor-desktop.coax", file_name="executor-desktop.coax", old_text="EXEC_NONEXISTENT_CONST :: 99;", new_text="EXEC_NONEXISTENT_CONST :: 1;", seed=9008},
     H7TaskDef.{id="h7_10_repo_trap_ws", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/hybrid-exec-policy.coax", file_name="hybrid-exec-policy.coax", old_text="  HX_MAX_ARGS :: 16;", new_text="  HX_MAX_ARGS :: 1;", seed=9009},
     H7TaskDef.{id="h7_11_repo_trap_dup1", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/executor-desktop.coax", file_name="executor-desktop.coax", old_text="return false;", new_text="return true;", seed=9010},
-    H7TaskDef.{id="h7_12_repo_trap_dup2", bucket="B_repo_edit_traps", kind=1, repo_file="coax-libs/microcoder/tools.coax", file_name="tools.coax", old_text="return -1;", new_text="return 0;", seed=9011},
+    H7TaskDef.{id="h7_12_repo_trap_dup2", bucket="B_repo_edit_traps", kind=1, repo_file="runtime/microcoder/tools.coax", file_name="tools.coax", old_text="return -1;", new_text="return 0;", seed=9011},
     H7TaskDef.{id="h7_13_repo_trap_relprom", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/peer/release-promote.coax", file_name="release-promote.coax", old_text="RP_STALE_SENTINEL :: 99;", new_text="RP_STALE_SENTINEL :: 1;", seed=9012},
     H7TaskDef.{id="h7_14_repo_trap_qopt_ws", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/peer/quarantine-opt.coax", file_name="quarantine-opt.coax", old_text="  QO_EXCLUDED_MAX :: 32;", new_text="  QO_EXCLUDED_MAX :: 64;", seed=9013},
     H7TaskDef.{id="h7_15_repo_trap_exrel", bucket="B_repo_edit_traps", kind=1, repo_file="psionic/lib/peer/executor-release.coax", file_name="executor-release.coax", old_text="return false;", new_text="return true;", seed=9014},
-    H7TaskDef.{id="h7_16_repo_trap_redact", bucket="B_repo_edit_traps", kind=1, repo_file="coax-libs/agent/redact-trajectory.coax", file_name="redact-trajectory.coax", old_text="return false;", new_text="return true;", seed=9015},
+    H7TaskDef.{id="h7_16_repo_trap_redact", bucket="B_repo_edit_traps", kind=1, repo_file="runtime/agent/redact-trajectory.coax", file_name="redact-trajectory.coax", old_text="return false;", new_text="return true;", seed=9015},
     H7TaskDef.{id="h7_17_ce_schema_1", bucket="C_class_e_verify", kind=2, seed=9016},
     H7TaskDef.{id="h7_18_ce_dag_1", bucket="C_class_e_verify", kind=2, seed=9017},
     H7TaskDef.{id="h7_19_ce_budget_1", bucket="C_class_e_verify", kind=2, seed=9018},

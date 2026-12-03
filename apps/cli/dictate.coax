@@ -24,9 +24,9 @@
 // of audio, so a parent process stops or cancels it as a person would.
 // The controller is its own C library unit (Verse's voice engine names would
 // collide with this program's); its policy constants are loaded here.
-#load "../../coax-libs/local/dictation-wire.coax";
-#load "../../coax-libs/dictation/dictation-policy.coax";
-#load "../../coax-libs/dictation/dictation-text.coax";
+#load "../../runtime/local/dictation-wire.coax";
+#load "../../runtime/dictation/dictation-policy.coax";
+#load "../../runtime/dictation/dictation-text.coax";
 #load "dictate-rules.coax";
 
 cxtool_out_flush :: () -> int #foreign #effects(all);

@@ -3,8 +3,8 @@
 //   openagents mcp --domains lean         the Lean proof runner tools
 //   openagents mcp --domains executor     the W2.2 compiled weight-module executor tools
 
-#load "../../coax-libs/agent/device/oasim-mcp.coax";
-#load "../../coax-libs/lean/lean-run-mcp.coax";
+#load "../../runtime/agent/device/oasim-mcp.coax";
+#load "../../runtime/lean/lean-run-mcp.coax";
 
 // Where oasim is: OA_SIMHOST when set, else beside this program (the app's Contents/Resources),
 // else the first PATH folder that holds it; "" when none is a file. In out.

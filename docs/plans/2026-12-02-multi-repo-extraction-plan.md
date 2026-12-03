@@ -76,7 +76,7 @@ Measured directly from `origin/main` (`f658d9947a` / `701655bd35`):
 **What stays OUT of `OpenAgentsInc/coax` (relocated inside `openagents` or `gamebuilder` before Phase 1):**
 - `coax/web/api/` (667 files), `coax/web/{agent,project,repo,boat,voice,unlock,compat,goldens,tests}/` → `services/api/` (or `server/`) in `openagents`
 - `coax/web/room/` (418 files), `coax/web/flyover/`, `coax/web/script-job/`, `coax/web/everglade-parity*` → `room/` & `tools/` in `gamebuilder`
-- `coax/lib/{agent,workos,gateway,microcoder,rlm,lean,systemone,inky,convex-sync,boat,gbench,project,access,repo,tbench,dictation,cloud,local}/` (737 files) → `coax-libs/` (or `libs/`) in `openagents`
+- `coax/lib/{agent,workos,gateway,microcoder,rlm,lean,systemone,inky,convex-sync,boat,gbench,project,access,repo,tbench,dictation,cloud,local}/` (737 files) → `runtime/` (or `libs/`) in `openagents`
 
 ### B. `OpenAgentsInc/psionic` (PUBLIC, 19★ — ~8,000 files)
 
@@ -110,7 +110,7 @@ Measured directly from `origin/main` (`f658d9947a` / `701655bd35`):
 
 What stays in `OpenAgentsInc/openagents`:
 - **Effect v4 / `@effect/ui` Product Apps & Packages:** `apps/{desktop,web,ios,android}/`, `packages/@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d}/`, root `package.json` / `pnpm-workspace.yaml`
-- **CLI, Daemon & Backend Coax Services (pinned to `vendor/coax`):** `apps/cli/`, `apps/daemon/`, `services/api/` (moved out of `coax/web/api/`), `coax-libs/` (OpenAgents-specific Coax libs moved out of `coax/lib/`), `pay/` (or `coax-libs/pay/`)
+- **CLI, Daemon & Backend Coax Services (pinned to `vendor/coax`):** `apps/cli/`, `apps/daemon/`, `services/api/` (moved out of `coax/web/api/`), `runtime/` (OpenAgents-specific Coax libs moved out of `coax/lib/`), `pay/` (or `runtime/pay/`)
 - **Open Protocols, Evals & Remaining Books:** `bitcoin/`, `nostr/`, `proto/` (OpenAgents/CLI/wallet/auth/chat/agent/nostr/bitcoin protos), `evals/`, `books/{coder,bitcoin,nostr,claude-code}/`, `docs/`, `scripts/`
 - **External Pins:**
   - `vendor/coax` (git submodule pinning `OpenAgentsInc/coax`)
@@ -160,7 +160,7 @@ Move these Everglade/Veyr/Verse-coupled files from `psionic/` into `metaverse/`:
 Before extracting `OpenAgentsInc/coax`, split product code out of `coax/` right inside `openagents`:
 1. Move `coax/web/api/` + `coax/web/{agent,project,repo,boat,voice,unlock,compat,goldens,tests}/` → `services/api/` (leaving `coax/web/` strictly the generic Coax Native Web runtime!).
 2. Move `coax/web/room/` + `coax/web/{flyover,script-job}/` + `coax/web/everglade-parity*` + `coax/web/drive-hit-check*` → `metaverse/room/` & `metaverse/tools/`.
-3. Move OpenAgents-specific `coax/lib/{agent,workos,gateway,microcoder,rlm,systemone,inky,convex-sync,boat,gbench,project,access,repo,tbench,dictation,cloud,local}/` → `coax-libs/` in `openagents`.
+3. Move OpenAgents-specific `coax/lib/{agent,workos,gateway,microcoder,rlm,systemone,inky,convex-sync,boat,gbench,project,access,repo,tbench,dictation,cloud,local}/` → `runtime/` in `openagents`.
 4. Decouple `coax/web/layer-check.coax`, `coax/web/wire-check.coax`, `coax/web/prepush.coax`, and `coax/web/tools-check.coax` so generic rule runners live in `coax/tools/` (taking config files like `contexts.txt`, `proto/registry.json`, `tools-port.txt` as CLI flags) instead of hardcoding `openagents` / `metaverse` paths inside `coax/`.
 
 ### 3.5 Add Package-Root `#load` Resolution to Coax (Small Compiler Feature, Huge Payoff)
@@ -180,14 +180,14 @@ Execute strictly in dependency order: **Phase 0 (Prep) → Phase 1 (`coax`) → 
 1. Execute seams §3.1, §3.2, §3.3, and §3.4 in focused, individually verified commits on `openagents/main`.
 2. Parameterize `layer-check`, `wire-check`, `tools-check`, and `prepush` to read repo-local config rather than hardcoded `openagents`/`metaverse` directory names.
 3. *(Recommended)* Land `--pkg NAME=DIR` / `coax.toml` `#load` resolution in `coax` and publish a new checked compiler release.
-4. **Exit gate:** `coax/` has **zero** references to `metaverse/`, `psionic/`, `apps/`, `pay/`, or `services/`; `psionic/` has **zero** references to `metaverse/`, `pay/`, or `apps/`; `metaverse/` has **zero** references to `apps/`, `bitcoin/`, `nostr/`, or `coax-libs/`. All existing `openagents` tests & book checks pass green.
+4. **Exit gate:** `coax/` has **zero** references to `metaverse/`, `psionic/`, `apps/`, `pay/`, or `services/`; `psionic/` has **zero** references to `metaverse/`, `pay/`, or `apps/`; `metaverse/` has **zero** references to `apps/`, `bitcoin/`, `nostr/`, or `runtime/`. All existing `openagents` tests & book checks pass green.
 
 ### Phase 1 — Extract `OpenAgentsInc/coax` (PUBLIC)
 1. **History choice:** Export clean history with `git filter-repo` (preserving commit history of `coax/` + `books/coax/`) **or** a single clean snapshot commit citing `OpenAgentsInc/openagents@<SHA>` for full pre-split history. *(Recommended: `git filter-repo --path coax/ --path books/coax/ --path-rename coax/: --path-rename books/coax/:book/` so compiler provenance & changelog SHAs remain inspectable, with zero leaked secrets or non-coax files.)*
 2. Set up `OpenAgentsInc/coax` root files: `README.md`, `LICENSE` (Apache-2.0), `AGENTS.md`, `INVARIANTS.md`, `coax/remote/hooks/` (`pre-push` running compiler tests, `#authority` mutation gate, and `book/` checks).
 3. Update `scripts/coax-release.sh` and `build.sh` to publish/fetch release tarballs from **`OpenAgentsInc/coax` GitHub Releases** (and keep `~/.cache/coax-release` + GCS mirror).
 4. Cut the first release tag `v0.x.y` on `OpenAgentsInc/coax` and verify clean fresh clone bootstrap (`./build.sh` + `coax/tests/run.sh` + `book/` checks pass on macOS arm64 + Linux x86_64).
-5. In `OpenAgentsInc/openagents`: replace root `coax/` with git submodule `vendor/coax` pinned to `OpenAgentsInc/coax@<release-sha>` (plus compatibility shim or updated paths in `coax-libs/`, `apps/cli/`, `apps/daemon/`, `services/api/`, `pay/`, `psionic/`, `metaverse/`), delete `books/coax/`, verify every check passes, and push to `main`.
+5. In `OpenAgentsInc/openagents`: replace root `coax/` with git submodule `vendor/coax` pinned to `OpenAgentsInc/coax@<release-sha>` (plus compatibility shim or updated paths in `runtime/`, `apps/cli/`, `apps/daemon/`, `services/api/`, `pay/`, `psionic/`, `metaverse/`), delete `books/coax/`, verify every check passes, and push to `main`.
 
 ### Phase 2 — Nuke & Redo `OpenAgentsInc/psionic` as Pure Coax (PUBLIC, Keep 19★)
 > **Critical rule:** **NEVER delete `OpenAgentsInc/psionic` on GitHub.** Deleting destroys its 19 stars, watchers, issues, and external links.
@@ -233,7 +233,7 @@ Execute strictly in dependency order: **Phase 0 (Prep) → Phase 1 (`coax`) → 
 
 ### Phase 4 — Post-Extraction Steady State & Cross-Repo Workflow
 - **Final `OpenAgentsInc/openagents` root layout (~9–11 focused dirs, ~85% fewer files):**
-  `apps/` (`desktop`, `web`, `ios`, `android`, `cli`, `daemon`), `packages/` (`@openagentsinc/*`), `services/` (Coax API, until migrated/retired), `coax-libs/`, `bitcoin/`, `nostr/`, `pay/`, `proto/`, `books/` (`coder`, `bitcoin`, `nostr`, `claude-code`), `docs/`, `evals/`, `scripts/`, `vendor/coax`.
+  `apps/` (`desktop`, `web`, `ios`, `android`, `cli`, `daemon`), `packages/` (`@openagentsinc/*`), `services/` (Coax API, until migrated/retired), `runtime/`, `bitcoin/`, `nostr/`, `pay/`, `proto/`, `books/` (`coder`, `bitcoin`, `nostr`, `claude-code`), `docs/`, `evals/`, `scripts/`, `vendor/coax`.
 - **Co-development workflow:**
   - `COAX_DIR=../coax` and `PSIONIC_DIR=../psionic` env overrides let any developer or agent test local uncommitted changes across repos without pushing intermediate commits.
   - Submodule bump PRs/commits use one helper (`scripts/bump-vendor.sh coax <sha>` / `scripts/bump-vendor.sh psionic <sha>`) that updates the pin, re-runs affected suites, and commits with the upstream commit summary.

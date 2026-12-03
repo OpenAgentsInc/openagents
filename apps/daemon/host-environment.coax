@@ -1,14 +1,14 @@
 // The environment service is a resident execution owner; windows are clients.
 // HOST owns carriage/admission. The shared engine and reader own Claude wire
 // and native history. No transcript text is ever interpreted as an operation.
-#load "../../coax-libs/agent/environment/host-wire.coax";
-#load "../../coax-libs/agent/environment/local-request.coax";
-#load "../../coax-libs/agent/engine/engine.coax";
-#load "../../coax-libs/agent/observe/claude-files.coax";
-#load "../../coax-libs/agent/environment/history.coax";
-#load "../../coax-libs/agent/session/log.coax";
-#load "../../coax-libs/agent/environment/task-store.coax";
-#load "../../coax-libs/agent/accounts/claude.coax";
+#load "../../runtime/agent/environment/host-wire.coax";
+#load "../../runtime/agent/environment/local-request.coax";
+#load "../../runtime/agent/engine/engine.coax";
+#load "../../runtime/agent/observe/claude-files.coax";
+#load "../../runtime/agent/environment/history.coax";
+#load "../../runtime/agent/session/log.coax";
+#load "../../runtime/agent/environment/task-store.coax";
+#load "../../runtime/agent/accounts/claude.coax";
 
 ES_SLOTS :: 4;
 XtRun :: struct {

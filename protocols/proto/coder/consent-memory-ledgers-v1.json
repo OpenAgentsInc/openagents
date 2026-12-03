@@ -1,6 +1,6 @@
 {
  "identity": "consent-memory-ledgers-v1",
- "check": "coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json",
+ "check": "coax/web/tool.sh runtime/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json",
  "doc": "docs/protocol/consent-memory-ledgers-v1.md",
  "scope": "Coder's consent ledger (~/.openagents/coder/consent/events.jsonl) and memory log (~/.openagents/coder/memory/events.jsonl): one event a line, each chained to the one before by SHA-256",
  "codecs": {

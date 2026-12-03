@@ -1,10 +1,10 @@
 // Chapter 7: Condense the history — Five-layer compaction pipeline, 3-failure
 // circuit breaker, PTL head-truncation drop groups, subagent cleanup isolation,
-// and task-budget subtraction (`coax-libs/agent/core/compaction.coax` +
-// `coax-libs/agent/engine/cache-policy.coax`, adopted by `coax-libs/agent/runtime/oa-worker.coax`).
+// and task-budget subtraction (`runtime/agent/core/compaction.coax` +
+// `runtime/agent/engine/cache-policy.coax`, adopted by `runtime/agent/runtime/oa-worker.coax`).
 #import "Basic";
-#load "../../../../coax-libs/agent/core/compaction.coax";
-#load "../../../../coax-libs/agent/engine/cache-policy.coax";
+#load "../../../../runtime/agent/core/compaction.coax";
+#load "../../../../runtime/agent/engine/cache-policy.coax";
 
 // book:begin example
 main :: () {

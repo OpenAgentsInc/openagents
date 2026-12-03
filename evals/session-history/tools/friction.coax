@@ -8,7 +8,7 @@
 //   coax/bin/coax test evals/session-history/tools/friction.coax --library
 #import "Basic";
 #load "@coax/json/json.coax";
-#load "../../../coax-libs/agent/observe/antigravity.coax";
+#load "../../../runtime/agent/observe/antigravity.coax";
 #load "@coax/sys/fs.coax";
 #load "@coax/sys/tool.coax";
 #load "@coax/sys/clock.coax";

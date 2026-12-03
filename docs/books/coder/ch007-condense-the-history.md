@@ -13,10 +13,10 @@ messages breaks tool-use/tool-result pairing and erases critical file state;
 naively retrying failed compactions triggers an infinite API retry storm.
 
 OpenAgents implements structured compaction in
-[`coax-libs/agent/core/compaction.coax`](../../../coax-libs/agent/core/compaction.coax)
+[`runtime/agent/core/compaction.coax`](../../../runtime/agent/core/compaction.coax)
 paired with cloud idle cache-expiry detection in
-[`coax-libs/agent/engine/cache-policy.coax`](../../../coax-libs/agent/engine/cache-policy.coax),
-adopted directly by [`coax-libs/agent/runtime/oa-worker.coax`](../../../coax-libs/agent/runtime/oa-worker.coax):
+[`runtime/agent/engine/cache-policy.coax`](../../../runtime/agent/engine/cache-policy.coax),
+adopted directly by [`runtime/agent/runtime/oa-worker.coax`](../../../runtime/agent/runtime/oa-worker.coax):
 
 - **Effective window & warning thresholds (`flawed_effective_context_window`,
   `flawed_auto_compact_threshold`, `flawed_calc_token_warning_state`):**
@@ -52,8 +52,8 @@ This chapter's profile is `openagents-compaction-v1, bounded CPU`:
 ## Worked example
 
 The runnable example [compaction-pipeline.coax](examples/compaction-pipeline.coax)
-exercises all five compaction invariants directly against `coax-libs/agent/core/compaction.coax`
-and `coax-libs/agent/engine/cache-policy.coax`.
+exercises all five compaction invariants directly against `runtime/agent/core/compaction.coax`
+and `runtime/agent/engine/cache-policy.coax`.
 
 <!-- source: docs/books/coder/examples/compaction-pipeline.coax example -->
 ```jai
@@ -118,7 +118,7 @@ The checked fixture is [compaction-pipeline.out](examples/compaction-pipeline.ou
 
 - [x] Five-layer compaction thresholds, 3-failure breaker, PTL head-truncation,
   subagent cleanup isolation, and budget subtraction pass `#authority` checks
-  and run inside `coax-libs/agent/runtime/oa-worker.coax`.
+  and run inside `runtime/agent/runtime/oa-worker.coax`.
 - [x] `docs/books/coder/examples/compaction-pipeline.coax` matches
   `docs/books/coder/examples/compaction-pipeline.out` in debug and release.
 - [ ] Post-compaction task-success and prefill-cost ablations are measured on

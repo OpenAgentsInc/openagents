@@ -11,7 +11,7 @@
 // openagents.router.station.v1alpha1 (protocols/proto/openagents/router/v1alpha1/router.proto).
 // Reading the computer runs a few short commands, so a report under
 // ST_FRESH_MS old is answered again unless the params ask to refresh.
-#load "../../coax-libs/agent/router/station.coax";
+#load "../../runtime/agent/router/station.coax";
 
 ST_FRESH_MS :: 30000;
 StCache :: struct {json:[RTR_REPORT_MAX]u8;n:int;at:int;}

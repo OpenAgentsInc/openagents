@@ -1,6 +1,6 @@
 // Durable account and private Project conversations through the shared owned
 // codecs and the existing profile/NIP-98 transport. Never owns model execution.
-#load "../../coax-libs/cloud/account-chat-turn-record.coax";
+#load "../../runtime/cloud/account-chat-turn-record.coax";
 
 chat_usage :: () {
  print("%\n","Durable account and Project chat (login first):");

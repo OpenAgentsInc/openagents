@@ -1,6 +1,6 @@
 // `openagents desktop` — route commands to a running OpenAgents Desktop instance
 // over its single-instance 0700 AF_UNIX activation socket (#13889).
-#load "../../coax-libs/agent/desktop/activation.coax";
+#load "../../runtime/agent/desktop/activation.coax";
 
 desktop_usage :: () {
   print("%\n", "Desktop:");

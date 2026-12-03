@@ -3,11 +3,11 @@
 // Full Auto & Voice Duplex policies into one C library (Generated/gallery.c + Generated/gallery.h).
 //   coax/bin/coax test apps/ios/ios-app.coax
 #run_steps 250000000;
-#load "../../coax-libs/cloud/account-chat-cloud-wire.coax";
-#load "../../coax-libs/cloud/tool-wire.coax";
-#load "../../coax-libs/agent/engine/placement-policy.coax";
-#load "../../coax-libs/agent/desktop/full-auto.coax";
-#load "../../coax-libs/agent/desktop/voice-duplex.coax";
+#load "../../runtime/cloud/account-chat-cloud-wire.coax";
+#load "../../runtime/cloud/tool-wire.coax";
+#load "../../runtime/agent/engine/placement-policy.coax";
+#load "../../runtime/agent/desktop/full-auto.coax";
+#load "../../runtime/agent/desktop/voice-duplex.coax";
 
 ios_cc_copy :: (out: [] u8, src: string) -> int #effects(all) {
   if src.count > out.count { return -1; }

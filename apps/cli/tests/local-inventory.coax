@@ -1,5 +1,5 @@
 // The shared filesystem paths and bounded read-only local-agent parser.
 #import "Basic";
 #load "@coax/sys/openagents-paths.coax";
-#load "../../../coax-libs/agent/observe/processes-host.coax";
+#load "../../../runtime/agent/observe/processes-host.coax";
 tool_main :: () -> int #export_c #effects(all) { return la_command(true); }

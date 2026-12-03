@@ -3,7 +3,7 @@
 //   openagents browser route <url>               Classify URL via #authority browser-route.coax
 //   openagents browser open <url> [--profile ..] Open URL in live Desktop Browser pane over browser.sock
 //   openagents browser mcp --attach              Run stdio JSON-RPC 2.0 MCP server bridged to browser.sock
-#load "../../coax-libs/agent/desktop/browser-route.coax";
+#load "../../runtime/agent/desktop/browser-route.coax";
 
 browser_usage :: () {
   print("%\n", "Browser:");

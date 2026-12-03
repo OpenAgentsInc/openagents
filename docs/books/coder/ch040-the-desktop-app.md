@@ -15,7 +15,7 @@
 The terminal UI ([Chapter 36](ch036-a-terminal-ui.md)) keeps Coder inside a
 shell the person already has open. OpenAgents Desktop (`apps/openagents-desktop/`,
 which superseded the earlier standalone Coder desktop prototype) puts the unified
-`coax-libs/agent/core/` runtime and worker processes inside a native GPU window
+`runtime/agent/core/` runtime and worker processes inside a native GPU window
 built on the shared `components/` display-list carrier: crisp text and layout
 on Metal or Vulkan, modular Coax panes in `page/*.coax`, and concurrent chats
 running in isolated Git worktrees backed by resident `coder-host`.
@@ -44,7 +44,7 @@ and policy stay in pure Coax testable without a window server:
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
-| Coax UI & state | `apps/openagents-desktop/app.coax`, `app-v1.coax`, `page.coax`, `page/*.coax` (`state`, `compose`, `editor`, `chats`, `checkpoint`, `filepane`, `gitdiff`, `goal`, `permit`, `usage`, `voice`, `walletpane`, `metaversepane`, `browserpane`, `dashboard`, `transcript`, `todos`) | Conversation model, GPU layout & text editing (`page/editor.coax`), Markdown/syntax-highlighted diffs, subagent cards, saved-chat JSON, keyboard/mouse actions, and 28 `#authority` feature flags (`coax-libs/agent/desktop/flags.coax`) |
+| Coax UI & state | `apps/openagents-desktop/app.coax`, `app-v1.coax`, `page.coax`, `page/*.coax` (`state`, `compose`, `editor`, `chats`, `checkpoint`, `filepane`, `gitdiff`, `goal`, `permit`, `usage`, `voice`, `walletpane`, `metaversepane`, `browserpane`, `dashboard`, `transcript`, `todos`) | Conversation model, GPU layout & text editing (`page/editor.coax`), Markdown/syntax-highlighted diffs, subagent cards, saved-chat JSON, keyboard/mouse actions, and 28 `#authority` feature flags (`runtime/agent/desktop/flags.coax`) |
 | C/GPU carriers | `apps/openagents-desktop/host.h`, `host.c`, `carrier.c`, `apps/shared/host/apple/ui-host.m`, `apps/openagents-desktop/linux/`, `apps/openagents-desktop/windows/` | Compiles Coax UI into an opaque C ABI (`cd_*`), renders the display list on Metal (macOS) or Vulkan (Linux Wayland/X11, Windows Win32), and attaches external GPU panes (`mv_host.c`, `gb_host.c`, `br_host.c`) |
 | Platform host | `apps/openagents-desktop/Window.swift`, `Window+*.swift`, `Worker.swift`, `Store.swift`, `Account.swift`, `LocalModels.swift`, `Foreman.swift`, `DaemonClient.swift` | Window lifecycle, IME/clipboard bridge, worker subprocess & `coder-host` RPC management (`oa-worker`, `oa-subagent`, `agyworker`, `claudeworker`), per-chat Git worktrees (`Worktree.swift`), Breez Spark wallet (`Window+Wallet.swift`), and local Inkling model downloads |
 
@@ -63,7 +63,7 @@ and policy stay in pure Coax testable without a window server:
 - **Permissions, Plan Mode, and Full Auto (`#13873`, `#14063`):** interactive
   permission and question cards (`page/permit.coax`), opt-in Full Auto mode
   with Operator Vault autofill (`#14063`), while `WalletPay` stays
-  `#forall`-proven bypass-immune (`coax-libs/agent/core/members.coax`, `#14057`).
+  `#forall`-proven bypass-immune (`runtime/agent/core/members.coax`, `#14057`).
 - **Always-On Usage HUD & `$0` local tier (`#14064`, `#14072`, `#14087`):**
   cloud-first onboarding with optional local Inkling 2 Mini (`$0.00` compute
   enforced), synced OpenAgents Cloud account credits pill (`page/usage.coax`,
@@ -87,7 +87,7 @@ apps/openagents-desktop/build.sh --minimal
 
 ## Dependencies
 
-- [Chapter 9](ch009-microcoder.md): `coax-libs/agent/core/` (`oa-worker`), Inky,
+- [Chapter 9](ch009-microcoder.md): `runtime/agent/core/` (`oa-worker`), Inky,
   and legacy Microcoder.
 - [Chapter 10](ch010-drive-claude-code.md) & [Chapter 39](ch039-drive-antigravity.md):
   opt-in delegated Claude Code and Antigravity workers.
