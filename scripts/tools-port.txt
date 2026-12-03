@@ -11,8 +11,3 @@
 # listed path under NEW/ must have been tracked there under OLD/.
 # moved: apps/openagents-ios/ -> apps/ios/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
-apps/ios/tools/app_store.py
-scripts/join-pylon.sh
-scripts/nips.py
-scripts/publish-coax-book.py
-scripts/pylon-fetch-model.py
