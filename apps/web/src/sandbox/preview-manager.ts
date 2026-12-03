@@ -516,6 +516,28 @@ interface RunningChromium {
   readonly userDataDir: string
 }
 
+export const buildHeadlessChromiumArgs = (opts: {
+  readonly userDataDir: string
+  readonly noSandbox: boolean
+}): ReadonlyArray<string> => [
+  "--headless=new",
+  "--remote-debugging-port=0",
+  "--remote-debugging-address=127.0.0.1",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--use-mock-keychain",
+  "--password-store=basic",
+  "--disable-gpu",
+  "--disable-dev-shm-usage",
+  "--mute-audio",
+  "--disable-background-networking",
+  "--disable-sync",
+  "--metrics-recording-only",
+  ...(opts.noSandbox ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
+  `--user-data-dir=${opts.userDataDir}`,
+  "about:blank"
+]
+
 class LazyChromiumHost {
   private running: RunningChromium | null = null
   private launching: Promise<RunningChromium | null> | null = null
@@ -569,22 +591,7 @@ class LazyChromiumHost {
       process.env["OA_PREVIEW_NO_SANDBOX"] === "true" ||
       (process.platform === "linux" && typeof process.getuid === "function" && process.getuid() === 0)
 
-    const args = [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      "--remote-debugging-address=127.0.0.1",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--mute-audio",
-      "--disable-background-networking",
-      "--disable-sync",
-      "--metrics-recording-only",
-      ...(noSandbox ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
-      `--user-data-dir=${userDataDir}`,
-      "about:blank"
-    ]
+    const args = [...buildHeadlessChromiumArgs({ userDataDir, noSandbox })]
 
     const proc = spawn(bin, args, {
       stdio: ["ignore", "ignore", "pipe"],

@@ -69,7 +69,7 @@ const flow = async () => {
 
 const chrome = chromePath()
 const profile = mkdtempSync(join(tmpdir(), "coax-flow-"))
-const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", `--user-data-dir=${profile}`, "--no-first-run",
+const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "--no-first-run",
   "--remote-debugging-port=0", "about:blank"], { stdout: "ignore", stderr: "ignore" })
 let failed = 1
 try {

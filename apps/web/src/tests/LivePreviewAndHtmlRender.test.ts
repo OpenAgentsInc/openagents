@@ -16,6 +16,7 @@ import { McpOAuthClient } from "../mcp/OAuthClient.ts"
 import { signMcpAccessToken } from "../mcp/OAuthServer.ts"
 import { PREVIEW_MCP_TOOL_NAMES, PREVIEW_MCP_WRITE_TOOLS } from "../mcp/PreviewControlPlane.ts"
 import {
+  buildHeadlessChromiumArgs,
   createPreviewManager,
   detectChromiumExecutable,
   handleSandboxPreviewRequest
@@ -472,6 +473,26 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
       await closeServer(bridgeSrv.server)
       await closeServer(app.server)
     }
+  })
+
+  it("disables OS keychain access in headless Chromium args so temp HOME never triggers macOS Keychain Not Found", () => {
+    const args = buildHeadlessChromiumArgs({
+      userDataDir: "/tmp/oa-preview-chrome-test",
+      noSandbox: false
+    })
+    assert.include(args, "--headless=new")
+    assert.include(args, "--use-mock-keychain")
+    assert.include(args, "--password-store=basic")
+    assert.include(args, "--user-data-dir=/tmp/oa-preview-chrome-test")
+    assert.isBelow(args.indexOf("--headless=new"), args.indexOf("--user-data-dir=/tmp/oa-preview-chrome-test"))
+    assert.notInclude(args, "--no-sandbox")
+
+    const noSandboxArgs = buildHeadlessChromiumArgs({
+      userDataDir: "/tmp/oa-preview-chrome-test",
+      noSandbox: true
+    })
+    assert.include(noSandboxArgs, "--no-sandbox")
+    assert.include(noSandboxArgs, "--disable-setuid-sandbox")
   })
 
   it("drives lazy headless Chromium CDP screencast/screenshot, DOM pick, console capture, and verified html_render when Chrome is installed", async () => {

@@ -603,6 +603,10 @@ const launchHeadlessChrome = async (chromeBin) => {
     chromeBin,
     [
       "--headless=new",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--use-mock-keychain",
+      "--password-store=basic",
       "--disable-gpu",
       "--no-sandbox",
       "--disable-dev-shm-usage",

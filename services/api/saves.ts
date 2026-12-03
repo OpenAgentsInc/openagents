@@ -19,7 +19,7 @@ const email = `saves-smoke+${Date.now()}@openagents.com`
 
 async function browser() {
   const profile = mkdtempSync(join(tmpdir(), "coax-saves-"))
-  const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", `--user-data-dir=${profile}`, "--no-first-run", ...gpuFlags(), "--window-size=1280,800", "--remote-debugging-port=0", "about:blank"],
+  const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "--no-first-run", ...gpuFlags(), "--window-size=1280,800", "--remote-debugging-port=0", "about:blank"],
     { stdout: "ignore", stderr: "ignore" })
   const portFile = join(profile, "DevToolsActivePort")
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await Bun.sleep(50)

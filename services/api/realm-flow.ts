@@ -29,7 +29,7 @@ const check = (name: string, ok: boolean, detail?: any) => {
 const W = 1440, Hh = 900
 const chrome = chromePath()
 const profile = mkdtempSync(join(tmpdir(), "realm-flow-"))
-const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", `--user-data-dir=${profile}`, "--no-first-run", "--hide-scrollbars",
+const proc = Bun.spawn([chrome, "--headless=new", "--mute-audio", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "--no-first-run", "--hide-scrollbars",
   ...gpuFlags(), `--window-size=${W},${Hh}`,
   "--remote-debugging-port=0", "about:blank"], { stdout: "ignore", stderr: "ignore" })
 try {
