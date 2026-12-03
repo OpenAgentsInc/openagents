@@ -90,30 +90,6 @@ int64_t cxcli_read_line(coax_v_u8 out, int64_t hide) {
   return over ? -1 : n;
 }
 
-int64_t cxcli_mkdir_private(coax_v_u8 path) {
-  char d[CLI_PATH_MAX];if (cstr(path,d,sizeof d)) return -1;
-  return cxfs_private_directory(d);
-}
-
-int64_t cxcli_write_private(coax_v_u8 path, coax_v_u8 data) {
-  char p[CLI_PATH_MAX], tmp[CLI_PATH_MAX + 16];
-  if (cstr(path, p, sizeof p)) return -1;
-  struct stat st;
-  if (lstat(p, &st) == 0 && !S_ISREG(st.st_mode)) return -1; /* never through a symlink */
-  snprintf(tmp, sizeof tmp, "%s.tmp%ld", p, (long)getpid());
-  int f = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (f < 0) return -1;
-  int64_t done = 0;
-  while (done < data.count) {
-    ssize_t w = write(f, data.data + done, (size_t)(data.count - done));
-    if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) { close(f); unlink(tmp); return -1; }
-    done += w;
-  }
-  if (fsync(f) != 0 || close(f) != 0 || rename(tmp, p) != 0) { unlink(tmp); return -1; }
-  return 0;
-}
-
 int64_t cxcli_alive(int64_t pid) {
   if (pid <= 1 || pid > INT_MAX) return 0;
   return kill((pid_t)pid, 0) == 0 || errno == EPERM ? 1 : 0;

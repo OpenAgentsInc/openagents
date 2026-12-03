@@ -26,7 +26,7 @@
 #load "@coax/nostr/base64.coax";
 #load "rules.coax";
 #load "out.coax";
-#load "relay.coax";
+#load "../../runtime/agent/relay-client.coax";
 #load "nostr.coax";
 #load "pylon.coax";
 #load "account.coax";
@@ -60,8 +60,6 @@ cxcli_hostname :: (out: [] u8) -> int #foreign #effects(all);
 cxcli_isatty :: (fd: int) -> int #foreign #effects(all);
 cxcli_read_line :: (out: [] u8, hide: int) -> int #foreign #effects(all);
 cxcli_read_stdin :: (out: [] u8) -> int #foreign #effects(all);
-cxcli_mkdir_private :: (path: [] u8) -> int #foreign #effects(all);
-cxcli_write_private :: (path: [] u8, data: [] u8) -> int #foreign #effects(all);
 cxcli_alive :: (pid: int) -> int #foreign #effects(all);
 cxcli_exe_path :: (out: [] u8) -> int #foreign #effects(all);
 cxproc_exec :: (h: int) -> int #foreign #effects(all);

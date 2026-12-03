@@ -69,11 +69,9 @@ ex_job_file :: (id: string, leaf: string, out: [] u8) -> string {
 ex_ensure_root :: () -> bool {
   eb: [1200] u8; env_dir := ex_env_root(eb[..]);
   if env_dir.count == 0 { return false; }
-  if !fs_mkdir_all(env_dir) { return false; }
-  _ = hs_chmod("700", env_dir);
+  if !fs_mkdir_private(env_dir) { return false; }
   rb: [1200] u8; root := ex_exec_root(rb[..]);
-  if !fs_mkdir_all(root) { return false; }
-  _ = hs_chmod("700", root);
+  if !fs_mkdir_private(root) { return false; }
   return fs_kind(root) == FS_DIR;
 }
 

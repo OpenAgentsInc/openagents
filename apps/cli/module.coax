@@ -3,6 +3,8 @@
 // all 8 Class-E coding-agent weight modules (Wave 1 #13917 + Wave 2 #13955),
 // #authority third-party author publish-check gate, and Nostr kind 30212
 // publish / search / install over live relays (Wave 3 #13960).
+#load "@coax/encoding/hex.coax";
+#load "@coax/json/json.coax";
 #load "@psionic/module-v2-wave2.coax";
 #load "@psionic/peer/module-registry.coax";
 
@@ -21,22 +23,16 @@ module_usage :: () {
   print("%\n", "  module selftest                 end-to-end 8-module conformance, 2-composite link, tamper-refusal & author-gate check");
 }
 
-mod_hex_ch :: (v: int) -> u8 { return ifx v < 10 then cast(u8) ('0' + v) else cast(u8) ('a' + (v - 10)); }
 mod_hex :: (d: [32] u8, out: [] u8) -> string {
-  for i: 0..<32 { b := cast(int) d[i]; out[2 * i] = mod_hex_ch(b >> 4); out[2 * i + 1] = mod_hex_ch(b & 15); }
-  return cast(string) out[0..<64];
+  tmp := d;
+  r := hex_encode_checked(cast(string) tmp[..], out, false);
+  return ifx r.error == NC_OK then cast(string) out[0..<r.written] else "";
 }
 
 mod_unhex :: (s: string, out: [] u8) -> bool {
   if s.count != 64 || out.count < 32 { return false; }
-  for i: 0..<32 {
-    hi := s[2 * i]; lo := s[2 * i + 1];
-    hv := ifx hi >= '0' && hi <= '9' then cast(int) (hi - '0') else ifx hi >= 'a' && hi <= 'f' then cast(int) (hi - 'a' + 10) else -1;
-    lv := ifx lo >= '0' && lo <= '9' then cast(int) (lo - '0') else ifx lo >= 'a' && lo <= 'f' then cast(int) (lo - 'a' + 10) else -1;
-    if hv < 0 || lv < 0 { return false; }
-    out[i] = cast(u8) ((hv << 4) | lv);
-  }
-  return true;
+  for c: s { if c >= 'A' && c <= 'F' { return false; } }
+  return hex_decode_checked(s, out[0..<32], false).written == 32;
 }
 
 mod_cat :: (dst: [] u8, at: int, s: string) -> int {
@@ -64,35 +60,29 @@ mod_root :: (out: [] u8) -> string {
 }
 
 mod_jstr :: (text: string, key: string, out: [] u8) -> string {
-  nb: [64] u8;
-  nn := mod_cat(nb[..], 0, "\""); nn = mod_cat(nb[..], nn, key); nn = mod_cat(nb[..], nn, "\":\"");
-  if nn > text.count { return ""; }
-  pos := -1;
-  for i: 0..<text.count - nn + 1 {
-    ok := true;
-    for j: 0..<nn { if text[i + j] != nb[j] { ok = false; break; } }
-    if ok { pos = i + nn; break; }
-  }
-  if pos < 0 { return ""; }
-  n := 0; i := pos;
-  while i < text.count && text[i] != '"' && n < out.count { out[n] = text[i]; n += 1; i += 1; }
-  return cast(string) out[0..<n];
+  nodes: [256] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], text, nodes[..]) { return ""; }
+  f := jv_get(d[0], 0, key);
+  if jv_kind(d[0], f) != JV_STRING { return ""; }
+  n := jv_str(d[0], f, out);
+  return ifx n >= 0 then cast(string) out[0..<n] else "";
 }
 
 mod_jint :: (text: string, key: string) -> int {
-  nb: [64] u8;
-  nn := mod_cat(nb[..], 0, "\""); nn = mod_cat(nb[..], nn, key); nn = mod_cat(nb[..], nn, "\":");
-  if nn > text.count { return -1; }
-  pos := -1;
-  for i: 0..<text.count - nn + 1 {
-    ok := true;
-    for j: 0..<nn { if text[i + j] != nb[j] { ok = false; break; } }
-    if ok { pos = i + nn; break; }
-  }
-  if pos < 0 || pos >= text.count { return -1; }
-  v := 0; seen := false; i := pos;
-  while i < text.count && text[i] >= '0' && text[i] <= '9' { v = v * 10 + cast(int) (text[i] - '0'); seen = true; i += 1; }
-  return ifx seen then v else -1;
+  nodes: [256] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], text, nodes[..]) { return -1; }
+  f := jv_get(d[0], 0, key);
+  if jv_kind(d[0], f) != JV_NUMBER { return -1; }
+  v := jv_int(d[0], f, -1);
+  return ifx v >= 0 then v else -1;
+}
+
+#test "module: @coax/json manifest parsing handles pretty-printed whitespace and escapes" {
+  pretty := "{\n  \"nested\": { \"name\": \"wrong\" },\n  \"name\" : \"oa-exec-\\\"escaped\\\"\\u002fv2\",\n  \"passed\" : 24,\n  \"total\" : 24\n}";
+  b: [128] u8;
+  #assert mod_jstr(pretty, "name", b[..]) == "oa-exec-\"escaped\"/v2";
+  #assert mod_jint(pretty, "passed") == 24 && mod_jint(pretty, "total") == 24;
+  #assert mod_jint(pretty, "missing") == -1 && mod_jstr(pretty, "passed", b[..]) == "";
 }
 
 // Resolve a module directory by exact 64-hex digest, digest prefix, or manifest name.

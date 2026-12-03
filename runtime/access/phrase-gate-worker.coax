@@ -1,3 +1,0 @@
-// Single generated header for the dedicated worker's pure policy and erasure.
-#load "phrase-gate-state.coax";
-#load "@coax/crypto/zeroize.coax";

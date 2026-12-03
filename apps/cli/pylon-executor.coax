@@ -6,6 +6,7 @@
 // receipts from a distinct identity + `device_ref` via Ch 234 replay, publishing
 // signed W2.1 `ReplayVerdict` + NIP-32 kind 1985 label events and promoting
 // verified traces out of quarantine (`EaQuarantine`).
+#load "@coax/encoding/hex.coax";
 #load "@psionic/wasm-benchmarks.coax";
 #load "@psionic/wasm-exec.coax";
 #load "@psionic/pylon/executor-selfcheck.coax";
@@ -17,28 +18,14 @@ PE_KIND_VERDICT :: 30211;
 PE_KIND_LABEL :: 1985;
 PE_MAX_REC :: 8;
 
-pe_hex_ch :: (v: int) -> u8 { return ifx v < 10 then cast(u8) ('0' + v) else cast(u8) ('a' + (v - 10)); }
 pe_hex32 :: (d: [32] u8, out: [] u8) -> string {
-  for i: 0..<32 { b := cast(int) d[i]; out[2 * i] = pe_hex_ch(b >> 4); out[2 * i + 1] = pe_hex_ch(b & 15); }
-  return cast(string) out[0..<64];
-}
-
-pe_hex_val :: (c: u8) -> int {
-  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
-  if c >= 'a' && c <= 'f' { return 10 + cast(int) (c - 'a'); }
-  if c >= 'A' && c <= 'F' { return 10 + cast(int) (c - 'A'); }
-  return -1;
+  tmp := d;
+  r := hex_encode_checked(cast(string) tmp[..], out, false);
+  return ifx r.error == NC_OK then cast(string) out[0..<r.written] else "";
 }
 
 pe_unhex32 :: (hex: string, out: [] u8) -> bool {
-  if hex.count != 64 || out.count < 32 { return false; }
-  for i: 0..<32 {
-    hi := pe_hex_val(hex[2 * i]);
-    lo := pe_hex_val(hex[2 * i + 1]);
-    if hi < 0 || lo < 0 { return false; }
-    out[i] = cast(u8) ((hi << 4) | lo);
-  }
-  return true;
+  return hex.count == 64 && out.count >= 32 && hex_decode_checked(hex, out[0..<32], false).written == 32;
 }
 
 // Deterministic non-zero 63-bit hash of a string for EaQuarantine / WpProducer IDs.

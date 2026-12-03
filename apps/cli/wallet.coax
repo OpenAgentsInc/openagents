@@ -1,6 +1,7 @@
 // openagents wallet: talk to OpenAgents Desktop's local Spark wallet RPC (#13901).
 // Every spend routes through Desktop's runtime/pay/wallet-rpc.coax (#authority) and a
 // non-bypassable interactive approval prompt; seeds never enter the CLI.
+#load "@coax/json/json.coax";
 
 wallet_usage :: () {
   print("%\n", "Bitcoin & Lightning wallet (via OpenAgents Desktop Spark RPC):");
@@ -23,37 +24,22 @@ wallet_control_path :: (out: [] u8) -> string {
   return fs_join(user, "Library/Application Support/Coder/foreman-control.json", out);
 }
 
-// Extracts a plain JSON string field value `"key": "value"` from a small descriptor.
+// Extracts a top-level JSON string field via @coax/json (handling whitespace and escapes).
 wallet_json_field :: (src: string, key: string, out: [] u8) -> string {
-  pat: [64] u8;
-  if key.count + 2 > pat.count { return ""; }
-  pat[0] = '"';
-  for i: 0..<key.count { pat[1 + i] = key[i]; }
-  pat[1 + key.count] = '"';
-  plen := key.count + 2;
-  pos := -1;
-  if src.count >= plen {
-    for i: 0..<src.count - plen + 1 {
-      ok := true;
-      for j: 0..<plen {
-        if src[i + j] != pat[j] { ok = false; break; }
-      }
-      if ok { pos = i + plen; break; }
-    }
-  }
-  if pos < 0 { return ""; }
-  while pos < src.count && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\n' || src[pos] == '\r' || src[pos] == ':') {
-    pos += 1;
-  }
-  if pos >= src.count || src[pos] != '"' { return ""; }
-  pos += 1;
-  n := 0;
-  while pos < src.count && src[pos] != '"' {
-    if src[pos] == '\\' && pos + 1 < src.count { pos += 1; }
-    if n < out.count { out[n] = src[pos]; n += 1; }
-    pos += 1;
-  }
-  return cast(string) out[0..<n];
+  nodes: [128] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], src, nodes[..]) { return ""; }
+  f := jv_get(d[0], 0, key);
+  if jv_kind(d[0], f) != JV_STRING { return ""; }
+  n := jv_str(d[0], f, out);
+  return ifx n >= 0 then cast(string) out[0..<n] else "";
+}
+
+#test "wallet: @coax/json control descriptor parsing handles whitespace, escapes, and nested keys" {
+  src := "{\n  \"meta\": { \"url\": \"http://wrong\" },\n  \"url\" : \"http:\\/\\/127.0.0.1:4190\",\n  \"token\" : \"tok_\\\"sec\\\"\\n1\"\n}";
+  ub: [128] u8; tb: [128] u8;
+  #assert wallet_json_field(src, "url", ub[..]) == "http://127.0.0.1:4190";
+  #assert wallet_json_field(src, "token", tb[..]) == "tok_\"sec\"\n1";
+  #assert wallet_json_field(src, "missing", ub[..]) == "" && wallet_json_field("not-json", "url", ub[..]) == "";
 }
 
 wallet_rpc_call :: (method: string, route: string, body: string, out: [] u8) -> int {

@@ -4,6 +4,7 @@
 //       traces list | search QUERY | stats | show TRACE_ID [--steps]
 //  2) Encrypted GCS backup & sync of raw local agent histories (vault):
 //       traces inventory | backup | status | restore
+#load "@coax/encoding/hex.coax";
 #load "../../runtime/agent/observe/transcripts.coax";
 #load "traces-cloud.coax";
 
@@ -107,14 +108,7 @@ tr_uint :: (s: string) -> int {
 }
 
 tr_hex_encode :: (raw: [] u8, out: [] u8) -> bool {
-  if out.count < raw.count * 2 { return false; }
-  digits := "0123456789abcdef";
-  for i: 0..<raw.count {
-    b := raw[i];
-    out[i * 2] = digits[cast(int) (b >> 4)];
-    out[i * 2 + 1] = digits[cast(int) (b & 15)];
-  }
-  return true;
+  return hex_encode_checked(cast(string) raw, out, false).error == NC_OK;
 }
 
 tr_source_name :: (kind: int) -> string {

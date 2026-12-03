@@ -90,8 +90,7 @@ up_log_path :: (out: [] u8) -> string {
 
 up_ensure_dirs :: () -> bool {
   eb: [1200] u8; root := ex_env_root(eb[..]);
-  if root.count == 0 || !fs_mkdir_all(root) { return false; }
-  _ = hs_chmod("700", root);
+  if root.count == 0 || !fs_mkdir_private(root) { return false; }
   bb: [1200] u8; bdir := up_bin_dir(bb[..]);
   if !fs_mkdir_all(bdir) { return false; }
   lb: [1200] u8; ldir := fs_dir(up_log_path(lb[..]));
@@ -398,25 +397,12 @@ up_state_save :: (st: [] UpState) -> bool {
 // ---- RFC 8032 Pure Ed25519 signing over coax/lib/crypto/ed25519.coax ----
 
 up_hex_encode :: (bytes: [] u8, out: [] u8) -> bool {
-  if out.count < bytes.count * 2 { return false; }
-  hexd := "0123456789abcdef";
-  for i: 0..<bytes.count {
-    out[2 * i] = hexd[cast(int) (bytes[i] >> 4)];
-    out[2 * i + 1] = hexd[cast(int) (bytes[i] & 15)];
-  }
-  return true;
+  return hex_encode_checked(cast(string) bytes, out, false).error == NC_OK;
 }
 
 up_hex_decode_32 :: (hex: string, out: [] u8) -> bool {
   t := dc_trim(hex);
-  if t.count != 64 || out.count < 32 { return false; }
-  for i: 0..<32 {
-    hi := dc_hexval(t[2 * i]);
-    lo := dc_hexval(t[2 * i + 1]);
-    if hi < 0 || lo < 0 { return false; }
-    out[i] = cast(u8) (hi * 16 + lo);
-  }
-  return true;
+  return t.count == 64 && out.count >= 32 && hex_decode_checked(t, out[0..<32], false).written == 32;
 }
 
 up_ed25519_sign :: (seed: [] u8, msg: [] u8, sig_out: [] u8, pub_out: [] u8) -> bool {
@@ -637,13 +623,18 @@ up_verify_and_stage :: (envelope_inline: string, manifest_url: string, ver_out: 
       if fs_exists(alt) { _ = fs_rename(alt, target_bin); }
     }
   } else {
-    if !fs_rename(payload_path, target_bin) {
+    inst_prog := ifx fs_exists("/usr/bin/install") then "/usr/bin/install" else "install";
+    iav := [5] string.[inst_prog, "-m", "0755", payload_path, target_bin];
+    iob: [256] u8; ieb: [256] u8;
+    ir := proc_run(iav[..], 30000, iob[..], ieb[..]);
+    _ = fs_remove(payload_path);
+    if ir.started != 0 || ir.status != 0 {
       _ = fs_remove(stage_dir);
       _ = hs_set(err_out, "failed to place staged binary");
       return -1;
     }
   }
-  if !fs_exists(target_bin) || !hs_chmod("755", target_bin) {
+  if fs_kind(target_bin) != FS_FILE {
     _ = fs_remove(stage_dir);
     _ = hs_set(err_out, "staged release archive missing executable openagents-host");
     return -1;
@@ -692,12 +683,11 @@ up_ensure_current_slot :: () -> bool {
   if vdir.count == 0 || !fs_mkdir_all(vdir) { return false; }
   dst_b: [1500] u8; dst := fs_join(vdir, "openagents-host", dst_b[..]);
   if !fs_exists(dst) {
-    cp_prog := ifx fs_exists("/bin/cp") then "/bin/cp" else "cp";
-    av := [3] string.[cp_prog, self, dst];
+    inst_prog := ifx fs_exists("/usr/bin/install") then "/usr/bin/install" else "install";
+    av := [5] string.[inst_prog, "-m", "0755", self, dst];
     ob: [256] u8; eb: [256] u8;
     r := proc_run(av[..], 30000, ob[..], eb[..]);
     if r.started != 0 || r.status != 0 { return false; }
-    _ = hs_chmod("755", dst);
   }
   vf_b: [1500] u8; vl_b: [80] u8; vn := hs_cat(vl_b[..], 0, ver); vn = hs_cat(vl_b[..], vn, "\n");
   _ = fs_write(fs_join(vdir, "version", vf_b[..]), cast(string) vl_b[0..<vn]);

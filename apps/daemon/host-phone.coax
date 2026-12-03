@@ -1156,38 +1156,21 @@ ph_restart_full :: (h: [] HsHost, r: [] DkInfo, runs: [] DkInfo, n: int, command
     engine = p.engine; model = p.model;
   }
   eff := pa_effort(engine, model, eff_in);
-  chats: [DK_CHATS] DkChat; nc := dk_chats(chats[..]);
-  ci := dk_chat_by_hex(chats[..], nc, id);
   ses: [1] Session; pool: [524288] u8; s_init(ses[..], pool[..]);
   stamps: [S_PARTS] int; file: [DK_FILE] u8; ab: [DK_ARENA] u8; none: [1] DkSub;
-  saved_n := ifx ci >= 0 then dk_saved_turn_count(chats[ci..<ci + 1], file[..]) else 0;
-  ran_n := dk_run_turns(id, file[..], ab[..]);
-  cur_base := ph_base(id);
-  rebase := ci >= 0 && saved_n > cur_base + ran_n;
-  if rebase {
-    dk_saved_session(chats[ci..<ci + 1], ses[..], file[..], ab[..]);
-  } else {
-    _ = dk_session(r, runs, n, ses[..], stamps[..], file[..], ab[..], -1, none[0..<0]);
-  }
+  _ = dk_session(r, runs, n, ses[..], stamps[..], file[..], ab[..], -1, none[0..<0]);
   lines: [PH_RECALL_TURNS * (2 * PH_RECALL_TEXT + 64) + EX_INPUT_MAX + 49152] u8;
   at := ph_recall(ses[..], lines[..]); if at < 0 { return "malformed"; }
   w := ph_task_full(text, id, cast(string) r[0].cwd[0..<r[0].ncwd], engine, model, eff, mode, attachments, lines[at..<lines.count]);
   if w < 1 { return "malformed"; }
-  new_base := ifx rebase then saved_n else cur_base;
-  if !ph_meta_full(id, ph_generation(id), pick, eff, mode, new_base) { return "storage_unavailable"; }
+  cur_base := ph_base(id);
+  if !ph_meta_full(id, ph_generation(id), pick, eff, mode, cur_base) { return "storage_unavailable"; }
   ip: [1400] u8; inp := dr_file(id, ".in", ip[..]);
-  op: [1400] u8; outp := dr_file(id, ".out", op[..]);
-  if rebase {
-    why := ph_spec_mode(h, id, engine, model, eff, mode, cast(string) r[0].cwd[0..<r[0].ncwd], 0);
-    if why.count > 0 { return why; }
-    if !fs_write(outp, "") || !fs_write(inp, cast(string) lines[0..<at + w]) { return "storage_unavailable"; }
-  } else {
-    skip := fs_size(inp); if skip < 0 { return "storage_unavailable"; }
-    why := ph_spec_mode(h, id, engine, model, eff, mode, cast(string) r[0].cwd[0..<r[0].ncwd], skip);
-    if why.count > 0 { return why; }
-    if !fs_append(inp, cast(string) lines[0..<at + w]) { return "storage_unavailable"; }
-  }
-  why := dr_start(h[0].runs[..], id);
+  skip := fs_size(inp); if skip < 0 { return "storage_unavailable"; }
+  why := ph_spec_mode(h, id, engine, model, eff, mode, cast(string) r[0].cwd[0..<r[0].ncwd], skip);
+  if why.count > 0 { return why; }
+  if !fs_append(inp, cast(string) lines[0..<at + w]) { return "storage_unavailable"; }
+  why = dr_start(h[0].runs[..], id);
   return ifx why.count == 0 then "" else ifx why == "run-limit" then "capacity" else "storage_unavailable";
 }
 ph_restart :: (h: [] HsHost, r: [] DkInfo, runs: [] DkInfo, n: int, command: string, text: string, want_model: string, want_effort: string) -> string {

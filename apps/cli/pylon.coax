@@ -113,10 +113,9 @@ pylon_start :: (a: [] Args, r: [] Rep, profile: string) -> int {
   if root.count == 0 { return fail(r, EXIT_NOT_FOUND, "no OpenAgents checkout with scripts/join-pylon.sh: set OPENAGENTS_SOURCE"); }
   wait := text_int(args_value(a, "--wait", "0"));
   if wait < 0 || wait > 3600 { return fail(r, EXIT_USAGE, "--wait is 0 to 3600 seconds"); }
-  hb: [1024] u8; lb: [1024] u8; sb: [1024] u8; hbuf: [1024] u8;
+  hb: [1024] u8; lb: [1024] u8; sb: [1024] u8;
   ph := pylon_home(hb[..]);
-  for i: 0..<ph.count { hbuf[i] = ph[i]; }
-  if cxcli_mkdir_private(hbuf[0..<ph.count]) != 0 { return fail(r, EXIT_FAIL, "could not make the Pylon's home directory"); }
+  if !fs_mkdir_private(ph) { return fail(r, EXIT_FAIL, "could not make the Pylon's home directory"); }
   logname: [64] u8;
   ln := copy("cli-join-", logname[..]); ln += copy(model, logname[ln..<64]); ln += copy(".log", logname[ln..<64]);
   joinlog := fs_join(ph, cast(string) logname[0..<ln], lb[..]);

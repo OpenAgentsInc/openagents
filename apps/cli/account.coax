@@ -126,12 +126,12 @@ save_origin :: (profile: string, origin: string) -> bool {
   d: [1024] u8; od: [1024] u8; p: [1024] u8; line: [300] u8;
   base := cli_dir(d[..]);
   dir := fs_join(base, "origins", od[..]);
-  if base.count == 0 || dir.count == 0 || cxcli_mkdir_private(d[0..<base.count]) != 0 || cxcli_mkdir_private(od[0..<dir.count]) != 0 { return false; }
+  if base.count == 0 || dir.count == 0 || !fs_mkdir_private(base) || !fs_mkdir_private(dir) { return false; }
   n := copy(origin, line[..]);
   if n < 0 || n == line.count { return false; }
   line[n] = '\n';
   path := origin_file(profile, p[..]);
-  return path.count > 0 && cxcli_write_private(p[0..<path.count], line[0..<n + 1]) == 0;
+  return path.count > 0 && fs_replace_durable(path, cast(string) line[0..<n + 1]);
 }
 
 // ---- WorkOS Option A1 CLI token store (~/.openagents/cli/tokens/<profile>, mode 0600) ----
@@ -152,7 +152,7 @@ wos_save_tokens :: (profile: string, access: string, refresh: string, account: s
   d: [1024] u8; td: [1024] u8; p: [1024] u8; buf: [1024] u8;
   base := cli_dir(d[..]);
   dir := fs_join(base, "tokens", td[..]);
-  if base.count == 0 || dir.count == 0 || cxcli_mkdir_private(d[0..<base.count]) != 0 || cxcli_mkdir_private(td[0..<dir.count]) != 0 { return false; }
+  if base.count == 0 || dir.count == 0 || !fs_mkdir_private(base) || !fs_mkdir_private(dir) { return false; }
   o: [1] Jo; jo_start(o[..], buf[..]);
   jo_obj(o[..]);
   jo_key(o[..], "access_token"); jo_str(o[..], access);
@@ -162,7 +162,7 @@ wos_save_tokens :: (profile: string, access: string, refresh: string, account: s
   jo_end(o[..]);
   if o[0].bad { return false; }
   path := wos_token_file(profile, p[..]);
-  return path.count > 0 && cxcli_write_private(p[0..<path.count], buf[0..<o[0].n]) == 0;
+  return path.count > 0 && fs_replace_durable(path, cast(string) buf[0..<o[0].n]);
 }
 
 wos_load_tokens :: (profile: string, out: [] WosCliTokens) -> bool {

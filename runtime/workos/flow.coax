@@ -7,7 +7,7 @@
 #load "@coax/net/pkce.coax";
 #load "@coax/net/url.coax";
 #load "error.coax";
-#load "gen/svc_user_management.coax";
+#load "user_management.coax";
 #authority;
 
 WOS_FLOW_IDLE :: 0;

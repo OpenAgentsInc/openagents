@@ -1899,23 +1899,18 @@ cue_stall_why :: (x: [] CuEngine, out: [] u8) -> string {
 
 // ---------------------------------------------------------------- T3 parity: OAuth parsing, verification, error classification
 
+#load "@coax/encoding/hex.coax";
+
 AGY_OAUTH_MODE_NONE :: 0;
 AGY_OAUTH_MODE_CODE :: 1;      // /o/oauth2/auth -> redirect_uri=https://antigravity.google/oauth-callback
 AGY_OAUTH_MODE_LOOPBACK :: 2;  // /o/oauth2/v2/auth -> http://127.0.0.1:<port>/... or http://localhost:<port>/...
-
-agy_hex_val :: (c: u8) -> int {
-  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
-  if c >= 'a' && c <= 'f' { return cast(int) (c - 'a' + 10); }
-  if c >= 'A' && c <= 'F' { return cast(int) (c - 'A' + 10); }
-  return -1;
-}
 
 // Percent-decode a query parameter value into out.
 agy_url_decode :: (raw: string, out: [] u8) -> string {
   n := 0; i := 0;
   while i < raw.count && n < out.count {
     if raw[i] == '%' && i + 2 < raw.count {
-      hi := agy_hex_val(raw[i + 1]); lo := agy_hex_val(raw[i + 2]);
+      hi := hex_digit(raw[i + 1]); lo := hex_digit(raw[i + 2]);
       if hi >= 0 && lo >= 0 { out[n] = cast(u8) ((hi << 4) | lo); n += 1; i += 3; continue; }
     } else if raw[i] == '+' {
       out[n] = ' '; n += 1; i += 1; continue;

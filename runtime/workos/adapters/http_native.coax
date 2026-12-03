@@ -4,7 +4,7 @@
 // public_auth requests), Idempotency-Key support, and structured error parsing.
 #load "../error.coax";
 #load "../retry.coax";
-#load "../gen/runtime.coax";
+#load "../client_runtime.coax";
 #load "@coax/net/http.coax";
 
 WOS_HTTP_DEFAULT_TIMEOUT_MS :: 15000;

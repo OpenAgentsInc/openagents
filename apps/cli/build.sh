@@ -75,7 +75,8 @@ fi
 "$coax" c "$here/main.coax" --library > "$work/openagents.c"   # main.coax declares its #run_steps
 "$coax" c "$here/dictate-host.coax" --library > "$work/dictate-host.c"
 "$coax" c "$repo/runtime/dictation/dictation.coax" --library --header "$work/dictation.h" > "$work/dictation.c"
-COAX="$coax" COAX_CC="${cc[0]}" "$repo/vendor/psionic/psionic/platform/parakeet-build.sh" "$repo/vendor/psionic/psionic/build/parakeet" "$repo" > /dev/null
+[[ -d "$repo/vendor/psionic/coax/lib" ]] || git -C "$repo/vendor/psionic" submodule update --init --reference "$repo/vendor/coax" >&2
+COAX="$coax" COAX_CC="${cc[0]}" "$repo/vendor/coax/coax/web/tool.sh" "$repo/vendor/psionic/psionic/platform/parakeet-build.coax" "$repo/vendor/psionic/psionic/build/parakeet" "$repo/vendor/psionic" > /dev/null
 mkdir -p "$here/build"
 # shellcheck disable=SC2086
 "${cc[@]}" -std=c11 -O2 $CXTLS_CFLAGS -I"$work" -I"$p" -o "$work/openagents" "$work/openagents.c" "${cli_units[@]}" "$work/entropy.c" "${libs[@]}" $CXTLS_LIBS -lm

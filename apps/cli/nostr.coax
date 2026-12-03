@@ -19,8 +19,6 @@ nostr_usage :: () {
 
 Key :: struct { ok: bool; secret: [32] u8; from: string; }
 
-wipe :: (b: [] u8) { for i: 0..<b.count { b[i] = 0; } }
-
 // A secret as typed: nsec1... or 64 hex. False for anything else.
 secret_of :: (typed: string, key: [] u8) -> bool {
   if typed.count == 64 { return cli_unhex(typed, key); }
@@ -82,11 +80,8 @@ store_key :: (profile: string, secret: [] u8) -> string {
   }
   d: [1024] u8; kd: [1024] u8; p: [1024] u8;
   dir := fs_join(cli_dir(d[..]), "keys", kd[..]);
-  dn := dir.count; path := key_file(profile, p[..]);
-  db: [1024] u8; pb: [1024] u8;
-  for i: 0..<dn { db[i] = dir[i]; }
-  for i: 0..<path.count { pb[i] = path[i]; }
-  ok := cxcli_mkdir_private(db[0..<dn]) == 0 && cxcli_write_private(pb[0..<path.count], text[..]) == 0;
+  path := key_file(profile, p[..]);
+  ok := dir.count > 0 && path.count > 0 && fs_mkdir_private(dir) && fs_replace_durable(path, cast(string) text[..]);
   wipe(text[..]);
   return ifx ok then "file" else "";
 }
@@ -187,18 +182,6 @@ nostr_forget :: (a: [] Args, r: [] Rep, profile: string) -> int {
 // Signs one event with the profile's key into out; its length, or -1.
 sign_event :: (secret: [] u8, kind: int, tags: string, content: string, out: [] u8) -> int {
   return sign_event_at(secret, cxcli_now_s(), kind, tags, content, out);
-}
-// The same, created at a given time (seconds).
-sign_event_at :: (secret: [] u8, at: int, kind: int, tags: string, content: string, out: [] u8) -> int {
-  aux: [32] u8;
-  if cxrand_draw(aux[..], 32) != 0 { return -1; }
-  work: [1] NostrSignWork; scratch: [70000] u8;
-  r := EVENT_MORE; steps := 0;
-  while r == EVENT_MORE && steps < 4096 {
-    r = nostr_event_sign_step(secret, aux[..], at, kind, tags, content, work[..], scratch[..], out, false);
-    steps += 1;
-  }
-  return ifx r > 0 then r else -1;
 }
 
 nostr_sign :: (a: [] Args, r: [] Rep, profile: string) -> int {

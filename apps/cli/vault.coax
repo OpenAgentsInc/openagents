@@ -363,9 +363,7 @@ vt_get_from :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string) 
   if fs_exists(out) && !args_has(a, "--force") { return fail(r, EXIT_CONFLICT, "vault get: the output exists (--force replaces it)"); }
   pl: [1] Ln; ln_s(pl[..], out); ln_s(pl[..], ".partial");
   partial := ln_text(pl[..]);
-  pb: [2500] u8; pn := copy(partial, pb[..]);
-  empty: [1] u8;
-  if pn < 0 || cxcli_write_private(pb[0..<pn], empty[0..<0]) != 0 { return fail(r, EXIT_FAIL, "vault get: can't write the output"); }
+  if partial.count == 0 || !fs_replace_durable(partial, "") { return fail(r, EXIT_FAIL, "vault get: can't write the output"); }
   // Skip the two header lines, then each chunk line.
   off := 0;
   for skip: 0..<2 { while off < got && h[0].top[off] != 10 { off += 1; } off += 1; }

@@ -21,25 +21,8 @@
 #load "@coax/crypto/bip32.coax";
 #load "@coax/nostr/nipmv.coax";
 #load "@coax/json/json.coax";
-#load "../../../apps/cli/relay.coax";
+#load "../../../runtime/agent/relay-client.coax";
 #run_steps 250000000;
-
-cxproc_wall_us :: () -> int #foreign #effects(all);
-
-// What apps/cli/relay.coax takes from the CLI around it.
-wipe :: (b: [] u8) { for i: 0..<b.count { b[i] = 0; } }
-cxcli_now_s :: () -> int { return cxproc_wall_us() / 1000000; }
-sign_event_at :: (secret: [] u8, at: int, kind: int, tags: string, content: string, out: [] u8) -> int {
-  aux: [32] u8;
-  if cxrand_draw(aux[..], 32) != 0 { return -1; }
-  work: [1] NostrSignWork; scratch: [8192] u8;
-  r := EVENT_MORE; steps := 0;
-  while r == EVENT_MORE && steps < 4096 {
-    r = nostr_event_sign_step(secret, aux[..], at, kind, tags, content, work[..], scratch[..], out, false);
-    steps += 1;
-  }
-  return ifx r > 0 then r else -1;
-}
 
 VP_LABEL :: "openagents verse-presence test key ";
 VP_MAX :: 1000;

@@ -255,12 +255,11 @@ project_review_keygen :: (a: [] Args, r: [] Rep) -> int {
     }
   }
   if !made { wipe(key[..]); return fail(r, EXIT_FAIL, "could not make a key"); }
-  line: [65] u8; digits := "0123456789abcdef";
-  for i: 0..<32 { line[2 * i] = digits[cast(int) (key[i] >> 4)]; line[2 * i + 1] = digits[cast(int) (key[i] & 15)]; }
+  line: [65] u8;
+  ok := cli_hex(key[..], line[0..<64]);
   line[64] = 10;
   wipe(key[..]);
-  pb: [4096] u8; k := copy(file, pb[..]);
-  ok := k > 0 && cxcli_write_private(pb[0..<k], line[..]) == 0;
+  ok = ok && file.count > 0 && fs_replace_durable(file, cast(string) line[..]);
   wipe(line[..]);
   if !ok { return fail(r, EXIT_FAIL, "can't write the key file"); }
   if r[0].json { rep_str(r, "pubkey", cast(string) pk[..]); return rep_done(r, EXIT_OK); }

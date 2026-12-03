@@ -37,10 +37,11 @@
 #load "@coax/sys/args.coax";
 #load "@coax/sys/fs.coax";
 #load "@coax/sys/proc.coax";
+#load "@coax/encoding/hex.coax";
 #load "@coax/nostr/host/browser.coax";
 #load "@coax/nostr/host/tailnet.coax";
 #load "host_grants.coax";
-#load "../cli/relay.coax";
+#load "../../runtime/agent/relay-client.coax";
 #load "@coax/nostr/nip19-core.coax";
 #load "../../runtime/agent/session/log.coax";   // the session log's reader
 #load "../../runtime/agent/cli/json-output.coax";   // what --json prints (cj_*)
@@ -80,23 +81,6 @@ HS_SESSION_MAX :: 4194304;
 HS_ROTATE_S :: 90;             // a subscription's connection is replaced before the relay's 120 s
 HS_STEPS_BYTES :: 40000;       // step text in one thread_steps reply
 
-// ---------------------------------------------------------------- the relay client's needs
-
-// relay.coax (apps/cli) is the CLI's client; these are what it takes from the CLI.
-cxcli_now_s :: () -> int { return cxproc_wall_us() / 1000000; }
-wipe :: (b: [] u8) { for i: 0..<b.count { b[i] = 0; } }
-sign_event_at :: (secret: [] u8, at: int, kind: int, tags: string, content: string, out: [] u8) -> int {
-  aux: [32] u8;
-  if cxrand_draw(aux[..], 32) != 0 { return -1; }
-  work: [1] NostrSignWork; scratch: [70000] u8;
-  r := EVENT_MORE; steps := 0;
-  while r == EVENT_MORE && steps < 4096 {
-    r = nostr_event_sign_step(secret, aux[..], at, kind, tags, content, work[..], scratch[..], out, false);
-    steps += 1;
-  }
-  return ifx r > 0 then r else -1;
-}
-
 // ---------------------------------------------------------------- output and text
 
 hs_out :: (s: string) {
@@ -121,9 +105,8 @@ hs_prefix :: (s: string, p: string) -> bool { return p.count <= s.count && cast(
 hs_random_hex :: (n: int, out: [] u8) -> string {
   b: [32] u8;
   if n > 32 || out.count < 2 * n || cxrand_draw(b[..], n) != 0 { return ""; }
-  hex := "0123456789abcdef";
-  for i: 0..<n { out[2 * i] = hex[b[i] >> 4]; out[2 * i + 1] = hex[b[i] & 15]; }
-  return cast(string) out[0..<2 * n];
+  r := hex_encode_checked(cast(string) b[0..<n], out, false);
+  return ifx r.error == NC_OK then cast(string) out[0..<r.written] else "";
 }
 // s cut to at most max bytes, at a UTF-8 boundary.
 hs_cut :: (s: string, max: int) -> string {
@@ -158,29 +141,19 @@ hs_path :: (name: string, out: [] u8) -> string {
   if name.count > 0 { n = hs_cat(out, n, "/"); n = hs_cat(out, n, name); }
   return cast(string) out[0..<n];
 }
-// chmod where the system keeps it: /bin/chmod, else the first on PATH (NixOS has no /bin/chmod).
-hs_chmod_program :: () -> string { return ifx fs_exists("/bin/chmod") then "/bin/chmod" else "chmod"; }
-hs_chmod :: (mode: string, path: string) -> bool {
-  av := [3] string.[hs_chmod_program(), mode, path]; o: [256] u8; e: [256] u8;
-  r := proc_run(av[..], 10000, o[..], e[..]);
-  return r.started == 0 && r.status == 0;
-}
-// The host folder, made private when it is new.
+// The host folder, made private (0700) via native C fs_mkdir_private.
 hs_dir :: () -> bool {
   hb: [1024] u8; home := hs_home(hb[..]);
   if home.count == 0 { return false; }
   pb: [1200] u8; n := hs_cat(pb[..], 0, home);
   parts := [3] string.["/.openagents", "/coder", "/host"];
-  for p: parts { n = hs_cat(pb[..], n, p); d := cast(string) pb[0..<n]; if !fs_exists(d) { ok := fs_mkdir(d); } }
-  dir := cast(string) pb[0..<n];
-  return fs_exists(dir) && hs_chmod("700", dir);
+  for p: parts { n = hs_cat(pb[..], n, p); if !fs_mkdir_private(cast(string) pb[0..<n]) { return false; } }
+  return fs_kind(cast(string) pb[0..<n]) == FS_DIR;
 }
-// Writes a private file: empty while its mode is set, then the data, then renamed into place.
+// Writes a private file (0600) atomically via native C fs_replace_durable.
 hs_write_private :: (name: string, data: string) -> bool {
   pb: [1200] u8; path := hs_path(name, pb[..]);
-  tb: [1200] u8; tn := hs_cat(tb[..], 0, path); tn = hs_cat(tb[..], tn, ".new");
-  tmp := cast(string) tb[0..<tn];
-  return path.count > 0 && fs_write(tmp, "") && hs_chmod("600", tmp) && fs_write(tmp, data) && fs_rename(tmp, path);
+  return path.count > 0 && fs_replace_durable(path, data);
 }
 
 // ---------------------------------------------------------------- the host key
@@ -913,7 +886,7 @@ hs_cmd_call :: (args: [] Args, op_name: string) -> int {
     if n != 64 || !hb_unhex(cast(string) kb[0..<64], sk[..]) { tool_errln("coder host call: the browser key file is not 64 hex"); return 2; }
   } else {
     if cxrand_draw(sk[..], 32) != 0 || !hb_hex(sk[..], kb[..]) { return 1; }
-    kb[64] = 10; ok := fs_write(kf, "") && hs_chmod("600", kf) && fs_write(kf, cast(string) kb[0..<65]);
+    kb[64] = 10; ok := fs_replace_durable(kf, cast(string) kb[0..<65]);
     if !ok { tool_errln("coder host call: could not write the browser key file"); return 1; }
   }
   wipe(kb[..]);
