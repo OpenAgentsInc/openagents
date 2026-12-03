@@ -15,18 +15,18 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.335",
-    "@effect/platform-node": "^4.2.0",
+    "@effect/platform-node": "catalog:effect",
     "@openagentsinc/shared": "workspace:*",
     "@opencode/client": "2.4.3",
     "@opencode/codemode": "2.4.3",
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",
     "@opencode/sdk": "2.4.3",
-    "effect": "^4.2.0",
-    "typescript": "^5.9.0"
+    "effect": "catalog:effect",
+    "typescript": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "vitest": "^4.1.0"
+    "@types/node": "catalog:",
+    "vitest": "catalog:"
   }
 }

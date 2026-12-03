@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "styles",
+    "DESIGN.md",
     "LICENSE",
     "README.md"
   ],
@@ -28,10 +29,12 @@
     "./desktop-kit": "./src/desktop-kit/index.ts",
     "./terminal": "./src/terminal/index.ts",
     "./showcase": "./src/showcase/index.ts",
+    "./DESIGN.md": "./DESIGN.md",
     "./styles/layers.css": "./styles/layers.css",
     "./styles/tokens.css": "./styles/variables-semantic.css",
     "./styles/tokens-standalone.css": "./styles/tokens-standalone.css",
     "./styles/color-themes.css": "./styles/color-themes.css",
+    "./styles/theme-bridge.css": "./styles/theme-bridge.css",
     "./styles/index.css": "./styles/index.css",
     "./styles/app.css": "./styles/app.css",
     "./styles/bare.css": "./styles/bare.css",
@@ -48,7 +51,7 @@
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
     "@openagentsinc/shared": "workspace:*",
-    "effect": "^4.2.0",
+    "effect": "catalog:effect",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
     "prosemirror-gapcursor": "^1.4.1",
@@ -61,9 +64,9 @@
     "prosemirror-view": "^1.44.0"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "typescript": "^5.9.0",
-    "vite": "^8.3.0",
-    "vitest": "^4.1.0"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

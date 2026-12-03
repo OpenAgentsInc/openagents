@@ -16,6 +16,17 @@
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/voice check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/voice test",
+    "doctest": "vitest run --config vitest.docs.ts",
+    "effect:diagnostics": "effect-language-service diagnostics",
     "verify": "pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
+  },
+  "devDependencies": {
+    "@effect/doctest": "catalog:effect",
+    "@effect/language-service": "catalog:effect",
+    "@types/node": "catalog:",
+    "effect": "catalog:effect",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

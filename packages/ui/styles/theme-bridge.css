@@ -1,0 +1,514 @@
+/* ============================================================================
+   OpenAgents Visual Parity Theme Bridge (@openagentsinc/ui/styles/theme-bridge.css)
+   ----------------------------------------------------------------------------
+   Bridges OpenAgents `@layer oa.tokens` / `color-themes.css` semantic variables
+   into Tailwind v4 `@theme inline` utilities (`bg-background`, `text-foreground`,
+   `border-border`, `bg-card`, `text-brand`, etc.) with clean standalone
+   fallbacks for both Institute Noir (default dark) and OpenAgents Light.
+
+   Also provides shared unlayered `.prose-oa` typography tokens, `.blog-article`
+   editorial rules, `.table-scroll`, `.heading-permalink`, and `docs-tabs`
+   styles. See packages/ui/DESIGN.md.
+   ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+   1. Tailwind v4 semantic utility bridge (`@theme inline`)
+   ---------------------------------------------------------------------------- */
+@theme inline {
+  --color-background: var(--oa-bg);
+  --color-foreground: var(--oa-fg);
+  --color-prose-foreground: var(--oa-prose-fg);
+  --color-navigation-foreground: var(--oa-nav-fg);
+  --color-navigation-heading: var(--oa-nav-heading);
+
+  --color-card: var(--oa-card);
+  --color-card-foreground: var(--oa-card-fg);
+  --color-popover: var(--oa-popover);
+  --color-popover-foreground: var(--oa-popover-fg);
+
+  --color-muted: var(--oa-muted);
+  --color-muted-foreground: var(--oa-muted-fg);
+  --color-subtle-foreground: var(--oa-subtle-fg);
+
+  --color-accent: var(--oa-accent);
+  --color-accent-foreground: var(--oa-accent-fg);
+
+  --color-secondary: var(--oa-secondary);
+  --color-secondary-foreground: var(--oa-secondary-fg);
+
+  --color-primary: var(--oa-primary);
+  --color-primary-foreground: var(--oa-primary-fg);
+
+  --color-destructive: var(--oa-destructive);
+  --color-destructive-foreground: var(--oa-destructive-fg);
+
+  --color-border: var(--oa-border);
+  --color-border-strong: var(--oa-border-strong);
+  --color-input: var(--oa-input);
+  --color-ring: var(--oa-ring);
+  --color-brand: var(--oa-brand);
+
+  --color-featured: var(--oa-featured);
+  --color-featured-hover: var(--oa-featured-hover);
+}
+
+/* ----------------------------------------------------------------------------
+   2. Underlying semantic variables
+      - `:root` defaults to OpenAgents Light when no dark selector is active.
+      - Dark / Institute Noir selectors activate OpenAgents Institute Noir.
+      - Explicit light selectors override dark ancestors cleanly.
+      - When `styles/color-themes.css` is loaded, every bridged variable tracks
+        the active workspace color theme automatically.
+   ---------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  --oa-bg: var(--color-surface, #ffffff);
+  --oa-fg: var(--color-text, #1c1c1c);
+  --oa-prose-fg: #3b3b3b;
+  --oa-nav-fg: var(--color-text-secondary, #1c1c1cbd);
+  --oa-nav-heading: var(--color-text, #1c1c1c);
+
+  --oa-card: var(--color-surface-secondary, #fcfcfc);
+  --oa-card-fg: var(--color-text, #1c1c1c);
+  --oa-popover: var(--color-surface-elevated, #ffffff);
+  --oa-popover-fg: var(--color-text, #1c1c1c);
+
+  --oa-muted: var(--color-surface-tertiary, #f2f2f2);
+  --oa-muted-fg: var(--color-text-secondary, #1c1c1cbd);
+  --oa-subtle-fg: var(--color-text-tertiary, #1c1c1c99);
+
+  --oa-accent: var(--color-background-primary-soft-hover, #e8e8e8);
+  --oa-accent-fg: var(--color-text, #1c1c1c);
+
+  --oa-secondary: var(--color-surface-secondary, #fcfcfc);
+  --oa-secondary-fg: var(--color-text, #1c1c1c);
+
+  --oa-primary: var(--color-background-primary-solid, #1c1c1c);
+  --oa-primary-fg: var(--color-text-primary-solid, #ffffff);
+
+  --oa-destructive: var(--color-text-danger, #ad1f2a);
+  --oa-destructive-fg: #ffffff;
+
+  --oa-border: var(--color-border, #1c1c1c1f);
+  --oa-border-strong: var(--color-border-strong, #1c1c1c33);
+  --oa-input: var(--input-outline-border-color, var(--color-border-strong, #1c1c1c33));
+  --oa-ring: #10b981;
+  --oa-brand: #10b981;
+
+  --oa-featured: #f7f7f8;
+  --oa-featured-hover: #f2f2f2;
+
+  /* Compatibility aliases matching `--background` / `--foreground` convention */
+  --background: var(--oa-bg);
+  --foreground: var(--oa-fg);
+  --prose-foreground: var(--oa-prose-fg);
+  --navigation-foreground: var(--oa-nav-fg);
+  --navigation-heading: var(--oa-nav-heading);
+  --card: var(--oa-card);
+  --card-foreground: var(--oa-card-fg);
+  --popover: var(--oa-popover);
+  --popover-foreground: var(--oa-popover-fg);
+  --muted: var(--oa-muted);
+  --muted-foreground: var(--oa-muted-fg);
+  --subtle-foreground: var(--oa-subtle-fg);
+  --accent: var(--oa-accent);
+  --accent-foreground: var(--oa-accent-fg);
+  --secondary: var(--oa-secondary);
+  --secondary-foreground: var(--oa-secondary-fg);
+  --primary: var(--oa-primary);
+  --primary-foreground: var(--oa-primary-fg);
+  --destructive: var(--oa-destructive);
+  --destructive-foreground: var(--oa-destructive-fg);
+  --border: var(--oa-border);
+  --border-strong: var(--oa-border-strong);
+  --input: var(--oa-input);
+  --ring: var(--oa-ring);
+  --brand: var(--oa-brand);
+  --featured: var(--oa-featured);
+  --featured-hover: var(--oa-featured-hover);
+}
+
+:root[data-theme="dark"],
+:root[data-color-theme="institute-noir"],
+:root[data-color-theme^="dark"],
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --oa-bg: var(--color-surface, #09090a);
+  --oa-fg: var(--color-text, #f3f2ee);
+  --oa-prose-fg: #d4d3ce;
+  --oa-nav-fg: var(--color-text-secondary, rgb(255 255 255 / 56%));
+  --oa-nav-heading: var(--color-text, #f3f2ee);
+
+  --oa-card: var(--color-surface-tertiary, #111113);
+  --oa-card-fg: var(--color-text, #f3f2ee);
+  --oa-popover: var(--color-surface-tertiary, #111113);
+  --oa-popover-fg: var(--color-text, #f3f2ee);
+
+  --oa-muted: var(--color-background-primary-soft, #141414);
+  --oa-muted-fg: var(--color-text-secondary, rgb(255 255 255 / 56%));
+  --oa-subtle-fg: var(--color-text-tertiary, rgb(255 255 255 / 38%));
+
+  --oa-accent: var(--color-background-primary-soft-hover, #1c1c1c);
+  --oa-accent-fg: var(--color-text, #f3f2ee);
+
+  --oa-secondary: var(--color-surface-secondary, #0b0b0c);
+  --oa-secondary-fg: var(--color-text, #f3f2ee);
+
+  --oa-primary: var(--color-background-primary-solid, #f1efe8);
+  --oa-primary-fg: var(--color-text-primary-solid, #09090a);
+
+  --oa-destructive: var(--color-text-danger, #ef4444);
+  --oa-destructive-fg: #ffffff;
+
+  --oa-border: var(--color-border, #222222);
+  --oa-border-strong: var(--color-border-strong, #333333);
+  --oa-input: var(--input-outline-border-color-hover, var(--color-border-strong, #333333));
+  --oa-ring: #34d399;
+  --oa-brand: #34d399;
+
+  --oa-featured: #141315;
+  --oa-featured-hover: #111113;
+}
+
+:root[data-theme="light"],
+:root[data-color-theme="light"],
+:root[data-color-theme^="light"],
+[data-theme="light"] {
+  color-scheme: light;
+
+  --oa-bg: var(--color-surface, #ffffff);
+  --oa-fg: var(--color-text, #1c1c1c);
+  --oa-prose-fg: #3b3b3b;
+  --oa-nav-fg: var(--color-text-secondary, #1c1c1cbd);
+  --oa-nav-heading: var(--color-text, #1c1c1c);
+
+  --oa-card: var(--color-surface-secondary, #fcfcfc);
+  --oa-card-fg: var(--color-text, #1c1c1c);
+  --oa-popover: var(--color-surface-elevated, #ffffff);
+  --oa-popover-fg: var(--color-text, #1c1c1c);
+
+  --oa-muted: var(--color-surface-tertiary, #f2f2f2);
+  --oa-muted-fg: var(--color-text-secondary, #1c1c1cbd);
+  --oa-subtle-fg: var(--color-text-tertiary, #1c1c1c99);
+
+  --oa-accent: var(--color-background-primary-soft-hover, #e8e8e8);
+  --oa-accent-fg: var(--color-text, #1c1c1c);
+
+  --oa-secondary: var(--color-surface-secondary, #fcfcfc);
+  --oa-secondary-fg: var(--color-text, #1c1c1c);
+
+  --oa-primary: var(--color-background-primary-solid, #1c1c1c);
+  --oa-primary-fg: var(--color-text-primary-solid, #ffffff);
+
+  --oa-destructive: var(--color-text-danger, #ad1f2a);
+  --oa-destructive-fg: #ffffff;
+
+  --oa-border: var(--color-border, #1c1c1c1f);
+  --oa-border-strong: var(--color-border-strong, #1c1c1c33);
+  --oa-input: var(--input-outline-border-color, var(--color-border-strong, #1c1c1c33));
+  --oa-ring: #10b981;
+  --oa-brand: #10b981;
+
+  --oa-featured: #f7f7f8;
+  --oa-featured-hover: #f2f2f2;
+}
+
+/* ----------------------------------------------------------------------------
+   3. Unlayered `.prose-oa` typography tokens
+      Unlayered so `--tw-prose-*` variables beat `@tailwindcss/typography`
+      defaults cleanly in both light and dark modes (no `dark:prose-invert`).
+   ---------------------------------------------------------------------------- */
+.prose-oa {
+  --tw-prose-body: var(--oa-prose-fg);
+  --tw-prose-headings: var(--oa-fg);
+  --tw-prose-lead: var(--oa-muted-fg);
+  --tw-prose-links: var(--oa-fg);
+  --tw-prose-bold: var(--oa-fg);
+  --tw-prose-counters: var(--oa-muted-fg);
+  --tw-prose-bullets: var(--oa-subtle-fg);
+  --tw-prose-hr: var(--oa-border);
+  --tw-prose-quotes: var(--oa-fg);
+  --tw-prose-quote-borders: var(--oa-border);
+  --tw-prose-captions: var(--oa-muted-fg);
+  --tw-prose-kbd: var(--oa-fg);
+  --tw-prose-code: var(--oa-fg);
+  --tw-prose-pre-code: var(--oa-fg);
+  --tw-prose-pre-bg: var(--oa-card);
+  --tw-prose-th-borders: var(--oa-border);
+  --tw-prose-td-borders: var(--oa-border);
+}
+
+.prose-oa :where(a):not(:where([class~="not-prose"] *)) {
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: break-word;
+}
+
+.prose-oa :where(a):not(:where([class~="not-prose"] *)):hover {
+  text-decoration: none;
+}
+
+.prose-oa :where(code):not(:where([class~="not-prose"] *, pre *)) {
+  background: var(--oa-muted);
+  border-radius: var(--radius-sm, 6px);
+  padding: 0.125rem 0.375rem;
+  font-size: 0.85em;
+  font-weight: 400;
+  overflow-wrap: break-word;
+}
+
+.prose-oa :where(code):not(:where([class~="not-prose"] *, pre *))::before,
+.prose-oa :where(code):not(:where([class~="not-prose"] *, pre *))::after {
+  content: none;
+}
+
+/* ----------------------------------------------------------------------------
+   4. Shared prose structure, `.blog-article`, `.table-scroll`,
+      `.heading-permalink`, and `docs-tabs`
+   ---------------------------------------------------------------------------- */
+@layer utilities {
+  /* docs-tabs: context-aware tab group for documentation snippets */
+  docs-tabs {
+    display: block;
+    margin-block: 1.5rem;
+  }
+
+  .docs-tabs-list {
+    display: flex;
+    box-shadow: inset 0 -1px 0 var(--oa-border);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .docs-tabs-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .docs-tab-panel {
+    display: none;
+  }
+
+  .docs-tab-panel:first-of-type {
+    display: block;
+  }
+
+  docs-tabs[data-initialized] .docs-tab-panel {
+    display: none;
+  }
+
+  docs-tabs[data-initialized] .docs-tab-panel[data-active] {
+    display: block;
+  }
+
+  .docs-tabs-panels {
+    padding-top: 1rem;
+  }
+
+  .docs-tabs-list [role="tab"] {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--oa-muted-fg);
+    cursor: pointer;
+    transition:
+      color 150ms,
+      border-color 150ms;
+    white-space: nowrap;
+  }
+
+  .docs-tabs-list [role="tab"]:hover {
+    color: var(--oa-fg);
+  }
+
+  .docs-tabs-list [role="tab"][aria-selected="true"] {
+    color: var(--oa-fg);
+    font-weight: 600;
+    border-bottom-color: var(--oa-fg);
+  }
+
+  /* Shared prose heading hierarchy */
+  .prose-oa :where(h1):not(:where([class~="not-prose"] *)) {
+    font-size: var(--text-3xl, 2.441rem);
+    line-height: var(--text-3xl--line-height, 1.25);
+  }
+
+  @media (min-width: 768px) {
+    .prose-oa :where(h1):not(:where([class~="not-prose"] *)) {
+      font-size: var(--text-4xl, 3.052rem);
+      line-height: var(--text-4xl--line-height, 1.25);
+    }
+  }
+
+  .prose-oa :where(h2):not(:where([class~="not-prose"] *)) {
+    font-size: var(--text-2xl, 1.953rem);
+    line-height: var(--text-2xl--line-height, 1.375);
+  }
+
+  .prose-oa :where(h3):not(:where([class~="not-prose"] *)) {
+    font-size: var(--text-xl, 1.563rem);
+    line-height: var(--text-xl--line-height, 1.375);
+  }
+
+  .prose-oa :where(h4):not(:where([class~="not-prose"] *)) {
+    font-size: var(--text-lg, 1.25rem);
+    line-height: var(--text-lg--line-height, 1.375);
+  }
+
+  .prose-oa :where(h1, h2, h3, h4, h5, h6) code {
+    font-size: 0.85em;
+  }
+
+  .prose-oa :where(h1, h2, h3, h4, h5, h6):not(:where([class~="not-prose"] *)) {
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    overflow-wrap: break-word;
+  }
+
+  .prose-oa :where(h1, h2, h3, h4, h5, h6)[id]:not(:where([class~="not-prose"] *)) {
+    position: relative;
+  }
+
+  /* Heading permalink anchors */
+  .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)) {
+    display: inline-flex;
+    width: 0.75em;
+    height: 0.75em;
+    margin-inline-start: 0.35em;
+    color: var(--oa-subtle-fg);
+    vertical-align: 0.05em;
+    text-decoration: none;
+    opacity: 1;
+    transition:
+      color 150ms,
+      opacity 150ms;
+  }
+
+  .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)):hover,
+  .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)):focus-visible {
+    color: var(--oa-fg);
+  }
+
+  .prose-oa :where(.heading-permalink > svg):not(:where([class~="not-prose"] *)) {
+    width: 100%;
+    height: 100%;
+  }
+
+  @media (hover: hover) {
+    .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)) {
+      opacity: 0;
+    }
+
+    .prose-oa :where(h1, h2, h3, h4, h5, h6):not(:where([class~="not-prose"] *)):hover > .heading-permalink,
+    .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)):focus-visible {
+      opacity: 1;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .prose-oa :where(.heading-permalink):not(:where([class~="not-prose"] *)) {
+      position: absolute;
+      top: 0.2em;
+      inset-inline-end: calc(100% + 0.35em);
+    }
+  }
+
+  /* Responsive horizontal table wrapper */
+  .prose-oa :where(.table-scroll):not(:where([class~="not-prose"] *)) {
+    margin-block: 1.75em;
+    overflow-x: auto;
+  }
+
+  .prose-oa :where(h2, h3, h4, hr) + :where(.table-scroll):not(:where([class~="not-prose"] *)) {
+    margin-top: 0;
+  }
+
+  .prose-oa :where(.table-scroll > table):not(:where([class~="not-prose"] *)) {
+    margin-block: 0;
+  }
+
+  /* Editorial blog reading treatment (`class="prose prose-oa blog-article"`) */
+  .blog-article :where(p):not(:where([class~="not-prose"] *)),
+  .blog-article :where(li):not(:where([class~="not-prose"] *)) {
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+
+  .blog-article :where(p):not(:where([class~="not-prose"] *)) {
+    margin-block: 1.25rem;
+  }
+
+  .blog-article :where(h2):not(:where([class~="not-prose"] *)) {
+    margin-block: 3.5rem 0.75rem;
+    font-size: 1.5rem;
+    line-height: 1.33;
+    letter-spacing: -0.012em;
+  }
+
+  .blog-article :where(h3):not(:where([class~="not-prose"] *)) {
+    margin-block: 2rem 1rem;
+    font-size: 1.25rem;
+    line-height: 1.4;
+    letter-spacing: normal;
+  }
+
+  .blog-article :where(h4):not(:where([class~="not-prose"] *)) {
+    margin-block: 1.75rem 0.625rem;
+    font-size: 1.0625rem;
+    line-height: 1.4;
+    letter-spacing: normal;
+  }
+
+  .blog-article :where(blockquote):not(:where([class~="not-prose"] *)) {
+    margin-block: 2.5rem;
+    border: none;
+    padding: 0;
+    font-style: normal;
+    font-weight: 600;
+    font-size: 1.5rem;
+    line-height: 1.33;
+    letter-spacing: -0.012em;
+  }
+
+  .blog-article :where(figure):not(:where([class~="not-prose"] *)) {
+    margin-block: 3rem;
+  }
+
+  .blog-article :where(.table-scroll):not(:where([class~="not-prose"] *)) {
+    margin-block: 2rem;
+  }
+
+  .blog-article :where(hr):not(:where([class~="not-prose"] *)) {
+    margin-block: 3rem;
+  }
+
+  .blog-article ul,
+  .blog-article ol {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .blog-article :where(li):not(:where([class~="not-prose"] *)) > :where(p):not(:where([class~="not-prose"] *)) {
+    margin-block: 0;
+  }
+
+  .blog-article ul {
+    list-style: none;
+  }
+
+  .blog-article ul > li::before {
+    content: "•";
+    float: left;
+    width: 1.25em;
+    margin-left: -1.25em;
+    color: var(--oa-muted-fg);
+  }
+}

@@ -4,6 +4,23 @@ packages:
   - 'packages/*'
   - 'apps/web/examples/mcp/*'
 
+catalog:
+  "@tailwindcss/vite": ^4.1.0
+  "@types/node": ^24.0.0
+  tailwindcss: ^4.1.0
+  typescript: ^5.9.0
+  vite: ^8.3.0
+  vitest: ^4.1.0
+
+catalogs:
+  effect:
+    effect: ^4.2.0
+    "@effect/doctest": 4.2.0
+    "@effect/language-service": ^0.87.5
+    "@effect/platform-node": ^4.2.0
+    "@effect/ui-devtools": ^4.2.0
+    "@effect/vitest": ^4.2.0
+
 allowBuilds:
   electron: true
   esbuild: true
@@ -32,6 +49,7 @@ minimumReleaseAgeExclude:
   - '@opencode/server@2.4.3'
   - '@opencode/simulation@2.4.3'
   - '@opencode/util@2.4.3'
+  - '@effect/doctest@4.2.0'
   - '@effect/platform-node-shared@4.2.0'
   - '@effect/platform-node@4.2.0'
   - '@effect/sql-sqlite-bun@4.2.0'

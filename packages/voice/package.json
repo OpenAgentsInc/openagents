@@ -81,10 +81,10 @@
     "pack:check": "pnpm run build && npm pack --dry-run"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "effect": "^4.2.0",
-    "typescript": "^5.9.0",
-    "vite": "^8.3.0",
-    "vitest": "^4.1.0"
+    "@types/node": "catalog:",
+    "effect": "catalog:effect",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }
