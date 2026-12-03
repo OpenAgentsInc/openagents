@@ -54,11 +54,11 @@ CP_TARGET :: [CP_CONSUMERS] int.[0, 0, 0, 1, 1, 0, 3, 2, 0];
 CP_BUILD :: [CP_CONSUMERS] string.[
   "apps/cli/build.sh",
   "psionic/platform/pylon-build.sh",
-  "coax/web/api/nip98.sh",
-  "coax/web/project/build-home.sh",
+  "services/api/nip98.sh",
+  "services/project/build-home.sh",
   "metaverse/web/build.sh",
-  "coax/web/agent/Dockerfile",
-  "coax/web/unlock/package.json",
+  "services/agent/Dockerfile",
+  "services/unlock/package.json",
   "apps/ios/build.sh",
   "apps/daemon/host.coax"];
 CP_COMPILER :: [CP_CONSUMERS] string.[
@@ -87,11 +87,11 @@ CP_STATE :: [CP_CONSUMERS * CP_AXES] u8.[
 CP_SOURCE :: [CP_CONSUMERS * CP_AXES] string.[
   "apps/cli/nostr.coax", "apps/cli/relay.coax", "apps/cli/nostr.coax", "coax/lib/net/relay_conn.coax",
   "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax",
-  "", "coax/web/api/nostr.c", "", "coax/web/api/lb.sh",
-  "", "coax/web/project/landing-nostr.coax", "", "coax/web/host.js",
+  "", "services/api/nostr.c", "", "services/api/lb.sh",
+  "", "services/project/landing-nostr.coax", "", "coax/web/host.js",
   "", "apps/coax-site/project-live.coax", "", "coax/web/host.js",
-  "coax/web/agent/runner-sign.coax", "", "coax/web/agent/runner.c", "coax/web/agent/runner.c",
-  "coax/web/unlock/lib.ts", "coax/web/unlock/lib.ts", "coax/web/unlock/page.ts", "coax/web/unlock/lib.ts",
+  "services/agent/runner-sign.coax", "", "services/agent/runner.c", "services/agent/runner.c",
+  "services/unlock/lib.ts", "services/unlock/lib.ts", "services/unlock/page.ts", "services/unlock/lib.ts",
   "apps/ios/OpenAgents/SignIn/NostrKey.swift", "", "apps/ios/OpenAgents/SignIn/NostrKey.swift", "apps/ios/OpenAgents/SignIn/PhoneSignIn.swift",
   "apps/daemon/host.coax", "apps/cli/relay.coax", "apps/daemon/host.coax", "coax/lib/net/relay_conn.coax"];
 CP_SYMBOL :: [CP_CONSUMERS * CP_AXES] string.[

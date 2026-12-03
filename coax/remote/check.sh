@@ -55,7 +55,7 @@
 #                                         a page or the host building visible UI)
 #   coax/remote/check.sh room [PROD]      the room build, its WebTransport check and the fuzzers' slice (and with PROD, e2 PROD)
 #   coax/remote/check.sh api I/N          the I-th of N parts of the API suite
-#                                         (coax/web/api/test.sh --part I/N: its own
+#                                         (services/api/test.sh --part I/N: its own
 #                                         Postgres and API on the host)
 #   coax/remote/check.sh api-since BASE I/N
 #                                         the same, when the change since BASE reaches
@@ -203,10 +203,10 @@ faces() {
   done
   rm -f "$out/faces.new"
 }
-# What the API suite (coax/web/api/test.sh) builds and runs: its C and Coax, the
+# What the API suite (services/api/test.sh) builds and runs: its C and Coax, the
 # project runner, the Coax library and platform it compiles with, the limits page it compares.
-api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)'
-api() { step api coax/web/api/test.sh --part "$1" || status=1; }
+api_inputs='^(services/api/|services/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)'
+api() { step api services/api/test.sh --part "$1" || status=1; }
 # OpenAgents daemon checks (#13239; host daemon lives in apps/daemon/).
 coder() {
   step daemon-checks coax/bin/coax test apps/daemon/host.coax --library || status=1
@@ -315,12 +315,12 @@ reports() {
   pack_cells
   cards
 }
-# The API's migrations (#13301, coax/web/api/migrations/README.md): a new one takes a number above
+# The API's migrations (#13301, services/api/migrations/README.md): a new one takes a number above
 # BASE's and no other file's, one that landed never changes (migrations.sha256), and schema.sql is
 # the schema a fresh database has after all of them (a throwaway Postgres on the host).
 migrations() {   # [BASE]
-  step migration-check coax/web/tool.sh coax/web/api/migration-check.coax ${1:+--base "$1"} || status=1
-  step migration-schema coax/web/tool.sh coax/web/api/migration-check.coax --schema || status=1
+  step migration-check coax/web/tool.sh services/api/migration-check.coax ${1:+--base "$1"} || status=1
+  step migration-schema coax/web/tool.sh services/api/migration-check.coax --schema || status=1
 }
 # build.sh stops on it before any module, and no module job runs build.sh.
 visuals() { step check-visuals coax/web/check-visuals.sh metaverse/web || status=1; }

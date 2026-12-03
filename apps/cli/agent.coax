@@ -5,7 +5,7 @@
 // the words for a grant and the refusals are agent-policy.coax's and the server's.
 //   create NAME [--scope profile:read] [--scope wallet:spend] [--per-day SATS] [--per-payment SATS] [--days N] [--host RANGE]...
 //   list | rotate ACCOUNT | revoke ACCOUNT | revoke-all | resume ACCOUNT
-#load "../../coax/web/api/agent-wire.coax";
+#load "../../services/api/agent-wire.coax";
 
 agent_usage :: () {
   print("%\n", "Agents (accounts that act for you with their own keys; https://openagents.com/settings/agents):");

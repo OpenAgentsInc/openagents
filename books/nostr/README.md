@@ -102,8 +102,8 @@ current registry.
 
 | Direct consumer | Adopted component | Scope still outside that edge |
 | --- | --- | --- |
-| `coax/web/api/nostr.c` | Chapter 49's Coax NIP-98 verification through its generated C | Route-specific replay, sessions and account admission; other signers |
-| `coax/web/project/landing-nostr.coax` | Public event verification, messages, filters, names and beacon checks | Complete relay history or trust in provider declarations |
+| `services/api/nostr.c` | Chapter 49's Coax NIP-98 verification through its generated C | Route-specific replay, sessions and account admission; other signers |
+| `services/project/landing-nostr.coax` | Public event verification, messages, filters, names and beacon checks | Complete relay history or trust in provider declarations |
 | `apps/cli/main.coax`, `relay.coax`, `api.coax` | Identity derivation, event signing, relay and NIP-98 requests | The hosted runner's migration and rollback |
 | `psionic/lib/pylon/run.coax` | NIP-42, signed events, NIP-44 and the Pylon queue | Production key custody and every deployment target |
 | `apps/shared/host/apple/SparkWallet.swift`, `apps/openagents-desktop/Window+Wallet.swift` | Chapter 101's existing wallet rules and desktop Bitcoin Spark + NIP-06 wallet pane | NIP-MV presence, Metaverse zaps and Spark-backed Wallet Connect |

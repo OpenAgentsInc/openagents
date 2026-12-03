@@ -10,20 +10,20 @@
 # docs/architecture/contexts.md, "Decisions on the seeded cross-context loads" (#13311).
 
 combat-rules folders: metaverse/rules/srd/ may load: engine toolchain
-characters folders: metaverse/everglade/model/ coax/web/api/character-policy.coax metaverse/engine/session/control.coax may load: combat-rules items engine protocol toolchain
+characters folders: metaverse/everglade/model/ services/api/character-policy.coax metaverse/engine/session/control.coax may load: combat-rules items engine protocol toolchain
 world folders: metaverse/everglade/world/ metaverse/everglade/server/ metaverse/everglade/server/legacy/ metaverse/everglade/client/ may load: combat-rules characters engine realm-authoring room-session toolchain
 creatures folders: metaverse/everglade/model/ metaverse/everglade/server/ may load: combat-rules world engine toolchain
-items folders: metaverse/everglade/model/ metaverse/engine/session/ledger.coax coax/web/api/item-policy.coax may load: characters engine protocol toolchain
+items folders: metaverse/everglade/model/ metaverse/engine/session/ledger.coax services/api/item-policy.coax may load: characters engine protocol toolchain
 quests folders: metaverse/everglade/model/ may load: characters world items combat-rules toolchain
-room-session folders: metaverse/engine/session/ metaverse/engine/net/ metaverse/room/ coax/web/api/moderation-policy.coax coax/web/api/ticket-sign.coax coax/web/api/checkpoint-resume-policy.coax coax/web/api/progress-policy.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
-realm-authoring folders: metaverse/engine/editor/ metaverse/engine/script/api/ metaverse/worlds/edit/world-policy.coax metaverse/worlds/edit/world-files.coax metaverse/worlds/edit/realm-place-policy.coax metaverse/worlds/aethyrforge/ metaverse/web/worldbuilder coax/web/api/worldbuilder.c coax/web/api/realms.c coax/web/api/worlds.c coax/web/api/scripts.c coax/web/api/script- may load: engine protocol chat coder toolchain
-identity folders: coax/web/api/auth coax/web/api/account-settings coax/web/api/messaging/ coax/web/api/nostr-messaging coax/web/api/agent-wire.coax may load: nostr toolchain
+room-session folders: metaverse/engine/session/ metaverse/engine/net/ metaverse/room/ services/api/moderation-policy.coax services/api/ticket-sign.coax services/api/checkpoint-resume-policy.coax services/api/progress-policy.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
+realm-authoring folders: metaverse/engine/editor/ metaverse/engine/script/api/ metaverse/worlds/edit/world-policy.coax metaverse/worlds/edit/world-files.coax metaverse/worlds/edit/realm-place-policy.coax metaverse/worlds/aethyrforge/ metaverse/web/worldbuilder services/api/worldbuilder.c services/api/realms.c services/api/worlds.c services/api/scripts.c services/api/script- may load: engine protocol chat coder toolchain
+identity folders: services/api/auth services/api/account-settings services/api/messaging/ services/api/nostr-messaging services/api/agent-wire.coax may load: nostr toolchain
 payments folders: pay/ psionic/lib/peer/executor-settlement.coax coax/lib/bitcoin/ coax/lib/lightning/ coax/lib/lnaddr/ coax/lib/nostr/nipkeys coax/lib/nostr/vault-wallet.coax nostr/examples/agent-treasury.coax nostr/examples/checks/agent-treasury.coax nostr/tools/treasury.coax may load: nostr identity toolchain
-coder folders: apps/daemon/ apps/desktop/ coax/lib/agent/ coax/lib/boat/ coax/web/boat.coax coax/lib/inky/ coax/lib/microcoder/ coax/lib/gateway/ coax/lib/rlm/ coax/lib/repo/ coax/lib/lean/ coax/lib/tbench/ coax/lib/gbench/ coax/web/repo/ coax/web/agent/ may load: psionic nostr protocol toolchain realm-seat agent-core
-chat folders: coax/web/api/chat.c coax/web/api/chat-history coax/web/api/account-chat coax/web/api/gamebuilder-agent coax/web/api/environment coax/web/api/task-access-policy.coax coax/web/api/router may load: coder identity protocol toolchain agent-core realm-authoring
-projects folders: coax/lib/project/api-profile.coax coax/lib/project/api-wire.coax coax/lib/project/bindings-wire.coax coax/web/api/projects coax/web/api/private.c coax/web/api/drops.c coax/web/project/ may load: identity payments nostr psionic toolchain
+coder folders: apps/daemon/ apps/desktop/ coax/lib/agent/ coax/lib/boat/ services/tools/boat.coax coax/lib/inky/ coax/lib/microcoder/ coax/lib/gateway/ coax/lib/rlm/ coax/lib/repo/ coax/lib/lean/ coax/lib/tbench/ coax/lib/gbench/ services/repo/ services/agent/ may load: psionic nostr protocol toolchain realm-seat agent-core
+chat folders: services/api/chat.c services/api/chat-history services/api/account-chat services/api/gamebuilder-agent services/api/environment services/api/task-access-policy.coax services/api/router may load: coder identity protocol toolchain agent-core realm-authoring
+projects folders: coax/lib/project/api-profile.coax coax/lib/project/api-wire.coax coax/lib/project/bindings-wire.coax services/api/projects services/api/private.c services/api/drops.c services/project/ may load: identity payments nostr psionic toolchain
 nostr folders: nostr/ coax/lib/nostr/ may load: toolchain
-psionic folders: psionic/ coax/lib/systemone/ coax/web/api/inference.c coax/web/api/mesh may load: nostr protocol payments toolchain
+psionic folders: psionic/ coax/lib/systemone/ services/api/inference.c services/api/mesh may load: nostr protocol payments toolchain
 engine folders: metaverse/engine/ metaverse/engine/session/lifecycle.coax metaverse/tools/map-points.coax may load: toolchain
 splice folders: metaverse/worlds/splice-bots/ may load: engine realm-authoring toolchain
 realm-seat folders: coax/lib/media/realm_seat.coax may load: realm-authoring toolchain
@@ -31,8 +31,8 @@ realms folders: metaverse/worlds/haunt metaverse/worlds/home.coax metaverse/worl
 realm-tools folders: metaverse/worlds/tools/ may load: engine realm-authoring nostr toolchain
 protocol folders: proto/ may load:
 toolchain folders: coax/ coax/lib/bitcoin/base58.coax coax/lib/bitcoin/hash160.coax coax/lib/bitcoin/hash.coax coax/lib/consent.coax coax/tests/consent-checks.coax may load:
-ops folders: coax/web/api/analytics.c coax/web/api/email.c coax/web/api/jobs.c coax/web/api/access.c may load: identity toolchain
-anime-lab folders: coax/web/api/anime- may load: engine toolchain
+ops folders: services/api/analytics.c services/api/email.c services/api/jobs.c services/api/access.c may load: identity toolchain
+anime-lab folders: services/api/anime- may load: engine toolchain
 gamebuilder folders: metaverse/gamebuilder/ may load: engine realm-authoring psionic protocol coder chat nostr toolchain splice
 agent-core folders: coax/lib/agent/core/ may load: protocol toolchain
 web folders: apps/web/ packages/ may load: toolchain

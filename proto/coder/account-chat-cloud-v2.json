@@ -1,6 +1,6 @@
 {
   "title": "Unified Cloud Chat v2 Wire Profiles (#14093)",
-  "codec": "coax/web/api/account-chat-cloud-wire.coax",
+  "codec": "services/api/account-chat-cloud-wire.coax",
   "owner": "chat",
   "schemas": [
     "openagents.chat.event.v2",

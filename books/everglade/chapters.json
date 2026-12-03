@@ -668,7 +668,7 @@
       "adopted_by": [
         "metaverse/everglade/client/bag.coax",
         "metaverse/room/room-items.coax",
-        "coax/web/api/character-policy.coax"
+        "services/api/character-policy.coax"
       ]
     },
     {
@@ -710,22 +710,22 @@
         "nostr:21"
       ],
       "source": [
-        "coax/web/api/auth-identity-policy.coax",
-        "coax/web/api/auth-device-policy.coax",
-        "coax/web/api/character-policy.coax",
+        "services/api/auth-identity-policy.coax",
+        "services/api/auth-device-policy.coax",
+        "services/api/character-policy.coax",
         "metaverse/engine/session/checkpoint-policy.coax",
         "metaverse/everglade/model/character.coax",
         "metaverse/engine/session/seat-ticket.coax",
-        "coax/web/api/examples/accounts-character-persistence.coax",
-        "coax/web/api/examples/accounts-character-persistence.out"
+        "services/api/examples/accounts-character-persistence.coax",
+        "services/api/examples/accounts-character-persistence.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/api/player.c",
-        "coax/web/api/auth-device.c",
-        "coax/web/api/auth-identity.c"
+        "services/api/player.c",
+        "services/api/auth-device.c",
+        "services/api/auth-identity.c"
       ]
     },
     {
@@ -776,7 +776,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/api/service.c",
+        "services/api/service.c",
         "metaverse/room/room-mod.coax",
         "metaverse/room/soak.coax"
       ]

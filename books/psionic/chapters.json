@@ -475,7 +475,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "coax/web/api/mesh.c"
+        "services/api/mesh.c"
       ]
     },
     {
@@ -510,8 +510,8 @@
         26
       ],
       "source": [
-        "coax/web/api/mesh-policy.coax",
-        "coax/web/api/mesh.c"
+        "services/api/mesh-policy.coax",
+        "services/api/mesh.c"
       ],
       "qualified_targets": [
         "cpu"
@@ -4607,7 +4607,7 @@
       ],
       "adopted_by": [
         "apps/cli/pylon.coax",
-        "coax/web/project/landing-nostr.coax",
+        "services/project/landing-nostr.coax",
         "psionic/lib/pylon/decision.coax",
         "psionic/lib/pylon/text-probe-policy.coax",
         "psionic/lib/peer/meshllm.coax"

@@ -3,7 +3,7 @@
 > **Status: partly implemented.** Thirty-day service levels, seven automated
 > alerts, and deploy-free runtime flags live in
 > [`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax)
-> and [`coax/web/api/service.c`](../../coax/web/api/service.c)
+> and [`services/api/service.c`](../../services/api/service.c)
 > ([`docs/deployment/service-levels.md`](../../docs/deployment/service-levels.md)),
 > fail-closed live moderation lives in
 > [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax)
@@ -44,7 +44,7 @@ regression into a tracked fix.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Service levels & alerts (`#authority`) | 3 SLOs (tick p99 ≤ 10 ms 99.9%, join ≤ 5 s 95%, checkpoint ≤ 15 s 99.9%), 7 alerts with runbooks, `maintenance` / `closed-sK` flags | [`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax), [`coax/web/api/service.c`](../../coax/web/api/service.c) |
+| Service levels & alerts (`#authority`) | 3 SLOs (tick p99 ≤ 10 ms 99.9%, join ≤ 5 s 95%, checkpoint ≤ 15 s 99.9%), 7 alerts with runbooks, `maintenance` / `closed-sK` flags | [`metaverse/room/service-policy.coax`](../../metaverse/room/service-policy.coax), [`services/api/service.c`](../../services/api/service.c) |
 | Live room telemetry | 10-second signed `/api/playtest/room-stats` reports folded into per-minute rollups (`verse.room_minutes`) | [`metaverse/room/room-observe.coax`](../../metaverse/room/room-observe.coax), [`metaverse/room/room-stats.coax`](../../metaverse/room/room-stats.coax) |
 | Live moderation (`#authority`) | 8 moderator verbs (`look`..`unban`) gated by `ACCT 2`, outbox-logged before execution, refusing self-sanctions | [`metaverse/engine/session/moderation.coax`](../../metaverse/engine/session/moderation.coax), [`metaverse/room/room-mod.coax`](../../metaverse/room/room-mod.coax) |
 | Crash reports & bucketing | Async-signal-safe room dump + `addr2line` Coax frames, Wasm `.syms` page crashes, 1-hour alert window, auto-filed GitHub issues | [`metaverse/room/room-crash.coax`](../../metaverse/room/room-crash.coax), [`docs/deployment/crash-reports.md`](../../docs/deployment/crash-reports.md) |
@@ -53,7 +53,7 @@ regression into a tracked fix.
 **What remains to ship:** Per-minute SLO rollups, scheduled alert delivery,
 deploy-free runtime flags, outbox-logged moderation, symbolicated crash
 bucketing, and nightly 2-hour staging soaks are all built and wired in
-`coax/web/api/schedules.conf` (`service-watch * * * * *`) and
+`services/api/schedules.conf` (`service-watch * * * * *`) and
 `coax/remote/after.sh`. Automated incident postmortem generation, multi-region
 room failover drills, and autonomous shard autoscaling remain to be built.
 

@@ -31,7 +31,7 @@ tool_main::()->int #export_c #effects(all) {
   if size<0||size>=image.count||!S_hex(S_hash(cast(string)image[0..<size]),digest[..]){return 2;}
   argv:[6]string;env:[5]string;eb:[5][4608]u8;argc:=1;envc:=0;
   if kind<2 {
-    argv[0]="coax/web/api/test.sh";
+    argv[0]="services/api/test.sh";
     env[0]=ifx kind==0 then "API_TESTS_ONLY=checkpoint2_checks.coax" else "API_TESTS_ONLY=room_checks.coax";
     env[1]=ifx kind==0 then "C2_FAULT_SLICE=matrix" else "ROOM_FAULT_SLICE=deploy";
     env[2]=mq_env("ROOM_BIN",bin,eb[2][..]);env[3]=mq_env("ROOM_FAULT_BUILD",label,eb[3][..]);env[4]="ROOM_FAULT_SEED=1284201";envc=5;

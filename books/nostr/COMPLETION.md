@@ -62,7 +62,7 @@ protocol feature in a chapter.
 
 The API's `nostr.c` already calls `nip98_check_coax` from the checked generated
 C. Preserve its route-specific replay, session and account rules. The hosted
-runner still signs with libsecp256k1 by default, and `coax/web/unlock/lib.ts`
+runner still signs with libsecp256k1 by default, and `services/unlock/lib.ts`
 still uses `nostr-effect` for the presentation opener by default; each has a
 Coax path behind a switch (`OA_RUNNER_SIGNER=coax`, `COAXIAL_UNLOCK_SIGNER=coax`)
 whose production use is the owner's. Migrate those actual consumers

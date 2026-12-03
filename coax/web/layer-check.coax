@@ -13,7 +13,7 @@
 // The rules, for a loading file that is not support code (below):
 //   engine-up     a file under metaverse/engine/ or rules/ (the SRD rules, out of the engine since #13270) loads from metaverse/, apps/, everglade/ or coax/web/
 //   everglade-up  a file under everglade/ loads from apps/
-//   tests         a file under metaverse/engine/, rules/, everglade/, coax/web/api/, metaverse/room/ or pay/ loads a file in a tests/ or
+//   tests         a file under metaverse/engine/, rules/, everglade/, services/api/, metaverse/room/ or pay/ loads a file in a tests/ or
 //                 test/ folder, or a checks file beside it (X-checks.E, checks.E, test_X, test-X, X_test.E, X-test.E), with a
 //                 plain #load; `#load "FILE" #test;` is how a module loads its checks (#13383)
 //   context       a file in context A loads a file in context B (A != B) not in A's "may load" list in contexts.txt (#13317)
@@ -483,7 +483,7 @@ lc_context_allows :: (m: LcCtxMap, a: int, b: int) -> bool {
 lc_rule :: (from: string, to: string) -> int {
   if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/")) && (lc_starts(to, "metaverse/worlds/") || lc_starts(to, "metaverse/web/") || lc_starts(to, "verse/") || lc_starts(to, "apps/") || lc_starts(to, "metaverse/everglade/") || lc_starts(to, "coax/web/")) { return LC_UP_ENGINE; }
   if lc_starts(from, "metaverse/everglade/") && (lc_starts(to, "apps/") || lc_starts(to, "metaverse/web/")) { return LC_UP_EVERGLADE; }
-  if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/") || lc_starts(from, "metaverse/everglade/") || lc_starts(from, "coax/web/api/") || lc_starts(from, "metaverse/room/") || lc_starts(from, "pay/")) && (lc_in_tests(to) || lc_checks_file(to)) { return LC_TESTS; }
+  if (lc_starts(from, "metaverse/engine/") || lc_starts(from, "metaverse/rules/") || lc_starts(from, "metaverse/everglade/") || lc_starts(from, "services/api/") || lc_starts(from, "metaverse/room/") || lc_starts(from, "pay/")) && (lc_in_tests(to) || lc_checks_file(to)) { return LC_TESTS; }
   return 0;
 }
 // Including contexts.txt: fixed rules take precedence; otherwise cross-context disallowed loads return LC_CONTEXT.
@@ -633,7 +633,7 @@ lc_judge_with_contexts :: (loads: string, tools: string, allow: string, ctxs: Lc
     if !l.ok { continue; }
     if l.from != last {
       last = l.from;
-      in_fixed := lc_starts(l.from, "metaverse/engine/") || lc_starts(l.from, "metaverse/rules/") || lc_starts(l.from, "metaverse/everglade/") || lc_starts(l.from, "coax/web/api/") || lc_starts(l.from, "metaverse/room/") || lc_starts(l.from, "pay/");
+      in_fixed := lc_starts(l.from, "metaverse/engine/") || lc_starts(l.from, "metaverse/rules/") || lc_starts(l.from, "metaverse/everglade/") || lc_starts(l.from, "services/api/") || lc_starts(l.from, "metaverse/room/") || lc_starts(l.from, "pay/");
       last_judged = in_fixed || (ctxs.n > 0 && lc_context_of(ctxs, l.from) >= 0);
       last_support = ifx last_judged then lc_support(l.from, tools) else false;
     }
@@ -855,7 +855,7 @@ lc_evidence_names :: (line: string, evidence: string) -> bool {
 // state (the World, a page's state), and the two that hold durable state.
 LC_AUTHORING :: [5] string.["realm-authoring", "engine", "splice", "realm-tools", "realm-seat"];
 LC_DURABLE :: [2] string.["characters", "items"];
-// What a non-Coax file would name to write durable state: the tables (coax/web/api/schema.sql), the
+// What a non-Coax file would name to write durable state: the tables (services/api/schema.sql), the
 // rules' generated headers and the ledger's route.
 LC_DURABLE_NAMES :: [8] string.["verse.characters", "verse.character_", "verse.inventories", "verse.items", "verse.item_", "item-policy.generated.h", "character-policy.generated.h", "room_items("];
 lc_slug_in :: (slug: string, set: [] const string) -> bool { for s: set { if s == slug { return true; } } return false; }
@@ -939,7 +939,7 @@ lc_durable_files :: (files: string, m: LcCtxMap, body: [] u8, run: LcRun, checke
 // ---- Coder TUI boundary (#14118)
 
 LC_TUI_BUILD_SCRIPTS :: [1] string.[
-  "coax/web/api/deploy.sh",
+  "services/api/deploy.sh",
 ];
 
 // No file outside coder/tui/ may #load any file under coder/tui/ (#14118).
@@ -1186,7 +1186,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_rule("metaverse/engine/ui/draw.coax", "metaverse/worlds/hud/frame.coax") == LC_UP_ENGINE && lc_rule("metaverse/engine/a.coax", "metaverse/everglade/zone.coax") == LC_UP_ENGINE && lc_rule("metaverse/engine/a.coax", "coax/web/wasm-chrome.coax") == LC_UP_ENGINE;
   #assert lc_rule("metaverse/engine/a.coax", "coax/lib/json/json.coax") == 0 && lc_rule("metaverse/engine/a.coax", "psionic/lib/a.coax") == 0 && lc_rule("metaverse/engine/a.coax", "metaverse/engine/b.coax") == 0;
   #assert lc_rule("metaverse/everglade/zone.coax", "metaverse/web/hud.coax") == LC_UP_EVERGLADE && lc_rule("metaverse/everglade/zone.coax", "metaverse/everglade/a.coax") == 0 && lc_rule("metaverse/everglade/zone.coax", "metaverse/engine/a.coax") == 0;
-  #assert lc_rule("metaverse/engine/move/walk.coax", "metaverse/engine/tests/walk-fixture.coax") == LC_TESTS && lc_rule("metaverse/everglade/a.coax", "coax/lib/tests/x.coax") == LC_TESTS && lc_rule("coax/web/api/a.coax", "coax/web/api/tests/x.coax") == LC_TESTS && lc_rule("metaverse/room/a.coax", "metaverse/room/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/lib/x.coax") == 0;
+  #assert lc_rule("metaverse/engine/move/walk.coax", "metaverse/engine/tests/walk-fixture.coax") == LC_TESTS && lc_rule("metaverse/everglade/a.coax", "coax/lib/tests/x.coax") == LC_TESTS && lc_rule("services/api/a.coax", "services/api/tests/x.coax") == LC_TESTS && lc_rule("metaverse/room/a.coax", "metaverse/room/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/tests/x.coax") == LC_TESTS && lc_rule("pay/a.coax", "coax/lib/x.coax") == 0;
   // the other trees are not judged here
   #assert lc_rule("metaverse/rules/srd/a-probes.coax", "metaverse/worlds/experimental-hostiles.coax") == LC_UP_ENGINE && lc_rule("metaverse/rules/srd/a.coax", "metaverse/engine/tests/x.coax") == LC_TESTS && lc_rule("metaverse/rules/srd/a.coax", "metaverse/engine/core/math.coax") == 0;
   #assert lc_rule("metaverse/worlds/a.coax", "apps/b.coax") == 0 && lc_rule("coax/lib/a.coax", "coax/lib/tests/b.coax") == 0;
@@ -1195,7 +1195,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_checks_file("metaverse/engine/anim/bundle-checks.coax") && lc_checks_file("metaverse/everglade/server/checks.coax") && lc_checks_file("pay/test_wallet.coax") && lc_checks_file("pay/test-wallet.coax") && lc_checks_file("a_test.coax") && lc_checks_file("metaverse/rules/srd/a-test.coax");
   // programs and diagnostics are not checks files, and neither is a name that only contains the word
   #assert !lc_checks_file("metaverse/engine/host/check-browser.coax") && !lc_checks_file("metaverse/engine/anim/pose-check.coax") && !lc_checks_file("metaverse/engine/a_check.coax") && !lc_checks_file("metaverse/engine/render/checker.coax") && !lc_checks_file("metaverse/engine/checks/a.coax") && !lc_checks_file("metaverse/engine/mychecks.coax") && !lc_checks_file("metaverse/engine/latest.coax");
-  #assert lc_rule("metaverse/engine/anim/bundle.coax", "metaverse/engine/anim/bundle-checks.coax") == LC_TESTS && lc_rule("coax/web/api/a-policy.coax", "coax/web/api/a-checks.coax") == LC_TESTS && lc_rule("pay/wallet.coax", "pay/checks.coax") == LC_TESTS;
+  #assert lc_rule("metaverse/engine/anim/bundle.coax", "metaverse/engine/anim/bundle-checks.coax") == LC_TESTS && lc_rule("services/api/a-policy.coax", "services/api/a-checks.coax") == LC_TESTS && lc_rule("pay/wallet.coax", "pay/checks.coax") == LC_TESTS;
   #assert lc_rule("metaverse/worlds/a.coax", "metaverse/worlds/a-checks.coax") == 0 && lc_rule("metaverse/engine/host/x-tool.coax", "metaverse/engine/host/check-x.coax") == 0;
   used: [4] bool;
   f: [LC_RULES] int;
@@ -1320,7 +1320,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert !lc_parse_contexts("engine folders: metaverse/engine/ may load: nope\n").ok && !lc_parse_contexts("engine metaverse/engine/\n").ok;
 }
 #test "durable: an authoring context that may load its way to the character record or the ledger fails" {
-  good := "engine folders: metaverse/engine/ may load: toolchain\ncharacters folders: metaverse/everglade/model/ may load: items engine\nitems folders: metaverse/engine/session/ledger.coax may load: characters engine\nrealm-authoring folders: metaverse/engine/editor/ coax/web/api/realms.c may load: engine chat toolchain\nchat folders: components/zeron/ may load: toolchain\nsplice folders: metaverse/worlds/splice-bots/ may load: engine realm-authoring\nrealm-tools folders: metaverse/worlds/tools/ may load: engine\nrealm-seat folders: coax/lib/media/realm_seat.coax may load: realm-authoring\ntoolchain folders: coax/ may load:\n";
+  good := "engine folders: metaverse/engine/ may load: toolchain\ncharacters folders: metaverse/everglade/model/ may load: items engine\nitems folders: metaverse/engine/session/ledger.coax may load: characters engine\nrealm-authoring folders: metaverse/engine/editor/ services/api/realms.c may load: engine chat toolchain\nchat folders: components/zeron/ may load: toolchain\nsplice folders: metaverse/worlds/splice-bots/ may load: engine realm-authoring\nrealm-tools folders: metaverse/worlds/tools/ may load: engine\nrealm-seat folders: coax/lib/media/realm_seat.coax may load: realm-authoring\ntoolchain folders: coax/ may load:\n";
   m := lc_parse_contexts(good);
   #assert m.ok && lc_durable_contexts(m, LC_T_QUIET) == 0;
   #assert lc_reaches_durable(m, lc_ctx_named(m, "realm-authoring")) < 0 && lc_reaches_durable(m, lc_ctx_named(m, "characters")) == lc_ctx_named(m, "items");
@@ -1337,7 +1337,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse/engine/net/latency.coax -> metaverse/
   #assert lc_durable_allow("# seed\ncontext metaverse/engine/editor/edit.coax -> metaverse/engine/session/ledger.coax  # why (#13431)\ncontext metaverse/engine/editor/doc.coax -> metaverse/everglade/model/character.coax\n", m, LC_T_QUIET) == 2;
   #assert lc_durable_allow("context metaverse/engine/editor/edit.coax -> components/zeron/a.coax\ncontext metaverse/everglade/model/character.coax -> metaverse/engine/session/ledger.coax\ntests metaverse/engine/editor/edit.coax -> metaverse/engine/session/ledger.coax\n", m, LC_T_QUIET) == 0;
   // the text gate: which files it reads and what it finds
-  #assert lc_durable_source("coax/web/api/realms.c") && lc_durable_source("a/b.sql") && !lc_durable_source("a/b.coax") && !lc_durable_source("a/README.md") && !lc_durable_source(".c");
+  #assert lc_durable_source("services/api/realms.c") && lc_durable_source("a/b.sql") && !lc_durable_source("a/b.coax") && !lc_durable_source("a/README.md") && !lc_durable_source(".c");
   #assert lc_durable_name("UPDATE verse.characters SET body") == "verse.characters" && lc_durable_name("INSERT INTO verse.item_ops") == "verse.item_" && lc_durable_name("room_items(q)") == "room_items(";
   #assert lc_durable_name("#include \"item-policy.generated.h\"") == "item-policy.generated.h" && lc_durable_name("SELECT * FROM verse.realm_docs; -- the items of a realm") == "";
 }

@@ -229,7 +229,7 @@ save, and a schema newer than the build, which a newer build opens.
   (`coax/web/place-reload.ts`).
 - metaverse/web/old/v1/everglade-arrange.coax:
   what you arranged in Everglade's close-up view.
-- [coax/web/api/player.c](../../coax/web/api/player.c): the progress routes
+- [services/api/player.c](../../services/api/player.c): the progress routes
   and `container_ok`, the same container checked on the server (at most
   16 MiB).
 - [metaverse/worlds/fairy-forest/life.coax](../../metaverse/worlds/fairy-forest/life.coax): Fairy
@@ -252,10 +252,10 @@ A made realm's document works this way: a save names the revision it was read
 at, and a stale one gets `409` with the revision there now
 ([chapter 52](ch052-edit-a-realm-in-place.md)). A player's progress works the
 same way. The rule is
-[coax/web/api/progress-policy.coax](../../coax/web/api/progress-policy.coax),
+[services/api/progress-policy.coax](../../services/api/progress-policy.coax),
 an `#authority` unit that `coax mutate` leaves with no surviving mutant. The
 API's `player.c` reads the slot under a lock, asks the policy, and SQL
-([0119_progress_revisions.sql](../../coax/web/api/migrations/0119_progress_revisions.sql))
+([0119_progress_revisions.sql](../../services/api/migrations/0119_progress_revisions.sql))
 does what it decides.
 
 No decision orders saves by clock time. The server keeps a save's time from
@@ -294,7 +294,7 @@ unless it is the save this browser already has. A server from before
 revisions answers none, and the page falls back to the newer copy by time.
 
 The three cases this handles, each checked in `progress-policy.coax` and
-against the running API in `coax/web/api/test_player.py`:
+against the running API in `services/api/test_player.py`:
 
 - **Skewed clocks.** Device A's clock is a day ahead of B's. B saves
   revision 7 → 8. A, which loaded 7, saves from 7 and gets 409, whatever its

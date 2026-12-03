@@ -33,17 +33,17 @@ declares, and its own edits on top.
 ## What the server makes
 
 `POST /api/playtest/realms/<slug>/fork` (`verse.made_fork`,
-[0094_realm_live_and_undo.sql](../../coax/web/api/migrations/0094_realm_live_and_undo.sql))
+[0094_realm_live_and_undo.sql](../../services/api/migrations/0094_realm_live_and_undo.sql))
 makes a new made realm owned by whoever forked it, named "NAME Fork" unless a
 name is given. Its document is a copy of the parent's at the revision forked:
 moves, and through triggers the shapes
-([0109_realm_shapes.sql](../../coax/web/api/migrations/0109_realm_shapes.sql))
+([0109_realm_shapes.sql](../../services/api/migrations/0109_realm_shapes.sql))
 and the lore and quests
-([0111_realm_edit_log.sql](../../coax/web/api/migrations/0111_realm_edit_log.sql))
+([0111_realm_edit_log.sql](../../services/api/migrations/0111_realm_edit_log.sql))
 of that revision. Anyone but the owner forks the revision published, not the
 owner's unpublished saves. The fork starts at its own revision 1, names its
 parent in `forked_from`, and is pinned to the parent's engine
-([0107_realm_engine_pins.sql](../../coax/web/api/migrations/0107_realm_engine_pins.sql)).
+([0107_realm_engine_pins.sql](../../services/api/migrations/0107_realm_engine_pins.sql)).
 Its page says "Forked from NAME at revision N." and its spec carries
 `from SLUG REV|NAME`. A fork of a fork names its own parent, so the chain is
 followed one link at a time.
@@ -216,15 +216,15 @@ with its three edits, stays as it was.
   in the slug, an empty slug, no slug, a bare string and a list) are each
   refused with "a fork's parent out of bounds" and change nothing.
 - The independent check is the server. `coax/web/tool.sh
-  coax/web/api/tests/realm_walkthrough.coax` runs the route against
+  services/api/tests/realm_walkthrough.coax` runs the route against
   PostgreSQL ([chapter 54](ch054-publish-a-realm.md#the-route-checked-end-to-end)):
   a visitor's fork starts on its parent's pinned engine; its document is the
   published revision's moves and shapes, not the owner's later unpublished
   save; the fork's own edits, saved, leave the parent's published and current
   documents untouched.
-- `coax/web/api/test_realm_fork.py` (in `coax/web/api/test.sh`): only the
+- `services/api/test_realm_fork.py` (in `services/api/test.sh`): only the
   owner saves a fork; a visitor's fork copies the published revision.
-  `coax/web/api/tests/realm_cli_api.coax` does the same with the built CLI
+  `services/api/tests/realm_cli_api.coax` does the same with the built CLI
   against a local API: a fork's rotate leaves the parent's revision and turn
   as they were.
 
@@ -233,7 +233,7 @@ with its three edits, stays as it was.
 Everglade is the one base with rules today
 ([docs/metaverse/realm-fork.md](../../docs/metaverse/realm-fork.md)).
 `verse.fork_bases.rules`
-([0075_realm_forks.sql](../../coax/web/api/migrations/0075_realm_forks.sql))
+([0075_realm_forks.sql](../../services/api/migrations/0075_realm_forks.sql))
 lists what Everglade's code really switches: `night`, `waves`, `nodestroy`
 and `lowgrav`. `POST .../everglade/fork {rules}` refuses a rule the base
 doesn't list with `400`. The FORK pane is drawn in Coax

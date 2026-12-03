@@ -1,6 +1,6 @@
 // One release of the whole set (#13299, AAA P5.5; docs/deployment/release-set.md): the API, then the
 // rooms, then the page, in that order, under one version, with a canary before the rooms and one
-// command to move all three back. It runs the three deploys that exist (coax/web/api/deploy.sh,
+// command to move all three back. It runs the three deploys that exist (services/api/deploy.sh,
 // metaverse/room/vm-deploy.sh, coax/web/release.sh) and decides nothing itself: the order, the pins
 // and the canary's verdict are release-set-policy.coax's.
 //
@@ -443,7 +443,7 @@ rl_ship_locked :: (a: [] Args, e: RlEnv, head: string, version: string, lock: st
   else if has_api && cast(string) api[0].build[0..<api[0].build_n] == head { print("  api: already runs %\n", head[0..<10]); }
   else {
     print("  api: % runs %; deploying\n", e.service, ifx has_api then cast(string) api[0].build[0..<api[0].build_n] else "nothing we can read");
-    d := [4] string.["coax/web/api/deploy.sh", "--lock", lock, "--staging"];
+    d := [4] string.["services/api/deploy.sh", "--lock", lock, "--staging"];
     st := rl_run(ifx e.staging then d[..] else d[0..<3], 7200, out[..], got[..]);
     after: [1] RlApi;
     if st != 0 || !rl_api(e, after[..]) || cast(string) after[0].build[0..<after[0].build_n] != head {

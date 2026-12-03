@@ -76,7 +76,7 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
     fi
     timed project-landing oa_here project landing || echo "home: keeping its last complete verified warm start" >&2
     after_generated
-    timed newland "$here/../../coax/web/project/build-home.sh" "$here/build/newland.wasm" &
+    timed newland "$here/../../services/project/build-home.sh" "$here/build/newland.wasm" &
     newland=$!
     wait "$newland"
   ) &
@@ -278,8 +278,8 @@ flat_fns="metaverse_style_flat_light metaverse_style_flat_band metaverse_style_f
 # (waterlab.wgsl loads metaverse/worlds/style.coax in its Coax: gpu/waterlab.coax.)
 m="$here/../../metaverse/worlds"
 a="$here/../../metaverse/engine"   # the engine modules (#12609)
-# The voice engine for pages that talk (data-voice: the Haunted House), coax/web/voice.js.
-timed voice "$here/../../coax/web/voice/build.sh" "$here/build/voice.wasm" &
+# The voice engine for pages that talk (data-voice: the Haunted House), services/voice.js.
+timed voice "$here/../../services/voice/build.sh" "$here/build/voice.wasm" &
 voice=$!
 timed realm "$here/../../coax/web/wasm.sh" "$here/realm.coax" "$here/realm-face.c" "$here/build/realm.wasm" \
   "$m/haunt.coax" "$m/haunt-buffer.coax" "$a/move/player.coax" "$m/grid.coax" "$a/render/particles.coax" "$a/cam/cinematic.coax" "$m/setpiece.coax" &

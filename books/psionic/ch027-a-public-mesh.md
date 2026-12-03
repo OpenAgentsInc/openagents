@@ -100,8 +100,8 @@ its own accounting and authorization work rather than relabeling these calls.
 Write a NIP-DEC body to a file, then use the existing NIP-98 client helper:
 
 ```shell
-coax/web/api/mesh-client.sh --new-demo-key /tmp/decision.json
-coax/web/api/mesh-client.sh --staging --new-demo-key /tmp/decision.json
+services/api/mesh-client.sh --new-demo-key /tmp/decision.json
+services/api/mesh-client.sh --staging --new-demo-key /tmp/decision.json
 ```
 
 The helper creates a disposable key, signs the exact body with the API's
@@ -113,14 +113,14 @@ mode changes Pylon key custody, wallet balances or the production signer gate.
 ## Check the boundary
 
 The executable policy is
-[`mesh-policy.coax`](../../coax/web/api/mesh-policy.coax). It checks HTTP
+[`mesh-policy.coax`](../../services/api/mesh-policy.coax). It checks HTTP
 bounds, authentication observations, quotas, deployment routes, identity
 bindings and response substitution. Its root-only mutation run retains the
 shared JSON checks and requires zero survivors. The explicit generated C/header
 cache is compared to Coax compiler output and carries source/dependency/artifact
 hashes; the existing API container needs neither Python nor a compiler.
 
-[`mesh-test.sh`](../../coax/web/api/mesh-test.sh) creates fresh keys, a throwaway
+[`mesh-test.sh`](../../services/api/mesh-test.sh) creates fresh keys, a throwaway
 PostgreSQL database and a fake fleet. It tests real signatures, body binding,
 replay, CSRF, session expiration, caps, concurrent lease ownership, redirects,
 oversized replies and model/provider substitution under ASan/UBSan. The native

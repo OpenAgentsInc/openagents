@@ -5,7 +5,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cli_dir="$(cd "$here/.." && pwd)"
 repo="$(cd "$cli_dir/../.." && pwd)"
-api_dir="$repo/coax/web/api"
+api_dir="$repo/services/api"
 coax="${COAX:-$repo/coax/bin/coax}"
 
 if [[ "$(uname -s)" == Darwin ]]; then

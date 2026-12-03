@@ -4,7 +4,7 @@
 > world content. The Sandbox's set pieces
 > ([`metaverse/worlds/setpiece.coax`](../../metaverse/worlds/setpiece.coax),
 > `POST /api/playtest/sandbox/piece` in
-> [`coax/web/api/npc.c`](../../coax/web/api/npc.c)) make one piece from one
+> [`services/api/npc.c`](../../services/api/npc.c)) make one piece from one
 > sentence. The OpenAgents Metaverse Engine's board
 > ([realm-builder.md](../../docs/metaverse/realm-builder.md)) makes a whole realm
 > from a prompt, from the catalogue in migration `0048_realm_builder.sql`.
@@ -64,7 +64,7 @@ builds that path.
 6. **What was asked for.** The board names every thing asked for in
    `asked`, with the feature that makes it or none. A thing with no feature,
    or one a feature only stands in for (crows for owls), stays as a `want`
-   line, at most 24 per realm. `coax/web/api/eval-builder.sh` scores forty
+   line, at most 24 per realm. `services/api/eval-builder.sh` scores forty
    prompts for coverage: 100% of asked things shown or listed is the rule.
 7. **Setup fields.** Camera, style, ground and time of day are fixed fields
    chosen before the prompt (`POST /api/playtest/realms/pick`), and the
@@ -74,11 +74,11 @@ builds that path.
 
 - [metaverse/worlds/setpiece.coax](../../metaverse/worlds/setpiece.coax): the Sandbox catalogue,
   `metaverse_piece_read`, `metaverse_piece_layout` and their checks.
-- [coax/web/api/npc.c](../../coax/web/api/npc.c): the set piece route and
+- [services/api/npc.c](../../services/api/npc.c): the set piece route and
   the spoken realm edit route.
-- [coax/web/api/migrations/0036_sandbox_pieces.sql](../../coax/web/api/migrations/0036_sandbox_pieces.sql):
+- [services/api/migrations/0036_sandbox_pieces.sql](../../services/api/migrations/0036_sandbox_pieces.sql):
   `verse.piece_catalogue()` and the record of every sentence.
-- [coax/web/api/migrations/0048_realm_builder.sql](../../coax/web/api/migrations/0048_realm_builder.sql):
+- [services/api/migrations/0048_realm_builder.sql](../../services/api/migrations/0048_realm_builder.sql):
   `verse.builder_catalogue()`.
 - [docs/metaverse/realm-builder.md](../../docs/metaverse/realm-builder.md): the
   board, setup, asked and wanted lines, and limits.

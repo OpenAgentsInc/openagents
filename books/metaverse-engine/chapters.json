@@ -2085,7 +2085,7 @@
       ],
       "source": [
         "metaverse/engine/state/save.coax",
-        "coax/web/api/progress-policy.coax",
+        "services/api/progress-policy.coax",
         "metaverse/engine/editor/edit.coax",
         "metaverse/engine/examples/save-and-come-back.coax",
         "metaverse/engine/state/declarations.coax",

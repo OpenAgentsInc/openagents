@@ -1,5 +1,5 @@
 // Checks the compile job end to end (GitHub #13467; metaverse/engine/tools/script-job.coax through its
-// wrapper, coax/web/script-job.sh): it compiles the sample script; refuses a source with a second
+// wrapper, services/script-job.sh): it compiles the sample script; refuses a source with a second
 // #load, a foreign procedure and a source over the size limit before any compiler runs; refuses a source
 // that runs long inside its time limit; and leaves nothing in its temporary directory. Run at the
 // repository root, on a machine with the Wasm toolchain (coax/web/toolchain.sh):
@@ -19,7 +19,7 @@ jc_has :: (s: string, part: string) -> bool {
 #test "a part is found anywhere in a text" { #assert jc_has("abc", "bc") && jc_has("abc", "") && !jc_has("abc", "cd") && !jc_has("", "a"); }
 // The job run on a source: its exit status (-1: it did not come back), its words in w[0].out.
 jc_run :: (w: [] JcWork, source: string, name: string, out_dir: string, n: [] int, ms: [] int) -> int {
-  argv := [4] string.["coax/web/script-job.sh", source, name, out_dir];
+  argv := [4] string.["services/script-job.sh", source, name, out_dir];
   began := proc_now_ms();
   r := proc_run(argv[..], JC_LIMIT_MS, w[0].out[..], w[0].err[..]);
   ms[0] = proc_now_ms() - began; n[0] = r.out_n;

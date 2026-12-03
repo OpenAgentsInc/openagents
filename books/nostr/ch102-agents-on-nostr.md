@@ -56,12 +56,12 @@ OpenAgents' agents use Nostr keys in production today, but not this
 chapter's whole path:
 
 - **The hosted project agent.**
-  [coax/web/agent/runner.c](../../coax/web/agent/runner.c), on Cloud Run,
+  [services/agent/runner.c](../../services/agent/runner.c), on Cloud Run,
   holds the runner's Nostr key and signs one NIP-98 event (kind `27235`)
   for each request to the OpenAgents API. It signs in C with
   libsecp256k1, and it talks to the API over HTTPS, not to a relay.
 - **The API's check of those requests is Coax.**
-  [coax/web/api/nip98.coax](../../coax/web/api/nip98.coax) is compiled into
+  [services/api/nip98.coax](../../services/api/nip98.coax) is compiled into
   the API and checks every NIP-98 header (chapter 49).
 - **The `openagents` command line** signs its NIP-98 requests with
   [nip98_sign.coax](../../coax/lib/nostr/nip98_sign.coax).

@@ -145,11 +145,11 @@ expect "another deploy to staging is refused while the release holds it" 1 $st "
 [[ "$(link staging)" == r5 && ! -e "$o/releases/r6" ]] && ok "staging still runs r5, and nothing was built" || bad "staging moved under the lock"
 v rollback --staging; st=$?
 expect "a rollback of staging by another is refused" 1 $st "release-set abc.1 by tester"
-OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../coax/web/api/deploy.sh" --staging > "$w/out" 2>&1; st=$?
+OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../services/api/deploy.sh" --staging > "$w/out" 2>&1; st=$?
 expect "the API's staging deploy is refused, naming the holder" 1 $st "release-set abc.1 by tester" "api: REFUSED"
-OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../coax/web/api/deploy.sh" > "$w/out" 2>&1; st=$?
+OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../services/api/deploy.sh" > "$w/out" 2>&1; st=$?
 expect "and so is the API's production deploy, which goes through staging" 1 $st "api: REFUSED"
-OA_ROOM_VM_STANDIN="$vm" "$here/../../coax/web/api/deploy.sh" --lock "$token" --staging > "$w/out" 2>&1; st=$?
+OA_ROOM_VM_STANDIN="$vm" "$here/../../services/api/deploy.sh" --lock "$token" --staging > "$w/out" 2>&1; st=$?
 expect "the release's own API deploy passes with its token" 0 $st "staging's lock allows this deploy"
 v lock take "another release"; st=$?
 expect "a second release can't take the lock" 1 $st "REFUSED" "release-set abc.1 by tester"
@@ -198,7 +198,7 @@ v lock mine "$soak_token"; st=$?
 expect "and the soak sees that" 1 $st "not yours"
 v lock status; st=$?
 expect "staging is free after it" 0 $st "staging lock: free"
-OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../coax/web/api/deploy.sh" --staging > "$w/out" 2>&1; st=$?
+OA_ROOM_VM_STANDIN="$vm" OA_STAGING_LOCK="" "$here/../../services/api/deploy.sh" --staging > "$w/out" 2>&1; st=$?
 expect "the API's deploy passes when staging is free" 0 $st "staging's lock allows this deploy"
 
 # ---- 7. a stale lock

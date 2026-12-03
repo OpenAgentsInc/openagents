@@ -250,7 +250,7 @@ The decision side is done: chapter 20 serves Elephant on `/v1/systemone`
 the same `openagents.systemone.v1` shape. As of 2026-10-29 the crypto and
 codecs exist (BIP-340 verification, secp256k1, ECDH, ChaCha20, HMAC, HKDF,
 XChaCha20-Poly1305, entropy, JSON, filters, NIP-19) and these remain, in
-order. Board aliases are on the [signed queue](../../coax/web/project/QUEUE.md).
+order. Board aliases are on the [signed queue](../../services/project/QUEUE.md).
 
 | # | Prerequisite | Who | State |
 | --- | --- | --- | --- |

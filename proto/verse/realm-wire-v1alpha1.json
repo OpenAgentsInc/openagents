@@ -5,7 +5,7 @@
   "openagents.api.v1alpha1"
  ],
  "description": "What coax/web/api/realms.c writes itself (route.proto, GitHub #13250), byte for byte as its C wrote it before coax/web/api/realm-wire.coax: every refusal the route decides (the API's ErrorReply), `page` added to an SQL answer (a visibility's as jsonb spells it, a make's and a fork's with no spaces), the card's answer, a made realm's lines and a refusal's words for a caller that reads lines. Each golden is a writer of realm-wire.coax, its arguments and the body.",
- "check": "coax/web/tool.sh coax/web/api/realm-wire-goldens.coax proto/verse/realm-wire-v1alpha1.json",
+ "check": "coax/web/tool.sh services/api/realm-wire-goldens.coax proto/verse/realm-wire-v1alpha1.json",
  "goldens": [
   {
    "name": "refusal: GET the document",

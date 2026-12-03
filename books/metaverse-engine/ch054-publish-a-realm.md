@@ -75,12 +75,12 @@ another environment's realms.
   The server refuses a revision that is not the current one with `409` and
   the current revision, records `published_rev`, `published_sha256` and the
   time, and keeps the revision in `verse.realm_revisions`
-  ([0093_realm_documents.sql](../../coax/web/api/migrations/0093_realm_documents.sql)).
+  ([0093_realm_documents.sql](../../services/api/migrations/0093_realm_documents.sql)).
   `listed: false` keeps the page `noindex` and off `/og`'s rows. In the
   realm, PUBLISH is shown to the owner only when the saved revision is not
   yet the published one.
 - Visitors get the revision published
-  ([0094_realm_live_and_undo.sql](../../coax/web/api/migrations/0094_realm_live_and_undo.sql)).
+  ([0094_realm_live_and_undo.sql](../../services/api/migrations/0094_realm_live_and_undo.sql)).
   Making or forking a realm publishes its first revision. The spec, `/doc`
   and a fork by anyone but the owner are of the published revision; the
   owner and site admins get the latest. Under the realm's name the owner
@@ -257,7 +257,7 @@ engine_check :: (m: string) -> bool #effects(all) {
 ```
 
 The server keeps the same rule in SQL
-([0107_realm_engine_pins.sql](../../coax/web/api/migrations/0107_realm_engine_pins.sql)):
+([0107_realm_engine_pins.sql](../../services/api/migrations/0107_realm_engine_pins.sql)):
 `POST .../<slug>/publish` reads `realms/built/index.html` from the bucket,
 and in one transaction publishes the revision and pins the manifest, or,
 when the page can't be read or names anything not by content, publishes
@@ -408,7 +408,7 @@ The last three lines are the broken cases, each refused.
 
 ### The route, checked end to end
 
-`coax/web/tool.sh coax/web/api/tests/realm_walkthrough.coax` (`PGURL`, `PSQL`,
+`coax/web/tool.sh services/api/tests/realm_walkthrough.coax` (`PGURL`, `PSQL`,
 `WORK`) runs the OpenAgents Metaverse Engine's route against PostgreSQL with every migration
 applied, and works out again from the bytes every digest the server states:
 
@@ -446,7 +446,7 @@ example, in the book's `--coax` runs, debug and release),
 `coax/bin/coax test metaverse/engine/editor/publish.coax --library` (the rule,
 the live page's fixture and its hash, which `sha256sum` agrees with; `coax
 mutate` with no survivors), `coax/web/tool.sh
-coax/web/api/tests/realm_engine_pin.coax` (the same fixture through the SQL
+services/api/tests/realm_engine_pin.coax` (the same fixture through the SQL
 rule gives the same hash; first pin, publish, refused publishes keeping
 nothing, a fork on its parent's engine, a server without a bucket),
 `coax/bin/coax test metaverse/tools/engine-served.coax --library`, the walkthrough

@@ -363,8 +363,8 @@ evaluation, browser adoption or mobile performance.
   with durable encoding, session/source revision identity and host replay
   checks.
 - Consolidate server admission, daily caps and earlier-visit memory. The
-  existing [ask route](../../coax/web/api/npc.c) and
-  [memory migration](../../coax/web/api/migrations/0031_npc_memory.sql)
+  existing [ask route](../../services/api/npc.c) and
+  [memory migration](../../services/api/migrations/0031_npc_memory.sql)
   still own those policies. Local player IDs are not authentication
   credentials.
 - Specify and check who can teach or remove facts in each realm. The fixture

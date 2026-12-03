@@ -13,7 +13,7 @@
 # EF_GAPS), components-to-move (coax/web/components-check.coax CC_TO_MOVE),
 # wire-allowlist (the lines of proto/wire-allowlist.txt), tools-port (the lines of
 # coax/tools-port.txt), layer-RULE (metaverse/engine/layer-allowlist.txt's lines per rule)
-# and sql-rules-routes (coax/web/api/*.c calling plpgsql functions in schema.sql, directly or
+# and sql-rules-routes (services/api/*.c calling plpgsql functions in schema.sql, directly or
 # through sql functions that call them).
 #
 # The rule. Walking BASE..REV (first parent), the baseline of a count starts at
@@ -27,7 +27,7 @@
 # the growth is not red. A count that falls is the new baseline.
 set -uo pipefail
 export LC_ALL=C
-CN_FILES=(metaverse/everglade/features.coax everglade/features.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse/engine/layer-allowlist.txt metaverse-engine/layer-allowlist.txt contexts.txt coax/web/api/schema.sql ':(glob)coax/web/api/*.c')
+CN_FILES=(metaverse/everglade/features.coax everglade/features.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse/engine/layer-allowlist.txt metaverse-engine/layer-allowlist.txt contexts.txt services/api/schema.sql ':(glob)services/api/*.c')
 CN_NAMES="parity-known parity-gaps wire-allowlist tools-port layer-engine-up layer-everglade-up layer-tests layer-context sql-rules-routes"
 cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is left out)
   local r="$1" feat_path="" allow_path=""
@@ -64,12 +64,12 @@ cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is l
     git show "$r:$allow_path" |
       awk -v has_ctx="$has_ctx" '!/^[[:space:]]*(#|$)/ { n[$1]++ } END { m = has_ctx ? 4 : 3; split("engine-up everglade-up tests context", k, " "); for (i = 1; i <= m; i++) print "layer-" k[i], n[k[i]] + 0 }'
   fi
-  if git cat-file -e "$r:coax/web/api/schema.sql" 2> /dev/null; then
+  if git cat-file -e "$r:services/api/schema.sql" 2> /dev/null; then
     local fns
     # The plpgsql functions, and the sql functions that call one at any depth: a route that asks
     # verse.edit_switch, a sql wrapper of the plpgsql verse.edit_switch_0110 (migrations/0110), asks
     # plpgsql rules too. A function's text runs from its CREATE line to pg_dump's next "--" line.
-    fns="$(git show "$r:coax/web/api/schema.sql" | awk '
+    fns="$(git show "$r:services/api/schema.sql" | awk '
       function flush() { if (fn != "" && fn ~ /\./) { nm[++N] = fn; lg[N] = lang; bd[N] = body } fn = ""; lang = ""; body = "" }
       /^CREATE (OR REPLACE )?FUNCTION / { flush(); fn = $0; sub(/^CREATE (OR REPLACE )?FUNCTION /, "", fn); sub(/\(.*/, "", fn) }
       fn != "" && lang == "" && /LANGUAGE / { lang = ($0 ~ /LANGUAGE plpgsql([;[:space:]]|$)/) ? "plpgsql" : "other" }
@@ -89,7 +89,7 @@ cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is l
       }
     ' | sort -u)"
     n=0
-    [[ -z "$fns" ]] || n="$(git grep -Fl -f <(printf '%s\n' "$fns") "$r" -- ':(glob)coax/web/api/*.c' 2> /dev/null | wc -l | tr -d ' ')"
+    [[ -z "$fns" ]] || n="$(git grep -Fl -f <(printf '%s\n' "$fns") "$r" -- ':(glob)services/api/*.c' 2> /dev/null | wc -l | tr -d ' ')"
     echo "sql-rules-routes $n"
   fi
 }

@@ -5,7 +5,7 @@
 > [`metaverse/room/release-set.coax`](../../metaverse/room/release-set.coax) and
 > [`metaverse/room/release-set-policy.coax`](../../metaverse/room/release-set-policy.coax)
 > ([`docs/deployment/release-set.md`](../../docs/deployment/release-set.md)),
-> backed by [`coax/web/api/deploy.sh`](../../coax/web/api/deploy.sh),
+> backed by [`services/api/deploy.sh`](../../services/api/deploy.sh),
 > [`metaverse/room/vm-deploy.sh`](../../metaverse/room/vm-deploy.sh),
 > [`coax/web/release.sh`](../../coax/web/release.sh), and pre-release fault
 > qualification in
@@ -41,7 +41,7 @@ content)` pins—strands every player in a reload loop (`#13163`, `#13387`).
 | --- | --- | --- |
 | Release-set policy (`#authority`) | Enforces deploy/rollback order, wire & 3-pin gates, staging lock, pinned promotion, and 7-bit canary verdict | [`metaverse/room/release-set-policy.coax`](../../metaverse/room/release-set-policy.coax) |
 | Release-set CLI | `coax/web/tool.sh release-set ship\|rollback\|status\|page-wire` (`--staging` or production) | [`metaverse/room/release-set.coax`](../../metaverse/room/release-set.coax), [`docs/deployment/release-set.md`](../../docs/deployment/release-set.md) |
-| Part deploy scripts | Deploys API (`deploy.sh`), room VM canary/fleet/rollback (`vm-deploy.sh`), and web pages (`release.sh`) | [`coax/web/api/deploy.sh`](../../coax/web/api/deploy.sh), [`metaverse/room/vm-deploy.sh`](../../metaverse/room/vm-deploy.sh), [`coax/web/release.sh`](../../coax/web/release.sh) |
+| Part deploy scripts | Deploys API (`deploy.sh`), room VM canary/fleet/rollback (`vm-deploy.sh`), and web pages (`release.sh`) | [`services/api/deploy.sh`](../../services/api/deploy.sh), [`metaverse/room/vm-deploy.sh`](../../metaverse/room/vm-deploy.sh), [`coax/web/release.sh`](../../coax/web/release.sh) |
 | Fault qualification gate | Four bounded `mmo-fault-v2` slices (`durable`, `overlap`, `startup`, `isolation`); fails closed on timeout or truncation | [`metaverse/room/mmo-fault-policy.coax`](../../metaverse/room/mmo-fault-policy.coax) |
 
 **What remains to ship:** Staging deploys, staging bot canaries, pin/wire gates,

@@ -3,7 +3,7 @@
 // Full Auto & Voice Duplex policies into one C library (Generated/gallery.c + Generated/gallery.h).
 //   coax/bin/coax test apps/ios/ios-app.coax
 #run_steps 250000000;
-#load "../../coax/web/api/account-chat-cloud-wire.coax";
+#load "../../services/api/account-chat-cloud-wire.coax";
 #load "../../coax/lib/cloud/tool-wire.coax";
 #load "../../coax/lib/agent/engine/placement-policy.coax";
 #load "../../coax/lib/agent/desktop/full-auto.coax";

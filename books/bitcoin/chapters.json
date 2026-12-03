@@ -550,8 +550,8 @@
       ],
       "adopted_by": [
         "apps/coax-site/nip/nip01-verify.coax",
-        "coax/web/api/nip98.coax",
-        "coax/web/project/landing-nostr.coax"
+        "services/api/nip98.coax",
+        "services/project/landing-nostr.coax"
       ]
     },
     {

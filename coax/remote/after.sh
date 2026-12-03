@@ -117,7 +117,7 @@ source "$here/counts.sh"
 parts="${OA_AFTER_PARTS:-6}"
 module_parts="${OA_AFTER_MODULE_PARTS:-3}"
 fast_parts="${OA_AFTER_FAST_PARTS:-3}"
-api_parts="${OA_AFTER_API_PARTS:-2}"   # coax/web/api/test.sh --part: see docs/metaverse/remote-builds.md, "The API suite"
+api_parts="${OA_AFTER_API_PARTS:-2}"   # services/api/test.sh --part: see docs/metaverse/remote-builds.md, "The API suite"
 gap="${OA_AFTER_GAP:-10800}"   # a full run costs about $0.30 of host time (2026-11-09)
 fast_gap="${OA_AFTER_FAST_GAP:-0}"
 retries="${OA_AFTER_RETRIES:-2}"
@@ -1209,7 +1209,7 @@ run_head() {
     fi
     [[ -z "$changed" ]] || ! grep -qv '\.md$' <<< "$changed" || jobs+=("web $ref" "room-since $ref${prod:+ $prod}" "coder-since $ref")
     # The API suite's parts only when the change reaches it (check.sh's api_inputs; it checks again).
-    if grep -v '\.md$' <<< "$changed" | grep -E '^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)' > /dev/null; then
+    if grep -v '\.md$' <<< "$changed" | grep -E '^(services/api/|services/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)' > /dev/null; then
       for (( i = 1; i <= api_parts; i++ )); do jobs+=("api-since $ref $i/$api_parts"); done
     fi
     # The last full run's failures, each as its own check.

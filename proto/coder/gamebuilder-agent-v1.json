@@ -1,7 +1,7 @@
 {
   "profile": "gamebuilder.agent.start.v1",
   "version": 1,
-  "codec": "coax/web/api/gamebuilder-agent-wire.coax",
+  "codec": "services/api/gamebuilder-agent-wire.coax",
   "transport": "POST /api/gamebuilder/agents/v1, authenticated first-party JSON; read replies reuse chat ControlReply, Turn and EventPage v2alpha1.",
   "fields": [
     {

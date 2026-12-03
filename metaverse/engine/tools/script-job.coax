@@ -4,7 +4,7 @@
 // a sandbox, so a source we did not write is compiled here and nowhere else. Run it through its wrapper,
 // which takes the environment away, applies this file's limits and denies the network where the
 // platform can:
-//   coax/web/script-job.sh SOURCE.coax NAME OUTDIR
+//   services/script-job.sh SOURCE.coax NAME OUTDIR
 // It writes OUTDIR/NAME.wasm and OUTDIR/NAME.json (realm.script.v1) and exits 0, or prints why not and
 // exits 1 (2: usage, or a job that could not be set up). What it does:
 //   1. The source is at most 65,536 bytes of text, and names no file. Before any compiler runs, every
@@ -174,12 +174,12 @@ tool_main :: () -> int #export_c #effects(all) {
     return 0;
   }
   if args_count(a[..]) != 3 || args_at(a[..], 0).count == 0 || args_at(a[..], 0)[0] == '-' {
-    tool_errln("usage: coax/web/script-job.sh SOURCE.coax NAME OUTDIR   (or --limits)");
+    tool_errln("usage: services/script-job.sh SOURCE.coax NAME OUTDIR   (or --limits)");
     return 2;
   }
   source := args_at(a[..], 0); name := args_at(a[..], 1); out_dir := args_at(a[..], 2);
   rb: [1024] u8; repo := proc_getenv("COAX_TOOL_REPO", rb[..]);
-  if repo == "" { tool_errln("script-job: run it through coax/web/script-job.sh"); return 2; }
+  if repo == "" { tool_errln("script-job: run it through services/script-job.sh"); return 2; }
   if !sj_name_ok(name) { return sj_refuse("a script's name is lowercase letters, digits and hyphens, a letter first, at most 48"); }
   work: [1] SjWork; w := work[..];
   n := fs_read(source, w[0].source[..]);

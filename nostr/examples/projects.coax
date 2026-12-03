@@ -32,7 +32,7 @@ LABEL :: [13] string.["project tea", "issue timer", "issue scale", "order", "cla
   "issue grind under coffee", "claim scale, root kind 1111"];
 NE_NAME :: [9] string.["ok", "json", "shape", "limit", "hex", "output", "alias", "id", "signature"];
 
-// The verified view's gate, as coax/web/project/landing-fold.coax keeps it:
+// The verified view's gate, as services/project/landing-fold.coax keeps it:
 // the original bytes are verified first (id and BIP-340 signature), and only
 // then does the store read them, keeping the owner's events of the kinds the
 // fold reads. Returns the event's index, or -1.

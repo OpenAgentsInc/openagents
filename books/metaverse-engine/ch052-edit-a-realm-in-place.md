@@ -287,7 +287,7 @@ POST /api/playtest/realms/forge-court/save  {"rev":1,"moved":[]}     -> 409 {"er
 Any change to the realm makes a new revision, including a row switched on
 the board, so a save read before that change is refused too. The newer write
 never simply wins. The rule lives in
-[coax/web/api/migrations/0093_realm_documents.sql](../../coax/web/api/migrations/0093_realm_documents.sql)
+[services/api/migrations/0093_realm_documents.sql](../../services/api/migrations/0093_realm_documents.sql)
 (`verse.realm_save`).
 
 ## Worked by hand
@@ -462,8 +462,8 @@ shortened to PUT HERE.
   its inverse; a stale slot edit is refused; a replayed log gives the same
   document and a replay onto a changed one stops; slot text packs and refuses
   what can't fit.
-- `coax/web/tool.sh coax/web/api/tests/realm_engine_pin.coax` with
-  `PIN_SQL=coax/web/api/tests/realm_shapes.sql`: the server's side of shapes
+- `coax/web/tool.sh services/api/tests/realm_engine_pin.coax` with
+  `PIN_SQL=services/api/tests/realm_shapes.sql`: the server's side of shapes
   (bounds, a save keeps them, refusals change nothing, visitors, forks and
   undo carry them).
 - `coax/bin/coax test metaverse/web/myrealm.coax`: MOVE moves only
@@ -475,8 +475,8 @@ shortened to PUT HERE.
   revision it was read at; a 409 keeps the changes unsaved, and reading the
   spec again does not drop them; a visitor gets none of the owner's
   controls; the row fits a 390 px phone.
-- `coax/web/tool.sh coax/web/api/tests/realm_engine_pin.coax` with
-  `PIN_SQL=coax/web/api/tests/realm_edit_log.sql`: the server's log. Slots
+- `coax/web/tool.sh services/api/tests/realm_engine_pin.coax` with
+  `PIN_SQL=services/api/tests/realm_edit_log.sql`: the server's log. Slots
   read and written by these names; a save, the settings, a row, lore, a quest
   and a card accepted are one step each; undo walks back to each earlier
   state and redo forward again, cards with them; a new edit drops the redo; a
@@ -484,13 +484,13 @@ shortened to PUT HERE.
   back and forth; a step kept before 0111 undoes its whole revision; lore and
   quests published, undone and forked with the document; lore moved in from
   the old rows as one revision, older hashes unchanged, visitors unchanged.
-- `coax/web/tool.sh coax/web/api/tests/realm_cli_api.coax`: the built CLI
+- `coax/web/tool.sh services/api/tests/realm_cli_api.coax`: the built CLI
   against a local API built from this tree (not a fixture): rotate, resize,
   remove, lore and a quest, a stale rotate refused, three undos taking back
   exactly one edit each, a publish pinned with its engine, a fork whose edit
   stays its own, and redo and a stale redo (23 checks, 2026-11-02; with the
-  rest in `coax/web/api/realm-gate.sh`, which runs on Linux).
-- `coax/web/api/test.sh` (`test_realm_fork.py`): only the owner saves; a save
+  rest in `services/api/realm-gate.sh`, which runs on Linux).
+- `services/api/test.sh` (`test_realm_fork.py`): only the owner saves; a save
   from an older revision is refused with the revision there now; moves are
   validated and rounded to the centimetre; a save, a placement, a row switch,
   an accepted and a declined card are each undone as one step.

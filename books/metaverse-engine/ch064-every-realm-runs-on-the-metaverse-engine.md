@@ -86,7 +86,7 @@ built beside it), and the modules it is recorded to run on:
 <!-- source: metaverse/engine/tools/realm-inventory.coax record -->
 ```jai
 // Each realm: its page, the units its engine is built from (the module and the libraries beside
-// it, as metaverse/web/build.sh builds them; the Grid's as coax/web/project/build-home.sh
+// it, as metaverse/web/build.sh builds them; the Grid's as services/project/build-home.sh
 // does), and the shared modules it is recorded to run on.
 InvRealm :: struct { slug: string; want: string; units: string; }
 INV_REALMS :: [15] InvRealm.[

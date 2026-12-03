@@ -500,9 +500,9 @@ each pack's last lines are shown; the tool prints every entry.)
   [pack_haunt.py](../../metaverse/worlds/tools/pack_haunt.py) and
   [pack_sandbox.py](../../metaverse/worlds/tools/pack_sandbox.py) for their realms.
 - [coax/web/uploads.js](../../coax/web/uploads.js): action 30 and messages
-  52 and 53, used for Hecate's Cemetery's pets (`coax/web/api/villa.c`).
+  52 and 53, used for Hecate's Cemetery's pets (`services/api/villa.c`).
 - [metaverse/web/droprealm.coax](../../metaverse/web/droprealm.coax):
-  a project's dropped models packed by `coax/web/api/drops.c` into a `VPK1`
+  a project's dropped models packed by `services/api/drops.c` into a `VPK1`
   pack, stood in a ring, scaled into `MIN_SIZE`–`MAX_SIZE` metres.
 
 ## Still to do

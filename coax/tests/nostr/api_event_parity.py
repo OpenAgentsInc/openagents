@@ -51,7 +51,7 @@ class PublicApiEventParity(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='coax-api-event-')
         d = Path(cls.temp.name)
         flags = shlex.split(run('pkg-config', '--cflags', '--libs', 'libsecp256k1', 'openssl'))
-        run('cc', '-std=c11', '-O2', '-shared', '-fPIC', ROOT / 'coax/web/api/nostr.c', '-o', d / 'api.so', *flags)
+        run('cc', '-std=c11', '-O2', '-shared', '-fPIC', ROOT / 'services/api/nostr.c', '-o', d / 'api.so', *flags)
         cls.api = C.CDLL(str(d / 'api.so'))
         cls.api.nostr_verify_event.argtypes = [C.c_char_p, C.c_size_t, C.POINTER(ApiEvent), C.c_char_p, C.c_size_t]
         cls.api.nostr_verify_event.restype = C.c_bool

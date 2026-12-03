@@ -48,9 +48,9 @@ hash. Lamp Cove at revision 4:
 ```
 
 The server builds it from the realm's row (`verse.realm_doc` in
-[0111_realm_edit_log.sql](../../coax/web/api/migrations/0111_realm_edit_log.sql),
+[0111_realm_edit_log.sql](../../services/api/migrations/0111_realm_edit_log.sql),
 first written in
-[0093_realm_documents.sql](../../coax/web/api/migrations/0093_realm_documents.sql))
+[0093_realm_documents.sql](../../services/api/migrations/0093_realm_documents.sql))
 and hashes it (`verse.realm_doc_sha`). Any change to what the realm is (its
 features, the rows switched off, its tools, things placed, moves, shapes,
 lore, quests) makes a new revision, and each saved, published, forked or made
@@ -60,7 +60,7 @@ Every entity a layout makes has a stable name: its feature and its index in
 that feature's layout (`trees:3`), because the layout comes from the slug's
 seed. `moved` holds an override per moved entity. Two later fields are in the
 document only when they have entries: `shaped` (turns, sizes and removals,
-[0109_realm_shapes.sql](../../coax/web/api/migrations/0109_realm_shapes.sql)),
+[0109_realm_shapes.sql](../../services/api/migrations/0109_realm_shapes.sql)),
 and `lore` and `quests` (0111). A document written before them keeps its
 bytes and its hash.
 
@@ -248,7 +248,7 @@ wrote it, the names the server's undo log uses.
   checked at its edge and one past it. `coax/bin/coax mutate
   metaverse/engine/editor/doc.coax --library --root-only`: 409 mutants, 0 survivors.
 - The independent check is the server. `coax/web/tool.sh
-  coax/web/api/tests/realm_walkthrough.coax` runs the made-realm route against
+  services/api/tests/realm_walkthrough.coax` runs the made-realm route against
   PostgreSQL with every migration applied
   ([chapter 54](ch054-publish-a-realm.md#the-route-checked-end-to-end)): it
   hashes the document a visitor gets and compares that with the hash the SQL
@@ -262,7 +262,7 @@ wrote it, the names the server's undo log uses.
 - [docs/metaverse/realm-builder.md](../../docs/metaverse/realm-builder.md): the
   builder's flow (setup questions, prompt, board, toggles, MAKE IT), the
   catalogue (`verse.builder_catalogue()` in
-  `coax/web/api/migrations/0048_realm_builder.sql`, extended by 0097's
+  `services/api/migrations/0048_realm_builder.sql`, extended by 0097's
   `enclosure`, `centre`, `layout` and `path`), limits (200 placed things, 50
   waiting cards) and the composition rules.
 - [metaverse/web/builder.coax](../../metaverse/web/builder.coax):

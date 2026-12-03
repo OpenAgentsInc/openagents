@@ -2,7 +2,7 @@
   "profile": "openagents.capacity-record",
   "version": 1,
   "description": "Capacity record v1 (#13296, docs/deployment/soak.md): one night's soak of the full fleet, as the soak writes it, posts it to POST /api/playtest/capacity-record (signed as a room's `capacity` write), the API stores it whole and GET /api/playtest/capacity answers it. Text: a `capacity 1` line, then one `KEY VALUE` line for each field in order, every line always, a newline after the last. One codec, coax/web/api/soak-record.coax.",
-  "check": "coax/web/tool.sh coax/web/api/soak-record-profile.coax proto/verse/capacity-record-v1.json",
+  "check": "coax/web/tool.sh services/api/soak-record-profile.coax proto/verse/capacity-record-v1.json",
   "fields": [
     {
       "key": "day",

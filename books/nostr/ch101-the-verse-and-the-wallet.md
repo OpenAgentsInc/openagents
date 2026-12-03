@@ -71,7 +71,7 @@ In production today:
   restore the wallet are the same words that derive the NIP-06 Nostr key,
   so one backup covers both.
 - **Presence and Lobby.** Realms on the web post their position over HTTP to
-  [coax/web/api/room.c](../../coax/web/api/room.c), which answers with the
+  [services/api/room.c](../../services/api/room.c), which answers with the
   others from SQL. Fairy Forest
   ([fairyroom.coax](../../metaverse/web/fairy/fairyroom.coax)) posts every
   0.25 seconds and draws the ten nearest others.

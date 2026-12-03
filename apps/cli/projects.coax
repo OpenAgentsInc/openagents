@@ -1,8 +1,8 @@
 // Account-owned private Projects. The public Nostr work queue keeps `project`.
 // Every request uses the API's codec and the existing profile/NIP-98 transport.
-#load "../../coax/web/api/projects-chat-wire.coax";
+#load "../../services/api/projects-chat-wire.coax";
 #load "../../coax/lib/net/uri.coax";
-#load "../../coax/web/api/account-chat-wire.coax";
+#load "../../services/api/account-chat-wire.coax";
 
 projects_usage :: () {
  print("%\n","Account Projects (login first; --origin and --profile choose the account):");

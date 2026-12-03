@@ -153,7 +153,7 @@ of 2026-11-02, the path didn't answer:
 
 - `https://openagents.com/api/v1/decisions` returns 404.
 - `https://openagents.com/api/v1/systemone` is a NIP-98-signed mesh route
-  to elephant-1 Pylon providers (`coax/web/api/mesh-client.sh`). With the
+  to elephant-1 Pylon providers (`services/api/mesh-client.sh`). With the
   accelerators off, it has no providers to answer.
 
 Coder calls the doors directly through `coax/lib/systemone`, the same

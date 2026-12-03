@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** Hecate's Cemetery runs today on
 > its own private code at `/realms/hecates-cemetery`:
 > [villa.coax](../../metaverse/web/villa.coax) with `villa.wgsl`,
-> `villa-face.c` and the pet memorials served by `coax/web/api/villa.c`.
+> `villa-face.c` and the pet memorials served by `services/api/villa.c`.
 > This chapter plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters.
 > Nothing here runs yet.
 

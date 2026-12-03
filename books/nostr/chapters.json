@@ -315,7 +315,7 @@
       ],
       "adopted_by": [
         "apps/cli/main.coax",
-        "coax/web/project/landing-nostr.coax",
+        "services/project/landing-nostr.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },
@@ -360,7 +360,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "coax/web/project/landing-nostr.coax"
+        "services/project/landing-nostr.coax"
       ]
     },
     {
@@ -385,7 +385,7 @@
       ],
       "adopted_by": [
         "nostr/relay/relay.coax",
-        "coax/web/project/landing-nostr.coax"
+        "services/project/landing-nostr.coax"
       ]
     },
     {
@@ -974,7 +974,7 @@
         "coax/lib/nostr/nip98-observe.coax",
         "coax/lib/nostr/nip98-tags.coax",
         "coax/lib/nostr/nip98_sign.coax",
-        "coax/web/api/nip98.coax",
+        "services/api/nip98.coax",
         "nostr/examples/checks/http-auth.coax",
         "nostr/examples/http-auth.coax"
       ],
@@ -984,7 +984,7 @@
       ],
       "adopted_by": [
         "apps/cli/api.coax",
-        "coax/web/api/nostr.c"
+        "services/api/nostr.c"
       ]
     },
     {
@@ -1713,7 +1713,7 @@
       ],
       "adopted_by": [
         "apps/cli/pylon.coax",
-        "coax/web/project/landing-nostr.coax",
+        "services/project/landing-nostr.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },
@@ -2083,7 +2083,7 @@
       "source": [
         "apps/coax-site/project-fold.coax",
         "apps/coax-site/project-live.coax",
-        "coax/web/project/landing-fold.coax",
+        "services/project/landing-fold.coax",
         "nostr/examples/projects.coax",
         "nostr/examples/checks/projects.coax"
       ],
@@ -2112,9 +2112,9 @@
         "apps/coax-site/nip/nip01-verify.coax",
         "coax/lib/nostr/nip06.coax",
         "coax/lib/nostr/nip98_sign.coax",
-        "coax/web/api/agent-policy.coax",
-        "coax/web/api/auth-policy.coax",
-        "coax/web/api/nip98.coax",
+        "services/api/agent-policy.coax",
+        "services/api/auth-policy.coax",
+        "services/api/nip98.coax",
         "nostr/examples/web-sign-in.coax",
         "nostr/examples/checks/web-sign-in.coax"
       ],
@@ -2124,9 +2124,9 @@
       ],
       "adopted_by": [
         "apps/cli/account.coax",
-        "coax/web/api/agents.c",
-        "coax/web/api/auth.c",
-        "coax/web/api/nostr.c"
+        "services/api/agents.c",
+        "services/api/auth.c",
+        "services/api/nostr.c"
       ]
     },
     {

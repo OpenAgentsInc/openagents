@@ -1,0 +1,88 @@
+// Generate the realm's chapter rows from the book registry, preserving status.
+// coax/web/tool.sh bitcoin-lab-map [--check]
+#import "Basic";
+#load "../../coax/lib/sys/tool.coax";
+#load "../../coax/lib/sys/fs.coax";
+#load "../../coax/lib/json/json.coax";
+#load "../../apps/coax-site/labs/bitcoin-lab-data.coax";
+MapText :: struct {bytes:[2097152]u8;n:int;bad:bool;}
+// Whether a chapter is taught at one of the walk's stations (metaverse/web/labs/bitcoin-lab-walk.coax).
+map_visual :: (n:int)->string {return ifx n==1||n==4||n==5 then "at the stations" else "not available";}
+MAP_STATIONS :: [7]string.["Chain","Transactions/UTXOs","Proof/Script","Node","Mempool/Mining","Wallets","Lightning"];
+map_add :: (b:[]MapText,s:string) {
+  if s.count>b[0].bytes.count-b[0].n {b[0].bad=true;return;}
+  for c:s {b[0].bytes[b[0].n]=c;b[0].n+=1;}
+}
+map_number :: (b:[]MapText,n:int) {
+  bytes:[32]u8;o:[1]Jo;jo_start(o[..],bytes[..]);jo_int(o[..],n);map_add(b,jo_text(o[..]));
+}
+map_save :: (b:[]MapText,path:string,check:bool)->bool {
+  if b[0].bad {return false;}
+  text:=cast(string)b[0].bytes[0..<b[0].n];old:[2097152]u8;k:=fs_read(path,old[..]);
+  if k>=0 && cast(string)old[0..<k]==text {return true;}
+  if check {tool_err("stale: ");tool_errln(path);return false;}
+  return fs_write(path,text);
+}
+map_html :: (b:[]MapText,text:string) {
+  for c:text {
+    if c=='&' {map_add(b,"&amp;");}else if c=='<' {map_add(b,"&lt;");}
+    else {one:=[1]u8.[c];map_add(b,cast(string)one[..]);}
+  }
+}
+map_recording :: (b:[]MapText,html:bool) {
+  map_add(b,ifx html then "<h2>Recorded regtest blocks</h2><p>Validated-v1 recording, not a live node. Observation time unknown. Each cube is one block. Exact outpoint links imply no wallet ownership.</p>" else "\n## Recorded regtest blocks\n\nValidated-v1 recording; observation time unknown. Full transaction inputs, outputs, scripts and spend occurrences are in the HTML fallback and compiled recording.\n");
+  for phase:0..<3 {
+    snap:=LAB_SNAPSHOTS[phase];map_add(b,ifx html then "<h2>Snapshot " else "\n### Snapshot ");map_number(b,phase);map_add(b," — height ");map_number(b,snap.height);
+    map_add(b,ifx html then "</h2><p>Committed tip: <code>" else "\n\nCommitted tip: `");map_add(b,snap.hash);map_add(b,ifx html then "</code></p>" else "`\n\n| Height | State | Full block hash | Bytes | Weight | Transactions |\n| --- | --- | --- | --- | --- | --- |\n");
+    for index:snap.first..<snap.first+snap.count {
+      row:=LAB_BLOCKS[index];map_add(b,ifx html then "<p><strong>Block " else "| ");map_number(b,row.height);map_add(b,ifx html then " — " else " | ");map_add(b,ifx row.active then "active" else "stale");
+      map_add(b,ifx html then "</strong></p><p>Hash <code>" else " | ");map_add(b,row.hash);map_add(b,ifx html then "</code></p><p>Bytes " else " | ");map_number(b,row.size);map_add(b,ifx html then "; weight " else " | ");map_number(b,row.weight);map_add(b,ifx html then "; transactions " else " | ");map_number(b,row.count);
+      if !html {map_add(b," |\n");continue;}
+      map_add(b,"; header Unix time ");map_number(b,row.time);map_add(b,"</p><p>Previous <code>");map_add(b,row.previous);map_add(b,"</code>; chainwork <code>");map_add(b,row.chainwork);map_add(b,"</code></p><ul>");
+      for t:row.tx..<row.tx+row.count {
+        tx:=LAB_TXS[t];map_add(b,"<li><p>Transaction ");map_number(b,tx.order);map_add(b," <code>");map_add(b,tx.txid);map_add(b,"</code>; bytes ");map_number(b,tx.size);map_add(b,"; weight ");map_number(b,tx.weight);map_add(b,".</p><p>Inputs: ");
+        for i:tx.input..<tx.input+tx.ni {input:=LAB_INPUTS[i];if input.coinbase {map_add(b,"coinbase; ");}else {map_add(b,"<code>");map_add(b,input.txid);map_add(b,":");map_number(b,input.vout);map_add(b,"</code>; ");}}
+        map_add(b,"</p><ul>");for i:0..<tx.no {
+          output:=LAB_OUTPUTS[tx.output+i];map_add(b,"<li>Output ");map_number(b,i);map_add(b,": ");map_number(b,output.value_sat);map_add(b," sat; ");
+          map_add(b,ifx output.status=="unspent" && tx.order==0 && row.height+100>snap.height then "immature" else output.status);
+          map_add(b,"; script <code>");map_add(b,output.script_hex);map_add(b,"</code>");
+          if output.address!="" {map_add(b,"; address <code>");map_add(b,output.address);map_add(b,"</code>");}
+          if output.spend!="" {map_add(b,"; spent by <code>");map_add(b,output.spend);map_add(b,"</code> in block <code>");map_add(b,output.spend_block);map_add(b,"</code> input ");map_number(b,output.vin);}
+          map_add(b,"</li>");
+        }map_add(b,"</ul></li>");
+      }map_add(b,"</ul>");
+    }
+  }if html {map_add(b,"\n");}
+}
+map_target :: (d:Jv,row:int,plan:string,out:[]u8)->string {
+  file:=jv_get(d,row,"file");if jv_kind(d,file)==JV_STRING {return jv_raw(d,file);}
+  // A planned chapter has no file yet: link its exact done-criteria row.
+  pattern:[1]MapText;map_add(pattern[..],"| ");map_number(pattern[..],jv_int(d,jv_get(d,row,"number"),0));map_add(pattern[..],". ");
+  prefix:=cast(string)pattern[0].bytes[0..<pattern[0].n];line:=1;start:=0;
+  for i:0..<plan.count {
+    if i==start && i+prefix.count<=plan.count && plan[i..<i+prefix.count]==prefix {
+      b:[1]MapText;map_add(b[..],"PLAN.md#L");map_number(b[..],line);
+      if b[0].n>out.count {return "";}for k:0..<b[0].n {out[k]=b[0].bytes[k];}
+      return cast(string)out[0..<b[0].n];
+    }
+    if plan[i]=='\n' {start=i+1;line+=1;}
+  }
+  return "";
+}
+// Parts are assigned once; cross-cutting verification chapters sit at Node.
+map_station :: (n:int)->int {
+  if n<=25 || (n>=35 && n<=39) || (n>=41 && n<=45) || (n>=100 && n<=103) {return 2;}
+  if (n>=26 && n<=33) || (n>=94 && n<=99) || (n>=122 && n<=123) {return 5;}
+  if n==34 || n==40 || n==57 || n==125 {return 1;}
+  if n>=104 && n<=115 {return 6;}
+  if n>=81 && n<=88 {return 4;}
+  if n>=46 && n<=60 {return 0;}
+  return 3;
+}
+#test "every chapter has one station and the integration chapters keep their homes" {
+  for n:1..<126 {#assert map_station(n)>=0 && map_station(n)<7;}
+  #assert map_station(1)==2 && map_station(34)==1 && map_station(46)==0;
+  #assert map_station(64)==3 && map_station(82)==4 && map_station(99)==5;
+  #assert map_station(110)==6 && map_station(117)==3 && map_station(125)==1;
+}
+#load "bitcoin-lab-map-run.coax";

@@ -24,7 +24,7 @@
 #load "../../../coax/lib/text/nfkc.coax";
 #load "../../../coax/lib/nostr/nip46.coax";
 #load "../../../coax/lib/nostr/nip98_sign.coax";
-#load "../../../coax/web/api/nip98.coax";
+#load "../../../services/api/nip98.coax";
 #load "../../../coax/lib/nostr/nip05.coax";
 
 NLK_COUNT :: 5;
