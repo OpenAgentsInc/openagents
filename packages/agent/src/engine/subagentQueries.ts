@@ -7,11 +7,51 @@ import {
   mapJobStatusToSubagentStatus
 } from "./engineHelpers.ts"
 import type { OpenAgentsEngineInternals } from "./engineInternals.ts"
-import type { EngineSubagentDetail, EngineSubagentStatus } from "./engineTypes.ts"
+import type { EngineSubagentDetail, EngineSubagentStatus, ExternalSubagentAdapter } from "./engineTypes.ts"
 import {
   parseSessionContextToAutonomousWakeups,
   parseSessionContextToSubagentTranscript
 } from "./sessionContextParsers.ts"
+
+export function registerExternalSubagentAdapter(
+  this: OpenAgentsEngineInternals,
+  adapter: ExternalSubagentAdapter
+): () => void {
+  const cleanPrefix = adapter.idPrefix.trim()
+  if (cleanPrefix.length === 0) throw new Error("ExternalSubagentAdapter.idPrefix must be non-empty.")
+  const idx = this.externalSubagentAdapters.findIndex((a) => a.idPrefix === cleanPrefix)
+  if (idx >= 0) this.externalSubagentAdapters[idx] = adapter
+  else this.externalSubagentAdapters.push(adapter)
+  return () => {
+    const i = this.externalSubagentAdapters.indexOf(adapter)
+    if (i >= 0) this.externalSubagentAdapters.splice(i, 1)
+  }
+}
+
+export function findExternalSubagentAdapter(
+  this: OpenAgentsEngineInternals,
+  subagentId: string
+): ExternalSubagentAdapter | null {
+  const clean = subagentId.trim()
+  if (clean.length === 0) return null
+  for (const adapter of this.externalSubagentAdapters) {
+    if (clean.startsWith(adapter.idPrefix)) return adapter
+  }
+  return null
+}
+
+export function queueConversationContextNote(
+  this: OpenAgentsEngineInternals,
+  conversationId: string,
+  note: string
+): void {
+  const text = note.trim()
+  if (text.length === 0) return
+  const key = (conversationId.trim() || this.activeConversationId) || "__default__"
+  const existing = this.pendingExternalContextNotesByConv.get(key)
+  if (existing) existing.push(text)
+  else this.pendingExternalContextNotesByConv.set(key, [text])
+}
 
 export async function resolveParentSessionId(
   this: OpenAgentsEngineInternals,

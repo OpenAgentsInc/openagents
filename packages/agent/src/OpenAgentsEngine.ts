@@ -127,9 +127,12 @@ import {
   waitForIdleTree as waitForIdleTreeFn
 } from "./engine/sessionOperations.ts"
 import {
+  findExternalSubagentAdapter as findExternalSubagentAdapterFn,
   getSubagentDetail as getSubagentDetailFn,
   hydrateSubagentsForConversation as hydrateSubagentsForConversationFn,
   listSubagents as listSubagentsFn,
+  queueConversationContextNote as queueConversationContextNoteFn,
+  registerExternalSubagentAdapter as registerExternalSubagentAdapterFn,
   resolveParentSessionId as resolveParentSessionIdFn,
   sendSubagentMessage as sendSubagentMessageFn,
   stopSubagent as stopSubagentFn,
@@ -283,74 +286,27 @@ export class OpenAgentsEngine {
     this.requireAuth = options.requireAuth !== false
     this.authHeader = options.initialAuthHeader?.trim() || null
     this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
-    if (options.externalSubagentAdapters && options.externalSubagentAdapters.length > 0) {
-      for (const adapter of options.externalSubagentAdapters) {
-        this.registerExternalSubagentAdapter(adapter)
-      }
+    if (options.externalSubagentAdapters) {
+      for (const adapter of options.externalSubagentAdapters) this.registerExternalSubagentAdapter(adapter)
     }
   }
 
   registerExternalSubagentAdapter(adapter: ExternalSubagentAdapter): () => void {
-    const cleanPrefix = adapter.idPrefix.trim()
-    if (cleanPrefix.length === 0) {
-      throw new Error("ExternalSubagentAdapter.idPrefix must be non-empty.")
-    }
-    const existingIdx = this.externalSubagentAdapters.findIndex((a) => a.idPrefix === cleanPrefix)
-    if (existingIdx >= 0) {
-      this.externalSubagentAdapters[existingIdx] = adapter
-    } else {
-      this.externalSubagentAdapters.push(adapter)
-    }
-    return () => {
-      const idx = this.externalSubagentAdapters.indexOf(adapter)
-      if (idx >= 0) this.externalSubagentAdapters.splice(idx, 1)
-    }
+    return registerExternalSubagentAdapterFn.call(this as unknown as OpenAgentsEngineInternals, adapter)
   }
 
   /** @internal */
   findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null {
-    const clean = subagentId.trim()
-    if (clean.length === 0) return null
-    for (const adapter of this.externalSubagentAdapters) {
-      if (clean.startsWith(adapter.idPrefix)) return adapter
-    }
-    return null
+    return findExternalSubagentAdapterFn.call(this as unknown as OpenAgentsEngineInternals, subagentId)
   }
 
-  emitExternalSubagentEvent(event: ExternalSubagentEvent): void {
-    this.emit(event)
-  }
+  emitExternalSubagentEvent(event: ExternalSubagentEvent): void { this.emit(event) }
+  nextExternalTicket(): number { return this.nextTicket++ }
+  getActiveConversationId(): string { return this.activeConversationId }
+  getActiveSessionId(): string | null { return this.activeSessionId }
 
-  nextExternalTicket(): number {
-    const ticket = this.nextTicket
-    this.nextTicket += 1
-    return ticket
-  }
-
-  getActiveConversationId(): string {
-    return this.activeConversationId
-  }
-
-  getActiveSessionId(): string | null {
-    return this.activeSessionId
-  }
-
-  /**
-   * Queues an append-only context handoff note (e.g. from a direct `/claude` delegation)
-   * to be prepended to the next user prompt in `conversationId` without mutating the
-   * frozen session-start system prompt (preserving Law 1 prefix-cache immutability).
-   */
   queueConversationContextNote(conversationId: string, note: string): void {
-    const conv = conversationId.trim() || this.activeConversationId
-    const text = note.trim()
-    if (text.length === 0) return
-    const key = conv || "__default__"
-    const existing = this.pendingExternalContextNotesByConv.get(key)
-    if (existing) {
-      existing.push(text)
-    } else {
-      this.pendingExternalContextNotesByConv.set(key, [text])
-    }
+    queueConversationContextNoteFn.call(this as unknown as OpenAgentsEngineInternals, conversationId, note)
   }
 
   getCwd(): string {

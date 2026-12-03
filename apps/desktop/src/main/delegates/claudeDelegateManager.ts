@@ -997,6 +997,15 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       resumeClaudeSessionId = existing.claudeSessionId
       effectiveCwd = existing.directory
       worktreePath = existing.worktreePath
+      if (run.reply.trim().length > 0) {
+        run.nextActSeq += 1
+        run.activity.push({
+          id: `${run.id}-said-${run.nextActSeq}`,
+          kind: "said",
+          text: run.reply.trim()
+        })
+        run.reply = ""
+      }
       run.status = "running"
       run.endedAtMs = null
       run.errorText = ""
