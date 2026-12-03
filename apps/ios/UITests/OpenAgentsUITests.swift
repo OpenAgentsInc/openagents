@@ -86,19 +86,37 @@ final class OpenAgentsUITests: XCTestCase {
         sidebarBtn.tap()
         let newChatBtn = app.buttons["New chat"]
         let projectsBtn = app.buttons["Projects"]
+        let environmentsBtn = app.buttons["Environments"]
         XCTAssertTrue(newChatBtn.waitForExistence(timeout: 5), "Expected New chat sidebar item")
         XCTAssertTrue(projectsBtn.exists, "Expected Projects sidebar item")
+        XCTAssertTrue(environmentsBtn.exists, "Expected Environments sidebar item")
         projectsBtn.tap()
         XCTAssertTrue(backToChatBtn.waitForExistence(timeout: 5), "Expected Back to chat in Projects view")
         backToChatBtn.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected return to chat after Projects")
+
+        // Open Sidebar -> Environments, verify Cloud Sandboxes & Machines tabs and New Environment button, return to chat.
+        sidebarBtn.tap()
+        XCTAssertTrue(environmentsBtn.waitForExistence(timeout: 5), "Expected Environments sidebar item")
+        environmentsBtn.tap()
+        let envHeading = app.staticTexts["Environments & Machines"]
+        XCTAssertTrue(envHeading.waitForExistence(timeout: 5), "Expected Environments & Machines heading")
+        let newEnvBtn = app.buttons["New Environment"]
+        XCTAssertTrue(newEnvBtn.exists, "Expected New Environment button")
+        let machinesTab = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Machines")).firstMatch
+        XCTAssertTrue(machinesTab.exists, "Expected Machines tab in Environments view")
+        machinesTab.tap()
+        let genCmdBtn = app.buttons["Generate Command"]
+        XCTAssertTrue(genCmdBtn.waitForExistence(timeout: 5), "Expected Connect a Desktop Machine card in Machines tab")
+        backToChatBtn.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected return to chat after Environments")
 
         // Type into the composer and confirm Submit becomes enabled.
         composer.tap()
         composer.typeText("hello mobile")
         XCTAssertTrue(submitBtn.isEnabled, "Expected Submit button to enable after typing")
 
-        // Open Sidebar -> Account menu -> Settings -> Sign out -> returns immediately to Login Gate.
+        // Open Sidebar -> Account menu -> verify Environments & Machines + Settings -> Appearance theme switching -> Sign out.
         sidebarBtn.tap()
         let accountMenuBtn = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Account menu for"))
@@ -112,11 +130,30 @@ final class OpenAgentsUITests: XCTestCase {
         )
         accountMenuBtn.tap()
 
+        let envMenuItem = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Environments & Machines"))
+            .firstMatch
+        XCTAssertTrue(envMenuItem.waitForExistence(timeout: 5), "Expected Environments & Machines in account menu")
+
         let settingsMenuItem = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", "Settings"))
             .firstMatch
         XCTAssertTrue(settingsMenuItem.waitForExistence(timeout: 5), "Expected Settings item in account menu")
         settingsMenuItem.tap()
+
+        // Verify Appearance theme picker and live Light <-> Dark switching (cards use role="radio").
+        let appearanceHeading = app.staticTexts["Appearance"]
+        XCTAssertTrue(appearanceHeading.waitForExistence(timeout: 5), "Expected Appearance section in Settings")
+        let lightThemeOption = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Light"))
+            .firstMatch
+        XCTAssertTrue(lightThemeOption.waitForExistence(timeout: 5), "Expected Light theme card in Appearance")
+        lightThemeOption.tap()
+        let noirThemeOption = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Institute Noir"))
+            .firstMatch
+        XCTAssertTrue(noirThemeOption.waitForExistence(timeout: 5), "Expected Institute Noir theme card in Appearance")
+        noirThemeOption.tap()
 
         let signOutBtn = app.buttons["Sign out"]
         XCTAssertTrue(signOutBtn.waitForExistence(timeout: 5), "Expected Sign out button in Settings")

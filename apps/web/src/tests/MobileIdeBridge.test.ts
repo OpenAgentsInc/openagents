@@ -308,4 +308,59 @@ describe("MobileIdeBridge", () => {
 
     bridge.dispose()
   })
+
+  it("handles ideSetPreferences alias, colorTheme persistence, and idePreviewTheme native forwarding", async () => {
+    const storage = makeMemoryStorage()
+    const nativePosts: Array<Record<string, unknown>> = []
+
+    const bridge = createMobileIdeBridge({
+      storage,
+      getMeta: () => ({
+        os: "ios",
+        appVersion: "1.0.0",
+        buildNumber: "1456",
+        apiOrigin: "https://openagents.com"
+      }),
+      postBareNative: (msg) => nativePosts.push(msg),
+      subscribeEvents: () => () => {},
+      invokeRpc: async <T,>(): Promise<T> => ({ ok: true }) as T
+    })
+
+    const previewRes = await bridge.invokeIde<Record<string, unknown>>("idePreviewTheme", {
+      colorTheme: "light"
+    })
+    expect(previewRes["ok"]).toBe(true)
+    expect(nativePosts).toContainEqual({ method: "previewColorTheme", colorTheme: "light" })
+
+    const setRes = await bridge.invokeIde<Record<string, unknown>>("ideSetPreferences", {
+      selectedModel: "google/gemini-4-hydrogen",
+      interactiveApprovals: true,
+      colorTheme: "light-high-contrast"
+    })
+    expect(setRes["ok"]).toBe(true)
+    expect((setRes["prefs"] as Record<string, unknown>)["colorTheme"]).toBe("light-high-contrast")
+    expect(nativePosts).toContainEqual({ method: "setModel", model: "google/gemini-4-hydrogen" })
+    expect(nativePosts).toContainEqual({ method: "setGated", gated: true })
+    expect(nativePosts).toContainEqual({ method: "setColorTheme", colorTheme: "light-high-contrast" })
+
+    bridge.dispose()
+
+    // Reloading from storage preserves persisted colorTheme & approvals
+    const reloaded = createMobileIdeBridge({
+      storage,
+      getMeta: () => ({
+        os: "ios",
+        appVersion: "1.0.0",
+        buildNumber: "1456",
+        apiOrigin: "https://openagents.com"
+      }),
+      postBareNative: () => {},
+      subscribeEvents: () => () => {},
+      invokeRpc: async <T,>(): Promise<T> => ({ ok: true }) as T
+    })
+    const state = await reloaded.invokeIde<Record<string, unknown>>("ideGetState")
+    expect((state["prefs"] as Record<string, unknown>)["colorTheme"]).toBe("light-high-contrast")
+    expect((state["prefs"] as Record<string, unknown>)["interactiveApprovals"]).toBe(true)
+    reloaded.dispose()
+  })
 })

@@ -117,6 +117,24 @@ export const renderBareSidebar = (
                               onClick: BareMsg.TpOpenedProjects()
                             })
                           })()
+                        : null,
+                      !isLocalOnly
+                        ? (() => {
+                            const envCount = model.env.environments.length
+                            return SidebarPrimaryAction(h, {
+                              icon: "git-branch",
+                              label: "Environments",
+                              active: model.activeView === "environments",
+                              trailing:
+                                envCount > 0
+                                  ? h.span
+                                      .class("oa-text-12 font-mono text-tertiary")
+                                      .children(String(envCount))
+                                  : undefined,
+                              testId: "bare-sidebar-environments-btn",
+                              onClick: BareMsg.EnvOpenedEnvironments()
+                            })
+                          })()
                         : null
                     )
                 ),
@@ -429,7 +447,8 @@ export const renderBareSidebar = (
                           readBakedBuildVersionLabel(),
                         showSettings: true,
                         showCredits: !isLocalOnly && model.credits.loaded,
-                        showEnvironments: false,
+                        showEnvironments: !isLocalOnly,
+                        envCount: model.env.environments.length,
                         showTeams: !isLocalOnly,
                         authAction: isLocalOnly ? "sign-in" : "sign-out",
                         testId: "bare-account-menu-trigger"
@@ -440,6 +459,7 @@ export const renderBareSidebar = (
                           if (action === "sign-in") return BareMsg.RequestedSignInFromLocalOnly()
                           if (action === "credits") return BareMsg.CreditsClickedOpenClaim()
                           if (action === "settings") return BareMsg.RequestedOpenSettings()
+                          if (action === "environments") return BareMsg.EnvOpenedEnvironments()
                           if (action === "teams") return BareMsg.TpOpenedTeams()
                           return undefined
                         }

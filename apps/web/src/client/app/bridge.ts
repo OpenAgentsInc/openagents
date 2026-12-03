@@ -95,6 +95,8 @@ export const eventListeners = new Set<(event: BareWorkerEvent, at: number) => vo
 export const sidebarToggleListeners = new Set<() => void>()
 export const newChatListeners = new Set<() => void>()
 export const modelPickerListeners = new Set<() => void>()
+export const openSettingsListeners = new Set<() => void>()
+export const openEnvironmentsListeners = new Set<() => void>()
 export const liveConversationsListeners = new Set<
   (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
 >()
@@ -416,6 +418,18 @@ export const dispatchBareNewChat = (): void => {
 
 export const dispatchBareOpenModelPicker = (): void => {
   for (const listener of modelPickerListeners) {
+    listener()
+  }
+}
+
+export const dispatchBareOpenSettings = (): void => {
+  for (const listener of openSettingsListeners) {
+    listener()
+  }
+}
+
+export const dispatchBareOpenEnvironments = (): void => {
+  for (const listener of openEnvironmentsListeners) {
     listener()
   }
 }

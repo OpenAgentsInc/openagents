@@ -25,6 +25,7 @@ import {
   renderBareProjectWorkspacePane,
   renderBareTeamsPane
 } from "../../components/BareTeamsProjects.ts"
+import { renderBareEnvironmentsPane } from "../../components/BareEnvironments.ts"
 import {
   renderBareVoiceMiniPill,
   renderBareVoiceScreen
@@ -342,6 +343,35 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                 accountEmail,
                 accountInitials
               })
+            : model.activeView === "environments"
+              ? renderBareEnvironmentsPane(h, model.env, {
+                  activeTeamId: model.tp.activeTeamId,
+                  teams: model.tp.teams,
+                  handlers: {
+                    onRefresh: () => BareMsg.EnvRefreshedAll(),
+                    onSelectTab: (tab) => BareMsg.EnvTabSelected({ tab }),
+                    onSelectEnvironment: (envId) => BareMsg.EnvSelectedEnvironment({ envId }),
+                    onSelectDesktopHost: (hostId) => BareMsg.EnvSelectedDesktopHost({ hostId }),
+                    onStartCreate: () => BareMsg.EnvStartedCreate(),
+                    onStartEdit: (envId) => BareMsg.EnvStartedEdit({ envId }),
+                    onCancelForm: () => BareMsg.EnvCancelledForm(),
+                    onChangeName: (value) =>
+                      BareMsg.EnvDraftChanged({ field: "name", value }),
+                    onChangeTeamScope: (value) =>
+                      BareMsg.EnvDraftChanged({ field: "teamScope", value }),
+                    onChangeRepoInput: (value) =>
+                      BareMsg.EnvDraftChanged({ field: "repoInput", value }),
+                    onAddRepo: () => BareMsg.EnvRepoAdded({}),
+                    onQuickAddRepo: (slug) => BareMsg.EnvRepoAdded({ slug }),
+                    onRemoveRepo: (slug) => BareMsg.EnvRepoRemoved({ slug }),
+                    onChangeSetup: (value) =>
+                      BareMsg.EnvDraftChanged({ field: "setup", value }),
+                    onSaveEnvironment: () => BareMsg.EnvSavedEnvironment(),
+                    onDeleteEnvironment: (envId) => BareMsg.EnvDeletedEnvironment({ envId }),
+                    onMintConnectCommand: () => BareMsg.EnvMintConnectCommand(),
+                    onRevokeHost: (hostId) => BareMsg.EnvRevokedHost({ hostId })
+                  }
+                })
             : model.activeView === "teams"
               ? renderBareTeamsPane(h, model.tp, {
                   onRefresh: () => BareMsg.TpRefreshedAll(),
@@ -1216,7 +1246,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               return undefined
                             },
                             UpdatedStashEntries: () => undefined,
-                            RequestedOpenEnvironments: () => BareMsg.RequestedPickCwd(),
+                            RequestedOpenEnvironments: () =>
+                              isLocalOnly
+                                ? BareMsg.RequestedPickCwd()
+                                : BareMsg.EnvOpenedEnvironments(),
                             RequestedIngestUrl: () => undefined,
                             ToggledDictation: () => BareMsg.ToggledVoiceView(),
                             ToggledLiveVoice: () => BareMsg.ToggledVoiceView(),

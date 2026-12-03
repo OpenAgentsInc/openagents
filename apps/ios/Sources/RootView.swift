@@ -13,7 +13,7 @@ struct RootView: View {
             shell: shell
         )
         .ignoresSafeArea()
-        .background(Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0).ignoresSafeArea())
+        .background(shell.activeColorTheme.swiftUIColor.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.2), value: account.isLoggedIn)
     }
 }

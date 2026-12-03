@@ -69,6 +69,8 @@ import {
   modelPickerListeners,
   type NativeDesktopWindow,
   newChatListeners,
+  openEnvironmentsListeners,
+  openSettingsListeners,
   postNativeMessage,
   requestBareLiveRefresh,
   requestNativeAuth,
@@ -96,6 +98,12 @@ export const bareWorkerEventsSubscription = Subscription.make(
         }
         const onOpenModelPicker = () => {
           Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+        }
+        const onOpenSettings = () => {
+          Queue.offerUnsafe(queue, BareMsg.RequestedOpenSettings())
+        }
+        const onOpenEnvironments = () => {
+          Queue.offerUnsafe(queue, BareMsg.EnvOpenedEnvironments())
         }
         const onWindowKeyDown = (ev: KeyboardEvent) => {
           if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
@@ -200,6 +208,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
         modelPickerListeners.add(onOpenModelPicker)
+        openSettingsListeners.add(onOpenSettings)
+        openEnvironmentsListeners.add(onOpenEnvironments)
         liveConversationsListeners.add(onLiveConversations)
         liveSnapshotListeners.add(onLiveSnapshot)
         liveCreditsListeners.add(onLiveCredits)
@@ -252,6 +262,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
           onToggleSidebar,
           onNewChat,
           onOpenModelPicker,
+          onOpenSettings,
+          onOpenEnvironments,
           onWindowKeyDown,
           onLiveConversations,
           onLiveSnapshot,
@@ -270,6 +282,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
         onToggleSidebar,
         onNewChat,
         onOpenModelPicker,
+        onOpenSettings,
+        onOpenEnvironments,
         onWindowKeyDown,
         onLiveConversations,
         onLiveSnapshot,
@@ -287,6 +301,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
           sidebarToggleListeners.delete(onToggleSidebar)
           newChatListeners.delete(onNewChat)
           modelPickerListeners.delete(onOpenModelPicker)
+          openSettingsListeners.delete(onOpenSettings)
+          openEnvironmentsListeners.delete(onOpenEnvironments)
           liveConversationsListeners.delete(onLiveConversations)
           liveSnapshotListeners.delete(onLiveSnapshot)
           liveCreditsListeners.delete(onLiveCredits)

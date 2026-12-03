@@ -360,11 +360,40 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             if let gated = msg["gated"] as? Bool {
                 sessionBridge.setInteractiveApprovals(gated)
             }
+        case "setColorTheme":
+            if let themeId = msg["colorTheme"] as? String {
+                shell.setColorTheme(themeId)
+                selectionHaptic.selectionChanged()
+            }
+            if let id = msg["id"] as? String, !id.isEmpty {
+                sendBareRpcReply(id: id, payload: ["ok": true, "colorTheme": shell.activeColorTheme.id])
+            }
+        case "previewColorTheme":
+            if let themeId = msg["colorTheme"] as? String {
+                shell.previewColorTheme(themeId)
+            }
+        case "setEnvironment":
+            let envId = (msg["environmentId"] as? String) ?? ""
+            let target = (msg["executionTarget"] as? String) ?? "cloud"
+            let hostId = (msg["desktopHostId"] as? String) ?? ""
+            sessionBridge.setEnvironment(
+                environmentId: envId,
+                executionTarget: target,
+                desktopHostId: hostId
+            )
+            if let id = msg["id"] as? String, !id.isEmpty {
+                sendBareRpcReply(id: id, payload: ["ok": true])
+            }
         case "submit":
             let id = (msg["id"] as? String) ?? ""
             let text = (msg["text"] as? String) ?? ""
             let conversationId = msg["conversationId"] as? String
-            let accepted = sessionBridge.submitPrompt(text, clientConversationId: conversationId)
+            let attachments = (msg["attachments"] as? [[String: Any]]) ?? []
+            let accepted = sessionBridge.submitPrompt(
+                text,
+                attachments: attachments,
+                clientConversationId: conversationId
+            )
             if accepted {
                 lightHaptic.impactOccurred()
             }

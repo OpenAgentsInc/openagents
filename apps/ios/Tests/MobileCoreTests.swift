@@ -615,6 +615,60 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(ideEvents.last?["kind"] as? String, "session")
         XCTAssertEqual(ideEvents.last?["sessionId"] as? String, "")
     }
+
+    @MainActor
+    func testMobileColorThemeSpecAndEnvironmentTargetPersistence() {
+        let origTheme = MobileColorThemeSpec.loadPersisted()
+        defer { MobileColorThemeSpec.savePersisted(origTheme) }
+
+        XCTAssertEqual(MobileColorThemeSpec.all.count, 8)
+        let light = MobileColorThemeSpec.resolve("light")
+        XCTAssertFalse(light.isDark)
+        XCTAssertEqual(light.polarity, "light")
+
+        let highContrast = MobileColorThemeSpec.resolve("light-high-contrast")
+        XCTAssertFalse(highContrast.isDark)
+        XCTAssertEqual(highContrast.id, "light-high-contrast")
+
+        let unknown = MobileColorThemeSpec.resolve("does-not-exist")
+        XCTAssertEqual(unknown.id, "institute-noir")
+        XCTAssertTrue(unknown.isDark)
+
+        let shell = MobileShellState()
+        shell.setColorTheme("light")
+        XCTAssertEqual(shell.activeColorTheme.id, "light")
+        XCTAssertFalse(shell.activeColorTheme.isDark)
+        XCTAssertEqual(MobileColorThemeSpec.loadPersisted().id, "light")
+
+        // Preview updates activeColorTheme live without overwriting persisted UserDefaults.
+        shell.previewColorTheme("dark-midnight")
+        XCTAssertEqual(shell.activeColorTheme.id, "dark-midnight")
+        XCTAssertEqual(MobileColorThemeSpec.loadPersisted().id, "light")
+
+        // Environment & desktop target selection persists cleanly on MobileCloudSessionBridge.
+        let unauthedAuth = AppAuth(
+            origin: "https://openagents.com",
+            store: InMemoryTokenStore(tokens: nil),
+            device: nil
+        )
+        let acct = MobileAccountController(auth: unauthedAuth)
+        let bridge = MobileCloudSessionBridge(account: acct)
+        let origEnv = bridge.activeEnvironmentId
+        let origTarget = bridge.activeExecutionTarget
+        let origHost = bridge.activeDesktopHostId ?? ""
+        defer {
+            bridge.setEnvironment(environmentId: origEnv, executionTarget: origTarget, desktopHostId: origHost)
+        }
+
+        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "cloud", desktopHostId: "")
+        XCTAssertEqual(bridge.activeEnvironmentId, "env_custom_1")
+        XCTAssertEqual(bridge.activeExecutionTarget, "cloud")
+        XCTAssertNil(bridge.activeDesktopHostId)
+
+        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "desktop", desktopHostId: "host_mac_1")
+        XCTAssertEqual(bridge.activeExecutionTarget, "desktop")
+        XCTAssertEqual(bridge.activeDesktopHostId, "host_mac_1")
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

@@ -223,6 +223,10 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         panelWidth: Math.max(300, Math.min(760, Number(parsed["panelWidth"] ?? 440) || 440)),
         activePanelTab,
         selectedModel,
+        colorTheme:
+          typeof parsed["colorTheme"] === "string" && parsed["colorTheme"].trim().length > 0
+            ? parsed["colorTheme"].trim()
+            : DEFAULT_PREFS.colorTheme,
         notificationsEnabled: parsed["notificationsEnabled"] !== false,
         interactiveApprovals: parsed["interactiveApprovals"] === true,
         fontSize: Math.max(11, Math.min(18, Number(parsed["fontSize"] ?? 13) || 13))
@@ -671,7 +675,17 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         })
       }
 
-      case "ideSetPrefs": {
+      case "idePreviewTheme": {
+        const theme =
+          typeof params["colorTheme"] === "string" ? params["colorTheme"].trim() : ""
+        if (theme.length > 0) {
+          postBareNative({ method: "previewColorTheme", colorTheme: theme })
+        }
+        return reply({ ok: true })
+      }
+
+      case "ideSetPrefs":
+      case "ideSetPreferences": {
         const next: CloudIdePrefs = { ...prefs }
         if (typeof params["panelOpen"] === "boolean") next.panelOpen = params["panelOpen"]
         if (typeof params["panelWidth"] === "number" && Number.isFinite(params["panelWidth"])) {
@@ -692,6 +706,11 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
           next.selectedModel = params["selectedModel"]
           usageSnapshot = { ...usageSnapshot, model: next.selectedModel }
           postBareNative({ method: "setModel", model: next.selectedModel })
+          triggerHaptic("selection")
+        }
+        if (typeof params["colorTheme"] === "string" && params["colorTheme"].trim().length > 0) {
+          next.colorTheme = params["colorTheme"].trim()
+          postBareNative({ method: "setColorTheme", colorTheme: next.colorTheme })
           triggerHaptic("selection")
         }
         if (typeof params["notificationsEnabled"] === "boolean") {

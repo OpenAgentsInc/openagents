@@ -32,6 +32,7 @@ export interface CloudIdePrefs {
   panelWidth: number
   activePanelTab: "files" | "review" | "terminal" | "context"
   selectedModel: string
+  colorTheme: string
   notificationsEnabled: boolean
   interactiveApprovals: boolean
   fontSize: number
@@ -173,6 +174,7 @@ export const DEFAULT_PREFS: CloudIdePrefs = {
   panelWidth: 440,
   activePanelTab: "review",
   selectedModel: DEFAULT_CLOUD_IDE_MODEL_ID,
+  colorTheme: "institute-noir",
   notificationsEnabled: true,
   interactiveApprovals: false,
   fontSize: 13

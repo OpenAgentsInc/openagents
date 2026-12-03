@@ -49,7 +49,6 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "OpenAgents uses your camera so you can take photos and attach them to your conversations."
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]

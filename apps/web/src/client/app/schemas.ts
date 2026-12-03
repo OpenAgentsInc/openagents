@@ -13,6 +13,7 @@ import {
   BareTeamsProjectsState,
   BareWorkspaceView
 } from "../components/BareTeamsProjects.ts"
+import { BareEnvironmentsState } from "../components/BareEnvironments.ts"
 import { BareVoiceState } from "../components/BareVoiceScreen.ts"
 
 export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
@@ -1382,6 +1383,7 @@ export const BareModel = Schema.Struct({
   settingsOpen: Schema.Boolean,
   activeView: BareWorkspaceView,
   tp: BareTeamsProjectsState,
+  env: BareEnvironmentsState,
   voice: BareVoiceState,
   colorTheme: UiColorThemeId,
   previewColorTheme: Schema.NullOr(UiColorThemeId),

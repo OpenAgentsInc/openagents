@@ -1,6 +1,7 @@
 import { BrowserHost } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
+import { applyColorTheme, DEFAULT_COLOR_THEME_ID, isUiColorThemeId, readStoredColorTheme } from "@openagentsinc/ui/tokens"
 
 initSpinnerEpoch()
 installWindowRefocusGuard()
@@ -10,6 +11,8 @@ import {
   type BareMessage,
   BareMsg,
   CheckBareUpdate,
+  dispatchBareOpenEnvironments,
+  dispatchBareOpenSettings,
   enableBareLiveConvexSync,
   ensureNativeDispatchers,
   HydrateBareConvex,
@@ -32,12 +35,12 @@ import {
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "./BareApp.ts"
+import { readStoredBareEnvironmentPrefs } from "./components/BareEnvironments.ts"
 import {
   BareConvexSyncClient,
   type BareConvexSyncToken,
   DEFAULT_CONVEX_URL
 } from "./services/BareConvexSync.ts"
-import { dispatchDesktopIdeShortcut } from "./components/DesktopIdeWorkbench.ts"
 import {
   getInitialMobileMeta,
   invokeMobileRpc,
@@ -93,7 +96,14 @@ const applyMobileDocumentAttrs = (): void => {
   const os = getInitialMobileMeta()?.os === "android" ? "android" : "ios"
   document.documentElement.setAttribute("data-desktop-os", os)
   document.documentElement.setAttribute("data-mobile-os", os)
-  document.documentElement.setAttribute("data-theme", "dark")
+  const nativeInitial =
+    typeof window !== "undefined"
+      ? (window as unknown as { readonly __oaBareInitialColorTheme?: unknown }).__oaBareInitialColorTheme
+      : undefined
+  const resolvedTheme = isUiColorThemeId(nativeInitial)
+    ? nativeInitial
+    : (readStoredColorTheme() ?? DEFAULT_COLOR_THEME_ID)
+  applyColorTheme(resolvedTheme, { persist: false })
 }
 
 const installSharedMobileBootstrap = (): void => {
@@ -205,10 +215,10 @@ const mobileIdeBridge = installMobileIdeBridge({
 })
 
 subscribeMobileEvents((ev) => {
-  if (ev.topic === "mobile.openSettings") {
-    dispatchDesktopIdeShortcut("open-settings")
-  } else if (ev.topic === "mobile.openUsage" || ev.topic === "mobile.openEnvironments") {
-    dispatchDesktopIdeShortcut("panel-context")
+  if (ev.topic === "mobile.openSettings" || ev.topic === "mobile.openUsage") {
+    dispatchBareOpenSettings()
+  } else if (ev.topic === "mobile.openEnvironments") {
+    dispatchBareOpenEnvironments()
   }
 })
 
@@ -406,6 +416,13 @@ const Main = Layer.effectDiscard(
     ensureNativeDispatchers()
     enableBareLiveConvexSync({ syncClient: mobileConvexSync, streamDeltas: false })
     applyMobileDocumentAttrs()
+    const envPrefs = readStoredBareEnvironmentPrefs()
+    postNativeMessage({
+      method: "setEnvironment",
+      environmentId: envPrefs.activeEnvId,
+      executionTarget: envPrefs.activeTargetKind,
+      desktopHostId: envPrefs.activeDesktopHostId ?? ""
+    })
     installEnterSubmitGuard()
     installThreadScrollTracking()
     installMobileViewportSync()

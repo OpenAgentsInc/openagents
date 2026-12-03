@@ -789,6 +789,10 @@ export class BareAuthManager {
       cleanPath === "/api/environments" ||
       cleanPath.startsWith("/api/environments/") ||
       cleanPath.startsWith("/api/environments?") ||
+      cleanPath === "/api/desktop/hosts" ||
+      cleanPath.startsWith("/api/desktop/hosts/") ||
+      cleanPath.startsWith("/api/desktop/hosts?") ||
+      cleanPath === "/api/desktop/token" ||
       cleanPath === "/api/sessions" ||
       cleanPath.startsWith("/api/sessions/") ||
       cleanPath.startsWith("/api/sessions?")

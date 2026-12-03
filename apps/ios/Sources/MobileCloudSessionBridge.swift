@@ -613,6 +613,9 @@ final class MobileCloudSessionBridge {
     private(set) var activeConversationID: String?
     private(set) var selectedModel: String
     private(set) var interactiveApprovals: Bool
+    private(set) var activeEnvironmentId: String
+    private(set) var activeExecutionTarget: String
+    private(set) var activeDesktopHostId: String?
 
     private var authCheckInFlight: Bool = false
     #if DEBUG
@@ -635,6 +638,9 @@ final class MobileCloudSessionBridge {
     private static let defaultModelId = "google/gemini-4-neon"
     private static let selectedModelDefaultsKey = "OAMobileSelectedModel"
     private static let interactiveApprovalsDefaultsKey = "OAMobileInteractiveApprovals"
+    private static let activeEnvironmentDefaultsKey = "OAMobileActiveEnvironmentId"
+    private static let activeExecutionTargetDefaultsKey = "OAMobileActiveExecutionTarget"
+    private static let activeDesktopHostDefaultsKey = "OAMobileActiveDesktopHostId"
     static let allowedNeonModels: Set<String> = [
         "google/gemini-4-neon",
         "google/gemini-4-carbon",
@@ -654,6 +660,26 @@ final class MobileCloudSessionBridge {
         let storedModel = UserDefaults.standard.string(forKey: Self.selectedModelDefaultsKey) ?? Self.defaultModelId
         self.selectedModel = Self.allowedNeonModels.contains(storedModel) ? storedModel : Self.defaultModelId
         self.interactiveApprovals = UserDefaults.standard.bool(forKey: Self.interactiveApprovalsDefaultsKey)
+        if ProcessInfo.processInfo.arguments.contains("-OAResetStateForTests") {
+            UserDefaults.standard.removeObject(forKey: Self.activeEnvironmentDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.activeExecutionTargetDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.activeDesktopHostDefaultsKey)
+            self.activeEnvironmentId = "env_empty"
+            self.activeExecutionTarget = "cloud"
+            self.activeDesktopHostId = nil
+        } else {
+            let storedEnv = (UserDefaults.standard.string(forKey: Self.activeEnvironmentDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            self.activeEnvironmentId = storedEnv.isEmpty ? "env_empty" : storedEnv
+            let storedTarget = (UserDefaults.standard.string(forKey: Self.activeExecutionTargetDefaultsKey) ?? "cloud").trimmingCharacters(in: .whitespacesAndNewlines)
+            let storedHost = (UserDefaults.standard.string(forKey: Self.activeDesktopHostDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if storedTarget == "desktop" && !storedHost.isEmpty {
+                self.activeExecutionTarget = "desktop"
+                self.activeDesktopHostId = storedHost
+            } else {
+                self.activeExecutionTarget = "cloud"
+                self.activeDesktopHostId = nil
+            }
+        }
     }
 
     func setSelectedModel(_ rawModel: String) {
@@ -666,6 +692,27 @@ final class MobileCloudSessionBridge {
     func setInteractiveApprovals(_ enabled: Bool) {
         interactiveApprovals = enabled
         UserDefaults.standard.set(enabled, forKey: Self.interactiveApprovalsDefaultsKey)
+    }
+
+    func setEnvironment(environmentId rawEnvId: String, executionTarget rawTarget: String, desktopHostId rawHostId: String) {
+        let trimmedEnv = rawEnvId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedEnv.isEmpty {
+            activeEnvironmentId = trimmedEnv
+            UserDefaults.standard.set(trimmedEnv, forKey: Self.activeEnvironmentDefaultsKey)
+        }
+        let trimmedTarget = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHost = rawHostId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTarget == "desktop" && !trimmedHost.isEmpty {
+            activeExecutionTarget = "desktop"
+            activeDesktopHostId = trimmedHost
+            UserDefaults.standard.set("desktop", forKey: Self.activeExecutionTargetDefaultsKey)
+            UserDefaults.standard.set(trimmedHost, forKey: Self.activeDesktopHostDefaultsKey)
+        } else {
+            activeExecutionTarget = "cloud"
+            activeDesktopHostId = nil
+            UserDefaults.standard.set("cloud", forKey: Self.activeExecutionTargetDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.activeDesktopHostDefaultsKey)
+        }
     }
 
     // MARK: - Auth Lifecycle & WorkOS RPCs
@@ -1028,7 +1075,14 @@ final class MobileCloudSessionBridge {
             return ["ok": false, "status": 400, "error": "Unsupported HTTP method."]
         }
         let cleanPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowedPrefixes = ["/api/teams", "/api/projects", "/api/environments", "/api/sessions"]
+        let allowedPrefixes = [
+            "/api/teams",
+            "/api/projects",
+            "/api/environments",
+            "/api/desktop/hosts",
+            "/api/desktop/token",
+            "/api/sessions",
+        ]
         let isAllowed = allowedPrefixes.contains { prefix in
             cleanPath == prefix || cleanPath.hasPrefix(prefix + "/") || cleanPath.hasPrefix(prefix + "?")
         }
@@ -1097,9 +1151,19 @@ final class MobileCloudSessionBridge {
     }
 
     /// Strict zero-unauthed-inference gate: refuses prompts unless the account is live-verified.
-    func submitPrompt(_ rawPrompt: String, clientConversationId: String? = nil) -> Bool {
-        let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return false }
+    func submitPrompt(
+        _ rawPrompt: String,
+        attachments: [[String: Any]] = [],
+        clientConversationId: String? = nil
+    ) -> Bool {
+        let trimmedPrompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt: String
+        if trimmedPrompt.isEmpty {
+            guard !attachments.isEmpty else { return false }
+            prompt = attachments.count == 1 ? "Analyze the attached image." : "Analyze the attached images."
+        } else {
+            prompt = trimmedPrompt
+        }
 
         guard authVerified, account.auth.loggedIn else {
             authVerified = false
@@ -1122,6 +1186,7 @@ final class MobileCloudSessionBridge {
             guard let self else { return }
             await self.runCloudTurn(
                 prompt: prompt,
+                attachments: attachments,
                 initialServerConversationId: targetConvId,
                 clientConversationId: eventConvId,
                 generation: gen
@@ -1188,6 +1253,7 @@ final class MobileCloudSessionBridge {
 
     private func runCloudTurn(
         prompt: String,
+        attachments: [[String: Any]] = [],
         initialServerConversationId: String?,
         clientConversationId: String,
         generation: UInt64
@@ -1225,7 +1291,7 @@ final class MobileCloudSessionBridge {
         guard !Task.isCancelled, turnGeneration == generation else { return }
 
         // 2. Start turn via POST /api/sessions/:id/turn (recreating conversation once on stale 404).
-        let startResult = await startCloudTurn(conversationId: convId, prompt: prompt)
+        let startResult = await startCloudTurn(conversationId: convId, prompt: prompt, attachments: attachments)
         let startSnapshot: BareSessionSnapshot
         switch startResult {
         case .success(let snap):
@@ -1252,7 +1318,7 @@ final class MobileCloudSessionBridge {
                 emitTurnErrorIfCurrent(message, clientConversationId: eventConvId, generation: generation)
                 return
             }
-            switch await startCloudTurn(conversationId: convId, prompt: prompt) {
+            switch await startCloudTurn(conversationId: convId, prompt: prompt, attachments: attachments) {
             case .success(let snap):
                 startSnapshot = snap
             case .unauthorized:
@@ -1392,16 +1458,28 @@ final class MobileCloudSessionBridge {
         case failure(String)
     }
 
-    private func startCloudTurn(conversationId: String, prompt: String) async -> StartTurnResult {
+    private func startCloudTurn(
+        conversationId: String,
+        prompt: String,
+        attachments: [[String: Any]] = []
+    ) async -> StartTurnResult {
         guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/turn") else {
             return .failure("Invalid OpenAgents Cloud turn URL.")
         }
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "task": prompt,
-            "executionTarget": "cloud",
+            "executionTarget": activeExecutionTarget,
             "model": selectedModel,
             "gated": interactiveApprovals,
         ]
+        if activeExecutionTarget == "desktop", let hostId = activeDesktopHostId, !hostId.isEmpty {
+            payload["desktopHostId"] = hostId
+        } else if !activeEnvironmentId.isEmpty {
+            payload["environmentId"] = activeEnvironmentId
+        }
+        if !attachments.isEmpty {
+            payload["attachments"] = attachments
+        }
         guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
             return .failure("Could not encode prompt.")
         }

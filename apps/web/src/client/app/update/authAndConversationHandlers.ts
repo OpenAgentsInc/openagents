@@ -67,6 +67,7 @@ import {
 } from "../subagentsAndJobsReducer.ts"
 import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
 import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
+import { fetchBareEnvironmentsCmd } from "../environmentCommands.ts"
 import { defineBareUpdateHandlers } from "./types.ts"
 import { type BareMsg } from "../msg.ts"
 
@@ -490,9 +491,13 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         return shouldHydrate
           ? next.run(
               HydrateBareConvex.make({ accountId }),
-              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true })
+              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchBareEnvironmentsCmd.make({})
             )
-          : next.run(fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }))
+          : next.run(
+              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchBareEnvironmentsCmd.make({})
+            )
       }
       if (result.cancelled === true) {
         return $.evolve({

@@ -6,6 +6,7 @@ import {
   readStoredModelIds
 } from "@openagentsinc/ui/ai"
 import { INITIAL_BARE_TEAMS_PROJECTS_STATE } from "./components/BareTeamsProjects.ts"
+import { makeInitialBareEnvironmentsState } from "./components/BareEnvironments.ts"
 import { makeInitialBareVoiceState } from "./components/BareVoiceScreen.ts"
 import {
   BareAuthRpcAck,
@@ -52,7 +53,9 @@ import {
   dispatchBareLiveTeamDetails,
   dispatchBareLiveTeams,
   dispatchBareNewChat,
+  dispatchBareOpenEnvironments,
   dispatchBareOpenModelPicker,
+  dispatchBareOpenSettings,
   dispatchBareToggleSidebar,
   dispatchBareWorkerEvent,
   enableBareLiveConvexSync,
@@ -107,6 +110,7 @@ import {
   makeBareJobPollSubscription
 } from "./app/subscriptions.ts"
 import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
+import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
@@ -150,7 +154,9 @@ export {
   dispatchBareLiveTeamDetails,
   dispatchBareLiveTeams,
   dispatchBareNewChat,
+  dispatchBareOpenEnvironments,
   dispatchBareOpenModelPicker,
+  dispatchBareOpenSettings,
   dispatchBareToggleSidebar,
   dispatchBareWorkerEvent,
   enableBareLiveConvexSync,
@@ -228,6 +234,7 @@ export const BareApp = Html.component({
       settingsOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_BARE_TEAMS_PROJECTS_STATE,
+      env: makeInitialBareEnvironmentsState(),
       voice: makeInitialBareVoiceState(),
       colorTheme: initialColorTheme,
       previewColorTheme: null,
@@ -346,6 +353,7 @@ export const BareApp = Html.component({
   },
   update: {
     ...authAndConversationHandlers,
+    ...environmentsHandlers,
     ...workerCreditsAndProviderHandlers,
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers

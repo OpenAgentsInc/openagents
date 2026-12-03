@@ -673,6 +673,21 @@
   gap: 10px;
 }
 
+@media (max-width: 640px) {
+  .oa-appearance-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .oa-theme-card {
+    padding: 8px;
+    gap: 6px;
+  }
+  .oa-theme-swatch {
+    height: 54px;
+    grid-template-columns: 28px 1fr;
+  }
+}
+
 .oa-theme-card {
   position: relative;
   display: flex;

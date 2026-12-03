@@ -14,6 +14,11 @@ import {
   BareTeamItem,
 } from "../components/BareTeamsProjects.ts"
 import {
+  BareDesktopHostItem,
+  BareEnvironmentsTab
+} from "../components/BareEnvironments.ts"
+import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
+import {
   VoiceActionRecord,
   VoiceActivityState,
   VoiceConnectionStatus,
@@ -250,6 +255,49 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpOpenedProjects: {},
   TpOpenedProject: { projectId: Schema.String },
   TpBackToChat: {},
+
+  // Environments & Machines navigation and CRUD
+  EnvOpenedEnvironments: {},
+  EnvRefreshedAll: {},
+  EnvDataLoaded: {
+    environments: Schema.Array(SandboxEnvironment),
+    hosts: Schema.Array(BareDesktopHostItem),
+    cachedRepos: Schema.Array(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  EnvTabSelected: { tab: BareEnvironmentsTab },
+  EnvSelectedEnvironment: { envId: Schema.String },
+  EnvSelectedDesktopHost: { hostId: Schema.String },
+  EnvStartedCreate: {},
+  EnvStartedEdit: { envId: Schema.String },
+  EnvCancelledForm: {},
+  EnvDraftChanged: {
+    field: Schema.Literals(["name", "teamScope", "repoInput", "setup"]),
+    value: Schema.String
+  },
+  EnvRepoAdded: { slug: Schema.optional(Schema.String) },
+  EnvRepoRemoved: { slug: Schema.String },
+  EnvSavedEnvironment: {},
+  EnvDeletedEnvironment: { envId: Schema.String },
+  EnvMutationSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+    selectEnvId: Schema.optional(Schema.String)
+  },
+  EnvMintConnectCommand: {},
+  EnvConnectCommandSettled: {
+    ok: Schema.Boolean,
+    command: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  EnvRevokedHost: { hostId: Schema.String },
+  EnvRevokeHostSettled: {
+    ok: Schema.Boolean,
+    hostId: Schema.String,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
 
   // Cloud Voice (Sarah · Sulafat via @openagentsinc/voice)
   ToggledVoiceView: {},

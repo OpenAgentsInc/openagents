@@ -1,4 +1,5 @@
 import { Html } from "effect/ui/html"
+import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import {
   formatCreditExpiryRemaining,
   formatUsdCredits,
@@ -18,6 +19,7 @@ import { Input } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
 import { AppearanceThemeSection } from "@openagentsinc/ui/tokens"
+import { formatBareEnvironmentSummary } from "../../components/BareEnvironments.ts"
 import { type BareModel, DEFAULT_BARE_MODELS } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
@@ -28,7 +30,11 @@ import {
   isSubqModel
 } from "../helpers.ts"
 import { BareMsg } from "../msg.ts"
-import { isElectronLocalModelHost } from "../bridge.ts"
+import {
+  isElectronLocalModelHost,
+  readBakedBuildVersionLabel,
+  readNativeInitVersionLabel
+} from "../bridge.ts"
 import { renderLocalModelsSettingsCard } from "./localModelsView.ts"
 
 export const renderBareSettingsPane = (
@@ -159,7 +165,7 @@ export const renderBareSettingsPane = (
             ])
           ),
 
-          // 2. Appearance (7 selectable, live-previewable workspace themes)
+          // 2. Appearance (8 selectable, live-previewable workspace themes)
           AppearanceThemeSection(h, {
             testId: "bare-settings-appearance",
             selectedTheme: model.colorTheme,
@@ -171,6 +177,99 @@ export const renderBareSettingsPane = (
               BareMsg.SettingsToggledPinPreviewColorTheme({ themeId }),
             onClearPreview: () => BareMsg.SettingsClearedColorThemePreview()
           }),
+
+          // 2b. Workspace — Environments & Machines + Teams (when signed in)
+          !isLocalOnly
+            ? Item(h, {
+                variant: "outline",
+                attrs: { "data-testid": "bare-settings-environments" }
+              }).children(
+                ItemContent(h, [
+                  ItemTitle(h, "Environments & Machines"),
+                  ItemDescription(h, formatBareEnvironmentSummary(model.env))
+                ]),
+                ItemActions(h, [
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    attrs: { "data-testid": "bare-settings-environments-btn" },
+                    onClick: BareMsg.EnvOpenedEnvironments(),
+                    children: [Icon(h, { name: "git-branch", size: 12 }), h.span("Manage")]
+                  })
+                ])
+              )
+            : null,
+
+          !isLocalOnly
+            ? Item(h, {
+                variant: "outline",
+                attrs: { "data-testid": "bare-settings-teams" }
+              }).children(
+                ItemContent(h, [
+                  ItemTitle(h, "Teams"),
+                  ItemDescription(
+                    h,
+                    model.tp.teams.filter((t) => t.status !== "archived").length > 0
+                      ? `${model.tp.teams.filter((t) => t.status !== "archived").length} active team workspace${model.tp.teams.filter((t) => t.status !== "archived").length === 1 ? "" : "s"}`
+                      : "Create or join a team workspace to collaborate on shared projects."
+                  )
+                ]),
+                ItemActions(h, [
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    attrs: { "data-testid": "bare-settings-teams-btn" },
+                    onClick: BareMsg.TpOpenedTeams(),
+                    children: [Icon(h, { name: "users", size: 12 }), h.span("Manage")]
+                  })
+                ])
+              )
+            : null,
+
+          // 2c. GitHub Connection (when signed in)
+          !isLocalOnly
+            ? Item(h, {
+                variant: "outline",
+                attrs: { "data-testid": "bare-settings-github" }
+              }).children(
+                ItemContent(h, [
+                  h.div.class("flex items-center gap-2").children(
+                    ItemTitle(h, "GitHub"),
+                    Badge(h, {
+                      color: credits.githubConnected ? "success" : "secondary",
+                      variant: "soft",
+                      size: "sm",
+                      pill: true,
+                      attrs: { "data-testid": "bare-settings-github-badge" },
+                      children: credits.githubConnected
+                        ? credits.githubLogin
+                          ? `@${credits.githubLogin}`
+                          : "Connected"
+                        : "Not connected"
+                    })
+                  ),
+                  ItemDescription(
+                    h,
+                    credits.githubConnected
+                      ? "GitHub is linked for repository access, pull requests, and Cloud Sandboxes."
+                      : "Connect GitHub to clone private repositories in Cloud Sandboxes and claim starter credits."
+                  )
+                ]),
+                ItemActions(h, [
+                  Button(h, {
+                    color: credits.githubConnected ? "secondary" : "primary",
+                    variant: credits.githubConnected ? "outline" : "solid",
+                    size: "xs",
+                    disabled: model.creditsClaimBusy,
+                    attrs: { "data-testid": "bare-settings-github-btn" },
+                    onClick: BareMsg.CreditsClickedConnectGitHub(),
+                    children: credits.githubConnected ? "Reconnect" : "Connect GitHub"
+                  })
+                ])
+              )
+            : null,
 
           // 3. Usage & Credits (USD only)
           Item(h, { variant: "outline" }).children(
@@ -816,7 +915,69 @@ export const renderBareSettingsPane = (
                   BareMsg.SettingsToggledApprovals({ enabled: checked })
               })
             ])
-          )
+          ),
+
+          // 5. About & Updates
+          (() => {
+            const versionLabel =
+              model.appVersion ??
+              (model.updateState !== null
+                ? formatAppVersionLabel({
+                    version: model.updateState.currentVersion,
+                    channel: model.updateState.channel,
+                    commit: model.updateState.currentCommit
+                  })
+                : null) ??
+              readNativeInitVersionLabel() ??
+              readBakedBuildVersionLabel() ??
+              "OpenAgents"
+            const upd = model.updateState
+            const statusText =
+              upd === null
+                ? `Version ${versionLabel}`
+                : upd.status === "checking"
+                  ? `Version ${versionLabel} · Checking for updates…`
+                  : upd.status === "available"
+                    ? `Version ${versionLabel} · Update available (${upd.latestVersion || upd.latestCommit.slice(0, 7)})`
+                    : upd.status === "updating"
+                      ? `Version ${versionLabel} · ${upd.detail || "Updating…"}`
+                      : upd.status === "up_to_date"
+                        ? `Version ${versionLabel} · Up to date`
+                        : upd.status === "error"
+                          ? `Version ${versionLabel} · ${upd.detail || "Update check failed"}`
+                          : `Version ${versionLabel}`
+            return Item(h, {
+              variant: "outline",
+              attrs: { "data-testid": "bare-settings-about" }
+            }).children(
+              ItemContent(h, [
+                ItemTitle(h, "About OpenAgents"),
+                ItemDescription(h, statusText)
+              ]),
+              ItemActions(h, [
+                upd !== null && upd.status === "available" && upd.canAutoApply
+                  ? Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "xs",
+                      attrs: { "data-testid": "bare-settings-update-apply-btn" },
+                      onClick: BareMsg.RequestedApplyUpdate(),
+                      children:
+                        upd.autoApplyMode === "external_store" ? "Open TestFlight" : "Update"
+                    })
+                  : Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      disabled: upd?.status === "checking" || upd?.status === "updating",
+                      attrs: { "data-testid": "bare-settings-check-update-btn" },
+                      onClick: BareMsg.RequestedCheckForUpdate(),
+                      children:
+                        upd?.status === "checking" ? "Checking…" : "Check for updates"
+                    })
+              ])
+            )
+          })()
         )
       )
     )

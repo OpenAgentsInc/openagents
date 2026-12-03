@@ -121,13 +121,6 @@ struct MobileWebRootView: UIViewControllerRepresentable {
 
 @MainActor
 final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    private static let surfaceNoirColor = UIColor(
-        red: 9.0 / 255.0,
-        green: 9.0 / 255.0,
-        blue: 10.0 / 255.0,
-        alpha: 1.0
-    )
-
     private let account: MobileAccountController
     private let shell: MobileShellState
     private let bridge: MobileBridgeHost
@@ -155,11 +148,23 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         NotificationCenter.default.removeObserver(self)
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        shell.activeColorTheme.isDark ? .lightContent : .darkContent
+    }
+
+    private func applyNativeThemeChrome(_ spec: MobileColorThemeSpec) {
+        let bg = spec.uiColor
+        overrideUserInterfaceStyle = spec.isDark ? .dark : .light
+        view.backgroundColor = bg
+        webView?.backgroundColor = bg
+        webView?.scrollView.backgroundColor = bg
+        setNeedsStatusBarAppearanceUpdate()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Self.surfaceNoirColor
+        overrideUserInterfaceStyle = shell.activeColorTheme.isDark ? .dark : .light
+        view.backgroundColor = shell.activeColorTheme.uiColor
         view.accessibilityIdentifier = "mobile.webui.root"
 
         guard let webUIRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true),
@@ -186,8 +191,8 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.isOpaque = false
-        wv.backgroundColor = Self.surfaceNoirColor
-        wv.scrollView.backgroundColor = Self.surfaceNoirColor
+        wv.backgroundColor = shell.activeColorTheme.uiColor
+        wv.scrollView.backgroundColor = shell.activeColorTheme.uiColor
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.bounces = false
         wv.scrollView.isScrollEnabled = false
@@ -224,6 +229,13 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
             name: UIApplication.willEnterForegroundNotification,
             object: nil
         )
+
+        shell.$activeColorTheme
+            .removeDuplicates()
+            .sink { [weak self] theme in
+                self?.applyNativeThemeChrome(theme)
+            }
+            .store(in: &cancellables)
 
         account.$accountID
             .removeDuplicates()
@@ -274,12 +286,24 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
             initJson = "{\"os\":\"ios\",\"appVersion\":\"1.0.0\"}"
         }
 
+        let initialTheme = shell.activeColorTheme
         let source = """
         (function() {
           if (window.__OA_IOS_BOOTSTRAPPED__ === true) return;
           window.__OA_IOS_BOOTSTRAPPED__ = true;
           window.__OA_MOBILE_INIT__ = \(initJson);
           window.__OA_MOBILE_HANDLER__ = "oaMobile";
+          window.__oaBareInitialColorTheme = "\(initialTheme.id)";
+          if (document.documentElement) {
+            if (!document.documentElement.getAttribute("data-color-theme")) {
+              document.documentElement.setAttribute("data-color-theme", "\(initialTheme.id)");
+            }
+            if (!document.documentElement.getAttribute("data-theme-mode")) {
+              document.documentElement.setAttribute("data-theme", "\(initialTheme.polarity)");
+              document.documentElement.setAttribute("data-theme-mode", "\(initialTheme.polarity)");
+              document.documentElement.style.colorScheme = "\(initialTheme.polarity)";
+            }
+          }
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)

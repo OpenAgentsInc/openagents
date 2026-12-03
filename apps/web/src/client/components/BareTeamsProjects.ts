@@ -105,7 +105,7 @@ export type BareProjectWorkspaceData = typeof BareProjectWorkspaceData.Type
 
 export const BareWorkspaceView = Schema.Literals([
   "chat",
-  "settings",
+  "settings", "environments",
   "teams",
   "projects",
   "project",

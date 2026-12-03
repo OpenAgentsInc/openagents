@@ -59,6 +59,7 @@ import {
   SetBareCwd
 } from "../commands.ts"
 import { applyWorkerEvent } from "../workerEventReducer.ts"
+import { fetchBareEnvironmentsCmd } from "../environmentCommands.ts"
 import { defineBareUpdateHandlers } from "./types.ts"
 
 export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
@@ -89,7 +90,10 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         ...(shouldFetchLocalModel ? [fetchLocalModelStateCmd.make()] : []),
         ...(shouldFetchCredits ? [fetchBareCreditsCmd.make({ autoClaim: false })] : []),
         ...(justSignedIn
-          ? [fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true })]
+          ? [
+              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchBareEnvironmentsCmd.make({})
+            ]
           : [])
       ]
       return nextCommands.length > 0
