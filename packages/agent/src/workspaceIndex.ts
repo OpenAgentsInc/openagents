@@ -717,8 +717,7 @@ export const scoreWorkspaceLandmark = (relPath: string): WorkspaceLandmark | nul
     return { path: relPath, category: "docs", score: 950 }
   }
   if (
-    relPath === "protocols/proto/registry.json" ||
-    relPath === "proto/registry.json" ||
+    relPath === "protocols/proto/registry.json" || relPath === "proto/registry.json" ||
     base === "schema.ts" ||
     base === "schema.prisma" ||
     base === "schema.graphql" ||
