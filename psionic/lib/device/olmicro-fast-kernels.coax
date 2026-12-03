@@ -1,0 +1,484 @@
+// Phase-1 Fast Olmicro Device Kernels (#14272):
+//   1. Split-K FlashDecoding (`om_attn_splitk_part` + `om_attn_splitk_reduce`) for Olmicro's
+//      NoPE gated full-attention layers (`< 80 ms` incremental step latency at 8K–64K context).
+//   2. Symmetric Q8_0 (32-weight block: 8 x u32 + f32 scale) & Q4_0 (4 x u32 + f32 scale)
+//      weight quantization, 16-lane coalesced `om_q8_matvec` decode, and 4x8 register-tiled
+//      `om_q8_gemm_tiled` prefill while keeping all 8 GDN [8, 256, 128] recurrent states in FP32.
+// Compiles cleanly across `coax metal-compute`, `coax cuda`, and `coax c`.
+#authority;
+
+OM_Q8_LANES :: 16;
+OM_TILE_ROWS :: 4;
+OM_TILE_TOKENS :: 8;
+
+om_f32_sigmoid :: (x: f32) -> f32 #effects(all) {
+    ax := abs(x);
+    e := exp(-ax);
+    return exp((x - ax) * 0.5f32) / (1.0f32 + e);
+}
+
+om_bf16_to_f32 :: (half: u16) -> f32 #effects(all) {
+    return f32_from_bits(cast(u32) half << 16);
+}
+
+om_q8_code :: (word: u32, lane: int) -> s32 #effects(all) {
+    return cast(s32) cast,trunc(s8) (word >> cast(u32) (8 * lane));
+}
+
+om_q4_code :: (word: u32, lane: int) -> s32 #effects(all) {
+    nib := cast(s32) ((word >> cast(u32) (4 * lane)) & 15);
+    return nib - 8;
+}
+
+// Quantize block `item` of 32 BF16 weights into 8 packed u32 words (4 x s8 each) + 1 f32 scale.
+om_q8_quantize_block :: (item: int, w_bf16: []u16, w_q8: []u32, w_scale: []f32) #export_c #effects(all) {
+    base := item * 32;
+    amax: f32 = 0.0f32;
+    for i: 0..<32 {
+        av := abs(om_bf16_to_f32(w_bf16[base + i]));
+        if av > amax { amax = av; } // mutant: equivalent // av == amax assigns identical amax
+    }
+    w_scale[item] = amax / 127.0f32;
+    for g: 0..<8 {
+        word: u32 = 0;
+        for k: 0..<4 {
+            q := 0;
+            if amax > 0.0f32 {
+                v := (f64(om_bf16_to_f32(w_bf16[base + g * 4 + k])) / f64(amax)) * 127.0;
+                q = int(floor(f32(v) + 0.5f32));
+            }
+            word |= (cast,trunc(u32) q & 0xff) << cast(u32) (8 * k);
+        }
+        w_q8[item * 8 + g] = word;
+    }
+}
+
+// Quantize block `item` of 32 BF16 weights into 4 packed u32 words (8 x u4 offset-8 nibbles) + 1 f32 scale.
+om_q4_quantize_block :: (item: int, w_bf16: []u16, w_q4: []u32, w_scale: []f32) #export_c #effects(all) {
+    base := item * 32;
+    amax: f32 = 0.0f32;
+    for i: 0..<32 {
+        av := abs(om_bf16_to_f32(w_bf16[base + i]));
+        if av > amax { amax = av; } // mutant: equivalent // av == amax assigns identical amax
+    }
+    w_scale[item] = amax / 7.0f32;
+    for g: 0..<4 {
+        word: u32 = 0;
+        for k: 0..<8 {
+            q := 0;
+            if amax > 0.0f32 {
+                v := (f64(om_bf16_to_f32(w_bf16[base + g * 8 + k])) / f64(amax)) * 7.0;
+                q = int(floor(f32(v) + 0.5f32));
+            }
+            nib := cast,trunc(u32) (q + 8) & 15; // mutant: equivalent // +8 === -8 (mod 16), so (q + 8) & 15 == (q - 8) & 15 for every integer q
+            word |= nib << cast(u32) (4 * k);
+        }
+        w_q4[item * 4 + g] = word;
+    }
+}
+
+// Coalesced 16-lane Q8_0 matrix-vector product for single-token step (`tokens == 1`).
+// Writes `partial[lane * rows + row]` matching `dv_reduce(row, rows, 16, partial, out)`.
+om_q8_matvec :: (item: int, rows: int, cols: int, w_q8: []u32, w_scale: []f32, x: []f32, partial: []f32) #export_c #effects(all) {
+    words := cols / 4;
+    blocks := cols / 32;
+    row := item / OM_Q8_LANES;
+    lane := item % OM_Q8_LANES;
+    per := words / OM_Q8_LANES;
+    total: f32 = 0.0f32;
+    for k: 0..<per {
+        g := k * OM_Q8_LANES + lane;
+        bits := w_q8[row * words + g];
+        sc := w_scale[row * blocks + g / 8];
+        dot: f32 = 0.0f32;
+        for j: 0..<4 {
+            dot += f32(om_q8_code(bits, j)) * x[4 * g + j];
+        }
+        total += dot * sc;
+    }
+    partial[lane * rows + row] = total;
+}
+
+// Coalesced 16-lane Q4_0 matrix-vector product (`cols` multiple of 128 -> `words = cols / 8` multiple of 16).
+om_q4_matvec :: (item: int, rows: int, cols: int, w_q4: []u32, w_scale: []f32, x: []f32, partial: []f32) #export_c #effects(all) {
+    words := cols / 8;
+    blocks := cols / 32;
+    row := item / OM_Q8_LANES;
+    lane := item % OM_Q8_LANES;
+    per := words / OM_Q8_LANES;
+    total: f32 = 0.0f32;
+    for k: 0..<per {
+        g := k * OM_Q8_LANES + lane;
+        bits := w_q4[row * words + g];
+        sc := w_scale[row * blocks + g / 4];
+        dot: f32 = 0.0f32;
+        for j: 0..<8 {
+            dot += f32(om_q4_code(bits, j)) * x[8 * g + j];
+        }
+        total += dot * sc;
+    }
+    partial[lane * rows + row] = total;
+}
+
+// 4-row x 8-token register-tiled Q8_0 GEMM prefill kernel (`tokens >= 1`, `rows` multiple of 4, `cols` multiple of 32).
+om_q8_gemm_tiled :: (item: int, rows: int, cols: int, tokens: int, w_q8: []u32, w_scale: []f32, x: []f32, out: []f32) #export_c #effects(all) {
+    tiles := (tokens + OM_TILE_TOKENS - 1) / OM_TILE_TOKENS;
+    r0 := (item / tiles) * OM_TILE_ROWS;
+    t0 := (item % tiles) * OM_TILE_TOKENS;
+    words := cols / 4;
+    blocks := cols / 32;
+    base: [8]int;
+    for t: 0..<OM_TILE_TOKENS {
+        tok := t0 + t;
+        if tok >= tokens { tok = tokens - 1; } // mutant: equivalent // tok == tokens - 1 assigns tokens - 1
+        base[t] = tok * cols;
+    }
+    acc: [32]f32;
+    sc: [4]f32;
+    w_dec: [16]f32;
+    for b: 0..<blocks {
+        for r: 0..<OM_TILE_ROWS {
+            sc[r] = w_scale[(r0 + r) * blocks + b];
+        }
+        for w_idx: 0..<8 {
+            g := b * 8 + w_idx;
+            for r: 0..<OM_TILE_ROWS {
+                bits := w_q8[(r0 + r) * words + g];
+                for j: 0..<4 {
+                    w_dec[r * 4 + j] = f32(om_q8_code(bits, j)) * sc[r];
+                }
+            }
+            for t: 0..<OM_TILE_TOKENS {
+                at := base[t] + 4 * g;
+                for j: 0..<4 {
+                    xv := x[at + j];
+                    for r: 0..<OM_TILE_ROWS {
+                        acc[r * OM_TILE_TOKENS + t] += w_dec[r * 4 + j] * xv;
+                    }
+                }
+            }
+        }
+    }
+    for t: 0..<OM_TILE_TOKENS {
+        if t0 + t < tokens {
+            for r: 0..<OM_TILE_ROWS {
+                out[(t0 + t) * rows + r0 + r] = acc[r * OM_TILE_TOKENS + t];
+            }
+        }
+    }
+}
+
+// Split-K FlashDecoding Stage 1: item = (t * n_heads + h) * splits + split.
+// Computes single-pass online-softmax partial (m, l, acc[128]) over KV slice `[s_lo ..< s_hi]`.
+om_attn_splitk_part :: (
+    item: int,
+    start_pos: int,
+    n_heads: int,
+    n_kv_heads: int,
+    splits: int,
+    q: []f32,
+    k_cache: []f32,
+    v_cache: []f32,
+    part_m: []f32,
+    part_l: []f32,
+    part_acc: []f32
+) #export_c #effects(all) {
+    split := item % splits;
+    th := item / splits;
+    t := th / n_heads;
+    h := th % n_heads;
+    kh := h / (n_heads / n_kv_heads);
+    seq_len := start_pos + t + 1;
+    chunk := (seq_len + splits - 1) / splits;
+    s_lo := split * chunk;
+    s_hi := s_lo + chunk;
+    if s_hi > seq_len { s_hi = seq_len; } // mutant: equivalent // s_hi == seq_len assigns seq_len
+    qb := th * 128;
+    scale := 0.08838834764831845f32; // 1 / sqrt(128)
+
+    m: f32 = -1e30f32;
+    l: f32 = 0.0f32;
+    acc: [128]f32;
+    for s: s_lo..<s_hi {
+        kb := (s * n_kv_heads + kh) * 128;
+        dot: f32 = 0.0f32;
+        for i: 0..<128 {
+            dot += q[qb + i] * k_cache[kb + i];
+        }
+        sc := dot * scale;
+        if sc > m { // mutant: equivalent // when sc == m, rescale = exp(0) = 1 and w = exp(0) = 1 produce identical l and acc
+            rescale := exp(m - sc);
+            l = l * rescale + 1.0f32;
+            for i: 0..<128 {
+                acc[i] = acc[i] * rescale + v_cache[kb + i];
+            }
+            m = sc;
+        } else {
+            w := exp(sc - m);
+            l += w;
+            for i: 0..<128 {
+                acc[i] += w * v_cache[kb + i];
+            }
+        }
+    }
+    part_m[item] = m;
+    part_l[item] = l;
+    for i: 0..<128 {
+        part_acc[item * 128 + i] = acc[i];
+    }
+}
+
+// Split-K FlashDecoding Stage 2: item = (t * n_heads + h) * 128 + d.
+// Combines `splits` partial softmax accumulators and applies Olmicro's FP32 sigmoid output gate.
+om_attn_splitk_reduce :: (
+    item: int,
+    splits: int,
+    part_m: []f32,
+    part_l: []f32,
+    part_acc: []f32,
+    gate: []f32,
+    out: []f32
+) #export_c #effects(all) {
+    th := item / 128;
+    d := item % 128;
+    base_s := th * splits;
+    max_m := part_m[base_s];
+    for s: 1..<splits {
+        ms := part_m[base_s + s];
+        if ms > max_m { max_m = ms; } // mutant: equivalent // ms == max_m assigns identical max_m
+    }
+    den: f32 = 0.0f32;
+    num: f32 = 0.0f32;
+    for s: 0..<splits {
+        scale_s := exp(part_m[base_s + s] - max_m);
+        den += part_l[base_s + s] * scale_s;
+        num += part_acc[(base_s + s) * 128 + d] * scale_s;
+    }
+    out[item] = (num / den) * om_f32_sigmoid(gate[item]);
+}
+
+#test "Q8_0 & Q4_0 block quantization, coalesced matvec, 4x8 tiled GEMM, and Split-K FlashDecoding" #steps 200000000 {
+    // 1. Sigmoid overflow safety & symmetry + BF16/Q8/Q4 lane extractors.
+    #assert abs(f64(om_f32_sigmoid(0.0f32)) - 0.5) < 0.000001;
+    #assert abs(f64(om_f32_sigmoid(2.0f32)) - (1.0 / (1.0 + exp(-2.0)))) < 0.00001;
+    #assert abs(f64(om_f32_sigmoid(-2.0f32)) - (1.0 / (1.0 + exp(2.0)))) < 0.00001;
+    #assert om_f32_sigmoid(105.0f32) == 1.0f32 && om_f32_sigmoid(-105.0f32) == 0.0f32;
+    #assert om_bf16_to_f32(0x4000) == 2.0f32 && om_bf16_to_f32(0xc040) == -3.0f32;
+    #assert om_q8_code(0x80ff017f, 0) == 127 && om_q8_code(0x80ff017f, 1) == 1;
+    #assert om_q8_code(0x80ff017f, 2) == -1 && om_q8_code(0x80ff017f, 3) == -128;
+    #assert om_q4_code(0xf097180f, 0) == 7 && om_q4_code(0xf097180f, 1) == -8;
+    #assert om_q4_code(0xf097180f, 2) == 0 && om_q4_code(0xf097180f, 3) == -7;
+    #assert om_q4_code(0xf097180f, 7) == 7;
+
+    // 2. Q8_0 & Q4_0 quantization on zero block (item=0), i=0-max block, and i=31-max block.
+    wb: [96]u16;
+    // Block 0: all-zero -> scale=0, codes=0 (kills amax > 0 -> amax >= 0 NaN bug!).
+    // Block 1 (indices 32..63): max at i=31 (+127.0 = 0x42fe).
+    wb[32] = 0xc2fe; // -127.0
+    wb[33] = 0x427e; // +63.5
+    wb[34] = 0xc1fe; // -31.75
+    wb[37] = 0x4180; // +16.0
+    wb[63] = 0x42fe; // +127.0 at i=31 (kills 0..<32 -> 0..<31!)
+    // Block 2 (indices 64..95): UNIQUE max at i=0 (-254.0 = 0xc37e) while i=1..31 <= 127.0 (kills 0..<32 -> 1..<32!).
+    wb[64] = 0xc37e; // -254.0 -> sets amax = 254.0 -> scale = 2.0!
+    wb[65] = 0x42fe; // +127.0 -> q = +64
+    wq8: [24]u32; wsc8: [3]f32;
+    wq8[0] = 99; wsc8[0] = 9.0f32;
+    om_q8_quantize_block(0, wb[..], wq8[..], wsc8[..]);
+    om_q8_quantize_block(1, wb[..], wq8[..], wsc8[..]);
+    om_q8_quantize_block(2, wb[..], wq8[..], wsc8[..]);
+    #assert wsc8[0] == 0.0f32 && wq8[0] == 0 && wq8[7] == 0;
+    #assert wsc8[1] == 1.0f32;
+    #assert om_q8_code(wq8[8], 0) == -127 && om_q8_code(wq8[8], 1) == 64 && om_q8_code(wq8[8], 2) == -32;
+    #assert om_q8_code(wq8[9], 1) == 16 && om_q8_code(wq8[15], 3) == 127;
+    #assert wsc8[2] == 2.0f32 && om_q8_code(wq8[16], 0) == -127 && om_q8_code(wq8[16], 1) == 64;
+
+    // Q4_0 on zero block (0), i=31-max block (1), and unique i=0-max block (2).
+    wb4: [96]u16;
+    wb4[32] = 0xc0e0; // -7.0 -> q = -7
+    wb4[33] = 0x4060; // +3.5 -> q = +4
+    wb4[34] = 0xc000; // -2.0 -> q = -2
+    wb4[41] = 0x3f80; // +1.0 -> q = +1
+    wb4[63] = 0x40e0; // +7.0 at i=31 -> scale = 1.0!
+    wb4[64] = 0xc160; // -14.0 at i=0 -> unique max -> scale = 2.0!
+    wb4[65] = 0x40c0; // +6.0 at i=1 -> q = +3
+    wq4: [12]u32; wsc4: [3]f32;
+    wsc4[0] = 5.0f32;
+    om_q4_quantize_block(0, wb4[..], wq4[..], wsc4[..]);
+    om_q4_quantize_block(1, wb4[..], wq4[..], wsc4[..]);
+    om_q4_quantize_block(2, wb4[..], wq4[..], wsc4[..]);
+    #assert wsc4[0] == 0.0f32 && om_q4_code(wq4[0], 0) == 0 && om_q4_code(wq4[3], 7) == 0;
+    #assert wsc4[1] == 1.0f32;
+    #assert om_q4_code(wq4[4], 0) == -7 && om_q4_code(wq4[4], 1) == 4 && om_q4_code(wq4[4], 2) == -2;
+    #assert om_q4_code(wq4[5], 1) == 1 && om_q4_code(wq4[7], 7) == 7;
+    #assert wsc4[2] == 2.0f32 && om_q4_code(wq4[8], 0) == -7 && om_q4_code(wq4[8], 1) == 3;
+
+    // 3. om_q8_matvec, om_q4_matvec & om_q8_gemm_tiled parity with DISTINCT per-block scales & cols=256 (per=2 for Q4!).
+    // rows=8, cols=256 -> words_q8=64, words_q4=32 (per=2!), blocks=8 per row -> 64 total blocks.
+    mw_bf16: [2048]u16; // 8 * 256
+    for r: 0..<8 {
+        for c: 0..<256 {
+            blk := c / 32;
+            val := f32((r + 1) * (blk + 1) * ((c % 11) - 5));
+            mw_bf16[r * 256 + c] = cast,trunc(u16) (f32_bits(val) >> 16);
+        }
+    }
+    mw_q8: [512]u32; msc8: [64]f32;
+    mw_q4: [256]u32; msc4: [64]f32;
+    for b: 0..<64 {
+        om_q8_quantize_block(b, mw_bf16[..], mw_q8[..], msc8[..]);
+        om_q4_quantize_block(b, mw_bf16[..], mw_q4[..], msc4[..]);
+    }
+    mx: [2560]f32; // 10 * 256
+    for t: 0..<10 {
+        for c: 0..<256 {
+            mx[t * 256 + c] = f32(((t + 2) * ((c % 7) - 3))) * 0.25f32;
+        }
+    }
+    mpart: [128]f32;
+    for idx: 0..<(8 * 16) {
+        om_q8_matvec(idx, 8, 256, mw_q8[..], msc8[..], mx[0..<256], mpart[..]);
+    }
+    mpart4: [128]f32;
+    for idx: 0..<(8 * 16) {
+        om_q4_matvec(idx, 8, 256, mw_q4[..], msc4[..], mx[0..<256], mpart4[..]);
+    }
+    // Test exact tile boundaries: tokens = 8 (1 tile -> 2 items) AND tokens = 9 (2 tiles -> 4 items)!
+    mgemm8: [64]f32;
+    for idx: 0..<2 {
+        om_q8_gemm_tiled(idx, 8, 256, 8, mw_q8[..], msc8[..], mx[0..<(8 * 256)], mgemm8[..]);
+    }
+    mgemm9: [80]f32; // 9 * 8 + 8 sentinel slots
+    for i: 0..<80 { mgemm9[i] = -777.0f32; }
+    for idx: 0..<4 {
+        om_q8_gemm_tiled(idx, 8, 256, 9, mw_q8[..], msc8[..], mx[0..<(9 * 256)], mgemm9[..]);
+    }
+    for i: 72..<80 { #assert mgemm9[i] == -777.0f32; }
+    for r: 0..<8 {
+        mv_sum: f64 = 0.0;
+        mv4_sum: f64 = 0.0;
+        for l: 0..<16 {
+            mv_sum += f64(mpart[l * 8 + r]);
+            mv4_sum += f64(mpart4[l * 8 + r]);
+        }
+        ref0: f64 = 0.0;
+        ref4: f64 = 0.0;
+        ref7: f64 = 0.0;
+        ref8: f64 = 0.0;
+        for c: 0..<256 {
+            g8 := (r * 256 + c) / 4;
+            k8 := c % 4;
+            dq8 := f64(om_q8_code(mw_q8[g8], k8)) * f64(msc8[r * 8 + c / 32]);
+            ref0 += dq8 * f64(mx[c]);
+            ref7 += dq8 * f64(mx[7 * 256 + c]);
+            ref8 += dq8 * f64(mx[8 * 256 + c]);
+
+            g4 := (r * 256 + c) / 8;
+            k4 := c % 8;
+            dq4 := f64(om_q4_code(mw_q4[g4], k4)) * f64(msc4[r * 8 + c / 32]);
+            ref4 += dq4 * f64(mx[c]);
+        }
+        #assert abs(mv_sum - ref0) < 0.05;
+        #assert abs(mv4_sum - ref4) < 0.05;
+        #assert abs(f64(mgemm8[r]) - ref0) < 0.05;
+        #assert abs(f64(mgemm8[7 * 8 + r]) - ref7) < 0.1;
+        // Token 8 is t=0 of tile 1 (t0=8) — kills both 8->9 in t0 and 0->1 in for t: 0..<8!
+        #assert abs(f64(mgemm9[8 * 8 + r]) - ref8) < 0.1;
+    }
+
+    // 4. Split-K FlashDecoding (`om_attn_splitk_part` + `om_attn_splitk_reduce`):
+    // Test GQA (`n_heads = 4`, `n_kv_heads = 2`), `start_pos = 3`, `tokens = 2` (`pos = 3 -> seq_len = 4`, `pos = 4 -> seq_len = 5`),
+    // across `splits = 3` AND `splits = 8` (where splits > seq_len exercises inactive splits!).
+    sq: [1024]f32;   // 2 * 4 * 128
+    sk: [1536]f32;   // 6 * 2 * 128 (include key 5 sentinel that causal mask at pos=3 & pos=4 MUST NOT read!)
+    sv: [1536]f32;
+    sg: [1024]f32;
+    for i: 0..<1024 {
+        sq[i] = f32(((i * 5 + 3) % 13) - 6) * 0.2f32;
+        sg[i] = f32(((i * 7 + 1) % 11) - 5) * 0.3f32;
+    }
+    for i: 0..<1280 {
+        sk[i] = f32(((i * 3 + 2) % 9) - 4) * 0.25f32;
+        sv[i] = f32(((i * 11 + 5) % 17) - 8) * 0.15f32;
+    }
+    // Put huge poison values at key position s=5 (beyond pos=4) to kill causal `seq_len` off-by-one mutants!
+    for i: 1280..<1536 {
+        sk[i] = 500.0f32;
+        sv[i] = 9999.0f32;
+    }
+
+    // Reference exact causal gated attention in f64 for all (t in 0..1, h in 0..3).
+    ref_attn: [1024]f64;
+    inv_sqrt128 := 1.0 / sqrt(128.0);
+    for t: 0..<2 {
+        seq_l := 3 + t + 1;
+        for h: 0..<4 {
+            kh := h / 2;
+            qb := (t * 4 + h) * 128;
+            mx_sc := -1e300;
+            for s: 0..<seq_l {
+                kb := (s * 2 + kh) * 128;
+                d_val := 0.0;
+                for i: 0..<128 { d_val += f64(sq[qb + i]) * f64(sk[kb + i]); }
+                sc_v := d_val * inv_sqrt128;
+                if sc_v > mx_sc { mx_sc = sc_v; }
+            }
+            se := 0.0;
+            acc_ref: [128]f64;
+            for s: 0..<seq_l {
+                kb := (s * 2 + kh) * 128;
+                d_val := 0.0;
+                for i: 0..<128 { d_val += f64(sq[qb + i]) * f64(sk[kb + i]); }
+                wv := exp(d_val * inv_sqrt128 - mx_sc);
+                se += wv;
+                for i: 0..<128 { acc_ref[i] += wv * f64(sv[kb + i]); }
+            }
+            for i: 0..<128 {
+                gv := f64(sg[qb + i]);
+                sig := 1.0 / (1.0 + exp(-gv));
+                ref_attn[qb + i] = (acc_ref[i] / se) * sig;
+            }
+        }
+    }
+
+    // Run Split-K with splits = 3 (multi-key chunks, ragged last split) AND splits = 8 (inactive splits >= seq_len).
+    pm3: [24]f32; pl3: [24]f32; pacc3: [3072]f32; out3: [1024]f32;
+    for idx: 0..<24 {
+        om_attn_splitk_part(idx, 3, 4, 2, 3, sq[..], sk[..], sv[..], pm3[..], pl3[..], pacc3[..]);
+    }
+    for idx: 0..<1024 {
+        om_attn_splitk_reduce(idx, 3, pm3[..], pl3[..], pacc3[..], sg[..], out3[..]);
+    }
+
+    pm8: [64]f32; pl8: [64]f32; pacc8: [8192]f32; out8: [1024]f32;
+    for idx: 0..<64 {
+        om_attn_splitk_part(idx, 3, 4, 2, 8, sq[..], sk[..], sv[..], pm8[..], pl8[..], pacc8[..]);
+    }
+    for idx: 0..<1024 {
+        om_attn_splitk_reduce(idx, 8, pm8[..], pl8[..], pacc8[..], sg[..], out8[..]);
+    }
+
+    for i: 0..<1024 {
+        #assert abs(f64(out3[i]) - ref_attn[i]) < 0.00001;
+        #assert abs(f64(out8[i]) - ref_attn[i]) < 0.00001;
+    }
+
+    // Verify exact Split-K chunk partitioning:
+    // At t=0 (`start_pos=3 -> seq_len=4`), `splits=3 -> chunk=(4+2)/3=2`: splits 0 and 1 each get 2 keys (`pl > 0`), split 2 gets 0 (`pl == 0`);
+    // at `start_pos=5 -> seq_len=6`, `splits=3 -> chunk=(6+2)/3=2`: ALL 3 splits get 2 keys (`pl > 0` on split 2, killing `-1 -> +1` and `/ -> *`!).
+    #assert pl3[0] > 0.0f32 && pl3[1] > 0.0f32 && pl3[2] == 0.0f32;
+    pm6: [3]f32; pl6: [3]f32; pacc6: [384]f32;
+    for idx: 0..<3 {
+        om_attn_splitk_part(idx, 5, 1, 1, 3, sq[0..<128], sk[0..<768], sv[0..<768], pm6[..], pl6[..], pacc6[..]);
+    }
+    #assert pl6[0] > 0.0f32 && pl6[1] > 0.0f32 && pl6[2] > 0.0f32;
+
+    // Verify `om_attn_splitk_reduce` when the dominant max score (`+80.0f32`) sits uniquely at split s=1 (kills `s: 1..<splits` `1 -> 2` and `exp(m - max_m)` `- -> +` overflow!).
+    rm: [3]f32; rl: [3]f32; racc: [384]f32; rg: [128]f32; rout: [128]f32;
+    rm[0] = 0.0f32;  rl[0] = 1.0f32; racc[0] = 2.0f32;
+    rm[1] = 100.0f32; rl[1] = 1.0f32; racc[128] = 10.0f32;
+    rm[2] = 0.0f32;  rl[2] = 1.0f32; racc[256] = 4.0f32;
+    rg[0] = 0.0f32; // sigmoid(0) = 0.5 -> expected rout[0] = 10.0 * 0.5 = 5.0
+    om_attn_splitk_reduce(0, 3, rm[..], rl[..], racc[..], rg[..], rout[..]);
+    #assert abs(f64(rout[0]) - 5.0) < 0.0001;
+}

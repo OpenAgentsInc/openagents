@@ -11,11 +11,12 @@ model_dir="${OLMICRO_275M_DIR:-$HOME/.openagents/models/olmicro-275m-base}"
 out=$(mktemp -d "${TMPDIR:-/tmp}/psionic-olmicro-cuda.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 
-# 1. Emit Coax CUDA C sources for all three kernel modules.
+# 1. Emit Coax CUDA C sources for all four kernel modules.
 "$coax" cuda psionic/lib/device/project.coax --release > "$out/project.cu"
 "$coax" cuda psionic/lib/device/layer.coax --release > "$out/layer.cu"
 "$coax" cuda psionic/lib/device/olmicro-kernels.coax --release > "$out/olmicro-kernels.cu"
-echo "coax_emit: project.cu=$(wc -l < "$out/project.cu" | tr -d ' ') layer.cu=$(wc -l < "$out/layer.cu" | tr -d ' ') olmicro-kernels.cu=$(wc -l < "$out/olmicro-kernels.cu" | tr -d ' ')"
+"$coax" cuda psionic/lib/device/olmicro-fast-kernels.coax --release > "$out/olmicro-fast-kernels.cu"
+echo "coax_emit: project.cu=$(wc -l < "$out/project.cu" | tr -d ' ') layer.cu=$(wc -l < "$out/layer.cu" | tr -d ' ') olmicro-kernels.cu=$(wc -l < "$out/olmicro-kernels.cu" | tr -d ' ') olmicro-fast-kernels.cu=$(wc -l < "$out/olmicro-fast-kernels.cu" | tr -d ' ')"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
     echo "SKIP: CUDA execution requires Linux or Windows with an NVIDIA GPU"
@@ -48,10 +49,12 @@ if [[ -z "${PSIONIC_NVRTC:-}" ]]; then
     fi
 fi
 
-# 2. Emit Coax C library sources + headers for the exact same kernels.
+# 2. Emit Coax C library sources + headers for the exact same kernels + sidecar admission gate.
 "$coax" c psionic/lib/device/project.coax --library --release --header "$out/project.h" > "$out/project.c"
 "$coax" c psionic/lib/device/layer.coax --library --release --header "$out/layer.h" > "$out/layer.c"
 "$coax" c psionic/lib/device/olmicro-kernels.coax --library --release --header "$out/olmicro-kernels.h" > "$out/olmicro-kernels.c"
+"$coax" c psionic/lib/device/olmicro-fast-kernels.coax --library --release --header "$out/olmicro-fast-kernels.h" > "$out/olmicro-fast-kernels.c"
+"$coax" c psionic/lib/olmicro-sidecar.coax --library --release --header "$out/olmicro-sidecar.h" > "$out/olmicro-sidecar.c"
 
 # 3. Compile CUDA host + Coax C kernels + Olmicro CUDA parity driver.
 cflags=(-std=c11 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-function -Wno-unused-parameter)
@@ -59,8 +62,10 @@ cflags=(-std=c11 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror -Wno
 "$cc" "${cflags[@]}" -I"$out" -c "$out/project.c" -o "$out/project.o"
 "$cc" "${cflags[@]}" -I"$out" -c "$out/layer.c" -o "$out/layer.o"
 "$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-kernels.c" -o "$out/olmicro-kernels.o"
+"$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-fast-kernels.c" -o "$out/olmicro-fast-kernels.o"
+"$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-sidecar.c" -o "$out/olmicro-sidecar.o"
 "$cc" "${cflags[@]}" -I"$out" -Ipsionic/platform -c psionic/platform/olmicro-cuda.c -o "$out/olmicro-cuda.o"
-"$cc" -O2 "$out/cuda-host.o" "$out/project.o" "$out/layer.o" "$out/olmicro-kernels.o" "$out/olmicro-cuda.o" \
+"$cc" -O2 "$out/cuda-host.o" "$out/project.o" "$out/layer.o" "$out/olmicro-kernels.o" "$out/olmicro-fast-kernels.o" "$out/olmicro-sidecar.o" "$out/olmicro-cuda.o" \
     -ldl -lm -o "$out/olmicro-cuda"
 
 # 4. Run real 275M-base (default: "Paris is the capital of" [60704 374 279 6864 315] + 16 greedy tokens).

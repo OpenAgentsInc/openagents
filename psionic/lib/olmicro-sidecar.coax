@@ -73,6 +73,44 @@ OlmicroSidecarGateStatus :: enum u8 {
     // Also check exact 0.0 valid lower bounds for logloss & replay_determinism.
     #assert olmicro_sidecar_quarantine_admit(32, true, 3.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true, 50.0, 80.0, 1.3, 180, 512) == OlmicroSidecarGateStatus.determinism_gate_failed;
     #assert olmicro_sidecar_quarantine_admit(32, true, 3.0, 0, 0.0, 0.0, 1.0, 1.0, 1.0, true, 50.0, 80.0, 1.3, 180, 512) == OlmicroSidecarGateStatus.ok;
+
+    // Phase-1 fast quantized kernel admission: Q4 / Q8 / BF16 weights with mandatory FP32 GDN state & chat-template gate.
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 65536, 128, 227, 280) == OlmicroShipStatus.ok;
+    #assert olmicro_fast_kernel_admit(4, 32, true, true, 8192, 64, 170, 170) == OlmicroShipStatus.ok;
+    #assert olmicro_fast_kernel_admit(16, 64, false, true, 1, 1, 1, 1) == OlmicroShipStatus.ok;
+    #assert olmicro_fast_kernel_admit(8, 16, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.narrow_ssm_state_refused;
+    #assert olmicro_fast_kernel_admit(8, 31, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.narrow_ssm_state_refused;
+    #assert olmicro_fast_kernel_admit(8, 1, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.narrow_ssm_state_refused;
+    #assert olmicro_fast_kernel_admit(8, 32, true, false, 8192, 64, 227, 280) == OlmicroShipStatus.base_model_chat_refused;
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 8192, 64, 281, 280) == OlmicroShipStatus.budget_exceeded;
+    #assert olmicro_fast_kernel_admit(6, 32, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(0, 32, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(8, 0, false, false, 8192, 64, 227, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 0, 64, 227, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 8192, 0, 227, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 8192, 64, 0, 280) == OlmicroShipStatus.shape;
+    #assert olmicro_fast_kernel_admit(8, 32, false, false, 8192, 64, 227, 0) == OlmicroShipStatus.shape;
+}
+
+olmicro_fast_kernel_admit :: (
+    weight_bits: int,
+    ssm_state_bits: int,
+    is_chat_endpoint: bool,
+    has_chat_template: bool,
+    seq_len: int,
+    splits: int,
+    resident_weights_mb: int,
+    budget_mb: int
+) -> OlmicroShipStatus #export_c #effects(all) {
+    if (weight_bits != 4 && weight_bits != 8 && weight_bits != 16) ||
+       ssm_state_bits < 1 || seq_len < 1 || splits < 1 ||
+       resident_weights_mb < 1 || budget_mb < 1 {
+        return OlmicroShipStatus.shape;
+    }
+    if ssm_state_bits < 32 { return OlmicroShipStatus.narrow_ssm_state_refused; }
+    if is_chat_endpoint && !has_chat_template { return OlmicroShipStatus.base_model_chat_refused; }
+    if resident_weights_mb > budget_mb { return OlmicroShipStatus.budget_exceeded; }
+    return OlmicroShipStatus.ok;
 }
 
 olmicro_sidecar_quarantine_admit :: (

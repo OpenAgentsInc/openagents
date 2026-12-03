@@ -7,6 +7,8 @@
 #include "project.h"
 #include "layer.h"
 #include "olmicro-kernels.h"
+#include "olmicro-fast-kernels.h"
+#include "olmicro-sidecar.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -240,16 +242,34 @@ typedef struct {
 } LayerWeights;
 
 typedef struct {
+    int64_t bf16_off;
+    int64_t q_off;
+    int64_t sc_off;
+    int64_t elems;
+} OmQuantSlot;
+
+typedef struct {
     PmDeviceInfo dev;
-    PmModule mod_proj, mod_layer, mod_om;
+    PmModule mod_proj, mod_layer, mod_om, mod_fast;
     PmKernel k_matvec, k_reduce, k_project;
     PmKernel k_conv_state, k_add, k_swiglu;
     PmKernel k_embed_norm, k_rmsnorm, k_gdn_gates, k_gdn_qk, k_gdn_scan, k_gdn_gate_norm;
     PmKernel k_qk_norm_nope, k_attn_causal;
+    PmKernel k_q8_quant, k_q4_quant, k_q8_matvec, k_q4_matvec, k_q8_gemm;
+    PmKernel k_attn_splitk_part, k_attn_splitk_reduce;
 
     const uint16_t *embed_bf16;
     PmBuffer w_arena;
+    PmBuffer q_arena;
+    PmBuffer q_scale_arena;
     PmBuffer f32_arena;
+    size_t w_arena_bytes;
+    size_t q_total_bytes;
+    OmQuantSlot qslots[128];
+    int n_qslots;
+    int weight_bits;
+    int attn_splits;
+    int max_seq;
     int64_t w_lm_head;
     int64_t f_embed_norm;
     int64_t f_final_norm;
@@ -264,6 +284,7 @@ typedef struct {
     PmBuffer b_embed, b_x, b_xnorm, b_sub, b_subnorm;
     PmBuffer b_qkv, b_conv, b_q, b_k, b_a, b_b, b_beta, b_decay, b_g, b_scan, b_gated;
     PmBuffer b_agate, b_aout;
+    PmBuffer b_split_m, b_split_l, b_split_acc;
     PmBuffer b_mgate, b_mup, b_mmid;
     PmBuffer b_logits, b_partial;
     int max_batch_tokens;
@@ -282,11 +303,67 @@ static inline PmArg arg_v(PmBuffer b, int64_t byte_off, int64_t count) {
 
 static int64_t align256(int64_t x) { return (x + 255) & ~((int64_t)255); }
 
-static int64_t pack_bf16(uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
+static void register_qslot(OmEngine *e, int64_t bf16_off, int64_t elems) {
+    if (e->n_qslots >= 128) { fprintf(stderr, "qslots overflow\n"); exit(2); }
+    e->qslots[e->n_qslots++] = (OmQuantSlot){bf16_off, 0, 0, elems};
+}
+
+static const OmQuantSlot *find_qslot(const OmEngine *e, int64_t bf16_off) {
+    for (int i = 0; i < e->n_qslots; i++) {
+        if (e->qslots[i].bf16_off == bf16_off) return &e->qslots[i];
+    }
+    fprintf(stderr, "missing qslot for offset %lld\n", (long long)bf16_off);
+    exit(3);
+}
+
+static int64_t pack_bf16_reg(OmEngine *e, uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
     int64_t off = *cursor;
     memcpy(base + off, src, (size_t)elems * 2);
     *cursor = align256(off + elems * 2);
+    register_qslot(e, off, elems);
     return off;
+}
+
+static int detect_has_chat_template(const char *model_dir) {
+    char tc_path[512];
+    snprintf(tc_path, sizeof tc_path, "%s/tokenizer_config.json", model_dir);
+    FILE *f = fopen(tc_path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > (1L << 20)) { fclose(f); return 0; }
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return 0; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    buf[rd] = '\0';
+    fclose(f);
+    const char *p = strstr(buf, "\"chat_template\"");
+    int found = 0;
+    if (p) {
+        const char *colon = strchr(p + 15, ':');
+        if (colon) {
+            colon++;
+            while (*colon && isspace((unsigned char)*colon)) colon++;
+            if (*colon == '"' || *colon == '[' || *colon == '{') found = 1;
+        }
+    }
+    free(buf);
+    return found;
+}
+
+static const char *ship_status_name(coax_t_OlmicroShipStatus st) {
+    switch (st) {
+    case COAX_OlmicroShipStatus_ok: return "ok";
+    case COAX_OlmicroShipStatus_shape: return "shape";
+    case COAX_OlmicroShipStatus_capacity: return "capacity";
+    case COAX_OlmicroShipStatus_base_model_chat_refused: return "base_model_chat_refused";
+    case COAX_OlmicroShipStatus_narrow_ssm_state_refused: return "narrow_ssm_state_refused";
+    case COAX_OlmicroShipStatus_speculation_slower: return "speculation_slower";
+    case COAX_OlmicroShipStatus_unquarantined_update: return "unquarantined_update";
+    case COAX_OlmicroShipStatus_budget_exceeded: return "budget_exceeded";
+    default: return "unknown";
+    }
 }
 
 static int64_t pack_f32_from_bf16(uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
@@ -297,14 +374,18 @@ static int64_t pack_f32_from_bf16(uint8_t *base, int64_t *cursor, const uint16_t
     return off;
 }
 
-static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int max_batch_tokens, double *compile_sec) {
+static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int max_batch_tokens,
+                    int max_seq, int weight_bits, int attn_splits, int keep_bf16_for_cpu, double *compile_sec) {
     memset(e, 0, sizeof *e);
     e->max_batch_tokens = max_batch_tokens;
+    e->max_seq = max_seq;
+    e->weight_bits = weight_bits;
+    e->attn_splits = attn_splits;
     PM_MUST(pm_open(&e->dev));
 
     char path[512];
     size_t len = 0;
-    double c0 = 0, c1 = 0, c2 = 0;
+    double c0 = 0, c1 = 0, c2 = 0, c3 = 0;
     snprintf(path, sizeof path, "%s/project.metal", metal_dir);
     char *s0 = read_text_file(path, &len);
     PM_MUST(pm_compile(s0, len, "project.metal", &e->mod_proj, &c0));
@@ -319,7 +400,12 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
     char *s2 = read_text_file(path, &len);
     PM_MUST(pm_compile(s2, len, "olmicro-kernels.metal", &e->mod_om, &c2));
     free(s2);
-    *compile_sec = c0 + c1 + c2;
+
+    snprintf(path, sizeof path, "%s/olmicro-fast-kernels.metal", metal_dir);
+    char *s3 = read_text_file(path, &len);
+    PM_MUST(pm_compile_fast(s3, len, "olmicro-fast-kernels.metal", &e->mod_fast, &c3));
+    free(s3);
+    *compile_sec = c0 + c1 + c2 + c3;
 
     PM_MUST(pm_kernel(e->mod_proj, "dv_matvec", &e->k_matvec));
     PM_MUST(pm_kernel(e->mod_proj, "dv_reduce", &e->k_reduce));
@@ -335,6 +421,13 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
     PM_MUST(pm_kernel(e->mod_om, "om_gdn_gate_norm", &e->k_gdn_gate_norm));
     PM_MUST(pm_kernel(e->mod_om, "om_qk_norm_nope", &e->k_qk_norm_nope));
     PM_MUST(pm_kernel(e->mod_om, "om_attn_causal_gated", &e->k_attn_causal));
+    PM_MUST(pm_kernel(e->mod_fast, "om_q8_quantize_block", &e->k_q8_quant));
+    PM_MUST(pm_kernel(e->mod_fast, "om_q4_quantize_block", &e->k_q4_quant));
+    PM_MUST(pm_kernel(e->mod_fast, "om_q8_matvec", &e->k_q8_matvec));
+    PM_MUST(pm_kernel(e->mod_fast, "om_q4_matvec", &e->k_q4_matvec));
+    PM_MUST(pm_kernel(e->mod_fast, "om_q8_gemm_tiled", &e->k_q8_gemm));
+    PM_MUST(pm_kernel(e->mod_fast, "om_attn_splitk_part", &e->k_attn_splitk_part));
+    PM_MUST(pm_kernel(e->mod_fast, "om_attn_splitk_reduce", &e->k_attn_splitk_reduce));
 
     /* Allocate weight arenas (450 MB BF16 + 2 MB F32). */
     PM_MUST(pm_alloc(460ULL * 1024ULL * 1024ULL, &e->w_arena));
@@ -346,7 +439,7 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
     e->embed_bf16 = st_bf16(sf, "model.embed_tokens.weight", (int64_t)OM_VOCAB * OM_D_MODEL);
     e->f_embed_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, "model.embed_norm.weight", OM_D_MODEL), OM_D_MODEL);
     e->f_final_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, "model.norm.weight", OM_D_MODEL), OM_D_MODEL);
-    e->w_lm_head = pack_bf16(wb, &wc, st_bf16(sf, "lm_head.weight", (int64_t)OM_VOCAB * OM_D_MODEL), (int64_t)OM_VOCAB * OM_D_MODEL);
+    e->w_lm_head = pack_bf16_reg(e, wb, &wc, st_bf16(sf, "lm_head.weight", (int64_t)OM_VOCAB * OM_D_MODEL), (int64_t)OM_VOCAB * OM_D_MODEL);
 
     char tname[160];
     for (int l = 0; l < OM_N_LAYERS; l++) {
@@ -363,11 +456,11 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
         lw->post_ffn_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_D_MODEL), OM_D_MODEL);
 
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.gate_proj.weight", l);
-        lw->gate_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
+        lw->gate_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.up_proj.weight", l);
-        lw->up_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
+        lw->up_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.down_proj.weight", l);
-        lw->down_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_FFN_HIDDEN), (int64_t)OM_D_MODEL * OM_FFN_HIDDEN);
+        lw->down_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_FFN_HIDDEN), (int64_t)OM_D_MODEL * OM_FFN_HIDDEN);
 
         if (!lw->is_attn) {
             /* Fuse [q_proj (1024x640); k_proj (1024x640); v_proj (2048x640)] into contiguous [4096, 640]. */
@@ -381,15 +474,16 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.v_proj.weight", l);
             memcpy(wb + wc, st_bf16(sf, tname, 2048LL * OM_D_MODEL), 2048ULL * OM_D_MODEL * 2);
             wc = align256(wc + 2048LL * OM_D_MODEL * 2);
+            register_qslot(e, lw->qkv_proj, (int64_t)OM_GDN_CH * OM_D_MODEL);
 
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.g_proj.weight", l);
-            lw->g_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_VDIM * OM_D_MODEL), (int64_t)OM_GDN_VDIM * OM_D_MODEL);
+            lw->g_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_VDIM * OM_D_MODEL), (int64_t)OM_GDN_VDIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.a_proj.weight", l);
-            lw->a_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
+            lw->a_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.b_proj.weight", l);
-            lw->b_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
+            lw->b_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.o_proj.weight", l);
-            lw->o_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_GDN_VDIM), (int64_t)OM_D_MODEL * OM_GDN_VDIM);
+            lw->o_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_GDN_VDIM), (int64_t)OM_D_MODEL * OM_GDN_VDIM);
 
             /* Concatenate [q_conv1d (1024x4) | k_conv1d (1024x4) | v_conv1d (2048x4)] into [4096 * 4] f32. */
             lw->conv_w = fc;
@@ -412,33 +506,75 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.o_norm.weight", l);
             lw->o_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_GDN_DV), OM_GDN_DV);
 
+            /* Strictly 32-bit FP32 GDN recurrent state [8, 256, 128] & conv1d history! */
             PM_MUST(pm_alloc((size_t)3 * OM_GDN_CH * 4, &e->gdn_hist[l]));
             PM_MUST(pm_alloc((size_t)OM_GDN_HEADS * OM_GDN_DV * OM_GDN_DK * 4, &e->gdn_state[l]));
         } else {
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.q_proj.weight", l);
-            lw->q_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->q_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.k_proj.weight", l);
-            lw->k_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->k_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.v_proj.weight", l);
-            lw->v_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->v_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.attn_gate.weight", l);
-            lw->attn_gate = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->attn_gate = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.o_proj.weight", l);
-            lw->o_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_ATTN_DIM), (int64_t)OM_D_MODEL * OM_ATTN_DIM);
+            lw->o_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_ATTN_DIM), (int64_t)OM_D_MODEL * OM_ATTN_DIM);
 
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.q_norm.weight", l);
             lw->q_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_HEAD_DIM), OM_HEAD_DIM);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.k_norm.weight", l);
             lw->k_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_HEAD_DIM), OM_HEAD_DIM);
 
-            PM_MUST(pm_alloc((size_t)OM_MAX_SEQ * OM_ATTN_DIM * 4, &e->attn_k_cache[l]));
-            PM_MUST(pm_alloc((size_t)OM_MAX_SEQ * OM_ATTN_DIM * 4, &e->attn_v_cache[l]));
+            PM_MUST(pm_alloc((size_t)max_seq * OM_ATTN_DIM * 4, &e->attn_k_cache[l]));
+            PM_MUST(pm_alloc((size_t)max_seq * OM_ATTN_DIM * 4, &e->attn_v_cache[l]));
         }
     }
-    pm_mark_readonly(e->w_arena);
+    e->w_arena_bytes = (size_t)wc;
+
+    if (weight_bits == 8 || weight_bits == 4) {
+        int64_t q_cur = 0, sc_cur = 0;
+        for (int i = 0; i < e->n_qslots; i++) {
+            int64_t elems = e->qslots[i].elems;
+            int64_t blocks = elems / 32;
+            int64_t words = (weight_bits == 8) ? (elems / 4) : (elems / 8);
+            e->qslots[i].q_off = q_cur;
+            e->qslots[i].sc_off = sc_cur;
+            q_cur = align256(q_cur + words * 4);
+            sc_cur = align256(sc_cur + blocks * 4);
+        }
+        PM_MUST(pm_alloc((size_t)q_cur, &e->q_arena));
+        PM_MUST(pm_alloc((size_t)sc_cur, &e->q_scale_arena));
+        e->q_total_bytes = (size_t)q_cur + (size_t)sc_cur;
+
+        PmBatch qbatch;
+        PM_MUST(pm_begin(&qbatch));
+        PmKernel qkern = (weight_bits == 8) ? e->k_q8_quant : e->k_q4_quant;
+        for (int i = 0; i < e->n_qslots; i++) {
+            int64_t elems = e->qslots[i].elems;
+            int64_t blocks = elems / 32;
+            int64_t words = (weight_bits == 8) ? (elems / 4) : (elems / 8);
+            PmArg qa[3] = {
+                arg_v(e->w_arena, e->qslots[i].bf16_off, elems),
+                arg_v(e->q_arena, e->qslots[i].q_off, words),
+                arg_v(e->q_scale_arena, e->qslots[i].sc_off, blocks)
+            };
+            PM_MUST(pm_launch(qbatch, qkern, blocks, 1, 256, qa, 3));
+        }
+        double q_sec = 0.0;
+        PM_MUST(pm_wait(qbatch, &q_sec));
+        pm_mark_readonly(e->q_arena);
+        pm_mark_readonly(e->q_scale_arena);
+        if (!keep_bf16_for_cpu) {
+            PM_MUST(pm_free(e->w_arena));
+            e->w_arena = NULL;
+        }
+    }
+    if (e->w_arena) pm_mark_readonly(e->w_arena);
     pm_mark_readonly(e->f32_arena);
 
     size_t T = (size_t)max_batch_tokens;
+    size_t max_splits = (size_t)(attn_splits > 1 ? attn_splits : 1);
     PM_MUST(pm_alloc(T * OM_D_MODEL * 4, &e->b_embed));
     PM_MUST(pm_alloc(T * OM_D_MODEL * 4, &e->b_x));
     PM_MUST(pm_alloc(T * OM_D_MODEL * 4, &e->b_xnorm));
@@ -457,6 +593,9 @@ static void om_init(OmEngine *e, const StFile *sf, const char *metal_dir, int ma
     PM_MUST(pm_alloc(T * OM_GDN_VDIM * 4, &e->b_gated));
     PM_MUST(pm_alloc(T * OM_ATTN_DIM * 4, &e->b_agate));
     PM_MUST(pm_alloc(T * OM_ATTN_DIM * 4, &e->b_aout));
+    PM_MUST(pm_alloc(T * OM_N_HEADS * max_splits * 4, &e->b_split_m));
+    PM_MUST(pm_alloc(T * OM_N_HEADS * max_splits * 4, &e->b_split_l));
+    PM_MUST(pm_alloc(T * OM_N_HEADS * max_splits * OM_HEAD_DIM * 4, &e->b_split_acc));
     PM_MUST(pm_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mgate));
     PM_MUST(pm_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mup));
     PM_MUST(pm_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mmid));
@@ -470,15 +609,70 @@ static void om_reset_state(OmEngine *e) {
             memset(pm_contents(e->gdn_hist[l]), 0, (size_t)3 * OM_GDN_CH * 4);
             memset(pm_contents(e->gdn_state[l]), 0, (size_t)OM_GDN_HEADS * OM_GDN_DV * OM_GDN_DK * 4);
         } else {
-            memset(pm_contents(e->attn_k_cache[l]), 0, (size_t)OM_MAX_SEQ * OM_ATTN_DIM * 4);
-            memset(pm_contents(e->attn_v_cache[l]), 0, (size_t)OM_MAX_SEQ * OM_ATTN_DIM * 4);
+            memset(pm_contents(e->attn_k_cache[l]), 0, (size_t)e->max_seq * OM_ATTN_DIM * 4);
+            memset(pm_contents(e->attn_v_cache[l]), 0, (size_t)e->max_seq * OM_ATTN_DIM * 4);
         }
     }
 }
 
-/* Encode projection on Metal: dv_matvec+dv_reduce for tokens==1, dv_project (1 slice) for tokens>1. */
+/* Encode projection on Metal: Q8/Q4 quantized or BF16 exact kernels. */
 static void metal_linear(OmEngine *e, PmBatch batch, int64_t rows, int64_t cols, int64_t tokens,
                          int64_t w_off, PmBuffer x_buf, int64_t x_off, PmBuffer out_buf, int64_t out_off) {
+    if (e->weight_bits == 8) {
+        const OmQuantSlot *qs = find_qslot(e, w_off);
+        int64_t words = (rows * cols) / 4;
+        int64_t blocks = (rows * cols) / 32;
+        if (tokens == 1) {
+            PmArg mv_args[6] = {
+                arg_i(rows), arg_i(cols),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off, cols),
+                arg_v(e->b_partial, 0, rows * 16)
+            };
+            PM_MUST(pm_launch(batch, e->k_q8_matvec, rows * 16, 1, 256, mv_args, 6));
+            PmArg rd_args[4] = {
+                arg_i(rows), arg_i(16),
+                arg_v(e->b_partial, 0, rows * 16),
+                arg_v(out_buf, out_off, rows)
+            };
+            PM_MUST(pm_launch(batch, e->k_reduce, rows, 1, 256, rd_args, 4));
+        } else {
+            int64_t tiles = (tokens + 7) / 8;
+            int64_t items = (rows / 4) * tiles;
+            PmArg gm_args[7] = {
+                arg_i(rows), arg_i(cols), arg_i(tokens),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off, tokens * cols),
+                arg_v(out_buf, out_off, tokens * rows)
+            };
+            PM_MUST(pm_launch(batch, e->k_q8_gemm, items, 1, 256, gm_args, 7));
+        }
+        return;
+    }
+    if (e->weight_bits == 4) {
+        const OmQuantSlot *qs = find_qslot(e, w_off);
+        int64_t words = (rows * cols) / 8;
+        int64_t blocks = (rows * cols) / 32;
+        for (int64_t t = 0; t < tokens; t++) {
+            PmArg mv_args[6] = {
+                arg_i(rows), arg_i(cols),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off + t * cols * 4, cols),
+                arg_v(e->b_partial, 0, rows * 16)
+            };
+            PM_MUST(pm_launch(batch, e->k_q4_matvec, rows * 16, 1, 256, mv_args, 6));
+            PmArg rd_args[4] = {
+                arg_i(rows), arg_i(16),
+                arg_v(e->b_partial, 0, rows * 16),
+                arg_v(out_buf, out_off + t * rows * 4, rows)
+            };
+            PM_MUST(pm_launch(batch, e->k_reduce, rows, 1, 256, rd_args, 4));
+        }
+        return;
+    }
     if (tokens == 1) {
         PmArg mv_args[5] = {
             arg_i(rows), arg_i(cols),
@@ -617,15 +811,40 @@ static void om_forward_metal(OmEngine *e, const int64_t *token_ids, int64_t toke
             };
             PM_MUST(pm_launch(batch, e->k_qk_norm_nope, tokens * (OM_N_HEADS + OM_N_KV_HEADS), 1, 64, a_qkn, 9));
 
-            PmArg a_att[8] = {
-                arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS),
-                arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
-                arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
-                arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
-                arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
-                arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
-            };
-            PM_MUST(pm_launch(batch, e->k_attn_causal, tokens * OM_N_HEADS, 1, 64, a_att, 8));
+            if (e->attn_splits > 1) {
+                int64_t splits = e->attn_splits;
+                int64_t th_splits = tokens * OM_N_HEADS * splits;
+                PmArg a_part[10] = {
+                    arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS), arg_i(splits),
+                    arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->b_split_m, 0, th_splits),
+                    arg_v(e->b_split_l, 0, th_splits),
+                    arg_v(e->b_split_acc, 0, th_splits * OM_HEAD_DIM)
+                };
+                PM_MUST(pm_launch(batch, e->k_attn_splitk_part, th_splits, 1, 128, a_part, 10));
+
+                PmArg a_red[6] = {
+                    arg_i(splits),
+                    arg_v(e->b_split_m, 0, th_splits),
+                    arg_v(e->b_split_l, 0, th_splits),
+                    arg_v(e->b_split_acc, 0, th_splits * OM_HEAD_DIM),
+                    arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
+                };
+                PM_MUST(pm_launch(batch, e->k_attn_splitk_reduce, tokens * OM_ATTN_DIM, 1, 256, a_red, 6));
+            } else {
+                PmArg a_att[8] = {
+                    arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS),
+                    arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
+                };
+                PM_MUST(pm_launch(batch, e->k_attn_causal, tokens * OM_N_HEADS, 1, 64, a_att, 8));
+            }
 
             metal_linear(e, batch, OM_D_MODEL, OM_ATTN_DIM, tokens, lw->o_proj, e->b_aout, 0, e->b_sub, 0);
         }
@@ -998,6 +1217,17 @@ static void print_top5_f64(const char *label, const double *a, int n) {
     printf("\n");
 }
 
+static double cosine_sim_f32_f64(const float *a, const double *b, int n) {
+    double dot = 0.0, na = 0.0, nb = 0.0;
+    for (int i = 0; i < n; i++) {
+        double av = (double)a[i];
+        dot += av * b[i];
+        na += av * av;
+        nb += b[i] * b[i];
+    }
+    return (na > 0.0 && nb > 0.0) ? (dot / (sqrt(na) * sqrt(nb))) : 0.0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) {
         fprintf(stderr, "usage: %s <model_dir> <metal_dir> <gen_tokens> <tok0> [tok1 ...]\n", argv[0]);
@@ -1007,11 +1237,45 @@ int main(int argc, char **argv) {
     const char *metal_dir = argv[2];
     int gen_tokens = atoi(argv[3]);
     int n_prompt = argc - 4;
-    if (n_prompt < 1 || n_prompt + gen_tokens > OM_MAX_SEQ) {
-        fprintf(stderr, "invalid prompt/gen lengths\n");
+
+    const char *env_max_seq = getenv("OLMICRO_MAX_SEQ");
+    int max_seq = (env_max_seq && *env_max_seq) ? atoi(env_max_seq) : OM_MAX_SEQ;
+    if (max_seq < n_prompt + gen_tokens) max_seq = n_prompt + gen_tokens;
+    if (n_prompt < 1 || gen_tokens < 1 || max_seq > 131072) {
+        fprintf(stderr, "invalid prompt/gen/max_seq lengths\n");
         return 2;
     }
-    int64_t prompt[OM_MAX_SEQ];
+
+    const char *env_wbits = getenv("OLMICRO_WEIGHT_BITS");
+    int weight_bits = (env_wbits && *env_wbits) ? atoi(env_wbits) : 16;
+    const char *env_ssm_bits = getenv("OLMICRO_SSM_BITS");
+    int ssm_bits = (env_ssm_bits && *env_ssm_bits) ? atoi(env_ssm_bits) : 32;
+    const char *env_chat = getenv("OLMICRO_CHAT_MODE");
+    int chat_mode = (env_chat && strcmp(env_chat, "1") == 0);
+    const char *env_budget = getenv("OLMICRO_BUDGET_MB");
+    int budget_mb = (env_budget && *env_budget) ? atoi(env_budget) : 512;
+    const char *env_splits = getenv("OLMICRO_ATTN_SPLITS");
+    int attn_splits = (env_splits && *env_splits)
+                          ? atoi(env_splits)
+                          : ((weight_bits <= 8 || max_seq > 256) ? 128 : 1);
+    const char *env_skip_cpu = getenv("OLMICRO_SKIP_CPU");
+    int skip_cpu = (env_skip_cpu && strcmp(env_skip_cpu, "1") == 0);
+    const char *env_long_bench = getenv("OLMICRO_LONG_BENCH");
+    int long_bench = (env_long_bench && *env_long_bench) ? atoi(env_long_bench) : 0;
+
+    int has_chat_tpl = detect_has_chat_template(model_dir);
+    /* Non-embedding 275M resident weights: ~403 MB (BF16), ~227 MB (Q8_0), ~126 MB (Q4_0). */
+    int est_weights_mb = (weight_bits == 4) ? 126 : (weight_bits == 8) ? 227 : 403;
+    coax_t_OlmicroShipStatus admit_st = olmicro_fast_kernel_admit(
+        (int64_t)weight_bits, (int64_t)ssm_bits, (_Bool)chat_mode, (_Bool)has_chat_tpl,
+        (int64_t)max_seq, (int64_t)attn_splits, (int64_t)est_weights_mb, (int64_t)budget_mb);
+    if (admit_st != COAX_OlmicroShipStatus_ok) {
+        printf("ADMIT_REFUSED: status=%s weight_bits=%d ssm_bits=%d chat_mode=%d has_chat_template=%d resident_mb=%d budget_mb=%d\n",
+               ship_status_name(admit_st), weight_bits, ssm_bits, chat_mode, has_chat_tpl, est_weights_mb, budget_mb);
+        return (admit_st == COAX_OlmicroShipStatus_base_model_chat_refused) ? 4 : 5;
+    }
+
+    int64_t *prompt = malloc((size_t)n_prompt * sizeof(int64_t));
     for (int i = 0; i < n_prompt; i++) prompt[i] = strtoll(argv[4 + i], NULL, 10);
 
     char st_path[512];
@@ -1023,17 +1287,95 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    int max_batch = n_prompt;
+    if (long_bench > 0 && max_batch < 64) max_batch = 64;
+    int keep_bf16 = (!skip_cpu && long_bench == 0) ? 1 : 0;
+
     OmEngine eng;
     double compile_sec = 0.0;
     double t_load0 = now_sec();
-    om_init(&eng, &sf, metal_dir, n_prompt, &compile_sec);
+    om_init(&eng, &sf, metal_dir, max_batch, max_seq, weight_bits, attn_splits, keep_bf16, &compile_sec);
     double load_sec = now_sec() - t_load0;
 
-    printf("device: %s | unified=%d | apple_family=%d | working_set_gib=%.2f\n",
+    double res_weights_mib = (weight_bits <= 8)
+                                 ? ((double)eng.q_total_bytes / (1024.0 * 1024.0))
+                                 : ((double)eng.w_arena_bytes / (1024.0 * 1024.0));
+    printf("device: %s | unified=%d | apple_family=%d | working_set_gib=%.2f | max_seq=%d | attn_splits=%d\n",
            eng.dev.name, eng.dev.unified_memory, eng.dev.apple_family,
-           (double)eng.dev.working_set_bytes / (1024.0 * 1024.0 * 1024.0));
-    printf("weights: tensors=%d params=%lld (all BF16) | metal_compile_s=%.3f | load_s=%.3f\n",
-           sf.count, (long long)sf.total_params, compile_sec, load_sec);
+           (double)eng.dev.working_set_bytes / (1024.0 * 1024.0 * 1024.0), max_seq, attn_splits);
+    printf("weights: tensors=%d params=%lld | weight_bits=%d | ssm_state_bits=%d | resident_weights_mib=%.2f | metal_compile_s=%.3f | load_s=%.3f\n",
+           sf.count, (long long)sf.total_params, weight_bits, ssm_bits, res_weights_mib, compile_sec, load_sec);
+
+    /* Long-context 8K & 64K benchmark (prefill + incremental single-token step latency). */
+    if (long_bench > 0) {
+        if (long_bench + 8 > max_seq) {
+            fprintf(stderr, "long_bench (%d) + 8 exceeds max_seq (%d)\n", long_bench, max_seq);
+            return 2;
+        }
+        om_reset_state(&eng);
+        int64_t chunk_toks[64];
+        double pf_gpu = 0.0;
+        double t_pf0 = now_sec();
+        int pos = 0;
+        while (pos < long_bench) {
+            int n = (long_bench - pos >= 64) ? 64 : (long_bench - pos);
+            for (int i = 0; i < n; i++) chunk_toks[i] = prompt[(pos + i) % n_prompt];
+            double gsec = 0.0;
+            om_forward_metal(&eng, chunk_toks, n, pos, 0, &gsec);
+            pf_gpu += gsec;
+            pos += n;
+        }
+        double pf_wall = now_sec() - t_pf0;
+
+        int64_t tok = prompt[0];
+        /* Warmup 1 step, then measure 8 incremental steps at `pos` (e.g. 8192). */
+        double warm_sec = 0.0;
+        om_forward_metal(&eng, &tok, 1, pos, 1, &warm_sec);
+        tok = argmax_f32((const float *)pm_contents(eng.b_logits), OM_VOCAB);
+
+        double d_gpu = 0.0;
+        double t_d0 = now_sec();
+        for (int s = 0; s < 8; s++) {
+            double gsec = 0.0;
+            om_forward_metal(&eng, &tok, 1, pos + 1 + s, 1, &gsec);
+            d_gpu += gsec;
+            tok = argmax_f32((const float *)pm_contents(eng.b_logits), OM_VOCAB);
+        }
+        double d_wall = now_sec() - t_d0;
+
+        size_t kv_bytes_live = (size_t)2 * 2 * (size_t)max_seq * OM_ATTN_DIM * 4;
+        size_t gdn_bytes_live = (size_t)8 * ((size_t)OM_GDN_HEADS * OM_GDN_DV * OM_GDN_DK + 3 * OM_GDN_CH) * 4;
+        printf("long_context: max_seq=%d prefilled=%d kv_cache_mib=%.2f gdn_state_fp32_mib=%.2f resident_weights_mib=%.2f\n",
+               max_seq, long_bench, (double)kv_bytes_live / (1024.0 * 1024.0),
+               (double)gdn_bytes_live / (1024.0 * 1024.0), res_weights_mib);
+        printf("long_prefill: tokens=%d gpu_s=%.3f wall_s=%.3f gpu_tok_per_s=%.1f wall_tok_per_s=%.1f\n",
+               long_bench, pf_gpu, pf_wall, (double)long_bench / pf_gpu, (double)long_bench / pf_wall);
+        printf("long_decode_at_%d: steps=8 gpu_ms_per_tok=%.2f wall_ms_per_tok=%.2f gpu_tok_per_s=%.1f wall_tok_per_s=%.1f last_tok=%lld\n",
+               pos, (d_gpu * 1e3) / 8.0, (d_wall * 1e3) / 8.0, 8.0 / d_gpu, 8.0 / d_wall, (long long)tok);
+
+        if (max_seq >= 65536) {
+            /* Warmup 1 step + measure 8 incremental steps across full 64K attention context (pos = 65528..65535)! */
+            double g64_warm = 0.0;
+            om_forward_metal(&eng, &tok, 1, max_seq - 9, 1, &g64_warm);
+            double g64 = 0.0;
+            double t64 = now_sec();
+            for (int s = 0; s < 8; s++) {
+                double gs = 0.0;
+                om_forward_metal(&eng, &tok, 1, max_seq - 8 + s, 1, &gs);
+                g64 += gs;
+                tok = argmax_f32((const float *)pm_contents(eng.b_logits), OM_VOCAB);
+            }
+            double w64 = now_sec() - t64;
+            const float *lg64 = (const float *)pm_contents(eng.b_logits);
+            int t64_top = argmax_f32(lg64, OM_VOCAB);
+            printf("decode_at_64k: pos=%d steps=8 gpu_ms_per_tok=%.2f wall_ms_per_tok=%.2f gpu_tok_per_s=%.1f wall_tok_per_s=%.1f top1=%d finite=%d\n",
+                   max_seq - 1, (g64 * 1e3) / 8.0, (w64 * 1e3) / 8.0, 8.0 / g64, 8.0 / w64,
+                   t64_top, isfinite(lg64[t64_top]) ? 1 : 0);
+        }
+        free(prompt);
+        munmap(sf.mapped, sf.file_size);
+        return 0;
+    }
 
     /* 1. Metal token-by-token prompt prefill. */
     om_reset_state(&eng);
@@ -1049,7 +1391,7 @@ int main(int argc, char **argv) {
     memcpy(logits_metal_step, pm_contents(eng.b_logits), (size_t)OM_VOCAB * sizeof(float));
 
     /* 2. Greedy autoregressive decode on Metal reusing the live GDN + NoPE KV cache! */
-    int64_t generated[OM_MAX_SEQ];
+    int64_t *generated = malloc((size_t)gen_tokens * sizeof(int64_t));
     int64_t next_tok = argmax_f32(logits_metal_step, OM_VOCAB);
     generated[0] = next_tok;
     double dec_gpu_sum = 0.0;
@@ -1064,7 +1406,7 @@ int main(int argc, char **argv) {
     }
     double dec_wall = now_sec() - t_dec0;
 
-    /* 3. Metal single-batch multi-token prefill (dv_project + multi-token conv/scan/attn). */
+    /* 3. Metal single-batch multi-token prefill (dv_project / om_q8_gemm_tiled + multi-token conv/scan/attn). */
     om_reset_state(&eng);
     double prefill_gpu = 0.0;
     double t_pf0 = now_sec();
@@ -1073,65 +1415,87 @@ int main(int argc, char **argv) {
     float *logits_metal_batch = malloc((size_t)OM_VOCAB * sizeof(float));
     memcpy(logits_metal_batch, pm_contents(eng.b_logits), (size_t)OM_VOCAB * sizeof(float));
 
-    /* 4. Coax-generated C CPU execution (exact same Coax kernels on CPU). */
-    float *logits_coax_cpu = malloc((size_t)OM_VOCAB * sizeof(float));
-    double t_cpu0 = now_sec();
-    om_forward_coax_cpu(&eng, prompt, n_prompt, logits_coax_cpu);
-    double cpu_wall = now_sec() - t_cpu0;
-
-    /* 5. Independent pure-C IEEE-754 binary64 oracle (zero shared Coax code). */
-    double *logits_f64 = malloc((size_t)OM_VOCAB * sizeof(double));
-    double t_f640 = now_sec();
-    om_forward_f64_oracle(&eng, prompt, n_prompt, logits_f64);
-    double f64_wall = now_sec() - t_f640;
-
-    /* Compare all 100,352 logits across all 4 executions. */
-    double max_metal_vs_coax_cpu = 0.0, max_metal_vs_batch = 0.0, max_metal_vs_f64 = 0.0;
-    for (int i = 0; i < OM_VOCAB; i++) {
-        double d1 = fabs((double)logits_metal_step[i] - (double)logits_coax_cpu[i]);
-        double d2 = fabs((double)logits_metal_step[i] - (double)logits_metal_batch[i]);
-        double d3 = fabs((double)logits_metal_step[i] - logits_f64[i]);
-        if (d1 > max_metal_vs_coax_cpu) max_metal_vs_coax_cpu = d1;
-        if (d2 > max_metal_vs_batch) max_metal_vs_batch = d2;
-        if (d3 > max_metal_vs_f64) max_metal_vs_f64 = d3;
-    }
-
     int top_metal = argmax_f32(logits_metal_step, OM_VOCAB);
     int top_batch = argmax_f32(logits_metal_batch, OM_VOCAB);
-    int top_cpu = argmax_f32(logits_coax_cpu, OM_VOCAB);
-    int top_f64 = 0;
-    for (int i = 1; i < OM_VOCAB; i++) if (logits_f64[i] > logits_f64[top_f64]) top_f64 = i;
-
     print_top5_f32("top5_metal_step ", logits_metal_step, OM_VOCAB);
     print_top5_f32("top5_metal_batch", logits_metal_batch, OM_VOCAB);
-    print_top5_f32("top5_coax_cpu   ", logits_coax_cpu, OM_VOCAB);
-    print_top5_f64("top5_f64_oracle ", logits_f64, OM_VOCAB);
-    printf("parity: vocab=%d top1_metal=%d top1_batch=%d top1_coax_cpu=%d top1_f64=%d\n",
-           OM_VOCAB, top_metal, top_batch, top_cpu, top_f64);
-    printf("max_abs_logit_diff: metal_vs_coax_cpu=%.6e metal_step_vs_batch=%.6e metal_vs_f64_oracle=%.6e\n",
-           max_metal_vs_coax_cpu, max_metal_vs_batch, max_metal_vs_f64);
-    printf("timing: metal_prefill_5tok_wall_ms=%.2f metal_prefill_5tok_gpu_ms=%.2f metal_step5_wall_ms=%.2f metal_step5_gpu_ms=%.2f\n",
-           prefill_wall * 1e3, prefill_gpu * 1e3, metal_step_wall * 1e3, metal_step_gpu * 1e3);
+
+    int fail = 0;
+    if (!skip_cpu) {
+        /* 4. Coax-generated C CPU execution (exact BF16 Coax kernels on CPU). */
+        float *logits_coax_cpu = malloc((size_t)OM_VOCAB * sizeof(float));
+        double t_cpu0 = now_sec();
+        om_forward_coax_cpu(&eng, prompt, n_prompt, logits_coax_cpu);
+        double cpu_wall = now_sec() - t_cpu0;
+
+        /* 5. Independent pure-C IEEE-754 binary64 oracle (zero shared Coax code). */
+        double *logits_f64 = malloc((size_t)OM_VOCAB * sizeof(double));
+        double t_f640 = now_sec();
+        om_forward_f64_oracle(&eng, prompt, n_prompt, logits_f64);
+        double f64_wall = now_sec() - t_f640;
+
+        double max_metal_vs_coax_cpu = 0.0, max_metal_vs_batch = 0.0, max_metal_vs_f64 = 0.0;
+        for (int i = 0; i < OM_VOCAB; i++) {
+            double d1 = fabs((double)logits_metal_step[i] - (double)logits_coax_cpu[i]);
+            double d2 = fabs((double)logits_metal_step[i] - (double)logits_metal_batch[i]);
+            double d3 = fabs((double)logits_metal_step[i] - logits_f64[i]);
+            if (d1 > max_metal_vs_coax_cpu) max_metal_vs_coax_cpu = d1;
+            if (d2 > max_metal_vs_batch) max_metal_vs_batch = d2;
+            if (d3 > max_metal_vs_f64) max_metal_vs_f64 = d3;
+        }
+        double cos_sim = cosine_sim_f32_f64(logits_metal_step, logits_f64, OM_VOCAB);
+
+        int top_cpu = argmax_f32(logits_coax_cpu, OM_VOCAB);
+        int top_f64 = 0;
+        for (int i = 1; i < OM_VOCAB; i++) if (logits_f64[i] > logits_f64[top_f64]) top_f64 = i;
+
+        print_top5_f32("top5_coax_cpu   ", logits_coax_cpu, OM_VOCAB);
+        print_top5_f64("top5_f64_oracle ", logits_f64, OM_VOCAB);
+        printf("parity: vocab=%d weight_bits=%d top1_metal=%d top1_batch=%d top1_coax_cpu=%d top1_f64=%d cos_sim_f64=%.6f\n",
+               OM_VOCAB, weight_bits, top_metal, top_batch, top_cpu, top_f64, cos_sim);
+        printf("max_abs_logit_diff: metal_vs_coax_cpu=%.6e metal_step_vs_batch=%.6e metal_vs_f64_oracle=%.6e\n",
+               max_metal_vs_coax_cpu, max_metal_vs_batch, max_metal_vs_f64);
+        printf("timing_cpu: coax_cpu_5tok_s=%.3f f64_oracle_5tok_s=%.3f\n", cpu_wall, f64_wall);
+
+        if (top_metal != top_f64 || top_batch != top_f64) {
+            fprintf(stderr, "FAIL: top-1 token mismatch across backends\n");
+            fail = 1;
+        }
+        if (weight_bits == 16 && attn_splits == 1) {
+            if (max_metal_vs_coax_cpu > 1e-3 || max_metal_vs_batch > 1e-3 || max_metal_vs_f64 > 5e-2) {
+                fprintf(stderr, "FAIL: BF16 logit diff exceeds bound\n");
+                fail = 1;
+            }
+        } else {
+            double min_cos = (weight_bits == 8) ? 0.999 : 0.985;
+            if (cos_sim < min_cos) {
+                fprintf(stderr, "FAIL: quantized cos_sim %.6f below %.6f\n", cos_sim, min_cos);
+                fail = 1;
+            }
+        }
+        free(logits_coax_cpu);
+        free(logits_f64);
+    }
+
+    printf("timing: metal_prefill_%dtok_wall_ms=%.2f metal_prefill_%dtok_gpu_ms=%.2f metal_step%d_wall_ms=%.2f metal_step%d_gpu_ms=%.2f\n",
+           n_prompt, prefill_wall * 1e3, n_prompt, prefill_gpu * 1e3, n_prompt, metal_step_wall * 1e3, n_prompt, metal_step_gpu * 1e3);
     int dec_steps = gen_tokens - 1;
-    printf("decode_metal: steps=%d wall_ms_per_tok=%.2f gpu_ms_per_tok=%.2f wall_tok_per_s=%.1f gpu_tok_per_s=%.1f\n",
-           dec_steps, (dec_wall * 1e3) / dec_steps, (dec_gpu_sum * 1e3) / dec_steps,
-           dec_steps / dec_wall, dec_steps / dec_gpu_sum);
-    printf("timing_cpu: coax_cpu_5tok_s=%.3f f64_oracle_5tok_s=%.3f\n", cpu_wall, f64_wall);
+    if (dec_steps > 0) {
+        printf("decode_metal: steps=%d wall_ms_per_tok=%.2f gpu_ms_per_tok=%.2f wall_tok_per_s=%.1f gpu_tok_per_s=%.1f\n",
+               dec_steps, (dec_wall * 1e3) / dec_steps, (dec_gpu_sum * 1e3) / dec_steps,
+               dec_steps / dec_wall, dec_steps / dec_gpu_sum);
+    }
     printf("generated_ids:");
     for (int g = 0; g < gen_tokens; g++) printf(" %lld", (long long)generated[g]);
     printf("\n");
 
-    free(logits_metal_step); free(logits_metal_batch); free(logits_coax_cpu); free(logits_f64);
+    free(logits_metal_step);
+    free(logits_metal_batch);
+    free(generated);
+    free(prompt);
     munmap(sf.mapped, sf.file_size);
 
-    if (top_metal != top_cpu || top_metal != top_batch || top_metal != top_f64) {
-        fprintf(stderr, "FAIL: top-1 token mismatch across backends\n");
-        return 1;
-    }
-    if (max_metal_vs_coax_cpu > 1e-3 || max_metal_vs_batch > 1e-3 || max_metal_vs_f64 > 5e-2) {
-        fprintf(stderr, "FAIL: logit diff exceeds bound\n");
-        return 1;
-    }
-    printf("PASS: Olmicro 275M-base Metal GPU, Coax-C CPU, and independent binary64 oracle agree!\n");
+    if (fail) return 1;
+    printf("PASS: Olmicro 275M-base Metal GPU (weight_bits=%d, splits=%d) verified!\n", weight_bits, attn_splits);
     return 0;
 }

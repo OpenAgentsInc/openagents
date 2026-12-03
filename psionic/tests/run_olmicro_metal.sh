@@ -15,8 +15,10 @@ trap 'rm -rf "$out"' EXIT
 "$coax" metal-compute psionic/lib/device/project.coax --release > "$out/project.metal"
 "$coax" metal-compute psionic/lib/device/layer.coax --release > "$out/layer.metal"
 "$coax" metal-compute psionic/lib/device/olmicro-kernels.coax --release > "$out/olmicro-kernels.metal"
+"$coax" metal-compute psionic/lib/device/olmicro-fast-kernels.coax --release > "$out/olmicro-fast-kernels.metal"
 "$coax" cuda psionic/lib/device/olmicro-kernels.coax --release > "$out/olmicro-kernels.cu"
-echo "coax_emit: project.metal=$(wc -l < "$out/project.metal" | tr -d ' ') layer.metal=$(wc -l < "$out/layer.metal" | tr -d ' ') olmicro-kernels.metal=$(wc -l < "$out/olmicro-kernels.metal" | tr -d ' ') olmicro-kernels.cu=$(wc -l < "$out/olmicro-kernels.cu" | tr -d ' ')"
+"$coax" cuda psionic/lib/device/olmicro-fast-kernels.coax --release > "$out/olmicro-fast-kernels.cu"
+echo "coax_emit: project.metal=$(wc -l < "$out/project.metal" | tr -d ' ') layer.metal=$(wc -l < "$out/layer.metal" | tr -d ' ') olmicro-kernels.metal=$(wc -l < "$out/olmicro-kernels.metal" | tr -d ' ') olmicro-fast-kernels.metal=$(wc -l < "$out/olmicro-fast-kernels.metal" | tr -d ' ') olmicro-fast-kernels.cu=$(wc -l < "$out/olmicro-fast-kernels.cu" | tr -d ' ')"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "SKIP: Metal execution requires macOS"
@@ -27,10 +29,12 @@ if [[ ! -f "$model_dir/model.safetensors" ]]; then
     exit 0
 fi
 
-# 2. Emit Coax C library sources + headers for the exact same kernels.
+# 2. Emit Coax C library sources + headers for the exact same kernels + sidecar admission gate.
 "$coax" c psionic/lib/device/project.coax --library --release --header "$out/project.h" > "$out/project.c"
 "$coax" c psionic/lib/device/layer.coax --library --release --header "$out/layer.h" > "$out/layer.c"
 "$coax" c psionic/lib/device/olmicro-kernels.coax --library --release --header "$out/olmicro-kernels.h" > "$out/olmicro-kernels.c"
+"$coax" c psionic/lib/device/olmicro-fast-kernels.coax --library --release --header "$out/olmicro-fast-kernels.h" > "$out/olmicro-fast-kernels.c"
+"$coax" c psionic/lib/olmicro-sidecar.coax --library --release --header "$out/olmicro-sidecar.h" > "$out/olmicro-sidecar.c"
 
 # 3. Compile Metal host + Coax C kernels + Olmicro Metal parity driver.
 cflags=(-std=c11 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-function -Wno-unused-parameter)
@@ -38,8 +42,10 @@ cflags=(-std=c11 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror -Wno
 "$cc" "${cflags[@]}" -I"$out" -c "$out/project.c" -o "$out/project.o"
 "$cc" "${cflags[@]}" -I"$out" -c "$out/layer.c" -o "$out/layer.o"
 "$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-kernels.c" -o "$out/olmicro-kernels.o"
+"$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-fast-kernels.c" -o "$out/olmicro-fast-kernels.o"
+"$cc" "${cflags[@]}" -I"$out" -c "$out/olmicro-sidecar.c" -o "$out/olmicro-sidecar.o"
 "$cc" "${cflags[@]}" -I"$out" -Ipsionic/platform -c psionic/platform/olmicro-metal.c -o "$out/olmicro-metal.o"
-"$cc" -O2 "$out/metal-host.o" "$out/project.o" "$out/layer.o" "$out/olmicro-kernels.o" "$out/olmicro-metal.o" \
+"$cc" -O2 "$out/metal-host.o" "$out/project.o" "$out/layer.o" "$out/olmicro-kernels.o" "$out/olmicro-fast-kernels.o" "$out/olmicro-sidecar.o" "$out/olmicro-metal.o" \
     -framework Metal -framework Foundation -lm -o "$out/olmicro-metal"
 
 # 4. Run real 275M-base (default: "Paris is the capital of" [60704 374 279 6864 315] + 16 greedy tokens).

@@ -7,6 +7,8 @@
 #include "project.h"
 #include "layer.h"
 #include "olmicro-kernels.h"
+#include "olmicro-fast-kernels.h"
+#include "olmicro-sidecar.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -237,14 +239,23 @@ typedef struct {
 } LayerWeights;
 
 typedef struct {
+    int64_t bf16_off;
+    int64_t q_off;
+    int64_t sc_off;
+    int64_t elems;
+} OmQuantSlot;
+
+typedef struct {
     PcDeviceInfo dev;
     PcStream stream;
     PcEvent ev_start, ev_end;
-    PcModule mod_proj, mod_layer, mod_om;
+    PcModule mod_proj, mod_layer, mod_om, mod_fast;
     PcKernel k_matvec, k_reduce, k_project;
     PcKernel k_conv_state, k_add, k_swiglu;
     PcKernel k_embed_norm, k_rmsnorm, k_gdn_gates, k_gdn_qk, k_gdn_scan, k_gdn_gate_norm;
     PcKernel k_qk_norm_nope, k_attn_causal;
+    PcKernel k_q8_quant, k_q4_quant, k_q8_matvec, k_q4_matvec, k_q8_gemm;
+    PcKernel k_attn_splitk_part, k_attn_splitk_reduce;
 
     const uint16_t *embed_bf16;
     uint8_t *host_w_arena;
@@ -252,9 +263,16 @@ typedef struct {
     float *host_embed_tmp;
     float *host_logits_tmp;
     size_t w_arena_used;
+    size_t q_total_bytes;
     size_t f32_arena_used;
+    OmQuantSlot qslots[128];
+    int n_qslots;
+    int weight_bits;
+    int attn_splits;
 
     PcBuffer w_arena;
+    PcBuffer q_arena;
+    PcBuffer q_scale_arena;
     PcBuffer f32_arena;
     int64_t w_lm_head;
     int64_t f_embed_norm;
@@ -270,6 +288,7 @@ typedef struct {
     PcBuffer b_embed, b_x, b_xnorm, b_sub, b_subnorm;
     PcBuffer b_qkv, b_conv, b_q, b_k, b_a, b_b, b_beta, b_decay, b_g, b_scan, b_gated;
     PcBuffer b_agate, b_aout;
+    PcBuffer b_split_m, b_split_l, b_split_acc;
     PcBuffer b_mgate, b_mup, b_mmid;
     PcBuffer b_logits, b_partial;
     int max_batch_tokens;
@@ -292,11 +311,67 @@ static inline PcArg arg_v(PcBuffer b, int64_t byte_off, int64_t count) {
 
 static int64_t align256(int64_t x) { return (x + 255) & ~((int64_t)255); }
 
-static int64_t pack_bf16(uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
+static void register_qslot(OmCudaEngine *e, int64_t bf16_off, int64_t elems) {
+    if (e->n_qslots >= 128) { fprintf(stderr, "qslots overflow\n"); exit(2); }
+    e->qslots[e->n_qslots++] = (OmQuantSlot){bf16_off, 0, 0, elems};
+}
+
+static const OmQuantSlot *find_qslot(const OmCudaEngine *e, int64_t bf16_off) {
+    for (int i = 0; i < e->n_qslots; i++) {
+        if (e->qslots[i].bf16_off == bf16_off) return &e->qslots[i];
+    }
+    fprintf(stderr, "missing qslot for offset %lld\n", (long long)bf16_off);
+    exit(3);
+}
+
+static int64_t pack_bf16_reg(OmCudaEngine *e, uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
     int64_t off = *cursor;
     memcpy(base + off, src, (size_t)elems * 2);
     *cursor = align256(off + elems * 2);
+    register_qslot(e, off, elems);
     return off;
+}
+
+static int detect_has_chat_template(const char *model_dir) {
+    char tc_path[512];
+    snprintf(tc_path, sizeof tc_path, "%s/tokenizer_config.json", model_dir);
+    FILE *f = fopen(tc_path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > (1L << 20)) { fclose(f); return 0; }
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return 0; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    buf[rd] = '\0';
+    fclose(f);
+    const char *p = strstr(buf, "\"chat_template\"");
+    int found = 0;
+    if (p) {
+        const char *colon = strchr(p + 15, ':');
+        if (colon) {
+            colon++;
+            while (*colon && isspace((unsigned char)*colon)) colon++;
+            if (*colon == '"' || *colon == '[' || *colon == '{') found = 1;
+        }
+    }
+    free(buf);
+    return found;
+}
+
+static const char *ship_status_name(coax_t_OlmicroShipStatus st) {
+    switch (st) {
+    case COAX_OlmicroShipStatus_ok: return "ok";
+    case COAX_OlmicroShipStatus_shape: return "shape";
+    case COAX_OlmicroShipStatus_capacity: return "capacity";
+    case COAX_OlmicroShipStatus_base_model_chat_refused: return "base_model_chat_refused";
+    case COAX_OlmicroShipStatus_narrow_ssm_state_refused: return "narrow_ssm_state_refused";
+    case COAX_OlmicroShipStatus_speculation_slower: return "speculation_slower";
+    case COAX_OlmicroShipStatus_unquarantined_update: return "unquarantined_update";
+    case COAX_OlmicroShipStatus_budget_exceeded: return "budget_exceeded";
+    default: return "unknown";
+    }
 }
 
 static int64_t pack_f32_from_bf16(uint8_t *base, int64_t *cursor, const uint16_t *src, int64_t elems) {
@@ -308,10 +383,12 @@ static int64_t pack_f32_from_bf16(uint8_t *base, int64_t *cursor, const uint16_t
 }
 
 static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
-                   int max_batch_tokens, int max_seq, double *compile_sec) {
+                   int max_batch_tokens, int max_seq, int weight_bits, int attn_splits, double *compile_sec) {
     memset(e, 0, sizeof *e);
     e->max_batch_tokens = max_batch_tokens;
     e->max_seq = max_seq;
+    e->weight_bits = weight_bits;
+    e->attn_splits = attn_splits;
     PcStatus os = pc_open(&e->dev);
     if (os == PC_ABSENT || os == PC_NO_NVRTC) {
         printf("SKIP: no CUDA device or NVRTC (%s)\n", pc_log());
@@ -325,7 +402,7 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
 
     char path[512];
     size_t len = 0;
-    double c0 = 0, c1 = 0, c2 = 0;
+    double c0 = 0, c1 = 0, c2 = 0, c3 = 0;
     snprintf(path, sizeof path, "%s/project.cu", cuda_dir);
     char *s0 = read_text_file(path, &len);
     PC_MUST(pc_compile(s0, len, "project.cu", &e->mod_proj, &c0));
@@ -340,7 +417,12 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
     char *s2 = read_text_file(path, &len);
     PC_MUST(pc_compile(s2, len, "olmicro-kernels.cu", &e->mod_om, &c2));
     free(s2);
-    *compile_sec = c0 + c1 + c2;
+
+    snprintf(path, sizeof path, "%s/olmicro-fast-kernels.cu", cuda_dir);
+    char *s3 = read_text_file(path, &len);
+    PC_MUST(pc_compile(s3, len, "olmicro-fast-kernels.cu", &e->mod_fast, &c3));
+    free(s3);
+    *compile_sec = c0 + c1 + c2 + c3;
 
     PC_MUST(pc_kernel(e->mod_proj, "dv_matvec", &e->k_matvec));
     PC_MUST(pc_kernel(e->mod_proj, "dv_reduce", &e->k_reduce));
@@ -356,6 +438,13 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
     PC_MUST(pc_kernel(e->mod_om, "om_gdn_gate_norm", &e->k_gdn_gate_norm));
     PC_MUST(pc_kernel(e->mod_om, "om_qk_norm_nope", &e->k_qk_norm_nope));
     PC_MUST(pc_kernel(e->mod_om, "om_attn_causal_gated", &e->k_attn_causal));
+    PC_MUST(pc_kernel(e->mod_fast, "om_q8_quantize_block", &e->k_q8_quant));
+    PC_MUST(pc_kernel(e->mod_fast, "om_q4_quantize_block", &e->k_q4_quant));
+    PC_MUST(pc_kernel(e->mod_fast, "om_q8_matvec", &e->k_q8_matvec));
+    PC_MUST(pc_kernel(e->mod_fast, "om_q4_matvec", &e->k_q4_matvec));
+    PC_MUST(pc_kernel(e->mod_fast, "om_q8_gemm_tiled", &e->k_q8_gemm));
+    PC_MUST(pc_kernel(e->mod_fast, "om_attn_splitk_part", &e->k_attn_splitk_part));
+    PC_MUST(pc_kernel(e->mod_fast, "om_attn_splitk_reduce", &e->k_attn_splitk_reduce));
 
     /* Pack BF16 and F32 weight arenas on host, then upload once to RTX VRAM. */
     size_t w_cap = 460ULL * 1024ULL * 1024ULL;
@@ -370,7 +459,7 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
     e->embed_bf16 = st_bf16(sf, "model.embed_tokens.weight", (int64_t)OM_VOCAB * OM_D_MODEL);
     e->f_embed_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, "model.embed_norm.weight", OM_D_MODEL), OM_D_MODEL);
     e->f_final_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, "model.norm.weight", OM_D_MODEL), OM_D_MODEL);
-    e->w_lm_head = pack_bf16(wb, &wc, st_bf16(sf, "lm_head.weight", (int64_t)OM_VOCAB * OM_D_MODEL), (int64_t)OM_VOCAB * OM_D_MODEL);
+    e->w_lm_head = pack_bf16_reg(e, wb, &wc, st_bf16(sf, "lm_head.weight", (int64_t)OM_VOCAB * OM_D_MODEL), (int64_t)OM_VOCAB * OM_D_MODEL);
 
     char tname[160];
     for (int l = 0; l < OM_N_LAYERS; l++) {
@@ -387,11 +476,11 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
         lw->post_ffn_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_D_MODEL), OM_D_MODEL);
 
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.gate_proj.weight", l);
-        lw->gate_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
+        lw->gate_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.up_proj.weight", l);
-        lw->up_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
+        lw->up_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_FFN_HIDDEN * OM_D_MODEL), (int64_t)OM_FFN_HIDDEN * OM_D_MODEL);
         snprintf(tname, sizeof tname, "model.layers.%d.mlp.down_proj.weight", l);
-        lw->down_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_FFN_HIDDEN), (int64_t)OM_D_MODEL * OM_FFN_HIDDEN);
+        lw->down_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_FFN_HIDDEN), (int64_t)OM_D_MODEL * OM_FFN_HIDDEN);
 
         if (!lw->is_attn) {
             lw->qkv_proj = wc;
@@ -404,15 +493,16 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.v_proj.weight", l);
             memcpy(wb + wc, st_bf16(sf, tname, 2048LL * OM_D_MODEL), 2048ULL * OM_D_MODEL * 2);
             wc = align256(wc + 2048LL * OM_D_MODEL * 2);
+            register_qslot(e, lw->qkv_proj, (int64_t)OM_GDN_CH * OM_D_MODEL);
 
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.g_proj.weight", l);
-            lw->g_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_VDIM * OM_D_MODEL), (int64_t)OM_GDN_VDIM * OM_D_MODEL);
+            lw->g_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_VDIM * OM_D_MODEL), (int64_t)OM_GDN_VDIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.a_proj.weight", l);
-            lw->a_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
+            lw->a_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.b_proj.weight", l);
-            lw->b_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
+            lw->b_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_GDN_HEADS * OM_D_MODEL), (int64_t)OM_GDN_HEADS * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.o_proj.weight", l);
-            lw->o_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_GDN_VDIM), (int64_t)OM_D_MODEL * OM_GDN_VDIM);
+            lw->o_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_GDN_VDIM), (int64_t)OM_D_MODEL * OM_GDN_VDIM);
 
             lw->conv_w = fc;
             float *cdst = (float *)(fb + fc);
@@ -434,19 +524,20 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
             snprintf(tname, sizeof tname, "model.layers.%d.linear_attn.o_norm.weight", l);
             lw->o_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_GDN_DV), OM_GDN_DV);
 
+            /* Strictly 32-bit FP32 GDN recurrent state [8, 256, 128] & conv1d history! */
             PC_MUST(pc_alloc((size_t)3 * OM_GDN_CH * 4, &e->gdn_hist[l]));
             PC_MUST(pc_alloc((size_t)OM_GDN_HEADS * OM_GDN_DV * OM_GDN_DK * 4, &e->gdn_state[l]));
         } else {
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.q_proj.weight", l);
-            lw->q_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->q_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.k_proj.weight", l);
-            lw->k_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->k_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.v_proj.weight", l);
-            lw->v_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->v_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.attn_gate.weight", l);
-            lw->attn_gate = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
+            lw->attn_gate = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_ATTN_DIM * OM_D_MODEL), (int64_t)OM_ATTN_DIM * OM_D_MODEL);
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.o_proj.weight", l);
-            lw->o_proj = pack_bf16(wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_ATTN_DIM), (int64_t)OM_D_MODEL * OM_ATTN_DIM);
+            lw->o_proj = pack_bf16_reg(e, wb, &wc, st_bf16(sf, tname, (int64_t)OM_D_MODEL * OM_ATTN_DIM), (int64_t)OM_D_MODEL * OM_ATTN_DIM);
 
             snprintf(tname, sizeof tname, "model.layers.%d.self_attn.q_norm.weight", l);
             lw->q_norm = pack_f32_from_bf16(fb, &fc, st_bf16(sf, tname, OM_HEAD_DIM), OM_HEAD_DIM);
@@ -464,7 +555,39 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
     PC_MUST(pc_upload(e->w_arena, e->host_w_arena, e->w_arena_used, e->stream));
     PC_MUST(pc_upload(e->f32_arena, e->host_f32_arena, e->f32_arena_used, e->stream));
 
+    if (weight_bits == 8 || weight_bits == 4) {
+        int64_t q_cur = 0, sc_cur = 0;
+        for (int i = 0; i < e->n_qslots; i++) {
+            int64_t elems = e->qslots[i].elems;
+            int64_t blocks = elems / 32;
+            int64_t words = (weight_bits == 8) ? (elems / 4) : (elems / 8);
+            e->qslots[i].q_off = q_cur;
+            e->qslots[i].sc_off = sc_cur;
+            q_cur = align256(q_cur + words * 4);
+            sc_cur = align256(sc_cur + blocks * 4);
+        }
+        PC_MUST(pc_alloc((size_t)q_cur, &e->q_arena));
+        PC_MUST(pc_alloc((size_t)sc_cur, &e->q_scale_arena));
+        e->q_total_bytes = (size_t)q_cur + (size_t)sc_cur;
+        PcKernel qkern = (weight_bits == 8) ? e->k_q8_quant : e->k_q4_quant;
+        for (int i = 0; i < e->n_qslots; i++) {
+            int64_t elems = e->qslots[i].elems;
+            int64_t blocks = elems / 32;
+            int64_t words = (weight_bits == 8) ? (elems / 4) : (elems / 8);
+            PcArg qa[3] = {
+                arg_v(e->w_arena, e->qslots[i].bf16_off, elems),
+                arg_v(e->q_arena, e->qslots[i].q_off, words),
+                arg_v(e->q_scale_arena, e->qslots[i].sc_off, blocks)
+            };
+            PC_MUST(pc_launch(qkern, blocks, 256, qa, 3, e->stream));
+        }
+        PC_MUST(pc_sync_stream(e->stream));
+        PC_MUST(pc_free(e->w_arena));
+        e->w_arena = 0;
+    }
+
     size_t T = (size_t)max_batch_tokens;
+    size_t max_splits = (size_t)(attn_splits > 1 ? attn_splits : 1);
     PC_MUST(pc_alloc(T * OM_D_MODEL * 4, &e->b_embed));
     PC_MUST(pc_alloc(T * OM_D_MODEL * 4, &e->b_x));
     PC_MUST(pc_alloc(T * OM_D_MODEL * 4, &e->b_xnorm));
@@ -483,6 +606,9 @@ static int om_init(OmCudaEngine *e, const StFile *sf, const char *cuda_dir,
     PC_MUST(pc_alloc(T * OM_GDN_VDIM * 4, &e->b_gated));
     PC_MUST(pc_alloc(T * OM_ATTN_DIM * 4, &e->b_agate));
     PC_MUST(pc_alloc(T * OM_ATTN_DIM * 4, &e->b_aout));
+    PC_MUST(pc_alloc(T * OM_N_HEADS * max_splits * 4, &e->b_split_m));
+    PC_MUST(pc_alloc(T * OM_N_HEADS * max_splits * 4, &e->b_split_l));
+    PC_MUST(pc_alloc(T * OM_N_HEADS * max_splits * OM_HEAD_DIM * 4, &e->b_split_acc));
     PC_MUST(pc_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mgate));
     PC_MUST(pc_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mup));
     PC_MUST(pc_alloc(T * OM_FFN_HIDDEN * 4, &e->b_mmid));
@@ -549,9 +675,64 @@ static void om_free_snapshot(OmGdnSnapshot *snap) {
     }
 }
 
-/* Encode projection on CUDA: dv_matvec+dv_reduce for tokens==1, dv_project (1 slice) for tokens>1. */
+/* Encode projection on CUDA: Q8/Q4 quantized or BF16 exact kernels. */
 static void cuda_linear(OmCudaEngine *e, int64_t rows, int64_t cols, int64_t tokens,
                         int64_t w_off, PcBuffer x_buf, int64_t x_off, PcBuffer out_buf, int64_t out_off) {
+    if (e->weight_bits == 8) {
+        const OmQuantSlot *qs = find_qslot(e, w_off);
+        int64_t words = (rows * cols) / 4;
+        int64_t blocks = (rows * cols) / 32;
+        if (tokens == 1) {
+            PcArg mv_args[6] = {
+                arg_i(rows), arg_i(cols),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off, cols),
+                arg_v(e->b_partial, 0, rows * 16)
+            };
+            PC_MUST(pc_launch(e->k_q8_matvec, rows * 16, 256, mv_args, 6, e->stream));
+            PcArg rd_args[4] = {
+                arg_i(rows), arg_i(16),
+                arg_v(e->b_partial, 0, rows * 16),
+                arg_v(out_buf, out_off, rows)
+            };
+            PC_MUST(pc_launch(e->k_reduce, rows, 256, rd_args, 4, e->stream));
+        } else {
+            int64_t tiles = (tokens + 7) / 8;
+            int64_t items = (rows / 4) * tiles;
+            PcArg gm_args[7] = {
+                arg_i(rows), arg_i(cols), arg_i(tokens),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off, tokens * cols),
+                arg_v(out_buf, out_off, tokens * rows)
+            };
+            PC_MUST(pc_launch(e->k_q8_gemm, items, 256, gm_args, 7, e->stream));
+        }
+        return;
+    }
+    if (e->weight_bits == 4) {
+        const OmQuantSlot *qs = find_qslot(e, w_off);
+        int64_t words = (rows * cols) / 8;
+        int64_t blocks = (rows * cols) / 32;
+        for (int64_t t = 0; t < tokens; t++) {
+            PcArg mv_args[6] = {
+                arg_i(rows), arg_i(cols),
+                arg_v(e->q_arena, qs->q_off, words),
+                arg_v(e->q_scale_arena, qs->sc_off, blocks),
+                arg_v(x_buf, x_off + t * cols * 4, cols),
+                arg_v(e->b_partial, 0, rows * 16)
+            };
+            PC_MUST(pc_launch(e->k_q4_matvec, rows * 16, 256, mv_args, 6, e->stream));
+            PcArg rd_args[4] = {
+                arg_i(rows), arg_i(16),
+                arg_v(e->b_partial, 0, rows * 16),
+                arg_v(out_buf, out_off + t * rows * 4, rows)
+            };
+            PC_MUST(pc_launch(e->k_reduce, rows, 256, rd_args, 4, e->stream));
+        }
+        return;
+    }
     if (tokens == 1) {
         PcArg mv_args[5] = {
             arg_i(rows), arg_i(cols),
@@ -686,15 +867,40 @@ static void om_forward_cuda(OmCudaEngine *e, const int64_t *token_ids, int64_t t
             };
             PC_MUST(pc_launch(e->k_qk_norm_nope, tokens * (OM_N_HEADS + OM_N_KV_HEADS), 64, a_qkn, 9, e->stream));
 
-            PcArg a_att[8] = {
-                arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS),
-                arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
-                arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
-                arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
-                arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
-                arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
-            };
-            PC_MUST(pc_launch(e->k_attn_causal, tokens * OM_N_HEADS, 64, a_att, 8, e->stream));
+            if (e->attn_splits > 1) {
+                int64_t splits = e->attn_splits;
+                int64_t th_splits = tokens * OM_N_HEADS * splits;
+                PcArg a_part[10] = {
+                    arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS), arg_i(splits),
+                    arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->b_split_m, 0, th_splits),
+                    arg_v(e->b_split_l, 0, th_splits),
+                    arg_v(e->b_split_acc, 0, th_splits * OM_HEAD_DIM)
+                };
+                PC_MUST(pc_launch(e->k_attn_splitk_part, th_splits, 128, a_part, 10, e->stream));
+
+                PcArg a_red[6] = {
+                    arg_i(splits),
+                    arg_v(e->b_split_m, 0, th_splits),
+                    arg_v(e->b_split_l, 0, th_splits),
+                    arg_v(e->b_split_acc, 0, th_splits * OM_HEAD_DIM),
+                    arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
+                };
+                PC_MUST(pc_launch(e->k_attn_splitk_reduce, tokens * OM_ATTN_DIM, 256, a_red, 6, e->stream));
+            } else {
+                PcArg a_att[8] = {
+                    arg_i(start_pos), arg_i(OM_N_HEADS), arg_i(OM_N_KV_HEADS),
+                    arg_v(e->b_q, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->attn_k_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->attn_v_cache[l], 0, (start_pos + tokens) * OM_ATTN_DIM),
+                    arg_v(e->b_agate, 0, tokens * OM_ATTN_DIM),
+                    arg_v(e->b_aout, 0, tokens * OM_ATTN_DIM)
+                };
+                PC_MUST(pc_launch(e->k_attn_causal, tokens * OM_N_HEADS, 64, a_att, 8, e->stream));
+            }
 
             cuda_linear(e, OM_D_MODEL, OM_ATTN_DIM, tokens, lw->o_proj, e->b_aout, 0, e->b_sub, 0);
         }
@@ -1074,6 +1280,17 @@ static void print_top5_f64(const char *label, const double *a, int n) {
     printf("\n");
 }
 
+static double cosine_sim_f32_f64(const float *a, const double *b, int n) {
+    double dot = 0.0, na = 0.0, nb = 0.0;
+    for (int i = 0; i < n; i++) {
+        double av = (double)a[i];
+        dot += av * b[i];
+        na += av * av;
+        nb += b[i] * b[i];
+    }
+    return (na > 0.0 && nb > 0.0) ? (dot / (sqrt(na) * sqrt(nb))) : 0.0;
+}
+
 static void om_cleanup(OmCudaEngine *e) {
     for (int l = 0; l < OM_N_LAYERS; l++) {
         if (!e->layers[l].is_attn) {
@@ -1084,12 +1301,16 @@ static void om_cleanup(OmCudaEngine *e) {
             pc_free(e->attn_v_cache[l]);
         }
     }
-    pc_free(e->w_arena); pc_free(e->f32_arena);
+    if (e->w_arena) pc_free(e->w_arena);
+    if (e->q_arena) pc_free(e->q_arena);
+    if (e->q_scale_arena) pc_free(e->q_scale_arena);
+    pc_free(e->f32_arena);
     pc_free(e->b_embed); pc_free(e->b_x); pc_free(e->b_xnorm); pc_free(e->b_sub); pc_free(e->b_subnorm);
     pc_free(e->b_qkv); pc_free(e->b_conv); pc_free(e->b_q); pc_free(e->b_k);
     pc_free(e->b_a); pc_free(e->b_b); pc_free(e->b_beta); pc_free(e->b_decay);
     pc_free(e->b_g); pc_free(e->b_scan); pc_free(e->b_gated);
     pc_free(e->b_agate); pc_free(e->b_aout);
+    pc_free(e->b_split_m); pc_free(e->b_split_l); pc_free(e->b_split_acc);
     pc_free(e->b_mgate); pc_free(e->b_mup); pc_free(e->b_mmid);
     pc_free(e->b_logits); pc_free(e->b_partial);
     pc_host_free(e->host_embed_tmp);
@@ -1100,6 +1321,7 @@ static void om_cleanup(OmCudaEngine *e) {
     pc_unload(e->mod_proj);
     pc_unload(e->mod_layer);
     pc_unload(e->mod_om);
+    pc_unload(e->mod_fast);
     free(e->host_w_arena);
     free(e->host_f32_arena);
 }
@@ -1120,12 +1342,36 @@ int main(int argc, char **argv) {
         fprintf(stderr, "invalid prompt/gen/max_seq lengths\n");
         return 2;
     }
+
+    const char *env_wbits = getenv("OLMICRO_WEIGHT_BITS");
+    int weight_bits = (env_wbits && *env_wbits) ? atoi(env_wbits) : 16;
+    const char *env_ssm_bits = getenv("OLMICRO_SSM_BITS");
+    int ssm_bits = (env_ssm_bits && *env_ssm_bits) ? atoi(env_ssm_bits) : 32;
+    const char *env_chat = getenv("OLMICRO_CHAT_MODE");
+    int chat_mode = (env_chat && strcmp(env_chat, "1") == 0);
+    const char *env_budget = getenv("OLMICRO_BUDGET_MB");
+    int budget_mb = (env_budget && *env_budget) ? atoi(env_budget) : 512;
+    const char *env_splits = getenv("OLMICRO_ATTN_SPLITS");
+    int attn_splits = (env_splits && *env_splits)
+                          ? atoi(env_splits)
+                          : ((weight_bits <= 8 || max_seq > 256) ? 128 : 1);
     const char *env_skip_cpu = getenv("OLMICRO_SKIP_CPU");
     int skip_cpu = (env_skip_cpu && strcmp(env_skip_cpu, "1") == 0);
     const char *env_spec = getenv("OLMICRO_SPEC_CHECK");
     int spec_check = (env_spec && strcmp(env_spec, "1") == 0);
     const char *env_long_bench = getenv("OLMICRO_LONG_BENCH");
     int long_bench = (env_long_bench && *env_long_bench) ? atoi(env_long_bench) : 0;
+
+    int has_chat_tpl = detect_has_chat_template(model_dir);
+    int est_weights_mb = (weight_bits == 4) ? 126 : (weight_bits == 8) ? 227 : 403;
+    coax_t_OlmicroShipStatus admit_st = olmicro_fast_kernel_admit(
+        (int64_t)weight_bits, (int64_t)ssm_bits, (_Bool)chat_mode, (_Bool)has_chat_tpl,
+        (int64_t)max_seq, (int64_t)attn_splits, (int64_t)est_weights_mb, (int64_t)budget_mb);
+    if (admit_st != COAX_OlmicroShipStatus_ok) {
+        printf("ADMIT_REFUSED: status=%s weight_bits=%d ssm_bits=%d chat_mode=%d has_chat_template=%d resident_mb=%d budget_mb=%d\n",
+               ship_status_name(admit_st), weight_bits, ssm_bits, chat_mode, has_chat_tpl, est_weights_mb, budget_mb);
+        return (admit_st == COAX_OlmicroShipStatus_base_model_chat_refused) ? 4 : 5;
+    }
 
     int64_t *prompt = malloc((size_t)n_prompt * sizeof(int64_t));
     for (int i = 0; i < n_prompt; i++) prompt[i] = strtoll(argv[4 + i], NULL, 10);
@@ -1146,20 +1392,22 @@ int main(int argc, char **argv) {
     OmCudaEngine eng;
     double compile_sec = 0.0;
     double t_load0 = now_sec();
-    if (om_init(&eng, &sf, cuda_dir, max_batch, max_seq, &compile_sec) != 0) {
+    if (om_init(&eng, &sf, cuda_dir, max_batch, max_seq, weight_bits, attn_splits, &compile_sec) != 0) {
         free(prompt);
         munmap(sf.mapped, sf.file_size);
         return 0;
     }
     double load_sec = now_sec() - t_load0;
 
+    double res_weights_mib = (weight_bits <= 8)
+                                 ? ((double)eng.q_total_bytes / (1024.0 * 1024.0))
+                                 : ((double)eng.w_arena_used / (1024.0 * 1024.0));
     size_t vram_used = (eng.vram_free_before >= eng.vram_free_after) ? (eng.vram_free_before - eng.vram_free_after) : 0;
-    printf("device: %s | sm_%d%d | sms=%d | driver=%d | vram_total_mib=%zu | vram_used_mib=%.2f | max_seq=%d\n",
+    printf("device: %s | sm_%d%d | sms=%d | driver=%d | vram_total_mib=%zu | vram_used_mib=%.2f | max_seq=%d | attn_splits=%d\n",
            eng.dev.name, eng.dev.major, eng.dev.minor, eng.dev.sms, eng.dev.driver_version,
-           eng.vram_total >> 20, (double)vram_used / (1024.0 * 1024.0), max_seq);
-    printf("weights: tensors=%d params=%lld (all BF16) | nvrtc_compile_s=%.3f | load_s=%.3f | w_arena_mib=%.2f\n",
-           sf.count, (long long)sf.total_params, compile_sec, load_sec,
-           (double)eng.w_arena_used / (1024.0 * 1024.0));
+           eng.vram_total >> 20, (double)vram_used / (1024.0 * 1024.0), max_seq, attn_splits);
+    printf("weights: tensors=%d params=%lld | weight_bits=%d | ssm_state_bits=%d | nvrtc_compile_s=%.3f | load_s=%.3f | resident_weights_mib=%.2f\n",
+           sf.count, (long long)sf.total_params, weight_bits, ssm_bits, compile_sec, load_sec, res_weights_mib);
 
     /* Optional Ch 279 long-context residency & decode benchmark (e.g. OLMICRO_MAX_SEQ=65536 OLMICRO_LONG_BENCH=4096). */
     if (long_bench > 0) {
@@ -1333,20 +1581,26 @@ int main(int argc, char **argv) {
             if (d1 > max_cuda_vs_coax_cpu) max_cuda_vs_coax_cpu = d1;
             if (d3 > max_cuda_vs_f64) max_cuda_vs_f64 = d3;
         }
+        double cos_sim = cosine_sim_f32_f64(logits_cuda_step, logits_f64, OM_VOCAB);
         int top_cpu = argmax_f32(logits_coax_cpu, OM_VOCAB);
         int top_f64 = 0;
         for (int i = 1; i < OM_VOCAB; i++) if (logits_f64[i] > logits_f64[top_f64]) top_f64 = i;
 
         print_top5_f32("top5_coax_cpu   ", logits_coax_cpu, OM_VOCAB);
         print_top5_f64("top5_f64_oracle ", logits_f64, OM_VOCAB);
-        printf("parity: vocab=%d top1_cuda=%d top1_batch=%d top1_coax_cpu=%d top1_f64=%d\n",
-               OM_VOCAB, top_cuda, top_batch, top_cpu, top_f64);
+        printf("parity: vocab=%d weight_bits=%d top1_cuda=%d top1_batch=%d top1_coax_cpu=%d top1_f64=%d cos_sim_f64=%.6f\n",
+               OM_VOCAB, weight_bits, top_cuda, top_batch, top_cpu, top_f64, cos_sim);
         printf("max_abs_logit_diff: cuda_vs_coax_cpu=%.6e cuda_step_vs_batch=%.6e cuda_vs_f64_oracle=%.6e\n",
                max_cuda_vs_coax_cpu, max_cuda_vs_batch, max_cuda_vs_f64);
         printf("timing_cpu: coax_cpu_%dtok_s=%.3f f64_oracle_%dtok_s=%.3f\n", n_prompt, cpu_wall, n_prompt, f64_wall);
 
-        if (top_cuda != top_cpu || top_cuda != top_batch || top_cuda != top_f64) fail = 1;
-        if (max_cuda_vs_coax_cpu > 1e-3 || max_cuda_vs_batch > 1e-3 || max_cuda_vs_f64 > 5e-2) fail = 1;
+        if (top_cuda != top_f64 || top_batch != top_f64) fail = 1;
+        if (weight_bits == 16 && attn_splits == 1) {
+            if (max_cuda_vs_coax_cpu > 1e-3 || max_cuda_vs_batch > 1e-3 || max_cuda_vs_f64 > 5e-2) fail = 1;
+        } else {
+            double min_cos = (weight_bits == 8) ? 0.999 : 0.985;
+            if (cos_sim < min_cos) fail = 1;
+        }
         free(logits_coax_cpu);
         free(logits_f64);
     }

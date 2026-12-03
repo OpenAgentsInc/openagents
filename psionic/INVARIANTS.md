@@ -2140,3 +2140,20 @@ strided/transposed/broadcast `TiOp.view` operands directly via precomputed
 zero-div/mod index plans (`meta[57..59]`, `meta[60..62]`, and `meta[43..45]`
 for operand C) and `tik_read_fast` with bit-exact value and non-finite flag
 parity.
+
+## Quantized Olmicro Split-K FlashDecoding & FP32 GDN Recurrent State (#14272)
+
+`psionic/lib/device/olmicro-fast-kernels.coax` (`#authority`) implements
+symmetric 32-element block quantization (`om_q8_quantize_block`,
+`om_q4_quantize_block`), 16-lane coalesced quantized decode projections
+(`om_q8_matvec`, `om_q4_matvec`), 4x8 register-tiled `om_q8_gemm_tiled`
+prefill, and two-stage online-softmax Split-K FlashDecoding
+(`om_attn_splitk_part`, `om_attn_splitk_reduce`) for Olmicro's NoPE gated
+full-attention layers across Metal, CUDA, and C. `psionic/lib/olmicro-sidecar.coax`
+(`olmicro_fast_kernel_admit`) and both GPU drivers (`psionic/platform/olmicro-metal.c`,
+`psionic/platform/olmicro-cuda.c`) enforce that even when linear weights are
+quantized to `Q8_0` (`226.50 MiB` on `275M`) or `Q4_0` (`125.83 MiB` on `275M`),
+all 8 Gated DeltaNet `[8, 256, 128]` recurrent state tensors and `conv1d`
+histories (`8.38 MiB`) remain strictly 32-bit FP32 (`OlmicroShipStatus.narrow_ssm_state_refused`
+for `ssm_state_bits < 32`) and chat mode deterministically refuses raw base
+checkpoints lacking `chat_template` (`OlmicroShipStatus.base_model_chat_refused`).
