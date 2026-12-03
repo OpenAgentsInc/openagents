@@ -32,7 +32,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-shell {
 
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-thread {
   min-height: 0;
-  padding-top: calc(56px + env(safe-area-inset-top));
+  padding-top: 16px;
   padding-right: max(16px, env(safe-area-inset-right));
   padding-bottom: 12px;
   padding-left: max(16px, env(safe-area-inset-left));
@@ -136,15 +136,43 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .lw-aux .oa-btn.lw
 
 /* iOS Institute Noir IDE Workbench (Files, Review/Git, Terminal, Context, /btw, Settings) */
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar {
+  position: fixed;
   top: env(safe-area-inset-top);
   right: max(10px, env(safe-area-inset-right));
   height: var(--oa-bare-header-height, 44px);
-  max-width: calc(100vw - 64px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  max-width: calc(100vw - 92px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
   padding: 0;
-  gap: 2px;
+  gap: 4px;
+  border-radius: 0;
+  background-color: transparent;
+  border: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar::-webkit-scrollbar {
+  display: none;
+}
+
+html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar[data-panel-open="true"] {
+  display: none;
 }
 
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-dock {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: none;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-surface-secondary);
+  overflow: hidden;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   padding-left: env(safe-area-inset-left);
@@ -162,8 +190,26 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-resize-han
 }
 
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-approval-tray {
+  position: fixed;
+  left: 50%;
   bottom: calc(88px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 35;
   width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 /* Prevent WKWebView auto-zoom on workbench search, terminal, commit, and /btw inputs */

@@ -117,6 +117,8 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
 @media (max-width: 768px) {
   .oa-bare-workspace [data-slot="sidebar"] {
     top: var(--oa-bare-header-height);
+    bottom: 0;
+    height: auto;
     padding-top: 0;
   }
 
@@ -131,6 +133,9 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
     .oa-bare-workspace
     [data-slot="sidebar-backdrop"] {
     top: calc(var(--oa-bare-header-height) + env(safe-area-inset-top));
+    bottom: 0;
+    height: auto;
+    padding-top: 0;
   }
 }
 

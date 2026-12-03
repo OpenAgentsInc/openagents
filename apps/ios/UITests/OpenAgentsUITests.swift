@@ -1,13 +1,9 @@
-// Firm reason: 6 (XCUITest suite launching the native pure-black OpenAgents Cloud iOS app on Simulator and verifying strict signed-out Login Gate, Email sign-in flow, signed-in Cloud shell, Account, Wallet, Environments & Projects, Usage, Sidebar, Composer, and Sign Out back to Login Gate).
+// Firm reason: 6 (XCUITest suite launching the native pure-black OpenAgents Cloud iOS app on Simulator and verifying the @effect/ui WKWebView Login Gate, signed-in Cloud shell layout invariants, Sidebar, Projects, Settings, Voice view, Composer, and Sign Out back to Login Gate).
 import XCTest
 
 final class OpenAgentsUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
-    }
-
-    private func composerElement(_ app: XCUIApplication) -> XCUIElement {
-        app.textViews["chat.composer"].exists ? app.textViews["chat.composer"] : app.textFields["chat.composer"]
     }
 
     @MainActor
@@ -16,32 +12,26 @@ final class OpenAgentsUITests: XCTestCase {
         app.launchArguments = ["-OAResetStateForTests"]
         app.launch()
 
-        // Signed-out root shows ONLY the full-screen Login Gate (Google, Apple, Email).
-        let googleBtn = app.buttons["login.google"]
-        let appleBtn = app.buttons["login.apple"]
-        let emailBtn = app.buttons["login.email"]
-        XCTAssertTrue(googleBtn.waitForExistence(timeout: 15))
-        XCTAssertTrue(appleBtn.exists)
-        XCTAssertTrue(emailBtn.exists)
+        let webView = app.webViews["mobile.webui.webview"]
+        XCTAssertTrue(webView.waitForExistence(timeout: 15), "Expected WKWebView host to load")
+
+        // Signed-out root shows ONLY the full-screen WorkOS Login Gate (Google, Apple, Email).
+        let googleBtn = app.buttons["Continue with Google"]
+        let appleBtn = app.buttons["Continue with Apple"]
+        let emailField = app.textFields["Email address"]
+        let continueBtn = app.buttons["Continue"]
+        XCTAssertTrue(googleBtn.waitForExistence(timeout: 15), "Expected Continue with Google button")
+        XCTAssertTrue(appleBtn.exists, "Expected Continue with Apple button")
+        XCTAssertTrue(emailField.exists, "Expected Email address input")
+        XCTAssertTrue(continueBtn.exists, "Expected Continue button")
 
         // Zero GitHub login anywhere.
         XCTAssertFalse(app.buttons["Continue with GitHub"].exists)
 
-        // Strict auth gate: ZERO chat, sidebar, composer, or usage HUD visible before sign-in.
-        XCTAssertFalse(app.buttons["nav.sidebar"].exists)
-        XCTAssertFalse(app.buttons["nav.computerPill"].exists)
-        XCTAssertFalse(app.buttons["nav.newChat"].exists)
-        XCTAssertFalse(app.buttons["chat.usageBar"].exists)
-        XCTAssertFalse(app.buttons["chat.fullAuto"].exists)
-        XCTAssertFalse(app.textViews["chat.composer"].exists)
-        XCTAssertFalse(app.textFields["chat.composer"].exists)
-
-        // Personal or work email opens the clean pure-black email code sign-in sheet and closes cleanly.
-        emailBtn.tap()
-        XCTAssertTrue(app.textFields["login.email.input"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["login.email.send"].exists)
-        app.buttons["login.email.close"].tap()
-        XCTAssertTrue(googleBtn.waitForExistence(timeout: 5))
+        // Strict auth gate: ZERO chat, sidebar, or composer visible before sign-in.
+        XCTAssertFalse(app.buttons["Show sidebar"].exists)
+        XCTAssertFalse(app.textViews["Message"].exists)
+        XCTAssertFalse(app.buttons["Submit"].exists)
     }
 
     @MainActor
@@ -50,74 +40,90 @@ final class OpenAgentsUITests: XCTestCase {
         app.launchArguments = ["-OAResetStateForTests", "-OADemoPreview", "1"]
         app.launch()
 
-        // Signed-in Cloud workspace renders Metal GPU top bar, Usage HUD, and Composer.
-        let sidebarButton = app.buttons["nav.sidebar"]
-        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["nav.computerPill"].exists)
-        XCTAssertTrue(app.buttons["nav.workspace"].exists)
-        XCTAssertTrue(app.buttons["nav.newChat"].exists)
-        XCTAssertFalse(app.buttons["login.google"].exists)
+        let webView = app.webViews["mobile.webui.webview"]
+        XCTAssertTrue(webView.waitForExistence(timeout: 15), "Expected WKWebView host to load")
 
-        // Composer exposes Attachment (+), bottom-left Execution Target chip, Live Voice, Dictation & Usage HUD.
-        // Model picker, effort picker, and Full Auto mode toggle are omitted in v1.0.0 (parity with Web & Desktop).
-        XCTAssertTrue(app.buttons["chat.attachButton"].exists)
-        XCTAssertFalse(app.buttons["chat.modelPicker"].exists)
-        XCTAssertFalse(app.buttons["chat.effortPicker"].exists)
-        XCTAssertFalse(app.buttons["chat.fullAuto"].exists)
-        XCTAssertTrue(app.buttons["chat.reviewMode"].exists)
-        XCTAssertTrue(app.buttons["chat.liveVoiceButton"].exists)
-        XCTAssertTrue(app.buttons["chat.micButton"].exists)
-        XCTAssertTrue(app.buttons["chat.usageBar"].exists)
+        // Signed-in Cloud workspace renders top bar (Show sidebar, Voice, Model picker) and full-width Composer.
+        let sidebarBtn = app.buttons["Show sidebar"]
+        XCTAssertTrue(sidebarBtn.waitForExistence(timeout: 15), "Expected Show sidebar header button")
+        XCTAssertFalse(app.buttons["Continue with Google"].exists)
 
-        // Open Usage & Credits sheet and verify no Full Auto Policy toggle exists, then dismiss cleanly.
-        app.buttons["chat.usageBar"].tap()
-        XCTAssertTrue(app.buttons["usage.done"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.switches["usage.fullAutoToggle"].exists)
-        app.buttons["usage.done"].tap()
-        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        let voiceBtn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Voice")).firstMatch
+        XCTAssertTrue(voiceBtn.waitForExistence(timeout: 5), "Expected Voice header button")
 
-        // Open Environments & Projects sheet from top bar and verify zero LAN pairing fields.
-        app.buttons["nav.computerPill"].tap()
-        XCTAssertTrue(app.buttons["environments.done"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.textFields["computers.addAddress"].exists)
-        XCTAssertFalse(app.buttons["computers.scanQR"].exists)
-        app.buttons["environments.done"].tap()
-        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        let modelSelect = app.otherElements["Model"]
+        XCTAssertTrue(modelSelect.waitForExistence(timeout: 5), "Expected Model selector in header")
 
-        // Open sidebar and verify Cloud sections (Pinned + Chats + Projects + Environments) + Account & Environments footer (NO Spark Wallet in v1.0.0).
-        sidebarButton.tap()
-        XCTAssertTrue(app.buttons["sidebar.newChat"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["sidebar.dashboard"].exists)
-        XCTAssertTrue(app.buttons["sidebar.account"].exists)
-        XCTAssertFalse(app.buttons["sidebar.wallet"].exists)
-        XCTAssertTrue(app.buttons["sidebar.computers"].exists)
-        for secID in ["side.sec.4", "side.sec.1", "side.sec.2", "side.sec.3"] {
-            XCTAssertTrue(
-                app.otherElements[secID].exists || app.buttons[secID].exists || app.cells[secID].exists || app.staticTexts[secID].exists,
-                "Expected Cloud sidebar section \(secID)"
-            )
-        }
+        let composer = app.textViews["Message"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected Message composer")
+        let submitBtn = app.buttons["Submit"]
+        XCTAssertTrue(submitBtn.exists, "Expected Submit button")
 
-        // Open Account & Cloud sheet and verify GitHub status row + Done dismiss.
-        app.buttons["sidebar.account"].tap()
-        XCTAssertTrue(app.buttons["account.done"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.otherElements["account.github"].exists || app.staticTexts["GitHub"].exists)
-        app.buttons["account.done"].tap()
-        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
+        // Layout invariants:
+        // 1. Model selector sits inside the top header band (same vertical band as Show sidebar), never pushed below it.
+        XCTAssertLessThan(
+            abs(modelSelect.frame.midY - sidebarBtn.frame.midY),
+            20.0,
+            "Model selector (\(modelSelect.frame)) must align vertically inside header with Show sidebar (\(sidebarBtn.frame))"
+        )
+        // 2. Composer spans the full mobile viewport width (never crushed by a flex-flow topbar).
+        let screenWidth = app.windows.firstMatch.frame.width
+        XCTAssertGreaterThan(
+            submitBtn.frame.maxX,
+            screenWidth - 40.0,
+            "Submit button (\(submitBtn.frame)) must sit near the right edge of screen (\(screenWidth)pt)"
+        )
 
-        let composer = composerElement(app)
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        // Open Voice view and verify Model picker hides cleanly, then return to chat.
+        voiceBtn.tap()
+        let backToChatBtn = app.buttons["Back to chat"]
+        XCTAssertTrue(backToChatBtn.waitForExistence(timeout: 5), "Expected Back to chat button in Voice view")
+        XCTAssertFalse(modelSelect.exists, "Model selector should hide on non-chat views")
+        backToChatBtn.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected return to chat composer")
+
+        // Open Sidebar, navigate to Projects, and return to chat.
+        sidebarBtn.tap()
+        let newChatBtn = app.buttons["New chat"]
+        let projectsBtn = app.buttons["Projects"]
+        XCTAssertTrue(newChatBtn.waitForExistence(timeout: 5), "Expected New chat sidebar item")
+        XCTAssertTrue(projectsBtn.exists, "Expected Projects sidebar item")
+        projectsBtn.tap()
+        XCTAssertTrue(backToChatBtn.waitForExistence(timeout: 5), "Expected Back to chat in Projects view")
+        backToChatBtn.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected return to chat after Projects")
+
+        // Type into the composer and confirm Submit becomes enabled.
         composer.tap()
-        composer.typeText("/cloud")
-        XCTAssertTrue(app.buttons["chat.send"].isEnabled)
+        composer.typeText("hello mobile")
+        XCTAssertTrue(submitBtn.isEnabled, "Expected Submit button to enable after typing")
+
+        // Open Sidebar -> Account menu -> Settings -> Sign out -> returns immediately to Login Gate.
+        sidebarBtn.tap()
+        let accountMenuBtn = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Account menu for"))
+            .firstMatch
+        XCTAssertTrue(accountMenuBtn.waitForExistence(timeout: 5), "Expected Account menu trigger in sidebar")
+        // Verify sidebar footer is fully visible within the WebView viewport (never clipped off bottom).
+        XCTAssertLessThanOrEqual(
+            accountMenuBtn.frame.maxY,
+            webView.frame.maxY + 2.0,
+            "Sidebar account footer (\(accountMenuBtn.frame)) must remain visible inside WebView (\(webView.frame))"
+        )
+        accountMenuBtn.tap()
+
+        let settingsMenuItem = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Settings"))
+            .firstMatch
+        XCTAssertTrue(settingsMenuItem.waitForExistence(timeout: 5), "Expected Settings item in account menu")
+        settingsMenuItem.tap()
+
+        let signOutBtn = app.buttons["Sign out"]
+        XCTAssertTrue(signOutBtn.waitForExistence(timeout: 5), "Expected Sign out button in Settings")
+        signOutBtn.tap()
 
         // Signing out returns immediately to the strict full-screen Login Gate.
-        sidebarButton.tap()
-        XCTAssertTrue(app.buttons["sidebar.account"].waitForExistence(timeout: 5))
-        app.buttons["sidebar.account"].tap()
-        XCTAssertTrue(app.buttons["account.logout"].waitForExistence(timeout: 5))
-        app.buttons["account.logout"].tap()
-        XCTAssertTrue(app.buttons["login.google"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["nav.sidebar"].exists)
+        XCTAssertTrue(app.buttons["Continue with Google"].waitForExistence(timeout: 8), "Expected Login Gate after sign out")
+        XCTAssertFalse(app.buttons["Show sidebar"].exists)
     }
 }

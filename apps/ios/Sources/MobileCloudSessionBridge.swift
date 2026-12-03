@@ -615,6 +615,9 @@ final class MobileCloudSessionBridge {
     private(set) var interactiveApprovals: Bool
 
     private var authCheckInFlight: Bool = false
+    #if DEBUG
+    private var debugDemoSignedOut: Bool = false
+    #endif
     private var activeTurnTask: Task<Void, Never>?
     private var activeTurnClientConversationID: String?
     private var activeTurnServerConversationID: String?
@@ -669,7 +672,7 @@ final class MobileCloudSessionBridge {
 
     func verifyOrRefreshAuth() async {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "OADemoPreview"), !account.auth.loggedIn {
+        if UserDefaults.standard.bool(forKey: "OADemoPreview"), !debugDemoSignedOut, !account.auth.loggedIn {
             authVerified = false
             verifiedAccountId = "acct_demo_preview"
             verifiedEmail = "demo@openagents.com"
@@ -1062,6 +1065,9 @@ final class MobileCloudSessionBridge {
     }
 
     func logout() async -> [String: Any] {
+        #if DEBUG
+        debugDemoSignedOut = true
+        #endif
         cancelOnTeardown()
         activeConversationID = nil
         cachedSyncGrant = nil

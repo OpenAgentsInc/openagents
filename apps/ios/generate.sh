@@ -19,6 +19,7 @@ else
     if [[ ! -d "$repo/node_modules" ]]; then
       pnpm --dir "$repo" install --offline || pnpm --dir "$repo" install
     fi
+    pnpm --dir "$repo/packages/voice" build
     pnpm --dir "$repo/apps/web" build:mobile
   fi
   cp -R "$repo/apps/web/dist/mobile/." "$gen/WebUI/"

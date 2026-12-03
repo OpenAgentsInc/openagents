@@ -11,7 +11,7 @@ const resolveMobileWebDefines = (command: "serve" | "build"): Record<string, str
       .replace(/^[vV]/, "") ||
     (() => {
       try {
-        return readFileSync(resolve(import.meta.dirname, "../apps/desktop/VERSION"), "utf8")
+        return readFileSync(resolve(import.meta.dirname, "../desktop/VERSION"), "utf8")
           .trim()
           .replace(/^[vV]/, "")
       } catch {

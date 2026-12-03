@@ -1280,7 +1280,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
               key: "desktop-ide-workbench",
               props: {
                 cwd: model.cwd,
-                hideTopbar: model.settingsOpen
+                hideTopbar: model.settingsOpen || model.activeView !== "chat"
               },
               onEmit: {
                 RequestedInsertMention: ({ text }) => BareMsg.InsertedMentionText({ text }),
