@@ -1,7 +1,7 @@
 # OpenAgents video archive: index, history, and themes
 
-This guide covers the committed transcript archive as of 2026-11-30:
-**299 numbered episode files covering 001 through 298 plus 300** (slot 299 is not yet committed). The unreleased 288 [preparation session](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) and [draft script](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-draft.md) are no longer in the tree; those links go to their last committed versions.
+This guide covers the committed transcript archive as of 2026-12-03:
+**303 numbered episode files covering 001 through 303**. The unreleased 288 [preparation session](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) and [draft script](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-draft.md) are no longer in the tree; those links go to their last committed versions.
 The archive follows OpenAgents from document chat and its first coding agent
 to agent markets, operator workrooms, the Coder product suite, and measured
 System One coding-agent experiments.
@@ -24,7 +24,7 @@ feature survived every reset or exists in today's repository.
 ## Archive coverage and source limits
 
 The episode titles and video links for 001–287 follow the owner’s definitive
-catalog supplied on 2026-09-26. Episodes 288 through 300 (with 299 not yet committed) are the newer recordings,
+catalog supplied on 2026-09-26. Episodes 288 through 303 are the newer recordings,
 scripts and posts added to this archive. The session recorded as 288 was not released
 under that number, and neither was the unrecorded **Test-Time Capabilities**
 draft script. 288 is **[Three DevDays Later](288.md)**, the launch-preview
@@ -61,7 +61,11 @@ the recording or publication date.
 | [296](296.md) | **Coup.** A short dated post with its video link, not a transcript. Argues that AI is and will remain multipolar and open-weight rather than winner-take-all; political claims remain attributed to the speaker. |
 | [297](297.md) | **Episode 297.** Informal reflection after the Epic game jam: compares a 100 MB Unreal Engine 5.9 web build against a 1 MB build in the OpenAgents engine, outlines a robot-splicing game, and announces splitting out Game Builder connected to the Verse. |
 | [298](298.md) | **Acceleration Week.** Final script of a short launch video recorded 2026-11-23: announces the OpenAgents version 1 desktop and mobile apps, starting as an Antigravity wrapper, and a week of experiments pairing Gemini 4 Neon with a local Inkling 2 Mini. The iOS app is on TestFlight; desktop builds from source. |
+| [299](299.md) | **Reverse Engineering Claude Code.** 18:15.79 transcript (`299.mp4`, Gemini 4 Neon): dogfoods the alpha OpenAgents desktop app with Neon to dissect the leaked Claude Code 9-layer architecture and Layer 0 primitives, and kicks off building a native Coax implementation ("Flawed" / upgraded Coder). |
 | [300](300.md) | **Open Beta.** 01:25.25 launch video transcript (`300raw.MOV` / `episode-300-open-beta-draft.mp4`, `chirp_3`) with the launch post at the top: launches OpenAgents v1.0 in open beta across web, macOS, Windows, Linux, iOS (TestFlight), and Android (APK), highlights synced cloud coding with Gemini 4 Neon, previews upcoming hybrid cloud + local open-weight offloading, and announces $100 in free launch credits for the first 50 testers (supported by a Google Developers grant). |
+| [301](301.md) | **Local Inkling 2 Mini on Psionic.** 05:22.26 transcript (`301.mp4`, Gemini 4 Neon): celebrates double-digit users, demos local Inkling 2 Mini variants (including Ben Carman's Maple-sponsored uncensored variant) via Psionic on an M5 Max MacBook at 50–70 tok/s, and tests guardrails on reverse-engineering the Claude desktop app. |
+| [302](302.md) | **Amazon Ergo on Psionic.** 14:08.37 transcript (`302.mp4`, Gemini 4 Neon): specs out Psionic support and pipeline-parallelism milestones for Amazon's 1.1T-parameter open-weights Ergo MoE model, then demos live Ergo inference at 98–132 tok/s and evaluates its tool use. |
+| [303](303.md) | **Cloudflare FUD.** 12:39.19 transcript (`303.mp4`, Gemini 4 Neon) with the episode post at the top: reviews the market scare from Cloudflare CEO Matthew Prince's post-quantum comments against CISA/NIST guidance and Filippo Valsorda's analysis, and uses Neon in OpenAgents to generate a 1.5–2 day PQC migration plan. |
 
 The summaries use *plans*, *proposes*, *announces*, *demonstrates*, and
 *reports* deliberately. An announcement can establish historical intent;
@@ -95,7 +99,7 @@ to solve. These are changes in emphasis, not clean replacement boundaries.
 | [260](260.md)–[274](274.md) | Sarah/Omega, Bitcoin-security work, Immortal, Nostr markets, BEAM continuity, and Agent Forge. | Explores resilient ownership of both infrastructure and product operation. Scripts, demos, security hypotheses, and announcements coexist. |
 | [275](275.md)–[284](284.md) | Coder terminal/cloud, provider-neutral delegation, Linux, mobile sync, the right to develop AI, and game-like operator design. | Pulls earlier capabilities toward one product suite while keeping advanced work visible and controllable. |
 | [285](285.md)–[288 prep](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) | Bendcoder, TypeSafe/System One design, Coder One, Jev probes, Terminal-Bench, Microluna, Gym, reusable pattern components, and Fire Loop. | Shifts attention from wrapping strong agents to removing unnecessary model work and proving which improvements generalize. |
-| [288](288.md)–[300](300.md) | The 1.0 announcement, the composable general agent, the Verse, the Coax language and its books, Everglade, from-scratch Bitcoin and Nostr libraries, multipolar open AI, Game Builder, the version 1 desktop/mobile apps, and the v1.0 Open Beta launch. | Spans open 3D worlds and game-creation tools built on a repository-native language, engine, and libraries, then ships the intentionally minimalist Apache-2.0 OpenAgents v1.0 Open Beta coding agent across web, desktop, and mobile synced around Gemini 4 Neon with planned hybrid cloud + local open-weight offloading. Announcements, scripts, posts, and transcripts coexist; none establishes present availability on its own. |
+| [288](288.md)–[303](303.md) | The 1.0 announcement, the composable general agent, the Verse, the Coax language and its books, Everglade, from-scratch Bitcoin and Nostr libraries, multipolar open AI, Game Builder, the version 1 desktop/mobile apps, the v1.0 Open Beta launch, local Inkling 2 Mini and Amazon Ergo on Psionic, and the post-quantum cryptography migration plan. | Spans open 3D worlds and game-creation tools built on a repository-native language, engine, and libraries, then ships the intentionally minimalist Apache-2.0 OpenAgents v1.0 Open Beta coding agent across web, desktop, and mobile synced around Gemini 4 Neon, demos local Inkling 2 Mini and 1.1T Amazon Ergo inference on Psionic, and outlines a rapid NIST PQC migration. Announcements, scripts, posts, and transcripts coexist; none establishes present availability on its own. |
 
 ## What changes across the history
 
@@ -807,7 +811,11 @@ file.
 | [`296` Coup](296.md) | [Watch](https://x.com/OpenAgentsInc/status/2121850746270367903) | A short post arguing that AI is and will remain multipolar and open-weight rather than winner-take-all; political claims remain attributed to the speaker. |
 | [`297` Episode 297](297.md) | Not yet linked | Reflects on the Epic game jam: compares a 100 MB UE 5.9 web build to a 1 MB OpenAgents engine build, describes a robot-splicing game, and announces Game Builder connected to the Verse. |
 | [`298` Acceleration Week](298.md) | Not yet linked | Announces the OpenAgents version 1 desktop and mobile apps as an Antigravity wrapper, proposes pairing Neon with a local Inkling 2 Mini to stretch a subscription, and invites iOS TestFlight testers. |
+| [`299` Reverse Engineering Claude Code](299.md) | Not yet linked | Dogfoods the alpha OpenAgents desktop app with Gemini 4 Neon to dissect the leaked Claude Code 9-layer architecture and Layer 0 primitives, and kicks off a native Coax implementation ("Flawed" / upgraded Coder). |
 | [`300` Open Beta](300.md) | Not yet linked | Launches OpenAgents v1.0 in open beta across web, macOS, Windows, Linux, iOS (TestFlight), and Android (APK) with automatic cross-device sync, Gemini 4 Neon, $100 in free credits for the first 50 testers, and a piecemeal roadmap toward hybrid cloud + local open-weight offloading. |
+| [`301` Local Inkling 2 Mini on Psionic](301.md) | Not yet linked | Celebrates reaching double-digit users, demos local Inkling 2 Mini variants (including Ben Carman's Maple-sponsored uncensored variant) via Psionic at 50–70 tok/s, and stress-tests guardrails on reverse-engineering the Claude desktop app. |
+| [`302` Amazon Ergo on Psionic](302.md) | Not yet linked | Specs out Psionic support and GCP H200 pipeline parallelism for Amazon's 1.1T-parameter open-weights Ergo MoE model, then demos live Ergo inference at 98–132 tok/s and evaluates its tool use. |
+| [`303` Cloudflare FUD](303.md) | Not yet linked | Reviews the market scare from Cloudflare CEO Matthew Prince's post-quantum comments against CISA/NIST guidance and Filippo Valsorda's analysis, and uses Neon in OpenAgents to generate a 1.5–2 day PQC migration plan. |
 
 ## Archive corrections and scope
 
