@@ -27,10 +27,6 @@
     "./styles/index.css": "./styles/index.css",
     "./styles/bare.css": "./styles/bare.css",
     "./styles/mobile.css": "./styles/mobile.css",
-    "./styles/*.css": "./styles/*.css",
-    "./styles/*": "./styles/*.css",
-    "./*.ts": "./src/*.ts",
-    "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
   "scripts": {

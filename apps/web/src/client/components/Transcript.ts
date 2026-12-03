@@ -9,7 +9,7 @@ import {
   TimelineMinimap,
   type McpElicitationResolvedState,
   type TimelineMinimapMarker
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/ai"
 import {
   renderMessageRow,
   type McpAppMessagePayload,

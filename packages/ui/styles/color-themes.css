@@ -1,3 +1,4 @@
+@layer oa.themes {
 /* ==========================================================================
    OpenAgents 8 Workspace Color Themes & Appearance Picker
    Themes:
@@ -1005,4 +1006,5 @@
 :root[data-color-theme] .oa-ai-prose.oa-markdown code:not(pre code) {
   background: var(--color-surface-secondary);
   border-color: var(--color-border);
+}
 }

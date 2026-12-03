@@ -1,24 +1,24 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { parseRepoSpec } from "@openagentsinc/shared/environments.ts"
-import { Alert } from "@openagentsinc/ui/Alert.ts"
-import { Badge } from "@openagentsinc/ui/Badge.ts"
-import { Button } from "@openagentsinc/ui/Button.ts"
-import { EmptyMessage } from "@openagentsinc/ui/EmptyMessage.ts"
-import { Icon } from "@openagentsinc/ui/Icon.ts"
-import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
-import { Input } from "@openagentsinc/ui/Input.ts"
-import { Select } from "@openagentsinc/ui/Select.ts"
-import { Switch } from "@openagentsinc/ui/Switch.ts"
-import { Tabs } from "@openagentsinc/ui/Tabs.ts"
-import { Textarea } from "@openagentsinc/ui/Textarea.ts"
+import { Alert } from "@openagentsinc/ui/primitives"
+import { Badge } from "@openagentsinc/ui/primitives"
+import { Button } from "@openagentsinc/ui/primitives"
+import { EmptyMessage } from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { LoadingIndicator } from "@openagentsinc/ui/primitives"
+import { Input } from "@openagentsinc/ui/primitives"
+import { Select } from "@openagentsinc/ui/primitives"
+import { Switch } from "@openagentsinc/ui/primitives"
+import { Tabs } from "@openagentsinc/ui/primitives"
+import { Textarea } from "@openagentsinc/ui/primitives"
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemTitle
-} from "@openagentsinc/ui/ai/Confirmation.ts"
+} from "@openagentsinc/ui/ai"
 
 export const BARE_PERSONAL_TEAM_VALUE = "__personal__"
 

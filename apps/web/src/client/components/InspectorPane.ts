@@ -55,28 +55,12 @@ import {
   WorkspaceTurnCheckpointSummary,
   type WorkspaceDiffSource
 } from "@openagentsinc/shared/workspace.ts"
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CollapsiblePanel,
-  DiffPanel,
-  dispatchComposerContextChip,
-  dispatchComposerPrefill,
-  EmptyMessage,
-  FileEditor,
-  GitActionsBar,
-  Icon,
-  Input,
-  LazyTerminalWorkspace,
-  LoadingIndicator,
-  PreviewPane,
-  PullRequestReviewPane,
-  RightPanelTabs,
-  SideChatMessage,
-  SideChatPane
-} from "@openagentsinc/ui"
+import { SideChatMessage, SideChatPane } from "@openagentsinc/ui/ai"
+import { dispatchComposerContextChip, dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Alert, Badge, Button, Card, CollapsiblePanel, EmptyMessage, Input, LoadingIndicator } from "@openagentsinc/ui/primitives"
+import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
+import { DiffPanel, FileEditor, GitActionsBar, PreviewPane, PullRequestReviewPane, RightPanelTabs } from "@openagentsinc/ui/workbench"
 import {
   WorkspaceDiffQuery,
   WorkspaceFileQuery,

@@ -2,8 +2,7 @@ import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
-  formatTerminalContextChipBlock,
-  type TerminalContextChip
+  formatTerminalContextChipBlock
 } from "@openagentsinc/shared/pty-protocol.ts"
 import { PreviewContextChipSchema } from "@openagentsinc/shared/preview-schema.ts"
 import {
@@ -501,120 +500,48 @@ type PasteDropEvent =
   | { readonly _tag: "LargePaste"; readonly text: string; readonly bypassInline: boolean }
   | { readonly _tag: "HiddenCharsStripped"; readonly count: number }
 
-export type ComposerContextChipInput = TerminalContextChip | DiffReviewCommentChip
-
-const activeComposerPrefillListeners = new Set<(text: string, append: boolean) => void>()
-const activeComposerContextChipListeners = new Set<(chip: ComposerContextChipInput) => void>()
-const activeComposerPreviewChipListeners = new Set<(chip: PreviewContextChipSchema) => void>()
-const activeComposerDraftListeners = new Set<
-  (draftKey: string, prompt: string, attachments: ReadonlyArray<ImageAttachment>) => void
->()
-let pendingComposerPrefill: { readonly text: string; readonly append: boolean } | null = null
-
-export const dispatchComposerPrefill = (text: string, append = false): boolean => {
-  if (activeComposerPrefillListeners.size === 0) {
-    pendingComposerPrefill = { text, append }
-    return false
-  }
-  pendingComposerPrefill = null
-  for (const fn of activeComposerPrefillListeners) {
-    try {
-      fn(text, append)
-    } catch {
-      // isolate listener errors
-    }
-  }
-  return true
-}
-
-export const dispatchComposerContextChip = (chip: ComposerContextChipInput): boolean => {
-  if (activeComposerContextChipListeners.size === 0) return false
-  for (const fn of activeComposerContextChipListeners) {
-    try {
-      fn(chip)
-    } catch {
-      // isolate listener errors
-    }
-  }
-  return true
-}
-
-export const dispatchComposerPreviewChip = (chip: PreviewContextChipSchema): boolean => {
-  if (activeComposerPreviewChipListeners.size === 0) return false
-  for (const fn of activeComposerPreviewChipListeners) {
-    try {
-      fn(chip)
-    } catch {
-      // isolate listener errors
-    }
-  }
-  return true
-}
-
-export const dispatchComposerDraft = (
-  draftKey: string,
-  prompt: string,
-  attachments: ReadonlyArray<ImageAttachment>
-): boolean => {
-  if (activeComposerDraftListeners.size === 0) return false
-  for (const fn of activeComposerDraftListeners) {
-    try {
-      fn(draftKey, prompt, attachments)
-    } catch {
-      // isolate listener errors
-    }
-  }
-  return true
-}
+import {
+  subscribeComposerEventBus
+} from "./composer/eventBus.ts"
+export {
+  dispatchComposerContextChip,
+  dispatchComposerDraft,
+  dispatchComposerPrefill,
+  dispatchComposerPreviewChip,
+  type ComposerContextChipInput
+} from "./composer/eventBus.ts"
 
 const composerExternalPrefillSubscription = Subscription.make(
   "oa-composer/ExternalPrefill",
   Stream.callback<typeof OAComposerMessage.Type>((queue) =>
     Effect.acquireRelease(
-      Effect.sync(() => {
-        const listener = (text: string, append: boolean) => {
-          Queue.offerUnsafe(queue, OAComposerMessage.AppliedExternalPrefill({ text, append }))
-        }
-        const chipListener = (chip: ComposerContextChipInput) => {
-          if ("terminalId" in chip) {
-            Queue.offerUnsafe(queue, OAComposerMessage.AddedContextChip({ chip }))
-          } else {
-            Queue.offerUnsafe(queue, OAComposerMessage.AddedDiffReviewChip({ chip }))
+      Effect.sync(() =>
+        subscribeComposerEventBus({
+          onPrefill: (text, append) => {
+            Queue.offerUnsafe(queue, OAComposerMessage.AppliedExternalPrefill({ text, append }))
+          },
+          onContextChip: (chip) => {
+            if ("terminalId" in chip) {
+              Queue.offerUnsafe(queue, OAComposerMessage.AddedContextChip({ chip }))
+            } else {
+              Queue.offerUnsafe(queue, OAComposerMessage.AddedDiffReviewChip({ chip }))
+            }
+          },
+          onPreviewChip: (chip) => {
+            Queue.offerUnsafe(queue, OAComposerMessage.ReceivedPreviewChip({ chip }))
+          },
+          onDraft: (draftKey, prompt, attachments) => {
+            Queue.offerUnsafe(
+              queue,
+              OAComposerMessage.AppliedExternalDraft({
+                draftKey,
+                prompt,
+                attachments: [...attachments]
+              })
+            )
           }
-        }
-        const previewChipListener = (chip: PreviewContextChipSchema) => {
-          Queue.offerUnsafe(queue, OAComposerMessage.ReceivedPreviewChip({ chip }))
-        }
-        const draftListener = (
-          draftKey: string,
-          prompt: string,
-          attachments: ReadonlyArray<ImageAttachment>
-        ) => {
-          Queue.offerUnsafe(
-            queue,
-            OAComposerMessage.AppliedExternalDraft({
-              draftKey,
-              prompt,
-              attachments: [...attachments]
-            })
-          )
-        }
-        activeComposerPrefillListeners.add(listener)
-        activeComposerContextChipListeners.add(chipListener)
-        activeComposerPreviewChipListeners.add(previewChipListener)
-        activeComposerDraftListeners.add(draftListener)
-        if (pendingComposerPrefill !== null) {
-          const queued = pendingComposerPrefill
-          pendingComposerPrefill = null
-          listener(queued.text, queued.append)
-        }
-        return () => {
-          activeComposerPrefillListeners.delete(listener)
-          activeComposerContextChipListeners.delete(chipListener)
-          activeComposerPreviewChipListeners.delete(previewChipListener)
-          activeComposerDraftListeners.delete(draftListener)
-        }
-      }),
+        })
+      ),
       (cleanup) => Effect.sync(cleanup)
     )
   )

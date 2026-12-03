@@ -1,11 +1,14 @@
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { ActivityGroup, formatElapsedSeconds } from "@openagentsinc/ui/ai/ActivityGroup.ts"
-import { Button } from "@openagentsinc/ui/Button.ts"
-import { Icon } from "@openagentsinc/ui/Icon.ts"
-import { WorkingRow } from "@openagentsinc/ui/ai/Message.ts"
-import { Textarea } from "@openagentsinc/ui/Textarea.ts"
-import { MarkdownView } from "@openagentsinc/ui/Markdown.ts"
+import {
+  ActivityGroup,
+  formatElapsedSeconds
+} from "@openagentsinc/ui/ai"
+import { Button } from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { WorkingRow } from "@openagentsinc/ui/ai"
+import { Textarea } from "@openagentsinc/ui/primitives"
+import { MarkdownView } from "@openagentsinc/ui/primitives"
 import {
   type BareBackgroundJobKind,
   type BareBackgroundJobState,

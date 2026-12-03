@@ -10,20 +10,22 @@ import {
   normalizeNotificationPreferences
 } from "@openagentsinc/shared/mobile-notifications.ts"
 import {
-  Alert,
-  Badge,
-  Button,
-  Icon,
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Badge,
+  Button,
   LoadingIndicator,
   Select,
   Switch
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   MobilePushDeviceRemoveAck,
   MobilePushMutationAck,

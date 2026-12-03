@@ -37,7 +37,7 @@ import type { SecretRequestField, SecretRequestItem } from "@openagentsinc/share
 import type {
   McpElicitationCardProps,
   McpElicitationFieldProp
-} from "@openagentsinc/ui/ai/McpElicitationCard.ts"
+} from "@openagentsinc/ui/ai"
 
 // ---- Constants & Security Patterns ----
 

@@ -1,3 +1,4 @@
+@layer oa.ai {
 /* ============================================================================
  * OpenAgents — shadcn AI Elements (Base) ported to Effect UI + Institute Noir
  * ========================================================================== */
@@ -1649,4 +1650,5 @@ mark.oa-find-mark[data-find-active="true"] {
     padding: 0 0.6875rem;
     font-size: 0.75rem;
   }
+}
 }

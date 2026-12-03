@@ -20,7 +20,10 @@ import type {
   ProjectPullRequest,
   ProjectThreadSummary
 } from "@openagentsinc/shared/teams-projects.ts"
-import { McpAppFrame, McpAppFrameEvents } from "@openagentsinc/ui/ai/McpAppFrame.ts"
+import {
+  McpAppFrame,
+  McpAppFrameEvents
+} from "@openagentsinc/ui/ai"
 
 const makeLibraryItem = (overrides?: Partial<ProjectLibraryItem>): ProjectLibraryItem => ({
   id: "lib_item_1",

@@ -103,7 +103,7 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     violations.push(...auditClientFile(rel, content))
   }
 
-  const htmlEntrypoints = ["index.html", "desktop.html", "mobile.html"].map((name) =>
+  const htmlEntrypoints = ["index.html", "bare.html", "mobile.html"].map((name) =>
     path.join(rootDir, name)
   )
   const presentHtml = []
@@ -113,8 +113,14 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     }
   }
 
+  const desktopSrcDir = path.resolve(rootDir, "..", "desktop", "src")
+  const desktopFiles = (await fileExists(desktopSrcDir))
+    ? (await walk(desktopSrcDir)).filter((f) => f.endsWith(".ts") || f.endsWith(".css"))
+    : []
+
   const brandFiles = [
     ...(await walk(srcDir)).filter((f) => f.endsWith(".ts") || f.endsWith(".css")),
+    ...desktopFiles,
     ...presentHtml
   ]
   for (const file of brandFiles) {

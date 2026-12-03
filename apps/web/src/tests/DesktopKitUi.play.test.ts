@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { UiDesktopKitPage } from "../client/pages/UiDesktopKitPage.ts"
-import { countFindMatches } from "@openagentsinc/ui/desktop-kit/index.ts"
+import { countFindMatches } from "@openagentsinc/ui/desktop-kit"
 
 describe("Root viewport scroll fix & Decompiled Desktop Kit UI", () => {
   it("keeps html/body on overflow-x: clip without body overscroll-behavior trap", () => {

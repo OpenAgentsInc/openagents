@@ -58,17 +58,8 @@ import {
   mapConvexSnapshotToBareMessages,
   normalizeConvexConversations
 } from "../client/services/BareConvexSync.ts"
-import {
-  advanceAssistantTextScan,
-  ASSISTANT_DELIVERY_THROTTLE_MS,
-  ASSISTANT_IDLE_FLUSH_MS,
-  EMPTY_ASSISTANT_TEXT_SCAN,
-  readyAssistantBoundary,
-  splitBufferedAssistantText,
-  splitMarkdownBlocks,
-  STREAM_FADE_SETTLE_MS
-} from "@openagentsinc/ui/streamingMarkdown.ts"
-import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/WorkingDirPicker.ts"
+import { advanceAssistantTextScan, ASSISTANT_DELIVERY_THROTTLE_MS, ASSISTANT_IDLE_FLUSH_MS, EMPTY_ASSISTANT_TEXT_SCAN, readyAssistantBoundary, splitBufferedAssistantText, splitMarkdownBlocks, STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
+import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/ai"
 
 interface BareTestSpy {
   readonly savedUserMessages: Array<{

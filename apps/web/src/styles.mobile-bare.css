@@ -1,5 +1,12 @@
-@import "./styles.bare.css";
+@import "@openagentsinc/ui/styles/layers.css";
+@import "tailwindcss";
+@source "../../../packages/ui/src";
+@source "./";
+@import "@openagentsinc/ui/styles/mobile.css";
+@import "./styles/login.css";
+@import "./styles/bare-shell.css";
 
+@layer oa.overrides {
 /* iOS native WKWebView host — Institute Noir bare chat with safe-area and keyboard ergonomics */
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) {
   -webkit-tap-highlight-color: transparent;
@@ -172,4 +179,5 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) [data-testid="desk
   html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar-hide-narrow {
     display: none;
   }
+}
 }

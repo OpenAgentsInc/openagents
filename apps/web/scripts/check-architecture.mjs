@@ -737,7 +737,14 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
       } else if (spec === "@openagentsinc/ui") {
         resolved = path.join(uiPkgSrcDir, "index.ts")
       } else if (spec.startsWith("@openagentsinc/ui/")) {
-        resolved = path.resolve(uiPkgSrcDir, spec.slice("@openagentsinc/ui/".length))
+        const subpath = spec.slice("@openagentsinc/ui/".length)
+        if (subpath.endsWith(".ts") && !abs.startsWith(uiPkgSrcDir)) {
+          const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+          violations.push(
+            `${rel}: deep wildcard import "${spec}" bypasses @openagentsinc/ui subpath exports (import from @openagentsinc/ui/{primitives,ai,tokens,icons,dom,contracts,composer,composer/prosemirror,workbench,desktop-kit,terminal})`
+          )
+        }
+        resolved = path.resolve(uiPkgSrcDir, subpath)
       }
       if (!resolved) continue
       referencedTargets.add(resolved)

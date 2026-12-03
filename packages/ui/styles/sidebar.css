@@ -1,3 +1,4 @@
+@layer oa.workbench {
 /* ============================================================================
  * OpenAgents — Framed Workspace Shell, Service Rail & 2-Line Sessions Sidebar
  * Adapted to Institute Noir (dark) and neutral high-contrast (light) tokens.
@@ -935,4 +936,5 @@
 :root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="sidebar"] {
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+}
 }

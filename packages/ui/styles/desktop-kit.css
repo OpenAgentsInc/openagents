@@ -1,3 +1,4 @@
+@layer oa.workbench {
 /* ============================================================================
  * OpenAgents Desktop Kit — Exact Decompiled Desktop CSS Port
  *
@@ -2005,4 +2006,5 @@
   .dk-starter-grid {
     grid-template-columns: 1fr;
   }
+}
 }

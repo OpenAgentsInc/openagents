@@ -8,18 +8,18 @@ import {
   IssueTrackerKind
 } from "@openagentsinc/shared/issue-trackers.ts"
 import { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Badge,
   Button,
   EmptyMessage,
-  Icon,
   Input,
-  IssueTrackerFilterValue,
   LoadingIndicator,
   SegmentedControl,
   Select
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
+import { IssueTrackerFilterValue } from "@openagentsinc/ui/workbench"
 import {
   WorkOnIssueCommand,
   WorkOnItemAck

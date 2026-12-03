@@ -45,8 +45,11 @@ import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabiliti
 import type { PtyStreamEvent, PtyTerminalInfo } from "@openagentsinc/shared/pty-protocol.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { dispatchComposerContextChip, OAComposer } from "@openagentsinc/ui/ai/OAComposer.ts"
-import { TerminalWorkspace } from "@openagentsinc/ui/TerminalWorkspace.ts"
+import {
+  dispatchComposerContextChip,
+  OAComposer
+} from "@openagentsinc/ui/composer/prosemirror"
+import { TerminalWorkspace } from "@openagentsinc/ui/terminal"
 
 const installMockCanvas2D = (): (() => void) => {
   const proto = HTMLCanvasElement.prototype as unknown as {
@@ -541,6 +544,10 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
 
   it("keeps libghostty-vt WASM and TerminalWorkspace strictly behind Component.lazy (zero static imports in initial chat shell)", () => {
     const uiIndex = fs.readFileSync(path.resolve("../../packages/ui/src/index.ts"), "utf8")
+    const terminalIndex = fs.readFileSync(
+      path.resolve("../../packages/ui/src/terminal/index.ts"),
+      "utf8"
+    )
     const appSrc = fs.readFileSync(path.resolve("src/client/App.ts"), "utf8")
     const inspectorSrc = fs.readFileSync(path.resolve("src/client/components/InspectorPane.ts"), "utf8")
     const lazySrc = fs.readFileSync(path.resolve("../../packages/ui/src/TerminalLazy.ts"), "utf8")
@@ -548,10 +555,11 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
     assert.include(lazySrc, 'Component.lazy("TerminalWorkspace"')
     assert.include(lazySrc, 'import("./TerminalWorkspace.ts")')
 
-    assert.include(uiIndex, './TerminalLazy.ts')
-    assert.notInclude(uiIndex, './TerminalMount.ts')
-    assert.notInclude(uiIndex, './TerminalWorkspace.ts')
-    assert.notInclude(uiIndex, 'ghostty')
+    assert.include(terminalIndex, "./TerminalLazy.ts")
+    assert.notInclude(uiIndex, "./TerminalLazy.ts")
+    assert.notInclude(uiIndex, "./TerminalMount.ts")
+    assert.notInclude(uiIndex, "./TerminalWorkspace.ts")
+    assert.notInclude(uiIndex, "ghostty")
 
     assert.notInclude(appSrc, 'TerminalMount')
     assert.notInclude(appSrc, 'ghostty')

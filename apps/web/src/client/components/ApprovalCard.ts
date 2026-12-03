@@ -3,9 +3,6 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { PendingPermit } from "@openagentsinc/shared/wire.ts"
 import {
-  Badge,
-  Button,
-  Icon,
   Item,
   ItemActions,
   ItemContent,
@@ -14,7 +11,12 @@ import {
   ItemTitle,
   PushHooksApprovalDetails,
   TerminalBlock
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Badge,
+  Button
+} from "@openagentsinc/ui/primitives"
 import { ApproveCommand, CommandAck } from "../commands/SessionCommands.ts"
 
 export const ApprovalStatus = Schema.Literals([

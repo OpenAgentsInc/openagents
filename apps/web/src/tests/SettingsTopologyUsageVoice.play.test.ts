@@ -43,7 +43,7 @@ import {
   normalizeVoiceSettings,
   parseCustomDictionaryInput
 } from "@openagentsinc/shared/voice.ts"
-import { UiThemeMode } from "@openagentsinc/ui"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
 
 const TEST_VAULT_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 

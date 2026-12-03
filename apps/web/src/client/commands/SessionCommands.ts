@@ -77,7 +77,7 @@ import {
   SourceControlCommandsBrowser,
   SourceControlCommandsNoop
 } from "./SourceControlCommands.ts"
-import { dispatchComposerPrefill } from "@openagentsinc/ui"
+import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
 
 export const FocusComposerCommand = Command.make(
   "openagents/FocusComposer",

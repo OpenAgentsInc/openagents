@@ -13,21 +13,21 @@ import {
   ProjectPullRequest,
   ProjectThreadSummary
 } from "@openagentsinc/shared/teams-projects.ts"
+import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Badge,
   Button,
   ControlledPopover,
-  Icon,
   Input,
   LoadingIndicator,
-  McpElicitationResolvedState,
   Select,
   Switch,
   Textarea
-} from "@openagentsinc/ui"
-import { PlanDesktopHostOption } from "@openagentsinc/ui/CoordinatorPlanCard.ts"
-import { buildComposerModelOptions } from "@openagentsinc/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/primitives"
+import { PlanDesktopHostOption } from "@openagentsinc/ui/workbench"
+import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import {
   CallMcpAppToolCommand,
   CommandAck,

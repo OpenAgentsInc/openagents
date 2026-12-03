@@ -4,14 +4,20 @@ import {
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
-import { Badge } from "@openagentsinc/ui/Badge.ts"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@openagentsinc/ui/ai/Confirmation.ts"
-import { Button } from "@openagentsinc/ui/Button.ts"
-import { Icon } from "@openagentsinc/ui/Icon.ts"
-import { Input } from "@openagentsinc/ui/Input.ts"
-import { Select } from "@openagentsinc/ui/Select.ts"
-import { Switch } from "@openagentsinc/ui/Switch.ts"
-import { AppearanceThemeSection } from "@openagentsinc/ui/Theme.ts"
+import { Badge } from "@openagentsinc/ui/primitives"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { Button } from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Input } from "@openagentsinc/ui/primitives"
+import { Select } from "@openagentsinc/ui/primitives"
+import { Switch } from "@openagentsinc/ui/primitives"
+import { AppearanceThemeSection } from "@openagentsinc/ui/tokens"
 import { type BareModel, DEFAULT_BARE_MODELS } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,

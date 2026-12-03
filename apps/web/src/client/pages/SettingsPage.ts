@@ -22,34 +22,12 @@ import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
 } from "@openagentsinc/shared/workspace-flags.ts"
-import {
-  Alert,
-  AppearanceThemeSection,
-  applyColorTheme,
-  Badge,
-  Button,
-  ButtonLink,
-  DEFAULT_COLOR_THEME_ID,
-  getActiveColorTheme,
-  getColorThemeSpec,
-  Icon,
-  type IconName,
-  Input,
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-  KeybindingOverrideEntry,
-  KeybindingsEditor,
-  readStoredColorTheme,
-  SegmentedControl,
-  Select,
-  Switch,
-  UiColorThemeId,
-  UiThemeMode
-} from "@openagentsinc/ui"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
+import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
+import { Icon, type IconName } from "@openagentsinc/ui/icons"
+import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Select, Switch } from "@openagentsinc/ui/primitives"
+import { AppearanceThemeSection, applyColorTheme, DEFAULT_COLOR_THEME_ID, getActiveColorTheme, getColorThemeSpec, readStoredColorTheme } from "@openagentsinc/ui/tokens"
+import { KeybindingOverrideEntry, KeybindingsEditor } from "@openagentsinc/ui/workbench"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
 import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
 import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserSessionsSection.ts"

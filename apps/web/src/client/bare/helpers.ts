@@ -1,5 +1,5 @@
-import { formatTurnInfoText } from "@openagentsinc/ui/ai/Message.ts"
-import { type ModelPickerOption } from "@openagentsinc/ui/ModelPicker.ts"
+import { formatTurnInfoText } from "@openagentsinc/ui/ai"
+import { type ModelPickerOption } from "@openagentsinc/ui/ai"
 import {
   type BareConversationItem,
   type BareErgoEndpointStatus,

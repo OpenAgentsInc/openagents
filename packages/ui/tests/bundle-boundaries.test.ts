@@ -77,8 +77,9 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  it("isolates ghostty .wasm strictly to @openagentsinc/ui/terminal (0 wasm in core/primitives/ai/composer)", () => {
+  it("isolates ghostty .wasm strictly to @openagentsinc/ui/terminal (0 wasm in root/core/primitives/ai/composer)", () => {
     const nonTerminalEntries = [
+      "src/index.ts",
       "src/contracts/index.ts",
       "src/tokens/index.ts",
       "src/icons/index.ts",
@@ -96,14 +97,18 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     }
   })
 
-  it("isolates prosemirror-* strictly to @openagentsinc/ui/composer/prosemirror (0 prosemirror in primitives & core composer)", () => {
+  it("isolates prosemirror-* strictly to @openagentsinc/ui/composer/prosemirror (0 prosemirror in root, ai, primitives & core composer)", () => {
     const nonProseMirrorEntries = [
+      "src/index.ts",
       "src/contracts/index.ts",
       "src/tokens/index.ts",
       "src/icons/index.ts",
       "src/dom/index.ts",
       "src/primitives/index.ts",
-      "src/composer/index.ts"
+      "src/ai/index.ts",
+      "src/composer/index.ts",
+      "src/workbench/index.ts",
+      "src/desktop-kit/index.ts"
     ]
     for (const rel of nonProseMirrorEntries) {
       const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
@@ -112,9 +117,23 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     }
   })
 
-  it("ships layered CSS entrypoints with lean bare.css and mobile.css host budgets", () => {
+  it("ships layered CSS entrypoints with @layer oa.*, no route CSS, and no wildcard exports", () => {
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
+      readonly exports: Record<string, unknown>
+    }
+    const wildcardExports = Object.keys(pkgJson.exports).filter((key) => key.includes("*"))
+    expect(wildcardExports, "packages/ui/package.json must not expose wildcard exports").toEqual([])
+
     const layers = fs.readFileSync(path.join(stylesRoot, "layers.css"), "utf8")
-    expect(layers).toContain("@layer oa.reset, oa.tokens, oa.themes, oa.primitives")
+    expect(layers).toContain("oa.reset, oa.tokens, oa.themes")
+    expect(layers).toContain("oa.primitives, oa.ai, oa.composer, oa.workbench, oa.utilities")
+
+    for (const routeCss of ["home-countdown.css", "login.css", "public-projects.css"]) {
+      expect(
+        fs.existsSync(path.join(stylesRoot, routeCss)),
+        `${routeCss} belongs in apps/web/src/styles/, not packages/ui/styles/`
+      ).toBe(false)
+    }
 
     const indexCss = fs.readFileSync(path.join(stylesRoot, "index.css"), "utf8")
     const bareCss = fs.readFileSync(path.join(stylesRoot, "bare.css"), "utf8")
@@ -129,5 +148,27 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     expect(mobileCss).not.toContain("desktop-kit.css")
     expect(mobileCss).not.toContain("ide-workbench.css")
     expect(mobileCss).not.toContain("desktop-chrome.css")
+
+    const layeredFiles = [
+      "base.css",
+      "globals.css",
+      "variables-primitive.css",
+      "variables-semantic.css",
+      "variables-components.css",
+      "color-themes.css",
+      "components.css",
+      "ai-elements.css",
+      "oa-composer.css",
+      "sidebar.css",
+      "ide-workbench.css",
+      "desktop-kit.css",
+      "desktop-chrome.css"
+    ]
+    for (const file of layeredFiles) {
+      const css = fs.readFileSync(path.join(stylesRoot, file), "utf8")
+      expect(css, `${file} must declare @layer oa.*`).toMatch(/@layer\s+oa\./)
+    }
+    const ideCss = fs.readFileSync(path.join(stylesRoot, "ide-workbench.css"), "utf8")
+    expect(ideCss, "ide-workbench.css must not use !important").not.toContain("!important")
   })
 })

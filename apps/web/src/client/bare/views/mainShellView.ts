@@ -1,25 +1,28 @@
 import { Html } from "effect/ui/html"
 import { defaultImagePrompt, MAX_IMAGE_ATTACHMENTS } from "@openagentsinc/shared/wire.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
-import { ActivityGroup } from "@openagentsinc/ui/ai/ActivityGroup.ts"
+import { ActivityGroup } from "@openagentsinc/ui/ai"
 import {
   attachmentPreviewUrl,
   ImageAttachmentActionButton,
   ImageFilePickerControl,
   MessageAttachmentGallery
-} from "@openagentsinc/ui/ai/ImageAttachments.ts"
-import { MessageCopyAction, WorkingRow } from "@openagentsinc/ui/ai/Message.ts"
-import { Button } from "@openagentsinc/ui/Button.ts"
-import { Icon } from "@openagentsinc/ui/Icon.ts"
-import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
-import { MarkdownView } from "@openagentsinc/ui/Markdown.ts"
+} from "@openagentsinc/ui/ai"
+import {
+  MessageCopyAction,
+  WorkingRow
+} from "@openagentsinc/ui/ai"
+import { Button } from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { LoadingIndicator } from "@openagentsinc/ui/primitives"
+import { MarkdownView } from "@openagentsinc/ui/primitives"
 import {
   SidebarBackdrop,
   SidebarIconButton
-} from "@openagentsinc/ui/Sidebar.ts"
-import { Textarea } from "@openagentsinc/ui/Textarea.ts"
-import { ModelPicker } from "@openagentsinc/ui/ModelPicker.ts"
-import { WorkingDirPicker } from "@openagentsinc/ui/WorkingDirPicker.ts"
+} from "@openagentsinc/ui/workbench"
+import { Textarea } from "@openagentsinc/ui/primitives"
+import { ModelPicker } from "@openagentsinc/ui/ai"
+import { WorkingDirPicker } from "@openagentsinc/ui/ai"
 import {
   DesktopIdeWorkbench,
   hasElectronIdeBridge

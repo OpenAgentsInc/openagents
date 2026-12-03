@@ -8,16 +8,18 @@ import {
   type BrowserSessionStatus
 } from "@openagentsinc/shared/browser-policy.ts"
 import {
-  Alert,
-  Badge,
-  Button,
-  Icon,
   Item,
   ItemActions,
   ItemContent,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Badge,
+  Button,
   LoadingIndicator
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   BrowserSessionsQuery,
   WipeBrowserSessionAck,

@@ -6,16 +6,16 @@ import {
   IntrospectReadResponse,
   IntrospectSessionRecord
 } from "@openagentsinc/shared/introspect.ts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Badge,
   Button,
   CopyButton,
-  Icon,
   LoadingIndicator,
   SegmentedControl,
   Textarea
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import { sessionControlService } from "../services/SessionControlService.ts"
 
 export const ExternalSessionViewProps = Schema.Struct({

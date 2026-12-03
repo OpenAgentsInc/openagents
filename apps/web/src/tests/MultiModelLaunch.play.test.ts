@@ -34,11 +34,9 @@ import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   CoordinatorPlanCard,
   type PlanDesktopHostOption
-} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
-import {
-  OAComposer,
-  type OASelectedModelTarget
-} from "@openagentsinc/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/workbench"
+import { type OASelectedModelTarget } from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_30", 1_750_000_000_000),

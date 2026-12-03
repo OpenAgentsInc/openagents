@@ -1,3 +1,4 @@
+@layer oa.workbench {
 /* Shared Institute Noir (#09090a) IDE workbench chrome (Electron Desktop + iOS Mobile) */
 :root {
   --oa-ide-dock-width: 440px;
@@ -120,7 +121,7 @@
 }
 
 .oa-ide-row-btn {
-  justify-content: flex-start !important;
+  justify-content: flex-start;
 }
 
 /* Files viewer */
@@ -167,12 +168,12 @@
 .oa-ide-code-num-btn {
   flex: 0 0 40px;
   min-width: 40px;
-  justify-content: flex-end !important;
+  justify-content: flex-end;
   font-family: var(--font-mono);
   font-size: 11px;
-  padding: 0 6px !important;
-  height: 18px !important;
-  color: var(--color-text-tertiary) !important;
+  padding: 0 6px;
+  height: 18px;
+  color: var(--color-text-tertiary);
 }
 
 .oa-ide-code-text {
@@ -275,12 +276,12 @@
 .oa-ide-diff-num-btn {
   flex: 0 0 36px;
   min-width: 36px;
-  justify-content: flex-end !important;
+  justify-content: flex-end;
   font-family: var(--font-mono);
   font-size: 11px;
-  padding: 0 6px !important;
-  height: 18px !important;
-  color: var(--color-text-tertiary) !important;
+  padding: 0 6px;
+  height: 18px;
+  color: var(--color-text-tertiary);
 }
 
 .oa-ide-diff-text {
@@ -453,10 +454,11 @@
 
   .oa-ide-settings-nav > * {
     flex: 0 0 auto;
-    width: auto !important;
+    width: auto;
   }
 
   .oa-ide-settings-body {
     max-height: 55vh;
   }
+}
 }

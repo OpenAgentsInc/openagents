@@ -2,18 +2,18 @@ import { Html } from "effect/ui/html"
 import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import { formatUsdCredits, STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import { partitionRecentChats } from "@openagentsinc/shared/workspace-flags.ts"
-import { EmptyMessage } from "@openagentsinc/ui/EmptyMessage.ts"
-import { Button } from "@openagentsinc/ui/Button.ts"
-import { Icon } from "@openagentsinc/ui/Icon.ts"
-import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
-import { Select } from "@openagentsinc/ui/Select.ts"
+import { EmptyMessage } from "@openagentsinc/ui/primitives"
+import { Button } from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { LoadingIndicator } from "@openagentsinc/ui/primitives"
+import { Select } from "@openagentsinc/ui/primitives"
 import {
   SidebarAccountMenu,
   SidebarGroup,
   SidebarIconButton,
   SidebarPrimaryAction,
   SidebarSessionRow
-} from "@openagentsinc/ui/Sidebar.ts"
+} from "@openagentsinc/ui/workbench"
 import { BARE_PERSONAL_TEAM_VALUE } from "../../components/BareTeamsProjects.ts"
 import { type BareModel } from "../schemas.ts"
 import {

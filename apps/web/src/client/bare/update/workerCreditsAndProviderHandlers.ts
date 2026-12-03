@@ -5,8 +5,8 @@ import {
   pushRecentModelId,
   toggleFavoriteModelId,
   writeStoredModelIds
-} from "@openagentsinc/ui/ModelPicker.ts"
-import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+} from "@openagentsinc/ui/ai"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import {
   previewDesktopIdeTheme,
   syncDesktopIdePreferences

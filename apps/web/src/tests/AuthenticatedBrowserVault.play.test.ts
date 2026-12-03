@@ -77,7 +77,7 @@ import { BrowserSessionStatusSchema } from "@openagentsinc/shared/browser-policy
 import { validatePreviewTargetUrl } from "@openagentsinc/shared/preview.ts"
 import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { BrowserSignInCard } from "@openagentsinc/ui/ai/BrowserSignInCard.ts"
+import { BrowserSignInCard } from "@openagentsinc/ui/ai"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

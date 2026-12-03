@@ -21,12 +21,12 @@ import {
 } from "@openagentsinc/shared/preview.ts"
 import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
 import type { ChatMessage, ContextChipRecord, ImageAttachment } from "@openagentsinc/shared/wire.ts"
+import { HtmlRenderFrame } from "@openagentsinc/ui/ai"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import {
-  HtmlRenderFrame,
   PreviewMiniPlayer,
-  PreviewPane,
-  OAComposer
-} from "@openagentsinc/ui"
+  PreviewPane
+} from "@openagentsinc/ui/workbench"
 
 const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII="

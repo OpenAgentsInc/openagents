@@ -15,25 +15,27 @@ import {
   TeamVisibility
 } from "@openagentsinc/shared/teams-projects.ts"
 import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
   Alert,
   Avatar,
   Badge,
   Button,
   ButtonLink,
   EmptyMessage,
-  Icon,
   Input,
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
   LoadingIndicator,
   Select,
-  OA_DEFAULT_MODELS,
   Tabs
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   AcceptTeamInvitationCommand,
   CommandAck,

@@ -15,25 +15,29 @@ import {
 } from "@openagentsinc/shared/environments.ts"
 import { TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import {
-  Alert,
-  Badge,
-  Button,
-  ButtonLink,
-  CopyButton,
-  EnvironmentsTopologyMap,
-  Icon,
-  Input,
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Badge,
+  Button,
+  ButtonLink,
+  CopyButton,
+  Input,
   SegmentedControl,
-  Select,
+  Select
+} from "@openagentsinc/ui/primitives"
+import {
+  EnvironmentsTopologyMap,
   type TopologyNodeStatus,
   type TopologyTargetNode
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
   DeleteEnvironmentCommand,

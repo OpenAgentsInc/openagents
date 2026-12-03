@@ -37,35 +37,14 @@ import {
 } from "@openagentsinc/shared/teams-projects.ts"
 import { type ChatMessage, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
-import {
-  Alert,
-  Badge,
-  Button,
-  EmptyMessage,
-  Icon,
-  type IconName,
-  Input,
-  IssuesInboxPane,
-  IssueTrackerFilterValue,
-  LoadingIndicator,
-  OfflineOutboxIndicator,
-  PullRequestReviewPane,
-  SegmentedControl,
-  Switch,
-  OAComposer,
-  OAEffortLevel,
-  OARuntimeMode,
-  OASelectedModelTarget,
-  OAVoiceState,
-  Tabs,
-  Textarea,
-  WorkflowRunsPanel
-} from "@openagentsinc/ui"
-import {
-  CoordinatorPlanCard,
-  PlanDesktopHostOption
-} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
-import { LibraryFilePicker } from "@openagentsinc/ui/LibraryFilePicker.ts"
+import { OfflineOutboxIndicator } from "@openagentsinc/ui/ai"
+import { OAEffortLevel, OARuntimeMode, OASelectedModelTarget, OAVoiceState } from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { Icon, type IconName } from "@openagentsinc/ui/icons"
+import { Alert, Badge, Button, EmptyMessage, Input, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
+import { IssuesInboxPane, IssueTrackerFilterValue, PullRequestReviewPane, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
+import { CoordinatorPlanCard, PlanDesktopHostOption } from "@openagentsinc/ui/workbench"
+import { LibraryFilePicker } from "@openagentsinc/ui/primitives"
 import {
   AddPrCommentCommand,
   CommentIssueCommand,

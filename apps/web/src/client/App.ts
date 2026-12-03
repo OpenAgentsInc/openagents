@@ -91,42 +91,15 @@ import {
   ImageAttachment,
   type ChatMessage
 } from "@openagentsinc/shared/wire.ts"
-import {
-  Alert,
-  ApplyThemeCommand,
-  Badge,
-  Button,
-  ButtonLink,
-  CopyButton,
-  Dialog,
-  dispatchComposerContextChip,
-  dispatchComposerPrefill,
-  EmptyMessage,
-  Icon,
-  Input,
-  KeybindingOverrideEntry,
-  LazyTerminalWorkspace,
-  LoadingIndicator,
-  McpElicitationResolvedState,
-  OfflineOutboxIndicator,
-  PreviewMiniPlayer,
-  readStoredThemeMode,
-  resolveTheme,
-  Select,
-  ServiceRail,
-  ServiceRailButton,
-  SidebarBackdrop,
-  StatusDot,
-  ThemeProvider,
-  ThemeToggle,
-  ThreadActivityAnnouncer,
-  ThreadDetailsCard,
-  ThreadFindBar,
-  OAVoiceState,
-  UiThemeMode,
-  UndoToast,
-  agentRuntimeToComposerOption
-} from "@openagentsinc/ui"
+import { McpElicitationResolvedState, OfflineOutboxIndicator, ThreadActivityAnnouncer, ThreadDetailsCard, ThreadFindBar } from "@openagentsinc/ui/ai"
+import { OAVoiceState, agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
+import { dispatchComposerContextChip, dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Alert, Badge, Button, ButtonLink, CopyButton, Dialog, EmptyMessage, Input, LoadingIndicator, Select, StatusDot, UndoToast } from "@openagentsinc/ui/primitives"
+import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
+import { ApplyThemeCommand, readStoredThemeMode, resolveTheme, ThemeProvider, ThemeToggle } from "@openagentsinc/ui/tokens"
+import { KeybindingOverrideEntry, PreviewMiniPlayer, ServiceRail, ServiceRailButton, SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   CallMcpAppToolCommand,

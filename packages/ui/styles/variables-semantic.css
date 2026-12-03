@@ -49,7 +49,7 @@
   --spacing: 0.25rem; /* 4px */
 }
 
-@layer theme {
+@layer oa.tokens {
   :root,
   :where([data-theme]) {
     /* =============================================

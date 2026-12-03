@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html"
 import type { TodoItem } from "@openagentsinc/shared/wire.ts"
-import { TaskList } from "@openagentsinc/ui"
+import { TaskList } from "@openagentsinc/ui/ai"
 
 /**
  * OpenAgents Desktop-aligned Task Checklist tray docked cleanly over the composer.

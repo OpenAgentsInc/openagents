@@ -1,11 +1,9 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
 import {
-  Badge,
-  Button,
-  ButtonLink,
-  Card,
   DesktopActivityDots,
   DesktopApprovalDock,
   DesktopArtifactPane,
@@ -26,12 +24,6 @@ import {
   DesktopUsageMeter,
   DesktopUserBubble,
   DesktopWorkingMark,
-  Icon,
-  OAComposer,
-  SegmentedControl,
-  Switch,
-  ThemeToggle,
-  UiThemeMode,
   countFindMatches,
   type DesktopArtifactVersion,
   type DesktopArtifactViewMode,
@@ -43,7 +35,17 @@ import {
   type DesktopProjectItem,
   type DesktopStarterPrompt,
   type DesktopThreadItem
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/desktop-kit"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  Card,
+  SegmentedControl,
+  Switch
+} from "@openagentsinc/ui/primitives"
+import { ThemeToggle } from "@openagentsinc/ui/tokens"
 
 export const UiDesktopKitPageProps = Schema.Struct({
   theme: UiThemeMode

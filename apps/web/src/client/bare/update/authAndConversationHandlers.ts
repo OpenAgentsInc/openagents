@@ -1,6 +1,6 @@
 import { Command, type Component } from "effect/ui"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
-import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../../components/DesktopIdeWorkbench.ts"
 import {
   defaultImagePrompt,

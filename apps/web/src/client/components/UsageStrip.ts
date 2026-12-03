@@ -11,7 +11,8 @@ import {
   type ProviderQuotaSnapshot,
   type UsageSummary
 } from "@openagentsinc/shared/usage.ts"
-import { Button, Icon } from "@openagentsinc/ui"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Button } from "@openagentsinc/ui/primitives"
 
 export interface UsageStripOptions<Msg> {
   readonly summary: UsageSummary | null

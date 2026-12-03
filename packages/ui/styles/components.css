@@ -2,7 +2,7 @@
   OpenAgents Design System — Component Styles
 ============================================= */
 
-@layer components {
+@layer oa.primitives {
   /* =============================================
     Shared Top-Layer Positioner & Backdrop Reset
   ============================================= */
@@ -3733,7 +3733,7 @@
   }
 
   [data-theme="dark"] .oa-sidebar {
-    background-color: #050505;
+    background-color: var(--oa-sidebar-bg, var(--color-surface-secondary));
   }
 
   .oa-sidebar-action {

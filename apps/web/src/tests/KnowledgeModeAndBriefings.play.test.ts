@@ -102,7 +102,7 @@ import { EMPTY_ENV_ID } from "@openagentsinc/shared/environments.ts"
 import { resolveAdaptiveWorkbenchTabs } from "@openagentsinc/shared/right-panel.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { ThreadDetailsCard } from "@openagentsinc/ui"
+import { ThreadDetailsCard } from "@openagentsinc/ui/ai"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

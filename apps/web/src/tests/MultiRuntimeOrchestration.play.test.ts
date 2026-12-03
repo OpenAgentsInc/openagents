@@ -71,9 +71,9 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   agentRuntimeToComposerOption,
-  OAComposer,
   OASelectedModelTarget
-} from "@openagentsinc/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
 const TEST_ACCOUNT_ID = "acct_acp6_test"
 

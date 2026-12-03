@@ -1,7 +1,7 @@
 /* =============================================
   Opinionated resets
 ============================================= */
-@layer base {
+@layer oa.reset {
   html,
   :host {
     /* Disallow browsers from synthesizing bold weights when missing */

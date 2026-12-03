@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
 import { ImageAttachment } from "@openagentsinc/shared/wire.ts"
-import { UiColorThemeId } from "@openagentsinc/ui/types.ts"
+import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
   BareProjectItem,
   BareProjectWorkspaceData,

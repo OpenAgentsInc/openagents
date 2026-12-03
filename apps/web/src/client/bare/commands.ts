@@ -7,8 +7,8 @@ import {
   sanitizeImageAttachments
 } from "@openagentsinc/shared/wire.ts"
 import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
-import { processImageFiles } from "@openagentsinc/ui/ai/ImageAttachments.ts"
-import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/streamingMarkdown.ts"
+import { processImageFiles } from "@openagentsinc/ui/ai"
+import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import {
   BareProjectItem,
   BareTeamInvitationItem,

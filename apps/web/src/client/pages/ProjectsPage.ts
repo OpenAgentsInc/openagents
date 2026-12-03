@@ -14,25 +14,29 @@ import {
 } from "@openagentsinc/shared/teams-projects.ts"
 import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import {
-  Alert,
-  Badge,
-  Button,
-  ButtonLink,
-  EmptyMessage,
-  Icon,
-  type IconName,
-  Input,
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
+import {
+  Icon,
+  type IconName
+} from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Badge,
+  Button,
+  ButtonLink,
+  EmptyMessage,
+  Input,
   Select,
   Switch,
-  OA_DEFAULT_MODELS,
   Textarea
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   ArchiveProjectCommand,
   CommandAck,

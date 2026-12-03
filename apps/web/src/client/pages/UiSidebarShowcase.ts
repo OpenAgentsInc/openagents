@@ -2,28 +2,32 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
-  AccountMenuAction,
   Badge,
   Button,
   ButtonLink,
   Card,
   EmptyMessage,
-  Icon,
   Input,
   Kbd,
+  StatusDot
+} from "@openagentsinc/ui/primitives"
+import {
   resolveTheme,
+  ThemeToggle
+} from "@openagentsinc/ui/tokens"
+import {
+  AccountMenuAction,
   ServiceRail,
   ServiceRailButton,
   SidebarAccountMenu,
   SidebarGroup,
   SidebarIconButton,
   SidebarPrimaryAction,
-  SidebarSessionRow,
-  StatusDot,
-  ThemeToggle,
-  UiThemeMode
-} from "@openagentsinc/ui"
+  SidebarSessionRow
+} from "@openagentsinc/ui/workbench"
 
 const DemoSession = Schema.Struct({
   id: Schema.String,

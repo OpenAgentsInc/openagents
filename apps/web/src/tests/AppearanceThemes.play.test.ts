@@ -18,7 +18,10 @@ import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQuer
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { EMPTY_DIAGNOSTICS_SNAPSHOT } from "@openagentsinc/shared/diagnostics.ts"
-import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagentsinc/ui/Theme.ts"
+import {
+  DEFAULT_COLOR_THEME_ID,
+  UI_COLOR_THEMES
+} from "@openagentsinc/ui/tokens"
 
 describe("Appearance Settings (8 Color Themes, Institute Noir Default)", () => {
   it.effect(

@@ -17,7 +17,7 @@ import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"
 import { Checkbox } from "./Checkbox.ts"
 import { Select } from "./Select.ts"
-import { buildComposerModelOptions, type OAModelOption } from "./ai/OAComposer.ts"
+import { buildComposerModelOptions, type OAModelOption } from "./ai/composer/types.ts"
 
 export const PlanDesktopHostOption = Schema.Struct({
   id: Schema.String,

@@ -53,7 +53,10 @@ import {
   TURN_STATE_RUNNING
 } from "@openagentsinc/shared/turn-recovery.ts"
 import type { ChatMessage, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { classifyActivityItem, formatActivitySummary } from "@openagentsinc/ui/ai/ActivityGroup.ts"
+import {
+  classifyActivityItem,
+  formatActivitySummary
+} from "@openagentsinc/ui/ai"
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {

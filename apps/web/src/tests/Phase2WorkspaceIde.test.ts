@@ -62,7 +62,7 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { parseUnifiedDiffLines } from "@openagentsinc/ui/DiffView.ts"
+import { parseUnifiedDiffLines } from "@openagentsinc/ui/workbench"
 
 const sampleSnapshot = (sessionId: string): SessionSnapshot => ({
   sessionId,

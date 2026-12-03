@@ -37,11 +37,13 @@ import type {
 import {
   AssistantSelectionToolbar,
   QueuedRunsBar,
-  QueuedRunsBarMessage,
-  OAComposer,
+  QueuedRunsBarMessage
+} from "@openagentsinc/ui/ai"
+import {
   OAComposerEvents,
   type OAComposerProps
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
 const makeSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   sessionId: "composer-power-demo",

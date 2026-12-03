@@ -26,7 +26,7 @@ import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
 import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type { ProjectWorkflowsSnapshot } from "@openagentsinc/shared/workflows.ts"
-import { WorkflowRunsPanel } from "@openagentsinc/ui/WorkflowRunsPanel.ts"
+import { WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 
 const sampleWorkflowsSnapshot = (projectId = "prj_wf_ui"): ProjectWorkflowsSnapshot => ({
   projectId,

@@ -1,3 +1,4 @@
+@layer oa.overrides {
 /* ============================================================================
  * OpenAgents — Public Teams & Follow-Along Projects (Institute Noir Observatory)
  * ========================================================================== */
@@ -1013,4 +1014,5 @@
   .oa-pp-nav {
     display: none;
   }
+}
 }

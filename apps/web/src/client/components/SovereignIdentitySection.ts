@@ -7,17 +7,19 @@ import {
   formatShortNpub
 } from "@openagentsinc/shared/sovereign-identity.ts"
 import {
-  Alert,
-  Button,
-  Icon,
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Button,
   LoadingIndicator,
   Switch
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   ExportSovereignBundleAck,
   ExportSovereignBundleCommand,

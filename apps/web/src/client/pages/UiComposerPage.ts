@@ -2,20 +2,22 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
+  OAControlSize,
+  OAEditorEngine,
+  OAEffortLevel,
+  OARuntimeMode
+} from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
   Badge,
   Button,
   ButtonLink,
   Card,
-  Icon,
-  Switch,
-  OAComposer,
-  OAControlSize,
-  OAEditorEngine,
-  OAEffortLevel,
-  OARuntimeMode,
-  ThemeToggle,
-  UiThemeMode
-} from "@openagentsinc/ui"
+  Switch
+} from "@openagentsinc/ui/primitives"
+import { ThemeToggle } from "@openagentsinc/ui/tokens"
 
 export const UiComposerPageProps = Schema.Struct({
   theme: UiThemeMode

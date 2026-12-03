@@ -20,7 +20,6 @@ import {
   Bubble,
   BubbleContent,
   HtmlRenderFrame,
-  MarkdownView,
   McpAppFrame,
   McpElicitationCard,
   type McpElicitationResolvedState,
@@ -31,10 +30,13 @@ import {
   MessageFooter,
   MessageInfoToggle,
   MessageLaneButton,
-  renderHighlightedTextNodes,
   UserMessageContextChips,
   WorkingRow
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/ai"
+import {
+  MarkdownView,
+  renderHighlightedTextNodes
+} from "@openagentsinc/ui/primitives"
 
 export interface McpElicitationDecisionPayload {
   readonly messageId: string

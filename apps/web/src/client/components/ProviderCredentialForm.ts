@@ -6,7 +6,13 @@ import {
   ProviderAccountPublic,
   ProviderBackend
 } from "@openagentsinc/shared/provider-accounts.ts"
-import { Alert, Button, Icon, Input, Textarea } from "@openagentsinc/ui"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Button,
+  Input,
+  Textarea
+} from "@openagentsinc/ui/primitives"
 import { SaveProviderCredentialCommand } from "../commands/ProviderAccountCommands.ts"
 
 export const ProviderCredentialFormProps = Schema.Struct({

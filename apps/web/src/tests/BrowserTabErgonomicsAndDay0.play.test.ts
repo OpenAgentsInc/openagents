@@ -80,7 +80,7 @@ import {
 } from "@openagentsinc/shared/keybindings.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { agentRuntimeToComposerOption } from "@openagentsinc/ui/ai/OAComposer.ts"
+import { agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
 
 const makeAccountCtx = (
   accountId: string,

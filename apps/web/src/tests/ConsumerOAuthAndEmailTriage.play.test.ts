@@ -65,7 +65,7 @@ import {
 } from "@openagentsinc/shared/consumer-oauth.ts"
 import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { DraftApprovalCard } from "@openagentsinc/ui/ai/DraftApprovalCard.ts"
+import { DraftApprovalCard } from "@openagentsinc/ui/ai"
 
 const SESSION_SECRET = "test-ade3-consumer-oauth-session-secret-0123456789"
 

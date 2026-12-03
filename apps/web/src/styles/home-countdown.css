@@ -1,3 +1,4 @@
+@layer oa.overrides {
 /* ============================================================================
  * OpenAgents — Product-First Editorial Landing Page
  * Calm obsidian canvas, immediate OS download box above the fold,
@@ -541,4 +542,5 @@
     justify-content: center;
     text-align: center;
   }
+}
 }

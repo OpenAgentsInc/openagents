@@ -49,11 +49,11 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText,
-  Switch,
-  OAComposer,
   ThreadDetailsCard,
   TimelineMinimap
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/ai"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { Switch } from "@openagentsinc/ui/primitives"
 
 const textOf = (node: TestHost.TestNode): string => {
   if (node._tag === "Text") return node.text

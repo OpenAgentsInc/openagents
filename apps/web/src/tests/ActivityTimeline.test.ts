@@ -22,8 +22,8 @@ import {
   formatActivitySummary,
   formatElapsedSeconds,
   groupActivityItems
-} from "@openagentsinc/ui/ai/ActivityGroup.ts"
-import { formatTurnInfoText } from "@openagentsinc/ui/ai/Message.ts"
+} from "@openagentsinc/ui/ai"
+import { formatTurnInfoText } from "@openagentsinc/ui/ai"
 
 const makeCloudEvent = (
   eventId: number,

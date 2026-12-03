@@ -1,12 +1,12 @@
 import { IMAGE_ATTACHMENT_MIME_TYPES } from "@openagentsinc/shared/wire.ts"
 import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
-import { type AssistantTextScan } from "@openagentsinc/ui/streamingMarkdown.ts"
+import { type AssistantTextScan } from "@openagentsinc/ui/dom"
 import {
   getActiveColorTheme,
   isUiColorThemeId,
   readStoredColorTheme
-} from "@openagentsinc/ui/Theme.ts"
-import { type UiColorThemeId } from "@openagentsinc/ui/types.ts"
+} from "@openagentsinc/ui/tokens"
+import { type UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
   BareConvexLiveConnection,
   BareConvexSyncClient,

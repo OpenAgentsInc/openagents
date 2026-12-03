@@ -29,23 +29,9 @@ import {
 } from "@openagentsinc/shared/workspace-flags.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
 import { UsageStrip } from "./UsageStrip.ts"
-import {
-  AccountMenuAction,
-  Badge,
-  Button,
-  EmptyMessage,
-  Icon,
-  Input,
-  LoadingIndicator,
-  Select,
-  SidebarAccountMenu,
-  SidebarFooterRow,
-  SidebarGroup,
-  SidebarIconButton,
-  SidebarLifecycleShelf,
-  SidebarPrimaryAction,
-  SidebarSessionRow
-} from "@openagentsinc/ui"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Badge, Button, EmptyMessage, Input, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
+import { AccountMenuAction, SidebarAccountMenu, SidebarFooterRow, SidebarGroup, SidebarIconButton, SidebarLifecycleShelf, SidebarPrimaryAction, SidebarSessionRow } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
   UpdateConversationMetaCommand

@@ -42,7 +42,7 @@ import {
   detectManifestSensitiveLeaks,
   normalizeCapabilityEffects
 } from "@openagentsinc/shared/capability-grants.ts"
-import { CapabilityAdmissionCard } from "@openagentsinc/ui/ai/CapabilityAdmissionCard.ts"
+import { CapabilityAdmissionCard } from "@openagentsinc/ui/ai"
 
 const TEST_AUTH_SECRET = "ade5-capabilities-test-secret-0123456789"
 

@@ -36,14 +36,14 @@ import {
   type PtyTerminalInfo,
   type PtyTerminalListResponse
 } from "@openagentsinc/shared/pty-protocol.ts"
-import { GhosttyTerminalCore } from "@openagentsinc/ui/terminal/ghostty/core.ts"
+import { GhosttyTerminalCore } from "@openagentsinc/ui/terminal"
 import {
   extractTerminalLinks,
   isTerminalUrl,
   parseTerminalFileLink
-} from "@openagentsinc/ui/terminal/ghostty/links.ts"
-import { monochromeTerminalTheme } from "@openagentsinc/ui/terminal/ghostty/renderer.ts"
-import { GhosttyRuntime } from "@openagentsinc/ui/terminal/ghostty/runtime.ts"
+} from "@openagentsinc/ui/terminal"
+import { monochromeTerminalTheme } from "@openagentsinc/ui/terminal"
+import { GhosttyRuntime } from "@openagentsinc/ui/terminal"
 
 const SESSION_SECRET = "interactive-terminal-test-secret-012345"
 

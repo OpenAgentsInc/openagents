@@ -1,3 +1,4 @@
+@layer oa.overrides {
 /* Canonical OpenAgents /login pure-black centered layout (exact match to login-web.coax) */
 
 .lw-page {
@@ -343,4 +344,5 @@
 .oa-btn.lw-local-only-link:disabled {
   opacity: 0.45;
   cursor: default;
+}
 }

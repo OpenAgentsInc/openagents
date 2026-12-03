@@ -6,15 +6,15 @@ import {
   buildBriefingFiveVersionsPrompt,
   buildBriefingTalkPrompt
 } from "@openagentsinc/shared/briefings.ts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Badge,
   Button,
   Card,
   EmptyMessage,
-  Icon,
-  LoadingIndicator,
-  SidebarIconButton
-} from "@openagentsinc/ui"
+  LoadingIndicator
+} from "@openagentsinc/ui/primitives"
+import { SidebarIconButton } from "@openagentsinc/ui/workbench"
 import {
   MuteBriefingTopicAck,
   MuteBriefingTopicCommand,

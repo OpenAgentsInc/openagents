@@ -44,7 +44,7 @@ import {
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SecretRequestItem, SecretSourceSummary } from "@openagentsinc/shared/secrets.ts"
 import type { PendingPermit } from "@openagentsinc/shared/wire.ts"
-import { SecretRequestCard } from "@openagentsinc/ui/ai/SecretRequestCard.ts"
+import { SecretRequestCard } from "@openagentsinc/ui/ai"
 
 const sampleDiagnostics: DiagnosticsSnapshot = {
   checkedAtMs: 1_795_884_600_000,

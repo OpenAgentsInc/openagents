@@ -11,16 +11,16 @@ import {
   type PublicTeamDetailPayload
 } from "@openagentsinc/shared/public-projects.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Badge,
   Button,
   ButtonLink,
   CopyButton,
   EmptyMessage,
-  Icon,
   LoadingIndicator,
   MarkdownView
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import type { MountedPublicProjectGraph3d } from "../components/PublicProjectGraph3d.ts"
 import {
   PublicGraphQuery,

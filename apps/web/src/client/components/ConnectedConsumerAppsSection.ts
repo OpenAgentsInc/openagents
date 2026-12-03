@@ -9,15 +9,17 @@ import {
   type ConsumerAppConnectionStatus
 } from "@openagentsinc/shared/consumer-oauth.ts"
 import {
-  Alert,
-  Badge,
-  Button,
   Item,
   ItemActions,
   ItemContent,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import {
+  Alert,
+  Badge,
+  Button,
   LoadingIndicator
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   ConsumerAppsQuery,
   DisconnectConsumerAppAck,

@@ -42,7 +42,7 @@ import {
   Textarea,
   Tooltip,
   TransitionBox
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 
 const HarnessModel = Schema.Struct({
   clicks: Schema.Number,

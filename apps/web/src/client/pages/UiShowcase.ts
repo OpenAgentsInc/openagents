@@ -3,16 +3,34 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
   ActivityGroup,
+  Bubble,
+  BubbleContent,
+  ChainOfThought,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+  Message,
+  MessageContent,
+  MessageCopyAction,
+  MessageFooter,
+  Reasoning,
+  Suggestions,
+  TaskList,
+  TerminalBlock
+} from "@openagentsinc/ui/ai"
+import { UiThemeMode } from "@openagentsinc/ui/contracts"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
   Alert,
   Avatar,
   AvatarGroup,
   Badge,
-  Bubble,
-  BubbleContent,
   Button,
   ButtonLink,
   Card,
-  ChainOfThought,
   Checkbox,
   CircularProgress,
   CodeBlock,
@@ -22,45 +40,29 @@ import {
   DateRangePicker,
   DateRangeValue,
   EmptyMessage,
-  Icon,
   Image,
   Input,
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
   LoadingDots,
   LoadingIndicator,
   MarkdownView,
   Menu,
-  Message,
-  MessageContent,
-  MessageCopyAction,
-  MessageFooter,
   Popover,
   RadioGroup,
-  Reasoning,
   SegmentedControl,
   Select,
   SelectControl,
   ShimmerText,
   Slider,
-  Suggestions,
   Surface,
   Switch,
   TagInput,
-  TaskList,
-  TerminalBlock,
   TextLink,
   Textarea,
-  ThemeToggle,
   Tooltip,
   TransitionBox,
-  TransitionGroup,
-  UiThemeMode
-} from "@openagentsinc/ui"
+  TransitionGroup
+} from "@openagentsinc/ui/primitives"
+import { ThemeToggle } from "@openagentsinc/ui/tokens"
 
 export const UiShowcaseProps = Schema.Struct({
   theme: UiThemeMode

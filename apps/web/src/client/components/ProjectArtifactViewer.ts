@@ -2,17 +2,17 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
+import { McpAppFrame } from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Button,
   ButtonLink,
   Dialog,
-  Icon,
   Image,
   MarkdownView,
-  McpAppFrame,
   SegmentedControl,
   Textarea
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 
 const SUPPORTED_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
   "image/png",

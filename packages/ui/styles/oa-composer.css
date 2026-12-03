@@ -1,3 +1,4 @@
+@layer oa.composer {
 /* ==========================================================================
    OpenAgents Composer Surface — Monochrome Effect UI Styles
    Semantic surface, controls bar, model/effort picker, and footer styles.
@@ -2223,4 +2224,5 @@
 /* Ensure ProseMirror editor fits mobile iOS font-size rules without zoom */
 :root[data-mobile-os="ios"] .oa-pm-editor {
   font-size: 1rem;
+}
 }

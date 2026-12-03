@@ -9,7 +9,7 @@ import {
   applyColorTheme,
   isUiColorThemeId,
   readStoredColorTheme
-} from "@openagentsinc/ui/Theme.ts"
+} from "@openagentsinc/ui/tokens"
 import {
   dispatchBareAck,
   dispatchBareNewChat,

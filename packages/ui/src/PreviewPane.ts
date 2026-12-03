@@ -27,7 +27,7 @@ import { EmptyMessage } from "./EmptyMessage.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { LoadingIndicator } from "./Indicator.ts"
 import { Input } from "./Input.ts"
-import { dispatchComposerPreviewChip } from "./ai/OAComposer.ts"
+import { dispatchComposerPreviewChip } from "./ai/composer/eventBus.ts"
 
 /**
  * Monochrome Live App Preview Pane & Floating Mini-Player built 100% with

@@ -35,7 +35,7 @@ import {
   McpAppFrame,
   McpAppFrameEvents,
   McpAppFrameMessage
-} from "@openagentsinc/ui/ai/McpAppFrame.ts"
+} from "@openagentsinc/ui/ai"
 
 const makeToolCall = (id: string, command: string, output: string): ChatMessage["tools"][number] => ({
   id,

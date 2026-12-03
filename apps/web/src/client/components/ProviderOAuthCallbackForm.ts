@@ -6,7 +6,12 @@ import {
   ProviderAccountPublic,
   ProviderOAuthKind
 } from "@openagentsinc/shared/provider-accounts.ts"
-import { Alert, Button, Icon, Input } from "@openagentsinc/ui"
+import { Icon } from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Button,
+  Input
+} from "@openagentsinc/ui/primitives"
 import { CompleteProviderOAuthCommand } from "../commands/ProviderAccountCommands.ts"
 
 export const ProviderOAuthCallbackFormProps = Schema.Struct({

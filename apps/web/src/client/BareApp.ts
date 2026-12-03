@@ -1,10 +1,10 @@
 import { Html } from "effect/ui/html"
-import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import {
   MODEL_PICKER_FAVORITES_STORAGE_KEY,
   MODEL_PICKER_RECENT_STORAGE_KEY,
   readStoredModelIds
-} from "@openagentsinc/ui/ModelPicker.ts"
+} from "@openagentsinc/ui/ai"
 import { INITIAL_BARE_TEAMS_PROJECTS_STATE } from "./components/BareTeamsProjects.ts"
 import { makeInitialBareVoiceState } from "./components/BareVoiceScreen.ts"
 import {

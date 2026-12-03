@@ -5,8 +5,8 @@ import {
   ASSISTANT_IDLE_FLUSH_MS,
   EMPTY_ASSISTANT_TEXT_SCAN,
   readyAssistantBoundary
-} from "@openagentsinc/ui/streamingMarkdown.ts"
-import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+} from "@openagentsinc/ui/dom"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { generateBareUuid } from "../services/BareConvexSync.ts"
 import {
   type BareAutonomousWakeup,

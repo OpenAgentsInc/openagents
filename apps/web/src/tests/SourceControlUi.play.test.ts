@@ -25,7 +25,10 @@ import {
 import type { IssueDetail, IssueSummary } from "@openagentsinc/shared/issue-trackers.ts"
 import type { PullRequestDetail, PullRequestReviewGuideResult } from "@openagentsinc/shared/source-control.ts"
 import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
-import { IssuesInboxPane, PullRequestReviewPane } from "@openagentsinc/ui"
+import {
+  IssuesInboxPane,
+  PullRequestReviewPane
+} from "@openagentsinc/ui/workbench"
 
 const samplePrDetail: PullRequestDetail = {
   provider: "gitlab",

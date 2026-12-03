@@ -17,7 +17,7 @@ import {
 import {
   CoordinatorPlanCard,
   CoordinatorPlanCardEvents
-} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
+} from "@openagentsinc/ui/workbench"
 
 const FIVE_RAPID_FIRE_INTENTS: ReadonlyArray<RawTaskIntent> = [
   {

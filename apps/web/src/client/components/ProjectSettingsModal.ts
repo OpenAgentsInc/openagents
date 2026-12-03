@@ -25,22 +25,24 @@ import {
   ProjectWorkspaceBundle,
   TeamSummary
 } from "@openagentsinc/shared/teams-projects.ts"
+import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
+import {
+  Icon,
+  type IconName
+} from "@openagentsinc/ui/icons"
 import {
   Alert,
   Badge,
   Button,
   CopyButton,
   Dialog,
-  Icon,
-  type IconName,
   Input,
   MarkdownView,
   Select,
   Switch,
-  OA_DEFAULT_MODELS,
   Tabs,
   Textarea
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   ArchiveProjectCommand,
   CommandAck,

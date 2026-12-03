@@ -12,15 +12,17 @@ import {
   WorkspaceTreeQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import {
-  DiffPanel,
   dispatchComposerContextChip,
+  OAComposer
+} from "@openagentsinc/ui/composer/prosemirror"
+import {
+  DiffPanel,
   FileEditor,
   GitActionsBar,
   middleTruncateFilePath,
   parseUnifiedDiffLines,
-  OAComposer,
   tokenizeCodeLine
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/workbench"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type {
   WorkspaceDiffResponse,

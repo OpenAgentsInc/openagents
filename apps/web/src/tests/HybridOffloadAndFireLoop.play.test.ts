@@ -50,7 +50,7 @@ import {
   type LocalGpuRuntimeDiscovery
 } from "@openagentsinc/shared/hybrid-offload.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
-import { FireLoopNotice } from "@openagentsinc/ui/ai/FireLoopNotice.ts"
+import { FireLoopNotice } from "@openagentsinc/ui/ai"
 
 const probeLocalOpenWeightModels = desktopBridgeMod.probeLocalOpenWeightModels as (
   opts?: Record<string, unknown>

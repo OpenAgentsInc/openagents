@@ -5,7 +5,7 @@ import {
   AttachAutoResizeTextarea,
   autosizeValueSignature,
   syncTextareaHeight
-} from "@openagentsinc/ui/autoResizeTextarea.ts"
+} from "@openagentsinc/ui/dom"
 
 const mockTextareaMetrics = (
   el: HTMLTextAreaElement,

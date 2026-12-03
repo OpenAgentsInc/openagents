@@ -20,22 +20,26 @@ import {
   t
 } from "@openagentsinc/shared/i18n.ts"
 import {
-  Alert,
-  Badge,
-  Button,
-  Icon,
-  type IconName,
-  Input,
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemTitle,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import {
+  Icon,
+  type IconName
+} from "@openagentsinc/ui/icons"
+import {
+  Alert,
+  Badge,
+  Button,
+  Input,
   LoadingIndicator,
   SegmentedControl,
   Switch
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   DiagnosticsOtlpMutationAck,
   DiagnosticsQuery,

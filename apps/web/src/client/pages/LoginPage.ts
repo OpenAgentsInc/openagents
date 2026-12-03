@@ -15,7 +15,7 @@ import {
   ButtonLink,
   Input,
   LoadingIndicator
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   CommandAck,
   FocusLoginInputCommand,

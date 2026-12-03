@@ -24,7 +24,10 @@ import {
   sanitizeLibrarySegment,
   type SandboxLibraryFile
 } from "@openagentsinc/shared/project-library-files.ts"
-import { LibraryFilePicker, type SelectedLibraryFile } from "@openagentsinc/ui/LibraryFilePicker.ts"
+import {
+  LibraryFilePicker,
+  type SelectedLibraryFile
+} from "@openagentsinc/ui/primitives"
 
 const nodeFsAdapter = {
   sep: path.sep,

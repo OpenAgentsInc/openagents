@@ -18,23 +18,27 @@ import {
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { formatResetCountdown } from "@openagentsinc/shared/usage.ts"
 import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle
+} from "@openagentsinc/ui/ai"
+import {
+  Icon,
+  type IconName
+} from "@openagentsinc/ui/icons"
+import {
   Alert,
   Badge,
   Button,
   ButtonLink,
   CopyButton,
-  Icon,
-  type IconName,
   Input,
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
   RedactedText,
   SegmentedControl,
   StatusDot
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
 import {
   DisconnectProviderAccountCommand,
   OpenProviderAuthUrlCommand,

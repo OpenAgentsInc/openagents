@@ -7,8 +7,8 @@ import {
   type AppUpdateStatus
 } from "@openagentsinc/shared/app-update.ts"
 import { STARTER_MAX_CLAIMS } from "@openagentsinc/shared/credits.ts"
-import { isUiColorThemeId } from "@openagentsinc/ui/Theme.ts"
-import { UiColorThemeId } from "@openagentsinc/ui/types.ts"
+import { isUiColorThemeId } from "@openagentsinc/ui/tokens"
+import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
   BareTeamsProjectsState,
   BareWorkspaceView

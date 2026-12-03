@@ -13,18 +13,18 @@ import {
   type PullRequestDetail
 } from "@openagentsinc/shared/source-control.ts"
 import { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
+import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Badge,
   Button,
   EmptyMessage,
-  Icon,
   Input,
   LoadingIndicator,
-  PullRequestReviewPane,
   SegmentedControl,
   Select
-} from "@openagentsinc/ui"
+} from "@openagentsinc/ui/primitives"
+import { PullRequestReviewPane } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
   MergePullRequestCommand

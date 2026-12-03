@@ -9,16 +9,18 @@ import {
   type ActivityLogDisplayMode
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import {
+  Icon,
+  type IconName
+} from "@openagentsinc/ui/icons"
+import {
   Badge,
   Button,
   Dialog,
   EmptyMessage,
-  Icon,
   Input,
   Kbd,
-  LoadingIndicator,
-  type IconName
-} from "@openagentsinc/ui"
+  LoadingIndicator
+} from "@openagentsinc/ui/primitives"
 
 export const PaletteActionId = Schema.Literals([
   "new-chat",

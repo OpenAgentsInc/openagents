@@ -1,7 +1,7 @@
 /* =============================================
   Opinionated globals
 ============================================= */
-@layer base {
+@layer oa.reset {
   html,
   :host {
     color: var(--color-text);

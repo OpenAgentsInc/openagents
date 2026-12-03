@@ -2,7 +2,7 @@
  * Default all elements to `initial`, opt in explicitly via `[data-electron-drag]`
  * (and canonical header slots), and allow top-layer popovers/dialogs/DnD to suspend
  * window dragging globally via `html.electron-disable-drag`. */
-@layer base {
+@layer oa.reset {
   :where(html[data-desktop-host="electron"]) *,
   :where(html[data-desktop-host="electron"]) ::before,
   :where(html[data-desktop-host="electron"]) ::after {
@@ -11,6 +11,7 @@
   }
 }
 
+@layer oa.workbench {
 html[data-desktop-host="electron"]:not(.electron-disable-drag) [data-electron-drag],
 html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-bare-header,
 html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-ide-dock-header {
@@ -62,4 +63,5 @@ html[data-desktop-host="electron"] .oa-right-pane,
 html[data-desktop-host="electron"] .oa-right-pane-splitter {
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
 }

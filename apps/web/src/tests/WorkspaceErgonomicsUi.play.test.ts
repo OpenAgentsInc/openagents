@@ -43,13 +43,15 @@ import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabiliti
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
-  KeybindingsEditor,
-  RightPanelTabs,
   ThreadActivityAnnouncer,
   ThreadFindBar,
-  TimelineMinimap,
-  UndoToast
-} from "@openagentsinc/ui"
+  TimelineMinimap
+} from "@openagentsinc/ui/ai"
+import { UndoToast } from "@openagentsinc/ui/primitives"
+import {
+  KeybindingsEditor,
+  RightPanelTabs
+} from "@openagentsinc/ui/workbench"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "sess_ergo_34",

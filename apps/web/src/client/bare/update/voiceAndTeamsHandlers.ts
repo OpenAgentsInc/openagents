@@ -1,4 +1,4 @@
-import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
 import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
 import {
