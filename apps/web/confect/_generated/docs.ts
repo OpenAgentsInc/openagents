@@ -11,6 +11,8 @@ export type AuthRateLimitsDoc = Document.Document<typeof schemaDefinition, "auth
 export type BriefingItemsDoc = Document.Document<typeof schemaDefinition, "briefingItems">;
 export type BriefingSubscriptionsDoc = Document.Document<typeof schemaDefinition, "briefingSubscriptions">;
 export type BrowserSessionsDoc = Document.Document<typeof schemaDefinition, "browserSessions">;
+export type ConnectorMountsDoc = Document.Document<typeof schemaDefinition, "connectorMounts">;
+export type ConnectorSyncedFilesDoc = Document.Document<typeof schemaDefinition, "connectorSyncedFiles">;
 export type ConversationsDoc = Document.Document<typeof schemaDefinition, "conversations">;
 export type CreditGrantsDoc = Document.Document<typeof schemaDefinition, "creditGrants">;
 export type CreditLedgerDoc = Document.Document<typeof schemaDefinition, "creditLedger">;
@@ -30,8 +32,10 @@ export type MemoryFactsDoc = Document.Document<typeof schemaDefinition, "memoryF
 export type MobilePushDevicesDoc = Document.Document<typeof schemaDefinition, "mobilePushDevices">;
 export type MobileThreadActivitiesDoc = Document.Document<typeof schemaDefinition, "mobileThreadActivities">;
 export type NotificationDispatchesDoc = Document.Document<typeof schemaDefinition, "notificationDispatches">;
+export type OauthConnectionsDoc = Document.Document<typeof schemaDefinition, "oauthConnections">;
 export type PrFixIterationsDoc = Document.Document<typeof schemaDefinition, "prFixIterations">;
 export type ProjectActivityDoc = Document.Document<typeof schemaDefinition, "projectActivity">;
+export type ProjectConnectorOverridesDoc = Document.Document<typeof schemaDefinition, "projectConnectorOverrides">;
 export type ProjectConnectorsDoc = Document.Document<typeof schemaDefinition, "projectConnectors">;
 export type ProjectLibraryItemsDoc = Document.Document<typeof schemaDefinition, "projectLibraryItems">;
 export type ProjectPullRequestsDoc = Document.Document<typeof schemaDefinition, "projectPullRequests">;
@@ -66,6 +70,8 @@ export interface Docs {
   briefingItems: BriefingItemsDoc;
   briefingSubscriptions: BriefingSubscriptionsDoc;
   browserSessions: BrowserSessionsDoc;
+  connectorMounts: ConnectorMountsDoc;
+  connectorSyncedFiles: ConnectorSyncedFilesDoc;
   conversations: ConversationsDoc;
   creditGrants: CreditGrantsDoc;
   creditLedger: CreditLedgerDoc;
@@ -85,8 +91,10 @@ export interface Docs {
   mobilePushDevices: MobilePushDevicesDoc;
   mobileThreadActivities: MobileThreadActivitiesDoc;
   notificationDispatches: NotificationDispatchesDoc;
+  oauthConnections: OauthConnectionsDoc;
   prFixIterations: PrFixIterationsDoc;
   projectActivity: ProjectActivityDoc;
+  projectConnectorOverrides: ProjectConnectorOverridesDoc;
   projectConnectors: ProjectConnectorsDoc;
   projectLibraryItems: ProjectLibraryItemsDoc;
   projectPullRequests: ProjectPullRequestsDoc;

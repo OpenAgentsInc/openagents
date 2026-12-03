@@ -732,6 +732,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "browserSessionRoutes",
   "webReaderRoutes",
   "consumerOAuthRoutes",
+  "scopedConnectorsRoutes",
   "briefingRoutes",
   "nostrIdentityRoutes",
   "inferenceRoutes",

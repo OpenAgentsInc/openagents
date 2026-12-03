@@ -18,6 +18,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { executeConnectorsCommand, parseConnectorsCommand } from "./oa-project-connectors.mjs"
 
 export const DEFAULT_ORIGIN = "https://openagents.com"
 export const DEFAULT_BRIDGE_ENV_REL = path.join(".openagents", "desktop-bridge", "bridge.env")
@@ -183,6 +184,19 @@ export const usageText = () =>
     "             [--repo OpenAgentsInc/openagents] [--target cloud|desktop]",
     "             [--branch-prefix oa/psionic] [--host-id ID]",
     "             [--effort low|medium|high] [--origin URL] [--json]",
+    "  oa-project connectors auth <provider> [--owner-scope account|team|project] [--owner-id ID]",
+    "             [--access-mode read_write|read_only|approval_gated_write] [--return-to PATH] [--origin URL] [--json]",
+    "  oa-project connectors browse <connectionId> [--parent-id ID] [--drive-id ID] [--query TEXT] [--origin URL] [--json]",
+    "  oa-project connectors mount --scope account|team|project --scope-id ID --connection ID",
+    "             --provider google_drive --alias SLUG --folder-id ID [--folder-name NAME]",
+    "             [--drive-id ID] [--visibility private|team|public]",
+    "             [--access-mode read_write|read_only|approval_gated_write]",
+    "             [--sync-mode bidirectional|pull_only|mcp_only] [--origin URL] [--json]",
+    "  oa-project connectors list (--project ID [--effective] | --scope account|team|project --scope-id ID) [--origin URL] [--json]",
+    "  oa-project connectors sync <mountId> [--origin URL] [--json]",
+    "  oa-project connectors files <mountId> [--mode live|synced] [--folder-id ID] [--query TEXT] [--origin URL] [--json]",
+    "  oa-project connectors override --project ID --mount TEAM_MOUNT_ID (--enable | --disable) [--origin URL] [--json]",
+    "  oa-project connectors unmount --scope account|team|project --scope-id ID <mountId> [--origin URL] [--json]",
     ""
   ].join("\n")
 
@@ -273,7 +287,26 @@ const VALUE_FLAGS = new Set([
   "--effort",
   "--issues",
   "--repo",
-  "--branch-prefix"
+  "--branch-prefix",
+  "--owner-scope",
+  "--owner-id",
+  "--access-mode",
+  "--return-to",
+  "--parent-id",
+  "--drive-id",
+  "--query",
+  "--scope",
+  "--scope-id",
+  "--connection",
+  "--provider",
+  "--alias",
+  "--folder-id",
+  "--folder-name",
+  "--visibility",
+  "--sync-mode",
+  "--project",
+  "--mode",
+  "--mount"
 ])
 
 const BOOL_SWITCHES = new Set([
@@ -285,7 +318,10 @@ const BOOL_SWITCHES = new Set([
   "--resume",
   "--pin",
   "--unpin",
-  "--skip-plan"
+  "--skip-plan",
+  "--effective",
+  "--enable",
+  "--disable"
 ])
 
 const tokenizeArgv = (argv) => {
@@ -550,6 +586,10 @@ export const parseCliArgs = (argv) => {
     }
 
     throw new Error(`Unknown routine subcommand: "${sub}" (expected list, upsert, enable, disable, run).`)
+  }
+
+  if (command === "connectors") {
+    return parseConnectorsCommand(positionals, flags, setFlags, origin, asJson)
   }
 
   if (command === "message") {
@@ -1376,6 +1416,18 @@ export const runOaProjectCli = async (argv, deps = {}) => {
         return 1
       }
       return 0
+    }
+
+    if (parsed.kind.startsWith("connectors-")) {
+      const code = await executeConnectorsCommand(parsed, {
+        auth,
+        fetchImpl,
+        requestApi,
+        formatApiError,
+        stdout,
+        stderr
+      })
+      if (code !== null) return code
     }
 
     return 2

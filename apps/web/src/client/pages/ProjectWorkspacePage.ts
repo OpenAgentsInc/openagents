@@ -117,6 +117,7 @@ import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ErrorBanner } from "@openagentsinc/ui/ai"
 import { ProjectArtifactViewer } from "@openagentsinc/ui/workbench"
 import { ProjectConnectorsPanel } from "@openagentsinc/ui/workbench"
+import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { ProjectTriageCard } from "@openagentsinc/ui/workbench"
@@ -3581,51 +3582,62 @@ export const ProjectWorkspacePage = Html.component({
                         label: "Connectors",
                         badge: connectedConnectorBadgeCount,
                         panel: () =>
-                          ProjectConnectorsPanel(h, {
-                            key: `project-connectors-panel-${project.id}`,
-                            props: {
-                              projectId: project.id,
-                              legacyConnectors: [...workspace.connectors],
-                              mcpConnectors: [...mcpState.connectors],
-                              mcpTools: [...mcpState.tools],
-                              authChallenges: [...mcpState.authChallenges],
-                              loadingTools: mcpLoadingTools,
-                              busyConnectorId: model.mcpBusyConnectorId,
-                              error: mcpState.error,
-                              notice: model.mcpNotice
-                            },
-                            onEmit: {
-                              RequestedUpsertMcpConnector: (args) =>
-                                ProjectWorkspacePageMessage.RequestedUpsertMcpConnector({
-                                  ...(args.id !== undefined ? { id: args.id } : {}),
-                                  name: args.name,
-                                  url: args.url,
-                                  enabled: args.enabled,
-                                  authMode: args.authMode,
-                                  ...(args.bearerToken !== undefined
-                                    ? { bearerToken: args.bearerToken }
-                                    : {}),
-                                  ...(args.scopes !== undefined
-                                    ? { scopes: [...args.scopes] }
-                                    : {})
-                                }),
-                              RequestedDeleteMcpConnector: ({ connectorId }) =>
-                                ProjectWorkspacePageMessage.RequestedDeleteMcpConnector({
-                                  connectorId
-                                }),
-                              RequestedStartOAuth: ({ connectorId, scopes }) =>
-                                ProjectWorkspacePageMessage.RequestedStartMcpOAuth({
-                                  connectorId,
-                                  ...(scopes !== undefined ? { scopes: [...scopes] } : {})
-                                }),
-                              RequestedRefreshTools: ({ connectorId }) =>
-                                ProjectWorkspacePageMessage.RequestedRefreshMcpTools({
-                                  ...(connectorId !== undefined ? { connectorId } : {})
-                                }),
-                              RequestedToggleLegacyConnector: (args) =>
-                                ProjectWorkspacePageMessage.ClickedToggleConnector(args)
-                            }
-                          })
+                          h.div.class("flex flex-col gap-4").children(
+                            ScopedConnectorsHost(h, {
+                              key: `project-scoped-connectors-${project.id}`,
+                              props: {
+                                scope: "project",
+                                scopeId: project.id,
+                                scopeLabel: project.name,
+                                returnTo: `/projects/${encodeURIComponent(project.id)}?tab=connectors`
+                              }
+                            }),
+                            ProjectConnectorsPanel(h, {
+                              key: `project-connectors-panel-${project.id}`,
+                              props: {
+                                projectId: project.id,
+                                legacyConnectors: [...workspace.connectors],
+                                mcpConnectors: [...mcpState.connectors],
+                                mcpTools: [...mcpState.tools],
+                                authChallenges: [...mcpState.authChallenges],
+                                loadingTools: mcpLoadingTools,
+                                busyConnectorId: model.mcpBusyConnectorId,
+                                error: mcpState.error,
+                                notice: model.mcpNotice
+                              },
+                              onEmit: {
+                                RequestedUpsertMcpConnector: (args) =>
+                                  ProjectWorkspacePageMessage.RequestedUpsertMcpConnector({
+                                    ...(args.id !== undefined ? { id: args.id } : {}),
+                                    name: args.name,
+                                    url: args.url,
+                                    enabled: args.enabled,
+                                    authMode: args.authMode,
+                                    ...(args.bearerToken !== undefined
+                                      ? { bearerToken: args.bearerToken }
+                                      : {}),
+                                    ...(args.scopes !== undefined
+                                      ? { scopes: [...args.scopes] }
+                                      : {})
+                                  }),
+                                RequestedDeleteMcpConnector: ({ connectorId }) =>
+                                  ProjectWorkspacePageMessage.RequestedDeleteMcpConnector({
+                                    connectorId
+                                  }),
+                                RequestedStartOAuth: ({ connectorId, scopes }) =>
+                                  ProjectWorkspacePageMessage.RequestedStartMcpOAuth({
+                                    connectorId,
+                                    ...(scopes !== undefined ? { scopes: [...scopes] } : {})
+                                  }),
+                                RequestedRefreshTools: ({ connectorId }) =>
+                                  ProjectWorkspacePageMessage.RequestedRefreshMcpTools({
+                                    ...(connectorId !== undefined ? { connectorId } : {})
+                                  }),
+                                RequestedToggleLegacyConnector: (args) =>
+                                  ProjectWorkspacePageMessage.ClickedToggleConnector(args)
+                              }
+                            })
+                          )
                       }
                         ]
                         : [])

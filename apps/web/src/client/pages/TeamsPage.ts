@@ -23,6 +23,7 @@ import {
   ItemTitle
 } from "@openagentsinc/ui/ai"
 import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
+import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
@@ -61,7 +62,7 @@ export const TeamsPageProps = Schema.Struct({
 })
 export type TeamsPageProps = typeof TeamsPageProps.Type
 
-const TeamsPageTab = Schema.Literals(["teams", "members", "invitations"])
+const TeamsPageTab = Schema.Literals(["teams", "members", "connectors", "invitations"])
 
 export const TeamsPageModel = Schema.Struct({
   tab: TeamsPageTab,
@@ -209,7 +210,7 @@ export const TeamsPage = Html.component({
   }),
   update: {
     SelectedTab: ($, { tab }) =>
-      tab === "teams" || tab === "members" || tab === "invitations"
+      tab === "teams" || tab === "members" || tab === "connectors" || tab === "invitations"
         ? $.evolve({ tab, error: null, notice: null })
         : $.model,
 
@@ -1191,6 +1192,32 @@ export const TeamsPage = Html.component({
                   label: "Members",
                   icon: "user-plus",
                   panel: renderMembersTab
+                },
+                {
+                  value: "connectors",
+                  label: "Connectors",
+                  icon: "folder",
+                  panel: () => {
+                    const targetTeam =
+                      props.teams.find((t) => t.id === inspectedId) ?? props.teams[0] ?? null
+                    if (!targetTeam) {
+                      return EmptyMessage(h, {
+                        icon: "folder",
+                        title: "Select or create a team first",
+                        description:
+                          "Create a team to mount shared Google Drive folders and third-party OAuth connectors inherited by all projects in that team."
+                      })
+                    }
+                    return ScopedConnectorsHost(h, {
+                      key: `team-scoped-connectors-${targetTeam.id}`,
+                      props: {
+                        scope: "team",
+                        scopeId: targetTeam.id,
+                        scopeLabel: targetTeam.name,
+                        returnTo: "/teams"
+                      }
+                    })
+                  }
                 },
                 {
                   value: "invitations",

@@ -9,6 +9,7 @@ import { BriefingService } from "../server/BriefingService.ts"
 import { BrowserSessionVault } from "../server/BrowserSessionVault.ts"
 import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
 import { ConsumerOAuthService } from "../server/ConsumerOAuthService.ts"
+import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { ManagedPolicy } from "../server/ManagedPolicy.ts"
@@ -231,6 +232,7 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const browserSessionVaultOpt = yield* Effect.serviceOption(BrowserSessionVault)
       const urlReaderOpt = yield* Effect.serviceOption(UrlReaderService)
       const consumerOAuthServiceOpt = yield* Effect.serviceOption(ConsumerOAuthService)
+      const scopedConnectorServiceOpt = yield* Effect.serviceOption(ScopedConnectorService)
       const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
       const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
       const isSessionRevoked =
@@ -326,6 +328,11 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       if (consumerOAuthServiceOpt._tag === "Some") {
         optionalServiceLayers.push(
           Layer.succeed(ConsumerOAuthService, consumerOAuthServiceOpt.value)
+        )
+      }
+      if (scopedConnectorServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(
+          Layer.succeed(ScopedConnectorService, scopedConnectorServiceOpt.value)
         )
       }
       if (briefingServiceOpt._tag === "Some") {

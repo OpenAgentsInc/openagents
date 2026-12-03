@@ -21,6 +21,7 @@ import { makeBriefingsControlPlaneRegistrations } from "./BriefingsControlPlane.
 import { makeBrowserControlPlaneRegistrations } from "./BrowserControlPlane.ts"
 import { makeCapabilitiesControlPlaneRegistrations } from "./CapabilitiesControlPlane.ts"
 import { makePersonalConnectorsControlPlaneRegistrations } from "./PersonalConnectorsControlPlane.ts"
+import { makeScopedConnectorsControlPlaneRegistrations } from "./ScopedConnectorsControlPlane.ts"
 import { makePreviewControlPlaneRegistrations } from "./PreviewControlPlane.ts"
 import { makeProjectsControlPlaneRegistrations } from "./ProjectsControlPlane.ts"
 import { makeRuntimesControlPlaneRegistrations } from "./RuntimesControlPlane.ts"
@@ -817,6 +818,7 @@ export const makeControlPlaneRegistrations = (
         makeBrowserControlPlaneRegistrations(),
         makeWebControlPlaneRegistrations(),
         makePersonalConnectorsControlPlaneRegistrations(),
+        makeScopedConnectorsControlPlaneRegistrations(),
         makeBriefingsControlPlaneRegistrations(),
         ConversationsListResource,
         DesktopHostsResource,

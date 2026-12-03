@@ -63,6 +63,17 @@ export const CONNECTOR_CATEGORIES = [
 
 export const CONNECTOR_CATALOG: ReadonlyArray<ConnectorCatalogEntry> = [
   {
+    slug: "google-drive",
+    name: "Google Drive",
+    provider: "Google",
+    category: "Docs & notes",
+    description:
+      "Mount a Google Drive folder (My Drive or Shared Drive) with read-write MCP tools and bidirectional Project Library sync.",
+    icon: "folder",
+    defaultAuthMode: "oauth",
+    defaultScopes: ["https://www.googleapis.com/auth/drive", "openid", "email"]
+  },
+  {
     slug: "sentry",
     name: "Sentry",
     provider: "Sentry.io",

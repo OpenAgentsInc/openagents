@@ -25,6 +25,8 @@ import {
   DisconnectConsumerAppAck,
   DisconnectConsumerAppCommand
 } from "../queries/ConsumerAppQueries.ts"
+import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
+import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
 
 export const ConnectedConsumerAppsSectionProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean)
@@ -41,10 +43,74 @@ const ConnectedConsumerAppsSectionModel = Schema.Struct({
 
 const ConnectedConsumerAppsSectionMessage = UiSchema.TaggedEnum({
   AutoTriggeredRefresh: {},
+  ClickedConnectGoogleDrive: {},
+  SettledConnectGoogleDrive: {
+    ok: Schema.Boolean,
+    message: Schema.String
+  },
   ClickedDisconnectApp: { provider: ConsumerOAuthProviderKind },
   SettledDisconnectApp: { result: DisconnectConsumerAppAck }
 })
 type ConnectedConsumerAppsSectionMessage = typeof ConnectedConsumerAppsSectionMessage.Type
+
+const ConnectGoogleDriveCmd = Command.make(
+  "openagents/ConnectGoogleDrive",
+  { args: {}, mode: "switch" },
+  () =>
+    Effect.promise(async () => {
+      try {
+        const res = await fetch("/api/oauth-connections/google_drive/start", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            ownerScope: "account",
+            accessMode: "read_write",
+            returnTo: "/settings/accounts"
+          })
+        })
+        if (!res.ok) {
+          return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
+            ok: false,
+            message: `Could not start Google Drive OAuth (HTTP ${res.status})`
+          })
+        }
+        const data = (await res.json()) as {
+          authorizeUrl?: string
+          clientConfigured?: boolean
+        }
+        if (data.clientConfigured === false) {
+          return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
+            ok: false,
+            message:
+              "Google OAuth client credentials are not configured on this server (OA_OAUTH_GOOGLE_CLIENT_ID)."
+          })
+        }
+        if (typeof data.authorizeUrl === "string" && data.authorizeUrl.startsWith("https://")) {
+          if (isMobileHost()) {
+            void invokeMobileRpc("mobile.openExternal", { url: data.authorizeUrl }).catch(() => undefined)
+          } else if (isDesktopHost()) {
+            void openDesktopExternalUrl(data.authorizeUrl)
+          } else if (typeof window !== "undefined") {
+            window.location.assign(data.authorizeUrl)
+          }
+          return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
+            ok: true,
+            message: "Opening Google Drive authorization…"
+          })
+        }
+        return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
+          ok: false,
+          message: "Server did not return a valid authorizeUrl."
+        })
+      } catch (err) {
+        return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
 
 const autoFetchConsumerAppsSubscription = Subscription.make(
   "openagents/ConnectedConsumerAppsAutoFetch",
@@ -147,7 +213,13 @@ export const ConnectedConsumerAppsSection = Html.component({
             disconnectingProvider: null,
             error: result.message,
             notice: null
-          })
+          }),
+    ClickedConnectGoogleDrive: ($) =>
+      $.evolve({ error: null, notice: null }).run(ConnectGoogleDriveCmd.make({})),
+    SettledConnectGoogleDrive: ($, { ok, message }) =>
+      ok
+        ? $.evolve({ notice: message, error: null })
+        : $.evolve({ error: message, notice: null })
   },
   view: (h, model) => {
     const queryResult = h.queries.apps
@@ -169,7 +241,15 @@ export const ConnectedConsumerAppsSection = Html.component({
         h.div.class("flex flex-wrap items-center justify-between gap-2").children(
           h.span
             .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-            .children("Connected Consumer Apps")
+            .children("Connected Consumer Apps"),
+          Button(h, {
+            color: "secondary",
+            variant: "outline",
+            size: "xs",
+            attrs: { "data-testid": "settings-connect-gdrive-btn" },
+            onClick: ConnectedConsumerAppsSectionMessage.ClickedConnectGoogleDrive(),
+            children: "Connect Google Drive"
+          })
         ),
 
         model.error !== null

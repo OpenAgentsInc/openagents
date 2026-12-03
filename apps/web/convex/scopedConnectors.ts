@@ -1,0 +1,15 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/scopedConnectors";
+
+export const deleteMountInternal = registeredFunctions.deleteMountInternal;
+export const getConnectionInternal = registeredFunctions.getConnectionInternal;
+export const getMountInternal = registeredFunctions.getMountInternal;
+export const listConnectionsByOwnerInternal = registeredFunctions.listConnectionsByOwnerInternal;
+export const listMountsByConnectionInternal = registeredFunctions.listMountsByConnectionInternal;
+export const listMountsByTargetInternal = registeredFunctions.listMountsByTargetInternal;
+export const listProjectOverridesInternal = registeredFunctions.listProjectOverridesInternal;
+export const listSyncedFilesByMountInternal = registeredFunctions.listSyncedFilesByMountInternal;
+export const revokeConnectionCascadeInternal = registeredFunctions.revokeConnectionCascadeInternal;
+export const upsertConnectionInternal = registeredFunctions.upsertConnectionInternal;
+export const upsertMountInternal = registeredFunctions.upsertMountInternal;
+export const upsertProjectOverrideInternal = registeredFunctions.upsertProjectOverrideInternal;
+export const upsertSyncedFilesBatchInternal = registeredFunctions.upsertSyncedFilesBatchInternal;

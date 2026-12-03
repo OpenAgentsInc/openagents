@@ -10,6 +10,8 @@ import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
+import connectorMounts from "./tables/connectorMounts";
+import connectorSyncedFiles from "./tables/connectorSyncedFiles";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
 import creditLedger from "./tables/creditLedger";
@@ -29,8 +31,10 @@ import memoryFacts from "./tables/memoryFacts";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
+import oauthConnections from "./tables/oauthConnections";
 import prFixIterations from "./tables/prFixIterations";
 import projectActivity from "./tables/projectActivity";
+import projectConnectorOverrides from "./tables/projectConnectorOverrides";
 import projectConnectors from "./tables/projectConnectors";
 import projectLibraryItems from "./tables/projectLibraryItems";
 import projectPullRequests from "./tables/projectPullRequests";
@@ -65,6 +69,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly briefingItems: typeof briefingItems;
   readonly briefingSubscriptions: typeof briefingSubscriptions;
   readonly browserSessions: typeof browserSessions;
+  readonly connectorMounts: typeof connectorMounts;
+  readonly connectorSyncedFiles: typeof connectorSyncedFiles;
   readonly conversations: typeof conversations;
   readonly creditGrants: typeof creditGrants;
   readonly creditLedger: typeof creditLedger;
@@ -84,8 +90,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly mobilePushDevices: typeof mobilePushDevices;
   readonly mobileThreadActivities: typeof mobileThreadActivities;
   readonly notificationDispatches: typeof notificationDispatches;
+  readonly oauthConnections: typeof oauthConnections;
   readonly prFixIterations: typeof prFixIterations;
   readonly projectActivity: typeof projectActivity;
+  readonly projectConnectorOverrides: typeof projectConnectorOverrides;
   readonly projectConnectors: typeof projectConnectors;
   readonly projectLibraryItems: typeof projectLibraryItems;
   readonly projectPullRequests: typeof projectPullRequests;
@@ -119,6 +127,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   briefingItems,
   briefingSubscriptions,
   browserSessions,
+  connectorMounts,
+  connectorSyncedFiles,
   conversations,
   creditGrants,
   creditLedger,
@@ -138,8 +148,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   mobilePushDevices,
   mobileThreadActivities,
   notificationDispatches,
+  oauthConnections,
   prFixIterations,
   projectActivity,
+  projectConnectorOverrides,
   projectConnectors,
   projectLibraryItems,
   projectPullRequests,

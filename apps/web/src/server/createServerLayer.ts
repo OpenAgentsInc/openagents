@@ -57,6 +57,7 @@ import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { ChatAuthGuard } from "./chatAuthGuard.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
+import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { DocumentText } from "./DocumentText.ts"
@@ -99,6 +100,7 @@ import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
 import { CapabilityRoutes } from "./routes/capabilityRoutes.ts"
 import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConsumerOAuthRoutes } from "./routes/consumerOAuthRoutes.ts"
+import { ScopedConnectorsRoutes } from "./routes/scopedConnectorsRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
@@ -235,6 +237,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     Layer.provide(ManagedPolicyLive)
   )
   const ConsumerOAuthServiceLive = ConsumerOAuthService.layerFromEnv.pipe(Layer.provide(BaseStores))
+  const ScopedConnectorServiceLive = ScopedConnectorService.layerFromEnv
   const BriefingServiceLive = BriefingService.layerFromEnv.pipe(Layer.provide(BaseStores))
   const AcpRegistryLive = AcpRegistryService.layerFromEnv
   const AgentRuntimeStoreLive = AgentRuntimeStore.layerFromEnv.pipe(
@@ -288,6 +291,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ManagedPolicyLive,
     BrowserSessionVaultLive,
     ConsumerOAuthServiceLive,
+    ScopedConnectorServiceLive,
     BriefingServiceLive,
     AcpRegistryLive,
     AgentRuntimeStoreLive,
@@ -520,6 +524,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     RemoteRuntimeRoutes,
     BrowserSessionRoutes,
     ConsumerOAuthRoutes,
+    ScopedConnectorsRoutes,
     BriefingRoutes,
     NostrIdentityRoutes,
     SourceControlRoutes,

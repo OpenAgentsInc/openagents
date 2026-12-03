@@ -17,6 +17,7 @@ import notifications from "../notifications.spec";
 import projectWorkspace from "../projectWorkspace.spec";
 import projects from "../projects.spec";
 import providerAccounts from "../providerAccounts.spec";
+import scopedConnectors from "../scopedConnectors.spec";
 import snapshots from "../snapshots.spec";
 import sync from "../sync.spec";
 import teams from "../teams.spec";
@@ -44,6 +45,7 @@ const spec: Spec.Spec<{
   readonly projectWorkspace: GroupSpec.NamedAt<typeof projectWorkspace, "projectWorkspace">;
   readonly projects: GroupSpec.NamedAt<typeof projects, "projects">;
   readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
+  readonly scopedConnectors: GroupSpec.NamedAt<typeof scopedConnectors, "scopedConnectors">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
   readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
   readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
@@ -70,6 +72,7 @@ const spec: Spec.Spec<{
   ["projectWorkspace"]: projectWorkspace,
   ["projects"]: projects,
   ["providerAccounts"]: providerAccounts,
+  ["scopedConnectors"]: scopedConnectors,
   ["snapshots"]: snapshots,
   ["sync"]: sync,
   ["teams"]: teams,

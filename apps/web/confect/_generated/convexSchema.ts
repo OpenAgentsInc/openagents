@@ -11,6 +11,8 @@ import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
+import connectorMounts from "./tables/connectorMounts";
+import connectorSyncedFiles from "./tables/connectorSyncedFiles";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
 import creditLedger from "./tables/creditLedger";
@@ -30,8 +32,10 @@ import memoryFacts from "./tables/memoryFacts";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
+import oauthConnections from "./tables/oauthConnections";
 import prFixIterations from "./tables/prFixIterations";
 import projectActivity from "./tables/projectActivity";
+import projectConnectorOverrides from "./tables/projectConnectorOverrides";
 import projectConnectors from "./tables/projectConnectors";
 import projectLibraryItems from "./tables/projectLibraryItems";
 import projectPullRequests from "./tables/projectPullRequests";
@@ -66,6 +70,8 @@ export default $defineSchema({
   briefingItems: $Table.tableDefinition(briefingItems),
   briefingSubscriptions: $Table.tableDefinition(briefingSubscriptions),
   browserSessions: $Table.tableDefinition(browserSessions),
+  connectorMounts: $Table.tableDefinition(connectorMounts),
+  connectorSyncedFiles: $Table.tableDefinition(connectorSyncedFiles),
   conversations: $Table.tableDefinition(conversations),
   creditGrants: $Table.tableDefinition(creditGrants),
   creditLedger: $Table.tableDefinition(creditLedger),
@@ -85,8 +91,10 @@ export default $defineSchema({
   mobilePushDevices: $Table.tableDefinition(mobilePushDevices),
   mobileThreadActivities: $Table.tableDefinition(mobileThreadActivities),
   notificationDispatches: $Table.tableDefinition(notificationDispatches),
+  oauthConnections: $Table.tableDefinition(oauthConnections),
   prFixIterations: $Table.tableDefinition(prFixIterations),
   projectActivity: $Table.tableDefinition(projectActivity),
+  projectConnectorOverrides: $Table.tableDefinition(projectConnectorOverrides),
   projectConnectors: $Table.tableDefinition(projectConnectors),
   projectLibraryItems: $Table.tableDefinition(projectLibraryItems),
   projectPullRequests: $Table.tableDefinition(projectPullRequests),
