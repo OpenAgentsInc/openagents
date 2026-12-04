@@ -758,11 +758,9 @@ export const renderWorkspaceHeader = (
                     className: "shrink-0 text-tertiary/70"
                   })
                 : null,
-              ctx.onProjectsScreen || ctx.onProjectWorkspaceScreen
-                ? Icon(h, { name: "briefcase", size: 15 })
-                : ctx.onTeamsScreen
-                  ? Icon(h, { name: "users", size: 15 })
-                  : ctx.onEnvironmentsScreen
+              ctx.onTeamsScreen
+                ? Icon(h, { name: "users", size: 15 })
+                : ctx.onEnvironmentsScreen
                     ? Icon(h, { name: "git-branch", size: 15 })
                     : ctx.onSettingsScreen
                       ? Icon(h, {

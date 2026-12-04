@@ -66,7 +66,7 @@ export const UndoToast = Html.component({
     const busy = Boolean(h.props.busy)
     return h.div
       .key(toast.id)
-      .class("oa-undo-toast fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-[var(--oa-surface-elevated)] px-3.5 py-2 text-xs text-primary shadow-xl")
+      .class("oa-undo-toast fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-[var(--oa-surface-elevated)] px-3.5 py-2 text-xs text-primary shadow-xl")
       .attrs({
         role: "status",
         "aria-live": "polite",
