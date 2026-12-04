@@ -109,7 +109,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-teams")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
-          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc7")
+          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc8")
 
           // Teams & Environments live in the bottom-left account flyout (not duplicated in the sidebar nav).
           yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
