@@ -1758,6 +1758,15 @@ export const App = AppSpec.make({
             renderWorkspaceHeader(h, model, {
               extendedUi,
               teamsProjectsUi,
+              teamContextReady:
+                isBrowserHydrated(model.invalidations) &&
+                (AsyncResult.isSuccess(teamsResult) || AsyncResult.isFailure(teamsResult)) &&
+                !AsyncResult.isWaiting(teamsResult) &&
+                authChecked &&
+                (!onChatScreen ||
+                  model.unsavedDraftSessionId === model.sessionId ||
+                  AsyncResult.isSuccess(queryResult) ||
+                  AsyncResult.isFailure(queryResult)),
               activeTeamId: effectiveTeamId,
               teams: [...teams],
               onChatScreen,

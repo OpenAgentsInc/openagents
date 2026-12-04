@@ -631,6 +631,7 @@ const PERSONAL_TEAM_VALUE = "__personal__"
 export interface WorkspaceHeaderViewContext {
   readonly extendedUi: boolean
   readonly teamsProjectsUi: boolean
+  readonly teamContextReady: boolean
   readonly activeTeamId: string | null
   readonly teams: ReadonlyArray<{ readonly id: string; readonly name: string; readonly status?: string | undefined }>
   readonly onChatScreen: boolean
@@ -715,25 +716,33 @@ export const renderWorkspaceHeader = (
           children: Icon(h, { name: "panel-left", size: model.isMobile ? 17 : 15 })
         }),
         ctx.teamsProjectsUi
-          ? Select(h, {
-              key: "sidebar-team-switcher",
-              props: {
-                value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
-                items: teamSwitcherItems,
-                variant: "ghost",
-                size: "xs",
-                caret: "chevron-down",
-                className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
-                ariaLabel: "Workspace context",
-                testId: "sidebar-team-switcher"
-              },
-              onEmit: {
-                Picked: ({ value }) =>
-                  AppMessage.SelectedTeam({
-                    teamId: value === PERSONAL_TEAM_VALUE ? null : value
-                  })
-              }
-            })
+          ? ctx.teamContextReady
+            ? Select(h, {
+                key: "sidebar-team-switcher",
+                props: {
+                  value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
+                  items: teamSwitcherItems,
+                  variant: "ghost",
+                  size: "xs",
+                  caret: "chevron-down",
+                  className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
+                  ariaLabel: "Workspace context",
+                  testId: "sidebar-team-switcher"
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    AppMessage.SelectedTeam({
+                      teamId: value === PERSONAL_TEAM_VALUE ? null : value
+                    })
+                }
+              })
+            : h.span
+                .attrs({
+                  "data-testid": "sidebar-team-switcher",
+                  "aria-busy": "true",
+                  "aria-label": "Loading workspace context"
+                })
+                .class("inline-block h-5 w-24 shrink-0 rounded-md bg-surface-elevated/60 animate-pulse")
           : null,
         ctx.teamsProjectsUi && hasSecondaryBreadcrumb
           ? h.span
