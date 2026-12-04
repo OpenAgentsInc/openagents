@@ -109,7 +109,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-teams")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
-          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc5")
+          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc7")
 
           // Teams & Projects are enabled cleanly in the Web workspace, while Pull Requests, Issues,
           // lifecycle triage buckets, and noisy voice controls remain parked.

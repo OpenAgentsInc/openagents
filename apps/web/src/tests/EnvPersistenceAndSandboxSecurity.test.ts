@@ -275,8 +275,8 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
     ).toBeNull()
   })
 
-  it("keeps homepage release version aligned with v1.0.0-rc6", () => {
-    expect(HOME_RELEASE_VERSION).toBe("1.0.0-rc6")
-    expect(HOME_RELEASE_TAG).toBe("v1.0.0-rc6")
+  it("keeps homepage release version aligned with v1.0.0-rc7", () => {
+    expect(HOME_RELEASE_VERSION).toBe("1.0.0-rc7")
+    expect(HOME_RELEASE_TAG).toBe("v1.0.0-rc7")
   })
 })

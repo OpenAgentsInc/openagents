@@ -91,8 +91,11 @@ echo "Commit:   ${SHORT_COMMIT}"
 echo "Bucket:   ${GCS_PREFIX}"
 echo "Identity: ${SIGN_IDENTITY}"
 
-if [[ ! -d "$REPO/web/node_modules" ]]; then
-  pnpm --dir "$REPO/web" install --offline || pnpm --dir "$REPO/web" install
+if [[ ! -d "$REPO/node_modules" ]]; then
+  pnpm --dir "$REPO" install --offline || pnpm --dir "$REPO" install
+fi
+if [[ ! -d "$REPO/apps/web/node_modules" ]]; then
+  pnpm --dir "$REPO/apps/web" install --offline || pnpm --dir "$REPO/apps/web" install
 fi
 if [[ ! -d "$HERE/node_modules" ]]; then
   pnpm --dir "$HERE" install --offline || pnpm --dir "$HERE" install
