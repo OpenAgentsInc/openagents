@@ -533,7 +533,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.testId("app-input")).toExist()
         yield* play.expect(Locator.testId("app-input")).toHaveAttribute(
           "placeholder",
-          "Message OpenAgents"
+          "Ask OpenAgents"
         )
         yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
 

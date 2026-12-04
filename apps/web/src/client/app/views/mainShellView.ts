@@ -1027,7 +1027,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
                         ? "Sign in or import a local model to chat"
                         : "Download Inkling 2 Mini above to start chatting locally"
-                      : "Message OpenAgents"
+                      : "Ask OpenAgents"
                     const contextStrip = h.div
                       .class("oa-app-context-strip")
                       .attrs({ "data-testid": "app-context-strip" })

@@ -2088,7 +2088,7 @@ export const OAComposer = Html.component({
               ? dispatchMode === "queue"
                 ? "Queue a follow-up (⌘Enter to steer)…"
                 : "Steer the active turn (⌘Enter to queue)…"
-              : "Message OpenAgents"))
+              : "Ask OpenAgents"))
 
     const handleSharedKeyDown = (ev: {
       readonly key: string

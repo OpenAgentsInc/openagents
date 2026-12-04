@@ -846,7 +846,7 @@ export const UiDesktopKitPage = Html.component({
                           ? "Reply in Code mode (@file, /plan, !bash)..."
                           : model.mode === "cowork"
                             ? "Coordinate a cowork task..."
-                            : "Message OpenAgents...",
+                            : "Ask OpenAgents...",
                       running: false,
                       editorEngine: "textarea",
                       controlSize: "xs",

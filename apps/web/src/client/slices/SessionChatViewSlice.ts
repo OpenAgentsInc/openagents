@@ -232,24 +232,26 @@ export const renderActiveSessionChatMain = (
       missingPreferredEnvWarning
         ? h.div
             .class(
-              "mx-auto mt-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-primary"
+              "mx-auto mt-2 flex w-full max-w-[var(--oa-chat-content-max-width,44rem)] items-center justify-between gap-3 rounded-lg border border-subtle bg-surface-elevated px-3 py-1.5 oa-text-12 text-secondary"
             )
             .attrs({
-              role: "alert",
+              role: "status",
               "data-testid": "missing-environment-banner"
             })
             .children(
-              h.span.class("inline-flex items-center gap-1.5").children(
-                Icon(h, { name: "warning", size: 13 }),
-                `Your previously selected environment could not be restored, so this chat is using "${activeEnv.name}". Choose an environment before sending if you intended a different repository.`
+              h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
+                Icon(h, { name: "git-branch", size: 12, className: "shrink-0 text-tertiary" }),
+                h.span
+                  .class("truncate")
+                  .children(`Previous environment unavailable · using ${activeEnv.name}`)
               ),
               Button(h, {
                 color: "secondary",
-                variant: "outline",
+                variant: "ghost",
                 size: "2xs",
                 attrs: { "data-testid": "missing-environment-open-btn" },
                 onClick: AppMessage.OpenedEnvironments(),
-                children: "Environments"
+                children: "Switch"
               })
             )
         : null,

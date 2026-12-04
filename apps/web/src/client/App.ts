@@ -1251,9 +1251,14 @@ export const App = AppSpec.make({
       teams,
       projects
     })
+    const envListSettled =
+      isBrowserHydrated(model.invalidations) &&
+      AsyncResult.isSuccess(envResult) &&
+      !AsyncResult.isWaiting(envResult) &&
+      (authStatus?.checked ?? false)
     const missingPreferredEnvWarning =
       !isDesktop &&
-      AsyncResult.isSuccess(envResult) &&
+      envListSettled &&
       preferredEnvId !== null &&
       !isBuiltInEnvironmentId(preferredEnvId) &&
       activeEnv.id !== preferredEnvId
