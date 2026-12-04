@@ -69,6 +69,16 @@ export interface Qwen4PackagedLiveE2EResult {
     readonly attachmentError: string | null
     readonly identifiedRedAndBlue: boolean
   }
+  readonly viz3d: {
+    readonly headerBtnFound: boolean
+    readonly paneOpened: boolean
+    readonly canvasMounted: boolean
+    readonly canvasWidth: number
+    readonly canvasHeight: number
+    readonly costBadgeText: string | null
+    readonly headerReadoutAfterTurn1: string | null
+    readonly hiddenOnNonQwen4: boolean
+  }
   readonly screenshots: ReadonlyArray<string>
 }
 
@@ -385,12 +395,49 @@ export async function runQwen4PackagedLiveE2E(
       const attachButtonEnabled = Boolean(
         attachBtn && attachBtn.getAttribute("data-disabled") !== "true"
       );
-      return { triggerTextAfter, sidebarCreditsText, attachButtonEnabled };
+      const vizBtn = await waitFor(
+        () => document.querySelector('[data-testid="app-header-qwen4-3d-btn"]'),
+        3000
+      );
+      const headerBtnFound = Boolean(vizBtn);
+      if (vizBtn && !document.querySelector('[data-testid="app-qwen4-viz-pane"]')) {
+        vizBtn.click();
+        await sleep(450);
+      }
+      const vizPane = await waitFor(
+        () => document.querySelector('[data-testid="app-qwen4-viz-pane"]'),
+        3000
+      );
+      const vizCanvas = await waitFor(
+        () => document.querySelector('[data-testid="app-qwen4-viz-canvas"]'),
+        3000
+      );
+      const canvasRect = vizCanvas ? vizCanvas.getBoundingClientRect() : { width: 0, height: 0 };
+      const costBadgeText =
+        document.querySelector('[data-testid="app-qwen4-viz-cost-badge"]')?.textContent?.trim() ||
+        null;
+      return {
+        triggerTextAfter,
+        sidebarCreditsText,
+        attachButtonEnabled,
+        headerBtnFound,
+        paneOpened: Boolean(vizPane),
+        canvasMounted: Boolean(vizCanvas),
+        canvasWidth: Math.round(canvasRect.width),
+        canvasHeight: Math.round(canvasRect.height),
+        costBadgeText
+      };
     })()`
   )) as {
     readonly triggerTextAfter: string | null
     readonly sidebarCreditsText: string | null
     readonly attachButtonEnabled: boolean
+    readonly headerBtnFound: boolean
+    readonly paneOpened: boolean
+    readonly canvasMounted: boolean
+    readonly canvasWidth: number
+    readonly canvasHeight: number
+    readonly costBadgeText: string | null
   }
 
   // 2. Pre-start Inkling sidecar (if installed) to verify selecting/running Qwen4 stops Inkling first
@@ -600,6 +647,10 @@ export async function runQwen4PackagedLiveE2E(
       timeoutMs: 180_000
     })
     const telemetry1 = rt.engine.getLocalTelemetry()
+    const headerReadoutAfterTurn1 = (await win.webContents.executeJavaScript(
+      `document.querySelector('[data-testid="app-header-qwen4-3d-readout"]')?.textContent?.trim() || null`
+    )) as string | null
+    await maybeCaptureScreenshot(win, screenshotDir, "04-qwen4-live-3d-viz.png", screenshots)
     const inklingAliveAfterQwen4 =
       inklingBaseUrl !== null ? (await probeHttpHealthJson(inklingBaseUrl)) !== null : false
     const qwen4Srv = rt.qwen4Local.getServerSnapshot()
@@ -640,6 +691,43 @@ export async function runQwen4PackagedLiveE2E(
     })
     const telemetry3 = rt.engine.getLocalTelemetry()
     await maybeCaptureScreenshot(win, screenshotDir, "03-qwen4-live-vision-chat.png", screenshots)
+
+    // 6. Verify Qwen4-exclusive 3D HUD hides immediately when switching to a non-Qwen4 model, then restore Qwen4
+    const hiddenOnNonQwen4 = (await win.webContents.executeJavaScript(
+      `(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const trig =
+          document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
+          document.querySelector('[data-testid="app-model-trigger"]');
+        if (!trig) return true;
+        trig.click();
+        await sleep(250);
+        const rows = Array.from(document.querySelectorAll('[data-testid^="model-picker-row-"]'));
+        const nonQwen = rows.find((el) => {
+          const tid = el.getAttribute("data-testid") || "";
+          return tid.length > 0 && !tid.includes("qwen4");
+        });
+        if (!nonQwen) {
+          document.body.click();
+          return true;
+        }
+        nonQwen.click();
+        await sleep(300);
+        const btnGone = !document.querySelector('[data-testid="app-header-qwen4-3d-btn"]');
+        const paneGone = !document.querySelector('[data-testid="app-qwen4-viz-pane"]');
+        const trig2 =
+          document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
+          document.querySelector('[data-testid="app-model-trigger"]');
+        if (trig2) {
+          trig2.click();
+          await sleep(250);
+          const qRow = document.querySelector('[data-testid="model-picker-row-psionic/qwen4-35b-a3b"]');
+          if (qRow) qRow.click();
+          await sleep(250);
+        }
+        return btnGone && paneGone;
+      })()`
+    )) as boolean
 
     const pickerRowText = uiPhase1.rowText ?? null
     const pickerOk = Boolean(
@@ -714,8 +802,18 @@ export async function runQwen4PackagedLiveE2E(
         identifiedRedAndBlue
     )
 
+    const viz3dOk = Boolean(
+      uiPhase3.headerBtnFound &&
+        uiPhase3.paneOpened &&
+        uiPhase3.canvasMounted &&
+        uiPhase3.canvasWidth > 100 &&
+        uiPhase3.canvasHeight > 100 &&
+        uiPhase3.costBadgeText === "$0.00" &&
+        hiddenOnNonQwen4
+    )
+
     return {
-      ok: pickerOk && settingsOk && mutexOk && turn1Ok && turn2Ok && turn3Ok,
+      ok: pickerOk && settingsOk && mutexOk && turn1Ok && turn2Ok && turn3Ok && viz3dOk,
       picker: {
         pickerFound: uiPhase1.pickerFound,
         rowFound: uiPhase1.rowFound,
@@ -777,6 +875,16 @@ export async function runQwen4PackagedLiveE2E(
         attachmentPreviewRendered: r3.attachmentPreviewRendered,
         attachmentError: r3.attachmentError,
         identifiedRedAndBlue
+      },
+      viz3d: {
+        headerBtnFound: uiPhase3.headerBtnFound,
+        paneOpened: uiPhase3.paneOpened,
+        canvasMounted: uiPhase3.canvasMounted,
+        canvasWidth: uiPhase3.canvasWidth,
+        canvasHeight: uiPhase3.canvasHeight,
+        costBadgeText: uiPhase3.costBadgeText,
+        headerReadoutAfterTurn1,
+        hiddenOnNonQwen4
       },
       screenshots
     }

@@ -61,6 +61,8 @@ export interface EngineTurnStats {
   readonly tokPerSec: number
   readonly dsparkActive?: boolean | undefined
   readonly avgAccept?: number | undefined
+  readonly draftK?: number | undefined
+  readonly visionTokens?: number | undefined
   readonly requestRawBytes?: number | undefined
   readonly requestWireBytes?: number | undefined
   readonly compressMs?: number | undefined

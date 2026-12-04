@@ -31,6 +31,7 @@ import {
   wrapProviderResponseForTelemetry,
   type ProviderRawUsage,
   type ProviderServerMetrics,
+  type ProviderStreamProgress,
   type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
 import {
@@ -144,6 +145,7 @@ const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
 const IMAGE_MEDIA_PART_TYPES = new Set(["image_url", "input_image", "image"])
 
 export type PsionicTurnTelemetry = ProviderTurnTelemetry
+export type PsionicStreamProgress = ProviderStreamProgress
 export type PsionicServerMetrics = ProviderServerMetrics
 export type PsionicRawUsage = ProviderRawUsage
 
@@ -176,6 +178,7 @@ export interface PsionicProviderPluginOptions {
   readonly isQwen4MtpActive?: (() => boolean) | undefined
   readonly isQwen4VisionReady?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  readonly onQwen4StreamProgress?: ((progress: PsionicStreamProgress) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
 }
@@ -1162,6 +1165,10 @@ export const createPsionicProviderPlugin = (
               const suppressAuxiliaryTelemetry = event.kind === "title"
               event.response = telemetryTracker.wrapResponse(event.request, normalizedResponse, {
                 onTelemetry: suppressAuxiliaryTelemetry ? undefined : options.onTelemetry,
+                onStreamProgress:
+                  suppressAuxiliaryTelemetry || !qwen4Meta
+                    ? undefined
+                    : options.onQwen4StreamProgress,
                 isDsparkActive: (meta) =>
                   meta?.isQwen4 === true
                     ? options.isQwen4MtpActive?.() === true

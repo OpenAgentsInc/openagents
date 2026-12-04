@@ -73,6 +73,8 @@ export interface TurnPerfState {
   cachedTokens: number
   dsparkActive: boolean
   avgAccept?: number | undefined
+  draftK?: number | undefined
+  visionTokens?: number | undefined
   sumRequestRawBytes: number
   sumRequestWireBytes: number
   sumCompressMs: number

@@ -8,6 +8,7 @@ export interface DesktopMenuCallbacks {
   readonly openSettings: () => void
   readonly openBtw: () => void
   readonly toggleSidebar: () => void
+  readonly toggleQwen4InferenceHud?: (() => void) | undefined
   readonly togglePanel: () => void
   readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
   readonly openCommandPalette: () => void
@@ -146,6 +147,15 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           accelerator: "CmdOrCtrl+B",
           click: () => callbacks.toggleSidebar()
         },
+        ...(callbacks.toggleQwen4InferenceHud
+          ? [
+              {
+                label: "Toggle Qwen4 3D Inference HUD",
+                accelerator: "CmdOrCtrl+Shift+I",
+                click: () => callbacks.toggleQwen4InferenceHud?.()
+              }
+            ]
+          : []),
         ...(ENABLE_IDE_WORKBENCH_MENU
           ? [
               {

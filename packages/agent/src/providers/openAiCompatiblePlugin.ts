@@ -31,6 +31,8 @@ export interface ProviderTurnTelemetry {
   readonly modelId?: string | undefined
   readonly sessionId?: string | undefined
   readonly avgAccept?: number | undefined
+  readonly draftK?: number | undefined
+  readonly visionTokens?: number | undefined
   readonly requestRawBytes?: number | undefined
   readonly requestWireBytes?: number | undefined
   readonly requestEncoding?: "identity" | "zstd" | "gzip" | undefined
@@ -43,9 +45,24 @@ export interface ProviderServerMetrics {
   readonly decodeMs?: number | undefined
   readonly decodeTokPerSec?: number | undefined
   readonly avgAccept?: number | undefined
+  readonly draftK?: number | undefined
+  readonly visionTokens?: number | undefined
   readonly dsparkActive?: boolean | undefined
   readonly mtpActive?: boolean | undefined
   readonly cachedTokens?: number | undefined
+}
+
+export interface ProviderStreamProgress {
+  readonly modelId?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly isReasoning: boolean
+  readonly isToolCall: boolean
+  readonly completionTokens: number
+  readonly reasoningTokens: number
+  readonly ttftMs: number
+  readonly instantTokPerSec: number
+  readonly latestPiece: string
+  readonly atMs: number
 }
 
 export interface ProviderRawUsage {
@@ -59,6 +76,7 @@ export interface WrapProviderResponseTelemetryOptions {
   readonly startPerfMs: number
   readonly isDsparkActive?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
+  readonly onStreamProgress?: ((progress: ProviderStreamProgress) => void) | undefined
   readonly nowPerfMs?: (() => number) | undefined
   readonly emitFallbackWithoutUsage?: boolean | undefined
   readonly modelId?: string | undefined
@@ -131,6 +149,10 @@ export const extractProviderServerMetricsFromPayload = (
   const decodeMs = finitePos(m["decode_ms"] ?? m["decodeMs"])
   const decodeTokPerSec = finitePos(m["decode_tok_s"] ?? m["decodeTokPerSec"])
   const avgAccept = finitePos(m["avg_accept"] ?? m["avgAccept"])
+  const rawDraftK = finitePos(m["draft_k"] ?? m["draftK"])
+  const draftK = rawDraftK !== undefined ? Math.round(rawDraftK) : undefined
+  const rawVisionTokens = finitePos(m["vision_tokens"] ?? m["visionTokens"])
+  const visionTokens = rawVisionTokens !== undefined ? Math.round(rawVisionTokens) : undefined
   const rawCached = finitePos(m["cached_tokens"] ?? m["cachedTokens"])
   const cachedTokens = rawCached !== undefined ? Math.round(rawCached) : undefined
   const dsparkActive =
@@ -151,6 +173,8 @@ export const extractProviderServerMetricsFromPayload = (
     decodeMs === undefined &&
     decodeTokPerSec === undefined &&
     avgAccept === undefined &&
+    draftK === undefined &&
+    visionTokens === undefined &&
     cachedTokens === undefined &&
     dsparkActive === undefined &&
     mtpActive === undefined
@@ -163,6 +187,8 @@ export const extractProviderServerMetricsFromPayload = (
     ...(decodeMs !== undefined ? { decodeMs } : {}),
     ...(decodeTokPerSec !== undefined ? { decodeTokPerSec } : {}),
     ...(avgAccept !== undefined ? { avgAccept } : {}),
+    ...(draftK !== undefined ? { draftK } : {}),
+    ...(visionTokens !== undefined ? { visionTokens } : {}),
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(dsparkActive !== undefined ? { dsparkActive } : {}),
     ...(mtpActive !== undefined ? { mtpActive } : {})
@@ -246,6 +272,8 @@ export const computeProviderTurnTelemetry = (input: {
     ...(input.modelId ? { modelId: input.modelId } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(sm?.avgAccept !== undefined ? { avgAccept: sm.avgAccept } : {}),
+    ...(sm?.draftK !== undefined ? { draftK: sm.draftK } : {}),
+    ...(sm?.visionTokens !== undefined ? { visionTokens: sm.visionTokens } : {}),
     ...(input.requestRawBytes !== undefined ? { requestRawBytes: input.requestRawBytes } : {}),
     ...(input.requestWireBytes !== undefined ? { requestWireBytes: input.requestWireBytes } : {}),
     ...(input.requestEncoding !== undefined ? { requestEncoding: input.requestEncoding } : {}),
@@ -255,6 +283,8 @@ export const computeProviderTurnTelemetry = (input: {
 
 interface SseGeneratedDeltaInfo {
   readonly isReasoning: boolean
+  readonly isToolCall: boolean
+  readonly piece: string
 }
 
 const extractSseGeneratedDelta = (payload: unknown): SseGeneratedDeltaInfo | null => {
@@ -267,19 +297,19 @@ const extractSseGeneratedDelta = (payload: unknown): SseGeneratedDeltaInfo | nul
   if (typeof delta !== "object" || delta === null) return null
   const d = delta as Record<string, unknown>
 
-  if (
-    (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) ||
-    (typeof d["reasoning"] === "string" && d["reasoning"].length > 0)
-  ) {
-    return { isReasoning: true }
+  if (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) {
+    return { isReasoning: true, isToolCall: false, piece: d["reasoning_content"].slice(0, 20) }
+  }
+  if (typeof d["reasoning"] === "string" && d["reasoning"].length > 0) {
+    return { isReasoning: true, isToolCall: false, piece: d["reasoning"].slice(0, 20) }
   }
 
   if (Array.isArray(d["tool_calls"]) && d["tool_calls"].length > 0) {
-    return { isReasoning: false }
+    return { isReasoning: false, isToolCall: true, piece: "<tool_call>" }
   }
 
   if (typeof d["content"] === "string" && d["content"].length > 0) {
-    return { isReasoning: false }
+    return { isReasoning: false, isToolCall: false, piece: d["content"].slice(0, 20) }
   }
 
   return null
@@ -312,6 +342,7 @@ export const wrapProviderResponseForTelemetry = (
   let reportedTelemetry = false
   let completionTokensSoFar = 0
   let reasoningTokensSoFar = 0
+  let lastProgressPerfMs = -1000
 
   const processSseLine = (rawLine: string) => {
     const trimmed = rawLine.trim()
@@ -342,6 +373,30 @@ export const wrapProviderResponseForTelemetry = (
         completionTokensSoFar += 1
         if (deltaInfo.isReasoning) {
           reasoningTokensSoFar += 1
+        }
+        if (opts.onStreamProgress && now - lastProgressPerfMs >= 75) {
+          lastProgressPerfMs = now
+          const decodeElapsedSec = Math.max(0.01, (now - firstTokenPerfMs) / 1000)
+          const instantTokPerSec =
+            completionTokensSoFar > 1
+              ? Math.round(((completionTokensSoFar - 1) / decodeElapsedSec) * 10) / 10
+              : 0
+          try {
+            opts.onStreamProgress({
+              ...(opts.modelId ? { modelId: opts.modelId } : {}),
+              ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+              isReasoning: deltaInfo.isReasoning,
+              isToolCall: deltaInfo.isToolCall,
+              completionTokens: completionTokensSoFar,
+              reasoningTokens: reasoningTokensSoFar,
+              ttftMs: Math.max(0, Math.round(firstTokenPerfMs - opts.startPerfMs)),
+              instantTokPerSec,
+              latestPiece: deltaInfo.piece,
+              atMs: Date.now()
+            })
+          } catch {
+            // Progress listeners must never break streaming inference.
+          }
         }
       }
     } catch {
@@ -633,6 +688,7 @@ export interface OpenAiCompatibleTelemetryTracker<
     response: Response,
     options: {
       readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
+      readonly onStreamProgress?: ((progress: ProviderStreamProgress) => void) | undefined
       readonly isDsparkActive?: ((meta: M | undefined) => boolean) | undefined
       readonly emitFallbackWithoutUsage?: ((meta: M | undefined) => boolean) | undefined
     }
@@ -656,7 +712,7 @@ export const createOpenAiCompatibleTelemetryTracker = <
       return nextRequest
     },
     wrapResponse: (request, response, options) => {
-      if (!options.onTelemetry) return response
+      if (!options.onTelemetry && !options.onStreamProgress) return response
       const startPerfMs = requestStartPerf.get(request) ?? performance.now()
       const meta = requestMeta.get(request)
       const emitFallback = options.emitFallbackWithoutUsage
@@ -666,6 +722,7 @@ export const createOpenAiCompatibleTelemetryTracker = <
         startPerfMs,
         isDsparkActive: () => (options.isDsparkActive ? options.isDsparkActive(meta) : false),
         onTelemetry: options.onTelemetry,
+        onStreamProgress: options.onStreamProgress,
         ...(emitFallback ? { emitFallbackWithoutUsage: true } : {}),
         ...(meta?.modelId ? { modelId: meta.modelId } : {}),
         ...(meta?.sessionId ? { sessionId: meta.sessionId } : {})

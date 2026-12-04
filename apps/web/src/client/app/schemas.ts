@@ -17,6 +17,11 @@ import { AppEnvironmentsState } from "../components/AppEnvironments.ts"
 import { AppVoiceState } from "../components/AppVoiceScreen.ts"
 import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
+import {
+  Qwen4FocusId,
+  Qwen4InferenceTelemetryFrame,
+  Qwen4ViewerAccent
+} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 
 export * from "./localModelSchemas.ts"
 
@@ -442,7 +447,9 @@ export const AppTurnStats = Schema.Struct({
   cachedTokens: Schema.optional(Schema.Number),
   tokPerSec: Schema.Number,
   dsparkActive: Schema.optional(Schema.Boolean),
-  avgAccept: Schema.optional(Schema.Number)
+  avgAccept: Schema.optional(Schema.Number),
+  draftK: Schema.optional(Schema.Number),
+  visionTokens: Schema.optional(Schema.Number)
 })
 export type AppTurnStats = typeof AppTurnStats.Type
 
@@ -464,6 +471,8 @@ export const parseAppTurnStats = (raw: unknown): AppTurnStats | undefined => {
   const promptTokens = Math.max(0, Math.round(asNumber(obj["promptTokens"], 0)))
   const cachedTokens = Math.max(0, Math.round(asNumber(obj["cachedTokens"], 0)))
   const avgAcceptRaw = asNumber(obj["avgAccept"], -1)
+  const draftK = Math.max(0, Math.round(asNumber(obj["draftK"], 0)))
+  const visionTokens = Math.max(0, Math.round(asNumber(obj["visionTokens"], 0)))
   return {
     model: asString(obj["model"]),
     ttftMs,
@@ -474,7 +483,9 @@ export const parseAppTurnStats = (raw: unknown): AppTurnStats | undefined => {
     ...(promptTokens > 0 ? { promptTokens } : {}),
     ...(cachedTokens > 0 ? { cachedTokens } : {}),
     ...(obj["dsparkActive"] === true ? { dsparkActive: true } : {}),
-    ...(avgAcceptRaw >= 0 ? { avgAccept: Math.round(avgAcceptRaw * 100) / 100 } : {})
+    ...(avgAcceptRaw >= 0 ? { avgAccept: Math.round(avgAcceptRaw * 100) / 100 } : {}),
+    ...(draftK > 0 ? { draftK } : {}),
+    ...(visionTokens > 0 ? { visionTokens } : {})
   }
 }
 
@@ -1265,6 +1276,7 @@ export const AppModel = Schema.Struct({
   previewColorTheme: Schema.NullOr(UiColorThemeId),
   pinnedPreviewColorTheme: Schema.Boolean,
   selectedModel: Schema.String,
+  sessionModelExplicitlyChanged: Schema.Boolean,
   interactiveApprovals: Schema.Boolean,
   availableModels: Schema.Array(AppModelOption),
   modelPickerOpen: Schema.Boolean,
@@ -1326,9 +1338,16 @@ export const AppModel = Schema.Struct({
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
   jobLoadingId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs"]),
+  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "qwen4_inference"]),
   rightPaneExpanded: Schema.Boolean,
   rightPaneWidthPx: Schema.Number,
+  qwen4VizFocus: Qwen4FocusId,
+  qwen4VizSelectedLayer: Schema.Number,
+  qwen4VizAccent: Qwen4ViewerAccent,
+  qwen4VizFrozen: Schema.Boolean,
+  qwen4VizPoppedOut: Schema.Boolean,
+  qwen4VizSeq: Schema.Number,
+  qwen4VizNativeFrame: Schema.NullOr(Qwen4InferenceTelemetryFrame),
   subagentsStripExpanded: Schema.NullOr(Schema.Boolean),
   subagentDraft: Schema.String,
   subagentSubmitting: Schema.Boolean,

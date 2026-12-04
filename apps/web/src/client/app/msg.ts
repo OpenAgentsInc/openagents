@@ -7,6 +7,11 @@ import {
 } from "@openagentsinc/shared/wire.ts"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
+  Qwen4FocusId,
+  Qwen4InferenceTelemetryFrame,
+  Qwen4ViewerAccent
+} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import {
   AppProjectItem,
   AppProjectWorkspaceData,
   AppTeamDetails,
@@ -602,10 +607,27 @@ export const AppMsg = UiSchema.TaggedEnum({
   LocalModelClickedClearHfToken: {},
   LocalModelDismissedError: {},
 
-  // Unified right split pane
-  SwitchedRightPaneMode: { mode: Schema.Literals(["subagent", "jobs"]) },
+  // Unified right split pane & Qwen4-35B-A3B Effect 3D Inference Visualizer
+  SwitchedRightPaneMode: { mode: Schema.Literals(["subagent", "jobs", "qwen4_inference"]) },
   ToggledRightPaneExpanded: {},
-  RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean }
+  RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
+  ToggledQwen4InferenceViz: {},
+  ClosedQwen4InferenceViz: {},
+  Qwen4VizSelectedFocus: {
+    focusId: Qwen4FocusId,
+    layerIndex: Schema.optional(Schema.Number)
+  },
+  Qwen4VizSelectedLayer: { layerIndex: Schema.Number },
+  Qwen4VizToggledFreeze: {},
+  Qwen4VizToggledAccent: {},
+  Qwen4VizRequestedPopout: { poppedOut: Schema.Boolean },
+  Qwen4VizPopoutSettled: { poppedOut: Schema.Boolean },
+  Qwen4VizTelemetryReceived: { frame: Qwen4InferenceTelemetryFrame },
+  Qwen4VizPrefsSynced: {
+    accentMode: Schema.optional(Qwen4ViewerAccent),
+    defaultFocus: Schema.optional(Qwen4FocusId),
+    widthPx: Schema.optional(Schema.Number)
+  }
 })
 export type AppMsg = typeof AppMsg.Type
 

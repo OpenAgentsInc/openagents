@@ -20,6 +20,8 @@ import { AppMsg } from "../msg.ts"
 import { formatLocalBytes } from "../helpers.ts"
 import { clampRightPaneWidthPx, RIGHT_PANE_MIN_WIDTH_PX } from "../bridge.ts"
 import { AttachRightPaneResize } from "../subscriptions.ts"
+import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
+import { renderQwen4VizPane } from "./qwen4VizPaneView.ts"
 
 export const bareMessagesEquivalent = (
   a: ReadonlyArray<AppMessage>,
@@ -1036,7 +1038,7 @@ export const renderRightSplitPane = (
   h: Html.H<AppMsg>,
   model: AppModel,
   opts: {
-    readonly effectiveMode: "subagent" | "jobs"
+    readonly effectiveMode: "subagent" | "jobs" | "qwen4_inference"
     readonly activeSubagent: AppSubagentState | null
     readonly activeJob: AppBackgroundJobState | null
   }
@@ -1049,7 +1051,9 @@ export const renderRightSplitPane = (
     : { flexBasis: `${clampedWidthPx}px`, width: `${clampedWidthPx}px` }
   const hasJobs = model.jobs.length > 0
   const hasSubagents = model.subagents.length > 0
-  const availableModesCount = (hasJobs ? 1 : 0) + (hasSubagents ? 1 : 0)
+  const hasQwen4Viz = isAppQwen4InferenceVizEligible(model)
+  const availableModesCount =
+    (hasQwen4Viz ? 1 : 0) + (hasJobs ? 1 : 0) + (hasSubagents ? 1 : 0)
   const showModeStrip = availableModesCount >= 2
 
   const expandButton = Button(h, {
@@ -1081,7 +1085,12 @@ export const renderRightSplitPane = (
       "data-pane-mode": effectiveMode,
       "data-expanded": model.rightPaneExpanded ? "true" : "false",
       "data-width-px": String(clampedWidthPx),
-      "aria-label": effectiveMode === "jobs" ? "Background jobs" : "Subagent transcript"
+      "aria-label":
+        effectiveMode === "qwen4_inference"
+          ? "Qwen4 3D Inference Visualizer"
+          : effectiveMode === "jobs"
+            ? "Background jobs"
+            : "Subagent transcript"
     })
     .children(
       h.div
@@ -1113,6 +1122,24 @@ export const renderRightSplitPane = (
             })
             .children(
               h.div.class("oa-right-pane-mode-tabs").children(
+                hasQwen4Viz
+                  ? Button(h, {
+                      key: "right-pane-tab-qwen4",
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      selected: effectiveMode === "qwen4_inference",
+                      className: "oa-right-pane-mode-tab",
+                      attrs: {
+                        role: "tab",
+                        "aria-selected": String(effectiveMode === "qwen4_inference"),
+                        "data-active": effectiveMode === "qwen4_inference" ? "true" : undefined,
+                        "data-testid": "app-right-pane-tab-qwen4"
+                      },
+                      onClick: AppMsg.SwitchedRightPaneMode({ mode: "qwen4_inference" }),
+                      children: [Icon(h, { name: "box", size: 11 }), h.span("3D Qwen4")]
+                    })
+                  : null,
                 hasJobs
                   ? Button(h, {
                       key: "right-pane-tab-jobs",
@@ -1159,10 +1186,12 @@ export const renderRightSplitPane = (
               h.div.class("oa-right-pane-strip-actions").children(expandButton)
             )
         : null,
-      effectiveMode === "jobs" && activeJob !== null
-        ? renderBackgroundJobPane(h, model, activeJob, !showModeStrip)
-        : activeSubagent !== null
-          ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
-          : null
+      effectiveMode === "qwen4_inference"
+        ? renderQwen4VizPane(h, model, !showModeStrip)
+        : effectiveMode === "jobs" && activeJob !== null
+          ? renderBackgroundJobPane(h, model, activeJob, !showModeStrip)
+          : activeSubagent !== null
+            ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
+            : null
     )
 }

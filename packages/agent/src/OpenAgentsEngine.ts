@@ -617,6 +617,10 @@ export class OpenAgentsEngine {
     if (telemetry.cachedTokens > 0) acc.cachedTokens = telemetry.cachedTokens
     if (telemetry.dsparkActive) acc.dsparkActive = true
     if (telemetry.avgAccept !== undefined) acc.avgAccept = telemetry.avgAccept
+    if (telemetry.draftK !== undefined && telemetry.draftK > 0) acc.draftK = telemetry.draftK
+    if (telemetry.visionTokens !== undefined && telemetry.visionTokens > 0) {
+      acc.visionTokens = telemetry.visionTokens
+    }
     if (telemetry.requestRawBytes !== undefined && telemetry.requestRawBytes > 0) {
       acc.sumRequestRawBytes += Math.round(telemetry.requestRawBytes)
       acc.sumRequestWireBytes += Math.round(
@@ -684,6 +688,8 @@ export class OpenAgentsEngine {
         ...(cachedTokens > 0 ? { cachedTokens } : {}),
         ...(acc.dsparkActive ? { dsparkActive: true } : {}),
         ...(acc.avgAccept !== undefined ? { avgAccept: acc.avgAccept } : {}),
+        ...(acc.draftK !== undefined ? { draftK: acc.draftK } : {}),
+        ...(acc.visionTokens !== undefined ? { visionTokens: acc.visionTokens } : {}),
         ...(acc.sumRequestRawBytes > 0
           ? {
               requestRawBytes: acc.sumRequestRawBytes,

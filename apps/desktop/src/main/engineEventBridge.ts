@@ -25,6 +25,7 @@ export function createDesktopEngineEventHandler(
     }
     const curRt = deps.getRuntime()
     if (!curRt) return
+    curRt.qwen4TelemetryHub?.recordEngineEvent(event)
 
     if (event.kind === "turn_started") {
       curRt.replyPreviewByConv.delete(event.conversationId || "__default__")

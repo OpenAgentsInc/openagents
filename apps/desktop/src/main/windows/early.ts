@@ -65,6 +65,10 @@ let appWindowCreatedListener: ((win: BrowserWindow) => void) | null = null
 export interface CreateAppBrowserWindowOptions {
   readonly kind?: "primary" | "additional" | undefined
   readonly offsetPx?: number | undefined
+  readonly entryHtml?: string | undefined
+  readonly title?: string | undefined
+  readonly width?: number | undefined
+  readonly height?: number | undefined
   readonly onCreated?: ((win: BrowserWindow) => void) | undefined
 }
 
@@ -372,13 +376,13 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   const win = new BrowserWindow({
     ...(x !== undefined ? { x } : {}),
     ...(y !== undefined ? { y } : {}),
-    width: state.width,
-    height: state.height,
+    width: options?.width ?? state.width,
+    height: options?.height ?? state.height,
     minWidth: 680,
     minHeight: 500,
     show: !deferReveal,
     autoHideMenuBar: true,
-    title: "OpenAgents",
+    title: options?.title ?? "OpenAgents",
     backgroundColor: bootstrapState.theme.backgroundColor,
     ...(icon.isEmpty() ? {} : { icon }),
     ...platformWindowFrame(bootstrapState.theme.id),
@@ -445,7 +449,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   options?.onCreated?.(win)
   appWindowCreatedListener?.(win)
 
-  loadRendererWindow(win, "index.html")
+  loadRendererWindow(win, options?.entryHtml ?? "index.html")
   return win
 }
 

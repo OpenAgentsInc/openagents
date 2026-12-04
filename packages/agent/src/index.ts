@@ -73,6 +73,7 @@ export {
   type PsionicRawUsage,
   type PsionicReasoningEffortInput,
   type PsionicServerMetrics,
+  type PsionicStreamProgress,
   type PsionicTurnTelemetry,
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap
@@ -138,6 +139,7 @@ export {
   type OpenAiCompatibleTelemetryTracker,
   type ProviderRawUsage,
   type ProviderServerMetrics,
+  type ProviderStreamProgress,
   type ProviderTurnTelemetry,
   type TrackedOpenAiRequestMeta,
   type WrapProviderResponseTelemetryOptions

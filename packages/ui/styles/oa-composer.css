@@ -440,7 +440,9 @@
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .oa-composer-control[data-shrinkable="true"] {

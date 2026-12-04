@@ -120,6 +120,8 @@ function ensureRuntime(): DesktopRuntime {
     localModels,
     ergoLocal,
     qwen4Local,
+    qwen4TelemetryHub,
+    qwen4Popout,
     claudeDelegate,
     antigravityDelegate
   } = c
@@ -174,8 +176,12 @@ function ensureRuntime(): DesktopRuntime {
       getQwen4ModelDisplayName: () => qwen4Local.getModelDisplayName(),
       isQwen4MtpActive: () => qwen4Local.isMtpActive(),
       isQwen4VisionReady: () => qwen4Local.isVisionReady(),
+      onQwen4StreamProgress: (progress) => {
+        qwen4TelemetryHub.recordStreamProgress(progress)
+      },
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)
+        qwen4TelemetryHub.recordTurnTelemetry(telemetry)
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
@@ -220,6 +226,8 @@ function ensureRuntime(): DesktopRuntime {
     psionic,
     ergoLocal,
     qwen4Local,
+    qwen4TelemetryHub,
+    qwen4Popout,
     localModels,
     engine,
     claudeDelegate,
@@ -409,6 +417,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     openSettings: () => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-settings"),
     openBtw: () => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-btw"),
     toggleSidebar: () => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
+    toggleQwen4InferenceHud: () => {
+      if (rt.qwen4TelemetryHub?.isQwen4Active()) {
+        rt.windowBus.pushIdeEventToWeb({ kind: "qwen4_inference_toggle" })
+      }
+    },
     togglePanel: () => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
     openPanelTab: (tab) => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
     openCommandPalette: () => rt.windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),

@@ -29,6 +29,7 @@ import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
 import { PsionicLocalModelManager } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
 import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
 import {
   createDesktopSecretStorage,
@@ -37,6 +38,7 @@ import {
 } from "./storage.ts"
 import { getDisplayAppVersion, getUpdateSnapshot } from "./updater.ts"
 import { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import { createQwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
 import { createDesktopWindowBus } from "./windows/windowBus.ts"
 import {
@@ -107,6 +109,21 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
   })
+
+  let qwen4PopoutRef: ReturnType<typeof createQwen4InferencePopoutController> | null = null
+  const qwen4TelemetryHub = new Qwen4TelemetryHub({
+    getSelectedModel: () => getCurrentPrefs().selectedModel,
+    psionic,
+    qwen4Local,
+    pushFrame: (frame) => windowBus.pushIdeEventToWeb({ kind: "qwen4_inference_telemetry", frame }),
+    onNonQwen4ModelSelected: () => qwen4PopoutRef?.closeIfOpen()
+  })
+  const qwen4Popout = createQwen4InferencePopoutController({
+    isQwen4Active: () => qwen4TelemetryHub.isQwen4Active(),
+    onPopoutStateChanged: (poppedOut) =>
+      windowBus.pushIdeEventToWeb({ kind: "qwen4_inference_popout", poppedOut })
+  })
+  qwen4PopoutRef = qwen4Popout
 
   const localModels = createLocalModelController({
     psionic,
@@ -322,6 +339,8 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     localModels,
     ergoLocal,
     qwen4Local,
+    qwen4TelemetryHub,
+    qwen4Popout,
     terminalManager,
     coworkVmManager,
     claudeDelegate,

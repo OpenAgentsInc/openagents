@@ -1,5 +1,9 @@
 import { Command, Mount, Subscription } from "effect/ui"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Option, Queue, Schema, Stream } from "effect"
+import {
+  decodeQwen4TelemetryFrameOption,
+  parseQwen4ViewerPrefs
+} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { VoiceThinkingLevel } from "@openagentsinc/voice"
 import {
@@ -50,6 +54,7 @@ import {
   parseMcpStateSnapshot
 } from "./antigravityAndMcpSchemas.ts"
 import { AppMsg } from "./msg.ts"
+import { isAppQwen4InferenceVizEligible } from "./qwen4VizHelpers.ts"
 import {
   clampRightPaneWidthPx,
   defaultConvexSync,
@@ -117,6 +122,16 @@ export const bareWorkerEventsSubscription = Subscription.make(
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
             ev.preventDefault()
             Queue.offerUnsafe(queue, AppMsg.ToggledSettings())
+          } else if (
+            (ev.metaKey || ev.ctrlKey) &&
+            ev.shiftKey &&
+            !ev.altKey &&
+            ev.key.toLowerCase() === "i" &&
+            latestAppVoiceModel !== null &&
+            isAppQwen4InferenceVizEligible(latestAppVoiceModel)
+          ) {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, AppMsg.ToggledQwen4InferenceViz())
           }
         }
         const onLiveConversations = (
@@ -1205,6 +1220,28 @@ export const bareLocalModelSubscription = Subscription.make(
               if (parsedMcp) {
                 Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
               }
+            }
+            if (ev["kind"] === "qwen4_inference_telemetry") {
+              const decoded = decodeQwen4TelemetryFrameOption(ev["frame"])
+              if (Option.isSome(decoded)) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.Qwen4VizTelemetryReceived({ frame: decoded.value })
+                )
+              }
+            }
+            if (ev["kind"] === "qwen4_inference_toggle") {
+              Queue.offerUnsafe(queue, AppMsg.ToggledQwen4InferenceViz())
+            }
+            if (ev["kind"] === "qwen4_inference_popout") {
+              Queue.offerUnsafe(
+                queue,
+                AppMsg.Qwen4VizPopoutSettled({ poppedOut: ev["poppedOut"] === true })
+              )
+            }
+            if (ev["kind"] === "qwen4_inference_prefs") {
+              const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
+              Queue.offerUnsafe(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
           })
           return () => {

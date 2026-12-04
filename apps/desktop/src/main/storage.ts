@@ -3,6 +3,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import {
+  DEFAULT_QWEN4_VIEWER_PREFS,
+  QWEN4_FOCUS_IDS,
+  type Qwen4FocusId,
+  type Qwen4ViewerAccent
+} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
@@ -64,6 +70,9 @@ export interface DesktopPrefs {
   readonly antigravityDelegateWorktreeByDefault: boolean
   readonly antigravityDelegateAutoResumeAfterUsageLimit: boolean
   readonly antigravityDelegateDisableTelemetry: boolean
+  readonly qwen4ViewerAccent?: Qwen4ViewerAccent | undefined
+  readonly qwen4ViewerDefaultFocus?: Qwen4FocusId | undefined
+  readonly qwen4ViewerWidthPx?: number | undefined
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -106,7 +115,10 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   antigravityDelegateShareMcpServers: true,
   antigravityDelegateWorktreeByDefault: false,
   antigravityDelegateAutoResumeAfterUsageLimit: false,
-  antigravityDelegateDisableTelemetry: true
+  antigravityDelegateDisableTelemetry: true,
+  qwen4ViewerAccent: DEFAULT_QWEN4_VIEWER_PREFS.accentMode,
+  qwen4ViewerDefaultFocus: DEFAULT_QWEN4_VIEWER_PREFS.defaultFocus,
+  qwen4ViewerWidthPx: DEFAULT_QWEN4_VIEWER_PREFS.widthPx
 }
 
 export interface PersistedThemeSnapshot {
@@ -524,7 +536,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       antigravityDelegateDisableTelemetry:
         typeof raw["antigravityDelegateDisableTelemetry"] === "boolean"
           ? raw["antigravityDelegateDisableTelemetry"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateDisableTelemetry
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateDisableTelemetry,
+      qwen4ViewerAccent:
+        raw["qwen4ViewerAccent"] === "monochrome" ? "monochrome" : "cyan",
+      qwen4ViewerDefaultFocus:
+        typeof raw["qwen4ViewerDefaultFocus"] === "string" &&
+        (QWEN4_FOCUS_IDS as ReadonlyArray<string>).includes(raw["qwen4ViewerDefaultFocus"])
+          ? (raw["qwen4ViewerDefaultFocus"] as Qwen4FocusId)
+          : DEFAULT_QWEN4_VIEWER_PREFS.defaultFocus,
+      qwen4ViewerWidthPx: (() => {
+        const w = Number(raw["qwen4ViewerWidthPx"])
+        return Number.isFinite(w)
+          ? Math.max(380, Math.min(920, Math.round(w)))
+          : DEFAULT_QWEN4_VIEWER_PREFS.widthPx
+      })()
     }
   }
 
@@ -711,7 +736,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       antigravityDelegateDisableTelemetry:
         typeof patch.antigravityDelegateDisableTelemetry === "boolean"
           ? patch.antigravityDelegateDisableTelemetry
-          : prev.antigravityDelegateDisableTelemetry
+          : prev.antigravityDelegateDisableTelemetry,
+      qwen4ViewerAccent:
+        patch.qwen4ViewerAccent === "cyan" || patch.qwen4ViewerAccent === "monochrome"
+          ? patch.qwen4ViewerAccent
+          : (prev.qwen4ViewerAccent ?? DEFAULT_QWEN4_VIEWER_PREFS.accentMode),
+      qwen4ViewerDefaultFocus:
+        typeof patch.qwen4ViewerDefaultFocus === "string" &&
+        (QWEN4_FOCUS_IDS as ReadonlyArray<string>).includes(patch.qwen4ViewerDefaultFocus)
+          ? patch.qwen4ViewerDefaultFocus
+          : (prev.qwen4ViewerDefaultFocus ?? DEFAULT_QWEN4_VIEWER_PREFS.defaultFocus),
+      qwen4ViewerWidthPx:
+        typeof patch.qwen4ViewerWidthPx === "number" && Number.isFinite(patch.qwen4ViewerWidthPx)
+          ? Math.max(380, Math.min(920, Math.round(patch.qwen4ViewerWidthPx)))
+          : (prev.qwen4ViewerWidthPx ?? DEFAULT_QWEN4_VIEWER_PREFS.widthPx)
     }
     setJson("desktop.prefs", next)
     return next

@@ -623,10 +623,17 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       const tr = $.evolve({
         selectedModel: next,
+        sessionModelExplicitlyChanged: true,
         modelPickerOpen: false,
         recentModels: [...nextRecent],
         localModelHighlight: needsDownloadHighlight,
         attachmentError: null,
+        ...(!selectingQwen4 && $.model.rightPaneMode === "qwen4_inference"
+          ? {
+              rightPaneMode: "closed" as const,
+              rightPaneExpanded: false
+            }
+          : {}),
         ...(selectingTextOnly
           ? {
               attachments: [],

@@ -63,9 +63,23 @@ import {
   renderRightSplitPane,
   renderSubagentsLiveStrip
 } from "./subagentsAndJobsViews.ts"
+import {
+  isAppQwen4InferenceVizEligible,
+  isQwen4PopoutWindowMode
+} from "../qwen4VizHelpers.ts"
+import {
+  renderQwen4HeaderHudPill,
+  renderQwen4VizPane
+} from "./qwen4VizPaneView.ts"
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
+    if (isQwen4PopoutWindowMode()) {
+      return h.main
+        .class("oa-qwen4-popout-shell")
+        .attrs({ "data-testid": "app-qwen4-viz-popout-shell" })
+        .children(renderQwen4VizPane(h, model, false))
+    }
     if (model.authState === "checking") {
       return h.main
         .class("lw-page")
@@ -166,6 +180,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const runningJobs = model.jobs.filter((j) => j.status === "running").length
     const showJobsHeaderPill =
       runningJobs > 0 || (model.rightPaneMode === "jobs" && model.activeJobId !== null)
+    const showQwen4HudPill = isAppQwen4InferenceVizEligible(model)
 
     return h.div
       .class("oa-app-workspace")
@@ -240,7 +255,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
             ),
             (model.activeView !== "voice" &&
               (model.voice.status === "connected" || model.voice.status === "connecting")) ||
-            (model.activeView === "chat" && (showJobsHeaderPill || hasSubagents))
+            (model.activeView === "chat" &&
+              (showQwen4HudPill || showJobsHeaderPill || hasSubagents))
               ? h.div.class("oa-app-header-right").children(
                   model.voice.status === "connected" || model.voice.status === "connecting"
                     ? renderAppVoiceMiniPill(h, model.voice, {
@@ -254,6 +270,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         onDisconnect: () => AppMsg.VoiceDisconnectRequested()
                       })
                     : null,
+                  model.activeView === "chat" ? renderQwen4HeaderHudPill(h, model) : null,
                   model.activeView === "chat" && showJobsHeaderPill
                     ? Button(h, {
                         key: "app-header-jobs-btn",
@@ -519,16 +536,24 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         model.activeJobId !== null
                           ? (model.jobs.find((j) => j.id === model.activeJobId) ?? null)
                           : null
-                      const effectiveRightPaneMode: "closed" | "subagent" | "jobs" =
-                        model.rightPaneMode === "jobs" && activeJob !== null
-                          ? "jobs"
-                          : model.rightPaneMode === "subagent" && activeSubagent !== null
-                            ? "subagent"
-                            : "closed"
+                      const effectiveRightPaneMode:
+                        | "closed"
+                        | "subagent"
+                        | "jobs"
+                        | "qwen4_inference" =
+                        showQwen4HudPill && model.rightPaneMode === "qwen4_inference"
+                          ? "qwen4_inference"
+                          : model.rightPaneMode === "jobs" && activeJob !== null
+                            ? "jobs"
+                            : model.rightPaneMode === "subagent" && activeSubagent !== null
+                              ? "subagent"
+                              : "closed"
                       return h.div
                         .class("oa-app-content-split")
                         .attrs({
                           "data-right-pane-mode": effectiveRightPaneMode,
+                          "data-qwen4-viz-open":
+                            effectiveRightPaneMode === "qwen4_inference" ? "true" : "false",
                           "data-subagent-pane-open":
                             effectiveRightPaneMode === "subagent" ? "true" : "false",
                           "data-job-pane-open":

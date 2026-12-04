@@ -119,6 +119,12 @@ import { antigravityAndMcpHandlers } from "./app/update/antigravityAndMcpHandler
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
+import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
+import {
+  __setQwen4VizLoaderForTests,
+  getActiveMountedQwen4VizScene,
+  isAppQwen4InferenceVizEligible
+} from "./app/qwen4VizHelpers.ts"
 import { renderAppAppView } from "./app/views/mainShellView.ts"
 
 export {
@@ -194,7 +200,10 @@ export {
   StartAppOAuth,
   startNativeWindowDrag,
   SubmitAppPrompt,
-  VerifyAppMagicAuth
+  VerifyAppMagicAuth,
+  __setQwen4VizLoaderForTests,
+  getActiveMountedQwen4VizScene,
+  isAppQwen4InferenceVizEligible
 }
 
 export const OpenAgentsApp = Html.component({
@@ -245,6 +254,7 @@ export const OpenAgentsApp = Html.component({
       previewColorTheme: null,
       pinnedPreviewColorTheme: false,
       selectedModel: "google/gemini-4-neon",
+      sessionModelExplicitlyChanged: false,
       interactiveApprovals: false,
       availableModels: [...DEFAULT_APP_MODELS],
       modelPickerOpen: false,
@@ -309,6 +319,13 @@ export const OpenAgentsApp = Html.component({
       rightPaneMode: "closed" as const,
       rightPaneExpanded: false,
       rightPaneWidthPx: RIGHT_PANE_DEFAULT_WIDTH_PX,
+      qwen4VizFocus: "overview" as const,
+      qwen4VizSelectedLayer: 1,
+      qwen4VizAccent: "cyan" as const,
+      qwen4VizFrozen: false,
+      qwen4VizPoppedOut: false,
+      qwen4VizSeq: 0,
+      qwen4VizNativeFrame: null,
       subagentsStripExpanded: null,
       subagentDraft: "",
       subagentSubmitting: false,
@@ -364,7 +381,8 @@ export const OpenAgentsApp = Html.component({
     ...workerCreditsAndProviderHandlers,
     ...antigravityAndMcpHandlers,
     ...voiceAndTeamsHandlers,
-    ...projectsSubagentsAndLocalModelHandlers
+    ...projectsSubagentsAndLocalModelHandlers,
+    ...qwen4VizHandlers
   },
   view: renderAppAppView
 })

@@ -254,6 +254,7 @@ export async function handleSessionIdeInvoke(
       }
       rt.engine.setModel(rt.prefs.selectedModel)
       rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+      rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
       ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       return {
         ok: true,

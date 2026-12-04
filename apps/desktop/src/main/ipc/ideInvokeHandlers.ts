@@ -8,6 +8,7 @@ import { handleFilesIdeInvoke, isFilesIdeMethod } from "./files.ts"
 import { handleGitIdeInvoke, isGitIdeMethod } from "./git.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 import { handleProviderIdeInvoke, isProviderIdeMethod } from "./providers.ts"
+import { handleQwen4VizIdeInvoke, isQwen4VizIdeMethod } from "./qwen4VizIpc.ts"
 import { handleSessionIdeInvoke, isSessionIdeMethod } from "./session.ts"
 import { handleTerminalIdeInvoke, isTerminalIdeMethod } from "./terminal.ts"
 
@@ -37,6 +38,9 @@ export async function handleIdeInvokeWithContext(
     return localResult
   }
 
+  if (isQwen4VizIdeMethod(method)) {
+    return await handleQwen4VizIdeInvoke(ctx, method, params)
+  }
   if (isSessionIdeMethod(method)) {
     return await handleSessionIdeInvoke(ctx, method, params)
   }

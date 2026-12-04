@@ -130,6 +130,7 @@ export function handleDesktopMessageWithContext(
         rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
         rt.engine.setModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
         ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
       if (id) replyRpc(id, { ok: true, selectedModel: rt.prefs.selectedModel })

@@ -100,13 +100,21 @@ export function getLiveWebAppUrl(): string | undefined {
 }
 
 export function resolveInitialRendererUrl(html = "index.html"): string {
+  const qIdx = html.indexOf("?")
+  const query = qIdx >= 0 ? html.slice(qIdx) : ""
   const devUrl = getDevRendererUrl()
   if (devUrl) {
     return new URL(html, devUrl).toString()
   }
   const liveUrl = getLiveWebAppUrl()
   if (liveUrl) {
-    return liveUrl
+    if (!query) return liveUrl
+    const parsed = new URL(liveUrl)
+    const extra = new URLSearchParams(query)
+    for (const [k, v] of extra.entries()) {
+      parsed.searchParams.set(k, v)
+    }
+    return parsed.toString()
   }
   return `${RENDERER_PROTOCOL}://${RENDERER_HOST}/${html}`
 }

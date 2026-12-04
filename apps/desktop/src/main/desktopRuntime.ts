@@ -23,8 +23,10 @@ import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import type { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
@@ -113,6 +115,8 @@ export interface DesktopRuntime {
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor
+  readonly qwen4TelemetryHub: Qwen4TelemetryHub
+  readonly qwen4Popout: Qwen4InferencePopoutController
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
   readonly claudeDelegate: ClaudeDelegateManager
