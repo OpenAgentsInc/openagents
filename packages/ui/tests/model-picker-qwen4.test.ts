@@ -13,7 +13,7 @@ import {
 } from "@openagentsinc/ui/ai"
 
 describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest companion badges (#14339)", () => {
-  it("never advertises quantization, MTP, or Vision when Qwen4 base weights are uninstalled", () => {
+  it("keeps the Qwen4 picker label concise without cluttering with quant, MTP, or Vision suffixes", () => {
     expect(
       formatQwen4LocalPickerLabel({
         installed: false,
@@ -21,7 +21,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         mtpActive: true,
         visionReady: true
       })
-    ).toBe("Qwen4 35B-A3B (Local)")
+    ).toBe("Qwen4 35B-A3B")
 
     expect(
       formatQwen4LocalPickerLabel({
@@ -30,10 +30,8 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         mtpActive: false,
         visionReady: false
       })
-    ).toBe("Qwen4 35B-A3B (Local)")
-  })
+    ).toBe("Qwen4 35B-A3B")
 
-  it("reflects exact active quantization and installed/enabled companions without lying", () => {
     expect(
       formatQwen4LocalPickerLabel({
         installed: true,
@@ -41,25 +39,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         mtpActive: false,
         visionReady: false
       })
-    ).toBe("Qwen4 35B-A3B (Local · Q4_K_M)")
-
-    expect(
-      formatQwen4LocalPickerLabel({
-        installed: true,
-        quantization: "Q4_K_M",
-        mtpActive: true,
-        visionReady: false
-      })
-    ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · MTP)")
-
-    expect(
-      formatQwen4LocalPickerLabel({
-        installed: true,
-        quantization: "Q4_K_M",
-        mtpActive: false,
-        visionReady: true
-      })
-    ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · Vision)")
+    ).toBe("Qwen4 35B-A3B")
 
     expect(
       formatQwen4LocalPickerLabel({
@@ -68,7 +48,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         mtpActive: true,
         visionReady: true
       })
-    ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)")
+    ).toBe("Qwen4 35B-A3B")
 
     expect(
       formatQwen4LocalPickerLabel({
@@ -77,16 +57,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         mtpActive: true,
         visionReady: false
       })
-    ).toBe("Qwen4 35B-A3B (Local · UD-IQ2_XS · MTP)")
-
-    expect(
-      formatQwen4LocalPickerLabel({
-        installed: true,
-        quantization: "Q8_0",
-        mtpActive: true,
-        visionReady: true
-      })
-    ).toBe("Qwen4 35B-A3B (Local · Q8_0 · MTP · Vision)")
+    ).toBe("Qwen4 35B-A3B")
   })
 
   it("formats Qwen4 GPU-resident MoE/QSA vs disk-mapped PLE memory split subtitles accurately", () => {
@@ -206,7 +177,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
     expect(cleanModelDisplayName("Inkling 2 Mini (Local · $0.00)")).toBe("Inkling 2 Mini")
     expect(formatComposerModelLabel(qwenOpt, qwenOpt.id)).toEqual({
       provider: "Local",
-      model: "Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"
+      model: "Qwen4 35B-A3B"
     })
 
     for (const q of ["qwen4", "35ba3b", "disk mapped", "mtp", "vision", "$0.00"]) {

@@ -32,7 +32,8 @@ import { registerDesktopComposer } from "../client/app/composerHost.ts"
 
 const makeDesktopAppTestLayer = (
   submitted: Array<string>,
-  interrupted: Array<string>
+  interrupted: Array<string>,
+  submittedDeliveries?: Array<"steer" | "queue" | undefined>
 ) =>
   Layer.mergeAll(
     TestHost.layer(),
@@ -67,9 +68,10 @@ const makeDesktopAppTestLayer = (
     SetAppConversation.toLayer(() => Effect.void),
     SaveAppUserMessage.toLayer(() => Effect.void),
     SaveAppAssistantTurn.toLayer(() => Effect.void),
-    SubmitAppPrompt.toLayer(({ conversationId, text }) =>
+    SubmitAppPrompt.toLayer(({ conversationId, delivery, text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
+        submittedDeliveries?.push(delivery)
         return AppMsg.SubmitAck({
           accepted: text.trim().length > 0,
           ...(conversationId ? { conversationId } : {})
@@ -99,9 +101,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
         registerDesktopComposer(OAComposer)
         try {
           const submitted: Array<string> = []
+          const submittedDeliveries: Array<"steer" | "queue" | undefined> = []
           const interrupted: Array<string> = []
           const play = yield* HtmlPlay.make(OpenAgentsApp, {}).pipe(
-            Effect.provide(makeDesktopAppTestLayer(submitted, interrupted))
+            Effect.provide(makeDesktopAppTestLayer(submitted, interrupted, submittedDeliveries))
           )
 
           dispatchAppWorkerEvent({
@@ -145,6 +148,49 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
 
           dispatchAppWorkerEvent({ kind: "ended", ending: "interrupted", text: "" })
           yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("app-submit")).toExist()
+
+          // Mid-stream steering: typing while streaming and pressing Enter MUST immediately
+          // display the user's steer message in the chat thread and dispatch delivery="steer"!
+          yield* play.type(Locator.testId("app-input"), "First request")
+          yield* TestClock.adjust("10 millis")
+          yield* play.click(Locator.testId("app-submit"))
+          yield* TestClock.adjust("20 millis")
+          dispatchAppWorkerEvent({ kind: "reply", text: "Streaming initial response..." }, 100)
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("app-stop")).toExist()
+
+          yield* play.type(Locator.testId("app-input"), "Fix this first")
+          yield* TestClock.adjust("10 millis")
+          yield* play.keydown(Locator.testId("app-input"), "Enter")
+          yield* TestClock.adjust("20 millis")
+
+          assert.strictEqual(submitted[submitted.length - 1], "Fix this first")
+          assert.strictEqual(submittedDeliveries[submittedDeliveries.length - 1], "steer")
+          yield* play.expect(Locator.text("Fix this first")).toExist()
+          yield* play.expect(Locator.testId("app-stop")).toExist()
+
+          // Mid-stream queue (Cmd+Enter): shows in queued-runs-bar and auto-runs when current turn finishes!
+          yield* play.type(Locator.testId("app-input"), "Then run full check")
+          yield* TestClock.adjust("10 millis")
+          yield* play.keydown(Locator.testId("app-input"), "Enter", { meta: true })
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("queued-runs-bar")).toExist()
+          yield* play.expect(Locator.text("Then run full check")).toExist()
+
+          // Finish the steered turn -> queued follow-up auto-drains and submits!
+          dispatchAppWorkerEvent({ kind: "reply", text: "Pivoted to fix this first." }, 200)
+          dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 220)
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.text("Pivoted to fix this first.")).toExist()
+          assert.strictEqual(submitted[submitted.length - 1], "Then run full check")
+          yield* play.expect(Locator.testId("queued-runs-bar")).toBeAbsent()
+
+          // End the drained queued turn cleanly
+          dispatchAppWorkerEvent({ kind: "reply", text: "All checks green." }, 300)
+          dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 320)
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.text("All checks green.")).toExist()
           yield* play.expect(Locator.testId("app-submit")).toExist()
 
           // Slash command /model opens ModelPicker cleanly

@@ -427,7 +427,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       const variant = getVariantById(inner.resolveActiveVariantId(), psionic.getCatalog())
       if (!variant) return "Inkling 2 Mini (Local)"
       if (resolveVariantModelFamily(variant) === "qwen4-35b-a3b") {
-        return `Qwen4 35B-A3B (Local · ${variant.quantization})`
+        return "Qwen4 35B-A3B"
       }
       return `Inkling 2 Mini (Local · ${variant.quantization})`
     },

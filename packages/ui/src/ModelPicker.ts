@@ -144,28 +144,16 @@ export const cleanModelDisplayName = (rawName: string): string =>
     .trim()
 
 /**
- * Builds an honest display label for `psionic/qwen4-35b-a3b` reflecting only
- * actually installed/active quantization and companion files (`MTP`, `Vision`).
+ * Returns the concise canonical display label for `psionic/qwen4-35b-a3b`.
+ * Quantization, PLE memory split, MTP, and Vision status live in the picker
+ * detail subtitle and Local Models settings instead of cluttering the name.
  */
-export const formatQwen4LocalPickerLabel = (input: {
+export const formatQwen4LocalPickerLabel = (_input: {
   readonly installed: boolean
   readonly quantization?: string | null | undefined
   readonly mtpActive?: boolean | undefined
   readonly visionReady?: boolean | undefined
-}): string => {
-  const quant = typeof input.quantization === "string" ? input.quantization.trim() : ""
-  if (!input.installed || quant.length === 0) {
-    return "Qwen4 35B-A3B (Local)"
-  }
-  const parts: Array<string> = ["Local", quant]
-  if (input.mtpActive === true) {
-    parts.push("MTP")
-  }
-  if (input.visionReady === true) {
-    parts.push("Vision")
-  }
-  return `Qwen4 35B-A3B (${parts.join(" · ")})`
-}
+}): string => "Qwen4 35B-A3B"
 
 /**
  * Formats Qwen4's GPU-resident MoE/QSA working set vs disk-mapped PLE table split

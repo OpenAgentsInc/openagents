@@ -1160,12 +1160,13 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
       conversationId: Schema.optional(Schema.String),
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(ImageAttachment)),
-      fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef))
+      fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+      delivery: Schema.optional(Schema.Literals(["steer", "queue"]))
     },
     success: AppMsg
   }
 ) {
-  static readonly layer = this.toLayer(({ attachments, conversationId, fileAttachments, text }) =>
+  static readonly layer = this.toLayer(({ attachments, conversationId, delivery, fileAttachments, text }) =>
     Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
@@ -1192,9 +1193,10 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
           pendingAcks.set(id, (accepted) => resolve(AppMsg.SubmitAck({ accepted, ...ackConv })))
           const payload: Record<string, unknown> = {
             id,
-            method: "submit",
+            method: delivery === "steer" ? "steer" : "submit",
             ...(convId.length > 0 ? { conversationId: convId } : {}),
-            text: effectiveText
+            text: effectiveText,
+            ...(delivery !== undefined ? { delivery } : {})
           }
           if (sanitizedAttachments.length > 0) {
             payload["attachments"] = sanitizedAttachments.map((att) => ({

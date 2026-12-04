@@ -162,8 +162,13 @@ export const AppMsg = UiSchema.TaggedEnum({
     attachments: Schema.Array(ImageAttachment),
     fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
     chips: Schema.optional(Schema.Array(ContextChipRecord)),
+    action: Schema.optional(Schema.Literals(["steer", "queue"])),
     model: Schema.optional(Schema.String)
   },
+  ChangedComposerDispatchMode: { mode: Schema.Literals(["steer", "queue"]) },
+  RequestedSendQueuedNow: { id: Schema.String },
+  RequestedRemoveQueued: { id: Schema.String },
+  SavedQueuedEdit: { id: Schema.String, text: Schema.String },
   SubmitAck: { accepted: Schema.Boolean, conversationId: Schema.optional(Schema.String) },
   Interrupt: {},
   WorkerEvent: { event: AppWorkerEvent, at: Schema.Number },

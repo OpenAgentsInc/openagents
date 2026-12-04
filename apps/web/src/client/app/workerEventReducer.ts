@@ -36,8 +36,10 @@ import {
   fetchAppJobDetailCmd,
   HydrateAppConvex,
   SaveAppAssistantTurn,
+  SaveAppUserMessage,
   ScheduleAppFadeSettle,
-  ScheduleAppStreamFlush
+  ScheduleAppStreamFlush,
+  SubmitAppPrompt
 } from "./commands.ts"
 import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
 import {
@@ -1080,6 +1082,99 @@ export const applyWorkerEvent = (
         })()
       : workingModel.conversations
 
+  // Auto-drain next queued follow-up for this conversation when the active turn ends cleanly.
+  let remainingQueued = workingModel.queuedFollowUps
+  let nextActiveTurnId = streaming ? workingModel.activeTurnId : ""
+  let nextSubmitting = workingModel.submitting
+  if (event.kind === "ended") {
+    const interrupted = event.ending === "interrupted" || event.ending === "stopped"
+    const isErr =
+      event.ending === "error" ||
+      event.ending === "failed" ||
+      event.ending === "usage_limit" ||
+      event.ending === "auth_required"
+    if (!interrupted && !isErr) {
+      const qIdx = workingModel.queuedFollowUps.findIndex(
+        (q) => q.conversationId === workingModel.conversationId
+      )
+      if (qIdx >= 0) {
+        const nextQueued = workingModel.queuedFollowUps[qIdx]!
+        remainingQueued = [
+          ...workingModel.queuedFollowUps.slice(0, qIdx),
+          ...workingModel.queuedFollowUps.slice(qIdx + 1)
+        ]
+        const userSeq = nextSeq + 1
+        const assistantSeq = userSeq + 1
+        nextSeq = assistantSeq
+        const nextTurnId = generateAppUuid()
+        nextActiveTurnId = nextTurnId
+        streaming = true
+        nextSubmitting = true
+        nextMessages.push(
+          {
+            id: `msg-${userSeq}`,
+            role: "user",
+            text: nextQueued.text,
+            rawText: nextQueued.text,
+            ...(nextQueued.attachments && nextQueued.attachments.length > 0
+              ? { attachments: [...nextQueued.attachments] }
+              : {}),
+            activity: [],
+            errorText: "",
+            startedAtMs: 0,
+            durationMs: null,
+            streaming: false,
+            fadeActive: false
+          },
+          {
+            id: `msg-${assistantSeq}`,
+            role: "assistant",
+            text: "",
+            rawText: "",
+            activity: [],
+            errorText: "",
+            startedAtMs: at > 0 ? at : Date.now(),
+            durationMs: null,
+            model: workingModel.selectedModel,
+            statusPhase: "Sending queued follow-up…",
+            statusDetail:
+              workingModel.availableModels.find((m) => m.id === workingModel.selectedModel)?.name ??
+              workingModel.selectedModel,
+            streaming: true,
+            fadeActive: true
+          }
+        )
+        commands.push(
+          SubmitAppPrompt.make({
+            ...(workingModel.conversationId.length > 0
+              ? { conversationId: workingModel.conversationId }
+              : {}),
+            text: nextQueued.text,
+            ...(nextQueued.attachments && nextQueued.attachments.length > 0
+              ? { attachments: [...nextQueued.attachments] }
+              : {}),
+            ...(nextQueued.fileAttachments && nextQueued.fileAttachments.length > 0
+              ? { fileAttachments: [...nextQueued.fileAttachments] }
+              : {})
+          })
+        )
+        if (workingModel.authState === "signed_in" && workingModel.conversationId.length > 0) {
+          commands.push(
+            SaveAppUserMessage.make({
+              conversationId: workingModel.conversationId,
+              turnId: nextTurnId,
+              text: nextQueued.text,
+              cwd: workingModel.cwd,
+              model: workingModel.selectedModel,
+              isFirstMessage: false
+            })
+          )
+        }
+        scrollThreadToBottom(true)
+      }
+    }
+  }
+
   return {
     model: {
       ...workingModel,
@@ -1090,8 +1185,10 @@ export const applyWorkerEvent = (
       idleTimerArmed,
       idleFlushDueAt,
       streaming,
-      activeTurnId: streaming ? workingModel.activeTurnId : "",
-      ...(event.kind === "ended"
+      submitting: nextSubmitting,
+      activeTurnId: nextActiveTurnId,
+      queuedFollowUps: remainingQueued,
+      ...(event.kind === "ended" && !streaming
         ? {
             inferenceDismissedTurnId: null,
             inferenceLiveActive: false,

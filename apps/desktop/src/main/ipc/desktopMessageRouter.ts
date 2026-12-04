@@ -259,6 +259,37 @@ export function handleDesktopMessageWithContext(
       }
       return
 
+    case "steer": {
+      const bypassCloudAuth = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      if (!bypassCloudAuth && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
+        if (rt.localOnlyMode) {
+          ctx.pushEventToWeb({
+            kind: "error",
+            message:
+              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+          })
+        } else {
+          ctx.pushAuthStateToWeb(null)
+        }
+        replyAck(id, false)
+        return
+      }
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+      const candidateText = typeof body["text"] === "string" ? body["text"].trim() : ""
+      if (candidateText.length === 0) {
+        replyAck(id, false)
+        return
+      }
+      rt.replyPreviewByConv.delete(conversationId || "__default__")
+      replyAck(id, true)
+      void rt.engine.steer(candidateText, {
+        ...(conversationId.length > 0 ? { conversationId } : {}),
+        model: rt.prefs.selectedModel
+      })
+      return
+    }
+
     case "submit": {
       const bypassCloudAuth = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
       if (!bypassCloudAuth && (!rt.authVerified || !rt.authManager.isAuthenticated)) {

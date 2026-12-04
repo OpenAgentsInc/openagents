@@ -25,14 +25,19 @@ import {
 import {
   HydrateAppConvex,
   SaveAppAssistantTurn,
+  SaveAppUserMessage,
   ScheduleAppFadeSettle,
-  ScheduleAppStreamFlush
+  ScheduleAppStreamFlush,
+  SubmitAppPrompt
 } from "./commands.ts"
 import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
 
 export type AppStreamCommand =
-  | Command.Command<AppMsg, ScheduleAppStreamFlush | ScheduleAppFadeSettle | HydrateAppConvex>
-  | Command.Command<Component.Noop, SaveAppAssistantTurn>
+  | Command.Command<
+      AppMsg,
+      ScheduleAppStreamFlush | ScheduleAppFadeSettle | HydrateAppConvex | SubmitAppPrompt
+    >
+  | Command.Command<Component.Noop, SaveAppAssistantTurn | SaveAppUserMessage>
 
 export interface WorkerUpdateResult {
   readonly model: AppModel

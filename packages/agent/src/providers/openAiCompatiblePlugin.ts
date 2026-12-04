@@ -681,6 +681,7 @@ export interface OpenAiCompatibleTelemetryTracker<
     readonly method: string
     readonly headers: Headers
     readonly bodyText: string | undefined
+    readonly signal?: AbortSignal | undefined
     readonly meta: M
   }) => Request
   readonly wrapResponse: (
@@ -701,11 +702,12 @@ export const createOpenAiCompatibleTelemetryTracker = <
   const requestStartPerf = new WeakMap<Request, number>()
   const requestMeta = new WeakMap<Request, M>()
   return {
-    buildTrackedRequest: ({ targetUrl, method, headers, bodyText, meta }) => {
+    buildTrackedRequest: ({ targetUrl, method, headers, bodyText, signal, meta }) => {
       const nextRequest = new Request(targetUrl, {
         method,
         headers,
-        ...(bodyText !== undefined ? { body: bodyText } : {})
+        ...(bodyText !== undefined ? { body: bodyText } : {}),
+        ...(signal !== undefined ? { signal } : {})
       })
       requestStartPerf.set(nextRequest, performance.now())
       requestMeta.set(nextRequest, meta)

@@ -999,18 +999,35 @@ export class OpenAgentsEngine {
     await this.ctx.runPromise(this.sendPromptEffect(prompt, opts))
   }
 
-  steerEffect(text: string): Effect.Effect<void, unknown> {
+  steerEffect(
+    text: string,
+    opts?: {
+      readonly conversationId?: string | undefined
+      readonly model?: string | undefined
+    }
+  ): Effect.Effect<void, unknown> {
+    const self = this
     const ctx = this.ctx
+    const targetConvId = opts?.conversationId?.trim() ?? ""
     return Effect.gen(function* () {
-      if (!ctx.opencode || !ctx.activeSessionId) return
+      const targetSid =
+        targetConvId.length > 0
+          ? (ctx.convToSession.get(targetConvId) ?? ctx.activeSessionId)
+          : ctx.activeSessionId
+      if (!ctx.opencode || !targetSid) {
+        yield* self.sendPromptEffect(text, {
+          ...(targetConvId.length > 0 ? { conversationId: targetConvId } : {}),
+          ...(opts?.model ? { model: opts.model } : {}),
+          delivery: "steer"
+        })
+        return
+      }
       const oc = ctx.opencode
-      const activeSid = ctx.activeSessionId
-      const sidStr = String(activeSid)
+      const sidStr = String(targetSid)
       ctx.autonomousSessions.delete(sidStr)
       ctx.acknowledgedSessions.delete(sidStr)
-      const phase = ctx.activeStreamPhaseBySession.get(sidStr)
       const canceller = ctx.activeStreamCancellerBySession.get(sidStr)
-      if (canceller && (phase === "no_output" || phase === "thinking")) {
+      if (canceller) {
         ctx.preemptedSteerSessions.add(sidStr)
         ctx.harnessDiagnostics.steerPreemptions += 1
         ctx.activeStreamCancellerBySession.delete(sidStr)
@@ -1021,20 +1038,27 @@ export class OpenAgentsEngine {
           // ignore stream abort errors
         }
         yield* oc.sessions
-          .wait({ sessionID: activeSid })
-          .pipe(Effect.timeoutOption(Duration.millis(500)), Effect.ignore)
+          .wait({ sessionID: targetSid })
+          .pipe(Effect.timeoutOption(Duration.millis(600)), Effect.ignore)
         ctx.preemptedSteerSessions.delete(sidStr)
       }
+      self.beginActiveTurn(targetSid)
       yield* oc.sessions.prompt({
-        sessionID: activeSid,
+        sessionID: targetSid,
         text,
         delivery: "steer"
       })
     })
   }
 
-  async steer(text: string): Promise<void> {
-    await this.ctx.runPromise(this.steerEffect(text))
+  async steer(
+    text: string,
+    opts?: {
+      readonly conversationId?: string | undefined
+      readonly model?: string | undefined
+    }
+  ): Promise<void> {
+    await this.ctx.runPromise(this.steerEffect(text, opts))
   }
 
   interruptEffect(conversationId?: string): Effect.Effect<void> {

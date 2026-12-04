@@ -1,5 +1,10 @@
 import { Schema } from "effect"
-import { ActivityItem, ImageAttachment } from "@openagentsinc/shared/wire.ts"
+import {
+  ActivityItem,
+  ContextChipRecord,
+  FileAttachmentRef,
+  ImageAttachment
+} from "@openagentsinc/shared/wire.ts"
 import {
   type AppUpdateApplyMode,
   type AppUpdateChannel,
@@ -1260,6 +1265,17 @@ export const AppThreadSnapshot = Schema.Struct({
 })
 export type AppThreadSnapshot = typeof AppThreadSnapshot.Type
 
+export const AppQueuedFollowUp = Schema.Struct({
+  id: Schema.String,
+  conversationId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ImageAttachment)),
+  fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+  chips: Schema.optional(Schema.Array(ContextChipRecord)),
+  createdAtMs: Schema.Number
+})
+export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
+
 export const AppModel = Schema.Struct({
   authState: AppAuthState,
   authAccountId: Schema.String,
@@ -1342,6 +1358,8 @@ export const AppModel = Schema.Struct({
   draggingImages: Schema.Boolean,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
+  composerDispatchMode: Schema.Literals(["steer", "queue"]),
+  queuedFollowUps: Schema.Array(AppQueuedFollowUp),
   cwd: Schema.String,
   recentCwds: Schema.Array(Schema.String),
   updateState: Schema.NullOr(AppUpdateState),

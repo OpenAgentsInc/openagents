@@ -121,24 +121,13 @@ export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | 
   }
 }
 
-export function formatQwen4PickerDisplayName(input: {
+export function formatQwen4PickerDisplayName(_input: {
   readonly installed: boolean;
   readonly quantization?: string | null | undefined;
   readonly mtpActive?: boolean | undefined;
   readonly visionReady?: boolean | undefined;
 }): string {
-  const quant = typeof input.quantization === "string" ? input.quantization.trim() : "";
-  if (!input.installed || quant.length === 0) {
-    return "Qwen4 35B-A3B (Local)";
-  }
-  const parts = ["Local", quant];
-  if (input.mtpActive === true) {
-    parts.push("MTP");
-  }
-  if (input.visionReady === true) {
-    parts.push("Vision");
-  }
-  return `Qwen4 35B-A3B (${parts.join(" · ")})`;
+  return "Qwen4 35B-A3B";
 }
 
 export const DEFAULT_QWEN4_LOCAL_PORT = 8093;
@@ -629,17 +618,7 @@ export class Qwen4LocalSupervisor {
   }
 
   getModelDisplayName(): string {
-    const resolved = this.resolvePaths();
-    if (resolved.variantId) {
-      const variant = getVariantById(resolved.variantId, QWEN4_MODEL_CATALOG);
-      if (variant) {
-        return `Qwen4 35B-A3B (Local · ${variant.quantization})`;
-      }
-    }
-    if (resolved.modelPath) {
-      return `Qwen4 35B-A3B (Local · ${path.basename(resolved.modelPath, ".gguf")})`;
-    }
-    return "Qwen4 35B-A3B (Local)";
+    return "Qwen4 35B-A3B";
   }
 
   isMtpActive(): boolean {

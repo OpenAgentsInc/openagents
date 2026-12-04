@@ -637,7 +637,7 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
         expect(await isPortServing(qwenUrl1)).toBe(true)
         expect(qwenSup.isMtpActive()).toBe(true)
         expect(qwenSup.isVisionReady()).toBe(true)
-        expect(qwenSup.getModelDisplayName()).toBe("Qwen4 35B-A3B (Local · Q4_K_M)")
+        expect(qwenSup.getModelDisplayName()).toBe("Qwen4 35B-A3B")
 
         const argLines = fs.readFileSync(qwenArgsLog, "utf8").trim().split("\n")
         expect(argLines).toHaveLength(1)

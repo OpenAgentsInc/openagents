@@ -194,6 +194,14 @@ export interface PsionicProviderPluginOptions {
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onQwen4StreamProgress?: ((progress: PsionicStreamProgress) => void) | undefined
   readonly onTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
+  /** Tracks current stream output phase for mid-turn user steer preemption. */
+  readonly onStreamPhaseChange?:
+    | ((sessionId: string | undefined, phase: "no_output" | "thinking" | "tool_call" | "streaming") => void)
+    | undefined
+  /** Registers/clears per-session active HTTP stream canceller for instant mid-turn user steer preemption. */
+  readonly registerActiveStreamCanceller?:
+    | ((sessionId: string, cancel: (() => void) | null) => void)
+    | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
 }
@@ -882,6 +890,7 @@ export const createPsionicProviderPlugin = (
         const providerID = Provider.ID.make(PSIONIC_PROVIDER_ID)
         const telemetryTracker = createOpenAiCompatibleTelemetryTracker<PsionicRequestMeta>()
         const qwen4ResponseMetaByRequest = new WeakMap<Request, PsionicRequestMeta>()
+        const abortControllerByRequest = new WeakMap<Request, AbortController>()
         const lastRequestWasQwen4BySession = new Map<string, boolean>()
         const lastRequestWasErgoBySession = new Map<string, boolean>()
         const lastRequestWasErgoLocalBySession = new Map<string, boolean>()
@@ -951,7 +960,7 @@ export const createPsionicProviderPlugin = (
           const qwen4Model = buildOpenAiCompatibleModelInfo({
             providerID,
             modelId: PSIONIC_QWEN4_MODEL_ID,
-            name: options.getQwen4ModelDisplayName?.() ?? "Qwen4 35B-A3B (Local · $0)",
+            name: options.getQwen4ModelDisplayName?.() ?? "Qwen4 35B-A3B",
             contextLimit: qwen4Caps.contextLimit,
             outputLimit: qwen4Caps.outputLimit,
             supportsTools: qwen4Caps.toolcall,
@@ -1165,6 +1174,25 @@ export const createPsionicProviderPlugin = (
                 clientHeader: "opencode-v2-effect"
               })
 
+              const reqAbort = new AbortController()
+              const mergedSignal = event.request.signal
+                ? AbortSignal.any([event.request.signal, reqAbort.signal])
+                : reqAbort.signal
+              if (!isAuxiliaryKind && event.sessionID) {
+                const sid = event.sessionID
+                options.onStreamPhaseChange?.(sid, "no_output")
+                options.registerActiveStreamCanceller?.(sid, () => {
+                  reqAbort.abort(new Error("steer_preempted_idle_sample"))
+                })
+                mergedSignal.addEventListener(
+                  "abort",
+                  () => {
+                    options.registerActiveStreamCanceller?.(sid, null)
+                  },
+                  { once: true }
+                )
+              }
+
               const meta: PsionicRequestMeta = {
                 isQwen4,
                 isErgo,
@@ -1184,11 +1212,13 @@ export const createPsionicProviderPlugin = (
                 method: event.request.method,
                 headers,
                 bodyText,
+                signal: mergedSignal,
                 meta
               })
               if (isQwen4) {
                 qwen4ResponseMetaByRequest.set(trackedReq, meta)
               }
+              abortControllerByRequest.set(trackedReq, reqAbort)
               event.request = trackedReq
             }),
           { providerID: PSIONIC_PROVIDER_ID }
@@ -1199,9 +1229,101 @@ export const createPsionicProviderPlugin = (
           (event) =>
             Effect.sync(() => {
               const qwen4Meta = qwen4ResponseMetaByRequest.get(event.request)
+              const reqAbort = abortControllerByRequest.get(event.request)
               const suppressAuxiliaryTelemetry = event.kind === "title"
+              const sid = event.sessionID ?? qwen4Meta?.sessionId
+              let rawResponse = event.response
+              if (
+                !suppressAuxiliaryTelemetry &&
+                sid &&
+                rawResponse.body &&
+                options.registerActiveStreamCanceller
+              ) {
+                const upstreamReader = rawResponse.body.getReader()
+                let cancelledUpstream = false
+                let sourceClosed = false
+                let resolveEarlyClose: (() => void) | null = null
+                const earlyClosePromise = new Promise<{
+                  readonly done: true
+                  readonly value: undefined
+                }>((resolve) => {
+                  resolveEarlyClose = () => resolve({ done: true, value: undefined })
+                })
+                const clearCanceller = () => {
+                  options.registerActiveStreamCanceller?.(sid, null)
+                }
+                const cancelUpstream = () => {
+                  resolveEarlyClose?.()
+                  if (cancelledUpstream) return
+                  cancelledUpstream = true
+                  void upstreamReader.cancel().catch(() => undefined)
+                }
+                options.registerActiveStreamCanceller(sid, () => {
+                  cancelUpstream()
+                  reqAbort?.abort(new Error("steer_preempted_idle_sample"))
+                })
+                if (reqAbort?.signal) {
+                  reqAbort.signal.addEventListener("abort", () => cancelUpstream(), { once: true })
+                }
+                const guardedStream = new ReadableStream<Uint8Array>({
+                  async pull(controller) {
+                    if (sourceClosed) {
+                      clearCanceller()
+                      cancelUpstream()
+                      return
+                    }
+                    if (reqAbort?.signal.aborted) {
+                      clearCanceller()
+                      cancelUpstream()
+                      sourceClosed = true
+                      controller.error(new Error("steer_preempted_idle_sample"))
+                      return
+                    }
+                    try {
+                      const { value, done } = await Promise.race([
+                        upstreamReader.read(),
+                        earlyClosePromise
+                      ])
+                      if (reqAbort?.signal.aborted) {
+                        clearCanceller()
+                        cancelUpstream()
+                        sourceClosed = true
+                        controller.error(new Error("steer_preempted_idle_sample"))
+                        return
+                      }
+                      if (done) {
+                        clearCanceller()
+                        sourceClosed = true
+                        controller.close()
+                        return
+                      }
+                      options.onStreamPhaseChange?.(sid, "streaming")
+                      if (value) {
+                        controller.enqueue(value)
+                      }
+                    } catch (err) {
+                      clearCanceller()
+                      sourceClosed = true
+                      controller.error(err)
+                    }
+                  },
+                  cancel() {
+                    clearCanceller()
+                    sourceClosed = true
+                    cancelUpstream()
+                  }
+                })
+                rawResponse = new Response(guardedStream, {
+                  status: rawResponse.status,
+                  statusText: rawResponse.statusText,
+                  headers: rawResponse.headers
+                })
+              } else if (sid && !suppressAuxiliaryTelemetry) {
+                options.registerActiveStreamCanceller?.(sid, null)
+              }
+
               const normalizedResponse = qwen4Meta
-                ? wrapPsionicQwen4ResponseForToolCalls(event.response, {
+                ? wrapPsionicQwen4ResponseForToolCalls(rawResponse, {
                     toolParamTypes: qwen4Meta.toolParamTypes,
                     onStatus:
                       suppressAuxiliaryTelemetry || !options.onTurnStatus
@@ -1213,7 +1335,7 @@ export const createPsionicProviderPlugin = (
                             })
                           }
                   })
-                : event.response
+                : rawResponse
               event.response = telemetryTracker.wrapResponse(event.request, normalizedResponse, {
                 onTelemetry: suppressAuxiliaryTelemetry ? undefined : options.onTelemetry,
                 onStreamProgress:
@@ -1238,6 +1360,15 @@ export const createPsionicProviderPlugin = (
           (event) =>
             Effect.gen(function* () {
               const status = event.error.status
+              const errMsg = String(event.error.message ?? "")
+              // Never retry intentional steer preemption or user aborts (and never restart sidecar on abort).
+              if (
+                errMsg.includes("steer_preempted_idle_sample") ||
+                errMsg.includes("AbortError")
+              ) {
+                event.decision = { retry: false }
+                return
+              }
               // Never retry HTTP 400 client/schema errors.
               if (status === 400) {
                 event.decision = { retry: false }

@@ -537,10 +537,10 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s")).toExist()
             yield* play.expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b")).toExist()
 
-            // Uninstalled: must show exact `Qwen4 35B-A3B (Local)` + `$0.00` without MTP or Vision badges!
+            // Uninstalled: must show concise `Qwen4 35B-A3B` + `$0.00` without bloated suffixes!
             yield* play
               .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B \(Local\)\$0\.00/)
+              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
             yield* play
               .expect(Locator.text("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"))
               .toBeAbsent()
@@ -625,7 +625,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               )
             )
 
-            // 5. Back in chat, ModelPicker now honestly shows `Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)` and details strip includes `Vision` + PLE memory split!
+            // 5. Back in chat, ModelPicker keeps concise `Qwen4 35B-A3B` while details strip includes `Multimodal Vision` + PLE memory split!
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-model-trigger"))
@@ -633,8 +633,8 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
 
             yield* play
               .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B \(Local · Q4_K_M · MTP · Vision\)(?:Local)?\$0\.00/)
-            yield* play.expect(Locator.testId("model-picker-details")).toHaveText(/Vision/)
+              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
+            yield* play.expect(Locator.testId("model-picker-details")).toHaveText(/Multimodal Vision/)
             yield* play
               .expect(Locator.testId("model-picker-details"))
               .toHaveText(/~23 GB GPU \+ 13 GB disk-mapped n-gram table/)
@@ -669,7 +669,10 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* TestHost.settle
             yield* play
               .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B \(Local · Q4_K_M · MTP\)(?:Local)?\$0\.00/)
+              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
+            yield* play
+              .expect(Locator.testId("model-picker-details"))
+              .toHaveText(/Text \+ Tools/)
             yield* play
               .expect(Locator.text("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"))
               .toBeAbsent()

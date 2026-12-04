@@ -978,7 +978,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
             mtpActive,
             visionReady
           })
-        : m.name || "Qwen4 35B-A3B (Local)"
+        : m.name || "Qwen4 35B-A3B"
 
       const pleSubtitle = activeQ4Variant
         ? formatPleMemorySplitSubtitle(activeQ4Variant)

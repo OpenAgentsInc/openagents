@@ -1147,4 +1147,111 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       await mock.close()
     }
   }, 30_000)
+
+  it("preempts an active streaming Qwen4 response via engine.steer() without restarting the sidecar and immediately pivots to the steer prompt", async () => {
+    const workspace = makeTempDir("oa-qwen4-steer-ws-")
+    const cfgDir = makeTempDir("oa-qwen4-steer-cfg-")
+    let reqNum = 0
+    let firstReqAborted = false
+    let restartCalls = 0
+    let secondReqSawSteerText = false
+    let releaseFirstChunk!: () => void
+    const firstChunkSent = new Promise<void>((resolve) => {
+      releaseFirstChunk = resolve
+    })
+
+    const mock = await startMockQwen4Server(async (req, res) => {
+      reqNum += 1
+      const currentReq = reqNum
+      const body = await readJsonBody(req)
+      const serialized = JSON.stringify(body)
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      if (currentReq === 1) {
+        writeQwen4SseFrame(res, "q4-steer-1", {
+          role: "assistant",
+          content: "Starting a long initial response..."
+        })
+        releaseFirstChunk()
+        res.on("close", () => {
+          firstReqAborted = true
+        })
+        // Keep streaming slowly until client aborts on steer
+        const iv = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            clearInterval(iv)
+            return
+          }
+          writeQwen4SseFrame(res, "q4-steer-1", { content: " rambling" })
+        }, 40)
+        res.on("close", () => clearInterval(iv))
+        return
+      }
+      secondReqSawSteerText = serialized.includes("Fix this first")
+      writeQwen4SseFrame(res, "q4-steer-2", {
+        role: "assistant",
+        content: "Pivoted immediately to Fix this first."
+      })
+      writeQwen4SseFrame(res, "q4-steer-2", {}, "stop", {
+        usage: { prompt_tokens: 120, completion_tokens: 8 }
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => "http://127.0.0.1:18794/v1",
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mock.baseUrl,
+        restartQwen4Server: async () => {
+          restartCalls += 1
+          return mock.baseUrl
+        }
+      },
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      const firstTurnPromise = engine.sendPrompt("Write a long essay", {
+        conversationId: "conv-qwen4-steer-live",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await firstChunkSent
+      // Wait briefly for the first delta to reach the stream reader so phase === "streaming"
+      await new Promise((r) => setTimeout(r, 80))
+
+      await engine.steer("Fix this first", {
+        conversationId: "conv-qwen4-steer-live",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await firstTurnPromise
+      await engine.waitForIdle()
+
+      expect(firstReqAborted).toBe(true)
+      expect(restartCalls).toBe(0)
+      expect(reqNum).toBeGreaterThanOrEqual(2)
+      expect(secondReqSawSteerText).toBe(true)
+
+      const endedEvents = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(endedEvents.some((e) => e.ending === "finished")).toBe(true)
+      expect(endedEvents.some((e) => e.ending === "error")).toBe(false)
+
+      const reply = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(reply).toContain("Pivoted immediately to Fix this first.")
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
 })

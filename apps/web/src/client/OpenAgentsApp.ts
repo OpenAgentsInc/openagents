@@ -298,6 +298,8 @@ export const OpenAgentsApp = Html.component({
       draggingImages: false,
       submitting: false,
       streaming: false,
+      composerDispatchMode: "steer" as const,
+      queuedFollowUps: [],
       cwd: initialCwd.cwd,
       recentCwds: [...initialCwd.recentCwds],
       updateState: null,

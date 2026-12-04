@@ -245,7 +245,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
 
       const models0 = buildDesktopModelsList(snap0)
       const qwenModel0 = models0.find((m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID)!
-      expect(qwenModel0.name).toBe("Qwen4 35B-A3B (Local)")
+      expect(qwenModel0.name).toBe("Qwen4 35B-A3B")
       expect(qwenModel0.ready).toBe(false)
 
       // 2. Selecting a Qwen4 variant updates localModelQwen4VariantId WITHOUT clobbering Inkling's activeVariantId
@@ -274,7 +274,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
       expect(snapBaseOnly.qwen4!.server.visionReady).toBe(false)
       const modelsBaseOnly = buildDesktopModelsList(snapBaseOnly)
       expect(modelsBaseOnly.find((m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID)?.name).toBe(
-        "Qwen4 35B-A3B (Local · Q4_K_M)"
+        "Qwen4 35B-A3B"
       )
 
       // 3. Download MTP companion via IPC over loopback HTTP
@@ -298,7 +298,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
         buildDesktopModelsList(snapWithMtp).find(
           (m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID
         )?.name
-      ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · MTP)")
+      ).toBe("Qwen4 35B-A3B")
 
       // 4. Download Vision companion via IPC over loopback HTTP
       await controller.handleInvoke("localModelDownloadCompanion", {
@@ -318,7 +318,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
         buildDesktopModelsList(snapWithBoth).find(
           (m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID
         )?.name
-      ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)")
+      ).toBe("Qwen4 35B-A3B")
 
       // 5. Verify companion SHA-256 and toggle Vision off -> Vision badge drops immediately!
       const verifyVisionRes = await controller.handleInvoke("localModelVerifyCompanion", {
@@ -343,7 +343,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
           mtpActive: snapVisionOff.qwen4!.mtp.active,
           visionReady: snapVisionOff.qwen4!.mmproj.active
         })
-      ).toBe("Qwen4 35B-A3B (Local · Q4_K_M · MTP)")
+      ).toBe("Qwen4 35B-A3B")
 
       // 6. Delete MTP companion -> MTP badge drops immediately!
       const delMtpRes = await controller.handleInvoke("localModelDeleteCompanion", {

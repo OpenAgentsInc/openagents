@@ -407,7 +407,17 @@ export const makeOpenAgentsOpenCodeLayer = (
   const webSearchPlugin = createWebSearchPlugin()
 
   const psionicPlugins = options.psionic
-    ? [createPsionicProviderPlugin(options.psionic)]
+    ? [
+        createPsionicProviderPlugin({
+          ...options.psionic,
+          ...(options.onStreamPhaseChange !== undefined
+            ? { onStreamPhaseChange: options.onStreamPhaseChange }
+            : {}),
+          ...(options.registerActiveStreamCanceller !== undefined
+            ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
+            : {})
+        })
+      ]
     : []
   const subqPlugins = options.subq
     ? [createSubqProviderPlugin(options.subq)]

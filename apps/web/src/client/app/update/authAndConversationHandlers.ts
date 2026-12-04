@@ -108,13 +108,13 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     readonly rawAttachments: ReadonlyArray<ImageAttachment>
     readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
     readonly chips?: ReadonlyArray<ContextChipRecord> | undefined
+    readonly action?: "steer" | "queue" | undefined
   }
 ) => {
   // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
   if (
     !isAppInteractiveAuth($.model.authState) ||
     $.model.submitting ||
-    $.model.streaming ||
     $.model.processingImages ||
     $.model.loadingConversationId.length > 0
   ) {
@@ -128,6 +128,146 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const stagedAttachments = sanitizeImageAttachments(input.rawAttachments)
   if (trimmed.length === 0 && stagedAttachments.length === 0) {
     return $.model
+  }
+  const isMidStream = $.model.streaming
+  if (isMidStream) {
+    const effectiveAction = input.action ?? $.model.composerDispatchMode
+    const activeConvId = $.model.conversationId
+    if (effectiveAction === "queue") {
+      const queuedItem = {
+        id: `q-${generateAppUuid()}`,
+        conversationId: activeConvId,
+        text: trimmed,
+        ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+        ...(input.fileAttachments && input.fileAttachments.length > 0
+          ? { fileAttachments: [...input.fileAttachments] }
+          : {}),
+        ...(input.chips && input.chips.length > 0 ? { chips: [...input.chips] } : {}),
+        createdAtMs: Date.now()
+      }
+      return $.evolve({
+        draft: "",
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        draggingImages: false,
+        queuedFollowUps: [...$.model.queuedFollowUps, queuedItem]
+      })
+    }
+
+    // Mid-stream STEER: immediately surface the user's message in the chat thread,
+    // settle the active streaming slot, and dispatch an immediate steer to the engine.
+    if (
+      $.model.authState === "local_only" &&
+      !isCloudAuthBypassModel($.model.selectedModel)
+    ) {
+      return $.model
+    }
+    const baseSteerPrompt =
+      trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
+    const now = Date.now()
+    const priorMessages = [...$.model.messages]
+    const lastIdx = priorMessages.length - 1
+    const lastMsg = lastIdx >= 0 ? priorMessages[lastIdx] : undefined
+    if (lastMsg && lastMsg.role === "assistant") {
+      const hasContent =
+        lastMsg.text.trim().length > 0 ||
+        lastMsg.rawText.trim().length > 0 ||
+        lastMsg.activity.length > 0 ||
+        lastMsg.errorText.trim().length > 0
+      if (!hasContent) {
+        priorMessages.pop()
+      } else {
+        priorMessages[lastIdx] = {
+          ...lastMsg,
+          streaming: false,
+          fadeActive: false,
+          activity: lastMsg.activity.map((item) =>
+            item.running === true && item.kind !== "subagent"
+              ? { ...item, running: false }
+              : item
+          )
+        }
+      }
+    }
+    const userSeq = $.model.nextSeq + 1
+    const assistantSeq = userSeq + 1
+    const steerTurnId = generateAppUuid()
+    const nextMessages: ReadonlyArray<AppMessage> = [
+      ...priorMessages,
+      {
+        id: `msg-${userSeq}`,
+        role: "user",
+        text: trimmed,
+        rawText: trimmed,
+        ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+        activity: [],
+        errorText: "",
+        startedAtMs: 0,
+        durationMs: null,
+        streaming: false,
+        fadeActive: false
+      },
+      {
+        id: `msg-${assistantSeq}`,
+        role: "assistant",
+        text: "",
+        rawText: "",
+        activity: [],
+        errorText: "",
+        startedAtMs: now,
+        durationMs: null,
+        model: $.model.selectedModel,
+        statusPhase: "Steering…",
+        statusDetail:
+          $.model.availableModels.find((m) => m.id === $.model.selectedModel)?.name ??
+          $.model.selectedModel,
+        streaming: true,
+        fadeActive: true
+      }
+    ]
+    clearAppStreamDeltaBuffer(activeConvId)
+    scrollThreadToBottom(true)
+    queueMicrotask(() => {
+      scrollThreadToBottom(true)
+      focusAppInput(true)
+    })
+    const steerCmd = SubmitAppPrompt.make({
+      ...(activeConvId.length > 0 ? { conversationId: activeConvId } : {}),
+      text: baseSteerPrompt,
+      ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+      ...(input.fileAttachments && input.fileAttachments.length > 0
+        ? { fileAttachments: [...input.fileAttachments] }
+        : {}),
+      delivery: "steer"
+    })
+    const nextTr = $.evolve({
+      activeTurnId: steerTurnId,
+      draft: "",
+      attachments: [],
+      processingImages: false,
+      attachmentError: null,
+      attachmentGen: $.model.attachmentGen + 1,
+      draggingImages: false,
+      submitting: true,
+      streaming: true,
+      nextSeq: assistantSeq,
+      messages: nextMessages
+    })
+    if ($.model.authState === "signed_in" && activeConvId.length > 0) {
+      return nextTr.run(
+        steerCmd,
+        SaveAppUserMessage.make({
+          conversationId: activeConvId,
+          turnId: steerTurnId,
+          text: trimmed,
+          cwd: $.model.cwd,
+          model: $.model.selectedModel,
+          isFirstMessage: false
+        })
+      )
+    }
+    return nextTr.run(steerCmd)
   }
   if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
     if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
@@ -270,21 +410,28 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
           $.model.selectedModel
         const q4Srv = $.model.localModel?.qwen4?.server
         if ($.model.selectedModel === "psionic/qwen4-35b-a3b") {
+          const hwBackend = $.model.localModel?.hardware?.backend
+          const backendTag =
+            hwBackend === "cuda"
+              ? "CUDA"
+              : hwBackend === "metal"
+                ? "Metal 4"
+                : "Local Psionic"
           if (q4Srv?.state === "starting") {
             return {
               statusPhase: q4Srv.startupPhase || "Loading Qwen4 35B-A3B…",
-              statusDetail: q4Srv.startupDetail || "Initializing Apple Silicon Metal 4"
+              statusDetail: q4Srv.startupDetail || `Initializing ${backendTag}`
             }
           }
           if (q4Srv?.state === "ready") {
             return {
               statusPhase: "Sending prompt…",
-              statusDetail: "Qwen4 35B-A3B · Metal 4"
+              statusDetail: `Qwen4 35B-A3B · ${backendTag}`
             }
           }
           return {
             statusPhase: "Preparing Qwen4 35B-A3B…",
-            statusDetail: "Starting local Metal 4 runtime"
+            statusDetail: `Starting local ${backendTag} runtime`
           }
         }
         return {
@@ -1178,7 +1325,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         rawAttachments: $.model.attachments
       }),
 
-    SubmittedRichComposer: ($, { prompt, attachments, fileAttachments, chips }) => {
+    SubmittedRichComposer: ($, { action, attachments, chips, fileAttachments, prompt }) => {
       if (
         attachments.length > 0 &&
         isAppModelTextOnly($.model.selectedModel, $.model.localModel)
@@ -1191,8 +1338,51 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         rawPrompt: prompt,
         rawAttachments: attachments,
         fileAttachments,
-        chips
+        chips,
+        action
       })
+    },
+
+    ChangedComposerDispatchMode: ($, { mode }) =>
+      $.evolve({ composerDispatchMode: mode }),
+
+    RequestedRemoveQueued: ($, { id }) =>
+      $.evolve({
+        queuedFollowUps: $.model.queuedFollowUps.filter((q) => q.id !== id)
+      }),
+
+    SavedQueuedEdit: ($, { id, text }) => {
+      const clean = text.trim()
+      if (clean.length === 0) {
+        return $.evolve({
+          queuedFollowUps: $.model.queuedFollowUps.filter((q) => q.id !== id)
+        })
+      }
+      return $.evolve({
+        queuedFollowUps: $.model.queuedFollowUps.map((q) =>
+          q.id === id ? { ...q, text: clean } : q
+        )
+      })
+    },
+
+    RequestedSendQueuedNow: ($, { id }) => {
+      const target = $.model.queuedFollowUps.find((q) => q.id === id)
+      if (!target) return $.model
+      const remaining = $.model.queuedFollowUps.filter((q) => q.id !== id)
+      const next$ = Object.assign({}, $, {
+        model: { ...$.model, queuedFollowUps: remaining }
+      })
+      const result = submitAppPromptTransition(next$, {
+        rawPrompt: target.text,
+        rawAttachments: target.attachments ?? [],
+        fileAttachments: target.fileAttachments,
+        chips: target.chips,
+        action: "steer"
+      })
+      if (result === next$.model) {
+        return $.evolve({ queuedFollowUps: remaining })
+      }
+      return result
     },
 
     SubmitAck: ($, msg) => {

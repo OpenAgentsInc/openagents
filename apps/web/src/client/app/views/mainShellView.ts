@@ -166,11 +166,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const isBusy = model.submitting || model.streaming
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
     const canSubmit =
-      !isBusy &&
+      !model.submitting &&
       !isLoadingConv &&
       !model.processingImages &&
       !localCloudBlocked &&
-      (model.draft.trim().length > 0 || (!activeModelTextOnly && model.attachments.length > 0))
+      (model.draft.trim().length > 0 || (!isBusy && !activeModelTextOnly && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
     const attachDisabled =
       activeModelTextOnly || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
@@ -1315,11 +1315,25 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             editorEngine: "prosemirror",
                             models: oaModels,
                             model: model.selectedModel,
-                            placeholder: placeholderText,
+                            ...(model.streaming ? {} : { placeholder: placeholderText }),
                             controlSize: "sm",
                             compactNotch: false,
                             showContextStrip: false,
                             running: model.streaming,
+                            dispatchMode: model.composerDispatchMode,
+                            queuedTurns: model.queuedFollowUps
+                              .filter((q) => q.conversationId === model.conversationId)
+                              .map((q) => ({
+                                id: q.id,
+                                text: q.text,
+                                ...(q.attachments ? { attachments: [...q.attachments] } : {}),
+                                ...(q.fileAttachments
+                                  ? { fileAttachments: [...q.fileAttachments] }
+                                  : {}),
+                                ...(q.chips ? { contextChips: [...q.chips] } : {}),
+                                createdAtMs: q.createdAtMs,
+                                updatedAtMs: q.createdAtMs
+                              })),
                             submitting:
                               model.submitting ||
                               model.processingImages ||
@@ -1342,7 +1356,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             voiceError: model.voice.error
                           },
                           onEmit: {
-                            Submitted: ({ prompt, attachments, fileAttachments, chips, model: selected }) =>
+                            Submitted: ({
+                              action,
+                              attachments,
+                              chips,
+                              fileAttachments,
+                              model: selected,
+                              prompt
+                            }) =>
                               AppMsg.SubmittedRichComposer({
                                 prompt,
                                 attachments: [...attachments],
@@ -1350,6 +1371,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   ? { fileAttachments: [...fileAttachments] }
                                   : {}),
                                 ...(chips !== undefined ? { chips: [...chips] } : {}),
+                                ...(action !== undefined ? { action } : {}),
                                 model: selected
                               }),
                             SubmittedMultiModel: ({ prompt, attachments, fileAttachments, chips }) =>
@@ -1368,10 +1390,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               AppMsg.SettingsSelectedModel({ model: nextModel }),
                             ChangedEffort: () => undefined,
                             ChangedRuntimeMode: () => undefined,
-                            ChangedDispatchMode: () => undefined,
-                            RequestedSendQueuedNow: () => undefined,
-                            RequestedRemoveQueued: () => undefined,
-                            SavedQueuedEdit: () => undefined,
+                            ChangedDispatchMode: ({ mode }) =>
+                              AppMsg.ChangedComposerDispatchMode({ mode }),
+                            RequestedSendQueuedNow: ({ id }) =>
+                              AppMsg.RequestedSendQueuedNow({ id }),
+                            RequestedRemoveQueued: ({ id }) =>
+                              AppMsg.RequestedRemoveQueued({ id }),
+                            SavedQueuedEdit: ({ id, prompt }) =>
+                              AppMsg.SavedQueuedEdit({ id, text: prompt }),
                             ExecutedSlashCommand: ({ command, args }) => {
                               if (command === "model") return AppMsg.OpenedModelPicker()
                               if (command === "clear") return AppMsg.StartedNewConversation()
@@ -1400,9 +1426,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
 
                     return h.form
                       .class("oa-app-form")
-                      .on("submit", () => (isBusy ? AppMsg.Interrupt() : AppMsg.Submit()), {
-                        preventDefault: true
-                      })
+                      .on(
+                        "submit",
+                        () =>
+                          isBusy && model.draft.trim().length === 0
+                            ? AppMsg.Interrupt()
+                            : AppMsg.Submit(),
+                        {
+                          preventDefault: true
+                        }
+                      )
                       .children(
                         ComposerBar(h, {
                           draft: model.draft,
