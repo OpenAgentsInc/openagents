@@ -326,6 +326,7 @@ export type ExternalSubagentEvent = Extract<
   | { readonly kind: "subagent_activity" }
   | { readonly kind: "permission_asked" }
   | { readonly kind: "permission_replied" }
+  | { readonly kind: "question_asked" }
 >
 
 /**

@@ -3,14 +3,18 @@ import {
   ComposerExternalDelegate,
   EXTERNAL_DELEGATE_SLASH_COMMANDS,
   parseComposerDelegateCommand,
+  type ComposerDelegateEffort,
   type ComposerDelegatePermissionMode,
+  type ExternalDelegateId,
   type ParsedComposerDelegateCommand
 } from "./composer-delegates.ts"
 export {
   ComposerExternalDelegate,
   EXTERNAL_DELEGATE_SLASH_COMMANDS,
   parseComposerDelegateCommand,
+  type ComposerDelegateEffort,
   type ComposerDelegatePermissionMode,
+  type ExternalDelegateId,
   type ParsedComposerDelegateCommand
 }
 import {
@@ -100,6 +104,8 @@ export const ComposerSlashCommandName = Schema.Literals([
   "clear",
   "model",
   "claude",
+  "agy",
+  "antigravity",
   "delegate"
 ])
 export type ComposerSlashCommandName = typeof ComposerSlashCommandName.Type
@@ -658,6 +664,8 @@ export const buildMentionPopoverItems = (input: {
             c.command !== "btw" &&
             c.command !== "clear" &&
             c.command !== "claude" &&
+            c.command !== "agy" &&
+            c.command !== "antigravity" &&
             c.command !== "delegate"
         )
     const scored: Array<{ readonly item: ComposerPopoverItem; readonly score: number }> = []

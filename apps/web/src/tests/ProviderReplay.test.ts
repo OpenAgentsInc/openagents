@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { TestConfect as TestConfect_ } from "@confect/test"
@@ -8,6 +9,7 @@ import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
 import { foldConvexSnapshotToSessionSnapshot } from "../client/queries/SessionStream.ts"
+import { createAcpSandboxDriver } from "../sandbox/acp-sandbox-driver.ts"
 import { WorkerBackend, type AttachedWorkerSession } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -740,4 +742,138 @@ describe("Multi-Provider Recorded NDJSON Replay Corpus (#39)", () => {
       )
     }
   )
+
+  it("drives Cloud Sandbox createAcpSandboxDriver('antigravity-acp') through lazy -32000 auth, httpMcp override, fs diff synthesis, invoke_subagent normalization, elicitation & soft quota (#14344)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cloud-agy-driver-"))
+    fs.writeFileSync(path.join(tmp, "app.ts"), "export const v = 1\n", "utf8")
+    const mockBin = path.join(tmp, "mock-cloud-agy")
+    const rpcLogPath = path.join(tmp, "rpc.jsonl")
+    const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+process.stdout.write("[agy] cloud sandbox boot\\n");
+let authed = false;
+let srvId = 900;
+const pending = new Map();
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+const call = (method, params) => new Promise((r) => { const id = srvId++; pending.set(id, r); send({ jsonrpc: "2.0", id, method, params }); });
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id !== undefined && !msg.method) { const r = pending.get(msg.id); if (r) { pending.delete(msg.id); r(msg); } return; }
+  fs.appendFileSync(${JSON.stringify(rpcLogPath)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true, embeddedContext: true }, mcpCapabilities: { stdio: true } }, authMethods: [{ id: "gemini-api-key", name: "Key", type: "env_var", vars: [{ name: "GEMINI_API_KEY" }] }] } });
+    return;
+  }
+  if (msg.method === "authenticate" || msg.method === "auth/login") {
+    authed = true;
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/new") {
+    if (!authed) { send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } }); return; }
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "cloud_agy_1", configOptions: [{ id: "model", name: "Model", type: "select", category: "model", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon", name: "Neon" }, { value: "gemini-4-carbon", name: "Carbon" }] }], modes: { currentModeId: "default", availableModes: [{ id: "default" }, { id: "plan" }, { id: "auto" }] } } });
+    return;
+  }
+  if (msg.method === "session/set_config_option" || msg.method === "session/set_mode") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const sid = msg.params.sessionId;
+    const text = (msg.params.prompt.find((b) => b.type === "text") || {}).text || "";
+    if (text.includes("TRIGGER_SOFT_QUOTA")) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠️ Individual quota reached on gemini-4-carbon. Quota resets in 45m." } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    const r = await call("fs/read_text_file", { path: "app.ts" });
+    await call("fs/write_text_file", { path: "app.ts", content: r.result.content.replace("1", "2") });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit app.ts", kind: "edit", input: { Path: "app.ts" } } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", rawOutput: "Created At: 2026-12-04T00:00:00Z\\nCompleted At: 2026-12-04T00:00:01Z\\nPatched" } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "t2", name: "invoke_subagent", input: { Prompt: "Check types", Role: "Verifier", TypeName: "research" } } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed", rawOutput: "OK" } } });
+    const qAns = await call("elicitation/create", { message: "Deploy target?", requestedSchema: { type: "object", properties: { env: { type: "string", enum: ["preview", "prod"] } } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done: " + qAns.result.content.env } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`
+    fs.writeFileSync(mockBin, script, { mode: 0o755 })
+
+    const events: Array<CanonicalCloudEventInput> = []
+    let driverRef: ReturnType<typeof createAcpSandboxDriver> | null = null
+    const driver = createAcpSandboxDriver("antigravity-acp", {
+      binary: mockBin,
+      args: ["acp", "--stdio", "--process-per-session", "--disable-telemetry"],
+      onEvent: (ev) => {
+        events.push(ev)
+        if (ev.kind === CC_EV_APPROVAL && ev.approvalStatus === "requested" && ev.ticket !== undefined) {
+          void driverRef?.approve({ ticket: ev.ticket, answer: true, option: "preview" })
+        }
+      }
+    })
+    driverRef = driver
+
+    try {
+      await driver.sendTurn({
+        sessionId: "s_cloud_1",
+        turnId: "t_cloud_1",
+        task: "Bump v in app.ts",
+        cwd: tmp,
+        model: "google/gemini-4-carbon",
+        permissionMode: "plan",
+        gated: true,
+        provider: "google",
+        loopbackBaseUrl: "http://127.0.0.1:8080",
+        providerProxySecret: "proxy-secret-token",
+        providerTokenSecret: "broker-secret",
+        mcpGatewayUrl: "http://127.0.0.1:8080/mcp/gateway",
+        mcpGatewaySecret: "gw-secret",
+        attachments: [{ mimeType: "image/png", base64Data: "iVBORw0KGgo=" }]
+      })
+
+      const toolResult = events.find((e) => e.kind === CC_EV_TOOL_RESULT && e.toolId === "t1")
+      expect(toolResult?.text).toBe("Patched")
+      expect(toolResult?.diff).toContain("-export const v = 1")
+      expect(toolResult?.diff).toContain("+export const v = 2")
+      expect(events.some((e) => e.kind === "tool_call" && e.toolName === "Task")).toBe(true)
+      expect(events.some((e) => e.kind === CC_EV_TEXT_DELTA && e.text?.includes("Done: preview"))).toBe(true)
+
+      // Turn 2: single-line `end_turn` soft quota notice converts into `usage_limit` failed event
+      events.length = 0
+      await driver.sendTurn({
+        sessionId: "s_cloud_1",
+        turnId: "t_cloud_2",
+        task: "TRIGGER_SOFT_QUOTA",
+        cwd: tmp,
+        model: "google/gemini-4-carbon",
+        permissionMode: "auto",
+        gated: false,
+        provider: "google",
+        loopbackBaseUrl: "http://127.0.0.1:8080",
+        providerProxySecret: "proxy-secret-token",
+        providerTokenSecret: "broker-secret",
+        mcpGatewayUrl: "http://127.0.0.1:8080/mcp/gateway",
+        mcpGatewaySecret: "gw-secret"
+      })
+      const failedEv = events.find((e) => e.kind === CC_EV_FAILED)
+      expect(failedEv?.stopReason).toBe("usage_limit")
+      expect(parseUsageLimitFromCloudEvent(failedEv!)?.retryAfterMs).toBe(45 * 60_000)
+
+      const rpcLines = fs
+        .readFileSync(rpcLogPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { method: string; params: Record<string, unknown> })
+      const newCalls = rpcLines.filter((r) => r.method === "session/new")
+      expect(newCalls).toHaveLength(2)
+      expect((newCalls[1]?.params["mcpServers"] as Array<{ name: string }>)[0]?.name).toBe("openagents-gateway")
+    } finally {
+      await driver.dispose()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

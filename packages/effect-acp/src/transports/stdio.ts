@@ -38,6 +38,8 @@ export interface AcpStdioTransportOptions {
   readonly maxLineBytes?: number | undefined
   readonly maxStderrBytes?: number | undefined
   readonly gracefulShutdownMs?: number | undefined
+  readonly ignoreNonJsonLines?: boolean | undefined
+  readonly onNonJsonStdout?: ((line: string) => void) | undefined
   readonly onStderr?: ((chunk: string) => void) | undefined
 }
 
@@ -206,9 +208,27 @@ export const makeAcpStdioTransport = (
       }
 
       const line = rawBytes.toString("utf8").replace(/\r$/, "")
-      if (line.trim().length === 0) return
+      const trimmed = line.trim()
+      if (trimmed.length === 0) return
+
+      if (
+        options.ignoreNonJsonLines === true &&
+        trimmed[0] !== "{" &&
+        trimmed[0] !== "["
+      ) {
+        options.onNonJsonStdout?.(line)
+        return
+      }
 
       const parsed = parseJsonRpcText(line)
+      if (
+        options.ignoreNonJsonLines === true &&
+        trimmed[0] === "[" &&
+        parsed.kind === "parse_error"
+      ) {
+        options.onNonJsonStdout?.(line)
+        return
+      }
       if (parsed.kind === "message") {
         Queue.offerUnsafe(incomingQueue, parsed.message)
         return

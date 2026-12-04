@@ -554,6 +554,9 @@ importers:
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@openagentsinc/effect-acp':
+        specifier: workspace:*
+        version: link:../effect-acp
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared

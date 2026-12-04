@@ -32,8 +32,6 @@ import {
   parseAppBackgroundJobDetail,
   parseAppCreditsPayload,
   parseAppSubagentDetail,
-  parseClaudeDelegatePrefs,
-  parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
   parseFireworksEndpointStatus,
   parseSubqEndpointStatus
@@ -440,191 +438,13 @@ export const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworks
   })
 )
 
-export const saveClaudeDelegateConfigCmd = Command.make(
-  "openagents/SaveClaudeDelegateConfig",
-  {
-    args: {
-      enabled: Schema.optional(Schema.Boolean),
-      binaryPath: Schema.optional(Schema.String),
-      authMode: Schema.optional(Schema.Literals(["local_cli", "api_key"])),
-      model: Schema.optional(Schema.String),
-      permissionMode: Schema.optional(Schema.Literals(["default", "acceptEdits", "plan"])),
-      maxBudgetUsd: Schema.optional(Schema.Number),
-      worktreeByDefault: Schema.optional(Schema.Boolean)
-    }
-  },
-  (params) =>
-    Effect.promise<AppMsg>(async () => {
-      const bridge = getAppIdeBridge()
-      if (!bridge?.invokeIde) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: "Electron desktop bridge is not available."
-        })
-      }
-      try {
-        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeSetConfig", params)
-        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
-        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: res?.["ok"] !== false,
-          status,
-          prefs,
-          error: status?.error ?? null
-        })
-      } catch (err) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: err instanceof Error ? err.message : String(err)
-        })
-      }
-    })
-)
-
-export const saveClaudeDelegateApiKeyCmd = Command.make(
-  "openagents/SaveClaudeDelegateApiKey",
-  {
-    args: {
-      apiKey: Schema.String
-    }
-  },
-  ({ apiKey }) =>
-    Effect.promise<AppMsg>(async () => {
-      const bridge = getAppIdeBridge()
-      if (!bridge?.invokeIde) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: "Electron desktop bridge is not available."
-        })
-      }
-      try {
-        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeSetApiKey", {
-          apiKey
-        })
-        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
-        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: res?.["ok"] !== false,
-          status,
-          prefs,
-          clearApiKeyDraft: Boolean(status?.hasApiKey),
-          error: status?.error ?? null
-        })
-      } catch (err) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: err instanceof Error ? err.message : String(err)
-        })
-      }
-    })
-)
-
-export const clearClaudeDelegateApiKeyCmd = Command.make(
-  "openagents/ClearClaudeDelegateApiKey",
-  {},
-  () =>
-    Effect.promise<AppMsg>(async () => {
-      const bridge = getAppIdeBridge()
-      if (!bridge?.invokeIde) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: "Electron desktop bridge is not available."
-        })
-      }
-      try {
-        const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeClearApiKey")
-        const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
-        const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: res?.["ok"] !== false,
-          status,
-          prefs,
-          clearApiKeyDraft: true,
-          error: status?.error ?? null
-        })
-      } catch (err) {
-        return AppMsg.ClaudeDelegateActionSettled({
-          ok: false,
-          status: null,
-          error: err instanceof Error ? err.message : String(err)
-        })
-      }
-    })
-)
-
-export const testClaudeDelegateCmd = Command.make("openagents/TestClaudeDelegate", {}, () =>
-  Effect.promise<AppMsg>(async () => {
-    const bridge = getAppIdeBridge()
-    if (!bridge?.invokeIde) {
-      return AppMsg.ClaudeDelegateActionSettled({
-        ok: false,
-        status: null,
-        error: "Electron desktop bridge is not available."
-      })
-    }
-    try {
-      const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeTest")
-      const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
-      const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-      return AppMsg.ClaudeDelegateActionSettled({
-        ok: res?.["ok"] === true,
-        status,
-        prefs,
-        error: status?.error ?? null
-      })
-    } catch (err) {
-      return AppMsg.ClaudeDelegateActionSettled({
-        ok: false,
-        status: null,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    }
-  })
-)
-
-export const delegateDirectClaudeCmd = Command.make(
-  "openagents/DelegateDirectClaude",
-  {
-    args: {
-      conversationId: Schema.optional(Schema.String),
-      description: Schema.String,
-      task: Schema.String,
-      worktree: Schema.optional(Schema.Union([Schema.Boolean, Schema.String])),
-      model: Schema.optional(Schema.String),
-      permissionMode: Schema.optional(Schema.Literals(["default", "acceptEdits", "plan"]))
-    }
-  },
-  (args) =>
-    Effect.promise<AppMsg>(
-      () =>
-        new Promise((resolve) => {
-          const convId = args.conversationId?.trim() ?? ""
-          const ackConv = convId.length > 0 ? { conversationId: convId } : {}
-          ensureNativeDispatchers()
-          const id = nextAppRequestId("delegate")
-          pendingAcks.set(id, (accepted) => resolve(AppMsg.SubmitAck({ accepted, ...ackConv })))
-          const payload: Record<string, unknown> = {
-            id,
-            method: "delegateDirect",
-            ...(convId.length > 0 ? { conversationId: convId } : {}),
-            description: args.description,
-            task: args.task,
-            ...(args.worktree !== undefined ? { worktree: args.worktree } : {}),
-            ...(args.model ? { model: args.model } : {}),
-            ...(args.permissionMode ? { permissionMode: args.permissionMode } : {})
-          }
-          if (!postNativeMessage(payload)) {
-            pendingAcks.delete(id)
-            resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
-          }
-        })
-    )
-)
+export {
+  clearClaudeDelegateApiKeyCmd,
+  delegateDirectClaudeCmd,
+  saveClaudeDelegateApiKeyCmd,
+  saveClaudeDelegateConfigCmd,
+  testClaudeDelegateCmd
+} from "./delegateCommands.ts"
 
 export const fetchLocalModelStateCmd = Command.make("openagents/FetchLocalModelState", {}, () =>
   Effect.promise<AppMsg>(async () => {

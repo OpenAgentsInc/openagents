@@ -249,11 +249,13 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const submitCmd =
     delegateParsed?.kind === "direct"
       ? delegateDirectClaudeCmd.make({
+          delegateId: delegateParsed.delegateId,
           conversationId,
           description: delegateParsed.description,
           task: delegateParsed.task,
           ...(delegateParsed.worktree !== undefined ? { worktree: delegateParsed.worktree } : {}),
           ...(delegateParsed.model ? { model: delegateParsed.model } : {}),
+          ...(delegateParsed.effort ? { effort: delegateParsed.effort } : {}),
           ...(delegateParsed.permissionMode
             ? { permissionMode: delegateParsed.permissionMode }
             : {})

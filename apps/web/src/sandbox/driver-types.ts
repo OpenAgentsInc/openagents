@@ -56,6 +56,14 @@ export interface SandboxDriverStartTurnInput {
   readonly localConfigDir?: string | undefined
   readonly resumeSessionId?: string | undefined
   readonly forkSession?: boolean | undefined
+  readonly additionalDirectories?: ReadonlyArray<string> | undefined
+  readonly attachments?: ReadonlyArray<{
+    readonly path?: string | undefined
+    readonly mimeType?: string | undefined
+    readonly base64Data?: string | undefined
+    readonly textContent?: string | undefined
+    readonly name?: string | undefined
+  }> | undefined
   readonly runtimeLaunch?: AcpRuntimeLaunchSpec | undefined
   readonly uid?: number | undefined
   readonly gid?: number | undefined

@@ -35,6 +35,7 @@ export const KNOWN_PROBE_CLIS: ReadonlyArray<KnownProbeCliSpec> = [
   { id: "claude-acp", command: "claude", registryAgentId: "claude-acp" },
   { id: "codex-acp", command: "codex", registryAgentId: "codex-acp" },
   { id: "gemini", command: "gemini", registryAgentId: "gemini" },
+  { id: "antigravity", command: "agy", presetId: "antigravity" },
   { id: "opencode", command: "opencode", registryAgentId: "opencode" },
   { id: "goose", command: "goose", registryAgentId: "goose" },
   { id: "kiro", command: "kiro", registryAgentId: "kiro" },
@@ -84,7 +85,25 @@ export const findExecutableOnPath = (
   const rawPath = opts?.pathEnv !== undefined ? opts.pathEnv : (process.env["PATH"] ?? "")
   const homeDir = opts?.homeDir !== undefined ? opts.homeDir : os.homedir()
   const dirs = rawPath.split(path.delimiter).filter((d) => d.length > 0)
+  const managedAgyCandidates: Array<string> = []
+  if (homeDir && (clean === "agy" || clean === "antigravity")) {
+    const activeJsonPath = path.join(homeDir, ".openagents", "runtimes", "antigravity", "active.json")
+    try {
+      if (existsFn(activeJsonPath)) {
+        const parsed = JSON.parse(fsSync.readFileSync(activeJsonPath, "utf8")) as {
+          readonly binaryPath?: unknown
+        }
+        if (typeof parsed.binaryPath === "string" && parsed.binaryPath.trim().length > 0) {
+          managedAgyCandidates.push(parsed.binaryPath.trim())
+        }
+      }
+    } catch {
+      // ignore malformed active.json in path probe
+    }
+    managedAgyCandidates.push(path.join(homeDir, ".gemini", "bin", clean))
+  }
   const candidates = [
+    ...managedAgyCandidates,
     ...dirs.map((d) => path.join(d, clean)),
     ...(homeDir ? [path.join(homeDir, ".local", "bin", clean)] : []),
     `/opt/homebrew/bin/${clean}`,

@@ -1,5 +1,6 @@
-// Firm reason: 6 (Focused ACP & Antigravity sandbox driver extracted from provider-drivers.ts #14343).
+// Firm reason: 6 (Focused ACP & Antigravity sandbox driver with full protocol waterfall, config sync, diff cache, and dual-question support #14344).
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import * as Deferred from "effect/Deferred"
@@ -7,6 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import {
+  AcpProtocolError,
   agentSupportsMcpOverAcp,
   attachAcpClientCapabilities,
   CLIENT_METHODS,
@@ -19,15 +21,34 @@ import {
   type AcpEventNormalizer,
   type AcpInitializeResult,
   type AcpMcpServer,
+  type AcpPromptResult,
   type AcpStdioTransport,
   type AttachAcpClientCapabilitiesOptions
 } from "../acp/index.ts"
 import {
+  AntigravityConfigOptionsCache,
+  buildElicitationResponseFromAnswer,
   buildHarnessMcpGatewayConfig,
+  CC_EV_APPROVAL,
+  clampAntigravityThoughtLevel,
+  classifyProviderUsageLimit,
+  computeAcpLaunchFingerprint,
   createTurnLifecycleSettler,
+  encodeUsageLimitCloudEvent,
+  extractAntigravitySecurityWarning,
   getProviderCapabilities,
+  isAntigravityPermissionQuestion,
+  mapPermissionModeToAntigravityMode,
+  normalizeAntigravityPlanUpdate,
+  normalizeAntigravityToolInvocation,
+  parseAntigravityConfigOptions,
+  parseElicitationCreateQuestion,
+  stripAntigravityToolOutputNoise,
+  synthesizeUnifiedDiffFromSnapshots,
   type AcpHarnessFlavor,
   type CanonicalCloudEventInput,
+  type ParsedAntigravitySessionConfig,
+  type ParsedElicitationQuestionPrompt,
   type TurnLifecycleSettler
 } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { buildSanitizedChildEnv, redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
@@ -39,11 +60,22 @@ import type {
 } from "./driver-types.ts"
 
 const DEFAULT_RPC_TIMEOUT_MS = 15_000
+const DEFAULT_PROMPT_IDLE_TIMEOUT_MS = 30 * 60_000
+const MAX_AGY_SANDBOX_FS_READ_BYTES = 256 * 1024
 
 interface PendingAcpPermissionEntry {
+  readonly kind: "permission"
   readonly options: ReadonlyArray<{ readonly optionId: string; readonly kind: string }>
   readonly deferred: Deferred.Deferred<Readonly<Record<string, unknown>>>
 }
+
+interface PendingAcpElicitationEntry {
+  readonly kind: "elicitation"
+  readonly parsed: ParsedElicitationQuestionPrompt
+  readonly deferred: Deferred.Deferred<Readonly<Record<string, unknown>>>
+}
+
+type PendingAcpInteractionEntry = PendingAcpPermissionEntry | PendingAcpElicitationEntry
 
 const asPlainRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -55,8 +87,25 @@ const canonicalizeCwd = (cwd: string): string => {
   try {
     return fs.realpathSync(resolved)
   } catch {
-    return resolved
+    const parent = path.dirname(resolved)
+    try {
+      return path.join(fs.realpathSync(parent), path.basename(resolved))
+    } catch {
+      return resolved
+    }
   }
+}
+
+const isWithinRoots = (candidatePath: string, roots: ReadonlyArray<string>): boolean => {
+  const canonCandidate = canonicalizeCwd(candidatePath)
+  for (const r of roots) {
+    const canonRoot = canonicalizeCwd(r)
+    const rel = path.relative(canonRoot, canonCandidate)
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+      return true
+    }
+  }
+  return false
 }
 
 const buildProjectInstructionsBlock = (input: SandboxDriverStartTurnInput): string => {
@@ -93,6 +142,7 @@ export const createAcpSandboxDriver = (
 ): SandboxDriverHandle => {
   const capabilities = getProviderCapabilities(harness)
   const rpcTimeoutMs = opts.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS
+  const configCache = new AntigravityConfigOptionsCache(60_000)
 
   let activeScope: Scope.Closeable | null = null
   let activeTransport: AcpStdioTransport | null = null
@@ -109,22 +159,40 @@ export const createAcpSandboxDriver = (
   })
   let acpSessionId = ""
   let supportsAntigravitySystemAppend = false
+  let httpMcpSupported = false
+  let currentConfig: ParsedAntigravitySessionConfig | null = null
+  let lastPlanSignature = ""
   let sentInitialContext = false
   let userStopped = false
   let activeLaunchKey = ""
   let currentRuntimeId = opts.runtimeLaunch?.runtimeId
   let nextPermissionTicket = 1
+  let promptsInFlight = 0
+  let turnReplyText = ""
   let tempAgyHomeDir: string | null = null
-  const pendingPermissions = new Map<number, PendingAcpPermissionEntry>()
+
+  const pendingPermissions = new Map<number, PendingAcpInteractionEntry>()
+  const readSnapshots = new Map<string, string | null>()
+  const synthesizedDiffByPath = new Map<string, string>()
+  const knownToolPaths = new Map<string, string>()
+  const activityBumpListeners = new Set<() => void>()
+
+  const bumpActivity = () => {
+    for (const fn of activityBumpListeners) fn()
+  }
 
   const cancelAllPendingPermissions = () => {
     for (const [ticket, entry] of pendingPermissions.entries()) {
       pendingPermissions.delete(ticket)
-      Deferred.doneUnsafe(entry.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
+      if (entry.kind === "elicitation") {
+        Deferred.doneUnsafe(entry.deferred, Exit.succeed({ action: "cancel" }))
+      } else {
+        Deferred.doneUnsafe(entry.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
+      }
     }
   }
 
-  const teardownActiveRuntime = async (): Promise<void> => {
+  const teardownActiveRuntime = async (preserveSessionId = false): Promise<void> => {
     const scopeToClose = activeScope
     const dirToRemove = tempAgyHomeDir
     tempAgyHomeDir = null
@@ -135,8 +203,10 @@ export const createAcpSandboxDriver = (
     activeAttachedCaps = null
     activeInitResult = null
     initialized = false
-    acpSessionId = ""
-    sentInitialContext = false
+    if (!preserveSessionId) {
+      acpSessionId = ""
+      sentInitialContext = false
+    }
     supportsAntigravitySystemAppend = false
     cancelAllPendingPermissions()
     if (scopeToClose) {
@@ -198,15 +268,103 @@ export const createAcpSandboxDriver = (
     }
   }
 
+  const postProcessAntigravityEvents = (
+    rawUpdate: Readonly<Record<string, unknown>>,
+    events: ReadonlyArray<CanonicalCloudEventInput>,
+    cwd: string
+  ): ReadonlyArray<CanonicalCloudEventInput> => {
+    if (harness !== "antigravity-acp") return events
+
+    const su = typeof rawUpdate["sessionUpdate"] === "string" ? rawUpdate["sessionUpdate"] : ""
+    if (su === "plan" || su === "plan_update") {
+      const plan = normalizeAntigravityPlanUpdate(rawUpdate)
+      if (!plan || plan.signature === lastPlanSignature) {
+        return []
+      }
+      lastPlanSignature = plan.signature
+    }
+
+    if (su === "config_option_update" && Array.isArray(rawUpdate["configOptions"])) {
+      const cfg = parseAntigravityConfigOptions(rawUpdate["configOptions"])
+      currentConfig = cfg
+      if (cfg.currentModel) configCache.set(cfg.currentModel, cfg)
+    }
+
+    const out: Array<CanonicalCloudEventInput> = []
+    for (const ev of events) {
+      if (ev.kind === "text_delta" && ev.text) {
+        turnReplyText += ev.text
+      }
+      if (ev.kind === "tool_call") {
+        const rawIn = rawUpdate["rawInput"] ?? rawUpdate["input"]
+        const norm = normalizeAntigravityToolInvocation({
+          rawName: ev.toolName,
+          rawTitle: typeof rawUpdate["title"] === "string" ? rawUpdate["title"] : ev.toolName,
+          rawInput: rawIn
+        })
+        const inObj = norm.input
+        const targetPath =
+          typeof inObj["Path"] === "string"
+            ? inObj["Path"]
+            : typeof inObj["path"] === "string"
+              ? inObj["path"]
+              : ""
+        if (ev.toolId && targetPath) {
+          knownToolPaths.set(ev.toolId, targetPath)
+        }
+        out.push({
+          ...ev,
+          toolName: norm.toolName,
+          toolArgs: norm.isSubagentTask
+            ? `${String(inObj["subagent_type"] ?? "self")}: ${String(inObj["description"] ?? "")}`
+            : ev.toolArgs
+        })
+        continue
+      }
+      if (ev.kind === "tool_result" || ev.kind === "tool_progress") {
+        const cleanedText = ev.text ? stripAntigravityToolOutputNoise(ev.text) : ev.text
+        let diff = ev.diff
+        if (!diff && ev.toolId) {
+          const p = knownToolPaths.get(ev.toolId)
+          if (p) {
+            const canon = canonicalizeCwd(path.isAbsolute(p) ? p : path.join(cwd, p))
+            const synth = synthesizedDiffByPath.get(canon)
+            if (synth) {
+              diff = synth
+              if (ev.kind === "tool_result") {
+                synthesizedDiffByPath.delete(canon)
+                knownToolPaths.delete(ev.toolId)
+              }
+            }
+          }
+        }
+        out.push({
+          ...ev,
+          ...(cleanedText !== undefined ? { text: cleanedText } : {}),
+          ...(diff ? { diff } : {})
+        })
+        continue
+      }
+      out.push(ev)
+    }
+    return out
+  }
+
   const ensureInitializedProcess = async (input: SandboxDriverStartTurnInput): Promise<void> => {
     const resolved = resolveLaunchConfig(input)
     const cwd = canonicalizeCwd(resolved.cwdOverride ?? input.cwd)
-    const nextLaunchKey = JSON.stringify({
-      runtimeId: resolved.runtimeId ?? "",
-      registryAgentId: resolved.registryAgentId ?? "",
-      binary: resolved.binary,
+    const additionalDirs = [...(input.additionalDirectories ?? [])].map((d) => d.trim()).filter(Boolean)
+    const nextLaunchKey = computeAcpLaunchFingerprint({
+      command: resolved.binary,
       args: resolved.args,
-      cwd
+      cwd,
+      additionalDirectories: additionalDirs,
+      env: {
+        ...(resolved.extraEnv ?? {}),
+        LOCAL_CONFIG_DIR: input.localConfigDir ?? "",
+        GATEWAY_URL: input.mcpGatewayUrl
+      },
+      mcpServers: [{ name: "openagents-gateway", url: input.mcpGatewayUrl }]
     })
 
     if (
@@ -218,7 +376,10 @@ export const createAcpSandboxDriver = (
       return
     }
 
-    await teardownActiveRuntime()
+    // Preserve `acpSessionId` when reopening an idle `antigravity-acp` session after fingerprint change
+    const shouldPreserveForResume =
+      harness === "antigravity-acp" && promptsInFlight === 0 && Boolean(acpSessionId)
+    await teardownActiveRuntime(shouldPreserveForResume)
     if (userStopped) return
 
     const { binary, args } = resolved
@@ -282,6 +443,7 @@ export const createAcpSandboxDriver = (
 
     const instanceId = activeInstanceId + 1
     activeInstanceId = instanceId
+    const allowedFsRoots = [cwd, ...additionalDirs]
 
     let exitNotified = false
     const notifyExit = (code: number | null, signal: NodeJS.Signals | null, errText: string) => {
@@ -300,13 +462,117 @@ export const createAcpSandboxDriver = (
             cwd,
             env: childEnv,
             exactEnv: true,
+            ...(harness === "antigravity-acp" ? { ignoreNonJsonLines: true } : {}),
             ...(input.uid !== undefined ? { uid: input.uid } : {}),
             ...(input.gid !== undefined ? { gid: input.gid } : {}),
             gracefulShutdownMs: 250
           })
 
+          const antigravityFsHandlers =
+            harness === "antigravity-acp" && !opts.acpCapabilities?.workspaceFs
+              ? {
+                  fsReadTextFile: (rawParams: unknown) =>
+                    Effect.tryPromise({
+                      try: async () => {
+                        const rec = asPlainRecord(rawParams) ?? {}
+                        const reqPath = typeof rec["path"] === "string" ? rec["path"].trim() : ""
+                        if (!reqPath) throw new Error("fs/read_text_file requires path")
+                        const target = path.isAbsolute(reqPath) ? reqPath : path.join(cwd, reqPath)
+                        if (!isWithinRoots(target, allowedFsRoots)) {
+                          throw new Error(`Path outside allowed workspace roots: ${reqPath}`)
+                        }
+                        const canon = canonicalizeCwd(target)
+                        const st = await fsp.stat(canon)
+                        if (st.size > MAX_AGY_SANDBOX_FS_READ_BYTES) {
+                          throw new Error(`File exceeds 256 KiB ACP read ceiling: ${reqPath}`)
+                        }
+                        const content = await fsp.readFile(canon, "utf8")
+                        readSnapshots.set(canon, content)
+                        return { content }
+                      },
+                      catch: (e) =>
+                        new AcpProtocolError({
+                          code: -32603,
+                          errorMessage: e instanceof Error ? e.message : String(e)
+                        })
+                    }),
+                  fsWriteTextFile: (rawParams: unknown) =>
+                    Effect.tryPromise({
+                      try: async () => {
+                        const rec = asPlainRecord(rawParams) ?? {}
+                        const reqPath = typeof rec["path"] === "string" ? rec["path"].trim() : ""
+                        const content = typeof rec["content"] === "string" ? rec["content"] : ""
+                        if (!reqPath) throw new Error("fs/write_text_file requires path")
+                        const target = path.isAbsolute(reqPath) ? reqPath : path.join(cwd, reqPath)
+                        if (!isWithinRoots(target, allowedFsRoots)) {
+                          throw new Error(`Path outside allowed workspace roots: ${reqPath}`)
+                        }
+                        const canon = canonicalizeCwd(target)
+                        let oldText = readSnapshots.get(canon)
+                        if (oldText === undefined) {
+                          try {
+                            const st = await fsp.stat(canon)
+                            oldText = st.size <= MAX_AGY_SANDBOX_FS_READ_BYTES ? await fsp.readFile(canon, "utf8") : null
+                          } catch {
+                            oldText = null
+                          }
+                        }
+                        await fsp.mkdir(path.dirname(canon), { recursive: true })
+                        await fsp.writeFile(canon, content, "utf8")
+                        readSnapshots.set(canon, content)
+                        const rel = path.relative(cwd, canon) || path.basename(canon)
+                        const synth = synthesizeUnifiedDiffFromSnapshots(rel, oldText ?? null, content)
+                        if (synth) synthesizedDiffByPath.set(canon, synth)
+                        return {}
+                      },
+                      catch: (e) =>
+                        new AcpProtocolError({
+                          code: -32603,
+                          errorMessage: e instanceof Error ? e.message : String(e)
+                        })
+                    }),
+                  ...(opts.acpCapabilities?.elicitation
+                    ? {}
+                    : {
+                        elicitationCreate: (rawParams: unknown) =>
+                          Effect.gen(function* () {
+                            const rec = asPlainRecord(rawParams) ?? {}
+                            const parsed = parseElicitationCreateQuestion(rec)
+                            const ticket = nextPermissionTicket++
+                            const deferred = yield* Deferred.make<Readonly<Record<string, unknown>>>()
+                            pendingPermissions.set(ticket, {
+                              kind: "elicitation",
+                              parsed,
+                              deferred
+                            })
+                            emitThroughSettler(
+                              settler,
+                              [
+                                {
+                                  kind: CC_EV_APPROVAL,
+                                  approvalStatus: "requested",
+                                  ticket,
+                                  question: true,
+                                  text: parsed.message,
+                                  options: parsed.flatOptions,
+                                  createdAtMs: opts.now?.() ?? Date.now()
+                                }
+                              ],
+                              opts.onEvent
+                            )
+                            return yield* Deferred.await(deferred).pipe(
+                              Effect.ensuring(Effect.sync(() => pendingPermissions.delete(ticket)))
+                            )
+                          })
+                      })
+                }
+              : {}
+
           const acpClient = yield* makeAcpClient(stdioTransport, {
             defaultTimeoutMs: rpcTimeoutMs,
+            ...(Object.keys(antigravityFsHandlers).length > 0
+              ? { clientHandlers: antigravityFsHandlers }
+              : {}),
             onTransportClosed: (err) =>
               Effect.sync(() => {
                 if (activeInstanceId !== instanceId) return
@@ -356,8 +622,24 @@ export const createAcpSandboxDriver = (
                 })
               }
               const deferred = yield* Deferred.make<Readonly<Record<string, unknown>>>()
-              pendingPermissions.set(ticket, { options: parsedOptions, deferred })
-              const approvalEv = normalizer.normalizePermissionRequest(rec, ticket)
+              pendingPermissions.set(ticket, {
+                kind: "permission",
+                options: parsedOptions,
+                deferred
+              })
+              const baseApproval = normalizer.normalizePermissionRequest(rec, ticket)
+              const toolCall = asPlainRecord(rec["toolCall"]) ?? {}
+              const toolCallId = typeof toolCall["toolCallId"] === "string" ? toolCall["toolCallId"] : ""
+              const multiAllowQuestion =
+                harness === "antigravity-acp" &&
+                isAntigravityPermissionQuestion(toolCallId, parsedOptions)
+              const secWarn =
+                harness === "antigravity-acp" ? extractAntigravitySecurityWarning(rec) : null
+              const approvalEv: CanonicalCloudEventInput = {
+                ...baseApproval,
+                ...(multiAllowQuestion ? { question: true } : {}),
+                ...(secWarn ? { text: `${baseApproval.text ?? "Permission requested"}\n⚠️ ${secWarn}` } : {})
+              }
               emitThroughSettler(settler, [approvalEv], opts.onEvent)
               return yield* Deferred.await(deferred).pipe(
                 Effect.ensuring(Effect.sync(() => pendingPermissions.delete(ticket)))
@@ -372,6 +654,7 @@ export const createAcpSandboxDriver = (
           acpClient.rpc.addNotificationListener((notification) => {
             if (activeInstanceId !== instanceId) return
             if (notification.method !== CLIENT_METHODS.session_update) return
+            bumpActivity()
             const paramsRec = asPlainRecord(notification.params)
             const update = asPlainRecord(paramsRec?.["update"])
             if (!update) return
@@ -382,7 +665,15 @@ export const createAcpSandboxDriver = (
                     provider: harness === "acp" ? "unknown" : "google",
                     now: opts.now
                   })
-            emitThroughSettler(settler, canonical, opts.onEvent)
+            const processed = postProcessAntigravityEvents(update, canonical, cwd)
+            if (promptsInFlight === 0 && settler.isSettled() && harness === "antigravity-acp") {
+              // Post-turn background continuation chunks emitted by `agy`
+              for (const ev of processed) {
+                opts.onEvent(ev)
+              }
+            } else {
+              emitThroughSettler(settler, processed, opts.onEvent)
+            }
           })
 
           return { transport: stdioTransport, client: acpClient, attachedCaps: caps }
@@ -394,11 +685,20 @@ export const createAcpSandboxDriver = (
       activeClient = client
       activeAttachedCaps = attachedCaps
 
+      const mergedClientCaps =
+        harness === "antigravity-acp" && !opts.acpCapabilities?.workspaceFs
+          ? {
+              ...attachedCaps.clientCapabilities,
+              fs: { readTextFile: true, writeTextFile: true },
+              elicitation: attachedCaps.clientCapabilities.elicitation ?? { form: {}, url: {} }
+            }
+          : attachedCaps.clientCapabilities
+
       const initRes = await Effect.runPromise(
         client.initialize(
           {
             clientInfo: { name: "openagents", version: "1.0.0" },
-            clientCapabilities: attachedCaps.clientCapabilities
+            clientCapabilities: mergedClientCaps
           },
           { mode: "negotiate", timeoutMs: rpcTimeoutMs }
         )
@@ -410,8 +710,11 @@ export const createAcpSandboxDriver = (
         const ag = asPlainRecord(meta?.["antigravity"])
         const sp = asPlainRecord(ag?.["systemPrompt"])
         supportsAntigravitySystemAppend = sp?.["append"] === true
+        httpMcpSupported =
+          initRes.agentCapabilities.mcp.http || args.includes("--process-per-session")
       } else {
         supportsAntigravitySystemAppend = false
+        httpMcpSupported = initRes.agentCapabilities.mcp.http
       }
 
       if (activeInstanceId === instanceId) {
@@ -428,8 +731,59 @@ export const createAcpSandboxDriver = (
     }
   }
 
+  const runWithIdleWatchdog = <T>(
+    work: () => Promise<T>,
+    onIdleTimeout: () => Promise<void>
+  ): Promise<T> => {
+    const idleTimeoutMs =
+      opts.rpcTimeoutMs !== undefined ? opts.rpcTimeoutMs : DEFAULT_PROMPT_IDLE_TIMEOUT_MS
+    return new Promise<T>((resolve, reject) => {
+      let done = false
+      let lastBump = Date.now()
+      const onBump = () => {
+        lastBump = Date.now()
+      }
+      activityBumpListeners.add(onBump)
+      const interval = Math.min(1_000, Math.max(50, Math.floor(idleTimeoutMs / 4)))
+      const timer = setInterval(() => {
+        if (done) return
+        if (pendingPermissions.size > 0) {
+          lastBump = Date.now()
+          return
+        }
+        if (Date.now() - lastBump >= idleTimeoutMs) {
+          done = true
+          clearInterval(timer)
+          activityBumpListeners.delete(onBump)
+          void onIdleTimeout().finally(() => {
+            reject(new Error(`ACP prompt timed out after ${idleTimeoutMs}ms of inactivity`))
+          })
+        }
+      }, interval)
+      if (typeof timer.unref === "function") timer.unref()
+
+      work().then(
+        (v) => {
+          if (done) return
+          done = true
+          clearInterval(timer)
+          activityBumpListeners.delete(onBump)
+          resolve(v)
+        },
+        (e) => {
+          if (done) return
+          done = true
+          clearInterval(timer)
+          activityBumpListeners.delete(onBump)
+          reject(e)
+        }
+      )
+    })
+  }
+
   const sendTurn: SandboxDriverHandle["sendTurn"] = async (input) => {
     userStopped = false
+    turnReplyText = ""
     const turnSettler = createTurnLifecycleSettler()
     settler = turnSettler
     normalizer = createAcpEventNormalizer({
@@ -445,13 +799,16 @@ export const createAcpSandboxDriver = (
       if (!client) throw new Error("ACP client unavailable")
 
       const cwd = canonicalizeCwd(input.runtimeLaunch?.cwd ?? opts.runtimeLaunch?.cwd ?? input.cwd)
+      const additionalDirs = [...(input.additionalDirectories ?? [])].map((d) => d.trim()).filter(Boolean)
       const instructions = buildProjectInstructionsBlock(input)
       const mcpCfg = buildHarnessMcpGatewayConfig({
         gatewayUrl: input.mcpGatewayUrl,
         sessionSecret: input.mcpGatewaySecret
       })
 
-      if (!acpSessionId) {
+      const targetResumeId = input.resumeSessionId?.trim() || acpSessionId || ""
+
+      if (!acpSessionId || (input.resumeSessionId && input.resumeSessionId.trim() !== acpSessionId)) {
         const mcpServers: Array<AcpMcpServer> = []
         if (
           activeAttachedCaps?.mcpOverAcp &&
@@ -460,13 +817,15 @@ export const createAcpSandboxDriver = (
         ) {
           mcpServers.push(...activeAttachedCaps.mcpOverAcp.getServerDeclarations())
         }
-        for (const s of mcpCfg.acpMcpServers) {
-          mcpServers.push({
-            type: "http",
-            name: s.name,
-            url: s.url,
-            headers: s.headers
-          })
+        if (harness !== "antigravity-acp" || httpMcpSupported) {
+          for (const s of mcpCfg.acpMcpServers) {
+            mcpServers.push({
+              type: "http",
+              name: s.name,
+              url: s.url,
+              headers: s.headers
+            })
+          }
         }
 
         const antigravityMeta =
@@ -483,28 +842,82 @@ export const createAcpSandboxDriver = (
           sentInitialContext = true
         }
 
-        const openNewSession = () =>
-          Effect.runPromise(
+        const extraDirProp =
+          additionalDirs.length > 0 && activeInitResult?.agentCapabilities.session.additionalDirectories
+            ? { additionalDirectories: additionalDirs }
+            : {}
+
+        const openSessionWaterfall = async (): Promise<{
+          readonly sessionId: string
+          readonly configOptions: ReadonlyArray<unknown>
+          readonly modes?: unknown
+        }> => {
+          if (targetResumeId && harness === "antigravity-acp") {
+            if (activeInitResult?.agentCapabilities.session.resume) {
+              try {
+                const r = await Effect.runPromise(
+                  client.session.resume(
+                    {
+                      sessionId: targetResumeId,
+                      cwd,
+                      mcpServers,
+                      ...extraDirProp,
+                      ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
+                    },
+                    { timeoutMs: rpcTimeoutMs }
+                  )
+                )
+                return { sessionId: targetResumeId, configOptions: r.configOptions, modes: r.modes }
+              } catch {
+                // fall through to session/load -> session/new
+              }
+            }
+            if (activeInitResult?.agentCapabilities.loadSession) {
+              try {
+                const l = await Effect.runPromise(
+                  client.session.load(
+                    {
+                      sessionId: targetResumeId,
+                      cwd,
+                      mcpServers,
+                      ...extraDirProp,
+                      ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
+                    },
+                    { timeoutMs: rpcTimeoutMs }
+                  )
+                )
+                return { sessionId: targetResumeId, configOptions: l.configOptions, modes: l.modes }
+              } catch {
+                // fall through to session/new
+              }
+            }
+          }
+
+          const created = await Effect.runPromise(
             client.session.new(
               {
                 cwd,
                 mcpServers,
+                ...extraDirProp,
                 ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
               },
               { timeoutMs: rpcTimeoutMs }
             )
           )
+          return {
+            sessionId: created.sessionId || input.sessionId,
+            configOptions: created.configOptions,
+            modes: created.modes
+          }
+        }
 
-        let sessionRes: Awaited<ReturnType<typeof openNewSession>>
+        let opened: Awaited<ReturnType<typeof openSessionWaterfall>>
         try {
-          sessionRes = await openNewSession()
+          opened = await openSessionWaterfall()
         } catch (openErr) {
           const errMsg = openErr instanceof Error ? openErr.message : String(openErr)
           const isAuthRequired =
-            (openErr &&
-              typeof openErr === "object" &&
-              "code" in openErr &&
-              (openErr as { code?: unknown }).code === -32000) ||
+            (openErr && typeof openErr === "object" && "code" in openErr && (openErr as { code?: unknown }).code === -32000) ||
             /-32000\b/.test(errMsg) ||
             /authentication required/i.test(errMsg)
           if (
@@ -516,16 +929,67 @@ export const createAcpSandboxDriver = (
             await Effect.runPromise(
               client.authenticate({ methodId: "gemini-api-key" }, { timeoutMs: rpcTimeoutMs })
             )
-            sessionRes = await openNewSession()
+            opened = await openSessionWaterfall()
           } else {
             throw openErr
           }
         }
-        acpSessionId = sessionRes.sessionId || input.sessionId
+
+        acpSessionId = opened.sessionId
+        if (harness === "antigravity-acp") {
+          currentConfig = parseAntigravityConfigOptions(opened.configOptions, opened.modes)
+          if (currentConfig.currentModel) {
+            configCache.set(currentConfig.currentModel, currentConfig)
+          }
+        }
         if (userStopped) return
       }
 
       if (userStopped) return
+
+      // Sync model, clamped thought_level, and mode for `antigravity-acp`
+      if (harness === "antigravity-acp" && currentConfig) {
+        const cleanModel = input.model.replace(/^google\//i, "").trim()
+        if (
+          cleanModel &&
+          currentConfig.models.some((m) => m.id === cleanModel) &&
+          cleanModel !== currentConfig.currentModel
+        ) {
+          const cached = configCache.get(cleanModel)
+          const setRes = await Effect.runPromise(
+            client.session.setConfigOption(
+              { sessionId: acpSessionId, configId: "model", value: cleanModel },
+              { timeoutMs: rpcTimeoutMs }
+            )
+          )
+          currentConfig =
+            setRes.configOptions.length > 0
+              ? parseAntigravityConfigOptions(setRes.configOptions)
+              : cached ?? currentConfig
+          configCache.set(cleanModel, currentConfig)
+        }
+        if (input.effort) {
+          const activeModelMeta = currentConfig.models.find((m) => m.id === (cleanModel || currentConfig?.currentModel))
+          const allowed = activeModelMeta ? activeModelMeta.supportedEfforts : currentConfig.supportedEfforts
+          const clamped = clampAntigravityThoughtLevel(input.effort, allowed)
+          if (clamped && clamped !== currentConfig.currentEffort) {
+            await Effect.runPromise(
+              client.session.setConfigOption(
+                { sessionId: acpSessionId, configId: "thought_level", value: clamped },
+                { timeoutMs: rpcTimeoutMs }
+              )
+            ).catch(() => undefined)
+          }
+        }
+        if (input.permissionMode && currentConfig.modes.length > 0) {
+          const targetMode = mapPermissionModeToAntigravityMode(input.permissionMode)
+          if (currentConfig.modes.includes(targetMode) && targetMode !== currentConfig.currentMode) {
+            await Effect.runPromise(
+              client.session.setMode({ sessionId: acpSessionId, modeId: targetMode }, { timeoutMs: rpcTimeoutMs })
+            ).catch(() => undefined)
+          }
+        }
+      }
 
       const promptText =
         !sentInitialContext && instructions.length > 0
@@ -533,15 +997,71 @@ export const createAcpSandboxDriver = (
           : input.task
       sentInitialContext = true
 
-      const promptRes = await Effect.runPromise(
-        client.session.promptUntilIdle(
-          {
-            sessionId: acpSessionId,
-            prompt: [{ type: "text", text: promptText }]
-          },
-          { timeoutMs: rpcTimeoutMs }
+      const promptBlocks: Array<Readonly<Record<string, unknown>>> = []
+      if (input.attachments && input.attachments.length > 0) {
+        for (const att of input.attachments) {
+          if (att.mimeType?.startsWith("image/") && att.base64Data) {
+            promptBlocks.push({
+              type: "image",
+              mimeType: att.mimeType,
+              data: att.base64Data
+            })
+          } else if (att.textContent !== undefined) {
+            promptBlocks.push({
+              type: "resource",
+              resource: {
+                uri: att.path ? `file://${att.path}` : `file:///${att.name ?? "context"}`,
+                mimeType: att.mimeType ?? "text/plain",
+                text: att.textContent
+              }
+            })
+          }
+        }
+      }
+      promptBlocks.push({ type: "text", text: promptText })
+
+      promptsInFlight += 1
+      let promptRes: AcpPromptResult
+      try {
+        promptRes = await runWithIdleWatchdog(
+          () =>
+            Effect.runPromise(
+              client.session.promptUntilIdle(
+                {
+                  sessionId: acpSessionId,
+                  prompt: promptBlocks
+                },
+                { timeoutMs: Math.max(rpcTimeoutMs, DEFAULT_PROMPT_IDLE_TIMEOUT_MS) }
+              )
+            ),
+          async () => {
+            await Effect.runPromise(client.session.cancel({ sessionId: acpSessionId }).pipe(Effect.ignore))
+          }
         )
-      )
+      } finally {
+        promptsInFlight = Math.max(0, promptsInFlight - 1)
+      }
+
+      // Check Antigravity single-line soft quota exhaustion on `end_turn`
+      if (harness === "antigravity-acp") {
+        const softLimit = classifyProviderUsageLimit({
+          provider: "google",
+          providerAccountId: input.providerAccountId,
+          ending: promptRes.stopReason ?? "end_turn",
+          body: promptRes.raw,
+          text: turnReplyText.trim(),
+          nowMs: opts.now?.()
+        })
+        if (softLimit) {
+          emitThroughSettler(
+            turnSettler,
+            [encodeUsageLimitCloudEvent(softLimit, { createdAtMs: opts.now?.() })],
+            opts.onEvent
+          )
+          return
+        }
+      }
+
       const canonical = normalizer.normalizePromptResult(promptRes.raw)
       emitThroughSettler(turnSettler, canonical, opts.onEvent)
     } catch (err) {
@@ -557,33 +1077,10 @@ export const createAcpSandboxDriver = (
     }
   }
 
-  const choosePermissionOption = (
-    options: ReadonlyArray<{ readonly optionId: string; readonly kind: string }>,
-    allow: boolean,
-    explicitOption?: string | undefined
-  ) => {
-    if (explicitOption && explicitOption.trim().length > 0) {
-      const exact = options.find((o) => o.optionId === explicitOption.trim())
-      if (exact) return exact
-    }
-    if (allow) {
-      return (
-        options.find((o) => o.kind === "allow_once") ??
-        options.find((o) => o.kind === "allow_always") ??
-        options.find((o) => o.optionId.includes("allow")) ??
-        options[0]
-      )
-    }
-    return (
-      options.find((o) => o.kind === "reject_once") ??
-      options.find((o) => o.kind === "reject_always") ??
-      options.find((o) => o.optionId.includes("reject") || o.optionId.includes("deny"))
-    )
-  }
-
   const approve: SandboxDriverHandle["approve"] = async (req) => {
     const pending = pendingPermissions.get(req.ticket)
     pendingPermissions.delete(req.ticket)
+    bumpActivity()
     emitThroughSettler(
       settler,
       [
@@ -598,10 +1095,43 @@ export const createAcpSandboxDriver = (
       opts.onEvent
     )
     if (!pending) return
-    const chosen = choosePermissionOption(pending.options, req.answer, req.option)
-    await Effect.runPromise(
-      Deferred.succeed(
+
+    if (pending.kind === "elicitation") {
+      const payload = buildElicitationResponseFromAnswer(pending.parsed, {
+        approved: req.answer,
+        selectedOption: req.option,
+        freeText: req.why
+      })
+      Deferred.doneUnsafe(pending.deferred, Exit.succeed(payload))
+      return
+    }
+
+    if (!req.answer) {
+      const rejectOpt = pending.options.find(
+        (o) =>
+          (req.option && o.optionId === req.option) ||
+          o.kind === "reject_once" ||
+          o.kind === "reject_always"
+      )
+      Deferred.doneUnsafe(
         pending.deferred,
+        Exit.succeed(
+          rejectOpt
+            ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
+            : { outcome: { outcome: "cancelled" } }
+        )
+      )
+      return
+    }
+
+    const chosen =
+      (req.option && pending.options.find((o) => o.optionId === req.option)) ||
+      pending.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ||
+      pending.options[0]
+
+    Deferred.doneUnsafe(
+      pending.deferred,
+      Exit.succeed(
         chosen
           ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
           : { outcome: { outcome: "cancelled" } }
@@ -611,15 +1141,22 @@ export const createAcpSandboxDriver = (
 
   const steer: SandboxDriverHandle["steer"] = async (req) => {
     if (!capabilities.midTurnSteer || !activeClient || !acpSessionId) return
-    await Effect.runPromise(
-      activeClient.session.prompt(
-        {
-          sessionId: acpSessionId,
-          prompt: [{ type: "text", text: req.steer }]
-        },
-        { timeoutMs: rpcTimeoutMs }
+    const client = activeClient
+    const sid = acpSessionId
+    promptsInFlight += 1
+    try {
+      await Effect.runPromise(
+        client.session.prompt(
+          {
+            sessionId: sid,
+            prompt: [{ type: "text", text: req.steer }]
+          },
+          { timeoutMs: Math.max(rpcTimeoutMs, DEFAULT_PROMPT_IDLE_TIMEOUT_MS) }
+        )
       )
-    )
+    } finally {
+      promptsInFlight = Math.max(0, promptsInFlight - 1)
+    }
   }
 
   const stop: SandboxDriverHandle["stop"] = async () => {

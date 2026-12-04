@@ -31,6 +31,7 @@ export {
   type HarnessMcpGatewayConfig,
   type ProviderUsageLimitWindowKind
 }
+export * from "./antigravity-acp-helpers.ts"
 
 // ---- Canonical `openagents.chat.event.v2` Event Kind Constants ----
 

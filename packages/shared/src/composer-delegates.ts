@@ -1,13 +1,26 @@
-// Firm reason: 6 (Approved packages/shared TypeScript Effect v4 module for composer external delegate command parsing, #14285).
+// Firm reason: 6 (Approved packages/shared TypeScript Effect v4 module for composer external delegate command parsing, #14285 / #14344).
 import { Schema } from "effect"
 
-export type ComposerDelegatePermissionMode = "default" | "acceptEdits" | "plan"
+export type ExternalDelegateId = "claude" | "antigravity"
+export type ComposerDelegatePermissionMode = "default" | "acceptEdits" | "plan" | "auto"
+export type ComposerDelegateEffort = "low" | "medium" | "high" | "xhigh" | "max"
 
 export const ComposerExternalDelegate = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   mention: Schema.String,
-  slashCommand: Schema.Literals(["plan", "compact", "side", "btw", "clear", "model", "claude", "delegate"]),
+  slashCommand: Schema.Literals([
+    "plan",
+    "compact",
+    "side",
+    "btw",
+    "clear",
+    "model",
+    "claude",
+    "agy",
+    "antigravity",
+    "delegate"
+  ]),
   detail: Schema.String
 })
 export type ComposerExternalDelegate = typeof ComposerExternalDelegate.Type
@@ -20,32 +33,42 @@ export const EXTERNAL_DELEGATE_SLASH_COMMANDS = [
     usage: "/claude [--worktree] [--model <id>] [--plan] <task>"
   },
   {
+    command: "agy" as const,
+    label: "/agy",
+    description: "Delegate a coding task directly to Google Antigravity (ACP)",
+    usage: "/agy [--worktree] [--model <id>] [--effort <level>] [--plan|--auto] <task>"
+  },
+  {
     command: "delegate" as const,
     label: "/delegate",
-    description: "Delegate a task to an enabled external agent (e.g. /delegate claude <task>)",
-    usage: "/delegate claude [--worktree] [--model <id>] <task>"
+    description: "Delegate a task to an enabled external agent (/delegate claude|agy <task>)",
+    usage: "/delegate <claude|agy> [--worktree] [--model <id>] <task>"
   }
 ] as const
 
 export type ParsedComposerDelegateCommand =
   | {
       readonly kind: "direct"
-      readonly delegateId: "claude"
+      readonly delegateId: ExternalDelegateId
       readonly task: string
       readonly description: string
       readonly worktree?: boolean | string | undefined
       readonly model?: string | undefined
+      readonly effort?: ComposerDelegateEffort | undefined
       readonly permissionMode?: ComposerDelegatePermissionMode | undefined
     }
   | {
       readonly kind: "direct_missing_task"
-      readonly delegateId: "claude"
+      readonly delegateId: ExternalDelegateId
     }
   | {
       readonly kind: "inline_mention"
-      readonly delegateId: "claude"
+      readonly delegateId: ExternalDelegateId
       readonly prompt: string
     }
+
+const isDelegateEffort = (raw: string): raw is ComposerDelegateEffort =>
+  raw === "low" || raw === "medium" || raw === "high" || raw === "xhigh" || raw === "max"
 
 const parseDelegateFlagsAndTask = (
   rawBody: string
@@ -53,11 +76,13 @@ const parseDelegateFlagsAndTask = (
   readonly task: string
   readonly worktree?: boolean | string | undefined
   readonly model?: string | undefined
+  readonly effort?: ComposerDelegateEffort | undefined
   readonly permissionMode?: ComposerDelegatePermissionMode | undefined
 } => {
   let rest = rawBody.trim()
   let worktree: boolean | string | undefined
   let model: string | undefined
+  let effort: ComposerDelegateEffort | undefined
   let permissionMode: ComposerDelegatePermissionMode | undefined
 
   while (rest.startsWith("--")) {
@@ -91,10 +116,30 @@ const parseDelegateFlagsAndTask = (
       rest = (modelSpace[2] ?? "").trim()
       continue
     }
+    const effortEq = /^--effort=(\S+)(?:\s+([\s\S]*))?$/.exec(rest)
+    if (effortEq) {
+      const candidate = effortEq[1]!.trim().toLowerCase()
+      if (isDelegateEffort(candidate)) effort = candidate
+      rest = (effortEq[2] ?? "").trim()
+      continue
+    }
+    const effortSpace = /^--effort\s+(\S+)(?:\s+([\s\S]*))?$/.exec(rest)
+    if (effortSpace) {
+      const candidate = effortSpace[1]!.trim().toLowerCase()
+      if (isDelegateEffort(candidate)) effort = candidate
+      rest = (effortSpace[2] ?? "").trim()
+      continue
+    }
     const planFlag = /^--plan(?:\s+([\s\S]*))?$/.exec(rest)
     if (planFlag) {
       permissionMode = "plan"
       rest = (planFlag[1] ?? "").trim()
+      continue
+    }
+    const autoFlag = /^--auto(?:\s+([\s\S]*))?$/.exec(rest)
+    if (autoFlag) {
+      permissionMode = "auto"
+      rest = (autoFlag[1] ?? "").trim()
       continue
     }
     const acceptEditsFlag = /^--accept-edits(?:\s+([\s\S]*))?$/.exec(rest)
@@ -110,19 +155,42 @@ const parseDelegateFlagsAndTask = (
     task: rest,
     ...(worktree !== undefined ? { worktree } : {}),
     ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     ...(permissionMode ? { permissionMode } : {})
   }
 }
 
-const deriveDelegateDescription = (task: string): string => {
+const deriveDelegateDescription = (task: string, delegateId: ExternalDelegateId): string => {
+  const fallback = delegateId === "antigravity" ? "Antigravity delegate" : "Claude Code delegate"
   const firstLine = task.split(/\r?\n/)[0]?.trim() ?? ""
-  if (firstLine.length <= 64) return firstLine || "Claude Code delegate"
+  if (firstLine.length <= 64) return firstLine || fallback
   return `${firstLine.slice(0, 61).trimEnd()}…`
 }
 
+const buildDirectParsed = (
+  delegateId: ExternalDelegateId,
+  rawBody: string
+): ParsedComposerDelegateCommand => {
+  const parsed = parseDelegateFlagsAndTask(rawBody)
+  if (parsed.task.length === 0) {
+    return { kind: "direct_missing_task", delegateId }
+  }
+  return {
+    kind: "direct",
+    delegateId,
+    task: parsed.task,
+    description: deriveDelegateDescription(parsed.task, delegateId),
+    ...(parsed.worktree !== undefined ? { worktree: parsed.worktree } : {}),
+    ...(parsed.model ? { model: parsed.model } : {}),
+    ...(parsed.effort ? { effort: parsed.effort } : {}),
+    ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {})
+  }
+}
+
 /**
- * Parses `/claude <task>`, `/delegate claude <task>`, leading `@claude <task>`,
- * or mid-prompt `@claude` mentions for Desktop direct & agent-assisted delegation (#14285).
+ * Parses `/claude`, `/agy`, `/antigravity`, `/delegate claude|agy|antigravity`,
+ * leading `@claude` / `@agy` / `@antigravity`, or mid-prompt `@claude` / `@agy` / `@antigravity`
+ * mentions for Desktop direct & agent-assisted delegation (#14285, #14344).
  */
 export const parseComposerDelegateCommand = (
   rawPrompt: string
@@ -132,52 +200,39 @@ export const parseComposerDelegateCommand = (
 
   const slashClaude = /^\/claude(?=$|\s)([\s\S]*)$/i.exec(trimmed)
   if (slashClaude) {
-    const parsed = parseDelegateFlagsAndTask(slashClaude[1] ?? "")
-    if (parsed.task.length === 0) {
-      return { kind: "direct_missing_task", delegateId: "claude" }
-    }
-    return {
-      kind: "direct",
-      delegateId: "claude",
-      task: parsed.task,
-      description: deriveDelegateDescription(parsed.task),
-      ...(parsed.worktree !== undefined ? { worktree: parsed.worktree } : {}),
-      ...(parsed.model ? { model: parsed.model } : {}),
-      ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {})
-    }
+    return buildDirectParsed("claude", slashClaude[1] ?? "")
+  }
+
+  const slashAgy = /^\/(?:agy|antigravity)(?=$|\s)([\s\S]*)$/i.exec(trimmed)
+  if (slashAgy) {
+    return buildDirectParsed("antigravity", slashAgy[1] ?? "")
   }
 
   const slashDelegateClaude = /^\/delegate\s+claude(?=$|\s)([\s\S]*)$/i.exec(trimmed)
   if (slashDelegateClaude) {
-    const parsed = parseDelegateFlagsAndTask(slashDelegateClaude[1] ?? "")
-    if (parsed.task.length === 0) {
-      return { kind: "direct_missing_task", delegateId: "claude" }
-    }
-    return {
-      kind: "direct",
-      delegateId: "claude",
-      task: parsed.task,
-      description: deriveDelegateDescription(parsed.task),
-      ...(parsed.worktree !== undefined ? { worktree: parsed.worktree } : {}),
-      ...(parsed.model ? { model: parsed.model } : {}),
-      ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {})
-    }
+    return buildDirectParsed("claude", slashDelegateClaude[1] ?? "")
   }
 
-  const leadingMention = /^@claude(?=$|\s)([\s\S]*)$/i.exec(trimmed)
-  if (leadingMention) {
-    const parsed = parseDelegateFlagsAndTask(leadingMention[1] ?? "")
-    if (parsed.task.length === 0) {
-      return { kind: "direct_missing_task", delegateId: "claude" }
-    }
+  const slashDelegateAgy = /^\/delegate\s+(?:agy|antigravity)(?=$|\s)([\s\S]*)$/i.exec(trimmed)
+  if (slashDelegateAgy) {
+    return buildDirectParsed("antigravity", slashDelegateAgy[1] ?? "")
+  }
+
+  const leadingClaude = /^@claude(?=$|\s)([\s\S]*)$/i.exec(trimmed)
+  if (leadingClaude) {
+    return buildDirectParsed("claude", leadingClaude[1] ?? "")
+  }
+
+  const leadingAgy = /^@(?:agy|antigravity)(?=$|\s)([\s\S]*)$/i.exec(trimmed)
+  if (leadingAgy) {
+    return buildDirectParsed("antigravity", leadingAgy[1] ?? "")
+  }
+
+  if (/(?:^|[\s(])@(?:agy|antigravity)(?=$|[\s.,:;!?)\]])/i.test(trimmed)) {
     return {
-      kind: "direct",
-      delegateId: "claude",
-      task: parsed.task,
-      description: deriveDelegateDescription(parsed.task),
-      ...(parsed.worktree !== undefined ? { worktree: parsed.worktree } : {}),
-      ...(parsed.model ? { model: parsed.model } : {}),
-      ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {})
+      kind: "inline_mention",
+      delegateId: "antigravity",
+      prompt: trimmed
     }
   }
 

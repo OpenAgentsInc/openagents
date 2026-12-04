@@ -838,3 +838,35 @@ export {
   type AntigravityOAuthLoginSession,
   type PreparedAntigravityLaunchEnv
 } from "./delegates/antigravityAuth.ts"
+export {
+  AcpAgentRunner,
+  DEFAULT_AGY_CONTINUATION_QUIET_MS,
+  DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS,
+  DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS,
+  MAX_AGY_FS_READ_BYTES,
+  type AcpAgentRunnerOptions,
+  type AcpRunnerAttachment,
+  type AcpRunnerPermissionPrompt,
+  type AcpRunnerQuestionPrompt,
+  type AcpRunnerStreamEvent,
+  type AcpRunnerToolEvent,
+  type AcpRunnerTurnInput,
+  type AcpRunnerTurnResult,
+  type AcpRunnerUsageSnapshot
+} from "./delegates/antigravityAcpRunner.ts"
+export {
+  AntigravityDelegateManager,
+  type AntigravityDelegateManagerDeps
+} from "./delegates/antigravityDelegateManager.ts"
+export {
+  buildAntigravityDelegateToolDefinition,
+  createAntigravityDelegatePlugin,
+  DELEGATE_ANTIGRAVITY_INPUT_SCHEMA,
+  formatAntigravityDelegateHandoffNote,
+  type AntigravityDelegateOpenCodePluginOptions
+} from "./delegates/antigravityDelegatePlugin.ts"
+export {
+  buildExternalAgentDelegatesRegistration,
+  syncExternalAgentDelegatesNamespace,
+  type ExternalAgentDelegatesRegistryInput
+} from "./delegates/externalDelegatesNamespace.ts"

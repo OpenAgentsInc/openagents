@@ -456,6 +456,18 @@ export const KNOWN_AGENT_EXTENSIONS: Readonly<Record<string, KnownAgentExtension
     defaultArgs: ["acp"],
     supportsMultiInstance: true,
     notes: "Local/bridge OpenClaw ACP agent (`openclaw acp`)."
+  },
+  antigravity: {
+    id: "antigravity",
+    displayName: "Google Antigravity",
+    defaultCommand: "agy",
+    defaultArgs: ["acp", "--stdio", "--process-per-session", "--disable-telemetry"],
+    defaultEnv: {
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+      SSH_CONNECTION: "1"
+    },
+    supportsMultiInstance: true,
+    notes: "Google Antigravity coding agent over ACP (`agy acp --stdio --process-per-session`)."
   }
 }
 
@@ -530,6 +542,19 @@ export const BuiltinRuntimePreset = Schema.Struct({
 export type BuiltinRuntimePreset = typeof BuiltinRuntimePreset.Type
 
 export const BUILTIN_RUNTIME_PRESETS: ReadonlyArray<BuiltinRuntimePreset> = [
+  {
+    id: "antigravity",
+    name: "Google Antigravity (Local ACP)",
+    description: "Run Google Antigravity (`agy acp --stdio --process-per-session`) locally on your workstation.",
+    kind: "acp_local",
+    hostScope: "desktop",
+    supportsMultiInstance: true,
+    defaultTransportConfig: {
+      kind: "acp_stdio",
+      command: "agy",
+      args: ["acp", "--stdio", "--process-per-session", "--disable-telemetry"]
+    }
+  },
   {
     id: "hermes",
     name: "Hermes (Local ACP)",

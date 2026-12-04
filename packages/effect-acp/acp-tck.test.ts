@@ -275,4 +275,47 @@ describe("@openagentsinc/effect-acp standalone TCK (compiled dist/)", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   })
+
+  it("drops non-JSON diagnostic stdout lines when ignoreNonJsonLines is enabled and tolerates unknown sessionUpdate discriminators (#14344)", async () => {
+    const skippedLines: Array<string> = []
+    const seenUpdates: Array<string> = []
+    const noisyAgentScript = [
+      "const rl = require('node:readline').createInterface({ input: process.stdin });",
+      "process.stdout.write('[agy] starting ACP stdio server...\\n');",
+      "rl.on('line', (line) => {",
+      "  const msg = JSON.parse(line);",
+      "  if (msg.method === 'initialize') {",
+      "    process.stdout.write('diagnostic telemetry disabled\\n');",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, capabilities: {}, info: { name: 'agy-stdio', version: '1.5.23' }, authMethods: [] } }) + '\\n');",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's_1', update: { sessionUpdate: 'future_agy_update_v99', detail: 'ok' } } }) + '\\n');",
+      "  }",
+      "});"
+    ].join(" ")
+
+    const init = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const transport = yield* AcpTransports.makeAcpStdioTransport({
+            command: process.execPath,
+            args: ["-e", noisyAgentScript],
+            ignoreNonJsonLines: true,
+            onNonJsonStdout: (line) => skippedLines.push(line)
+          })
+          const client = yield* Acp.makeAcpClient(transport, {
+            onSessionUpdate: (ev) => seenUpdates.push(ev.update.sessionUpdate)
+          })
+          const res = yield* client.initialize({ protocolVersion: 2 })
+          yield* Effect.sleep("40 millis")
+          return res
+        })
+      )
+    )
+
+    expect(init.agentInfo?.name).toBe("agy-stdio")
+    expect(skippedLines).toEqual([
+      "[agy] starting ACP stdio server...",
+      "diagnostic telemetry disabled"
+    ])
+    expect(seenUpdates).toEqual(["future_agy_update_v99"])
+  })
 })
