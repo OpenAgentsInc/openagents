@@ -606,21 +606,60 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             }
                             const hasActivity = msg.activity.length > 0
                             const hasReply = msg.text.length > 0
-                            const hasRunningTool = msg.activity.some(
-                              (item) =>
-                                item.running === true &&
-                                (item.kind === "command" || item.kind === "view")
-                            )
+                            const runningTool = [...msg.activity]
+                              .reverse()
+                              .find(
+                                (item) =>
+                                  item.running === true &&
+                                  (item.kind === "command" || item.kind === "view")
+                              )
                             const hasRunningThought = msg.activity.some(
                               (item) => item.running === true && item.kind === "thought"
                             )
-                            const workingLabel = hasReply
-                              ? "Responding…"
-                              : hasRunningTool
-                                ? "Working…"
-                                : hasRunningThought
-                                  ? "Thinking…"
-                                  : "Working…"
+                            const msgModelId = msg.model || model.selectedModel
+                            const msgModelLabel =
+                              model.availableModels.find((m) => m.id === msgModelId)?.name ??
+                              msgModelId
+                            const q4Srv = model.localModel?.qwen4?.server
+                            const q4LiveStarting =
+                              activeModelIsQwen4 && q4Srv?.state === "starting"
+                            let workingLabel: string
+                            let workingDetail: string | undefined
+                            if (runningTool) {
+                              workingLabel =
+                                runningTool.kind === "view"
+                                  ? "Reading file…"
+                                  : "Running command…"
+                              const rawTarget =
+                                (runningTool.kind === "view"
+                                  ? runningTool.path
+                                  : runningTool.command) ?? ""
+                              const trimmedTarget = rawTarget.replace(/\s+/g, " ").trim()
+                              workingDetail =
+                                trimmedTarget.length > 72
+                                  ? `${trimmedTarget.slice(0, 69)}…`
+                                  : trimmedTarget || msgModelLabel
+                            } else if (hasReply) {
+                              workingLabel = "Responding…"
+                              workingDetail = msgModelLabel
+                            } else if (hasRunningThought) {
+                              workingLabel = "Thinking…"
+                              workingDetail = msgModelLabel
+                            } else if (msg.statusPhase && msg.statusPhase.length > 0) {
+                              workingLabel = msg.statusPhase
+                              workingDetail = msg.statusDetail || msgModelLabel
+                            } else if (q4LiveStarting) {
+                              workingLabel = q4Srv?.startupPhase || "Loading Qwen4 35B-A3B…"
+                              workingDetail =
+                                q4Srv?.startupDetail ||
+                                `Metal 4 · ${formatServerEngineLabel(
+                                  q4Srv?.engine ?? null,
+                                  model.localModel?.hardware.backend ?? "metal"
+                                )}`
+                            } else {
+                              workingLabel = "Preparing response…"
+                              workingDetail = msgModelLabel
+                            }
 
                             return h.div
                               .key(msg.id)
@@ -671,7 +710,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                     : null,
                                   msg.streaming
                                     ? WorkingRow(h, {
-                                        label: workingLabel
+                                        label: workingLabel,
+                                        ...(workingDetail ? { detail: workingDetail } : {})
                                       })
                                     : (() => {
                                         const metricsText = formatAppMessageMetricsText(msg)
@@ -910,6 +950,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     if (serverStarting) {
                       const loadingModelName = activeModelIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"
                       const srvEngine = activeModelIsQwen4 ? (lm.qwen4?.server.engine ?? null) : lm.server.engine
+                      const startupPhase = activeModelIsQwen4 ? (lm.qwen4?.server.startupPhase ?? null) : null
+                      const startupDetail = activeModelIsQwen4 ? (lm.qwen4?.server.startupDetail ?? null) : null
+                      const warmupText = startupPhase
+                        ? startupDetail
+                          ? `${startupPhase} · ${startupDetail}`
+                          : startupPhase
+                        : `Loading ${loadingModelName} on ${formatServerEngineLabel(
+                            srvEngine,
+                            lm.hardware.backend
+                          )}…`
                       return h.div
                         .key("app-local-warmup")
                         .class("oa-app-local-warmup")
@@ -918,13 +968,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           "data-testid": "app-local-warmup-banner"
                         })
                         .children(
-                          LoadingIndicator(h, { size: 12, label: `Loading ${loadingModelName}` }),
-                          h.span(
-                            `Loading ${loadingModelName} on ${formatServerEngineLabel(
-                              srvEngine,
-                              lm.hardware.backend
-                            )}…`
-                          )
+                          LoadingIndicator(h, { size: 12, label: startupPhase || `Loading ${loadingModelName}` }),
+                          h.span(warmupText)
                         )
                     }
                     const activeVariant = activeModelIsQwen4

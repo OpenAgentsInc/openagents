@@ -180,6 +180,13 @@ export function createAuthModeCoordinator(
     } else {
       void rt.engine.start().catch(() => undefined)
     }
+    if (
+      !isSmokeExitEnabled() &&
+      (isLocalModelSelection(rt.prefs.selectedModel) ||
+        rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
+    ) {
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+    }
   }
 
   const enterLocalOnlyMode = (): DesktopPrefs => {
@@ -194,7 +201,8 @@ export function createAuthModeCoordinator(
     })
     if (
       !isSmokeExitEnabled() &&
-      isLocalModelSelection(rt.prefs.selectedModel)
+      (isLocalModelSelection(rt.prefs.selectedModel) ||
+        rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
     }

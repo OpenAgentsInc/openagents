@@ -217,6 +217,13 @@ export type OpenAgentsEngineEvent =
       readonly autonomous: boolean
       readonly conversationId?: string | undefined
     }
+  | {
+      readonly kind: "turn_status"
+      readonly phase: string
+      readonly detail?: string | undefined
+      readonly sessionId?: string | undefined
+      readonly conversationId?: string | undefined
+    }
   | { readonly kind: "thought"; readonly text: string; readonly conversationId?: string | undefined }
   | { readonly kind: "ask"; readonly command: string; readonly ticket: number; readonly conversationId?: string | undefined }
   | {

@@ -548,6 +548,7 @@ export type AppTurnWorkerEvent = Extract<
   {
     readonly kind:
       | "turn_started"
+      | "turn_status"
       | "thought"
       | "ask"
       | "command"
@@ -621,6 +622,8 @@ export const applyBackgroundWorkerEvent = (
   let durationMs = last.durationMs
   let messageModel = last.model
   let messageStats = last.stats
+  let statusPhase = last.statusPhase
+  let statusDetail = last.statusDetail
   let streaming = last.streaming
   let submitting = bg.submitting
   let activeTurnId = bg.activeTurnId
@@ -642,8 +645,15 @@ export const applyBackgroundWorkerEvent = (
   }
 
   switch (event.kind) {
+    case "turn_status": {
+      statusPhase = event.phase
+      statusDetail = event.detail
+      break
+    }
     case "thought": {
       if (event.text.length === 0) return { model, commands: [] }
+      statusPhase = undefined
+      statusDetail = undefined
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
         queueAppStreamDelta(bg.conversationId, bg.activeTurnId, "thinking_delta", event.text)
@@ -782,6 +792,8 @@ export const applyBackgroundWorkerEvent = (
     }
     case "reply": {
       if (event.text.length === 0) return { model, commands: [] }
+      statusPhase = undefined
+      statusDetail = undefined
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
         queueAppStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
@@ -896,13 +908,16 @@ export const applyBackgroundWorkerEvent = (
         errorText
       })
       activeTurnId = ""
+      statusPhase = undefined
+      statusDetail = undefined
       break
     }
   }
 
   const nextMessages = [...bg.messages]
+  const { statusPhase: _prevBgPhase, statusDetail: _prevBgDetail, ...lastBgBase } = last
   nextMessages[lastIdx] = {
-    ...last,
+    ...lastBgBase,
     text: replyText,
     rawText: replyRawText,
     activity,
@@ -912,6 +927,8 @@ export const applyBackgroundWorkerEvent = (
     durationMs,
     ...(messageModel !== undefined ? { model: messageModel } : {}),
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
+    ...(statusPhase !== undefined ? { statusPhase } : {}),
+    ...(statusDetail !== undefined ? { statusDetail } : {}),
     streaming,
     fadeActive: false
   }

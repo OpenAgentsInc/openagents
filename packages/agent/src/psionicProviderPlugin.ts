@@ -154,6 +154,17 @@ export const extractPsionicServerMetricsFromPayload = extractProviderServerMetri
 export const computePsionicTurnTelemetry = computeProviderTurnTelemetry
 export const wrapPsionicResponseForTelemetry = wrapProviderResponseForTelemetry
 
+export interface PsionicTurnStatusUpdate {
+  readonly sessionId?: string | undefined
+  readonly phase: string
+  readonly detail?: string | undefined
+  readonly promptTokens?: number | undefined
+  readonly cachedTokens?: number | undefined
+  readonly prefillDone?: number | undefined
+  readonly prefillTotal?: number | undefined
+  readonly prefillTps?: number | undefined
+}
+
 export interface PsionicProviderPluginOptions {
   readonly ensureServerBaseUrl: () => Promise<string>
   readonly restartServer?: (() => Promise<string>) | undefined
@@ -175,10 +186,14 @@ export interface PsionicProviderPluginOptions {
   readonly restartQwen4Server?: (() => Promise<string>) | undefined
   readonly getQwen4ContextLimit?: (() => number) | undefined
   readonly getQwen4ModelDisplayName?: (() => string) | undefined
+  readonly getQwen4StartupStatus?:
+    | (() => { readonly phase: string; readonly detail?: string | undefined } | null)
+    | undefined
   readonly isQwen4MtpActive?: (() => boolean) | undefined
   readonly isQwen4VisionReady?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onQwen4StreamProgress?: ((progress: PsionicStreamProgress) => void) | undefined
+  readonly onTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
 }
@@ -1031,7 +1046,26 @@ export const createPsionicProviderPlugin = (
               let ergoApiKey: string | undefined
               let toolParamTypes: Qwen4ToolParamSchemaMap | undefined
 
+              const emitStatus = (phase: string, detail?: string | undefined) => {
+                if (isAuxiliaryKind || !options.onTurnStatus) return
+                try {
+                  options.onTurnStatus({
+                    ...(event.sessionID ? { sessionId: event.sessionID } : {}),
+                    phase,
+                    ...(detail ? { detail } : {})
+                  })
+                } catch {
+                  // Never let UI status hooks interrupt requests.
+                }
+              }
+
               if (isQwen4) {
+                const startup = options.getQwen4StartupStatus?.()
+                if (startup) {
+                  emitStatus(startup.phase, startup.detail)
+                } else {
+                  emitStatus("Preparing Qwen4 35B-A3B…", "Checking local Metal 4 server")
+                }
                 const resolvedFromCallback = options.ensureQwen4ServerBaseUrl
                   ? yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
                   : (process.env["OA_PSIONIC_QWEN4_URL"] ?? DEFAULT_QWEN4_BASE_URL)
@@ -1059,7 +1093,10 @@ export const createPsionicProviderPlugin = (
                     })
                   )
                 }
+                const approxKb = Math.max(1, Math.round((bodyText?.length ?? 0) / 1024))
+                emitStatus("Sending prompt…", `Qwen4 35B-A3B · Metal 4 (~${approxKb} KB)`)
               } else if (isErgoLocal) {
+                emitStatus("Starting Ergo 1.1T…", "Local Metal 4 runtime")
                 const rawErgoLocalBase = options.ensureErgoLocalServerBaseUrl
                   ? yield* Effect.promise(() => options.ensureErgoLocalServerBaseUrl!())
                   : (process.env["OA_PSIONIC_ERGO_LOCAL_URL"] ?? DEFAULT_ERGO_LOCAL_BASE_URL)
@@ -1075,7 +1112,9 @@ export const createPsionicProviderPlugin = (
                     })
                   )
                 }
+                emitStatus("Prefilling prompt…", "Ergo 1.1T · Local Metal 4")
               } else if (isErgo) {
+                emitStatus("Connecting to Ergo 1.1T…", "Remote inference endpoint")
                 const rawErgoBase = options.resolveErgoServerBaseUrl
                   ? yield* Effect.promise(() =>
                       Promise.resolve(options.resolveErgoServerBaseUrl!())
@@ -1101,7 +1140,9 @@ export const createPsionicProviderPlugin = (
                     })
                   )
                 }
+                emitStatus("Waiting for response…", "Ergo 1.1T")
               } else {
+                emitStatus("Starting Inkling 2 Mini…", "Checking local Psionic server")
                 const liveBaseUrl = yield* Effect.promise(() => options.ensureServerBaseUrl())
                 targetUrl = resolvePsionicChatCompletionsUrl(liveBaseUrl)
                 if (parsedBody !== null) {
@@ -1115,6 +1156,7 @@ export const createPsionicProviderPlugin = (
                   })
                   bodyText = JSON.stringify(normalized)
                 }
+                emitStatus("Prefilling prompt…", "Inkling 2 Mini · Local")
               }
 
               const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
@@ -1157,12 +1199,21 @@ export const createPsionicProviderPlugin = (
           (event) =>
             Effect.sync(() => {
               const qwen4Meta = qwen4ResponseMetaByRequest.get(event.request)
+              const suppressAuxiliaryTelemetry = event.kind === "title"
               const normalizedResponse = qwen4Meta
                 ? wrapPsionicQwen4ResponseForToolCalls(event.response, {
-                    toolParamTypes: qwen4Meta.toolParamTypes
+                    toolParamTypes: qwen4Meta.toolParamTypes,
+                    onStatus:
+                      suppressAuxiliaryTelemetry || !options.onTurnStatus
+                        ? undefined
+                        : (status) => {
+                            options.onTurnStatus?.({
+                              ...(qwen4Meta.sessionId ? { sessionId: qwen4Meta.sessionId } : {}),
+                              ...status
+                            })
+                          }
                   })
                 : event.response
-              const suppressAuxiliaryTelemetry = event.kind === "title"
               event.response = telemetryTracker.wrapResponse(event.request, normalizedResponse, {
                 onTelemetry: suppressAuxiliaryTelemetry ? undefined : options.onTelemetry,
                 onStreamProgress:

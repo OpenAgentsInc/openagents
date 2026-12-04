@@ -1073,4 +1073,78 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       await mock.close()
     }
   }, 30_000)
+
+  it("streams live : oa-status SSE prefill progress as turn_status engine events without disrupting OpenAI SSE deltas", async () => {
+    const workspace = makeTempDir("oa-qwen4-sse-status-ws-")
+    const cfgDir = makeTempDir("oa-qwen4-sse-status-cfg-")
+    const mock = await startMockQwen4Server(async (req, res) => {
+      await readJsonBody(req)
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      res.write(
+        ': oa-status {"phase":"Prefilling prompt…","detail":"512 / 1500 tokens · 680 tok/s","prompt_tokens":1500,"cached_tokens":0,"prefill_done":512,"prefill_total":1500,"prefill_tps":680.0}\n\n'
+      )
+      res.write(
+        ': oa-status {"phase":"Generating first token…","detail":"Prefilled 1500 tokens (690 tok/s) · MTP K=2","prompt_tokens":1500,"cached_tokens":0,"prefill_done":1500,"prefill_total":1500,"prefill_tps":690.0}\n\n'
+      )
+      writeQwen4SseFrame(res, "q4-status-1", {
+        role: "assistant",
+        content: "Live SSE status verified."
+      })
+      writeQwen4SseFrame(res, "q4-status-1", {}, "stop", {
+        usage: { prompt_tokens: 1500, completion_tokens: 5 }
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => "http://127.0.0.1:18794/v1",
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mock.baseUrl
+      },
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      await engine.sendPrompt("verify live status", {
+        conversationId: "conv-qwen4-sse-status",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await engine.waitForIdle()
+
+      const statuses = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "turn_status" }> => e.kind === "turn_status"
+      )
+      expect(
+        statuses.some(
+          (s) =>
+            s.phase === "Prefilling prompt…" &&
+            s.detail === "512 / 1500 tokens · 680 tok/s" &&
+            s.conversationId === "conv-qwen4-sse-status"
+        )
+      ).toBe(true)
+      expect(
+        statuses.some(
+          (s) =>
+            s.phase === "Generating first token…" &&
+            s.detail?.includes("MTP K=2")
+        )
+      ).toBe(true)
+      const reply = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(reply).toContain("Live SSE status verified.")
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
 })

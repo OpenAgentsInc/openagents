@@ -566,6 +566,8 @@ export interface LocalModelQwen4ServerSnapshot {
   readonly modelFile: string | null
   readonly mtpActive: boolean
   readonly visionReady: boolean
+  readonly startupPhase?: string | null | undefined
+  readonly startupDetail?: string | null | undefined
   readonly error: string | null
 }
 

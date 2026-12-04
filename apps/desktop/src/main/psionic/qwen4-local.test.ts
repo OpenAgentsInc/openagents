@@ -905,4 +905,89 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
     expect(fakeEnv["OA_SMOKE_QWEN4_SCREENSHOT_DIR"]).toBeUndefined()
     expect(fakeEnv["PATH"]).toBe("/usr/bin")
   })
+
+  it("parses [psionic-qwen4-status] stderr lines and streams startupPhase/startupDetail live during Qwen4 boot", async () => {
+    const { parseQwen4StartupStatusLine } = await import("./qwen4-local.ts")
+    expect(
+      parseQwen4StartupStatusLine(
+        '[psionic-qwen4-status] {"phase":"Compiling Metal 4 shaders…","detail":"Loading qwen4-kernels pipelines"}'
+      )
+    ).toEqual({
+      phase: "Compiling Metal 4 shaders…",
+      detail: "Loading qwen4-kernels pipelines"
+    })
+    expect(parseQwen4StartupStatusLine("unrelated log line")).toBeNull()
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-status-test-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const qwenModelPath = path.join(qwenModelDir, "Qwen4-35B-A3B-Q4_K_M.gguf")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels.metal")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenModelPath, "GGUF")
+      fs.writeFileSync(qwenKernelsPath, "// kernels\n")
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const mockStatusSidecar = path.join(tmp, "mock-status-sidecar.mjs")
+      fs.writeFileSync(
+        mockStatusSidecar,
+        [
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          'const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : ""; };',
+          'const port = Number(getFlag("--port"));',
+          'process.stderr.write(\'[psionic-qwen4-status] {"phase":"Loading Qwen4 weights…","detail":"Apple M5 Max"}\\n\');',
+          "setTimeout(() => {",
+          '  process.stderr.write(\'[psionic-qwen4-status] {"phase":"Preparing GPU weights…","detail":"Packing Q8S HC"}\\n\');',
+          "  const server = http.createServer((req, res) => {",
+          '    if (req.url === "/health") {',
+          '      res.writeHead(200, { "content-type": "application/json" });',
+          '      res.end(JSON.stringify({ status: "ok", backend: "psionic-metal", max_ctx: 262144, model: "qwen4-35b-a3b", mtp_ready: true, vision_ready: true }));',
+          "      return;",
+          "    }",
+          "    res.writeHead(404); res.end();",
+          "  });",
+          '  server.listen(port, "127.0.0.1");',
+          '  process.on("SIGTERM", () => { server.close(() => process.exit(0)); });',
+          "}, 80);"
+        ].join("\n"),
+        "utf8"
+      )
+
+      const qwenPort = await findFreeLocalPort()
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        defaultPort: qwenPort,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath
+        },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockStatusSidecar] }
+      })
+
+      const observed: Array<string> = []
+      qwenSup.onStartupStatusChange((st) => {
+        if (st) observed.push(`${st.phase}|${st.detail ?? ""}`)
+      })
+      try {
+        await qwenSup.ensureServerBaseUrl()
+        expect(observed.some((s) => s.includes("Loading Qwen4 weights…|Apple M5 Max"))).toBe(true)
+        expect(observed.some((s) => s.includes("Preparing GPU weights…|Packing Q8S HC"))).toBe(true)
+        expect(qwenSup.getServerSnapshot().startupPhase).toBeNull()
+      } finally {
+        await qwenSup.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

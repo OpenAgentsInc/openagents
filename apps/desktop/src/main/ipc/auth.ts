@@ -7,6 +7,7 @@ import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
 import {
   ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit
 } from "../providers/byokDesktopHelpers.ts"
@@ -218,7 +219,11 @@ export function handleDesktopAuthMessage(
           `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
         )
       })
-      if (!isSmokeExitEnabled() && isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (
+        !isSmokeExitEnabled() &&
+        (isLocalModelSelection(rt.prefs.selectedModel) ||
+          rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
+      ) {
         void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
       }
       ctx.pushAuthLocalOnlyToWeb()

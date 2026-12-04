@@ -74,6 +74,7 @@ export {
   type PsionicReasoningEffortInput,
   type PsionicServerMetrics,
   type PsionicStreamProgress,
+  type PsionicTurnStatusUpdate,
   type PsionicTurnTelemetry,
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap

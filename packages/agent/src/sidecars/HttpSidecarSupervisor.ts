@@ -53,6 +53,7 @@ export interface HttpSidecarSpawnSpec {
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly logTailLines?: number | undefined
   readonly onSpawned?: ((child: ChildProcess) => void) | undefined
+  readonly onLogLine?: ((line: string) => void) | undefined
   readonly onExitAfterReady?:
     | ((code: number | null, signal: NodeJS.Signals | null) => void)
     | undefined
@@ -299,21 +300,79 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
     }
     await fsp.mkdir(path.dirname(spec.logFilePath), { recursive: true })
 
-    const logFd = fs.openSync(spec.logFilePath, "a")
     let child: ChildProcess
-    try {
-      child = spawn(spec.command, [...spec.args], {
-        stdio: ["ignore", logFd, logFd],
-        windowsHide: true,
-        ...(spec.env ? { env: spec.env } : {})
+    let logStream: fs.WriteStream | null = null
+    if (spec.onLogLine) {
+      logStream = fs.createWriteStream(spec.logFilePath, { flags: "a" })
+      logStream.on("error", () => {})
+      try {
+        child = spawn(spec.command, [...spec.args], {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          ...(spec.env ? { env: spec.env } : {})
+        })
+      } catch (err) {
+        logStream.end()
+        throw new Error(
+          `Failed to spawn ${this.name}: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+      const onLine = spec.onLogLine
+      const attachStream = (stream: NodeJS.ReadableStream | null | undefined) => {
+        if (!stream) return
+        let buf = ""
+        stream.on("data", (chunk: Buffer | string) => {
+          const text = typeof chunk === "string" ? chunk : chunk.toString("utf8")
+          logStream?.write(text)
+          buf += text
+          let nl = buf.indexOf("\n")
+          while (nl !== -1) {
+            const rawLine = buf.slice(0, nl).replace(/\r$/, "")
+            buf = buf.slice(nl + 1)
+            if (rawLine.length > 0) {
+              try {
+                onLine(rawLine)
+              } catch {
+                // Never let log callback break child lifecycle.
+              }
+            }
+            nl = buf.indexOf("\n")
+          }
+        })
+        stream.on("end", () => {
+          const tail = buf.replace(/\r$/, "")
+          buf = ""
+          if (tail.length > 0) {
+            try {
+              onLine(tail)
+            } catch {
+              // Ignore listener errors.
+            }
+          }
+        })
+      }
+      attachStream(child.stdout)
+      attachStream(child.stderr)
+      child.once("close", () => {
+        logStream?.end()
+        logStream = null
       })
-    } catch (err) {
+    } else {
+      const logFd = fs.openSync(spec.logFilePath, "a")
+      try {
+        child = spawn(spec.command, [...spec.args], {
+          stdio: ["ignore", logFd, logFd],
+          windowsHide: true,
+          ...(spec.env ? { env: spec.env } : {})
+        })
+      } catch (err) {
+        fs.closeSync(logFd)
+        throw new Error(
+          `Failed to spawn ${this.name}: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
       fs.closeSync(logFd)
-      throw new Error(
-        `Failed to spawn ${this.name}: ${err instanceof Error ? err.message : String(err)}`
-      )
     }
-    fs.closeSync(logFd)
 
     this.child = child
     spec.onSpawned?.(child)

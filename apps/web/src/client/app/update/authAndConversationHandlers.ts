@@ -264,6 +264,34 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       startedAtMs: 0,
       durationMs: null,
       model: $.model.selectedModel,
+      ...(() => {
+        const selectedLabel =
+          $.model.availableModels.find((m) => m.id === $.model.selectedModel)?.name ??
+          $.model.selectedModel
+        const q4Srv = $.model.localModel?.qwen4?.server
+        if ($.model.selectedModel === "psionic/qwen4-35b-a3b") {
+          if (q4Srv?.state === "starting") {
+            return {
+              statusPhase: q4Srv.startupPhase || "Loading Qwen4 35B-A3B…",
+              statusDetail: q4Srv.startupDetail || "Initializing Apple Silicon Metal 4"
+            }
+          }
+          if (q4Srv?.state === "ready") {
+            return {
+              statusPhase: "Sending prompt…",
+              statusDetail: "Qwen4 35B-A3B · Metal 4"
+            }
+          }
+          return {
+            statusPhase: "Preparing Qwen4 35B-A3B…",
+            statusDetail: "Starting local Metal 4 runtime"
+          }
+        }
+        return {
+          statusPhase: "Sending request…",
+          statusDetail: selectedLabel
+        }
+      })(),
       streaming: true,
       fadeActive: true
     }

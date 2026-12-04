@@ -76,6 +76,11 @@ export interface Qwen4HealthPayload {
   readonly pleMmapMb?: number | undefined;
 }
 
+export interface Qwen4StartupStatus {
+  readonly phase: string
+  readonly detail?: string | undefined
+}
+
 export interface Qwen4LocalServerSnapshot {
   readonly state: "idle" | "starting" | "ready" | "failed";
   readonly port: number | null;
@@ -85,7 +90,35 @@ export interface Qwen4LocalServerSnapshot {
   readonly modelFile: string | null;
   readonly mtpActive: boolean;
   readonly visionReady: boolean;
+  readonly startupPhase?: string | null | undefined;
+  readonly startupDetail?: string | null | undefined;
   readonly error: string | null;
+}
+
+const QWEN4_STATUS_LOG_PREFIX = "[psionic-qwen4-status] ";
+
+export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | null {
+  const idx = line.indexOf(QWEN4_STATUS_LOG_PREFIX);
+  if (idx === -1) return null;
+  const jsonPart = line.slice(idx + QWEN4_STATUS_LOG_PREFIX.length).trim();
+  if (!jsonPart.startsWith("{")) return null;
+  try {
+    const raw = JSON.parse(jsonPart) as unknown;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const rec = raw as Record<string, unknown>;
+    const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : "";
+    if (phase.length === 0) return null;
+    const detail =
+      typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
+        ? rec["detail"].trim()
+        : undefined;
+    return {
+      phase,
+      ...(detail !== undefined ? { detail } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function formatQwen4PickerDisplayName(input: {
@@ -534,6 +567,9 @@ export class Qwen4LocalSupervisor {
   private lastHealth: Qwen4HealthPayload | null = null;
   private lastError: string | null = null;
   private starting = false;
+  private startupPhase: string | null = null;
+  private startupDetail: string | null = null;
+  private readonly statusListeners = new Set<(status: Qwen4StartupStatus | null) => void>();
   private lifecycleGen = 0;
   private lastSpawnedModelFile: string | null = null;
   private lastSpawnedWithMtp = false;
@@ -634,6 +670,51 @@ export class Qwen4LocalSupervisor {
     return this.lastHealth;
   }
 
+  getStartupStatus(): Qwen4StartupStatus | null {
+    if (!this.starting || !this.startupPhase) return null;
+    return {
+      phase: this.startupPhase,
+      ...(this.startupDetail ? { detail: this.startupDetail } : {}),
+    };
+  }
+
+  onStartupStatusChange(listener: (status: Qwen4StartupStatus | null) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  private setStartupStatus(status: Qwen4StartupStatus | null): void {
+    const nextPhase = status?.phase ?? null;
+    const nextDetail = status?.detail ?? null;
+    if (this.startupPhase === nextPhase && this.startupDetail === nextDetail) {
+      return;
+    }
+    this.startupPhase = nextPhase;
+    this.startupDetail = nextDetail;
+    for (const listener of this.statusListeners) {
+      try {
+        listener(status);
+      } catch {
+        // Never let status listeners break sidecar startup.
+      }
+    }
+  }
+
+  prewarm(): Promise<string | null> {
+    const resolved = this.resolvePaths();
+    if (!this.opts.spawnCommand && !resolved.installed) {
+      return Promise.resolve(null);
+    }
+    return this.ensureServerBaseUrl().catch((err: unknown) => {
+      this.opts.logWarn?.(
+        `Qwen4 local prewarm failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    });
+  }
+
   getServerSnapshot(): Qwen4LocalServerSnapshot {
     const isReady = Boolean(this.activeBaseUrl);
     let port: number | null = null;
@@ -664,6 +745,8 @@ export class Qwen4LocalSupervisor {
       modelFile: this.lastSpawnedModelFile ?? this.lastHealth?.model ?? null,
       mtpActive: this.isMtpActive(),
       visionReady: this.isVisionReady(),
+      startupPhase: this.starting ? this.startupPhase : null,
+      startupDetail: this.starting ? this.startupDetail : null,
       error: this.lastError,
     };
   }
@@ -790,6 +873,10 @@ export class Qwen4LocalSupervisor {
 
     this.starting = true;
     this.lastError = null;
+    this.setStartupStatus({
+      phase: "Starting Qwen4 35B-A3B…",
+      detail: `Launching Metal 4 server (${ctxSize.toLocaleString("en-US")} ctx)`,
+    });
     try {
       const boot = await this.httpSupervisor.spawnAndWaitForHealth({
         command,
@@ -802,9 +889,17 @@ export class Qwen4LocalSupervisor {
         onSpawned: (proc) => {
           this.opts.logInfo?.(`Spawned psionic-qwen4-serve on ${baseUrl} (pid=${proc.pid ?? -1})`);
         },
+        onLogLine: (line) => {
+          if (this.lifecycleGen !== bootGen) return;
+          const parsedStatus = parseQwen4StartupStatusLine(line);
+          if (parsedStatus) {
+            this.setStartupStatus(parsedStatus);
+          }
+        },
         onExitAfterReady: () => {
           this.activeBaseUrl = null;
           this.lastHealth = null;
+          this.setStartupStatus(null);
         },
       });
 
@@ -824,6 +919,7 @@ export class Qwen4LocalSupervisor {
       throw err;
     } finally {
       this.starting = false;
+      this.setStartupStatus(null);
     }
   }
 
@@ -837,6 +933,7 @@ export class Qwen4LocalSupervisor {
     this.lastHealth = null;
     this.lastError = null;
     this.starting = false;
+    this.setStartupStatus(null);
     this.lastSpawnedModelFile = null;
     this.lastSpawnedWithMtp = false;
     this.lastSpawnedWithMmproj = false;

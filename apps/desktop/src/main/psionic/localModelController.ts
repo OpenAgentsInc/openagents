@@ -5,6 +5,7 @@ import {
   type LocalModelControllerDeps as AgentLocalModelControllerDeps,
   type LocalModelPrefsSlice
 } from "@openagentsinc/agent/sidecars/localModelController.ts"
+import { isPsionicQwen4ModelId } from "@openagentsinc/agent"
 import type {
   LocalModelCompanionSnapshot,
   LocalModelDownloadSnapshot,
@@ -370,6 +371,43 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
 
   const buildEnrichedSnapshot = (): LocalModelSnapshot => enrichSnapshot(inner.buildSnapshot())
 
+  qwen4Local?.onStartupStatusChange?.(() => {
+    inner.broadcastNow()
+  })
+
+  const prewarmIfConfigured = (): void => {
+    const current = deps.getPrefs()
+    if (
+      qwen4Local &&
+      isPsionicQwen4ModelId(current.selectedModel) &&
+      current.localModelPrewarm !== false
+    ) {
+      if (qwen4Local.resolvePaths().installed) {
+        const srv = qwen4Local.getServerSnapshot()
+        if (srv.state !== "ready" && srv.state !== "starting") {
+          deps.logInfo?.("Prewarming Psionic Qwen4 35B-A3B local server")
+          void Promise.resolve()
+            .then(async () => {
+              if (psionic.getSupervisorSnapshot().state !== "idle") {
+                await psionic.stopServer().catch(() => undefined)
+              }
+              await qwen4Local.prewarm()
+            })
+            .finally(() => {
+              inner.broadcastNow()
+            })
+        }
+      }
+      return
+    }
+    inner.prewarmIfConfigured()
+  }
+
+  const probeAndPrewarmIfConfigured = async (): Promise<void> => {
+    await inner.ensureProbed()
+    prewarmIfConfigured()
+  }
+
   const restartQwen4IfRunning = async (): Promise<void> => {
     if (!qwen4Local) return
     const srv = qwen4Local.getServerSnapshot()
@@ -397,8 +435,17 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       inner.hasAnyInstalledVariant() || Boolean(qwen4Local?.resolvePaths().installed),
     buildSnapshot: buildEnrichedSnapshot,
     getSnapshotAsync: async () => enrichSnapshot(await inner.getSnapshotAsync()),
+    prewarmIfConfigured,
+    probeAndPrewarmIfConfigured,
     handlePrefsChanged: (prev, next) => {
       inner.handlePrefsChanged(prev, next)
+      if (
+        prev.selectedModel !== next.selectedModel &&
+        isPsionicQwen4ModelId(next.selectedModel) &&
+        next.localModelPrewarm !== false
+      ) {
+        prewarmIfConfigured()
+      }
       const qwen4Changed =
         prev.localModelQwen4VariantId !== next.localModelQwen4VariantId ||
         prev.localModelQwen4ContextTokens !== next.localModelQwen4ContextTokens ||

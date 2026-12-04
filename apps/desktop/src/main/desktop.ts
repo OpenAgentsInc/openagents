@@ -174,6 +174,7 @@ function ensureRuntime(): DesktopRuntime {
       restartQwen4Server: sidecarMutex.restartQwen4Server,
       getQwen4ContextLimit: () => qwen4Local.getEffectiveContextTokens(),
       getQwen4ModelDisplayName: () => qwen4Local.getModelDisplayName(),
+      getQwen4StartupStatus: () => qwen4Local.getStartupStatus(),
       isQwen4MtpActive: () => qwen4Local.isMtpActive(),
       isQwen4VisionReady: () => qwen4Local.isVisionReady(),
       onQwen4StreamProgress: (progress) => {
@@ -210,6 +211,19 @@ function ensureRuntime(): DesktopRuntime {
     })
   })
   engineRef = engine
+  qwen4Local.onStartupStatusChange((status) => {
+    if (!status) return
+    const diag = engine.getDiagnostics()
+    if (!diag.turnActive) return
+    if (c.getCurrentPrefs().selectedModel !== "psionic/qwen4-35b-a3b") return
+    windowBus.pushEventToWeb({
+      kind: "turn_status",
+      phase: status.phase,
+      ...(status.detail !== undefined ? { detail: status.detail } : {}),
+      ...(diag.activeSessionId ? { sessionId: diag.activeSessionId } : {}),
+      ...(diag.activeConversationId ? { conversationId: diag.activeConversationId } : {})
+    })
+  })
   authManager.onSessionChange((session) => {
     engine.setAccessToken(session?.accessToken ?? null)
   })

@@ -129,6 +129,19 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
             ctx.localTelemetry = telemetry
             ctx.recordHttpTurnTelemetry(telemetry)
             ctx.options.psionic?.onTelemetry?.(telemetry)
+          },
+          onTurnStatus: (status) => {
+            const conversationId = status.sessionId
+              ? (ctx.sessionToConv.get(status.sessionId) ?? ctx.activeConversationId)
+              : ctx.activeConversationId
+            ctx.emit({
+              kind: "turn_status",
+              phase: status.phase,
+              ...(status.detail !== undefined ? { detail: status.detail } : {}),
+              ...(status.sessionId !== undefined ? { sessionId: status.sessionId } : {}),
+              ...(conversationId ? { conversationId } : {})
+            })
+            ctx.options.psionic?.onTurnStatus?.(status)
           }
         }
       : undefined

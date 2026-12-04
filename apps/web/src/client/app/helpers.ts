@@ -614,6 +614,14 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         modelFile: typeof rawQ4Srv["modelFile"] === "string" ? rawQ4Srv["modelFile"] : null,
         mtpActive,
         visionReady,
+        startupPhase:
+          typeof rawQ4Srv["startupPhase"] === "string" && rawQ4Srv["startupPhase"].length > 0
+            ? rawQ4Srv["startupPhase"]
+            : null,
+        startupDetail:
+          typeof rawQ4Srv["startupDetail"] === "string" && rawQ4Srv["startupDetail"].length > 0
+            ? rawQ4Srv["startupDetail"]
+            : null,
         error:
           typeof rawQ4Srv["error"] === "string" && rawQ4Srv["error"].length > 0
             ? rawQ4Srv["error"]

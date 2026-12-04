@@ -504,6 +504,13 @@ export const AppWorkerEvent = Schema.Union([
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
+    kind: Schema.Literal("turn_status"),
+    phase: Schema.String,
+    detail: Schema.optional(Schema.String),
+    sessionId: Schema.optional(Schema.String),
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
     kind: Schema.Literal("thought"),
     text: Schema.String,
     conversationId: Schema.optional(Schema.String)
@@ -642,6 +649,19 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
         autonomous: asBool(obj["autonomous"]),
         ...convField
       }
+    case "turn_status": {
+      const phase = asString(obj["phase"]).trim()
+      if (phase.length === 0) return null
+      const detail = asString(obj["detail"]).trim()
+      const sessionId = asString(obj["sessionId"]).trim()
+      return {
+        kind: "turn_status",
+        phase,
+        ...(detail.length > 0 ? { detail } : {}),
+        ...(sessionId.length > 0 ? { sessionId } : {}),
+        ...convField
+      }
+    }
     case "thought":
       return { kind: "thought", text: asString(obj["text"]), ...convField }
     case "ask":
@@ -841,6 +861,8 @@ export const AppMessage = Schema.Struct({
   durationMs: Schema.NullOr(Schema.Number),
   model: Schema.optional(Schema.String),
   stats: Schema.optional(AppTurnStats),
+  statusPhase: Schema.optional(Schema.String),
+  statusDetail: Schema.optional(Schema.String),
   streaming: Schema.Boolean,
   fadeActive: Schema.Boolean
 })

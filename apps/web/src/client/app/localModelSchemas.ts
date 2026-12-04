@@ -93,6 +93,8 @@ export const AppLocalModelQwen4Server = Schema.Struct({
   modelFile: Schema.NullOr(Schema.String),
   mtpActive: Schema.Boolean,
   visionReady: Schema.Boolean,
+  startupPhase: Schema.optional(Schema.NullOr(Schema.String)),
+  startupDetail: Schema.optional(Schema.NullOr(Schema.String)),
   error: Schema.NullOr(Schema.String)
 })
 export type AppLocalModelQwen4Server = typeof AppLocalModelQwen4Server.Type

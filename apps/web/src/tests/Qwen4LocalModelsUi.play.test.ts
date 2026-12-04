@@ -672,6 +672,35 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play
               .expect(Locator.text("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"))
               .toBeAbsent()
+
+            // 7. Submit a Qwen4 prompt -> WorkingRow immediately displays detailed startup/prefill status (never bare "Working…")
+            yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
+            yield* TestHost.settle
+            yield* play.type(Locator.testId("app-input"), "hi who are you")
+            yield* play.click(Locator.testId("app-submit"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("working-row")).toExist()
+            yield* play.expect(Locator.testId("working-row")).toHaveText(/Qwen4 35B-A3B/)
+
+            dispatchAppWorkerEvent(
+              {
+                kind: "turn_status",
+                phase: "Prefilling prompt…",
+                detail: "512 / 1954 tokens · 679 tok/s"
+              },
+              1000
+            )
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("working-row")).toHaveText(/Prefilling prompt…/)
+            yield* play
+              .expect(Locator.testId("working-row"))
+              .toHaveText(/512 \/ 1954 tokens · 679 tok\/s/)
+
+            dispatchAppWorkerEvent({ kind: "reply", text: "I am Qwen4 35B-A3B running locally." }, 1200)
+            dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1400)
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("working-row")).toBeAbsent()
+            yield* play.expect(Locator.text("I am Qwen4 35B-A3B running locally.")).toExist()
           }).pipe(Effect.provide(makeQwen4AppTestLayer(submitted)))
         } finally {
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]

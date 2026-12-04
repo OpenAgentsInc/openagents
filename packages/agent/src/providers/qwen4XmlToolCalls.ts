@@ -345,15 +345,66 @@ const findPartialOpenTagSuffixLength = (text: string): number => {
   return 0
 }
 
+export interface PsionicQwen4SseStatus {
+  readonly phase: string
+  readonly detail?: string | undefined
+  readonly promptTokens?: number | undefined
+  readonly cachedTokens?: number | undefined
+  readonly prefillDone?: number | undefined
+  readonly prefillTotal?: number | undefined
+  readonly prefillTps?: number | undefined
+}
+
+const OA_STATUS_COMMENT_PREFIX = ": oa-status "
+
+export const parsePsionicQwen4SseStatusLine = (line: string): PsionicQwen4SseStatus | null => {
+  if (!line.startsWith(OA_STATUS_COMMENT_PREFIX)) return null
+  const jsonPart = line.slice(OA_STATUS_COMMENT_PREFIX.length).trim()
+  if (!jsonPart.startsWith("{")) return null
+  try {
+    const raw = JSON.parse(jsonPart) as unknown
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+    const rec = raw as Record<string, unknown>
+    const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : ""
+    if (phase.length === 0) return null
+    const detail = typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
+      ? rec["detail"].trim()
+      : undefined
+    const asPosNum = (key: string): number | undefined => {
+      const v = rec[key]
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
+    }
+    const promptTokens = asPosNum("prompt_tokens")
+    const cachedTokens = asPosNum("cached_tokens")
+    const prefillDone = asPosNum("prefill_done")
+    const prefillTotal = asPosNum("prefill_total")
+    const prefillTps = asPosNum("prefill_tps")
+    return {
+      phase,
+      ...(detail !== undefined ? { detail } : {}),
+      ...(promptTokens !== undefined ? { promptTokens } : {}),
+      ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+      ...(prefillDone !== undefined ? { prefillDone } : {}),
+      ...(prefillTotal !== undefined ? { prefillTotal } : {}),
+      ...(prefillTps !== undefined ? { prefillTps } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Wraps a Qwen4 HTTP `Response` (SSE `text/event-stream` or `application/json`) so raw `<tool_call>`
  * XML blocks inside `content` are converted into structured OpenAI `tool_calls` deltas on the fly,
  * while passing native structured `tool_calls`, `reasoning_content`, `usage`, and `psionic_metrics`
- * straight through with zero overhead.
+ * straight through with zero overhead. Also parses `: oa-status {...}` SSE progress comments.
  */
 export const wrapPsionicQwen4ResponseForToolCalls = (
   response: Response,
-  opts?: { readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined }
+  opts?: {
+    readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+    readonly onStatus?: ((status: PsionicQwen4SseStatus) => void) | undefined
+  }
 ): Response => {
   if (!response.ok || !response.body) return response
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
@@ -504,13 +555,30 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
     if (rawBlock.length === 0) return ""
     const lines = rawBlock.split("\n")
     const dataLines: Array<string> = []
+    let sawOaStatus = false
+    let sawOtherLine = false
     for (const l of lines) {
       const cleanL = l.endsWith("\r") ? l.slice(0, -1) : l
+      if (cleanL.startsWith(OA_STATUS_COMMENT_PREFIX)) {
+        sawOaStatus = true
+        const parsedStatus = parsePsionicQwen4SseStatusLine(cleanL)
+        if (parsedStatus !== null && opts?.onStatus) {
+          try {
+            opts.onStatus(parsedStatus)
+          } catch {
+            // Never let UI status callback interrupt SSE stream parsing.
+          }
+        }
+        continue
+      }
       if (cleanL.startsWith("data:")) {
         dataLines.push(cleanL.slice(5).trim())
+      } else if (cleanL.length > 0) {
+        sawOtherLine = true
       }
     }
     if (dataLines.length === 0) {
+      if (sawOaStatus && !sawOtherLine) return ""
       return `${rawBlock}\n\n`
     }
     const dataPayload = dataLines.join("\n").trim()

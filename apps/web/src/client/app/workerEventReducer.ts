@@ -659,6 +659,8 @@ export const applyWorkerEvent = (
   let durationMs = last.durationMs
   let messageModel = last.model
   let messageStats = last.stats
+  let statusPhase = last.statusPhase
+  let statusDetail = last.statusDetail
   let streaming = last.streaming
   let fadeActive = last.fadeActive
   const commands: Array<AppStreamCommand> = []
@@ -684,8 +686,15 @@ export const applyWorkerEvent = (
   }
 
   switch (event.kind) {
+    case "turn_status": {
+      statusPhase = event.phase
+      statusDetail = event.detail
+      break
+    }
     case "thought": {
       if (event.text.length === 0) return { model: workingModel, commands: [] }
+      statusPhase = undefined
+      statusDetail = undefined
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
         queueAppStreamDelta(
@@ -794,6 +803,8 @@ export const applyWorkerEvent = (
     }
     case "reply": {
       if (event.text.length === 0) return { model: workingModel, commands: [] }
+      statusPhase = undefined
+      statusDetail = undefined
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
         queueAppStreamDelta(
@@ -1027,13 +1038,16 @@ export const applyWorkerEvent = (
       })
       shouldScroll = true
       smoothScroll = flushed
+      statusPhase = undefined
+      statusDetail = undefined
       break
     }
   }
 
   const nextMessages = [...workingModel.messages]
+  const { statusPhase: _prevPhase, statusDetail: _prevDetail, ...lastBase } = last
   nextMessages[lastIdx] = {
-    ...last,
+    ...lastBase,
     text: replyText,
     rawText: replyRawText,
     activity,
@@ -1043,6 +1057,8 @@ export const applyWorkerEvent = (
     durationMs,
     ...(messageModel !== undefined ? { model: messageModel } : {}),
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
+    ...(statusPhase !== undefined ? { statusPhase } : {}),
+    ...(statusDetail !== undefined ? { statusDetail } : {}),
     streaming,
     fadeActive
   }
