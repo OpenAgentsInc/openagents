@@ -118,11 +118,14 @@ export const AttachProseMirrorEditor = Mount.makeStream(
           hostNode.parentElement?.querySelector<HTMLTextAreaElement>(
             "textarea.oa-composer-pm-fallback"
           ) ?? null
+        const hadPreMountFocus =
+          fallbackTextarea !== null && document.activeElement === fallbackTextarea
         const preMountDraft = fallbackTextarea?.value ?? ""
-        const initialPrompt =
+        const preMountSelStart = fallbackTextarea?.selectionStart ?? preMountDraft.length
+        const preMountSelEnd = fallbackTextarea?.selectionEnd ?? preMountSelStart
+        const usedPreMountDraft =
           preMountDraft.length > 0 && preMountDraft !== initialArgs.prompt
-            ? preMountDraft
-            : initialArgs.prompt
+        const initialPrompt = usedPreMountDraft ? preMountDraft : initialArgs.prompt
         const fallbackTestId = fallbackTextarea?.getAttribute("data-testid") ?? null
         if (fallbackTextarea && fallbackTestId) {
           fallbackTextarea.removeAttribute("data-testid")
@@ -341,9 +344,48 @@ export const AttachProseMirrorEditor = Mount.makeStream(
         ]
 
         const initialDoc = parsePlainTextToDoc(initialPrompt)
+        const offsetToDocPos = (doc: typeof initialDoc, charOffset: number): number => {
+          const maxPos = Math.max(1, doc.content.size - 1)
+          if (charOffset <= 0) return 1
+          let remaining = charOffset
+          let resolvedPos = maxPos
+          let found = false
+          doc.descendants((node, pos) => {
+            if (found) return false
+            if (node.isText && node.text) {
+              if (remaining <= node.text.length) {
+                resolvedPos = pos + remaining
+                found = true
+                return false
+              }
+              remaining -= node.text.length
+            } else if (node.isBlock && pos > 0) {
+              // Account for newline between blocks
+              if (remaining <= 1) {
+                resolvedPos = pos + 1
+                found = true
+                return false
+              }
+              remaining -= 1
+            }
+            return true
+          })
+          return Math.max(1, Math.min(maxPos, resolvedPos))
+        }
+        const initialSelection =
+          initialPrompt.length === 0
+            ? undefined
+            : usedPreMountDraft
+              ? TextSelection.create(
+                  initialDoc,
+                  offsetToDocPos(initialDoc, preMountSelStart),
+                  offsetToDocPos(initialDoc, preMountSelEnd)
+                )
+              : TextSelection.atEnd(initialDoc)
         const state = EditorState.create({
           schema: composerSchema,
           doc: initialDoc,
+          ...(initialSelection !== undefined ? { selection: initialSelection } : {}),
           plugins
         })
 
@@ -531,7 +573,17 @@ export const AttachProseMirrorEditor = Mount.makeStream(
 
         const unregisterHandle = registerComposerHandle(initialArgs.handleKey, handle)
 
-        if (initialArgs.autoFocus) {
+        if (usedPreMountDraft) {
+          Queue.offerUnsafe(queue, {
+            _tag: "DocChanged",
+            value: serializeDocToPrompt(view.state.doc),
+            isEmpty: isDocEmpty(view.state.doc)
+          })
+        }
+
+        if (hadPreMountFocus) {
+          view.focus()
+        } else if (initialArgs.autoFocus) {
           queueMicrotask(() => {
             if (!disposed && !view.isDestroyed) view.focus()
           })
