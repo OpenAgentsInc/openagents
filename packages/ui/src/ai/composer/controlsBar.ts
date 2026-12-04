@@ -492,7 +492,39 @@ export const renderComposerFooter = <Msg>(
   const isDictating = opts.voiceState === "dictating"
   const extendedWorkspaceUi = opts.extendedWorkspaceUi ?? false
   return h.div.key("composer-footer").class("oa-composer-footer").children(
-    h.div.class("oa-composer-footer-left").children(
+    h.div.class("oa-composer-footer-left"),
+
+    opts.modelPickerOpen
+      ? renderModelEffortPopover(h, {
+          visibleModels: opts.visibleModels,
+          activeOption: opts.activeModelOption,
+          activeEffort: opts.activeEffort,
+          activeRuntimeMode: opts.resolvedMode,
+          allowMultiModel: opts.allowMultiModel,
+          selectedModels: opts.selectedModels,
+          search: opts.modelSearch,
+          highlightedIndex: opts.highlightedModelIndex,
+          onSearch: opts.onModelSearch,
+          onMoveHighlight: opts.onMoveModelHighlight,
+          onSelectModel: opts.onSelectModel,
+          onToggleMultiModel: opts.onToggleMultiModel,
+          onClearMultiModels: opts.onClearMultiModels,
+          onSelectEffort: opts.onSelectEffort,
+          onSelectRuntimeMode: opts.onSelectRuntimeMode,
+          onClose: opts.onClosePopovers
+        })
+      : null,
+
+    opts.stashOpen
+      ? renderComposerStashMenu(h, {
+          entries: opts.stashEntries,
+          onRestore: opts.onRestoreStash,
+          onDelete: opts.onDeleteStash,
+          onClose: opts.onClosePopovers
+        })
+      : null,
+
+    h.div.class("oa-composer-footer-right").children(
       h.label
         .class("oa-composer-attach-btn")
         .attrs({
@@ -557,40 +589,8 @@ export const renderComposerFooter = <Msg>(
                 )
             : null,
           Icon(h, { name: "chevron-down", size: 11, className: "shrink-0 opacity-55" })
-        )
-    ),
+        ),
 
-    opts.modelPickerOpen
-      ? renderModelEffortPopover(h, {
-          visibleModels: opts.visibleModels,
-          activeOption: opts.activeModelOption,
-          activeEffort: opts.activeEffort,
-          activeRuntimeMode: opts.resolvedMode,
-          allowMultiModel: opts.allowMultiModel,
-          selectedModels: opts.selectedModels,
-          search: opts.modelSearch,
-          highlightedIndex: opts.highlightedModelIndex,
-          onSearch: opts.onModelSearch,
-          onMoveHighlight: opts.onMoveModelHighlight,
-          onSelectModel: opts.onSelectModel,
-          onToggleMultiModel: opts.onToggleMultiModel,
-          onClearMultiModels: opts.onClearMultiModels,
-          onSelectEffort: opts.onSelectEffort,
-          onSelectRuntimeMode: opts.onSelectRuntimeMode,
-          onClose: opts.onClosePopovers
-        })
-      : null,
-
-    opts.stashOpen
-      ? renderComposerStashMenu(h, {
-          entries: opts.stashEntries,
-          onRestore: opts.onRestoreStash,
-          onDelete: opts.onDeleteStash,
-          onClose: opts.onClosePopovers
-        })
-      : null,
-
-    h.div.class("oa-composer-footer-right").children(
       opts.stashEntries.length > 0
         ? primitiveButton(h)
             .class("oa-composer-control")

@@ -604,7 +604,8 @@
 .oa-composer-popover {
   position: absolute;
   bottom: calc(100% + 0.5rem);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 50;
   max-height: min(26rem, 60vh);
   overflow-y: auto;
