@@ -441,6 +441,28 @@ export const AttachProseMirrorEditor = Mount.makeStream(
         view.dom.addEventListener("keydown", stopMountedBubble)
         view.dom.addEventListener("input", stopMountedBubble)
 
+        // Clicking any non-interactive blank area inside the composer card (including below the text
+        // or in the empty footer space) must focus the ProseMirror input rather than blurring or
+        // focusing the outer wrapper.
+        const composerCard = hostNode.closest<HTMLElement>(".oa-composer-host")
+        const INTERACTIVE_SELECTOR =
+          'button, a, label, input, select, textarea, [role="button"], [role="option"], [role="dialog"], [role="listbox"], .oa-composer-popover'
+        const onComposerCardMouseDown = (ev: MouseEvent) => {
+          if (ev.button !== 0 || disposed || view.isDestroyed || currentArgs.readOnly) return
+          const target = ev.target instanceof HTMLElement ? ev.target : null
+          if (!target) return
+          if (view.dom.contains(target)) return
+          if (target.closest(INTERACTIVE_SELECTOR)) return
+          ev.preventDefault()
+          const endPos = Math.max(1, view.state.doc.content.size - 1)
+          const tr = view.state.tr.setSelection(
+            TextSelection.near(view.state.doc.resolve(endPos), -1)
+          )
+          view.dispatch(tr)
+          view.focus()
+        }
+        composerCard?.addEventListener("mousedown", onComposerCardMouseDown)
+
         // Expose `.value` getter/setter on both `view.dom` and `hostNode` so BrowserHost
         // `HtmlLocator.value`, `type`, and direct DOM tests read/write the ProseMirror doc natively
         const defineValueProp = (target: HTMLElement) => {
@@ -633,6 +655,7 @@ export const AttachProseMirrorEditor = Mount.makeStream(
             scrollCache.dispose()
             view.dom.removeEventListener("keydown", stopMountedBubble)
             view.dom.removeEventListener("input", stopMountedBubble)
+            composerCard?.removeEventListener("mousedown", onComposerCardMouseDown)
             hostNode.removeEventListener("dragenter", onDragEnter)
             hostNode.removeEventListener("dragleave", onDragLeave)
             hostNode.removeEventListener("drop", onDropReset)

@@ -68,6 +68,7 @@
   border-radius: 0.75rem;
   background-color: var(--oa-composer-glass-surface);
   box-shadow: var(--oa-shadow-composer);
+  cursor: text;
 }
 
 .oa-composer-host::after {

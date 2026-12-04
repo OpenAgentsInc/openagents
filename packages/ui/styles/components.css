@@ -4691,9 +4691,9 @@
     box-shadow: 0 0 0 2px var(--color-surface);
   }
 
+  [data-workspace-landmark]:focus,
   [data-workspace-landmark]:focus-visible {
-    outline: 2px solid var(--color-text-primary);
-    outline-offset: -2px;
+    outline: none;
   }
 
   [data-workspace-landmark][data-landmark-focused="true"] {
