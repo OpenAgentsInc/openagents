@@ -378,7 +378,7 @@ export class SarahHostedBroker extends Context.Service<
       (env["SARAH_GEMINI_API_KEY"] ?? env["GEMINI_API_KEY"] ?? env["GOOGLE_API_KEY"] ?? "").trim()
     const realtimeModel = (env["OA_SARAH_REALTIME_MODEL"] ?? "google/gemini-3.8-live").trim()
     const textModel = (env["OA_SARAH_TEXT_MODEL"] ?? "google/gemini-4-neon-fast").trim()
-    const directTextModel = (env["OA_SARAH_DIRECT_TEXT_MODEL"] ?? "gemini-3-flash-preview").trim()
+    const directTextModel = (env["OA_SARAH_DIRECT_TEXT_MODEL"] ?? "gemini-2.5-flash").trim()
 
     return SarahHostedBroker.of({
       mode: "self_host",
@@ -487,7 +487,7 @@ export class SarahHostedBroker extends Context.Service<
 
           if (directKey) {
             const directCtrl = new AbortController()
-            const directTimer = setTimeout(() => directCtrl.abort(), 8_000)
+            const directTimer = setTimeout(() => directCtrl.abort(), 12_000)
             try {
               const res = await fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(directTextModel)}:generateContent`,
@@ -508,7 +508,10 @@ export class SarahHostedBroker extends Context.Service<
                     ],
                     generationConfig: {
                       temperature: 0.35,
-                      maxOutputTokens: 450
+                      maxOutputTokens: 1024,
+                      ...(directTextModel.includes("gemini-2.5")
+                        ? { thinkingConfig: { thinkingBudget: 0 } }
+                        : {})
                     }
                   }),
                   signal: directCtrl.signal
@@ -518,13 +521,17 @@ export class SarahHostedBroker extends Context.Service<
                 const body = (await res.json()) as {
                   readonly candidates?: ReadonlyArray<{
                     readonly content?: {
-                      readonly parts?: ReadonlyArray<{ readonly text?: string }>
+                      readonly parts?: ReadonlyArray<{
+                        readonly text?: string
+                        readonly thought?: boolean
+                      }>
                     }
                   }>
                 }
                 const text =
                   body.candidates?.[0]?.content?.parts
-                    ?.map((p) => p.text ?? "")
+                    ?.filter((p) => !p.thought)
+                    .map((p) => p.text ?? "")
                     .join("")
                     .trim() ?? ""
                 if (text) {
