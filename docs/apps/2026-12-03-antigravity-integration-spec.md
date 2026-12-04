@@ -8,6 +8,7 @@
   - `#27`–`#28` (Provider Accounts, Zero-Secret `LoopbackProviderProxy`, & `SandboxDriverHandle` Harnesses)
   - `#43`–`#45` (`@openagentsinc/effect-acp` v1/v2 Client, Official ACP Registry, & Connected Runtimes MCP Control Plane)
   - [`docs/antigravity/`](../antigravity/README.md) (`agy` CLI & ACP JSON-RPC 2.0 Reference, Compliance Audit, & Python SDK Reference)
+  - [`docs/research/conductor/`](../research/conductor/README.md) (Conductor `0.103.0` Three-Tier Architecture, Detached `sidecar-v2`, & `antigravity` `1.5.22` ACP Audit)
 
 ---
 
@@ -128,24 +129,26 @@ flowchart LR
    - `packages/shared/src/provider-adapter-core.ts` already defines `"antigravity-acp"` in `PROVIDER_HARNESSES` and `createAcpNormalizer("antigravity-acp")`.
    - `apps/web/src/sandbox/provider-drivers.ts` already includes `createAcpSandboxDriver("antigravity-acp", opts)`.
 
-### 2.2 Six Concrete Gaps & Bugs Found in `origin/main` That This Spec Resolves
+### 2.2 Eight Concrete Gaps & Quirks Found in `origin/main` & `agy` `1.5.22` That This Spec Resolves
 
-| # | Gap / Defect in `origin/main` | Exact File & Lines | Required Resolution |
+| # | Gap / Quirk | Exact File & Lines | Required Resolution |
 |---|---|---|---|
 | **G1** | **Tier-2 `external_agents` namespace clobber:** `syncClaudeDelegateDynamicNamespace` disconnects or overwrites the entire `"external_agents"` namespace based solely on `claudeDelegate.getConfig().enabled`. | `packages/agent/src/delegates/claudeDelegatePlugin.ts:175-184` | Introduce `syncExternalAgentDelegatesNamespace(engine, delegates)` aggregating tools from all enabled adapters (`delegate_claude`, `delegate_antigravity`) and disconnecting `"external_agents"` only when **zero** adapters are enabled. |
 | **G2** | **Hardcoded `"claude"` union in Composer & IPC router:** `ParsedComposerDelegateCommand.delegateId` only allows `"claude"`, `ComposerSlashCommandName` lacks `"agy"` / `"antigravity"`, and `desktopMessageRouter.ts` (`delegateDirect`) unconditionally calls `rt.claudeDelegate`. | `packages/shared/src/composer-delegates.ts:10,32-48`; `apps/desktop/src/main/ipc/desktopMessageRouter.ts:392-475` | Generalize `ExternalDelegateId = "claude" \| "antigravity"`, add `/agy` & `/antigravity` + `@agy` & `@antigravity` + `--effort` & `--auto` flag parsing, and dispatch `delegateDirect` by `body.delegateId` (defaulting to `"claude"` for backward compat). |
-| **G3** | **Cloud `antigravity-acp` auth fails with `-32000 Authentication required`:** `createAcpSandboxDriver` sets `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` in child env, but `agy` ignores `GEMINI_API_KEY` unless `modelProvider: "gemini"` is set in `settings.json` or `client.authenticate({ methodId: "gemini-api-key" })` is called. | `apps/web/src/sandbox/provider-drivers.ts:1478-1485, 1616-1640` | Materialize an isolated per-session `0700` `GEMINI_HOME` containing `antigravity-cli/settings.json` (`{ "modelProvider": "gemini" }` for API key, or `gcp: { project, location }` + `AGY_ADC_AUTH=true` for Vertex) and execute `client.authenticate(...)` immediately after `client.initialize(...)`. |
+| **G3** | **Cloud `antigravity-acp` auth fails with `-32000 Authentication required`:** `createAcpSandboxDriver` sets `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` in child env, but `agy` ignores `GEMINI_API_KEY` unless `modelProvider: "gemini"` is set in `settings.json` or `client.authenticate({ methodId: "gemini-api-key" })` is called. | `apps/web/src/sandbox/provider-drivers.ts:1478-1485, 1616-1640` | Materialize an isolated per-session `0700` `GEMINI_HOME` containing `antigravity-cli/settings.json` (`{ "modelProvider": "gemini" }` for API key, or `gcp: { project, location }` + `AGY_ADC_AUTH=true` for Vertex) **and** implement lazy `-32000` `client.authenticate({ methodId: "gemini-api-key" })` retry on `session/{resume,load,new}`. |
 | **G4** | **Missing `--process-per-session`, dropped `model` / `effort` / `permissionMode` / `attachments`, and 15s prompt timeout in `createAcpSandboxDriver`:** Spawns `agy acp` without `--process-per-session` (breaking HTTP MCP servers passed in `session/new`), never calls `session/set_config_option` / `session/set_mode`, applies `DEFAULT_RPC_TIMEOUT_MS` (`15_000 ms`) to `promptUntilIdle`, and drops image attachments. | `apps/web/src/sandbox/provider-drivers.ts:1418-1423, 1707-1737` | Spawn `agy acp --stdio --process-per-session --disable-telemetry`; apply `model`, `mode` (`accept-edits`, `auto`, `plan`, `default`), and `thought_level` via `setConfigOption`/`setMode`; use activity-reset turn timeouts (`>= 30m` cap, `15s` control RPC timeout); encode `image` & `embeddedContext` blocks in `session/prompt`. |
 | **G5** | **Incomplete capability & control-plane metadata for Antigravity:** `PROVIDER_HARNESS_CAPABILITIES["antigravity-acp"]` sets `planCard: false` and omits `"plan"` mode; `KNOWN_AGENT_EXTENSIONS`, `BUILTIN_RUNTIME_PRESETS`, `KNOWN_PROBE_CLIS`, and `DEFAULT_AUTH_META_BY_RUNTIME` all omit `antigravity` / `agy`. | `packages/shared/src/provider-adapter-core.ts:166-174`; `packages/shared/src/agent-runtimes.ts:408-611`; `apps/web/src/server/RuntimeHealthProbe.ts:29-44`; `apps/web/src/mcp/RuntimesControlPlane.ts:214-296` | Enable `planCard: true` + `"plan"` mode on `antigravity-acp`, register `antigravity` preset & known extension, add `agy` to host CLI probing, and register `GEMINI_API_KEY` + `agy acp --login` auth metadata in `RuntimesControlPlane.ts`. |
-| **G6** | **Dual-ACP Registry split (`agy_acp_server` `1.5.2` vs `agy acp` `1.5.22+`):** `acp-registry-snapshot.json` points to standalone `agy_acp_server` `1.5.2` (`auto_edit`/`yolo` legacy modes, missing `1.5.4–1.5.22` fixes for `auto` mode, `usage_update`, diff trailing newlines, background subagent wakeups, and orphan daemon cleanup). | `apps/web/src/server/acp-registry-snapshot.json:47-97` | Prefer official unified `agy` CLI (`agy acp`, minimum floor `>= 1.5.10`, managed installer target `1.5.22+`) via OpenAgents' SHA-512-verified manifest installer, while maintaining compatibility normalization if a user points a custom `acp_registry` runtime at legacy `agy_acp_server`. |
+| **G6** | **Dual-ACP Registry split (`agy_acp_server` `1.5.2` vs `agy acp` `1.5.22+`) & tarball binary name (`antigravity` vs `agy`):** `acp-registry-snapshot.json` points to legacy `agy_acp_server` `1.5.2`, and Google's official `cli_<os>_<arch>.tar.gz` release archives name the extracted binary **`antigravity`** rather than `agy`. | `apps/web/src/server/acp-registry-snapshot.json:47-97` | Prefer official unified `agy` CLI (`>= 1.5.10`, managed target `1.5.22+`) via OpenAgents' SHA-512-verified manifest installer, resolving `<versionDir>/antigravity` (+ `agy` symlink) and locking the version prefix read-only (`chmod -R a-w`). |
+| **G7** | **`agy acp` `initialize` omits `mcpCapabilities.http: true`:** Even with `--process-per-session`, `agy` `1.5.22` omits `http: true` from `agentCapabilities.mcpCapabilities`, causing `agentSupportsMcpOverAcp` to drop HTTP MCP servers. | `apps/web/src/sandbox/provider-drivers.ts:1679` | Apply `capabilityOverrides: { httpMcp: true }` for `antigravity-acp` whenever `--process-per-session` is active so HTTP MCP servers attach reliably. |
+| **G8** | **`agy acp` soft quota exhaustion resolves with `stopReason: "end_turn"`:** When a user hits a 5-hour or per-model quota wall, `agy` emits a single-line `⚠️ Individual quota reached` / `⚠️ You have exhausted your quota|capacity on this model ... resets in 2h 14m` message and finishes normally with `end_turn` — which `classifyProviderUsageLimit` ignores because `ending === "end_turn"`. | `packages/shared/src/provider-adapter-core.ts:522` | Match Antigravity's soft-quota warning regex even on `end_turn`, parse compound reset durations (`2h 14m` → `resetsAt`), pause queued follow-up messages, and support optional automatic turn continuation when the window resets. |
 
 ---
 
 ## 3. Non-Negotiable Invariants & Compliance Boundaries
 
 1. **Official `agy acp` Binary Only — Zero `cloudcode-pa` Token Scraping & Zero Consumer `agy -p` Wrapping:**
-   - All Antigravity inference, session management, OAuth login, model discovery, and quota/context reporting MUST execute through the official unmodified `agy` binary (`agy acp` JSON-RPC 2.0 or `agy models --output-format json`).
-   - OpenAgents MUST NEVER read OAuth bearer tokens out of `~/.gemini/*/antigravity-oauth-token` or OS Keychain to make direct HTTP calls to `cloudcode-pa.googleapis.com` or `daily-cloudcode-pa.googleapis.com`, and MUST NEVER wrap `agy -p` headless print mode for interactive consumer sessions.
+   - All Antigravity inference, session management, OAuth login, model discovery, and quota/context reporting MUST execute through the official unmodified `agy`/`antigravity` binary (`agy acp` JSON-RPC 2.0, `agy models --output-format json`, and `agy usage --json`).
+   - Subscription quota inspection (`5h` and `weekly` buckets) MUST use `<agy> usage --json` (5-minute TTL cache, Google OAuth mode only) and `_meta.antigravity.tier` (validating `upgradeUri` strictly against `https://*.google.com` or `https://*.google`). OpenAgents MUST NEVER read OAuth bearer tokens out of `~/.gemini/*/antigravity-oauth-token` or OS Keychain to make direct HTTP calls to `cloudcode-pa.googleapis.com` or `daily-cloudcode-pa.googleapis.com`, and MUST NEVER wrap `agy -p` headless print mode for interactive consumer sessions.
 2. **Safe Diagnostic & Background Spawns (`SSH_CONNECTION=1`):**
    - Every non-interactive spawn of `agy` (`--version`, `models`, `acp`, health probes, and login URL capture) MUST set `SSH_CONNECTION=1`, `GIT_TERMINAL_PROMPT=0`, and `AGY_CLI_DISABLE_AUTO_UPDATE=1` so macOS `open` never hijacks the user's foreground browser and `agy`'s background self-updater never mutates the binary mid-RPC. Browser navigation happens exclusively via Electron `shell.openExternal` when the user explicitly clicks **Sign in with Google**.
 3. **Zero-Secret Storage & Transport:**
@@ -165,10 +168,13 @@ flowchart LR
 
 New module: `packages/agent/src/delegates/antigravityInstaller.ts` (pure Node/Effect, zero Electron imports so CLI, Desktop, and tests share one implementation).
 
-### 4.1 Binary Resolution Precedence (`resolveAntigravityBinaryPath`)
+### 4.1 Binary Resolution Precedence & Tarball Naming (`resolveAntigravityBinaryPath`)
+
+> [!IMPORTANT]
+> **Tarball Binary Name vs. `$PATH` Alias (Verified in `1.5.22-5241614164164608`):** Inside Google's `cli_<os>_<arch>.tar.gz` archives (`cli_mac_arm64.tar.gz`, `cli_linux_amd64.tar.gz`, etc.), the unpacked executable is named **`antigravity`** (`antigravity.exe` on Windows), **not** `agy` (only Google's shell installer creates the `agy` symlink on `$PATH`). Managed installations MUST resolve `<versionDir>/antigravity` and create a sibling `agy -> antigravity` symlink so both names work uniformly.
 
 1. **Explicit Custom Path:** `config.binaryPath` (expanding leading `~/`), failing closed if configured but non-executable.
-2. **OpenAgents Managed Active Binary:** `~/.openagents/runtimes/antigravity/active.json` → `{ version, binaryPath, sha512, installedAtMs }` (verified executable and `>= 1.5.10`).
+2. **OpenAgents Managed Active Binary:** `~/.openagents/runtimes/antigravity/active.json` → `{ version, binaryPath, sha512, installedAtMs }` (pointing to `~/.openagents/runtimes/antigravity/<version>/antigravity`, verifying executable bit **and** exact `<binaryPath> --version === version` match on resolve; if mutated, wipe and re-extract).
 3. **Official Antigravity Locations:**
    - macOS / Linux: `~/.local/bin/agy`, `~/.gemini/bin/agy`, `/opt/homebrew/bin/agy`, `/usr/local/bin/agy`
    - Windows: `%LOCALAPPDATA%\agy\bin\agy.exe`, `%USERPROFILE%\.gemini\bin\agy.exe`
@@ -178,25 +184,25 @@ New module: `packages/agent/src/delegates/antigravityInstaller.ts` (pure Node/Ef
 
 - **Minimum Supported Version:** `1.5.10` (`MIN_ANTIGRAVITY_ACP_VERSION = "1.5.10"`).
   - *Why `1.5.10`:* Includes 3rd-party model availability over ACP (`1.5.1`), `auto` mode & second-approval hang fix (`1.5.4`), live context-window `usage_update` (`1.5.8`), `--login` fallback & diff trailing-newline fix (`1.5.9`), and out-of-turn background subagent wakeups + orphan subagent/daemon termination on `session/cancel` & `session/close` (`1.5.10`).
-- **Recommended / Managed Target:** Latest upstream manifest version (`>= 1.5.22` as of 2026-12-03).
+- **Recommended / Managed Target:** Latest upstream manifest version (`>= 1.5.22` as of 2026-12-03, e.g. `1.5.22-5241614164164608`).
 - **Forward Compatibility:** Any `>= 1.5.10` (including `2.x+` and date-stamped preview builds) passes the version gate; runtime features are negotiated via ACP `initialize` (`protocolVersion` 1 or 2 via `@openagentsinc/effect-acp`). If a detected system binary is `< 1.5.10`, status reports `ready: false` with a 1-click **Update Antigravity CLI** action that installs the latest managed binary under `~/.openagents/runtimes/antigravity/` without clobbering the user's global `~/.local/bin/agy`.
 
-### 4.3 Streaming SHA-512 Managed Installer (`installOrUpdateAntigravityCli`)
+### 4.3 Streaming SHA-512 Managed Installer & Read-Only Prefix Lock (`installOrUpdateAntigravityCli`)
 
-Matches Conductor `0.103.0`'s fast streaming unpack and Google's official VS Code extension lock discipline:
+Matches Conductor `0.103.0`'s fast streaming unpack + immutable prefix lock and Google's official VS Code extension SHA-512 discipline:
 
 - **Manifest Endpoint:** `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<target>.json`
   - Platform targets: `darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_arm64`, `linux_amd64_musl`, `linux_arm64_musl`, `windows_amd64`, `windows_arm64` (detecting Alpine/musl via `/etc/alpine-release` or `ldd --version` before defaulting to glibc).
 - **Artifact Origin Allowlist:** `https://storage.googleapis.com/antigravity-public/antigravity-cli/...` (enforced HTTPS + host check, `{ redirect: "error" }`).
-- **Streaming Download + Unpack + SHA-512 Verification:**
+- **Streaming Download + Unpack + SHA-512 + `chmod -R a-w` Lock:**
   1. Acquire cross-process lock `~/.openagents/runtimes/antigravity/.install.lock` (stale-PID recovery after 5 minutes).
   2. Read current `active.json`; refuse accidental cross-window downgrades unless `forceDowngrade: true`.
   3. Stream response body through a `crypto.createHash("sha512")` transform while piping directly into `zlib.createGunzip()` + tar extraction into `~/.openagents/runtimes/antigravity/<version>.staging-<uuid>/` (emitting `{ phase: "downloading", bytesReceived, totalBytes }` progress events to the Settings UI).
-  4. Verify the 128-hex SHA-512 digest **before** marking executable (`0o755`) or renaming staging to `~/.openagents/runtimes/antigravity/<version>/`. On mismatch, delete staging immediately and fail with `checksum_mismatch`.
+  4. Verify the 128-hex SHA-512 digest **before** marking `<staging>/antigravity` executable (`0o755`), creating `<staging>/agy -> antigravity` symlink, renaming staging to `~/.openagents/runtimes/antigravity/<version>/`, and locking the entire version directory **read-only (`chmod -R a-w`, `0o555` dirs / `0o555` binaries / `0o444` files)** so `agy`'s internal self-updater can never overwrite the managed binary even if an env var were stripped. On SHA-512 mismatch, delete staging immediately and fail with `checksum_mismatch`.
   5. Atomically write `active.json` (`writeFile` temp + `rename`).
 - **PID-Leased Garbage Collection:**
   - Every spawned `agy acp` process writes `~/.openagents/runtimes/antigravity/leases/<pid>.json` (`{ pid, version, startedAtMs }`) and removes it on exit.
-  - Old version directories (keeping the active version + 1 previous rollback version) are pruned only when zero live PIDs (`isProcessAlive(pid)`) hold a lease.
+  - Old version directories (keeping the active version + 1 previous rollback version) are pruned only when zero live PIDs (`isProcessAlive(pid)`) hold a lease (restoring `chmod -R u+w` immediately prior to `fs.rm`).
 
 ---
 
@@ -236,6 +242,19 @@ When spawning `agy acp` in isolated or API-key mode, OpenAgents strips all 19 am
 4. If `agy acp --login` binds its own loopback callback listener and completes automatically in the browser, the process exits `0`; OpenAgents immediately runs an ACP `initialize` + `session/new` probe to read `_meta.antigravity.tier` and `configOptions` (`availableModels`).
 5. If running over SSH/headless or loopback redirect is blocked by a firewall, the Settings UI displays an inline **Paste authorization code or redirect URL** input, validates it with `validateOAuthCallbackUrl(..., { allowRawCode: true })`, writes the code + `\n` to the waiting `agy acp --login` stdin pipe, awaits exit `0`, and refreshes status.
 
+### 5.4 Lazy `-32000` API-Key Authentication & Sanctioned Quota Probing (`agy usage --json`)
+
+1. **Lazy `-32000` `authenticate` Retry (`openAntigravityAcpSession`):**
+   - On session open (`session/resume` → `session/load` → `session/new`), OpenAgents attempts the session RPC directly first.
+   - If `agy acp` rejects with JSON-RPC `-32000` (`Authentication required`) and `authMode === "api_key"` (with `GEMINI_API_KEY` present in the subprocess environment), OpenAgents calls `client.authenticate({ methodId: "gemini-api-key" })` (or `"agent-platform"` when `authMode === "vertex_adc"`) and immediately retries opening the session. Combined with stripping ambient `GEMINI_API_KEY` in `oauth_personal` / `oauth_business` modes, this guarantees shell exports never hijack Google OAuth sessions while allowing zero-config API-key sessions without touching global `~/.gemini` settings.
+2. **Sanctioned Subscription Quota Probing (`readAntigravityUsageQuota`):**
+   - Executed **only** when `authMode` is `"oauth_personal"` or `"oauth_business"` (skipped whenever `GEMINI_API_KEY` or `AGY_ADC_AUTH` is active), cached with a **5-minute TTL (`300_000 ms`)**, and refreshed asynchronously on turn settlement (`30s` subprocess timeout, `SSH_CONNECTION=1`):
+     ```sh
+     <antigravityBinary> usage --json
+     ```
+   - Parses `command.data.groups[]` (`name: "gemini" | "claude"`, `buckets[]: { name, window: "5h" | "weekly", remaining_fraction, reset_time, disabled }`) into normalized quota windows (`usedPercent = Math.round((1 - remaining_fraction) * 100)`, `windowDurationMins = 300 | 10080`, `resetsAtMs = Date.parse(reset_time)`), matched to the active session model family.
+   - Validates `_meta.antigravity.tier` (`{ id, name, upgradeUri }`) from ACP session responses, keeping `upgradeUri` **only** when its URL uses `https:` on `*.google.com` or `*.google`.
+
 ---
 
 ## 6. Plane A Specification: Desktop External Agent Delegate (`AntigravityDelegateManager`)
@@ -267,6 +286,15 @@ export interface AntigravityDiscoveredModel {
   readonly defaultEffort?: AntigravityEffortLevel | undefined
 }
 
+export interface AntigravityQuotaBucket {
+  readonly modelGroup: string           // e.g. "gemini" | "claude"
+  readonly window: "5h" | "weekly"
+  readonly windowDurationMins: 300 | 10080
+  readonly usedPercent: number          // 0..100
+  readonly resetsAtMs: number | null
+  readonly disabled: boolean
+}
+
 export interface AntigravityDelegateConfig {
   readonly enabled: boolean
   readonly binaryPath: string
@@ -280,6 +308,7 @@ export interface AntigravityDelegateConfig {
   readonly gcpLocation: string
   readonly shareMcpServers: boolean
   readonly worktreeByDefault: boolean
+  readonly autoResumeAfterUsageLimit: boolean
   readonly disableTelemetry: boolean
 }
 
@@ -298,6 +327,8 @@ export interface AntigravityDelegateStatus {
   readonly hasApiKey: boolean
   readonly tierName: string | null
   readonly tierId: string | null
+  readonly tierUpgradeUri: string | null
+  readonly quotaBuckets: ReadonlyArray<AntigravityQuotaBucket>
   readonly availableModels: ReadonlyArray<AntigravityDiscoveredModel>
   readonly availableModes: ReadonlyArray<AntigravityExecutionMode>
   readonly activeRuns: number
@@ -350,12 +381,24 @@ export interface AntigravityDelegateStatus {
    | `usage_update` | Updates `run.contextUsedTokens` / `run.contextWindowSize` (`v1.5.8+`). |
    | Out-of-turn background wakeups (`v1.5.10+`) | When `agy` spawns background tasks or internal subagents, holds the run open (`maxHoldMs = 30 * 60_000`, `usageSettleMs = 1_500`) until background wakeups settle or the user stops the run. |
 
-   - **Token Accounting Fix:** `promptResult.usage.outputTokens` and `promptResult.usage.thoughtTokens` are tracked separately (never double-adding `thoughtTokens` into `outputTokens`).
+   - **Token Accounting & Multi-Prompt Steer Counter (`promptsInFlight`):** `promptResult.usage.outputTokens` and `promptResult.usage.thoughtTokens` are tracked separately (never double-adding `thoughtTokens` into `outputTokens`). When mid-turn steering dispatches concurrent `session/prompt` RPCs, an in-flight counter (`promptsInFlight`) prevents premature turn settlement until the **final** in-flight prompt resolves, summing `usage` deltas across steered legs.
+   - **Byte-Level Stdout Sanitizer & Unknown-`sessionUpdate` Guard:** `makeAcpStdioTransport` ignores non-JSON stdout diagnostic lines (lines not starting with `{`) and gracefully skips unknown `session/update` discriminators before schema decoding so Google's ~1.4-day `agy` release velocity never crashes active sessions when new update variants ship.
+   - **Tool Output, Title & `invoke_subagent` Normalization:**
+     - Strips `agy`'s execution metadata headers from tool outputs before rendering or storing: `/^Created At: [^\n]*\nCompleted At: [^\n]*\n/` and `/^Command exited with code 0\.\n\nCommand output:\n/`.
+     - Unwraps `"run mcp_<server>_"` tool title prefixes and normalizes `invoke_subagent` (`{ Prompt, Role, TypeName }`) into OpenAgents' canonical subagent task representation (`{ prompt, description, subagent_type }`).
+   - **Client `fs/*` Snapshot Diff Caching & 60s `configOptions` Cache:** Bridges `fs/read_text_file` (`256 KiB` cap, strictly path-checked against `effectiveCwd` + `additionalDirectories`) and `fs/write_text_file` while caching prior read snapshots so `Edit`/`Write` tool cards synthesize `oldText → newText` diffs even when a tool omits an explicit `type: "diff"` content block. Caches per-model `configOptions` for `60s` and computes a `launchFingerprint` over `[env, unsetEnvKeys, binaryPath, args]` to reopen idle sessions cleanly when settings change.
+   - **Soft Quota Exhaustion Detection on `end_turn` & Optional Auto-Resume (`autoResumeAfterUsageLimit`):**
+     - Even when `agy acp` finishes a turn with `stopReason: "end_turn"`, `AntigravityDelegateManager` and `classifyProviderUsageLimit` test single-line assistant notices (`<= 2048` chars) against:
+       ```ts
+       const AGY_QUOTA_HEAD_RE = /^\u26A0\uFE0F? (?:Individual quota reached|You have exhausted your (?:quota|capacity) on this model)\b/u
+       const AGY_QUOTA_RESET_RE = /\b(?:resets|retry) in\s+((?:\d+\s*[dhms]\s*)+)/i
+       ```
+     - On match, OpenAgents marks the turn as rate-limited (`usageLimitStop` with parsed `resetsAtMs`), holds any queued follow-up messages (`holdsQueueForUsageLimit`), refreshes `agy usage --json`, and — when `autoResumeAfterUsageLimit` is enabled — schedules a wakeup timer for `resetsAtMs` that resumes the session with `"Continue from where you left off. Your previous turn stopped because the usage limit was reached; it has reset."`
 
-4. **Interactive Approvals (`session/request_permission`) & Questions (`elicitation/create`):**
+4. **Interactive Approvals (`session/request_permission`) & Dual Question Synthesis (`elicitation/create`):**
    - `session/request_permission`: Emits `permission_asked` with `id = "extperm_agy_<seq>"`, `action = "antigravity:<toolTitle>"`, `resources = [locations[0].path ?? command]`, and prepends `_meta.agy.security.warning` when present. Notice that in `auto` mode, `agy`'s internal reviewer auto-approves safe sandboxed commands and escalates only risky/out-of-sandbox actions over `session/request_permission` — OpenAgents surfaces those escalations faithfully as interactive approval cards.
    - `replyPermission(requestId, decision)`: Maps `"once"` → `allow_once`, `"always"` → `allow_always`, `"reject"` → `reject_once` (`{ outcome: { outcome: "selected", optionId } }`).
-   - `elicitation/create` (and fallback `toolCallId.startsWith("interaction_")`): Emits a structured question request to the UI so the user can answer Antigravity's `ask_question` multiple-choice or free-text prompts directly from Desktop or a paired iOS device.
+   - **Dual Interactive Question Synthesis (`elicitation/create` + multi-allow `request_permission`):** Converts both standard ACP `elicitation/create` JSON-Schema forms (and `toolCallId.startsWith("interaction_")`) **and** `session/request_permission` payloads containing `>= 2` allow options with `0` reject options into structured interactive Question cards so users can answer `ask_question` prompts from Desktop, Web, or paired iOS.
 
 5. **Mid-Turn Steering & Clean Cancellation:**
    - **Mid-Turn Steer (`sendMessage` while `status === "running"`):** Unlike `ClaudeDelegateManager` (which rejects `sendMessage` while running), `AntigravityDelegateManager.sendMessage` dispatches a steering `client.session.prompt` onto the active `acpSessionId` (`agy >= 1.5.0` natively steers the active turn!), appending a `{ kind: "said", text }` marker in the subagent activity log. When `status !== "running"`, `sendMessage` resumes the session via `runTask({ sessionId: run.id, prompt: text })`.
@@ -426,15 +469,16 @@ sequenceDiagram
 
 ### 7.1 Cloud Sandbox `antigravity-acp` Driver Upgrades (`apps/web/src/sandbox/provider-drivers.ts`)
 
-1. **Launch Command & Isolation:**
+1. **Launch Command, HTTP MCP Capability Override & Isolation:**
    - Default command: `(process.env["OA_ANTIGRAVITY_BIN"] ?? "agy").trim()` with args `["acp", "--stdio", "--process-per-session", "--disable-telemetry", "--sandbox"]`.
-   - `Dockerfile.sandbox` installs the pinned SHA-512-verified `linux_amd64` / `linux_arm64` `agy` binary (`>= 1.5.22`) at `/usr/local/bin/agy`.
-2. **Zero-Secret Cloud Credential Wiring:**
+   - Applies **`capabilityOverrides: { httpMcp: true }`** when `--process-per-session` is active because `agy` `1.5.22` omits `mcpCapabilities.http: true` from `initialize` even though `--process-per-session` connects to HTTP MCP servers passed in `session/{new,load,resume}`.
+   - `Dockerfile.sandbox` installs the pinned SHA-512-verified `linux_amd64` / `linux_arm64` `antigravity` binary (`>= 1.5.22`) at `/usr/local/bin/antigravity` with `/usr/local/bin/agy -> antigravity` symlink (`0555` read-only).
+2. **Zero-Secret Cloud Credential Wiring & Lazy `-32000` Handshake:**
    - Creates a per-session `0700` directory `<tmpDir>/oa-agy-home-<rand>/` (`tempAgyHomeDir`, cleaned up on `dispose()` / process exit) and sets `GEMINI_HOME = tempAgyHomeDir`, `--gemini-dir <tempAgyHomeDir>`, `--app-data-dir antigravity-acp`, and `AGY_ACP_FORCE_FILE_STORAGE = "1"`.
    - **When `authKind === "api_key"` (or `managed_credits` routed via Google proxy):**
      - Writes `<tempAgyHomeDir>/antigravity-cli/settings.json` (`0600`): `{ "modelProvider": "gemini", "showTips": false, "showFeedbackSurvey": false }`.
      - Sets `GOOGLE_GEMINI_BASE_URL = "${loopbackBaseUrl}/local/providers/google"` and `GEMINI_API_KEY = input.providerProxySecret`.
-     - Calls `await Effect.runPromise(client.authenticate({ methodId: "gemini-api-key" }, { timeoutMs: rpcTimeoutMs }))` after `initialize`.
+     - Executes `client.authenticate({ methodId: "gemini-api-key" }, { timeoutMs: rpcTimeoutMs })` (and retains lazy `-32000` retry on `session/{resume,load,new}`).
    - **When `authKind === "vertex_adc"`:**
      - Writes `<tempAgyHomeDir>/antigravity-cli/settings.json` (`0600`): `{ "gcp": { "project": gcpProject, "location": gcpLocation } }`, sets `AGY_ADC_AUTH = "true"`, and calls `client.authenticate({ methodId: "agent-platform" })`.
 3. **Model, Effort & Execution Mode Synchronization:**
@@ -524,6 +568,7 @@ readonly antigravityGcpProject: string                  // default: ""
 readonly antigravityGcpLocation: string                 // default: "global"
 readonly antigravityShareMcpServers: boolean            // default: true
 readonly antigravityWorktreeByDefault: boolean          // default: false
+readonly antigravityAutoResumeAfterLimit: boolean       // default: false
 ```
 
 Add to `DesktopProviderIdeMethod` (`packages/shared/src/electron-bridge.ts` & `apps/desktop/src/main/ipc/providers.ts`):
@@ -543,7 +588,7 @@ Add to `DesktopProviderIdeMethod` (`packages/shared/src/electron-bridge.ts` & `a
 ### 9.1 Settings → Antigravity (`apps/web/src/client/app/views/settingsPaneView.ts` & `SettingsPage.ts`)
 
 1. **Desktop Settings Card (`data-testid="app-settings-antigravity"`):**
-   - **Header:** Title **Google Antigravity**, live status pill (`Ready · v1.5.22`, `Update to v1.5.22`, `Sign-in required`, `Not installed`, `Installing 64%…`, or `Disabled`), plan tier badge when authenticated (`Google AI Pro`, `Google AI Ultra`, `Gemini Enterprise`), and master enable `Switch`.
+   - **Header:** Title **Google Antigravity**, live status pill (`Ready · v1.5.22`, `Update to v1.5.22`, `Sign-in required`, `Not installed`, `Installing 64%…`, or `Disabled`), plan tier badge when authenticated (`Google AI Pro`, `Google AI Ultra`, `Gemini Enterprise`, with validated `https://*.google.com` upgrade link if present), live `5h` & `weekly` quota meters (`agy usage --json` in Google OAuth mode), and master enable `Switch`.
    - **Row 1 — CLI Binary & 1-Click Installer:**
      - When `agy` is not found or `< 1.5.10`: prominent primary **Install Antigravity CLI** button (with SHA-512 verified progress bar) plus collapsible custom binary path override input.
      - When installed: displays resolved binary path + version (`~/.openagents/runtimes/antigravity/1.5.22/agy · v1.5.22`) and an **Update CLI** button whenever `latestAvailableVersion > detectedVersion`.
@@ -560,6 +605,7 @@ Add to `DesktopProviderIdeMethod` (`packages/shared/src/electron-bridge.ts` & `a
      - `Run terminal commands in OS sandbox` (`enableSandbox`, default ON)
      - `Share enabled OpenAgents MCP servers with Antigravity` (`shareMcpServers`, default ON)
      - `Isolate delegated edits in a git worktree by default` (`worktreeByDefault`, default OFF)
+     - `Automatically continue turns after quota reset` (`autoResumeAfterUsageLimit`, default OFF)
      - **Test Connection** button (`delegateAntigravityTest`).
 
 2. **Cloud Web Settings (*Settings → Providers / Connected Runtimes*):**
@@ -625,3 +671,23 @@ Per `AGENTS.md`, compile checks and unit tests are necessary but never sufficien
    - **Desktop `/agy --worktree` & Coordinated Dual-Agent E2E:** Run `/agy --worktree Write a failing test and fix it` in Composer; verify live streaming thoughts, tool calls, inline file diffs, interactive `session/request_permission` approval card, mid-turn steering message, and `<delegated_agent_result runtime="antigravity-acp">` handoff note in the parent thread. Enable both Claude Code and Antigravity delegates and verify OpenAgents' coordinator sees and can invoke both `external_agents.delegate_claude` and `external_agents.delegate_antigravity` in the same session.
    - **Cloud Workspace Gemini API Key E2E:** Configure a Gemini API key in OpenAgents Web, start a Cloud Workspace session on `Google Antigravity`, execute a multi-step coding + MCP tool turn, and verify streaming output, diff rendering, and zero raw API key exposure inside child `process.env` or persisted Convex `turnEvents`.
    - **Restart Survival & Paired iOS Control E2E:** Start an Antigravity session on Desktop, trigger a `plan` and `ask_question` interaction, answer both and toggle `Plan` mode from paired iOS, then quit/relaunch OpenAgents Desktop and send a follow-up turn verifying seamless `session/resume` continuation.
+
+---
+
+## 12. Secondary Platform Takeaways from Conductor `0.103.0` (Follow-Up Wave Roadmap)
+
+Static architectural inspection of `/Applications/Conductor.app` (`0.103.0` — documented in full in [`docs/research/conductor/`](../research/conductor/README.md)) surfaced six high-leverage platform mechanisms beyond Antigravity itself that OpenAgents should adopt across Desktop, Web, and iOS:
+
+1. **Detached Worker `QuitScope` (`"restart"` vs `"quit"`), `supersededAt` Drain & Event Outbox (`docs/research/conductor/02`):**
+   - Pass explicit `QuitScope` (`"restart"` during app updates/relaunches vs `"quit"` on full exit) to the local host daemon (`openagents-host`).
+   - On `"restart"`, leave active local agent processes (`OpenAgentsEngine`, `ClaudeDelegate`, `AntigravityDelegate`) running over a detached Unix socket; if an update ships a newer runtime binary, mark the prior worker `supersededAt` so it finishes in-flight turns while buffering session events into an on-disk outbox adopted and replayed by the new worker (`mergeAdoptedOutboxes`). Sweep undriven idle workers after `10m` and warm idle agent subprocesses after `30m`.
+2. **Streaming Download-While-Unpacking Desktop Updater (`original-fs` UtilityProcess, `docs/research/conductor/01`):**
+   - Run update downloads inside a dedicated Electron `utilityProcess` that pipes the HTTPS response stream directly through signature/hash verification + `zlib.createGunzip()` + tar extraction via Electron's `original-fs` (avoiding Electron's virtual `*.asar` `node:fs` interception), followed by an atomic backup-and-rename swap.
+3. **Zero-Index-Mutation Git Checkpointing (`refs/openagents-checkpoints/<id>`, `docs/research/conductor/02`):**
+   - Snapshot turn checkpoints using a PID-scoped temporary `GIT_INDEX_FILE` + `git write-tree` + `git commit-tree` stored under private `refs/openagents-checkpoints/<id>` without touching `HEAD`, branch refs, or `.git/index`, guarded by a `git-busy-check` (`101` rebase/merge/cherry-pick, `102` unmerged index, `103` unrelated root).
+4. **Centralized Local MCP OAuth PKCE, Per-Repo Exclusions & Inline Diff Review MCP Tools (`docs/research/conductor/05`):**
+   - Pair per-repository MCP exclusions (`mcp_server_repository_exclusions`) and OAuth 2.0 + PKCE account-bound token handling (`organizationId` + `userId` scoped state) with first-party host MCP tools (`GetWorkspaceDiff`, `GetDiffComments`, `DiffComment`, `GetTerminalOutput`, `SetTargetBranch`) so users and agents (`OpenAgents`, `Claude`, `Antigravity`) can exchange line-level code review comments in the Changes pane before a PR exists.
+5. **Routed `RunLocalCommand` Bridge from Cloud Workspaces to Paired Mac (`docs/research/conductor/05` & `06`):**
+   - Allow agents running in Linux Cloud Sandboxes to request user-approved, timeout-bounded local commands (such as `apps/ios/build.sh` or Metal checks) on the user's online paired Mac via `DesktopHostHub`, spilling outputs `> 32 KB` to `.context/` with `lstat` symlink-escape protection.
+6. **Corporate TLS CA Trust, Two-Step `frame.processId` Artifact Isolation & CDP Preview Outline (`docs/research/conductor/01`, `05`, `07`):**
+   - Honor macOS `Security.framework` root CAs on corporate HTTPS-inspecting networks while scoping self-signed control-plane TLS overrides to exact SHA-256 leaf fingerprints; assert `frame.processId !== appPage.processId` before serving untrusted local HTML artifacts; expose compact `<= 20 KB` CDP `Accessibility.getFullAXTree` (`ref_N`) + React `_debugSource` element annotations in live web previews; and virtualize `100,000+` line diffs to prevent renderer freezes.
