@@ -1265,9 +1265,7 @@ export const Sidebar = Html.component({
                           subtitle: repoShort.length > 0 ? repoShort : undefined,
                           active: activeProjectId === proj.id,
                           testId: `sidebar-project-${proj.id}`,
-                          onClick: SidebarMessage.ClickedSelectProject({
-                            projectId: activeProjectId === proj.id ? null : proj.id
-                          })
+                          onClick: SidebarMessage.ClickedSelectProject({ projectId: proj.id })
                         })
                       })
                     })
