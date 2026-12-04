@@ -7,7 +7,7 @@ import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button, ButtonLink, CopyButton } from "@openagentsinc/ui/primitives"
+import { Badge, Button, ButtonLink, CopyButton, Select } from "@openagentsinc/ui/primitives"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -626,8 +626,13 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
     $.run(OpenExternalLinkCommand.make({ url }))
 })
 
+const PERSONAL_TEAM_VALUE = "__personal__"
+
 export interface WorkspaceHeaderViewContext {
   readonly extendedUi: boolean
+  readonly teamsProjectsUi: boolean
+  readonly activeTeamId: string | null
+  readonly teams: ReadonlyArray<{ readonly id: string; readonly name: string; readonly status?: string | undefined }>
   readonly onChatScreen: boolean
   readonly onProjectsScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
@@ -653,15 +658,33 @@ export const renderWorkspaceHeader = (
   h: AppViewH,
   model: AppModel,
   ctx: WorkspaceHeaderViewContext
-) =>
-  h.header
+) => {
+  const hasSecondaryBreadcrumb =
+    ctx.onProjectsScreen ||
+    ctx.onProjectWorkspaceScreen ||
+    ctx.onTeamsScreen ||
+    ctx.onEnvironmentsScreen ||
+    ctx.onSettingsScreen ||
+    ctx.headerProject !== null ||
+    ctx.sessionTitle.length > 0
+
+  const teamSwitcherItems = ctx.teamsProjectsUi
+    ? [
+        { value: PERSONAL_TEAM_VALUE, label: "Personal" },
+        ...ctx.teams
+          .filter((t) => t.status !== "archived")
+          .map((t) => ({ value: t.id, label: t.name }))
+      ]
+    : []
+
+  return h.header
     .attrs({
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
       "data-quiet": ctx.onChatScreen && ctx.isEmptyChat ? "true" : undefined
     })
     .children(
-      h.div.class("flex items-center gap-2 min-w-0 flex-1").children(
+      h.div.class("flex items-center gap-1.5 min-w-0 flex-1").children(
         !model.sidebarOpen
           ? Button(h, {
               color: "secondary",
@@ -691,6 +714,33 @@ export const renderWorkspaceHeader = (
           onClick: AppMessage.ToggledSidebar(),
           children: Icon(h, { name: "panel-left", size: model.isMobile ? 17 : 15 })
         }),
+        ctx.teamsProjectsUi
+          ? Select(h, {
+              key: "sidebar-team-switcher",
+              props: {
+                value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
+                items: teamSwitcherItems,
+                variant: "ghost",
+                size: "xs",
+                caret: "chevron-down",
+                className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
+                ariaLabel: "Workspace context",
+                testId: "sidebar-team-switcher"
+              },
+              onEmit: {
+                Picked: ({ value }) =>
+                  AppMessage.SelectedTeam({
+                    teamId: value === PERSONAL_TEAM_VALUE ? null : value
+                  })
+              }
+            })
+          : null,
+        ctx.teamsProjectsUi && hasSecondaryBreadcrumb
+          ? h.span
+              .attrs({ "aria-hidden": "true" })
+              .class("oa-text-13 shrink-0 text-tertiary")
+              .children("/")
+          : null,
         ctx.onProjectsScreen || ctx.onProjectWorkspaceScreen
           ? Icon(h, { name: "briefcase", size: 15 })
           : ctx.onTeamsScreen
@@ -787,10 +837,15 @@ export const renderWorkspaceHeader = (
                                   .attrs({ "data-testid": "workspace-header-project" })
                                   .children(ctx.headerProject.name)
                               )
-                          : h.h1
-                              .attrs({ "data-testid": "workspace-header-title" })
-                              .class("oa-text-13 truncate font-medium text-primary")
-                              .children(ctx.sessionTitle || "OpenAgents")
+                          : ctx.teamsProjectsUi && ctx.sessionTitle.length === 0
+                            ? h.h1
+                                .attrs({ "data-testid": "workspace-header-title" })
+                                .class("sr-only")
+                                .children("OpenAgents")
+                            : h.h1
+                                .attrs({ "data-testid": "workspace-header-title" })
+                                .class("oa-text-13 truncate font-medium text-primary")
+                                .children(ctx.sessionTitle || "OpenAgents")
       ),
       h.div.class("flex shrink-0 items-center gap-1.5").children(
         ctx.onProjectWorkspaceScreen
@@ -936,5 +991,6 @@ export const renderWorkspaceHeader = (
           : null
       )
     )
+}
 
 export { type DesktopHostSelectSummary }

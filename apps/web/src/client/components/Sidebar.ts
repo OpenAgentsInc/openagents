@@ -877,11 +877,6 @@ export const Sidebar = Html.component({
       })
     }
 
-    const teamSwitcherItems = [
-      { value: PERSONAL_VALUE, label: "Personal" },
-      ...teams.map((t) => ({ value: t.id, label: t.name }))
-    ]
-
     const renderRow = (conv: ConversationSummary, variant: "default" | "working" = "default") => {
       const isActive = conv.id === activeId && activeExternalId === null
       const isRowRunning = variant === "working" ? true : isConvActivelyRunning(conv)
@@ -1068,13 +1063,8 @@ export const Sidebar = Html.component({
       landmark: true,
       header: [
         SidebarTeamContextHeader(h, {
-          mode: teamsProjectsUi ? "switcher" : "title",
+          mode: "title",
           titleText: "OpenAgents",
-          switcherKey: "sidebar-team-switcher",
-          switcherValue: activeTeamId ?? PERSONAL_VALUE,
-          switcherItems: teamSwitcherItems,
-          switcherTestId: "sidebar-team-switcher",
-          onPickTeam: (value) => SidebarMessage.PickedTeamContext({ value }),
           ...(teamsProjectsUi && pendingInviteCount > 0
             ? { pendingInviteCount }
             : {}),

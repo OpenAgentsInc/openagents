@@ -1559,32 +1559,6 @@ export const App = AppSpec.make({
             .join("\n\n")
         : ""
 
-    const recentEmptyChatThreads = (() => {
-      if (
-        !AsyncResult.isSuccess(mentionConvsRes) ||
-        !Array.isArray(mentionConvsRes.value?.conversations)
-      ) {
-        return []
-      }
-      const targetProjectId = headerProject?.id ?? null
-      const filtered = mentionConvsRes.value.conversations.filter((conv) => {
-        if (conv.id === model.sessionId) return false
-        if (conv.archived === true || conv.isSideChat === true) return false
-        if (targetProjectId !== null && conv.projectId !== targetProjectId) return false
-        const title = (conv.title ?? "").trim()
-        return title.length > 0 && title.toLowerCase() !== "new chat"
-      })
-      return [...filtered]
-        .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0))
-        .slice(0, 5)
-        .map((conv) => ({
-          id: conv.id,
-          title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
-          updatedAtMs: conv.updatedAtMs ?? 0,
-          running: conv.status === "running"
-        }))
-    })()
-
     const chatCtx = {
       snapshot,
       streamError,
@@ -1604,7 +1578,6 @@ export const App = AppSpec.make({
       missingPreferredEnvWarning,
       effectiveProject,
       headerProject,
-      recentThreads: recentEmptyChatThreads,
       effectiveTeamId,
       isDesktop,
       desktopHost,
@@ -1784,6 +1757,9 @@ export const App = AppSpec.make({
           h.div.attrs({ "data-slot": "workspace-frame" }).children(
             renderWorkspaceHeader(h, model, {
               extendedUi,
+              teamsProjectsUi,
+              activeTeamId: effectiveTeamId,
+              teams: [...teams],
               onChatScreen,
               onProjectsScreen,
               onProjectWorkspaceScreen,

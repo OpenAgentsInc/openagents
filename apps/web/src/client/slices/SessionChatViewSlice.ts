@@ -15,7 +15,6 @@ import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, EmptyMessage, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
 import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
-import { formatSidebarRelativeAge } from "@openagentsinc/ui/workbench"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { Composer } from "../components/Composer.ts"
@@ -25,13 +24,6 @@ import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
 import { AttachTerminalDrawerResize } from "./SessionViewSlice.ts"
 
 type TurnStats = NonNullable<SessionSnapshot["stats"]>
-
-export interface EmptyChatRecentThread {
-  readonly id: string
-  readonly title: string
-  readonly updatedAtMs: number
-  readonly running: boolean
-}
 
 export interface SessionChatViewContext {
   readonly snapshot: SessionSnapshot | null
@@ -52,7 +44,6 @@ export interface SessionChatViewContext {
   readonly missingPreferredEnvWarning: boolean
   readonly effectiveProject: ProjectRecord | null
   readonly headerProject: ProjectRecord | null
-  readonly recentThreads: ReadonlyArray<EmptyChatRecentThread>
   readonly effectiveTeamId: string | null
   readonly isDesktop: boolean
   readonly desktopHost: DesktopHostState | null
@@ -95,7 +86,6 @@ export const renderActiveSessionChatMain = (
     missingPreferredEnvWarning,
     effectiveProject,
     headerProject,
-    recentThreads,
     effectiveTeamId,
     isDesktop,
     desktopHost,
@@ -652,57 +642,7 @@ export const renderActiveSessionChatMain = (
               })
             ),
 
-      isEmptyChat
-        ? h.div
-            .class("flex flex-1 flex-col items-center px-3 pt-3 sm:px-6")
-            .children(
-              recentThreads.length > 0
-                ? h.div
-                    .attrs({ "data-testid": "empty-chat-recent-threads" })
-                    .class(
-                      "flex w-full max-w-[var(--oa-chat-content-max-width,44rem)] flex-col gap-0.5"
-                    )
-                    .children(
-                      ...recentThreads.map((thread) =>
-                        Button(h, {
-                          key: `empty-recent-${thread.id}`,
-                          color: "secondary",
-                          variant: "ghost",
-                          size: "xs",
-                          block: true,
-                          className:
-                            "group !justify-between gap-3 px-2.5 py-1.5 text-left font-normal",
-                          attrs: {
-                            "data-testid": `empty-recent-thread-${thread.id}`
-                          },
-                          onClick: AppMessage.SelectedConversation({ id: thread.id }),
-                          children: [
-                            h.span.class("flex min-w-0 items-center gap-2").children(
-                              h.span
-                                .attrs({ "aria-hidden": "true" })
-                                .class(
-                                  thread.running
-                                    ? "h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                                    : "h-1.5 w-1.5 shrink-0 rounded-full bg-white/25 group-hover:bg-white/45"
-                                ),
-                              h.span
-                                .class(
-                                  "oa-text-13 truncate text-secondary transition-colors duration-150 group-hover:text-primary"
-                                )
-                                .children(thread.title)
-                            ),
-                            thread.updatedAtMs > 0
-                              ? h.span
-                                  .class("oa-text-12 shrink-0 tabular-nums text-tertiary")
-                                  .children(formatSidebarRelativeAge(thread.updatedAtMs))
-                              : null
-                          ]
-                        })
-                      )
-                    )
-                : null
-            )
-        : null,
+      isEmptyChat ? h.div.class("flex-1") : null,
 
       showThreadDetailsCard
         ? ThreadDetailsCard(h, {

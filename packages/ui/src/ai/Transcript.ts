@@ -34,7 +34,7 @@ export const renderEmptyHero = <Msg>(
 ) =>
   h.div
     .attrs({ "data-testid": "transcript-empty" })
-    .class("flex flex-1 flex-col items-center justify-end px-4 pb-4 text-center sm:px-6 sm:pb-6")
+    .class("flex-1")
 
 export const renderTranscript = <Msg>(
   h: Html.H<Msg>,
