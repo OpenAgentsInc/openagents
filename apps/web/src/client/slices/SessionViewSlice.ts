@@ -7,7 +7,7 @@ import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button, ButtonLink, CopyButton, StatusDot } from "@openagentsinc/ui/primitives"
+import { Badge, Button, ButtonLink, CopyButton } from "@openagentsinc/ui/primitives"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -711,9 +711,7 @@ export const renderWorkspaceHeader = (
                               : "settings",
                     size: 15
                   })
-                : !model.isMobile || ctx.status === "running"
-                  ? StatusDot(h, { status: ctx.status })
-                  : null,
+                : null,
         ctx.onProjectsScreen
           ? h.h1
               .attrs({ "data-testid": "workspace-header-title" })
