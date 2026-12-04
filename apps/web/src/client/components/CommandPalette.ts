@@ -465,7 +465,7 @@ export const CommandPalette = Html.component({
       size: "md",
       testId: "command-palette",
       children: [
-        h.div.class("border-b border-default p-3 flex flex-col gap-1.5").children(
+        h.div.class("border-b border-subtle px-2.5 py-2 flex flex-col gap-1.5").children(
           Input(h, {
             value: model.query,
             placeholder: 'Search commands, threads, messages ("exact phrase"), PRs, settings…',
@@ -581,7 +581,7 @@ export const CommandPalette = Html.component({
                 })
           ),
         h.div
-          .class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle bg-surface-secondary/50 px-3 py-2 text-[11px] text-tertiary")
+          .class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle px-3 py-2 text-[11px] text-tertiary")
           .attrs({ "data-testid": "command-palette-footer" })
           .children(
             h.div.class("flex flex-wrap items-center gap-x-3 gap-y-1").children(
