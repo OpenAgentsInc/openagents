@@ -133,7 +133,7 @@ export const ThreadDetailsCard = Html.component({
 
     return h.aside
       .class(
-        "oa-thread-details-card hidden xl:flex flex-col shrink-0 w-64 h-full border-l border-subtle bg-[var(--oa-sidebar-bg)] text-xs text-primary overflow-y-auto select-none"
+        "oa-thread-details-card hidden xl:flex flex-col shrink-0 w-64 h-full border-l border-subtle bg-[var(--oa-frame-bg)] text-xs text-primary overflow-y-auto select-none"
       )
       .attrs({
         role: "region",

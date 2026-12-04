@@ -756,9 +756,14 @@ export const foldCloudEventsToSnapshot = (
         const tail = ensureAssistant(turnNum, eventTimeMs, eventModel)
         if (ev.stopReason.startsWith(CLOUD_PHASE_STOP_REASON_PREFIX)) {
           const nextLabel = ev.text.trim()
-          phase = nextLabel.length > 0 ? nextLabel : "Preparing sandbox…"
-          const nextDetail = ev.toolArgs.trim()
-          phaseDetail = nextDetail.length > 0 ? nextDetail : null
+          const isBackwardWorkerPhase =
+            phase === "Waiting for model…" &&
+            ev.stopReason === `${CLOUD_PHASE_STOP_REASON_PREFIX}starting_worker`
+          if (!isBackwardWorkerPhase) {
+            phase = nextLabel.length > 0 ? nextLabel : "Preparing sandbox…"
+            const nextDetail = ev.toolArgs.trim()
+            phaseDetail = nextDetail.length > 0 ? nextDetail : null
+          }
         } else if (ev.stopReason === "resumed") {
           messages[messages.length - 1] = markInFlightToolsInterruptedForResume(tail, eventTimeMs)
           phase = "Resuming interrupted turn…"

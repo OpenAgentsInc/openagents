@@ -627,11 +627,7 @@ export const handleSessionTurnAction = async (
     )
     const manifestMs = Date.now() - manifestStartMs
 
-    const runtimeReady =
-      live.harness !== "oa-worker" ? live.nativeDriver !== null : live.workerReady
-    if (!runtimeReady) {
-      emitPhase(live, "starting_worker", "Starting agent runtime…")
-    } else if (executionRoute === "connected_device" && targetHostLabel) {
+    if (executionRoute === "connected_device" && targetHostLabel) {
       emitPhase(live, "delegating_device", `Running on ${targetHostLabel}…`, shortModelName(live.model))
     } else {
       emitPhase(live, "waiting_for_model", "Waiting for model…", shortModelName(live.model))
