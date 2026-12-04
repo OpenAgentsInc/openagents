@@ -1098,21 +1098,12 @@ export const Sidebar = Html.component({
             ? { pendingInviteCount }
             : {}),
           trailingActions: [
-            extendedUi
-              ? SidebarIconButton(h, {
-                  icon: "search",
-                  label: "Open Command Palette",
-                  title: "Command Palette (⌘K)",
-                  testId: "sidebar-palette-btn",
-                  onClick: SidebarMessage.ClickedOpenPalette()
-                })
-              : null,
             SidebarIconButton(h, {
-              icon: "square-pen",
-              label: "New Session",
-              title: "New Session (⌃N)",
-              testId: "rail-new-chat-btn",
-              onClick: SidebarMessage.ClickedNew()
+              icon: "search",
+              label: "Search",
+              title: "Search (⌘K)",
+              testId: "sidebar-palette-btn",
+              onClick: SidebarMessage.ClickedOpenPalette()
             }),
             SidebarIconButton(h, {
               icon: "x",

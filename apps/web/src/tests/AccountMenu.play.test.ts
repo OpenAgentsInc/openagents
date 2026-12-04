@@ -148,7 +148,8 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("href", "/")
           yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("data-native-nav", "true")
-          yield* play.click(Locator.testId("rail-new-chat-btn"))
+          yield* play.expect(Locator.testId("sidebar-palette-btn")).toExist()
+          yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
 
