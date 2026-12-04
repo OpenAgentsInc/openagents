@@ -19,7 +19,7 @@ const desktopInstalled = installDesktopHost() || isDesktopHost()
 const Services = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute, focus: false }),
   desktopInstalled ? makeDesktopClientLayers() : makeWebClientLayers(),
-  import.meta.env.DEV
+  import.meta.env.DEV && import.meta.env["VITE_EFFECT_UI_DEVTOOLS"] === "1"
     ? DevTools.layer({ position: "BottomRight", webMcp: { dispatch: true } })
     : Layer.empty
 )
