@@ -203,7 +203,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedRowMenu: {},
   UpdatedCustomSnooze: { value: Schema.String },
   ClickedNew: {},
-  ClickedImport: {},
   ClickedSelect: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
   ClickedSelectExternal: { session: IntrospectSessionRecord },
   ClickedRefreshIntrospect: {},
@@ -267,7 +266,6 @@ export type SidebarMessage = typeof SidebarMessage.Type
 export const SidebarEmit = UiSchema.TaggedEnum({
   SelectedConversation: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
   RequestedNewConversation: {},
-  RequestedImportConversation: {},
   SelectedExternalSession: { session: IntrospectSessionRecord },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   SelectedProject: { projectId: Schema.NullOr(Schema.String) },
@@ -469,7 +467,6 @@ export const Sidebar = Html.component({
     ClosedRowMenu: ($) => $.evolve({ openMenuConversationId: null }),
     UpdatedCustomSnooze: ($, { value }) => $.evolve({ customSnoozeInput: value }),
     ClickedNew: ($) => $.evolve({ error: null }).emit(SidebarEmit.RequestedNewConversation()),
-    ClickedImport: ($) => $.evolve({ error: null }).emit(SidebarEmit.RequestedImportConversation()),
     ClickedSelect: ($, { id, archived }) =>
       $.evolve({ openMenuConversationId: null })
         .emit(
@@ -1138,12 +1135,6 @@ export const Sidebar = Html.component({
               shortcut: "⌃N",
               testId: "sidebar-new-chat",
               onClick: SidebarMessage.ClickedNew()
-            }),
-            SidebarPrimaryAction(h, {
-              icon: "upload",
-              label: "Import Chat",
-              testId: "sidebar-import-chat",
-              onClick: SidebarMessage.ClickedImport()
             }),
             teamsProjectsUi && projects.length > 0
               ? SidebarPrimaryAction(h, {

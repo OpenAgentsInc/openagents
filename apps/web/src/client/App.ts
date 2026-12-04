@@ -1721,8 +1721,6 @@ export const App = AppSpec.make({
                   PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
                   RequestedNewConversation: () =>
                     AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-                  RequestedImportConversation: () =>
-                    AppMessage.OpenedImportModal(),
                   SelectedExternalSession: ({ session }) =>
                     AppMessage.OpenedExternalSession({ session }),
                   SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),

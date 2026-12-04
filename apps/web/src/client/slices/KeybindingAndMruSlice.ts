@@ -610,11 +610,6 @@ const buildZenTransitionPatch = (
 export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
   ExecutedPaletteAction: ($, { action }) => {
     switch (action) {
-      case "import-conversation":
-        return $.evolve({
-          paletteOpen: false,
-          importModalOpen: true
-        })
       case "new-chat": {
         const platform = AsyncResult.isSuccess($.queries.platform)
           ? $.queries.platform.value

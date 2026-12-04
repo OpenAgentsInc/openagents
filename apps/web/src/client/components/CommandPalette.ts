@@ -24,7 +24,6 @@ import {
 
 export const PaletteActionId = Schema.Literals([
   "new-chat",
-  "import-conversation",
   "manage-teams",
   "manage-projects",
   "manage-environments",
@@ -173,7 +172,6 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
     { kind: "action", id: "toggle-split-compare", label: "Toggle Split-Thread Compare", group: "Threads", icon: "columns", shortcut: "⌘⌥\\" },
     { kind: "action", id: "compact-session", label: "Compact Session Context", group: "Threads", icon: "layers" },
     { kind: "action", id: "export-transcript", label: "Copy Transcript Markdown", group: "Threads", icon: "copy" },
-    { kind: "action", id: "import-conversation", label: "Import Conversation (ATIF / Claude / Codex / Antigravity)", group: "Threads", icon: "upload" },
     { kind: "action", id: "fork-thread", label: "Fork Current Thread", group: "Threads", icon: "git-fork", shortcut: "⌘⇧F" },
     { kind: "action", id: "settle-thread", label: "Settle Current Thread", group: "Threads", icon: "check-circle", shortcut: "⌘⇧S" },
     { kind: "action", id: "snooze-thread-1h", label: "Snooze Current Thread (1 hour)", group: "Threads", icon: "clock", shortcut: "⌘⇧H" },
