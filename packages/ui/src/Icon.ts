@@ -325,8 +325,8 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M13 18h8"
   ],
   home: [
-    "M3 10l9 -7l9 7v11a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z",
-    "M9 22v-10h6v10"
+    "M3 10l9 -7l9 7v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z",
+    "M9 21v-9h6v9"
   ],
   "square-pen": [
     "M12 3H5a2 2 0 0 0 -2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2 -2v-7",
