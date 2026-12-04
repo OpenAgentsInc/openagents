@@ -21,17 +21,17 @@
   --oa-diff-removed-fg: #f87171;
 }
 
-  /* 1. Institute Noir (Default — near-black CIE LCH L*=1.6 ladder) */
+  /* 1. Institute Noir (Default — near-black CIE LCH L*=2.9 ladder) */
   :root[data-color-theme="institute-noir"] {
-    --color-surface: #050506;
+    --color-surface: #0a0a0c;
     --color-surface-secondary: #020203;
-    --color-surface-tertiary: #0c0c0e;
-    --color-surface-elevated: #0c0c0e;
-    --color-surface-elevated-secondary: #121215;
+    --color-surface-tertiary: #111114;
+    --color-surface-elevated: #111114;
+    --color-surface-elevated-secondary: #17171b;
 
     --oa-layout-ground: #020203;
     --oa-sidebar-bg: #020203;
-    --oa-frame-bg: #050506;
+    --oa-frame-bg: #0a0a0c;
 
     --color-text: #f3f2ee;
     --color-text-secondary: rgb(255 255 255 / 56%);

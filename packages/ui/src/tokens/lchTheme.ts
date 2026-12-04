@@ -34,9 +34,9 @@ export interface GeneratedLchTheme {
   readonly labelFaint: LchTuple
 }
 
-/** OpenAgents default near-black obsidian seed (L*=1.6 -> ~#050506 canvas, ~#020203 sidebar). */
+/** OpenAgents default near-black obsidian seed (L*=2.9 -> ~#0a0a0c canvas, ~#020203 sidebar). */
 export const OA_DARK_LCH_SEED: LchThemeSeed = {
-  base: [1.6, 0.2, 272],
+  base: [2.9, 0.25, 272],
   accent: [47.92, 59.3, 288.42],
   contrast: 28
 }
@@ -188,7 +188,7 @@ export const generateLchTheme = (seed: LchThemeSeed): GeneratedLchTheme => {
     (isLight ? -0.9 : 0.8) *
     ((contrast + Math.max(contrast - 30, 0) * 0.4) / 10)
 
-  const bgSub = isLight ? stepL(base, -2.6 * Math.abs(s)) : stepL(base, -1.2 * s)
+  const bgSub = isLight ? stepL(base, -2.6 * Math.abs(s)) : stepL(base, -2.4 * s)
   const bgBase = base
   const bgElevated = isLight ? [100, 0, base[2]] as const : stepL(base, 3.2 * s, 0.15)
   const bgHover = isLight ? stepL(base, -4.0 * Math.abs(s)) : stepL(base, 5.4 * s, 0.25)
