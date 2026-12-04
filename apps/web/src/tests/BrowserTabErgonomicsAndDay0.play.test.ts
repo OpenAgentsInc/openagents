@@ -447,8 +447,11 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* TestClock.adjust("40 millis")
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
 
-        // Ctrl+Tab opens MruThreadSwitcher in exact MRU order and highlights previous thread (Beta)
-        yield* play.press("Tab", { ctrl: true })
+        // Ctrl+Tab opens MruThreadSwitcher in Electron Desktop (never hijacks browser tabs)
+        const prevDesktop = (window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop
+        ;(window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop = {}
+        try {
+          yield* play.press("Tab", { ctrl: true })
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("mru-thread-switcher")).toExist()
         yield* play
@@ -492,19 +495,22 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
 
         // Ctrl+Tab then releasing Ctrl commits back to Gamma (now index 1 in MRU)
-        yield* play.press("Tab", { ctrl: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_gamma"))
-          .toHaveAttribute("data-highlighted", "true")
-        document.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }))
-        yield* TestClock.adjust("40 millis")
-        yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
-        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
+          yield* play.press("Tab", { ctrl: true })
+          yield* TestClock.adjust("20 millis")
+          yield* play
+            .expect(Locator.testId("mru-thread-item-thread_gamma"))
+            .toHaveAttribute("data-highlighted", "true")
+          document.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }))
+          yield* TestClock.adjust("40 millis")
+          yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
+        } finally {
+          ;(window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop = prevDesktop
+        }
       }).pipe(Effect.provide(makeAppPlayLayer("/chat/thread_alpha")))
   )
 
-  it.effect("jumps directly to 1st-9th top/pinned threads via ⌘1-9 and Alt+1-9 fallback", () =>
+  it.effect("jumps directly to 1st-9th top/pinned threads via Alt+1-9 in browser and ⌘1-9 in desktop without hijacking browser tabs", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
       setViewportWidth(1280)
@@ -513,20 +519,33 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
       })
       yield* TestClock.adjust("80 millis")
 
-      // Sidebar direct-jump order: [1: thread_pinned (pinned), 2: thread_alpha, 3: thread_beta, 4: thread_gamma]
+      // In a browser tab (no openagentsDesktop), ⌘1 must NOT hijack browser tab switching
       yield* play.press("1", { meta: true })
+      yield* play.expectIgnored()
+      yield* TestClock.adjust("40 millis")
+      yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Alpha Implementation")
+
+      // Alt+1..9 works in browser tabs without conflicting with Chrome tab shortcuts
+      yield* play.press("1", { alt: true })
       yield* TestClock.adjust("40 millis")
       yield* play
         .expect(Locator.testId("workspace-header-title"))
         .toHaveText("Pinned Architecture Spec")
 
-      yield* play.press("3", { meta: true })
-      yield* TestClock.adjust("40 millis")
-      yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
+      // In Electron Desktop (openagentsDesktop present), ⌘1..9 also jumps directly
+      const prevDesktop = (window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop
+      ;(window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop = {}
+      try {
+        yield* play.press("3", { meta: true })
+        yield* TestClock.adjust("40 millis")
+        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
 
-      yield* play.press("4", { meta: true })
-      yield* TestClock.adjust("40 millis")
-      yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
+        yield* play.press("4", { meta: true })
+        yield* TestClock.adjust("40 millis")
+        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
+      } finally {
+        ;(window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop = prevDesktop
+      }
 
       // Alt+2 cross-platform fallback jumps to Alpha
       yield* play.press("2", { alt: true })

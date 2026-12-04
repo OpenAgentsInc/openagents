@@ -174,6 +174,41 @@ export const mruControlReleaseSubscription = Subscription.make(
   )
 )
 
+const isBrowserReservedTabShortcut = (ev: {
+  readonly key: string
+  readonly meta: boolean
+  readonly ctrl: boolean
+  readonly alt: boolean
+  readonly shift: boolean
+}): boolean => {
+  if (
+    typeof window !== "undefined" &&
+    typeof (window as unknown as { readonly openagentsDesktop?: unknown }).openagentsDesktop !==
+      "undefined"
+  ) {
+    return false
+  }
+  const { key, meta, ctrl, alt, shift } = ev
+  const lower = key.toLowerCase()
+  // Cmd+1..9 (switch browser tab)
+  if (meta && !ctrl && !alt && !shift && /^[1-9]$/.test(key)) return true
+  // Cmd+Option+Left/Right (prev/next browser tab on macOS)
+  if (meta && alt && !ctrl && !shift && (key === "ArrowLeft" || key === "ArrowRight")) return true
+  // Cmd+Shift+[ / ] (prev/next browser tab) and Cmd+Shift+T (reopen closed tab)
+  if (
+    meta &&
+    shift &&
+    !ctrl &&
+    !alt &&
+    (key === "[" || key === "]" || key === "{" || key === "}" || lower === "t")
+  ) {
+    return true
+  }
+  // Ctrl+Tab / Ctrl+Shift+Tab (next/prev browser tab)
+  if (ctrl && !meta && !alt && key === "Tab") return true
+  return false
+}
+
 export const matchAppDocumentKeydown = (
   model: AppModel,
   ev: {
@@ -187,6 +222,7 @@ export const matchAppDocumentKeydown = (
 ): AppMessage | undefined => {
   const { key, meta, ctrl, alt, shift, composing } = ev
   if (composing) return undefined
+  if (isBrowserReservedTabShortcut(ev)) return undefined
   if ((meta || ctrl) && shift && !alt && key.toLowerCase() === "k") {
     return AppMessage.OpenedBtw()
   }

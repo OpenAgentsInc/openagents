@@ -189,12 +189,25 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           yield* play.expect(Locator.testId("usage-strip")).toBeAbsent()
           yield* play.expect(Locator.testId("usage-strip-ctx")).toBeAbsent()
 
-          // 2. Collapse sidebar -> compact header usage pill stays visible and opens /settings/usage
+          // 2. Collapsing sidebar does NOT show header-usage-pill clutter
           yield* play.click(Locator.testId("toggle-sidebar-btn"))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("header-usage-pill")).toExist()
-          yield* play.click(Locator.testId("header-usage-pill"))
-          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
+        }).pipe(Effect.provide(layer))
+
+        // 2b. /settings/usage page breakdown shows USD credits and multi-provider quotas without Bitcoin/Lightning/sats
+        const settingsUsageLayer = Layer.mergeAll(
+          Router.memory({ routes: AppRoute, url: "/settings/usage" }),
+          TestHost.layer(),
+          WorkspaceQueriesSsr,
+          SessionCommandsNoop,
+          SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
+          DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+          UsageSummaryQuery.toLayer(() => Effect.succeed(sampleUsage))
+        )
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("100 millis")
           yield* play.expect(Locator.testId("settings-page")).toExist()
           yield* play.expect(Locator.testId("account-credits-panel")).toExist()
           yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$25.00")
@@ -205,7 +218,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           // Strict v1.0 USD-only invariant: zero Bitcoin / Lightning / sats strings anywhere in DOM
           const fullText = document.body?.textContent ?? ""
           expect(fullText).not.toMatch(/\b(sats?|bitcoin|lightning|btc|msat)\b/i)
-        }).pipe(Effect.provide(layer))
+        }).pipe(Effect.provide(settingsUsageLayer))
 
         // 3. Zero remaining credits with non-zero today spend ($2.40 / 1.9M tok):
         //    Account footer credits & collapsed header pill MUST show "$0.00" (never "$2.40").
@@ -270,12 +283,12 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           yield* play.expect(Locator.testId("usage-strip")).toBeAbsent()
           yield* play.click(Locator.testId("toggle-sidebar-btn"))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("header-usage-pill")).toHaveText("$0.00 cr · 1%")
+          yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
         }).pipe(Effect.provide(signedInZeroCreditsLayer))
 
         // 4. Expired earliest grant in accountBalances must NOT mask an active later grant in UsageSummaryQuery
         const multiGrantLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: "/chat/usage-test-session" }),
+          Router.memory({ routes: AppRoute, url: "/settings/usage" }),
           TestHost.layer(),
           WorkspaceQueriesSsr,
           SessionCommandsNoop,
@@ -320,18 +333,13 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("zero-credits-banner")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-account-credits")).toHaveText("$100.00")
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.click(Locator.testId("header-usage-pill"))
-          yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$100.00")
         }).pipe(Effect.provide(multiGrantLayer))
 
         // 5. Live AccountBalancesQuery ($48.84) must win over stale higher UsageSummaryQuery ($48.99) in both Sidebar and Settings
         const liveDeductedLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: "/chat/usage-test-session" }),
+          Router.memory({ routes: AppRoute, url: "/settings/usage" }),
           TestHost.layer(),
           WorkspaceQueriesSsr,
           SessionCommandsNoop,
@@ -359,10 +367,6 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.click(Locator.testId("header-usage-pill"))
-          yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$48.84")
         }).pipe(Effect.provide(liveDeductedLayer))
       })

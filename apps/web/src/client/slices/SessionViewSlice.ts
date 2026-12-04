@@ -1,7 +1,6 @@
 import { Command, Component, Mount, Subscription } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
@@ -738,27 +737,6 @@ export const renderWorkspaceHeader = (
                 }
               })
             )
-          : null,
-        ctx.onChatScreen && !model.isMobile && !model.sidebarOpen
-          ? Button(h, {
-              color: "secondary",
-              variant: "soft",
-              size: "xs",
-              pill: true,
-              className: "hidden md:inline-flex",
-              attrs: {
-                "aria-label": "Open live usage and credits",
-                title: "Live usage & USD credits",
-                "data-testid": "header-usage-pill"
-              },
-              onClick: AppMessage.OpenedSettings({ section: "usage" }),
-              children: [
-                Icon(h, { name: "activity", size: 12 }),
-                h.span.class("font-mono tabular-nums").children(
-                  `${formatUsdCredits(ctx.effectiveCreditsMicros)} cr · ${ctx.sessionContextPct}%`
-                )
-              ]
-            })
           : null,
         ctx.onChatScreen && (!model.sidebarOpen || model.isMobile)
           ? Button(h, {
