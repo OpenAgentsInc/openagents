@@ -715,146 +715,177 @@ export const renderWorkspaceHeader = (
           onClick: AppMessage.ToggledSidebar(),
           children: Icon(h, { name: "panel-left", size: model.isMobile ? 17 : 15 })
         }),
-        ctx.teamsProjectsUi
-          ? ctx.teamContextReady
-            ? Select(h, {
-                key: "sidebar-team-switcher",
-                props: {
-                  value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
-                  items: teamSwitcherItems,
-                  variant: "ghost",
-                  size: "xs",
-                  caret: "chevron-down",
-                  className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
-                  ariaLabel: "Workspace context",
-                  testId: "sidebar-team-switcher"
-                },
-                onEmit: {
-                  Picked: ({ value }) =>
-                    AppMessage.SelectedTeam({
-                      teamId: value === PERSONAL_TEAM_VALUE ? null : value
-                    })
-                }
-              })
-            : h.span
+        ctx.teamsProjectsUi && !ctx.teamContextReady
+          ? h.div.class("flex min-w-0 items-center").children(
+              h.span
                 .attrs({
                   "data-testid": "sidebar-team-switcher",
                   "aria-busy": "true",
                   "aria-label": "Loading workspace context"
                 })
-                .class("inline-block h-5 w-24 shrink-0 rounded-md bg-surface-elevated/60 animate-pulse")
-          : null,
-        ctx.teamsProjectsUi && hasSecondaryBreadcrumb
-          ? h.span
-              .attrs({ "aria-hidden": "true" })
-              .class("oa-text-13 shrink-0 text-tertiary")
-              .children("/")
-          : null,
-        ctx.onProjectsScreen || ctx.onProjectWorkspaceScreen
-          ? Icon(h, { name: "briefcase", size: 15 })
-          : ctx.onTeamsScreen
-            ? Icon(h, { name: "users", size: 15 })
-            : ctx.onEnvironmentsScreen
-              ? Icon(h, { name: "git-branch", size: 15 })
-              : ctx.onSettingsScreen
-                ? Icon(h, {
-                    name:
-                      ctx.settingsSection === "accounts"
-                        ? "layers"
-                        : ctx.settingsSection === "notifications"
-                          ? "bell"
-                          : ctx.settingsSection === "voice"
-                            ? "mic"
-                            : ctx.settingsSection === "usage"
-                              ? "activity"
-                              : "settings",
-                    size: 15
+                .class("sr-only"),
+              h.h1
+                .attrs({ "data-testid": "workspace-header-title" })
+                .class("sr-only")
+                .children("OpenAgents")
+            )
+          : h.div.class("flex min-w-0 items-center gap-1.5").children(
+              ctx.teamsProjectsUi
+                ? Select(h, {
+                    key: "sidebar-team-switcher",
+                    props: {
+                      value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
+                      items: teamSwitcherItems,
+                      variant: "ghost",
+                      size: "xs",
+                      caret: "chevron-down",
+                      className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
+                      ariaLabel: "Workspace context",
+                      testId: "sidebar-team-switcher"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) =>
+                        AppMessage.SelectedTeam({
+                          teamId: value === PERSONAL_TEAM_VALUE ? null : value
+                        })
+                    }
                   })
                 : null,
-        ctx.onProjectsScreen
-          ? h.h1
-              .attrs({ "data-testid": "workspace-header-title" })
-              .class("oa-text-13 truncate font-medium text-primary")
-              .children("Projects")
-          : ctx.onProjectWorkspaceScreen
-                ? h.div.class("flex min-w-0 items-center gap-1.5").children(
-                    h.h1
-                      .attrs({ "data-testid": "workspace-header-title" })
-                      .class("oa-text-13 truncate font-medium text-primary")
-                      .children(
-                        h.span
-                          .attrs({ "data-testid": "workspace-header-project" })
-                          .children(ctx.workspaceProject?.name ?? "Project")
-                      ),
-                    ctx.workspaceProject?.paused
-                      ? Badge(h, {
-                          color: "warning",
-                          variant: "soft",
-                          size: "sm",
-                          children: "Paused"
-                        })
-                      : null
-                  )
+              ctx.teamsProjectsUi && hasSecondaryBreadcrumb
+                ? Icon(h, {
+                    name: "chevron-right",
+                    size: 12,
+                    className: "shrink-0 text-tertiary/70"
+                  })
+                : null,
+              ctx.onProjectsScreen || ctx.onProjectWorkspaceScreen
+                ? Icon(h, { name: "briefcase", size: 15 })
                 : ctx.onTeamsScreen
-                  ? h.h1
-                      .attrs({ "data-testid": "workspace-header-title" })
-                      .class("oa-text-13 truncate font-medium text-primary")
-                      .children("Teams")
+                  ? Icon(h, { name: "users", size: 15 })
                   : ctx.onEnvironmentsScreen
+                    ? Icon(h, { name: "git-branch", size: 15 })
+                    : ctx.onSettingsScreen
+                      ? Icon(h, {
+                          name:
+                            ctx.settingsSection === "accounts"
+                              ? "layers"
+                              : ctx.settingsSection === "notifications"
+                                ? "bell"
+                                : ctx.settingsSection === "voice"
+                                  ? "mic"
+                                  : ctx.settingsSection === "usage"
+                                    ? "activity"
+                                    : "settings",
+                          size: 15
+                        })
+                      : null,
+              ctx.onProjectsScreen
+                ? h.h1
+                    .attrs({ "data-testid": "workspace-header-title" })
+                    .class("oa-text-13 truncate font-medium text-primary")
+                    .children("Projects")
+                : ctx.onProjectWorkspaceScreen
+                  ? h.div.class("flex min-w-0 items-center gap-1.5").children(
+                      h.h1
+                        .attrs({ "data-testid": "workspace-header-title" })
+                        .class("oa-text-13 truncate font-medium text-primary")
+                        .children(
+                          h.span
+                            .attrs({ "data-testid": "workspace-header-project" })
+                            .children(ctx.workspaceProject?.name ?? "Project")
+                        ),
+                      ctx.workspaceProject?.paused
+                        ? Badge(h, {
+                            color: "warning",
+                            variant: "soft",
+                            size: "sm",
+                            children: "Paused"
+                          })
+                        : null
+                    )
+                  : ctx.onTeamsScreen
                     ? h.h1
                         .attrs({ "data-testid": "workspace-header-title" })
                         .class("oa-text-13 truncate font-medium text-primary")
-                        .children("Environments")
-                    : ctx.onSettingsScreen
+                        .children("Teams")
+                    : ctx.onEnvironmentsScreen
                       ? h.h1
                           .attrs({ "data-testid": "workspace-header-title" })
                           .class("oa-text-13 truncate font-medium text-primary")
-                          .children(
-                            ctx.settingsSection === "accounts"
-                              ? "Settings / Connected Accounts"
-                              : ctx.settingsSection === "notifications"
-                                ? "Settings / Notifications"
-                                : ctx.settingsSection === "voice"
-                                  ? "Settings / Voice"
-                                  : ctx.settingsSection === "usage"
-                                    ? "Settings / Usage & Credits"
-                                    : "Settings"
-                          )
-                      : ctx.headerProject !== null && ctx.sessionTitle.length > 0
-                        ? h.div.class("flex min-w-0 items-center gap-1.5").children(
-                            h.span
-                              .attrs({ "data-testid": "workspace-header-project" })
-                              .class(
-                                "oa-text-13 max-w-[12rem] shrink-0 truncate font-medium text-secondary"
-                              )
-                              .children(ctx.headerProject.name),
-                            h.span
-                              .attrs({ "aria-hidden": "true" })
-                              .class("oa-text-13 shrink-0 text-tertiary")
-                              .children("/"),
-                            h.h1
-                              .attrs({ "data-testid": "workspace-header-title" })
-                              .class("oa-text-13 truncate font-medium text-primary")
-                              .children(ctx.sessionTitle)
-                          )
-                        : ctx.headerProject !== null
-                          ? h.h1
-                              .attrs({ "data-testid": "workspace-header-title" })
-                              .class("oa-text-13 truncate font-medium text-primary")
-                              .children(
-                                h.span
-                                  .attrs({ "data-testid": "workspace-header-project" })
-                                  .children(ctx.headerProject.name)
-                              )
-                          : ctx.teamsProjectsUi && ctx.sessionTitle.length === 0
-                            ? h.h1
-                                .attrs({ "data-testid": "workspace-header-title" })
-                                .class("sr-only")
-                                .children("OpenAgents")
-                            : h.h1
+                          .children("Environments")
+                      : ctx.onSettingsScreen
+                        ? h.h1
+                            .attrs({ "data-testid": "workspace-header-title" })
+                            .class("oa-text-13 truncate font-medium text-primary")
+                            .children(
+                              ctx.settingsSection === "accounts"
+                                ? "Settings · Connected Accounts"
+                                : ctx.settingsSection === "notifications"
+                                  ? "Settings · Notifications"
+                                  : ctx.settingsSection === "voice"
+                                    ? "Settings · Voice"
+                                    : ctx.settingsSection === "usage"
+                                      ? "Settings · Usage & Credits"
+                                      : "Settings"
+                            )
+                        : ctx.headerProject !== null && ctx.sessionTitle.length > 0
+                          ? h.div.class("flex min-w-0 items-center gap-1.5").children(
+                              Button(h, {
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "xs",
+                                className:
+                                  "oa-text-13 max-w-[12rem] shrink-0 truncate !px-1.5 font-medium text-secondary hover:text-primary",
+                                attrs: {
+                                  "data-testid": "workspace-header-project",
+                                  title: `Open ${ctx.headerProject.name} project`
+                                },
+                                onClick: AppMessage.OpenedProjectWorkspace({
+                                  projectId: ctx.headerProject.id
+                                }),
+                                children: ctx.headerProject.name
+                              }),
+                              Icon(h, {
+                                name: "chevron-right",
+                                size: 12,
+                                className: "shrink-0 text-tertiary/70"
+                              }),
+                              h.h1
                                 .attrs({ "data-testid": "workspace-header-title" })
                                 .class("oa-text-13 truncate font-medium text-primary")
-                                .children(ctx.sessionTitle || "OpenAgents")
+                                .children(ctx.sessionTitle)
+                            )
+                          : ctx.headerProject !== null
+                            ? h.h1
+                                .attrs({ "data-testid": "workspace-header-title" })
+                                .class("flex min-w-0 items-center")
+                                .children(
+                                  Button(h, {
+                                    color: "secondary",
+                                    variant: "ghost",
+                                    size: "xs",
+                                    className:
+                                      "oa-text-13 max-w-[14rem] shrink-0 truncate !px-1.5 font-medium text-primary",
+                                    attrs: {
+                                      "data-testid": "workspace-header-project",
+                                      title: `Open ${ctx.headerProject.name} project`
+                                    },
+                                    onClick: AppMessage.OpenedProjectWorkspace({
+                                      projectId: ctx.headerProject.id
+                                    }),
+                                    children: ctx.headerProject.name
+                                  })
+                                )
+                            : ctx.teamsProjectsUi && ctx.sessionTitle.length === 0
+                              ? h.h1
+                                  .attrs({ "data-testid": "workspace-header-title" })
+                                  .class("sr-only")
+                                  .children("OpenAgents")
+                              : h.h1
+                                  .attrs({ "data-testid": "workspace-header-title" })
+                                  .class("oa-text-13 truncate font-medium text-primary")
+                                  .children(ctx.sessionTitle || "OpenAgents")
+            )
       ),
       h.div.class("flex shrink-0 items-center gap-1.5").children(
         ctx.onProjectWorkspaceScreen

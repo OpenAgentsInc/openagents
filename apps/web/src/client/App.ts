@@ -1780,6 +1780,8 @@ export const App = AppSpec.make({
                 isBrowserHydrated(model.invalidations) &&
                 (AsyncResult.isSuccess(teamsResult) || AsyncResult.isFailure(teamsResult)) &&
                 !AsyncResult.isWaiting(teamsResult) &&
+                (AsyncResult.isSuccess(projectsResult) || AsyncResult.isFailure(projectsResult)) &&
+                !AsyncResult.isWaiting(projectsResult) &&
                 authChecked &&
                 (!onChatScreen ||
                   model.unsavedDraftSessionId === model.sessionId ||
