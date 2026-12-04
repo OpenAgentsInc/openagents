@@ -1113,16 +1113,6 @@ export const Sidebar = Html.component({
               onClick: SidebarMessage.ClickedNew()
             }),
             SidebarIconButton(h, {
-              icon: (h.props.theme ?? "dark") === "dark" ? "sun" : "moon",
-              label:
-                (h.props.theme ?? "dark") === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode",
-              title: (h.props.theme ?? "dark") === "dark" ? "Light mode" : "Dark mode",
-              testId: "rail-theme-toggle",
-              onClick: SidebarMessage.ClickedToggleTheme()
-            }),
-            SidebarIconButton(h, {
               icon: "x",
               label: "Close sidebar",
               title: "Close sidebar",

@@ -170,7 +170,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
         yield* play.expect(Locator.testId("workspace-service-rail")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-sessions-btn")).toBeAbsent()
-        yield* play.expect(Locator.testId("rail-theme-toggle")).toExist()
+        yield* play.expect(Locator.testId("rail-theme-toggle")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-ui-sidebar-link")).toBeAbsent()
         yield* play.expect(Locator.testId("nav-ui-link")).toBeAbsent()
 
