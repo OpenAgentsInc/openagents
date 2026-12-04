@@ -539,6 +539,8 @@ export interface DomainWorkspaceScreenContext {
   readonly teamsCloud: { readonly state: CloudAccessState; readonly error: string | null }
   readonly projectsCloud: { readonly state: CloudAccessState; readonly error: string | null }
   readonly envCloud: { readonly state: CloudAccessState; readonly error: string | null }
+  readonly teamsLoading?: boolean | undefined
+  readonly projectsLoading?: boolean | undefined
 }
 
 export const renderDomainWorkspaceScreen = (
@@ -555,6 +557,7 @@ export const renderDomainWorkspaceScreen = (
         pendingInvitations: [...ctx.pendingInvitations],
         environments: [...ctx.allEnvironments],
         currentAccountEmail: ctx.authStatus?.email ?? null,
+        ...(ctx.teamsLoading !== undefined ? { loading: ctx.teamsLoading } : {}),
         cloudState: ctx.teamsCloud.state,
         cloudError: ctx.teamsCloud.error
       },
@@ -577,6 +580,7 @@ export const renderDomainWorkspaceScreen = (
         projects: [...ctx.projects],
         environments: [...ctx.scopedEnvironments],
         cachedRepos: [...ctx.cachedRepos],
+        ...(ctx.projectsLoading !== undefined ? { loading: ctx.projectsLoading } : {}),
         cloudState: ctx.projectsCloud.state,
         cloudError: ctx.projectsCloud.error
       },

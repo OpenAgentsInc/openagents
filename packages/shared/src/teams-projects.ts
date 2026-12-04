@@ -415,12 +415,14 @@ export type ProjectWorkspaceBundle = typeof ProjectWorkspaceBundle.Type
 
 export const TeamsListResponse = Schema.Struct({
   teams: Schema.Array(TeamSummary),
-  pendingInvitations: Schema.Array(TeamInvitationSummary)
+  pendingInvitations: Schema.Array(TeamInvitationSummary),
+  confirmed: Schema.optional(Schema.Boolean)
 })
 export type TeamsListResponse = typeof TeamsListResponse.Type
 
 export const ProjectsListResponse = Schema.Struct({
-  projects: Schema.Array(ProjectRecord)
+  projects: Schema.Array(ProjectRecord),
+  confirmed: Schema.optional(Schema.Boolean)
 })
 export type ProjectsListResponse = typeof ProjectsListResponse.Type
 

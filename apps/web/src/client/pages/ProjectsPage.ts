@@ -33,6 +33,7 @@ import {
   ButtonLink,
   EmptyMessage,
   Input,
+  LoadingIndicator,
   Select,
   Switch,
   Textarea
@@ -60,6 +61,7 @@ export const ProjectsPageProps = Schema.Struct({
   projects: Schema.Array(ProjectRecord),
   environments: Schema.Array(SandboxEnvironment),
   cachedRepos: Schema.Array(Schema.String),
+  loading: Schema.optional(Schema.Boolean),
   cloudState: Schema.optional(CloudAccessState),
   cloudError: Schema.optional(Schema.NullOr(Schema.String))
 })
@@ -890,7 +892,12 @@ export const ProjectsPage = Html.component({
                 : null,
 
               filteredProjects.length === 0
-                ? effectiveCloudState === "unauthenticated"
+                ? props.loading === true
+                  ? h.div
+                      .attrs({ "data-testid": "projects-loading-state" })
+                      .class("flex items-center justify-center py-12")
+                      .children(LoadingIndicator(h, { size: 18, label: "Loading projects" }))
+                  : effectiveCloudState === "unauthenticated"
                   ? EmptyMessage(h, {
                     icon: "briefcase",
                     title: "Sign in to use Projects",

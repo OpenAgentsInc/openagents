@@ -57,6 +57,7 @@ export const TeamsPageProps = Schema.Struct({
   pendingInvitations: Schema.Array(TeamInvitationSummary),
   environments: Schema.optional(Schema.Array(SandboxEnvironment)),
   currentAccountEmail: Schema.optional(Schema.NullOr(Schema.String)),
+  loading: Schema.optional(Schema.Boolean),
   cloudState: Schema.optional(CloudAccessState),
   cloudError: Schema.optional(Schema.NullOr(Schema.String))
 })
@@ -811,6 +812,12 @@ export const TeamsPage = Html.component({
 
     const renderMembersTab = () => {
       if (props.teams.length === 0) {
+        if (props.loading === true) {
+          return h.div
+            .attrs({ "data-testid": "teams-loading-state" })
+            .class("flex items-center justify-center py-12")
+            .children(LoadingIndicator(h, { size: 18, label: "Loading teams" }))
+        }
         return EmptyMessage(h, {
           icon: "users",
           title: "No teams yet",

@@ -1959,14 +1959,21 @@ export const ProjectWorkspacePage = Html.component({
       return renderSignInState()
     }
 
-    if (AsyncResult.isInitial(wsRes)) {
+    const workspace = AsyncResult.isSuccess(wsRes) ? wsRes.value.workspace : null
+    const workspaceUnconfirmed =
+      AsyncResult.isInitial(wsRes) ||
+      (workspace === null &&
+        (props.authChecked === false ||
+          AsyncResult.isWaiting(wsRes) ||
+          (AsyncResult.isSuccess(wsRes) && wsRes.value.confirmed === false)))
+
+    if (workspaceUnconfirmed) {
       return h.main
         .attrs({ "data-testid": "project-workspace-loading" })
         .class("flex flex-1 items-center justify-center p-8")
         .children(LoadingIndicator(h, { size: 18, label: "Loading project workspace" }))
     }
 
-    const workspace = AsyncResult.isSuccess(wsRes) ? wsRes.value.workspace : null
     if (workspace === null) {
       if (props.cloudStatus === "offline") {
         return renderOfflineState(

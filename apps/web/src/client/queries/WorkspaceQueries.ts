@@ -1239,7 +1239,7 @@ export class TeamsQuery extends Query.Service<TeamsQuery>()(
   > = TeamsQuery.makeLayerConvex()
 
   static readonly layerSsr = this.toLayer(() =>
-    Effect.succeed({ teams: [], pendingInvitations: [] })
+    Effect.succeed({ teams: [], pendingInvitations: [], confirmed: false })
   )
 }
 
@@ -1374,7 +1374,7 @@ export class ProjectsQuery extends Query.StreamService<ProjectsQuery>()(
   )
 
   static readonly layerSsr = this.toLayer(() =>
-    Stream.succeed({ projects: [] })
+    Stream.succeed({ projects: [], confirmed: false })
   )
 }
 
@@ -1491,7 +1491,8 @@ export class IntrospectQuery extends Query.Service<IntrospectQuery>()(
 }
 
 export const ProjectWorkspaceResult = Schema.Struct({
-  workspace: Schema.NullOr(ProjectWorkspaceBundle)
+  workspace: Schema.NullOr(ProjectWorkspaceBundle),
+  confirmed: Schema.optional(Schema.Boolean)
 })
 export type ProjectWorkspaceResult = typeof ProjectWorkspaceResult.Type
 
@@ -1849,7 +1850,9 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
     return Stream.fromEffect(fetchProjectWorkspaceRest(clean))
   })
 
-  static readonly layerSsr = this.toLayer(() => Stream.succeed({ workspace: null }))
+  static readonly layerSsr = this.toLayer(() =>
+    Stream.succeed({ workspace: null, confirmed: false })
+  )
 }
 
 export const ProjectMcpStateResult = Schema.Struct({

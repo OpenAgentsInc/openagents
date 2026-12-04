@@ -1641,7 +1641,19 @@ export const App = AppSpec.make({
       sessionContextPct,
       teamsCloud,
       projectsCloud,
-      envCloud
+      envCloud,
+      teamsLoading:
+        !isBrowserHydrated(model.invalidations) ||
+        !authChecked ||
+        AsyncResult.isInitial(teamsResult) ||
+        AsyncResult.isWaiting(teamsResult) ||
+        (AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed === false),
+      projectsLoading:
+        !isBrowserHydrated(model.invalidations) ||
+        !authChecked ||
+        AsyncResult.isInitial(projectsResult) ||
+        AsyncResult.isWaiting(projectsResult) ||
+        (AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed === false)
     })
 
     return ThemeProvider(h, {
@@ -1778,11 +1790,13 @@ export const App = AppSpec.make({
               teamsProjectsUi,
               teamContextReady:
                 isBrowserHydrated(model.invalidations) &&
-                (AsyncResult.isSuccess(teamsResult) || AsyncResult.isFailure(teamsResult)) &&
+                ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) ||
+                  AsyncResult.isFailure(teamsResult)) &&
                 !AsyncResult.isWaiting(teamsResult) &&
-                (AsyncResult.isSuccess(projectsResult) || AsyncResult.isFailure(projectsResult)) &&
+                ((AsyncResult.isSuccess(projectsResult) &&
+                  projectsResult.value.confirmed !== false) ||
+                  AsyncResult.isFailure(projectsResult)) &&
                 !AsyncResult.isWaiting(projectsResult) &&
-                authChecked &&
                 (!onChatScreen ||
                   model.unsavedDraftSessionId === model.sessionId ||
                   AsyncResult.isSuccess(queryResult) ||
