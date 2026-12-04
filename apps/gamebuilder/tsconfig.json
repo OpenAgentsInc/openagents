@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "./src/**/*.ts",
+    "./tests/**/*.ts",
+    "./vite.config.ts",
+    "./vite.server.config.ts",
+    "./vitest.config.ts"
+  ]
+}

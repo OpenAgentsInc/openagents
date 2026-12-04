@@ -1,0 +1,645 @@
+/**
+ * OpenAgents GameBuilder — Unified Effect v4 Control Plane + Authoritative World Host.
+ *
+ * Parameterized via environment variables (`PORT`, `DATABASE_URL`, `GCS_BUCKET`,
+ * `CONTENT_PACK_FILE`, `CONTENT_PACK_JSON`, `WORLD_TITLE`, `BOT_ASSET_LABEL`,
+ * `BOT_GLB_FILE`, `STATIC_DIR`) so private game deployments plug in custom content
+ * packs cleanly without modifying the Apache-2.0 engine.
+ */
+
+import crypto from "node:crypto"
+import fs from "node:fs"
+import http from "node:http"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { Schema } from "effect"
+import { WebSocketServer, type WebSocket } from "ws"
+import {
+  ClientWireMessageSchema,
+  DEFAULT_CONTENT_PACK,
+  WorldContentPackSchema,
+  WorldSnapshotSchema,
+  buildUtilityBotGlbBytes,
+  encodeE3dWorldZip,
+  fromWorldSnapshot,
+  getActorRole,
+  isActorBanned,
+  isAdminRole,
+  type WorldContentPack
+} from "@openagentsinc/worlds"
+import { createMemoryDb, createPostgresDb, type WorldsDb } from "./db.ts"
+import { createDiskBlobStore, createGcsBlobStore, type WorldBlobStore } from "./gcs.ts"
+import { WorldManager } from "./world-manager.ts"
+
+export interface GameBuilderServerOptions {
+  readonly port?: number | undefined
+  readonly host?: string | undefined
+  readonly databaseUrl?: string | undefined
+  readonly gcsBucket?: string | undefined
+  readonly gcsLocalDir?: string | undefined
+  readonly staticDir?: string | undefined
+  readonly ticketSecret?: string | undefined
+  readonly idleFlushMs?: number | undefined
+  readonly contentPack?: WorldContentPack | undefined
+  readonly botGlbFile?: string | undefined
+}
+
+export interface GameBuilderServerHandle {
+  readonly server: http.Server
+  readonly wss: WebSocketServer
+  readonly manager: WorldManager
+  readonly db: WorldsDb
+  readonly blobs: WorldBlobStore
+  readonly contentPack: WorldContentPack
+  readonly port: number
+  readonly url: string
+  readonly close: () => Promise<void>
+}
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".glb": "model/gltf-binary",
+  ".wasm": "application/wasm",
+  ".zip": "application/zip"
+}
+
+const loadContentPackFromEnv = (): WorldContentPack => {
+  let pack: WorldContentPack = DEFAULT_CONTENT_PACK
+  const fileEnv = process.env.CONTENT_PACK_FILE
+  const jsonEnv = process.env.CONTENT_PACK_JSON
+  if (fileEnv && fs.existsSync(fileEnv)) {
+    const raw = JSON.parse(fs.readFileSync(fileEnv, "utf8")) as unknown
+    pack = Schema.decodeUnknownSync(WorldContentPackSchema)(raw)
+  } else if (jsonEnv) {
+    const raw = JSON.parse(jsonEnv) as unknown
+    pack = Schema.decodeUnknownSync(WorldContentPackSchema)(raw)
+  }
+  return {
+    ...pack,
+    brandTitle: process.env.WORLD_TITLE?.trim() || pack.brandTitle,
+    defaultSeed: process.env.DEFAULT_SEED?.trim() || pack.defaultSeed,
+    botAssetLabel: process.env.BOT_ASSET_LABEL?.trim() || pack.botAssetLabel
+  }
+}
+
+const readJsonBody = async (req: http.IncomingMessage, maxBytes = 4 * 1024 * 1024): Promise<Record<string, unknown>> => {
+  const chunks: Array<Buffer> = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.byteLength
+    if (total > maxBytes) {
+      throw new Error("Request body too large")
+    }
+    chunks.push(buf)
+  }
+  const text = Buffer.concat(chunks).toString("utf8").trim()
+  if (!text) return {}
+  return JSON.parse(text) as Record<string, unknown>
+}
+
+const sendJson = (res: http.ServerResponse, status: number, body: unknown): void => {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS"
+  })
+  res.end(payload)
+}
+
+const signSeatTicket = (
+  secret: string,
+  payload: { worldId: string; actorId: string; displayName: string; pubKey: string; expMs: number }
+): string => {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
+  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url")
+  return `${encoded}.${sig}`
+}
+
+export const createGameBuilderServer = async (
+  options: GameBuilderServerOptions = {}
+): Promise<GameBuilderServerHandle> => {
+  const contentPack = options.contentPack ?? loadContentPackFromEnv()
+
+  const db: WorldsDb = options.databaseUrl
+    ? createPostgresDb(options.databaseUrl)
+    : createMemoryDb()
+  await db.init()
+
+  const blobs: WorldBlobStore = options.gcsBucket
+    ? createGcsBlobStore(options.gcsBucket)
+    : createDiskBlobStore(options.gcsLocalDir ?? path.resolve(process.cwd(), ".local-gcs"))
+
+  const manager = new WorldManager({
+    db,
+    blobs,
+    contentPack,
+    idleFlushMs: options.idleFlushMs ?? 60_000
+  })
+
+  const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
+  const botGlbPathOverride = options.botGlbFile ?? process.env.BOT_GLB_FILE
+  const botGlbBytes =
+    botGlbPathOverride && fs.existsSync(botGlbPathOverride)
+      ? fs.readFileSync(botGlbPathOverride)
+      : Buffer.from(buildUtilityBotGlbBytes(`${contentPack.id}-glb-v1`))
+
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const defaultStaticDir = fs.existsSync(path.resolve(here, "../web"))
+    ? path.resolve(here, "../web")
+    : path.resolve(process.cwd(), "apps/gamebuilder/dist/web")
+  const staticDir = options.staticDir ?? process.env.STATIC_DIR ?? defaultStaticDir
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const urlObj = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
+      const pathname = urlObj.pathname
+      const method = req.method ?? "GET"
+
+      if (method === "OPTIONS") {
+        res.writeHead(204, {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS"
+        })
+        res.end()
+        return
+      }
+
+      // ---- Health & Graceful Drain ----
+      if ((method === "GET" || method === "HEAD") && (pathname === "/healthz" || pathname === "/api/health")) {
+        const payload = JSON.stringify({
+          ok: true,
+          service: "openagents-gamebuilder",
+          contentPack: contentPack.id,
+          db: db.kind,
+          blobs: blobs.kind,
+          activeWorlds: manager.activeWorldCount(),
+          draining: manager.isDraining()
+        })
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*"
+        })
+        res.end(method === "HEAD" ? undefined : payload)
+        return
+      }
+
+      if (method === "POST" && pathname === "/drain") {
+        const result = await manager.drainAll()
+        sendJson(res, 200, { ok: true, ...result })
+        return
+      }
+
+      // ---- Binary GLB Bot Asset ----
+      if (
+        (method === "GET" || method === "HEAD") &&
+        (pathname === "/assets/bot.glb" || pathname === contentPack.botGlbPath)
+      ) {
+        res.writeHead(200, {
+          "Content-Type": "model/gltf-binary",
+          "Content-Length": botGlbBytes.byteLength,
+          "Cache-Control": "public, max-age=3600",
+          "Access-Control-Allow-Origin": "*"
+        })
+        res.end(method === "HEAD" ? undefined : botGlbBytes)
+        return
+      }
+
+      // ---- Active Content Pack & Starter Templates ----
+      if (method === "GET" && pathname === "/api/content-pack") {
+        sendJson(res, 200, { contentPack })
+        return
+      }
+
+      if (method === "GET" && pathname === "/api/starters") {
+        sendJson(res, 200, { starters: contentPack.starterTemplates })
+        return
+      }
+
+      // ---- Live Server-Sent Events (Parent 1-Tap Approval Instant Unlock) ----
+      if (method === "GET" && pathname === "/api/events") {
+        const actorId = urlObj.searchParams.get("actorId")
+        const requestId = urlObj.searchParams.get("requestId")
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+          "Access-Control-Allow-Origin": "*"
+        })
+        res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`)
+
+        const unsubs: Array<() => void> = []
+        const push = (eventName: string, data: unknown) => {
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
+        }
+        if (actorId) unsubs.push(manager.subscribeSse(`actor:${actorId}`, push))
+        if (requestId) unsubs.push(manager.subscribeSse(`request:${requestId}`, push))
+
+        const keepalive = setInterval(() => {
+          res.write(": keepalive\n\n")
+        }, 20_000)
+
+        req.on("close", () => {
+          clearInterval(keepalive)
+          for (const u of unsubs) u()
+        })
+        return
+      }
+
+      // ---- List / Publish / Create Worlds ----
+      if (method === "GET" && pathname === "/api/worlds") {
+        const worlds = await db.listRecentWorlds(25)
+        sendJson(res, 200, { worlds })
+        return
+      }
+
+      if (method === "POST" && pathname === "/api/worlds") {
+        const body = await readJsonBody(req)
+        const snapshot = body.snapshot
+          ? Schema.decodeUnknownSync(WorldSnapshotSchema)(body.snapshot)
+          : undefined
+        const created = await manager.publishOrCreateWorld({
+          snapshot,
+          name: typeof body.name === "string" ? body.name : undefined,
+          seed: typeof body.seed === "string" ? body.seed : undefined,
+          ownerActorId:
+            typeof body.ownerActorId === "string" && body.ownerActorId
+              ? body.ownerActorId
+              : snapshot?.manifest.ownerActorId ?? `owner_${crypto.randomBytes(4).toString("hex")}`,
+          ownerName:
+            typeof body.ownerName === "string" && body.ownerName
+              ? body.ownerName
+              : snapshot?.manifest.ownerName ?? "Host",
+          ownerPubKey: typeof body.ownerPubKey === "string" ? body.ownerPubKey : undefined,
+          starterTemplateId:
+            typeof body.starterTemplateId === "string" ? body.starterTemplateId : undefined
+        })
+        const proto = req.headers["x-forwarded-proto"] ?? "http"
+        const origin = `${proto}://${req.headers.host ?? "localhost"}`
+        sendJson(res, 200, {
+          worldId: created.manifest.worldId,
+          inviteCode: created.manifest.inviteCode,
+          inviteUrl: `${origin}/j/${created.manifest.inviteCode}`,
+          snapshot: created
+        })
+        return
+      }
+
+      // ---- Resolve Invite Code ----
+      const inviteMatch = /^\/api\/invites\/([A-Za-z0-9_-]+)$/.exec(pathname)
+      if (method === "GET" && inviteMatch) {
+        const code = inviteMatch[1]!
+        const world = await db.getWorldByInviteCode(code)
+        if (!world) {
+          sendJson(res, 404, { error: "Invite code not found" })
+          return
+        }
+        sendJson(res, 200, { world })
+        return
+      }
+
+      // ---- World Details, Join, Download .e3dworld.zip, Audit, Stream Chat, Twitch ----
+      const worldSubMatch = /^\/api\/worlds\/([^/]+)(?:\/([^/]+))?$/.exec(pathname)
+      if (worldSubMatch) {
+        const worldId = decodeURIComponent(worldSubMatch[1]!)
+        const sub = worldSubMatch[2]
+
+        if (method === "GET" && !sub) {
+          const snap = await manager.getWorldSnapshot(worldId)
+          if (!snap) {
+            sendJson(res, 404, { error: "World not found" })
+            return
+          }
+          sendJson(res, 200, {
+            snapshot: snap,
+            twitchChannel: manager.twitch.getConnectedChannel(worldId)
+          })
+          return
+        }
+
+        if (method === "GET" && sub === "download") {
+          const snap = await manager.getWorldSnapshot(worldId)
+          if (!snap) {
+            sendJson(res, 404, { error: "World not found" })
+            return
+          }
+          const zipBytes = encodeE3dWorldZip(snap)
+          const safeName = snap.manifest.name.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 40) || worldId
+          res.writeHead(200, {
+            "Content-Type": "application/zip",
+            "Content-Disposition": `attachment; filename="${safeName}.e3dworld.zip"`,
+            "Content-Length": zipBytes.byteLength,
+            "Access-Control-Allow-Origin": "*"
+          })
+          res.end(Buffer.from(zipBytes))
+          return
+        }
+
+        if (method === "GET" && sub === "audit") {
+          const targetId = urlObj.searchParams.get("targetId") ?? undefined
+          const actorId = urlObj.searchParams.get("actorId") ?? undefined
+          const limit = Number(urlObj.searchParams.get("limit") ?? 50)
+          const entries = await db.queryAuditLog(worldId, { targetId, actorId, limit })
+          sendJson(res, 200, { entries })
+          return
+        }
+
+        if (method === "POST" && sub === "join") {
+          const body = await readJsonBody(req)
+          const actorId = String(body.actorId ?? "")
+          const displayName = String(body.displayName ?? "Explorer").trim().slice(0, 28) || "Explorer"
+          const pubKey = String(body.pubKey ?? `ed25519:${actorId}`)
+          const childMode = Boolean(body.childMode)
+
+          const snap = await manager.getWorldSnapshot(worldId)
+          if (!snap) {
+            sendJson(res, 404, { error: "World not found" })
+            return
+          }
+          const simState = fromWorldSnapshot(snap)
+          if (isActorBanned(simState, actorId, pubKey)) {
+            sendJson(res, 403, { error: "You are banned from this world.", code: "BANNED" })
+            return
+          }
+          const role = getActorRole(simState, actorId)
+          if (simState.manifest.accessState === "locked" && !isAdminRole(role)) {
+            sendJson(res, 403, {
+              error: "This world is currently locked by the owner.",
+              code: "WORLD_LOCKED"
+            })
+            return
+          }
+          if (childMode && !isAdminRole(role)) {
+            const approved = await db.findApprovedForChild(worldId, actorId)
+            if (!approved) {
+              const par = await manager.createParentRequest({
+                worldId,
+                worldName: snap.manifest.name,
+                inviteCode: snap.manifest.inviteCode,
+                childActorId: actorId,
+                childName: displayName
+              })
+              const proto = req.headers["x-forwarded-proto"] ?? "http"
+              const origin = `${proto}://${req.headers.host ?? "localhost"}`
+              sendJson(res, 202, {
+                requiresParentApproval: true,
+                request: par,
+                parentApprovalUrl: `${origin}/parent/${par.requestId}`
+              })
+              return
+            }
+          }
+
+          await manager.ensureWorldLoaded(worldId)
+          const ticket = signSeatTicket(ticketSecret, {
+            worldId,
+            actorId,
+            displayName,
+            pubKey,
+            expMs: Date.now() + 60 * 60 * 1000
+          })
+          sendJson(res, 200, {
+            worldId,
+            actorId,
+            role,
+            seatTicket: ticket,
+            wsPath: `/ws/${encodeURIComponent(worldId)}`
+          })
+          return
+        }
+
+        if (method === "POST" && sub === "stream-chat") {
+          const body = await readJsonBody(req)
+          const resChat = await manager.injectStreamChat(worldId, {
+            source: body.source === "twitch" ? "twitch" : "demo",
+            channel: String(body.channel ?? "gamebuilder_live"),
+            sender: String(body.sender ?? "Viewer"),
+            badge: typeof body.badge === "string" ? body.badge : "SUB",
+            text: String(body.text ?? "")
+          })
+          sendJson(res, resChat.ok ? 200 : 429, resChat)
+          return
+        }
+
+        if (method === "POST" && sub === "twitch") {
+          const body = await readJsonBody(req)
+          const channel = typeof body.channel === "string" ? body.channel.trim() : ""
+          if (!channel) {
+            manager.twitch.disconnect(worldId)
+            sendJson(res, 200, { connected: false, channel: null })
+            return
+          }
+          const connected = manager.connectTwitchChannel(worldId, channel)
+          sendJson(res, 200, { connected: true, channel: connected.channel })
+          return
+        }
+      }
+
+      // ---- Parent 1-Tap Approval Endpoints ----
+      const parentGetMatch = /^\/api\/parent\/requests\/([^/]+)$/.exec(pathname)
+      if (method === "GET" && parentGetMatch) {
+        const requestId = decodeURIComponent(parentGetMatch[1]!)
+        const par = await db.getParentApproval(requestId)
+        if (!par) {
+          sendJson(res, 404, { error: "Parent approval request not found" })
+          return
+        }
+        sendJson(res, 200, { request: par })
+        return
+      }
+
+      if (method === "POST" && pathname === "/api/parent/approve") {
+        const body = await readJsonBody(req)
+        const requestId = String(body.requestId ?? "")
+        const decision = body.decision === "denied" ? "denied" : "approved"
+        const resolved = await manager.resolveParentRequest(requestId, decision)
+        if (!resolved) {
+          sendJson(res, 404, { error: "Parent approval request not found" })
+          return
+        }
+        sendJson(res, 200, { ok: true, request: resolved })
+        return
+      }
+
+      // ---- Static SPA Files (apps/gamebuilder/dist/web) ----
+      if ((method === "GET" || method === "HEAD") && fs.existsSync(staticDir)) {
+        const cleanRel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "")
+        const candidate = path.resolve(staticDir, cleanRel)
+        if (candidate.startsWith(staticDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          const ext = path.extname(candidate).toLowerCase()
+          res.writeHead(200, {
+            "Content-Type": MIME_BY_EXT[ext] ?? "application/octet-stream",
+            "Cache-Control": cleanRel.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache"
+          })
+          if (method === "HEAD") {
+            res.end()
+          } else {
+            fs.createReadStream(candidate).pipe(res)
+          }
+          return
+        }
+        const indexHtml = path.join(staticDir, "index.html")
+        if (fs.existsSync(indexHtml)) {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-cache"
+          })
+          if (method === "HEAD") {
+            res.end()
+          } else {
+            fs.createReadStream(indexHtml).pipe(res)
+          }
+          return
+        }
+      }
+
+      sendJson(res, 404, { error: "Not found" })
+    } catch (err) {
+      console.error("[gamebuilder] HTTP error:", err)
+      sendJson(res, 500, { error: err instanceof Error ? err.message : "Internal server error" })
+    }
+  })
+
+  // ---- Authoritative WebSocket Upgrade Handler (/ws/:worldId) ----
+  const wss = new WebSocketServer({ noServer: true })
+
+  server.on("upgrade", (req, socket, head) => {
+    const urlObj = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
+    const match = /^\/ws\/([^/]+)$/.exec(urlObj.pathname)
+    if (!match) {
+      socket.destroy()
+      return
+    }
+    const worldId = decodeURIComponent(match[1]!)
+    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+      let boundActorId: string | null = null
+
+      ws.on("message", async (raw) => {
+        try {
+          const parsed = JSON.parse(raw.toString("utf8"))
+          const msg = Schema.decodeUnknownSync(ClientWireMessageSchema)(parsed)
+
+          switch (msg.type) {
+            case "Hello":
+              boundActorId = msg.actorId
+              await manager.handleClientConnect(worldId, ws, msg)
+              break
+            case "Resume":
+              boundActorId = msg.actorId
+              await manager.handleClientConnect(worldId, ws, msg)
+              break
+            case "Input":
+              manager.handleClientInput(worldId, msg.frame)
+              break
+            case "Command":
+              await manager.handleClientCommand(worldId, ws, msg.command)
+              break
+            case "AuditQuery":
+              await manager.handleAuditQuery(worldId, ws, msg.requestId, {
+                targetId: msg.targetId,
+                actorId: msg.actorId
+              })
+              break
+            case "Ping":
+              if (ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: "Pong", sentAtMs: msg.sentAtMs, serverTimeMs: Date.now() }))
+              }
+              break
+          }
+        } catch (err) {
+          if (ws.readyState === 1) {
+            ws.send(
+              JSON.stringify({
+                type: "CommandResult",
+                commandId: "decode-error",
+                ok: false,
+                reason: err instanceof Error ? err.message : "Invalid wire frame"
+              })
+            )
+          }
+        }
+      })
+
+      ws.on("close", () => {
+        if (boundActorId) {
+          manager.handleClientDisconnect(worldId, boundActorId, ws)
+        }
+      })
+    })
+  })
+
+  const port = options.port ?? Number(process.env.PORT ?? 8080)
+  const host = options.host ?? process.env.HOST ?? "0.0.0.0"
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(port, host, () => resolve())
+  })
+
+  const addr = server.address()
+  const actualPort = typeof addr === "object" && addr ? addr.port : port
+  const url = `http://127.0.0.1:${actualPort}`
+
+  return {
+    server,
+    wss,
+    manager,
+    db,
+    blobs,
+    contentPack,
+    port: actualPort,
+    url,
+    close: async () => {
+      await manager.drainAll()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+      server.closeAllConnections?.()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await db.close()
+    }
+  }
+}
+
+const isMain =
+  typeof process !== "undefined" &&
+  process.argv[1] &&
+  (process.argv[1].endsWith("index.ts") || process.argv[1].endsWith("index.js"))
+
+if (isMain) {
+  createGameBuilderServer({
+    port: Number(process.env.PORT ?? 8080),
+    host: process.env.HOST ?? "0.0.0.0",
+    databaseUrl: process.env.DATABASE_URL,
+    gcsBucket: process.env.GCS_BUCKET,
+    gcsLocalDir: process.env.GCS_LOCAL_DIR,
+    staticDir: process.env.STATIC_DIR
+  })
+    .then((handle) => {
+      console.log(
+        `[openagents-gamebuilder] listening on :${handle.port} (pack=${handle.contentPack.id}, db=${handle.db.kind}, blobs=${handle.blobs.kind})`
+      )
+      const shutdown = async () => {
+        console.log("[openagents-gamebuilder] SIGTERM received — draining active worlds...")
+        await handle.close()
+        process.exit(0)
+      }
+      process.on("SIGTERM", shutdown)
+      process.on("SIGINT", shutdown)
+    })
+    .catch((err) => {
+      console.error("[openagents-gamebuilder] fatal startup error:", err)
+      process.exit(1)
+    })
+}

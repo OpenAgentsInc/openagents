@@ -1,0 +1,29 @@
+{
+  "name": "@openagentsinc/worlds",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic multiplayer 3D worlds engine for OpenAgents GameBuilder built on Effect v4 and @openagentsinc/effect-3d.",
+  "exports": {
+    ".": {
+      "development": "./index.ts",
+      "types": "./index.ts",
+      "import": "./index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@openagentsinc/effect-3d": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

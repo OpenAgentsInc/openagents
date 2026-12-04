@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "./index.ts",
+    "./src/**/*.ts",
+    "./worlds.test.ts",
+    "./vitest.config.ts"
+  ]
+}

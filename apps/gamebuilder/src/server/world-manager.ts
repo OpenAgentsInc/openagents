@@ -1,0 +1,679 @@
+/**
+ * Multi-world authoritative World Host Manager running 1 isolated Effect `Scope`
+ * per active `worldId`, with 60s reconnect holds, 60s idle flush to GCS + Postgres,
+ * live SSE notifications for 1-tap parental approval, and graceful `/drain`.
+ */
+
+import crypto from "node:crypto"
+import { Effect, Exit, Scope } from "effect"
+import type WebSocket from "ws"
+import type { InputFrame } from "@openagentsinc/effect-3d/sim"
+import {
+  DEFAULT_CONTENT_PACK,
+  applyWorldCommand,
+  createWorldState,
+  fromWorldSnapshot,
+  joinOrResumePlayer,
+  markPlayerConnectionState,
+  queryAuditLog,
+  stepWorldTick,
+  toWorldSnapshot,
+  type ParentApprovalRequest,
+  type ServerWireMessage,
+  type StreamChatMessage,
+  type WorldCommand,
+  type WorldContentPack,
+  type WorldSimState,
+  type WorldSnapshot
+} from "@openagentsinc/worlds"
+import type { WorldsDb } from "./db.ts"
+import type { WorldBlobStore } from "./gcs.ts"
+import { TwitchBridgeManager, detectStreamTrigger } from "./stream-bridge.ts"
+
+export interface WorldManagerOptions {
+  readonly db: WorldsDb
+  readonly blobs: WorldBlobStore
+  readonly contentPack?: WorldContentPack | undefined
+  readonly idleFlushMs?: number | undefined
+  readonly reconnectHoldMs?: number | undefined
+  readonly tickHz?: number | undefined
+}
+
+interface PlayerSession {
+  readonly actorId: string
+  displayName: string
+  pubKey: string
+  resumeToken: string
+  sessionGen: number
+  ws: WebSocket | null
+  disconnectedAtMs: number | null
+}
+
+interface ActiveWorldRuntime {
+  readonly worldId: string
+  readonly scope: Scope.Closeable
+  state: WorldSimState
+  dirty: boolean
+  lastActivityMs: number
+  lastFlushMs: number
+  readonly sessions: Map<string, PlayerSession>
+  readonly pendingInputs: Map<string, InputFrame>
+  readonly tickTimer: ReturnType<typeof setInterval>
+  readonly idleTimer: ReturnType<typeof setInterval>
+}
+
+export type SseEventListener = (eventName: string, data: unknown) => void
+
+export class WorldManager {
+  readonly db: WorldsDb
+  readonly blobs: WorldBlobStore
+  readonly contentPack: WorldContentPack
+  readonly twitch = new TwitchBridgeManager()
+  readonly idleFlushMs: number
+  readonly reconnectHoldMs: number
+  readonly tickHz: number
+
+  private readonly activeWorlds = new Map<string, ActiveWorldRuntime>()
+  private readonly sseListeners = new Map<string, Set<SseEventListener>>()
+  private draining = false
+
+  constructor(options: WorldManagerOptions) {
+    this.db = options.db
+    this.blobs = options.blobs
+    this.contentPack = options.contentPack ?? DEFAULT_CONTENT_PACK
+    this.idleFlushMs = options.idleFlushMs ?? 60_000
+    this.reconnectHoldMs = options.reconnectHoldMs ?? 60_000
+    this.tickHz = options.tickHz ?? 30
+  }
+
+  isDraining(): boolean {
+    return this.draining
+  }
+
+  activeWorldCount(): number {
+    return this.activeWorlds.size
+  }
+
+  subscribeSse(channelKey: string, listener: SseEventListener): () => void {
+    let set = this.sseListeners.get(channelKey)
+    if (!set) {
+      set = new Set()
+      this.sseListeners.set(channelKey, set)
+    }
+    set.add(listener)
+    return () => {
+      set?.delete(listener)
+      if (set && set.size === 0) this.sseListeners.delete(channelKey)
+    }
+  }
+
+  emitSse(channelKey: string, eventName: string, payload: unknown): void {
+    const set = this.sseListeners.get(channelKey)
+    if (!set) return
+    for (const listener of set) {
+      try {
+        listener(eventName, payload)
+      } catch {
+        // ignore closed streams
+      }
+    }
+  }
+
+  async publishOrCreateWorld(input: {
+    readonly snapshot?: WorldSnapshot | undefined
+    readonly name?: string | undefined
+    readonly seed?: string | undefined
+    readonly ownerActorId: string
+    readonly ownerName: string
+    readonly ownerPubKey?: string | undefined
+    readonly starterTemplateId?: string | undefined
+  }): Promise<WorldSnapshot> {
+    let state: WorldSimState
+    if (input.snapshot) {
+      state = fromWorldSnapshot(input.snapshot)
+      const existingCodeOwner = state.manifest.inviteCode
+        ? await this.db.getWorldByInviteCode(state.manifest.inviteCode)
+        : null
+      const needsFreshCode =
+        !state.manifest.inviteCode ||
+        state.manifest.inviteCode === "LOCAL42" ||
+        (existingCodeOwner !== null && existingCodeOwner.worldId !== state.manifest.worldId)
+      if (needsFreshCode) {
+        state = {
+          ...state,
+          manifest: {
+            ...state.manifest,
+            inviteCode: this.generateInviteCode(),
+            updatedAtMs: Date.now()
+          }
+        }
+      }
+    } else {
+      const worldId = `w_${crypto.randomBytes(6).toString("hex")}`
+      const inviteCode = this.generateInviteCode()
+      state = createWorldState({
+        worldId,
+        name: input.name ?? this.contentPack.defaultWorldName,
+        seed: input.seed ?? this.contentPack.defaultSeed,
+        ownerActorId: input.ownerActorId,
+        ownerName: input.ownerName,
+        ownerPubKey: input.ownerPubKey,
+        inviteCode,
+        starterTemplateId: input.starterTemplateId,
+        contentPack: this.contentPack,
+        nowMs: Date.now()
+      })
+    }
+
+    const snap = toWorldSnapshot(state)
+    const saved = await this.blobs.saveSnapshot(snap)
+    await this.db.upsertWorld(snap, saved.snapshotKey)
+
+    const existing = this.activeWorlds.get(snap.manifest.worldId)
+    if (existing) {
+      existing.state = state
+      existing.dirty = false
+      this.broadcast(existing, { type: "SnapshotSync", snapshot: snap, notice: "World updated" })
+    }
+    return snap
+  }
+
+  async getWorldSnapshot(worldId: string): Promise<WorldSnapshot | null> {
+    const active = this.activeWorlds.get(worldId)
+    if (active) return toWorldSnapshot(active.state)
+
+    const rec = await this.db.getWorldById(worldId)
+    if (!rec) return null
+    try {
+      const fromGcs = await this.blobs.loadLatestSnapshot(worldId)
+      if (fromGcs) return fromGcs
+    } catch {
+      // Fallback to Postgres JSONB snapshot
+    }
+    return rec.fallbackSnapshot
+  }
+
+  async ensureWorldLoaded(worldId: string): Promise<ActiveWorldRuntime | null> {
+    const existing = this.activeWorlds.get(worldId)
+    if (existing) {
+      existing.lastActivityMs = Date.now()
+      return existing
+    }
+
+    const snap = await this.getWorldSnapshot(worldId)
+    if (!snap) return null
+
+    const state = fromWorldSnapshot(snap)
+    const scope = Effect.runSync(Scope.make())
+
+    const runtime: ActiveWorldRuntime = {
+      worldId,
+      scope,
+      state,
+      dirty: false,
+      lastActivityMs: Date.now(),
+      lastFlushMs: Date.now(),
+      sessions: new Map(),
+      pendingInputs: new Map(),
+      tickTimer: setInterval(() => this.stepActiveWorld(worldId), Math.round(1000 / this.tickHz)),
+      idleTimer: setInterval(() => void this.checkIdleAndHolds(worldId), 5000)
+    }
+
+    Effect.runSync(
+      Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          clearInterval(runtime.tickTimer)
+          clearInterval(runtime.idleTimer)
+          this.twitch.disconnect(worldId)
+        })
+      )
+    )
+
+    this.activeWorlds.set(worldId, runtime)
+    return runtime
+  }
+
+  async handleClientConnect(
+    worldId: string,
+    ws: WebSocket,
+    msg: {
+      readonly type: "Hello" | "Resume"
+      readonly actorId: string
+      readonly displayName?: string | undefined
+      readonly pubKey?: string | undefined
+      readonly resumeToken?: string | undefined
+      readonly sessionGen?: number | undefined
+    }
+  ): Promise<void> {
+    if (this.draining) {
+      this.sendWs(ws, { type: "Kicked", reason: "Server is restarting for deploy; please reconnect." })
+      ws.close(1012, "draining")
+      return
+    }
+
+    const runtime = await this.ensureWorldLoaded(worldId)
+    if (!runtime) {
+      this.sendWs(ws, { type: "Kicked", reason: "World not found." })
+      ws.close(4004, "not found")
+      return
+    }
+
+    runtime.lastActivityMs = Date.now()
+
+    if (msg.type === "Resume") {
+      const existing = runtime.sessions.get(msg.actorId)
+      if (existing && msg.resumeToken && existing.resumeToken === msg.resumeToken) {
+        if (existing.ws && existing.ws !== ws) {
+          try {
+            existing.ws.close(4001, "superseded")
+          } catch {
+            // ignore
+          }
+        }
+        existing.ws = ws
+        existing.disconnectedAtMs = null
+        existing.sessionGen += 1
+        runtime.state = markPlayerConnectionState(runtime.state, msg.actorId, true, false)
+
+        const snap = toWorldSnapshot(runtime.state)
+        this.sendWs(ws, {
+          type: "Welcome",
+          actorId: msg.actorId,
+          role: runtime.state.players[msg.actorId]?.role ?? "builder",
+          resumeToken: existing.resumeToken,
+          sessionGen: existing.sessionGen,
+          resumed: true,
+          snapshot: snap
+        })
+        this.broadcast(runtime, {
+          type: "SnapshotSync",
+          snapshot: snap,
+          notice: `${existing.displayName} rejoined seamlessly`
+        })
+        return
+      }
+    }
+
+    const displayName = (msg.displayName ?? "Explorer").trim().slice(0, 28) || "Explorer"
+    const pubKey = msg.pubKey ?? `ed25519:${msg.actorId}`
+    const joined = joinOrResumePlayer(runtime.state, msg.actorId, displayName, pubKey, Date.now())
+    if (!joined.ok) {
+      this.sendWs(ws, { type: "Kicked", reason: joined.reason ?? "Access denied" })
+      ws.close(4003, "denied")
+      return
+    }
+
+    runtime.state = joined.state
+    runtime.dirty = true
+
+    const prevSess = runtime.sessions.get(msg.actorId)
+    if (prevSess?.ws && prevSess.ws !== ws) {
+      try {
+        prevSess.ws.close(4001, "reconnected")
+      } catch {
+        // ignore
+      }
+    }
+
+    const resumeToken = prevSess?.resumeToken ?? crypto.randomBytes(16).toString("hex")
+    const sessionGen = (prevSess?.sessionGen ?? 0) + 1
+    runtime.sessions.set(msg.actorId, {
+      actorId: msg.actorId,
+      displayName,
+      pubKey,
+      resumeToken,
+      sessionGen,
+      ws,
+      disconnectedAtMs: null
+    })
+
+    const snap = toWorldSnapshot(runtime.state)
+    this.sendWs(ws, {
+      type: "Welcome",
+      actorId: msg.actorId,
+      role: runtime.state.players[msg.actorId]?.role ?? "builder",
+      resumeToken,
+      sessionGen,
+      resumed: false,
+      snapshot: snap
+    })
+    this.broadcast(runtime, {
+      type: "SnapshotSync",
+      snapshot: snap,
+      notice: `${displayName} joined`
+    })
+    void this.flushWorld(runtime)
+  }
+
+  handleClientDisconnect(worldId: string, actorId: string, ws: WebSocket): void {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    const sess = runtime.sessions.get(actorId)
+    if (!sess || sess.ws !== ws) return
+
+    sess.ws = null
+    sess.disconnectedAtMs = Date.now()
+    runtime.state = markPlayerConnectionState(runtime.state, actorId, false, true)
+    this.broadcast(runtime, {
+      type: "PlayerStates",
+      tick: runtime.state.tick,
+      players: Object.values(runtime.state.players)
+    })
+  }
+
+  handleClientInput(worldId: string, frame: InputFrame): void {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    runtime.lastActivityMs = Date.now()
+    runtime.pendingInputs.set(frame.actorId, frame)
+  }
+
+  async handleClientCommand(
+    worldId: string,
+    ws: WebSocket | null,
+    cmd: WorldCommand
+  ): Promise<{ readonly ok: boolean; readonly reason?: string | undefined }> {
+    const runtime = await this.ensureWorldLoaded(worldId)
+    if (!runtime) return { ok: false, reason: "World not found" }
+
+    runtime.lastActivityMs = Date.now()
+    const outcome = applyWorldCommand(runtime.state, cmd, this.contentPack)
+    runtime.state = outcome.state
+
+    if (ws) {
+      this.sendWs(ws, {
+        type: "CommandResult",
+        commandId: cmd.commandId,
+        ok: outcome.ok,
+        ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(outcome.audioCue !== undefined ? { audioCue: outcome.audioCue } : {}),
+        ...(outcome.undoCount !== undefined ? { undoCount: outcome.undoCount } : {})
+      })
+    }
+
+    if (outcome.ok) {
+      runtime.dirty = true
+      if (outcome.auditEntry) {
+        await this.db.appendAuditEntry(worldId, outcome.auditEntry).catch(() => undefined)
+      }
+      if (cmd.kind === "BanActor" || cmd.kind === "UndoActorActions") {
+        await this.db.syncAuditUndoneFlags(worldId, runtime.state.auditLog).catch(() => undefined)
+      }
+
+      if (cmd.kind === "SetAccessState" && cmd.accessState === "locked" && outcome.kickedActors?.length) {
+        for (const targetId of outcome.kickedActors) {
+          const sess = runtime.sessions.get(targetId)
+          if (sess?.ws) {
+            this.sendWs(sess.ws, {
+              type: "LockCountdown",
+              secondsRemaining: 3,
+              message: `World locked by ${cmd.actorName}. Saving your inventory & disconnecting...`
+            })
+            this.sendWs(sess.ws, {
+              type: "Kicked",
+              reason: `World locked by ${cmd.actorName}`
+            })
+            try {
+              sess.ws.close(4003, "world locked")
+            } catch {
+              // ignore
+            }
+            sess.ws = null
+          }
+          runtime.sessions.delete(targetId)
+        }
+      } else if (outcome.kickedActors?.length) {
+        for (const targetId of outcome.kickedActors) {
+          const sess = runtime.sessions.get(targetId)
+          if (sess?.ws) {
+            this.sendWs(sess.ws, {
+              type: "Kicked",
+              reason: `Banned by ${cmd.actorName}`
+            })
+            try {
+              sess.ws.close(4003, "banned")
+            } catch {
+              // ignore
+            }
+            sess.ws = null
+          }
+          runtime.sessions.delete(targetId)
+        }
+      }
+
+      const snap = toWorldSnapshot(runtime.state)
+      this.broadcast(runtime, {
+        type: "SnapshotSync",
+        snapshot: snap,
+        ...(outcome.audioCue !== undefined ? { audioCue: outcome.audioCue } : {}),
+        ...(outcome.auditEntry?.summary !== undefined ? { notice: outcome.auditEntry.summary } : {})
+      })
+      void this.flushWorld(runtime)
+    }
+
+    return { ok: outcome.ok, reason: outcome.reason }
+  }
+
+  async handleAuditQuery(
+    worldId: string,
+    ws: WebSocket,
+    requestId: string,
+    filter: { readonly targetId?: string | undefined; readonly actorId?: string | undefined }
+  ): Promise<void> {
+    const dbRows = await this.db.queryAuditLog(worldId, { ...filter, limit: 50 }).catch(() => [])
+    if (dbRows.length > 0) {
+      this.sendWs(ws, { type: "AuditResult", requestId, entries: dbRows })
+      return
+    }
+    const runtime = this.activeWorlds.get(worldId)
+    const entries = runtime ? queryAuditLog(runtime.state, filter) : []
+    this.sendWs(ws, { type: "AuditResult", requestId, entries })
+  }
+
+  async injectStreamChat(
+    worldId: string,
+    msg: {
+      readonly source: "twitch" | "demo" | "system"
+      readonly channel: string
+      readonly sender: string
+      readonly badge?: string | undefined
+      readonly text: string
+    }
+  ): Promise<{ readonly ok: boolean; readonly triggered?: string | undefined; readonly reason?: string | undefined }> {
+    const runtime = await this.ensureWorldLoaded(worldId)
+    if (!runtime) return { ok: false, reason: "World not found" }
+
+    const trigger = detectStreamTrigger(msg.text)
+    if (trigger) {
+      const res = await this.handleClientCommand(worldId, null, {
+        kind: "TriggerStreamEvent",
+        commandId: `sc_${crypto.randomBytes(4).toString("hex")}`,
+        actorId: `stream:${msg.sender}`,
+        actorName: msg.sender,
+        wallTimeMs: Date.now(),
+        source: msg.source,
+        channel: msg.channel,
+        sender: msg.sender,
+        ...(msg.badge !== undefined ? { badge: msg.badge } : {}),
+        text: msg.text,
+        trigger
+      })
+      return { ok: res.ok, triggered: res.ok ? trigger : undefined, reason: res.reason }
+    }
+
+    const chatEntry: StreamChatMessage = {
+      id: `chat_${crypto.randomBytes(4).toString("hex")}`,
+      source: msg.source,
+      channel: msg.channel,
+      sender: msg.sender,
+      ...(msg.badge !== undefined ? { badge: msg.badge } : {}),
+      text: msg.text,
+      wallTimeMs: Date.now()
+    }
+    runtime.state = {
+      ...runtime.state,
+      streamChat: [...runtime.state.streamChat.slice(-49), chatEntry]
+    }
+    this.broadcast(runtime, { type: "StreamChat", message: chatEntry })
+    return { ok: true }
+  }
+
+  connectTwitchChannel(worldId: string, channel: string): { readonly channel: string } {
+    return this.twitch.connect(worldId, channel, (chat) => {
+      void this.injectStreamChat(worldId, chat)
+    })
+  }
+
+  async createParentRequest(input: {
+    readonly worldId: string
+    readonly worldName: string
+    readonly inviteCode: string
+    readonly childActorId: string
+    readonly childName: string
+  }): Promise<ParentApprovalRequest> {
+    const req: ParentApprovalRequest = {
+      requestId: `par_${crypto.randomBytes(6).toString("hex")}`,
+      worldId: input.worldId,
+      worldName: input.worldName,
+      inviteCode: input.inviteCode,
+      childActorId: input.childActorId,
+      childName: input.childName,
+      status: "pending",
+      createdAtMs: Date.now()
+    }
+    await this.db.createParentApproval(req)
+    return req
+  }
+
+  async resolveParentRequest(
+    requestId: string,
+    status: "approved" | "denied"
+  ): Promise<ParentApprovalRequest | null> {
+    const resolved = await this.db.resolveParentApproval(requestId, status, Date.now())
+    if (!resolved) return null
+    this.emitSse(`actor:${resolved.childActorId}`, "parent_approval", resolved)
+    this.emitSse(`request:${resolved.requestId}`, "parent_approval", resolved)
+    return resolved
+  }
+
+  private stepActiveWorld(worldId: string): void {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    if (runtime.pendingInputs.size === 0) return
+
+    const inputs = Array.from(runtime.pendingInputs.values())
+    runtime.pendingInputs.clear()
+
+    const nextTick = runtime.state.tick + 1
+    runtime.state = stepWorldTick(runtime.state, nextTick, 1 / this.tickHz, inputs, this.contentPack)
+
+    this.broadcast(runtime, {
+      type: "PlayerStates",
+      tick: nextTick,
+      players: Object.values(runtime.state.players)
+    })
+  }
+
+  private async checkIdleAndHolds(worldId: string): Promise<void> {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    const now = Date.now()
+
+    let connectedCount = 0
+    for (const [actorId, sess] of runtime.sessions.entries()) {
+      if (sess.ws) {
+        connectedCount += 1
+      } else if (sess.disconnectedAtMs !== null && now - sess.disconnectedAtMs > this.reconnectHoldMs) {
+        runtime.sessions.delete(actorId)
+        runtime.state = markPlayerConnectionState(runtime.state, actorId, false, false)
+      }
+    }
+
+    if (runtime.dirty && now - runtime.lastFlushMs > 15_000) {
+      await this.flushWorld(runtime)
+    }
+
+    if (connectedCount === 0 && runtime.sessions.size === 0 && now - runtime.lastActivityMs >= this.idleFlushMs) {
+      await this.hibernateWorld(worldId)
+    }
+  }
+
+  async flushWorld(runtime: ActiveWorldRuntime): Promise<void> {
+    try {
+      const snap = toWorldSnapshot(runtime.state)
+      const saved = await this.blobs.saveSnapshot(snap)
+      await this.db.upsertWorld(snap, saved.snapshotKey)
+      runtime.dirty = false
+      runtime.lastFlushMs = Date.now()
+    } catch (err) {
+      console.error(`[gamebuilder] flush failed for ${runtime.worldId}:`, err)
+    }
+  }
+
+  async hibernateWorld(worldId: string): Promise<void> {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    await this.flushWorld(runtime)
+    this.activeWorlds.delete(worldId)
+    await Effect.runPromise(Scope.close(runtime.scope, Exit.void))
+  }
+
+  async drainAll(): Promise<{ readonly flushedWorlds: number }> {
+    this.draining = true
+    const ids = Array.from(this.activeWorlds.keys())
+    for (const worldId of ids) {
+      const runtime = this.activeWorlds.get(worldId)
+      if (!runtime) continue
+      for (const sess of runtime.sessions.values()) {
+        if (sess.ws) {
+          this.sendWs(sess.ws, {
+            type: "LockCountdown",
+            secondsRemaining: 2,
+            message: "World host saving snapshot and migrating..."
+          })
+          try {
+            sess.ws.close(1012, "draining")
+          } catch {
+            // ignore
+          }
+        }
+      }
+      await this.hibernateWorld(worldId)
+    }
+    this.twitch.disconnectAll()
+    return { flushedWorlds: ids.length }
+  }
+
+  private broadcast(runtime: ActiveWorldRuntime, msg: ServerWireMessage): void {
+    const raw = JSON.stringify(msg)
+    for (const sess of runtime.sessions.values()) {
+      if (sess.ws && sess.ws.readyState === 1) {
+        try {
+          sess.ws.send(raw)
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  private sendWs(ws: WebSocket, msg: ServerWireMessage): void {
+    if (ws.readyState !== 1) return
+    try {
+      ws.send(JSON.stringify(msg))
+    } catch {
+      // ignore
+    }
+  }
+
+  private generateInviteCode(): string {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    let code = ""
+    const bytes = crypto.randomBytes(6)
+    for (let i = 0; i < 6; i++) {
+      code += alphabet[bytes[i]! % alphabet.length]!
+    }
+    return code
+  }
+}

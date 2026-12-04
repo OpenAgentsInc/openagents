@@ -1,6 +1,7 @@
 packages:
   - 'apps/web'
   - 'apps/desktop'
+  - 'apps/gamebuilder'
   - 'packages/*'
   - 'apps/web/examples/mcp/*'
 

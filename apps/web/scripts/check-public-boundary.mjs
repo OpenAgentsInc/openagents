@@ -27,6 +27,8 @@ const PUBLIC_DIRS = [
   "../../packages/voice/src",
   "../../packages/effect-acp/src",
   "../../packages/effect-3d/src",
+  "../../packages/worlds/src",
+  "../../apps/gamebuilder/src",
   "../../apps/desktop",
   "../../apps/ios",
   "../../apps/android",
