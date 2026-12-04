@@ -432,6 +432,13 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
             return yield* jsonError(404, "Conversation not found")
           }
 
+          if (!unread && existing.unread !== true) {
+            return yield* jsonResponse({
+              conversation: existing,
+              unread: false
+            })
+          }
+
           const updated = yield* store.updateConversationMeta(principal.accountId, sessionId, {
             unread,
             ...(unread ? {} : { lastReadAtMs: now })

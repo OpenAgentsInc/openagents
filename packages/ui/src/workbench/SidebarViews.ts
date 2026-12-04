@@ -82,6 +82,8 @@ export interface SidebarTeamSwitcherItem {
 export interface SidebarTeamContextHeaderOptions<Msg> {
   readonly mode: "local" | "switcher" | "title"
   readonly titleText?: string | undefined
+  readonly titleHref?: string | undefined
+  readonly titleTestId?: string | undefined
   readonly localBadgeTestId?: string | undefined
   readonly switcherKey?: string | undefined
   readonly switcherValue?: string | undefined
@@ -126,10 +128,23 @@ export const SidebarTeamContextHeader = <Msg>(
               }
             })
           )
-        : h.span
-            .class("oa-text-13")
-            .attrs({ "data-slot": "sidebar-title" })
-            .children(options.titleText ?? "OpenAgents"),
+        : options.titleHref !== undefined
+          ? h.a
+              .class("oa-text-13 cursor-pointer hover:opacity-80 transition-opacity")
+              .attrs({
+                "data-slot": "sidebar-title",
+                href: options.titleHref,
+                target: "_top",
+                "data-native-nav": "true",
+                ...(options.titleTestId !== undefined
+                  ? { "data-testid": options.titleTestId }
+                  : {})
+              })
+              .children(options.titleText ?? "OpenAgents")
+          : h.span
+              .class("oa-text-13")
+              .attrs({ "data-slot": "sidebar-title" })
+              .children(options.titleText ?? "OpenAgents"),
     (options.pendingInviteCount !== undefined && options.pendingInviteCount > 0) ||
     (options.trailingActions !== undefined && options.trailingActions.length > 0)
       ? h.div.class("flex items-center gap-0.5 shrink-0").children(

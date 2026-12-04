@@ -1,4 +1,5 @@
 import { Duration, Effect } from "effect"
+import { tryStartDirectSimpleChat } from "./directSimpleChat.ts"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import { defaultCapabilitiesForRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
@@ -1242,14 +1243,47 @@ export const createStartTurnHandler = (
         return new SessionHubError(err.message, err.status)
       }
 
-      if (useDirect && backend.direct) {
-        yield* backend.direct
-          .sendTask(sessionId, taskPayload)
-          .pipe(Effect.mapError(markTurnDispatchFailed))
-      } else if (attachedWorker) {
-        yield* attachedWorker
-          .sendTask(taskPayload)
-          .pipe(Effect.mapError(markTurnDispatchFailed))
+      const canUseDirectSimpleChat =
+        !isLocalWorker &&
+        executionRoute === "simple_chat" &&
+        !bootSandbox &&
+        !loadDesktopHosts &&
+        attachments.length === 0 &&
+        documentAttachments.length === 0 &&
+        !(req.gated ?? false) &&
+        requestedHarness === "oa-worker" &&
+        requestedProviderAccountId === MANAGED_PROVIDER_ACCOUNT_ID
+
+      let handledByDirectSimpleChat = false
+      if (canUseDirectSimpleChat) {
+        handledByDirectSimpleChat = yield* Effect.promise(() =>
+          tryStartDirectSimpleChat({
+            managed,
+            stateMgr,
+            model: resolvedModel,
+            task: dispatchedTask,
+            memoryDoc:
+              req.memoryDoc !== undefined
+                ? req.memoryDoc
+                : activeProject?.memoryDoc && activeProject.memoryDoc.trim().length > 0
+                  ? activeProject.memoryDoc
+                  : undefined,
+            pinnedContext: pinnedContext.length > 0 ? pinnedContext : undefined,
+            recall: finalRecall.length > 0 ? finalRecall : undefined
+          })
+        )
+      }
+
+      if (!handledByDirectSimpleChat) {
+        if (useDirect && backend.direct) {
+          yield* backend.direct
+            .sendTask(sessionId, taskPayload)
+            .pipe(Effect.mapError(markTurnDispatchFailed))
+        } else if (attachedWorker) {
+          yield* attachedWorker
+            .sendTask(taskPayload)
+            .pipe(Effect.mapError(markTurnDispatchFailed))
+        }
       }
 
       if (forceRecallForTurn) {

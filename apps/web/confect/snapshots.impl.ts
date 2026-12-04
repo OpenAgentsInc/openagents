@@ -442,7 +442,6 @@ const updateConversationMetaInternal = FunctionImpl.make(
               }
             : {}),
           revision: existing.revision + 1,
-          updatedMs: now,
         })
         .pipe(Effect.orDie);
       return yield* reader

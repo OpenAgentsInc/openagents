@@ -1092,22 +1092,12 @@ export const Sidebar = Html.component({
         SidebarTeamContextHeader(h, {
           mode: "title",
           titleText: "OpenAgents",
+          titleHref: "/",
+          titleTestId: "rail-home-btn",
           ...(teamsProjectsUi && pendingInviteCount > 0
             ? { pendingInviteCount }
             : {}),
           trailingActions: [
-            h.a
-              .attrs({
-                "data-slot": "sidebar-icon-btn",
-                "data-size": "sm",
-                "aria-label": "Home",
-                title: "Home",
-                "data-testid": "rail-home-btn",
-                href: "/",
-                target: "_top",
-                "data-native-nav": "true"
-              })
-              .children(Icon(h, { name: "home", size: 15 })),
             extendedUi
               ? SidebarIconButton(h, {
                   icon: "search",

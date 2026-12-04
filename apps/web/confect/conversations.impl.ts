@@ -325,7 +325,6 @@ const updateMeta = FunctionImpl.make(
           ...(harness !== undefined ? { harness } : {}),
           ...(providerCapabilities !== undefined ? { providerCapabilities } : {}),
           revision: existing.revision + 1,
-          updatedMs: now,
         })
         .pipe(Effect.orDie);
 
@@ -587,7 +586,6 @@ const settleConversation = FunctionImpl.make(
           ...(settled ? { snoozedUntilMs: undefined } : {}),
           ...(autoSettleOptOut !== undefined ? { autoSettleOptOut } : {}),
           revision: existing.revision + 1,
-          updatedMs: now,
         })
         .pipe(Effect.orDie);
 
@@ -617,13 +615,11 @@ const snoozeConversation = FunctionImpl.make(
         return yield* ConversationNotFoundError.make({ externalId });
       }
 
-      const now = Date.now();
       yield* writer
         .table("conversations")
         .patch(existing._id, {
           snoozedUntilMs: snoozedUntilMs === null ? undefined : snoozedUntilMs,
           revision: existing.revision + 1,
-          updatedMs: now,
         })
         .pipe(Effect.orDie);
 

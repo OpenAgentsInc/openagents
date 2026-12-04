@@ -935,18 +935,7 @@ export class SessionEventStore extends Context.Service<
               ...(nextBranchName !== undefined
                 ? { branchName: nextBranchName }
                 : {}),
-              updatedAtMs:
-                patch.unread !== undefined &&
-                patch.title === undefined &&
-                patch.pinned === undefined &&
-                patch.archived === undefined &&
-                patch.settledAtMs === undefined &&
-                patch.snoozedUntilMs === undefined &&
-                patch.executionTarget === undefined &&
-                patch.desktopHostId === undefined &&
-                patch.branchName === undefined
-                  ? existing.updatedAtMs
-                  : now
+              updatedAtMs: existing.updatedAtMs
             }
             conversations.set(key, updated)
             yield* emitAccountEvent(account, updated, "conversation_updated")
