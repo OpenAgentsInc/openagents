@@ -192,6 +192,8 @@ export const formatResetCountdown = (
 const modelContextWindowTokens = (model: string): number => {
   const lower = model.trim().toLowerCase()
   if (lower.includes("gemini")) return 1_000_000
+  if (lower.includes("qwen4")) return 262_144
+  if (lower.includes("ergo-1.1t")) return 131_072
   if (lower.includes("claude")) return 200_000
   if (lower.includes("local") || lower.includes("inkling") || lower === "") return 32_768
   return 200_000

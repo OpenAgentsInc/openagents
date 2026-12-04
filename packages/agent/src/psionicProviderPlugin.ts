@@ -33,17 +33,70 @@ import {
   type ProviderServerMetrics,
   type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
+import {
+  coerceQwen4XmlParameterValue,
+  extractQwen4ToolParamTypes,
+  normalizePsionicQwen4ChatCompletionPayload,
+  parsePsionicQwen4XmlToolCalls,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type ParsedQwen4XmlToolCall,
+  type ParseQwen4XmlToolCallsResult,
+  type Qwen4ParamPrimitiveType,
+  type Qwen4ToolParamSchemaMap
+} from "./providers/qwen4XmlToolCalls.ts"
+
+export {
+  coerceQwen4XmlParameterValue,
+  extractQwen4ToolParamTypes,
+  normalizePsionicQwen4ChatCompletionPayload,
+  parsePsionicQwen4XmlToolCalls,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type ParsedQwen4XmlToolCall,
+  type ParseQwen4XmlToolCallsResult,
+  type Qwen4ParamPrimitiveType,
+  type Qwen4ToolParamSchemaMap
+}
 
 export const PSIONIC_PROVIDER_ID = "psionic"
 export const DEFAULT_PSIONIC_MODEL_ID = "inkling-2-mini"
 export const PSIONIC_ERGO_MODEL_ID = "ergo-1.1t"
 export const PSIONIC_ERGO_LOCAL_MODEL_ID = "ergo-e32-maya-s"
+export const PSIONIC_QWEN4_MODEL_ID = "qwen4-35b-a3b"
 export const DEFAULT_ERGO_CONTEXT_TOKENS = 131_072
 export const DEFAULT_ERGO_OUTPUT_TOKENS = 16_384
 export const DEFAULT_ERGO_BASE_URL = "http://127.0.0.1:8091/v1"
 export const DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS = 32_768
 export const DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS = 8_192
 export const DEFAULT_ERGO_LOCAL_BASE_URL = "http://127.0.0.1:8092/v1"
+export const DEFAULT_QWEN4_CONTEXT_TOKENS = 262_144
+export const MAX_QWEN4_CONTEXT_TOKENS = 1_048_576
+export const DEFAULT_QWEN4_OUTPUT_TOKENS = 16_384
+export const DEFAULT_QWEN4_BASE_URL = "http://127.0.0.1:8093/v1"
+export const DEFAULT_QWEN4_TEMPERATURE = 1.0
+export const DEFAULT_QWEN4_TOP_P = 0.95
+export const DEFAULT_QWEN4_TOP_K = 20
+
+export type PsionicReasoningEffortInput = "off" | "low" | "medium" | "high" | "xhigh"
+export type PsionicQwen4ReasoningEffort = "off" | "low" | "high" | "xhigh"
+
+export const isPsionicQwen4ModelId = (rawModelId: string | undefined | null): boolean => {
+  const clean = (rawModelId ?? "").trim().toLowerCase()
+  if (clean.length === 0) return false
+  let stripped = clean.startsWith(`${PSIONIC_PROVIDER_ID}/`)
+    ? clean.slice(PSIONIC_PROVIDER_ID.length + 1)
+    : clean
+  if (stripped.startsWith("qwen/")) {
+    stripped = stripped.slice("qwen/".length)
+  }
+  return (
+    stripped === PSIONIC_QWEN4_MODEL_ID ||
+    stripped === "qwen4-35b" ||
+    stripped === "qwen4" ||
+    clean === "oa:qwen4" ||
+    stripped.startsWith("qwen4-35b-") ||
+    stripped.startsWith("qwen4-35b_")
+  )
+}
 
 export const isPsionicErgoLocalModelId = (rawModelId: string | undefined | null): boolean => {
   const clean = (rawModelId ?? "").trim().toLowerCase()
@@ -76,13 +129,19 @@ const PSIONIC_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: local Inkling 2 Mi
 const PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: Amazon Ergo 1.1T is text-only]"
 const PSIONIC_ERGO_LOCAL_ATTACHMENT_OMITTED_TEXT =
   "[Attachment omitted: local Ergo E32 Maya-S is text-only]"
+export const PSIONIC_QWEN4_VISION_OMITTED_TEXT =
+  "[Attachment omitted: install the Qwen4 Vision companion (0.9 GB) in Local Models settings to enable image input]"
+const PSIONIC_QWEN4_AUDIO_OMITTED_TEXT =
+  "[Attachment omitted: local Qwen4 35B-A3B does not support audio/video input]"
 const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
   "image_url",
   "input_image",
   "image",
   "audio",
+  "input_audio",
   "video"
 ])
+const IMAGE_MEDIA_PART_TYPES = new Set(["image_url", "input_image", "image"])
 
 export type PsionicTurnTelemetry = ProviderTurnTelemetry
 export type PsionicServerMetrics = ProviderServerMetrics
@@ -97,7 +156,7 @@ export interface PsionicProviderPluginOptions {
   readonly ensureServerBaseUrl: () => Promise<string>
   readonly restartServer?: (() => Promise<string>) | undefined
   readonly getContextLimit: () => number
-  readonly getReasoningEffort?: (() => "low" | "medium" | "high") | undefined
+  readonly getReasoningEffort?: (() => PsionicReasoningEffortInput) | undefined
   readonly getModelDisplayName?: (() => string) | undefined
   readonly isDsparkActive?: (() => boolean) | undefined
   /** Optional resolver for remote/tunneled Psionic Ergo 1.1T server URL (e.g. http://127.0.0.1:8091/v1). */
@@ -109,6 +168,13 @@ export interface PsionicProviderPluginOptions {
   readonly ensureErgoLocalServerBaseUrl?: (() => Promise<string>) | undefined
   readonly restartErgoLocalServer?: (() => Promise<string>) | undefined
   readonly getErgoLocalContextLimit?: (() => number) | undefined
+  /** Optional supervisor & capability resolvers for local `psionic-qwen4-serve` (`#14338`). */
+  readonly ensureQwen4ServerBaseUrl?: (() => Promise<string>) | undefined
+  readonly restartQwen4Server?: (() => Promise<string>) | undefined
+  readonly getQwen4ContextLimit?: (() => number) | undefined
+  readonly getQwen4ModelDisplayName?: (() => string) | undefined
+  readonly isQwen4MtpActive?: (() => boolean) | undefined
+  readonly isQwen4VisionReady?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
@@ -177,6 +243,95 @@ export const resolvePsionicErgoChatCompletionsUrl = (rawBaseUrl: string): string
 }
 
 /**
+ * Validates that a resolved Psionic Qwen4 server URL targets loopback (`127.0.0.1` or `localhost`)
+ * over plain HTTP and normalizes it into `/v1/chat/completions`.
+ */
+export const resolvePsionicQwen4ChatCompletionsUrl = (rawBaseUrl: string): string => {
+  const trimmed = rawBaseUrl.trim().replace(/\/+$/, "")
+  if (trimmed.length === 0) {
+    throw new Error("Psionic Qwen4 provider requires a non-empty loopback base URL.")
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Invalid Psionic Qwen4 loopback base URL: ${rawBaseUrl}`)
+  }
+  if (parsed.protocol !== "http:") {
+    throw new Error(
+      `Psionic Qwen4 provider only allows http:// loopback URLs (got ${parsed.protocol}).`
+    )
+  }
+  const hostname = parsed.hostname.toLowerCase()
+  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+    throw new Error(
+      `Psionic Qwen4 provider only allows loopback hosts (127.0.0.1 or localhost), got "${parsed.hostname}".`
+    )
+  }
+  const pathClean = parsed.pathname.replace(/\/+$/, "")
+  if (pathClean.endsWith("/chat/completions")) {
+    return `${parsed.origin}${pathClean}`
+  }
+  if (pathClean.endsWith("/v1")) {
+    return `${parsed.origin}${pathClean}/chat/completions`
+  }
+  if (pathClean.length === 0) {
+    return `${parsed.origin}/v1/chat/completions`
+  }
+  return `${parsed.origin}${pathClean}/chat/completions`
+}
+
+export const resolvePsionicQwen4ContextLimit = (rawLimit?: number | undefined): number =>
+  typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit >= 4096
+    ? Math.min(MAX_QWEN4_CONTEXT_TOKENS, Math.floor(rawLimit))
+    : DEFAULT_QWEN4_CONTEXT_TOKENS
+
+export interface PsionicQwen4CapabilitiesSummary {
+  readonly reasoning: true
+  readonly toolcall: true
+  readonly attachment: boolean
+  readonly inputModalities: ReadonlyArray<"text" | "image">
+  readonly contextLimit: number
+  readonly outputLimit: number
+  readonly costUsd: 0
+}
+
+export const buildPsionicQwen4ModelCapabilities = (
+  options?: Pick<PsionicProviderPluginOptions, "getQwen4ContextLimit" | "isQwen4VisionReady">
+): PsionicQwen4CapabilitiesSummary => {
+  const contextLimit = resolvePsionicQwen4ContextLimit(options?.getQwen4ContextLimit?.())
+  const visionReady = options?.isQwen4VisionReady?.() === true
+  return {
+    reasoning: true,
+    toolcall: true,
+    attachment: visionReady,
+    inputModalities: visionReady ? ["text", "image"] : ["text"],
+    contextLimit,
+    outputLimit: Math.min(DEFAULT_QWEN4_OUTPUT_TOKENS, Math.floor(contextLimit / 4)),
+    costUsd: 0
+  }
+}
+
+export const mapPsionicQwen4ReasoningEffort = (
+  rawEffort: unknown,
+  fallbackEffort: PsionicReasoningEffortInput = "medium"
+): PsionicQwen4ReasoningEffort => {
+  const candidate =
+    typeof rawEffort === "string" && rawEffort.trim().length > 0 ? rawEffort : fallbackEffort
+  const norm = candidate.trim().toLowerCase()
+  if (norm === "off" || norm === "none" || norm === "disabled" || norm === "false") {
+    return "off"
+  }
+  if (norm === "low" || norm === "minimal") {
+    return "low"
+  }
+  if (norm === "xhigh" || norm === "max") {
+    return "xhigh"
+  }
+  return "high"
+}
+
+/**
  * Resolves the `/health` probe URL for a configured Psionic Ergo 1.1T server URL.
  */
 export const resolvePsionicErgoHealthUrl = (rawBaseUrl: string): string => {
@@ -225,10 +380,12 @@ const hasErgoIntraTurnToolContinuation = (messages: ReadonlyArray<unknown>): boo
 
 const sanitizeUnsupportedMediaInMessages = (
   rawMessages: ReadonlyArray<unknown>,
-  omittedText: string
+  omittedText: string,
+  options?: { readonly allowImages?: boolean | undefined }
 ): { readonly messages: ReadonlyArray<unknown>; readonly changed: boolean } => {
   const sigStripped = stripForeignGoogleThoughtSignatures(rawMessages)
   let messagesChanged = sigStripped.mutated
+  const allowImages = options?.allowImages === true
   const sanitizedMessages = sigStripped.messages.map((entry) => {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       return entry
@@ -239,7 +396,7 @@ const sanitizeUnsupportedMediaInMessages = (
     }
     let contentChanged = false
     const sanitizedContent = msg["content"].map((part) => {
-      if (isUnsupportedMediaPart(part)) {
+      if (isUnsupportedMediaPart(part, allowImages)) {
         contentChanged = true
         return {
           type: "text",
@@ -329,13 +486,202 @@ export const normalizePsionicErgoRequestBody = (
   return next
 }
 
-const isUnsupportedMediaPart = (part: unknown): boolean => {
+const OPENCODE_UNSUPPORTED_IMAGE_ERROR_RE =
+  /ERROR: Cannot read "[^"]*" \(this model does not support image input\)\. Inform the user\./g
+
+const rewriteOpenCodeUnsupportedImageNoticeInMessages = (
+  rawMessages: ReadonlyArray<unknown>,
+  replacementText: string
+): { readonly messages: ReadonlyArray<unknown>; readonly changed: boolean } => {
+  let changed = false
+  const nextMessages = rawMessages.map((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry
+    const msg = entry as Record<string, unknown>
+    if (msg["role"] !== "user") return entry
+    if (typeof msg["content"] === "string" && msg["content"].includes("this model does not support image input")) {
+      const nextContent = msg["content"].replace(
+        OPENCODE_UNSUPPORTED_IMAGE_ERROR_RE,
+        `\n${replacementText}`
+      )
+      if (nextContent !== msg["content"]) {
+        changed = true
+        return { ...msg, content: nextContent }
+      }
+    }
+    if (Array.isArray(msg["content"])) {
+      let partChanged = false
+      const nextParts = msg["content"].map((part) => {
+        if (typeof part !== "object" || part === null || Array.isArray(part)) return part
+        const rec = part as Record<string, unknown>
+        if (
+          rec["type"] === "text" &&
+          typeof rec["text"] === "string" &&
+          rec["text"].includes("this model does not support image input")
+        ) {
+          const nextText = rec["text"].replace(
+            OPENCODE_UNSUPPORTED_IMAGE_ERROR_RE,
+            `\n${replacementText}`
+          )
+          if (nextText !== rec["text"]) {
+            partChanged = true
+            return { ...rec, text: nextText }
+          }
+        }
+        return part
+      })
+      if (partChanged) {
+        changed = true
+        return { ...msg, content: nextParts }
+      }
+    }
+    return entry
+  })
+  return { messages: nextMessages, changed }
+}
+
+const isUnsupportedMediaPart = (part: unknown, allowImages = false): boolean => {
   if (typeof part !== "object" || part === null || Array.isArray(part)) return false
   const record = part as Record<string, unknown>
   const type = typeof record["type"] === "string" ? record["type"].trim().toLowerCase() : ""
+  if (allowImages) {
+    if (IMAGE_MEDIA_PART_TYPES.has(type)) return false
+    if ("image_url" in record && record["image_url"] !== undefined) return false
+    return type === "audio" || type === "input_audio" || type === "video"
+  }
   if (UNSUPPORTED_MEDIA_PART_TYPES.has(type)) return true
   if ("image_url" in record && record["image_url"] !== undefined) return true
   return false
+}
+
+/**
+ * Normalizes an OpenAI-compatible `/v1/chat/completions` JSON payload for local Qwen4-35B-A3B:
+ * - Normalizes `model` to `"qwen4-35b-a3b"` and injects `stream_options.include_usage = true`.
+ * - Maps `reasoning_effort` (`"low"`, `"high"` for medium/high, `"xhigh"` when explicitly set, `"off"` when disabled)
+ *   and sets `preserve_thinking: true` across tool turns.
+ * - Injects Qwen4 official sampling defaults (`temperature: 1.0`, `top_p: 0.95`, `top_k: 20`)
+ *   when not deterministic and caller did not override temperature, while preserving `#14226` repeat-loop bumps.
+ * - Conditionally passes `"image_url"` / `"input_image"` / `"image"` content parts straight through when
+ *   `visionReady === true`, or replaces unsupported media with the Qwen4 Vision companion prompt when `false`.
+ */
+export const normalizePsionicQwen4RequestBody = (
+  bodyObj: Record<string, unknown>,
+  options?: {
+    readonly reasoningEffort?: PsionicReasoningEffortInput | undefined
+    readonly deterministic?: boolean | undefined
+    readonly visionReady?: boolean | undefined
+    readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
+  }
+): Record<string, unknown> => {
+  const next: Record<string, unknown> = { ...bodyObj }
+  next["model"] = PSIONIC_QWEN4_MODEL_ID
+  ensureStreamIncludeUsage(next)
+
+  const deterministic = options?.deterministic === true
+  const rawTemp = next["temperature"]
+  const hasExplicitPositiveTemp =
+    typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0
+
+  if (!deterministic && !hasExplicitPositiveTemp) {
+    next["temperature"] = DEFAULT_QWEN4_TEMPERATURE
+    if (next["top_p"] === undefined) {
+      next["top_p"] = DEFAULT_QWEN4_TOP_P
+    }
+    if (next["top_k"] === undefined) {
+      next["top_k"] = DEFAULT_QWEN4_TOP_K
+    }
+  }
+
+  const signalLevel: 0 | 1 | 2 =
+    options?.repeatSamplingBump === true
+      ? 1
+      : options?.repeatSamplingBump === 2
+        ? 2
+        : options?.repeatSamplingBump === 1
+          ? 1
+          : 0
+  const reasoningSeverity: 0 | 1 | 2 = Array.isArray(next["messages"])
+    ? detectReasoningRepeatSeverity(next["messages"])
+    : 0
+  const repeatLevel: 0 | 1 | 2 =
+    signalLevel >= 2 || reasoningSeverity >= 2
+      ? 2
+      : signalLevel >= 1 || reasoningSeverity >= 1
+        ? 1
+        : 0
+  if (!deterministic && repeatLevel > 0) {
+    const targetTemp =
+      repeatLevel >= 2 ? PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE : PSIONIC_REPEAT_BUMP_TEMPERATURE
+    const targetPres =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY
+        : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
+    const targetFreq =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
+        : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
+    const curTemp =
+      typeof next["temperature"] === "number" && Number.isFinite(next["temperature"])
+        ? next["temperature"]
+        : 0
+    next["temperature"] = Math.max(curTemp, targetTemp)
+    const curPres =
+      typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
+        ? next["presence_penalty"]
+        : 0
+    next["presence_penalty"] = Math.max(curPres, targetPres)
+    const curFreq =
+      typeof next["frequency_penalty"] === "number" && Number.isFinite(next["frequency_penalty"])
+        ? next["frequency_penalty"]
+        : 0
+    next["frequency_penalty"] = Math.max(curFreq, targetFreq)
+    if (next["top_p"] === undefined) next["top_p"] = DEFAULT_QWEN4_TOP_P
+    if (next["top_k"] === undefined) next["top_k"] = DEFAULT_QWEN4_TOP_K
+  }
+
+  const reasoningObj =
+    typeof next["reasoning"] === "object" && next["reasoning"] !== null && !Array.isArray(next["reasoning"])
+      ? (next["reasoning"] as Record<string, unknown>)
+      : null
+  const explicitlyDisabled =
+    next["enable_thinking"] === false ||
+    reasoningObj?.["enabled"] === false
+  const rawBodyEffort = explicitlyDisabled
+    ? "off"
+    : (next["reasoning_effort"] ?? reasoningObj?.["effort"])
+  next["reasoning_effort"] = mapPsionicQwen4ReasoningEffort(
+    rawBodyEffort,
+    options?.reasoningEffort ?? "medium"
+  )
+
+  if (typeof next["preserve_thinking"] !== "boolean") {
+    next["preserve_thinking"] = true
+  }
+
+  if (Array.isArray(next["messages"])) {
+    const visionReady = options?.visionReady === true
+    const sanitized = sanitizeUnsupportedMediaInMessages(
+      next["messages"],
+      visionReady ? PSIONIC_QWEN4_AUDIO_OMITTED_TEXT : PSIONIC_QWEN4_VISION_OMITTED_TEXT,
+      { allowImages: visionReady }
+    )
+    let curMessages = sanitized.changed ? sanitized.messages : next["messages"]
+    let curChanged = sanitized.changed
+    if (!visionReady) {
+      const rewritten = rewriteOpenCodeUnsupportedImageNoticeInMessages(
+        curMessages,
+        PSIONIC_QWEN4_VISION_OMITTED_TEXT
+      )
+      if (rewritten.changed) {
+        curMessages = rewritten.messages
+        curChanged = true
+      }
+    }
+    if (curChanged) {
+      next["messages"] = curMessages
+    }
+  }
+
+  return next
 }
 
 /**
@@ -437,10 +783,20 @@ export const normalizePsionicRequestBody = (
 }
 
 interface PsionicRequestMeta {
+  readonly isQwen4: boolean
   readonly isErgo: boolean
   readonly isErgoLocal: boolean
   readonly modelId: string
   readonly sessionId?: string | undefined
+  readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+}
+
+const toInklingReasoningEffort = (
+  rawEffort: PsionicReasoningEffortInput | undefined
+): "low" | "medium" | "high" => {
+  if (rawEffort === "low" || rawEffort === "off") return "low"
+  if (rawEffort === "high" || rawEffort === "xhigh") return "high"
+  return "medium"
 }
 
 export const createPsionicProviderPlugin = (
@@ -452,8 +808,13 @@ export const createPsionicProviderPlugin = (
       Effect.gen(function* () {
         const providerID = Provider.ID.make(PSIONIC_PROVIDER_ID)
         const telemetryTracker = createOpenAiCompatibleTelemetryTracker<PsionicRequestMeta>()
+        const qwen4ResponseMetaByRequest = new WeakMap<Request, PsionicRequestMeta>()
+        const lastRequestWasQwen4BySession = new Map<string, boolean>()
         const lastRequestWasErgoBySession = new Map<string, boolean>()
         const lastRequestWasErgoLocalBySession = new Map<string, boolean>()
+        let lastGlobalRequestKind: "qwen4" | "ergo_local" | "ergo" | "inkling" = "inkling"
+        let lastAttemptedQwen4BaseUrl = ""
+        let pendingRestartedQwen4BaseUrl: string | null = null
 
         yield* ctx.provider.transform((editor) => {
           const contextLimit = Math.max(1024, Math.floor(options.getContextLimit()))
@@ -509,13 +870,29 @@ export const createPsionicProviderPlugin = (
             compatibility: { reasoningField: "reasoning_content" }
           })
 
+          const qwen4Caps = buildPsionicQwen4ModelCapabilities(options)
+          const qwen4Model = buildOpenAiCompatibleModelInfo({
+            providerID,
+            modelId: PSIONIC_QWEN4_MODEL_ID,
+            name: options.getQwen4ModelDisplayName?.() ?? "Qwen4 35B-A3B (Local · $0)",
+            contextLimit: qwen4Caps.contextLimit,
+            outputLimit: qwen4Caps.outputLimit,
+            supportsTools: qwen4Caps.toolcall,
+            supportsTemperature: true,
+            supportsImages: qwen4Caps.attachment,
+            compatibility: {
+              reasoningField: "reasoning_content",
+              supportsEffortUpdates: true
+            }
+          })
+
           editor.add(
             buildOpenAiCompatibleProviderEntry({
               providerID,
               name: "Psionic",
               baseURL: PSIONIC_PLACEHOLDER_BASE_URL,
               apiKey: "psionic-local",
-              models: [model, ergoModel, ergoLocalModel]
+              models: [model, ergoModel, ergoLocalModel, qwen4Model]
             })
           )
         })
@@ -531,17 +908,55 @@ export const createPsionicProviderPlugin = (
 
               const requestedModelRaw =
                 typeof parsedBody?.["model"] === "string" ? parsedBody["model"] : ""
-              const isErgoLocal = isPsionicErgoLocalModelId(requestedModelRaw)
-              const isErgo = !isErgoLocal && isPsionicErgoModelId(requestedModelRaw)
+              const isQwen4 = isPsionicQwen4ModelId(requestedModelRaw)
+              const isErgoLocal = !isQwen4 && isPsionicErgoLocalModelId(requestedModelRaw)
+              const isErgo = !isQwen4 && !isErgoLocal && isPsionicErgoModelId(requestedModelRaw)
+              lastGlobalRequestKind = isQwen4
+                ? "qwen4"
+                : isErgoLocal
+                  ? "ergo_local"
+                  : isErgo
+                    ? "ergo"
+                    : "inkling"
               if (event.sessionID) {
+                lastRequestWasQwen4BySession.set(event.sessionID, isQwen4)
                 lastRequestWasErgoBySession.set(event.sessionID, isErgo)
                 lastRequestWasErgoLocalBySession.set(event.sessionID, isErgoLocal)
               }
 
               let targetUrl: string
               let ergoApiKey: string | undefined
+              let toolParamTypes: Qwen4ToolParamSchemaMap | undefined
 
-              if (isErgoLocal) {
+              if (isQwen4) {
+                const resolvedFromCallback = options.ensureQwen4ServerBaseUrl
+                  ? yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
+                  : (process.env["OA_PSIONIC_QWEN4_URL"] ?? DEFAULT_QWEN4_BASE_URL)
+                let rawQwen4Base = resolvedFromCallback
+                if (
+                  pendingRestartedQwen4BaseUrl !== null &&
+                  resolvedFromCallback === lastAttemptedQwen4BaseUrl
+                ) {
+                  rawQwen4Base = pendingRestartedQwen4BaseUrl
+                }
+                pendingRestartedQwen4BaseUrl = null
+                lastAttemptedQwen4BaseUrl = rawQwen4Base
+                targetUrl = resolvePsionicQwen4ChatCompletionsUrl(rawQwen4Base)
+                if (parsedBody !== null) {
+                  toolParamTypes = extractQwen4ToolParamTypes(parsedBody["tools"])
+                  const rawBump = options.shouldBumpSampling?.(event.sessionID)
+                  const repeatBump: boolean | 0 | 1 | 2 =
+                    rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
+                  bodyText = JSON.stringify(
+                    normalizePsionicQwen4RequestBody(parsedBody, {
+                      reasoningEffort: options.getReasoningEffort?.() ?? "medium",
+                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      visionReady: options.isQwen4VisionReady?.() === true,
+                      repeatSamplingBump: repeatBump
+                    })
+                  )
+                }
+              } else if (isErgoLocal) {
                 const rawErgoLocalBase = options.ensureErgoLocalServerBaseUrl
                   ? yield* Effect.promise(() => options.ensureErgoLocalServerBaseUrl!())
                   : (process.env["OA_PSIONIC_ERGO_LOCAL_URL"] ?? DEFAULT_ERGO_LOCAL_BASE_URL)
@@ -591,7 +1006,7 @@ export const createPsionicProviderPlugin = (
                   const repeatBump: boolean | 0 | 1 | 2 =
                     rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                   const normalized = normalizePsionicRequestBody(parsedBody, {
-                    reasoningEffort: options.getReasoningEffort?.() ?? "medium",
+                    reasoningEffort: toInklingReasoningEffort(options.getReasoningEffort?.()),
                     deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
                     repeatSamplingBump: repeatBump
                   })
@@ -605,22 +1020,31 @@ export const createPsionicProviderPlugin = (
                 clientHeader: "opencode-v2-effect"
               })
 
-              event.request = telemetryTracker.buildTrackedRequest({
-                targetUrl,
-                method: event.request.method,
-                headers,
-                bodyText,
-                meta: {
-                  isErgo,
-                  isErgoLocal,
-                  modelId: isErgoLocal
+              const meta: PsionicRequestMeta = {
+                isQwen4,
+                isErgo,
+                isErgoLocal,
+                modelId: isQwen4
+                  ? PSIONIC_QWEN4_MODEL_ID
+                  : isErgoLocal
                     ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
                     : isErgo
                       ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
                       : `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`,
-                  ...(event.sessionID ? { sessionId: event.sessionID } : {})
-                }
+                ...(event.sessionID ? { sessionId: event.sessionID } : {}),
+                ...(toolParamTypes !== undefined ? { toolParamTypes } : {})
+              }
+              const trackedReq = telemetryTracker.buildTrackedRequest({
+                targetUrl,
+                method: event.request.method,
+                headers,
+                bodyText,
+                meta
               })
+              if (isQwen4) {
+                qwen4ResponseMetaByRequest.set(trackedReq, meta)
+              }
+              event.request = trackedReq
             }),
           { providerID: PSIONIC_PROVIDER_ID }
         )
@@ -629,14 +1053,22 @@ export const createPsionicProviderPlugin = (
           "http.response",
           (event) =>
             Effect.sync(() => {
-              event.response = telemetryTracker.wrapResponse(event.request, event.response, {
+              const qwen4Meta = qwen4ResponseMetaByRequest.get(event.request)
+              const normalizedResponse = qwen4Meta
+                ? wrapPsionicQwen4ResponseForToolCalls(event.response, {
+                    toolParamTypes: qwen4Meta.toolParamTypes
+                  })
+                : event.response
+              event.response = telemetryTracker.wrapResponse(event.request, normalizedResponse, {
                 onTelemetry: options.onTelemetry,
                 isDsparkActive: (meta) =>
-                  meta?.isErgo === true || meta?.isErgoLocal === true
-                    ? true
-                    : options.isDsparkActive?.() === true,
+                  meta?.isQwen4 === true
+                    ? options.isQwen4MtpActive?.() === true
+                    : meta?.isErgo === true || meta?.isErgoLocal === true
+                      ? true
+                      : options.isDsparkActive?.() === true,
                 emitFallbackWithoutUsage: (meta) =>
-                  meta?.isErgo === true || meta?.isErgoLocal === true
+                  meta?.isQwen4 === true || meta?.isErgo === true || meta?.isErgoLocal === true
               })
             }),
           { providerID: PSIONIC_PROVIDER_ID }
@@ -652,9 +1084,39 @@ export const createPsionicProviderPlugin = (
                 event.decision = { retry: false }
                 return
               }
+              const sessionWasQwen4 = event.sessionID
+                ? lastRequestWasQwen4BySession.get(event.sessionID) === true
+                : lastGlobalRequestKind === "qwen4"
+              if (sessionWasQwen4) {
+                if (event.attempt > 2) {
+                  event.decision = { retry: false }
+                  return
+                }
+                if (status === undefined || status === 502 || status === 503) {
+                  if (options.restartQwen4Server) {
+                    const restartedUrl = yield* Effect.promise(() =>
+                      options
+                        .restartQwen4Server!()
+                        .then((url) => (typeof url === "string" ? url : ""))
+                        .catch(() => null)
+                    )
+                    if (restartedUrl === null) {
+                      event.decision = { retry: false }
+                      return
+                    }
+                    if (restartedUrl.trim().length > 0) {
+                      pendingRestartedQwen4BaseUrl = restartedUrl.trim()
+                    }
+                  }
+                  event.decision = { retry: true, delay: 250 }
+                  return
+                }
+                event.decision = { retry: false }
+                return
+              }
               const sessionWasErgoLocal = event.sessionID
                 ? lastRequestWasErgoLocalBySession.get(event.sessionID) === true
-                : false
+                : lastGlobalRequestKind === "ergo_local"
               if (sessionWasErgoLocal) {
                 if (event.attempt > 2) {
                   event.decision = { retry: false }

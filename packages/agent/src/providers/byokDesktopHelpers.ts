@@ -36,8 +36,10 @@ import {
   PSIONIC_ERGO_LOCAL_MODEL_ID,
   PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
+  PSIONIC_QWEN4_MODEL_ID,
   isPsionicErgoLocalModelId,
   isPsionicErgoModelId,
+  isPsionicQwen4ModelId,
   resolvePsionicErgoHealthUrl
 } from "../psionicProviderPlugin.ts"
 import { resolveErgoLocalPaths } from "../sidecars/ergo-local.ts"
@@ -56,6 +58,7 @@ import { readOpenCodeFireworksApiKey } from "./openCodeAuth.ts"
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
 export const ERGO_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
+export const QWEN4_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_QWEN4_MODEL_ID}`
 export const SUBQ_MODEL_OPTION_ID = `${SUBQ_PROVIDER_ID}/${DEFAULT_SUBQ_MODEL_ID}`
 export const FIREWORKS_MODEL_OPTION_ID = `${FIREWORKS_PROVIDER_ID}/${FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID}`
 export const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
@@ -133,12 +136,18 @@ export function isErgoLocalModelSelection(modelId: string): boolean {
   return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoLocalModelId(String(ref.id))
 }
 
+export function isQwen4LocalModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicQwen4ModelId(String(ref.id))
+}
+
 export function isLocalModelSelection(modelId: string): boolean {
   const ref = parseModelRef(modelId)
   return (
     ref.providerID === PSIONIC_PROVIDER_ID &&
     !isPsionicErgoModelId(String(ref.id)) &&
-    !isPsionicErgoLocalModelId(String(ref.id))
+    !isPsionicErgoLocalModelId(String(ref.id)) &&
+    !isPsionicQwen4ModelId(String(ref.id))
   )
 }
 
@@ -147,7 +156,13 @@ export function isFireworksModelSelection(modelId: string): boolean {
   return ref.providerID === FIREWORKS_PROVIDER_ID || isFireworksModelId(modelId)
 }
 
-export function isTextOnlyModelSelection(modelId: string): boolean {
+export function isTextOnlyModelSelection(
+  modelId: string,
+  opts?: { readonly qwen4VisionReady?: boolean | undefined }
+): boolean {
+  if (isQwen4LocalModelSelection(modelId)) {
+    return opts?.qwen4VisionReady === false
+  }
   return (
     isLocalModelSelection(modelId) ||
     isErgoModelSelection(modelId) ||
@@ -160,6 +175,7 @@ export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
     isLocalModelSelection(selectedModel) ||
     isErgoModelSelection(selectedModel) ||
     isErgoLocalModelSelection(selectedModel) ||
+    isQwen4LocalModelSelection(selectedModel) ||
     isSubqModelSelection(selectedModel) ||
     isFireworksModelSelection(selectedModel)
   )
@@ -324,6 +340,7 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
     isLocalModelSelection(input.selectedModel) ||
     isErgoModelSelection(input.selectedModel) ||
     isErgoLocalModelSelection(input.selectedModel) ||
+    isQwen4LocalModelSelection(input.selectedModel) ||
     isSubqModelSelection(input.selectedModel) ||
     isFireworksModelSelection(input.selectedModel)
   )

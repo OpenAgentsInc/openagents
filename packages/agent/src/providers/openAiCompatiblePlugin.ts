@@ -44,6 +44,8 @@ export interface ProviderServerMetrics {
   readonly decodeTokPerSec?: number | undefined
   readonly avgAccept?: number | undefined
   readonly dsparkActive?: boolean | undefined
+  readonly mtpActive?: boolean | undefined
+  readonly cachedTokens?: number | undefined
 }
 
 export interface ProviderRawUsage {
@@ -100,9 +102,13 @@ export const extractProviderUsageFromPayload = (payload: unknown): ProviderRawUs
         : null
 
   const promptTokens = finiteNonNegativeInt(u["prompt_tokens"] ?? u["input_tokens"])
-  const cachedTokens = finiteNonNegativeInt(promptDetails?.["cached_tokens"])
+  const cachedTokens = finiteNonNegativeInt(
+    promptDetails?.["cached_tokens"] ?? u["cached_tokens"] ?? u["cachedTokens"]
+  )
   const completionTokens = finiteNonNegativeInt(u["completion_tokens"] ?? u["output_tokens"])
-  const reasoningTokens = finiteNonNegativeInt(completionDetails?.["reasoning_tokens"])
+  const reasoningTokens = finiteNonNegativeInt(
+    completionDetails?.["reasoning_tokens"] ?? u["reasoning_tokens"] ?? u["reasoningTokens"]
+  )
   return {
     promptTokens,
     cachedTokens: Math.min(cachedTokens, promptTokens > 0 ? promptTokens : cachedTokens),
@@ -125,11 +131,19 @@ export const extractProviderServerMetricsFromPayload = (
   const decodeMs = finitePos(m["decode_ms"] ?? m["decodeMs"])
   const decodeTokPerSec = finitePos(m["decode_tok_s"] ?? m["decodeTokPerSec"])
   const avgAccept = finitePos(m["avg_accept"] ?? m["avgAccept"])
+  const rawCached = finitePos(m["cached_tokens"] ?? m["cachedTokens"])
+  const cachedTokens = rawCached !== undefined ? Math.round(rawCached) : undefined
   const dsparkActive =
     typeof m["dspark_active"] === "boolean"
       ? m["dspark_active"]
       : typeof m["dsparkActive"] === "boolean"
         ? m["dsparkActive"]
+        : undefined
+  const mtpActive =
+    typeof m["mtp_active"] === "boolean"
+      ? m["mtp_active"]
+      : typeof m["mtpActive"] === "boolean"
+        ? m["mtpActive"]
         : undefined
   if (
     ttftMs === undefined &&
@@ -137,7 +151,9 @@ export const extractProviderServerMetricsFromPayload = (
     decodeMs === undefined &&
     decodeTokPerSec === undefined &&
     avgAccept === undefined &&
-    dsparkActive === undefined
+    cachedTokens === undefined &&
+    dsparkActive === undefined &&
+    mtpActive === undefined
   ) {
     return null
   }
@@ -147,7 +163,9 @@ export const extractProviderServerMetricsFromPayload = (
     ...(decodeMs !== undefined ? { decodeMs } : {}),
     ...(decodeTokPerSec !== undefined ? { decodeTokPerSec } : {}),
     ...(avgAccept !== undefined ? { avgAccept } : {}),
-    ...(dsparkActive !== undefined ? { dsparkActive } : {})
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(dsparkActive !== undefined ? { dsparkActive } : {}),
+    ...(mtpActive !== undefined ? { mtpActive } : {})
   }
 }
 
@@ -201,24 +219,28 @@ export const computeProviderTurnTelemetry = (input: {
     decodeTokPerSec = Math.round(sm.decodeTokPerSec * 10) / 10
   }
 
+  const rawCached =
+    input.usage.cachedTokens > 0 ? input.usage.cachedTokens : (sm?.cachedTokens ?? 0)
+  const effectiveCachedTokens =
+    input.usage.promptTokens > 0 ? Math.min(rawCached, input.usage.promptTokens) : rawCached
   const cacheHitRate =
     input.usage.promptTokens > 0
       ? Math.round(
-          Math.max(0, Math.min(1, input.usage.cachedTokens / input.usage.promptTokens)) * 10_000
+          Math.max(0, Math.min(1, effectiveCachedTokens / input.usage.promptTokens)) * 10_000
         ) / 10_000
       : 0
 
   return {
     decodeTokPerSec,
     promptTokens: input.usage.promptTokens,
-    cachedTokens: input.usage.cachedTokens,
+    cachedTokens: effectiveCachedTokens,
     cacheHitRate,
     completionTokens: input.usage.completionTokens,
     reasoningTokens: input.usage.reasoningTokens,
     prefillMs,
     decodeMs,
     elapsedMs,
-    dsparkActive: sm?.dsparkActive ?? input.dsparkActive,
+    dsparkActive: Boolean(sm?.mtpActive ?? sm?.dsparkActive ?? input.dsparkActive),
     costUsd: 0,
     atMs: input.atMs ?? Date.now(),
     ...(input.modelId ? { modelId: input.modelId } : {}),

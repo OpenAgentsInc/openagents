@@ -275,6 +275,16 @@ export const resolveHarnessModelIdentity = (
   const lowerModel = cleanModel.toLowerCase()
   if (providerID === "psionic") {
     if (
+      lowerModel === "qwen4" ||
+      lowerModel === "qwen4-35b" ||
+      lowerModel === "qwen4-35b-a3b" ||
+      lowerModel.startsWith("qwen4-35b-") ||
+      lowerModel.startsWith("qwen4-35b_") ||
+      lowerModel.startsWith("qwen/qwen4")
+    ) {
+      return "Qwen4 35B-A3B (Local · Psionic)"
+    }
+    if (
       lowerModel.startsWith("ergo-e32") ||
       lowerModel.startsWith("ergo-32l") ||
       lowerModel.startsWith("ergo-e48") ||
@@ -318,6 +328,14 @@ export const resolveToolSpillBudget = (
       thresholdLines: 1_800,
       targetChars: diskBacked ? 12_000 : 36_000,
       targetLines: diskBacked ? 600 : 1_500
+    }
+  }
+  if (contextWindowTokens >= 131_072) {
+    return {
+      thresholdChars: 32_000,
+      thresholdLines: 1_400,
+      targetChars: diskBacked ? 12_000 : 24_000,
+      targetLines: diskBacked ? 600 : 1_000
     }
   }
   if (contextWindowTokens <= 8_192) {

@@ -28,9 +28,12 @@ import {
   DEFAULT_PSIONIC_MODEL_ID,
   isPsionicErgoLocalModelId,
   isPsionicErgoModelId,
+  isPsionicQwen4ModelId,
   PSIONIC_ERGO_LOCAL_MODEL_ID,
   PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
+  PSIONIC_QWEN4_MODEL_ID,
+  resolvePsionicQwen4ContextLimit,
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
 } from "../psionicProviderPlugin.ts"
@@ -91,6 +94,12 @@ export const parseModelRef = (
     return Model.Ref.make({
       providerID: Provider.ID.make(FIREWORKS_PROVIDER_ID),
       id: Model.ID.make(stripped || FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID)
+    })
+  }
+  if (isPsionicQwen4ModelId(lower)) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(PSIONIC_PROVIDER_ID),
+      id: Model.ID.make(PSIONIC_QWEN4_MODEL_ID)
     })
   }
   if (isPsionicErgoLocalModelId(lower)) {
@@ -170,6 +179,9 @@ export const resolvePsionicActiveContextTokens = (
   psionic?: PsionicProviderPluginOptions,
   fallbackWindowTokens?: number
 ): number => {
+  if (isPsionicQwen4ModelId(modelId)) {
+    return resolvePsionicQwen4ContextLimit(psionic?.getQwen4ContextLimit?.())
+  }
   if (isPsionicErgoLocalModelId(modelId)) {
     const rawErgoLocal = psionic?.getErgoLocalContextLimit?.()
     return typeof rawErgoLocal === "number" && Number.isFinite(rawErgoLocal) && rawErgoLocal >= 4096
@@ -195,6 +207,7 @@ export const resolveProviderDisplayLabel = (activeRef: {
   if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"
   if (activeRef.providerID === PSIONIC_PROVIDER_ID) {
+    if (isPsionicQwen4ModelId(String(activeRef.id))) return "Psionic Qwen4 35B-A3B"
     if (isPsionicErgoLocalModelId(String(activeRef.id))) return "Psionic Ergo Local (Metal 4)"
     if (isPsionicErgoModelId(String(activeRef.id))) return "Psionic Ergo 1.1T"
     return "Psionic Local"

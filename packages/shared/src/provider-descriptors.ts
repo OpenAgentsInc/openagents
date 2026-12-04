@@ -138,6 +138,38 @@ export const ERGO_PROVIDER_DESCRIPTOR: ByokProviderDescriptor = {
   ]
 }
 
+export const PSIONIC_QWEN4_MODEL_DESCRIPTOR: ByokModelDescriptor = {
+  id: "qwen4-35b-a3b",
+  optionId: "psionic/qwen4-35b-a3b",
+  upstreamModelId: "qwen4-35b-a3b",
+  label: "Qwen4 35B-A3B",
+  harnessIdentity: "Qwen4 35B-A3B (Local · Psionic)",
+  contextWindow: 262_144,
+  maxOutputTokens: 16_384,
+  inputModalities: ["text"],
+  supportsTools: true,
+  reasoningMode: "reasoning_content",
+  aliases: ["qwen4", "qwen4-35b", "qwen/qwen4-35b-a3b", "oa:qwen4"],
+  requestDefaults: { temperature: 1.0, top_p: 0.95, top_k: 20 }
+}
+
+export function buildPsionicQwen4ModelDescriptor(opts?: {
+  readonly visionReady?: boolean | undefined
+  readonly contextWindow?: number | undefined
+}): ByokModelDescriptor {
+  const rawCtx = opts?.contextWindow
+  const contextWindow =
+    typeof rawCtx === "number" && Number.isFinite(rawCtx) && rawCtx >= 4096
+      ? Math.min(1_048_576, Math.floor(rawCtx))
+      : PSIONIC_QWEN4_MODEL_DESCRIPTOR.contextWindow
+  return {
+    ...PSIONIC_QWEN4_MODEL_DESCRIPTOR,
+    contextWindow,
+    maxOutputTokens: Math.min(16_384, Math.floor(contextWindow / 4)),
+    inputModalities: opts?.visionReady === true ? ["text", "image"] : ["text"]
+  }
+}
+
 export const REGISTERED_BYOK_PROVIDERS: ReadonlyArray<ByokProviderDescriptor> = [
   FIREWORKS_PROVIDER_DESCRIPTOR,
   SUBQ_PROVIDER_DESCRIPTOR,
