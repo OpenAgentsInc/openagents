@@ -25,6 +25,7 @@ export const SelectProps = Schema.Struct({
   invalid: Schema.optional(Schema.Boolean),
   ariaLabel: Schema.optional(Schema.String),
   testId: Schema.optional(Schema.String),
+  caret: Schema.optional(Schema.Literals(["chevrons-up-down", "chevron-down"])),
   className: Schema.optional(Schema.String)
 })
 export type SelectProps = typeof SelectProps.Type
@@ -103,7 +104,12 @@ export const Select = Html.component({
               select.value(h.span.class("oa-select-value")),
               select
                 .icon(h.span.class("oa-select-icon"))
-                .children(Icon(h, { name: "chevrons-up-down", size: 14 }))
+                .children(
+                  Icon(h, {
+                    name: props.caret ?? "chevrons-up-down",
+                    size: props.caret === "chevron-down" ? 12 : 14
+                  })
+                )
             ),
           select.positioner(h.div.class("oa-positioner")).children(
             select.popup(h.div.class("oa-select-popup")).children(

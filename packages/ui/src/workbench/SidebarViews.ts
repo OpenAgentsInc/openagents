@@ -106,7 +106,7 @@ export const SidebarTeamContextHeader = <Msg>(
             h.span.class("truncate").children(options.titleText ?? "Local Mode")
           )
       : options.mode === "switcher"
-        ? h.div.class("min-w-0 flex-1 pr-1").children(
+        ? h.div.class("min-w-0 flex-1 pr-1 flex items-center").children(
             Select(h, {
               key: options.switcherKey ?? "sidebar-team-switcher",
               props: {
@@ -114,7 +114,8 @@ export const SidebarTeamContextHeader = <Msg>(
                 items: [...(options.switcherItems ?? [])],
                 variant: "ghost",
                 size: "xs",
-                block: true,
+                caret: "chevron-down",
+                className: "max-w-full !gap-1 !px-1.5 font-medium",
                 ariaLabel: "Workspace context",
                 ...(options.switcherTestId !== undefined
                   ? { testId: options.switcherTestId }
