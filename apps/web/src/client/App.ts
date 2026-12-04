@@ -1572,6 +1572,7 @@ export const App = AppSpec.make({
       effectiveEnvName,
       missingPreferredEnvWarning,
       effectiveProject,
+      headerProject,
       effectiveTeamId,
       isDesktop,
       desktopHost,

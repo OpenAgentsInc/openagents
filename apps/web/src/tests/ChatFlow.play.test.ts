@@ -15,7 +15,7 @@ import {
   StopCommand
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
+import { ProjectsQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
@@ -325,5 +325,59 @@ describe("ChatFlow Play & SSR", () => {
         yield* play.expect(Locator.text("Sent to chris@openagents.com")).toExist()
         yield* play.expect(HtmlLocator.role("button", { name: "Verify code" })).toExist()
       }).pipe(Effect.provide(playLayer))
+    }))
+
+  it.effect("shows project name in empty chat hero on project chat pages", () =>
+    Effect.gen(function*() {
+      const testLayer = Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: "/chat/demo" }),
+        TestHost.layer(),
+        WorkspaceQueriesSsr,
+        ProjectsQuery.toLayer(() =>
+          Stream.succeed({
+            projects: [
+              {
+                id: "prj_splicebots",
+                accountId: "acct_1",
+                teamId: null,
+                name: "SPLICEBOTS",
+                slug: "splicebots",
+                description: "",
+                githubRepo: "",
+                repos: [],
+                instructions: "",
+                coordinatorConversationId: "demo",
+                defaultEnvironmentId: null,
+                defaultModel: null,
+                defaultTools: [],
+                visibility: "private" as const,
+                pinned: false,
+                archived: false,
+                createdByAccountId: "acct_1",
+                createdAtMs: 1000,
+                updatedAtMs: 1000
+              }
+            ]
+          })
+        ),
+        SessionCommandsNoop,
+        SessionStream.toLayer(() =>
+          Stream.succeed(
+            baseSnapshot({
+              seq: 1,
+              projectId: "prj_splicebots",
+              messages: []
+            })
+          )
+        )
+      )
+
+      yield* Effect.gen(function*() {
+        const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+        yield* TestClock.adjust("50 millis")
+        yield* play
+          .expect(Locator.text("What should we build in SPLICEBOTS?"))
+          .toExist()
+      }).pipe(Effect.provide(testLayer))
     }))
 })

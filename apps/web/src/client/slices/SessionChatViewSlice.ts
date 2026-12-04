@@ -43,6 +43,7 @@ export interface SessionChatViewContext {
   readonly effectiveEnvName: string
   readonly missingPreferredEnvWarning: boolean
   readonly effectiveProject: ProjectRecord | null
+  readonly headerProject: ProjectRecord | null
   readonly effectiveTeamId: string | null
   readonly isDesktop: boolean
   readonly desktopHost: DesktopHostState | null
@@ -84,6 +85,7 @@ export const renderActiveSessionChatMain = (
     effectiveEnvName,
     missingPreferredEnvWarning,
     effectiveProject,
+    headerProject,
     effectiveTeamId,
     isDesktop,
     desktopHost,
@@ -312,7 +314,7 @@ export const renderActiveSessionChatMain = (
             .class("flex flex-1 items-center justify-center px-6 py-10")
             .children(LoadingIndicator(h, { size: 18, label: "Loading conversation" }))
         : isEmptyChat
-          ? renderEmptyHero(h)
+          ? renderEmptyHero(h, { projectName: headerProject?.name ?? effectiveProject?.name })
           : renderTranscript(h, displayMessages, {
               sessionId: model.sessionId,
               projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
