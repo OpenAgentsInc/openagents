@@ -1532,7 +1532,10 @@ export const App = AppSpec.make({
       workspaceProjectId !== null
         ? (projects.find((p) => p.id === workspaceProjectId) ?? null)
         : null
-    const isLoadingConversation = AsyncResult.isInitial(queryResult) && !showOptimistic
+    const isUnsavedDraft =
+      model.unsavedDraftSessionId !== null && model.unsavedDraftSessionId === model.sessionId
+    const isLoadingConversation =
+      AsyncResult.isInitial(queryResult) && !showOptimistic && !isUnsavedDraft
     const isEmptyChat = !isLoadingConversation && displayMessages.length === 0
     const headerProject =
       !isEmptyChat && sessionProject !== null ? sessionProject : (activeProject ?? sessionProject)
