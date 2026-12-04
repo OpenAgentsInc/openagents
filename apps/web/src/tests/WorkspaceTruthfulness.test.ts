@@ -167,7 +167,8 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("workspace-service-rail")).toExist()
+        yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+        yield* play.expect(Locator.testId("workspace-service-rail")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-sessions-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-theme-toggle")).toExist()
         yield* play.expect(Locator.testId("rail-ui-sidebar-link")).toBeAbsent()

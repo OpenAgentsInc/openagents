@@ -15,6 +15,7 @@ import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, EmptyMessage, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
 import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
+import { formatSidebarRelativeAge } from "@openagentsinc/ui/workbench"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { Composer } from "../components/Composer.ts"
@@ -24,6 +25,13 @@ import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
 import { AttachTerminalDrawerResize } from "./SessionViewSlice.ts"
 
 type TurnStats = NonNullable<SessionSnapshot["stats"]>
+
+export interface EmptyChatRecentThread {
+  readonly id: string
+  readonly title: string
+  readonly updatedAtMs: number
+  readonly running: boolean
+}
 
 export interface SessionChatViewContext {
   readonly snapshot: SessionSnapshot | null
@@ -44,6 +52,7 @@ export interface SessionChatViewContext {
   readonly missingPreferredEnvWarning: boolean
   readonly effectiveProject: ProjectRecord | null
   readonly headerProject: ProjectRecord | null
+  readonly recentThreads: ReadonlyArray<EmptyChatRecentThread>
   readonly effectiveTeamId: string | null
   readonly isDesktop: boolean
   readonly desktopHost: DesktopHostState | null
@@ -86,6 +95,7 @@ export const renderActiveSessionChatMain = (
     missingPreferredEnvWarning,
     effectiveProject,
     headerProject,
+    recentThreads,
     effectiveTeamId,
     isDesktop,
     desktopHost,
@@ -640,7 +650,54 @@ export const renderActiveSessionChatMain = (
               })
             ),
 
-      isEmptyChat ? h.div.attrs({ "aria-hidden": "true" }).class("flex-1") : null,
+      isEmptyChat
+        ? h.div
+            .class("flex flex-1 flex-col items-center px-3 pt-3 sm:px-6")
+            .children(
+              recentThreads.length > 0
+                ? h.div
+                    .attrs({ "data-testid": "empty-chat-recent-threads" })
+                    .class(
+                      "flex w-full max-w-[var(--oa-chat-content-max-width,44rem)] flex-col gap-0.5"
+                    )
+                    .children(
+                      ...recentThreads.map((thread) =>
+                        h.button
+                          .key(`empty-recent-${thread.id}`)
+                          .attrs({
+                            type: "button",
+                            "data-testid": `empty-recent-thread-${thread.id}`
+                          })
+                          .class(
+                            "group flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.045] focus-visible:outline-1 focus-visible:outline-[var(--color-ring)]"
+                          )
+                          .on("click", AppMessage.SelectedConversation({ id: thread.id }))
+                          .children(
+                            h.span.class("flex min-w-0 items-center gap-2").children(
+                              h.span
+                                .attrs({ "aria-hidden": "true" })
+                                .class(
+                                  thread.running
+                                    ? "h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                                    : "h-1.5 w-1.5 shrink-0 rounded-full bg-white/25 group-hover:bg-white/45"
+                                ),
+                              h.span
+                                .class(
+                                  "oa-text-13 truncate text-secondary transition-colors duration-150 group-hover:text-primary"
+                                )
+                                .children(thread.title)
+                            ),
+                            thread.updatedAtMs > 0
+                              ? h.span
+                                  .class("oa-text-12 shrink-0 tabular-nums text-tertiary")
+                                  .children(formatSidebarRelativeAge(thread.updatedAtMs))
+                              : null
+                          )
+                      )
+                    )
+                : null
+            )
+        : null,
 
       showThreadDetailsCard
         ? ThreadDetailsCard(h, {

@@ -549,6 +549,20 @@ export const renderWorkspaceHeader = (
         Button(h, {
           color: "secondary",
           variant: "ghost",
+          size: "xs",
+          uniform: true,
+          className: "hidden md:inline-flex shrink-0",
+          attrs: {
+            "aria-label": "Toggle sidebar",
+            title: "Toggle sidebar (⌘B)",
+            "data-testid": "toggle-sidebar-btn"
+          },
+          onClick: AppMessage.ToggledSidebar(),
+          children: Icon(h, { name: "panel-left", size: 15 })
+        }),
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
           size: model.isMobile ? "sm" : "xs",
           uniform: true,
           className: "md:hidden shrink-0",

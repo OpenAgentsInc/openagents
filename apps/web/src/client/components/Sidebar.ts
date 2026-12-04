@@ -138,6 +138,8 @@ export const SidebarProps = Schema.Struct({
   isDesktop: Schema.optional(Schema.Boolean),
   canPickLocalFolder: Schema.optional(Schema.Boolean),
   showProjects: Schema.optional(Schema.Boolean),
+  showTeams: Schema.optional(Schema.Boolean),
+  showEnvironments: Schema.optional(Schema.Boolean),
   extendedWorkspaceUi: Schema.optional(Schema.Boolean),
   localFolderLabel: Schema.optional(Schema.String),
   localBranch: Schema.optional(Schema.String),
@@ -238,7 +240,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   SettledMeta: { result: CommandAck },
   ClickedOpenPalette: {},
   ClickedOpenTeams: {},
+  ClickedOpenEnvironments: {},
   ClickedOpenProjects: {},
+  ClickedToggleTheme: {},
   ClickedPickFolder: {},
   ClickedDesktopSignIn: {},
   ClickedClose: {},
@@ -668,7 +672,9 @@ export const Sidebar = Html.component({
         : $.evolve({ error: result.message }),
     ClickedOpenPalette: ($) => $.emit(SidebarEmit.RequestedOpenPalette()),
     ClickedOpenTeams: ($) => $.emit(SidebarEmit.RequestedOpenTeams()),
+    ClickedOpenEnvironments: ($) => $.emit(SidebarEmit.RequestedOpenEnvironments()),
     ClickedOpenProjects: ($) => $.emit(SidebarEmit.RequestedOpenProjects()),
+    ClickedToggleTheme: ($) => $.emit(SidebarEmit.RequestedToggleTheme()),
     ClickedPickFolder: ($) => $.emit(SidebarEmit.RequestedPickFolder()),
     ClickedDesktopSignIn: ($) => $.emit(SidebarEmit.RequestedDesktopSignIn()),
     ClickedClose: ($) => $.emit(SidebarEmit.RequestedClose()),
@@ -1075,15 +1081,18 @@ export const Sidebar = Html.component({
             ? { pendingInviteCount }
             : {}),
           trailingActions: [
-            teamsProjectsUi
-              ? SidebarIconButton(h, {
-                  icon: "users",
-                  label: "Manage Teams & Invitations",
-                  title: "Teams & Members",
-                  testId: "sidebar-teams-btn",
-                  onClick: SidebarMessage.ClickedOpenTeams()
-                })
-              : null,
+            h.a
+              .attrs({
+                "data-slot": "sidebar-icon-btn",
+                "data-size": "sm",
+                "aria-label": "Home",
+                title: "Home",
+                "data-testid": "rail-home-btn",
+                href: "/",
+                target: "_top",
+                "data-native-nav": "true"
+              })
+              .children(Icon(h, { name: "home", size: 15 })),
             extendedUi
               ? SidebarIconButton(h, {
                   icon: "search",
@@ -1093,6 +1102,23 @@ export const Sidebar = Html.component({
                   onClick: SidebarMessage.ClickedOpenPalette()
                 })
               : null,
+            SidebarIconButton(h, {
+              icon: "square-pen",
+              label: "New Session",
+              title: "New Session (⌃N)",
+              testId: "rail-new-chat-btn",
+              onClick: SidebarMessage.ClickedNew()
+            }),
+            SidebarIconButton(h, {
+              icon: (h.props.theme ?? "dark") === "dark" ? "sun" : "moon",
+              label:
+                (h.props.theme ?? "dark") === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode",
+              title: (h.props.theme ?? "dark") === "dark" ? "Light mode" : "Dark mode",
+              testId: "rail-theme-toggle",
+              onClick: SidebarMessage.ClickedToggleTheme()
+            }),
             SidebarIconButton(h, {
               icon: "x",
               label: "Close sidebar",
@@ -1147,19 +1173,43 @@ export const Sidebar = Html.component({
                   onClick: SidebarMessage.ClickedPickFolder()
                 })
               : null,
-            teamsProjectsUi && h.props.showProjects !== false
+            teamsProjectsUi && h.props.showTeams !== false
+              ? SidebarPrimaryAction(h, {
+                  icon: "users",
+                  label: "Teams",
+                  active: h.props.activeRouteTag === "Teams",
+                  trailing:
+                    pendingInviteCount > 0
+                      ? h.span
+                          .class("oa-text-12 font-mono text-tertiary")
+                          .children(String(pendingInviteCount))
+                      : undefined,
+                  testId: "rail-teams-btn",
+                  onClick: SidebarMessage.ClickedOpenTeams()
+                })
+              : null,
+            h.props.showEnvironments !== false
+              ? SidebarPrimaryAction(h, {
+                  icon: "git-branch",
+                  label: "Environments",
+                  active: h.props.activeRouteTag === "Environments",
+                  trailing:
+                    (h.props.envCount ?? 0) > 0
+                      ? h.span
+                          .class("oa-text-12 font-mono text-tertiary")
+                          .children(String(h.props.envCount))
+                      : undefined,
+                  testId: "header-environments-btn",
+                  onClick: SidebarMessage.ClickedOpenEnvironments()
+                })
+              : null,
+            teamsProjectsUi && h.props.showProjects !== false && projects.length === 0
               ? SidebarPrimaryAction(h, {
                   icon: "briefcase",
                   label: "Projects",
                   active:
                     h.props.activeRouteTag === "Projects" ||
                     h.props.activeRouteTag === "ProjectWorkspace",
-                  trailing:
-                    projects.length > 0
-                      ? h.span
-                          .class("oa-text-12 font-mono text-tertiary")
-                          .children(String(projects.length))
-                      : undefined,
                   testId: "sidebar-projects-btn",
                   onClick: SidebarMessage.ClickedOpenProjects()
                 })
@@ -1267,7 +1317,7 @@ export const Sidebar = Html.component({
                           size: "xs",
                           label: "Manage Projects",
                           title: "Create or manage projects",
-                          testId: "sidebar-add-project-btn",
+                          testId: "sidebar-projects-btn",
                           onClick: SidebarMessage.ClickedOpenProjects()
                         })
                       ],

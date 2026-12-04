@@ -49,11 +49,7 @@ import {
   resolveTheme,
   ThemeProvider
 } from "@openagentsinc/ui/tokens"
-import {
-  ServiceRail,
-  ServiceRailButton,
-  SidebarBackdrop
-} from "@openagentsinc/ui/workbench"
+import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   CreateConversationCommand,
   FocusComposerCommand,
@@ -1554,6 +1550,32 @@ export const App = AppSpec.make({
             .join("\n\n")
         : ""
 
+    const recentEmptyChatThreads = (() => {
+      if (
+        !AsyncResult.isSuccess(mentionConvsRes) ||
+        !Array.isArray(mentionConvsRes.value?.conversations)
+      ) {
+        return []
+      }
+      const targetProjectId = headerProject?.id ?? null
+      const filtered = mentionConvsRes.value.conversations.filter((conv) => {
+        if (conv.id === model.sessionId) return false
+        if (conv.archived === true || conv.isSideChat === true) return false
+        if (targetProjectId !== null && conv.projectId !== targetProjectId) return false
+        const title = (conv.title ?? "").trim()
+        return title.length > 0 && title.toLowerCase() !== "new chat"
+      })
+      return [...filtered]
+        .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0))
+        .slice(0, 5)
+        .map((conv) => ({
+          id: conv.id,
+          title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
+          updatedAtMs: conv.updatedAtMs ?? 0,
+          running: conv.status === "running"
+        }))
+    })()
+
     const chatCtx = {
       snapshot,
       streamError,
@@ -1573,6 +1595,7 @@ export const App = AppSpec.make({
       missingPreferredEnvWarning,
       effectiveProject,
       headerProject,
+      recentThreads: recentEmptyChatThreads,
       effectiveTeamId,
       isDesktop,
       desktopHost,
@@ -1631,212 +1654,133 @@ export const App = AppSpec.make({
       h.div
         .attrs({
           "data-slot": "workspace-shell",
+          "data-sidebar-open": model.sidebarOpen ? "true" : "false",
           "data-hydrated": isBrowserHydrated(model.invalidations) ? "true" : undefined
         })
         .children(
-          ServiceRail(h, {
-            testId: "workspace-service-rail",
-            top: [
-              ServiceRailButton(h, {
-                icon: "panel-left",
-                label: "Toggle sidebar",
-                title: "Toggle sidebar (⌘B)",
-                testId: "toggle-sidebar-btn",
-                onClick: AppMessage.ToggledSidebar()
-              }),
-              h.div.attrs({ "data-slot": "rail-sep" }),
-              ServiceRailButton(h, {
-                icon: "home",
-                label: "Home",
-                title: "Home",
-                active:
-                  onChatScreen && model.activeExternalSession === null && !model.paletteOpen,
-                testId: "rail-home-btn",
-                ...(isDesktop || isMobileNative
-                  ? { onClick: AppMessage.OpenedChat() }
-                  : { href: "/", native: true })
-              }),
-              ServiceRailButton(h, {
-                icon: "square-pen",
-                label: "New Session",
-                title: "New Session (⌃N)",
-                testId: "rail-new-chat-btn",
-                onClick: AppMessage.ExecutedPaletteAction({ action: "new-chat" })
-              }),
-              ...(teamsProjectsUi && platform.cloud.teams
-                ? [
-                    ServiceRailButton(h, {
-                      icon: "users",
-                      label: "Teams & Collaboration",
-                      title: "Teams, Members & Invitations",
-                      active: onTeamsScreen && !model.paletteOpen,
-                      testId: "rail-teams-btn",
-                      onClick: AppMessage.OpenedTeams()
+          model.sidebarOpen ? SidebarBackdrop(h, { onClose: AppMessage.ClosedSidebar() }) : null,
+          model.sidebarOpen
+            ? Sidebar(h, {
+                key: "workspace-sidebar",
+                props: {
+                  activeSessionId: model.sessionId,
+                  activeSessionRunning,
+                  activeRouteTag: model.route._tag,
+                  refreshNonce: invalidationToken(model.invalidations, "sidebar"),
+                  activeTeamId: effectiveTeamId,
+                  activeProjectId: model.activeProjectId,
+                  teams: [...teams],
+                  projects: [...projects],
+                  pendingInvitationCount: pendingInvitations.length,
+                  envCount: scopedEnvironments.length,
+                  workosEnabled: authStatus?.workosEnabled ?? false,
+                  authChecked: authStatus?.checked ?? false,
+                  userLabel: authStatus?.label ?? "",
+                  userEmail: authStatus?.email ?? null,
+                  signedIn: authStatus?.signedIn ?? false,
+                  theme: resolveTheme(model.theme),
+                  creditsBadge,
+                  appVersion:
+                    formatAppVersionLabel({ version: platform.appVersion }) ??
+                    (model.webUpdate !== null
+                      ? formatAppVersionLabel({
+                          version: model.webUpdate.currentVersion,
+                          channel: model.webUpdate.channel,
+                          commit: model.webUpdate.currentCommit
+                        })
+                      : null) ??
+                    resolveWebFallbackAppVersion(),
+                  usageSummary,
+                  sessionContextPct,
+                  creditsMicros: effectiveCreditsMicros,
+                  creditsExpiresAtMs,
+                  starterClaimed,
+                  starterCapReached,
+                  introspect: introspectData,
+                  activeExternalSessionId: model.activeExternalSession?.id ?? null,
+                  isDesktop,
+                  canPickLocalFolder: platform.local.localFilesystem,
+                  showProjects: teamsProjectsUi && platform.cloud.projectsV2,
+                  showTeams: teamsProjectsUi && platform.cloud.teams,
+                  showEnvironments: platform.cloud.environments,
+                  extendedWorkspaceUi: extendedUi,
+                  ...(desktopHost
+                    ? {
+                        localFolderLabel: desktopHost.folderLabel,
+                        localBranch: desktopHost.gitBranch
+                      }
+                    : {})
+                },
+                onEmit: {
+                  SelectedConversation: ({ id, archived }) =>
+                    AppMessage.SelectedConversation({
+                      id,
+                      ...(archived !== undefined ? { archived } : {})
+                    }),
+                  PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
+                  RequestedNewConversation: () =>
+                    AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
+                  RequestedImportConversation: () =>
+                    AppMessage.OpenedImportModal(),
+                  SelectedExternalSession: ({ session }) =>
+                    AppMessage.OpenedExternalSession({ session }),
+                  SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+                  SelectedProject: ({ projectId }) => {
+                    const picked = projectId
+                      ? projects.find((p) => p.id === projectId)
+                      : undefined
+                    return AppMessage.SelectedProject({
+                      projectId,
+                      defaultEnvironmentId: picked?.defaultEnvironmentId ?? null,
+                      defaultModel: picked?.defaultModel ?? null
                     })
-                  ]
-                : []),
-              ...(platform.cloud.environments
-                ? [
-                    ServiceRailButton(h, {
-                      icon: "git-branch",
-                      label: "Sandbox environments",
-                      title: "Sandbox Environments & Pre-cloned Repos",
-                      active: onEnvironmentsScreen && !model.paletteOpen,
-                      testId: "header-environments-btn",
-                      onClick: AppMessage.OpenedEnvironments()
-                    })
-                  ]
-                : []),
-              ...(extendedUi
-                ? [
-                    ServiceRailButton(h, {
-                      icon: "search",
-                      label: "Open command palette",
-                      title: "Command Palette (⌘K)",
-                      active: model.paletteOpen,
-                      testId: "header-palette-btn",
-                      onClick: AppMessage.OpenedPalette()
-                    })
-                  ]
-                : [])
-            ],
-            bottom: [
-              ServiceRailButton(h, {
-                icon: resolveTheme(model.theme) === "dark" ? "sun" : "moon",
-                label:
-                  resolveTheme(model.theme) === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode",
-                title: resolveTheme(model.theme) === "dark" ? "Light mode" : "Dark mode",
-                testId: "rail-theme-toggle",
-                onClick: AppMessage.ToggledTheme()
+                  },
+                  RequestedOpenPalette: () => AppMessage.OpenedPalette(),
+                  RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
+                  RequestedOpenTeams: () => AppMessage.OpenedTeams(),
+                  RequestedOpenProjects: () => AppMessage.OpenedProjects(),
+                  RequestedPickFolder: () => AppMessage.RequestedPickFolder(),
+                  RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
+                  RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+                  RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
+                  RequestedOpenClaimCredits: () => AppMessage.OpenedClaimCredits(),
+                  RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
+                  RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
+                  RequestedToggleTheme: () => AppMessage.ToggledTheme(),
+                  RequestedSignOut: () => AppMessage.RequestedSignOut(),
+                  RequestedTalkToBriefing: ({ prompt }) =>
+                    AppMessage.OpenedChatWithPrompt({ prompt }),
+                  RequestedFiveVersionsBriefing: ({ prompt }) =>
+                    AppMessage.OpenedChatWithPrompt({ prompt }),
+                  RequestedClose: () => AppMessage.ClosedSidebar()
+                }
               })
-            ]
-          }),
+            : null,
 
           h.div.attrs({ "data-slot": "workspace-frame" }).children(
-            model.sidebarOpen ? SidebarBackdrop(h, { onClose: AppMessage.ClosedSidebar() }) : null,
-            model.sidebarOpen
-              ? Sidebar(h, {
-                  key: "workspace-sidebar",
-                  props: {
-                    activeSessionId: model.sessionId,
-                    activeSessionRunning,
-                    activeRouteTag: model.route._tag,
-                    refreshNonce: invalidationToken(model.invalidations, "sidebar"),
-                    activeTeamId: effectiveTeamId,
-                    activeProjectId: model.activeProjectId,
-                    teams: [...teams],
-                    projects: [...projects],
-                    pendingInvitationCount: pendingInvitations.length,
-                    envCount: scopedEnvironments.length,
-                    workosEnabled: authStatus?.workosEnabled ?? false,
-                    authChecked: authStatus?.checked ?? false,
-                    userLabel: authStatus?.label ?? "",
-                    userEmail: authStatus?.email ?? null,
-                    signedIn: authStatus?.signedIn ?? false,
-                    theme: resolveTheme(model.theme),
-                    creditsBadge,
-                    appVersion:
-                      formatAppVersionLabel({ version: platform.appVersion }) ??
-                      (model.webUpdate !== null
-                        ? formatAppVersionLabel({
-                            version: model.webUpdate.currentVersion,
-                            channel: model.webUpdate.channel,
-                            commit: model.webUpdate.currentCommit
-                          })
-                        : null) ??
-                      resolveWebFallbackAppVersion(),
-                    usageSummary,
-                    sessionContextPct,
-                    creditsMicros: effectiveCreditsMicros,
-                    creditsExpiresAtMs,
-                    starterClaimed,
-                    starterCapReached,
-                    introspect: introspectData,
-                    activeExternalSessionId: model.activeExternalSession?.id ?? null,
-                    isDesktop,
-                    canPickLocalFolder: platform.local.localFilesystem,
-                    showProjects: teamsProjectsUi && platform.cloud.projectsV2,
-                    extendedWorkspaceUi: extendedUi,
-                    ...(desktopHost
-                      ? {
-                          localFolderLabel: desktopHost.folderLabel,
-                          localBranch: desktopHost.gitBranch
-                        }
-                      : {})
-                  },
-                  onEmit: {
-                    SelectedConversation: ({ id, archived }) =>
-                      AppMessage.SelectedConversation({
-                        id,
-                        ...(archived !== undefined ? { archived } : {})
-                      }),
-                    PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
-                    RequestedNewConversation: () =>
-                      AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-                    RequestedImportConversation: () =>
-                      AppMessage.OpenedImportModal(),
-                    SelectedExternalSession: ({ session }) =>
-                      AppMessage.OpenedExternalSession({ session }),
-                    SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-                    SelectedProject: ({ projectId }) => {
-                      const picked = projectId
-                        ? projects.find((p) => p.id === projectId)
-                        : undefined
-                      return AppMessage.SelectedProject({
-                        projectId,
-                        defaultEnvironmentId: picked?.defaultEnvironmentId ?? null,
-                        defaultModel: picked?.defaultModel ?? null
-                      })
-                    },
-                    RequestedOpenPalette: () => AppMessage.OpenedPalette(),
-                    RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
-                    RequestedOpenTeams: () => AppMessage.OpenedTeams(),
-                    RequestedOpenProjects: () => AppMessage.OpenedProjects(),
-                    RequestedPickFolder: () => AppMessage.RequestedPickFolder(),
-                    RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
-                    RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-                    RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
-                    RequestedOpenClaimCredits: () => AppMessage.OpenedClaimCredits(),
-                    RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
-                    RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
-                    RequestedToggleTheme: () => AppMessage.ToggledTheme(),
-                    RequestedSignOut: () => AppMessage.RequestedSignOut(),
-                    RequestedTalkToBriefing: ({ prompt }) =>
-                      AppMessage.OpenedChatWithPrompt({ prompt }),
-                    RequestedFiveVersionsBriefing: ({ prompt }) =>
-                      AppMessage.OpenedChatWithPrompt({ prompt }),
-                    RequestedClose: () => AppMessage.ClosedSidebar()
-                  }
-                })
-              : null,
-
-            h.div.class("flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden").children(
-              renderWorkspaceHeader(h, model, {
-                extendedUi,
-                onChatScreen,
-                onProjectsScreen,
-                onProjectWorkspaceScreen,
-                onTeamsScreen,
-                onEnvironmentsScreen,
-                onSettingsScreen,
-                settingsSection,
-                workspaceProject,
-                headerProject,
-                sessionTitle,
-                status,
-                isEmptyChat,
-                isLoadingConversation,
-                isDesktop,
-                authStatus,
-                fullChatCopyText,
-                effectiveCreditsMicros,
-                usageSummary,
-                sessionContextPct
-              }),
-              domainScreenView ?? renderActiveSessionChatMain(h, model, chatCtx)
-            )
+            renderWorkspaceHeader(h, model, {
+              extendedUi,
+              onChatScreen,
+              onProjectsScreen,
+              onProjectWorkspaceScreen,
+              onTeamsScreen,
+              onEnvironmentsScreen,
+              onSettingsScreen,
+              settingsSection,
+              workspaceProject,
+              headerProject,
+              sessionTitle,
+              status,
+              isEmptyChat,
+              isLoadingConversation,
+              isDesktop,
+              authStatus,
+              fullChatCopyText,
+              effectiveCreditsMicros,
+              usageSummary,
+              sessionContextPct
+            }),
+            domainScreenView ?? renderActiveSessionChatMain(h, model, chatCtx)
           )
         ),
 
