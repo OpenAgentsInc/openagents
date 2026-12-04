@@ -1,4 +1,4 @@
-import { Command, Component, Router, Subscription } from "effect/ui"
+import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
 import { Effect, Queue, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -112,6 +112,7 @@ import {
 } from "./slices/KeybindingAndMruSlice.ts"
 import { renderActiveSessionChatMain } from "./slices/SessionChatViewSlice.ts"
 import {
+  AttachSidebarResize,
   offlineOutboxSubscription,
   renderWorkspaceHeader,
   sessionViewUpdateHandlers
@@ -1755,6 +1756,21 @@ export const App = AppSpec.make({
                   RequestedClose: () => AppMessage.ClosedSidebar()
                 }
               })
+            : null,
+
+          model.sidebarOpen
+            ? h.div
+                .attrs({
+                  "data-slot": "sidebar-resize-handle",
+                  "data-testid": "sidebar-resize-handle",
+                  role: "separator",
+                  "aria-orientation": "vertical",
+                  "aria-label": "Resize sidebar or drag left to collapse",
+                  title: "Drag to resize · Drag left to collapse · Double-click to reset"
+                })
+                .onMount(
+                  AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))
+                )
             : null,
 
           h.div.attrs({ "data-slot": "workspace-frame" }).children(

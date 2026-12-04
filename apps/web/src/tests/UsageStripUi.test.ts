@@ -189,8 +189,8 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           yield* play.expect(Locator.testId("usage-strip")).toBeAbsent()
           yield* play.expect(Locator.testId("usage-strip-ctx")).toBeAbsent()
 
-          // 2. Collapsing sidebar does NOT show header-usage-pill clutter
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
+          // 2. Collapsing sidebar via ⌘B does NOT show header-usage-pill clutter
+          yield* play.press("b", { meta: true })
           yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
         }).pipe(Effect.provide(layer))
@@ -281,7 +281,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           yield* TestClock.adjust("100 millis")
           yield* play.expect(Locator.testId("zero-credits-banner")).toExist()
           yield* play.expect(Locator.testId("usage-strip")).toBeAbsent()
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
+          yield* play.press("b", { meta: true })
           yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
         }).pipe(Effect.provide(signedInZeroCreditsLayer))

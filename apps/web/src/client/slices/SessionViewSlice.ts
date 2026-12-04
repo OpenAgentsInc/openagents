@@ -109,6 +109,117 @@ export const SendDrawerSelectionCommand = Command.make(
     })
 )
 
+export const AttachSidebarResize = Mount.makeStream(
+  "AttachSidebarResize",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<"collapse">((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const STORAGE_KEY = "oa.sidebar.width.v1"
+          const DEFAULT_WIDTH = 244
+          const MIN_WIDTH = 196
+          const MAX_WIDTH = 340
+          const COLLAPSE_THRESHOLD = 132
+
+          const shell = node.closest('[data-slot="workspace-shell"]') as HTMLElement | null
+          const applyWidth = (px: number) => {
+            if (shell) shell.style.setProperty("--oa-sidebar-width", `${px}px`)
+          }
+          try {
+            const saved = Number(window.localStorage.getItem(STORAGE_KEY))
+            if (Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH) {
+              applyWidth(Math.round(saved))
+            }
+          } catch {
+            // ignore storage errors
+          }
+
+          let activePointer: number | null = null
+          let lastValidWidth = DEFAULT_WIDTH
+
+          const endDrag = () => {
+            activePointer = null
+            node.removeAttribute("data-dragging")
+            document.body.style.cursor = ""
+            document.body.style.userSelect = ""
+          }
+
+          const onPointerDown = (ev: PointerEvent) => {
+            if (ev.button !== 0) return
+            ev.preventDefault()
+            activePointer = ev.pointerId
+            const sidebar = shell?.querySelector('[data-slot="sidebar"]') as HTMLElement | null
+            if (sidebar) {
+              const rect = sidebar.getBoundingClientRect()
+              if (rect.width >= MIN_WIDTH) lastValidWidth = Math.round(rect.width)
+            }
+            node.setAttribute("data-dragging", "true")
+            document.body.style.cursor = "col-resize"
+            document.body.style.userSelect = "none"
+            node.setPointerCapture(ev.pointerId)
+          }
+
+          const onPointerMove = (ev: PointerEvent) => {
+            if (activePointer !== ev.pointerId) return
+            const shellLeft = shell ? shell.getBoundingClientRect().left : 0
+            const rawWidth = ev.clientX - shellLeft
+            if (rawWidth < COLLAPSE_THRESHOLD) {
+              applyWidth(lastValidWidth)
+              if (node.hasPointerCapture(ev.pointerId)) {
+                node.releasePointerCapture(ev.pointerId)
+              }
+              endDrag()
+              Queue.offerUnsafe(queue, "collapse")
+              return
+            }
+            const clamped = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(rawWidth)))
+            lastValidWidth = clamped
+            applyWidth(clamped)
+          }
+
+          const onPointerUp = (ev: PointerEvent) => {
+            if (activePointer !== ev.pointerId) return
+            if (node.hasPointerCapture(ev.pointerId)) {
+              node.releasePointerCapture(ev.pointerId)
+            }
+            endDrag()
+            try {
+              window.localStorage.setItem(STORAGE_KEY, String(lastValidWidth))
+            } catch {
+              // ignore storage errors
+            }
+          }
+
+          const onDoubleClick = () => {
+            lastValidWidth = DEFAULT_WIDTH
+            applyWidth(DEFAULT_WIDTH)
+            try {
+              window.localStorage.removeItem(STORAGE_KEY)
+            } catch {
+              // ignore storage errors
+            }
+          }
+
+          node.addEventListener("pointerdown", onPointerDown)
+          node.addEventListener("pointermove", onPointerMove)
+          node.addEventListener("pointerup", onPointerUp)
+          node.addEventListener("pointercancel", onPointerUp)
+          node.addEventListener("dblclick", onDoubleClick)
+          return () => {
+            endDrag()
+            node.removeEventListener("pointerdown", onPointerDown)
+            node.removeEventListener("pointermove", onPointerMove)
+            node.removeEventListener("pointerup", onPointerUp)
+            node.removeEventListener("pointercancel", onPointerUp)
+            node.removeEventListener("dblclick", onDoubleClick)
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+)
+
 export const AttachTerminalDrawerResize = Mount.makeStream(
   "AttachTerminalDrawerResize",
   { args: { currentHeight: Schema.Number } },
@@ -545,20 +656,22 @@ export const renderWorkspaceHeader = (
     })
     .children(
       h.div.class("flex items-center gap-2 min-w-0 flex-1").children(
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "xs",
-          uniform: true,
-          className: "hidden md:inline-flex shrink-0",
-          attrs: {
-            "aria-label": "Toggle sidebar",
-            title: "Toggle sidebar (⌘B)",
-            "data-testid": "toggle-sidebar-btn"
-          },
-          onClick: AppMessage.ToggledSidebar(),
-          children: Icon(h, { name: "panel-left", size: 15 })
-        }),
+        !model.sidebarOpen
+          ? Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              uniform: true,
+              className: "hidden md:inline-flex shrink-0",
+              attrs: {
+                "aria-label": "Show sidebar",
+                title: "Show sidebar (⌘B)",
+                "data-testid": "toggle-sidebar-btn"
+              },
+              onClick: AppMessage.ToggledSidebar(),
+              children: Icon(h, { name: "panel-left", size: 15 })
+            })
+          : null,
         Button(h, {
           color: "secondary",
           variant: "ghost",

@@ -166,6 +166,40 @@
   box-shadow: none;
 }
 
+/* ---- Draggable vertical sidebar resize / drag-to-collapse handle (Linear-style) ---- */
+[data-slot="sidebar-resize-handle"] {
+  position: relative;
+  width: 7px;
+  margin-left: -3px;
+  margin-right: -4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  z-index: 20;
+  touch-action: none;
+  user-select: none;
+}
+
+[data-slot="sidebar-resize-handle"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background-color: transparent;
+  transition: background-color 120ms ease;
+}
+
+[data-slot="sidebar-resize-handle"]:hover::after,
+[data-slot="sidebar-resize-handle"][data-dragging="true"]::after {
+  background-color: rgb(255 255 255 / 18%);
+}
+
+[data-theme="light"] [data-slot="sidebar-resize-handle"]:hover::after,
+[data-theme="light"] [data-slot="sidebar-resize-handle"][data-dragging="true"]::after {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
 /* ---- Sidebar pane (<aside data-slot="sidebar">) ---- */
 [data-slot="sidebar"] {
   display: flex;
@@ -823,7 +857,8 @@
     padding: 0;
   }
 
-  [data-slot="service-rail"] {
+  [data-slot="service-rail"],
+  [data-slot="sidebar-resize-handle"] {
     display: none;
   }
 
