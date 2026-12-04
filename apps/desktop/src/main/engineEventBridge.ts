@@ -96,6 +96,16 @@ export function createDesktopEngineEventHandler(
       )
       return
     }
+    if (event.kind === "question_resolved") {
+      curRt.pendingApprovalIds.delete(event.id)
+      setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      windowBus.pushIdeEventToWeb({
+        kind: "question_resolved",
+        id: event.id,
+        status: event.status
+      })
+      return
+    }
     if (event.kind === "usage") {
       windowBus.pushIdeEventToWeb({ kind: "usage", usage: event })
       return

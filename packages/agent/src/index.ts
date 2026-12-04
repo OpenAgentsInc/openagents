@@ -908,3 +908,19 @@ export {
   verifyMcpOAuthCallbackBinding,
   type SessionMcpHostOptions
 } from "./mcp/sessionMcpHost.ts"
+export {
+  classifyWebSearchFailure,
+  createWebSearchPlugin,
+  DEFAULT_WEBSEARCH_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_WEBSEARCH_MAX_ATTEMPTS,
+  DEFAULT_WEBSEARCH_PREFERRED_ORDER,
+  DEFAULT_WEBSEARCH_QUOTA_COOLDOWN_MS,
+  DEFAULT_WEBSEARCH_TOTAL_BUDGET_MS,
+  DEFAULT_WEBSEARCH_TRANSIENT_COOLDOWN_MS,
+  OPENAGENTS_WEBSEARCH_PLUGIN_ID,
+  OPENAGENTS_WEBSEARCH_PROVIDER_ID,
+  orderWebSearchCandidates,
+  WEBSEARCH_PROVIDER_ENV_KEYS,
+  type WebSearchFailureClassification,
+  type WebSearchPluginOptions
+} from "./webSearchPlugin.ts"

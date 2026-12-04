@@ -350,7 +350,11 @@ export class OpenAgentsEngine {
   private emit(event: OpenAgentsEngineEvent): void {
     if (event.kind === "permission_asked" || event.kind === "question_asked") {
       if (event.sessionId) this.ctx.pendingApprovalSessions.add(event.sessionId)
-    } else if (event.kind === "permission_replied" || event.kind === "ended") {
+    } else if (
+      event.kind === "permission_replied" ||
+      event.kind === "question_resolved" ||
+      event.kind === "ended"
+    ) {
       const sid =
         "sessionId" in event && typeof event.sessionId === "string"
           ? event.sessionId

@@ -184,6 +184,22 @@ export function handleOpenCodeEvent(
     return
   }
 
+  if (event.type === "form.replied" || event.type === "form.cancelled") {
+    const formId = typeof data["id"] === "string" ? data["id"].trim() : ""
+    const formSid = typeof data["sessionID"] === "string" ? data["sessionID"].trim() : ""
+    if (formId.length > 0 && (ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId)) {
+      const convIdForForm = ctx.resolveConversationForSession(formSid)
+      ctx.emit({
+        kind: "question_resolved",
+        id: formId,
+        sessionId: formSid,
+        status: event.type === "form.replied" ? "replied" : "cancelled",
+        ...(convIdForForm ? { conversationId: convIdForForm } : {})
+      })
+    }
+    return
+  }
+
   const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"] : ""
 
   // 2. Register child sessions as soon as OpenCode creates them.

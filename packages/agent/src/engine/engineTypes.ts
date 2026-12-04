@@ -311,6 +311,13 @@ export type OpenAgentsEngineEvent =
       readonly fields: ReadonlyArray<Record<string, unknown>>
       readonly conversationId?: string | undefined
     }
+  | {
+      readonly kind: "question_resolved"
+      readonly id: string
+      readonly sessionId: string
+      readonly status: "replied" | "cancelled"
+      readonly conversationId?: string | undefined
+    }
   | ({ readonly kind: "usage"; readonly conversationId?: string | undefined } & EngineUsageSnapshot)
   | {
       readonly kind: "fire_loop_halted"

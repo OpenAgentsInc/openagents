@@ -626,19 +626,34 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             let workingLabel: string
                             let workingDetail: string | undefined
                             if (runningTool) {
-                              workingLabel =
-                                runningTool.kind === "view"
-                                  ? "Reading file…"
-                                  : "Running command…"
                               const rawTarget =
                                 (runningTool.kind === "view"
                                   ? runningTool.path
                                   : runningTool.command) ?? ""
                               const trimmedTarget = rawTarget.replace(/\s+/g, " ").trim()
+                              const isWebSearchTool =
+                                runningTool.kind === "command" &&
+                                /^websearch(?:\s+|$)/i.test(trimmedTarget)
+                              const isWebFetchTool =
+                                runningTool.kind === "command" &&
+                                /^webfetch(?:\s+|$)/i.test(trimmedTarget)
+                              workingLabel =
+                                runningTool.kind === "view"
+                                  ? "Reading file…"
+                                  : isWebSearchTool
+                                    ? "Searching web…"
+                                    : isWebFetchTool
+                                      ? "Fetching web page…"
+                                      : "Running command…"
+                              const displayTarget = isWebSearchTool
+                                ? trimmedTarget.replace(/^websearch\s*/i, "").trim()
+                                : isWebFetchTool
+                                  ? trimmedTarget.replace(/^webfetch\s*/i, "").trim()
+                                  : trimmedTarget
                               workingDetail =
-                                trimmedTarget.length > 72
-                                  ? `${trimmedTarget.slice(0, 69)}…`
-                                  : trimmedTarget || msgModelLabel
+                                displayTarget.length > 72
+                                  ? `${displayTarget.slice(0, 69)}…`
+                                  : displayTarget || msgModelLabel
                             } else if (hasReply) {
                               workingLabel = "Responding…"
                               workingDetail = msgModelLabel

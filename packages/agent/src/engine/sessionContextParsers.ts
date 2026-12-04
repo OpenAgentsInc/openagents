@@ -570,6 +570,14 @@ export const formatToolCommandLabel = (name: string, input: Record<string, unkno
     const pat = str("pattern")
     return { command: pat ? `Grep ${pat}` : "Grep", filePath: fp }
   }
+  if (name === "websearch") {
+    const q = str("query")
+    return { command: q ? `WebSearch ${q}` : "WebSearch", filePath: "" }
+  }
+  if (name === "webfetch") {
+    const url = str("url")
+    return { command: url ? `WebFetch ${url}` : "WebFetch", filePath: "" }
+  }
   const summary = fp || str("query") || str("url") || str("description")
   return { command: summary ? `${name} ${summary}` : name, filePath: fp }
 }

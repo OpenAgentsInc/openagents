@@ -17,6 +17,9 @@ import {
   createConvexSyncPlugin
 } from "../convexSyncPlugin.ts"
 import {
+  createWebSearchPlugin
+} from "../webSearchPlugin.ts"
+import {
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
   OPENAGENTS_PROVIDER_ID
@@ -401,6 +404,8 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
   })
 
+  const webSearchPlugin = createWebSearchPlugin()
+
   const psionicPlugins = options.psionic
     ? [createPsionicProviderPlugin(options.psionic)]
     : []
@@ -444,6 +449,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       ...fireworksPlugins,
       harnessPlugin,
       convexPlugin,
+      webSearchPlugin,
       ...(options.extraPlugins ?? [])
     ]
   })
