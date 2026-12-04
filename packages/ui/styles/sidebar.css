@@ -150,24 +150,20 @@
   flex-shrink: 0;
 }
 
-/* ---- Inset elevated rounded main canvas card (Linear-style) ---- */
+/* ---- Full-bleed main workspace pane ---- */
 [data-slot="workspace-frame"] {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  height: calc(100% - 16px);
-  margin: 8px 8px 8px 0;
+  height: 100%;
+  margin: 0;
   overflow: hidden;
-  border-radius: 8px;
-  border: var(--oa-thin-pixel, 1px) solid var(--oa-border-frame);
+  border-radius: 0;
+  border: 0;
   background-color: var(--oa-frame-bg);
-  box-shadow: var(--oa-sb-shadow);
-}
-
-[data-slot="workspace-shell"][data-sidebar-open="false"] [data-slot="workspace-frame"] {
-  margin: 8px;
+  box-shadow: none;
 }
 
 /* ---- Sidebar pane (<aside data-slot="sidebar">) ---- */
@@ -182,7 +178,7 @@
   overflow: hidden;
   overflow-x: hidden;
   background-color: var(--oa-sidebar-bg);
-  border-right: 0;
+  border-right: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
   color: var(--oa-sb-text-primary);
   user-select: none;
 }
@@ -199,7 +195,7 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: hidden;
-  padding: calc(8px + var(--oa-thin-pixel, 1px)) var(--oa-sidebar-pad) 4px;
+  padding: 0 var(--oa-sidebar-pad) 4px;
 }
 
 [data-slot="sidebar-title-bar"] {
