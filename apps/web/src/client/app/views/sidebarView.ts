@@ -319,7 +319,8 @@ export const renderAppSidebar = (
           userLabel: accountLabel,
           userEmail: accountEmail,
           initials: accountInitials,
-          creditsBadge: sidebarCreditsBadge,
+          creditsBadge:
+            activeModelIsLocal || isLocalOnly || model.credits.loaded ? null : sidebarCreditsBadge,
           appVersion:
             model.appVersion ??
             (model.updateState !== null

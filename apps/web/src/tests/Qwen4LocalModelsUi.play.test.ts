@@ -555,6 +555,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play
               .expect(Locator.testId("app-sidebar-credits-amount"))
               .toHaveText("$0.00 (Qwen4)")
+            yield* play.expect(Locator.testId("sidebar-account-credits")).toBeAbsent()
             yield* play
               .expect(Locator.testId("app-attach-image-btn"))
               .toHaveAttribute("data-disabled", "true")
