@@ -355,9 +355,12 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("30 millis")
           expect(savedProjects.some((p) => p.name === "Mobile Sync")).toBe(true)
 
-          // 4. Navigate to /environments screen (no modal overlay, no noisy infra clutter) and verify full screen
+          // 4. Navigate to /environments screen via the bottom-left account flyout (no duplicate sidebar nav item)
           yield* play.expect(Locator.testId("sidebar-environments-btn")).toBeAbsent()
-          yield* play.click(Locator.testId("header-environments-btn"))
+          yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-environments"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("environments-page")).toExist()
           yield* play.expect(Locator.testId("environment-modal")).toBeAbsent()
@@ -595,16 +598,22 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           expect(personalEnvText).toContain("Empty Workspace")
           expect(personalEnvText).not.toContain("Graphene Grotto")
 
-          // 2. Open /environments in Personal: Graphene Grotto cards are NOT shown; OpenAgents Fullstack is Active
-          yield* play.click(Locator.testId("header-environments-btn"))
+          // 2. Open /environments in Personal via the bottom-left account flyout: Graphene Grotto cards are NOT shown
+          yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-environments"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId(`env-card-${DEFAULT_ENV_ID}`)).toExist()
           yield* play.expect(Locator.testId("env-card-env_personal_lab")).toExist()
           yield* play.expect(Locator.testId("env-card-env_graphene_grotto")).toBeAbsent()
           yield* play.expect(Locator.testId("env-card-env_graphene_api")).toBeAbsent()
 
-          // 3. Switch to Graphene Grotto team via /teams
-          yield* play.click(Locator.testId("rail-teams-btn"))
+          // 3. Switch to Graphene Grotto team via /teams from the bottom-left account flyout
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-teams"))
           yield* TestClock.adjust("40 millis")
           yield* play.click(Locator.testId("team-use-team_graphene"))
           yield* TestClock.adjust("50 millis")
@@ -621,7 +630,9 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
 
           // 4. Open /environments inside Graphene Grotto team: shows team envs, hides Personal Lab,
           //    and creating a new environment scopes it to team_graphene
-          yield* play.click(Locator.testId("header-environments-btn"))
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-environments"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("env-card-env_graphene_grotto")).toExist()
           yield* play.expect(Locator.testId("env-card-env_graphene_api")).toExist()
@@ -645,7 +656,9 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           expect(projBEnvText).toContain("Graphene API Only")
 
           // 6. Switch back to Personal -> clears project/team env and restores Empty Workspace
-          yield* play.click(Locator.testId("rail-teams-btn"))
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-teams"))
           yield* TestClock.adjust("40 millis")
           yield* play.click(Locator.testId("team-use-personal"))
           yield* TestClock.adjust("50 millis")

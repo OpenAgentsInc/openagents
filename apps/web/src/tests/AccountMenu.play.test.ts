@@ -111,9 +111,9 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
           yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc7")
 
-          // Teams & Projects are enabled cleanly in the Web workspace, while Pull Requests, Issues,
-          // lifecycle triage buckets, and noisy voice controls remain parked.
-          yield* play.expect(Locator.testId("rail-teams-btn")).toExist()
+          // Teams & Environments live in the bottom-left account flyout (not duplicated in the sidebar nav).
+          yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-team-switcher")).toExist()
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toExist()
           yield* play.expect(Locator.testId("rail-pull-requests-btn")).toBeAbsent()
@@ -159,8 +159,10 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("environments-page")).toExist()
 
-          // 3c. Teams & Projects navigation works cleanly from rail and sidebar
-          yield* play.click(Locator.testId("rail-teams-btn"))
+          // 3c. Teams navigation works cleanly from the bottom-left flyout and Projects from sidebar
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-teams"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("teams-page")).toExist()
           yield* play.click(Locator.testId("sidebar-projects-btn"))

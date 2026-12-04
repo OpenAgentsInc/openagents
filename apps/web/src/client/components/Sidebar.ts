@@ -1155,36 +1155,6 @@ export const Sidebar = Html.component({
                   onClick: SidebarMessage.ClickedPickFolder()
                 })
               : null,
-            teamsProjectsUi && h.props.showTeams !== false
-              ? SidebarPrimaryAction(h, {
-                  icon: "users",
-                  label: "Teams",
-                  active: h.props.activeRouteTag === "Teams",
-                  trailing:
-                    pendingInviteCount > 0
-                      ? h.span
-                          .class("oa-text-12 font-mono text-tertiary")
-                          .children(String(pendingInviteCount))
-                      : undefined,
-                  testId: "rail-teams-btn",
-                  onClick: SidebarMessage.ClickedOpenTeams()
-                })
-              : null,
-            h.props.showEnvironments !== false
-              ? SidebarPrimaryAction(h, {
-                  icon: "git-branch",
-                  label: "Environments",
-                  active: h.props.activeRouteTag === "Environments",
-                  trailing:
-                    (h.props.envCount ?? 0) > 0
-                      ? h.span
-                          .class("oa-text-12 font-mono text-tertiary")
-                          .children(String(h.props.envCount))
-                      : undefined,
-                  testId: "header-environments-btn",
-                  onClick: SidebarMessage.ClickedOpenEnvironments()
-                })
-              : null,
             teamsProjectsUi && h.props.showProjects !== false && projects.length === 0
               ? SidebarPrimaryAction(h, {
                   icon: "briefcase",
