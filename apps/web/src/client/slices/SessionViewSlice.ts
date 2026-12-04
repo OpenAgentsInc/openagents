@@ -7,7 +7,7 @@ import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button, ButtonLink, CopyButton, Select } from "@openagentsinc/ui/primitives"
+import { Badge, Button, ButtonLink, CopyButton } from "@openagentsinc/ui/primitives"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -626,7 +626,6 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
     $.run(OpenExternalLinkCommand.make({ url }))
 })
 
-const PERSONAL_TEAM_VALUE = "__personal__"
 
 export interface WorkspaceHeaderViewContext {
   readonly extendedUi: boolean
@@ -669,14 +668,10 @@ export const renderWorkspaceHeader = (
     ctx.headerProject !== null ||
     ctx.sessionTitle.length > 0
 
-  const teamSwitcherItems = ctx.teamsProjectsUi
-    ? [
-        { value: PERSONAL_TEAM_VALUE, label: "Personal" },
-        ...ctx.teams
-          .filter((t) => t.status !== "archived")
-          .map((t) => ({ value: t.id, label: t.name }))
-      ]
-    : []
+  const activeTeamName =
+    ctx.activeTeamId !== null
+      ? (ctx.teams.find((t) => t.id === ctx.activeTeamId)?.name ?? "Personal")
+      : "Personal"
 
   return h.header
     .attrs({
@@ -731,24 +726,17 @@ export const renderWorkspaceHeader = (
             )
           : h.div.class("flex min-w-0 items-center gap-1.5").children(
               ctx.teamsProjectsUi
-                ? Select(h, {
-                    key: "sidebar-team-switcher",
-                    props: {
-                      value: ctx.activeTeamId ?? PERSONAL_TEAM_VALUE,
-                      items: teamSwitcherItems,
-                      variant: "ghost",
-                      size: "xs",
-                      caret: "chevron-down",
-                      className: "max-w-[14rem] shrink-0 !gap-1 !px-1.5 font-medium",
-                      ariaLabel: "Workspace context",
-                      testId: "sidebar-team-switcher"
+                ? Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "xs",
+                    className: "max-w-[14rem] shrink-0 !px-1.5 font-medium text-primary",
+                    attrs: {
+                      "data-testid": "sidebar-team-switcher",
+                      title: `Open ${activeTeamName}`
                     },
-                    onEmit: {
-                      Picked: ({ value }) =>
-                        AppMessage.SelectedTeam({
-                          teamId: value === PERSONAL_TEAM_VALUE ? null : value
-                        })
-                    }
+                    onClick: AppMessage.OpenedTeams(),
+                    children: h.span.class("truncate").children(activeTeamName)
                   })
                 : null,
               ctx.teamsProjectsUi && hasSecondaryBreadcrumb

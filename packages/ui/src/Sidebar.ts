@@ -482,6 +482,12 @@ export const AccountMenuAction = Schema.Literals([
 ])
 export type AccountMenuAction = typeof AccountMenuAction.Type
 
+export const SidebarWorkspaceOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String
+})
+export type SidebarWorkspaceOption = typeof SidebarWorkspaceOption.Type
+
 export const SidebarAccountMenuProps = Schema.Struct({
   userLabel: Schema.String,
   userEmail: Schema.optional(Schema.NullOr(Schema.String)),
@@ -495,12 +501,15 @@ export const SidebarAccountMenuProps = Schema.Struct({
   showEnvironments: Schema.optional(Schema.Boolean),
   showTeams: Schema.optional(Schema.Boolean),
   authAction: Schema.optional(Schema.Literals(["sign-out", "sign-in"])),
+  workspaces: Schema.optional(Schema.Array(SidebarWorkspaceOption)),
+  activeWorkspaceId: Schema.optional(Schema.NullOr(Schema.String)),
   testId: Schema.optional(Schema.String)
 })
 export type SidebarAccountMenuProps = typeof SidebarAccountMenuProps.Type
 
 export const SidebarAccountMenuEvents = UiSchema.TaggedEnum({
-  Picked: { action: AccountMenuAction }
+  Picked: { action: AccountMenuAction },
+  PickedWorkspace: { workspaceId: Schema.NullOr(Schema.String) }
 })
 export type SidebarAccountMenuEvents = typeof SidebarAccountMenuEvents.Type
 
@@ -528,6 +537,19 @@ const toAccountMenuAction = (value: string): AccountMenuAction | null => {
   }
 }
 
+const WORKSPACE_MENU_PREFIX = "__ws__:"
+const WORKSPACE_PERSONAL_ID = "__personal__"
+
+const workspaceInitials = (label: string): string => {
+  const words = label
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+  if (words.length === 0) return "WS"
+  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase()
+  return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase()
+}
+
 export const SidebarAccountMenu = Html.component({
   name: "SidebarAccountMenu",
   props: SidebarAccountMenuProps,
@@ -541,6 +563,14 @@ export const SidebarAccountMenu = Html.component({
     RequestedOpen: ($) => $.evolve({ open: true }),
     RequestedClose: ($) => $.evolve({ open: false }),
     PickedItem: ($, { value }) => {
+      if (value.startsWith(WORKSPACE_MENU_PREFIX)) {
+        const raw = value.slice(WORKSPACE_MENU_PREFIX.length)
+        return $.evolve({ open: false }).emit(
+          SidebarAccountMenuEvents.PickedWorkspace({
+            workspaceId: raw === WORKSPACE_PERSONAL_ID ? null : raw
+          })
+        )
+      }
       const action = toAccountMenuAction(value)
       if (action === null) return $.evolve({ open: false })
       return $.evolve({ open: false }).emit(SidebarAccountMenuEvents.Picked({ action }))
@@ -555,6 +585,41 @@ export const SidebarAccountMenu = Html.component({
         : null
     const versionLabel =
       props.appVersion && props.appVersion.trim().length > 0 ? props.appVersion.trim() : null
+    const workspaces = props.workspaces ?? []
+    const hasWorkspaceSwitcher = workspaces.length > 0
+    const activeWorkspaceId = props.activeWorkspaceId ?? null
+    const activeWorkspace =
+      activeWorkspaceId !== null
+        ? (workspaces.find((w) => w.id === activeWorkspaceId) ?? null)
+        : null
+    const triggerLabel = activeWorkspace ? activeWorkspace.label : displayName
+    const triggerInitials = activeWorkspace
+      ? workspaceInitials(activeWorkspace.label)
+      : props.initials
+    const headerTitle = activeWorkspace ? activeWorkspace.label : displayName
+    const headerSubtitle = activeWorkspace
+      ? emailLine
+        ? `${displayName} · ${emailLine}`
+        : displayName
+      : emailLine
+    const workspaceMenuItems = hasWorkspaceSwitcher
+      ? [
+          {
+            value: `${WORKSPACE_MENU_PREFIX}${WORKSPACE_PERSONAL_ID}`,
+            id: null as string | null,
+            label: "Personal",
+            icon: "user" as IconName,
+            active: activeWorkspace === null
+          },
+          ...workspaces.map((w) => ({
+            value: `${WORKSPACE_MENU_PREFIX}${w.id}`,
+            id: w.id as string | null,
+            label: w.label,
+            icon: "users" as IconName,
+            active: activeWorkspace?.id === w.id
+          }))
+        ]
+      : []
     const rawMenuItems: Array<{
       readonly value: AccountMenuAction
       readonly label: string
@@ -613,10 +678,16 @@ export const SidebarAccountMenu = Html.component({
     return KitMenu(h, {
       props: {
         open: model.open,
-        items: menuItems.map((item) => ({
-          value: item.value,
-          label: item.label
-        })),
+        items: [
+          ...workspaceMenuItems.map((item) => ({
+            value: item.value,
+            label: item.label
+          })),
+          ...menuItems.map((item) => ({
+            value: item.value,
+            label: item.label
+          }))
+        ],
         side: "top",
         align: "start",
         sideOffset: 6
@@ -638,14 +709,14 @@ export const SidebarAccountMenu = Html.component({
                 "data-slot": "sidebar-footer-row",
                 "data-interactive": "true",
                 "data-testid": props.testId ?? "sidebar-account-menu-trigger",
-                "aria-label": `Account menu for ${displayName}`,
-                title: props.userEmail ?? displayName
+                "aria-label": `Workspace & account menu for ${triggerLabel}`,
+                title: headerSubtitle ?? triggerLabel
               })
             })
             .children(
               h.div.class("flex min-w-0 items-center gap-2").children(
-                h.span.class("oa-sidebar-avatar").children(props.initials),
-                h.span.class("oa-text-12 truncate text-primary").children(displayName)
+                h.span.class("oa-sidebar-avatar").children(triggerInitials),
+                h.span.class("oa-text-12 truncate text-primary").children(triggerLabel)
               ),
               h.span.class("flex shrink-0 items-center gap-1.5").children(
                 props.creditsBadge
@@ -666,11 +737,48 @@ export const SidebarAccountMenu = Html.component({
               )
               .children(
                 h.div.class("oa-account-menu-header").children(
-                  h.div.class("oa-text-13 truncate font-medium text-primary").children(displayName),
-                  emailLine
-                    ? h.div.class("oa-text-12 truncate text-secondary").children(emailLine)
+                  h.div.class("oa-text-13 truncate font-medium text-primary").children(headerTitle),
+                  headerSubtitle
+                    ? h.div.class("oa-text-12 truncate text-secondary").children(headerSubtitle)
                     : null
                 ),
+                ...(workspaceMenuItems.length > 0
+                  ? [
+                      h.div
+                        .class("px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-tertiary")
+                        .children("Workspace"),
+                      ...workspaceMenuItems.map((ws) =>
+                        menu
+                          .item({
+                            element: h.div
+                              .class("oa-menu-item")
+                              .attrs({
+                                "data-testid": `account-menu-workspace-${ws.id ?? "personal"}`,
+                                "data-active": ws.active ? "true" : undefined
+                              }),
+                            value: ws.value
+                          })
+                          .children(
+                            h.span.class("inline-flex min-w-0 items-center gap-2").children(
+                              Icon(h, {
+                                name: ws.icon,
+                                size: 13,
+                                className: "shrink-0 text-secondary"
+                              }),
+                              h.span.class("truncate").children(ws.label)
+                            ),
+                            ws.active
+                              ? Icon(h, {
+                                  name: "check",
+                                  size: 13,
+                                  className: "shrink-0 text-primary"
+                                })
+                              : null
+                          )
+                      ),
+                      menu.separator(h.div.class("oa-menu-separator").key("sep-workspaces"))
+                    ]
+                  : []),
                 ...menuItems.flatMap((item) => [
                   item.separatorBefore
                     ? menu.separator(h.div.class("oa-menu-separator").key(`sep-${item.value}`))

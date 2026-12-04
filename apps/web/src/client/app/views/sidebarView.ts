@@ -348,7 +348,8 @@ export const renderAppSidebar = (
             if (action === "environments") return AppMsg.EnvOpenedEnvironments()
             if (action === "teams") return AppMsg.TpOpenedTeams()
             return undefined
-          }
+          },
+          PickedWorkspace: () => undefined
         }
       })
     ]

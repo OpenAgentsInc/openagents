@@ -30,9 +30,12 @@ export interface RenderSidebarFooterOptions<Msg> {
   readonly teamsProjectsUi: boolean
   readonly envCount?: number | undefined
   readonly isDesktop?: boolean | undefined
+  readonly workspaces?: ReadonlyArray<{ readonly id: string; readonly label: string }> | undefined
+  readonly activeWorkspaceId?: string | null | undefined
   readonly onReloadForWebUpdate: Msg
   readonly onOpenClaimCredits: Msg
   readonly onPickedAccountAction: (action: AccountMenuAction) => Msg
+  readonly onPickedWorkspace?: ((workspaceId: string | null) => Msg) | undefined
   readonly onDesktopSignIn: Msg
 }
 
@@ -94,10 +97,16 @@ export const renderSidebarFooter = <Msg>(
               appVersion: opts.appVersion ?? null,
               showTeams: opts.teamsProjectsUi,
               ...(opts.envCount !== undefined ? { envCount: opts.envCount } : {}),
+              ...(opts.workspaces !== undefined ? { workspaces: [...opts.workspaces] } : {}),
+              ...(opts.activeWorkspaceId !== undefined
+                ? { activeWorkspaceId: opts.activeWorkspaceId }
+                : {}),
               testId: "sidebar-account-menu-trigger"
             },
             onEmit: {
-              Picked: ({ action }) => opts.onPickedAccountAction(action)
+              Picked: ({ action }) => opts.onPickedAccountAction(action),
+              PickedWorkspace: ({ workspaceId }) =>
+                opts.onPickedWorkspace ? opts.onPickedWorkspace(workspaceId) : undefined
             }
           })
         : opts.isDesktop

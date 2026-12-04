@@ -445,7 +445,8 @@ export const UiSidebarShowcase = Html.component({
                       testId: "showcase-account-menu-trigger"
                     },
                     onEmit: {
-                      Picked: ({ action }) => UiSidebarShowcaseMessage.PickedAccountMenu({ action })
+                      Picked: ({ action }) => UiSidebarShowcaseMessage.PickedAccountMenu({ action }),
+                      PickedWorkspace: () => undefined
                     }
                   })
                 )

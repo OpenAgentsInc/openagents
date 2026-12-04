@@ -1501,9 +1501,17 @@ export const Sidebar = Html.component({
         teamsProjectsUi,
         envCount: h.props.envCount,
         isDesktop: h.props.isDesktop,
+        workspaces: teamsProjectsUi
+          ? teams
+              .filter((t) => t.status !== "archived")
+              .map((t) => ({ id: t.id, label: t.name }))
+          : undefined,
+        activeWorkspaceId: activeTeamId,
         onReloadForWebUpdate: SidebarMessage.ClickedReloadForWebUpdate(),
         onOpenClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),
         onPickedAccountAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
+        onPickedWorkspace: (workspaceId) =>
+          SidebarMessage.PickedTeamContext({ value: workspaceId ?? PERSONAL_VALUE }),
         onDesktopSignIn: SidebarMessage.ClickedDesktopSignIn()
       })
     })
