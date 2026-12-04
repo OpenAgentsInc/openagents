@@ -1,4 +1,5 @@
 import { getUiStorage } from "./dom/storageAdapter.ts"
+import { applyLchThemeToDocument } from "./tokens/lchTheme.ts"
 import { Command, Component } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
@@ -399,6 +400,7 @@ export const applyTheme = (theme: UiTheme): void => {
   document.documentElement.setAttribute("data-theme", resolved)
   document.documentElement.setAttribute("data-theme-mode", theme)
   document.documentElement.style.colorScheme = resolved
+  applyLchThemeToDocument(resolved)
   if (theme === "light" || theme === "dark") {
     const currentColorTheme = document.documentElement.getAttribute("data-color-theme")
     const fallbackForPolarity: UiColorThemeId =

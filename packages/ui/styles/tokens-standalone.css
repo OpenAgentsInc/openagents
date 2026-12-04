@@ -6,11 +6,11 @@
     color-scheme: dark;
     --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
     --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace;
-    --color-surface: #09090a;
-    --color-surface-secondary: #0b0b0c;
-    --color-surface-tertiary: #111113;
-    --color-surface-elevated: #141416;
-    --color-surface-elevated-secondary: #1b1b1e;
+    --color-surface: #050506;
+    --color-surface-secondary: #020203;
+    --color-surface-tertiary: #0c0c0e;
+    --color-surface-elevated: #0c0c0e;
+    --color-surface-elevated-secondary: #121215;
     --color-text: #f3f2ee;
     --color-text-secondary: rgb(255 255 255 / 66%);
     --color-text-tertiary: rgb(255 255 255 / 45%);

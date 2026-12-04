@@ -27,19 +27,19 @@
 }
 
 [data-theme="dark"] {
-  --oa-layout-ground: #090909;
-  --oa-sidebar-bg: transparent;
-  --oa-frame-bg: #101012;
+  --oa-layout-ground: #020203;
+  --oa-sidebar-bg: #020203;
+  --oa-frame-bg: #050506;
   --oa-tint-tertiary: rgb(255 255 255 / 3.5%);
   --oa-tint-secondary: rgb(255 255 255 / 6.5%);
   --oa-tint-primary: rgb(255 255 255 / 11%);
   --oa-border-frame: rgb(255 255 255 / 8%);
   --oa-border-divider: rgb(255 255 255 / 6%);
   --oa-sb-text-primary: rgb(255 255 255 / 88%);
-  --oa-sb-text-secondary: rgb(255 255 255 / 44%);
+  --oa-sb-text-secondary: rgb(255 255 255 / 46%);
   --oa-sb-text-strong: #ffffff;
   --oa-sb-scrollbar: rgb(255 255 255 / 13%);
-  --oa-sb-shadow: 0 1px 3px rgb(0 0 0 / 45%);
+  --oa-sb-shadow: 0 1px 3px rgb(0 0 0 / 55%);
 }
 
 @media (min-resolution: 2dppx) {

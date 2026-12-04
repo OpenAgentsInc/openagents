@@ -2,6 +2,13 @@ import { Effect, Schema } from "effect"
 import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
 import {
+  apcaContrast,
+  generateLchTheme,
+  lchToHex,
+  OA_DARK_LCH_SEED,
+  OA_LIGHT_LCH_SEED
+} from "../src/tokens/lchTheme.ts"
+import {
   primitiveButton,
   primitiveInput,
   primitiveSelect,
@@ -105,5 +112,30 @@ describe("@openagentsinc/ui tokens & dom ports", () => {
     expect(result.html).toContain('<input type="search" placeholder="Find">')
     expect(result.html).toContain('<textarea rows="2"></textarea>')
     expect(result.html).toContain('<select><option value="a">A</option></select>')
+  })
+
+  it("derives near-black CIE LCH surface ladder with APCA-verified contrast and Retina *Thin border compensation", () => {
+    const dark = generateLchTheme(OA_DARK_LCH_SEED)
+    expect(dark.isLight).toBe(false)
+    // Near-black ground: sidebar < canvas < elevated < hover < active
+    expect(dark.bgSub[0]).toBeLessThan(dark.bgBase[0])
+    expect(dark.bgBase[0]).toBeLessThan(3)
+    expect(dark.bgBase[0]).toBeLessThan(dark.bgElevated[0])
+    expect(dark.bgElevated[0]).toBeLessThan(dark.bgHover[0])
+    expect(dark.bgHover[0]).toBeLessThan(dark.bgActive[0])
+    // Retina 0.5px *Thin borders are contrast-bumped above 1px borders
+    expect(dark.borderThin[0]).toBeGreaterThan(dark.border[0])
+    expect(dark.borderFaintThin[0]).toBeGreaterThan(dark.borderFaint[0])
+    // APCA contrast guarantees across typography hierarchy
+    expect(Math.abs(apcaContrast(dark.labelTitle, dark.bgBase))).toBeGreaterThanOrEqual(90)
+    expect(Math.abs(apcaContrast(dark.labelBase, dark.bgBase))).toBeGreaterThanOrEqual(74)
+    expect(Math.abs(apcaContrast(dark.labelMuted, dark.bgBase))).toBeGreaterThanOrEqual(45)
+    expect(Math.abs(apcaContrast(dark.labelFaint, dark.bgBase))).toBeGreaterThanOrEqual(38)
+    expect(lchToHex(dark.bgBase)).toMatch(/^#0[0-9a-f]0[0-9a-f]0[0-9a-f]$/)
+
+    const light = generateLchTheme(OA_LIGHT_LCH_SEED)
+    expect(light.isLight).toBe(true)
+    expect(Math.abs(apcaContrast(light.labelTitle, light.bgBase))).toBeGreaterThanOrEqual(90)
+    expect(Math.abs(apcaContrast(light.labelMuted, light.bgBase))).toBeGreaterThanOrEqual(45)
   })
 })
