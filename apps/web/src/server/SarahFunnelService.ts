@@ -296,6 +296,14 @@ export interface SarahFunnelServiceApi {
     readonly session: SarahSessionState
     readonly audioId: string
   }) => Effect.Effect<Uint8Array | null>
+  readonly listSessionRecordings: (session: SarahSessionState) => Effect.Effect<{
+    readonly transcripts: ReadonlyArray<{
+      readonly role: "user" | "assistant"
+      readonly text: string
+      readonly atIso: string
+    }>
+    readonly audioRecordings: ReadonlyArray<SarahAudioRecordingMeta>
+  }>
   readonly analyzeAndSyncRepository: (options: {
     readonly session: SarahSessionState
     readonly accountId: string
@@ -1013,6 +1021,17 @@ export class SarahFunnelService extends Context.Service<
           knownStorageId: known?.storageId ?? null
         })
       },
+
+      listSessionRecordings: (session) =>
+        Effect.gen(function*() {
+          if (session.transcripts.length > 0 || session.audioRecordings.length > 0) {
+            return {
+              transcripts: [...session.transcripts],
+              audioRecordings: [...session.audioRecordings]
+            }
+          }
+          return yield* archiveHelper.readProspectArchive(session.prospectRef)
+        }),
 
       analyzeAndSyncRepository: (input) =>
         Effect.gen(function*() {

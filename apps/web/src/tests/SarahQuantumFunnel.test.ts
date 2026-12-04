@@ -16,6 +16,7 @@ import {
 } from "../server/SarahFunnelService.ts"
 import {
   SarahArchiveAndSyncHelper,
+  buildSarahProspectAccountId,
   isValidRiffWav,
   scanGitHubRepositoryForPqc
 } from "../server/SarahRepoAndArchive.ts"
@@ -282,10 +283,12 @@ describe("Sarah Quantum Risk Assessment Server Routes, Audio/Text Archive & Repo
       const wavBytes = new Uint8Array(await wavStreamRes.arrayBuffer())
       assert.isTrue(isValidRiffWav(wavBytes))
 
-      // Verify prospect events were also written to SessionEventStore
+      // Verify prospect events were also written to SessionEventStore under RequireAccount-compliant acct_sarah_* tenant
       const prospectRef = voiceTurnBody.snapshot.sessionToken.split(".")[1]!
+      const prospectTenant = buildSarahProspectAccountId(prospectRef)
+      assert.isTrue(prospectTenant.startsWith("acct_"))
       const storedProspectEvents = await Effect.runPromise(
-        getEventStore().listEvents(`sarah_prospect:${prospectRef}`, prospectRef, 0, 50)
+        getEventStore().listEvents(prospectTenant, prospectRef, 0, 50)
       )
       assert.isTrue(storedProspectEvents.some((e) => e.kind === "user_message"))
       assert.isTrue(storedProspectEvents.some((e) => e.kind === "text_delta"))

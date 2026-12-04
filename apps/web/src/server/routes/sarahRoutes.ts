@@ -422,12 +422,13 @@ export const SarahRoutes = HttpRouter.addAll(
               404
             )
           }
+          const archive = yield* funnel.listSessionRecordings(session)
           return yield* jsonResponse({
             ok: true,
-            textTurnCount: session.transcripts.length,
-            audioRecordingCount: session.audioRecordings.length,
-            transcripts: session.transcripts,
-            audioRecordings: session.audioRecordings
+            textTurnCount: archive.transcripts.length,
+            audioRecordingCount: archive.audioRecordings.length,
+            transcripts: archive.transcripts,
+            audioRecordings: archive.audioRecordings
           })
         })
       ),

@@ -415,6 +415,10 @@ export async function scanGitHubRepositoryForPqc(options: {
   }
 }
 
+export function buildSarahProspectAccountId(prospectRef: string): string {
+  return `acct_sarah_${prospectRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 48)}`
+}
+
 export class SarahArchiveAndSyncHelper {
   private readonly archiveRoot: string
   private readonly eventStore: SessionEventStoreApi | null
@@ -432,7 +436,7 @@ export class SarahArchiveAndSyncHelper {
   }
 
   private prospectTenant(prospectRef: string): string {
-    return `sarah_prospect:${prospectRef}`
+    return buildSarahProspectAccountId(prospectRef)
   }
 
   persistProspectTextTurn(options: {
@@ -694,6 +698,50 @@ export class SarahArchiveAndSyncHelper {
 
       return null
     })
+  }
+
+  readProspectArchive(prospectRef: string): Effect.Effect<{
+    readonly transcripts: ReadonlyArray<{
+      readonly role: "user" | "assistant"
+      readonly text: string
+      readonly atIso: string
+    }>
+    readonly audioRecordings: ReadonlyArray<SarahAudioRecordingMeta>
+  }> {
+    const store = this.eventStore
+    const tenant = this.prospectTenant(prospectRef)
+    if (!store) {
+      return Effect.succeed({ transcripts: [], audioRecordings: [] })
+    }
+    return store.listEvents(tenant, prospectRef, 0, 200).pipe(
+      Effect.map((events) => {
+        const transcripts: Array<{
+          readonly role: "user" | "assistant"
+          readonly text: string
+          readonly atIso: string
+        }> = []
+        const audioRecordings: Array<SarahAudioRecordingMeta> = []
+        for (const ev of events) {
+          const atIso = new Date(ev.createdAtMs || Date.now()).toISOString()
+          if (ev.kind === "user_message" && ev.text.trim()) {
+            transcripts.push({ role: "user", text: ev.text, atIso })
+          } else if (ev.kind === "text_delta" && ev.text.trim()) {
+            transcripts.push({ role: "assistant", text: ev.text, atIso })
+          } else if (ev.kind === "tool_call" && ev.toolName === "sarah_audio_recording") {
+            try {
+              const parsed = JSON.parse(ev.toolArgs) as SarahAudioRecordingMeta
+              if (parsed && typeof parsed.audioId === "string") {
+                audioRecordings.push(parsed)
+              }
+            } catch {
+              // ignore malformed
+            }
+          }
+        }
+        return { transcripts, audioRecordings }
+      }),
+      Effect.orElseSucceed(() => ({ transcripts: [], audioRecordings: [] }))
+    )
   }
 
   syncRepoAuditToAccountConversation(options: {
