@@ -32,7 +32,7 @@ ENV STATIC_DIR=/app/apps/gamebuilder/dist/web
 
 # Only native Node runtime deps (`pg` and `ws`) are needed at runtime; all TS/Effect
 # code is bundled cleanly into `dist/server/index.js` and `dist/web/`.
-RUN npm init -y >/dev/null 2>&1 && npm install --omit=dev pg@8.23.1 ws@8.23.1 >/dev/null 2>&1
+RUN npm init -y >/dev/null 2>&1 && npm pkg set type=module && npm install --omit=dev pg@8.23.1 ws@8.23.1 >/dev/null 2>&1
 
 COPY --from=builder /app/apps/gamebuilder/dist ./apps/gamebuilder/dist
 
