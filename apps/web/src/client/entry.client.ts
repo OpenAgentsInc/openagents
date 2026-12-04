@@ -5,6 +5,7 @@ import { Cause, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { App, AppModel } from "./App.ts"
 import { isDesktopHost } from "./services/DesktopBridge.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
+import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeyboard.ts"
 import { makeDesktopClientLayers, makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
@@ -80,10 +81,22 @@ const installNativeServerRouteGuard = () => {
 }
 
 const focusComposerIfIdle = () => {
+  if (typeof window !== "undefined" && window.innerWidth < 768) return
   const active = document.activeElement
   if (active && active !== document.body && active !== document.documentElement) return
   const el = document.querySelector<HTMLTextAreaElement>("[data-testid=\"composer-input\"]")
   el?.focus()
+}
+
+const scrollActiveTranscriptToBottom = () => {
+  if (typeof document === "undefined") return
+  const scroller = document.querySelector<HTMLElement>(
+    '[data-slot="transcript-wrap"] [class*="overflow-y-auto"]'
+  )
+  if (!scroller) return
+  requestAnimationFrame(() => {
+    scroller.scrollTop = scroller.scrollHeight
+  })
 }
 
 export type ParsedHydrationState =
@@ -277,6 +290,14 @@ export const mountOrHydrateClientRoot = <
 const Main = Layer.effectDiscard(
   Effect.gen(function*() {
     installNativeServerRouteGuard()
+    if (!desktopInstalled && typeof window !== "undefined") {
+      const ua = typeof navigator !== "undefined" ? navigator.userAgent : ""
+      installMobileViewportKeyboardSync({
+        isAndroid: /Android/i.test(ua),
+        anchorWindowScroll: false,
+        onKeyboardOpen: scrollActiveTranscriptToBottom
+      })
+    }
     getDefaultOfflineOutbox().installLifecycleListeners()
     registerOpenAgentsWebMcp()
     registerStaticAssetServiceWorker()

@@ -102,6 +102,7 @@ export const ProjectWorkspacePageProps = Schema.Struct({
   overviewOpen: Schema.Boolean,
   settingsOpen: Schema.Boolean,
   advancedProjectView: Schema.optional(Schema.Boolean),
+  isMobile: Schema.optional(Schema.Boolean),
   initialSelectedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
   signedIn: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean),
@@ -240,6 +241,7 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   SettledCoordinatorMessage: { result: CoordinatorMessageAck },
   SelectedOverviewTab: { tab: OverviewTab },
   ToggledOverviewExpanded: {},
+  ClickedCloseOverview: {},
   SelectedThread: { conversationId: Schema.String },
   SubmittedQuickThreadAnswer: { conversationId: Schema.String, answer: Schema.String },
   SettledQuickThreadAnswer: { result: CommandAck },
@@ -417,6 +419,8 @@ export type ProjectWorkspacePageMessage = typeof ProjectWorkspacePageMessage.Typ
 
 export const ProjectWorkspacePageEmit = UiSchema.TaggedEnum({
   RequestedOpenSession: { conversationId: Schema.String },
+  RequestedOpenOverview: {},
+  RequestedCloseOverview: {},
   RequestedOpenSettings: {},
   RequestedCloseSettings: {},
   ChangedProjects: {},

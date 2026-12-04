@@ -350,6 +350,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReceivedDesktopMenuAction: { action: Schema.String },
   OpenedProjectWorkspace: { projectId: Schema.String },
   ToggledProjectOverview: {},
+  OpenedProjectOverview: {},
+  ClosedProjectOverview: {},
   OpenedProjectSettings: {},
   ClosedProjectSettings: {},
   OpenedSettings: { section: SettingsSection },

@@ -72,16 +72,31 @@
   letter-spacing: -0.005em;
 }
 
+/* ---- Root app viewport container synced with visualViewport on mobile ---- */
+[data-slot="app-viewport"] {
+  top: 0;
+  height: var(--oa-mobile-vh, 100dvh);
+}
+
+:root[data-keyboard-open="true"] [data-slot="app-viewport"] {
+  top: var(--oa-visual-top, 0px);
+  height: var(--oa-mobile-vh, 100dvh);
+}
+
 /* ---- Single-sidebar + inset elevated canvas workspace shell ---- */
 [data-slot="workspace-shell"] {
   display: flex;
   width: 100%;
-  height: 100dvh;
+  height: var(--oa-mobile-vh, 100dvh);
   min-height: 0;
   overflow: hidden;
   background-color: var(--oa-layout-ground);
   color: var(--oa-sb-text-primary);
   padding: 0;
+}
+
+[data-slot="app-viewport"] > [data-slot="workspace-shell"] {
+  height: 100%;
 }
 
 [data-slot="workspace-shell"][data-embedded="true"] {
@@ -830,9 +845,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
   height: var(--oa-window-header-h);
   flex-shrink: 0;
   padding: 0 14px;
+  box-sizing: border-box;
+  overflow: hidden;
   border-bottom: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
   background-color: var(--oa-frame-bg);
   transition: border-color 140ms ease;
@@ -874,12 +893,17 @@
 
   [data-slot="workspace-header"] {
     padding-top: env(safe-area-inset-top);
-    padding-right: max(12px, env(safe-area-inset-right));
+    padding-right: max(10px, env(safe-area-inset-right));
     padding-bottom: 0;
-    padding-left: max(12px, env(safe-area-inset-left));
+    padding-left: max(10px, env(safe-area-inset-left));
     height: calc(48px + env(safe-area-inset-top));
     min-height: calc(48px + env(safe-area-inset-top));
-    gap: 10px;
+    gap: 6px;
+  }
+
+  :root[data-keyboard-open="true"] [data-slot="workspace-header"] {
+    height: calc(42px + env(safe-area-inset-top));
+    min-height: calc(42px + env(safe-area-inset-top));
   }
 
   [data-slot="workspace-header"] [data-testid="workspace-header-title"] {
@@ -889,7 +913,9 @@
   }
 
   [data-slot="workspace-header"] [data-testid="mobile-toggle-sidebar-btn"],
-  [data-slot="workspace-header"] [data-testid="header-new-chat-btn"] {
+  [data-slot="workspace-header"] [data-testid="header-new-chat-btn"],
+  [data-slot="workspace-header"] [data-testid="toggle-project-overview-btn"],
+  [data-slot="workspace-header"] [data-testid="open-project-settings-btn"] {
     min-width: 34px;
     min-height: 34px;
     border-radius: 10px;

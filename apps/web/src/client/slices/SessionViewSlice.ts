@@ -730,7 +730,9 @@ export const renderWorkspaceHeader = (
                     color: "secondary",
                     variant: "ghost",
                     size: "xs",
-                    className: "max-w-[14rem] shrink-0 !px-1.5 font-medium text-primary",
+                    className: hasSecondaryBreadcrumb
+                      ? "hidden sm:inline-flex min-w-0 max-w-[11rem] md:max-w-[14rem] shrink !px-1.5 font-medium text-primary"
+                      : "min-w-0 max-w-[12rem] sm:max-w-[14rem] shrink !px-1.5 font-medium text-primary",
                     attrs: {
                       "data-testid": "sidebar-team-switcher",
                       title: `Open ${activeTeamName}`
@@ -743,7 +745,7 @@ export const renderWorkspaceHeader = (
                 ? Icon(h, {
                     name: "chevron-right",
                     size: 12,
-                    className: "shrink-0 text-tertiary/70"
+                    className: "hidden sm:inline-block shrink-0 text-tertiary/70"
                   })
                 : null,
               ctx.onTeamsScreen
@@ -821,7 +823,7 @@ export const renderWorkspaceHeader = (
                                 variant: "ghost",
                                 size: "xs",
                                 className:
-                                  "oa-text-13 max-w-[12rem] shrink-0 truncate !px-1.5 font-medium text-secondary hover:text-primary",
+                                  "oa-text-13 hidden sm:inline-flex min-w-0 max-w-[12rem] shrink truncate !px-1.5 font-medium text-secondary hover:text-primary",
                                 attrs: {
                                   "data-testid": "workspace-header-project",
                                   title: `Open ${ctx.headerProject.name} project`
@@ -834,7 +836,7 @@ export const renderWorkspaceHeader = (
                               Icon(h, {
                                 name: "chevron-right",
                                 size: 12,
-                                className: "shrink-0 text-tertiary/70"
+                                className: "hidden sm:inline-block shrink-0 text-tertiary/70"
                               }),
                               h.h1
                                 .attrs({ "data-testid": "workspace-header-title" })
@@ -851,7 +853,7 @@ export const renderWorkspaceHeader = (
                                     variant: "ghost",
                                     size: "xs",
                                     className:
-                                      "oa-text-13 max-w-[14rem] shrink-0 truncate !px-1.5 font-medium text-primary",
+                                      "oa-text-13 min-w-0 max-w-full sm:max-w-[14rem] shrink truncate !px-1.5 font-medium text-primary",
                                     attrs: {
                                       "data-testid": "workspace-header-project",
                                       title: `Open ${ctx.headerProject.name} project`
@@ -873,31 +875,44 @@ export const renderWorkspaceHeader = (
                                   .children(ctx.sessionTitle || "OpenAgents")
             )
       ),
-      h.div.class("flex shrink-0 items-center gap-1.5").children(
+      h.div.class("flex shrink-0 items-center gap-1 sm:gap-1.5").children(
         ctx.onProjectWorkspaceScreen
           ? Button(h, {
               color: "secondary",
               variant: model.projectOverviewOpen ? "soft" : "ghost",
-              size: "xs",
+              size: model.isMobile ? "sm" : "xs",
+              uniform: model.isMobile,
               attrs: {
                 "data-testid": "toggle-project-overview-btn",
+                "aria-label": model.projectOverviewOpen
+                  ? "Hide Overview panel"
+                  : "Show Overview panel",
+                "aria-pressed": String(model.projectOverviewOpen),
                 title: "Toggle Overview panel"
               },
               onClick: AppMessage.ToggledProjectOverview(),
-              children: [Icon(h, { name: "panel-right", size: 13 }), h.span("Overview")]
+              children: [
+                Icon(h, { name: "panel-right", size: model.isMobile ? 16 : 13 }),
+                h.span.class("hidden sm:inline").children("Overview")
+              ]
             })
           : null,
         ctx.onProjectWorkspaceScreen
           ? Button(h, {
               color: "secondary",
               variant: "ghost",
-              size: "xs",
+              size: model.isMobile ? "sm" : "xs",
+              uniform: model.isMobile,
               attrs: {
                 "data-testid": "open-project-settings-btn",
+                "aria-label": "Project settings",
                 title: "Project settings"
               },
               onClick: AppMessage.OpenedProjectSettings(),
-              children: [Icon(h, { name: "settings", size: 13 }), h.span("Settings")]
+              children: [
+                Icon(h, { name: "settings", size: model.isMobile ? 16 : 13 }),
+                h.span.class("hidden sm:inline").children("Settings")
+              ]
             })
           : null,
         !ctx.isDesktop &&

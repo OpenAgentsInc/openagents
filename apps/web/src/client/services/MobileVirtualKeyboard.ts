@@ -5,6 +5,8 @@ export interface MobileViewportUpdate {
   readonly band: VirtualKeyboard.Band | null
   readonly keyboardInsetPx: number | null
   readonly mobileVhPx: number | null
+  readonly visualTopPx: number | null
+  readonly keyboardOpen: boolean
   readonly keyboardOpened: boolean
 }
 
@@ -50,6 +52,9 @@ export const computeMobileViewportUpdate = (
     band !== null && band.inset > 0 && visibleBandHeight !== null && visibleBandHeight > 0
       ? visibleBandHeight
       : null
+  const visualTopPx =
+    band !== null && band.inset > 0 ? Math.max(0, Math.round(band.top)) : null
+  const keyboardOpen = band !== null
   const prevInset = prevBand?.inset ?? 0
   const keyboardOpened =
     band !== null && (prevBand === null || band.inset > prevInset + 24)
@@ -58,20 +63,23 @@ export const computeMobileViewportUpdate = (
     band,
     keyboardInsetPx,
     mobileVhPx,
+    visualTopPx,
+    keyboardOpen,
     keyboardOpened
   }
 }
 
 export interface InstallMobileViewportKeyboardOptions {
   readonly isAndroid?: boolean | undefined
+  readonly anchorWindowScroll?: boolean | undefined
   readonly onKeyboardOpen?: (() => void) | undefined
 }
 
 /**
  * Tracks mobile software keyboard insets on `document.documentElement` using
- * `@effect/ui-kit`'s `VirtualKeyboard` state machine. Writes `--keyboard-inset`
- * (and `--oa-mobile-vh` when UIKit/WebView overlays the keyboard over the layout
- * viewport) while keeping the WKWebView outer document anchored at scroll (0, 0).
+ * `@effect/ui-kit`'s `VirtualKeyboard` state machine. Writes `--keyboard-inset`,
+ * `--oa-mobile-vh`, `--oa-visual-top`, and `data-keyboard-open="true"` when
+ * iOS Safari / Android Chrome / WKWebView opens the software keyboard.
  */
 export const installMobileViewportKeyboardSync = (
   options: InstallMobileViewportKeyboardOptions = {}
@@ -79,6 +87,7 @@ export const installMobileViewportKeyboardSync = (
   if (typeof window === "undefined" || typeof document === "undefined") return () => {}
   const root = document.documentElement
   const isAndroid = Boolean(options.isAndroid)
+  const anchorWindowScroll = options.anchorWindowScroll !== false
   let state = VirtualKeyboard.initialState({
     layoutWidth: root.clientWidth || window.innerWidth,
     layoutHeight: window.innerHeight
@@ -93,9 +102,14 @@ export const installMobileViewportKeyboardSync = (
     const visualWidth = vv?.width ?? layoutWidth
     const visualHeight = vv?.height ?? layoutHeight
     const visualTop = vv?.offsetTop ?? 0
+    const focused = isEditableElement(document.activeElement)
 
-    // Keep the outer document anchored at y=0 so WKWebView never shifts the header behind the status bar.
-    if (window.scrollY !== 0 || window.scrollX !== 0) {
+    // Keep the outer document anchored at y=0 in WKWebView or when editing inside the fixed workspace shell.
+    const hasWorkspaceShell = document.querySelector('[data-slot="workspace-shell"]') !== null
+    if (
+      (anchorWindowScroll || (hasWorkspaceShell && focused)) &&
+      (window.scrollY !== 0 || window.scrollX !== 0)
+    ) {
       window.scrollTo(0, 0)
     }
 
@@ -108,7 +122,7 @@ export const installMobileViewportKeyboardSync = (
       scale,
       smallViewportHeight: layoutHeight,
       android: isAndroid,
-      focused: isEditableElement(document.activeElement)
+      focused
     })
     state = update.state
     prevBand = update.band
@@ -123,6 +137,18 @@ export const installMobileViewportKeyboardSync = (
       root.style.setProperty("--oa-mobile-vh", `${update.mobileVhPx}px`)
     } else {
       root.style.removeProperty("--oa-mobile-vh")
+    }
+
+    if (update.visualTopPx !== null && update.visualTopPx > 0) {
+      root.style.setProperty("--oa-visual-top", `${update.visualTopPx}px`)
+    } else {
+      root.style.removeProperty("--oa-visual-top")
+    }
+
+    if (update.keyboardOpen) {
+      root.setAttribute("data-keyboard-open", "true")
+    } else {
+      root.removeAttribute("data-keyboard-open")
     }
 
     if (update.keyboardOpened) {
@@ -145,5 +171,7 @@ export const installMobileViewportKeyboardSync = (
     document.removeEventListener("focusout", sync)
     root.style.removeProperty("--keyboard-inset")
     root.style.removeProperty("--oa-mobile-vh")
+    root.style.removeProperty("--oa-visual-top")
+    root.removeAttribute("data-keyboard-open")
   }
 }

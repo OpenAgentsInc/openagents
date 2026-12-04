@@ -267,6 +267,102 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
             yield* play.click(Locator.testId("tab-issues"))
             yield* play.expect(Locator.testId("issues-inbox-pane")).toExist()
           }
+
+          // Mobile layout: single-row scrollable inline thread strip when overview is closed
+          const mobileBundleWithThreads: ProjectWorkspaceBundle = {
+            ...workspaceBundle,
+            threads: [
+              {
+                conversationId: "conv_mobile_1",
+                projectId: "prj_web",
+                teamId: "tm_acme",
+                title: "Splicebots Worlds Architecture Deep Dive",
+                branchName: "feat/worlds",
+                executionTarget: "cloud",
+                desktopHostId: null,
+                triageState: "working",
+                triageSummary: "Running",
+                blockedQuestion: null,
+                progressDone: 1,
+                progressTotal: 3,
+                model: "claude-sonnet-4-5",
+                effort: "medium",
+                artifactCount: 0,
+                unread: true,
+                snoozedUntilMs: null,
+                prs: [],
+                createdAtMs: 1000,
+                updatedAtMs: 5000
+              },
+              {
+                conversationId: "conv_mobile_2",
+                projectId: "prj_web",
+                teamId: "tm_acme",
+                title: "General Chat",
+                branchName: "main",
+                executionTarget: "cloud",
+                desktopHostId: null,
+                triageState: "idle",
+                triageSummary: "Ready",
+                blockedQuestion: null,
+                progressDone: 0,
+                progressTotal: 0,
+                model: "claude-sonnet-4-5",
+                effort: "medium",
+                artifactCount: 0,
+                unread: false,
+                snoozedUntilMs: null,
+                prs: [],
+                createdAtMs: 1000,
+                updatedAtMs: 4000
+              }
+            ]
+          }
+          const mobileThreadLayer = Layer.mergeAll(
+            testLayer,
+            ProjectWorkspaceQuery.toLayer(() => Stream.succeed({ workspace: mobileBundleWithThreads }))
+          )
+          yield* Effect.gen(function*() {
+            const mobileChatPlay = yield* HtmlPlay.make(ProjectWorkspacePage, {
+              projectId: "prj_web",
+              environments: [],
+              cachedRepos: ["acme/web"],
+              defaultModel: "claude-sonnet-4-5",
+              defaultEffort: "medium",
+              overviewOpen: false,
+              settingsOpen: false,
+              isMobile: true,
+              signedIn: true,
+              authChecked: true
+            })
+            yield* mobileChatPlay.expect(Locator.testId("project-coordinator-pane")).toExist()
+            yield* mobileChatPlay.expect(Locator.testId("project-overview-pane")).toBeAbsent()
+            yield* mobileChatPlay.expect(Locator.testId("coordinator-inline-strip")).toExist()
+            const strip = mobileChatPlay.root.get(Locator.testId("coordinator-inline-strip"))
+            expect(classOf(strip)).toContain("flex-nowrap")
+            expect(classOf(strip)).toContain("overflow-x-auto")
+          }).pipe(Effect.scoped, Effect.provide(mobileThreadLayer))
+
+          // Mobile layout: full-width Overview sheet with close button when overview is open
+          const mobileOverviewPlay = yield* HtmlPlay.make(ProjectWorkspacePage, {
+            projectId: "prj_web",
+            environments: [],
+            cachedRepos: ["acme/web"],
+            defaultModel: "claude-sonnet-4-5",
+            defaultEffort: "medium",
+            overviewOpen: true,
+            settingsOpen: false,
+            isMobile: true,
+            signedIn: true,
+            authChecked: true
+          })
+          yield* mobileOverviewPlay.expect(Locator.testId("project-coordinator-pane")).toBeAbsent()
+          yield* mobileOverviewPlay.expect(Locator.testId("project-overview-pane")).toExist()
+          yield* mobileOverviewPlay.expect(Locator.testId("overview-close-mobile-btn")).toExist()
+          yield* mobileOverviewPlay.expect(Locator.testId("overview-expand-btn")).toBeAbsent()
+          const mobileAside = mobileOverviewPlay.root.get(Locator.testId("project-overview-pane"))
+          expect(classOf(mobileAside)).toContain("flex-1")
+          expect(classOf(mobileAside)).not.toContain("max-w-[30rem]")
         }).pipe(Effect.scoped, Effect.provide(testLayer))
       })
   )

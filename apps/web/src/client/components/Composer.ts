@@ -793,7 +793,7 @@ export const Composer = Html.component({
             showContextStrip: Boolean(props.showContextStrip),
             running: props.running,
             submitting: model.submitting,
-            autoFocus: true,
+            autoFocus: !props.isMobile,
             ariaLabel: "Message",
             textareaTestId: "composer-input",
             sendAriaLabel: "Send",

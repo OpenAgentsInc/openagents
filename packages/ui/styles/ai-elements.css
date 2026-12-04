@@ -1632,6 +1632,19 @@ mark.oa-find-mark[data-find-active="true"] {
     max-width: 88%;
   }
 
+  [data-transcript-last="true"] {
+    padding-bottom: calc(8rem + env(safe-area-inset-bottom));
+  }
+
+  [data-transcript-last="true"][data-extra-clearance="true"] {
+    padding-bottom: calc(10.5rem + env(safe-area-inset-bottom));
+  }
+
+  :root[data-keyboard-open="true"] [data-transcript-last="true"],
+  :root[data-keyboard-open="true"] [data-transcript-last="true"][data-extra-clearance="true"] {
+    padding-bottom: 6.5rem;
+  }
+
   [data-slot="act-row"] {
     padding-left: 18px;
   }

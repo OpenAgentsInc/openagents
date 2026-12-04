@@ -485,7 +485,9 @@ export const App = AppSpec.make({
       $.evolve({
         isMobile,
         ...(isUltrawide !== undefined ? { isUltrawide } : {}),
-        ...(isMobile && !$.model.isMobile ? { sidebarOpen: false } : {})
+        ...(isMobile && !$.model.isMobile
+          ? { sidebarOpen: false, projectOverviewOpen: false }
+          : {})
       }),
     ToggledTheme: ($) => {
       const next = resolveTheme($.model.theme) === "dark" ? ("light" as const) : ("dark" as const)
@@ -862,6 +864,8 @@ export const App = AppSpec.make({
     },
     ToggledProjectOverview: ($) =>
       $.evolve({ projectOverviewOpen: !$.model.projectOverviewOpen }),
+    OpenedProjectOverview: ($) => $.evolve({ projectOverviewOpen: true }),
+    ClosedProjectOverview: ($) => $.evolve({ projectOverviewOpen: false }),
     OpenedProjectSettings: ($) => $.evolve({ projectSettingsOpen: true }),
     ClosedProjectSettings: ($) => $.evolve({ projectSettingsOpen: false }),
     RequestedSignOut: ($) =>
@@ -1660,8 +1664,10 @@ export const App = AppSpec.make({
 
     return ThemeProvider(h, {
       theme: model.theme,
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
+      className: "fixed inset-x-0 flex w-full flex-col overflow-hidden overscroll-none"
+    })
+      .attr("data-slot", "app-viewport")
+      .children(
       h.div
         .attrs({
           "data-slot": "workspace-shell",

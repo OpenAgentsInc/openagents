@@ -483,24 +483,28 @@ describe("Issue #14241 — @effect/ui 9a74c827 & @effect/ui-kit primitives", () 
     expect(closed.band).toBeNull()
     expect(closed.keyboardInsetPx).toBeNull()
     expect(closed.mobileVhPx).toBeNull()
+    expect(closed.visualTopPx).toBeNull()
+    expect(closed.keyboardOpen).toBe(false)
     expect(closed.keyboardOpened).toBe(false)
     state = closed.state
     band = closed.band
 
-    // 2. iOS keyboard opens over bottom 304px while composer textarea is focused
+    // 2. iOS keyboard opens over bottom 304px while composer textarea is focused (including Safari offsetTop shift)
     const iosOpen = computeMobileViewportUpdate(state, band, {
       ...base,
       visualWidth: 390,
       visualHeight: 540,
-      visualTop: 0,
+      visualTop: 24,
       scale: 1,
       smallViewportHeight: 844,
       android: false,
       focused: true
     })
     expect(iosOpen.band).not.toBeNull()
-    expect(iosOpen.keyboardInsetPx).toBe(304)
+    expect(iosOpen.keyboardInsetPx).toBe(280)
     expect(iosOpen.mobileVhPx).toBe(540)
+    expect(iosOpen.visualTopPx).toBe(24)
+    expect(iosOpen.keyboardOpen).toBe(true)
     expect(iosOpen.keyboardOpened).toBe(true)
     state = iosOpen.state
     band = iosOpen.band
@@ -519,6 +523,8 @@ describe("Issue #14241 — @effect/ui 9a74c827 & @effect/ui-kit primitives", () 
     expect(iosClosed.band).toBeNull()
     expect(iosClosed.keyboardInsetPx).toBeNull()
     expect(iosClosed.mobileVhPx).toBeNull()
+    expect(iosClosed.visualTopPx).toBeNull()
+    expect(iosClosed.keyboardOpen).toBe(false)
     expect(iosClosed.keyboardOpened).toBe(false)
 
     // 4. Pinch-zoom without keyboard must NOT trigger false keyboard detection
@@ -562,5 +568,7 @@ describe("Issue #14241 — @effect/ui 9a74c827 & @effect/ui-kit primitives", () 
     cleanup()
     expect(document.documentElement.style.getPropertyValue("--keyboard-inset")).toBe("")
     expect(document.documentElement.style.getPropertyValue("--oa-mobile-vh")).toBe("")
+    expect(document.documentElement.style.getPropertyValue("--oa-visual-top")).toBe("")
+    expect(document.documentElement.getAttribute("data-keyboard-open")).toBeNull()
   })
 })

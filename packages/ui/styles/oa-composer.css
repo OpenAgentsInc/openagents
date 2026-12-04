@@ -1031,26 +1031,53 @@
   pointer-events: auto;
 }
 
+/* Single-row touch-scrollable inline chip strip on mobile */
+.oa-inline-strip {
+  display: flex;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.oa-inline-strip::-webkit-scrollbar {
+  display: none;
+}
+
 /* Mobile composer layout: prevent iOS zoom (16px font), tighten padding, avoid control overlap */
 @media (max-width: 767px) {
+  .oa-composer-host {
+    border-radius: 1rem;
+  }
+
   .oa-composer-textarea {
     font-size: 16px;
     line-height: 1.45;
-    padding: 0.75rem 0.875rem 0.375rem;
-    max-height: min(14rem, 38dvh);
+    padding: 0.6875rem 0.875rem 0.3125rem;
+    min-height: 2.25rem;
+    max-height: min(10rem, 30dvh);
   }
 
   .oa-composer-popover-search {
     font-size: 16px;
   }
 
-  .oa-composer-footer {
-    gap: 0.375rem;
-    padding: 0.3125rem 0.5rem 0.5rem;
+  .oa-composer-popover,
+  .oa-model-picker-popover {
+    max-height: min(22rem, calc(var(--oa-mobile-vh, 100dvh) - 8.5rem));
   }
 
-  .oa-composer-footer-left,
+  .oa-composer-footer {
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem 0.4375rem;
+  }
+
+  .oa-composer-footer-left {
+    flex: 0 1 auto;
+    gap: 0.25rem;
+  }
+
   .oa-composer-footer-right {
+    flex: 1 1 auto;
+    justify-content: flex-end;
     gap: 0.25rem;
   }
 
@@ -1060,8 +1087,43 @@
     font-size: 0.75rem;
   }
 
+  .oa-composer-send-btn,
+  .oa-composer-attach-btn,
+  .oa-composer-voice-btn {
+    width: 2rem;
+    height: 2rem;
+    flex-shrink: 0;
+  }
+
+  [data-testid="oa-model-picker-label"] {
+    max-width: 9.5rem;
+  }
+
   [data-slot="composer-form"]:not([data-centered="true"]) {
-    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  /* When the mobile software keyboard is open, maximize readable transcript space and keep composer footer fully visible */
+  :root[data-keyboard-open="true"] .oa-inline-strip {
+    display: none;
+  }
+
+  :root[data-keyboard-open="true"] [data-slot="composer-dock"]:not([data-centered="true"])::before {
+    height: 36px;
+  }
+
+  :root[data-keyboard-open="true"] [data-slot="composer-form"]:not([data-centered="true"]) {
+    padding-bottom: 0.375rem;
+  }
+
+  :root[data-keyboard-open="true"] .oa-composer-textarea {
+    min-height: 2rem;
+    max-height: min(6.5rem, 24dvh);
+    padding: 0.5rem 0.8125rem 0.2rem;
+  }
+
+  :root[data-keyboard-open="true"] .oa-composer-footer {
+    padding: 0.1875rem 0.5rem 0.375rem;
   }
 }
 
@@ -2225,7 +2287,33 @@
   user-select: none;
 }
 
-/* Ensure ProseMirror editor fits mobile iOS font-size rules without zoom */
+/* Ensure ProseMirror editor fits mobile iOS/browser font-size rules without auto-zoom */
+@media (max-width: 767px) {
+  .oa-composer-pm-host {
+    min-height: 2.25rem;
+    max-height: min(10rem, 30dvh);
+  }
+
+  .oa-pm-editor,
+  .oa-pm-editor.ProseMirror {
+    font-size: 16px;
+    line-height: 1.45;
+    padding: 0.6875rem 0.875rem 0.3125rem;
+    min-height: 2.25rem;
+  }
+
+  :root[data-keyboard-open="true"] .oa-composer-pm-host {
+    min-height: 2rem;
+    max-height: min(6.5rem, 24dvh);
+  }
+
+  :root[data-keyboard-open="true"] .oa-pm-editor,
+  :root[data-keyboard-open="true"] .oa-pm-editor.ProseMirror {
+    padding: 0.5rem 0.8125rem 0.2rem;
+    min-height: 2rem;
+  }
+}
+
 :root[data-mobile-os="ios"] .oa-pm-editor {
   font-size: 1rem;
 }

@@ -638,6 +638,7 @@ export const renderDomainWorkspaceScreen = (
         overviewOpen: model.projectOverviewOpen,
         settingsOpen: model.projectSettingsOpen,
         advancedProjectView: model.advancedProjectView,
+        isMobile: model.isMobile,
         ...(model.pendingDeepLinkThreadId !== null
           ? { initialSelectedThreadId: model.pendingDeepLinkThreadId }
           : {}),
@@ -649,6 +650,8 @@ export const renderDomainWorkspaceScreen = (
       onEmit: {
         RequestedOpenSession: ({ conversationId }) =>
           AppMessage.SelectedConversation({ id: conversationId }),
+        RequestedOpenOverview: () => AppMessage.OpenedProjectOverview(),
+        RequestedCloseOverview: () => AppMessage.ClosedProjectOverview(),
         RequestedOpenSettings: () => AppMessage.OpenedProjectSettings(),
         RequestedCloseSettings: () => AppMessage.ClosedProjectSettings(),
         ChangedProjects: () => AppMessage.RefreshedProjects({}),

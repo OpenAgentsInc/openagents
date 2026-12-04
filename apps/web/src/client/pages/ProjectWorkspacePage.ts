@@ -594,6 +594,7 @@ export const ProjectWorkspacePage = Html.component({
       }),
     ToggledOverviewExpanded: ($) =>
       $.evolve({ overviewExpanded: !$.model.overviewExpanded }),
+    ClickedCloseOverview: ($) => $.emit(ProjectWorkspacePageEmit.RequestedCloseOverview()),
     SelectedAdvancedRightTab: ($, { tab }) =>
       $.evolve({
         advancedRightTab: tab,
@@ -607,9 +608,10 @@ export const ProjectWorkspacePage = Html.component({
       $.evolve({ advancedArtifactsCollapsed: !$.model.advancedArtifactsCollapsed }),
     ToggledAdvancedResolvedGroup: ($) =>
       $.evolve({ advancedResolvedExpanded: !$.model.advancedResolvedExpanded }),
-    SelectedThread: ($, { conversationId }) =>
-      $.evolve({
+    SelectedThread: ($, { conversationId }) => {
+      const next = $.evolve({
         overviewTab: "threads" as const,
+        advancedRightTab: "threads" as const,
         selectedThreadId: conversationId
       }).run(
         Command.map(
@@ -620,7 +622,11 @@ export const ProjectWorkspacePage = Html.component({
           }),
           (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
         )
-      ),
+      )
+      return !$.props.overviewOpen
+        ? next.emit(ProjectWorkspacePageEmit.RequestedOpenOverview())
+        : next
+    },
     SubmittedQuickThreadAnswer: ($, { conversationId, answer }) =>
       $.evolve({ answeringThreadId: conversationId, error: null }).run(
         Command.map(
@@ -1831,7 +1837,18 @@ export const ProjectWorkspacePage = Html.component({
           )
         )
 
-    const showCoordinatorPane = !props.overviewOpen || !model.overviewExpanded
+    const isMobile = props.isMobile === true
+    const showCoordinatorPane = !props.overviewOpen || (!model.overviewExpanded && !isMobile)
+    const renderMobileOverviewCloseBtn = () =>
+      Button(h, {
+        color: "secondary",
+        variant: "ghost",
+        size: "xs",
+        uniform: true,
+        attrs: { "data-testid": "overview-close-mobile-btn", title: "Back to chat", "aria-label": "Back to chat" },
+        onClick: ProjectWorkspacePageMessage.ClickedCloseOverview(),
+        children: Icon(h, { name: "x", size: 14 })
+      })
 
     return h.div
       .attrs({ "data-testid": "project-workspace-page" })
@@ -2053,63 +2070,39 @@ export const ProjectWorkspacePage = Html.component({
                   workspace.threads.length > 0 ||
                   (ENABLE_WEB_EXTENDED_WORKSPACE_UI && (openPrs.length > 0 || mergedPrs.length > 0))
                     ? h.div
-                      .attrs({ "data-testid": "coordinator-inline-strip" })
-                      .class("mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-3 text-xs sm:px-6")
+                      .attrs({ "data-slot": "coordinator-inline-strip", "data-testid": "coordinator-inline-strip" })
+                      .class("oa-inline-strip mx-auto mb-1.5 w-full max-w-3xl flex-nowrap items-center gap-1.5 overflow-x-auto px-3 text-xs sm:flex-wrap sm:overflow-visible sm:px-6")
                       .children(
                         ...workspace.threads.slice(0, 4).map((t) => {
+                          const onPick = ProjectWorkspacePageMessage.SelectedThread({ conversationId: t.conversationId })
                           if (props.advancedProjectView === true) {
-                            const dotCls =
-                              t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
-                                ? "bg-warning"
-                                : t.triageState === "working"
-                                  ? "bg-info"
-                                  : "bg-success"
-                            const shortStatus =
-                              t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
-                                ? "needs review"
-                                : t.triageState === "working"
-                                  ? t.progressTotal > 0
-                                    ? `working ${t.progressDone}/${t.progressTotal}`
-                                    : "working"
-                                  : t.triageState === "resolved"
-                                    ? "resolved"
-                                    : "ready"
+                            const dotCls = t.triageState === "waiting_on_user" || t.triageState === "ready_for_review" ? "bg-warning" : t.triageState === "working" ? "bg-info" : "bg-success"
+                            const shortStatus = t.triageState === "waiting_on_user" || t.triageState === "ready_for_review" ? "needs review" : t.triageState === "working" ? (t.progressTotal > 0 ? `working ${t.progressDone}/${t.progressTotal}` : "working") : t.triageState === "resolved" ? "resolved" : "ready"
                             return Button(h, {
                               key: `inline-thr-${t.conversationId}`,
                               color: "secondary",
                               variant: "outline",
                               size: "2xs",
                               pill: true,
-                              className: "!border-subtle !bg-surface-elevated/60 hover:!border-default",
-                              onClick: ProjectWorkspacePageMessage.SelectedThread({
-                                conversationId: t.conversationId
-                              }),
+                              className: "shrink-0 max-w-[14rem] !border-subtle !bg-surface-elevated/60 hover:!border-default",
+                              attrs: { title: `${t.title} · ${shortStatus}` },
+                              onClick: onPick,
                               children: [
                                 h.span.class(`h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`),
-                                h.span
-                                  .class("oa-text-12 text-secondary")
-                                  .children(`${t.title.slice(0, 26)} · ${shortStatus}`)
+                                h.span.class("oa-text-12 truncate text-secondary").children(`${t.title} · ${shortStatus}`)
                               ]
                             })
                           }
                           return Button(h, {
                             key: `inline-thr-${t.conversationId}`,
-                            color:
-                              t.triageState === "waiting_on_user"
-                                ? "info"
-                                : t.triageState === "ready_for_review"
-                                  ? "success"
-                                  : "secondary",
+                            color: t.triageState === "waiting_on_user" ? "info" : t.triageState === "ready_for_review" ? "success" : "secondary",
                             variant: "soft",
                             size: "2xs",
                             pill: true,
-                            onClick: ProjectWorkspacePageMessage.SelectedThread({
-                              conversationId: t.conversationId
-                            }),
-                            children: [
-                              Icon(h, { name: "git-branch", size: 11 }),
-                              h.span(t.title.slice(0, 28))
-                            ]
+                            className: "shrink-0 max-w-[13.5rem]",
+                            attrs: { title: t.title },
+                            onClick: onPick,
+                            children: [Icon(h, { name: "git-branch", size: 11, className: "shrink-0" }), h.span.class("truncate").children(t.title)]
                           })
                         }),
                         ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
@@ -2120,6 +2113,7 @@ export const ProjectWorkspacePage = Html.component({
                                 variant: "outline",
                                 size: "2xs",
                                 pill: true,
+                                className: "shrink-0",
                                 onClick: ProjectWorkspacePageMessage.ClickedMergePr({ prId: pr.id }),
                                 children: `Merge #${pr.prNumber}`
                               })
@@ -2127,13 +2121,7 @@ export const ProjectWorkspacePage = Html.component({
                           : []),
                         ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
                           ? mergedPrs.slice(0, 2).map((pr) =>
-                              Badge(h, {
-                                color: "discovery",
-                                variant: "soft",
-                                size: "sm",
-                                pill: true,
-                                children: `Merged #${pr.prNumber}`
-                              })
+                              Badge(h, { color: "discovery", variant: "soft", size: "sm", pill: true, className: "shrink-0", children: `Merged #${pr.prNumber}` })
                             )
                           : [])
                       )
@@ -2173,7 +2161,7 @@ export const ProjectWorkspacePage = Html.component({
                           showContextStrip: false,
                           running: coordRunning,
                           submitting: model.sendingCoordinator,
-                          autoFocus: true,
+                          autoFocus: !isMobile,
                           ariaLabel: "Message project coordinator",
                           textareaTestId: "coordinator-composer-input",
                           sendAriaLabel: "Send",
@@ -2289,7 +2277,7 @@ export const ProjectWorkspacePage = Html.component({
                   "data-advanced-project-view": "true"
                 })
                 .class(
-                  model.overviewExpanded
+                  model.overviewExpanded || isMobile
                     ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-[var(--oa-frame-bg)]"
                     : "flex min-h-0 min-w-0 w-full max-w-[22rem] shrink-0 flex-col overflow-hidden overflow-x-hidden border-l border-subtle bg-[var(--oa-frame-bg)] lg:w-80"
                 )
@@ -2337,22 +2325,24 @@ export const ProjectWorkspacePage = Html.component({
                         })
                       ),
                       h.div.class("flex shrink-0 items-center gap-0.5").children(
-                        Button(h, {
-                          color: "secondary",
-                          variant: "ghost",
-                          size: "xs",
-                          uniform: true,
-                          attrs: {
-                            "data-testid": "overview-expand-btn",
-                            title: model.overviewExpanded ? "Restore split view" : "Expand",
-                            "aria-label": model.overviewExpanded ? "Restore split view" : "Expand"
-                          },
-                          onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
-                          children: Icon(h, {
-                            name: model.overviewExpanded ? "minimize-2" : "maximize-2",
-                            size: 12
-                          })
-                        })
+                        isMobile
+                          ? renderMobileOverviewCloseBtn()
+                          : Button(h, {
+                              color: "secondary",
+                              variant: "ghost",
+                              size: "xs",
+                              uniform: true,
+                              attrs: {
+                                "data-testid": "overview-expand-btn",
+                                title: model.overviewExpanded ? "Restore split view" : "Expand",
+                                "aria-label": model.overviewExpanded ? "Restore split view" : "Expand"
+                              },
+                              onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
+                              children: Icon(h, {
+                                name: model.overviewExpanded ? "minimize-2" : "maximize-2",
+                                size: 12
+                              })
+                            })
                       )
                     ),
 
@@ -2715,7 +2705,7 @@ export const ProjectWorkspacePage = Html.component({
           ? h.aside
             .attrs({ "data-testid": "project-overview-pane" })
             .class(
-              model.overviewExpanded
+              model.overviewExpanded || isMobile
                 ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-surface-secondary"
                 : "flex min-h-0 min-w-0 w-full max-w-[30rem] shrink-0 flex-col overflow-hidden overflow-x-hidden bg-surface-secondary lg:w-[28rem]"
             )
@@ -2734,17 +2724,19 @@ export const ProjectWorkspacePage = Html.component({
                     : null
                 ),
                 h.div.class("flex shrink-0 items-center gap-1").children(
-                  Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "2xs",
-                    attrs: {
-                      "data-testid": "overview-expand-btn",
-                      title: model.overviewExpanded ? "Restore split view" : "Expand Overview"
-                    },
-                    onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
-                    children: model.overviewExpanded ? "Split View" : "Expand"
-                  })
+                  isMobile
+                    ? renderMobileOverviewCloseBtn()
+                    : Button(h, {
+                        color: "secondary",
+                        variant: "ghost",
+                        size: "2xs",
+                        attrs: {
+                          "data-testid": "overview-expand-btn",
+                          title: model.overviewExpanded ? "Restore split view" : "Expand Overview"
+                        },
+                        onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
+                        children: model.overviewExpanded ? "Split View" : "Expand"
+                      })
                 )
               ),
 
