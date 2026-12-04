@@ -241,6 +241,7 @@ export const lchThemeToCssVariables = (
   "--color-surface-tertiary": lchToHex(theme.bgElevated),
   "--color-surface-elevated": lchToHex(theme.bgElevated),
   "--color-surface-elevated-secondary": lchToHex(theme.bgHover),
+  "--oa-composer-glass-surface": lchToHex(theme.isLight ? theme.bgElevated : theme.bgHover),
   "--oa-border-divider": lchToHex(theme.borderFaint),
   "--oa-border-frame": lchToHex(theme.border),
   "--oa-border-divider-thin": lchToHex(theme.borderFaintThin),

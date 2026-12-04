@@ -33,17 +33,17 @@
   --oa-glass-opacity: 98%;
   --oa-glass-saturation: 1.04;
   --oa-shadow-composer:
-    0 10px 30px -12px rgb(0 0 0 / 70%),
-    0 1px 4px -1px rgb(0 0 0 / 45%);
-  --oa-composer-glass-surface: #111113;
-  --oa-composer-outline: rgb(255 255 255 / 11%);
-  --oa-composer-outline-focus: rgb(255 255 255 / 26%);
-  --oa-composer-highlight: rgb(255 255 255 / 4%);
+    0 12px 32px -12px rgb(0 0 0 / 75%),
+    0 2px 6px -1px rgb(0 0 0 / 50%);
+  --oa-composer-glass-surface: #151518;
+  --oa-composer-outline: rgb(255 255 255 / 10%);
+  --oa-composer-outline-focus: rgb(255 255 255 / 22%);
+  --oa-composer-highlight: rgb(255 255 255 / 5.5%);
   --oa-composer-accent: rgb(255 255 255 / 6%);
   --oa-composer-accent-strong: rgb(255 255 255 / 11%);
   --oa-composer-input-bg: rgb(255 255 255 / 5%);
   --oa-composer-input-checked: rgb(255 255 255 / 12%);
-  --oa-composer-popover-bg: #141416;
+  --oa-composer-popover-bg: #17171b;
   --oa-composer-popover-border: rgb(255 255 255 / 11%);
   --oa-composer-popover-shadow:
     0 20px 44px -8px rgb(0 0 0 / 78%),
@@ -77,7 +77,7 @@
   inset: 0;
   z-index: 1;
   border-radius: inherit;
-  border: 1px solid var(--oa-composer-outline);
+  border: var(--oa-thin-pixel, 1px) solid var(--oa-composer-outline);
   box-shadow: inset 0 1px 0 var(--oa-composer-highlight);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
