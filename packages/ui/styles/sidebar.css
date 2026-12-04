@@ -373,7 +373,7 @@
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 [data-slot="sidebar-menu-button"][data-two-line="true"] [data-slot="sidebar-menu-button-content"] {
@@ -385,14 +385,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
+  width: 15px;
   height: 18px;
   flex-shrink: 0;
   color: var(--oa-sb-text-secondary);
   transition: color 100ms ease;
 }
 
-[data-slot="sidebar-menu-button"][data-two-line="true"] [data-slot="sidebar-menu-button-icon"] {
+[data-slot="sidebar-menu-button"][data-two-line="true"] [data-slot="sidebar-menu-button-icon"]:not(:has(svg)) {
   width: 10px;
 }
 
@@ -594,7 +594,7 @@
 }
 
 [data-slot="sidebar-group-chevron"] {
-  opacity: 0;
+  opacity: 0.6;
   transition: opacity 100ms ease, transform 120ms ease;
 }
 
