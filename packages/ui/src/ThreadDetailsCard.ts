@@ -127,14 +127,13 @@ export const ThreadDetailsCard = Html.component({
     const isKnowledgeMode = workspaceMode === "knowledge"
     const onlineHosts = (props.desktopHosts ?? []).filter((host) => host.online)
     const canHandoff = props.canHandoff !== false
-    const topClass = props.findBarOpen ? "top-14" : "top-3"
     const branch = isKnowledgeMode ? "" : (props.branchLabel?.trim() ?? "")
     const repo = isKnowledgeMode ? "" : (props.repoLabel?.trim() ?? "")
     const changedFilesCount = props.changedFilesCount ?? 0
 
     return h.aside
       .class(
-        `oa-thread-details-card hidden xl:flex flex-col absolute right-3 ${topClass} z-20 w-60 rounded-2xl border border-default bg-surface-elevated/95 backdrop-blur-md shadow-lg text-xs text-primary transition-[top] duration-150 overflow-hidden select-none`
+        "oa-thread-details-card hidden xl:flex flex-col shrink-0 w-64 h-full border-l border-subtle bg-[var(--oa-sidebar-bg)] text-xs text-primary overflow-y-auto select-none"
       )
       .attrs({
         role: "region",
@@ -144,8 +143,11 @@ export const ThreadDetailsCard = Html.component({
         "data-testid": props.testId ?? "thread-details-card"
       })
       .children(
-        // Section 1: Execution Target & Workspace / Repo / Branch
-        h.div.class("flex flex-col gap-0.5 p-1.5").children(
+        // Section 1: Environment — Execution Target & Workspace / Repo / Branch
+        h.div.class("flex flex-col gap-0.5 px-2.5 pt-3 pb-2.5").children(
+          h.div
+            .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
+            .children("Environment"),
           h.button
             .class(
               "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
@@ -288,7 +290,7 @@ export const ThreadDetailsCard = Html.component({
 
         // Section 2: Git & Changes shortcuts (hidden cleanly in Knowledge/Reader mode)
         !isKnowledgeMode
-          ? h.div.class("flex flex-col gap-0.5 border-t border-subtle p-1.5").children(
+          ? h.div.class("flex flex-col gap-0.5 border-t border-subtle px-2.5 py-2.5").children(
               h.button
                 .class(
                   "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
@@ -331,12 +333,15 @@ export const ThreadDetailsCard = Html.component({
         // Section 3: Quick jumps — Sources / Canvas / Drafts / Side Chat in Knowledge mode; Files / Terminal / Preview in Code mode
         isKnowledgeMode
           ? h.div
-              .class("grid grid-cols-2 gap-1 border-t border-subtle p-1.5")
+              .class("flex flex-col gap-0.5 border-t border-subtle px-2.5 py-2.5")
               .attrs({ "data-testid": "thread-details-knowledge-actions" })
               .children(
+                h.div
+                  .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
+                  .children("Workspace"),
                 h.button
                   .class(
-                    "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                   )
                   .attrs({
                     type: "button",
@@ -345,12 +350,12 @@ export const ThreadDetailsCard = Html.component({
                   })
                   .on("click", () => ThreadDetailsCardMessage.ClickedSources())
                   .children(
-                    Icon(h, { name: "bookmark", size: 12, className: "shrink-0" }),
+                    Icon(h, { name: "bookmark", size: 13, className: "shrink-0 text-tertiary" }),
                     h.span("Sources")
                   ),
                 h.button
                   .class(
-                    "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                   )
                   .attrs({
                     type: "button",
@@ -359,12 +364,12 @@ export const ThreadDetailsCard = Html.component({
                   })
                   .on("click", () => ThreadDetailsCardMessage.ClickedCanvas())
                   .children(
-                    Icon(h, { name: "layers", size: 12, className: "shrink-0" }),
+                    Icon(h, { name: "layers", size: 13, className: "shrink-0 text-tertiary" }),
                     h.span("Canvas")
                   ),
                 h.button
                   .class(
-                    "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                   )
                   .attrs({
                     type: "button",
@@ -373,12 +378,12 @@ export const ThreadDetailsCard = Html.component({
                   })
                   .on("click", () => ThreadDetailsCardMessage.ClickedDrafts())
                   .children(
-                    Icon(h, { name: "file-text", size: 12, className: "shrink-0" }),
+                    Icon(h, { name: "file-text", size: 13, className: "shrink-0 text-tertiary" }),
                     h.span("Drafts")
                   ),
                 h.button
                   .class(
-                    "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                   )
                   .attrs({
                     type: "button",
@@ -387,14 +392,17 @@ export const ThreadDetailsCard = Html.component({
                   })
                   .on("click", () => ThreadDetailsCardMessage.ClickedSideChat())
                   .children(
-                    Icon(h, { name: "message-square", size: 12, className: "shrink-0" }),
+                    Icon(h, { name: "message-square", size: 13, className: "shrink-0 text-tertiary" }),
                     h.span("Side Chat")
                   )
               )
-          : h.div.class("grid grid-cols-3 gap-1 border-t border-subtle p-1.5").children(
+          : h.div.class("flex flex-col gap-0.5 border-t border-subtle px-2.5 py-2.5").children(
+              h.div
+                .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
+                .children("Workspace"),
               h.button
                 .class(
-                  "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                 )
                 .attrs({
                   type: "button",
@@ -403,12 +411,12 @@ export const ThreadDetailsCard = Html.component({
                 })
                 .on("click", () => ThreadDetailsCardMessage.ClickedFiles())
                 .children(
-                  Icon(h, { name: "folder", size: 12, className: "shrink-0" }),
+                  Icon(h, { name: "folder", size: 13, className: "shrink-0 text-tertiary" }),
                   h.span("Files")
                 ),
               h.button
                 .class(
-                  "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                 )
                 .attrs({
                   type: "button",
@@ -417,12 +425,12 @@ export const ThreadDetailsCard = Html.component({
                 })
                 .on("click", () => ThreadDetailsCardMessage.ClickedTerminal())
                 .children(
-                  Icon(h, { name: "terminal", size: 12, className: "shrink-0" }),
+                  Icon(h, { name: "terminal", size: 13, className: "shrink-0 text-tertiary" }),
                   h.span("Terminal")
                 ),
               h.button
                 .class(
-                  "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-secondary hover:text-primary hover:bg-surface-secondary transition-colors cursor-pointer"
                 )
                 .attrs({
                   type: "button",
@@ -431,7 +439,7 @@ export const ThreadDetailsCard = Html.component({
                 })
                 .on("click", () => ThreadDetailsCardMessage.ClickedPreview())
                 .children(
-                  Icon(h, { name: "monitor", size: 12, className: "shrink-0" }),
+                  Icon(h, { name: "monitor", size: 13, className: "shrink-0 text-tertiary" }),
                   h.span("Preview")
                 )
             )

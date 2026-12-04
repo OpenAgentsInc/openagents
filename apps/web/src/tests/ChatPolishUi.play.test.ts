@@ -520,11 +520,11 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
         }
       ])
 
-      // Opening FindBar shifts details card down cleanly (top-14)
+      // Opening FindBar keeps the dedicated right details sidebar docked cleanly alongside the center column
       yield* play.press("f", { meta: true })
       yield* TestClock.adjust("20 millis")
-      const shiftedClass = attrOf(play.root.get(Locator.testId("thread-details-card")), "class") ?? ""
-      expect(shiftedClass).toContain("top-14")
+      const sidebarClass = attrOf(play.root.get(Locator.testId("thread-details-card")), "class") ?? ""
+      expect(sidebarClass).toContain("border-l")
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 

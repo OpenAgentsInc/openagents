@@ -644,56 +644,6 @@ export const renderActiveSessionChatMain = (
 
       isEmptyChat ? h.div.class("flex-1") : null,
 
-      showThreadDetailsCard
-        ? ThreadDetailsCard(h, {
-            key: `thread-details-${model.sessionId}`,
-            props: {
-              open: true,
-              executionTarget: detailsExecutionTarget,
-              targetLabel: detailsTargetLabel,
-              workspaceLabel: effectiveProject?.name || effectiveEnvName,
-              workspaceMode: activeWorkspaceMode,
-              ...(detailsPrimaryRepo !== undefined && activeWorkspaceMode === "code"
-                ? { repoLabel: detailsPrimaryRepo }
-                : {}),
-              ...(activeWorkspaceMode === "code" ? { branchLabel: detailsBranchLabel } : {}),
-              canHandoff: !model.activeConversationArchived,
-              ...(snapshot?.desktopHostId !== undefined
-                ? { desktopHostId: snapshot.desktopHostId }
-                : {}),
-              desktopHosts: desktopHosts.map((host) => ({
-                id: host.id,
-                label: host.label,
-                online: host.online
-              })),
-              findBarOpen: model.findOpen
-            },
-            onEmit: (ev) => {
-              if (ev._tag === "RequestedHandoff") {
-                return AppMessage.RequestedDetailsHandoff({
-                  target: ev.target,
-                  ...(ev.desktopHostId !== undefined ? { desktopHostId: ev.desktopHostId } : {})
-                })
-              }
-              if (ev._tag === "RequestedOpenEnvironments") {
-                return platform.local.localFilesystem && activeEnv.id === "local_mac"
-                  ? AppMessage.RequestedPickFolder()
-                  : AppMessage.OpenedEnvironments()
-              }
-              if (ev._tag === "RequestedOpenTerminal") {
-                return AppMessage.ToggledTerminalDrawer()
-              }
-              if (ev._tag === "RequestedOpenSideChat") {
-                return AppMessage.OpenedBtw()
-              }
-              if (ev._tag === "RequestedClose") {
-                return AppMessage.ToggledThreadDetails()
-              }
-              return undefined
-            }
-          })
-        : null,
-
       model.terminalDrawerOpen
         ? h.section
             .class("oa-terminal-drawer")
@@ -748,8 +698,63 @@ export const renderActiveSessionChatMain = (
         : null
     )
 
+  const primaryWithDetailsSidebar = h.div
+    .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
+    .children(
+      primaryMain,
+      showThreadDetailsCard
+        ? ThreadDetailsCard(h, {
+            key: `thread-details-${model.sessionId}`,
+            props: {
+              open: true,
+              executionTarget: detailsExecutionTarget,
+              targetLabel: detailsTargetLabel,
+              workspaceLabel: effectiveProject?.name || effectiveEnvName,
+              workspaceMode: activeWorkspaceMode,
+              ...(detailsPrimaryRepo !== undefined && activeWorkspaceMode === "code"
+                ? { repoLabel: detailsPrimaryRepo }
+                : {}),
+              ...(activeWorkspaceMode === "code" ? { branchLabel: detailsBranchLabel } : {}),
+              canHandoff: !model.activeConversationArchived,
+              ...(snapshot?.desktopHostId !== undefined
+                ? { desktopHostId: snapshot.desktopHostId }
+                : {}),
+              desktopHosts: desktopHosts.map((host) => ({
+                id: host.id,
+                label: host.label,
+                online: host.online
+              })),
+              findBarOpen: model.findOpen
+            },
+            onEmit: (ev) => {
+              if (ev._tag === "RequestedHandoff") {
+                return AppMessage.RequestedDetailsHandoff({
+                  target: ev.target,
+                  ...(ev.desktopHostId !== undefined ? { desktopHostId: ev.desktopHostId } : {})
+                })
+              }
+              if (ev._tag === "RequestedOpenEnvironments") {
+                return platform.local.localFilesystem && activeEnv.id === "local_mac"
+                  ? AppMessage.RequestedPickFolder()
+                  : AppMessage.OpenedEnvironments()
+              }
+              if (ev._tag === "RequestedOpenTerminal") {
+                return AppMessage.ToggledTerminalDrawer()
+              }
+              if (ev._tag === "RequestedOpenSideChat") {
+                return AppMessage.OpenedBtw()
+              }
+              if (ev._tag === "RequestedClose") {
+                return AppMessage.ToggledThreadDetails()
+              }
+              return undefined
+            }
+          })
+        : null
+    )
+
   if (model.splitThreadId === null) {
-    return primaryMain
+    return primaryWithDetailsSidebar
   }
 
   const splitThreadId = model.splitThreadId

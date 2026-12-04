@@ -175,11 +175,7 @@ export const renderTranscript = <Msg>(
           vl.viewport(
             h.div
               .attrs({ "data-testid": "transcript-viewport", role: "log", "aria-live": "polite" })
-              .class(
-                options?.detailsCardVisible
-                  ? "min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-6 pb-0 sm:px-6 sm:pt-8 xl:pr-[264px]"
-                  : "min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-6 pb-0 sm:px-6 sm:pt-8"
-              )
+              .class("min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-6 pb-0 sm:px-6 sm:pt-8")
           ).children(
             vl.list(h.ol.class("mx-auto flex max-w-3xl flex-col gap-3")).children(
               vl.items.map((index) => {
@@ -253,8 +249,7 @@ export const renderTranscript = <Msg>(
             key: "transcript-timeline-minimap",
             props: {
               markers: minimapMarkers,
-              activeMessageId: options?.activeMinimapMessageId ?? options?.activeFindMessageId ?? null,
-              ...(options?.detailsCardVisible ? { offsetForDetailsCard: true } : {})
+              activeMessageId: options?.activeMinimapMessageId ?? options?.activeFindMessageId ?? null
             },
             onEmit: {
               JumpedToMessage: ({ messageId }) => options?.onMinimapJump?.(messageId),
