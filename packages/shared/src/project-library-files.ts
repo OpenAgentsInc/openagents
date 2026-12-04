@@ -238,6 +238,53 @@ const extractFileExtension = (fileName: string): string => {
   return base.slice(lastDot).toLowerCase()
 }
 
+const EXTRACTABLE_DOCUMENT_MIME_TYPES = new Set<string>([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/vnd.oasis.opendocument.presentation",
+  "application/epub+zip",
+  "application/rtf",
+  "text/rtf"
+])
+
+const EXTRACTABLE_DOCUMENT_EXTENSIONS = new Set<string>([
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".odt",
+  ".ods",
+  ".odp",
+  ".epub",
+  ".rtf"
+])
+
+export const isExtractableDocumentLibraryMimeType = (
+  mimeType: string,
+  fileName?: string
+): boolean => {
+  const normalized = normalizeMimeType(mimeType)
+  if (EXTRACTABLE_DOCUMENT_MIME_TYPES.has(normalized)) return true
+  if (typeof fileName === "string" && fileName.length > 0) {
+    const ext = extractFileExtension(fileName)
+    if (ext.length > 0 && EXTRACTABLE_DOCUMENT_EXTENSIONS.has(ext)) return true
+  }
+  return false
+}
+
+const looksLikeExtractedDocumentText = (content: string): boolean => {
+  const trimmed = content.trim()
+  if (trimmed.length === 0) return false
+  if (trimmed.startsWith("%PDF-")) return false
+  if (trimmed.startsWith("Binary file:")) return false
+  if (trimmed.includes("\u0000")) return false
+  return true
+}
+
 export const isTextLibraryMimeType = (mimeType: string, fileName?: string): boolean => {
   const normalized = normalizeMimeType(mimeType)
   if (normalized.startsWith("text/")) return true
@@ -424,14 +471,29 @@ export const buildSandboxLibraryFiles = (
     if (result.length >= MAX_SANDBOX_LIBRARY_FILES) break
     if (typeof item.content !== "string" || item.content.trim().length === 0) continue
     const fileNameHint = typeof item.fileName === "string" ? item.fileName : undefined
-    if (!isTextLibraryMimeType(item.mimeType, fileNameHint)) continue
+    const isDirectText = isTextLibraryMimeType(item.mimeType, fileNameHint)
+    const isExtractedDoc =
+      !isDirectText &&
+      isExtractableDocumentLibraryMimeType(item.mimeType, fileNameHint) &&
+      looksLikeExtractedDocumentText(item.content)
+    if (!isDirectText && !isExtractedDoc) continue
 
     const boundedContent = truncateContentToByteCap(item.content, MAX_SANDBOX_LIBRARY_FILE_BYTES)
     const contentBytes = utf8ByteLength(boundedContent)
     if (contentBytes === 0) continue
     if (totalBytes + contentBytes > MAX_SANDBOX_LIBRARY_TOTAL_BYTES) continue
 
-    const baseRelativePath = buildSandboxLibraryRelativePath(item)
+    const pathSource = isExtractedDoc
+      ? {
+          ...item,
+          fileName:
+            typeof item.fileName === "string" && item.fileName.trim().length > 0
+              ? `${item.fileName.trim().replace(/\.[^.]+$/, "")}.extracted.md`
+              : `${item.title.trim() || "document"}.extracted.md`,
+          mimeType: "text/markdown"
+        }
+      : item
+    const baseRelativePath = buildSandboxLibraryRelativePath(pathSource)
     const relativePath = deduplicateRelativePath(baseRelativePath, usedLower)
     if (!isSafeLibraryRelativePath(relativePath)) continue
 

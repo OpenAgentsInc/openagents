@@ -7,9 +7,11 @@ import { HttpRouter, HttpServerResponse } from "effect/http"
 import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   inferLibraryMimeType,
+  isExtractableDocumentLibraryMimeType,
   isTextLibraryMimeType,
   MAX_LIBRARY_UPLOAD_BYTES
 } from "@openagentsinc/shared/project-library-files.ts"
+import { DocumentText } from "../DocumentText.ts"
 import {
   AddLibraryCommentRequest,
   CoordinatorMessageRequest,
@@ -560,9 +562,31 @@ export const ProjectsRoutes = HttpRouter.addAll(
               storageId = stored.storageId
             }
             const isText = isTextLibraryMimeType(mimeType, fileName)
-            const content = isText
+            let content = isText
               ? new TextDecoder("utf-8", { fatal: false }).decode(bytes).slice(0, 120000)
               : `Binary file: ${fileName} (${mimeType}, ${bytes.byteLength.toLocaleString("en-US")} bytes)`
+            let summary = isText
+              ? content.replace(/\s+/g, " ").trim().slice(0, 160)
+              : `${fileName} · ${mimeType} · ${Math.max(1, Math.round(bytes.byteLength / 1024))} KB`
+
+            if (!isText && isExtractableDocumentLibraryMimeType(mimeType, fileName)) {
+              const docTextOpt = yield* Effect.serviceOption(DocumentText)
+              const docText = docTextOpt._tag === "Some" ? docTextOpt.value : DocumentText.make()
+              const extracted = yield* docText
+                .extractBuffer(bytes, fileName)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (extracted && extracted.text.trim().length > 0) {
+                content = extracted.text.slice(0, 120000)
+                const pagePrefix =
+                  typeof extracted.pageCount === "number" && extracted.pageCount > 0
+                    ? `${extracted.pageCount} ${extracted.pageCount === 1 ? "page" : "pages"} · `
+                    : ""
+                summary = `${pagePrefix}${content.replace(/\s+/g, " ").trim()}`.slice(0, 160)
+              } else if (extracted && typeof extracted.pageCount === "number" && extracted.pageCount > 0) {
+                summary = `${fileName} · ${extracted.pageCount} ${extracted.pageCount === 1 ? "page" : "pages"} · ${Math.max(1, Math.round(bytes.byteLength / 1024))} KB`
+              }
+            }
+
             const title = (payload.title ?? "").trim() || fileName
             const item = yield* projectWorkspaceStore.upsertLibraryItem(principal.accountId, id, {
               kind: payload.kind ?? "upload",
@@ -570,9 +594,7 @@ export const ProjectsRoutes = HttpRouter.addAll(
               title,
               mimeType,
               content,
-              summary: isText
-                ? content.replace(/\s+/g, " ").trim().slice(0, 160)
-                : `${fileName} · ${mimeType} · ${Math.max(1, Math.round(bytes.byteLength / 1024))} KB`,
+              summary,
               ...(storageId !== undefined ? { storageId } : {}),
               byteLength: bytes.byteLength,
               fileName,

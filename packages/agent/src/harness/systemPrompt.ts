@@ -1007,6 +1007,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
             "- Git safety: NEVER run `git commit` or `git push` unless the user's current message explicitly asks you to commit or push."
           ]),
       "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.",
+      "- PDFs: `read` handles PDFs natively (attaching both visual PDF input and extracted text); use `read_pdf` (`mode: \"info\" | \"text\" | \"search\" | \"visual\"`, `pages: \"1-5\"`) for page ranges, full-text search, or high-DPI PNG renders of Figma/Skia/scanned boards — never hand-roll Python zlib/CMap PDF decoders.",
       "- For non-trivial math, algebra, combinatorics, or data transformations, run a concise python3 script via `shell` to cross-check instead of relying on mental arithmetic.",
       ...(opts.memoryToolsEnabled
         ? [

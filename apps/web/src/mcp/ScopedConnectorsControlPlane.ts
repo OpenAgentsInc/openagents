@@ -177,20 +177,36 @@ const DriveGetFileMetadataTool = Tool.make("drive_get_file_metadata", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
 
+const DriveReadFileExtractionSchema = Schema.Struct({
+  format: Schema.String,
+  truncated: Schema.Boolean,
+  pageCount: Schema.optional(Schema.Number),
+  pagesReturned: Schema.optional(Schema.Array(Schema.Number)),
+  likelyVisualOrScanned: Schema.optional(Schema.Boolean),
+  title: Schema.optional(Schema.String),
+  author: Schema.optional(Schema.String),
+  hint: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String)
+})
+
 const DriveReadFileTool = Tool.make("drive_read_file", {
   description:
-    "Read or export a Google Drive file (auto-exports Google Docs to Markdown, Sheets to CSV, Slides to text) inside a mounted folder.",
+    "Read or export a Google Drive file inside a mounted folder. Automatically exports Google Docs/Sheets/Slides to text AND extracts layout-accurate Unicode text + metadata from PDFs (including Chromium/Skia/Figma CID-keyed fonts) and Office documents (DOCX/XLSX/PPTX). Pass `pages` (e.g. \"1-5\") for PDF page ranges, or `include_raw_base64: true` (e.g. with `oa-mcp --save-file <path.pdf>`) to also retrieve raw binary bytes for visual inspection.",
   parameters: Schema.Struct({
     mount_id: Schema.String,
     file_id: Schema.String,
-    export_format: Schema.optional(Schema.String)
+    export_format: Schema.optional(Schema.String),
+    pages: Schema.optional(Schema.String),
+    include_raw_base64: Schema.optional(Schema.Boolean)
   }),
   success: Schema.Struct({
     file: DriveFileSummary,
     content: Schema.String,
     encoding: Schema.Literals(["utf8", "base64"]),
     contentType: Schema.String,
-    byteLength: Schema.Number
+    byteLength: Schema.Number,
+    extractedText: Schema.optional(Schema.String),
+    extraction: Schema.optional(DriveReadFileExtractionSchema)
   }),
   failure: Schema.String,
   dependencies: [McpCurrentAccount]
@@ -435,7 +451,11 @@ export const makeScopedConnectorsToolkitHandlers = (deps: ScopedConnectorsToolki
         const account = yield* McpCurrentAccount
         return yield* deps.scopedConnectors
           .driveReadFile(account.accountId, params.mount_id, params.file_id, {
-            ...(params.export_format ? { exportFormat: params.export_format } : {})
+            ...(params.export_format ? { exportFormat: params.export_format } : {}),
+            ...(params.pages ? { pages: params.pages } : {}),
+            ...(params.include_raw_base64 !== undefined
+              ? { includeRawBase64: params.include_raw_base64 }
+              : {})
           })
           .pipe(Effect.mapError(mapErr))
       }).pipe(withMcpSpan({ method: "tools/call", target: "drive_read_file" })),

@@ -41,7 +41,9 @@ import {
   encodePinnedLine,
   encodeStopLine,
   encodeTaskLine,
+  sanitizeDocumentAttachments,
   sanitizeImageAttachments,
+  type DocumentAttachmentWire,
   type ImageAttachmentWire
 } from "@openagentsinc/shared/wire-encode.ts"
 import { CHECKPOINT_BASELINE_TURN } from "@openagentsinc/shared/workspace-core.ts"
@@ -110,11 +112,17 @@ export const handleSessionTurnAction = async (
 ): Promise<void> => {
   const rawTask = typeof body["task"] === "string" ? body["task"].trim() : ""
   const attachments = sanitizeImageAttachments(body["attachments"])
-  if (!rawTask && attachments.length === 0) {
+  const documentAttachments = sanitizeDocumentAttachments(body["documentAttachments"])
+  if (!rawTask && attachments.length === 0 && documentAttachments.length === 0) {
     sendJson(res, 400, { error: "task is required" })
     return
   }
-  const task = rawTask.length > 0 ? rawTask : defaultImagePrompt(attachments.length)
+  const task =
+    rawTask.length > 0
+      ? rawTask
+      : attachments.length > 0
+        ? defaultImagePrompt(attachments.length)
+        : "Analyze the attached PDF document."
   const persistedAttachments = buildPersistedAttachments(attachments)
   // Immutable account binding already verified by caller; never overwrite live.accountId!
   if (typeof body["projectId"] === "string" && body["projectId"].trim().length > 0) {
@@ -318,7 +326,8 @@ export const handleSessionTurnAction = async (
         model: effectiveModel,
         effort: params.effort,
         mode: params.mode,
-        ...(attachments.length > 0 ? { attachments } : {})
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(documentAttachments.length > 0 ? { documentAttachments } : {})
       })
     )
   }
@@ -413,9 +422,9 @@ export const handleSessionTurnAction = async (
   live.turnStreamedCharsSinceLastUsage = 0
   live.turnCostMicros = 0
   const warmupStartMs = Date.now()
-  // Best-effort materialize attached images into .openagents/attachments/ inside the session workspace
-  // so sandbox tools (python, imagemagick, Read, etc.) can also inspect or transform them on disk.
-  if (attachments.length > 0) {
+  // Best-effort materialize attached images and PDFs into .openagents/attachments/ inside the session workspace
+  // so sandbox tools (read, read_pdf, pdftoppm, python, imagemagick) can also inspect or transform them on disk.
+  if (attachments.length > 0 || documentAttachments.length > 0) {
     try {
       const iso = sessionIsolation.getSession(live.sessionId)
       const oaDir = path.join(live.cwd, ".openagents")
@@ -440,6 +449,17 @@ export const handleSessionTurnAction = async (
             .slice(0, 48) || `image-${i + 1}`
         const filePath = path.join(attDir, `turn-${live.turnCount}-${i + 1}-${safeBase}.${ext}`)
         fs.writeFileSync(filePath, Buffer.from(att.data, "base64"), { mode: 0o600 })
+        chownSessionPath(iso, filePath, 0o600)
+      }
+      for (let i = 0; i < documentAttachments.length; i += 1) {
+        const doc: DocumentAttachmentWire = documentAttachments[i]!
+        const safeBase =
+          doc.name
+            .replace(/[^a-zA-Z0-9._-]/g, "_")
+            .replace(/\.[^.]+$/, "")
+            .slice(0, 64) || `document-${i + 1}`
+        const filePath = path.join(attDir, `turn-${live.turnCount}-doc-${i + 1}-${safeBase}.pdf`)
+        fs.writeFileSync(filePath, Buffer.from(doc.data, "base64"), { mode: 0o600 })
         chownSessionPath(iso, filePath, 0o600)
       }
     } catch {

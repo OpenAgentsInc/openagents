@@ -8,6 +8,7 @@ import { Effect, Schema } from "effect"
 import {
   detectArtifactInteractiveHtml,
   isImageLibraryItem,
+  isPdfLibraryItem,
   ProjectArtifactViewer,
   ProjectArtifactViewerEvents
 } from "@openagentsinc/ui/workbench"
@@ -200,7 +201,59 @@ describe("ProjectArtifactViewer helpers & component", () => {
         makeLibraryItem({ mimeType: "application/pdf", storageId: "stor_pdf_1" })
       )
     ).toBe(false)
+    expect(
+      isPdfLibraryItem(
+        makeLibraryItem({ mimeType: "application/pdf", storageId: "stor_pdf_1" })
+      )
+    ).toBe(true)
+    expect(
+      isPdfLibraryItem(makeLibraryItem({ mimeType: "application/pdf", storageId: null }))
+    ).toBe(false)
   })
+
+  it.effect(
+    "renders inline PDF iframe preview and toggles cleanly to Extracted Text in ProjectArtifactViewer",
+    () =>
+      Effect.gen(function*() {
+        const pdfItem = makeLibraryItem({
+          id: "lib_pdf_1",
+          title: "board_dec1.pdf",
+          mimeType: "application/pdf",
+          storageId: "stor_pdf_board",
+          content: "--- Page 1 ---\nGraphene Grotto Architecture Board"
+        })
+
+        const PdfHarness = Html.component({
+          name: "ArtifactViewerPdfHarness",
+          model: Schema.Struct({ ok: Schema.Boolean }),
+          message: UiSchema.TaggedEnum({ Noop: {} }),
+          restore: false
+        }).make({
+          init: () => ({ ok: true }),
+          update: { Noop: ($) => $.model },
+          view: (h) =>
+            ProjectArtifactViewer(h, {
+              props: { projectId: "prj_demo", item: pdfItem },
+              onEmit: {
+                RequestedClose: () => undefined,
+                RequestedOpenSourceThread: () => undefined,
+                SubmittedComment: () => undefined,
+                RequestedMcpAppMessage: () => undefined
+              }
+            })
+        })
+
+        yield* Effect.gen(function*() {
+          const play = yield* HtmlPlay.make(PdfHarness, {})
+          yield* play.expect(Locator.testId("artifact-viewer-pdf")).toExist()
+          yield* play.expect(Locator.testId("artifact-viewer-mode-toggle")).toExist()
+          yield* play.expect(Locator.testId("artifact-viewer-download-link")).toExist()
+          yield* play.click(Locator.text("Extracted Text"))
+          yield* play.expect(Locator.testId("artifact-viewer-pdf")).toBeAbsent()
+          yield* play.expect(Locator.text("Graphene Grotto Architecture Board")).toExist()
+        }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+      })
+  )
 
   it.effect(
     "renders sandboxed McpAppFrame for HTML artifacts, switches to Source cleanly, and emits comments & source thread events",

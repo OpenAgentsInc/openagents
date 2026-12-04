@@ -6,7 +6,7 @@
  *   15s wall-clock timeout, 16 MiB input cap, 32 MiB expanded zip cap, 1M char output cap.
  *
  * Supported formats:
- *   - PDF (.pdf): uncompressed + FlateDecode streams, ToUnicode CMap, BT..ET text blocks
+ *   - PDF (.pdf): Mozilla pdfjs-dist (per-font CID/ToUnicode CMaps, Form XObjects, PDF 1.5+ streams, layout order, metadata, visual/scanned detection)
  *   - DOCX (.docx): word/document.xml + footnotes, headings, tables, tabs, skipping deleted/vanished
  *   - XLSX (.xlsx): workbook sheets, sharedStrings, inline strings, formula results, row/col bounds
  *   - PPTX (.pptx): presentation slide order, text runs, skipping hidden shapes, speaker notes
@@ -22,6 +22,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
 import zlib from "node:zlib"
+import { extractPdfBuffer } from "./pdfExtract.mjs"
 
 export const MAX_INPUT_BYTES = 16 * 1024 * 1024 // 16 MiB
 export const MAX_EXPANDED_BYTES = 32 * 1024 * 1024 // 32 MiB
@@ -1186,397 +1187,15 @@ function extractEpub(buf) {
   return acc.finish()
 }
 
-// ---- PDF extractor (uncompressed + FlateDecode + ToUnicode CMap + BT..ET) ----
+// ---- PDF extractor (Mozilla pdfjs-dist + catalog-less fallback) ----
 
-function decodePdfLiteralString(raw) {
-  let out = ""
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]
-    if (ch !== "\\") {
-      out += ch
-      continue
-    }
-    i += 1
-    if (i >= raw.length) break
-    const next = raw[i]
-    if (next === "n") out += "\n"
-    else if (next === "r") out += "\r"
-    else if (next === "t") out += "\t"
-    else if (next === "b") out += "\b"
-    else if (next === "f") out += "\f"
-    else if (next === "(" || next === ")" || next === "\\") out += next
-    else if (next === "\r") {
-      if (raw[i + 1] === "\n") i += 1
-    } else if (next === "\n") {
-      // line continuation
-    } else if (next >= "0" && next <= "7") {
-      let oct = next
-      for (let k = 0; k < 2 && i + 1 < raw.length; k += 1) {
-        const d = raw[i + 1]
-        if (d >= "0" && d <= "7") {
-          oct += d
-          i += 1
-        } else {
-          break
-        }
-      }
-      out += String.fromCharCode(Number.parseInt(oct, 8) & 0xff)
-    } else {
-      out += next
-    }
-  }
-  return out
-}
-
-function decodeHexToBytes(hex) {
-  const clean = hex.replace(/\s+/g, "")
-  const padded = clean.length % 2 === 1 ? `${clean}0` : clean
-  const bytes = new Uint8Array(padded.length / 2)
-  for (let i = 0; i < bytes.length; i += 1) {
-    bytes[i] = Number.parseInt(padded.slice(i * 2, i * 2 + 2), 16) || 0
-  }
-  return bytes
-}
-
-function decodePdfHexString(hex, cmap) {
-  const bytes = decodeHexToBytes(hex)
-  if (bytes.length === 0) return ""
-  // UTF-16BE BOM
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    let out = ""
-    for (let i = 2; i + 1 < bytes.length; i += 2) {
-      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1])
-    }
-    return out
-  }
-  if (cmap && cmap.size > 0) {
-    // Try 2-byte codes first if any 4-hex keys exist
-    let out = ""
-    let matched = 0
-    if (bytes.length % 2 === 0) {
-      for (let i = 0; i < bytes.length; i += 2) {
-        const key = ((bytes[i] << 8) | bytes[i + 1]).toString(16).padStart(4, "0")
-        const mapped = cmap.get(key)
-        if (mapped !== undefined) {
-          out += mapped
-          matched += 1
-        } else {
-          out += String.fromCharCode(bytes[i], bytes[i + 1])
-        }
-      }
-      if (matched > 0) return out
-    }
-    out = ""
-    for (let i = 0; i < bytes.length; i += 1) {
-      const key = bytes[i].toString(16).padStart(2, "0")
-      out += cmap.get(key) ?? String.fromCharCode(bytes[i])
-    }
-    return out
-  }
-  let out = ""
-  for (let i = 0; i < bytes.length; i += 1) {
-    out += String.fromCharCode(bytes[i])
-  }
-  return out
-}
-
-function decodeUnicodeHexValue(hex) {
-  const bytes = decodeHexToBytes(hex)
-  if (bytes.length === 0) return ""
-  if (bytes.length === 1) return String.fromCharCode(bytes[0])
-  let out = ""
-  for (let i = 0; i + 1 < bytes.length; i += 2) {
-    out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1])
-  }
-  return out
-}
-
-function parseToUnicodeCMap(text, cmap) {
-  // beginbfchar ... endbfchar
-  const bfcharRe = /beginbfchar([\s\S]*?)endbfchar/g
-  let m
-  while ((m = bfcharRe.exec(text)) !== null) {
-    const pairRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g
-    let pm
-    while ((pm = pairRe.exec(m[1])) !== null) {
-      cmap.set(pm[1].toLowerCase(), decodeUnicodeHexValue(pm[2]))
-    }
-  }
-  // beginbfrange ... endbfrange
-  const bfrangeRe = /beginbfrange([\s\S]*?)endbfrange/g
-  while ((m = bfrangeRe.exec(text)) !== null) {
-    const lineRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]+)\])/g
-    let rm
-    while ((rm = lineRe.exec(m[1])) !== null) {
-      const start = Number.parseInt(rm[1], 16)
-      const end = Number.parseInt(rm[2], 16)
-      const hexLen = rm[1].length
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end - start > 512) continue
-      if (rm[3]) {
-        let dst = Number.parseInt(rm[3], 16)
-        for (let code = start; code <= end; code += 1) {
-          cmap.set(code.toString(16).padStart(hexLen, "0"), String.fromCodePoint(dst))
-          dst += 1
-        }
-      } else if (rm[4]) {
-        const arrRe = /<([0-9a-fA-F]+)>/g
-        let idx = 0
-        let am
-        while ((am = arrRe.exec(rm[4])) !== null && start + idx <= end) {
-          cmap.set((start + idx).toString(16).padStart(hexLen, "0"), decodeUnicodeHexValue(am[1]))
-          idx += 1
-        }
-      }
-    }
-  }
-}
-
-function extractTextFromPdfContentStream(content, cmap, acc) {
-  let pos = 0
-  const len = content.length
-  while (pos < len && !acc.isTruncated()) {
-    const btIdx = content.indexOf("BT", pos)
-    if (btIdx < 0) break
-    const prevCh = btIdx > 0 ? content[btIdx - 1] : " "
-    const nextCh = btIdx + 2 < len ? content[btIdx + 2] : " "
-    if (!/[\s\r\n\]>)]/.test(prevCh) || !/[\s\r\n/<(\[]/.test(nextCh)) {
-      pos = btIdx + 2
-      continue
-    }
-    const etIdx = content.indexOf("ET", btIdx + 2)
-    const blockEnd = etIdx < 0 ? len : etIdx
-    const block = content.slice(btIdx + 2, blockEnd)
-    pos = etIdx < 0 ? len : etIdx + 2
-
-    // Tokenize operands & operators inside BT..ET
-    const stack = []
-    let bi = 0
-    let blockText = ""
-    while (bi < block.length) {
-      const ch = block[bi]
-      if (/\s/.test(ch)) {
-        bi += 1
-        continue
-      }
-      if (ch === "%") {
-        const nl = block.indexOf("\n", bi)
-        bi = nl < 0 ? block.length : nl + 1
-        continue
-      }
-      if (ch === "(") {
-        let depth = 1
-        let start = bi + 1
-        bi += 1
-        while (bi < block.length && depth > 0) {
-          if (block[bi] === "\\") {
-            bi += 2
-            continue
-          }
-          if (block[bi] === "(") depth += 1
-          else if (block[bi] === ")") depth -= 1
-          bi += 1
-        }
-        const raw = block.slice(start, bi - 1)
-        stack.push({ type: "str", value: decodePdfLiteralString(raw) })
-        continue
-      }
-      if (ch === "<") {
-        if (block[bi + 1] === "<") {
-          bi += 2
-          continue
-        }
-        const close = block.indexOf(">", bi + 1)
-        if (close < 0) break
-        const hex = block.slice(bi + 1, close)
-        stack.push({ type: "str", value: decodePdfHexString(hex, cmap) })
-        bi = close + 1
-        continue
-      }
-      if (ch === "[") {
-        const arr = []
-        bi += 1
-        while (bi < block.length && block[bi] !== "]") {
-          const ac = block[bi]
-          if (/\s/.test(ac)) {
-            bi += 1
-            continue
-          }
-          if (ac === "(") {
-            let depth = 1
-            const start = bi + 1
-            bi += 1
-            while (bi < block.length && depth > 0) {
-              if (block[bi] === "\\") {
-                bi += 2
-                continue
-              }
-              if (block[bi] === "(") depth += 1
-              else if (block[bi] === ")") depth -= 1
-              bi += 1
-            }
-            arr.push({ type: "str", value: decodePdfLiteralString(block.slice(start, bi - 1)) })
-            continue
-          }
-          if (ac === "<") {
-            const close = block.indexOf(">", bi + 1)
-            if (close < 0) break
-            arr.push({ type: "str", value: decodePdfHexString(block.slice(bi + 1, close), cmap) })
-            bi = close + 1
-            continue
-          }
-          let numStart = bi
-          while (bi < block.length && !/[\s\]()<>]/.test(block[bi])) bi += 1
-          const numVal = Number.parseFloat(block.slice(numStart, bi))
-          if (Number.isFinite(numVal)) arr.push({ type: "num", value: numVal })
-        }
-        if (block[bi] === "]") bi += 1
-        stack.push({ type: "arr", value: arr })
-        continue
-      }
-
-      // Word / number / operator
-      const start = bi
-      while (bi < block.length && !/[\s()<>[\]/%]/.test(block[bi])) bi += 1
-      if (bi === start) {
-        if (block[bi] === "/") {
-          bi += 1
-          while (bi < block.length && !/[\s()<>[\]/%]/.test(block[bi])) bi += 1
-          stack.push({ type: "name", value: block.slice(start, bi) })
-        } else {
-          bi += 1
-        }
-        continue
-      }
-      const word = block.slice(start, bi)
-      if (word === "Tj") {
-        const top = stack.pop()
-        if (top && top.type === "str") blockText += top.value
-        stack.length = 0
-      } else if (word === "'" || word === '"') {
-        const top = stack.pop()
-        if (top && top.type === "str") {
-          blockText += `\n${top.value}`
-        }
-        stack.length = 0
-      } else if (word === "TJ") {
-        const top = stack.pop()
-        if (top && top.type === "arr") {
-          for (const part of top.value) {
-            if (part.type === "str") blockText += part.value
-            else if (part.type === "num" && part.value < -150) blockText += " "
-          }
-        }
-        stack.length = 0
-      } else if (word === "T*") {
-        if (blockText.length > 0 && !blockText.endsWith("\n")) blockText += "\n"
-        stack.length = 0
-      } else if (word === "Td" || word === "TD") {
-        const ty = stack.length >= 1 ? stack[stack.length - 1] : null
-        if (ty && ty.type === "num" && Math.abs(ty.value) > 0.5 && blockText.length > 0 && !blockText.endsWith("\n")) {
-          blockText += "\n"
-        }
-        stack.length = 0
-      } else if (word === "Tm") {
-        if (blockText.length > 0 && !blockText.endsWith("\n") && !blockText.endsWith(" ")) {
-          blockText += "\n"
-        }
-        stack.length = 0
-      } else {
-        const n = Number.parseFloat(word)
-        if (Number.isFinite(n)) stack.push({ type: "num", value: n })
-        else stack.push({ type: "op", value: word })
-      }
-    }
-
-    const cleaned = blockText.replace(/[ \t]+\n/g, "\n").trim()
-    if (cleaned.length > 0) {
-      acc.append(`${cleaned}\n`)
-    }
-  }
-}
-
-function extractPdf(buf) {
-  const headerSlice = buf.subarray(0, Math.min(1024, buf.length)).toString("latin1")
-  if (!headerSlice.includes("%PDF-")) {
-    throw new DocumentExtractionError("Invalid PDF file: missing %PDF- header.", "invalid_pdf", true)
-  }
-  const latin = buf.toString("latin1")
-  if (/\/Encrypt\s+(?:\d+\s+\d+\s+R|<<)/.test(latin)) {
-    throw new DocumentExtractionError("Encrypted PDF files are not supported.", "encrypted", true)
-  }
-
-  const streams = []
-  const cmap = new Map()
-  let searchPos = 0
-  let expandedTotal = 0
-
-  while (searchPos < latin.length) {
-    const streamKw = latin.indexOf("stream", searchPos)
-    if (streamKw < 0) break
-    // Ensure "stream" is a standalone keyword followed by \r\n or \n
-    let dataStart = streamKw + 6
-    if (latin[dataStart] === "\r" && latin[dataStart + 1] === "\n") {
-      dataStart += 2
-    } else if (latin[dataStart] === "\n") {
-      dataStart += 1
-    } else {
-      searchPos = streamKw + 6
-      continue
-    }
-    const endStream = latin.indexOf("endstream", dataStart)
-    if (endStream < 0) break
-    searchPos = endStream + 9
-
-    // Inspect preceding object dictionary (up to 512 bytes before `stream`)
-    const dictSlice = latin.slice(Math.max(0, streamKw - 512), streamKw)
-    const isFlate = /\/FlateDecode\b/.test(dictSlice)
-    const isImage = /\/Subtype\s*\/Image\b/.test(dictSlice)
-    if (isImage) continue
-
-    let rawEnd = endStream
-    while (rawEnd > dataStart && (buf[rawEnd - 1] === 0x0a || buf[rawEnd - 1] === 0x0d)) {
-      rawEnd -= 1
-    }
-    const slice = buf.subarray(dataStart, rawEnd)
-    let decodedBytes = null
-    if (isFlate) {
-      const remaining = MAX_EXPANDED_BYTES - expandedTotal
-      if (remaining <= 0) break
-      try {
-        decodedBytes = zlib.inflateSync(slice, { maxOutputLength: remaining })
-      } catch {
-        try {
-          decodedBytes = zlib.inflateRawSync(slice, { maxOutputLength: remaining })
-        } catch {
-          decodedBytes = null
-        }
-      }
-      if (decodedBytes) expandedTotal += decodedBytes.length
-    } else if (!/\/Filter\s*\//.test(dictSlice)) {
-      decodedBytes = slice
-    }
-    if (!decodedBytes || decodedBytes.length === 0) continue
-
-    const text = decodedBytes.toString("latin1")
-    if (text.includes("beginbfchar") || text.includes("beginbfrange")) {
-      parseToUnicodeCMap(text, cmap)
-    } else if (text.includes("BT") && (text.includes("Tj") || text.includes("TJ") || text.includes("'"))) {
-      streams.push(text)
-    }
-  }
-
-  const acc = createAccumulator()
-  for (const streamText of streams) {
-    if (acc.isTruncated()) break
-    extractTextFromPdfContentStream(streamText, cmap, acc)
-  }
-
-  // Fallback: check uncompressed inline BT..ET outside streams (simple synthetic PDFs)
-  if (acc.length() === 0 && latin.includes("BT")) {
-    extractTextFromPdfContentStream(latin, cmap, acc)
-  }
-
-  return acc.finish()
+async function extractPdf(buf, pagesSpec) {
+  return extractPdfBuffer(buf, {
+    createAccumulator,
+    DocumentExtractionError,
+    maxExpandedBytes: MAX_EXPANDED_BYTES,
+    pagesSpec
+  })
 }
 
 // ---- CSV / TSV extractor (RFC 4180) ----
@@ -1793,7 +1412,7 @@ function extractPlainText(buf) {
 
 // ---- Main dispatch ----
 
-export async function extractDocumentText(filePath, explicitExt) {
+export async function extractDocumentText(filePath, explicitExt, pagesSpec = "") {
   const stat = await fs.stat(filePath)
   if (!stat.isFile()) {
     throw new DocumentExtractionError("Target path is not a regular file.", "invalid_file", true)
@@ -1828,7 +1447,7 @@ export async function extractDocumentText(filePath, explicitExt) {
     case ".epub":
       return extractEpub(buf)
     case ".pdf":
-      return extractPdf(buf)
+      return extractPdf(buf, pagesSpec)
     case ".csv":
       return extractCsv(buf.toString("utf8").replace(/^\uFEFF/, ""), ",")
     case ".tsv":
@@ -1851,11 +1470,12 @@ const isCliEntry =
 if (isCliEntry) {
   const targetPath = process.argv[2]
   const extArg = process.argv[3] || ""
+  const pagesArg = process.argv[4] || ""
   if (!targetPath) {
-    process.stderr.write("Usage: documentTextWorker.mjs <filePath> [extension]\n")
+    process.stderr.write("Usage: documentTextWorker.mjs <filePath> [extension] [pages]\n")
     process.exit(2)
   }
-  extractDocumentText(targetPath, extArg)
+  extractDocumentText(targetPath, extArg, pagesArg)
     .then((result) => {
       process.stdout.write(JSON.stringify(result))
       process.exit(0)

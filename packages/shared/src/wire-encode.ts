@@ -13,7 +13,52 @@ export type ImageAttachmentMimeTypeWire = (typeof IMAGE_ATTACHMENT_MIME_TYPES)[n
 
 export const MAX_IMAGE_ATTACHMENTS = 4
 export const MAX_IMAGE_BASE64_BYTES = 524_288
+export const MAX_DOCUMENT_ATTACHMENTS = 2
+export const MAX_DOCUMENT_BASE64_BYTES = 8_500_000 // ~6.3 MiB decoded PDF
 export const MAX_PERSISTED_ATTACHMENTS_JSON_BYTES = 100_000
+
+export interface DocumentAttachmentWire {
+  readonly name: string
+  readonly mimeType: "application/pdf"
+  readonly data: string
+  readonly sizeBytes?: number | undefined
+}
+
+export const sanitizeDocumentAttachments = (
+  raw: unknown,
+  maxCount = MAX_DOCUMENT_ATTACHMENTS
+): ReadonlyArray<DocumentAttachmentWire> => {
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  const out: Array<DocumentAttachmentWire> = []
+  for (let i = 0; i < raw.length && out.length < maxCount; i += 1) {
+    const item = raw[i]
+    if (typeof item !== "object" || item === null) continue
+    const rec = item as Record<string, unknown>
+    const rawMime =
+      typeof rec["mimeType"] === "string"
+        ? rec["mimeType"].trim().toLowerCase()
+        : typeof rec["mime_type"] === "string"
+          ? rec["mime_type"].trim().toLowerCase()
+          : ""
+    if (rawMime !== "application/pdf") continue
+    const data = typeof rec["data"] === "string" ? stripDataUrlPrefix(rec["data"]) : ""
+    if (data.length === 0 || data.length > MAX_DOCUMENT_BASE64_BYTES) continue
+    if (!/^[A-Za-z0-9+/=_-]+$/.test(data)) continue
+    const rawName = typeof rec["name"] === "string" ? rec["name"].trim() : ""
+    const name = rawName.length > 0 ? rawName.slice(0, 140) : `document-${out.length + 1}.pdf`
+    const sizeBytes =
+      typeof rec["sizeBytes"] === "number" && Number.isFinite(rec["sizeBytes"]) && rec["sizeBytes"] > 0
+        ? Math.round(rec["sizeBytes"])
+        : undefined
+    out.push({
+      name,
+      mimeType: "application/pdf",
+      data,
+      ...(sizeBytes !== undefined ? { sizeBytes } : {})
+    })
+  }
+  return out
+}
 
 export interface ImageAttachmentWire {
   readonly id: string
@@ -166,16 +211,22 @@ export interface TaskWireOptions {
   readonly effort?: string | undefined
   readonly mode?: string | undefined
   readonly attachments?: ReadonlyArray<ImageAttachmentWire> | undefined
+  readonly documentAttachments?: ReadonlyArray<DocumentAttachmentWire> | undefined
 }
 
 export const encodeTaskLine = (opts: TaskWireOptions): string => {
   const cleanAttachments = opts.attachments ? sanitizeImageAttachments(opts.attachments) : []
+  const cleanDocuments = opts.documentAttachments
+    ? sanitizeDocumentAttachments(opts.documentAttachments)
+    : []
   const taskText =
     opts.task.trim().length > 0
       ? opts.task
       : cleanAttachments.length > 0
         ? defaultImagePrompt(cleanAttachments.length)
-        : opts.task
+        : cleanDocuments.length > 0
+          ? "Analyze the attached PDF document."
+          : opts.task
   const payload: Record<string, unknown> = {
     task: taskText,
     session: opts.session,
@@ -186,12 +237,19 @@ export const encodeTaskLine = (opts: TaskWireOptions): string => {
   if (opts.model && opts.model.length > 0) payload["model"] = opts.model
   if (opts.effort && opts.effort.length > 0) payload["effort"] = opts.effort
   if (opts.mode && opts.mode.length > 0) payload["mode"] = opts.mode
-  if (cleanAttachments.length > 0) {
-    payload["attachments"] = cleanAttachments.map((att) => ({
-      name: att.name,
-      mime_type: att.mimeType,
-      data: att.data
-    }))
+  if (cleanAttachments.length > 0 || cleanDocuments.length > 0) {
+    payload["attachments"] = [
+      ...cleanAttachments.map((att) => ({
+        name: att.name,
+        mime_type: att.mimeType,
+        data: att.data
+      })),
+      ...cleanDocuments.map((doc) => ({
+        name: doc.name,
+        mime_type: doc.mimeType,
+        data: doc.data
+      }))
+    ]
   }
   return `${JSON.stringify(payload)}\n`
 }

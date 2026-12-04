@@ -310,7 +310,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             capabilities: {
               ...base.capabilities,
               tools: true,
-              input: ["text", "image"] as const,
+              input: ["text", "image", "pdf"] as const,
               output: ["text"] as const
             },
             limit: {

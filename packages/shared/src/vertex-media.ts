@@ -399,7 +399,11 @@ const isInlineMediaPart = (part: Record<string, unknown>): boolean => {
 
 const sanitizeContentPart = (
   part: unknown,
-  opts: { readonly stripAllInlineMedia: boolean; readonly stripReason: string }
+  opts: {
+    readonly stripAllInlineMedia: boolean
+    readonly stripReason: string
+    readonly normalizePdfFilePartsForVertex: boolean
+  }
 ): { readonly part: unknown; readonly mutated: boolean; readonly hadInlineMedia: boolean } => {
   if (!isRecord(part)) return { part, mutated: false, hadInlineMedia: false }
   const type = typeof part["type"] === "string" ? part["type"] : ""
@@ -483,9 +487,24 @@ const sanitizeContentPart = (
             hadInlineMedia: true
           }
         }
+        const normalizedUrl = res.url
+        const isPdfDataUrl = normalizedUrl.trim().toLowerCase().startsWith("data:application/pdf;")
+        // Vertex AI's OpenAI-compatible Chat Completions endpoint accepts inline PDFs
+        // via `{ type: "image_url", image_url: { url: "data:application/pdf;base64,..." } }`
+        // rather than OpenAI's `{ type: "file", file: { file_data } }` extension.
+        if (opts.normalizePdfFilePartsForVertex && isPdfDataUrl) {
+          return {
+            part: {
+              type: "image_url",
+              image_url: { url: normalizedUrl }
+            },
+            mutated: true,
+            hadInlineMedia: true
+          }
+        }
         if (res.repaired && fileObj && typeof fileObj["file_data"] === "string") {
           return {
-            part: { ...part, file: { ...fileObj, file_data: res.url } },
+            part: { ...part, file: { ...fileObj, file_data: normalizedUrl } },
             mutated: true,
             hadInlineMedia: true
           }
@@ -504,6 +523,17 @@ const sanitizeContentPart = (
       if (!check.ok) {
         return {
           part: buildOmittedNotice(check.declaredMime, check.reason),
+          mutated: true,
+          hadInlineMedia: true
+        }
+      }
+      if (opts.normalizePdfFilePartsForVertex && check.mime === "application/pdf") {
+        const cleanB64 = rawData.replace(/\s+/g, "")
+        return {
+          part: {
+            type: "image_url",
+            image_url: { url: `data:application/pdf;base64,${cleanB64}` }
+          },
           mutated: true,
           hadInlineMedia: true
         }
@@ -576,11 +606,13 @@ export const sanitizeMultimodalMessages = (
   opts?: {
     readonly stripAllInlineMedia?: boolean | undefined
     readonly stripReason?: string | undefined
+    readonly normalizePdfFilePartsForVertex?: boolean | undefined
   }
 ): SanitizeMultimodalResult => {
   const stripAllInlineMedia = opts?.stripAllInlineMedia === true
   const stripReason =
     opts?.stripReason ?? "upstream provider rejected inline media as malformed or corrupted"
+  const normalizePdfFilePartsForVertex = opts?.normalizePdfFilePartsForVertex === true
   let mutated = false
   let omittedCount = 0
   let repairedCount = 0
@@ -593,7 +625,11 @@ export const sanitizeMultimodalMessages = (
 
     let msgMutated = false
     const nextContent = content.map((part) => {
-      const res = sanitizeContentPart(part, { stripAllInlineMedia, stripReason })
+      const res = sanitizeContentPart(part, {
+        stripAllInlineMedia,
+        stripReason,
+        normalizePdfFilePartsForVertex
+      })
       if (res.hadInlineMedia) hadInlineMedia = true
       if (res.mutated) {
         msgMutated = true
@@ -635,8 +671,11 @@ export const isUpstreamMalformedMediaError = (status: number, bodyText: string):
     lower.includes("invalid image") ||
     lower.includes("corrupted image") ||
     lower.includes("unsupported mime type") ||
+    lower.includes("unsupported content type") ||
     (lower.includes("invalid_argument") &&
       (lower.includes("image") ||
+        lower.includes("pdf") ||
+        lower.includes("file_data") ||
         lower.includes("decode") ||
         lower.includes("corrupted") ||
         lower.includes("mime")))

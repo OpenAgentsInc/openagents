@@ -14,6 +14,12 @@ import {
   EXECUTE_BATCH_TOOL_NAME
 } from "../tools/executeBatch.ts"
 import {
+  isNonPdfProviderId,
+  MAX_NATIVE_PDF_ATTACH_BYTES,
+  READ_PDF_TOOL_NAME
+} from "../tools/readPdf.ts"
+import { formatPdfSummaryForAgent, inspectPdfFile } from "../pdfReader.ts"
+import {
   buildWorkerWorktreeNotice,
   canonicalizeToolCallInput,
   captureShellMutationSnapshot,
@@ -305,7 +311,12 @@ export const registerHarnessToolHooks = (
           const activeWt = sessionWorktrees.get(sid)
           if (activeWt) {
             const inpRec = asRecord(event.input)
-            if (event.tool === "read" || event.tool === "edit" || event.tool === "write") {
+            if (
+              event.tool === "read" ||
+              event.tool === READ_PDF_TOOL_NAME ||
+              event.tool === "edit" ||
+              event.tool === "write"
+            ) {
               const rawP = strField(inpRec, "path", "filePath", "file_path")
               if (rawP) {
                 const translated = translateParentPathToWorktree(
@@ -408,6 +419,36 @@ export const registerHarnessToolHooks = (
             if (refusal) {
               diag.tccBlocks += 1
               return Effect.fail(new Tool.Error({ message: refusal }))
+            }
+          }
+
+          // Transparent PDF read fallback for non-PDF models (Psionic, Fireworks, SubQ)
+          // and PDFs exceeding OpenCode's 20 MiB inline media cap (#14336).
+          if (event.tool === "read") {
+            const inpRec = asRecord(event.input)
+            const rawReadPath = strField(inpRec, "path", "filePath", "file_path")
+            if (rawReadPath && rawReadPath.toLowerCase().endsWith(".pdf")) {
+              const absPdfPath = path.isAbsolute(rawReadPath)
+                ? path.resolve(rawReadPath)
+                : path.resolve(cwd, rawReadPath)
+              let pdfSize = -1
+              try {
+                const stFile = fs.statSync(absPdfPath)
+                if (stFile.isFile()) pdfSize = stFile.size
+              } catch {
+                pdfSize = -1
+              }
+              if (
+                pdfSize >= 0 &&
+                (isNonPdfProviderId(active.providerID) || pdfSize > MAX_NATIVE_PDF_ATTACH_BYTES)
+              ) {
+                event.tool = READ_PDF_TOOL_NAME
+                event.input = {
+                  path: absPdfPath,
+                  mode: "text",
+                  ...(isPsionic ? { maxChars: 12_000 } : {})
+                }
+              }
             }
           }
 
@@ -602,7 +643,8 @@ export const registerHarnessToolHooks = (
 
         // 3. Post-tool hook: Edit-Ground, DepSync, ToolPulse, PMCoder, FaithCheck receipts, MemTrace, Spill guard
         yield* ctx.tool.hook("execute.after", (event) =>
-          Effect.sync(() => {
+          Effect.flatMap(
+            Effect.sync((): string | null => {
             const lockReleases = activeFileLockReleases.get(String(event.id))
             if (lockReleases) {
               activeFileLockReleases.delete(String(event.id))
@@ -721,7 +763,7 @@ export const registerHarnessToolHooks = (
             }
 
             // Read tracking
-            if (toolName === "read" && !isErr) {
+            if ((toolName === "read" || toolName === READ_PDF_TOOL_NAME) && !isErr) {
               const p = strField(inp, "path", "filePath", "file_path")
               if (p) recordTrackedFile(st, p, false)
             }
@@ -1103,7 +1145,42 @@ export const registerHarnessToolHooks = (
             if (isCompleted && cues.length > 0) {
               event.result = appendNoticeToToolResult(event.result, cues.join("\n"))
             }
-          })
+
+            // Enrich native multimodal PDF `read` results with structured metadata + Unicode text excerpt (#14336)
+            if (isCompleted && !isErr && toolName === "read" && Array.isArray(event.result.content)) {
+              const hasPdfFilePart = event.result.content.some(
+                (part) => part.type === "file" && part.mime.toLowerCase() === "application/pdf"
+              )
+              if (hasPdfFilePart) {
+                const rawPdfPath = strField(inp, "path", "filePath", "file_path")
+                if (rawPdfPath) {
+                  const { absPath } = resolveToolPath(st.cwd, rawPdfPath)
+                  return absPath
+                }
+              }
+            }
+            return null
+          }),
+          (enrichPdfPath) => {
+            if (!enrichPdfPath || event.status !== "completed") return Effect.void
+            return Effect.promise(async () => {
+              try {
+                const info = await inspectPdfFile(enrichPdfPath, {
+                  pages: "1-12",
+                  maxPages: 12,
+                  maxChars: 6_000,
+                  timeoutMs: 6_000
+                })
+                const summary = formatPdfSummaryForAgent(info, path.basename(enrichPdfPath), {
+                  maxChars: 6_000
+                })
+                event.result = appendNoticeToToolResult(event.result, summary)
+              } catch {
+                // Best-effort enrichment: never fail a successful native PDF read.
+              }
+            })
+          }
+          )
         )
 
         // 4. Prompt hook: capture immutable user goal & baseline dirty git paths, reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall

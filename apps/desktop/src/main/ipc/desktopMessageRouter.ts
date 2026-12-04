@@ -1,4 +1,7 @@
 // Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
+import { inspectPdfBuffer } from "@openagentsinc/agent"
+import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
+import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import {
   isTextOnlyModelSelection,
@@ -272,27 +275,117 @@ export function handleDesktopMessageWithContext(
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
-      const attachments = isTextOnlyModelSelection(rt.prefs.selectedModel)
-        ? []
-        : sanitizeImageAttachments(body["attachments"])
+      const isTextOnly = isTextOnlyModelSelection(rt.prefs.selectedModel)
+      const attachments = isTextOnly ? [] : sanitizeImageAttachments(body["attachments"])
+      const rawFileAttachments = Array.isArray(body["fileAttachments"])
+        ? (body["fileAttachments"] as ReadonlyArray<unknown>)
+            .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+            .filter((item) => typeof item["name"] === "string" && item["status"] !== "error")
+        : []
       const trimmed = rawText.trim()
       const candidateText =
         trimmed.length === 0 && attachments.length > 0
           ? attachments.length === 1
             ? "Analyze the attached image."
             : "Analyze the attached images."
-          : trimmed
+          : trimmed.length === 0 && rawFileAttachments.length > 0
+            ? "Analyze the attached files."
+            : trimmed
       if (candidateText.length === 0) {
         replyAck(id, false)
         return
       }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
       replyAck(id, true)
-      void rt.engine.sendPrompt(candidateText, {
-        ...(conversationId.length > 0 ? { conversationId } : {}),
-        attachments,
-        model: rt.prefs.selectedModel
-      })
+      if (rawFileAttachments.length === 0) {
+        void rt.engine.sendPrompt(candidateText, {
+          ...(conversationId.length > 0 ? { conversationId } : {}),
+          attachments,
+          model: rt.prefs.selectedModel
+        })
+        return
+      }
+      void (async () => {
+        const enrichedFiles: Array<FileAttachmentRef> = []
+        const inlinePdfs: Array<{ readonly name: string; readonly mimeType: string; readonly data: string }> = []
+        const MAX_INLINE_PDF_BYTES = 6 * 1024 * 1024
+        for (const rec of rawFileAttachments) {
+          const name = String(rec["name"] ?? "attachment").trim() || "attachment"
+          const mimeType = String(rec["mimeType"] ?? "application/octet-stream").trim()
+          const sizeBytes =
+            typeof rec["sizeBytes"] === "number" && Number.isFinite(rec["sizeBytes"])
+              ? rec["sizeBytes"]
+              : 0
+          const category = typeof rec["category"] === "string" ? rec["category"] : "document"
+          const existingText =
+            typeof rec["extractedText"] === "string" ? rec["extractedText"] : undefined
+          const rawB64 =
+            typeof rec["dataBase64"] === "string"
+              ? rec["dataBase64"].replace(/^data:[^;]+;base64,/i, "").trim()
+              : ""
+          const isPdf =
+            category === "pdf" ||
+            mimeType.toLowerCase() === "application/pdf" ||
+            name.toLowerCase().endsWith(".pdf")
+
+          if (isPdf && rawB64.length > 0) {
+            const pdfBytes = Buffer.from(rawB64, "base64")
+            if (!isTextOnly && inlinePdfs.length < 2 && pdfBytes.byteLength <= MAX_INLINE_PDF_BYTES) {
+              inlinePdfs.push({ name, mimeType: "application/pdf", data: rawB64 })
+            }
+            if (!existingText) {
+              try {
+                const inspected = await inspectPdfBuffer(new Uint8Array(pdfBytes), {
+                  maxPages: 50,
+                  maxChars: 60_000
+                })
+                enrichedFiles.push({
+                  id: String(rec["id"] ?? name),
+                  name,
+                  mimeType: "application/pdf",
+                  sizeBytes: sizeBytes || pdfBytes.byteLength,
+                  category: "pdf",
+                  extractedText: inspected.text,
+                  extractedChars: inspected.text.length,
+                  truncated: inspected.truncated,
+                  pageCount: inspected.pageCount,
+                  likelyVisualOrScanned: inspected.likelyVisualOrScanned,
+                  status: "ready"
+                })
+                continue
+              } catch {
+                // Fall through if encrypted/damaged PDF; native PDF attachment still passed when multimodal.
+              }
+            }
+          }
+          if (existingText) {
+            enrichedFiles.push({
+              id: String(rec["id"] ?? name),
+              name,
+              mimeType,
+              sizeBytes,
+              category: isPdf ? "pdf" : "text",
+              extractedText: existingText,
+              extractedChars: existingText.length,
+              status: "ready"
+            })
+          }
+        }
+
+        const effectivePrompt =
+          enrichedFiles.length > 0
+            ? buildTaskWithComposerContext({
+                prompt: candidateText,
+                fileAttachments: enrichedFiles
+              })
+            : candidateText
+
+        await rt.engine.sendPrompt(effectivePrompt, {
+          ...(conversationId.length > 0 ? { conversationId } : {}),
+          attachments: [...attachments, ...inlinePdfs],
+          model: rt.prefs.selectedModel
+        })
+      })()
       return
     }
 

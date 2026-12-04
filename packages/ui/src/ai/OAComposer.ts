@@ -368,6 +368,7 @@ const uploadOrReadSingleDocument = async (
   }
 
   let extractedText: string | undefined = undefined
+  let dataBase64: string | undefined = undefined
   if (
     classified.category === "text" ||
     classified.category === "code" ||
@@ -376,6 +377,14 @@ const uploadOrReadSingleDocument = async (
     classified.category === "pasted-text"
   ) {
     extractedText = await file.text()
+  } else if (classified.category === "pdf") {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let binary = ""
+    const chunk = 0x8000
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)))
+    }
+    dataBase64 = btoa(binary)
   }
 
   return {
@@ -387,6 +396,7 @@ const uploadOrReadSingleDocument = async (
     ...(extractedText !== undefined
       ? { extractedText, extractedChars: extractedText.length }
       : {}),
+    ...(dataBase64 !== undefined ? { dataBase64 } : {}),
     source: "upload",
     status: "ready"
   }

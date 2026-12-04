@@ -659,3 +659,41 @@ export {
   type SecretCipherLike,
   type SecretReaderStore
 } from "./providers/byokDesktopHelpers.ts"
+export {
+  DEFAULT_PDF_RENDER_DPI,
+  formatPdfSummaryForAgent,
+  inspectPdfBuffer,
+  inspectPdfFile,
+  MAX_PDF_DEFAULT_CHARS,
+  MAX_PDF_INSPECT_BYTES,
+  MAX_PDF_RENDER_DPI,
+  MAX_PDF_RENDER_PAGES,
+  MAX_PDFJS_IN_MEMORY_BYTES,
+  MIN_PDF_RENDER_DPI,
+  parsePdfPageRange,
+  PdfReadError,
+  renderPdfPagesToPng,
+  searchPdfFile,
+  slicePdfPages,
+  type PdfInspectOptions,
+  type PdfInspectResult,
+  type PdfMetadata,
+  type PdfOutlineItem,
+  type PdfPageText,
+  type PdfReadErrorCode,
+  type PdfRenderedPage,
+  type PdfRenderOptions,
+  type PdfRenderResult,
+  type PdfSearchMatch,
+  type PdfSearchOptions,
+  type PdfSearchResult,
+  type PdfSliceResult
+} from "./pdfReader.ts"
+export {
+  buildReadPdfTool,
+  isNonPdfProviderId,
+  MAX_NATIVE_PDF_ATTACH_BYTES,
+  READ_PDF_TOOL_NAME,
+  type BuildReadPdfToolOptions,
+  type ReadPdfToolInput
+} from "./tools/readPdf.ts"

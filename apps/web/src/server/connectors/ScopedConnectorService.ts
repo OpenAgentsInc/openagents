@@ -23,7 +23,9 @@ import {
   type StartScopedOAuthRequest,
   type UpsertConnectorMountRequest
 } from "@openagentsinc/shared/scoped-connectors.ts"
+import { extractExtension } from "@openagentsinc/shared/composer.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "../ConvexAdminClient.ts"
+import { DocumentText, type DocumentTextServiceApi } from "../DocumentText.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   type ProviderVaultKeyRing
@@ -84,11 +86,24 @@ const mapDriveErr = (err: GoogleDriveError): ScopedConnectorError =>
               : "upstream_error"
   )
 
+export interface DriveReadFileExtractionMeta {
+  readonly format: string
+  readonly truncated: boolean
+  readonly pageCount?: number | undefined
+  readonly pagesReturned?: ReadonlyArray<number> | undefined
+  readonly likelyVisualOrScanned?: boolean | undefined
+  readonly title?: string | undefined
+  readonly author?: string | undefined
+  readonly hint?: string | undefined
+  readonly error?: string | undefined
+}
+
 export interface ScopedConnectorServiceOptions {
   readonly backend?: ScopedConnectorBackend | undefined
   readonly keyRing?: ProviderVaultKeyRing | undefined
   readonly fetchFn?: GoogleDriveFetchFn | undefined
   readonly driveAdapter?: GoogleDriveAdapterApi | undefined
+  readonly documentText?: DocumentTextServiceApi | undefined
   readonly publicOrigin?: string | undefined
   readonly nowMs?: (() => number) | undefined
 }
@@ -204,7 +219,11 @@ export interface ScopedConnectorServiceApi {
     callerAccountId: string | "public",
     mountId: string,
     fileId: string,
-    opts?: { readonly exportFormat?: string | undefined }
+    opts?: {
+      readonly exportFormat?: string | undefined
+      readonly pages?: string | undefined
+      readonly includeRawBase64?: boolean | undefined
+    }
   ) => Effect.Effect<
     {
       readonly file: DriveFileSummary
@@ -212,6 +231,8 @@ export interface ScopedConnectorServiceApi {
       readonly encoding: "utf8" | "base64"
       readonly contentType: string
       readonly byteLength: number
+      readonly extractedText?: string | undefined
+      readonly extraction?: DriveReadFileExtractionMeta | undefined
     },
     ScopedConnectorError
   >
@@ -246,6 +267,31 @@ export interface ScopedConnectorServiceApi {
   ) => Effect.Effect<ReadonlyArray<StoredSyncedFileRow>, ScopedConnectorError>
 }
 
+const EXTRACTABLE_DRIVE_EXTENSIONS = new Set([
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".odt",
+  ".ods",
+  ".odp",
+  ".epub",
+  ".rtf"
+])
+
+const EXTRACTABLE_DRIVE_MIME_TO_EXT: Readonly<Record<string, string>> = {
+  "application/pdf": ".pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "application/vnd.oasis.opendocument.text": ".odt",
+  "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+  "application/vnd.oasis.opendocument.presentation": ".odp",
+  "application/epub+zip": ".epub",
+  "application/rtf": ".rtf",
+  "text/rtf": ".rtf"
+}
+
 export const makeScopedConnectorService = (
   opts?: ScopedConnectorServiceOptions
 ): ScopedConnectorServiceApi => {
@@ -253,6 +299,7 @@ export const makeScopedConnectorService = (
   const keyRing = opts?.keyRing ?? buildProviderVaultKeyRingFromEnv(process.env)
   const fetchFn: GoogleDriveFetchFn = opts?.fetchFn ?? ((input, init) => fetch(input, init))
   const driveAdapter = opts?.driveAdapter ?? makeGoogleDriveAdapter(fetchFn)
+  const documentText = opts?.documentText ?? DocumentText.make()
   const nowMs = opts?.nowMs ?? (() => Date.now())
   const defaultOrigin = (
     opts?.publicOrigin ??
@@ -1074,7 +1121,83 @@ export const makeScopedConnectorService = (
     driveReadFile: (callerAccountId, mountId, fileId, readOpts) =>
       Effect.gen(function*() {
         const { filter, accessToken } = yield* requireDriveMountContext(callerAccountId, mountId, "read")
-        return yield* driveAdapter.readFile(accessToken, filter, fileId, readOpts).pipe(Effect.mapError(mapDriveErr))
+        const raw = yield* driveAdapter
+          .readFile(accessToken, filter, fileId, {
+            ...(readOpts?.exportFormat ? { exportFormat: readOpts.exportFormat } : {})
+          })
+          .pipe(Effect.mapError(mapDriveErr))
+
+        if (raw.encoding !== "base64") {
+          return raw
+        }
+
+        const baseContentType = raw.contentType.split(";")[0]!.trim().toLowerCase()
+        const nameExt = extractExtension(raw.file.name)
+        const mimeExt = EXTRACTABLE_DRIVE_MIME_TO_EXT[baseContentType]
+        const effectiveExt = EXTRACTABLE_DRIVE_EXTENSIONS.has(nameExt) ? nameExt : mimeExt
+        if (!effectiveExt) {
+          return raw
+        }
+
+        const effectiveFileName =
+          nameExt === effectiveExt ? raw.file.name : `${raw.file.name}${effectiveExt}`
+        const bytes = Buffer.from(raw.content, "base64")
+        const extractedResult = yield* documentText
+          .extractBuffer(bytes, effectiveFileName, {
+            ...(readOpts?.pages ? { pages: readOpts.pages } : {})
+          })
+          .pipe(
+            Effect.map((ok) => ({ ok: true as const, value: ok })),
+            Effect.catch((err) => Effect.succeed({ ok: false as const, error: err.message }))
+          )
+
+        if (!extractedResult.ok) {
+          return {
+            ...raw,
+            extraction: {
+              format: effectiveExt.replace(/^\./, ""),
+              truncated: false,
+              error: extractedResult.error
+            }
+          }
+        }
+
+        const extracted = extractedResult.value
+        const extraction: DriveReadFileExtractionMeta = {
+          format: effectiveExt.replace(/^\./, ""),
+          truncated: extracted.truncated,
+          ...(extracted.pageCount !== undefined ? { pageCount: extracted.pageCount } : {}),
+          ...(extracted.pagesReturned !== undefined
+            ? { pagesReturned: extracted.pagesReturned }
+            : {}),
+          ...(extracted.likelyVisualOrScanned !== undefined
+            ? { likelyVisualOrScanned: extracted.likelyVisualOrScanned }
+            : {}),
+          ...(extracted.metadata?.title ? { title: extracted.metadata.title } : {}),
+          ...(extracted.metadata?.author ? { author: extracted.metadata.author } : {}),
+          ...(extracted.likelyVisualOrScanned
+            ? {
+                hint:
+                  'Visual/diagram or scanned PDF detected (e.g. Figma/Skia board). Pass include_raw_base64: true with `oa-mcp call ... --save-file <path.pdf>`, then inspect with `read` or `read_pdf` (`mode: "visual"`).'
+              }
+            : {})
+        }
+
+        if (readOpts?.includeRawBase64 === true) {
+          return {
+            ...raw,
+            extractedText: extracted.text,
+            extraction
+          }
+        }
+
+        return {
+          ...raw,
+          content: extracted.text,
+          encoding: "utf8" as const,
+          extractedText: extracted.text,
+          extraction
+        }
       }),
 
     driveCreateOrUpdateFile: (callerAccountId, mountId, input) =>

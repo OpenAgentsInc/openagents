@@ -18,12 +18,13 @@ export const SCOUT_PROMPT_MAX_TOKENS = 800
 export type SpecialistAgentRole = "explore" | "past_chat" | "verify" | "worker" | "coordinator"
 
 const SPECIALIST_ROLE_TOOL_ALLOWLISTS: Readonly<Record<SpecialistAgentRole, ReadonlySet<string>>> = {
-  explore: new Set(["read", "glob", "grep"]),
+  explore: new Set(["read", "read_pdf", "glob", "grep"]),
   past_chat: new Set(["search_conversations", "read", "grep"]),
-  verify: new Set(["read", "glob", "grep", "shell"]),
-  coordinator: new Set(["subagent", "question", "todowrite", "read", "glob", "grep"]),
+  verify: new Set(["read", "read_pdf", "glob", "grep", "shell"]),
+  coordinator: new Set(["subagent", "question", "todowrite", "read", "read_pdf", "glob", "grep"]),
   worker: new Set([
     "read",
+    "read_pdf",
     "edit",
     "write",
     "patch",

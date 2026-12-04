@@ -137,7 +137,7 @@ const usageText = (): string =>
     "Usage:",
     "  oa-mcp search [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]",
     "  oa-mcp describe <path> [path2 ...] [--project-id ID] [--json]",
-    "  oa-mcp call <path> ['<json>'] [--project-id ID] [--json]",
+    "  oa-mcp call <path> ['<json>'] [--project-id ID] [--save-file PATH] [--json]",
     "  oa-mcp call --batch '<json-array>' [--project-id ID] [--json]",
     "  oa-mcp execute ['<js-code>'] [--file PATH] [--project-id ID] [--max-calls N] [--timeout MS] [--remote] [--json]",
     "  oa-mcp skills [namespace] [name] [file] [--project-id ID] [--json]",
@@ -164,6 +164,7 @@ const parseArgs = (argv: ReadonlyArray<string>): ParsedMcpArgs => {
       tok === "--offset" ||
       tok === "--batch" ||
       tok === "--file" ||
+      tok === "--save-file" ||
       tok === "--max-calls" ||
       tok === "--timeout"
     ) {
@@ -433,6 +434,42 @@ const parseJsonInputStrict = (raw: string): unknown => {
   return parsed.value
 }
 
+const savePayloadContentToFile = (
+  payload: Record<string, unknown>,
+  targetPath: string
+): Record<string, unknown> | null => {
+  const rawContent = payload["content"]
+  if (typeof rawContent !== "string") return null
+  const encoding = payload["encoding"] === "base64" ? "base64" : "utf8"
+  const resolved = path.resolve(targetPath)
+  fs.mkdirSync(path.dirname(resolved), { recursive: true })
+  const bytes = Buffer.from(rawContent, encoding)
+  fs.writeFileSync(resolved, bytes)
+  return {
+    ...payload,
+    content: `[saved to ${resolved} (${bytes.byteLength} bytes)]`,
+    savedTo: resolved,
+    savedBytes: bytes.byteLength
+  }
+}
+
+const applySaveFileToCallBody = (body: unknown, targetPath: string): unknown => {
+  if (!isRecord(body)) return body
+  if (Array.isArray(body["results"])) {
+    let saved = false
+    const nextResults = body["results"].map((entry) => {
+      if (saved || !isRecord(entry) || !entry["ok"] || !isRecord(entry["value"])) return entry
+      const updatedValue = savePayloadContentToFile(entry["value"], targetPath)
+      if (!updatedValue) return entry
+      saved = true
+      return { ...entry, value: updatedValue }
+    })
+    return saved ? { ...body, results: nextResults } : body
+  }
+  const direct = savePayloadContentToFile(body, targetPath)
+  return direct ?? body
+}
+
 export const runCli = async (
   argv: ReadonlyArray<string>,
   opts: RunMcpCliOptions = {}
@@ -537,8 +574,13 @@ export const runCli = async (
       stderr(`oa-mcp call failed (${res.status}): ${readBodyError(res.body, JSON.stringify(res.body))}\n`)
       return 1
     }
-    stdout(`${JSON.stringify(res.body, null, 2)}\n`)
-    const results = isRecord(res.body) && Array.isArray(res.body["results"]) ? res.body["results"] : []
+    const saveFilePath =
+      typeof flags["save-file"] === "string" && flags["save-file"].trim().length > 0
+        ? flags["save-file"].trim()
+        : undefined
+    const outputBody = saveFilePath ? applySaveFileToCallBody(res.body, saveFilePath) : res.body
+    stdout(`${JSON.stringify(outputBody, null, 2)}\n`)
+    const results = isRecord(outputBody) && Array.isArray(outputBody["results"]) ? outputBody["results"] : []
     return results.every((r) => isRecord(r) && Boolean(r["ok"])) ? 0 : 1
   }
 

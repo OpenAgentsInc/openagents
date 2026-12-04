@@ -205,12 +205,18 @@ export const renderFileAttachmentChip = <Msg>(
 ) => {
   const { file, removable, onRemove, compact } = opts
   const displayName = middleTruncateFileName(file.name, compact ? 24 : 30)
+  const pageSummary =
+    typeof file.pageCount === "number" && file.pageCount > 0
+      ? `${file.pageCount} ${file.pageCount === 1 ? "page" : "pages"}`
+      : ""
   const metaText =
     file.status === "uploading"
       ? "Extracting…"
       : file.status === "error"
         ? file.error || "Failed"
-        : formatByteSize(file.sizeBytes)
+        : pageSummary
+          ? `${pageSummary} · ${formatByteSize(file.sizeBytes)}`
+          : formatByteSize(file.sizeBytes)
 
   return h.span
     .class(compact ? "oa-context-chip oa-context-chip--compact" : "oa-context-chip")
@@ -219,7 +225,7 @@ export const renderFileAttachmentChip = <Msg>(
       "data-file-category": file.category,
       "data-file-status": file.status,
       "data-testid": "composer-file-attachment",
-      title: `${file.name} (${file.mimeType}, ${formatByteSize(file.sizeBytes)})`
+      title: `${file.name} (${file.mimeType}, ${formatByteSize(file.sizeBytes)}${pageSummary ? `, ${pageSummary}` : ""})`
     })
     .children(
       file.status === "uploading"

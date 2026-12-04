@@ -155,6 +155,71 @@ describe("Isolated Document Extraction & Multi-Format Uploads", () => {
       }
     }))
 
+  it.effect("extracts multi-font Chromium/Skia CID ToUnicode PDFs with page count, metadata, visual hint, and page ranges", () =>
+    Effect.gen(function*() {
+      const cmap1 = Buffer.from(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n4 beginbfchar\n<0003> <0047>\n<0004> <0052>\n<0005> <004F>\n<0006> <0054>\nendbfchar\nendcmap\nend\nend\n",
+        "latin1"
+      )
+      const cmap2 = Buffer.from(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n4 beginbfchar\n<0003> <0053>\n<0004> <004B>\n<0005> <0049>\n<0006> <0041>\nendbfchar\nendcmap\nend\nend\n",
+        "latin1"
+      )
+      const p1 = zlib.deflateSync(
+        Buffer.from("BT /F1 18 Tf 72 720 Td <0003000400050006> Tj /F2 18 Tf 0 -24 Td <0003000400050006> Tj ET", "latin1")
+      )
+      const p2 = zlib.deflateSync(
+        Buffer.from("BT /F3 14 Tf 72 720 Td (Second Page Details) Tj ET", "latin1")
+      )
+      const objs: Array<Buffer> = [
+        Buffer.from("<< /Type /Catalog /Pages 2 0 R >>", "latin1"),
+        Buffer.from("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>", "latin1"),
+        Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 8 0 R /F3 11 0 R >> >> /Contents 12 0 R >>", "latin1"),
+        Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F3 11 0 R >> >> /Contents 13 0 R >>", "latin1"),
+        Buffer.from("<< /Type /Font /Subtype /Type0 /BaseFont /AAA+Inter /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>", "latin1"),
+        Buffer.from("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAA+Inter /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 600 >>", "latin1"),
+        Buffer.concat([Buffer.from(`<< /Length ${cmap1.length} >>\nstream\n`, "latin1"), cmap1, Buffer.from("\nendstream", "latin1")]),
+        Buffer.from("<< /Type /Font /Subtype /Type0 /BaseFont /BBB+Inter /Encoding /Identity-H /DescendantFonts [9 0 R] /ToUnicode 10 0 R >>", "latin1"),
+        Buffer.from("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /BBB+Inter /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 600 >>", "latin1"),
+        Buffer.concat([Buffer.from(`<< /Length ${cmap2.length} >>\nstream\n`, "latin1"), cmap2, Buffer.from("\nendstream", "latin1")]),
+        Buffer.from("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "latin1"),
+        Buffer.concat([Buffer.from(`<< /Length ${p1.length} /Filter /FlateDecode >>\nstream\n`, "latin1"), p1, Buffer.from("\nendstream", "latin1")]),
+        Buffer.concat([Buffer.from(`<< /Length ${p2.length} /Filter /FlateDecode >>\nstream\n`, "latin1"), p2, Buffer.from("\nendstream", "latin1")]),
+        Buffer.from("<< /Title (Graphene Grotto Board) /Author (Design) /Producer (Skia/PDF Figma) >>", "latin1")
+      ]
+      const chunks: Array<Buffer> = [Buffer.from("%PDF-1.5\n", "latin1")]
+      const offs: Array<number> = [0]
+      let cursor = chunks[0]!.length
+      for (let i = 0; i < objs.length; i += 1) {
+        offs.push(cursor)
+        const entry = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`, "latin1"), objs[i]!, Buffer.from("\nendobj\n", "latin1")])
+        chunks.push(entry)
+        cursor += entry.length
+      }
+      const xrefLines = [`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`]
+      for (let i = 1; i <= objs.length; i += 1) {
+        xrefLines.push(`${String(offs[i]!).padStart(10, "0")} 00000 n \n`)
+      }
+      xrefLines.push(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 14 0 R >>\nstartxref\n${cursor}\n%%EOF\n`)
+      chunks.push(Buffer.from(xrefLines.join(""), "latin1"))
+      const pdfBytes = Buffer.concat(chunks)
+
+      const full = yield* docText.extractBuffer(pdfBytes, "board_dec1.pdf")
+      assert.strictEqual(full.pageCount, 2)
+      assert.deepStrictEqual(full.pagesReturned, [1, 2])
+      assert.isTrue(full.text.includes("GROT"))
+      assert.isTrue(full.text.includes("SKIA"))
+      assert.isTrue(full.text.includes("Second Page Details"))
+      assert.strictEqual(full.metadata?.title, "Graphene Grotto Board")
+      assert.strictEqual(full.likelyVisualOrScanned, true)
+
+      const page2 = yield* docText.extractBuffer(pdfBytes, "board_dec1.pdf", { pages: "2" })
+      assert.strictEqual(page2.pageCount, 2)
+      assert.deepStrictEqual(page2.pagesReturned, [2])
+      assert.isTrue(page2.text.includes("Second Page Details"))
+      assert.isFalse(page2.text.includes("GROT"))
+    }))
+
   it.effect("extracts DOCX headings, paragraphs, tables, footnotes while skipping deleted & hidden runs", () =>
     Effect.gen(function*() {
       const docx = buildZip([

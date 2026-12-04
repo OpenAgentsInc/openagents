@@ -13,6 +13,7 @@ import {
 } from "../dynamicTools.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import { buildExecuteBatchTool } from "../tools/executeBatch.ts"
+import { buildReadPdfTool, READ_PDF_TOOL_NAME } from "../tools/readPdf.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
   buildCoordinatorSystemPrompt,
@@ -302,6 +303,12 @@ export const registerHarnessToolsAndAgents = (
         }
 
 
+        const readPdfTool: Tool.Info<any, any> = buildReadPdfTool({
+          resolveSessionCwd,
+          getSessionProviderId: (sid) =>
+            rt.resolveSessionProviderAndContext(sid, getSessionState(sid)).providerID
+        })
+
         const executeBatchTool: Tool.Info<any, any> = buildExecuteBatchTool({
           listRegisteredTools: () => ctx.tool.list(),
           dynamicRegistry,
@@ -370,6 +377,9 @@ export const registerHarnessToolsAndAgents = (
           }
           if (!editor.get(workspaceMapTool.name)) {
             editor.add(workspaceMapTool)
+          }
+          if (!editor.get(readPdfTool.name)) {
+            editor.add(readPdfTool)
           }
           if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
             editor.add(executeBatchTool)
@@ -576,6 +586,7 @@ export const registerHarnessToolsAndAgents = (
             item.permissions = [
               { action: "*", resource: "*", effect: "deny" },
               { action: "read", resource: "*", effect: "allow" },
+              { action: READ_PDF_TOOL_NAME, resource: "*", effect: "allow" },
               { action: "glob", resource: "*", effect: "allow" },
               { action: "grep", resource: "*", effect: "allow" },
               { action: "external_directory", resource: "*", effect: "allow" },
@@ -616,6 +627,7 @@ export const registerHarnessToolsAndAgents = (
             item.permissions = [
               { action: "*", resource: "*", effect: "deny" },
               { action: "read", resource: "*", effect: "allow" },
+              { action: READ_PDF_TOOL_NAME, resource: "*", effect: "allow" },
               { action: "glob", resource: "*", effect: "allow" },
               { action: "grep", resource: "*", effect: "allow" },
               { action: "shell", resource: "*", effect: "allow" },
@@ -651,6 +663,7 @@ export const registerHarnessToolsAndAgents = (
               { action: "question", resource: "*", effect: "allow" },
               { action: "todowrite", resource: "*", effect: "allow" },
               { action: "read", resource: "*", effect: "allow" },
+              { action: READ_PDF_TOOL_NAME, resource: "*", effect: "allow" },
               { action: "glob", resource: "*", effect: "allow" },
               { action: "grep", resource: "*", effect: "allow" },
               { action: "external_directory", resource: "*", effect: "allow" },

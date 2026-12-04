@@ -260,6 +260,8 @@ export class SessionUploadStore extends Context.Service<
         let extractedText: string | undefined = undefined
         let extractedChars: number | undefined = undefined
         let truncated: boolean | undefined = undefined
+        let pageCount: number | undefined = undefined
+        let likelyVisualOrScanned: boolean | undefined = undefined
 
         if (classified.category !== "image") {
           const extraction = yield* docText
@@ -273,6 +275,8 @@ export class SessionUploadStore extends Context.Service<
           extractedText = extraction.text
           extractedChars = extraction.charCount
           truncated = extraction.truncated
+          pageCount = extraction.pageCount
+          likelyVisualOrScanned = extraction.likelyVisualOrScanned
         }
 
         const storageId = yield* uploadToConvexBlob(
@@ -293,6 +297,8 @@ export class SessionUploadStore extends Context.Service<
           ...(extractedText !== undefined ? { extractedText } : {}),
           ...(extractedChars !== undefined ? { extractedChars } : {}),
           ...(truncated !== undefined ? { truncated } : {}),
+          ...(pageCount !== undefined ? { pageCount } : {}),
+          ...(likelyVisualOrScanned !== undefined ? { likelyVisualOrScanned } : {}),
           ...(storageId !== undefined ? { storageId } : {}),
           source: input.source ?? "upload",
           status: "ready"
@@ -417,6 +423,12 @@ export class SessionUploadStore extends Context.Service<
                 : {}),
               ...(stored.attachment.truncated !== undefined
                 ? { truncated: stored.attachment.truncated }
+                : {}),
+              ...(stored.attachment.pageCount !== undefined
+                ? { pageCount: stored.attachment.pageCount }
+                : {}),
+              ...(stored.attachment.likelyVisualOrScanned !== undefined
+                ? { likelyVisualOrScanned: stored.attachment.likelyVisualOrScanned }
                 : {}),
               ...(stored.storageId !== undefined ? { storageId: stored.storageId } : {})
             })

@@ -784,11 +784,17 @@ export class UrlReaderService extends Context.Service<UrlReaderService, UrlReade
           const fullText = extracted.text.trim()
           const truncated = extracted.truncated || fullText.length > maxCharacters
           const clipped = fullText.slice(0, maxCharacters)
-          const firstLine = clipped.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim()
+          const firstLine = clipped
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0 && !/^---\s*Page\s+\d+(?:\s+of\s+\d+)?\s*---$/i.test(l))
+          const metaTitle = extracted.metadata?.title?.trim()
           const title =
-            firstLine && firstLine.length >= 4 && firstLine.length <= 120
-              ? firstLine
-              : fileName
+            metaTitle && metaTitle.length >= 2 && metaTitle.length <= 200
+              ? metaTitle
+              : firstLine && firstLine.length >= 4 && firstLine.length <= 120
+                ? firstLine
+                : fileName
           const baseDoc: WebDocumentResult = {
             url: initialUrl,
             finalUrl: currentUrl,
@@ -800,6 +806,7 @@ export class UrlReaderService extends Context.Service<UrlReaderService, UrlReade
             excerpt: makeExcerpt(clipped),
             charCount: clipped.length,
             truncated,
+            ...(extracted.metadata?.author ? { author: extracted.metadata.author } : {}),
             untrustedSource: true,
             fetchedAtMs
           }

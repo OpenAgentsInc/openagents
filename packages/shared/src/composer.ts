@@ -1071,10 +1071,19 @@ export const buildTaskWithComposerContext = (input: {
     let remainingBudget = MAX_PROMPT_EXTRACTED_CONTEXT_CHARS
     const fileSections: Array<string> = []
     for (const f of files) {
-      const header = `--- Attached File: ${f.name} (${f.mimeType}, ${formatByteSize(f.sizeBytes)}) ---`
+      const pageMeta =
+        typeof f.pageCount === "number" && f.pageCount > 0
+          ? `, ${f.pageCount} ${f.pageCount === 1 ? "page" : "pages"}`
+          : ""
+      const visualMeta = f.likelyVisualOrScanned ? ", visual/diagram PDF" : ""
+      const header = `--- Attached File: ${f.name} (${f.mimeType}, ${formatByteSize(f.sizeBytes)}${pageMeta}${visualMeta}) ---`
       const text = (f.extractedText ?? "").trim()
       if (text.length === 0) {
-        fileSections.push(`${header}\n[Binary or empty attachment]`)
+        fileSections.push(
+          f.category === "pdf"
+            ? `${header}\n[No extractable text layer; inspect visually or with read_pdf mode="visual"]`
+            : `${header}\n[Binary or empty attachment]`
+        )
         continue
       }
       if (remainingBudget <= 0) {
@@ -1139,6 +1148,10 @@ export const stripFileAttachmentExtractedTextForEvent = (
         ? { extractedChars: f.extractedText.length }
         : {}),
     ...(f.truncated !== undefined ? { truncated: f.truncated } : {}),
+    ...(f.pageCount !== undefined ? { pageCount: f.pageCount } : {}),
+    ...(f.likelyVisualOrScanned !== undefined
+      ? { likelyVisualOrScanned: f.likelyVisualOrScanned }
+      : {}),
     ...(f.storageId !== undefined ? { storageId: f.storageId } : {}),
     ...(f.source !== undefined ? { source: f.source } : {}),
     status: f.status,

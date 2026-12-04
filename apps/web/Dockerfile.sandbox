@@ -65,8 +65,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     lld \
     pkg-config \
+    poppler-utils \
     procps \
     python3 \
+    qpdf \
     ripgrep \
     xz-utils \
     zlib1g-dev \

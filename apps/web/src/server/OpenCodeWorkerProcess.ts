@@ -172,13 +172,18 @@ export const spawnOpenCodeWorker = (
           if (taskOpts.cwd && taskOpts.cwd.trim().length > 0) {
             engine.setCwd(taskOpts.cwd)
           }
-          const attachments: Array<EngineImageAttachment> = (taskOpts.attachments ?? []).map(
-            (att) => ({
+          const attachments: Array<EngineImageAttachment> = [
+            ...(taskOpts.attachments ?? []).map((att) => ({
               mimeType: att.mimeType,
               data: att.data,
               name: att.name
-            })
-          )
+            })),
+            ...(taskOpts.documentAttachments ?? []).map((doc) => ({
+              mimeType: doc.mimeType,
+              data: doc.data,
+              name: doc.name
+            }))
+          ]
           yield* engine.sendPromptEffect(taskOpts.task, {
             conversationId: taskOpts.session || opts.sessionId,
             model: taskOpts.model,

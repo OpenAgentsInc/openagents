@@ -54,6 +54,7 @@ import type {
 export type { SandboxProviderExecution }
 import type { TurnExecutionRoute } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import { parseWorkerLine, type WorkerEvent } from "@openagentsinc/shared/wire.ts"
+import type { DocumentAttachmentWire } from "@openagentsinc/shared/wire-encode.ts"
 import {
   isPreviewErrorCode,
   PreviewError,
@@ -124,6 +125,34 @@ export interface SandboxGitAuth {
   readonly email: string
 }
 
+type SandboxTurnDispatchPayload = StartTurnRequest & {
+  readonly session: string
+  readonly cwd: string
+  readonly accountId?: string | undefined
+  readonly turnId?: string | undefined
+  readonly callbackUrl?: string | undefined
+  readonly recall?: ReadonlyArray<RecallPair> | undefined
+  readonly forceRecall?: boolean | undefined
+  readonly pinned?: string | undefined
+  readonly repo?: string | undefined
+  readonly ref?: string | undefined
+  readonly gitAuth?: SandboxGitAuth | undefined
+  readonly resume?: boolean | undefined
+  readonly workspaceCheckpoint?: WorkspaceCheckpoint | undefined
+  readonly workspaceCheckpointStorageId?: string | undefined
+  readonly sideEffectLedger?: ReadonlyArray<SideEffectLedgerEntry> | undefined
+  readonly bootSandbox?: boolean | undefined
+  readonly loadDesktopHosts?: boolean | undefined
+  readonly executionRoute?: TurnExecutionRoute | undefined
+  readonly targetHostId?: string | null | undefined
+  readonly targetHostLabel?: string | null | undefined
+  readonly libraryFiles?: ReadonlyArray<SandboxLibraryFile> | undefined
+  readonly documentAttachments?: ReadonlyArray<DocumentAttachmentWire> | undefined
+  readonly providerAccountId?: string | undefined
+  readonly harness?: ProviderHarness | undefined
+  readonly providerExecution?: SandboxProviderExecution | undefined
+}
+
 export interface AttachedWorkerSession {
   readonly mode: WorkerBackendMode
   readonly pid: number | null
@@ -132,34 +161,7 @@ export interface AttachedWorkerSession {
   readonly bridgePersists?: boolean | undefined
   readonly workerRunning?: boolean | undefined
   readonly detach?: (() => Effect.Effect<void>) | undefined
-  readonly sendTask: (
-    req: StartTurnRequest & {
-      readonly session: string
-      readonly cwd: string
-      readonly accountId?: string | undefined
-      readonly turnId?: string | undefined
-      readonly callbackUrl?: string | undefined
-      readonly recall?: ReadonlyArray<RecallPair> | undefined
-      readonly forceRecall?: boolean | undefined
-      readonly pinned?: string | undefined
-      readonly repo?: string | undefined
-      readonly ref?: string | undefined
-      readonly gitAuth?: SandboxGitAuth | undefined
-      readonly resume?: boolean | undefined
-      readonly workspaceCheckpoint?: WorkspaceCheckpoint | undefined
-      readonly workspaceCheckpointStorageId?: string | undefined
-      readonly sideEffectLedger?: ReadonlyArray<SideEffectLedgerEntry> | undefined
-      readonly bootSandbox?: boolean | undefined
-      readonly loadDesktopHosts?: boolean | undefined
-      readonly executionRoute?: TurnExecutionRoute | undefined
-      readonly targetHostId?: string | null | undefined
-      readonly targetHostLabel?: string | null | undefined
-      readonly libraryFiles?: ReadonlyArray<SandboxLibraryFile> | undefined
-      readonly providerAccountId?: string | undefined
-      readonly harness?: ProviderHarness | undefined
-      readonly providerExecution?: SandboxProviderExecution | undefined
-    }
-  ) => Effect.Effect<void, SandboxBridgeError>
+  readonly sendTask: (req: SandboxTurnDispatchPayload) => Effect.Effect<void, SandboxBridgeError>
   readonly sendAnswer: (req: ApproveRequest) => Effect.Effect<void, SandboxBridgeError>
   readonly sendSteer: (
     req: SteerRequest & { readonly id: string; readonly turn: number }
@@ -177,32 +179,7 @@ export interface WorkerBackendHealth {
 export interface DirectRemoteCommands {
   readonly sendTask: (
     sessionId: string,
-    req: StartTurnRequest & {
-      readonly session: string
-      readonly cwd: string
-      readonly accountId?: string | undefined
-      readonly turnId?: string | undefined
-      readonly callbackUrl?: string | undefined
-      readonly recall?: ReadonlyArray<RecallPair> | undefined
-      readonly forceRecall?: boolean | undefined
-      readonly pinned?: string | undefined
-      readonly repo?: string | undefined
-      readonly ref?: string | undefined
-      readonly gitAuth?: SandboxGitAuth | undefined
-      readonly resume?: boolean | undefined
-      readonly workspaceCheckpoint?: WorkspaceCheckpoint | undefined
-      readonly workspaceCheckpointStorageId?: string | undefined
-      readonly sideEffectLedger?: ReadonlyArray<SideEffectLedgerEntry> | undefined
-      readonly bootSandbox?: boolean | undefined
-      readonly loadDesktopHosts?: boolean | undefined
-      readonly executionRoute?: TurnExecutionRoute | undefined
-      readonly targetHostId?: string | null | undefined
-      readonly targetHostLabel?: string | null | undefined
-      readonly libraryFiles?: ReadonlyArray<SandboxLibraryFile> | undefined
-      readonly providerAccountId?: string | undefined
-      readonly harness?: ProviderHarness | undefined
-      readonly providerExecution?: SandboxProviderExecution | undefined
-    }
+    req: SandboxTurnDispatchPayload
   ) => Effect.Effect<void, SandboxBridgeError>
   readonly sendAnswer: (sessionId: string, req: ApproveRequest) => Effect.Effect<void, SandboxBridgeError>
   readonly sendSteer: (
@@ -883,6 +860,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                       mode: req.mode,
                       ...(req.attachments && req.attachments.length > 0
                         ? { attachments: req.attachments }
+                        : {}),
+                      ...(req.documentAttachments && req.documentAttachments.length > 0
+                        ? { documentAttachments: req.documentAttachments }
                         : {})
                     })
                     .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
@@ -912,6 +892,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                     mode: req.mode,
                     ...(req.attachments && req.attachments.length > 0
                       ? { attachments: req.attachments }
+                      : {}),
+                    ...(req.documentAttachments && req.documentAttachments.length > 0
+                      ? { documentAttachments: req.documentAttachments }
                       : {})
                   })
                   .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
@@ -1038,6 +1021,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             task: req.task,
             ...(req.attachments && req.attachments.length > 0
               ? { attachments: req.attachments }
+              : {}),
+            ...(req.documentAttachments && req.documentAttachments.length > 0
+              ? { documentAttachments: req.documentAttachments }
               : {}),
             cwd: req.cwd,
             gated: req.gated ?? false,

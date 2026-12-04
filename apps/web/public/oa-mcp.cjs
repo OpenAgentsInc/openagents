@@ -134,7 +134,7 @@ var usageText = () => [
 	"Usage:",
 	"  oa-mcp search [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]",
 	"  oa-mcp describe <path> [path2 ...] [--project-id ID] [--json]",
-	"  oa-mcp call <path> ['<json>'] [--project-id ID] [--json]",
+	"  oa-mcp call <path> ['<json>'] [--project-id ID] [--save-file PATH] [--json]",
 	"  oa-mcp call --batch '<json-array>' [--project-id ID] [--json]",
 	"  oa-mcp execute ['<js-code>'] [--file PATH] [--project-id ID] [--max-calls N] [--timeout MS] [--remote] [--json]",
 	"  oa-mcp skills [namespace] [name] [file] [--project-id ID] [--json]",
@@ -147,7 +147,7 @@ var parseArgs = (argv) => {
 		const tok = argv[i];
 		if (tok === void 0) continue;
 		if (tok === "--json" || tok === "--remote" || tok === "-h" || tok === "--help") flags[tok.replace(/^-+/, "")] = true;
-		else if (tok === "--namespace" || tok === "--project-id" || tok === "--limit" || tok === "--offset" || tok === "--batch" || tok === "--file" || tok === "--max-calls" || tok === "--timeout") {
+		else if (tok === "--namespace" || tok === "--project-id" || tok === "--limit" || tok === "--offset" || tok === "--batch" || tok === "--file" || tok === "--save-file" || tok === "--max-calls" || tok === "--timeout") {
 			const next = argv[i + 1];
 			if (next === void 0) throw new Error(`Missing value for ${tok}`);
 			flags[tok.slice(2)] = next;
@@ -328,6 +328,42 @@ var parseJsonInputStrict = (raw) => {
 	if (!parsed.ok) throw new SyntaxError(`Invalid JSON: ${raw.slice(0, 120)}`);
 	return parsed.value;
 };
+var savePayloadContentToFile = (payload, targetPath) => {
+	const rawContent = payload["content"];
+	if (typeof rawContent !== "string") return null;
+	const encoding = payload["encoding"] === "base64" ? "base64" : "utf8";
+	const resolved = node_path.default.resolve(targetPath);
+	node_fs.default.mkdirSync(node_path.default.dirname(resolved), { recursive: true });
+	const bytes = Buffer.from(rawContent, encoding);
+	node_fs.default.writeFileSync(resolved, bytes);
+	return {
+		...payload,
+		content: `[saved to ${resolved} (${bytes.byteLength} bytes)]`,
+		savedTo: resolved,
+		savedBytes: bytes.byteLength
+	};
+};
+var applySaveFileToCallBody = (body, targetPath) => {
+	if (!isRecord(body)) return body;
+	if (Array.isArray(body["results"])) {
+		let saved = false;
+		const nextResults = body["results"].map((entry) => {
+			if (saved || !isRecord(entry) || !entry["ok"] || !isRecord(entry["value"])) return entry;
+			const updatedValue = savePayloadContentToFile(entry["value"], targetPath);
+			if (!updatedValue) return entry;
+			saved = true;
+			return {
+				...entry,
+				value: updatedValue
+			};
+		});
+		return saved ? {
+			...body,
+			results: nextResults
+		} : body;
+	}
+	return savePayloadContentToFile(body, targetPath) ?? body;
+};
 var runCli = async (argv, opts = {}) => {
 	const stdout = opts.stdout ?? ((s) => process.stdout.write(s));
 	const stderr = opts.stderr ?? ((s) => process.stderr.write(s));
@@ -415,8 +451,10 @@ var runCli = async (argv, opts = {}) => {
 			stderr(`oa-mcp call failed (${res.status}): ${readBodyError(res.body, JSON.stringify(res.body))}\n`);
 			return 1;
 		}
-		stdout(`${JSON.stringify(res.body, null, 2)}\n`);
-		return (isRecord(res.body) && Array.isArray(res.body["results"]) ? res.body["results"] : []).every((r) => isRecord(r) && Boolean(r["ok"])) ? 0 : 1;
+		const saveFilePath = typeof flags["save-file"] === "string" && flags["save-file"].trim().length > 0 ? flags["save-file"].trim() : void 0;
+		const outputBody = saveFilePath ? applySaveFileToCallBody(res.body, saveFilePath) : res.body;
+		stdout(`${JSON.stringify(outputBody, null, 2)}\n`);
+		return (isRecord(outputBody) && Array.isArray(outputBody["results"]) ? outputBody["results"] : []).every((r) => isRecord(r) && Boolean(r["ok"])) ? 0 : 1;
 	}
 	if (cmd === "execute") {
 		let code = positional.slice(1).join(" ");

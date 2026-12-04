@@ -45,16 +45,30 @@ export class DocumentTextError {
   }
 }
 
+export interface DocumentPdfMetadata {
+  readonly title?: string | undefined
+  readonly author?: string | undefined
+  readonly subject?: string | undefined
+  readonly creator?: string | undefined
+  readonly producer?: string | undefined
+}
+
 export interface DocumentExtractionResult {
   readonly text: string
   readonly truncated: boolean
   readonly charCount: number
+  readonly pageCount?: number | undefined
+  readonly pagesReturned?: ReadonlyArray<number> | undefined
+  readonly likelyVisualOrScanned?: boolean | undefined
+  readonly imageCount?: number | undefined
+  readonly metadata?: DocumentPdfMetadata | undefined
 }
 
 export interface DocumentExtractOptions {
   readonly fileName?: string | undefined
   readonly timeoutMs?: number | undefined
   readonly workerPath?: string | undefined
+  readonly pages?: string | undefined
 }
 
 export interface DocumentTextServiceApi {
@@ -170,14 +184,19 @@ export class DocumentText extends Context.Service<DocumentText, DocumentTextServ
       filePath: string,
       ext: string,
       timeoutMs: number,
-      workerPath: string
+      workerPath: string,
+      pages?: string | undefined
     ): Effect.Effect<DocumentExtractionResult, DocumentTextError> =>
       Effect.tryPromise({
         try: () =>
           new Promise<DocumentExtractionResult>((resolve, reject) => {
+            const args =
+              typeof pages === "string" && pages.trim().length > 0
+                ? [workerPath, filePath, ext, pages.trim()]
+                : [workerPath, filePath, ext]
             const child = execFile(
               process.execPath,
-              [workerPath, filePath, ext],
+              args,
               {
                 timeout: Math.max(50, timeoutMs),
                 killSignal: "SIGKILL",
@@ -214,13 +233,57 @@ export class DocumentText extends Context.Service<DocumentText, DocumentTextServ
                   const parsed = JSON.parse(stdout) as {
                     readonly text?: unknown
                     readonly truncated?: unknown
+                    readonly pageCount?: unknown
+                    readonly pagesReturned?: unknown
+                    readonly likelyVisualOrScanned?: unknown
+                    readonly imageCount?: unknown
+                    readonly metadata?: unknown
                   }
                   const text = typeof parsed.text === "string" ? parsed.text : ""
                   const truncated = parsed.truncated === true
+                  const pageCount =
+                    typeof parsed.pageCount === "number" && Number.isFinite(parsed.pageCount)
+                      ? parsed.pageCount
+                      : undefined
+                  const pagesReturned = Array.isArray(parsed.pagesReturned)
+                    ? parsed.pagesReturned.filter(
+                        (p): p is number => typeof p === "number" && Number.isFinite(p)
+                      )
+                    : undefined
+                  const likelyVisualOrScanned =
+                    typeof parsed.likelyVisualOrScanned === "boolean"
+                      ? parsed.likelyVisualOrScanned
+                      : undefined
+                  const imageCount =
+                    typeof parsed.imageCount === "number" && Number.isFinite(parsed.imageCount)
+                      ? parsed.imageCount
+                      : undefined
+                  let metadata: DocumentPdfMetadata | undefined
+                  if (parsed.metadata && typeof parsed.metadata === "object") {
+                    const m = parsed.metadata as Record<string, unknown>
+                    const cleaned: {
+                      title?: string
+                      author?: string
+                      subject?: string
+                      creator?: string
+                      producer?: string
+                    } = {}
+                    if (typeof m["title"] === "string" && m["title"].length > 0) cleaned.title = m["title"]
+                    if (typeof m["author"] === "string" && m["author"].length > 0) cleaned.author = m["author"]
+                    if (typeof m["subject"] === "string" && m["subject"].length > 0) cleaned.subject = m["subject"]
+                    if (typeof m["creator"] === "string" && m["creator"].length > 0) cleaned.creator = m["creator"]
+                    if (typeof m["producer"] === "string" && m["producer"].length > 0) cleaned.producer = m["producer"]
+                    if (Object.keys(cleaned).length > 0) metadata = cleaned
+                  }
                   resolve({
                     text,
                     truncated,
-                    charCount: text.length
+                    charCount: text.length,
+                    ...(pageCount !== undefined ? { pageCount } : {}),
+                    ...(pagesReturned !== undefined ? { pagesReturned } : {}),
+                    ...(likelyVisualOrScanned !== undefined ? { likelyVisualOrScanned } : {}),
+                    ...(imageCount !== undefined ? { imageCount } : {}),
+                    ...(metadata !== undefined ? { metadata } : {})
                   })
                 } catch {
                   const plain = String(stdout ?? "")
@@ -275,7 +338,7 @@ export class DocumentText extends Context.Service<DocumentText, DocumentTextServ
         const ext = extractExtension(opts?.fileName ?? filePath)
         const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs
         const workerPath = opts?.workerPath ?? defaultWorkerPath
-        return yield* withSlot(runIsolatedWorker(filePath, ext, timeoutMs, workerPath))
+        return yield* withSlot(runIsolatedWorker(filePath, ext, timeoutMs, workerPath, opts?.pages))
       })
 
     const extractBuffer: DocumentTextServiceApi["extractBuffer"] = (bytes, fileName, opts) =>

@@ -107,6 +107,17 @@ export const isImageLibraryItem = (item: ProjectLibraryItem): boolean => {
   return SUPPORTED_IMAGE_MIME_TYPES.has(baseMime)
 }
 
+export const isPdfLibraryItem = (item: ProjectLibraryItem): boolean => {
+  if (!item.storageId || item.storageId.trim().length === 0) return false
+  const baseMime = item.mimeType.split(";")[0]?.trim().toLowerCase() ?? ""
+  return baseMime === "application/pdf"
+}
+
+const hasExtractedDocumentText = (item: ProjectLibraryItem): boolean => {
+  const trimmed = item.content.trim()
+  return trimmed.length > 0 && !trimmed.startsWith("Binary file:") && !trimmed.startsWith("%PDF-")
+}
+
 const buildLibraryBlobUrl = (projectId: string, itemId: string): string =>
   `/api/projects/${encodeURIComponent(projectId)}/library/${encodeURIComponent(itemId)}/blob`
 
@@ -202,9 +213,12 @@ export const ProjectArtifactViewer = Html.component({
     const { projectId, item } = h.props
     const interactive = detectArtifactInteractiveHtml(item)
     const isImage = isImageLibraryItem(item)
+    const isPdf = isPdfLibraryItem(item)
+    const pdfHasText = isPdf && hasExtractedDocumentText(item)
     const hasBlob = Boolean(item.storageId && item.storageId.trim().length > 0)
     const blobUrl = buildLibraryBlobUrl(projectId, item.id)
-    const showToolbar = interactive !== null || hasBlob
+    const showModeToggle = interactive !== null || pdfHasText
+    const showToolbar = showModeToggle || hasBlob
 
     const mainContent =
       interactive !== null && model.viewMode === "preview"
@@ -224,25 +238,33 @@ export const ProjectArtifactViewer = Html.component({
             RequestedOpenLink: () => undefined
           }
         })
-        : isImage
-          ? h.div.class("flex flex-col items-center gap-3").children(
-            Image(h, {
+        : isPdf && model.viewMode === "preview"
+          ? h.iframe
+            .attrs({
               src: blobUrl,
-              alt: item.title,
-              className: "max-h-[52vh] w-auto max-w-full rounded-lg object-contain",
-              attrs: {
-                "data-testid": "artifact-viewer-image"
-              }
-            }),
-            item.content.trim().length > 0
-              ? h.div.class("w-full border-t border-subtle pt-3").children(
-                MarkdownView(h, { content: item.content })
-              )
-              : null
-          )
-          : MarkdownView(h, {
-            content: formatArtifactSourceMarkdown(item, interactive)
-          })
+              title: item.title,
+              "data-testid": "artifact-viewer-pdf"
+            })
+            .class("h-[56vh] w-full rounded-lg border border-subtle bg-white")
+          : isImage
+            ? h.div.class("flex flex-col items-center gap-3").children(
+              Image(h, {
+                src: blobUrl,
+                alt: item.title,
+                className: "max-h-[52vh] w-auto max-w-full rounded-lg object-contain",
+                attrs: {
+                  "data-testid": "artifact-viewer-image"
+                }
+              }),
+              item.content.trim().length > 0
+                ? h.div.class("w-full border-t border-subtle pt-3").children(
+                  MarkdownView(h, { content: item.content })
+                )
+                : null
+            )
+            : MarkdownView(h, {
+              content: formatArtifactSourceMarkdown(item, interactive)
+            })
 
     return Dialog(h, {
       key: `artifact-viewer-${item.id}`,
@@ -256,7 +278,7 @@ export const ProjectArtifactViewer = Html.component({
         h.div.class("flex flex-col gap-2.5 lg:col-span-2").children(
           showToolbar
             ? h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-              interactive !== null
+              showModeToggle
                 ? SegmentedControl(h, {
                   key: `artifact-view-mode-${item.id}`,
                   value: model.viewMode,
@@ -265,7 +287,7 @@ export const ProjectArtifactViewer = Html.component({
                   testId: "artifact-viewer-mode-toggle",
                   options: [
                     { value: "preview", label: "Preview" },
-                    { value: "source", label: "Source" }
+                    { value: "source", label: isPdf ? "Extracted Text" : "Source" }
                   ],
                   onChange: (value) =>
                     value === "preview" || value === "source"
@@ -293,7 +315,7 @@ export const ProjectArtifactViewer = Html.component({
           h.div
             .attrs({ "data-testid": "artifact-viewer-markdown" })
             .class(
-              interactive !== null && model.viewMode === "preview"
+              (interactive !== null || isPdf) && model.viewMode === "preview"
                 ? "max-h-[60vh] overflow-y-auto rounded-xl border border-subtle bg-surface-secondary p-2 text-xs"
                 : "max-h-[60vh] overflow-y-auto rounded-xl border border-subtle bg-surface-secondary p-4 text-xs"
             )

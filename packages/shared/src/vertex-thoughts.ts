@@ -419,7 +419,9 @@ export const applyVertexThinkingConfig = (
       targetModelId,
       allowGoogleSignatures: true
     })
-    const mediaSanitized = sanitizeMultimodalMessages(sigFiltered.messages)
+    const mediaSanitized = sanitizeMultimodalMessages(sigFiltered.messages, {
+      normalizePdfFilePartsForVertex: true
+    })
     upstreamBody["messages"] = mediaSanitized.messages
   }
 

@@ -146,7 +146,8 @@ export const checkBroadOrTccScan = (
   const rec = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {}
   const str = (k: string): string => (typeof rec[k] === "string" ? rec[k]!.trim() : "")
   const confineCwd = opts?.confineCwd ?? false
-  const isReadOnlyTool = toolName === "read" || toolName === "glob" || toolName === "grep"
+  const isReadOnlyTool =
+    toolName === "read" || toolName === "read_pdf" || toolName === "glob" || toolName === "grep"
 
   // Enforce TCC and optional CWD confinement across any path-carrying argument (direct or dynamic/MCP tool).
   for (const key of ["path", "filePath", "directory", "cwd", "workdir"] as const) {

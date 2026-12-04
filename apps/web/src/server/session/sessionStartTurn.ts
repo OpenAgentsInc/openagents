@@ -71,6 +71,10 @@ import {
   type MessageAuthor,
   type SessionSnapshot
 } from "@openagentsinc/shared/wire.ts"
+import {
+  MAX_DOCUMENT_ATTACHMENTS,
+  type DocumentAttachmentWire
+} from "@openagentsinc/shared/wire-encode.ts"
 import type { RecallPair, SandboxBridgeError } from "../SandboxBridge.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import { generateConversationTitle } from "../TitleGenerator.ts"
@@ -126,6 +130,48 @@ export const createStartTurnHandler = (
               rawFileAttachments
             )
           : rawFileAttachments
+
+      // Resolve raw PDF bytes (up to 2 PDFs <= 6 MiB each) for native multimodal worker dispatch
+      // and sandbox `.openagents/attachments/` materialization — NEVER persisted in Convex events.
+      const documentAttachments: Array<DocumentAttachmentWire> = []
+      const MAX_INLINE_PDF_BYTES = 6 * 1024 * 1024
+      if (resolvedFileAttachments.length > 0) {
+        for (const ref of resolvedFileAttachments) {
+          if (documentAttachments.length >= MAX_DOCUMENT_ATTACHMENTS) break
+          if (ref.status === "error") continue
+          const isPdf =
+            ref.category === "pdf" ||
+            ref.mimeType.trim().toLowerCase() === "application/pdf" ||
+            ref.name.trim().toLowerCase().endsWith(".pdf")
+          if (!isPdf) continue
+          if (typeof ref.dataBase64 === "string" && ref.dataBase64.trim().length > 0) {
+            const clean = ref.dataBase64.replace(/^data:[^;]+;base64,/i, "").trim()
+            if (clean.length > 0 && clean.length <= 8_500_000) {
+              documentAttachments.push({
+                name: ref.name,
+                mimeType: "application/pdf",
+                data: clean,
+                sizeBytes: ref.sizeBytes
+              })
+            }
+            continue
+          }
+          if (uploadStoreOpt._tag === "Some") {
+            const lookupId = ref.uploadId ?? ref.id
+            const rawDoc = yield* uploadStoreOpt.value
+              .readUploadBytes(accountId, sessionId, lookupId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (rawDoc && rawDoc.bytes.byteLength > 0 && rawDoc.bytes.byteLength <= MAX_INLINE_PDF_BYTES) {
+              documentAttachments.push({
+                name: rawDoc.name || ref.name,
+                mimeType: "application/pdf",
+                data: Buffer.from(rawDoc.bytes).toString("base64"),
+                sizeBytes: rawDoc.bytes.byteLength
+              })
+            }
+          }
+        }
+      }
       if (
         rawTask.length === 0 &&
         attachments.length === 0 &&
@@ -1118,6 +1164,7 @@ export const createStartTurnHandler = (
       const taskPayload = {
         task: dispatchedTask,
         ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+        ...(documentAttachments.length > 0 ? { documentAttachments: [...documentAttachments] } : {}),
         session: sessionId,
         cwd,
         accountId,

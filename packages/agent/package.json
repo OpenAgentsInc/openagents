@@ -23,6 +23,7 @@
     "@opencode/schema": "2.4.3",
     "@opencode/sdk": "2.4.3",
     "effect": "catalog:effect",
+    "pdfjs-dist": "^6.5.438",
     "typescript": "catalog:"
   },
   "devDependencies": {

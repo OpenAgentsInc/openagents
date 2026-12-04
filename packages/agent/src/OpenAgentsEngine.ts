@@ -927,14 +927,16 @@ export class OpenAgentsEngine {
 
       const files = (opts?.attachments ?? [])
         .filter((att) => att.data.trim().length > 0 && att.mimeType.trim().length > 0)
-        .slice(0, 4)
+        .slice(0, 6)
         .map((att, idx) => {
           const mime = att.mimeType.trim().toLowerCase()
           const b64 = normalizeBase64ForAttachment(att.data)
+          const fallbackName =
+            mime === "application/pdf" ? `document-${idx + 1}.pdf` : `image-${idx + 1}.png`
           return {
             uri: `data:${mime};base64,${b64}`,
             source: { type: "inline" as const },
-            name: att.name?.trim() || `image-${idx + 1}.png`
+            name: att.name?.trim() || fallbackName
           }
         })
 

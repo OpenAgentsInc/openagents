@@ -1,7 +1,11 @@
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { validateConnectorMountPolicy } from "@openagentsinc/shared/scoped-connectors.ts"
 import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
+import { runCli as runOaMcpCli } from "../standalone/oa-mcp.ts"
 // @ts-expect-error untyped ESM CLI script
 import { runOaProjectCli } from "../../scripts/oa-project.mjs"
 
@@ -452,5 +456,183 @@ describe("Scoped OAuth Connectors & Google Drive Integration", () => {
     expect(exitCode).toBe(0)
     expect(err.join("")).toBe("")
     expect(out.join("")).toContain("mnt_cli_1")
+  })
+
+  it("extracts readable text & metadata from Google Drive PDFs by default, supports pages/includeRawBase64, and supports oa-mcp --save-file", async () => {
+    const p1 = "BT /F1 14 Tf 72 720 Td (Graphene Grotto Drive Board) Tj ET"
+    const p2 = "BT /F1 14 Tf 72 720 Td (Drive Page Two Summary) Tj ET"
+    const objs = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      `<< /Length ${p1.length} >>\nstream\n${p1}\nendstream`,
+      `<< /Length ${p2.length} >>\nstream\n${p2}\nendstream`,
+      "<< /Title (Graphene Grotto Drive PDF) /Producer (Skia/PDF Figma) >>"
+    ]
+    const chunks = ["%PDF-1.4\n"]
+    const offs = [0]
+    let pos = chunks[0]!.length
+    for (let i = 0; i < objs.length; i += 1) {
+      offs.push(pos)
+      const entry = `${i + 1} 0 obj\n${objs[i]}\nendobj\n`
+      chunks.push(entry)
+      pos += entry.length
+    }
+    chunks.push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`)
+    for (let i = 1; i <= objs.length; i += 1) {
+      chunks.push(`${String(offs[i]!).padStart(10, "0")} 00000 n \n`)
+    }
+    chunks.push(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 8 0 R >>\nstartxref\n${pos}\n%%EOF\n`)
+    const pdfBuf = Buffer.from(chunks.join(""), "latin1")
+    const pdfB64 = pdfBuf.toString("base64")
+
+    const stubFetch = (async (url: string | URL) => {
+      const s = String(url)
+      if (s.includes("oauth2.googleapis.com/token")) {
+        return new Response(
+          JSON.stringify({ access_token: "ya29.pdf-test", expires_in: 3600, refresh_token: "1//pdf-r" }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (s.includes("oauth2/v2/userinfo")) {
+        return new Response(
+          JSON.stringify({ id: "g_pdf_1", email: "chris@openagents.com", name: "Chris" }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (s.includes("/drive/v3/files/folder_pdf_root")) {
+        return new Response(
+          JSON.stringify({
+            id: "folder_pdf_root",
+            name: "Grotto PDFs",
+            mimeType: "application/vnd.google-apps.folder",
+            parents: ["root"]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (s.includes("/drive/v3/files/file_board_pdf") && s.includes("alt=media")) {
+        return new Response(pdfBuf, { status: 200, headers: { "content-type": "application/pdf" } })
+      }
+      if (s.includes("/drive/v3/files/file_board_pdf")) {
+        return new Response(
+          JSON.stringify({
+            id: "file_board_pdf",
+            name: "board_dec1.pdf",
+            mimeType: "application/pdf",
+            parents: ["folder_pdf_root"],
+            size: String(pdfBuf.byteLength)
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response(JSON.stringify({ error: `unexpected ${s}` }), { status: 404 })
+    }) as unknown as typeof fetch
+
+    process.env["GOOGLE_DRIVE_CLIENT_ID"] = "test-client-id"
+    process.env["GOOGLE_DRIVE_CLIENT_SECRET"] = "test-client-secret"
+
+    const svc = ScopedConnectorService.makeMemory({ fetchFn: stubFetch })
+    const start = await Effect.runPromise(
+      svc.startOAuth("acct_pdf", "google_drive", {
+        ownerScope: "account",
+        accessMode: "read_only",
+        returnTo: "/settings"
+      })
+    )
+    const completed = await Effect.runPromise(
+      svc.completeOAuth({ code: "code_pdf", state: start.state })
+    )
+    const mount = await Effect.runPromise(
+      svc.upsertMount("acct_pdf", "account", "acct_pdf", {
+        connectionId: completed.connection.connectionId,
+        provider: "google_drive",
+        alias: "grotto-pdfs",
+        visibility: "private",
+        accessMode: "read_only",
+        resourceFilter: {
+          kind: "google_drive",
+          rootFolderId: "folder_pdf_root",
+          rootFolderName: "Grotto PDFs",
+          includeSubfolders: true,
+          syncMode: "mcp_only"
+        }
+      })
+    )
+
+    // Default call returns clean extracted UTF-8 text + PDF metadata + visual hint
+    const readDefault = await Effect.runPromise(
+      svc.driveReadFile("acct_pdf", mount.mountId, "file_board_pdf")
+    )
+    expect(readDefault.encoding).toBe("utf8")
+    expect(readDefault.contentType).toBe("application/pdf")
+    expect(readDefault.content).toContain("Graphene Grotto Drive Board")
+    expect(readDefault.content).toContain("Drive Page Two Summary")
+    expect(readDefault.extraction?.pageCount).toBe(2)
+    expect(readDefault.extraction?.title).toBe("Graphene Grotto Drive PDF")
+    expect(readDefault.extraction?.likelyVisualOrScanned).toBe(true)
+    expect(readDefault.extraction?.hint).toContain("include_raw_base64")
+
+    // Page range selection returns only page 2
+    const readPage2 = await Effect.runPromise(
+      svc.driveReadFile("acct_pdf", mount.mountId, "file_board_pdf", { pages: "2" })
+    )
+    expect(readPage2.content).toContain("Drive Page Two Summary")
+    expect(readPage2.content).not.toContain("Graphene Grotto Drive Board")
+    expect(readPage2.extraction?.pagesReturned).toEqual([2])
+
+    // includeRawBase64 keeps raw base64 in content AND attaches extractedText
+    const readRaw = await Effect.runPromise(
+      svc.driveReadFile("acct_pdf", mount.mountId, "file_board_pdf", { includeRawBase64: true })
+    )
+    expect(readRaw.encoding).toBe("base64")
+    expect(readRaw.content).toBe(pdfB64)
+    expect(readRaw.extractedText).toContain("Graphene Grotto Drive Board")
+
+    // oa-mcp call --save-file decodes base64 result straight to disk and omits huge payload from stdout
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-mcp-save-test-"))
+    const savedPath = path.join(tmpDir, "board_dec1.pdf")
+    try {
+      const mcpOut: Array<string> = []
+      const mcpErr: Array<string> = []
+      const code = await runOaMcpCli(
+        [
+          "call",
+          "openagents.drive.read_file",
+          JSON.stringify({ mount_id: mount.mountId, file_id: "file_board_pdf", include_raw_base64: true }),
+          "--save-file",
+          savedPath
+        ],
+        {
+          env: {
+            OA_SANDBOX_GATEWAY_URL: "http://127.0.0.1:43199/local/gateway",
+            OA_SANDBOX_GATEWAY_SECRET: "sec_test"
+          },
+          fetchImpl: (async () =>
+            new Response(
+              JSON.stringify({
+                results: [{ ok: true, path: "openagents.drive.read_file", value: readRaw }]
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )) as unknown as typeof fetch,
+          stdout: (s) => mcpOut.push(s),
+          stderr: (s) => mcpErr.push(s)
+        }
+      )
+      expect(code).toBe(0)
+      expect(mcpErr.join("")).toBe("")
+      const parsedOut = JSON.parse(mcpOut.join("")) as {
+        results: Array<{ value: { content: string; savedTo: string; savedBytes: number } }>
+      }
+      expect(parsedOut.results[0]?.value.savedTo).toBe(savedPath)
+      expect(parsedOut.results[0]?.value.savedBytes).toBe(pdfBuf.byteLength)
+      expect(parsedOut.results[0]?.value.content).toContain("[saved to ")
+      const diskBytes = await fs.readFile(savedPath)
+      expect(diskBytes.equals(pdfBuf)).toBe(true)
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

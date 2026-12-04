@@ -37,6 +37,7 @@
     "@opencode/sdk": "2.4.3",
     "effect": "catalog:effect",
     "electron-updater": "^6.8.11",
+    "pdfjs-dist": "^6.5.438",
     "redis": "^6.4.0"
   },
   "devDependencies": {

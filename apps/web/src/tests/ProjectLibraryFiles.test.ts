@@ -195,6 +195,31 @@ describe("Shared Project Library file utilities", () => {
     )
     assert.strictEqual(items[3]?.title, "Old Unpinned")
     assert.strictEqual(items[3]?.relativePath, "Uploads/spec-3.md")
+
+    // Extracted PDF text (not raw %PDF- or Binary file placeholder) IS materialized as .extracted.md
+    const withExtractedPdf = buildSandboxLibraryFiles([
+      {
+        title: "Board Deck",
+        folder: "Uploads",
+        fileName: "board_dec1.pdf",
+        content: "--- Page 1 ---\nGraphene Grotto Board",
+        mimeType: "application/pdf",
+        pinned: true,
+        updatedAtMs: 600
+      },
+      {
+        title: "Placeholder PDF",
+        folder: "Uploads",
+        fileName: "locked.pdf",
+        content: "Binary file: locked.pdf (application/pdf, 12,000 bytes)",
+        mimeType: "application/pdf",
+        pinned: true,
+        updatedAtMs: 500
+      }
+    ])
+    assert.strictEqual(withExtractedPdf.length, 1)
+    assert.strictEqual(withExtractedPdf[0]?.relativePath, "Uploads/board_dec1.extracted.md")
+    assert.isTrue(withExtractedPdf[0]?.content.includes("Graphene Grotto Board"))
   })
 
   it("enforces MAX_SANDBOX_LIBRARY_FILES and MAX_SANDBOX_LIBRARY_TOTAL_BYTES", () => {

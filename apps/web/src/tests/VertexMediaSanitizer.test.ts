@@ -224,4 +224,38 @@ describe("Vertex multimodal media pre-flight sanitizer and HTTP 400 self-healing
     expect(res.mutated).toBe(true)
     expect(res.omittedCount).toBe(2)
   })
+
+  it("normalizes OpenAI file PDF parts to Vertex-compatible image_url parts inside applyVertexThinkingConfig while preserving file parts by default", () => {
+    const pdfB64 = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n").toString("base64")
+    const dataUrl = `data:application/pdf;base64,${pdfB64}`
+    const nonVertex = sanitizeMultimodalMessages([
+      {
+        role: "user",
+        content: [{ type: "file", file: { filename: "board.pdf", file_data: dataUrl } }]
+      }
+    ])
+    expect(nonVertex.mutated).toBe(false)
+    expect(
+      ((nonVertex.messages[0] as { content: Array<Record<string, unknown>> }).content[0]!)["type"]
+    ).toBe("file")
+
+    const vertexBody: Record<string, unknown> = {
+      model: "google/gemini-4-neon",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Summarize this PDF" },
+            { type: "file", file: { filename: "board.pdf", file_data: dataUrl } }
+          ]
+        }
+      ]
+    }
+    applyVertexThinkingConfig(vertexBody)
+    const normalizedParts = (
+      vertexBody["messages"] as Array<{ content: Array<Record<string, unknown>> }>
+    )[0]!.content
+    expect(normalizedParts[1]!["type"]).toBe("image_url")
+    expect((normalizedParts[1]!["image_url"] as { url: string }).url).toBe(dataUrl)
+  })
 })

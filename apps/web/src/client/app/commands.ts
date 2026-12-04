@@ -3,6 +3,7 @@ import { Duration, Effect, Schema } from "effect"
 import {
   ActivityItem,
   defaultImagePrompt,
+  FileAttachmentRef,
   ImageAttachment,
   sanitizeImageAttachments
 } from "@openagentsinc/shared/wire.ts"
@@ -1338,12 +1339,13 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
     args: {
       conversationId: Schema.optional(Schema.String),
       text: Schema.String,
-      attachments: Schema.optional(Schema.Array(ImageAttachment))
+      attachments: Schema.optional(Schema.Array(ImageAttachment)),
+      fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef))
     },
     success: AppMsg
   }
 ) {
-  static readonly layer = this.toLayer(({ attachments, conversationId, text }) =>
+  static readonly layer = this.toLayer(({ attachments, conversationId, fileAttachments, text }) =>
     Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
@@ -1351,13 +1353,16 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
           const ackConv = convId.length > 0 ? { conversationId: convId } : {}
           const sanitizedAttachments =
             attachments && attachments.length > 0 ? sanitizeImageAttachments(attachments) : []
+          const validFiles = (fileAttachments ?? []).filter((f) => f.status !== "error")
           const trimmed = text.trim()
           const effectiveText =
             trimmed.length > 0
               ? trimmed
               : sanitizedAttachments.length > 0
                 ? defaultImagePrompt(sanitizedAttachments.length)
-                : ""
+                : validFiles.length > 0
+                  ? "Analyze the attached files."
+                  : ""
           if (effectiveText.length === 0) {
             resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
             return
@@ -1378,6 +1383,18 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
               mimeType: att.mimeType,
               mime_type: att.mimeType,
               data: att.data
+            }))
+          }
+          if (validFiles.length > 0) {
+            payload["fileAttachments"] = validFiles.map((f) => ({
+              id: f.id,
+              name: f.name,
+              mimeType: f.mimeType,
+              sizeBytes: f.sizeBytes,
+              category: f.category,
+              ...(f.extractedText !== undefined ? { extractedText: f.extractedText } : {}),
+              ...(f.dataBase64 !== undefined ? { dataBase64: f.dataBase64 } : {}),
+              status: f.status
             }))
           }
           if (!postNativeMessage(payload)) {

@@ -75,6 +75,7 @@
     "convex": "^1.51.0",
     "convex-helpers": "^0.1.137",
     "effect": "catalog:effect",
+    "pdfjs-dist": "^6.5.438",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
     "prosemirror-gapcursor": "^1.4.1",

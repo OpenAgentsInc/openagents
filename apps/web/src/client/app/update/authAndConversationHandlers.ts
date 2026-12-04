@@ -261,7 +261,10 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       : SubmitAppPrompt.make({
           conversationId,
           text: workerPrompt,
-          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+          ...(input.fileAttachments && input.fileAttachments.length > 0
+            ? { fileAttachments: [...input.fileAttachments] }
+            : {})
         })
   const nextTransition = $.evolve({
     conversationId,

@@ -601,8 +601,12 @@ export const ScopedConnectorsRoutes = HttpRouter.use((router) =>
           yield* verifyScopeAccess(principal.accountId, mount.targetScope, mount.targetId)
           const url = new URL(req.url, "http://localhost")
           const exportFormat = url.searchParams.get("exportFormat") ?? undefined
+          const pages = url.searchParams.get("pages") ?? undefined
+          const includeRawBase64 = url.searchParams.get("includeRawBase64") === "true"
           const result = yield* connectors.driveReadFile(principal.accountId, mountId, fileId, {
-            ...(exportFormat ? { exportFormat } : {})
+            ...(exportFormat ? { exportFormat } : {}),
+            ...(pages ? { pages } : {}),
+            ...(includeRawBase64 ? { includeRawBase64: true } : {})
           })
           return yield* jsonResponse(result, 200)
         }).pipe(Effect.catch(mapError))
