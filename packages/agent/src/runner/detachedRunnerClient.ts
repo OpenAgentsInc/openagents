@@ -38,6 +38,34 @@ export interface DetachedAgentRunnerClientOptions {
   readonly autoAckEvents?: boolean | undefined
 }
 
+function resolveRunnerNodeExecutable(): string {
+  // Packaged Electron sets `electronFuses.runAsNode = false`, so `process.execPath` is a GUI binary
+  // that ignores `ELECTRON_RUN_AS_NODE=1`. Prefer a real `node` binary on PATH / standard dirs when
+  // running inside Electron.
+  if (!("electron" in process.versions)) {
+    return process.execPath
+  }
+  const pathDirs = (process.env["PATH"] ?? "")
+    .split(path.delimiter)
+    .map((d) => d.trim())
+    .filter(Boolean)
+  const exeName = process.platform === "win32" ? "node.exe" : "node"
+  const extraDirs =
+    process.platform === "win32"
+      ? []
+      : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+  for (const dir of [...pathDirs, ...extraDirs]) {
+    const candidate = path.join(dir, exeName)
+    try {
+      const st = fs.statSync(candidate)
+      if (st.isFile() && st.size > 0) return candidate
+    } catch {
+      // continue
+    }
+  }
+  return process.execPath
+}
+
 function writeJsonSecure(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
   const tmp = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
@@ -168,7 +196,7 @@ export class DetachedAgentRunnerClient {
         : {})
     }
 
-    const child = spawn(process.execPath, [scriptPath], {
+    const child = spawn(resolveRunnerNodeExecutable(), [scriptPath], {
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,

@@ -9,6 +9,7 @@ import {
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./providers/byokDesktopHelpers.ts"
+import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import type { DesktopPrefs } from "./storage.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
 
@@ -192,7 +193,7 @@ export function createAuthModeCoordinator(
       )
     })
     if (
-      process.env["OA_SMOKE_EXIT"] !== "1" &&
+      !isSmokeExitEnabled() &&
       isLocalModelSelection(rt.prefs.selectedModel)
     ) {
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)

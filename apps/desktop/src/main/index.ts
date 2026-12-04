@@ -6,6 +6,7 @@ import {
   type DesktopInitialState
 } from "../shared/ipc.ts"
 import { prewarmLoginShellEnvOffThread } from "./shell-env.ts"
+import { consumeDesktopSmokeEnv, isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import { loadPersistedCwdState } from "./state.ts"
 import { formatDesktopDisplayVersion, readStampedBuildInfo } from "./updater-error.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
@@ -35,7 +36,17 @@ function recordDeepLink(url: string): void {
   }
 }
 
+const initialSmokeEnv = consumeDesktopSmokeEnv(process.env)
+
 app.setName("OpenAgents")
+
+if (initialSmokeEnv.exit) {
+  app.commandLine.appendSwitch("use-mock-keychain")
+  app.commandLine.appendSwitch("password-store", "basic")
+  if (process.platform === "darwin") {
+    app.dock?.hide()
+  }
+}
 
 if (process.defaultApp && process.argv.length >= 2) {
   app.setAsDefaultProtocolClient("openagents", process.execPath, [process.argv[1]!])
@@ -147,7 +158,7 @@ if (!gotSingleInstanceLock) {
       "OpenAgents Desktop failed to boot:",
       err instanceof Error ? (err.stack ?? err.message) : String(err)
     )
-    if (process.env["OA_SMOKE_EXIT"] === "1") {
+    if (isSmokeExitEnabled()) {
       app.exit(1)
     }
   })

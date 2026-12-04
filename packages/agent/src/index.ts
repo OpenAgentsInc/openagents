@@ -26,6 +26,7 @@ export {
   coerceQwen4XmlParameterValue,
   computePsionicTurnTelemetry,
   createPsionicProviderPlugin,
+  deriveLocalPsionicSessionTitle,
   DEFAULT_ERGO_BASE_URL,
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_BASE_URL,

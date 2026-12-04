@@ -3,6 +3,7 @@ import type { BrowserWindow } from "electron"
 import { OA_IPC } from "../../shared/ipc.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { getGitReviewSnapshot, type GitReviewSnapshot } from "../ide/git.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import { getEarlyWindow } from "./early.ts"
 import type { DesktopWindowRegistry } from "./registry.ts"
 import type { IpcMessageSenderLike } from "./scheme.ts"
@@ -106,7 +107,7 @@ export function createDesktopWindowBus(deps: DesktopWindowBusDeps): DesktopWindo
       rt &&
       rt.authVerified &&
       !rt.localOnlyMode &&
-      process.env["OA_SMOKE_EXIT"] !== "1"
+      !isSmokeExitEnabled()
     ) {
       void rt.engine.prewarmInferenceConnection().catch(() => undefined)
     }

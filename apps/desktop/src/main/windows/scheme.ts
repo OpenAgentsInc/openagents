@@ -10,6 +10,7 @@ import {
 import * as electronNs from "electron"
 import type { BrowserWindow } from "electron"
 import { ARTIFACT_PROTOCOL, MCP_APP_PROTOCOL } from "../../shared/ipc.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 
 function getElectronApp(): typeof import("electron").app | undefined {
   return (electronNs as Partial<typeof import("electron")>).app
@@ -72,7 +73,7 @@ export function getDevRendererUrl(): string | undefined {
  */
 export function getLiveWebAppUrl(): string | undefined {
   if (process.env["OA_DESKTOP_OFFLINE"] === "1") return undefined
-  if (process.env["OA_SMOKE_EXIT"] === "1") return undefined
+  if (isSmokeExitEnabled()) return undefined
 
   const app = getElectronApp()
   const channel = resolveChannel()

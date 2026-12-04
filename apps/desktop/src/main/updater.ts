@@ -4,6 +4,7 @@ import electronUpdater from "electron-updater"
 import os from "node:os"
 import path from "node:path"
 import type { QuitScope } from "@openagentsinc/agent"
+import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import {
   bundlePathFromExecutable,
   downloadAndUnpackAppUpdate,
@@ -166,7 +167,7 @@ export function getUpdateSnapshot(): DesktopUpdateSnapshot {
 
 export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => void): void {
   if (listener) onStateChange = listener
-  if (initialized || !app.isPackaged || process.env["OA_SMOKE_EXIT"] === "1") return
+  if (initialized || !app.isPackaged || isSmokeExitEnabled()) return
   initialized = true
 
   autoUpdater.autoDownload = true

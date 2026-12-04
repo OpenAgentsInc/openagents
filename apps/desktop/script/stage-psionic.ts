@@ -618,7 +618,9 @@ export function findCoaxBinary(
       ?.slice("worktree ".length)
       .trim()
     if (firstWorktree) {
-      const mainVerified = verifyCoaxDir(path.join(firstWorktree, "coax", "bin"))
+      const mainVerified =
+        verifyCoaxDir(path.join(firstWorktree, "coax", "bin")) ??
+        verifyCoaxDir(path.join(firstWorktree, "vendor", "coax", "coax", "bin"))
       if (mainVerified) {
         return mainVerified
       }
@@ -996,6 +998,51 @@ function stageFromArtifactDir(opts: {
   return { stagedFiles, warning }
 }
 
+function resolvePsionicScriptAndRoot(opts: {
+  readonly repoRoot: string
+  readonly psionicDirOverride: string | undefined
+  readonly scriptRelPath: string
+}): { readonly scriptPath: string; readonly sourceRepoRoot: string } | null {
+  if (opts.psionicDirOverride) {
+    const overrideRoot = path.resolve(opts.psionicDirOverride)
+    const candidate = path.join(overrideRoot, opts.scriptRelPath)
+    return fs.existsSync(candidate) ? { scriptPath: candidate, sourceRepoRoot: overrideRoot } : null
+  }
+  const roots = [opts.repoRoot, path.join(opts.repoRoot, "vendor", "psionic")]
+  for (const candidateRoot of roots) {
+    const candidate = path.join(candidateRoot, opts.scriptRelPath)
+    if (fs.existsSync(candidate)) {
+      return { scriptPath: candidate, sourceRepoRoot: candidateRoot }
+    }
+  }
+  return null
+}
+
+function resolveCoaxToolchain(opts: {
+  readonly repoRoot: string
+  readonly sourceRepoRoot: string
+  readonly env: NodeJS.ProcessEnv
+  readonly execFileSyncFn: typeof execFileSync
+}): { readonly coaxBin: string; readonly coaxLibDir: string } | null {
+  const { repoRoot, sourceRepoRoot, env, execFileSyncFn } = opts
+  const vendorCoaxRoot = path.join(repoRoot, "vendor", "coax")
+  const coaxBin =
+    findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn }) ??
+    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn }) : null) ??
+    (fs.existsSync(path.join(vendorCoaxRoot, "coax"))
+      ? findCoaxBinary(vendorCoaxRoot, env, { execFileSyncFn })
+      : null)
+  if (!coaxBin) {
+    return null
+  }
+  const coaxLibDir = fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
+    ? path.join(sourceRepoRoot, "coax", "lib")
+    : fs.existsSync(path.join(repoRoot, "coax", "lib"))
+      ? path.join(repoRoot, "coax", "lib")
+      : path.join(vendorCoaxRoot, "coax", "lib")
+  return { coaxBin, coaxLibDir }
+}
+
 export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicResult {
   const desktopDir = options.desktopDir ?? DEFAULT_DESKTOP_DIR
   const repoRoot = options.repoRoot ?? DEFAULT_REPO_ROOT
@@ -1085,7 +1132,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       log
     })
     if (releaseDir) {
-      const { stagedFiles, warning } = stageFromArtifactDir({
+      const { stagedFiles: baseStagedFiles, warning } = stageFromArtifactDir({
         sourceDir: releaseDir,
         stagingDir,
         plan,
@@ -1095,6 +1142,65 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
         execFileSyncFn: runExec,
         warn
       })
+      const stagedFiles = [...baseStagedFiles]
+      const qwen4Plan = resolveQwen4StagePlan(target)
+      if (
+        plan.backend === "metal" &&
+        hostPlatform === "darwin" &&
+        qwen4Plan.supported &&
+        qwen4Plan.binaryName &&
+        qwen4Plan.binaryFormat &&
+        qwen4Plan.primaryKernel &&
+        qwen4Plan.buildScriptRelPath &&
+        !stagedFiles.includes(qwen4Plan.binaryName)
+      ) {
+        const qwen4Resolved = resolvePsionicScriptAndRoot({
+          repoRoot,
+          psionicDirOverride: undefined,
+          scriptRelPath: qwen4Plan.buildScriptRelPath
+        })
+        if (qwen4Resolved) {
+          const toolchain = resolveCoaxToolchain({
+            repoRoot,
+            sourceRepoRoot: qwen4Resolved.sourceRepoRoot,
+            env,
+            execFileSyncFn: runExec
+          })
+          if (toolchain) {
+            const qwen4BuildDir = path.join(
+              qwen4Resolved.sourceRepoRoot,
+              "psionic",
+              "build",
+              `stage-${target.target}`
+            )
+            fs.mkdirSync(qwen4BuildDir, { recursive: true })
+            runExec("bash", [qwen4Resolved.scriptPath, qwen4BuildDir], {
+              cwd: qwen4Resolved.sourceRepoRoot,
+              env: {
+                ...env,
+                COAX: toolchain.coaxBin,
+                COAX_LIB_DIR: toolchain.coaxLibDir
+              },
+              stdio: "inherit"
+            })
+            const srcQwen4Bin = path.join(qwen4BuildDir, qwen4Plan.binaryName)
+            const srcQwen4Kernel = path.join(qwen4BuildDir, qwen4Plan.primaryKernel)
+            if (fs.existsSync(srcQwen4Bin) && fs.existsSync(srcQwen4Kernel)) {
+              const destQwen4Bin = path.join(stagingDir, qwen4Plan.binaryName)
+              const destQwen4Kernel = path.join(stagingDir, qwen4Plan.primaryKernel)
+              fs.copyFileSync(srcQwen4Bin, destQwen4Bin)
+              fs.chmodSync(destQwen4Bin, 0o755)
+              validateStagedBinaryFile(destQwen4Bin, qwen4Plan.binaryFormat, {
+                hostPlatform,
+                execFileSyncFn: runExec
+              })
+              fs.copyFileSync(srcQwen4Kernel, destQwen4Kernel)
+              validateKernelFile(destQwen4Kernel)
+              stagedFiles.push(qwen4Plan.binaryName, qwen4Plan.primaryKernel)
+            }
+          }
+        }
+      }
       log(
         `Staged pinned Psionic ${PINNED_PSIONIC_RELEASE.tag} release for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
       )
@@ -1112,31 +1218,35 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
   }
 
   // Build from source using PSIONIC_DIR override or local/submodule psionic/platform/ build scripts.
+  const primaryScriptResolved = plan.buildScriptRelPath
+    ? resolvePsionicScriptAndRoot({
+        repoRoot,
+        psionicDirOverride,
+        scriptRelPath: plan.buildScriptRelPath
+      })
+    : null
   const defaultSourceRoot =
     !fs.existsSync(path.join(repoRoot, "psionic", "platform")) &&
     fs.existsSync(path.join(repoRoot, "vendor", "psionic", "psionic", "platform"))
       ? path.join(repoRoot, "vendor", "psionic")
       : repoRoot
-  const sourceRepoRoot = psionicDirOverride ? path.resolve(psionicDirOverride) : defaultSourceRoot
-  const vendorCoaxRoot = path.join(repoRoot, "vendor", "coax")
-  const coaxBin =
-    findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn: runExec }) ??
-    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn: runExec }) : null) ??
-    (fs.existsSync(path.join(vendorCoaxRoot, "coax"))
-      ? findCoaxBinary(vendorCoaxRoot, env, { execFileSyncFn: runExec })
-      : null)
-  if (!coaxBin) {
+  const sourceRepoRoot =
+    primaryScriptResolved?.sourceRepoRoot ??
+    (psionicDirOverride ? path.resolve(psionicDirOverride) : defaultSourceRoot)
+  const toolchain = resolveCoaxToolchain({
+    repoRoot,
+    sourceRepoRoot,
+    env,
+    execFileSyncFn: runExec
+  })
+  if (!toolchain) {
     throw new Error(
       `Coax compiler not found for Psionic staging (${target.target}). Run coax/build.sh, set COAX, or provide OA_PSIONIC_PREBUILT_DIR.`
     )
   }
 
-  const coaxLibDir = fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
-    ? path.join(sourceRepoRoot, "coax", "lib")
-    : fs.existsSync(path.join(repoRoot, "coax", "lib"))
-      ? path.join(repoRoot, "coax", "lib")
-      : path.join(vendorCoaxRoot, "coax", "lib")
-  const buildScript = path.join(sourceRepoRoot, plan.buildScriptRelPath!)
+  const { coaxBin, coaxLibDir } = toolchain
+  const buildScript = primaryScriptResolved?.scriptPath ?? path.join(sourceRepoRoot, plan.buildScriptRelPath!)
   const workBuildDir = path.join(sourceRepoRoot, "psionic", "build", `stage-${target.target}`)
   fs.mkdirSync(workBuildDir, { recursive: true })
 
@@ -1151,10 +1261,14 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
       stdio: "inherit"
     })
-    const ergoBuildScript = path.join(sourceRepoRoot, "psionic", "platform", "ergo-metal-build.sh")
-    if (fs.existsSync(ergoBuildScript)) {
-      runExec("bash", [ergoBuildScript, workBuildDir], {
-        cwd: sourceRepoRoot,
+    const ergoResolved = resolvePsionicScriptAndRoot({
+      repoRoot,
+      psionicDirOverride,
+      scriptRelPath: "psionic/platform/ergo-metal-build.sh"
+    })
+    if (ergoResolved) {
+      runExec("bash", [ergoResolved.scriptPath, workBuildDir], {
+        cwd: ergoResolved.sourceRepoRoot,
         env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
         stdio: "inherit"
       })
@@ -1162,10 +1276,14 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     const qwen4Plan = resolveQwen4StagePlan(target)
     let qwen4SkipWarning: string | null = null
     if (qwen4Plan.supported && qwen4Plan.buildScriptRelPath) {
-      const qwen4BuildScript = path.join(sourceRepoRoot, qwen4Plan.buildScriptRelPath)
-      if (fs.existsSync(qwen4BuildScript)) {
-        runExec("bash", [qwen4BuildScript, workBuildDir], {
-          cwd: sourceRepoRoot,
+      const qwen4Resolved = resolvePsionicScriptAndRoot({
+        repoRoot,
+        psionicDirOverride,
+        scriptRelPath: qwen4Plan.buildScriptRelPath
+      })
+      if (qwen4Resolved) {
+        runExec("bash", [qwen4Resolved.scriptPath, workBuildDir], {
+          cwd: qwen4Resolved.sourceRepoRoot,
           env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
           stdio: "inherit"
         })
@@ -1257,10 +1375,14 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     })
     const qwen4CudaPlan = resolveQwen4StagePlan(target)
     if (qwen4CudaPlan.supported && qwen4CudaPlan.buildScriptRelPath) {
-      const qwen4CudaBuildScript = path.join(sourceRepoRoot, qwen4CudaPlan.buildScriptRelPath)
-      if (fs.existsSync(qwen4CudaBuildScript)) {
-        runExec("bash", [qwen4CudaBuildScript, workBuildDir], {
-          cwd: sourceRepoRoot,
+      const qwen4CudaResolved = resolvePsionicScriptAndRoot({
+        repoRoot,
+        psionicDirOverride,
+        scriptRelPath: qwen4CudaPlan.buildScriptRelPath
+      })
+      if (qwen4CudaResolved) {
+        runExec("bash", [qwen4CudaResolved.scriptPath, workBuildDir], {
+          cwd: qwen4CudaResolved.sourceRepoRoot,
           env: buildEnv,
           stdio: "inherit"
         })

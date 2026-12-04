@@ -28,6 +28,7 @@ import { registerArtifactProtocol } from "../artifacts/artifactProtocol.ts"
 import { registerMcpAppProtocol } from "../mcp/mcpAppProtocol.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
 import { defaultDesktopHaptics } from "../native/haptics.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import { loadPersistedCwdState } from "../state.ts"
 import { getSharedDesktopStore } from "../storage.ts"
 import { formatDesktopDisplayVersion, readStampedBuildInfo } from "../updater-error.ts"
@@ -359,7 +360,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   const iconPath = resolveIconPath(mainDir)
   const icon = nativeImage.createFromPath(iconPath)
 
-  const smokeMode = process.env["OA_SMOKE_EXIT"] === "1"
+  const smokeMode = isSmokeExitEnabled()
   const deferReveal =
     smokeMode || (kind === "primary" && process.platform === "win32" && state.isMaximized)
   const bootstrapState = buildDesktopBootstrapState()
@@ -387,7 +388,8 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: true
+      spellcheck: true,
+      ...(smokeMode ? { paintWhenInitiallyHidden: true } : {})
     }
   })
 

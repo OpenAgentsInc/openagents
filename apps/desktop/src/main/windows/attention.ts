@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron dock badge and unfocused window attention helpers).
 import { app, type BrowserWindow } from "electron"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 
 export function setDesktopBadgeCount(count: number): void {
   const safe = Math.max(0, Math.floor(count))
@@ -15,7 +16,7 @@ export function setDesktopBadgeCount(count: number): void {
 }
 
 export function requestWindowAttention(win: BrowserWindow | null): void {
-  if (process.env["OA_SMOKE_EXIT"] === "1") return
+  if (isSmokeExitEnabled()) return
   if (win && !win.isDestroyed() && win.isFocused()) return
   try {
     if (process.platform === "darwin" && app.dock) {

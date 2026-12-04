@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HttpSidecarSupervisor } from "@openagentsinc/agent";
+import { HttpSidecarSupervisor, isProcessAlive } from "@openagentsinc/agent";
 import {
   QWEN4_35B_A3B_CUSTOM,
   QWEN4_35B_A3B_IQ2XS,
@@ -53,6 +53,7 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly bootTimeoutMs?: number | undefined;
   readonly stopTimeoutMs?: number | undefined;
   readonly ctxTokens?: number | undefined;
+  readonly draftK?: number | undefined;
   readonly getContextOverride?: (() => number) | undefined;
   readonly getPreferredVariantId?: (() => string | null | undefined) | undefined;
   readonly getMtpEnabled?: (() => boolean) | undefined;
@@ -69,6 +70,10 @@ export interface Qwen4HealthPayload {
   readonly engine: string | null;
   readonly ctx: number | null;
   readonly model: string | null;
+  readonly mtpReady?: boolean | undefined;
+  readonly visionReady?: boolean | undefined;
+  readonly allocatedMb?: number | undefined;
+  readonly pleMmapMb?: number | undefined;
 }
 
 export interface Qwen4LocalServerSnapshot {
@@ -490,11 +495,37 @@ export function parseQwen4LocalHealthPayload(raw: unknown): Qwen4HealthPayload |
   const rec = raw as Record<string, unknown>;
   const isOk = rec["ok"] === true || rec["status"] === "ok";
   if (!isOk) return null;
+  const engine =
+    typeof rec["engine"] === "string"
+      ? rec["engine"]
+      : typeof rec["backend"] === "string"
+        ? rec["backend"]
+        : null;
+  const ctx =
+    typeof rec["ctx"] === "number" && Number.isFinite(rec["ctx"])
+      ? rec["ctx"]
+      : typeof rec["max_ctx"] === "number" && Number.isFinite(rec["max_ctx"])
+        ? rec["max_ctx"]
+        : null;
+  const mtpReady = typeof rec["mtp_ready"] === "boolean" ? rec["mtp_ready"] : undefined;
+  const visionReady = typeof rec["vision_ready"] === "boolean" ? rec["vision_ready"] : undefined;
+  const allocatedMb =
+    typeof rec["allocated_mb"] === "number" && Number.isFinite(rec["allocated_mb"])
+      ? rec["allocated_mb"]
+      : undefined;
+  const pleMmapMb =
+    typeof rec["ple_mmap_mb"] === "number" && Number.isFinite(rec["ple_mmap_mb"])
+      ? rec["ple_mmap_mb"]
+      : undefined;
   return {
     ok: true,
-    engine: typeof rec["engine"] === "string" ? rec["engine"] : null,
-    ctx: typeof rec["ctx"] === "number" && Number.isFinite(rec["ctx"]) ? rec["ctx"] : null,
+    engine,
+    ctx,
     model: typeof rec["model"] === "string" ? rec["model"] : null,
+    ...(mtpReady !== undefined ? { mtpReady } : {}),
+    ...(visionReady !== undefined ? { visionReady } : {}),
+    ...(allocatedMb !== undefined ? { allocatedMb } : {}),
+    ...(pleMmapMb !== undefined ? { pleMmapMb } : {}),
   };
 }
 
@@ -503,6 +534,7 @@ export class Qwen4LocalSupervisor {
   private lastHealth: Qwen4HealthPayload | null = null;
   private lastError: string | null = null;
   private starting = false;
+  private lifecycleGen = 0;
   private lastSpawnedModelFile: string | null = null;
   private lastSpawnedWithMtp = false;
   private lastSpawnedWithMmproj = false;
@@ -513,6 +545,9 @@ export class Qwen4LocalSupervisor {
   constructor(opts: Qwen4LocalSupervisorOptions = {}) {
     this.opts = opts;
     this.defaultPort = opts.defaultPort ?? DEFAULT_QWEN4_LOCAL_PORT;
+    const useRunFiles = opts.homeDir !== undefined || !opts.spawnCommand;
+    const homeDir = opts.homeDir ?? os.homedir();
+    const runDir = path.join(homeDir, ".openagents", "run");
     this.httpSupervisor = new HttpSidecarSupervisor<Qwen4HealthPayload>({
       name: "psionic-qwen4-serve",
       parseHealth: parseQwen4LocalHealthPayload,
@@ -521,9 +556,19 @@ export class Qwen4LocalSupervisor {
       defaultPort: this.defaultPort,
       allowEphemeralPortFallback: true,
       healthPollMs: opts.healthPollMs ?? 250,
-      bootTimeoutMs: opts.bootTimeoutMs ?? 60_000,
-      stopTimeoutMs: opts.stopTimeoutMs ?? 3_000,
+      bootTimeoutMs: opts.bootTimeoutMs ?? 120_000,
+      stopTimeoutMs: opts.stopTimeoutMs ?? 3_500,
+      pidFilePath: useRunFiles ? path.join(runDir, "qwen4-serve.pid") : null,
+      portFilePath: useRunFiles ? path.join(runDir, "qwen4-serve.port") : null,
     });
+  }
+
+  private hasLiveOwnedProcess(): boolean {
+    const child = this.httpSupervisor.childProcess;
+    if (!child) return false;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    const pid = child.pid;
+    return typeof pid === "number" && pid > 0 ? isProcessAlive(pid) : true;
   }
 
   resolvePaths(): Qwen4LocalResolvedPaths {
@@ -564,6 +609,9 @@ export class Qwen4LocalSupervisor {
   isMtpActive(): boolean {
     const mtpEnabled = this.opts.getMtpEnabled?.() ?? true;
     if (!mtpEnabled) return false;
+    if (this.activeBaseUrl && typeof this.lastHealth?.mtpReady === "boolean") {
+      return this.lastHealth.mtpReady;
+    }
     if (this.activeBaseUrl && this.httpSupervisor.childProcess) {
       return this.lastSpawnedWithMtp;
     }
@@ -573,6 +621,9 @@ export class Qwen4LocalSupervisor {
   isVisionReady(): boolean {
     const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
     if (!mmprojEnabled) return false;
+    if (this.activeBaseUrl && typeof this.lastHealth?.visionReady === "boolean") {
+      return this.lastHealth.visionReady;
+    }
     if (this.activeBaseUrl && this.httpSupervisor.childProcess) {
       return this.lastSpawnedWithMmproj;
     }
@@ -623,18 +674,33 @@ export class Qwen4LocalSupervisor {
       return envUrl.endsWith("/v1") ? envUrl : `${envUrl.replace(/\/+$/, "")}/v1`;
     }
     if (this.activeBaseUrl) {
+      // If we own a live `psionic-qwen4-serve` child process that already passed startup `/health`
+      // (`child.once("exit")` clears `activeBaseUrl`), return immediately instead of blocking on a
+      // 1.5s `/health` probe that would time out behind active single-threaded inference.
+      if (this.hasLiveOwnedProcess()) {
+        return this.activeBaseUrl;
+      }
       const health = await this.httpSupervisor.probeHealth(this.activeBaseUrl);
       if (health) {
         this.lastHealth = health;
         return this.activeBaseUrl;
       }
+      this.activeBaseUrl = null;
+      this.lastHealth = null;
     }
     if (!this.httpSupervisor.childProcess && !this.opts.spawnCommand) {
-      const existingHealth = await this.httpSupervisor.probeHealth(this.defaultPort);
-      if (existingHealth) {
-        this.lastHealth = existingHealth;
-        this.activeBaseUrl = `http://127.0.0.1:${this.defaultPort}/v1`;
-        return this.activeBaseUrl;
+      const savedPort = this.httpSupervisor.readSavedPort();
+      const candidatePorts =
+        savedPort !== null && savedPort !== this.defaultPort
+          ? [savedPort, this.defaultPort]
+          : [this.defaultPort];
+      for (const candidatePort of candidatePorts) {
+        const existingHealth = await this.httpSupervisor.probeHealth(candidatePort);
+        if (existingHealth) {
+          this.lastHealth = existingHealth;
+          this.activeBaseUrl = `http://127.0.0.1:${candidatePort}/v1`;
+          return this.activeBaseUrl;
+        }
       }
     }
     return await this.httpSupervisor.runSingleFlight("qwen4-local", () => this.spawnAndWait());
@@ -646,6 +712,20 @@ export class Qwen4LocalSupervisor {
   }
 
   private async spawnAndWait(): Promise<string> {
+    const bootGen = this.lifecycleGen;
+    if (this.activeBaseUrl && this.hasLiveOwnedProcess()) {
+      return this.activeBaseUrl;
+    }
+
+    // Never allow two owned `psionic-qwen4-serve` processes (~30 GB GPU each) to accumulate in memory.
+    const lingeringPid = this.httpSupervisor.readSavedPid();
+    if (
+      this.httpSupervisor.childProcess !== null ||
+      (lingeringPid !== null && isProcessAlive(lingeringPid))
+    ) {
+      await this.httpSupervisor.stopProcess();
+    }
+
     const resolved = this.resolvePaths();
     if (
       !this.opts.spawnCommand &&
@@ -657,8 +737,12 @@ export class Qwen4LocalSupervisor {
     }
 
     const port = await this.httpSupervisor.findFreePort(this.defaultPort);
+    if (this.lifecycleGen !== bootGen) {
+      throw new Error("psionic-qwen4-serve startup cancelled by dispose().");
+    }
     const baseUrl = `http://127.0.0.1:${port}/v1`;
     const homeDir = this.opts.homeDir ?? os.homedir();
+    const runDir = path.join(homeDir, ".openagents", "run");
     const logFilePath = path.join(homeDir, ".openagents", "logs", "psionic-qwen4-serve.log");
 
     const command = this.opts.spawnCommand ? this.opts.spawnCommand.command : resolved.binaryPath!;
@@ -668,6 +752,17 @@ export class Qwen4LocalSupervisor {
     const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
     const useMtp = mtpEnabled && resolved.mtpPresent && Boolean(resolved.mtpPath);
     const useMmproj = mmprojEnabled && resolved.mmprojPresent && Boolean(resolved.mmprojPath);
+
+    const env = this.opts.env ?? process.env;
+    const rawDraftK =
+      this.opts.draftK ??
+      (env["OA_PSIONIC_QWEN4_DRAFT_K"]?.trim()
+        ? Number.parseInt(env["OA_PSIONIC_QWEN4_DRAFT_K"]!.trim(), 10)
+        : undefined);
+    const explicitDraftK =
+      typeof rawDraftK === "number" && Number.isFinite(rawDraftK) && rawDraftK >= 0
+        ? Math.min(4, Math.max(0, Math.round(rawDraftK)))
+        : undefined;
 
     const serverArgs: string[] = [
       "--model",
@@ -683,6 +778,11 @@ export class Qwen4LocalSupervisor {
     ];
     if (useMtp && resolved.mtpPath) {
       serverArgs.push("--mtp", resolved.mtpPath);
+    } else if (!mtpEnabled) {
+      serverArgs.push("--no-mtp");
+    }
+    if (explicitDraftK !== undefined && mtpEnabled) {
+      serverArgs.push("--draft-k", String(explicitDraftK));
     }
     if (useMmproj && resolved.mmprojPath) {
       serverArgs.push("--mmproj", resolved.mmprojPath);
@@ -696,6 +796,7 @@ export class Qwen4LocalSupervisor {
         args: [...prefixArgs, ...serverArgs],
         port,
         logFilePath,
+        ...(this.httpSupervisor.pidFilePath ? { runDir } : {}),
         ...(this.opts.env ? { env: this.opts.env } : {}),
         logTailLines: 5,
         onSpawned: (proc) => {
@@ -706,6 +807,11 @@ export class Qwen4LocalSupervisor {
           this.lastHealth = null;
         },
       });
+
+      if (this.lifecycleGen !== bootGen) {
+        await this.httpSupervisor.stopProcess();
+        throw new Error("psionic-qwen4-serve startup cancelled by dispose().");
+      }
 
       this.lastHealth = boot.health;
       this.lastSpawnedModelFile = resolved.modelPath ? path.basename(resolved.modelPath) : null;
@@ -726,6 +832,7 @@ export class Qwen4LocalSupervisor {
   }
 
   async dispose(): Promise<void> {
+    this.lifecycleGen += 1;
     this.activeBaseUrl = null;
     this.lastHealth = null;
     this.lastError = null;

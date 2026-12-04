@@ -46,6 +46,7 @@ import {
   type PsionicSmokeEvaluationInput,
   type PsionicSmokeEvaluationResult
 } from "./smoke/desktopSmokeRunner.ts"
+import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import { canonicalExistingDirectory, savePersistedCwdState } from "./state.ts"
 import {
   checkForUpdatesNow,
@@ -448,7 +449,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     rt.windowBus.focusWebInput()
   }
 
-  if (process.env["OA_SMOKE_EXIT"] !== "1") {
+  if (!isSmokeExitEnabled()) {
     setTimeout(() => {
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
       void rt.detachedRunner.ensureConnected().catch(() => undefined)
@@ -458,6 +459,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   let sleepBlockerId: number | null = null
   const syncAgentSleepBlocker = async () => {
     try {
+      if (isSmokeExitEnabled()) return
       if (!powerSaveBlocker || typeof powerSaveBlocker.start !== "function") return
       const runnerHealth = await rt.detachedRunner.getHealth().catch(() => null)
       const hasActiveWork =
@@ -540,7 +542,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     rt.windowBus.pushEventToWeb(snapshot as unknown as Record<string, unknown>)
   })
 
-  if (process.env["OA_SMOKE_EXIT"] === "1") {
+  if (isSmokeExitEnabled()) {
     void runPackagedSmokeCheck(ensureRuntime(), win)
   }
 }

@@ -799,6 +799,61 @@ const toInklingReasoningEffort = (
   return "medium"
 }
 
+const extractRawSessionMessageText = (msg: unknown): string => {
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return ""
+  const rec = msg as Record<string, unknown>
+  if (typeof rec["text"] === "string") return rec["text"]
+  const content = rec["content"]
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part
+        if (typeof part === "object" && part !== null && !Array.isArray(part)) {
+          const p = part as Record<string, unknown>
+          return typeof p["text"] === "string" ? p["text"] : ""
+        }
+        return ""
+      })
+      .join("\n")
+  }
+  return ""
+}
+
+/**
+ * Synthesizes a deterministic, instant session title for local Psionic sessions (`providerID === "psionic"`).
+ *
+ * Why this matters on single-GPU local inference (`psionic-inkling-serve`, `psionic-ergo-metal`,
+ * `psionic-qwen4-serve`):
+ * 1. OpenCode's `SessionContext.selectTitle` otherwise calls `model.small("psionic")`, picking
+ *    `inkling-2-mini` even when the user's session is running `qwen4-35b-a3b` or `ergo-e32-maya-s`,
+ *    which triggers desktop sidecar mutual exclusion to kill the active Qwen4/Ergo sidecar mid-turn!
+ * 2. Even within a single model family, local sidecars hold a single-slot KV prefix cache
+ *    (`qwen4_prefix_restore`), so firing a parallel auxiliary title prompt evicts the 3K+ system/tool
+ *    prefix cache before Turn 2 and overwrites `localTelemetry`.
+ */
+export const deriveLocalPsionicSessionTitle = (messages: ReadonlyArray<unknown>): string => {
+  const combined = messages.map(extractRawSessionMessageText).filter(Boolean).join("\n").trim()
+  if (combined.length === 0) return "Local Chat"
+  if (/\bCurrent title:\s*\S/i.test(combined)) {
+    return ""
+  }
+  const msgMatch = /<message>\s*([\s\S]*?)\s*<\/message>/i.exec(combined)
+  const origMatch = /Original request:\s*([\s\S]*?)(?:\n\s*\nRecent conversation:|$)/i.exec(combined)
+  const rawPrompt = (msgMatch?.[1] ?? origMatch?.[1] ?? combined)
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " ")
+    .replace(/<context_delta[\s\S]*?<\/context_delta>/gi, " ")
+    .trim()
+  const firstLine =
+    rawPrompt
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[#>*\-\s`]+/, "").replace(/\s+/g, " ").trim())
+      .find((line) => line.length > 0) ?? ""
+  if (firstLine.length === 0) return "Local Chat"
+  if (firstLine.length <= 60) return firstLine
+  return `${firstLine.slice(0, 57).trimEnd()}...`
+}
+
 export const createPsionicProviderPlugin = (
   options: PsionicProviderPluginOptions
 ): Plugin.Plugin =>
@@ -812,6 +867,10 @@ export const createPsionicProviderPlugin = (
         const lastRequestWasQwen4BySession = new Map<string, boolean>()
         const lastRequestWasErgoBySession = new Map<string, boolean>()
         const lastRequestWasErgoLocalBySession = new Map<string, boolean>()
+        const primaryKindBySession = new Map<
+          string,
+          "qwen4" | "ergo_local" | "ergo" | "inkling"
+        >()
         let lastGlobalRequestKind: "qwen4" | "ergo_local" | "ergo" | "inkling" = "inkling"
         let lastAttemptedQwen4BaseUrl = ""
         let pendingRestartedQwen4BaseUrl: string | null = null
@@ -898,6 +957,16 @@ export const createPsionicProviderPlugin = (
         })
 
         yield* ctx.session.hook(
+          "title",
+          (event) =>
+            Effect.sync(() => {
+              if (event.result !== undefined) return
+              event.result = deriveLocalPsionicSessionTitle(event.messages)
+            }),
+          { providerID: PSIONIC_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
           "http.request",
           (event) =>
             Effect.gen(function* () {
@@ -908,17 +977,48 @@ export const createPsionicProviderPlugin = (
 
               const requestedModelRaw =
                 typeof parsedBody?.["model"] === "string" ? parsedBody["model"] : ""
-              const isQwen4 = isPsionicQwen4ModelId(requestedModelRaw)
-              const isErgoLocal = !isQwen4 && isPsionicErgoLocalModelId(requestedModelRaw)
-              const isErgo = !isQwen4 && !isErgoLocal && isPsionicErgoModelId(requestedModelRaw)
-              lastGlobalRequestKind = isQwen4
+              const isAuxiliaryKind = event.kind !== undefined && event.kind !== "primary"
+              const sessionPrimaryKind = event.sessionID
+                ? primaryKindBySession.get(event.sessionID)
+                : undefined
+
+              let isQwen4 = isPsionicQwen4ModelId(requestedModelRaw)
+              let isErgoLocal = !isQwen4 && isPsionicErgoLocalModelId(requestedModelRaw)
+              let isErgo = !isQwen4 && !isErgoLocal && isPsionicErgoModelId(requestedModelRaw)
+
+              // Never let OpenCode's auxiliary `model.small("psionic")` (`inkling-2-mini`) cross-spawn
+              // `psionic-inkling-serve` (and kill an active Qwen4/Ergo sidecar via mutual exclusion)
+              // when the session's primary model is Qwen4 or Ergo.
+              if (
+                isAuxiliaryKind &&
+                !isQwen4 &&
+                !isErgoLocal &&
+                !isErgo &&
+                (sessionPrimaryKind === "qwen4" ||
+                  sessionPrimaryKind === "ergo_local" ||
+                  sessionPrimaryKind === "ergo")
+              ) {
+                isQwen4 = sessionPrimaryKind === "qwen4"
+                isErgoLocal = sessionPrimaryKind === "ergo_local"
+                isErgo = sessionPrimaryKind === "ergo"
+              }
+
+              const resolvedKind: "qwen4" | "ergo_local" | "ergo" | "inkling" = isQwen4
                 ? "qwen4"
                 : isErgoLocal
                   ? "ergo_local"
                   : isErgo
                     ? "ergo"
                     : "inkling"
-              if (event.sessionID) {
+              if (!isAuxiliaryKind) {
+                lastGlobalRequestKind = resolvedKind
+                if (event.sessionID) {
+                  primaryKindBySession.set(event.sessionID, resolvedKind)
+                  lastRequestWasQwen4BySession.set(event.sessionID, isQwen4)
+                  lastRequestWasErgoBySession.set(event.sessionID, isErgo)
+                  lastRequestWasErgoLocalBySession.set(event.sessionID, isErgoLocal)
+                }
+              } else if (event.sessionID && !primaryKindBySession.has(event.sessionID)) {
                 lastRequestWasQwen4BySession.set(event.sessionID, isQwen4)
                 lastRequestWasErgoBySession.set(event.sessionID, isErgo)
                 lastRequestWasErgoLocalBySession.set(event.sessionID, isErgoLocal)
@@ -1059,8 +1159,9 @@ export const createPsionicProviderPlugin = (
                     toolParamTypes: qwen4Meta.toolParamTypes
                   })
                 : event.response
+              const suppressAuxiliaryTelemetry = event.kind === "title"
               event.response = telemetryTracker.wrapResponse(event.request, normalizedResponse, {
-                onTelemetry: options.onTelemetry,
+                onTelemetry: suppressAuxiliaryTelemetry ? undefined : options.onTelemetry,
                 isDsparkActive: (meta) =>
                   meta?.isQwen4 === true
                     ? options.isQwen4MtpActive?.() === true
@@ -1084,9 +1185,13 @@ export const createPsionicProviderPlugin = (
                 event.decision = { retry: false }
                 return
               }
-              const sessionWasQwen4 = event.sessionID
-                ? lastRequestWasQwen4BySession.get(event.sessionID) === true
-                : lastGlobalRequestKind === "qwen4"
+              const eventModelId = String(event.model?.id ?? "")
+              const sessionWasQwen4 =
+                isPsionicQwen4ModelId(eventModelId) ||
+                (eventModelId.length === 0 &&
+                  (event.sessionID
+                    ? lastRequestWasQwen4BySession.get(event.sessionID) === true
+                    : lastGlobalRequestKind === "qwen4"))
               if (sessionWasQwen4) {
                 if (event.attempt > 2) {
                   event.decision = { retry: false }

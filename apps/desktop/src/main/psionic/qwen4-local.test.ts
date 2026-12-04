@@ -265,6 +265,54 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
       ])
       expect(sourceWarnings.some((w) => w.includes("qwen4-build.sh"))).toBe(true)
 
+      // 3b. Source build with vendor/psionic/psionic/platform/qwen4-build.sh stages Qwen4 with zero warnings
+      const vendorPlatform = path.join(fakeRepo, "vendor", "psionic", "psionic", "platform")
+      fs.mkdirSync(vendorPlatform, { recursive: true })
+      fs.writeFileSync(path.join(vendorPlatform, "qwen4-build.sh"), "#!/bin/sh\nexit 0\n", {
+        mode: 0o755
+      })
+      const vendorWarnings: string[] = []
+      const vendorSrcExec = ((cmd: string, args: ReadonlyArray<string>) => {
+        if (cmd === "bash" && args[0]?.endsWith("inkling-build.sh")) {
+          const outDir = args[1]!
+          fs.mkdirSync(outDir, { recursive: true })
+          fs.writeFileSync(path.join(outDir, "psionic-inkling-serve"), makeMachOArm64())
+          fs.writeFileSync(path.join(outDir, "inkling-kernels.metal"), "kernel void k() {}\n")
+          return ""
+        }
+        if (cmd === "bash" && args[0]?.endsWith("qwen4-build.sh")) {
+          const outDir = args[1]!
+          fs.mkdirSync(outDir, { recursive: true })
+          fs.writeFileSync(path.join(outDir, "psionic-qwen4-serve"), makeMachOArm64())
+          fs.writeFileSync(path.join(outDir, "qwen4-kernels.metal"), "kernel void q4() {}\n")
+          return ""
+        }
+        if (cmd === "lipo") return "arm64\n"
+        if (cmd === "file") return "Mach-O 64-bit executable arm64\n"
+        return ""
+      }) as unknown as typeof execFileSync
+
+      const builtWithVendorQwen4 = stagePsionic({
+        desktopDir,
+        repoRoot: fakeRepo,
+        target: armTarget,
+        channel: "prod",
+        env: { OA_PSIONIC_BUILD_FROM_SOURCE: "1", COAX: fakeCoaxBin },
+        hostPlatform: "darwin",
+        execFileSyncFn: vendorSrcExec,
+        log: () => {},
+        warn: (m) => vendorWarnings.push(m)
+      })
+      expect(builtWithVendorQwen4.source).toBe("built")
+      expect(builtWithVendorQwen4.warning).toBeNull()
+      expect(vendorWarnings).toEqual([])
+      expect(builtWithVendorQwen4.stagedFiles).toEqual([
+        "psionic-inkling-serve",
+        "inkling-kernels.metal",
+        "psionic-qwen4-serve",
+        "qwen4-kernels.metal"
+      ])
+
       // 4. macOS codesign signs both psionic-inkling-serve and psionic-qwen4-serve
       const signResources = path.join(tmp, "resources-sign")
       fs.mkdirSync(path.join(signResources, "psionic"), { recursive: true })
@@ -409,6 +457,27 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
 
       expect(parseQwen4LocalHealthPayload({ status: "ok", engine: "psionic-metal", ctx: 262144 }))
         .toEqual({ ok: true, engine: "psionic-metal", ctx: 262144, model: null })
+      expect(
+        parseQwen4LocalHealthPayload({
+          status: "ok",
+          backend: "psionic-metal",
+          model: "qwen4-35b-a3b",
+          mtp_ready: true,
+          vision_ready: true,
+          max_ctx: 262144,
+          allocated_mb: 22968,
+          ple_mmap_mb: 13200
+        })
+      ).toEqual({
+        ok: true,
+        engine: "psionic-metal",
+        ctx: 262144,
+        model: "qwen4-35b-a3b",
+        mtpReady: true,
+        visionReady: true,
+        allocatedMb: 22968,
+        pleMmapMb: 13200
+      })
       expect(parseQwen4LocalHealthPayload({ ok: true, model: "qwen4-35b-a3b" })).toEqual({
         ok: true,
         engine: null,
@@ -732,5 +801,108 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
     const nextPrefs = coordinator.enterLocalOnlyMode()
     expect(nextPrefs.selectedModel).toBe(QWEN4_LOCAL_MODEL_OPTION_ID)
     expect(engineModel).toBe(QWEN4_LOCAL_MODEL_OPTION_ID)
+  })
+
+  it("reuses a live owned psionic-qwen4-serve child while /health is busy in single-threaded inference and cancels cleanly on dispose()", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-livechild-test-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const qwenModelPath = path.join(qwenModelDir, "Qwen4-35B-A3B-Q4_K_M.gguf")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels.metal")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenModelPath, "GGUF")
+      fs.writeFileSync(qwenKernelsPath, "// kernels\n")
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const spawnCountFile = path.join(tmp, "spawn-count.txt")
+      const stallFlagFile = path.join(tmp, "stall-health.flag")
+      const mockBusySidecar = path.join(tmp, "mock-busy-sidecar.mjs")
+      fs.writeFileSync(
+        mockBusySidecar,
+        [
+          'import fs from "node:fs";',
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          'const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : ""; };',
+          'const port = Number(getFlag("--port"));',
+          "const prev = fs.existsSync(process.env.SPAWN_COUNT_FILE) ? Number(fs.readFileSync(process.env.SPAWN_COUNT_FILE, 'utf8')) : 0;",
+          "fs.writeFileSync(process.env.SPAWN_COUNT_FILE, String(prev + 1), 'utf8');",
+          "const server = http.createServer((req, res) => {",
+          '  if (req.url === "/health") {',
+          "    if (fs.existsSync(process.env.STALL_FLAG_FILE)) {",
+          "      // Simulate single-threaded server blocked in inference beyond 1.5s probe timeout",
+          "      return;",
+          "    }",
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ status: "ok", backend: "psionic-metal", max_ctx: 262144, model: "qwen4-35b-a3b", mtp_ready: true, vision_ready: true }));',
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      const qwenPort = await findFreeLocalPort()
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        defaultPort: qwenPort,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath,
+          SPAWN_COUNT_FILE: spawnCountFile,
+          STALL_FLAG_FILE: stallFlagFile
+        },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockBusySidecar] }
+      })
+
+      try {
+        const url1 = await qwenSup.ensureServerBaseUrl()
+        expect(url1).toBe(`http://127.0.0.1:${qwenPort}/v1`)
+        expect(Number(fs.readFileSync(spawnCountFile, "utf8"))).toBe(1)
+
+        // Now stall /health and call ensureServerBaseUrl() again -> must reuse live owned child immediately!
+        fs.writeFileSync(stallFlagFile, "1", "utf8")
+        const t0 = Date.now()
+        const url2 = await qwenSup.ensureServerBaseUrl()
+        const elapsedMs = Date.now() - t0
+        expect(url2).toBe(url1)
+        expect(elapsedMs).toBeLessThan(500)
+        expect(Number(fs.readFileSync(spawnCountFile, "utf8"))).toBe(1)
+      } finally {
+        await qwenSup.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("consumes and strips OA_SMOKE_* env vars once so child processes never inherit smoke flags", async () => {
+    const { consumeDesktopSmokeEnv } = await import("../smoke/smokeEnv.ts")
+    const fakeEnv: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin",
+      OA_SMOKE_EXIT: "1",
+      OA_SMOKE_QWEN4_LOCAL: "1",
+      OA_SMOKE_QWEN4_SCREENSHOT_DIR: "/tmp/shots"
+    }
+    const snap = consumeDesktopSmokeEnv(fakeEnv)
+    expect(snap.exit).toBe(true)
+    expect(snap.qwen4Local).toBe(true)
+    expect(snap.qwen4ScreenshotDir).toBe("/tmp/shots")
+    expect(fakeEnv["OA_SMOKE_EXIT"]).toBeUndefined()
+    expect(fakeEnv["OA_SMOKE_QWEN4_LOCAL"]).toBeUndefined()
+    expect(fakeEnv["OA_SMOKE_QWEN4_SCREENSHOT_DIR"]).toBeUndefined()
+    expect(fakeEnv["PATH"]).toBe("/usr/bin")
   })
 })

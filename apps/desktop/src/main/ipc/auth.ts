@@ -11,6 +11,7 @@ import {
   shouldBypassCloudAuthForSubmit
 } from "../providers/byokDesktopHelpers.ts"
 import { setDesktopBadgeCount } from "../windows/attention.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { DesktopMessageContext, IdeInvokeContext } from "./ipcTypes.ts"
 
 const AUTH_IDE_METHODS = new Set<DesktopAuthIdeMethod>([
@@ -217,7 +218,7 @@ export function handleDesktopAuthMessage(
           `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
         )
       })
-      if (process.env["OA_SMOKE_EXIT"] !== "1" && isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!isSmokeExitEnabled() && isLocalModelSelection(rt.prefs.selectedModel)) {
         void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
       }
       ctx.pushAuthLocalOnlyToWeb()

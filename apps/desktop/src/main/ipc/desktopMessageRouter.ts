@@ -13,6 +13,7 @@ import {
   checkForUpdatesNow,
   getUpdateSnapshot
 } from "../updater.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import { handleDesktopAuthMessage } from "./auth.ts"
 import type { DesktopMessageContext } from "./ipcTypes.ts"
@@ -104,7 +105,7 @@ export function handleDesktopMessageWithContext(
             )
           : undefined
         rt.engine.setConversation(conversationId)
-        if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+        if (rt.authVerified && !rt.localOnlyMode && !isSmokeExitEnabled()) {
           void rt.engine.prewarmInferenceConnection().catch(() => undefined)
         }
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
@@ -117,7 +118,7 @@ export function handleDesktopMessageWithContext(
       return
 
     case "prewarmInference":
-      if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+      if (rt.authVerified && !rt.localOnlyMode && !isSmokeExitEnabled()) {
         void rt.engine.prewarmInferenceConnection().catch(() => undefined)
       }
       return

@@ -19,6 +19,7 @@ import {
   DEFAULT_QWEN4_TEMPERATURE,
   DEFAULT_QWEN4_TOP_K,
   DEFAULT_QWEN4_TOP_P,
+  deriveLocalPsionicSessionTitle,
   extractQwen4ToolParamTypes,
   isLocalModelSelection,
   isPsionicErgoLocalModelId,
@@ -997,4 +998,79 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       await engineReset.close()
     }
   }, 35_000)
+
+  it("synthesizes instant local session titles under autoTitle=true without cross-spawning Inkling or evicting Qwen4 prefix cache", async () => {
+    expect(
+      deriveLocalPsionicSessionTitle([
+        {
+          role: "user",
+          content:
+            "Here is the first message of the conversation:\n\n<message>\nCompute 17 * 23 step by step\n</message>\n\nReply with only the title."
+        }
+      ])
+    ).toBe("Compute 17 * 23 step by step")
+
+    expect(
+      deriveLocalPsionicSessionTitle([
+        {
+          role: "user",
+          content:
+            "Here is the conversation so far:\n\n<conversation>\nOriginal request:\nCompute 17 * 23\n</conversation>\n\nCurrent title: Compute 17 * 23\nReply with only a different title."
+        }
+      ])
+    ).toBe("")
+
+    const workspace = makeTempDir("oa-qwen4-title-ws-")
+    const cfgDir = makeTempDir("oa-qwen4-title-cfg-")
+    let inklingEnsureCalls = 0
+    let qwen4Requests = 0
+
+    const mock = await startMockQwen4Server(async (req, res) => {
+      qwen4Requests += 1
+      await readJsonBody(req)
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeQwen4SseFrame(res, "q4-notitle-race", {
+        role: "assistant",
+        content: "391 verified without Inkling title cross-spawn."
+      })
+      writeQwen4SseFrame(res, "q4-notitle-race", {}, "stop", {
+        usage: { prompt_tokens: 120, completion_tokens: 12 }
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      autoTitle: true,
+      psionic: {
+        ensureServerBaseUrl: async () => {
+          inklingEnsureCalls += 1
+          throw new Error("Inkling sidecar must NOT be spawned during a Qwen4 session!")
+        },
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mock.baseUrl
+      },
+      harness: { gitSnapshot: false }
+    })
+
+    try {
+      await engine.sendPrompt("Compute 17 * 23 step by step", {
+        conversationId: "conv-qwen4-native-titles",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await engine.waitForIdle()
+      // Give background SessionTitle fiber a brief moment to settle
+      await new Promise((r) => setTimeout(r, 250))
+
+      expect(inklingEnsureCalls).toBe(0)
+      expect(qwen4Requests).toBe(1)
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
 })

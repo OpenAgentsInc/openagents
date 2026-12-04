@@ -3,6 +3,7 @@ import { app, BrowserWindow, clipboard, dialog, Menu, Notification, shell } from
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 
 export function attachNativeContextMenu(win: BrowserWindow): void {
   win.webContents.on("context-menu", (_event, params) => {
@@ -67,7 +68,7 @@ export function showBackgroundNotification(
   title: string,
   body: string
 ): void {
-  if (!enabled || process.env["OA_SMOKE_EXIT"] === "1") return
+  if (!enabled || isSmokeExitEnabled()) return
   if (win && !win.isDestroyed() && win.isFocused()) return
   if (!Notification.isSupported()) return
 

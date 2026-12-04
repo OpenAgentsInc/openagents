@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron main floating macOS Command Palette shortcut window & openCommandMenu controller).
 import { BrowserWindow, globalShortcut, screen } from "electron"
 import { OA_IPC } from "../../shared/ipc.ts"
+import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import { isRendererUrl } from "./scheme.ts"
 
 export const DEFAULT_COMMAND_PALETTE_ACCELERATOR = "CommandOrControl+Shift+Space"
@@ -67,7 +68,7 @@ function centerWindowOnActiveDisplay(win: BrowserWindow): void {
 export function registerGlobalCommandPaletteShortcut(
   accelerator = DEFAULT_COMMAND_PALETTE_ACCELERATOR
 ): boolean {
-  if (process.env["OA_SMOKE_EXIT"] === "1") return false
+  if (isSmokeExitEnabled()) return false
   if (registeredAccelerator === accelerator) return true
   unregisterGlobalCommandPaletteShortcut()
   try {
