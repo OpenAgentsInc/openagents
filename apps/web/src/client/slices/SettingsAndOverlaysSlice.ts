@@ -38,7 +38,6 @@ import {
   getAccountInitials,
   MruThreadSwitcher,
   PreviewMiniPlayer,
-  SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
 import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
@@ -798,19 +797,6 @@ export const renderWorkspaceOverlays = (
         RequestedDismiss: ({ toastId }) => AppMessage.DismissedUndoToast({ toastId })
       }
     }),
-
-    model.webUpdate !== null
-      ? SidebarUpdateBanner(h, {
-          status: model.webUpdate.status,
-          channel: model.webUpdate.channel,
-          latestVersion: model.webUpdate.latestVersion,
-          latestCommit: model.webUpdate.latestCommit,
-          variant: "floating",
-          testId: "web-update-banner",
-          actionTestId: "web-update-reload",
-          onApply: AppMessage.ReloadedForWebUpdate()
-        })
-      : null,
 
     ThreadActivityAnnouncer(h, {
       key: "thread-activity-announcer",

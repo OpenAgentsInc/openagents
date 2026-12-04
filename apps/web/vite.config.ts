@@ -41,6 +41,8 @@ export default defineConfig(({ command, mode }) => ({
       entry: "/src/server/entry.server.ts",
       serverOutDir: "dist/server"
     }),
-    DevToolsVite.plugin({ dispatch: true })
+    ...(process.env["EFFECT_UI_DEVTOOLS"] === "1"
+      ? [DevToolsVite.plugin({ dispatch: true })]
+      : [])
   ]
 }))

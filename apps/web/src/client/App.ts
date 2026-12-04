@@ -1705,6 +1705,7 @@ export const App = AppSpec.make({
                   showTeams: teamsProjectsUi && platform.cloud.teams,
                   showEnvironments: platform.cloud.environments,
                   extendedWorkspaceUi: extendedUi,
+                  webUpdate: model.webUpdate,
                   ...(desktopHost
                     ? {
                         localFolderLabel: desktopHost.folderLabel,
@@ -1744,6 +1745,7 @@ export const App = AppSpec.make({
                   RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
                   RequestedOpenClaimCredits: () => AppMessage.OpenedClaimCredits(),
                   RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
+                  RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
                   RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
                   RequestedToggleTheme: () => AppMessage.ToggledTheme(),
                   RequestedSignOut: () => AppMessage.RequestedSignOut(),

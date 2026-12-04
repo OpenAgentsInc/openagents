@@ -20,6 +20,7 @@ import {
   UNDO_TOAST_DURATION_MS,
   type SnoozePresetId
 } from "@openagentsinc/shared/thread-hygiene.ts"
+import { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
 import { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
@@ -49,7 +50,8 @@ import {
   SidebarRecentEmptyNotice,
   SidebarSessionRow,
   SidebarShell,
-  SidebarTeamContextHeader
+  SidebarTeamContextHeader,
+  SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
@@ -150,7 +152,8 @@ export const SidebarProps = Schema.Struct({
   starterClaimed: Schema.optional(Schema.Boolean),
   starterCapReached: Schema.optional(Schema.Boolean),
   introspect: Schema.optional(Schema.NullOr(IntrospectListResponse)),
-  activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String))
+  activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  webUpdate: Schema.optional(Schema.NullOr(AppUpdateState))
 })
 export type SidebarProps = typeof SidebarProps.Type
 
@@ -257,6 +260,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedOpenUsage: {},
   ClickedOpenClaimCredits: {},
   ClickedRefreshUsage: {},
+  ClickedReloadForWebUpdate: {},
   RequestedTalkToBriefing: { prompt: Schema.String },
   RequestedFiveVersionsBriefing: { prompt: Schema.String },
   RefreshedBriefings: {}
@@ -280,6 +284,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedOpenCredits: {},
   RequestedOpenClaimCredits: {},
   RequestedRefreshUsage: {},
+  RequestedReloadForWebUpdate: {},
   RequestedRefreshIntrospect: {},
   RequestedToggleTheme: {},
   RequestedSignOut: {},
@@ -709,6 +714,7 @@ export const Sidebar = Html.component({
     ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),
     ClickedOpenClaimCredits: ($) => $.emit(SidebarEmit.RequestedOpenClaimCredits()),
     ClickedRefreshUsage: ($) => $.emit(SidebarEmit.RequestedRefreshUsage()),
+    ClickedReloadForWebUpdate: ($) => $.emit(SidebarEmit.RequestedReloadForWebUpdate()),
     RequestedTalkToBriefing: ($, { prompt }) =>
       $.emit(SidebarEmit.RequestedTalkToBriefing({ prompt })),
     RequestedFiveVersionsBriefing: ($, { prompt }) =>
@@ -1530,6 +1536,19 @@ export const Sidebar = Html.component({
           })
         : null,
       footer: [
+        h.props.webUpdate?.status === "available"
+          ? SidebarUpdateBanner(h, {
+              status: h.props.webUpdate.status,
+              channel: h.props.webUpdate.channel,
+              latestVersion: h.props.webUpdate.latestVersion,
+              latestCommit: h.props.webUpdate.latestCommit,
+              autoApplyMode: "reload",
+              variant: "sidebar",
+              testId: "web-update-banner",
+              actionTestId: "web-update-reload",
+              onApply: SidebarMessage.ClickedReloadForWebUpdate()
+            })
+          : null,
         (() => {
           const creditsMicros =
             h.props.creditsMicros !== undefined && h.props.creditsMicros !== null
