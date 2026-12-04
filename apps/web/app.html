@@ -4,9 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>OpenAgents</title>
-    <meta name="theme-color" content="#09090a" />
+    <meta name="theme-color" content="#050506" />
     <meta name="color-scheme" content="dark" />
     <link rel="stylesheet" href="/src/styles.app.css" />
+    <script>
+      try {
+        var sw = Number(localStorage.getItem("oa.sidebar.width.v1"));
+        if (isFinite(sw) && sw >= 216 && sw <= 340) {
+          document.documentElement.style.setProperty("--oa-sidebar-width", Math.round(sw) + "px");
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body class="bg-surface text-primary antialiased">
     <div id="app"></div>

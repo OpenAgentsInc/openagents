@@ -118,18 +118,24 @@ export const AttachSidebarResize = Mount.makeStream(
         Effect.sync(() => {
           const STORAGE_KEY = "oa.sidebar.width.v1"
           const DEFAULT_WIDTH = 244
-          const MIN_WIDTH = 196
+          const MIN_WIDTH = 216
           const MAX_WIDTH = 340
           const COLLAPSE_THRESHOLD = 132
 
           const shell = node.closest('[data-slot="workspace-shell"]') as HTMLElement | null
           const applyWidth = (px: number) => {
-            if (shell) shell.style.setProperty("--oa-sidebar-width", `${px}px`)
+            document.documentElement.style.setProperty("--oa-sidebar-width", `${px}px`)
           }
           try {
-            const saved = Number(window.localStorage.getItem(STORAGE_KEY))
-            if (Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH) {
-              applyWidth(Math.round(saved))
+            const rawSaved = window.localStorage.getItem(STORAGE_KEY)
+            if (rawSaved !== null) {
+              const saved = Number(rawSaved)
+              if (Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH) {
+                applyWidth(Math.round(saved))
+              } else {
+                window.localStorage.removeItem(STORAGE_KEY)
+                document.documentElement.style.removeProperty("--oa-sidebar-width")
+              }
             }
           } catch {
             // ignore storage errors

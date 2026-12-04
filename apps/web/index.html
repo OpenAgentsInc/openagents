@@ -8,7 +8,7 @@
       name="description"
       content="One agent workspace for web, mobile & desktop. Launching Monday, November 30 at 1:00 PM CT."
     />
-    <meta name="theme-color" content="#09090a" />
+    <meta name="theme-color" content="#050506" />
     <meta name="color-scheme" content="dark" />
     <link rel="canonical" href="https://openagents.com/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -114,6 +114,14 @@
       }
     </script>
     <link rel="stylesheet" href="/src/styles.css" />
+    <script>
+      try {
+        var sw = Number(localStorage.getItem("oa.sidebar.width.v1"));
+        if (isFinite(sw) && sw >= 216 && sw <= 340) {
+          document.documentElement.style.setProperty("--oa-sidebar-width", Math.round(sw) + "px");
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body class="bg-surface text-primary antialiased">
     <div id="app"><!--app-html--></div>
