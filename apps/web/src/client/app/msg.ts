@@ -58,6 +58,7 @@ import {
   AppLocalModelSnapshot,
   AppModelOption,
   AppOAuthProvider,
+  AppPendingQuestion,
   AppLiveCreditsPayload,
   AppQwen4CompanionId,
   AppSubagentState,
@@ -632,6 +633,28 @@ export const AppMsg = UiSchema.TaggedEnum({
     accentMode: Schema.optional(Qwen4ViewerAccent),
     defaultFocus: Schema.optional(Qwen4FocusId),
     widthPx: Schema.optional(Schema.Number)
+  },
+
+  // Interactive question_asked forms (`forms.ask` / `question` tool / MCP elicitations / delegates)
+  QuestionAskedReceived: { question: AppPendingQuestion },
+  QuestionResolvedReceived: {
+    id: Schema.String,
+    status: Schema.Literals(["replied", "cancelled"])
+  },
+  PendingQuestionsHydrated: { questions: Schema.Array(AppPendingQuestion) },
+  QuestionSubmitted: {
+    id: Schema.String,
+    sessionId: Schema.String,
+    answerJson: Schema.String
+  },
+  QuestionCancelled: {
+    id: Schema.String,
+    sessionId: Schema.String
+  },
+  QuestionReplySettled: {
+    id: Schema.String,
+    ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
   }
 })
 export type AppMsg = typeof AppMsg.Type

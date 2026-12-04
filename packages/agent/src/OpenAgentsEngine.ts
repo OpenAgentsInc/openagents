@@ -83,6 +83,7 @@ import {
 } from "./engine/engineInternals.ts"
 import {
   askSideQuestion as askSideQuestionFn,
+  cancelQuestion as cancelQuestionFn,
   compactSession as compactSessionFn,
   exportSessionMarkdown as exportSessionMarkdownFn,
   forkSession as forkSessionFn,
@@ -1119,10 +1120,18 @@ export class OpenAgentsEngine {
 
   async replyQuestion(
     formId: string,
-    answer: Record<string, string | ReadonlyArray<string>>,
+    answer: Record<string, string | number | boolean | ReadonlyArray<string>>,
     sessionId?: string
   ): Promise<boolean> {
     return replyQuestionFn(this.ctx, formId, answer, sessionId)
+  }
+
+  async cancelQuestion(
+    formId: string,
+    sessionId?: string,
+    message?: string
+  ): Promise<boolean> {
+    return cancelQuestionFn(this.ctx, formId, sessionId, message)
   }
 
   getConfigFilePath(): string {

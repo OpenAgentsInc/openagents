@@ -169,8 +169,15 @@ export function handleOpenCodeEvent(
             (f): f is Record<string, unknown> => typeof f === "object" && f !== null
           )
         : []
-      if (formId.length > 0 && (ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId)) {
-        const convIdForForm = ctx.resolveConversationForSession(formSid)
+      const matchesSession =
+        formSid === "global" ||
+        ctx.managedSessions.has(formSid) ||
+        formSid === ctx.activeSessionId
+      if (formId.length > 0 && matchesSession) {
+        const convIdForForm =
+          formSid === "global"
+            ? ctx.activeConversationId || null
+            : ctx.resolveConversationForSession(formSid)
         ctx.emit({
           kind: "question_asked",
           id: formId,
@@ -187,8 +194,15 @@ export function handleOpenCodeEvent(
   if (event.type === "form.replied" || event.type === "form.cancelled") {
     const formId = typeof data["id"] === "string" ? data["id"].trim() : ""
     const formSid = typeof data["sessionID"] === "string" ? data["sessionID"].trim() : ""
-    if (formId.length > 0 && (ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId)) {
-      const convIdForForm = ctx.resolveConversationForSession(formSid)
+    const matchesSession =
+      formSid === "global" ||
+      ctx.managedSessions.has(formSid) ||
+      formSid === ctx.activeSessionId
+    if (formId.length > 0 && matchesSession) {
+      const convIdForForm =
+        formSid === "global"
+          ? ctx.activeConversationId || null
+          : ctx.resolveConversationForSession(formSid)
       ctx.emit({
         kind: "question_resolved",
         id: formId,

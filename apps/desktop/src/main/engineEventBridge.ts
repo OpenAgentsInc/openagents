@@ -84,6 +84,7 @@ export function createDesktopEngineEventHandler(
     }
     if (event.kind === "question_asked") {
       curRt.pendingApprovalIds.add(event.id)
+      curRt.pendingQuestions?.set(event.id, event)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
       requestWindowAttention(windowBus.primaryWindow())
       windowBus.pushIdeEventToWeb({ kind: "question_asked", request: event })
@@ -98,6 +99,7 @@ export function createDesktopEngineEventHandler(
     }
     if (event.kind === "question_resolved") {
       curRt.pendingApprovalIds.delete(event.id)
+      curRt.pendingQuestions?.delete(event.id)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
       windowBus.pushIdeEventToWeb({
         kind: "question_resolved",
@@ -130,6 +132,7 @@ export function createDesktopEngineEventHandler(
       curRt.replyPreviewByConv.delete(previewKey)
       if (!engine?.isTurnActive()) {
         curRt.pendingApprovalIds.clear()
+        curRt.pendingQuestions?.clear()
         setDesktopBadgeCount(0)
       }
       if (event.ending === "finished") {

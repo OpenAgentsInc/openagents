@@ -333,7 +333,10 @@ export const OpenAgentsApp = Html.component({
       subagentSubmitting: false,
       subagentStoppingId: null,
       subagentClockMs: 0,
-      pendingWakeups: null
+      pendingWakeups: null,
+      pendingQuestions: [],
+      questionSubmittingId: null,
+      questionErrors: {}
     }
   },
   subscriptions: ({ model }) => {

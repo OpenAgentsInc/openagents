@@ -57,6 +57,10 @@ import {
   renderLoginGate
 } from "./authAndHomeViews.ts"
 import { renderAppSettingsPane } from "./settingsPaneView.ts"
+import {
+  renderPendingQuestionsStrip,
+  selectActivePendingQuestions
+} from "./pendingQuestionsView.ts"
 import { renderAppSidebar } from "./sidebarView.ts"
 import {
   renderBackgroundJobsLiveStrip,
@@ -164,6 +168,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       !isLoadingConv &&
       !Boolean(localActiveVariant?.installed)
     const isBusy = model.submitting || model.streaming
+    const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
     const canSubmit =
       !model.submitting &&
@@ -625,7 +630,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               activeModelIsQwen4 && q4Srv?.state === "starting"
                             let workingLabel: string
                             let workingDetail: string | undefined
-                            if (runningTool) {
+                            if (activePendingQuestions.length > 0) {
+                              workingLabel = "Waiting for your answer…"
+                              workingDetail =
+                                activePendingQuestions[0]?.title || msgModelLabel
+                            } else if (runningTool) {
                               const rawTarget =
                                 (runningTool.kind === "view"
                                   ? runningTool.path
@@ -771,6 +780,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 h.div.class("oa-app-composer-col").children(
                   renderBackgroundJobsLiveStrip(h, model),
                   renderSubagentsLiveStrip(h, model),
+                  renderPendingQuestionsStrip(h, model, activePendingQuestions),
                   (() => {
                     if (localCloudBlocked) {
                       const selectedCloudName =

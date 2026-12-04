@@ -59,21 +59,39 @@ export async function handleAuthIdeInvoke(
       const id = typeof params["id"] === "string" ? params["id"] : ""
       const sessionId =
         typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
-      const rawAnswer = params["answer"]
-      const answer: Record<string, string | ReadonlyArray<string>> = {}
-      if (typeof rawAnswer === "object" && rawAnswer !== null && !Array.isArray(rawAnswer)) {
-        for (const [k, v] of Object.entries(rawAnswer as Record<string, unknown>)) {
-          if (typeof v === "string") {
-            answer[k] = v
-          } else if (Array.isArray(v)) {
-            answer[k] = v.filter((x): x is string => typeof x === "string")
+      const cancel = params["cancel"] === true
+      const message =
+        typeof params["message"] === "string" ? params["message"] : undefined
+      let ok = false
+      if (cancel) {
+        ok = await rt.engine.cancelQuestion(id, sessionId, message)
+      } else {
+        const rawAnswer = params["answer"]
+        const answer: Record<string, string | number | boolean | ReadonlyArray<string>> = {}
+        if (typeof rawAnswer === "object" && rawAnswer !== null && !Array.isArray(rawAnswer)) {
+          for (const [k, v] of Object.entries(rawAnswer as Record<string, unknown>)) {
+            if (typeof v === "string") {
+              answer[k] = v
+            } else if (typeof v === "number" && Number.isFinite(v)) {
+              answer[k] = v
+            } else if (typeof v === "boolean") {
+              answer[k] = v
+            } else if (Array.isArray(v)) {
+              answer[k] = v.filter((x): x is string => typeof x === "string")
+            }
           }
         }
+        ok = await rt.engine.replyQuestion(id, answer, sessionId)
       }
-      const ok = await rt.engine.replyQuestion(id, answer, sessionId)
       if (ok) {
         rt.pendingApprovalIds.delete(id)
+        rt.pendingQuestions?.delete(id)
         setDesktopBadgeCount(rt.pendingApprovalIds.size)
+        ctx.pushIdeEventToWeb({
+          kind: "question_resolved",
+          id,
+          status: cancel ? "cancelled" : "replied"
+        })
       }
       return { ok }
     }

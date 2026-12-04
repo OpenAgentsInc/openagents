@@ -4,6 +4,7 @@ import type {
   AntigravityDelegateStatus,
   DetachedAgentRunnerClient,
   OpenAgentsEngine,
+  OpenAgentsEngineEvent,
   SessionMcpHost
 } from "@openagentsinc/agent"
 import type {
@@ -143,4 +144,7 @@ export interface DesktopRuntime {
   lastGitRefreshAt: number
   readonly replyPreviewByConv: Map<string, string>
   readonly pendingApprovalIds: Set<string>
+  readonly pendingQuestions?:
+    | Map<string, Extract<OpenAgentsEngineEvent, { readonly kind: "question_asked" }>>
+    | undefined
 }

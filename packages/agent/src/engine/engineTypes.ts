@@ -335,6 +335,8 @@ export type OpenAgentsEngineEvent =
       readonly conversationId?: string | undefined
     }
 
+export type QuestionAnswerValue = string | number | boolean | ReadonlyArray<string>
+
 export type ExternalSubagentEvent = Extract<
   OpenAgentsEngineEvent,
   | { readonly kind: "subagent_spawned" }
@@ -376,6 +378,11 @@ export interface ExternalSubagentAdapter {
     formId: string,
     answer: Record<string, string | ReadonlyArray<string>>,
     sessionId?: string
+  ) => Promise<boolean> | boolean
+  readonly cancelQuestion?: (
+    formId: string,
+    sessionId?: string,
+    message?: string
   ) => Promise<boolean> | boolean
   readonly close?: () => Promise<void> | void
 }

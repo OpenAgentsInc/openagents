@@ -1193,7 +1193,13 @@ export const applyWorkerEvent = (
             inferenceDismissedTurnId: null,
             inferenceLiveActive: false,
             inferenceLivePhase: "idle" as const,
-            inferenceLiveTokPerSec: 0
+            inferenceLiveTokPerSec: 0,
+            pendingQuestions: workingModel.pendingQuestions.filter(
+              (q) =>
+                Boolean(q.conversationId) &&
+                Boolean(workingModel.conversationId) &&
+                q.conversationId !== workingModel.conversationId
+            )
           }
         : {}),
       messages: nextMessages,

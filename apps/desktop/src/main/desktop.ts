@@ -277,7 +277,8 @@ function ensureRuntime(): DesktopRuntime {
     gitRefreshInFlight: null,
     lastGitRefreshAt: 0,
     replyPreviewByConv: new Map<string, string>(),
-    pendingApprovalIds: new Set<string>()
+    pendingApprovalIds: new Set<string>(),
+    pendingQuestions: new Map()
   }
 
   engine.setModel(rt.prefs.selectedModel)

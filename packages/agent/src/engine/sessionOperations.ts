@@ -19,6 +19,7 @@ import { FIREWORKS_PROVIDER_ID } from "../fireworksProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
+import type { QuestionAnswerValue } from "./engineTypes.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
 
 export async function replyPermission(
@@ -71,18 +72,35 @@ export async function replyPermission(
   }
 }
 
+const toExternalQuestionAnswer = (
+  answer: Record<string, QuestionAnswerValue>
+): Record<string, string | ReadonlyArray<string>> => {
+  const out: Record<string, string | ReadonlyArray<string>> = {}
+  for (const [key, value] of Object.entries(answer)) {
+    if (typeof value === "string") {
+      out[key] = value
+    } else if (Array.isArray(value)) {
+      out[key] = value
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      out[key] = String(value)
+    }
+  }
+  return out
+}
+
 export async function replyQuestion(
   ctx: OpenAgentsEngineContext,
   formId: string,
-  answer: Record<string, string | ReadonlyArray<string>>,
+  answer: Record<string, QuestionAnswerValue>,
   sessionId?: string
 ): Promise<boolean> {
   const cleanFormId = formId.trim()
   if (!cleanFormId) return false
+  const externalAnswer = toExternalQuestionAnswer(answer)
   for (const adapter of ctx.externalSubagentAdapters) {
     if (!adapter.replyQuestion) continue
     try {
-      const handled = await adapter.replyQuestion(cleanFormId, answer, sessionId)
+      const handled = await adapter.replyQuestion(cleanFormId, externalAnswer, sessionId)
       if (handled) {
         return true
       }
@@ -91,8 +109,11 @@ export async function replyQuestion(
     }
   }
   if (!ctx.opencode) return false
-  const targetSession = sessionId?.trim()
-    ? Session.ID.make(sessionId.trim())
+  const cleanSessionId = sessionId?.trim()
+  const targetSession = cleanSessionId
+    ? cleanSessionId === "global"
+      ? "global"
+      : Session.ID.make(cleanSessionId)
     : ctx.activeSessionId
   if (!targetSession) return false
   const oc = ctx.opencode
@@ -102,6 +123,49 @@ export async function replyQuestion(
         sessionID: targetSession,
         formID: Form.ID.make(cleanFormId),
         answer: answer as Form.Answer
+      })
+    )
+    ctx.pendingApprovalSessions.delete(String(targetSession))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function cancelQuestion(
+  ctx: OpenAgentsEngineContext,
+  formId: string,
+  sessionId?: string,
+  message?: string
+): Promise<boolean> {
+  const cleanFormId = formId.trim()
+  if (!cleanFormId) return false
+  for (const adapter of ctx.externalSubagentAdapters) {
+    if (!adapter.cancelQuestion) continue
+    try {
+      const handled = await adapter.cancelQuestion(cleanFormId, sessionId, message)
+      if (handled) {
+        return true
+      }
+    } catch {
+      // Continue checking other adapters / native OpenCode form bridge.
+    }
+  }
+  if (!ctx.opencode) return false
+  const cleanSessionId = sessionId?.trim()
+  const targetSession = cleanSessionId
+    ? cleanSessionId === "global"
+      ? "global"
+      : Session.ID.make(cleanSessionId)
+    : ctx.activeSessionId
+  if (!targetSession) return false
+  const oc = ctx.opencode
+  try {
+    await ctx.runPromise(
+      oc.sessions.form.cancel({
+        sessionID: targetSession,
+        formID: Form.ID.make(cleanFormId),
+        ...(message && message.trim().length > 0 ? { message: message.trim() } : {})
       })
     )
     ctx.pendingApprovalSessions.delete(String(targetSession))

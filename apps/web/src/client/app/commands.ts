@@ -1319,3 +1319,53 @@ export class ScheduleAppFadeSettle extends Command.Service<ScheduleAppFadeSettle
     )
   )
 }
+
+export const replyQuestionCmd = Command.make(
+  "openagents/ReplyQuestion",
+  {
+    args: {
+      id: Schema.String,
+      sessionId: Schema.String,
+      cancel: Schema.Boolean,
+      answerJson: Schema.optional(Schema.String)
+    }
+  },
+  ({ id, sessionId, cancel, answerJson }) =>
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
+      if (!bridge?.invokeIde) {
+        return AppMsg.QuestionReplySettled({
+          id,
+          ok: false,
+          error: "Desktop bridge is not available to submit your answer."
+        })
+      }
+      try {
+        let answer: Record<string, unknown> = {}
+        if (!cancel && typeof answerJson === "string" && answerJson.trim().length > 0) {
+          const parsed = JSON.parse(answerJson) as unknown
+          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+            answer = parsed as Record<string, unknown>
+          }
+        }
+        const res = await bridge.invokeIde<Record<string, unknown>>(
+          "ideReplyQuestion",
+          cancel ? { id, sessionId, cancel: true } : { id, sessionId, answer }
+        )
+        const ok = res?.["ok"] !== false
+        const err =
+          typeof res?.["error"] === "string" && res["error"].trim().length > 0
+            ? res["error"].trim()
+            : ok
+              ? null
+              : "Failed to submit answer."
+        return AppMsg.QuestionReplySettled({ id, ok, error: err })
+      } catch (err) {
+        return AppMsg.QuestionReplySettled({
+          id,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)

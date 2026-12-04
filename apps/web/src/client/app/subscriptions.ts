@@ -37,6 +37,8 @@ import {
   type AppModel,
   type AppWorkerEvent,
   isAppInteractiveAuth,
+  parseAppPendingQuestion,
+  parseAppPendingQuestionsArray,
   parseClaudeDelegatePrefs,
   parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
@@ -1243,6 +1245,22 @@ export const bareLocalModelSubscription = Subscription.make(
               const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
               Queue.offerUnsafe(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
+            if (ev["kind"] === "question_asked") {
+              const parsedQuestion = parseAppPendingQuestion(ev["request"] ?? ev)
+              if (parsedQuestion) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.QuestionAskedReceived({ question: parsedQuestion })
+                )
+              }
+            }
+            if (ev["kind"] === "question_resolved") {
+              const qId = typeof ev["id"] === "string" ? ev["id"].trim() : ""
+              if (qId.length > 0) {
+                const status = ev["status"] === "cancelled" ? "cancelled" : "replied"
+                Queue.offerUnsafe(queue, AppMsg.QuestionResolvedReceived({ id: qId, status }))
+              }
+            }
           })
           return () => {
             disposed = true
@@ -1306,6 +1324,13 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsedMcp = parseMcpStateSnapshot(ideRes?.["mcpState"])
               if (parsedMcp) {
                 Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
+              }
+              const parsedQuestions = parseAppPendingQuestionsArray(ideRes?.["pendingQuestions"])
+              if (parsedQuestions.length > 0) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.PendingQuestionsHydrated({ questions: [...parsedQuestions] })
+                )
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.

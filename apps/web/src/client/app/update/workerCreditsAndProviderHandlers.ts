@@ -43,6 +43,7 @@ import {
   connectAppGitHubCmd,
   fetchAppCreditsCmd,
   fetchAppTeamsProjectsCmd,
+  replyQuestionCmd,
   fetchLocalModelStateCmd,
   persistAppTeamId,
   readStoredAppTeamId,
@@ -1119,5 +1120,93 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
           })
       }
       return $.model
+    },
+
+    QuestionAskedReceived: ($, { question }) => {
+      const nextList = [
+        ...$.model.pendingQuestions.filter((q) => q.id !== question.id),
+        question
+      ]
+      const nextErrors = { ...$.model.questionErrors }
+      delete nextErrors[question.id]
+      scrollThreadToBottom(true)
+      return $.evolve({
+        pendingQuestions: nextList,
+        questionErrors: nextErrors
+      })
+    },
+
+    QuestionResolvedReceived: ($, { id }) => {
+      const nextList = $.model.pendingQuestions.filter((q) => q.id !== id)
+      const nextErrors = { ...$.model.questionErrors }
+      delete nextErrors[id]
+      return $.evolve({
+        pendingQuestions: nextList,
+        questionSubmittingId:
+          $.model.questionSubmittingId === id ? null : $.model.questionSubmittingId,
+        questionErrors: nextErrors
+      })
+    },
+
+    PendingQuestionsHydrated: ($, { questions }) => {
+      const byId = new Map($.model.pendingQuestions.map((q) => [q.id, q]))
+      for (const q of questions) {
+        byId.set(q.id, q)
+      }
+      return $.evolve({
+        pendingQuestions: Array.from(byId.values())
+      })
+    },
+
+    QuestionSubmitted: ($, { id, sessionId, answerJson }) => {
+      const nextErrors = { ...$.model.questionErrors }
+      delete nextErrors[id]
+      return $.evolve({
+        questionSubmittingId: id,
+        questionErrors: nextErrors
+      }).run(
+        replyQuestionCmd.make({
+          id,
+          sessionId,
+          cancel: false,
+          answerJson
+        })
+      )
+    },
+
+    QuestionCancelled: ($, { id, sessionId }) => {
+      const nextErrors = { ...$.model.questionErrors }
+      delete nextErrors[id]
+      return $.evolve({
+        questionSubmittingId: id,
+        questionErrors: nextErrors
+      }).run(
+        replyQuestionCmd.make({
+          id,
+          sessionId,
+          cancel: true
+        })
+      )
+    },
+
+    QuestionReplySettled: ($, { id, ok, error }) => {
+      const nextErrors = { ...$.model.questionErrors }
+      if (ok) {
+        delete nextErrors[id]
+        return $.evolve({
+          pendingQuestions: $.model.pendingQuestions.filter((q) => q.id !== id),
+          questionSubmittingId:
+            $.model.questionSubmittingId === id ? null : $.model.questionSubmittingId,
+          questionErrors: nextErrors
+        })
+      }
+      if (error) {
+        nextErrors[id] = error
+      }
+      return $.evolve({
+        questionSubmittingId:
+          $.model.questionSubmittingId === id ? null : $.model.questionSubmittingId,
+        questionErrors: nextErrors
+      })
     },
 })

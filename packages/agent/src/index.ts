@@ -593,7 +593,8 @@ export {
   type ExternalSubagentEvent,
   type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
-  type OpenAgentsEngineOptions
+  type OpenAgentsEngineOptions,
+  type QuestionAnswerValue
 } from "./OpenAgentsEngine.ts"
 export {
   findFreeLocalPort,

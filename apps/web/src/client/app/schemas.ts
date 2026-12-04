@@ -14,6 +14,7 @@ import {
 import { STARTER_MAX_CLAIMS } from "@openagentsinc/shared/credits.ts"
 import { isUiColorThemeId } from "@openagentsinc/ui/tokens"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
+import { AppPendingQuestion } from "./questionSchemas.ts"
 import {
   AppTeamsProjectsState,
   AppWorkspaceView
@@ -29,6 +30,7 @@ import {
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 
 export * from "./localModelSchemas.ts"
+export * from "./questionSchemas.ts"
 
 export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
 export const asNumber = (v: unknown, fallback = 0): number =>
@@ -1398,6 +1400,9 @@ export const AppModel = Schema.Struct({
       conversationId: Schema.String,
       wakeups: Schema.Array(AppAutonomousWakeup)
     })
-  )
+  ),
+  pendingQuestions: Schema.Array(AppPendingQuestion),
+  questionSubmittingId: Schema.NullOr(Schema.String),
+  questionErrors: Schema.Record(Schema.String, Schema.String)
 })
 export type AppModel = typeof AppModel.Type

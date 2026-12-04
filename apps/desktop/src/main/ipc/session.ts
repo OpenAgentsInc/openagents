@@ -159,6 +159,7 @@ export async function handleSessionIdeInvoke(
         worktrees: worktreeInfo.worktrees,
         branches: worktreeInfo.branches,
         externalApps: detectInstalledExternalApps(),
+        pendingQuestions: Array.from(rt.pendingQuestions?.values() ?? []),
         diagnostics: rt.engine.getDiagnostics(),
         terminalTabs: rt.terminalManager.listTabs(),
         activeTerminalId: rt.terminalManager.getActiveTabId(),

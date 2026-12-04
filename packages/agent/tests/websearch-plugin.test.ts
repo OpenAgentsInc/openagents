@@ -530,4 +530,148 @@ describe("webSearchPlugin OpenCode integration", () => {
       }
     ])
   })
+
+  it("answers and cancels live OpenCode question tool forms end-to-end via replyQuestion and cancelQuestion", async () => {
+    const workspace = makeTempDir("oa-question-e2e-ws-")
+    const cfgDir = makeTempDir("oa-question-e2e-cfg-")
+    let step = 0
+    const receivedMessages: Array<unknown> = []
+
+    const mockLlm = await startMockOpenAiServer(async (req, res) => {
+      const body = await readJsonBody(req)
+      receivedMessages.push(body["messages"])
+      step += 1
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      if (step === 1) {
+        writeSseChunk(res, "q-step-1", {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_q_1",
+              type: "function",
+              function: {
+                name: "question",
+                arguments: JSON.stringify({
+                  questions: [
+                    {
+                      header: "Priority",
+                      question: "Which target should we deploy first?",
+                      options: [
+                        { label: "Desktop", description: "macOS Electron app" },
+                        { label: "Web", description: "Hosted web app" }
+                      ]
+                    }
+                  ]
+                })
+              }
+            }
+          ]
+        })
+        writeSseChunk(res, "q-step-1", {}, "tool_calls", {
+          usage: { prompt_tokens: 180, completion_tokens: 30 }
+        })
+      } else if (step === 2) {
+        writeSseChunk(res, "q-step-2", {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_q_2",
+              type: "function",
+              function: {
+                name: "question",
+                arguments: JSON.stringify({
+                  questions: [
+                    {
+                      header: "Rollout",
+                      question: "Which rollout strategy should we use for the release?",
+                      options: [
+                        { label: "Canary 10%", description: "Gradual rollout to early adopters" },
+                        { label: "Full 100%", description: "Immediate global rollout" }
+                      ]
+                    }
+                  ]
+                })
+              }
+            }
+          ]
+        })
+        writeSseChunk(res, "q-step-2", {}, "tool_calls", {
+          usage: { prompt_tokens: 240, completion_tokens: 25 }
+        })
+      } else {
+        writeSseChunk(res, "q-step-3", {
+          role: "assistant",
+          content: "Handled answered and cancelled question forms cleanly."
+        })
+        writeSseChunk(res, "q-step-3", {}, "stop", {
+          usage: { prompt_tokens: 300, completion_tokens: 12 }
+        })
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    let questionCount = 0
+    let engineRef: OpenAgentsEngine | null = null
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => "http://127.0.0.1:18794/v1",
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mockLlm.baseUrl
+      },
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => {
+        events.push(ev)
+        if (ev.kind === "question_asked") {
+          questionCount += 1
+          const firstFieldKey =
+            typeof ev.fields[0]?.["key"] === "string" ? String(ev.fields[0]["key"]) : "q0"
+          if (questionCount === 1) {
+            void engineRef?.replyQuestion(ev.id, { [firstFieldKey]: "Desktop" }, ev.sessionId)
+          } else {
+            void engineRef?.cancelQuestion(ev.id, ev.sessionId, "User dismissed question")
+          }
+        }
+      }
+    })
+    engineRef = engine
+
+    try {
+      const t0 = Date.now()
+      await engine.sendPrompt("Ask me about deployment priority and release notes.", {
+        conversationId: "conv-question-e2e",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await engine.waitForIdle()
+      expect(Date.now() - t0).toBeLessThan(10_000)
+
+      const asked = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "question_asked" }> =>
+          e.kind === "question_asked"
+      )
+      const resolved = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "question_resolved" }> =>
+          e.kind === "question_resolved"
+      )
+      expect(asked).toHaveLength(2)
+      expect(resolved.map((r) => r.status)).toEqual(["replied", "cancelled"])
+      expect(JSON.stringify(receivedMessages[1])).toContain("Desktop")
+
+      const reply = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(reply).toContain("Handled answered and cancelled question forms cleanly.")
+    } finally {
+      await engine.close()
+      await mockLlm.close()
+    }
+  }, 30_000)
 })
