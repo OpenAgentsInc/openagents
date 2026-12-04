@@ -528,17 +528,13 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
-      // Header icon button toggles details card off and back on when extended UI is enabled
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.click(Locator.testId("toggle-thread-details-btn"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
-        yield* play.click(Locator.testId("toggle-thread-details-btn"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("thread-details-card")).toExist()
-      } else {
-        yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
-      }
+      // Header panel-right button toggles right details sidebar off and back on
+      yield* play.click(Locator.testId("toggle-thread-details-btn"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
+      yield* play.click(Locator.testId("toggle-thread-details-btn"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("thread-details-card")).toExist()
 
       // Entering Zen mode hides ThreadDetailsCard
       yield* play.press("z", { meta: true, shift: true })

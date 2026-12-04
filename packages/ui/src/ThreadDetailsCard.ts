@@ -145,9 +145,21 @@ export const ThreadDetailsCard = Html.component({
       .children(
         // Section 1: Environment — Execution Target & Workspace / Repo / Branch
         h.div.class("flex flex-col gap-0.5 px-2.5 pt-3 pb-2.5").children(
-          h.div
-            .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
-            .children("Environment"),
+          h.div.class("flex items-center justify-between px-2 pb-1").children(
+            h.span.class("text-[11px] font-medium text-tertiary").children("Environment"),
+            h.button
+              .class(
+                "inline-flex h-5 w-5 items-center justify-center rounded-md text-tertiary hover:bg-surface-secondary hover:text-primary transition-colors cursor-pointer"
+              )
+              .attrs({
+                type: "button",
+                "aria-label": "Close right sidebar",
+                title: "Close right sidebar",
+                "data-testid": "thread-details-close-btn"
+              })
+              .on("click", () => ThreadDetailsCardMessage.ClickedClose())
+              .children(Icon(h, { name: "x", size: 12 }))
+          ),
           h.button
             .class(
               "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-primary hover:bg-surface-secondary transition-colors cursor-pointer"

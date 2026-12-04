@@ -965,7 +965,6 @@ export const renderWorkspaceHeader = (
               children: Icon(h, { name: "square-pen", size: model.isMobile ? 16 : 14 })
             })
           : null,
-        ctx.extendedUi &&
         ctx.onChatScreen &&
         !model.isMobile &&
         !ctx.isEmptyChat &&
@@ -978,13 +977,15 @@ export const renderWorkspaceHeader = (
               uniform: true,
               className: "hidden xl:inline-flex",
               attrs: {
-                "aria-label": "Toggle thread details",
+                "aria-label": model.threadDetailsOpen
+                  ? "Hide right sidebar"
+                  : "Show right sidebar",
                 "aria-pressed": String(model.threadDetailsOpen),
-                title: "Toggle thread details card",
+                title: model.threadDetailsOpen ? "Hide right sidebar" : "Show right sidebar",
                 "data-testid": "toggle-thread-details-btn"
               },
               onClick: AppMessage.ToggledThreadDetails(),
-              children: Icon(h, { name: "sliders", size: 14 })
+              children: Icon(h, { name: "panel-right", size: 14 })
             })
           : null,
         ctx.extendedUi &&
