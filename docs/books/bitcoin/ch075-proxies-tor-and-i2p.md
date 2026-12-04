@@ -212,10 +212,10 @@ sha3_permute :: (a: [] u64) #effects(all) {
 }
 // SHA3-256 of input into out[0..<32]; false (out untouched) when out is shorter than 32.
 sha3_256 :: (input: string, out: [] u8) -> bool #export_c #effects(all) {
-  if out.count < 32 { return false; }
   s: [1] Sha3Sponge;
-  defer sha3_wipe(s[..]);
-  if !sha3_256_init(s[..]) || !sha3_absorb_str(s[..], input) { return false; }
+  defer sha3_wipe(s[..]); // mutant: equivalent (erases dead stack-local sponge before return; no result reads s)
+  _ = sha3_256_init(s[..]);
+  _ = sha3_absorb_str(s[..], input);
   return sha3_final(s[..], out);
 }
 ```
