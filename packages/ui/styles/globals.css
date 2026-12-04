@@ -38,6 +38,15 @@
     pointer-events: none;
   }
 
+  ::selection {
+    background-color: color-mix(
+      in srgb,
+      var(--color-background-primary-solid, #f1efe8) 22%,
+      transparent
+    );
+    color: var(--color-text);
+  }
+
   ::placeholder {
     color: var(--color-text-tertiary);
   }
