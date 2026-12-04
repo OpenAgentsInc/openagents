@@ -1,21 +1,30 @@
 // Firm reason: 6 (Electron main DesktopRuntime collaborator assembly for sidecars, Claude delegate, VM, WindowBus, AuthModeCoordinator, and diagnostics #14325).
 import { app, dialog, safeStorage, shell } from "electron"
 import fs from "node:fs"
+import path from "node:path"
 import {
+  ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME,
+  AntigravityDelegateManager,
   CLAUDE_DELEGATE_API_KEY_SECRET_NAME,
   ClaudeDelegateManager,
+  DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
   DEFAULT_CLAUDE_DELEGATE_CONFIG,
   DetachedAgentRunnerClient,
   ErgoLocalSupervisor,
+  formatAntigravityDelegateHandoffNote,
   formatClaudeDelegateHandoffNote,
+  SessionMcpHost,
   type OpenAgentsEngine
 } from "@openagentsinc/agent"
 import { DesktopAuthManager } from "./auth.ts"
 import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import { getGitReviewSnapshot } from "./ide/git.ts"
+import { mcpTokenSecretKey } from "./ipc/antigravityAndMcpIpc.ts"
 import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { getDesktopLogger } from "./logging.ts"
+import { createDesktopHostControlBackend } from "./mcp/desktopHostControlBackend.ts"
+import { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
 import { PsionicLocalModelManager } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
@@ -187,6 +196,88 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     }
   })
 
+  const mcpDbPath =
+    store.dbPath === ":memory:"
+      ? ":memory:"
+      : path.join(path.dirname(store.dbPath), "mcp-and-reviews.sqlite")
+  const mcpStore = new DesktopMcpAndReviewStore({ dbPath: mcpDbPath })
+  let sessionMcpHostRef: SessionMcpHost | null = null
+
+  const antigravityDelegate = new AntigravityDelegateManager({
+    appVersion: getDisplayAppVersion(),
+    getConfig: () => {
+      const p = getCurrentPrefs()
+      return {
+        ...DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
+        enabled: p.antigravityDelegateEnabled,
+        binaryPath: p.antigravityDelegateBinaryPath,
+        authMode: p.antigravityDelegateAuthMode,
+        profileMode: p.antigravityDelegateProfileMode,
+        model: p.antigravityDelegateModel,
+        effort: p.antigravityDelegateEffort,
+        executionMode: p.antigravityDelegateExecutionMode,
+        enableSandbox: p.antigravityDelegateEnableSandbox,
+        gcpProject: p.antigravityDelegateGcpProject,
+        gcpLocation: p.antigravityDelegateGcpLocation,
+        shareMcpServers: p.antigravityDelegateShareMcpServers,
+        worktreeByDefault: p.antigravityDelegateWorktreeByDefault,
+        autoResumeAfterUsageLimit: p.antigravityDelegateAutoResumeAfterUsageLimit,
+        disableTelemetry: p.antigravityDelegateDisableTelemetry
+      }
+    },
+    getApiKey: () => store.getSecret(ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME, safeStorage) ?? null,
+    getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+    getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
+    getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
+    getMcpServers: () =>
+      sessionMcpHostRef && sessionMcpHostRef.getPort() > 0
+        ? sessionMcpHostRef.getAcpMcpDeclarationsForWorkspace({
+            repoRoot: opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+            harness: "antigravity"
+          })
+        : [],
+    nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),
+    emitEvent: (ev) => opts.getEngine()?.emitExternalSubagentEvent(ev),
+    openExternalUrl: async (url) => {
+      if (process.env["SSH_CONNECTION"] !== "1") {
+        await shell.openExternal(url)
+      }
+    },
+    onRunCompleted: (outcome, req) => {
+      const eng = opts.getEngine()
+      if (req.direct === true && eng) {
+        const convId = req.conversationId?.trim() || eng.getActiveConversationId()
+        eng.queueConversationContextNote(convId, formatAntigravityDelegateHandoffNote(outcome, req))
+        void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+      }
+    },
+    log: (level, message) => {
+      if (level === "error") logger.error("antigravity-delegate", message)
+      else if (level === "warn") logger.warn("antigravity-delegate", message)
+      else logger.info("antigravity-delegate", message)
+    }
+  })
+
+  const sessionMcpHost = new SessionMcpHost({
+    hostBackend: createDesktopHostControlBackend({
+      getActiveCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+      getRecentCwds: () => opts.getRuntime()?.recentCwds ?? persistedCwd.recentCwds,
+      authManager,
+      mcpStore,
+      terminalManager,
+      windowBus,
+      getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
+      getEngine: opts.getEngine,
+      antigravityDelegate,
+      claudeDelegate
+    }),
+    getWorkspaceDir: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+    getManagedServers: () => mcpStore.listServers(),
+    getExcludedServerIdsForRepo: (repo) => mcpStore.getExcludedServerIdsForRepo(repo),
+    getAccessTokenForServer: (serverId) => store.getSecret(mcpTokenSecretKey(serverId), safeStorage)
+  })
+  sessionMcpHostRef = sessionMcpHost
+
   const trustedCwds = new Set<string>()
   for (const candidate of [persistedCwd.cwd, ...persistedCwd.recentCwds]) {
     const canon = canonicalExistingDirectory(candidate)
@@ -234,6 +325,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     terminalManager,
     coworkVmManager,
     claudeDelegate,
+    antigravityDelegate,
+    mcpStore,
+    sessionMcpHost,
     detachedRunner,
     trustedCwds,
     cwdSwitcher

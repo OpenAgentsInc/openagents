@@ -56,6 +56,7 @@ const ConnectedRuntimesSectionMessage = UiSchema.TaggedEnum({
   SettledTestRuntime: { result: TestRuntimeAck },
   ClickedDisconnectRuntime: { runtimeId: Schema.String },
   SettledDisconnectRuntime: { result: DisconnectRuntimeAck },
+  ClickedConnectAntigravityCloud: {},
   ClickedAskAgentConnect: {}
 })
 type ConnectedRuntimesSectionMessage = typeof ConnectedRuntimesSectionMessage.Type
@@ -234,6 +235,14 @@ export const ConnectedRuntimesSection = Html.component({
             notice: null
           }),
 
+    ClickedConnectAntigravityCloud: ($) =>
+      $.emit(
+        ConnectedRuntimesSectionEvents.RequestedConnectRuntime({
+          prompt:
+            "Connect Google Antigravity (`agy`) for Cloud Sandboxes using my Gemini API key or Vertex AI credentials via the loopback provider proxy."
+        })
+      ),
+
     ClickedAskAgentConnect: ($) =>
       $.emit(
         ConnectedRuntimesSectionEvents.RequestedConnectRuntime({
@@ -262,14 +271,24 @@ export const ConnectedRuntimesSection = Html.component({
           h.span
             .class("text-xs font-medium uppercase tracking-wider text-tertiary")
             .children("Connected Runtimes"),
-          Button(h, {
-            color: "secondary",
-            variant: "outline",
-            size: "xs",
-            attrs: { "data-testid": "ask-agent-connect-runtime-btn" },
-            onClick: ConnectedRuntimesSectionMessage.ClickedAskAgentConnect(),
-            children: "Ask agent to connect a runtime →"
-          })
+          h.div.class("flex flex-wrap items-center gap-1.5").children(
+            Button(h, {
+              color: "primary",
+              variant: "outline",
+              size: "xs",
+              attrs: { "data-testid": "connect-antigravity-cloud-btn" },
+              onClick: ConnectedRuntimesSectionMessage.ClickedConnectAntigravityCloud(),
+              children: "+ Google Antigravity (Cloud)"
+            }),
+            Button(h, {
+              color: "secondary",
+              variant: "outline",
+              size: "xs",
+              attrs: { "data-testid": "ask-agent-connect-runtime-btn" },
+              onClick: ConnectedRuntimesSectionMessage.ClickedAskAgentConnect(),
+              children: "Ask agent to connect a runtime →"
+            })
+          )
         ),
 
         model.error !== null

@@ -111,6 +111,11 @@ import {
 } from "./app/subscriptions.ts"
 import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
 import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
+import {
+  INITIAL_APP_ANTIGRAVITY_UI_STATE,
+  INITIAL_APP_MCP_UI_STATE
+} from "./app/antigravityAndMcpSchemas.ts"
+import { antigravityAndMcpHandlers } from "./app/update/antigravityAndMcpHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
@@ -273,6 +278,8 @@ export const OpenAgentsApp = Html.component({
       claudeDelegateApiKeyDraft: "",
       claudeDelegateActionBusy: false,
       claudeDelegateError: null,
+      antigravity: INITIAL_APP_ANTIGRAVITY_UI_STATE,
+      mcp: INITIAL_APP_MCP_UI_STATE,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -355,6 +362,7 @@ export const OpenAgentsApp = Html.component({
     ...authAndConversationHandlers,
     ...environmentsHandlers,
     ...workerCreditsAndProviderHandlers,
+    ...antigravityAndMcpHandlers,
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers
   },

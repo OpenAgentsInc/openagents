@@ -81,6 +81,20 @@ export function createDesktopEngineEventHandler(
       logger.info("permission", `Replied ${event.reply} (${event.id})`)
       return
     }
+    if (event.kind === "question_asked") {
+      curRt.pendingApprovalIds.add(event.id)
+      setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      requestWindowAttention(windowBus.primaryWindow())
+      windowBus.pushIdeEventToWeb({ kind: "question_asked", request: event })
+      windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
+      showBackgroundNotification(
+        windowBus.primaryWindow(),
+        curRt.prefs.notificationsEnabled,
+        "OpenAgents has a question",
+        event.title || "Question waiting for your answer."
+      )
+      return
+    }
     if (event.kind === "usage") {
       windowBus.pushIdeEventToWeb({ kind: "usage", usage: event })
       return

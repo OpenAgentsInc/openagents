@@ -1,0 +1,664 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 built-in OpenAgents host control, diff-comment, terminal & RunLocalCommand MCP tools #14345).
+import { randomUUID } from "node:crypto"
+import fs from "node:fs"
+import fsp from "node:fs/promises"
+import path from "node:path"
+import type { DiffCommentRecord } from "./mcpTypes.ts"
+
+export const RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT = 32_000
+export const MAX_WAIT_FOR_SESSIONS_TIMEOUT_MS = 50_000
+
+export interface HostControlMcpToolSpec {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Record<string, unknown>
+}
+
+export interface HostControlSessionSummary {
+  readonly id: string
+  readonly harness: "openagents" | "antigravity" | "claude" | string
+  readonly title: string
+  readonly status: "idle" | "running" | "completed" | "failed" | "stopped"
+  readonly workspacePath: string
+  readonly updatedAtMs: number
+}
+
+export interface HostControlWorkspaceSummary {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+  readonly repoRoot: string
+  readonly branch: string
+  readonly targetBranch: string
+  readonly archived: boolean
+}
+
+export interface HostControlMcpBackend {
+  readonly whoAmI: () => Promise<{
+    readonly userId: string | null
+    readonly email?: string | null | undefined
+    readonly organizationId?: string | null | undefined
+    readonly hostName: string
+    readonly platform: string
+    readonly activeWorkspacePath: string
+  }>
+  readonly listRepositories: () => Promise<
+    ReadonlyArray<{
+      readonly path: string
+      readonly displayName: string
+      readonly defaultBranch: string
+    }>
+  >
+  readonly listModels: () => Promise<
+    ReadonlyArray<{
+      readonly id: string
+      readonly label: string
+      readonly harness: string
+    }>
+  >
+  readonly listWorkspaces: (opts?: {
+    readonly includeArchived?: boolean | undefined
+  }) => Promise<ReadonlyArray<HostControlWorkspaceSummary>>
+  readonly getWorkspaces: (ids: ReadonlyArray<string>) => Promise<ReadonlyArray<HostControlWorkspaceSummary>>
+  readonly createWorkspace: (input: {
+    readonly repoRoot: string
+    readonly name: string
+    readonly branch?: string | undefined
+    readonly setupScript?: string | undefined
+    readonly initialPrompt?: string | undefined
+    readonly harness?: "openagents" | "antigravity" | "claude" | undefined
+  }) => Promise<{
+    readonly workspace: HostControlWorkspaceSummary
+    readonly sessionId?: string | undefined
+  }>
+  readonly archiveWorkspaces: (ids: ReadonlyArray<string>) => Promise<{
+    readonly archivedIds: ReadonlyArray<string>
+  }>
+  readonly listSessions: (opts?: {
+    readonly workspaceId?: string | undefined
+  }) => Promise<ReadonlyArray<HostControlSessionSummary>>
+  readonly getSessions: (ids: ReadonlyArray<string>) => Promise<ReadonlyArray<HostControlSessionSummary>>
+  readonly createSession: (input: {
+    readonly workspacePath?: string | undefined
+    readonly harness: "openagents" | "antigravity" | "claude"
+    readonly title?: string | undefined
+    readonly prompt?: string | undefined
+    readonly model?: string | undefined
+  }) => Promise<HostControlSessionSummary>
+  readonly sendSessionMessage: (input: {
+    readonly sessionId: string
+    readonly message: string
+    readonly mode: "steer" | "queue"
+  }) => Promise<{ readonly ok: boolean; readonly mode: "steer" | "queue" }>
+  readonly waitForSessions: (input: {
+    readonly sessionIds: ReadonlyArray<string>
+    readonly until: "anySettled" | "allSettled"
+    readonly timeoutMs: number
+  }) => Promise<{
+    readonly timedOut: boolean
+    readonly sessions: ReadonlyArray<HostControlSessionSummary>
+  }>
+  readonly listSessionMessages: (input: {
+    readonly sessionId: string
+    readonly afterIndex: number
+    readonly limit: number
+  }) => Promise<{
+    readonly messages: ReadonlyArray<{
+      readonly index: number
+      readonly role: string
+      readonly text: string
+      readonly createdAtMs: number
+    }>
+    readonly nextAfterIndex: number | null
+  }>
+  readonly cancelSessions: (ids: ReadonlyArray<string>) => Promise<{
+    readonly cancelledIds: ReadonlyArray<string>
+  }>
+  readonly getWorkspaceDiff: (input: {
+    readonly workspacePath?: string | undefined
+    readonly statOnly?: boolean | undefined
+    readonly filePath?: string | undefined
+  }) => Promise<{
+    readonly targetBranch: string
+    readonly stat: string
+    readonly diff: string
+  }>
+  readonly getDiffComments: (input: {
+    readonly repoRoot?: string | undefined
+    readonly workspaceId?: string | undefined
+    readonly includeResolved?: boolean | undefined
+  }) => Promise<ReadonlyArray<DiffCommentRecord>>
+  readonly addDiffComment: (input: {
+    readonly repoRoot?: string | undefined
+    readonly workspaceId?: string | undefined
+    readonly filePath: string
+    readonly line: number
+    readonly side?: "LEFT" | "RIGHT" | undefined
+    readonly body: string
+  }) => Promise<DiffCommentRecord>
+  readonly getTerminalOutput: (input: {
+    readonly tabId?: string | undefined
+    readonly maxChars?: number | undefined
+  }) => Promise<{
+    readonly tabs: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly running: boolean
+      readonly output: string
+    }>
+  }>
+  readonly setTargetBranch: (input: {
+    readonly workspacePath?: string | undefined
+    readonly targetBranch: string
+  }) => Promise<{ readonly ok: boolean; readonly targetBranch: string }>
+  readonly notifyUser: (input: {
+    readonly title: string
+    readonly body: string
+  }) => Promise<{ readonly ok: boolean }>
+  readonly runLocalCommand?: ((input: {
+    readonly command: string
+    readonly cwd?: string | undefined
+    readonly timeoutMs: number
+    readonly reason?: string | undefined
+  }) => Promise<{
+    readonly approved: boolean
+    readonly exitCode: number | null
+    readonly timedOut: boolean
+    readonly output: string
+  }>) | undefined
+}
+
+const asObj = (val: unknown): Record<string, unknown> =>
+  typeof val === "object" && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {}
+
+const asStr = (val: unknown): string => (typeof val === "string" ? val : "")
+const asStrArray = (val: unknown): Array<string> =>
+  Array.isArray(val) ? val.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : []
+
+/**
+ * Verifies every path component of `.context/openagents/` inside `workspaceDir` via
+ * `lstat` so a workspace symlink can never redirect spilled `RunLocalCommand` output
+ * outside `workspaceDir`!
+ */
+export async function spillLargeLocalCommandOutput(opts: {
+  readonly workspaceDir: string
+  readonly rawOutput: string
+  readonly limitChars?: number | undefined
+}): Promise<{
+  readonly text: string
+  readonly spilledPath: string | null
+  readonly truncated: boolean
+}> {
+  const limit = opts.limitChars ?? RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT
+  if (opts.rawOutput.length <= limit) {
+    return {
+      text: opts.rawOutput,
+      spilledPath: null,
+      truncated: false
+    }
+  }
+
+  const canonWorkspace = await fsp.realpath(path.resolve(opts.workspaceDir))
+  const dotContextDir = path.join(canonWorkspace, ".context")
+  const oaDir = path.join(dotContextDir, "openagents")
+
+  for (const dirCandidate of [dotContextDir, oaDir]) {
+    try {
+      const st = await fsp.lstat(dirCandidate)
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error(`Refusing to spill RunLocalCommand output through symlink or non-directory: ${dirCandidate}`)
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === "ENOENT") {
+        await fsp.mkdir(dirCandidate, { mode: 0o700 })
+      } else {
+        throw err
+      }
+    }
+  }
+
+  const canonOaDir = await fsp.realpath(oaDir)
+  const rel = path.relative(canonWorkspace, canonOaDir)
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error("Refusing to spill RunLocalCommand output outside canonical workspace root.")
+  }
+
+  const fileName = `run-local-command-output-${randomUUID().slice(0, 12)}.txt`
+  const fullPath = path.join(canonOaDir, fileName)
+  // `wx` flag prevents following pre-existing symlinks at the target file path
+  const fh = await fsp.open(fullPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)
+  try {
+    await fh.writeFile(opts.rawOutput, "utf8")
+  } finally {
+    await fh.close()
+  }
+
+  const preview = opts.rawOutput.slice(0, limit)
+  const relSpill = path.posix.join(".context", "openagents", fileName)
+  return {
+    text: `${preview}\n\n[Output exceeded ${limit} characters (${opts.rawOutput.length} total); full output saved to ${relSpill}]`,
+    spilledPath: fullPath,
+    truncated: true
+  }
+}
+
+export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
+  {
+    name: "WhoAmI",
+    description: "Returns the authenticated OpenAgents user, organization, host platform, and active workspace.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  },
+  {
+    name: "ListRepositories",
+    description: "Lists repositories registered in OpenAgents with their display names and default branches.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  },
+  {
+    name: "ListModels",
+    description: "Lists available coding models across OpenAgents, Google Antigravity, Claude, and local Psionic.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  },
+  {
+    name: "ListWorkspaces",
+    description: "Lists local and worktree workspaces.",
+    inputSchema: {
+      type: "object",
+      properties: { includeArchived: { type: "boolean" } },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetWorkspaces",
+    description: "Fetches details for one or more workspace IDs.",
+    inputSchema: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      required: ["ids"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "CreateWorkspace",
+    description: "Provisions an isolated git worktree workspace, runs optional setup script, and optionally starts a session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repoRoot: { type: "string" },
+        name: { type: "string" },
+        branch: { type: "string" },
+        setupScript: { type: "string" },
+        initialPrompt: { type: "string" },
+        harness: { type: "string", enum: ["openagents", "antigravity", "claude"] }
+      },
+      required: ["repoRoot", "name"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ArchiveWorkspaces",
+    description: "Archives one or more workspaces by ID.",
+    inputSchema: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      required: ["ids"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ListSessions",
+    description: "Lists active and recent sessions across harnesses.",
+    inputSchema: {
+      type: "object",
+      properties: { workspaceId: { type: "string" } },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetSessions",
+    description: "Gets current status and metadata for specified session IDs.",
+    inputSchema: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      required: ["ids"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "CreateSession",
+    description: "Creates a new OpenAgents, Google Antigravity, or Claude session in the target workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspacePath: { type: "string" },
+        harness: { type: "string", enum: ["openagents", "antigravity", "claude"] },
+        title: { type: "string" },
+        prompt: { type: "string" },
+        model: { type: "string" }
+      },
+      required: ["harness"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "SendSessionMessage",
+    description: "Sends a mid-turn steer or queued follow-up message to a session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        message: { type: "string" },
+        mode: { type: "string", enum: ["steer", "queue"] }
+      },
+      required: ["sessionId", "message"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "WaitForSessions",
+    description: "Waits up to 50 seconds for one or all specified sessions to settle.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionIds: { type: "array", items: { type: "string" } },
+        until: { type: "string", enum: ["anySettled", "allSettled"] },
+        timeoutMs: { type: "number" }
+      },
+      required: ["sessionIds"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ListSessionMessages",
+    description: "Paginates messages in a session starting strictly after afterIndex.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        afterIndex: { type: "number" },
+        limit: { type: "number" }
+      },
+      required: ["sessionId"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "CancelSessions",
+    description: "Cancels in-flight turns on one or more sessions.",
+    inputSchema: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      required: ["ids"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetWorkspaceDiff",
+    description: "Returns git diff stat or single-file patch against the workspace's target branch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspacePath: { type: "string" },
+        stat: { type: "boolean" },
+        file: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetDiffComments",
+    description: "Returns merged user-local, agent-local, and synced GitHub PR inline review comments.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repoRoot: { type: "string" },
+        workspaceId: { type: "string" },
+        includeResolved: { type: "boolean" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "DiffComment",
+    description: "Posts a file + line inline code review annotation into the Changes pane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repoRoot: { type: "string" },
+        workspaceId: { type: "string" },
+        filePath: { type: "string" },
+        line: { type: "number" },
+        side: { type: "string", enum: ["LEFT", "RIGHT"] },
+        body: { type: "string" }
+      },
+      required: ["filePath", "line", "body"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetTerminalOutput",
+    description: "Reads recent output from live or stopped workspace terminal tabs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: { type: "string" },
+        maxChars: { type: "number" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "SetTargetBranch",
+    description: "Updates the base comparison target branch for workspace diffs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspacePath: { type: "string" },
+        targetBranch: { type: "string" }
+      },
+      required: ["targetBranch"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "NotifyUser",
+    description: "Sends a desktop/mobile notification to the user when a background task needs attention.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        body: { type: "string" }
+      },
+      required: ["title", "body"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "RunLocalCommand",
+    description: "Requests user-approved execution of a timeout-bounded command on the paired Mac (e.g. xcodebuild, Metal, simulator tests).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string" },
+        cwd: { type: "string" },
+        timeoutMs: { type: "number" },
+        reason: { type: "string" }
+      },
+      required: ["command"],
+      additionalProperties: false
+    }
+  }
+]
+
+export async function dispatchHostControlMcpTool(
+  backend: HostControlMcpBackend,
+  toolName: string,
+  rawArgs: unknown,
+  defaultWorkspaceDir: string
+): Promise<unknown> {
+  const args = asObj(rawArgs)
+  switch (toolName) {
+    case "WhoAmI":
+      return await backend.whoAmI()
+    case "ListRepositories":
+      return { repositories: await backend.listRepositories() }
+    case "ListModels":
+      return { models: await backend.listModels() }
+    case "ListWorkspaces":
+      return {
+        workspaces: await backend.listWorkspaces({
+          includeArchived: args["includeArchived"] === true
+        })
+      }
+    case "GetWorkspaces":
+      return { workspaces: await backend.getWorkspaces(asStrArray(args["ids"])) }
+    case "CreateWorkspace": {
+      const repoRoot = asStr(args["repoRoot"]).trim()
+      const name = asStr(args["name"]).trim()
+      if (!repoRoot || !name) throw new Error("CreateWorkspace requires repoRoot and name")
+      const harnessRaw = asStr(args["harness"]).trim()
+      return await backend.createWorkspace({
+        repoRoot,
+        name,
+        ...(asStr(args["branch"]).trim() ? { branch: asStr(args["branch"]).trim() } : {}),
+        ...(asStr(args["setupScript"]).trim() ? { setupScript: asStr(args["setupScript"]).trim() } : {}),
+        ...(asStr(args["initialPrompt"]).trim() ? { initialPrompt: asStr(args["initialPrompt"]).trim() } : {}),
+        ...(harnessRaw === "openagents" || harnessRaw === "antigravity" || harnessRaw === "claude"
+          ? { harness: harnessRaw }
+          : {})
+      })
+    }
+    case "ArchiveWorkspaces":
+      return await backend.archiveWorkspaces(asStrArray(args["ids"]))
+    case "ListSessions":
+      return {
+        sessions: await backend.listSessions({
+          ...(asStr(args["workspaceId"]).trim() ? { workspaceId: asStr(args["workspaceId"]).trim() } : {})
+        })
+      }
+    case "GetSessions":
+      return { sessions: await backend.getSessions(asStrArray(args["ids"])) }
+    case "CreateSession": {
+      const harnessRaw = asStr(args["harness"]).trim()
+      const harness: "openagents" | "antigravity" | "claude" =
+        harnessRaw === "antigravity" || harnessRaw === "claude" ? harnessRaw : "openagents"
+      return await backend.createSession({
+        harness,
+        ...(asStr(args["workspacePath"]).trim() ? { workspacePath: asStr(args["workspacePath"]).trim() } : {}),
+        ...(asStr(args["title"]).trim() ? { title: asStr(args["title"]).trim() } : {}),
+        ...(asStr(args["prompt"]).trim() ? { prompt: asStr(args["prompt"]).trim() } : {}),
+        ...(asStr(args["model"]).trim() ? { model: asStr(args["model"]).trim() } : {})
+      })
+    }
+    case "SendSessionMessage": {
+      const sessionId = asStr(args["sessionId"]).trim()
+      const message = asStr(args["message"]).trim()
+      if (!sessionId || !message) throw new Error("SendSessionMessage requires sessionId and message")
+      const mode = args["mode"] === "steer" ? "steer" : "queue"
+      return await backend.sendSessionMessage({ sessionId, message, mode })
+    }
+    case "WaitForSessions": {
+      const sessionIds = asStrArray(args["sessionIds"])
+      const until = args["until"] === "anySettled" ? "anySettled" : "allSettled"
+      const rawTimeout = typeof args["timeoutMs"] === "number" ? args["timeoutMs"] : 30_000
+      const timeoutMs = Math.max(100, Math.min(MAX_WAIT_FOR_SESSIONS_TIMEOUT_MS, Math.floor(rawTimeout)))
+      return await backend.waitForSessions({ sessionIds, until, timeoutMs })
+    }
+    case "ListSessionMessages": {
+      const sessionId = asStr(args["sessionId"]).trim()
+      const afterIndex = typeof args["afterIndex"] === "number" ? Math.max(-1, Math.floor(args["afterIndex"])) : -1
+      const limit = typeof args["limit"] === "number" ? Math.max(1, Math.min(200, Math.floor(args["limit"]))) : 50
+      return await backend.listSessionMessages({ sessionId, afterIndex, limit })
+    }
+    case "CancelSessions":
+      return await backend.cancelSessions(asStrArray(args["ids"]))
+    case "GetWorkspaceDiff":
+      return await backend.getWorkspaceDiff({
+        ...(asStr(args["workspacePath"]).trim() ? { workspacePath: asStr(args["workspacePath"]).trim() } : {}),
+        statOnly: args["stat"] === true,
+        ...(asStr(args["file"]).trim() ? { filePath: asStr(args["file"]).trim() } : {})
+      })
+    case "GetDiffComments":
+      return {
+        comments: await backend.getDiffComments({
+          ...(asStr(args["repoRoot"]).trim() ? { repoRoot: asStr(args["repoRoot"]).trim() } : {}),
+          ...(asStr(args["workspaceId"]).trim() ? { workspaceId: asStr(args["workspaceId"]).trim() } : {}),
+          includeResolved: args["includeResolved"] === true
+        })
+      }
+    case "DiffComment": {
+      const filePath = asStr(args["filePath"]).trim()
+      const body = asStr(args["body"]).trim()
+      const line = typeof args["line"] === "number" ? Math.max(1, Math.floor(args["line"])) : 1
+      if (!filePath || !body) throw new Error("DiffComment requires filePath and body")
+      return await backend.addDiffComment({
+        ...(asStr(args["repoRoot"]).trim() ? { repoRoot: asStr(args["repoRoot"]).trim() } : {}),
+        ...(asStr(args["workspaceId"]).trim() ? { workspaceId: asStr(args["workspaceId"]).trim() } : {}),
+        filePath,
+        line,
+        side: args["side"] === "LEFT" ? "LEFT" : "RIGHT",
+        body
+      })
+    }
+    case "GetTerminalOutput":
+      return await backend.getTerminalOutput({
+        ...(asStr(args["tabId"]).trim() ? { tabId: asStr(args["tabId"]).trim() } : {}),
+        ...(typeof args["maxChars"] === "number" ? { maxChars: Math.max(256, Math.floor(args["maxChars"])) } : {})
+      })
+    case "SetTargetBranch": {
+      const targetBranch = asStr(args["targetBranch"]).trim()
+      if (!targetBranch || targetBranch.startsWith("-")) {
+        throw new Error("Invalid targetBranch")
+      }
+      return await backend.setTargetBranch({
+        ...(asStr(args["workspacePath"]).trim() ? { workspacePath: asStr(args["workspacePath"]).trim() } : {}),
+        targetBranch
+      })
+    }
+    case "NotifyUser":
+      return await backend.notifyUser({
+        title: asStr(args["title"]).trim() || "OpenAgents",
+        body: asStr(args["body"]).trim()
+      })
+    case "RunLocalCommand": {
+      if (!backend.runLocalCommand) {
+        throw new Error("RunLocalCommand is not available: no paired Mac host connected.")
+      }
+      const command = asStr(args["command"]).trim()
+      if (!command) throw new Error("RunLocalCommand requires command")
+      const rawTimeout = typeof args["timeoutMs"] === "number" ? args["timeoutMs"] : 60_000
+      const timeoutMs = Math.max(500, Math.min(15 * 60_000, Math.floor(rawTimeout)))
+      const targetCwd = asStr(args["cwd"]).trim() || defaultWorkspaceDir
+      const res = await backend.runLocalCommand({
+        command,
+        cwd: targetCwd,
+        timeoutMs,
+        ...(asStr(args["reason"]).trim() ? { reason: asStr(args["reason"]).trim() } : {})
+      })
+      if (!res.approved) {
+        return {
+          approved: false,
+          exitCode: null,
+          timedOut: false,
+          output: "User declined RunLocalCommand request."
+        }
+      }
+      const spilled = await spillLargeLocalCommandOutput({
+        workspaceDir: defaultWorkspaceDir,
+        rawOutput: res.output
+      })
+      return {
+        approved: true,
+        exitCode: res.exitCode,
+        timedOut: res.timedOut,
+        truncated: spilled.truncated,
+        output: spilled.text,
+        ...(spilled.spilledPath ? { spilledPath: spilled.spilledPath } : {})
+      }
+    }
+    default:
+      throw new Error(`Unknown OpenAgents host control MCP tool: ${toolName}`)
+  }
+}

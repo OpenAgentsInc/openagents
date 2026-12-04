@@ -1,5 +1,11 @@
 // Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337 #14342).
-import type { DetachedAgentRunnerClient, OpenAgentsEngine } from "@openagentsinc/agent"
+import type {
+  AntigravityDelegateManager,
+  AntigravityDelegateStatus,
+  DetachedAgentRunnerClient,
+  OpenAgentsEngine,
+  SessionMcpHost
+} from "@openagentsinc/agent"
 import type {
   ErgoEndpointStatus,
   FireworksEndpointStatus,
@@ -12,6 +18,7 @@ import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
+import type { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
@@ -109,6 +116,9 @@ export interface DesktopRuntime {
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
   readonly claudeDelegate: ClaudeDelegateManager
+  readonly antigravityDelegate: AntigravityDelegateManager
+  readonly mcpStore: DesktopMcpAndReviewStore
+  readonly sessionMcpHost: SessionMcpHost
   readonly detachedRunner: DetachedAgentRunnerClient
   readonly coworkVmManager?: CoworkVmManager | undefined
   prefs: DesktopPrefs
@@ -116,6 +126,7 @@ export interface DesktopRuntime {
   subqStatus: SubqEndpointStatus
   fireworksStatus: FireworksEndpointStatus
   claudeDelegateStatus: ClaudeDelegateStatus | null
+  antigravityDelegateStatus: AntigravityDelegateStatus | null
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean

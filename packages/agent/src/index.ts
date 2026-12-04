@@ -870,3 +870,37 @@ export {
   syncExternalAgentDelegatesNamespace,
   type ExternalAgentDelegatesRegistryInput
 } from "./delegates/externalDelegatesNamespace.ts"
+export {
+  RECOMMENDED_LOCAL_MCP_CATALOG,
+  type DiffCommentRecord,
+  type DiscoveredSkillEntry,
+  type ManagedMcpOAuthMetadata,
+  type ManagedMcpServerRecord,
+  type ManagedMcpTransportKind,
+  type McpPkceStateBinding,
+  type McpRepositoryExclusion,
+  type RecommendedMcpCatalogEntry
+} from "./mcp/mcpTypes.ts"
+export {
+  discoverUnifiedWorkspaceSkills,
+  filterEffectiveMcpServersForHarness,
+  readNativeHarnessMcpNames
+} from "./mcp/harnessCollisionAndSkills.ts"
+export {
+  dispatchHostControlMcpTool,
+  HOST_CONTROL_MCP_TOOLS,
+  MAX_WAIT_FOR_SESSIONS_TIMEOUT_MS,
+  RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT,
+  spillLargeLocalCommandOutput,
+  type HostControlMcpBackend,
+  type HostControlMcpToolSpec,
+  type HostControlSessionSummary,
+  type HostControlWorkspaceSummary
+} from "./mcp/hostControlMcpTools.ts"
+export {
+  buildMcpOAuthAuthorizeUrl,
+  createMcpOAuthPkceBinding,
+  SessionMcpHost,
+  verifyMcpOAuthCallbackBinding,
+  type SessionMcpHostOptions
+} from "./mcp/sessionMcpHost.ts"

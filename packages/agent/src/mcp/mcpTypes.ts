@@ -1,0 +1,156 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 types & recommended catalog for centralized local MCP manager & diff comments #14345).
+
+export type ManagedMcpTransportKind = "stdio" | "http" | "sse"
+
+export interface RecommendedMcpCatalogEntry {
+  readonly catalogId: string
+  readonly name: string
+  readonly displayName: string
+  readonly description: string
+  readonly transport: ManagedMcpTransportKind
+  readonly command?: string | undefined
+  readonly args?: ReadonlyArray<string> | undefined
+  readonly url?: string | undefined
+  readonly supportsOAuth: boolean
+  readonly oauthScopes?: ReadonlyArray<string> | undefined
+}
+
+export const RECOMMENDED_LOCAL_MCP_CATALOG: ReadonlyArray<RecommendedMcpCatalogEntry> = [
+  {
+    catalogId: "github",
+    name: "github",
+    displayName: "GitHub",
+    description: "Pull requests, issues, code search, and repository workflows.",
+    transport: "http",
+    url: "https://api.githubcopilot.com/mcp/",
+    supportsOAuth: true,
+    oauthScopes: ["repo", "read:org"]
+  },
+  {
+    catalogId: "linear",
+    name: "linear",
+    displayName: "Linear",
+    description: "Issues, cycles, projects, and engineering triage.",
+    transport: "sse",
+    url: "https://mcp.linear.app/sse",
+    supportsOAuth: true,
+    oauthScopes: ["read", "write"]
+  },
+  {
+    catalogId: "sentry",
+    name: "sentry",
+    displayName: "Sentry",
+    description: "Production stack traces, error groups, and release health.",
+    transport: "http",
+    url: "https://mcp.sentry.dev/mcp",
+    supportsOAuth: true,
+    oauthScopes: ["org:read", "project:read", "event:read"]
+  },
+  {
+    catalogId: "notion",
+    name: "notion",
+    displayName: "Notion",
+    description: "Workspace docs, specs, and knowledge bases.",
+    transport: "http",
+    url: "https://mcp.notion.com/mcp",
+    supportsOAuth: true
+  },
+  {
+    catalogId: "figma",
+    name: "figma",
+    displayName: "Figma",
+    description: "Design inspection, layout tokens, and Code Connect mapping.",
+    transport: "http",
+    url: "https://mcp.figma.com/mcp",
+    supportsOAuth: true
+  },
+  {
+    catalogId: "context7",
+    name: "context7",
+    displayName: "Context7 Docs",
+    description: "Up-to-date library & framework reference documentation.",
+    transport: "http",
+    url: "https://mcp.context7.com/mcp",
+    supportsOAuth: false
+  },
+  {
+    catalogId: "playwright",
+    name: "playwright",
+    displayName: "Playwright",
+    description: "Headless browser automation and accessibility snapshots.",
+    transport: "stdio",
+    command: "npx",
+    args: ["-y", "@playwright/mcp@latest", "--headless"],
+    supportsOAuth: false
+  }
+]
+
+export interface ManagedMcpOAuthMetadata {
+  readonly authorizationEndpoint?: string | undefined
+  readonly tokenEndpoint?: string | undefined
+  readonly clientId?: string | undefined
+  readonly scopes?: ReadonlyArray<string> | undefined
+  readonly organizationId?: string | null | undefined
+  readonly userId?: string | null | undefined
+  readonly connectedAtMs?: number | null | undefined
+  readonly expiresAtMs?: number | null | undefined
+}
+
+export interface ManagedMcpServerRecord {
+  readonly id: string
+  readonly name: string
+  readonly displayName: string
+  readonly transport: ManagedMcpTransportKind
+  readonly command?: string | undefined
+  readonly args?: ReadonlyArray<string> | undefined
+  readonly url?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly enabled: boolean
+  readonly catalogId?: string | undefined
+  readonly oauth?: ManagedMcpOAuthMetadata | undefined
+  readonly hasAccessToken: boolean
+  readonly createdAtMs: number
+  readonly updatedAtMs: number
+}
+
+export interface McpPkceStateBinding {
+  readonly state: string
+  readonly serverId: string
+  readonly organizationId: string | null
+  readonly userId: string | null
+  readonly codeVerifier: string
+  readonly codeChallenge: string
+  readonly redirectUri: string
+  readonly createdAtMs: number
+  readonly expiresAtMs: number
+}
+
+export interface McpRepositoryExclusion {
+  readonly repoRoot: string
+  readonly serverId: string
+  readonly excludedAtMs: number
+}
+
+export interface DiffCommentRecord {
+  readonly id: string
+  readonly repoRoot: string
+  readonly workspaceId: string
+  readonly filePath: string
+  readonly line: number
+  readonly side: "LEFT" | "RIGHT"
+  readonly body: string
+  readonly author: "user" | "agent" | "github"
+  readonly authorName: string
+  readonly resolved: boolean
+  readonly prNumber?: number | null | undefined
+  readonly createdAtMs: number
+}
+
+export interface DiscoveredSkillEntry {
+  readonly name: string
+  readonly description: string
+  readonly skillPath: string
+  readonly scope: "workspace" | "global"
+  readonly sourceDir: ".agents/skills" | ".claude/skills" | ".opencode/skills"
+}

@@ -77,17 +77,30 @@ export async function replyQuestion(
   answer: Record<string, string | ReadonlyArray<string>>,
   sessionId?: string
 ): Promise<boolean> {
+  const cleanFormId = formId.trim()
+  if (!cleanFormId) return false
+  for (const adapter of ctx.externalSubagentAdapters) {
+    if (!adapter.replyQuestion) continue
+    try {
+      const handled = await adapter.replyQuestion(cleanFormId, answer, sessionId)
+      if (handled) {
+        return true
+      }
+    } catch {
+      // Continue checking other adapters / native OpenCode form bridge.
+    }
+  }
   if (!ctx.opencode) return false
   const targetSession = sessionId?.trim()
     ? Session.ID.make(sessionId.trim())
     : ctx.activeSessionId
-  if (!targetSession || !formId.trim()) return false
+  if (!targetSession) return false
   const oc = ctx.opencode
   try {
     await ctx.runPromise(
       oc.sessions.form.reply({
         sessionID: targetSession,
-        formID: Form.ID.make(formId.trim()),
+        formID: Form.ID.make(cleanFormId),
         answer: answer as Form.Answer
       })
     )

@@ -15,6 +15,7 @@ import type { DesktopMessageContext, IdeInvokeContext } from "./ipcTypes.ts"
 
 const AUTH_IDE_METHODS = new Set<DesktopAuthIdeMethod>([
   "ideReplyPermission",
+  "ideReplyQuestion",
   "ideSavedPermissions",
   "ideRemovePermission",
   "mcpPanelRegister",
@@ -38,11 +39,36 @@ export async function handleAuthIdeInvoke(
       const id = typeof params["id"] === "string" ? params["id"] : ""
       const sessionId =
         typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      const message =
+        typeof params["message"] === "string" ? params["message"] : undefined
       const decision =
         params["decision"] === "always" || params["decision"] === "reject"
           ? params["decision"]
           : "once"
-      const ok = await rt.engine.replyPermission(id, decision, sessionId)
+      const ok = await rt.engine.replyPermission(id, decision, sessionId, message)
+      if (ok) {
+        rt.pendingApprovalIds.delete(id)
+        setDesktopBadgeCount(rt.pendingApprovalIds.size)
+      }
+      return { ok }
+    }
+
+    case "ideReplyQuestion": {
+      const id = typeof params["id"] === "string" ? params["id"] : ""
+      const sessionId =
+        typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      const rawAnswer = params["answer"]
+      const answer: Record<string, string | ReadonlyArray<string>> = {}
+      if (typeof rawAnswer === "object" && rawAnswer !== null && !Array.isArray(rawAnswer)) {
+        for (const [k, v] of Object.entries(rawAnswer as Record<string, unknown>)) {
+          if (typeof v === "string") {
+            answer[k] = v
+          } else if (Array.isArray(v)) {
+            answer[k] = v.filter((x): x is string => typeof x === "string")
+          }
+        }
+      }
+      const ok = await rt.engine.replyQuestion(id, answer, sessionId)
       if (ok) {
         rt.pendingApprovalIds.delete(id)
         setDesktopBadgeCount(rt.pendingApprovalIds.size)

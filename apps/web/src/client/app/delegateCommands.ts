@@ -2,6 +2,16 @@
 import { Effect, Schema } from "effect"
 import { Command } from "effect/ui"
 import {
+  AppAntigravityAuthMode,
+  AppAntigravityEffort,
+  AppAntigravityExecutionMode,
+  AppAntigravityProfileMode,
+  AppMcpTransportKind,
+  parseAntigravityDelegatePrefs,
+  parseAntigravityDelegateStatus,
+  parseMcpStateSnapshot
+} from "./antigravityAndMcpSchemas.ts"
+import {
   ensureNativeDispatchers,
   getAppIdeBridge,
   nextAppRequestId,
@@ -202,4 +212,201 @@ export const delegateDirectClaudeCmd = Command.make(
           }
         })
     )
+)
+
+const invokeAgyAction = async (
+  method: string,
+  params?: Record<string, unknown>,
+  extra?: {
+    readonly clearApiKeyDraft?: boolean
+    readonly clearAuthCodeDraft?: boolean
+  }
+): Promise<AppMsg> => {
+  const bridge = getAppIdeBridge()
+  if (!bridge?.invokeIde) {
+    return AppMsg.AntigravityActionSettled({
+      ok: false,
+      status: null,
+      error: "Electron desktop bridge is not available."
+    })
+  }
+  try {
+    const res = await bridge.invokeIde<Record<string, unknown>>(method, params)
+    const status = parseAntigravityDelegateStatus(res?.["antigravityDelegateStatus"])
+    const prefs = parseAntigravityDelegatePrefs(res?.["prefs"])
+    const authorizeUrl =
+      typeof res?.["authorizeUrl"] === "string" ? res["authorizeUrl"] : undefined
+    const explicitErr =
+      typeof res?.["error"] === "string" && res["error"].trim() ? res["error"] : null
+    return AppMsg.AntigravityActionSettled({
+      ok: res?.["ok"] !== false,
+      status,
+      prefs,
+      ...(authorizeUrl !== undefined ? { authorizeUrl } : {}),
+      ...(extra?.clearApiKeyDraft ? { clearApiKeyDraft: true } : {}),
+      ...(extra?.clearAuthCodeDraft ? { clearAuthCodeDraft: true } : {}),
+      error: explicitErr ?? status?.error ?? null
+    })
+  } catch (err) {
+    return AppMsg.AntigravityActionSettled({
+      ok: false,
+      status: null,
+      error: err instanceof Error ? err.message : String(err)
+    })
+  }
+}
+
+export const saveAntigravityDelegateConfigCmd = Command.make(
+  "openagents/SaveAntigravityDelegateConfig",
+  {
+    args: {
+      enabled: Schema.optional(Schema.Boolean),
+      binaryPath: Schema.optional(Schema.String),
+      authMode: Schema.optional(AppAntigravityAuthMode),
+      profileMode: Schema.optional(AppAntigravityProfileMode),
+      model: Schema.optional(Schema.String),
+      effort: Schema.optional(AppAntigravityEffort),
+      executionMode: Schema.optional(AppAntigravityExecutionMode),
+      enableSandbox: Schema.optional(Schema.Boolean),
+      gcpProject: Schema.optional(Schema.String),
+      gcpLocation: Schema.optional(Schema.String),
+      shareMcpServers: Schema.optional(Schema.Boolean),
+      worktreeByDefault: Schema.optional(Schema.Boolean),
+      autoResumeAfterUsageLimit: Schema.optional(Schema.Boolean),
+      disableTelemetry: Schema.optional(Schema.Boolean)
+    }
+  },
+  (params) => Effect.promise(() => invokeAgyAction("delegateAntigravitySetConfig", params))
+)
+
+export const installAntigravityCliCmd = Command.make(
+  "openagents/InstallAntigravityCli",
+  {},
+  () => Effect.promise(() => invokeAgyAction("delegateAntigravityInstallCli"))
+)
+
+export const startAntigravityLoginCmd = Command.make(
+  "openagents/StartAntigravityLogin",
+  {},
+  () => Effect.promise(() => invokeAgyAction("delegateAntigravityStartLogin"))
+)
+
+export const submitAntigravityLoginCodeCmd = Command.make(
+  "openagents/SubmitAntigravityLoginCode",
+  { args: { code: Schema.String } },
+  ({ code }) =>
+    Effect.promise(() =>
+      invokeAgyAction("delegateAntigravitySubmitLoginCode", { code }, { clearAuthCodeDraft: true })
+    )
+)
+
+export const cancelAntigravityLoginCmd = Command.make(
+  "openagents/CancelAntigravityLogin",
+  {},
+  () => Effect.promise(() => invokeAgyAction("delegateAntigravityCancelLogin"))
+)
+
+export const saveAntigravityApiKeyCmd = Command.make(
+  "openagents/SaveAntigravityApiKey",
+  { args: { apiKey: Schema.String } },
+  ({ apiKey }) =>
+    Effect.promise(() =>
+      invokeAgyAction("delegateAntigravitySetApiKey", { apiKey }, { clearApiKeyDraft: true })
+    )
+)
+
+export const clearAntigravityApiKeyCmd = Command.make(
+  "openagents/ClearAntigravityApiKey",
+  {},
+  () =>
+    Effect.promise(() =>
+      invokeAgyAction("delegateAntigravityClearApiKey", undefined, { clearApiKeyDraft: true })
+    )
+)
+
+export const testAntigravityDelegateCmd = Command.make(
+  "openagents/TestAntigravityDelegate",
+  {},
+  () => Effect.promise(() => invokeAgyAction("delegateAntigravityTest"))
+)
+
+const invokeMcpAction = async (
+  method: string,
+  params?: Record<string, unknown>,
+  clearCustomForm?: boolean
+): Promise<AppMsg> => {
+  const bridge = getAppIdeBridge()
+  if (!bridge?.invokeIde) {
+    return AppMsg.McpActionSettled({
+      ok: false,
+      snapshot: null,
+      error: "Electron desktop bridge is not available."
+    })
+  }
+  try {
+    const res = await bridge.invokeIde<Record<string, unknown>>(method, params)
+    const snapshot = parseMcpStateSnapshot(res?.["mcpState"])
+    const err = typeof res?.["error"] === "string" && res["error"].trim() ? res["error"] : null
+    return AppMsg.McpActionSettled({
+      ok: res?.["ok"] !== false,
+      snapshot,
+      ...(clearCustomForm ? { clearCustomForm: true } : {}),
+      error: err
+    })
+  } catch (err) {
+    return AppMsg.McpActionSettled({
+      ok: false,
+      snapshot: null,
+      error: err instanceof Error ? err.message : String(err)
+    })
+  }
+}
+
+export const mcpAddCatalogServerCmd = Command.make(
+  "openagents/McpAddCatalogServer",
+  { args: { catalogId: Schema.String } },
+  ({ catalogId }) => Effect.promise(() => invokeMcpAction("mcpAddFromCatalog", { catalogId }))
+)
+
+export const mcpUpsertCustomServerCmd = Command.make(
+  "openagents/McpUpsertCustomServer",
+  {
+    args: {
+      name: Schema.String,
+      transport: AppMcpTransportKind,
+      target: Schema.String,
+      accessToken: Schema.optional(Schema.String)
+    }
+  },
+  ({ name, transport, target, accessToken }) =>
+    Effect.promise(() =>
+      invokeMcpAction(
+        "mcpUpsertServer",
+        {
+          name,
+          transport,
+          ...(transport === "stdio" ? { command: target } : { url: target }),
+          ...(accessToken ? { accessToken } : {})
+        },
+        true
+      )
+    )
+)
+
+export const mcpRemoveServerCmd = Command.make(
+  "openagents/McpRemoveServer",
+  { args: { serverId: Schema.String } },
+  ({ serverId }) => Effect.promise(() => invokeMcpAction("mcpRemoveServer", { serverId }))
+)
+
+export const mcpSetRepoEnabledCmd = Command.make(
+  "openagents/McpSetRepoEnabled",
+  { args: { serverId: Schema.String, enabled: Schema.Boolean, repoRoot: Schema.String } },
+  (params) => Effect.promise(() => invokeMcpAction("mcpSetRepoEnabled", params))
+)
+
+export const mcpStartOAuthCmd = Command.make(
+  "openagents/McpStartOAuth",
+  { args: { serverId: Schema.String } },
+  ({ serverId }) => Effect.promise(() => invokeMcpAction("mcpStartOAuth", { serverId }))
 )

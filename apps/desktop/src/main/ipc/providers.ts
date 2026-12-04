@@ -1,8 +1,12 @@
 // Firm reason: 6 (Electron main BYOK, Ergo, Fireworks, SubQ, Claude delegate, and Voice IPC domain handlers #14325).
 import { safeStorage } from "electron"
+import { syncExternalAgentDelegatesNamespace } from "@openagentsinc/agent"
 import type { DesktopProviderIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
-import { syncClaudeDelegateDynamicNamespace } from "../delegates/claudeDelegatePlugin.ts"
 import { CLAUDE_DELEGATE_API_KEY_SECRET_NAME } from "../delegates/claudeDelegateTypes.ts"
+import {
+  handleAntigravityProviderInvoke,
+  isAntigravityProviderMethod
+} from "./antigravityAndMcpIpc.ts"
 import {
   ERGO_API_KEY_SECRET_NAME,
   FIREWORKS_API_KEY_SECRET_NAME,
@@ -35,6 +39,15 @@ const PROVIDER_METHODS = new Set<DesktopProviderIdeMethod>([
   "delegateClaudeSetApiKey",
   "delegateClaudeClearApiKey",
   "delegateClaudeTest",
+  "delegateAntigravityGetStatus",
+  "delegateAntigravitySetConfig",
+  "delegateAntigravityInstallCli",
+  "delegateAntigravityStartLogin",
+  "delegateAntigravitySubmitLoginCode",
+  "delegateAntigravityCancelLogin",
+  "delegateAntigravitySetApiKey",
+  "delegateAntigravityClearApiKey",
+  "delegateAntigravityTest",
   "voiceGetConfig",
   "voiceMintSessionToken",
   "voiceSetApiKey",
@@ -51,6 +64,9 @@ export async function handleProviderIdeInvoke(
   params: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   const rt = ctx.ensureRuntime()
+  if (isAntigravityProviderMethod(method)) {
+    return await handleAntigravityProviderInvoke(ctx, method, params)
+  }
 
   const refreshFireworksStatus = async () => {
     const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
@@ -194,7 +210,10 @@ export async function handleProviderIdeInvoke(
           params["worktreeByDefault"]
       }
       rt.prefs = rt.store.savePrefs(patch)
-      await syncClaudeDelegateDynamicNamespace(rt.engine, rt.claudeDelegate).catch(() => undefined)
+      await syncExternalAgentDelegatesNamespace(rt.engine, {
+        claude: rt.claudeDelegate,
+        antigravity: rt.antigravityDelegate
+      }).catch(() => undefined)
       const status = await rt.claudeDelegate.probeStatus()
       rt.claudeDelegateStatus = status
       ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -322,5 +341,8 @@ export async function handleProviderIdeInvoke(
         models
       }
     }
+
+    default:
+      return { ok: false, error: `Unknown provider IDE method: ${String(method)}` }
   }
 }

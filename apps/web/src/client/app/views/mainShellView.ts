@@ -1150,18 +1150,32 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         title: c.title || "Untitled conversation",
                         kind: "thread" as const
                       }))
-                      const externalDelegates =
-                        isElectronLocalModelHost() && model.claudeDelegateStatus?.enabled === true
-                          ? [
-                              {
-                                id: "claude",
-                                label: "@claude",
-                                mention: "@claude",
-                                slashCommand: "claude" as const,
-                                detail: "Delegate task to local Claude Code (Agent SDK)"
-                              }
-                            ]
-                          : []
+                      const externalDelegates = isElectronLocalModelHost()
+                        ? [
+                            ...(model.claudeDelegateStatus?.enabled === true
+                              ? [
+                                  {
+                                    id: "claude",
+                                    label: "@claude",
+                                    mention: "@claude",
+                                    slashCommand: "claude" as const,
+                                    detail: "Delegate task to local Claude Code (Agent SDK)"
+                                  }
+                                ]
+                              : []),
+                            ...(model.antigravity.status?.enabled === true
+                              ? [
+                                  {
+                                    id: "antigravity",
+                                    label: "@agy",
+                                    mention: "@agy",
+                                    slashCommand: "agy" as const,
+                                    detail: "Delegate task to local Google Antigravity (ACP)"
+                                  }
+                                ]
+                              : [])
+                          ]
+                        : []
                       const oaVoiceState =
                         model.voice.status === "error"
                           ? ("error" as const)
@@ -1184,13 +1198,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               })
                               .children(
                                 h.span(model.attachmentError),
-                                model.attachmentError.includes("External Delegates")
+                                model.attachmentError.includes("External Delegates") ||
+                                model.attachmentError.includes("Antigravity")
                                   ? Button(h, {
                                       color: "primary",
                                       variant: "ghost",
                                       size: "2xs",
                                       attrs: { "data-testid": "app-open-delegate-settings-btn" },
-                                      onClick: AppMsg.RequestedOpenClaudeDelegateSettings(),
+                                      onClick: model.attachmentError.includes("Antigravity")
+                                        ? AppMsg.RequestedOpenAntigravitySettings()
+                                        : AppMsg.RequestedOpenClaudeDelegateSettings(),
                                       children: "Open Settings"
                                     })
                                   : null,

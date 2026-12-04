@@ -360,6 +360,57 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             if let gated = msg["gated"] as? Bool {
                 sessionBridge.setInteractiveApprovals(gated)
             }
+        case "setPermissionMode":
+            if let mode = msg["permissionMode"] as? String {
+                sessionBridge.setPermissionMode(mode)
+            }
+            if let id = msg["id"] as? String, !id.isEmpty {
+                sendAppRpcReply(id: id, payload: ["ok": true, "permissionMode": sessionBridge.permissionMode])
+            }
+        case "togglePlanMode":
+            let nextMode = sessionBridge.togglePlanMode()
+            selectionHaptic.selectionChanged()
+            if let id = msg["id"] as? String, !id.isEmpty {
+                sendAppRpcReply(id: id, payload: ["ok": true, "permissionMode": nextMode])
+            }
+        case "replyPermit":
+            let id = (msg["id"] as? String) ?? ""
+            let ticket = (msg["ticket"] as? NSNumber)?.intValue ?? 0
+            let approved = (msg["approved"] as? Bool) ?? true
+            let option = msg["option"] as? String
+            let why = msg["why"] as? String
+            let convId = msg["conversationId"] as? String
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ok = await self.sessionBridge.replyPermit(
+                    conversationId: convId,
+                    ticket: ticket,
+                    approved: approved,
+                    option: option,
+                    why: why
+                )
+                if !id.isEmpty {
+                    self.sendAppRpcReply(id: id, payload: ["ok": ok])
+                }
+            }
+        case "replyQuestion":
+            let id = (msg["id"] as? String) ?? ""
+            let ticket = (msg["ticket"] as? NSNumber)?.intValue ?? 0
+            let selectedOption = msg["selectedOption"] as? String
+            let freeText = msg["freeText"] as? String
+            let convId = msg["conversationId"] as? String
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ok = await self.sessionBridge.replyQuestion(
+                    conversationId: convId,
+                    ticket: ticket,
+                    selectedOption: selectedOption,
+                    freeText: freeText
+                )
+                if !id.isEmpty {
+                    self.sendAppRpcReply(id: id, payload: ["ok": ok])
+                }
+            }
         case "setColorTheme":
             if let themeId = msg["colorTheme"] as? String {
                 shell.setColorTheme(themeId)
@@ -594,6 +645,41 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 voice.vadSilenceCommitMs = Int64(max(400, min(3500, vadMs)))
             }
             return buildVoiceStatePayload()
+        case "session.setPermissionMode":
+            if let mode = params["permissionMode"] as? String {
+                sessionBridge.setPermissionMode(mode)
+            }
+            return ["ok": true, "permissionMode": sessionBridge.permissionMode]
+        case "session.togglePlanMode":
+            let nextMode = sessionBridge.togglePlanMode()
+            selectionHaptic.selectionChanged()
+            return ["ok": true, "permissionMode": nextMode]
+        case "session.replyPermit":
+            let ticket = (params["ticket"] as? NSNumber)?.intValue ?? 0
+            let approved = (params["approved"] as? Bool) ?? true
+            let option = params["option"] as? String
+            let why = params["why"] as? String
+            let convId = params["conversationId"] as? String
+            let ok = await sessionBridge.replyPermit(
+                conversationId: convId,
+                ticket: ticket,
+                approved: approved,
+                option: option,
+                why: why
+            )
+            return ["ok": ok]
+        case "session.replyQuestion":
+            let ticket = (params["ticket"] as? NSNumber)?.intValue ?? 0
+            let selectedOption = params["selectedOption"] as? String
+            let freeText = params["freeText"] as? String
+            let convId = params["conversationId"] as? String
+            let ok = await sessionBridge.replyQuestion(
+                conversationId: convId,
+                ticket: ticket,
+                selectedOption: selectedOption,
+                freeText: freeText
+            )
+            return ["ok": ok]
         default:
             throw NSError(
                 domain: "OpenAgentsMobileBridge",

@@ -44,6 +44,11 @@ import {
   parseLocalModelSnapshot
 } from "./helpers.ts"
 import { getDesktopComposer } from "./composerHost.ts"
+import {
+  parseAntigravityDelegatePrefs,
+  parseAntigravityDelegateStatus,
+  parseMcpStateSnapshot
+} from "./antigravityAndMcpSchemas.ts"
 import { AppMsg } from "./msg.ts"
 import {
   clampRightPaneWidthPx,
@@ -1182,6 +1187,25 @@ export const bareLocalModelSubscription = Subscription.make(
                 )
               }
             }
+            if (ev["kind"] === "antigravity_delegate_status") {
+              const parsedAgy = parseAntigravityDelegateStatus(ev["antigravityDelegateStatus"])
+              const parsedAgyPrefs = parseAntigravityDelegatePrefs(ev["prefs"])
+              if (parsedAgy) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.AntigravityStatusReceived({
+                    status: parsedAgy,
+                    prefs: parsedAgyPrefs
+                  })
+                )
+              }
+            }
+            if (ev["kind"] === "mcp_state") {
+              const parsedMcp = parseMcpStateSnapshot(ev["mcpState"])
+              if (parsedMcp) {
+                Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
+              }
+            }
           })
           return () => {
             disposed = true
@@ -1228,6 +1252,23 @@ export const bareLocalModelSubscription = Subscription.make(
                     prefs: parsedDelegatePrefs
                   })
                 )
+              }
+              const parsedAgy = parseAntigravityDelegateStatus(
+                ideRes?.["antigravityDelegateStatus"]
+              )
+              const parsedAgyPrefs = parseAntigravityDelegatePrefs(ideRes?.["prefs"])
+              if (parsedAgy) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.AntigravityStatusReceived({
+                    status: parsedAgy,
+                    prefs: parsedAgyPrefs
+                  })
+                )
+              }
+              const parsedMcp = parseMcpStateSnapshot(ideRes?.["mcpState"])
+              if (parsedMcp) {
+                Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.

@@ -42,6 +42,10 @@ import {
   readBakedBuildVersionLabel,
   readNativeInitVersionLabel
 } from "../bridge.ts"
+import {
+  renderAntigravitySettingsCard,
+  renderCentralizedMcpSettingsCard
+} from "./antigravityAndMcpSettingsView.ts"
 import { renderLocalModelsSettingsCard } from "./localModelsView.ts"
 
 export const renderAppSettingsPane = (
@@ -720,6 +724,10 @@ export const renderAppSettingsPane = (
                   )
               })()
             : null,
+
+          // 3d. Google Antigravity (`agy` ACP) & Centralized MCP Manager — Electron-only
+          showExternalDelegatesCard ? renderAntigravitySettingsCard(h, model) : null,
+          showExternalDelegatesCard ? renderCentralizedMcpSettingsCard(h, model) : null,
 
           // 4. Tool Approvals
           Item(h, { variant: "outline" }).children(

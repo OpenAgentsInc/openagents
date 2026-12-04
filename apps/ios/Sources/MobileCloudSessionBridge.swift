@@ -613,6 +613,7 @@ final class MobileCloudSessionBridge {
     private(set) var activeConversationID: String?
     private(set) var selectedModel: String
     private(set) var interactiveApprovals: Bool
+    private(set) var permissionMode: String
     private(set) var activeEnvironmentId: String
     private(set) var activeExecutionTarget: String
     private(set) var activeDesktopHostId: String?
@@ -638,9 +639,11 @@ final class MobileCloudSessionBridge {
     private static let defaultModelId = "google/gemini-4-neon"
     private static let selectedModelDefaultsKey = "OAMobileSelectedModel"
     private static let interactiveApprovalsDefaultsKey = "OAMobileInteractiveApprovals"
+    private static let permissionModeDefaultsKey = "OAMobilePermissionMode"
     private static let activeEnvironmentDefaultsKey = "OAMobileActiveEnvironmentId"
     private static let activeExecutionTargetDefaultsKey = "OAMobileActiveExecutionTarget"
     private static let activeDesktopHostDefaultsKey = "OAMobileActiveDesktopHostId"
+    static let allowedPermissionModes: Set<String> = ["default", "accept-edits", "auto", "plan"]
     static let allowedNeonModels: Set<String> = [
         "google/gemini-4-neon",
         "google/gemini-4-carbon",
@@ -661,13 +664,17 @@ final class MobileCloudSessionBridge {
         self.selectedModel = Self.allowedNeonModels.contains(storedModel) ? storedModel : Self.defaultModelId
         self.interactiveApprovals = UserDefaults.standard.bool(forKey: Self.interactiveApprovalsDefaultsKey)
         if ProcessInfo.processInfo.arguments.contains("-OAResetStateForTests") {
+            UserDefaults.standard.removeObject(forKey: Self.permissionModeDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeEnvironmentDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeExecutionTargetDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeDesktopHostDefaultsKey)
+            self.permissionMode = "default"
             self.activeEnvironmentId = "env_empty"
             self.activeExecutionTarget = "cloud"
             self.activeDesktopHostId = nil
         } else {
+            let storedPermMode = (UserDefaults.standard.string(forKey: Self.permissionModeDefaultsKey) ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
+            self.permissionMode = Self.allowedPermissionModes.contains(storedPermMode) ? storedPermMode : "default"
             let storedEnv = (UserDefaults.standard.string(forKey: Self.activeEnvironmentDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             self.activeEnvironmentId = storedEnv.isEmpty ? "env_empty" : storedEnv
             let storedTarget = (UserDefaults.standard.string(forKey: Self.activeExecutionTargetDefaultsKey) ?? "cloud").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -692,6 +699,95 @@ final class MobileCloudSessionBridge {
     func setInteractiveApprovals(_ enabled: Bool) {
         interactiveApprovals = enabled
         UserDefaults.standard.set(enabled, forKey: Self.interactiveApprovalsDefaultsKey)
+    }
+
+    func setPermissionMode(_ rawMode: String) {
+        let trimmed = rawMode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.allowedPermissionModes.contains(trimmed) else { return }
+        permissionMode = trimmed
+        UserDefaults.standard.set(trimmed, forKey: Self.permissionModeDefaultsKey)
+        onIdeEvent?(["kind": "permission_mode", "permissionMode": trimmed])
+        if let convId = activeTurnServerConversationID ?? activeConversationID, !convId.isEmpty, authVerified, account.auth.loggedIn {
+            Task { [weak self] in
+                await self?.sendRemoteModeUpdate(conversationId: convId, mode: trimmed)
+            }
+        }
+    }
+
+    @discardableResult
+    func togglePlanMode() -> String {
+        let next = permissionMode == "plan" ? "auto" : "plan"
+        setPermissionMode(next)
+        return next
+    }
+
+    static func buildPermitReplyPayload(
+        ticket: Int,
+        approved: Bool,
+        option: String? = nil,
+        why: String? = nil
+    ) -> [String: Any] {
+        var body: [String: Any] = [
+            "answer": approved,
+            "ticket": ticket,
+        ]
+        if let opt = option?.trimmingCharacters(in: .whitespacesAndNewlines), !opt.isEmpty {
+            body["option"] = opt
+        } else if approved {
+            body["option"] = "allow_once"
+        }
+        if let reason = why?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            body["why"] = reason
+        }
+        return body
+    }
+
+    func replyPermit(
+        conversationId rawConvId: String? = nil,
+        ticket: Int,
+        approved: Bool,
+        option: String? = nil,
+        why: String? = nil
+    ) async -> Bool {
+        let resolvedConv = (rawConvId ?? activeTurnServerConversationID ?? activeConversationID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !resolvedConv.isEmpty, Self.isSafeSessionId(resolvedConv),
+              let url = URL(string: apiOrigin + "/api/sessions/\(resolvedConv)/approve") else {
+            return false
+        }
+        approvedTickets.insert(ticket)
+        let body = Self.buildPermitReplyPayload(ticket: ticket, approved: approved, option: option, why: why)
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return false }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = bodyData
+        guard let authed = try? await account.auth.authorize(req),
+              let (_, resp) = try? await urlSession.data(for: authed),
+              let status = (resp as? HTTPURLResponse)?.statusCode,
+              (200..<300).contains(status) else {
+            return false
+        }
+        onIdeEvent?([
+            "kind": "permission_replied",
+            "id": "ticket-\(ticket)",
+            "reply": approved ? (option == "allow_always" ? "always" : "once") : "reject",
+        ])
+        return true
+    }
+
+    func replyQuestion(
+        conversationId rawConvId: String? = nil,
+        ticket: Int,
+        selectedOption: String?,
+        freeText: String? = nil
+    ) async -> Bool {
+        return await replyPermit(
+            conversationId: rawConvId,
+            ticket: ticket,
+            approved: true,
+            option: selectedOption,
+            why: freeText
+        )
     }
 
     func setEnvironment(environmentId rawEnvId: String, executionTarget rawTarget: String, desktopHostId rawHostId: String) {
@@ -1377,7 +1473,9 @@ final class MobileCloudSessionBridge {
             }
 
             if attempt + 1 < maxAttempts {
-                let backoffNs = UInt64(min(2_500_000_000, 500_000_000 * (attempt + 1)))
+                let backoffNs: UInt64 = attempt == 0
+                    ? 50_000_000
+                    : UInt64(min(2_000_000_000, 350_000_000 * attempt))
                 try? await Task.sleep(nanoseconds: backoffNs)
             }
         }
@@ -1471,6 +1569,7 @@ final class MobileCloudSessionBridge {
             "executionTarget": activeExecutionTarget,
             "model": selectedModel,
             "gated": interactiveApprovals,
+            "permissionMode": permissionMode,
         ]
         if activeExecutionTarget == "desktop", let hostId = activeDesktopHostId, !hostId.isEmpty {
             payload["desktopHostId"] = hostId
@@ -1564,7 +1663,7 @@ final class MobileCloudSessionBridge {
                         return .finished
                     }
                     if let frame = parser.append(byte: byte) {
-                        handleSSEFrame(
+                        await handleSSEFrameAsync(
                             frame,
                             conversationId: conversationId,
                             clientConversationId: clientConversationId,
@@ -1576,7 +1675,7 @@ final class MobileCloudSessionBridge {
                     }
                 }
                 if !Task.isCancelled, turnGeneration == generation, let trailing = parser.finish() {
-                    handleSSEFrame(
+                    await handleSSEFrameAsync(
                         trailing,
                         conversationId: conversationId,
                         clientConversationId: clientConversationId,
@@ -1604,17 +1703,41 @@ final class MobileCloudSessionBridge {
         return .unauthorized
     }
 
-    private func handleSSEFrame(
+    private func handleSSEFrameAsync(
         _ frame: AppSSEFrame,
         conversationId: String,
         clientConversationId: String,
         differ: inout AppSessionSnapshotDiffer
-    ) {
+    ) async {
         guard frame.event.isEmpty || frame.event == "snapshot" else { return }
-        guard !frame.data.isEmpty,
-              let snap = AppSessionSnapshot.parse(data: Data(frame.data.utf8)) else {
-            return
+        guard !frame.data.isEmpty else { return }
+        let rawUtf8 = Data(frame.data.utf8)
+        let snap: AppSessionSnapshot?
+        if rawUtf8.count > 65_536 {
+            snap = await Task.detached(priority: .userInitiated) {
+                AppSessionSnapshot.parse(data: rawUtf8)
+            }.value
+        } else {
+            snap = AppSessionSnapshot.parse(data: rawUtf8)
         }
+        guard let snap else { return }
+        applySnapshotAndEmit(
+            snap,
+            conversationId: conversationId,
+            clientConversationId: clientConversationId,
+            differ: &differ
+        )
+    }
+
+    func applySnapshotForTesting(
+        _ snap: AppSessionSnapshot,
+        conversationId: String,
+        clientConversationId: String
+    ) {
+        var differ = AppSessionSnapshotDiffer(
+            targetTurn: max(1, snap.activeTurn),
+            baselineAssistantCount: 0
+        )
         applySnapshotAndEmit(
             snap,
             conversationId: conversationId,
@@ -1657,16 +1780,31 @@ final class MobileCloudSessionBridge {
                 }
             } else if !emittedPermitTickets.contains(permit.ticket) {
                 emittedPermitTickets.insert(permit.ticket)
-                onIdeEvent?([
-                    "kind": "permission_asked",
-                    "request": [
-                        "id": "ticket-\(permit.ticket)",
-                        "sessionId": conversationId,
-                        "action": permit.kind,
-                        "resources": permit.command.isEmpty ? [] : [permit.command],
-                        "message": permit.title.isEmpty ? permit.command : permit.title,
-                    ],
-                ])
+                if permit.question {
+                    onIdeEvent?([
+                        "kind": "question_asked",
+                        "request": [
+                            "id": "ticket-\(permit.ticket)",
+                            "ticket": permit.ticket,
+                            "sessionId": conversationId,
+                            "title": permit.title.isEmpty ? permit.command : permit.title,
+                            "options": permit.options,
+                        ],
+                    ])
+                } else {
+                    onIdeEvent?([
+                        "kind": "permission_asked",
+                        "request": [
+                            "id": "ticket-\(permit.ticket)",
+                            "ticket": permit.ticket,
+                            "sessionId": conversationId,
+                            "action": permit.kind,
+                            "resources": permit.command.isEmpty ? [] : [permit.command],
+                            "message": permit.title.isEmpty ? permit.command : permit.title,
+                            "options": permit.options,
+                        ],
+                    ])
+                }
             }
         }
         let events = differ.apply(snap)
@@ -1714,6 +1852,21 @@ final class MobileCloudSessionBridge {
         ]
         guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = bodyData
+        guard let authed = try? await account.auth.authorize(req) else { return }
+        _ = try? await urlSession.data(for: authed)
+    }
+
+    private func sendRemoteModeUpdate(conversationId: String, mode: String) async {
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/steer") else { return }
+        let body: [String: Any] = [
+            "permissionMode": mode,
+            "modeUpdateOnly": true,
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = bodyData

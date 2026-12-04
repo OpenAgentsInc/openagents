@@ -29,14 +29,8 @@ import {
   writeLocalMinimapEnabled
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { ApplyThemeCommand, resolveTheme } from "@openagentsinc/ui/tokens"
-import type {
-  KeybindingOverrideEntry,
-  MruThreadSwitcherItem
-} from "@openagentsinc/ui/workbench"
-import {
-  CreateConversationCommand,
-  FocusComposerCommand
-} from "../commands/SessionCommands.ts"
+import type { KeybindingOverrideEntry, MruThreadSwitcherItem } from "@openagentsinc/ui/workbench"
+import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
 import { PickLocalFolderCommand } from "../queries/DesktopQueries.ts"
 import { PlatformCapabilities } from "../services/PlatformCapabilities.ts"

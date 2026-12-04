@@ -146,33 +146,58 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const delegateParsed =
     stagedAttachments.length === 0 ? parseComposerDelegateCommand(trimmed) : null
   if (delegateParsed?.kind === "direct" || delegateParsed?.kind === "direct_missing_task") {
+    const isAgy = delegateParsed.delegateId === "antigravity"
     if (!isElectronLocalModelHost()) {
       return $.evolve({
-        attachmentError: "Claude Code direct delegation is only available in OpenAgents Desktop."
+        attachmentError: isAgy
+          ? "Google Antigravity direct local delegation is only available in OpenAgents Desktop."
+          : "Claude Code direct delegation is only available in OpenAgents Desktop."
       })
     }
-    if ($.model.claudeDelegateStatus?.enabled !== true) {
-      return $.evolve({
-        attachmentError:
-          "Claude Code delegate is disabled. Enable it in Settings → External Delegates."
-      })
-    }
-    if ($.model.claudeDelegateStatus?.ready !== true) {
-      return $.evolve({
-        attachmentError:
-          $.model.claudeDelegateStatus?.error ||
-          "Claude Code delegate needs setup in Settings → External Delegates."
-      })
-    }
-    if (delegateParsed.kind === "direct_missing_task") {
-      return $.evolve({
-        attachmentError: "Usage: /claude [--worktree] [--model <id>] [--plan] <task>"
-      })
+    if (isAgy) {
+      if ($.model.antigravity.status?.enabled !== true) {
+        return $.evolve({
+          attachmentError:
+            "Google Antigravity delegate is disabled. Enable it in Settings → Google Antigravity."
+        })
+      }
+      if ($.model.antigravity.status?.ready !== true) {
+        return $.evolve({
+          attachmentError:
+            $.model.antigravity.status?.error ||
+            "Google Antigravity needs setup in Settings → Google Antigravity."
+        })
+      }
+      if (delegateParsed.kind === "direct_missing_task") {
+        return $.evolve({
+          attachmentError:
+            "Usage: /agy [--worktree] [--model <id>] [--effort <level>] [--plan|--auto] <task>"
+        })
+      }
+    } else {
+      if ($.model.claudeDelegateStatus?.enabled !== true) {
+        return $.evolve({
+          attachmentError:
+            "Claude Code delegate is disabled. Enable it in Settings → External Delegates."
+        })
+      }
+      if ($.model.claudeDelegateStatus?.ready !== true) {
+        return $.evolve({
+          attachmentError:
+            $.model.claudeDelegateStatus?.error ||
+            "Claude Code delegate needs setup in Settings → External Delegates."
+        })
+      }
+      if (delegateParsed.kind === "direct_missing_task") {
+        return $.evolve({
+          attachmentError: "Usage: /claude [--worktree] [--model <id>] [--plan] <task>"
+        })
+      }
     }
   }
 
   // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
-  // Direct local `/claude` delegation bypasses OpenAgents cloud auth cleanly.
+  // Direct local `/claude` and `/agy` delegation bypasses OpenAgents cloud auth cleanly.
   if (
     delegateParsed?.kind !== "direct" &&
     $.model.authState === "local_only" &&
@@ -183,10 +208,12 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =
-    delegateParsed?.kind === "inline_mention" &&
-    isElectronLocalModelHost() &&
-    $.model.claudeDelegateStatus?.enabled === true
-      ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using external_agents.delegate_claude (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+    delegateParsed?.kind === "inline_mention" && isElectronLocalModelHost()
+      ? delegateParsed.delegateId === "antigravity" && $.model.antigravity.status?.enabled === true
+        ? `<delegation_hint>The user mentioned @agy in this prompt. Delegate the @agy-scoped portion using external_agents.delegate_antigravity (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+        : delegateParsed.delegateId === "claude" && $.model.claudeDelegateStatus?.enabled === true
+          ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using external_agents.delegate_claude (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+          : baseWorkerPrompt
       : baseWorkerPrompt
   const titleSource =
     trimmed.length > 0

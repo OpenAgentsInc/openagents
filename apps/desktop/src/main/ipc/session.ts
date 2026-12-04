@@ -38,6 +38,11 @@ import {
   isValidDesktopColorTheme
 } from "../windows/defaults.ts"
 import { createAppBrowserWindow } from "../windows/early.ts"
+import {
+  buildMcpStateSnapshot,
+  handleMcpOrReviewSessionInvoke,
+  isMcpOrReviewSessionMethod
+} from "./antigravityAndMcpIpc.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
 const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
@@ -47,6 +52,16 @@ const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
   "ideSetPreferences",
   "ideMcpStatus",
   "ideMcpToggle",
+  "mcpListState",
+  "mcpAddFromCatalog",
+  "mcpUpsertServer",
+  "mcpRemoveServer",
+  "mcpSetRepoEnabled",
+  "mcpStartOAuth",
+  "mcpCompleteOAuth",
+  "diffCommentsList",
+  "diffCommentsAdd",
+  "diffCommentsResolve",
   "ideOpenConfig",
   "ideCompactSession",
   "ideForkSession",
@@ -58,7 +73,8 @@ const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
   "ideExportDiagnostics",
   "ideLogs",
   "artifactCreateOrUpdate",
-  "artifactGet"
+  "artifactGet",
+  "artifactVerifyFrameIsolation"
 ])
 
 export function isSessionIdeMethod(method: string): method is DesktopSessionIdeMethod {
@@ -71,6 +87,9 @@ export async function handleSessionIdeInvoke(
   params: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   const rt = ctx.ensureRuntime()
+  if (isMcpOrReviewSessionMethod(method)) {
+    return await handleMcpOrReviewSessionInvoke(ctx, method, params)
+  }
 
   switch (method) {
     case "ideGetState": {
@@ -91,7 +110,8 @@ export async function handleSessionIdeInvoke(
         ergoStatus,
         subqStatus,
         fireworksStatus,
-        claudeDelegateStatus
+        claudeDelegateStatus,
+        antigravityDelegateStatus
       ] = await Promise.all([
         ctx.refreshGitStatusAndPush(),
         listGitWorktreesAndBranches(rt.activeCwd),
@@ -113,12 +133,14 @@ export async function handleSessionIdeInvoke(
               keySource: fwKey.source
             })
           : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none")),
-        rt.claudeDelegate.probeStatus().catch(() => null)
+        rt.claudeDelegate.probeStatus().catch(() => null),
+        rt.antigravityDelegate.probe().catch(() => null)
       ])
       rt.ergoStatus = ergoStatus
       rt.subqStatus = subqStatus
       rt.fireworksStatus = fireworksStatus
       rt.claudeDelegateStatus = claudeDelegateStatus
+      rt.antigravityDelegateStatus = antigravityDelegateStatus
       return {
         platform: "electron",
         cwd: rt.activeCwd,
@@ -128,6 +150,9 @@ export async function handleSessionIdeInvoke(
         subqStatus,
         fireworksStatus,
         claudeDelegateStatus,
+        antigravityDelegateStatus,
+        mcpState: buildMcpStateSnapshot(ctx, rt.activeCwd),
+        diffComments: rt.mcpStore.listDiffComments({ repoRoot: rt.activeCwd }),
         models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
         localModel,
         git,
@@ -361,5 +386,8 @@ export async function handleSessionIdeInvoke(
         previewUrl: formatArtifactPreviewUrl(rec.id, hit.version)
       }
     }
+
+    default:
+      return { ok: false, error: `Unknown session IDE method: ${String(method)}` }
   }
 }

@@ -27,6 +27,16 @@ import {
   VoiceTranscriptEntry
 } from "@openagentsinc/voice"
 import {
+  AppAntigravityAuthMode,
+  AppAntigravityDelegateStatus,
+  AppAntigravityEffort,
+  AppAntigravityExecutionMode,
+  AppAntigravityPrefsSnapshot,
+  AppAntigravityProfileMode,
+  AppMcpStateSnapshot,
+  AppMcpTransportKind
+} from "./antigravityAndMcpSchemas.ts"
+import {
   AppAuthRpcAck,
   AppBackgroundJobState,
   AppClaudeDelegateAuthMode,
@@ -248,6 +258,69 @@ export const AppMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenClaudeDelegateSettings: {},
+
+  // Google Antigravity (`agy`) External Delegate & Primary ACP Runtime (#14345)
+  AntigravityStatusReceived: {
+    status: AppAntigravityDelegateStatus,
+    prefs: Schema.optional(Schema.NullOr(AppAntigravityPrefsSnapshot))
+  },
+  AntigravityToggledEnabled: { enabled: Schema.Boolean },
+  AntigravityAuthModeSelected: { authMode: AppAntigravityAuthMode },
+  AntigravityProfileModeSelected: { profileMode: AppAntigravityProfileMode },
+  AntigravityExecutionModeSelected: { executionMode: AppAntigravityExecutionMode },
+  AntigravityEffortSelected: { effort: AppAntigravityEffort },
+  AntigravityToggledSandbox: { enableSandbox: Schema.Boolean },
+  AntigravityToggledShareMcp: { shareMcpServers: Schema.Boolean },
+  AntigravityToggledWorktreeDefault: { worktreeByDefault: Schema.Boolean },
+  AntigravityToggledAutoResume: { autoResumeAfterUsageLimit: Schema.Boolean },
+  AntigravityDraftChanged: {
+    field: Schema.Literals([
+      "binaryPath",
+      "model",
+      "gcpProject",
+      "gcpLocation",
+      "apiKey",
+      "authCode"
+    ]),
+    value: Schema.String
+  },
+  AntigravityClickedInstallCli: {},
+  AntigravityClickedStartLogin: {},
+  AntigravityClickedSubmitLoginCode: {},
+  AntigravityClickedCancelLogin: {},
+  AntigravityClickedSaveConfig: {},
+  AntigravityClickedSaveApiKey: {},
+  AntigravityClickedClearApiKey: {},
+  AntigravityClickedTest: {},
+  AntigravityActionSettled: {
+    ok: Schema.Boolean,
+    status: Schema.NullOr(AppAntigravityDelegateStatus),
+    prefs: Schema.optional(Schema.NullOr(AppAntigravityPrefsSnapshot)),
+    authorizeUrl: Schema.optional(Schema.NullOr(Schema.String)),
+    clearApiKeyDraft: Schema.optional(Schema.Boolean),
+    clearAuthCodeDraft: Schema.optional(Schema.Boolean),
+    error: Schema.NullOr(Schema.String)
+  },
+  RequestedOpenAntigravitySettings: {},
+
+  // Centralized Local & OAuth MCP Server Manager (#14345)
+  McpStateReceived: { snapshot: AppMcpStateSnapshot },
+  McpClickedAddCatalog: { catalogId: Schema.String },
+  McpCustomTransportSelected: { transport: AppMcpTransportKind },
+  McpCustomDraftChanged: {
+    field: Schema.Literals(["name", "target", "token"]),
+    value: Schema.String
+  },
+  McpClickedAddCustom: {},
+  McpClickedRemoveServer: { serverId: Schema.String },
+  McpToggledRepoServer: { serverId: Schema.String, enabled: Schema.Boolean },
+  McpClickedStartOAuth: { serverId: Schema.String },
+  McpActionSettled: {
+    ok: Schema.Boolean,
+    snapshot: Schema.NullOr(AppMcpStateSnapshot),
+    clearCustomForm: Schema.optional(Schema.Boolean),
+    error: Schema.NullOr(Schema.String)
+  },
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 

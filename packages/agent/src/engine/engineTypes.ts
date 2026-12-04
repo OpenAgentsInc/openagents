@@ -356,6 +356,11 @@ export interface ExternalSubagentAdapter {
     sessionId?: string,
     message?: string
   ) => Promise<boolean> | boolean
+  readonly replyQuestion?: (
+    formId: string,
+    answer: Record<string, string | ReadonlyArray<string>>,
+    sessionId?: string
+  ) => Promise<boolean> | boolean
   readonly close?: () => Promise<void> | void
 }
 

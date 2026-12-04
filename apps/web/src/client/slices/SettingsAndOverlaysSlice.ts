@@ -353,7 +353,7 @@ export const renderEarlyPublicOrAuthRoute = (
   const isLocalhostDev =
     typeof window !== "undefined"
       ? window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-      : process.env["VERCEL"] !== "1" && process.env["NODE_ENV"] !== "production"
+      : Boolean(import.meta.env?.DEV)
 
   if (model.route._tag === "UiMultiplayer" && isLocalhostDev) {
     return UiMultiplayerRoomShowcase(h, {

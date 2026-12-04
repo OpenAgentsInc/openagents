@@ -224,6 +224,10 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     return this.buildStatusSnapshot(fallbackResolved)
   }
 
+  getActiveRunCount(): number {
+    return this.activeRunCount()
+  }
+
   private activeRunCount(): number {
     let n = 0
     for (const r of this.runs.values()) {
@@ -883,12 +887,15 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
 
   replyQuestion(
     requestId: string,
-    answer: {
-      readonly approved: boolean
-      readonly selectedOption?: string | undefined
-      readonly freeText?: string | undefined
-      readonly answersByField?: Readonly<Record<string, unknown>> | undefined
-    }
+    answer:
+      | {
+          readonly approved: boolean
+          readonly selectedOption?: string | undefined
+          readonly freeText?: string | undefined
+          readonly answersByField?: Readonly<Record<string, unknown>> | undefined
+        }
+      | Record<string, string | ReadonlyArray<string>>,
+    _sessionId?: string
   ): boolean {
     const entry = this.pendingQuestions.get(requestId.trim())
     if (!entry) return false
@@ -898,7 +905,36 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       run.waitingPermission = false
       this.emitUpdate(run)
     }
-    return entry.runner.replyQuestion(entry.runnerRequestId, answer)
+    const normalized: {
+      readonly approved: boolean
+      readonly selectedOption?: string | undefined
+      readonly freeText?: string | undefined
+      readonly answersByField?: Readonly<Record<string, unknown>> | undefined
+    } =
+      typeof (answer as { readonly approved?: unknown }).approved === "boolean"
+        ? (answer as {
+            readonly approved: boolean
+            readonly selectedOption?: string | undefined
+            readonly freeText?: string | undefined
+            readonly answersByField?: Readonly<Record<string, unknown>> | undefined
+          })
+        : (() => {
+            const rec = answer as Record<string, string | ReadonlyArray<string>>
+            const vals = Object.values(rec)
+            const first = vals[0]
+            const selected =
+              typeof first === "string"
+                ? first
+                : Array.isArray(first) && typeof first[0] === "string"
+                  ? first[0]
+                  : undefined
+            return {
+              approved: true,
+              ...(selected ? { selectedOption: selected } : {}),
+              answersByField: rec
+            }
+          })()
+    return entry.runner.replyQuestion(entry.runnerRequestId, normalized)
   }
 
   async close(): Promise<void> {

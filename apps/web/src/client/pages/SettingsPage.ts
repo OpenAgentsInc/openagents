@@ -2,35 +2,11 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
-import {
-  ActivityLogDisplayMode,
-  AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
-  ScreenReaderAnnouncerLevel
-} from "@openagentsinc/shared/thread-hygiene.ts"
-import {
-  formatCompactTokens,
-  formatResetCountdown,
-  formatUsdSpend,
-  type ProviderQuotaSnapshot,
-  quotaToneForPct,
-  UsageSummary
-} from "@openagentsinc/shared/usage.ts"
-import {
-  normalizeCustomDictionary,
-  parseCustomDictionaryInput
-} from "@openagentsinc/shared/voice.ts"
-import {
-  ENABLE_TEAMS_AND_PROJECTS_UI,
-  ENABLE_WEB_EXTENDED_WORKSPACE_UI
-} from "@openagentsinc/shared/workspace-flags.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
+import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
+import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
+import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
+import { ENABLE_TEAMS_AND_PROJECTS_UI, ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
 import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"

@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron main desktop controller delegating to DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325).
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
+  createAntigravityDelegatePlugin,
   createClaudeDelegatePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
@@ -16,7 +17,7 @@ import {
   resolveLoginShellEnv,
   shouldBypassCloudAuthForSubmit,
   SUBQ_API_KEY_SECRET_NAME,
-  syncClaudeDelegateDynamicNamespace
+  syncExternalAgentDelegatesNamespace
 } from "@openagentsinc/agent"
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import {
@@ -118,7 +119,8 @@ function ensureRuntime(): DesktopRuntime {
     localModels,
     ergoLocal,
     qwen4Local,
-    claudeDelegate
+    claudeDelegate,
+    antigravityDelegate
   } = c
   const sidecarMutex = createDesktopSidecarMutualExclusion({
     psionic,
@@ -141,9 +143,14 @@ function ensureRuntime(): DesktopRuntime {
         manager: claudeDelegate,
         resolveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
         managedByDynamicNamespace: true
+      }),
+      createAntigravityDelegatePlugin({
+        manager: antigravityDelegate,
+        resolveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
+        managedByDynamicNamespace: true
       })
     ],
-    externalSubagentAdapters: [claudeDelegate],
+    externalSubagentAdapters: [claudeDelegate, antigravityDelegate],
     psionic: {
       ensureServerBaseUrl: sidecarMutex.ensureServerBaseUrl,
       restartServer: sidecarMutex.restartServer,
@@ -215,6 +222,9 @@ function ensureRuntime(): DesktopRuntime {
     localModels,
     engine,
     claudeDelegate,
+    antigravityDelegate,
+    mcpStore: c.mcpStore,
+    sessionMcpHost: c.sessionMcpHost,
     detachedRunner: c.detachedRunner,
     coworkVmManager: c.coworkVmManager,
     prefs: c.initialPrefs,
@@ -232,6 +242,7 @@ function ensureRuntime(): DesktopRuntime {
       fwResolved.source
     ),
     claudeDelegateStatus: null,
+    antigravityDelegateStatus: null,
     authVerified: false,
     localOnlyMode: c.initialPrefs.localOnlyMode,
     authCheckInFlight: false,
@@ -247,7 +258,11 @@ function ensureRuntime(): DesktopRuntime {
   }
 
   engine.setModel(rt.prefs.selectedModel)
-  void syncClaudeDelegateDynamicNamespace(engine, claudeDelegate).catch(() => undefined)
+  void syncExternalAgentDelegatesNamespace(engine, {
+    claude: claudeDelegate,
+    antigravity: antigravityDelegate
+  }).catch(() => undefined)
+  void c.sessionMcpHost.start().catch(() => undefined)
   runtime = rt
   return rt
 }
@@ -448,6 +463,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       const hasActiveWork =
         rt.engine.isTurnActive() ||
         rt.claudeDelegate.getActiveRunCount() > 0 ||
+        rt.antigravityDelegate.getActiveRunCount() > 0 ||
         (runnerHealth !== null && runnerHealth.activeSessions > 0)
       if (hasActiveWork && sleepBlockerId === null) {
         sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension")
@@ -509,8 +525,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.coworkVmManager?.disposeAll(),
       rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
       rt.claudeDelegate.close(),
+      rt.antigravityDelegate.close(),
+      rt.sessionMcpHost.close(),
       rt.engine.close()
     ]).finally(() => {
+      rt.mcpStore.close()
       rt.store.close()
       quitCleanupDone = true
       app.quit()

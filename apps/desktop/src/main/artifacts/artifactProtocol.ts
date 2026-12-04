@@ -10,8 +10,10 @@
  */
 import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
 import { protocol } from "electron"
+import fs from "node:fs"
 import { Worker } from "node:worker_threads"
 import { ARTIFACT_HOST, ARTIFACT_PROTOCOL } from "../../shared/ipc.ts"
+import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
 import { RENDERER_HOST, RENDERER_PROTOCOL } from "../windows/scheme.ts"
 
 export type DesktopArtifactKind = "html" | "svg" | "mermaid" | "markdown" | "code"
@@ -399,6 +401,48 @@ export const serveArtifactProtocolRequest = (
     status: 200,
     headers
   })
+}
+
+export const serveWorkspaceContextArtifactRequest = async (opts: {
+  readonly frameProcessId: number
+  readonly appPageProcessId: number
+  readonly workspaceDir: string
+  readonly artifactSubpath: string
+  readonly rewriter?: OffThreadArtifactRewriter | undefined
+}): Promise<Response> => {
+  const verdict = verifyArtifactFrameProcessIsolation({
+    frameProcessId: opts.frameProcessId,
+    appPageProcessId: opts.appPageProcessId,
+    workspaceDir: opts.workspaceDir,
+    artifactSubpath: opts.artifactSubpath
+  })
+  if (!verdict.ok) {
+    return new Response(verdict.reason, { status: 403 })
+  }
+  const rawHtml = fs.readFileSync(verdict.canonicalFilePath, "utf8")
+  const rw = opts.rewriter ?? new OffThreadArtifactRewriter()
+  try {
+    const rewrittenHtml = await rw.rewrite({
+      kind: "html",
+      title: "Artifact Preview",
+      rawSource: rawHtml
+    })
+    return new Response(rewrittenHtml, {
+      status: 200,
+      headers: new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": buildArtifactSandboxCsp({ forMeta: false }),
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Cache-Control": "no-store"
+      })
+    })
+  } finally {
+    if (!opts.rewriter) {
+      await rw.dispose()
+    }
+  }
 }
 
 export const registerArtifactProtocol = (

@@ -50,6 +50,20 @@ export interface DesktopPrefs {
   readonly claudeDelegatePermissionMode: "default" | "acceptEdits" | "plan"
   readonly claudeDelegateMaxBudgetUsd: number
   readonly claudeDelegateWorktreeByDefault: boolean
+  readonly antigravityDelegateEnabled: boolean
+  readonly antigravityDelegateBinaryPath: string
+  readonly antigravityDelegateAuthMode: "oauth_personal" | "oauth_business" | "vertex_adc" | "api_key"
+  readonly antigravityDelegateProfileMode: "shared" | "isolated"
+  readonly antigravityDelegateModel: string
+  readonly antigravityDelegateEffort: "low" | "medium" | "high" | "xhigh" | "max" | ""
+  readonly antigravityDelegateExecutionMode: "default" | "accept-edits" | "auto" | "plan"
+  readonly antigravityDelegateEnableSandbox: boolean
+  readonly antigravityDelegateGcpProject: string
+  readonly antigravityDelegateGcpLocation: string
+  readonly antigravityDelegateShareMcpServers: boolean
+  readonly antigravityDelegateWorktreeByDefault: boolean
+  readonly antigravityDelegateAutoResumeAfterUsageLimit: boolean
+  readonly antigravityDelegateDisableTelemetry: boolean
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -78,7 +92,21 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   claudeDelegateModel: "",
   claudeDelegatePermissionMode: "default",
   claudeDelegateMaxBudgetUsd: 5,
-  claudeDelegateWorktreeByDefault: false
+  claudeDelegateWorktreeByDefault: false,
+  antigravityDelegateEnabled: false,
+  antigravityDelegateBinaryPath: "",
+  antigravityDelegateAuthMode: "oauth_personal",
+  antigravityDelegateProfileMode: "shared",
+  antigravityDelegateModel: "",
+  antigravityDelegateEffort: "",
+  antigravityDelegateExecutionMode: "auto",
+  antigravityDelegateEnableSandbox: true,
+  antigravityDelegateGcpProject: "",
+  antigravityDelegateGcpLocation: "global",
+  antigravityDelegateShareMcpServers: true,
+  antigravityDelegateWorktreeByDefault: false,
+  antigravityDelegateAutoResumeAfterUsageLimit: false,
+  antigravityDelegateDisableTelemetry: true
 }
 
 export interface PersistedThemeSnapshot {
@@ -431,7 +459,72 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       claudeDelegateWorktreeByDefault:
         typeof raw["claudeDelegateWorktreeByDefault"] === "boolean"
           ? raw["claudeDelegateWorktreeByDefault"]
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateWorktreeByDefault
+          : DEFAULT_DESKTOP_PREFS.claudeDelegateWorktreeByDefault,
+      antigravityDelegateEnabled:
+        typeof raw["antigravityDelegateEnabled"] === "boolean"
+          ? raw["antigravityDelegateEnabled"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEnabled,
+      antigravityDelegateBinaryPath:
+        typeof raw["antigravityDelegateBinaryPath"] === "string"
+          ? raw["antigravityDelegateBinaryPath"].trim()
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateBinaryPath,
+      antigravityDelegateAuthMode:
+        raw["antigravityDelegateAuthMode"] === "oauth_business" ||
+        raw["antigravityDelegateAuthMode"] === "vertex_adc" ||
+        raw["antigravityDelegateAuthMode"] === "api_key"
+          ? raw["antigravityDelegateAuthMode"]
+          : "oauth_personal",
+      antigravityDelegateProfileMode:
+        raw["antigravityDelegateProfileMode"] === "isolated" ? "isolated" : "shared",
+      antigravityDelegateModel:
+        typeof raw["antigravityDelegateModel"] === "string"
+          ? raw["antigravityDelegateModel"].trim()
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateModel,
+      antigravityDelegateEffort:
+        raw["antigravityDelegateEffort"] === "low" ||
+        raw["antigravityDelegateEffort"] === "medium" ||
+        raw["antigravityDelegateEffort"] === "high" ||
+        raw["antigravityDelegateEffort"] === "xhigh" ||
+        raw["antigravityDelegateEffort"] === "max" ||
+        raw["antigravityDelegateEffort"] === ""
+          ? raw["antigravityDelegateEffort"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEffort,
+      antigravityDelegateExecutionMode:
+        raw["antigravityDelegateExecutionMode"] === "default" ||
+        raw["antigravityDelegateExecutionMode"] === "accept-edits" ||
+        raw["antigravityDelegateExecutionMode"] === "auto" ||
+        raw["antigravityDelegateExecutionMode"] === "plan"
+          ? raw["antigravityDelegateExecutionMode"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateExecutionMode,
+      antigravityDelegateEnableSandbox:
+        typeof raw["antigravityDelegateEnableSandbox"] === "boolean"
+          ? raw["antigravityDelegateEnableSandbox"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEnableSandbox,
+      antigravityDelegateGcpProject:
+        typeof raw["antigravityDelegateGcpProject"] === "string"
+          ? raw["antigravityDelegateGcpProject"].trim()
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateGcpProject,
+      antigravityDelegateGcpLocation:
+        typeof raw["antigravityDelegateGcpLocation"] === "string" &&
+        raw["antigravityDelegateGcpLocation"].trim().length > 0
+          ? raw["antigravityDelegateGcpLocation"].trim()
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateGcpLocation,
+      antigravityDelegateShareMcpServers:
+        typeof raw["antigravityDelegateShareMcpServers"] === "boolean"
+          ? raw["antigravityDelegateShareMcpServers"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateShareMcpServers,
+      antigravityDelegateWorktreeByDefault:
+        typeof raw["antigravityDelegateWorktreeByDefault"] === "boolean"
+          ? raw["antigravityDelegateWorktreeByDefault"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateWorktreeByDefault,
+      antigravityDelegateAutoResumeAfterUsageLimit:
+        typeof raw["antigravityDelegateAutoResumeAfterUsageLimit"] === "boolean"
+          ? raw["antigravityDelegateAutoResumeAfterUsageLimit"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateAutoResumeAfterUsageLimit,
+      antigravityDelegateDisableTelemetry:
+        typeof raw["antigravityDelegateDisableTelemetry"] === "boolean"
+          ? raw["antigravityDelegateDisableTelemetry"]
+          : DEFAULT_DESKTOP_PREFS.antigravityDelegateDisableTelemetry
     }
   }
 
@@ -549,7 +642,76 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       claudeDelegateWorktreeByDefault:
         typeof patch.claudeDelegateWorktreeByDefault === "boolean"
           ? patch.claudeDelegateWorktreeByDefault
-          : prev.claudeDelegateWorktreeByDefault
+          : prev.claudeDelegateWorktreeByDefault,
+      antigravityDelegateEnabled:
+        typeof patch.antigravityDelegateEnabled === "boolean"
+          ? patch.antigravityDelegateEnabled
+          : prev.antigravityDelegateEnabled,
+      antigravityDelegateBinaryPath:
+        typeof patch.antigravityDelegateBinaryPath === "string"
+          ? patch.antigravityDelegateBinaryPath.trim()
+          : prev.antigravityDelegateBinaryPath,
+      antigravityDelegateAuthMode:
+        patch.antigravityDelegateAuthMode === "oauth_personal" ||
+        patch.antigravityDelegateAuthMode === "oauth_business" ||
+        patch.antigravityDelegateAuthMode === "vertex_adc" ||
+        patch.antigravityDelegateAuthMode === "api_key"
+          ? patch.antigravityDelegateAuthMode
+          : prev.antigravityDelegateAuthMode,
+      antigravityDelegateProfileMode:
+        patch.antigravityDelegateProfileMode === "shared" ||
+        patch.antigravityDelegateProfileMode === "isolated"
+          ? patch.antigravityDelegateProfileMode
+          : prev.antigravityDelegateProfileMode,
+      antigravityDelegateModel:
+        typeof patch.antigravityDelegateModel === "string"
+          ? patch.antigravityDelegateModel.trim()
+          : prev.antigravityDelegateModel,
+      antigravityDelegateEffort:
+        patch.antigravityDelegateEffort === "low" ||
+        patch.antigravityDelegateEffort === "medium" ||
+        patch.antigravityDelegateEffort === "high" ||
+        patch.antigravityDelegateEffort === "xhigh" ||
+        patch.antigravityDelegateEffort === "max" ||
+        patch.antigravityDelegateEffort === ""
+          ? patch.antigravityDelegateEffort
+          : prev.antigravityDelegateEffort,
+      antigravityDelegateExecutionMode:
+        patch.antigravityDelegateExecutionMode === "default" ||
+        patch.antigravityDelegateExecutionMode === "accept-edits" ||
+        patch.antigravityDelegateExecutionMode === "auto" ||
+        patch.antigravityDelegateExecutionMode === "plan"
+          ? patch.antigravityDelegateExecutionMode
+          : prev.antigravityDelegateExecutionMode,
+      antigravityDelegateEnableSandbox:
+        typeof patch.antigravityDelegateEnableSandbox === "boolean"
+          ? patch.antigravityDelegateEnableSandbox
+          : prev.antigravityDelegateEnableSandbox,
+      antigravityDelegateGcpProject:
+        typeof patch.antigravityDelegateGcpProject === "string"
+          ? patch.antigravityDelegateGcpProject.trim()
+          : prev.antigravityDelegateGcpProject,
+      antigravityDelegateGcpLocation:
+        typeof patch.antigravityDelegateGcpLocation === "string" &&
+        patch.antigravityDelegateGcpLocation.trim().length > 0
+          ? patch.antigravityDelegateGcpLocation.trim()
+          : prev.antigravityDelegateGcpLocation,
+      antigravityDelegateShareMcpServers:
+        typeof patch.antigravityDelegateShareMcpServers === "boolean"
+          ? patch.antigravityDelegateShareMcpServers
+          : prev.antigravityDelegateShareMcpServers,
+      antigravityDelegateWorktreeByDefault:
+        typeof patch.antigravityDelegateWorktreeByDefault === "boolean"
+          ? patch.antigravityDelegateWorktreeByDefault
+          : prev.antigravityDelegateWorktreeByDefault,
+      antigravityDelegateAutoResumeAfterUsageLimit:
+        typeof patch.antigravityDelegateAutoResumeAfterUsageLimit === "boolean"
+          ? patch.antigravityDelegateAutoResumeAfterUsageLimit
+          : prev.antigravityDelegateAutoResumeAfterUsageLimit,
+      antigravityDelegateDisableTelemetry:
+        typeof patch.antigravityDelegateDisableTelemetry === "boolean"
+          ? patch.antigravityDelegateDisableTelemetry
+          : prev.antigravityDelegateDisableTelemetry
     }
     setJson("desktop.prefs", next)
     return next

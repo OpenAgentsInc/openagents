@@ -669,6 +669,92 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(bridge.activeExecutionTarget, "desktop")
         XCTAssertEqual(bridge.activeDesktopHostId, "host_mac_1")
     }
+
+    @MainActor
+    func testPairedMacPlanQuestionModeToggleAndLargeSnapshotOffload() throws {
+        let unauthedAuth = AppAuth(
+            origin: "https://openagents.com",
+            store: InMemoryTokenStore(tokens: nil),
+            device: nil
+        )
+        let acct = MobileAccountController(auth: unauthedAuth)
+        let bridge = MobileCloudSessionBridge(account: acct)
+        let origMode = bridge.permissionMode
+        defer { bridge.setPermissionMode(origMode) }
+
+        var ideEvents: [[String: Any]] = []
+        bridge.onIdeEvent = { ideEvents.append($0) }
+
+        bridge.setPermissionMode("plan")
+        XCTAssertEqual(bridge.permissionMode, "plan")
+        XCTAssertEqual(ideEvents.last?["kind"] as? String, "permission_mode")
+        XCTAssertEqual(ideEvents.last?["permissionMode"] as? String, "plan")
+
+        let toggled = bridge.togglePlanMode()
+        XCTAssertEqual(toggled, "auto")
+        XCTAssertEqual(bridge.permissionMode, "auto")
+
+        // Plan approval & Request Changes payloads
+        let planApprove = MobileCloudSessionBridge.buildPermitReplyPayload(
+            ticket: 42,
+            approved: true,
+            option: "approve_plan",
+            why: nil
+        )
+        XCTAssertEqual(planApprove["answer"] as? Bool, true)
+        XCTAssertEqual(planApprove["ticket"] as? Int, 42)
+        XCTAssertEqual(planApprove["option"] as? String, "approve_plan")
+
+        let planReject = MobileCloudSessionBridge.buildPermitReplyPayload(
+            ticket: 43,
+            approved: false,
+            option: nil,
+            why: "Split migration into two steps"
+        )
+        XCTAssertEqual(planReject["answer"] as? Bool, false)
+        XCTAssertEqual(planReject["why"] as? String, "Split migration into two steps")
+
+        // Paired Mac ask_question permit emits structured question_asked with options
+        let questionSnapJSON: [String: Any] = [
+            "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+            "seq": 9,
+            "status": "running",
+            "activeTurn": 1,
+            "cwd": "/Users/dev/repo",
+            "model": "gemini-4-neon",
+            "pendingPermit": [
+                "ticket": 77,
+                "kind": "ask_question",
+                "question": true,
+                "title": "Which database driver should we target?",
+                "command": "",
+                "options": ["node:sqlite (Recommended)", "Postgres"],
+            ],
+            "messages": [
+                [
+                    "id": "msg-large",
+                    "role": "assistant",
+                    "turn": 1,
+                    "thinking": "",
+                    "text": String(repeating: "A", count: 120_000),
+                    "streaming": true,
+                ],
+            ],
+        ]
+        let snapData = try JSONSerialization.data(withJSONObject: questionSnapJSON)
+        XCTAssertGreaterThan(snapData.count, 100_000)
+        let parsedSnap = try XCTUnwrap(AppSessionSnapshot.parse(data: snapData))
+        bridge.applySnapshotForTesting(
+            parsedSnap,
+            conversationId: "550e8400-e29b-41d4-a716-446655440000",
+            clientConversationId: "550e8400-e29b-41d4-a716-446655440000"
+        )
+        let qEvent = ideEvents.first { ($0["kind"] as? String) == "question_asked" }
+        XCTAssertNotNil(qEvent)
+        let reqObj = qEvent?["request"] as? [String: Any]
+        XCTAssertEqual(reqObj?["ticket"] as? Int, 77)
+        XCTAssertEqual(reqObj?["options"] as? [String], ["node:sqlite (Recommended)", "Postgres"])
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

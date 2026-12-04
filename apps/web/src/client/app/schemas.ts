@@ -15,6 +15,7 @@ import {
 } from "../components/AppTeamsProjects.ts"
 import { AppEnvironmentsState } from "../components/AppEnvironments.ts"
 import { AppVoiceState } from "../components/AppVoiceScreen.ts"
+import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
 
 export * from "./localModelSchemas.ts"
@@ -1297,6 +1298,8 @@ export const AppModel = Schema.Struct({
   claudeDelegateApiKeyDraft: Schema.String,
   claudeDelegateActionBusy: Schema.Boolean,
   claudeDelegateError: Schema.NullOr(Schema.String),
+  antigravity: AppAntigravityUiState,
+  mcp: AppMcpUiState,
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
