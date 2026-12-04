@@ -1,0 +1,736 @@
+// Firm reason: 6 (Unit & live loopback tests for Qwen4-35B-A3B sidecar staging, path/companion discovery, Qwen4LocalSupervisor, and 3-way Inkling/Ergo/Qwen4 mutual exclusion #14337).
+
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { describe, expect, it } from "vitest"
+import {
+  DEFAULT_QWEN4_CONTEXT_TOKENS,
+  DEFAULT_QWEN4_OUTPUT_TOKENS,
+  ErgoLocalSupervisor,
+  PSIONIC_PROVIDER_ID,
+  PSIONIC_QWEN4_MODEL_ID,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
+  findFreeLocalPort,
+  isPsionicQwen4ModelId,
+  isQwen4LocalModelSelection,
+  parseModelRef,
+  probeSidecarHealth
+} from "@openagentsinc/agent"
+import { signMacPsionicSidecar } from "../../../electron-builder.config.ts"
+import {
+  resolveQwen4CudaKernelPolicy,
+  resolveQwen4StagePlan,
+  stagePsionic
+} from "../../../script/stage-psionic.ts"
+import { DESKTOP_TARGETS } from "../../../script/utils.ts"
+import { createAuthModeCoordinator } from "../authModeCoordinator.ts"
+import {
+  createDesktopSidecarMutualExclusion,
+  type DesktopRuntime
+} from "../desktopRuntime.ts"
+import {
+  buildDesktopModelsList,
+  isLocalModelSelection,
+  isTextOnlyModelSelection,
+  shouldBypassCloudAuthForSubmit
+} from "../providers/byokDesktopHelpers.ts"
+import { DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "../storage.ts"
+import type { DesktopWindowBus } from "../windows/windowBus.ts"
+import { PsionicProcessSupervisor } from "./index.ts"
+import {
+  Qwen4LocalSupervisor,
+  parseQwen4LocalHealthPayload,
+  resolveQwen4LocalPaths
+} from "./qwen4-local.ts"
+
+function makeMachOArm64(): Buffer {
+  const b = Buffer.alloc(32)
+  b.writeUInt32LE(0xfeedfacf, 0)
+  b.writeUInt32LE(0x0100000c, 4)
+  return b
+}
+
+function makePeX64(): Buffer {
+  const b = Buffer.alloc(128)
+  b[0] = 0x4d
+  b[1] = 0x5a
+  b.writeUInt32LE(0x40, 0x3c)
+  b.write("PE\0\0", 0x40, "ascii")
+  b.writeUInt16LE(0x8664, 0x44)
+  return b
+}
+
+function makeElf(machine: number): Buffer {
+  const b = Buffer.alloc(64)
+  b[0] = 0x7f
+  b.write("ELF", 1, "ascii")
+  b[4] = 2
+  b[5] = 1
+  b.writeUInt16LE(machine, 18)
+  return b
+}
+
+function makePtxb(): Buffer {
+  const b = Buffer.alloc(32)
+  b.write("PSPTX1", 0, "ascii")
+  b.writeUInt16LE(1, 6)
+  return b
+}
+
+describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mutual exclusion (#14337)", () => {
+  it("resolves Qwen4 stage plans across darwin-arm64, win32-x64, linux-x64, linux-arm64, and darwin-x64, stages prebuilt Qwen4 binaries, signs macOS sidecars, and skips missing qwen4-build.sh gracefully", async () => {
+    const plans = Object.fromEntries(DESKTOP_TARGETS.map((t) => [t.target, resolveQwen4StagePlan(t)]))
+
+    expect(plans["darwin-arm64"]).toMatchObject({
+      supported: true,
+      backend: "metal",
+      binaryName: "psionic-qwen4-serve",
+      binaryFormat: "macho-arm64",
+      primaryKernel: "qwen4-kernels.metal",
+      fallbackKernel: null,
+      buildScriptRelPath: "psionic/platform/qwen4-build.sh",
+      stagingRelDir: "resources/psionic/darwin-arm64"
+    })
+    expect(plans["win32-x64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve.exe",
+      binaryFormat: "pe-x64",
+      primaryKernel: "qwen4-kernels-cuda.ptxb",
+      fallbackKernel: "qwen4-kernels-cuda.cu",
+      buildScriptRelPath: "psionic/platform/qwen4-cuda-build.sh",
+      cudaTarget: "windows"
+    })
+    expect(plans["linux-x64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve",
+      binaryFormat: "elf-x64",
+      primaryKernel: "qwen4-kernels-cuda.ptxb",
+      fallbackKernel: "qwen4-kernels-cuda.cu",
+      buildScriptRelPath: "psionic/platform/qwen4-cuda-build.sh",
+      cudaTarget: "linux"
+    })
+    expect(plans["linux-arm64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve",
+      binaryFormat: "elf-arm64",
+      primaryKernel: "qwen4-kernels-cuda.ptxb",
+      fallbackKernel: "qwen4-kernels-cuda.cu",
+      buildScriptRelPath: "psionic/platform/qwen4-cuda-build.sh",
+      cudaTarget: "linux"
+    })
+    expect(plans["darwin-x64"]).toMatchObject({
+      supported: false,
+      backend: "none",
+      binaryName: null
+    })
+    expect(plans["win32-arm64"]).toMatchObject({
+      supported: false,
+      backend: "none",
+      binaryName: null
+    })
+
+    expect(
+      resolveQwen4CudaKernelPolicy({ channel: "prod", env: {}, hasPtxb: true, hasCu: false })
+    ).toEqual({ ok: true, kernelFile: "qwen4-kernels-cuda.ptxb", warning: null })
+    expect(
+      resolveQwen4CudaKernelPolicy({
+        channel: "prod",
+        env: { OA_ALLOW_CUDA_CU_FALLBACK: "1" },
+        hasPtxb: false,
+        hasCu: true
+      }).ok
+    ).toBe(false)
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-stage-test-"))
+    try {
+      const desktopDir = path.join(tmp, "desktop")
+      const prebuiltDir = path.join(tmp, "prebuilt")
+      const macMockExec = ((cmd: string) => {
+        if (cmd === "lipo") return "arm64\n"
+        if (cmd === "file") return "Mach-O 64-bit executable arm64\n"
+        return ""
+      }) as unknown as typeof execFileSync
+
+      // 1. Prebuilt darwin-arm64 with both Inkling and Qwen4 binaries
+      const macPre = path.join(prebuiltDir, "darwin-arm64")
+      fs.mkdirSync(macPre, { recursive: true })
+      fs.writeFileSync(path.join(macPre, "psionic-inkling-serve"), makeMachOArm64())
+      fs.writeFileSync(path.join(macPre, "inkling-kernels.metal"), "kernel void ink() {}\n")
+      fs.writeFileSync(path.join(macPre, "psionic-qwen4-serve"), makeMachOArm64())
+      fs.writeFileSync(path.join(macPre, "qwen4-kernels.metal"), "kernel void qwen4() {}\n")
+
+      const armTarget = DESKTOP_TARGETS.find((t) => t.target === "darwin-arm64")!
+      const macRes = stagePsionic({
+        desktopDir,
+        target: armTarget,
+        channel: "prod",
+        env: { OA_PSIONIC_PREBUILT_DIR: prebuiltDir },
+        hostPlatform: "darwin",
+        execFileSyncFn: macMockExec,
+        log: () => {}
+      })
+      expect(macRes.stagedFiles).toEqual([
+        "psionic-inkling-serve",
+        "inkling-kernels.metal",
+        "psionic-qwen4-serve",
+        "qwen4-kernels.metal"
+      ])
+
+      // 2. Prebuilt win32-x64 and linux-x64 with Qwen4 CUDA .ptxb
+      const winPre = path.join(prebuiltDir, "win32-x64")
+      fs.mkdirSync(winPre, { recursive: true })
+      fs.writeFileSync(path.join(winPre, "psionic-inkling-serve.exe"), makePeX64())
+      fs.writeFileSync(path.join(winPre, "inkling-kernels-cuda.ptxb"), makePtxb())
+      fs.writeFileSync(path.join(winPre, "psionic-qwen4-serve.exe"), makePeX64())
+      fs.writeFileSync(path.join(winPre, "qwen4-kernels-cuda.ptxb"), makePtxb())
+      const winRes = stagePsionic({
+        desktopDir,
+        target: DESKTOP_TARGETS.find((t) => t.target === "win32-x64")!,
+        channel: "prod",
+        env: { OA_PSIONIC_PREBUILT_DIR: prebuiltDir },
+        log: () => {}
+      })
+      expect(winRes.stagedFiles).toEqual([
+        "psionic-inkling-serve.exe",
+        "inkling-kernels-cuda.ptxb",
+        "psionic-qwen4-serve.exe",
+        "qwen4-kernels-cuda.ptxb"
+      ])
+
+      const linuxPre = path.join(prebuiltDir, "linux-x64")
+      fs.mkdirSync(linuxPre, { recursive: true })
+      fs.writeFileSync(path.join(linuxPre, "psionic-inkling-serve"), makeElf(62))
+      fs.writeFileSync(path.join(linuxPre, "inkling-kernels-cuda.ptxb"), makePtxb())
+      fs.writeFileSync(path.join(linuxPre, "psionic-qwen4-serve"), makeElf(62))
+      fs.writeFileSync(path.join(linuxPre, "qwen4-kernels-cuda.ptxb"), makePtxb())
+      const linuxRes = stagePsionic({
+        desktopDir,
+        target: DESKTOP_TARGETS.find((t) => t.target === "linux-x64")!,
+        channel: "prod",
+        env: { OA_PSIONIC_PREBUILT_DIR: prebuiltDir },
+        log: () => {}
+      })
+      expect(linuxRes.stagedFiles).toEqual([
+        "psionic-inkling-serve",
+        "inkling-kernels-cuda.ptxb",
+        "psionic-qwen4-serve",
+        "qwen4-kernels-cuda.ptxb"
+      ])
+
+      // 3. Source build without qwen4-build.sh warns and still stages Inkling cleanly
+      const fakeRepo = path.join(tmp, "fake-repo")
+      const fakePlatform = path.join(fakeRepo, "psionic", "platform")
+      const fakeCoaxBin = path.join(tmp, "fake-coax")
+      fs.mkdirSync(fakePlatform, { recursive: true })
+      fs.mkdirSync(path.join(fakeRepo, "coax", "lib"), { recursive: true })
+      fs.writeFileSync(fakeCoaxBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      fs.writeFileSync(path.join(fakePlatform, "inkling-build.sh"), "#!/bin/sh\nexit 0\n", {
+        mode: 0o755
+      })
+
+      const sourceWarnings: string[] = []
+      const srcExec = ((cmd: string, args: ReadonlyArray<string>) => {
+        if (cmd === "bash" && args[0]?.endsWith("inkling-build.sh")) {
+          const outDir = args[1]!
+          fs.mkdirSync(outDir, { recursive: true })
+          fs.writeFileSync(path.join(outDir, "psionic-inkling-serve"), makeMachOArm64())
+          fs.writeFileSync(path.join(outDir, "inkling-kernels.metal"), "kernel void k() {}\n")
+          return ""
+        }
+        if (cmd === "lipo") return "arm64\n"
+        if (cmd === "file") return "Mach-O 64-bit executable arm64\n"
+        return ""
+      }) as unknown as typeof execFileSync
+
+      const builtWithoutQwen4 = stagePsionic({
+        desktopDir,
+        repoRoot: fakeRepo,
+        target: armTarget,
+        channel: "dev",
+        env: { OA_PSIONIC_BUILD_FROM_SOURCE: "1", COAX: fakeCoaxBin },
+        hostPlatform: "darwin",
+        execFileSyncFn: srcExec,
+        log: () => {},
+        warn: (m) => sourceWarnings.push(m)
+      })
+      expect(builtWithoutQwen4.source).toBe("built")
+      expect(builtWithoutQwen4.stagedFiles).toEqual([
+        "psionic-inkling-serve",
+        "inkling-kernels.metal"
+      ])
+      expect(sourceWarnings.some((w) => w.includes("qwen4-build.sh"))).toBe(true)
+
+      // 4. macOS codesign signs both psionic-inkling-serve and psionic-qwen4-serve
+      const signResources = path.join(tmp, "resources-sign")
+      fs.mkdirSync(path.join(signResources, "psionic"), { recursive: true })
+      fs.writeFileSync(path.join(signResources, "psionic", "psionic-inkling-serve"), makeMachOArm64())
+      fs.writeFileSync(path.join(signResources, "psionic", "psionic-qwen4-serve"), makeMachOArm64())
+      const signedPaths: string[] = []
+      const signOk = await signMacPsionicSidecar(signResources, "-", {
+        execFileSyncFn: ((_cmd: string, args: ReadonlyArray<string>) => {
+          signedPaths.push(args[args.length - 1]!)
+          return Buffer.alloc(0)
+        }) as unknown as typeof execFileSync
+      })
+      expect(signOk).toBe(true)
+      expect(signedPaths.map((p) => path.basename(p))).toEqual([
+        "psionic-inkling-serve",
+        "psionic-qwen4-serve"
+      ])
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("discovers psionic-qwen4-serve, kernels, single & 2-shard GGUFs, and mtp/mmproj companions across darwin-arm64, linux-x64, win32-x64, and darwin-x64", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-paths-test-"))
+    try {
+      const resourcesDir = path.join(tmp, "resources")
+      const macBinDir = path.join(resourcesDir, "psionic", "darwin-arm64")
+      const linuxBinDir = path.join(resourcesDir, "psionic", "linux-x64")
+      const winBinDir = path.join(resourcesDir, "psionic", "win32-x64")
+      const homeDir = path.join(tmp, "home")
+      const modelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+
+      fs.mkdirSync(macBinDir, { recursive: true })
+      fs.mkdirSync(linuxBinDir, { recursive: true })
+      fs.mkdirSync(winBinDir, { recursive: true })
+      fs.mkdirSync(modelDir, { recursive: true })
+
+      fs.writeFileSync(path.join(macBinDir, "psionic-qwen4-serve"), "#!/bin/sh\nexit 0\n")
+      fs.writeFileSync(path.join(macBinDir, "qwen4-kernels.metal"), "// metal kernels\n")
+      fs.writeFileSync(path.join(linuxBinDir, "psionic-qwen4-serve"), "#!/bin/sh\nexit 0\n")
+      fs.writeFileSync(path.join(linuxBinDir, "qwen4-kernels-cuda.ptxb"), makePtxb())
+      fs.writeFileSync(path.join(winBinDir, "psionic-qwen4-serve.exe"), makePeX64())
+      fs.writeFileSync(path.join(winBinDir, "qwen4-kernels-cuda.ptxb"), makePtxb())
+
+      // Incomplete 2-shard (only shard 1 present) is NOT marked installed
+      fs.writeFileSync(
+        path.join(modelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"),
+        "GGUF-SHARD-1"
+      )
+      const incomplete = resolveQwen4LocalPaths({
+        resourcesPath: resourcesDir,
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        env: {}
+      })
+      expect(incomplete.installed).toBe(false)
+
+      // Adding shard 2 + mtp + mmproj marks installed=true, mtpPresent=true, mmprojPresent=true
+      fs.writeFileSync(
+        path.join(modelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"),
+        "GGUF-SHARD-2"
+      )
+      fs.writeFileSync(path.join(modelDir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf"), "MTP")
+      fs.writeFileSync(path.join(modelDir, "mmproj-Qwen4-35B-A3B-BF16.gguf"), "MMPROJ")
+
+      const macResolved = resolveQwen4LocalPaths({
+        resourcesPath: resourcesDir,
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        env: {}
+      })
+      expect(macResolved.supported).toBe(true)
+      expect(macResolved.backend).toBe("metal")
+      expect(macResolved.installed).toBe(true)
+      expect(macResolved.variantId).toBe("qwen4-35b-a3b-iq2xs")
+      expect(macResolved.mtpPresent).toBe(true)
+      expect(macResolved.mmprojPresent).toBe(true)
+      expect(macResolved.binaryPath).toBe(path.join(macBinDir, "psionic-qwen4-serve"))
+      expect(macResolved.kernelsPath).toBe(path.join(macBinDir, "qwen4-kernels.metal"))
+
+      const linuxResolved = resolveQwen4LocalPaths({
+        resourcesPath: resourcesDir,
+        homeDir,
+        repoRoot: null,
+        platform: "linux",
+        arch: "x64",
+        env: {}
+      })
+      expect(linuxResolved.supported).toBe(true)
+      expect(linuxResolved.backend).toBe("cuda")
+      expect(linuxResolved.installed).toBe(true)
+      expect(linuxResolved.kernelsPath).toBe(path.join(linuxBinDir, "qwen4-kernels-cuda.ptxb"))
+
+      const winResolved = resolveQwen4LocalPaths({
+        resourcesPath: resourcesDir,
+        homeDir,
+        repoRoot: null,
+        platform: "win32",
+        arch: "x64",
+        env: {}
+      })
+      expect(winResolved.supported).toBe(true)
+      expect(winResolved.backend).toBe("cuda")
+      expect(winResolved.installed).toBe(true)
+      expect(winResolved.binaryPath).toBe(path.join(winBinDir, "psionic-qwen4-serve.exe"))
+
+      const intelMacResolved = resolveQwen4LocalPaths({
+        resourcesPath: resourcesDir,
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "x64",
+        env: {}
+      })
+      expect(intelMacResolved.supported).toBe(false)
+      expect(intelMacResolved.installed).toBe(false)
+
+      // Verify OA_PSIONIC_QWEN4_BIN and OA_PSIONIC_QWEN4_MODEL_PATH overrides
+      const customBin = path.join(tmp, "custom-qwen4-bin")
+      const customKernels = path.join(tmp, "qwen4-kernels.metal")
+      const customModel = path.join(tmp, "my-qwen4.gguf")
+      fs.writeFileSync(customBin, "#!/bin/sh\n")
+      fs.writeFileSync(customKernels, "// kernels\n")
+      fs.writeFileSync(customModel, "GGUF")
+      const envOverride = resolveQwen4LocalPaths({
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        env: {
+          OA_PSIONIC_QWEN4_BIN: customBin,
+          OA_PSIONIC_QWEN4_MODEL_PATH: customModel
+        }
+      })
+      expect(envOverride.installed).toBe(true)
+      expect(envOverride.binaryPath).toBe(customBin)
+      expect(envOverride.modelPath).toBe(customModel)
+
+      expect(parseQwen4LocalHealthPayload({ status: "ok", engine: "psionic-metal", ctx: 262144 }))
+        .toEqual({ ok: true, engine: "psionic-metal", ctx: 262144, model: null })
+      expect(parseQwen4LocalHealthPayload({ ok: true, model: "qwen4-35b-a3b" })).toEqual({
+        ok: true,
+        engine: null,
+        ctx: null,
+        model: "qwen4-35b-a3b"
+      })
+      expect(parseQwen4LocalHealthPayload({ status: "loading" })).toBeNull()
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("spawns Qwen4LocalSupervisor with --mtp / --mmproj flags, polls /health, and enforces 3-way mutual exclusion across Inkling, Ergo, and Qwen4", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-mutex-test-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const qwenModelPath = path.join(qwenModelDir, "Qwen4-35B-A3B-Q4_K_M.gguf")
+      const qwenMtpPath = path.join(qwenModelDir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf")
+      const qwenMmprojPath = path.join(qwenModelDir, "mmproj-Qwen4-35B-A3B-BF16.gguf")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels.metal")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenModelPath, "GGUF")
+      fs.writeFileSync(qwenMtpPath, "MTP")
+      fs.writeFileSync(qwenMmprojPath, "MMPROJ")
+      fs.writeFileSync(qwenKernelsPath, "// kernels\n")
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const qwenArgsLog = path.join(tmp, "qwen-args.jsonl")
+      const mockSidecarScript = path.join(tmp, "mock-sidecar.mjs")
+      fs.writeFileSync(
+        mockSidecarScript,
+        [
+          'import fs from "node:fs";',
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          'const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : ""; };',
+          'const port = Number(getFlag("--port"));',
+          'const kind = process.env.SIDECAR_KIND || "qwen4";',
+          "if (process.env.ARGS_LOG_OUT) {",
+          '  fs.appendFileSync(process.env.ARGS_LOG_OUT, JSON.stringify(args) + "\\n");',
+          "}",
+          "const server = http.createServer((req, res) => {",
+          '  if (req.url === "/health") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          "    res.end(JSON.stringify({",
+          '      ok: true,',
+          '      status: "ok",',
+          '      engine: "psionic-metal",',
+          '      ctx: Number(getFlag("--ctx-size") || getFlag("--ctx") || "32768"),',
+          "      lora: false,",
+          "      busy: false,",
+          "      model: kind,",
+          '      lora_file: ""',
+          "    }));",
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      const inklingPort = await findFreeLocalPort()
+      const ergoPort = await findFreeLocalPort()
+      const qwenPort = await findFreeLocalPort()
+
+      const inklingSup = new PsionicProcessSupervisor({
+        homeDir,
+        runDir: path.join(tmp, "run-inkling"),
+        logFilePath: path.join(tmp, "logs", "inkling.log"),
+        defaultPort: inklingPort,
+        portRangeStart: inklingPort,
+        portRangeEnd: inklingPort + 10,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: { ...process.env, SIDECAR_KIND: "inkling" },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockSidecarScript] }
+      })
+
+      const ergoSup = new ErgoLocalSupervisor({
+        homeDir,
+        defaultPort: ergoPort,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: { ...process.env, SIDECAR_KIND: "ergo" },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockSidecarScript] }
+      })
+
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        defaultPort: qwenPort,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        totalMemBytes: 128 * 1024 ** 3,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath,
+          SIDECAR_KIND: "qwen4",
+          ARGS_LOG_OUT: qwenArgsLog
+        },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockSidecarScript] }
+      })
+
+      const isPortServing = async (url: string): Promise<boolean> =>
+        (await probeSidecarHealth(url, {
+          timeoutMs: 250,
+          parseHealth: (b) => (typeof b === "object" && b !== null ? b : null)
+        })) !== null
+
+      const mutex = createDesktopSidecarMutualExclusion({
+        psionic: { stopServer: () => inklingSup.stop() },
+        localModels: {
+          ensureServerBaseUrl: async () => {
+            const snap = await inklingSup.ensureReady({
+              variantId: "inkling-2-mini",
+              modelPath: path.join(tmp, "inkling.gguf"),
+              ctxTokens: 32768
+            })
+            return `${snap.baseUrl}/v1`
+          },
+          restartServerBaseUrl: async () => {
+            const snap = await inklingSup.restartForVariantChange({
+              variantId: "inkling-2-mini",
+              modelPath: path.join(tmp, "inkling.gguf"),
+              ctxTokens: 32768
+            })
+            return `${snap.baseUrl}/v1`
+          }
+        },
+        ergoLocal: ergoSup,
+        qwen4Local: qwenSup
+      })
+
+      try {
+        // 1. Start Inkling -> Inkling serves on loopback
+        const inkUrl = await mutex.ensureServerBaseUrl()
+        expect(await isPortServing(inkUrl)).toBe(true)
+
+        // 2. Start Qwen4 (single-flight deduplicated) -> stops Inkling, spawns Qwen4 with --mtp & --mmproj & --ctx-size 262144
+        const [qwenUrl1, qwenUrl2] = await Promise.all([
+          mutex.ensureQwen4ServerBaseUrl(),
+          mutex.ensureQwen4ServerBaseUrl()
+        ])
+        expect(qwenUrl1).toBe(qwenUrl2)
+        expect(await isPortServing(inkUrl)).toBe(false)
+        expect(await isPortServing(qwenUrl1)).toBe(true)
+        expect(qwenSup.isMtpActive()).toBe(true)
+        expect(qwenSup.isVisionReady()).toBe(true)
+        expect(qwenSup.getModelDisplayName()).toBe("Qwen4 35B-A3B (Local · Q4_K_M)")
+
+        const argLines = fs.readFileSync(qwenArgsLog, "utf8").trim().split("\n")
+        expect(argLines).toHaveLength(1)
+        const spawnedArgs = JSON.parse(argLines[0]!) as string[]
+        expect(spawnedArgs).toEqual([
+          "--model",
+          qwenModelPath,
+          "--kernels",
+          qwenKernelsPath,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(new URL(qwenUrl1).port),
+          "--ctx-size",
+          "262144",
+          "--mtp",
+          qwenMtpPath,
+          "--mmproj",
+          qwenMmprojPath
+        ])
+
+        // 3. Start Ergo -> stops Qwen4, boots Ergo
+        const ergoUrl = await mutex.ensureErgoLocalServerBaseUrl()
+        expect(await isPortServing(qwenUrl1)).toBe(false)
+        expect(await isPortServing(ergoUrl)).toBe(true)
+
+        // 4. Start Inkling again -> stops Ergo, boots Inkling
+        const inkUrl2 = await mutex.ensureServerBaseUrl()
+        expect(await isPortServing(ergoUrl)).toBe(false)
+        expect(await isPortServing(inkUrl2)).toBe(true)
+      } finally {
+        await Promise.allSettled([inklingSup.stop(), ergoSup.dispose(), qwenSup.dispose()])
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("wires psionic/qwen4-35b-a3b into Desktop models picker, multimodal vision gating, and AuthModeCoordinator local_only fallback", () => {
+    expect(QWEN4_LOCAL_MODEL_OPTION_ID).toBe("psionic/qwen4-35b-a3b")
+    expect(isPsionicQwen4ModelId("qwen4-35b-a3b")).toBe(true)
+    expect(isQwen4LocalModelSelection(QWEN4_LOCAL_MODEL_OPTION_ID)).toBe(true)
+    expect(isLocalModelSelection(QWEN4_LOCAL_MODEL_OPTION_ID)).toBe(false)
+    expect(shouldBypassCloudAuthForSubmit(QWEN4_LOCAL_MODEL_OPTION_ID)).toBe(true)
+
+    const ref = parseModelRef(QWEN4_LOCAL_MODEL_OPTION_ID)
+    expect(ref.providerID).toBe(PSIONIC_PROVIDER_ID)
+    expect(ref.id).toBe(PSIONIC_QWEN4_MODEL_ID)
+
+    // Vision attachment gating honors mmproj companion readiness
+    expect(
+      isTextOnlyModelSelection(QWEN4_LOCAL_MODEL_OPTION_ID, { qwen4VisionReady: true })
+    ).toBe(false)
+    expect(
+      isTextOnlyModelSelection(QWEN4_LOCAL_MODEL_OPTION_ID, { qwen4VisionReady: false })
+    ).toBe(true)
+
+    const readyModels = buildDesktopModelsList(null, null, null, null, false, true)
+    const qwenReadyOpt = readyModels.find((m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID)
+    expect(qwenReadyOpt).toBeDefined()
+    expect(qwenReadyOpt?.local).toBe(true)
+    expect(qwenReadyOpt?.ready).toBe(true)
+    expect(qwenReadyOpt?.contextLimit).toBe(DEFAULT_QWEN4_CONTEXT_TOKENS)
+    expect(qwenReadyOpt?.outputLimit).toBe(DEFAULT_QWEN4_OUTPUT_TOKENS)
+
+    const missingModels = buildDesktopModelsList(null, null, null, null, false, false)
+    expect(missingModels.find((m) => m.id === QWEN4_LOCAL_MODEL_OPTION_ID)?.ready).toBe(false)
+
+    // AuthModeCoordinator selects psionic/qwen4-35b-a3b when Qwen4 is the installed local model
+    let currentPrefs: DesktopPrefs = {
+      ...DEFAULT_DESKTOP_PREFS,
+      selectedModel: "google/gemini-4-neon",
+      localOnlyMode: false
+    }
+    let engineModel = currentPrefs.selectedModel
+    const fakeBus = {
+      primaryWindow: () => null,
+      sendToAllRenderers: () => {},
+      sendToFocusedRenderer: () => {},
+      pushEventToWeb: () => {},
+      pushIdeEventToWeb: () => {},
+      pushRpcReplyToWeb: () => {},
+      pushSubmitAckToWeb: () => {},
+      focusWebInput: () => {},
+      pushCwdStateToWeb: () => {},
+      refreshGitStatusAndPush: async () => ({
+        isGitRepo: false,
+        cwd: os.tmpdir(),
+        branch: "",
+        totalAdditions: 0,
+        totalDeletions: 0,
+        files: []
+      }),
+      attachWindowListeners: () => {}
+    } satisfies DesktopWindowBus
+
+    const fakeRt = {
+      get prefs() {
+        return currentPrefs
+      },
+      set prefs(next: DesktopPrefs) {
+        currentPrefs = next
+      },
+      localOnlyMode: false,
+      authVerified: false,
+      authCheckInFlight: false,
+      store: {
+        savePrefs: (patch: Partial<DesktopPrefs>) => {
+          currentPrefs = { ...currentPrefs, ...patch }
+          return currentPrefs
+        }
+      },
+      localModels: {
+        hasAnyInstalledVariant: () => false,
+        handlePrefsChanged: () => {},
+        probeAndPrewarmIfConfigured: async () => {},
+        prewarmIfConfigured: () => {},
+        ensureProbed: async () => null
+      },
+      ergoLocal: {
+        resolvePaths: () => ({
+          supported: true,
+          binaryPath: null,
+          kernelsPath: null,
+          modelDir: null,
+          installed: false,
+          dsparkPresent: false
+        })
+      },
+      qwen4Local: {
+        resolvePaths: () => ({
+          supported: true,
+          backend: "metal" as const,
+          binaryPath: "/bin/psionic-qwen4-serve",
+          kernelsPath: "/bin/qwen4-kernels.metal",
+          modelDir: "/models/qwen4-35b-a3b",
+          modelPath: "/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf",
+          variantId: "qwen4-35b-a3b-q4km",
+          installed: true,
+          mtpPresent: true,
+          mtpPath: "/models/qwen4-35b-a3b/mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+          mmprojPresent: true,
+          mmprojPath: "/models/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf"
+        })
+      },
+      engine: {
+        setModel: (m: string) => {
+          engineModel = m
+        },
+        start: async () => {},
+        setAccessToken: () => {},
+        hydrateJobsForConversation: async () => []
+      },
+      logger: { info: () => {}, warn: () => {}, error: () => {} }
+    } as unknown as DesktopRuntime
+
+    const coordinator = createAuthModeCoordinator({
+      ensureRuntime: () => fakeRt,
+      windowBus: fakeBus
+    })
+    const nextPrefs = coordinator.enterLocalOnlyMode()
+    expect(nextPrefs.selectedModel).toBe(QWEN4_LOCAL_MODEL_OPTION_ID)
+    expect(engineModel).toBe(QWEN4_LOCAL_MODEL_OPTION_ID)
+  })
+})

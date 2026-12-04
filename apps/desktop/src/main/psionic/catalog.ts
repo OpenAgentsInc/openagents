@@ -1,2 +1,362 @@
-// Firm reason: 6 (Thin compatibility re-export from @openagentsinc/agent #14325).
-export * from "@openagentsinc/agent/sidecars/catalog.ts"
+// Firm reason: 6 (Electron desktop main-process Psionic Inkling 2 Mini & Qwen4-35B-A3B model catalog in Node.js #14337)
+
+import {
+  DEFAULT_DISK_HEADROOM_BYTES,
+  DSPARK_MTP_COMPANION as AGENT_DSPARK_MTP_COMPANION,
+  INKLING_2_MINI_ABLITERATED_MIX12G,
+  INKLING_2_MINI_ABLITERATED_MIX16G,
+  INKLING_2_MINI_CUSTOM,
+  INKLING_2_MINI_IQ4_NL,
+  INKLING_2_MINI_UNCENSORED_IQ2M,
+  INKLING_2_MINI_UNCENSORED_IQ3S,
+  INKLING_2_MINI_UNCENSORED_LORA,
+  INKLING_2_MINI_UNCENSORED_MAPLE,
+  INKLING_2_MINI_UNCENSORED_Q4K,
+  INKLING_DEFAULT_LOOPS,
+  selectDefaultVariant,
+  type DefaultVariantSelectionInput,
+  type PsionicOverlayKind,
+} from "@openagentsinc/agent/sidecars/catalog.ts";
+
+export {
+  DEFAULT_DISK_HEADROOM_BYTES,
+  INKLING_2_MINI_ABLITERATED_MIX12G,
+  INKLING_2_MINI_ABLITERATED_MIX16G,
+  INKLING_2_MINI_CUSTOM,
+  INKLING_2_MINI_IQ4_NL,
+  INKLING_2_MINI_UNCENSORED_IQ2M,
+  INKLING_2_MINI_UNCENSORED_IQ3S,
+  INKLING_2_MINI_UNCENSORED_LORA,
+  INKLING_2_MINI_UNCENSORED_MAPLE,
+  INKLING_2_MINI_UNCENSORED_Q4K,
+  INKLING_DEFAULT_LOOPS,
+  selectDefaultVariant,
+  type DefaultVariantSelectionInput,
+  type PsionicOverlayKind,
+};
+
+export type PsionicModelFamily = "inkling-2-mini" | "qwen4-35b-a3b";
+
+export interface PsionicModelShard {
+  readonly fileName: string;
+  readonly downloadURL: string;
+  readonly expectedBytes: number;
+  readonly sha256: string;
+}
+
+export interface PsionicModelVariant {
+  readonly id: string;
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly architecture: string;
+  readonly quantization: string;
+  readonly fileName: string;
+  readonly downloadURL: string;
+  readonly expectedBytes: number;
+  /** Lowercase hex SHA-256 digest, or empty string when unpinned (verified via GGUF v3 structure). */
+  readonly sha256: string;
+  readonly diskHeadroomBytes: number;
+  /** Minimum macOS unified memory (GB) for Metal execution. */
+  readonly minRamGB: number;
+  /** Minimum NVIDIA CUDA VRAM (GB) for CUDA execution. */
+  readonly minVramGB: number;
+  readonly sourceURL: string;
+  readonly isCustom: boolean;
+  /** Base variant ID required on disk before this overlay can run (null for standalone models). */
+  readonly baseVariantId: string | null;
+  readonly requiresHFToken: boolean;
+  /** Inclusive byte range end when downloading a prefix slice from Hugging Face. */
+  readonly httpRangeEnd: number | null;
+  readonly overlayKind: PsionicOverlayKind | null;
+  /** Model family (`"inkling-2-mini"` default when omitted, or `"qwen4-35b-a3b"`). */
+  readonly modelFamily?: PsionicModelFamily;
+  /** Shared install subdirectory under `~/.openagents/models/` (e.g. `"qwen4-35b-a3b"`). */
+  readonly installDirName?: string;
+  /** GPU-resident working set bytes when Per-Layer Embeddings (PLE) stay CPU mmap'd. */
+  readonly gpuResidentBytes?: number;
+  /** CPU mmap'd Per-Layer Embedding (PLE) bytes excluded from GPU VRAM pressure. */
+  readonly pleMmapBytes?: number;
+  /** Multi-shard split GGUF artifacts downloaded and SHA-256 verified atomically. */
+  readonly shards?: readonly PsionicModelShard[];
+}
+
+export interface PsionicCompanionFile {
+  readonly id: string;
+  readonly name: string;
+  readonly baseVariantId: string;
+  readonly fileName: string;
+  readonly downloadURL: string;
+  readonly sourceURL: string;
+  readonly bytes: number;
+  readonly expectedBytes: number;
+  /** Lowercase hex SHA-256 digest of the pinned companion artifact. */
+  readonly sha256: string;
+  readonly diskHeadroomBytes: number;
+  readonly description: string;
+  readonly optional: true;
+  readonly modelFamily?: PsionicModelFamily;
+  readonly installDirName?: string;
+}
+
+export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
+
+export const QWEN4_35B_A3B_Q4KM: PsionicModelVariant = {
+  id: "qwen4-35b-a3b-q4km",
+  name: "Qwen4 35B-A3B (Q4_K_M)",
+  shortLabel: "Q4_K_M (36 GB+ Mac / 24 GB CUDA)",
+  architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
+  quantization: "Q4_K_M",
+  fileName: "Qwen4-35B-A3B-Q4_K_M.gguf",
+  downloadURL:
+    "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf",
+  expectedBytes: 36_007_915_136,
+  sha256: "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 36,
+  minVramGB: 24,
+  sourceURL: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+  gpuResidentBytes: 24_764_705_216,
+  pleMmapBytes: 14_080_315_392,
+};
+
+export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
+  {
+    fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+    downloadURL:
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+    expectedBytes: 12_949_957_632,
+    sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+  },
+  {
+    fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+    downloadURL:
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+    expectedBytes: 11_520_259_072,
+    sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+  },
+];
+
+export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
+  id: "qwen4-35b-a3b-iq2xs",
+  name: "Qwen4 35B-A3B (UD-IQ2_XS, 2 Shards)",
+  shortLabel: "UD-IQ2_XS (24 GB Mac / 16 GB CUDA)",
+  architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
+  quantization: "UD-IQ2_XS",
+  fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+  downloadURL: QWEN4_35B_A3B_IQ2XS_SHARDS[0]!.downloadURL,
+  expectedBytes: 12_949_957_632 + 11_520_259_072,
+  sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 24,
+  minVramGB: 16,
+  sourceURL: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+  gpuResidentBytes: 12_943_101_440,
+  pleMmapBytes: 11_520_258_048,
+  shards: QWEN4_35B_A3B_IQ2XS_SHARDS,
+};
+
+export const QWEN4_35B_A3B_Q8_0: PsionicModelVariant = {
+  id: "qwen4-35b-a3b-q8_0",
+  name: "Qwen4 35B-A3B (Q8_0)",
+  shortLabel: "Q8_0 (64 GB Mac / 48 GB CUDA)",
+  architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
+  quantization: "Q8_0",
+  fileName: "Qwen4-35B-A3B-Q8_0.gguf",
+  downloadURL:
+    "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q8_0.gguf",
+  expectedBytes: 59_402_710_432,
+  sha256: "346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 64,
+  minVramGB: 48,
+  sourceURL: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+  gpuResidentBytes: 41_104_179_200,
+  pleMmapBytes: 18_298_531_232,
+};
+
+export const QWEN4_35B_A3B_CUSTOM: PsionicModelVariant = {
+  id: "qwen4-35b-a3b-custom",
+  name: "Custom Qwen4 35B-A3B GGUF",
+  shortLabel: "Custom Qwen4 GGUF",
+  architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
+  quantization: "Custom",
+  fileName: "Custom-Qwen4-35B-A3B.gguf",
+  downloadURL: "",
+  expectedBytes: 0,
+  sha256: "",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 24,
+  minVramGB: 16,
+  sourceURL: "",
+  isCustom: true,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+};
+
+export const INKLING_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  INKLING_2_MINI_IQ4_NL,
+  INKLING_2_MINI_UNCENSORED_LORA,
+  INKLING_2_MINI_UNCENSORED_MAPLE,
+  INKLING_2_MINI_UNCENSORED_Q4K,
+  INKLING_2_MINI_UNCENSORED_IQ3S,
+  INKLING_2_MINI_UNCENSORED_IQ2M,
+  INKLING_2_MINI_ABLITERATED_MIX16G,
+  INKLING_2_MINI_ABLITERATED_MIX12G,
+  INKLING_2_MINI_CUSTOM,
+];
+
+export const QWEN4_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  QWEN4_35B_A3B_Q4KM,
+  QWEN4_35B_A3B_IQ2XS,
+  QWEN4_35B_A3B_Q8_0,
+  QWEN4_35B_A3B_CUSTOM,
+];
+
+export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  ...INKLING_MODEL_CATALOG,
+  ...QWEN4_MODEL_CATALOG,
+];
+
+export const DSPARK_MTP_COMPANION: PsionicCompanionFile = AGENT_DSPARK_MTP_COMPANION;
+
+/** Optional Qwen4 Multi-Token Prediction speculative draft head stored in `~/.openagents/models/qwen4-35b-a3b/`. */
+export const QWEN4_MTP_Q4KM_COMPANION: PsionicCompanionFile = {
+  id: "qwen4-mtp-q4km",
+  name: "Qwen4 MTP Speculative Drafter (Q4_K_M)",
+  baseVariantId: QWEN4_35B_A3B_Q4KM.id,
+  fileName: "mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+  downloadURL:
+    "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+  sourceURL: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF",
+  bytes: 1_288_913_120,
+  expectedBytes: 1_288_913_120,
+  sha256: "f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  description: "Optional Qwen4 Multi-Token Prediction draft head for faster decoding (+1.20 GiB)",
+  optional: true,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+};
+
+/** Optional Qwen4 BF16 multimodal vision projector stored in `~/.openagents/models/qwen4-35b-a3b/`. */
+export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
+  id: "qwen4-mmproj-bf16",
+  name: "Qwen4 Vision Projector (BF16)",
+  baseVariantId: QWEN4_35B_A3B_Q4KM.id,
+  fileName: "mmproj-Qwen4-35B-A3B-BF16.gguf",
+  downloadURL:
+    "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  sourceURL: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF",
+  bytes: 902_822_368,
+  expectedBytes: 902_822_368,
+  sha256: "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  description: "Optional Qwen4 BF16 multimodal vision projector for image attachments (+0.84 GiB)",
+  optional: true,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: QWEN4_MODEL_DIR_NAME,
+};
+
+export const QWEN4_COMPANIONS: readonly PsionicCompanionFile[] = [
+  QWEN4_MTP_Q4KM_COMPANION,
+  QWEN4_MMPROJ_BF16_COMPANION,
+];
+
+export const PSIONIC_COMPANION_CATALOG: readonly PsionicCompanionFile[] = [
+  DSPARK_MTP_COMPANION,
+  ...QWEN4_COMPANIONS,
+];
+
+export function resolveVariantModelFamily(
+  variant: Pick<PsionicModelVariant, "id" | "modelFamily"> | undefined | null,
+): PsionicModelFamily {
+  if (!variant) return "inkling-2-mini";
+  if (variant.modelFamily) return variant.modelFamily;
+  return variant.id.startsWith("qwen4-") ? "qwen4-35b-a3b" : "inkling-2-mini";
+}
+
+export function getVariantById(
+  id: string,
+  catalog: readonly PsionicModelVariant[] = PSIONIC_MODEL_CATALOG,
+): PsionicModelVariant | undefined {
+  return catalog.find((entry) => entry.id === id);
+}
+
+export function getCompanionById(
+  id: string,
+  companions: readonly PsionicCompanionFile[] = PSIONIC_COMPANION_CATALOG,
+): PsionicCompanionFile | undefined {
+  return companions.find((entry) => entry.id === id);
+}
+
+export function isOverlayVariant(variant: PsionicModelVariant): boolean {
+  return variant.baseVariantId !== null;
+}
+
+export function getBaseVariant(
+  variant: PsionicModelVariant,
+  catalog: readonly PsionicModelVariant[] = PSIONIC_MODEL_CATALOG,
+): PsionicModelVariant {
+  if (!variant.baseVariantId) {
+    return variant;
+  }
+  const base = getVariantById(variant.baseVariantId, catalog);
+  if (!base) {
+    throw new Error(
+      `Overlay variant "${variant.id}" references unknown base variant "${variant.baseVariantId}"`,
+    );
+  }
+  return base;
+}
+
+/**
+ * Selects the recommended Qwen4-35B-A3B variant for the host's hardware using PLE-aware thresholds:
+ * - CUDA: >= 48 GB VRAM -> Q8_0, >= 24 GB VRAM -> Q4_K_M (23.06 GiB GPU-resident), >= 16 GB VRAM -> UD-IQ2_XS (12.05 GiB GPU-resident).
+ * - macOS Metal: >= 64 GB RAM -> Q4_K_M (or Q8_0 on >= 96 GB), >= 36 GB RAM -> Q4_K_M, >= 24 GB RAM -> UD-IQ2_XS.
+ */
+export function selectDefaultQwen4Variant(
+  input: DefaultVariantSelectionInput,
+): PsionicModelVariant {
+  const cudaVramGB = input.cudaVramGB ?? 0;
+  if (input.platform !== "darwin" && cudaVramGB > 0) {
+    if (cudaVramGB >= 48 && input.ramGB >= 64) {
+      return QWEN4_35B_A3B_Q8_0;
+    }
+    if (cudaVramGB >= 24 && input.ramGB >= 36) {
+      return QWEN4_35B_A3B_Q4KM;
+    }
+    return QWEN4_35B_A3B_IQ2XS;
+  }
+  if (input.ramGB >= 96) {
+    return QWEN4_35B_A3B_Q8_0;
+  }
+  if (input.ramGB >= 36) {
+    return QWEN4_35B_A3B_Q4KM;
+  }
+  return QWEN4_35B_A3B_IQ2XS;
+}

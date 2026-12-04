@@ -1,0 +1,656 @@
+// Firm reason: 6 (Electron desktop main-process Psionic Qwen4-35B-A3B binary/checkpoint/companion resolver and HTTP sidecar supervisor #14337)
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { HttpSidecarSupervisor } from "@openagentsinc/agent";
+import {
+  QWEN4_35B_A3B_CUSTOM,
+  QWEN4_35B_A3B_IQ2XS,
+  QWEN4_35B_A3B_Q4KM,
+  QWEN4_35B_A3B_Q8_0,
+  QWEN4_MODEL_CATALOG,
+  QWEN4_MODEL_DIR_NAME,
+  getVariantById,
+  type PsionicModelVariant,
+} from "./catalog.ts";
+import { recommendQwen4ContextTokens, type PsionicBackend } from "./hardware.ts";
+
+export interface Qwen4LocalResolvedPaths {
+  readonly supported: boolean;
+  readonly backend: PsionicBackend;
+  readonly binaryPath: string | null;
+  readonly kernelsPath: string | null;
+  readonly modelDir: string | null;
+  readonly modelPath: string | null;
+  readonly variantId: string | null;
+  readonly installed: boolean;
+  readonly mtpPresent: boolean;
+  readonly mtpPath: string | null;
+  readonly mmprojPresent: boolean;
+  readonly mmprojPath: string | null;
+}
+
+export interface Qwen4LocalPathOptions {
+  readonly resourcesPath?: string | undefined;
+  readonly isPackaged?: boolean | undefined;
+  readonly repoRoot?: string | null | undefined;
+  readonly homeDir?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly preferredVariantId?: string | null | undefined;
+  /** Allows `/Users/christopherdavid/work/psionic/psionic/build` fallback in unpackaged dev runs (default `true` unless `repoRoot === null`). */
+  readonly allowDevWorktreeFallback?: boolean | undefined;
+}
+
+export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
+  readonly logInfo?: ((msg: string) => void) | undefined;
+  readonly logWarn?: ((msg: string) => void) | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly defaultPort?: number | undefined;
+  readonly healthPollMs?: number | undefined;
+  readonly bootTimeoutMs?: number | undefined;
+  readonly stopTimeoutMs?: number | undefined;
+  readonly ctxTokens?: number | undefined;
+  readonly getContextOverride?: (() => number) | undefined;
+  readonly getPreferredVariantId?: (() => string | null | undefined) | undefined;
+  readonly getMtpEnabled?: (() => boolean) | undefined;
+  readonly getMmprojEnabled?: (() => boolean) | undefined;
+  readonly totalMemBytes?: number | undefined;
+  readonly gpuVramTotalGB?: number | undefined;
+  readonly spawnCommand?:
+    | { readonly command: string; readonly prefixArgs?: readonly string[] | undefined }
+    | undefined;
+}
+
+export interface Qwen4HealthPayload {
+  readonly ok: true;
+  readonly engine: string | null;
+  readonly ctx: number | null;
+  readonly model: string | null;
+}
+
+export const DEFAULT_QWEN4_LOCAL_PORT = 8093;
+export const DEV_PSIONIC_WORKTREE_ROOT = "/Users/christopherdavid/work/psionic";
+
+function isNonEmptyFile(filePath: string): boolean {
+  try {
+    const st = fs.statSync(filePath);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function resolveTargetBackendAndFiles(
+  platform: NodeJS.Platform,
+  arch: string,
+): {
+  readonly supported: boolean;
+  readonly backend: PsionicBackend;
+  readonly binaryName: string | null;
+  readonly kernelFiles: readonly string[];
+} {
+  if (platform === "darwin" && arch === "arm64") {
+    return {
+      supported: true,
+      backend: "metal",
+      binaryName: "psionic-qwen4-serve",
+      kernelFiles: ["qwen4-kernels.metal"],
+    };
+  }
+  if (platform === "win32" && arch === "x64") {
+    return {
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve.exe",
+      kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"],
+    };
+  }
+  if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
+    return {
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve",
+      kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"],
+    };
+  }
+  return {
+    supported: false,
+    backend: "none",
+    binaryName: null,
+    kernelFiles: [],
+  };
+}
+
+function defaultIsPackaged(): boolean {
+  const proc = process as NodeJS.Process & { defaultApp?: boolean; resourcesPath?: string };
+  if (typeof proc.resourcesPath !== "string" || proc.resourcesPath.length === 0) {
+    return false;
+  }
+  return proc.defaultApp !== true;
+}
+
+function checkVariantFilesPresent(modelDir: string, variant: PsionicModelVariant): string | null {
+  if (variant.shards && variant.shards.length > 0) {
+    for (const shard of variant.shards) {
+      if (!isNonEmptyFile(path.join(modelDir, shard.fileName))) {
+        return null;
+      }
+    }
+    return path.join(modelDir, variant.shards[0]!.fileName);
+  }
+  const primary = path.join(modelDir, variant.fileName);
+  return isNonEmptyFile(primary) ? primary : null;
+}
+
+function checkSplitShardsComplete(modelDir: string, firstShardName: string): boolean {
+  const match = /^(.*)-00001-of-(\d{5})\.gguf$/i.exec(firstShardName);
+  if (!match) return true;
+  const prefix = match[1]!;
+  const totalCount = Number.parseInt(match[2]!, 10);
+  if (!Number.isInteger(totalCount) || totalCount < 1 || totalCount > 128) return false;
+  for (let idx = 1; idx <= totalCount; idx += 1) {
+    const idxStr = String(idx).padStart(5, "0");
+    const shardName = `${prefix}-${idxStr}-of-${match[2]!}.gguf`;
+    if (!isNonEmptyFile(path.join(modelDir, shardName))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4LocalResolvedPaths {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const env = opts.env ?? process.env;
+  const homeDir = opts.homeDir ?? os.homedir();
+  const isPackaged = opts.isPackaged ?? defaultIsPackaged();
+
+  const targetInfo = resolveTargetBackendAndFiles(platform, arch);
+  if (!targetInfo.supported || !targetInfo.binaryName) {
+    return {
+      supported: false,
+      backend: "none",
+      binaryPath: null,
+      kernelsPath: null,
+      modelDir: null,
+      modelPath: null,
+      variantId: null,
+      installed: false,
+      mtpPresent: false,
+      mtpPath: null,
+      mmprojPresent: false,
+      mmprojPath: null,
+    };
+  }
+
+  const targetSlug = `${platform}-${arch}`;
+  const binaryCandidates: string[] = [];
+  const envBin = env["OA_PSIONIC_QWEN4_BIN"]?.trim();
+  if (envBin) {
+    binaryCandidates.push(envBin);
+  }
+  if (opts.resourcesPath) {
+    binaryCandidates.push(path.join(opts.resourcesPath, "psionic", targetSlug, targetInfo.binaryName));
+    binaryCandidates.push(path.join(opts.resourcesPath, "psionic", targetInfo.binaryName));
+    binaryCandidates.push(path.join(opts.resourcesPath, targetInfo.binaryName));
+  }
+  binaryCandidates.push(path.join(homeDir, ".openagents", "bin", targetInfo.binaryName));
+
+  const allowDevFallback =
+    !isPackaged && (opts.allowDevWorktreeFallback ?? opts.repoRoot !== null);
+
+  if (!isPackaged) {
+    if (opts.repoRoot) {
+      binaryCandidates.push(
+        path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", targetSlug, targetInfo.binaryName),
+      );
+      binaryCandidates.push(path.join(opts.repoRoot, "psionic", "build", targetInfo.binaryName));
+      binaryCandidates.push(
+        path.join(opts.repoRoot, "psionic", "build", `stage-${targetSlug}`, targetInfo.binaryName),
+      );
+      binaryCandidates.push(
+        path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", targetInfo.binaryName),
+      );
+      binaryCandidates.push(
+        path.join(
+          opts.repoRoot,
+          "vendor",
+          "psionic",
+          "psionic",
+          "build",
+          `stage-${targetSlug}`,
+          targetInfo.binaryName,
+        ),
+      );
+      binaryCandidates.push(
+        path.resolve(opts.repoRoot, "..", "psionic", "psionic", "build", targetInfo.binaryName),
+      );
+    }
+    if (allowDevFallback) {
+      binaryCandidates.push(
+        path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "build", targetInfo.binaryName),
+      );
+    }
+  }
+
+  let binaryPath: string | null = null;
+  for (const candidate of binaryCandidates) {
+    if (isNonEmptyFile(candidate)) {
+      binaryPath = candidate;
+      break;
+    }
+  }
+
+  const kernelCandidates: string[] = [];
+  const envKernels = env["OA_PSIONIC_QWEN4_KERNELS"]?.trim();
+  if (envKernels) {
+    kernelCandidates.push(envKernels);
+  }
+  for (const kernelFile of targetInfo.kernelFiles) {
+    if (binaryPath) {
+      const binDir = path.dirname(binaryPath);
+      kernelCandidates.push(path.join(binDir, kernelFile));
+      if (targetInfo.backend === "metal") {
+        kernelCandidates.push(path.resolve(binDir, "..", "metal", kernelFile));
+      } else if (targetInfo.backend === "cuda") {
+        kernelCandidates.push(path.resolve(binDir, "..", "cuda", kernelFile));
+      }
+    }
+    if (opts.resourcesPath) {
+      kernelCandidates.push(path.join(opts.resourcesPath, "psionic", targetSlug, kernelFile));
+      kernelCandidates.push(path.join(opts.resourcesPath, "psionic", kernelFile));
+      kernelCandidates.push(path.join(opts.resourcesPath, kernelFile));
+    }
+    kernelCandidates.push(path.join(homeDir, ".openagents", "bin", kernelFile));
+    if (!isPackaged) {
+      if (opts.repoRoot) {
+        kernelCandidates.push(
+          path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", targetSlug, kernelFile),
+        );
+        kernelCandidates.push(path.join(opts.repoRoot, "psionic", "build", kernelFile));
+        if (targetInfo.backend === "metal") {
+          kernelCandidates.push(path.join(opts.repoRoot, "psionic", "metal", kernelFile));
+          kernelCandidates.push(
+            path.join(opts.repoRoot, "vendor", "psionic", "psionic", "metal", kernelFile),
+          );
+        } else if (targetInfo.backend === "cuda") {
+          kernelCandidates.push(path.join(opts.repoRoot, "psionic", "cuda", kernelFile));
+          kernelCandidates.push(
+            path.join(opts.repoRoot, "vendor", "psionic", "psionic", "cuda", kernelFile),
+          );
+        }
+        kernelCandidates.push(
+          path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", kernelFile),
+        );
+      }
+      if (allowDevFallback) {
+        kernelCandidates.push(
+          path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "build", kernelFile),
+        );
+        if (targetInfo.backend === "metal") {
+          kernelCandidates.push(
+            path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "metal", kernelFile),
+          );
+        } else if (targetInfo.backend === "cuda") {
+          kernelCandidates.push(
+            path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "cuda", kernelFile),
+          );
+        }
+      }
+    }
+  }
+
+  let kernelsPath: string | null = null;
+  for (const candidate of kernelCandidates) {
+    if (isNonEmptyFile(candidate)) {
+      kernelsPath = candidate;
+      break;
+    }
+  }
+
+  const explicitModelPath = env["OA_PSIONIC_QWEN4_MODEL_PATH"]?.trim() ?? "";
+  const explicitModelDir = env["OA_PSIONIC_QWEN4_MODEL_DIR"]?.trim() ?? "";
+  const defaultModelDir = path.join(homeDir, ".openagents", "models", QWEN4_MODEL_DIR_NAME);
+
+  let modelDir: string | null = explicitModelDir || defaultModelDir;
+  let modelPath: string | null = null;
+  let variantId: string | null = null;
+
+  if (explicitModelPath && isNonEmptyFile(explicitModelPath)) {
+    modelPath = explicitModelPath;
+    if (!explicitModelDir) {
+      modelDir = path.dirname(explicitModelPath);
+    }
+    const base = path.basename(explicitModelPath);
+    const matching = QWEN4_MODEL_CATALOG.find((v) => v.fileName === base);
+    variantId = matching?.id ?? null;
+  } else if (modelDir) {
+    const preferred = opts.preferredVariantId
+      ? getVariantById(opts.preferredVariantId, QWEN4_MODEL_CATALOG)
+      : undefined;
+    if (preferred) {
+      const found = checkVariantFilesPresent(modelDir, preferred);
+      if (found) {
+        modelPath = found;
+        variantId = preferred.id;
+      }
+    }
+
+    if (!modelPath) {
+      const orderedCatalog = [
+        QWEN4_35B_A3B_Q4KM,
+        QWEN4_35B_A3B_Q8_0,
+        QWEN4_35B_A3B_IQ2XS,
+        QWEN4_35B_A3B_CUSTOM,
+      ];
+      for (const candidate of orderedCatalog) {
+        const found = checkVariantFilesPresent(modelDir, candidate);
+        if (found) {
+          modelPath = found;
+          variantId = candidate.id;
+          break;
+        }
+      }
+    }
+
+    if (!modelPath) {
+      try {
+        const entries = fs.readdirSync(modelDir).sort();
+        for (const entry of entries) {
+          if (!entry.toLowerCase().endsWith(".gguf")) continue;
+          if (/^(mtp|mmproj)-/i.test(entry)) continue;
+          // Skip secondary split shards (`-00002-of-00002.gguf`, etc.); only pick primary `-00001-of-` or unsplit GGUF.
+          const shardMatch = /-(\d{5})-of-\d{5}\.gguf$/i.exec(entry);
+          if (shardMatch && shardMatch[1] !== "00001") continue;
+          const full = path.join(modelDir, entry);
+          if (!isNonEmptyFile(full)) continue;
+          if (shardMatch && !checkSplitShardsComplete(modelDir, entry)) continue;
+          modelPath = full;
+          break;
+        }
+      } catch {
+        // Directory does not exist yet.
+      }
+    }
+  }
+
+  let mtpPath: string | null = null;
+  let mmprojPath: string | null = null;
+
+  const explicitMtp = env["OA_PSIONIC_QWEN4_MTP_PATH"]?.trim() ?? "";
+  if (explicitMtp && isNonEmptyFile(explicitMtp)) {
+    mtpPath = explicitMtp;
+  }
+  const explicitMmproj = env["OA_PSIONIC_QWEN4_MMPROJ_PATH"]?.trim() ?? "";
+  if (explicitMmproj && isNonEmptyFile(explicitMmproj)) {
+    mmprojPath = explicitMmproj;
+  }
+
+  if (modelDir) {
+    if (!mtpPath) {
+      const defaultMtp = path.join(modelDir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf");
+      if (isNonEmptyFile(defaultMtp)) {
+        mtpPath = defaultMtp;
+      } else {
+        try {
+          const match = fs
+            .readdirSync(modelDir)
+            .sort()
+            .find(
+              (f) =>
+                /^mtp-qwen4-35b-a3b-.*\.gguf$/i.test(f) &&
+                isNonEmptyFile(path.join(modelDir, f)),
+            );
+          if (match) {
+            mtpPath = path.join(modelDir, match);
+          }
+        } catch {
+          // Ignore missing dir.
+        }
+      }
+    }
+
+    if (!mmprojPath) {
+      const defaultMmproj = path.join(modelDir, "mmproj-Qwen4-35B-A3B-BF16.gguf");
+      if (isNonEmptyFile(defaultMmproj)) {
+        mmprojPath = defaultMmproj;
+      } else {
+        try {
+          const match = fs
+            .readdirSync(modelDir)
+            .sort()
+            .find(
+              (f) =>
+                /^mmproj-qwen4-35b-a3b-.*\.gguf$/i.test(f) &&
+                isNonEmptyFile(path.join(modelDir, f)),
+            );
+          if (match) {
+            mmprojPath = path.join(modelDir, match);
+          }
+        } catch {
+          // Ignore missing dir.
+        }
+      }
+    }
+  }
+
+  return {
+    supported: true,
+    backend: targetInfo.backend,
+    binaryPath,
+    kernelsPath,
+    modelDir,
+    modelPath,
+    variantId,
+    installed: Boolean(binaryPath && kernelsPath && modelPath),
+    mtpPresent: mtpPath !== null,
+    mtpPath,
+    mmprojPresent: mmprojPath !== null,
+    mmprojPath,
+  };
+}
+
+export function parseQwen4LocalHealthPayload(raw: unknown): Qwen4HealthPayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const isOk = rec["ok"] === true || rec["status"] === "ok";
+  if (!isOk) return null;
+  return {
+    ok: true,
+    engine: typeof rec["engine"] === "string" ? rec["engine"] : null,
+    ctx: typeof rec["ctx"] === "number" && Number.isFinite(rec["ctx"]) ? rec["ctx"] : null,
+    model: typeof rec["model"] === "string" ? rec["model"] : null,
+  };
+}
+
+export class Qwen4LocalSupervisor {
+  private activeBaseUrl: string | null = null;
+  private lastHealth: Qwen4HealthPayload | null = null;
+  private lastSpawnedWithMtp = false;
+  private lastSpawnedWithMmproj = false;
+  private readonly defaultPort: number;
+  private readonly opts: Qwen4LocalSupervisorOptions;
+  private readonly httpSupervisor: HttpSidecarSupervisor<Qwen4HealthPayload>;
+
+  constructor(opts: Qwen4LocalSupervisorOptions = {}) {
+    this.opts = opts;
+    this.defaultPort = opts.defaultPort ?? DEFAULT_QWEN4_LOCAL_PORT;
+    this.httpSupervisor = new HttpSidecarSupervisor<Qwen4HealthPayload>({
+      name: "psionic-qwen4-serve",
+      parseHealth: parseQwen4LocalHealthPayload,
+      fetchFn: opts.fetchFn,
+      platform: opts.platform ?? process.platform,
+      defaultPort: this.defaultPort,
+      allowEphemeralPortFallback: true,
+      healthPollMs: opts.healthPollMs ?? 250,
+      bootTimeoutMs: opts.bootTimeoutMs ?? 60_000,
+      stopTimeoutMs: opts.stopTimeoutMs ?? 3_000,
+    });
+  }
+
+  resolvePaths(): Qwen4LocalResolvedPaths {
+    const preferredVariantId =
+      this.opts.getPreferredVariantId?.() ?? this.opts.preferredVariantId;
+    return resolveQwen4LocalPaths({
+      ...this.opts,
+      ...(preferredVariantId !== undefined ? { preferredVariantId } : {}),
+    });
+  }
+
+  getEffectiveContextTokens(): number {
+    const override = this.opts.getContextOverride?.() ?? this.opts.ctxTokens ?? 0;
+    if (Number.isFinite(override) && override > 0) {
+      return Math.max(4096, Math.min(1_048_576, Math.round(override)));
+    }
+    const resolved = this.resolvePaths();
+    const totalMemBytes = this.opts.totalMemBytes ?? os.totalmem();
+    const systemRamGB = Math.round(totalMemBytes / (1024 ** 3));
+    const gpuVramTotalGB = this.opts.gpuVramTotalGB ?? 0;
+    return recommendQwen4ContextTokens(resolved.backend, systemRamGB, gpuVramTotalGB);
+  }
+
+  getModelDisplayName(): string {
+    const resolved = this.resolvePaths();
+    if (resolved.variantId) {
+      const variant = getVariantById(resolved.variantId, QWEN4_MODEL_CATALOG);
+      if (variant) {
+        return `Qwen4 35B-A3B (Local · ${variant.quantization})`;
+      }
+    }
+    if (resolved.modelPath) {
+      return `Qwen4 35B-A3B (Local · ${path.basename(resolved.modelPath, ".gguf")})`;
+    }
+    return "Qwen4 35B-A3B (Local)";
+  }
+
+  isMtpActive(): boolean {
+    const mtpEnabled = this.opts.getMtpEnabled?.() ?? true;
+    if (!mtpEnabled) return false;
+    if (this.activeBaseUrl && this.httpSupervisor.childProcess) {
+      return this.lastSpawnedWithMtp;
+    }
+    return this.resolvePaths().mtpPresent;
+  }
+
+  isVisionReady(): boolean {
+    const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
+    if (!mmprojEnabled) return false;
+    if (this.activeBaseUrl && this.httpSupervisor.childProcess) {
+      return this.lastSpawnedWithMmproj;
+    }
+    return this.resolvePaths().mmprojPresent;
+  }
+
+  getLastHealth(): Qwen4HealthPayload | null {
+    return this.lastHealth;
+  }
+
+  async ensureServerBaseUrl(): Promise<string> {
+    const envUrl = (this.opts.env ?? process.env)["OA_PSIONIC_QWEN4_URL"]?.trim();
+    if (envUrl) {
+      return envUrl.endsWith("/v1") ? envUrl : `${envUrl.replace(/\/+$/, "")}/v1`;
+    }
+    if (this.activeBaseUrl) {
+      const health = await this.httpSupervisor.probeHealth(this.activeBaseUrl);
+      if (health) {
+        this.lastHealth = health;
+        return this.activeBaseUrl;
+      }
+    }
+    if (!this.httpSupervisor.childProcess && !this.opts.spawnCommand) {
+      const existingHealth = await this.httpSupervisor.probeHealth(this.defaultPort);
+      if (existingHealth) {
+        this.lastHealth = existingHealth;
+        this.activeBaseUrl = `http://127.0.0.1:${this.defaultPort}/v1`;
+        return this.activeBaseUrl;
+      }
+    }
+    return await this.httpSupervisor.runSingleFlight("qwen4-local", () => this.spawnAndWait());
+  }
+
+  async restartServerBaseUrl(): Promise<string> {
+    await this.dispose();
+    return await this.ensureServerBaseUrl();
+  }
+
+  private async spawnAndWait(): Promise<string> {
+    const resolved = this.resolvePaths();
+    if (
+      !this.opts.spawnCommand &&
+      (!resolved.installed || !resolved.binaryPath || !resolved.kernelsPath || !resolved.modelPath)
+    ) {
+      throw new Error(
+        "Local Qwen4 35B-A3B runtime or GGUF checkpoint not found (expected ~/.openagents/models/qwen4-35b-a3b and psionic-qwen4-serve).",
+      );
+    }
+
+    const port = await this.httpSupervisor.findFreePort(this.defaultPort);
+    const baseUrl = `http://127.0.0.1:${port}/v1`;
+    const homeDir = this.opts.homeDir ?? os.homedir();
+    const logFilePath = path.join(homeDir, ".openagents", "logs", "psionic-qwen4-serve.log");
+
+    const command = this.opts.spawnCommand ? this.opts.spawnCommand.command : resolved.binaryPath!;
+    const prefixArgs = this.opts.spawnCommand?.prefixArgs ?? [];
+    const ctxSize = this.getEffectiveContextTokens();
+    const mtpEnabled = this.opts.getMtpEnabled?.() ?? true;
+    const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
+    const useMtp = mtpEnabled && resolved.mtpPresent && Boolean(resolved.mtpPath);
+    const useMmproj = mmprojEnabled && resolved.mmprojPresent && Boolean(resolved.mmprojPath);
+
+    const serverArgs: string[] = [
+      "--model",
+      resolved.modelPath ?? "",
+      "--kernels",
+      resolved.kernelsPath ?? "",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--ctx-size",
+      String(ctxSize),
+    ];
+    if (useMtp && resolved.mtpPath) {
+      serverArgs.push("--mtp", resolved.mtpPath);
+    }
+    if (useMmproj && resolved.mmprojPath) {
+      serverArgs.push("--mmproj", resolved.mmprojPath);
+    }
+
+    const boot = await this.httpSupervisor.spawnAndWaitForHealth({
+      command,
+      args: [...prefixArgs, ...serverArgs],
+      port,
+      logFilePath,
+      ...(this.opts.env ? { env: this.opts.env } : {}),
+      logTailLines: 5,
+      onSpawned: (proc) => {
+        this.opts.logInfo?.(`Spawned psionic-qwen4-serve on ${baseUrl} (pid=${proc.pid ?? -1})`);
+      },
+      onExitAfterReady: () => {
+        this.activeBaseUrl = null;
+        this.lastHealth = null;
+      },
+    });
+
+    this.lastHealth = boot.health;
+    this.lastSpawnedWithMtp = useMtp;
+    this.lastSpawnedWithMmproj = useMmproj;
+    this.activeBaseUrl = baseUrl;
+    return baseUrl;
+  }
+
+  async stop(): Promise<void> {
+    await this.dispose();
+  }
+
+  async dispose(): Promise<void> {
+    this.activeBaseUrl = null;
+    this.lastHealth = null;
+    this.lastSpawnedWithMtp = false;
+    this.lastSpawnedWithMmproj = false;
+    await this.httpSupervisor.stopProcess();
+  }
+}

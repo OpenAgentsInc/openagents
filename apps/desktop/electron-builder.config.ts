@@ -208,22 +208,32 @@ export async function signMacPsionicSidecar(
     readonly execFileSyncFn?: typeof execFileSync | undefined
   }
 ): Promise<boolean> {
-  const sidecarPath = path.join(resourcesDir, "psionic", "psionic-inkling-serve")
-  try {
-    await access(sidecarPath)
-  } catch {
-    return false
-  }
-  await chmod(sidecarPath, 0o755)
+  const sidecarNames = [
+    "psionic-inkling-serve",
+    "psionic-ergo-metal",
+    "psionic-qwen4-serve"
+  ] as const
   const entitlementsPath =
     opts?.entitlementsPath ?? path.join(packageDir, "resources", "mac", "entitlements.mac.plist")
   const runExec = opts?.execFileSyncFn ?? execFileSync
-  runExec(
-    "codesign",
-    [...buildMacSidecarCodesignArgs(sidecarPath, identity, entitlementsPath)],
-    { stdio: "inherit" }
-  )
-  return true
+  let signedAny = false
+
+  for (const name of sidecarNames) {
+    const sidecarPath = path.join(resourcesDir, "psionic", name)
+    try {
+      await access(sidecarPath)
+    } catch {
+      continue
+    }
+    await chmod(sidecarPath, 0o755)
+    runExec(
+      "codesign",
+      [...buildMacSidecarCodesignArgs(sidecarPath, identity, entitlementsPath)],
+      { stdio: "inherit" }
+    )
+    signedAny = true
+  }
+  return signedAny
 }
 
 export function resolvePsionicExtraResources(target: DesktopTarget): Array<{

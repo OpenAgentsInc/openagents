@@ -44,6 +44,17 @@ export type CudaKernelDecision =
       readonly error: string
     }
 
+export type Qwen4CudaKernelDecision =
+  | {
+      readonly ok: true
+      readonly kernelFile: "qwen4-kernels-cuda.ptxb" | "qwen4-kernels-cuda.cu"
+      readonly warning: string | null
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+    }
+
 export interface StagePsionicResult {
   readonly target: DesktopTarget
   readonly plan: PsionicStagePlan
@@ -167,6 +178,68 @@ export function resolveStagePlan(target: DesktopTarget): PsionicStagePlan {
   }
 }
 
+export function resolveQwen4StagePlan(target: DesktopTarget): PsionicStagePlan {
+  const stagingRelDir = path.posix.join("resources", "psionic", `${target.os}-${target.cpu}`)
+
+  if (target.os === "darwin" && target.cpu === "arm64") {
+    return {
+      target,
+      stagingRelDir,
+      supported: true,
+      backend: "metal",
+      binaryName: "psionic-qwen4-serve",
+      binaryFormat: "macho-arm64",
+      primaryKernel: "qwen4-kernels.metal",
+      fallbackKernel: null,
+      buildScriptRelPath: "psionic/platform/qwen4-build.sh",
+      cudaTarget: null
+    }
+  }
+
+  if (target.os === "win32" && target.cpu === "x64") {
+    return {
+      target,
+      stagingRelDir,
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve.exe",
+      binaryFormat: "pe-x64",
+      primaryKernel: "qwen4-kernels-cuda.ptxb",
+      fallbackKernel: "qwen4-kernels-cuda.cu",
+      buildScriptRelPath: "psionic/platform/qwen4-cuda-build.sh",
+      cudaTarget: "windows"
+    }
+  }
+
+  if (target.os === "linux" && (target.cpu === "x64" || target.cpu === "arm64")) {
+    return {
+      target,
+      stagingRelDir,
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-qwen4-serve",
+      binaryFormat: target.cpu === "arm64" ? "elf-arm64" : "elf-x64",
+      primaryKernel: "qwen4-kernels-cuda.ptxb",
+      fallbackKernel: "qwen4-kernels-cuda.cu",
+      buildScriptRelPath: "psionic/platform/qwen4-cuda-build.sh",
+      cudaTarget: "linux"
+    }
+  }
+
+  return {
+    target,
+    stagingRelDir,
+    supported: false,
+    backend: "none",
+    binaryName: null,
+    binaryFormat: null,
+    primaryKernel: null,
+    fallbackKernel: null,
+    buildScriptRelPath: null,
+    cudaTarget: null
+  }
+}
+
 export function resolveCudaKernelPolicy(opts: {
   readonly channel: DesktopChannel
   readonly env: NodeJS.ProcessEnv
@@ -202,6 +275,44 @@ export function resolveCudaKernelPolicy(opts: {
     ok: false,
     error:
       "Missing precompiled inkling-kernels-cuda.ptxb for CUDA target. Consumer NVIDIA PCs do not ship NVRTC; build with PTX_BUNDLE=1 psionic/platform/inkling-cuda-build.sh on a host with nvcc or set OA_PSIONIC_PREBUILT_DIR (dev-only fallback: set OA_ALLOW_CUDA_CU_FALLBACK=1 with OA_CHANNEL=dev|beta)."
+  }
+}
+
+export function resolveQwen4CudaKernelPolicy(opts: {
+  readonly channel: DesktopChannel
+  readonly env: NodeJS.ProcessEnv
+  readonly hasPtxb: boolean
+  readonly hasCu: boolean
+}): Qwen4CudaKernelDecision {
+  if (opts.hasPtxb) {
+    return {
+      ok: true,
+      kernelFile: "qwen4-kernels-cuda.ptxb",
+      warning: null
+    }
+  }
+
+  const allowFallback = opts.env["OA_ALLOW_CUDA_CU_FALLBACK"] === "1"
+  if (opts.hasCu && allowFallback) {
+    if (opts.channel === "prod") {
+      return {
+        ok: false,
+        error:
+          "Refusing OA_ALLOW_CUDA_CU_FALLBACK=1 in prod release mode: qwen4-kernels-cuda.ptxb is required so consumer NVIDIA PCs run without CUDA Toolkit/NVRTC. Build with PTX_BUNDLE=1 psionic/platform/qwen4-cuda-build.sh or set OA_PSIONIC_PREBUILT_DIR."
+      }
+    }
+    return {
+      ok: true,
+      kernelFile: "qwen4-kernels-cuda.cu",
+      warning:
+        "WARNING: staging qwen4-kernels-cuda.cu dev fallback without qwen4-kernels-cuda.ptxb; consumer NVIDIA PCs without CUDA Toolkit/NVRTC will fail at runtime."
+    }
+  }
+
+  return {
+    ok: false,
+    error:
+      "Missing precompiled qwen4-kernels-cuda.ptxb for CUDA target. Consumer NVIDIA PCs do not ship NVRTC; build with PTX_BUNDLE=1 psionic/platform/qwen4-cuda-build.sh on a host with nvcc or set OA_PSIONIC_PREBUILT_DIR (dev-only fallback: set OA_ALLOW_CUDA_CU_FALLBACK=1 with OA_CHANNEL=dev|beta)."
   }
 }
 
@@ -789,6 +900,32 @@ function stageFromArtifactDir(opts: {
       validateKernelFile(destErgoKernel)
       stagedFiles.push("psionic-ergo-metal", "ergo-kernels.metal")
     }
+
+    // Optionally stage darwin-arm64 Qwen4-35B-A3B Metal runtime (`psionic-qwen4-serve` + `qwen4-kernels.metal`, #14337) when built/present.
+    const qwen4Plan = resolveQwen4StagePlan(plan.target)
+    if (qwen4Plan.supported && qwen4Plan.binaryName && qwen4Plan.binaryFormat && qwen4Plan.primaryKernel) {
+      const srcQwen4Bin = path.join(sourceDir, qwen4Plan.binaryName)
+      const srcQwen4Kernel = path.join(sourceDir, qwen4Plan.primaryKernel)
+      if (fs.existsSync(srcQwen4Bin)) {
+        if (fs.existsSync(srcQwen4Kernel)) {
+          const destQwen4Bin = path.join(stagingDir, qwen4Plan.binaryName)
+          const destQwen4Kernel = path.join(stagingDir, qwen4Plan.primaryKernel)
+          fs.copyFileSync(srcQwen4Bin, destQwen4Bin)
+          fs.chmodSync(destQwen4Bin, 0o755)
+          validateStagedBinaryFile(destQwen4Bin, qwen4Plan.binaryFormat, {
+            hostPlatform,
+            execFileSyncFn
+          })
+          fs.copyFileSync(srcQwen4Kernel, destQwen4Kernel)
+          validateKernelFile(destQwen4Kernel)
+          stagedFiles.push(qwen4Plan.binaryName, qwen4Plan.primaryKernel)
+        } else {
+          const msg = `WARNING: found ${qwen4Plan.binaryName} in ${sourceDir} without ${qwen4Plan.primaryKernel}; skipping Qwen4 Metal sidecar staging.`
+          warning = warning ?? msg
+          warn(msg)
+        }
+      }
+    }
   } else if (plan.backend === "cuda") {
     const ptxbPath = path.join(sourceDir, plan.primaryKernel)
     const cuPath = plan.fallbackKernel ? path.join(sourceDir, plan.fallbackKernel) : ""
@@ -810,6 +947,50 @@ function stageFromArtifactDir(opts: {
     fs.copyFileSync(srcKernel, destKernel)
     validateKernelFile(destKernel)
     stagedFiles.push(decision.kernelFile)
+
+    // Optionally stage Qwen4-35B-A3B CUDA runtime (`psionic-qwen4-serve[.exe]` + `qwen4-kernels-cuda.ptxb`, #14337) when built/present.
+    const qwen4Plan = resolveQwen4StagePlan(plan.target)
+    if (qwen4Plan.supported && qwen4Plan.binaryName && qwen4Plan.binaryFormat && qwen4Plan.primaryKernel) {
+      const srcQwen4Bin = path.join(sourceDir, qwen4Plan.binaryName)
+      if (fs.existsSync(srcQwen4Bin)) {
+        const qwen4PtxbPath = path.join(sourceDir, qwen4Plan.primaryKernel)
+        const qwen4CuPath = qwen4Plan.fallbackKernel ? path.join(sourceDir, qwen4Plan.fallbackKernel) : ""
+        const hasQwen4Ptxb = fs.existsSync(qwen4PtxbPath)
+        const hasQwen4Cu = qwen4CuPath.length > 0 && fs.existsSync(qwen4CuPath)
+        const qwen4Decision = resolveQwen4CudaKernelPolicy({
+          channel,
+          env,
+          hasPtxb: hasQwen4Ptxb,
+          hasCu: hasQwen4Cu
+        })
+        if (qwen4Decision.ok) {
+          const destQwen4Bin = path.join(stagingDir, qwen4Plan.binaryName)
+          fs.copyFileSync(srcQwen4Bin, destQwen4Bin)
+          if (qwen4Plan.target.os !== "win32") {
+            fs.chmodSync(destQwen4Bin, 0o755)
+          }
+          validateStagedBinaryFile(destQwen4Bin, qwen4Plan.binaryFormat, {
+            hostPlatform,
+            execFileSyncFn
+          })
+          if (qwen4Decision.warning) {
+            warning = warning ? `${warning}\n${qwen4Decision.warning}` : qwen4Decision.warning
+            warn(qwen4Decision.warning)
+          }
+          const srcQwen4Kernel = path.join(sourceDir, qwen4Decision.kernelFile)
+          const destQwen4Kernel = path.join(stagingDir, qwen4Decision.kernelFile)
+          fs.copyFileSync(srcQwen4Kernel, destQwen4Kernel)
+          validateKernelFile(destQwen4Kernel)
+          stagedFiles.push(qwen4Plan.binaryName, qwen4Decision.kernelFile)
+        } else if (hasQwen4Cu && channel === "prod" && env["OA_ALLOW_CUDA_CU_FALLBACK"] === "1") {
+          throw new Error(qwen4Decision.error)
+        } else {
+          const msg = `WARNING: skipping optional Qwen4 CUDA sidecar staging (${qwen4Decision.error})`
+          warning = warning ? `${warning}\n${msg}` : msg
+          warn(msg)
+        }
+      }
+    }
   }
 
   return { stagedFiles, warning }
@@ -978,6 +1159,21 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
         stdio: "inherit"
       })
     }
+    const qwen4Plan = resolveQwen4StagePlan(target)
+    let qwen4SkipWarning: string | null = null
+    if (qwen4Plan.supported && qwen4Plan.buildScriptRelPath) {
+      const qwen4BuildScript = path.join(sourceRepoRoot, qwen4Plan.buildScriptRelPath)
+      if (fs.existsSync(qwen4BuildScript)) {
+        runExec("bash", [qwen4BuildScript, workBuildDir], {
+          cwd: sourceRepoRoot,
+          env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
+          stdio: "inherit"
+        })
+      } else {
+        qwen4SkipWarning = `Skipping optional Qwen4 Metal sidecar build (${qwen4Plan.buildScriptRelPath} not found in ${sourceRepoRoot}).`
+        warn(qwen4SkipWarning)
+      }
+    }
     const { stagedFiles, warning } = stageFromArtifactDir({
       sourceDir: workBuildDir,
       stagingDir,
@@ -999,7 +1195,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       supported: true,
       source: "built",
       stagedFiles,
-      warning
+      warning: warning ?? qwen4SkipWarning
     }
   }
 
@@ -1059,6 +1255,21 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       env: buildEnv,
       stdio: "inherit"
     })
+    const qwen4CudaPlan = resolveQwen4StagePlan(target)
+    if (qwen4CudaPlan.supported && qwen4CudaPlan.buildScriptRelPath) {
+      const qwen4CudaBuildScript = path.join(sourceRepoRoot, qwen4CudaPlan.buildScriptRelPath)
+      if (fs.existsSync(qwen4CudaBuildScript)) {
+        runExec("bash", [qwen4CudaBuildScript, workBuildDir], {
+          cwd: sourceRepoRoot,
+          env: buildEnv,
+          stdio: "inherit"
+        })
+      } else {
+        warn(
+          `Skipping optional Qwen4 CUDA sidecar build (${qwen4CudaPlan.buildScriptRelPath} not found in ${sourceRepoRoot}).`
+        )
+      }
+    }
   } finally {
     if (cleanupDir) {
       fs.rmSync(cleanupDir, { recursive: true, force: true })

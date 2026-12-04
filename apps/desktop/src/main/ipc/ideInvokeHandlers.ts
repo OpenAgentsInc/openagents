@@ -25,6 +25,13 @@ export async function handleIdeInvokeWithContext(
   const method = validatedReq.value.method
   const params = validatedReq.value.params ?? {}
 
+  if (method === "localModelServerStart" || method === "localModelServerRestart") {
+    await Promise.allSettled([
+      rt.ergoLocal?.dispose(),
+      rt.qwen4Local?.dispose()
+    ])
+  }
+
   const localResult = await rt.localModels.handleInvoke(method, params)
   if (localResult !== null) {
     return localResult

@@ -1,4 +1,4 @@
-// Firm reason: 6 (Shared Electron main DesktopRuntime state contract for modular IPC routers and smoke checks).
+// Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337).
 import type { OpenAgentsEngine } from "@openagentsinc/agent"
 import type {
   ErgoEndpointStatus,
@@ -6,20 +6,94 @@ import type {
   SubqEndpointStatus
 } from "../shared/ipc.ts"
 import type { DesktopAuthManager } from "./auth.ts"
+import type { AuthModeCoordinator } from "./authModeCoordinator.ts"
+import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
+import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
+import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
+import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
-import type { AuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
-import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
-import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
-import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
+
+export interface DesktopSidecarMutualExclusionDeps {
+  readonly psionic: Pick<PsionicLocalModelManager, "stopServer">
+  readonly localModels: Pick<
+    LocalModelController,
+    "ensureServerBaseUrl" | "restartServerBaseUrl"
+  >
+  readonly ergoLocal: Pick<
+    ErgoLocalSupervisor,
+    "ensureServerBaseUrl" | "restartServerBaseUrl" | "dispose"
+  >
+  readonly qwen4Local: Pick<
+    Qwen4LocalSupervisor,
+    "ensureServerBaseUrl" | "restartServerBaseUrl" | "dispose"
+  >
+}
+
+export interface DesktopSidecarMutualExclusion {
+  readonly ensureServerBaseUrl: () => Promise<string>
+  readonly restartServer: () => Promise<string>
+  readonly ensureErgoLocalServerBaseUrl: () => Promise<string>
+  readonly restartErgoLocalServer: () => Promise<string>
+  readonly ensureQwen4ServerBaseUrl: () => Promise<string>
+  readonly restartQwen4Server: () => Promise<string>
+  readonly stopNonInklingSidecars: () => Promise<void>
+}
+
+/**
+ * Enforces strict 3-way mutual exclusion across the three local GPU sidecars
+ * (`psionic-inkling-serve`, `psionic-ergo-metal`, and `psionic-qwen4-serve`)
+ * so two heavy Metal/CUDA models never contend for unified memory or VRAM simultaneously.
+ */
+export function createDesktopSidecarMutualExclusion(
+  deps: DesktopSidecarMutualExclusionDeps
+): DesktopSidecarMutualExclusion {
+  const stopNonInklingSidecars = async (): Promise<void> => {
+    await Promise.allSettled([deps.ergoLocal.dispose(), deps.qwen4Local.dispose()])
+  }
+  const stopNonErgoSidecars = async (): Promise<void> => {
+    await Promise.allSettled([deps.psionic.stopServer(), deps.qwen4Local.dispose()])
+  }
+  const stopNonQwen4Sidecars = async (): Promise<void> => {
+    await Promise.allSettled([deps.psionic.stopServer(), deps.ergoLocal.dispose()])
+  }
+
+  return {
+    ensureServerBaseUrl: async () => {
+      await stopNonInklingSidecars()
+      return await deps.localModels.ensureServerBaseUrl()
+    },
+    restartServer: async () => {
+      await stopNonInklingSidecars()
+      return await deps.localModels.restartServerBaseUrl()
+    },
+    ensureErgoLocalServerBaseUrl: async () => {
+      await stopNonErgoSidecars()
+      return await deps.ergoLocal.ensureServerBaseUrl()
+    },
+    restartErgoLocalServer: async () => {
+      await stopNonErgoSidecars()
+      return await deps.ergoLocal.restartServerBaseUrl()
+    },
+    ensureQwen4ServerBaseUrl: async () => {
+      await stopNonQwen4Sidecars()
+      return await deps.qwen4Local.ensureServerBaseUrl()
+    },
+    restartQwen4Server: async () => {
+      await stopNonQwen4Sidecars()
+      return await deps.qwen4Local.restartServerBaseUrl()
+    },
+    stopNonInklingSidecars
+  }
+}
 
 export interface DesktopRuntime {
   readonly logger: ReturnType<typeof getDesktopLogger>
@@ -31,6 +105,7 @@ export interface DesktopRuntime {
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
+  readonly qwen4Local: Qwen4LocalSupervisor
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
   readonly claudeDelegate: ClaudeDelegateManager

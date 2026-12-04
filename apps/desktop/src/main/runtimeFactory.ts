@@ -7,8 +7,7 @@ import {
   DEFAULT_CLAUDE_DELEGATE_CONFIG,
   ErgoLocalSupervisor,
   formatClaudeDelegateHandoffNote,
-  type OpenAgentsEngine,
-  PsionicLocalModelManager
+  type OpenAgentsEngine
 } from "@openagentsinc/agent"
 import { DesktopAuthManager } from "./auth.ts"
 import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
@@ -17,7 +16,9 @@ import { getGitReviewSnapshot } from "./ide/git.ts"
 import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { getDesktopLogger } from "./logging.ts"
 import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
+import { PsionicLocalModelManager } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
+import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
 import {
   createDesktopSecretStorage,
@@ -116,6 +117,17 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
+  const qwen4Local = new Qwen4LocalSupervisor({
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    repoRoot,
+    getContextOverride: () => getCurrentPrefs().localModelContextTokens,
+    getPreferredVariantId: () => getCurrentPrefs().localModelVariantId,
+    getMtpEnabled: () => getCurrentPrefs().localModelDsparkEnabled,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
   const terminalManager = new DesktopTerminalManager(
     persistedCwd.cwd,
     {
@@ -206,6 +218,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     psionic,
     localModels,
     ergoLocal,
+    qwen4Local,
     terminalManager,
     coworkVmManager,
     claudeDelegate,

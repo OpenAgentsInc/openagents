@@ -4,6 +4,7 @@ import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
   ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
@@ -30,6 +31,7 @@ export interface AuthModeCoordinator {
   readonly ensureLocalFallbackModelSelected: (opts?: {
     readonly persistLocalOnlyFlag?: boolean
     readonly ergoLocalInstalled?: boolean
+    readonly qwen4LocalInstalled?: boolean
   }) => DesktopPrefs
   readonly activateVerifiedSession: (
     session: DesktopAuthSession,
@@ -119,6 +121,7 @@ export function createAuthModeCoordinator(
   const ensureLocalFallbackModelSelected = (opts?: {
     readonly persistLocalOnlyFlag?: boolean
     readonly ergoLocalInstalled?: boolean
+    readonly qwen4LocalInstalled?: boolean
   }): DesktopPrefs => {
     const rt = deps.ensureRuntime()
     const prevPrefs = rt.prefs
@@ -127,10 +130,15 @@ export function createAuthModeCoordinator(
     if (needsModel || (persistFlag && !rt.prefs.localOnlyMode)) {
       const ergoInstalled =
         opts?.ergoLocalInstalled ?? rt.ergoLocal.resolvePaths().installed
-      const defaultLocalModel =
-        !rt.localModels.hasAnyInstalledVariant() && ergoInstalled
+      const qwen4Installed =
+        opts?.qwen4LocalInstalled ?? (rt.qwen4Local?.resolvePaths().installed ?? false)
+      const defaultLocalModel = rt.localModels.hasAnyInstalledVariant()
+        ? LOCAL_MODEL_OPTION_ID
+        : ergoInstalled
           ? ERGO_LOCAL_MODEL_OPTION_ID
-          : LOCAL_MODEL_OPTION_ID
+          : qwen4Installed
+            ? QWEN4_LOCAL_MODEL_OPTION_ID
+            : LOCAL_MODEL_OPTION_ID
       rt.prefs = rt.store.savePrefs({
         ...(persistFlag ? { localOnlyMode: true } : {}),
         ...(needsModel ? { selectedModel: defaultLocalModel } : {})
@@ -247,17 +255,18 @@ export function createAuthModeCoordinator(
         }
         await rt.localModels.ensureProbed().catch(() => null)
         const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
+        const qwen4LocalInstalled = rt.qwen4Local?.resolvePaths().installed ?? false
         const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
           offline: true,
           selectedModel: rt.prefs.selectedModel,
           hasInstalledLocalWeights:
-            rt.localModels.hasAnyInstalledVariant() || ergoLocalInstalled
+            rt.localModels.hasAnyInstalledVariant() || ergoLocalInstalled || qwen4LocalInstalled
         })
         rt.authVerified = false
         rt.engine.setAccessToken(null)
         if (useLocalOffline) {
           rt.localOnlyMode = true
-          ensureLocalFallbackModelSelected({ ergoLocalInstalled })
+          ensureLocalFallbackModelSelected({ ergoLocalInstalled, qwen4LocalInstalled })
           pushAuthLocalOnlyToWeb()
           rt.logger.info(
             "auth",

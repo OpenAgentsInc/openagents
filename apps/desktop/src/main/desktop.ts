@@ -24,7 +24,10 @@ import {
   validateIdeInvokePayload,
   type DesktopIdeInvokeRequest
 } from "../shared/ipc.ts"
-import type { DesktopRuntime } from "./desktopRuntime.ts"
+import {
+  createDesktopSidecarMutualExclusion,
+  type DesktopRuntime
+} from "./desktopRuntime.ts"
 import { createDesktopEngineEventHandler } from "./engineEventBridge.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
@@ -106,7 +109,22 @@ function ensureRuntime(): DesktopRuntime {
     getEngine: () => engineRef,
     applyWorkingDirectory
   })
-  const { authManager, windowBus, store, psionic, localModels, ergoLocal, claudeDelegate } = c
+  const {
+    authManager,
+    windowBus,
+    store,
+    psionic,
+    localModels,
+    ergoLocal,
+    qwen4Local,
+    claudeDelegate
+  } = c
+  const sidecarMutex = createDesktopSidecarMutualExclusion({
+    psionic,
+    localModels,
+    ergoLocal,
+    qwen4Local
+  })
 
   const engine = new OpenAgentsEngine({
     cwd: c.persistedCwd.cwd,
@@ -126,14 +144,8 @@ function ensureRuntime(): DesktopRuntime {
     ],
     externalSubagentAdapters: [claudeDelegate],
     psionic: {
-      ensureServerBaseUrl: async () => {
-        await ergoLocal.dispose().catch(() => undefined)
-        return await localModels.ensureServerBaseUrl()
-      },
-      restartServer: async () => {
-        await ergoLocal.dispose().catch(() => undefined)
-        return await localModels.restartServerBaseUrl()
-      },
+      ensureServerBaseUrl: sidecarMutex.ensureServerBaseUrl,
+      restartServer: sidecarMutex.restartServer,
       getContextLimit: () => localModels.getEffectiveContextTokens(),
       getReasoningEffort: () => c.getCurrentPrefs().localModelReasoningEffort,
       getModelDisplayName: () => localModels.getModelDisplayName(),
@@ -144,15 +156,15 @@ function ensureRuntime(): DesktopRuntime {
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null,
       getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
-      ensureErgoLocalServerBaseUrl: async () => {
-        await psionic.stopServer().catch(() => undefined)
-        return await ergoLocal.ensureServerBaseUrl()
-      },
-      restartErgoLocalServer: async () => {
-        await psionic.stopServer().catch(() => undefined)
-        return await ergoLocal.restartServerBaseUrl()
-      },
+      ensureErgoLocalServerBaseUrl: sidecarMutex.ensureErgoLocalServerBaseUrl,
+      restartErgoLocalServer: sidecarMutex.restartErgoLocalServer,
       getErgoLocalContextLimit: () => DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
+      ensureQwen4ServerBaseUrl: sidecarMutex.ensureQwen4ServerBaseUrl,
+      restartQwen4Server: sidecarMutex.restartQwen4Server,
+      getQwen4ContextLimit: () => qwen4Local.getEffectiveContextTokens(),
+      getQwen4ModelDisplayName: () => qwen4Local.getModelDisplayName(),
+      isQwen4MtpActive: () => qwen4Local.isMtpActive(),
+      isQwen4VisionReady: () => qwen4Local.isVisionReady(),
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
@@ -198,6 +210,7 @@ function ensureRuntime(): DesktopRuntime {
     terminalManager: c.terminalManager,
     psionic,
     ergoLocal,
+    qwen4Local,
     localModels,
     engine,
     claudeDelegate,
@@ -451,6 +464,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.terminalManager.kill(),
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
+      rt.qwen4Local.dispose(),
       rt.coworkVmManager?.disposeAll(),
       rt.claudeDelegate.close(),
       rt.engine.close()

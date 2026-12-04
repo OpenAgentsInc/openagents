@@ -275,7 +275,9 @@ export function handleDesktopMessageWithContext(
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
-      const isTextOnly = isTextOnlyModelSelection(rt.prefs.selectedModel)
+      const isTextOnly = isTextOnlyModelSelection(rt.prefs.selectedModel, {
+        qwen4VisionReady: rt.qwen4Local?.isVisionReady() ?? false
+      })
       const attachments = isTextOnly ? [] : sanitizeImageAttachments(body["attachments"])
       const rawFileAttachments = Array.isArray(body["fileAttachments"])
         ? (body["fileAttachments"] as ReadonlyArray<unknown>)

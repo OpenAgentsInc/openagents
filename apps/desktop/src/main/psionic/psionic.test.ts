@@ -16,16 +16,26 @@ import {
   INKLING_2_MINI_UNCENSORED_LORA,
   INKLING_2_MINI_UNCENSORED_MAPLE,
   INKLING_2_MINI_UNCENSORED_Q4K,
+  INKLING_MODEL_CATALOG,
   PSIONIC_MODEL_CATALOG,
   PsionicLocalModelManager,
   PsionicModelStore,
   PsionicProcessSupervisor,
+  QWEN4_35B_A3B_CUSTOM,
+  QWEN4_35B_A3B_IQ2XS,
+  QWEN4_35B_A3B_Q4KM,
+  QWEN4_35B_A3B_Q8_0,
+  QWEN4_MMPROJ_BF16_COMPANION,
+  QWEN4_MODEL_CATALOG,
+  QWEN4_MTP_Q4KM_COMPANION,
   evaluateHardwarePolicy,
   getBaseVariant,
   getFreeDiskBytes,
   getVariantById,
   probeHardware,
+  recommendQwen4ContextTokens,
   resolvePsionicBinary,
+  selectDefaultQwen4Variant,
   selectDefaultVariant,
   validateGGUFHeader,
   validateHFToken,
@@ -54,6 +64,14 @@ function makeValidInklingGguf(extraBytes = 1024): Buffer {
   buf.write("GGUF", 0, "ascii");
   buf.writeUInt32LE(3, 4);
   buf.write("general.architecture\0inkling2_loop", 24, "utf8");
+  return buf;
+}
+
+function makeValidQwen4Gguf(extraBytes = 1024): Buffer {
+  const buf = Buffer.alloc(128 + extraBytes, 0x42);
+  buf.write("GGUF", 0, "ascii");
+  buf.writeUInt32LE(3, 4);
+  buf.write("general.architecture\0qwen4exp", 24, "utf8");
   return buf;
 }
 
@@ -177,8 +195,10 @@ afterEach(async () => {
 });
 
 describe("catalog", () => {
-  it("contains all 9 pinned Inkling 2 Mini variants with exact metadata", () => {
-    expect(PSIONIC_MODEL_CATALOG).toHaveLength(9);
+  it("contains all 9 pinned Inkling 2 Mini variants and 4 Qwen4-35B-A3B variants with exact metadata", () => {
+    expect(INKLING_MODEL_CATALOG).toHaveLength(9);
+    expect(QWEN4_MODEL_CATALOG).toHaveLength(4);
+    expect(PSIONIC_MODEL_CATALOG).toHaveLength(13);
 
     expect(INKLING_2_MINI_IQ4_NL.fileName).toBe("Inkling-2-Mini-IQ4_NL.gguf");
     expect(INKLING_2_MINI_IQ4_NL.expectedBytes).toBe(17_627_940_768);
@@ -204,6 +224,63 @@ describe("catalog", () => {
     expect(DSPARK_MTP_COMPANION.expectedBytes).toBe(635_801_416);
     expect(DSPARK_MTP_COMPANION.sha256).toBe(
       "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+    );
+
+    // Qwen4-35B-A3B variants & companions (#14337)
+    expect(QWEN4_35B_A3B_Q4KM.modelFamily).toBe("qwen4-35b-a3b");
+    expect(QWEN4_35B_A3B_Q4KM.installDirName).toBe("qwen4-35b-a3b");
+    expect(QWEN4_35B_A3B_Q4KM.fileName).toBe("Qwen4-35B-A3B-Q4_K_M.gguf");
+    expect(QWEN4_35B_A3B_Q4KM.expectedBytes).toBe(36_007_915_136);
+    expect(QWEN4_35B_A3B_Q4KM.sha256).toBe(
+      "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
+    );
+    expect(QWEN4_35B_A3B_Q4KM.gpuResidentBytes).toBe(24_764_705_216);
+    expect(QWEN4_35B_A3B_Q4KM.pleMmapBytes).toBe(14_080_315_392);
+    expect(QWEN4_35B_A3B_Q4KM.minRamGB).toBe(36);
+    expect(QWEN4_35B_A3B_Q4KM.minVramGB).toBe(24);
+
+    expect(QWEN4_35B_A3B_IQ2XS.shards).toHaveLength(2);
+    expect(QWEN4_35B_A3B_IQ2XS.expectedBytes).toBe(12_949_957_632 + 11_520_259_072);
+    expect(QWEN4_35B_A3B_IQ2XS.shards?.[0]?.sha256).toBe(
+      "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+    );
+    expect(QWEN4_35B_A3B_IQ2XS.shards?.[1]?.sha256).toBe(
+      "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    );
+    expect(QWEN4_35B_A3B_IQ2XS.gpuResidentBytes).toBe(12_943_101_440);
+    expect(QWEN4_35B_A3B_IQ2XS.pleMmapBytes).toBe(11_520_258_048);
+
+    expect(QWEN4_35B_A3B_Q8_0.expectedBytes).toBe(59_402_710_432);
+    expect(QWEN4_35B_A3B_Q8_0.sha256).toBe(
+      "346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0",
+    );
+    expect(QWEN4_35B_A3B_CUSTOM.isCustom).toBe(true);
+
+    expect(QWEN4_MTP_Q4KM_COMPANION.fileName).toBe("mtp-Qwen4-35B-A3B-Q4_K_M.gguf");
+    expect(QWEN4_MTP_Q4KM_COMPANION.expectedBytes).toBe(1_288_913_120);
+    expect(QWEN4_MTP_Q4KM_COMPANION.sha256).toBe(
+      "f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330",
+    );
+    expect(QWEN4_MMPROJ_BF16_COMPANION.fileName).toBe("mmproj-Qwen4-35B-A3B-BF16.gguf");
+    expect(QWEN4_MMPROJ_BF16_COMPANION.expectedBytes).toBe(902_822_368);
+    expect(QWEN4_MMPROJ_BF16_COMPANION.sha256).toBe(
+      "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
+    );
+
+    expect(selectDefaultQwen4Variant({ platform: "darwin", ramGB: 24 }).id).toBe(
+      QWEN4_35B_A3B_IQ2XS.id,
+    );
+    expect(selectDefaultQwen4Variant({ platform: "darwin", ramGB: 48 }).id).toBe(
+      QWEN4_35B_A3B_Q4KM.id,
+    );
+    expect(selectDefaultQwen4Variant({ platform: "darwin", ramGB: 128 }).id).toBe(
+      QWEN4_35B_A3B_Q8_0.id,
+    );
+    expect(selectDefaultQwen4Variant({ platform: "linux", ramGB: 64, cudaVramGB: 24 }).id).toBe(
+      QWEN4_35B_A3B_Q4KM.id,
+    );
+    expect(selectDefaultQwen4Variant({ platform: "linux", ramGB: 32, cudaVramGB: 16 }).id).toBe(
+      QWEN4_35B_A3B_IQ2XS.id,
     );
   });
 
@@ -1224,5 +1301,256 @@ describe("PsionicLocalModelManager facade", () => {
 
     await manager.dispose();
     expect(manager.getSupervisorSnapshot().state).toBe("idle");
+  });
+});
+
+describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp GGUF check & companions (#14337)", () => {
+  it("admits Qwen4 variants using gpuResidentBytes rather than disk expectedBytes and scales QSA context up to 262144", () => {
+    const baseMacReport = {
+      ok: true,
+      platform: "darwin" as const,
+      arch: "arm64",
+      binaryPath: "/fake/psionic-qwen4-serve",
+      backend: "metal" as const,
+      deviceName: "Apple M4 Max",
+      unifiedMemory: true,
+      systemRamMB: 49_152,
+      systemRamGB: 48,
+      workingSetMB: 36_864,
+      appleFamily: 9,
+      gpuVramTotalMB: 0,
+      gpuVramTotalGB: 0,
+      gpuVramFreeMB: 0,
+      smMajor: 0,
+      smMinor: 0,
+      hasNvrtc: false,
+      hasPtx: false,
+      recommendedCtx: 32768 as const,
+      freeDiskBytes: 200_000_000_000,
+      probeError: null,
+    };
+
+    // 32 GB Mac: IQ2_XS (12.05 GiB GPU) is supported at 32768 ctx; Q4_K_M (minRamGB=36) is rejected
+    const mac32Iq2 = evaluateHardwarePolicy(
+      { ...baseMacReport, systemRamMB: 32_768, systemRamGB: 32, workingSetMB: 24_576 },
+      QWEN4_35B_A3B_IQ2XS,
+    );
+    expect(mac32Iq2.verdict).toBe("LM_HW_OK");
+    expect(mac32Iq2.supported).toBe(true);
+    expect(mac32Iq2.recommendedCtx).toBe(32768);
+
+    const mac32Q4 = evaluateHardwarePolicy(
+      { ...baseMacReport, systemRamMB: 32_768, systemRamGB: 32, workingSetMB: 24_576 },
+      QWEN4_35B_A3B_Q4KM,
+    );
+    expect(mac32Q4.verdict).toBe("LM_HW_LOW_RAM_MAC");
+    expect(mac32Q4.supported).toBe(false);
+
+    // 36 GB Mac with 27 GiB Metal working set: Q4_K_M is 33.5 GiB on disk (>27 GiB) but 23.06 GiB GPU-resident (<=27 GiB) -> OK!
+    const mac36Q4 = evaluateHardwarePolicy(
+      { ...baseMacReport, systemRamMB: 36_864, systemRamGB: 36, workingSetMB: 27_648 },
+      QWEN4_35B_A3B_Q4KM,
+    );
+    expect(mac36Q4.verdict).toBe("LM_HW_OK");
+    expect(mac36Q4.supported).toBe(true);
+    expect(mac36Q4.recommendedCtx).toBe(32768);
+
+    // 48 GB Mac -> 65536 ctx; 64 GB Mac -> 131072 ctx; 128 GB Mac -> 262144 ctx; Inkling stays 32768
+    expect(evaluateHardwarePolicy(baseMacReport, QWEN4_35B_A3B_Q4KM).recommendedCtx).toBe(65536);
+    expect(
+      evaluateHardwarePolicy(
+        { ...baseMacReport, systemRamMB: 65_536, systemRamGB: 64, workingSetMB: 49_152 },
+        QWEN4_35B_A3B_Q4KM,
+      ).recommendedCtx,
+    ).toBe(131072);
+    const mac128Q4 = evaluateHardwarePolicy(
+      { ...baseMacReport, systemRamMB: 131_072, systemRamGB: 128, workingSetMB: 98_304 },
+      QWEN4_35B_A3B_Q4KM,
+    );
+    expect(mac128Q4.verdict).toBe("LM_HW_OK");
+    expect(mac128Q4.recommendedCtx).toBe(262144);
+    expect(
+      evaluateHardwarePolicy(
+        { ...baseMacReport, systemRamMB: 131_072, systemRamGB: 128, workingSetMB: 98_304 },
+        INKLING_2_MINI_IQ4_NL,
+      ).recommendedCtx,
+    ).toBe(32768);
+
+    // 16 GB CUDA: IQ2_XS (24.47 GB disk, 12.05 GiB GPU-resident) -> OK; Q4_K_M -> LOW_VRAM_CUDA
+    const baseCudaReport = {
+      ...baseMacReport,
+      platform: "linux" as const,
+      arch: "x64",
+      backend: "cuda" as const,
+      deviceName: "NVIDIA RTX 4080",
+      unifiedMemory: false,
+      systemRamMB: 65_536,
+      systemRamGB: 64,
+      workingSetMB: 0,
+      gpuVramTotalMB: 16_384,
+      gpuVramTotalGB: 16,
+      gpuVramFreeMB: 15_500,
+    };
+    expect(evaluateHardwarePolicy(baseCudaReport, QWEN4_35B_A3B_IQ2XS).verdict).toBe("LM_HW_OK");
+    expect(evaluateHardwarePolicy(baseCudaReport, QWEN4_35B_A3B_Q4KM).verdict).toBe(
+      "LM_HW_LOW_VRAM_CUDA",
+    );
+
+    // 24 GB CUDA: Q4_K_M (36.01 GB disk, 23.06 GiB GPU-resident + 13.11 GiB host PLE mmap) -> OK!
+    const cuda24 = {
+      ...baseCudaReport,
+      deviceName: "NVIDIA RTX 4090",
+      gpuVramTotalMB: 24_576,
+      gpuVramTotalGB: 24,
+      gpuVramFreeMB: 23_800,
+    };
+    const cuda24Policy = evaluateHardwarePolicy(cuda24, QWEN4_35B_A3B_Q4KM);
+    expect(cuda24Policy.verdict).toBe("LM_HW_OK");
+    expect(cuda24Policy.supported).toBe(true);
+    expect(cuda24Policy.recommendedCtx).toBe(32768);
+    expect(recommendQwen4ContextTokens("cuda", 64, 48)).toBe(131072);
+  });
+
+  it("downloads and atomically SHA-256 verifies 2-shard Qwen4 GGUFs, validates qwen4exp headers, recognizes pre-existing files without manifest, and manages MTP/mmproj companions", async () => {
+    const tmp = await makeTempDir("psionic-qwen4-store-");
+    const shard1 = makeValidQwen4Gguf(12 * 1024);
+    const shard2 = Buffer.alloc(10 * 1024, 0x77);
+    const mtpBuf = Buffer.alloc(6 * 1024, 0x33);
+    const mmprojBuf = Buffer.alloc(5 * 1024, 0x44);
+
+    let corruptShard2 = false;
+    const { baseUrl } = await startHttpServer((req, res) => {
+      const routeMap: Record<string, Buffer> = {
+        "/shard1.gguf": shard1,
+        "/shard2.gguf": corruptShard2 ? Buffer.alloc(shard2.length, 0xff) : shard2,
+        "/mtp.gguf": mtpBuf,
+        "/mmproj.gguf": mmprojBuf,
+      };
+      const payload = routeMap[req.url ?? ""];
+      if (!payload) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const range = req.headers.range;
+      if (range && range.startsWith("bytes=")) {
+        const start = Number(range.slice("bytes=".length).split("-")[0]);
+        const slice = payload.subarray(start);
+        res.writeHead(206, {
+          "content-length": String(slice.length),
+          "content-range": `bytes ${start}-${payload.length - 1}/${payload.length}`,
+        });
+        res.end(slice);
+        return;
+      }
+      res.writeHead(200, { "content-length": String(payload.length) });
+      res.end(payload);
+    });
+
+    const multiShardVariant: PsionicModelVariant = {
+      ...QWEN4_35B_A3B_IQ2XS,
+      fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+      downloadURL: `${baseUrl}/shard1.gguf`,
+      expectedBytes: shard1.length + shard2.length,
+      sha256: sha256Hex(shard1),
+      diskHeadroomBytes: 1024,
+      shards: [
+        {
+          fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+          downloadURL: `${baseUrl}/shard1.gguf`,
+          expectedBytes: shard1.length,
+          sha256: sha256Hex(shard1),
+        },
+        {
+          fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+          downloadURL: `${baseUrl}/shard2.gguf`,
+          expectedBytes: shard2.length,
+          sha256: sha256Hex(shard2),
+        },
+      ],
+    };
+
+    const q4kmPreexisting: PsionicModelVariant = {
+      ...QWEN4_35B_A3B_Q4KM,
+      expectedBytes: 4096,
+      sha256: "a".repeat(64),
+    };
+
+    const mtpComp = {
+      ...QWEN4_MTP_Q4KM_COMPANION,
+      downloadURL: `${baseUrl}/mtp.gguf`,
+      bytes: mtpBuf.length,
+      expectedBytes: mtpBuf.length,
+      sha256: sha256Hex(mtpBuf),
+      diskHeadroomBytes: 1024,
+    };
+    const mmprojComp = {
+      ...QWEN4_MMPROJ_BF16_COMPANION,
+      downloadURL: `${baseUrl}/mmproj.gguf`,
+      bytes: mmprojBuf.length,
+      expectedBytes: mmprojBuf.length,
+      sha256: sha256Hex(mmprojBuf),
+      diskHeadroomBytes: 1024,
+    };
+
+    const store = new PsionicModelStore({
+      rootDir: path.join(tmp, "models"),
+      catalog: [multiShardVariant, q4kmPreexisting, QWEN4_35B_A3B_CUSTOM, INKLING_2_MINI_IQ4_NL],
+      companions: [DSPARK_MTP_COMPANION, mtpComp, mmprojComp],
+      retryDelayMs: 5,
+      progressIntervalMs: 5,
+    });
+
+    // 1. Corrupt shard 2 aborts atomic promotion so neither shard is promoted to final filename
+    corruptShard2 = true;
+    await expect(store.download(multiShardVariant.id)).rejects.toThrow(/SHA-256 mismatch/i);
+    expect(store.isInstalled(multiShardVariant.id)).toBe(false);
+    expect(fs.existsSync(store.weightsPath(multiShardVariant))).toBe(false);
+
+    // 2. Clean 2-shard download resumes shard 1 .part and promotes both shards + manifest into models/qwen4-35b-a3b/
+    corruptShard2 = false;
+    const manifest = await store.download(multiShardVariant.id);
+    expect(manifest.bytes).toBe(shard1.length + shard2.length);
+    expect(manifest.shards).toHaveLength(2);
+    expect(store.isInstalled(multiShardVariant.id)).toBe(true);
+    expect(store.variantDir(multiShardVariant)).toBe(path.join(tmp, "models", "qwen4-35b-a3b"));
+
+    // 3. Pre-existing Q4_K_M file & mmproj companion in models/qwen4-35b-a3b/ are recognized without manifest.json
+    await fsp.writeFile(
+      path.join(tmp, "models", "qwen4-35b-a3b", q4kmPreexisting.fileName),
+      Buffer.alloc(4096, 0x55),
+    );
+    expect(store.isInstalled(q4kmPreexisting.id)).toBe(true);
+    expect(store.getStatus(q4kmPreexisting.id).state).toBe("ready");
+
+    await fsp.writeFile(
+      path.join(tmp, "models", "qwen4-35b-a3b", mmprojComp.fileName),
+      mmprojBuf,
+    );
+    expect(store.getCompanionStatus(mmprojComp).installed).toBe(true);
+    expect(store.getCompanionStatus(mmprojComp).verified).toBe(true);
+
+    // 4. Download Qwen4 MTP companion via store.downloadCompanion
+    const mtpManifest = await store.downloadCompanion(mtpComp);
+    expect(mtpManifest.sha256).toBe(sha256Hex(mtpBuf));
+    expect(store.getCompanionStatus(mtpComp).installed).toBe(true);
+
+    // 5. GGUF architecture check: qwen4exp accepted for Qwen4 custom, rejected for Inkling; inkling2_loop rejected for Qwen4
+    const inklingFile = path.join(tmp, "test-inkling.gguf");
+    const qwen4File = path.join(tmp, "test-qwen4.gguf");
+    await fsp.writeFile(inklingFile, makeValidInklingGguf(512));
+    await fsp.writeFile(qwen4File, makeValidQwen4Gguf(512));
+
+    expect(await validateGGUFHeader(qwen4File, false, "qwen4exp")).toBeNull();
+    expect(await validateGGUFHeader(qwen4File, false, "inkling2_loop")).toMatch(/inkling2_loop/);
+    expect(await validateGGUFHeader(inklingFile, false, "qwen4exp")).toMatch(/qwen4exp/);
+
+    await expect(
+      store.importCustomModel(inklingFile, QWEN4_35B_A3B_CUSTOM.id),
+    ).rejects.toThrow(/qwen4exp/);
+
+    const customManifest = await store.importCustomModel(qwen4File, QWEN4_35B_A3B_CUSTOM.id);
+    expect(customManifest.model_id).toBe(QWEN4_35B_A3B_CUSTOM.id);
+    expect(store.isInstalled(QWEN4_35B_A3B_CUSTOM.id)).toBe(true);
   });
 });
