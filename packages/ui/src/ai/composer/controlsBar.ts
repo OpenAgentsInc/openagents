@@ -525,32 +525,6 @@ export const renderComposerFooter = <Msg>(
       : null,
 
     h.div.class("oa-composer-footer-right").children(
-      h.label
-        .class("oa-composer-attach-btn")
-        .attrs({
-          "data-disabled": opts.submitting || opts.atAttachmentLimit ? "true" : undefined,
-          title: opts.atAttachmentLimit
-            ? "Attachment limit reached"
-            : "Attach images, documents, or code files",
-          "data-testid": "oa-attach-image-btn"
-        })
-        .children(
-          h.span.class("oa-composer-file-input").children("Attach image"),
-          Icon(h, { name: "paperclip", size: 15 }),
-          primitiveInput(h)
-            .class("oa-composer-file-input")
-            .attrs({
-              type: "file",
-              accept: COMPOSER_FILE_ACCEPT_ATTR,
-              multiple: "",
-              "aria-label": "Attach image",
-              "data-testid": "oa-attach-image-input"
-            })
-            .prop("disabled", opts.submitting || opts.atAttachmentLimit)
-            .value("")
-            .on("change", ({ files }) => opts.onChoseFiles(files))
-        ),
-
       primitiveButton(h)
         .class("oa-composer-control")
         .attrs({
@@ -589,6 +563,32 @@ export const renderComposerFooter = <Msg>(
                 )
             : null,
           Icon(h, { name: "chevron-down", size: 11, className: "shrink-0 opacity-55" })
+        ),
+
+      h.label
+        .class("oa-composer-attach-btn")
+        .attrs({
+          "data-disabled": opts.submitting || opts.atAttachmentLimit ? "true" : undefined,
+          title: opts.atAttachmentLimit
+            ? "Attachment limit reached"
+            : "Attach images, documents, or code files",
+          "data-testid": "oa-attach-image-btn"
+        })
+        .children(
+          h.span.class("oa-composer-file-input").children("Attach image"),
+          Icon(h, { name: "paperclip", size: 15 }),
+          primitiveInput(h)
+            .class("oa-composer-file-input")
+            .attrs({
+              type: "file",
+              accept: COMPOSER_FILE_ACCEPT_ATTR,
+              multiple: "",
+              "aria-label": "Attach image",
+              "data-testid": "oa-attach-image-input"
+            })
+            .prop("disabled", opts.submitting || opts.atAttachmentLimit)
+            .value("")
+            .on("change", ({ files }) => opts.onChoseFiles(files))
         ),
 
       opts.stashEntries.length > 0
