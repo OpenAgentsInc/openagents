@@ -1271,13 +1271,8 @@ export const Sidebar = Html.component({
                         return SidebarPrimaryAction(h, {
                           icon: "folder",
                           label: proj.name,
+                          subtitle: repoShort.length > 0 ? repoShort : undefined,
                           active: activeProjectId === proj.id,
-                          trailing:
-                            repoShort.length > 0
-                              ? h.span
-                                  .class("oa-text-12 max-w-[6rem] truncate font-mono text-tertiary")
-                                  .children(repoShort)
-                              : undefined,
                           testId: `sidebar-project-${proj.id}`,
                           onClick: SidebarMessage.ClickedSelectProject({
                             projectId: activeProjectId === proj.id ? null : proj.id

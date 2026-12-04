@@ -129,6 +129,7 @@ export const SidebarPrimaryAction = <Msg>(
   options: {
     readonly icon: IconName
     readonly label: string
+    readonly subtitle?: string | undefined
     readonly shortcut?: string | undefined
     readonly trailing?: UiSlot<Msg> | undefined
     readonly active?: boolean | undefined
@@ -137,6 +138,7 @@ export const SidebarPrimaryAction = <Msg>(
     readonly onClick?: Msg | undefined
   }
 ) => {
+  const hasSubtitle = Boolean(options.subtitle && options.subtitle.trim().length > 0)
   let hit = h.button
     .attrs({
       type: "button",
@@ -152,6 +154,7 @@ export const SidebarPrimaryAction = <Msg>(
     h.div
       .attrs({
         "data-slot": "sidebar-menu-button",
+        "data-two-line": hasSubtitle ? "true" : undefined,
         "data-active": options.active ? "true" : undefined
       })
       .children(
@@ -160,9 +163,20 @@ export const SidebarPrimaryAction = <Msg>(
           h.span
             .attrs({ "data-slot": "sidebar-menu-button-icon" })
             .children(Icon(h, { name: options.icon, size: 15 })),
-          h.span
-            .class("oa-text-13 min-w-0 flex-1 truncate")
-            .children(options.label),
+          hasSubtitle
+            ? h.div.attrs({ "data-slot": "sidebar-menu-button-two-line-content" }).children(
+                h.div
+                  .class("oa-text-13 truncate")
+                  .attrs({ "data-slot": "sidebar-row-title" })
+                  .children(options.label),
+                h.div
+                  .class("oa-text-12 truncate")
+                  .attrs({ "data-slot": "sidebar-row-meta" })
+                  .children(options.subtitle!)
+              )
+            : h.span
+                .class("oa-text-13 min-w-0 flex-1 truncate")
+                .children(options.label),
           options.trailing ?? null,
           options.shortcut
             ? h.span
