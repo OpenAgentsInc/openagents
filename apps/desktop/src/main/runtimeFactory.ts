@@ -5,6 +5,7 @@ import {
   CLAUDE_DELEGATE_API_KEY_SECRET_NAME,
   ClaudeDelegateManager,
   DEFAULT_CLAUDE_DELEGATE_CONFIG,
+  DetachedAgentRunnerClient,
   ErgoLocalSupervisor,
   formatClaudeDelegateHandoffNote,
   type OpenAgentsEngine
@@ -139,6 +140,13 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
 
   const coworkVmManager = new CoworkVmManager()
 
+  const detachedRunner = new DetachedAgentRunnerClient({
+    version: getDisplayAppVersion(),
+    onEvent: (event) => {
+      windowBus.pushIdeEventToWeb({ kind: "runner_event", event })
+    }
+  })
+
   const claudeDelegate = new ClaudeDelegateManager({
     appVersion: getDisplayAppVersion(),
     getConfig: () => {
@@ -222,6 +230,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     terminalManager,
     coworkVmManager,
     claudeDelegate,
+    detachedRunner,
     trustedCwds,
     cwdSwitcher
   }

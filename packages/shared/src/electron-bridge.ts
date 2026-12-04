@@ -362,6 +362,11 @@ export type DesktopGitIdeMethod =
   | "ideGitWorktrees"
   | "ideGitSwitchBranch"
   | "ideGitCreateWorktree"
+  | "ideGitBusyCheck"
+  | "ideGitCheckpointSave"
+  | "ideGitCheckpointRestore"
+  | "ideGitCheckpointList"
+  | "ideGitCheckpointDelete"
 
 export type DesktopFilesIdeMethod =
   | "ideListDir"

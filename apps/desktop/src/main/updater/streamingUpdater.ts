@@ -1,0 +1,305 @@
+// Firm reason: 6 (Out-of-process utilityProcess streaming update unpacker and transactional original-fs .app swap #14342).
+import { spawn } from "node:child_process"
+import { createPublicKey, verify as cryptoVerify } from "node:crypto"
+import fsNode from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { Readable } from "node:stream"
+import type { ReadableStream as NodeReadableStream } from "node:stream/web"
+import {
+  resolveOriginalFsPromises,
+  streamVerifyAndUnpackTarGz,
+  type RawFsPromises
+} from "./streamingArchive.ts"
+
+export type ElevatedAppReplace = (paths: {
+  readonly source: string
+  readonly destination: string
+}) => Promise<void>
+
+export interface StreamingUpdateDownloadRequest {
+  readonly archiveUrl: string
+  readonly stagingDir: string
+  readonly expectedSha256Hex: string
+  readonly signatureBase64?: string | undefined
+  readonly ed25519PublicKeyPem?: string | undefined
+  readonly stripComponents?: number | undefined
+  readonly onProgress?: ((progress: {
+    readonly downloadedBytes: number
+    readonly contentLength: number | null
+  }) => void) | undefined
+}
+
+export interface StreamingUpdateDownloadResult {
+  readonly extractedAppDir: string
+  readonly downloadedBytes: number
+  readonly sha256Hex: string
+  readonly extractedFiles: number
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    "code" in err &&
+    (err.code === "EACCES" || err.code === "EPERM")
+  )
+}
+
+function shellQuoteSingle(val: string): string {
+  return `'${val.replaceAll("'", `'\\''`)}'`
+}
+
+function appleScriptQuote(val: string): string {
+  return `"${val.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+}
+
+export const defaultMacElevatedReplace: ElevatedAppReplace = async ({ source, destination }) => {
+  const cmd = `[ -d ${shellQuoteSingle(source)} ] && rm -rf ${shellQuoteSingle(destination)} && mv -f ${shellQuoteSingle(source)} ${shellQuoteSingle(destination)}`
+  const script = `do shell script ${appleScriptQuote(cmd)} with administrator privileges`
+  const ok = await new Promise<boolean>((resolve) => {
+    const child = spawn("/usr/bin/osascript", ["-e", script], { stdio: "ignore" })
+    child.once("error", () => resolve(false))
+    child.once("exit", (code) => resolve(code === 0))
+  })
+  if (!ok) {
+    throw new Error("Elevated administrator app bundle replacement failed")
+  }
+}
+
+export function bundlePathFromExecutable(executablePath: string): string {
+  const dir = path.dirname(executablePath)
+  if (dir.includes("Contents/MacOS")) {
+    return path.dirname(path.dirname(dir))
+  }
+  return dir
+}
+
+/**
+ * Verifies optional Ed25519 signature over the canonical SHA-256 hex digest before or
+ * after streaming extraction.
+ */
+export function verifyUpdateEd25519Signature(opts: {
+  readonly sha256Hex: string
+  readonly signatureBase64: string
+  readonly publicKeyPem: string
+}): boolean {
+  try {
+    const key = createPublicKey(opts.publicKeyPem)
+    const sig = Buffer.from(opts.signatureBase64, "base64")
+    return cryptoVerify(null, Buffer.from(opts.sha256Hex.toLowerCase(), "utf8"), key, sig)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Downloads and unpacks an `.app.tar.gz` update concurrently. When `runInWorkerProcess`
+ * is true (default in packaged Electron), runs inside a separate Node/utility process
+ * so decompression and file I/O never stall the Electron UI main thread.
+ */
+export async function downloadAndUnpackAppUpdate(
+  req: StreamingUpdateDownloadRequest & {
+    readonly fsImpl?: RawFsPromises | undefined
+    readonly runInSubprocess?: boolean | undefined
+  }
+): Promise<StreamingUpdateDownloadResult> {
+  const fsImpl = req.fsImpl ?? resolveOriginalFsPromises()
+
+  if (req.ed25519PublicKeyPem && req.signatureBase64) {
+    const valid = verifyUpdateEd25519Signature({
+      sha256Hex: req.expectedSha256Hex,
+      signatureBase64: req.signatureBase64,
+      publicKeyPem: req.ed25519PublicKeyPem
+    })
+    if (!valid) {
+      throw new Error("Update archive Ed25519 signature verification failed")
+    }
+  }
+
+  if (req.runInSubprocess === true) {
+    return runDownloadUnpackSubprocess(req)
+  }
+
+  const resp = await fetch(req.archiveUrl, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(10 * 60 * 1000)
+  })
+  if (!resp.ok || !resp.body) {
+    throw new Error(`Update archive HTTP ${resp.status} from ${req.archiveUrl}`)
+  }
+  const lenHeader = resp.headers.get("content-length")
+  const contentLength = lenHeader ? Number.parseInt(lenHeader, 10) || null : null
+
+  const extractedAppDir = path.join(path.resolve(req.stagingDir), "app")
+  const nodeStream = Readable.fromWeb(resp.body as unknown as NodeReadableStream<Uint8Array>)
+
+  const unpacked = await streamVerifyAndUnpackTarGz({
+    source: nodeStream,
+    destinationDir: extractedAppDir,
+    expectedSha256Hex: req.expectedSha256Hex,
+    stripComponents: req.stripComponents ?? 1,
+    fsImpl,
+    onProgress: ({ downloadedBytes }) => {
+      req.onProgress?.({ downloadedBytes, contentLength })
+    }
+  })
+
+  return {
+    extractedAppDir,
+    downloadedBytes: unpacked.downloadedBytes,
+    sha256Hex: unpacked.sha256Hex,
+    extractedFiles: unpacked.extractedFiles
+  }
+}
+
+async function runDownloadUnpackSubprocess(
+  req: StreamingUpdateDownloadRequest
+): Promise<StreamingUpdateDownloadResult> {
+  // Spawn an isolated utility/Node child (`ELECTRON_RUN_AS_NODE=1`) to stream fetch +
+  // gunzip + tar extraction via original-fs off the Electron main thread.
+  const workerTmpDir = fsNode.mkdtempSync(path.join(os.tmpdir(), "oa-upd-worker-"))
+  const workerScriptPath = path.join(workerTmpDir, "unpack-worker.mjs")
+  const archiveModuleUrl = new URL("./streamingArchive.ts", import.meta.url).href
+  const canImportTsDirectly = archiveModuleUrl.endsWith(".js") || process.execArgv.some((a) => a.includes("tsx") || a.includes("vite"))
+
+  if (!canImportTsDirectly) {
+    fsNode.rmSync(workerTmpDir, { recursive: true, force: true })
+    return downloadAndUnpackAppUpdate({ ...req, runInSubprocess: false })
+  }
+
+  fsNode.writeFileSync(
+    workerScriptPath,
+    `import path from "node:path";
+import { Readable } from "node:stream";
+import { resolveOriginalFsPromises, streamVerifyAndUnpackTarGz } from ${JSON.stringify(archiveModuleUrl)};
+const cfg = JSON.parse(process.argv[2]);
+const resp = await fetch(cfg.archiveUrl, { redirect: "follow" });
+if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
+const len = Number.parseInt(resp.headers.get("content-length") || "", 10) || null;
+const dest = path.join(path.resolve(cfg.stagingDir), "app");
+const res = await streamVerifyAndUnpackTarGz({
+  source: Readable.fromWeb(resp.body),
+  destinationDir: dest,
+  expectedSha256Hex: cfg.expectedSha256Hex,
+  stripComponents: cfg.stripComponents ?? 1,
+  fsImpl: resolveOriginalFsPromises(),
+  onProgress: ({ downloadedBytes }) => {
+    process.stdout.write("PROGRESS=" + JSON.stringify({ downloadedBytes, contentLength: len }) + "\\n");
+  }
+});
+process.stdout.write("DONE=" + JSON.stringify({ extractedAppDir: dest, ...res }) + "\\n");
+`,
+    { mode: 0o600 }
+  )
+
+  try {
+    return await new Promise<StreamingUpdateDownloadResult>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          workerScriptPath,
+          JSON.stringify({
+            archiveUrl: req.archiveUrl,
+            stagingDir: req.stagingDir,
+            expectedSha256Hex: req.expectedSha256Hex,
+            stripComponents: req.stripComponents ?? 1
+          })
+        ],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
+        }
+      )
+      let buf = ""
+      let stderr = ""
+      let doneResult: StreamingUpdateDownloadResult | null = null
+      child.stdout.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("utf8")
+        const lines = buf.split("\n")
+        buf = lines.pop() ?? ""
+        for (const line of lines) {
+          if (line.startsWith("PROGRESS=")) {
+            try {
+              req.onProgress?.(JSON.parse(line.slice("PROGRESS=".length)))
+            } catch {
+              // ignore
+            }
+          } else if (line.startsWith("DONE=")) {
+            doneResult = JSON.parse(line.slice("DONE=".length)) as StreamingUpdateDownloadResult
+          }
+        }
+      })
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8")
+      })
+      child.once("error", reject)
+      child.once("exit", (code) => {
+        if (code === 0 && doneResult) resolve(doneResult)
+        else reject(new Error(`Streaming update worker exited with code ${code}: ${stderr.trim()}`))
+      })
+    })
+  } finally {
+    fsNode.rmSync(workerTmpDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Transactionally replaces `targetAppPath` with `extractedAppDir` using Electron's
+ * `original-fs`: moves the existing bundle into a temporary backup first and restores
+ * it automatically if moving the new bundle fails.
+ */
+export async function installExtractedAppBundle(opts: {
+  readonly extractedAppDir: string
+  readonly targetAppPath: string
+  readonly fsImpl?: RawFsPromises | undefined
+  readonly elevatedReplace?: ElevatedAppReplace | undefined
+}): Promise<void> {
+  const fsImpl = opts.fsImpl ?? resolveOriginalFsPromises()
+  const elevatedReplace = opts.elevatedReplace ?? defaultMacElevatedReplace
+  const backupRoot = await fsImpl.mkdtemp(path.join(os.tmpdir(), "openagents_current_app_"))
+  let keepBackup = false
+
+  try {
+    const backupPath = path.join(backupRoot, "current_app")
+    let needsAdmin = false
+    try {
+      await fsImpl.rename(opts.targetAppPath, backupPath)
+    } catch (err) {
+      if (!isPermissionDeniedError(err)) {
+        throw err
+      }
+      needsAdmin = true
+    }
+
+    if (needsAdmin) {
+      await elevatedReplace({
+        source: opts.extractedAppDir,
+        destination: opts.targetAppPath
+      })
+    } else {
+      try {
+        await fsImpl.rename(opts.extractedAppDir, opts.targetAppPath)
+      } catch (swapErr) {
+        try {
+          await fsImpl.rename(backupPath, opts.targetAppPath)
+        } catch (restoreErr) {
+          keepBackup = true
+          throw new Error(
+            `Failed to install update (${swapErr instanceof Error ? swapErr.message : String(swapErr)}) ` +
+              `and failed to restore previous app (${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}). ` +
+              `Previous app kept at ${backupPath}.`
+          )
+        }
+        throw swapErr
+      }
+    }
+
+    const now = new Date()
+    await fsImpl.utimes(opts.targetAppPath, now, now).catch(() => undefined)
+  } finally {
+    if (!keepBackup) {
+      await fsImpl.rm(backupRoot, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+}

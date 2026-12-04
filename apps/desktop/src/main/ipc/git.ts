@@ -1,4 +1,11 @@
-// Firm reason: 6 (Electron main Git review, staging, commit, branch, and worktree IPC domain handlers #14325).
+// Firm reason: 6 (Electron main Git review, staging, commit, branch, worktree, and private-ref checkpoint IPC domain handlers #14325/#14342).
+import {
+  checkGitBusyState,
+  deleteGitCheckpoint,
+  listGitCheckpoints,
+  restoreGitCheckpoint,
+  saveGitCheckpoint
+} from "@openagentsinc/agent"
 import type { DesktopGitIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
 import {
   commitGitChanges,
@@ -27,7 +34,12 @@ const GIT_METHODS = new Set<DesktopGitIdeMethod>([
   "ideGitInit",
   "ideGitWorktrees",
   "ideGitSwitchBranch",
-  "ideGitCreateWorktree"
+  "ideGitCreateWorktree",
+  "ideGitBusyCheck",
+  "ideGitCheckpointSave",
+  "ideGitCheckpointRestore",
+  "ideGitCheckpointList",
+  "ideGitCheckpointDelete"
 ])
 
 export function isGitIdeMethod(method: string): method is DesktopGitIdeMethod {
@@ -121,6 +133,41 @@ export async function handleGitIdeInvoke(
       }
       const info = await listGitWorktreesAndBranches(rt.activeCwd)
       return { ...res, ...info }
+    }
+
+    case "ideGitBusyCheck": {
+      const res = await checkGitBusyState(rt.activeCwd)
+      return { ok: !res.busy, ...res }
+    }
+
+    case "ideGitCheckpointSave": {
+      const checkpointId =
+        typeof params["checkpointId"] === "string" ? params["checkpointId"] : `cp-${Date.now()}`
+      const message = typeof params["message"] === "string" ? params["message"] : undefined
+      const res = await saveGitCheckpoint({
+        cwd: rt.activeCwd,
+        checkpointId,
+        ...(message ? { message } : {})
+      })
+      return { ...res }
+    }
+
+    case "ideGitCheckpointRestore": {
+      const checkpointId = typeof params["checkpointId"] === "string" ? params["checkpointId"] : ""
+      const res = await restoreGitCheckpoint({ cwd: rt.activeCwd, checkpointId })
+      const git = await ctx.refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitCheckpointList": {
+      const checkpoints = await listGitCheckpoints(rt.activeCwd)
+      return { ok: true, checkpoints }
+    }
+
+    case "ideGitCheckpointDelete": {
+      const checkpointId = typeof params["checkpointId"] === "string" ? params["checkpointId"] : ""
+      const deleted = await deleteGitCheckpoint(rt.activeCwd, checkpointId)
+      return { ok: deleted, checkpointId }
     }
   }
 }

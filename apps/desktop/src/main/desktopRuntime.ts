@@ -1,5 +1,5 @@
-// Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337).
-import type { OpenAgentsEngine } from "@openagentsinc/agent"
+// Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337 #14342).
+import type { DetachedAgentRunnerClient, OpenAgentsEngine } from "@openagentsinc/agent"
 import type {
   ErgoEndpointStatus,
   FireworksEndpointStatus,
@@ -109,6 +109,7 @@ export interface DesktopRuntime {
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
   readonly claudeDelegate: ClaudeDelegateManager
+  readonly detachedRunner: DetachedAgentRunnerClient
   readonly coworkVmManager?: CoworkVmManager | undefined
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus

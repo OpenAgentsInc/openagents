@@ -40,7 +40,9 @@ export default defineConfig(({ command }) => {
           input: { index: path.resolve(desktopRoot, "src/main/index.ts") },
           output: {
             format: "es",
-            chunkFileNames: "[name]-[hash].js"
+            chunkFileNames: "[name]-[hash].js",
+            banner:
+              'import { fileURLToPath as __oaFileUrlToPath } from "node:url"; import { dirname as __oaDirname } from "node:path"; const __filename = __oaFileUrlToPath(import.meta.url); const __dirname = __oaDirname(__filename);'
           }
         },
         externalizeDeps: {

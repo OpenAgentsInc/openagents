@@ -1,6 +1,14 @@
 // Firm reason: 6 (Electron auto-updater wiring via electron-updater + #14189 dev/prod channel manifest policy — Node/Electron only).
 import { app, dialog } from "electron"
 import electronUpdater from "electron-updater"
+import os from "node:os"
+import path from "node:path"
+import type { QuitScope } from "@openagentsinc/agent"
+import {
+  bundlePathFromExecutable,
+  downloadAndUnpackAppUpdate,
+  installExtractedAppBundle
+} from "./updater/streamingUpdater.ts"
 import {
   evaluateDesktopManifestUpdate,
   formatDesktopDisplayVersion,
@@ -34,6 +42,16 @@ let initialized = false
 let onStateChange: ((snapshot: DesktopUpdateSnapshot) => void) | null = null
 let updateDownloaded = false
 let manualCheckInFlight = false
+let pendingQuitScope: QuitScope = "quit"
+
+export function setNextQuitScope(scope: QuitScope): void {
+  pendingQuitScope = scope
+}
+
+export function getPendingQuitScope(): QuitScope {
+  if (process.env["OA_QUIT_SCOPE"] === "restart") return "restart"
+  return pendingQuitScope
+}
 
 const resolvedChannel = (): "dev" | "production" => {
   const raw = String(import.meta.env.OA_CHANNEL ?? "prod")
@@ -208,7 +226,10 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
         cancelId: 1
       })
       .then(({ response }) => {
-        if (response === 0) autoUpdater.quitAndInstall()
+        if (response === 0) {
+          setNextQuitScope("restart")
+          autoUpdater.quitAndInstall()
+        }
       })
   })
 
@@ -247,8 +268,60 @@ export function checkForUpdatesNow(): void {
 export function applyDownloadedUpdateNow(): void {
   if (!app.isPackaged) return
   if (updateDownloaded) {
+    setNextQuitScope("restart")
     autoUpdater.quitAndInstall()
   } else {
     checkForUpdatesNow()
+  }
+}
+
+export async function downloadAndInstallStreamingArchiveUpdate(params: {
+  readonly archiveUrl: string
+  readonly expectedSha256Hex: string
+  readonly targetVersion: string
+  readonly signatureBase64?: string | undefined
+  readonly ed25519PublicKeyPem?: string | undefined
+}): Promise<void> {
+  const stagingDir = path.join(os.tmpdir(), `openagents_update_download_${process.pid}`)
+  setState({
+    status: "updating",
+    latestVersion: params.targetVersion,
+    summary: `Downloading and unpacking OpenAgents ${params.targetVersion}…`,
+    canAutoApply: true,
+    autoApplyMode: "download",
+    detail: ""
+  })
+  try {
+    const result = await downloadAndUnpackAppUpdate({
+      archiveUrl: params.archiveUrl,
+      stagingDir,
+      expectedSha256Hex: params.expectedSha256Hex,
+      ...(params.signatureBase64 ? { signatureBase64: params.signatureBase64 } : {}),
+      ...(params.ed25519PublicKeyPem ? { ed25519PublicKeyPem: params.ed25519PublicKeyPem } : {}),
+      runInSubprocess: true,
+      onProgress: ({ downloadedBytes, contentLength }) => {
+        const pct =
+          contentLength && contentLength > 0
+            ? ` (${Math.min(100, Math.round((downloadedBytes / contentLength) * 100))}%)`
+            : ""
+        setState({
+          status: "updating",
+          latestVersion: params.targetVersion,
+          summary: `Unpacking OpenAgents ${params.targetVersion}${pct}…`,
+          detail: ""
+        })
+      }
+    })
+    const targetAppPath = bundlePathFromExecutable(process.execPath)
+    await installExtractedAppBundle({
+      extractedAppDir: result.extractedAppDir,
+      targetAppPath
+    })
+    setNextQuitScope("restart")
+    app.relaunch()
+    app.quit()
+  } catch (err) {
+    handleUpdaterFailure(err)
+    throw err
   }
 }

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main desktop controller delegating to DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325).
-import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "electron"
+import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
   createClaudeDelegatePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
@@ -50,6 +50,7 @@ import {
   checkForUpdatesNow,
   getBuildIdentity,
   getDisplayAppVersion,
+  getPendingQuitScope,
   initAutoUpdater,
   isDesktopDevBuild
 } from "./updater.ts"
@@ -214,6 +215,7 @@ function ensureRuntime(): DesktopRuntime {
     localModels,
     engine,
     claudeDelegate,
+    detachedRunner: c.detachedRunner,
     coworkVmManager: c.coworkVmManager,
     prefs: c.initialPrefs,
     ergoStatus: makeDefaultErgoEndpointStatus(
@@ -434,7 +436,45 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   if (process.env["OA_SMOKE_EXIT"] !== "1") {
     setTimeout(() => {
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      void rt.detachedRunner.ensureConnected().catch(() => undefined)
     }, 0)
+  }
+
+  let sleepBlockerId: number | null = null
+  const syncAgentSleepBlocker = async () => {
+    try {
+      if (!powerSaveBlocker || typeof powerSaveBlocker.start !== "function") return
+      const runnerHealth = await rt.detachedRunner.getHealth().catch(() => null)
+      const hasActiveWork =
+        rt.engine.isTurnActive() ||
+        rt.claudeDelegate.getActiveRunCount() > 0 ||
+        (runnerHealth !== null && runnerHealth.activeSessions > 0)
+      if (hasActiveWork && sleepBlockerId === null) {
+        sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension")
+      } else if (!hasActiveWork && sleepBlockerId !== null) {
+        if (powerSaveBlocker.isStarted(sleepBlockerId)) {
+          powerSaveBlocker.stop(sleepBlockerId)
+        }
+        sleepBlockerId = null
+      }
+    } catch {
+      // ignore in headless stubs
+    }
+  }
+  const sleepBlockerTimer = setInterval(() => {
+    void syncAgentSleepBlocker()
+  }, 5_000)
+  sleepBlockerTimer.unref?.()
+  const releaseSleepBlocker = () => {
+    clearInterval(sleepBlockerTimer)
+    if (sleepBlockerId !== null && powerSaveBlocker && typeof powerSaveBlocker.stop === "function") {
+      try {
+        if (powerSaveBlocker.isStarted(sleepBlockerId)) powerSaveBlocker.stop(sleepBlockerId)
+      } catch {
+        // ignore
+      }
+      sleepBlockerId = null
+    }
   }
 
   app.on("activate", () => {
@@ -459,6 +499,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     event.preventDefault()
     if (quitCleanupInFlight) return
     quitCleanupInFlight = true
+    releaseSleepBlocker()
     setDesktopBadgeCount(0)
     void Promise.allSettled([
       rt.terminalManager.kill(),
@@ -466,6 +507,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.ergoLocal.dispose(),
       rt.qwen4Local.dispose(),
       rt.coworkVmManager?.disposeAll(),
+      rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
       rt.claudeDelegate.close(),
       rt.engine.close()
     ]).finally(() => {

@@ -726,3 +726,48 @@ export {
   type BuildReadPdfToolOptions,
   type ReadPdfToolInput
 } from "./tools/readPdf.ts"
+export {
+  checkGitBusyState,
+  deleteGitCheckpoint,
+  GIT_BUSY_EXIT_REBASE_OR_MERGE,
+  GIT_BUSY_EXIT_UNMERGED_INDEX,
+  GIT_BUSY_EXIT_UNRELATED_ROOT,
+  GIT_CHECKPOINT_REF_PREFIX,
+  listGitCheckpoints,
+  restoreGitCheckpoint,
+  sanitizeCheckpointId,
+  saveGitCheckpoint,
+  type GitBusyCheckResult,
+  type GitCheckpointEntry,
+  type GitCheckpointErrorCode,
+  type RestoreGitCheckpointOptions,
+  type RestoreGitCheckpointResult,
+  type SaveGitCheckpointOptions,
+  type SaveGitCheckpointResult
+} from "./checkpoints/gitCheckpointer.ts"
+export type {
+  QuitScope,
+  RunnerBootstrapHandshake,
+  RunnerDescriptor,
+  RunnerHealthSnapshot,
+  RunnerOutboxEvent,
+  RunnerPendingRequest,
+  RunnerSessionLiveState,
+  RunnerSessionStatus,
+  SpawnRunnerSessionRequest
+} from "./runner/runnerTypes.ts"
+export {
+  defaultIsProcessAlive,
+  denyStaleToolApprovalsOnRecovery,
+  HandledMessagesLedger,
+  mergeAdoptedOutboxes,
+  SessionEventOutbox
+} from "./runner/sessionEventOutbox.ts"
+export {
+  DETACHED_RUNNER_DAEMON_SOURCE,
+  ensureDetachedRunnerDaemonScript
+} from "./runner/detachedRunnerDaemon.ts"
+export {
+  DetachedAgentRunnerClient,
+  type DetachedAgentRunnerClientOptions
+} from "./runner/detachedRunnerClient.ts"
