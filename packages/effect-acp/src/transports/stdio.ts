@@ -7,7 +7,7 @@
  *   - Bounded stderr ring capture included in unexpected-exit diagnostics
  *   - Graceful shutdown (`stdin.end()` -> `SIGTERM` -> `SIGKILL` escalation)
  */
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
 
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
@@ -151,9 +151,10 @@ export const makeAcpStdioTransport = (
     const stderrRing = createStderrRing(maxStderrBytes)
     const incomingQueue = yield* Queue.unbounded<JsonRpcMessage, AcpTransportError | Cause.Done>()
 
-    const child = yield* Effect.try({
-      try: () =>
-        spawn(options.command, [...(options.args ?? [])], {
+    const child = yield* Effect.tryPromise({
+      try: async () => {
+        const { spawn } = await import("node:child_process")
+        return spawn(options.command, [...(options.args ?? [])], {
           cwd: options.cwd,
           env: options.env
             ? options.exactEnv
@@ -163,7 +164,8 @@ export const makeAcpStdioTransport = (
           ...(options.uid !== undefined ? { uid: options.uid } : {}),
           ...(options.gid !== undefined ? { gid: options.gid } : {}),
           stdio: ["pipe", "pipe", "pipe"]
-        }),
+        })
+      },
       catch: (cause) =>
         new AcpTransportError({
           transport: "stdio",
