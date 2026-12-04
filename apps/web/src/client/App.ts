@@ -1676,6 +1676,7 @@ export const App = AppSpec.make({
                   activeSessionRunning,
                   activeSessionTitle: sessionTitle,
                   activeSessionHasMessages: !isEmptyChat,
+                  activeConversationArchived: model.activeConversationArchived,
                   activeRouteTag: model.route._tag,
                   refreshNonce: invalidationToken(model.invalidations, "sidebar"),
                   activeTeamId: effectiveTeamId,

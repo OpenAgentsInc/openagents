@@ -4749,7 +4749,6 @@
     Undo Toast Swipe Dismissal (@effect/ui-kit Swipe)
   ============================================= */
   .oa-undo-toast {
-    transform: translateX(-50%);
     translate: var(--swipe-movement-x, 0px) var(--swipe-movement-y, 0px);
     transition: translate 160ms ease, opacity 160ms ease;
     user-select: none;

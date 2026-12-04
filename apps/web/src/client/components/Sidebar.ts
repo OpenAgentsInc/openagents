@@ -119,6 +119,7 @@ export const SidebarProps = Schema.Struct({
   activeSessionRunning: Schema.optional(Schema.NullOr(Schema.Boolean)),
   activeSessionTitle: Schema.optional(Schema.String),
   activeSessionHasMessages: Schema.optional(Schema.Boolean),
+  activeConversationArchived: Schema.optional(Schema.Boolean),
   activeRouteTag: Schema.optional(Schema.String),
   refreshNonce: Schema.Number,
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -183,6 +184,7 @@ export const SidebarModel = Schema.Struct({
   archivedLoading: Schema.Boolean,
   archivedItems: Schema.Array(ArchivedSummaryLite),
   optimisticRestoredIds: Schema.Array(Schema.String),
+  optimisticArchivedIds: Schema.Array(Schema.String),
   openMenuConversationId: Schema.NullOr(Schema.String),
   customSnoozeInput: Schema.String,
   localRefresh: Schema.Number,
@@ -408,6 +410,7 @@ export const Sidebar = Html.component({
     archivedLoading: false,
     archivedItems: [],
     optimisticRestoredIds: [],
+    optimisticArchivedIds: [],
     openMenuConversationId: null,
     customSnoozeInput: "",
     localRefresh: 0,
@@ -611,7 +614,10 @@ export const Sidebar = Html.component({
       $.evolve({
         error: null,
         openMenuConversationId: null,
-        optimisticRestoredIds: $.model.optimisticRestoredIds.filter((itemId) => itemId !== id)
+        optimisticRestoredIds: $.model.optimisticRestoredIds.filter((itemId) => itemId !== id),
+        optimisticArchivedIds: $.model.optimisticArchivedIds.includes(id)
+          ? $.model.optimisticArchivedIds
+          : [...$.model.optimisticArchivedIds, id]
       })
         .emit(
           SidebarEmit.PerformedUndoableAction({
@@ -635,6 +641,7 @@ export const Sidebar = Html.component({
         error: null,
         openMenuConversationId: null,
         archivedItems: $.model.archivedItems.filter((item) => item.id !== id),
+        optimisticArchivedIds: $.model.optimisticArchivedIds.filter((itemId) => itemId !== id),
         optimisticRestoredIds: $.model.optimisticRestoredIds.includes(id)
           ? $.model.optimisticRestoredIds
           : [...$.model.optimisticRestoredIds, id]
@@ -669,7 +676,7 @@ export const Sidebar = Html.component({
     SettledMeta: ($, { result }) =>
       result._tag === "Ok"
         ? $.evolve({ localRefresh: $.model.localRefresh + 1, error: null })
-        : $.evolve({ error: result.message }),
+        : $.evolve({ error: result.message, optimisticArchivedIds: [] }),
     ClickedOpenPalette: ($) => $.emit(SidebarEmit.RequestedOpenPalette()),
     ClickedOpenTeams: ($) => $.emit(SidebarEmit.RequestedOpenTeams()),
     ClickedOpenEnvironments: ($) => $.emit(SidebarEmit.RequestedOpenEnvironments()),
@@ -750,14 +757,21 @@ export const Sidebar = Html.component({
       activeTeamName: activeTeamId ? (teamsById.get(activeTeamId) ?? null) : null
     }
 
+    const archivedIdSet = new Set(model.optimisticArchivedIds)
     const queriedConvs = AsyncResult.isSuccess(convResult)
       ? convResult.value.conversations.filter(
-          (c) => c.archived !== true && isNonEmptyConversation(c) && c.isSideChat !== true
+          (c) =>
+            c.archived !== true &&
+            !archivedIdSet.has(c.id) &&
+            isNonEmptyConversation(c) &&
+            c.isSideChat !== true
         )
       : []
     const allConvs: Array<ConversationSummary> =
       activeId.length > 0 &&
       h.props.activeSessionHasMessages === true &&
+      h.props.activeConversationArchived !== true &&
+      !archivedIdSet.has(activeId) &&
       !queriedConvs.some((c) => c.id === activeId)
         ? [
             {
