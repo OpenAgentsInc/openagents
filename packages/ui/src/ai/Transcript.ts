@@ -28,24 +28,13 @@ const shortModelLabel = (raw: string | undefined): string | undefined => {
  */
 export const renderEmptyHero = <Msg>(
   h: Html.H<Msg>,
-  options?: {
+  _options?: {
     readonly projectName?: string | null | undefined
   }
-) => {
-  const projectName = options?.projectName?.trim()
-  const heading =
-    projectName && projectName.length > 0
-      ? `What should we build in ${projectName}?`
-      : "What should we build?"
-  return h.div
+) =>
+  h.div
     .attrs({ "data-testid": "transcript-empty" })
     .class("flex flex-1 flex-col items-center justify-end px-4 pb-4 text-center sm:px-6 sm:pb-6")
-    .children(
-      h.h2
-        .class("text-[1.375rem] leading-tight font-medium tracking-[-0.025em] text-primary sm:text-[1.75rem]")
-        .children(heading)
-    )
-}
 
 export const renderTranscript = <Msg>(
   h: Html.H<Msg>,

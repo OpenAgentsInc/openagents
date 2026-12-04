@@ -96,7 +96,7 @@ describe("ChatFlow Play & SSR", () => {
         yield* play.expect(Locator.testId("oa-permissions-trigger")).toExist()
         yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
         yield* play
-          .expect(Locator.text("What should we build?"))
+          .expect(Locator.testId("transcript-empty"))
           .toExist()
 
         // 2. Type prompt and submit via isolated Composer
@@ -377,8 +377,11 @@ describe("ChatFlow Play & SSR", () => {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
         yield* play
-          .expect(Locator.text("What should we build in SPLICEBOTS?"))
+          .expect(Locator.testId("transcript-empty"))
           .toExist()
+        yield* play
+          .expect(Locator.text("What should we build?"))
+          .toBeAbsent()
       }).pipe(Effect.provide(testLayer))
     }))
 })
