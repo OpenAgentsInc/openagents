@@ -11,7 +11,7 @@ import {
 } from "@openagentsinc/shared/sarah-funnel.ts"
 import { PQC_KNOWLEDGE_FACTS, lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
 import {
-  AI_GATEWAY_DEFAULT_REALTIME_MODEL,
+  GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   VOICE_PRESETS,
   VoiceActionRecord,
@@ -344,7 +344,7 @@ function sarahOrbPresentation(model: SarahPageModel): {
       sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
       orbState: "connecting",
       heading: `Connecting to ${displayName}...`,
-      subtitle: "Opening Vercel AI Gateway realtime voice session..."
+      subtitle: "Opening single-use ephemeral Gemini 4 Live voice session..."
     }
   }
   if (model.voiceStatus === "connected") {
@@ -612,7 +612,7 @@ export const SarahPage = Html.component({
               .class("oa-sarah-mono-tag")
               .attrs({ "data-testid": "sarah-voice-status-badge" })
               .children(h.span.class(pres.sqClass), h.span(pres.label)),
-            h.span.class("oa-sarah-mono-tag").children(`AI GATEWAY · ${AI_GATEWAY_DEFAULT_REALTIME_MODEL}`),
+            h.span.class("oa-sarah-mono-tag").children(GEMINI_LIVE_DEFAULT_MODEL.toUpperCase()),
             model.ttfaMs !== null
               ? h.span
                   .class("oa-sarah-mono-tag")

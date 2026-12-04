@@ -375,13 +375,14 @@ export class SarahHostedBroker extends Context.Service<
 
     const resolveGatewayKey = (): string => (env["AI_GATEWAY_API_KEY"] ?? "").trim()
     const resolveDirectGeminiKey = (): string =>
-      (env["SARAH_GEMINI_API_KEY"] ?? env["GEMINI_API_KEY"] ?? "").trim()
+      (env["SARAH_GEMINI_API_KEY"] ?? env["GEMINI_API_KEY"] ?? env["GOOGLE_API_KEY"] ?? "").trim()
     const realtimeModel = (env["OA_SARAH_REALTIME_MODEL"] ?? "google/gemini-3.8-live").trim()
     const textModel = (env["OA_SARAH_TEXT_MODEL"] ?? "google/gemini-4-neon-fast").trim()
+    const directTextModel = (env["OA_SARAH_DIRECT_TEXT_MODEL"] ?? "gemini-3-flash-preview").trim()
 
     return SarahHostedBroker.of({
       mode: "self_host",
-      isVoiceConfigured: () => resolveGatewayKey().length > 0 || resolveDirectGeminiKey().length > 0,
+      isVoiceConfigured: () => resolveDirectGeminiKey().length > 0 || resolveGatewayKey().length > 0,
       mintVoiceToken: (input) =>
         Effect.promise(async () => {
           const now = Date.now()
@@ -392,6 +393,33 @@ export class SarahHostedBroker extends Context.Service<
               ok: false as const,
               error: `Voice session rate limit reached (${maxMintsPerHourPerIp}/hour). Please continue by text below or retry shortly.`,
               retryAfterSeconds: 60
+            }
+          }
+
+          let lastErr: string | null = null
+          const apiKey = resolveDirectGeminiKey()
+          if (apiKey) {
+            try {
+              const minted = await mintGeminiEphemeralToken({
+                apiKey,
+                uses: 1,
+                expireMinutes: 15,
+                newSessionExpireMinutes: 2,
+                timeoutMs: 8_000
+              })
+              recent.push(now)
+              ipMintTimestamps.set(input.clientIp, recent)
+              return {
+                ok: true as const,
+                transport: "gemini_direct" as const,
+                authToken: minted.name,
+                expiresAt: minted.expireTime,
+                model: "gemini-4-live",
+                voiceName: input.voiceName,
+                mode: "live" as const
+              }
+            } catch (err) {
+              lastErr = err instanceof Error ? err.message : "Failed to mint Gemini 4 Live ephemeral token."
             }
           }
 
@@ -418,57 +446,29 @@ export class SarahHostedBroker extends Context.Service<
                 mode: "live" as const
               }
             } catch (err) {
-              return {
-                ok: false as const,
-                error:
-                  err instanceof Error
-                    ? err.message
-                    : "Failed to mint Vercel AI Gateway realtime client secret."
-              }
+              lastErr =
+                lastErr ??
+                (err instanceof Error
+                  ? err.message
+                  : "Failed to mint Vercel AI Gateway realtime client secret.")
             }
           }
 
-          const apiKey = resolveDirectGeminiKey()
-          if (!apiKey) {
-            return {
-              ok: false as const,
-              error:
-                "Live voice requires AI_GATEWAY_API_KEY on the server. You can chat with Sarah immediately via the text bar below."
-            }
-          }
-          try {
-            const minted = await mintGeminiEphemeralToken({
-              apiKey,
-              uses: 1,
-              expireMinutes: 15,
-              newSessionExpireMinutes: 2,
-              timeoutMs: 8_000
-            })
-            recent.push(now)
-            ipMintTimestamps.set(input.clientIp, recent)
-            return {
-              ok: true as const,
-              transport: "gemini_direct" as const,
-              authToken: minted.name,
-              expiresAt: minted.expireTime,
-              model: "gemini-4-live",
-              voiceName: input.voiceName,
-              mode: "live" as const
-            }
-          } catch (err) {
-            return {
-              ok: false as const,
-              error: err instanceof Error ? err.message : "Failed to mint ephemeral voice token."
-            }
+          return {
+            ok: false as const,
+            error:
+              lastErr ??
+              "Live voice requires GEMINI_API_KEY (or AI_GATEWAY_API_KEY) on the server. You can chat with Sarah immediately via the text bar below."
           }
         }),
       generateTextReply: (input) =>
         Effect.promise(async () => {
+          const directKey = resolveDirectGeminiKey()
           const bearer =
             resolveGatewayKey() ||
             (input.oidcToken ?? "").trim() ||
             (env["VERCEL_OIDC_TOKEN"] ?? "").trim()
-          if (!bearer) return null
+          if (!directKey && !bearer) return null
 
           const kbFacts = lookupPqcKnowledge(input.message)
             .map((f) => `- ${f.title}: ${f.summary}`)
@@ -483,7 +483,66 @@ export class SarahHostedBroker extends Context.Service<
                   .join("; ")
               : "none"
           const repoBlock = input.repoContext ? `\n\n## Attached Repository Scan\n${input.repoContext}` : ""
+          const systemPrompt = `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
 
+          if (directKey) {
+            const directCtrl = new AbortController()
+            const directTimer = setTimeout(() => directCtrl.abort(), 8_000)
+            try {
+              const res = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(directTextModel)}:generateContent`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": directKey
+                  },
+                  body: JSON.stringify({
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    contents: [
+                      ...input.history.slice(-8).map((turn) => ({
+                        role: turn.role === "assistant" ? "model" : "user",
+                        parts: [{ text: turn.text }]
+                      })),
+                      { role: "user", parts: [{ text: input.message }] }
+                    ],
+                    generationConfig: {
+                      temperature: 0.35,
+                      maxOutputTokens: 450
+                    }
+                  }),
+                  signal: directCtrl.signal
+                }
+              )
+              if (res.ok) {
+                const body = (await res.json()) as {
+                  readonly candidates?: ReadonlyArray<{
+                    readonly content?: {
+                      readonly parts?: ReadonlyArray<{ readonly text?: string }>
+                    }
+                  }>
+                }
+                const text =
+                  body.candidates?.[0]?.content?.parts
+                    ?.map((p) => p.text ?? "")
+                    .join("")
+                    .trim() ?? ""
+                if (text) {
+                  return {
+                    reply: text,
+                    mode: "live" as const,
+                    suggestedOfferId: input.scorecard.recommendedOfferId
+                  }
+                }
+              }
+            } catch {
+              // Fall through to AI Gateway if configured
+            } finally {
+              clearTimeout(directTimer)
+            }
+          }
+
+          if (!bearer) return null
           const controller = new AbortController()
           const timer = setTimeout(() => controller.abort(), 8_000)
           try {
@@ -495,10 +554,15 @@ export class SarahHostedBroker extends Context.Service<
               },
               body: JSON.stringify({
                 model: textModel,
+                providerOptions: {
+                  gateway: {
+                    order: ["vertex", "google"]
+                  }
+                },
                 messages: [
                   {
                     role: "system",
-                    content: `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
+                    content: systemPrompt
                   },
                   ...input.history.slice(-8).map((turn) => ({
                     role: turn.role,

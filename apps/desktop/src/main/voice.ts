@@ -120,7 +120,7 @@ export async function mintDesktopVoiceSessionToken(
   if (!resolved.apiKey) {
     return {
       ok: false,
-      error: "No Gemini API key found. Add one below (or set GEMINI_API_KEY) to connect to Sarah (Sulafat).",
+      error: "No Gemini API key found. Add one below (or set GEMINI_API_KEY) to connect to Sarah.",
       configured: false,
       source: "none",
       micPermission
