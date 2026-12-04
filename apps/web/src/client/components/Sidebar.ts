@@ -36,7 +36,6 @@ import {
   AccountMenuAction,
   formatSidebarConversationTitle,
   formatSidebarRelativeAge,
-  getAccountInitials,
   meaningfulWorkspaceName,
   shortRepoLabel,
   SidebarGroup,
@@ -296,7 +295,6 @@ const PERSONAL_VALUE = "__personal__"
 const formatTitle = (conv: { readonly id: string; readonly title: string }): string =>
   formatSidebarConversationTitle(conv)
 
-const getInitials = getAccountInitials
 const formatRelativeAge = (updatedAtMs: number): string => formatSidebarRelativeAge(updatedAtMs)
 
 export interface SessionMetaContext {
