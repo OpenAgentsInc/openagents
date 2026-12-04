@@ -46,7 +46,7 @@
   "scripts": {
     "clean": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\"",
     "check": "tsc --noEmit -p tsconfig.json",
-    "build": "pnpm run clean && vite build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "build": "pnpm run clean && vp build --config vite.config.ts && tsc -p tsconfig.build.json",
     "test": "pnpm run build && vitest run --config vitest.config.ts",
     "pack:check": "pnpm run build && npm pack --dry-run"
   },
@@ -61,6 +61,7 @@
     "effect": "catalog:effect",
     "typescript": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   }
 }

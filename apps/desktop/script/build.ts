@@ -1,5 +1,6 @@
 // Firm reason: 5 (thin Electron build script wrapping electron-vite main/preload build and copying apps/web/dist/app offline fallback snapshot).
 import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -31,6 +32,13 @@ const version = resolveDesktopVersion(dir)
 const commit = resolveGitCommitSha(dir)
 const isDevBuild = resolveIsDevBuild({ channel, command: "build", cwd: dir })
 
+const repoRoot = path.resolve(dir, "../..")
+const vpBinName = process.platform === "win32" ? "vp.cmd" : "vp"
+const vpCandidates = [
+  path.join(webDir, "node_modules", ".bin", vpBinName),
+  path.join(repoRoot, "node_modules", ".bin", vpBinName)
+]
+const vpBin = vpCandidates.find((candidate) => existsSync(candidate))
 const viteBin = path.join(webDir, "node_modules", "vite", "bin", "vite.js")
 const appEnv: NodeJS.ProcessEnv = {
   ...process.env,
@@ -40,11 +48,19 @@ const appEnv: NodeJS.ProcessEnv = {
   VITE_OA_BUILD_CHANNEL: isDevBuild ? "dev" : "production",
   VITE_OA_IS_DEV_BUILD: isDevBuild ? "true" : "false"
 }
-execFileSync(process.execPath, [viteBin, "build", "--config", "vite.app.config.ts"], {
-  cwd: webDir,
-  env: appEnv,
-  stdio: "inherit"
-})
+if (vpBin) {
+  execFileSync(vpBin, ["build", "--config", "vite.app.config.ts"], {
+    cwd: webDir,
+    env: appEnv,
+    stdio: "inherit"
+  })
+} else {
+  execFileSync(process.execPath, [viteBin, "build", "--config", "vite.app.config.ts"], {
+    cwd: webDir,
+    env: appEnv,
+    stdio: "inherit"
+  })
+}
 execFileSync(process.execPath, ["scripts/build-app.mjs"], {
   cwd: webDir,
   env: appEnv,

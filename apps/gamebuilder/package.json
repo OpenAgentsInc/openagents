@@ -8,9 +8,9 @@
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.json",
     "dev:server": "node --experimental-strip-types --watch src/server/index.ts",
-    "dev:web": "vite --config vite.config.ts --port 5179",
-    "build:web": "vite build --config vite.config.ts",
-    "build:server": "vite build --config vite.server.config.ts",
+    "dev:web": "vp dev --config vite.config.ts --port 5179",
+    "build:web": "vp build --config vite.config.ts",
+    "build:server": "vp build --config vite.server.config.ts",
     "build": "pnpm run build:web && pnpm run build:server",
     "start": "node dist/server/index.js",
     "test": "vitest run --config vitest.config.ts"
@@ -29,6 +29,7 @@
     "@types/ws": "^8.18.1",
     "typescript": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   }
 }

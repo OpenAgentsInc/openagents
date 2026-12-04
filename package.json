@@ -11,15 +11,20 @@
     "dev:web": "pnpm --dir apps/web dev",
     "dev:desktop": "pnpm --dir apps/desktop dev",
     "dev:gamebuilder": "pnpm --dir apps/gamebuilder dev:web",
-    "build:web": "pnpm --dir apps/web build",
-    "build:mobile": "pnpm --dir apps/web build:mobile",
-    "build:desktop": "pnpm --dir apps/desktop build",
-    "build:gamebuilder": "pnpm --dir apps/gamebuilder build",
+    "build:packages": "pnpm --dir packages/ui build && pnpm --dir packages/effect-acp build && pnpm --dir packages/effect-3d build && pnpm --dir packages/voice build",
+    "build:web": "pnpm build:packages && pnpm --dir apps/web build",
+    "build:mobile": "pnpm --dir packages/voice build && pnpm --dir apps/web build:mobile",
+    "build:desktop": "pnpm build:packages && pnpm --dir apps/desktop build",
+    "build:gamebuilder": "pnpm --dir packages/effect-3d build && pnpm --dir apps/gamebuilder build",
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/worlds check && pnpm --dir packages/voice check",
     "check:gamebuilder": "pnpm --dir apps/gamebuilder check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test",
     "test:gamebuilder": "pnpm --dir apps/gamebuilder test",
+    "fmt": "vp fmt --check",
+    "fmt:fix": "vp fmt",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
     "doctest": "vitest run --config vitest.docs.ts",
     "effect:diagnostics": "effect-language-service diagnostics",
     "verify": "pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
@@ -31,6 +36,7 @@
     "effect": "catalog:effect",
     "typescript": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   }
 }

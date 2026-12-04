@@ -73,11 +73,11 @@
   "scripts": {
     "clean": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\"",
     "check": "tsc -p tsconfig.json --noEmit",
-    "build": "pnpm run clean && vite build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "build": "pnpm run clean && vp build --config vite.config.ts && tsc -p tsconfig.build.json",
     "test": "pnpm run build && vitest run --config vitest.config.ts",
     "hello": "node --experimental-strip-types ./examples/hello-world.ts",
-    "dev": "vite serve examples --config vite.config.ts --port 4179",
-    "dev:grid": "vite serve examples --config vite.config.ts --port 4179 --open /grid-hud.html",
+    "dev": "vp dev examples --config vite.config.ts --port 4179",
+    "dev:grid": "vp dev examples --config vite.config.ts --port 4179 --open /grid-hud.html",
     "pack:check": "pnpm run build && npm pack --dry-run"
   },
   "devDependencies": {
@@ -86,6 +86,7 @@
     "happy-dom": "^21.0.0",
     "typescript": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   }
 }

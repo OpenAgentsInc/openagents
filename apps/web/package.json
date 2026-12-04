@@ -21,7 +21,7 @@
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "vp dev",
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",
     "oa:project": "node scripts/oa-project.mjs",
@@ -34,10 +34,10 @@
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",
     "test": "vitest run --exclude 'confect/**/*.spec.ts' --exclude 'examples/**'",
-    "build": "vite build",
+    "build": "vp build",
     "build:standalone": "node scripts/build-standalone-clis.mjs",
-    "build:app": "vite build --config vite.app.config.ts && node scripts/build-app.mjs",
-    "build:mobile": "vite build --config vite.mobile.config.ts && node scripts/build-mobile.mjs",
+    "build:app": "vp build --config vite.app.config.ts && node scripts/build-app.mjs",
+    "build:mobile": "vp build --config vite.mobile.config.ts && node scripts/build-mobile.mjs",
     "eval:ade": "node --experimental-strip-types evals/ade-browser.eval.ts",
     "eval:truthfulness": "node --experimental-strip-types evals/multirepo-truthfulness.eval.ts",
     "eval:projects-worker": "node --experimental-strip-types evals/projects-workspace.eval.ts",
@@ -97,6 +97,7 @@
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
+    "vite-plus": "catalog:",
     "vitest": "catalog:"
   }
 }

@@ -10,8 +10,9 @@ catalog:
   "@types/node": ^24.0.0
   tailwindcss: ^4.1.0
   typescript: ^5.9.0
-  vite: ^8.3.0
-  vitest: ^4.1.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8000
+  vite-plus: 1.7.0
+  vitest: 5.1.0
 
 catalogs:
   effect:
@@ -36,6 +37,14 @@ overrides:
   "@effect/sql-sqlite-bun": 4.2.0
   # Stay on 4.1.7 while @opencode/util@2.4.3 uses OpenTelemetry JS SDK 2.x (@effect/opentelemetry@4.2.0 requires OTel 3.x).
   "@effect/opentelemetry": 4.1.7
+  vite: "catalog:"
+  vitest: "catalog:"
+
+peerDependencyRules:
+  allowAny:
+    - vite
+  allowedVersions:
+    vite: "*"
 
 minimumReleaseAgeExclude:
   - '@opencode/ai@2.4.3'
