@@ -251,6 +251,7 @@ export const AppModel = Schema.Struct({
   activityLogMode: ActivityLogDisplayMode,
   preZenSidebarOpen: Schema.Boolean,
   minimapEnabled: Schema.Boolean,
+  advancedProjectView: Schema.Boolean,
   autoSettleInactiveDays: Schema.Number,
   announcerLevel: ScreenReaderAnnouncerLevel,
   findOpen: Schema.Boolean,
@@ -395,6 +396,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledZenMode: {},
   CycledActivityLogMode: {},
   ChangedMinimapEnabled: { enabled: Schema.Boolean },
+  ChangedAdvancedProjectView: { enabled: Schema.Boolean },
   ChangedAutoSettleDays: { days: Schema.Number },
   RequestedRunAutoSettle: {},
   ChangedAnnouncerLevel: { level: ScreenReaderAnnouncerLevel },
@@ -595,7 +597,8 @@ export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "Ui" ||
   route._tag === "UiSidebar" ||
   route._tag === "UiComposer" ||
-  route._tag === "UiDesktopKit"
+  route._tag === "UiDesktopKit" ||
+  route._tag === "UiMultiplayer"
 
 export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
   (route._tag === "Conversation" || route._tag === "LegacyConversation") && route.params.id.length > 0
@@ -715,6 +718,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     activityLogMode: "show_all" as const,
     preZenSidebarOpen: true,
     minimapEnabled: true,
+    advancedProjectView: false,
     autoSettleInactiveDays: AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
     announcerLevel: "status" as const,
     findOpen: false,

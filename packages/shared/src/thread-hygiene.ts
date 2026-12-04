@@ -379,6 +379,7 @@ export const filterActivityItemsForMode = <T extends ActivityFilterableItem>(
 
 const ACTIVITY_MODE_STORAGE_KEY = "openagents:activity-log-mode:v1"
 const MINIMAP_STORAGE_KEY = "openagents:timeline-minimap:v1"
+const ADVANCED_PROJECT_VIEW_STORAGE_KEY = "openagents:advanced-project-view:v1"
 const AUTO_SETTLE_DAYS_STORAGE_KEY = "openagents:auto-settle-days:v1"
 const ANNOUNCER_LEVEL_STORAGE_KEY = "openagents:sr-announcer-level:v1"
 
@@ -423,6 +424,24 @@ export const writeLocalMinimapEnabled = (enabled: boolean): void => {
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(MINIMAP_STORAGE_KEY, String(enabled))
+  } catch {
+    // ignore
+  }
+}
+
+export const readLocalAdvancedProjectView = (): boolean => {
+  if (typeof window === "undefined") return false
+  try {
+    return window.localStorage.getItem(ADVANCED_PROJECT_VIEW_STORAGE_KEY) === "true"
+  } catch {
+    return false
+  }
+}
+
+export const writeLocalAdvancedProjectView = (enabled: boolean): void => {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(ADVANCED_PROJECT_VIEW_STORAGE_KEY, String(enabled))
   } catch {
     // ignore
   }

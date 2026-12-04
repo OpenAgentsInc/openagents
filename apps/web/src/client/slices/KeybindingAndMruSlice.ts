@@ -23,6 +23,7 @@ import {
   ThreadUndoToastState,
   UNDO_TOAST_DURATION_MS,
   writeLocalActivityLogMode,
+  writeLocalAdvancedProjectView,
   writeLocalAnnouncerLevel,
   writeLocalAutoSettleDays,
   writeLocalMinimapEnabled
@@ -1058,6 +1059,13 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
     return $.evolve({
       minimapEnabled: enabled,
       announcerPolite: enabled ? "Timeline minimap enabled." : "Timeline minimap disabled."
+    })
+  },
+  ChangedAdvancedProjectView: ($, { enabled }) => {
+    writeLocalAdvancedProjectView(enabled)
+    return $.evolve({
+      advancedProjectView: enabled,
+      announcerPolite: enabled ? "Advanced project view enabled." : "Advanced project view disabled."
     })
   },
   ChangedAutoSettleDays: ($, { days }) => {

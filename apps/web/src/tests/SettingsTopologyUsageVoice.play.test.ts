@@ -675,6 +675,7 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
                     SelectedMode: () => undefined,
                     ChangedActivityLogMode: () => undefined,
                     ChangedMinimapEnabled: () => undefined,
+                    ChangedAdvancedProjectView: () => undefined,
                     ChangedAutoSettleDays: () => undefined,
                     ChangedAnnouncerLevel: () => undefined,
                     RequestedRunAutoSettle: () => undefined,

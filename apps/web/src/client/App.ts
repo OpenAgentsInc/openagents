@@ -31,6 +31,7 @@ import {
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   readLocalActivityLogMode,
+  readLocalAdvancedProjectView,
   readLocalAnnouncerLevel,
   readLocalAutoSettleDays,
   readLocalMinimapEnabled
@@ -453,6 +454,7 @@ export const App = AppSpec.make({
         stashEntries: [...readLocalPromptStash()],
         activityLogMode: readLocalActivityLogMode(),
         minimapEnabled: readLocalMinimapEnabled(),
+        advancedProjectView: readLocalAdvancedProjectView(),
         autoSettleInactiveDays: readLocalAutoSettleDays(),
         announcerLevel: readLocalAnnouncerLevel(),
         keybindingOverrides: overridesRecordToArray(readLocalKeybindingOverrides()),

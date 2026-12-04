@@ -22,6 +22,8 @@ import { MessageAttachmentGallery } from "./ImageAttachments.ts"
 import { McpAppFrame } from "./McpAppFrame.ts"
 import { McpElicitationCard, type McpElicitationResolvedState } from "./McpElicitationCard.ts"
 import { Bubble, BubbleContent, Message, MessageContent, MessageCopyAction, MessageFooter, MessageInfoToggle, MessageLaneButton, WorkingRow } from "./Message.ts"
+import { Badge } from "../Badge.ts"
+import { Icon } from "../Icon.ts"
 import {
   MarkdownView,
   renderHighlightedTextNodes
@@ -81,6 +83,7 @@ export interface MessageRowOptions<Msg> {
   readonly activeFindOccurrenceIndex?: number | null | undefined
   readonly showUserAuthor?: boolean | undefined
   readonly currentAccountId?: string | null | undefined
+  readonly roomMode?: boolean | undefined
   readonly onForkFromMessage?:
     | ((args: { readonly messageId: string; readonly turn: number }) => Msg)
     | undefined
@@ -170,12 +173,116 @@ export const renderMessageRow = <Msg>(
       options?.findOpen && options.findQuery && options.findQuery.trim().length > 0
         ? options.findQuery
         : ""
-    const author = options?.showUserAuthor ? msg.author : undefined
+    const author = options?.showUserAuthor || options?.roomMode ? msg.author : undefined
     const isCurrentUser =
       author !== undefined &&
       typeof options?.currentAccountId === "string" &&
       options.currentAccountId.length > 0 &&
       options.currentAccountId === author.accountId
+
+    if (options?.roomMode) {
+      const senderName = author
+        ? isCurrentUser
+          ? `${author.name} (you)`
+          : author.name
+        : "You"
+      const mentionParts = displayUserText.split(/(@[A-Za-z0-9._-]+)/g)
+      return Message(h, {
+        align: "start",
+        attrs: {
+          "data-role": "user",
+          "data-room-mode": "true",
+          "data-msg-id": msg.id,
+          "data-find-match": options?.hasFindMatch ? "true" : undefined,
+          "data-find-active-match": options?.isActiveFindMatch ? "true" : undefined
+        }
+      }).children(
+        MessageContent(h).children(
+          h.div.class("flex items-start gap-3").children(
+            author?.avatarUrl
+              ? h.img
+                  .attrs({
+                    src: author.avatarUrl,
+                    alt: senderName,
+                    "data-testid": "user-message-avatar"
+                  })
+                  .class("mt-0.5 h-6 w-6 shrink-0 rounded-full object-cover border border-default")
+              : h.span
+                  .attrs({
+                    "aria-hidden": "true",
+                    "data-testid": "user-message-avatar"
+                  })
+                  .class(
+                    "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-[10px] font-semibold tracking-tight text-primary"
+                  )
+                  .children(formatAuthorInitials(author?.name ?? "You")),
+            h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
+              h.div
+                .attrs({
+                  "data-testid": "user-message-author",
+                  "data-author-id": author?.accountId
+                })
+                .class("flex items-center gap-2")
+                .children(
+                  h.span.class("oa-text-13 font-medium text-primary truncate").children(senderName)
+                ),
+              hasRichContext
+                ? UserMessageContextChips(h, {
+                    chips: contextChips,
+                    fileAttachments
+                  })
+                : null,
+              hasAttachments
+                ? MessageAttachmentGallery(h, {
+                    key: `att-${msg.id}`,
+                    props: { attachments: [...attachments] }
+                  })
+                : null,
+              hasText
+                ? h.p
+                    .class("oa-text-14 leading-relaxed text-primary/90 whitespace-pre-wrap")
+                    .children(
+                      ...(activeHighlightQuery.length > 0
+                        ? renderHighlightedTextNodes(h, displayUserText, {
+                            query: activeHighlightQuery,
+                            caseSensitive: options?.findCaseSensitive,
+                            activeOccurrenceIndex: options?.isActiveFindMatch
+                              ? options?.activeFindOccurrenceIndex
+                              : null
+                          })
+                        : mentionParts.map((part) =>
+                            part.startsWith("@") && part.length > 1
+                              ? h.span
+                                  .class("font-medium text-primary underline decoration-dotted underline-offset-2")
+                                  .children(part)
+                              : part
+                          ))
+                    )
+                : null,
+              MessageFooter(h, { align: "start" }).children(
+                h.div.class("flex items-center gap-0.5").children(
+                  !isRunning && options?.onEditPrompt && hasText
+                    ? MessageLaneButton(h, {
+                        icon: "square-pen",
+                        label: "Edit & resend",
+                        title: "Edit & resend",
+                        onClick: options.onEditPrompt(displayUserText)
+                      })
+                    : null,
+                  hasText
+                    ? MessageCopyAction(h, {
+                        key: `copy-u-${msg.id}`,
+                        text: displayUserText,
+                        ariaLabel: "Copy message"
+                      })
+                    : null
+                )
+              )
+            )
+          )
+        )
+      )
+    }
     return Message(h, {
       align: "end",
       attrs: {
@@ -342,6 +449,7 @@ export const renderMessageRow = <Msg>(
     align: "start",
     attrs: {
       "data-role": "assistant",
+      "data-room-mode": options?.roomMode ? "true" : undefined,
       "data-msg-id": msg.id,
       "data-streaming": String(msg.streaming),
       "data-activity-mode": activityMode,
@@ -350,6 +458,25 @@ export const renderMessageRow = <Msg>(
     }
   }).children(
     MessageContent(h).children(
+      options?.roomMode
+        ? h.div
+            .attrs({ "data-testid": "orchestrator-message-header" })
+            .class("mb-1.5 flex items-center gap-2")
+            .children(
+              h.span
+                .class(
+                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-primary"
+                )
+                .children(Icon(h, { name: "sparkles", size: 12 })),
+              h.span.class("oa-text-13 font-medium text-primary").children("OpenAgents"),
+              Badge(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "sm",
+                children: "Orchestrator"
+              })
+            )
+        : null,
       hasActivity
         ? ActivityGroup(h, {
           key: `act-${msg.id}`,

@@ -119,6 +119,7 @@ export const SettingsPageProps = Schema.Struct({
   voiceCustomDictionary: Schema.optional(Schema.Array(Schema.String)),
   activityLogMode: Schema.optional(ActivityLogDisplayMode),
   minimapEnabled: Schema.optional(Schema.Boolean),
+  advancedProjectView: Schema.optional(Schema.Boolean),
   autoSettleInactiveDays: Schema.optional(Schema.Number),
   announcerLevel: Schema.optional(ScreenReaderAnnouncerLevel),
   keybindingOverrides: Schema.optional(Schema.Array(KeybindingOverrideEntry)),
@@ -163,6 +164,7 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   SelectedMode: { mode: Schema.String },
   SelectedActivityLogMode: { mode: Schema.String },
   ToggledMinimap: { enabled: Schema.Boolean },
+  ToggledAdvancedProjectView: { enabled: Schema.Boolean },
   SelectedAutoSettleDays: { days: Schema.String },
   SelectedAnnouncerLevel: { level: Schema.String },
   ClickedRunAutoSettle: {},
@@ -214,6 +216,7 @@ export const SettingsPageEmit = UiSchema.TaggedEnum({
   SelectedMode: { mode: SettingsExecutionMode },
   ChangedActivityLogMode: { mode: ActivityLogDisplayMode },
   ChangedMinimapEnabled: { enabled: Schema.Boolean },
+  ChangedAdvancedProjectView: { enabled: Schema.Boolean },
   ChangedAutoSettleDays: { days: Schema.Number },
   ChangedAnnouncerLevel: { level: ScreenReaderAnnouncerLevel },
   RequestedRunAutoSettle: {},
@@ -1329,6 +1332,9 @@ export const SettingsPage = Html.component({
     ToggledMinimap: ($, { enabled }) =>
       $.emit(SettingsPageEmit.ChangedMinimapEnabled({ enabled })),
 
+    ToggledAdvancedProjectView: ($, { enabled }) =>
+      $.emit(SettingsPageEmit.ChangedAdvancedProjectView({ enabled })),
+
     SelectedAutoSettleDays: ($, { days }) => {
       const parsed = Number.parseInt(days, 10)
       if (!Number.isFinite(parsed) || parsed < 1) return $.model
@@ -1636,6 +1642,25 @@ export const SettingsPage = Html.component({
                   { value: "plan", label: "Plan" }
                 ],
                 onChange: (mode) => SettingsPageMessage.SelectedMode({ mode })
+              })
+            ])
+          ),
+
+          Item(h, { variant: "outline" }).children(
+            ItemContent(h, [
+              ItemTitle(h, "Advanced project view"),
+              ItemDescription(
+                h,
+                "Use the multiplayer room layout for projects with unified team stream, inline thread status pills, and compact Threads/Context overview."
+              )
+            ]),
+            ItemActions(h, [
+              Switch(h, {
+                checked: props.advancedProjectView === true,
+                ariaLabel: "Toggle advanced project view",
+                testId: "settings-advanced-project-view-toggle",
+                onCheckedChange: (enabled) =>
+                  SettingsPageMessage.ToggledAdvancedProjectView({ enabled })
               })
             ])
           ),

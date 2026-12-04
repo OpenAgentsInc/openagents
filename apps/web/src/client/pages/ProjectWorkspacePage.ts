@@ -183,6 +183,7 @@ export const ProjectWorkspacePageProps = Schema.Struct({
   speakingMessageId: Schema.optional(Schema.NullOr(Schema.String)),
   overviewOpen: Schema.Boolean,
   settingsOpen: Schema.Boolean,
+  advancedProjectView: Schema.optional(Schema.Boolean),
   initialSelectedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
   signedIn: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean),
@@ -266,7 +267,13 @@ export const ProjectWorkspacePageModel = Schema.Struct({
   // Durable offline outbox state
   outboxOnline: Schema.Boolean,
   outboxSyncing: Schema.Boolean,
-  outboxItems: Schema.Array(OutboxEntrySummary)
+  outboxItems: Schema.Array(OutboxEntrySummary),
+  // Advanced project view right sidebar state
+  advancedRightTab: Schema.Literals(["threads", "context"]),
+  advancedThreadSearch: Schema.String,
+  advancedActiveCollapsed: Schema.Boolean,
+  advancedArtifactsCollapsed: Schema.Boolean,
+  advancedResolvedExpanded: Schema.Boolean
 })
 export type ProjectWorkspacePageModel = typeof ProjectWorkspacePageModel.Type
 
@@ -308,6 +315,11 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   ClickedDictation: {},
   ClickedLiveVoice: {},
   ClickedStopVoice: {},
+  SelectedAdvancedRightTab: { tab: Schema.Literals(["threads", "context"]) },
+  UpdatedAdvancedThreadSearch: { value: Schema.String },
+  ToggledAdvancedActiveGroup: {},
+  ToggledAdvancedArtifactsGroup: {},
+  ToggledAdvancedResolvedGroup: {},
   ClickedSpeakMessage: { messageId: Schema.String, text: Schema.String },
   PickedSuggestion: {
     prompt: Schema.String,
@@ -828,7 +840,12 @@ export const ProjectWorkspacePage = Html.component({
     connectorCategory: "All",
     outboxOnline: true,
     outboxSyncing: false,
-    outboxItems: []
+    outboxItems: [],
+    advancedRightTab: "threads" as const,
+    advancedThreadSearch: "",
+    advancedActiveCollapsed: false,
+    advancedArtifactsCollapsed: false,
+    advancedResolvedExpanded: false
   }),
   subscriptions: () => [projectOutboxSubscription],
   update: {
@@ -1122,6 +1139,19 @@ export const ProjectWorkspacePage = Html.component({
       }),
     ToggledOverviewExpanded: ($) =>
       $.evolve({ overviewExpanded: !$.model.overviewExpanded }),
+    SelectedAdvancedRightTab: ($, { tab }) =>
+      $.evolve({
+        advancedRightTab: tab,
+        selectedThreadId: tab === "threads" ? $.model.selectedThreadId : null
+      }),
+    UpdatedAdvancedThreadSearch: ($, { value }) =>
+      $.evolve({ advancedThreadSearch: value }),
+    ToggledAdvancedActiveGroup: ($) =>
+      $.evolve({ advancedActiveCollapsed: !$.model.advancedActiveCollapsed }),
+    ToggledAdvancedArtifactsGroup: ($) =>
+      $.evolve({ advancedArtifactsCollapsed: !$.model.advancedArtifactsCollapsed }),
+    ToggledAdvancedResolvedGroup: ($) =>
+      $.evolve({ advancedResolvedExpanded: !$.model.advancedResolvedExpanded }),
     SelectedThread: ($, { conversationId }) =>
       $.evolve({
         overviewTab: "threads" as const,
@@ -2487,6 +2517,7 @@ export const ProjectWorkspacePage = Html.component({
                 : renderTranscript(h, coordDisplayMessages, {
                   sessionId: coordSessionId,
                   multiplayer: Boolean(workspace?.project.teamId),
+                  roomMode: props.advancedProjectView === true,
                   running: coordRunning,
                   modelLabel: effectiveCoordModel,
                   ...(effectiveCoordProviderLabel !== undefined
@@ -2570,8 +2601,43 @@ export const ProjectWorkspacePage = Html.component({
                       .attrs({ "data-testid": "coordinator-inline-strip" })
                       .class("mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-3 text-xs sm:px-6")
                       .children(
-                        ...workspace.threads.slice(0, 4).map((t) =>
-                          Button(h, {
+                        ...workspace.threads.slice(0, 4).map((t) => {
+                          if (props.advancedProjectView === true) {
+                            const dotCls =
+                              t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
+                                ? "bg-warning"
+                                : t.triageState === "working"
+                                  ? "bg-info"
+                                  : "bg-success"
+                            const shortStatus =
+                              t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
+                                ? "needs review"
+                                : t.triageState === "working"
+                                  ? t.progressTotal > 0
+                                    ? `working ${t.progressDone}/${t.progressTotal}`
+                                    : "working"
+                                  : t.triageState === "resolved"
+                                    ? "resolved"
+                                    : "ready"
+                            return Button(h, {
+                              key: `inline-thr-${t.conversationId}`,
+                              color: "secondary",
+                              variant: "outline",
+                              size: "2xs",
+                              pill: true,
+                              className: "!border-subtle !bg-surface-elevated/60 hover:!border-default",
+                              onClick: ProjectWorkspacePageMessage.SelectedThread({
+                                conversationId: t.conversationId
+                              }),
+                              children: [
+                                h.span.class(`h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`),
+                                h.span
+                                  .class("oa-text-12 text-secondary")
+                                  .children(`${t.title.slice(0, 26)} · ${shortStatus}`)
+                              ]
+                            })
+                          }
+                          return Button(h, {
                             key: `inline-thr-${t.conversationId}`,
                             color:
                               t.triageState === "waiting_on_user"
@@ -2590,7 +2656,7 @@ export const ProjectWorkspacePage = Html.component({
                               h.span(t.title.slice(0, 28))
                             ]
                           })
-                        ),
+                        }),
                         ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
                           ? openPrs.slice(0, 2).map((pr) =>
                               Button(h, {
@@ -2736,8 +2802,461 @@ export const ProjectWorkspacePage = Html.component({
             )
           : null,
 
-        // RIGHT PANE: Overview Triage Hub
-        props.overviewOpen
+        // RIGHT PANE: Overview Triage Hub (or Evolved Multiplayer Room Right Sidebar when advancedProjectView is enabled)
+        props.overviewOpen && props.advancedProjectView === true
+          ? (() => {
+              const query = model.advancedThreadSearch.trim().toLowerCase()
+              const activeAll = [
+                ...waitingThreads,
+                ...reviewThreads,
+                ...workingThreads,
+                ...idleThreads
+              ]
+              const filteredActive = activeAll.filter(
+                (t) =>
+                  query.length === 0 ||
+                  t.title.toLowerCase().includes(query) ||
+                  t.triageSummary.toLowerCase().includes(query) ||
+                  t.branchName.toLowerCase().includes(query)
+              )
+              const filteredResolved = resolvedThreads.filter(
+                (t) =>
+                  query.length === 0 ||
+                  t.title.toLowerCase().includes(query) ||
+                  t.triageSummary.toLowerCase().includes(query)
+              )
+              const activeEnvObj = props.environments.find(
+                (e) => e.id === project.defaultEnvironmentId
+              )
+              return h.aside
+                .attrs({
+                  "data-testid": "project-overview-pane",
+                  "data-advanced-project-view": "true"
+                })
+                .class(
+                  model.overviewExpanded
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-[var(--oa-frame-bg)]"
+                    : "flex min-h-0 min-w-0 w-full max-w-[22rem] shrink-0 flex-col overflow-hidden overflow-x-hidden border-l border-subtle bg-[var(--oa-frame-bg)] lg:w-80"
+                )
+                .children(
+                  // Compact 40px top bar: [Threads] [Context] [+] on left, single Expand button on right (no duplicate collapse button!)
+                  h.div
+                    .class("flex h-10 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3")
+                    .children(
+                      h.div.class("flex items-center gap-1").children(
+                        Button(h, {
+                          color: "secondary",
+                          variant: model.advancedRightTab === "threads" ? "soft" : "ghost",
+                          size: "xs",
+                          attrs: { "data-testid": "advanced-tab-threads" },
+                          onClick: ProjectWorkspacePageMessage.SelectedAdvancedRightTab({
+                            tab: "threads"
+                          }),
+                          children: [
+                            Icon(h, { name: "message-square", size: 12 }),
+                            h.span("Threads")
+                          ]
+                        }),
+                        Button(h, {
+                          color: "secondary",
+                          variant: model.advancedRightTab === "context" ? "soft" : "ghost",
+                          size: "xs",
+                          attrs: { "data-testid": "advanced-tab-context" },
+                          onClick: ProjectWorkspacePageMessage.SelectedAdvancedRightTab({
+                            tab: "context"
+                          }),
+                          children: [Icon(h, { name: "file-text", size: 12 }), h.span("Context")]
+                        }),
+                        Button(h, {
+                          color: "secondary",
+                          variant: model.newThreadOpen ? "soft" : "ghost",
+                          size: "xs",
+                          uniform: true,
+                          attrs: {
+                            title: "New thread",
+                            "aria-label": "New thread",
+                            "data-testid": "overview-new-thread-btn"
+                          },
+                          onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
+                          children: Icon(h, { name: "plus", size: 13 })
+                        })
+                      ),
+                      h.div.class("flex shrink-0 items-center gap-0.5").children(
+                        Button(h, {
+                          color: "secondary",
+                          variant: "ghost",
+                          size: "xs",
+                          uniform: true,
+                          attrs: {
+                            "data-testid": "overview-expand-btn",
+                            title: model.overviewExpanded ? "Restore split view" : "Expand",
+                            "aria-label": model.overviewExpanded ? "Restore split view" : "Expand"
+                          },
+                          onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
+                          children: Icon(h, {
+                            name: model.overviewExpanded ? "minimize-2" : "maximize-2",
+                            size: 12
+                          })
+                        })
+                      )
+                    ),
+
+                  selectedThread !== null && model.advancedRightTab === "threads"
+                    ? ProjectThreadDetail(h, {
+                        key: `thread-detail-${selectedThread.conversationId}`,
+                        props: {
+                          projectId: project.id,
+                          defaultRepoSlug,
+                          thread: selectedThread,
+                          model: project.threadModel ?? project.defaultModel ?? props.defaultModel,
+                          effort: project.threadEffort ?? props.defaultEffort,
+                          providerAccounts: [...resolvedProviderAccounts],
+                          desktopHosts: [...resolvedDesktopHosts]
+                        },
+                        onEmit: {
+                          RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedThread(),
+                          RequestedOpenSession: ({ conversationId }) =>
+                            ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
+                          ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
+                        }
+                      })
+                    : model.advancedRightTab === "threads"
+                      ? h.div.class("flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3").children(
+                          !model.outboxOnline || projectOutboxItems.length > 0
+                            ? OfflineOutboxIndicator(h, {
+                                online: model.outboxOnline,
+                                syncing: model.outboxSyncing,
+                                items: projectOutboxItems,
+                                testId: "triage-offline-outbox-indicator",
+                                onSyncNow: ProjectWorkspacePageMessage.ClickedSyncOutbox(),
+                                onRetryItem: (id) =>
+                                  ProjectWorkspacePageMessage.ClickedRetryOutboxItem({ id }),
+                                onDiscardItem: (id) =>
+                                  ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
+                              })
+                            : null,
+
+                          Input(h, {
+                            value: model.advancedThreadSearch,
+                            placeholder: "Search threads…",
+                            size: "xs",
+                            variant: "outline",
+                            clearable: true,
+                            startAdornment: Icon(h, { name: "search", size: 12 }),
+                            ariaLabel: "Search threads",
+                            testId: "advanced-thread-search-input",
+                            onInput: (value) =>
+                              ProjectWorkspacePageMessage.UpdatedAdvancedThreadSearch({ value }),
+                            onClear: ProjectWorkspacePageMessage.UpdatedAdvancedThreadSearch({
+                              value: ""
+                            })
+                          }),
+
+                          model.newThreadOpen
+                            ? h.div
+                                .class("flex flex-col gap-2 rounded-xl border border-default bg-surface-elevated p-3")
+                                .children(
+                                  Input(h, {
+                                    value: model.newThreadTitle,
+                                    placeholder: "Thread title (e.g. Fix auth redirect)",
+                                    size: "sm",
+                                    ariaLabel: "Thread title",
+                                    testId: "new-thread-title-input",
+                                    onInput: (value) =>
+                                      ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value })
+                                  }),
+                                  Textarea(h, {
+                                    value: model.newThreadPrompt,
+                                    placeholder: "Task instructions for this isolated thread…",
+                                    rows: 2,
+                                    size: "sm",
+                                    attrs: {
+                                      "aria-label": "Thread prompt",
+                                      "data-testid": "new-thread-prompt-input"
+                                    },
+                                    onInput: (value) =>
+                                      ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value })
+                                  }),
+                                  h.div.class("flex justify-end gap-1.5").children(
+                                    Button(h, {
+                                      color: "secondary",
+                                      variant: "ghost",
+                                      size: "xs",
+                                      onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
+                                      children: "Cancel"
+                                    }),
+                                    Button(h, {
+                                      color: "primary",
+                                      variant: "solid",
+                                      size: "xs",
+                                      attrs: { "data-testid": "new-thread-submit-btn" },
+                                      onClick: ProjectWorkspacePageMessage.SubmittedNewThread(),
+                                      children: "Spawn Thread"
+                                    })
+                                  )
+                                )
+                            : null,
+
+                          // Active threads section
+                          h.div.class("flex flex-col gap-1.5").children(
+                            h.div.class("flex items-center justify-between").children(
+                              Button(h, {
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "2xs",
+                                className: "!px-1 text-tertiary hover:text-primary",
+                                onClick: ProjectWorkspacePageMessage.ToggledAdvancedActiveGroup(),
+                                children: [
+                                  h.span(`Active · ${filteredActive.length}`),
+                                  Icon(h, {
+                                    name: model.advancedActiveCollapsed
+                                      ? "chevron-right"
+                                      : "chevron-down",
+                                    size: 11
+                                  })
+                                ]
+                              })
+                            ),
+                            !model.advancedActiveCollapsed
+                              ? filteredActive.length === 0
+                                ? h.div
+                                    .class("rounded-xl border border-subtle bg-surface-elevated/30 px-3 py-3 oa-text-12 text-tertiary")
+                                    .children(
+                                      query.length > 0
+                                        ? "No threads match your search."
+                                        : "No active threads yet. Click + to spin up parallel work."
+                                    )
+                                : h.div.class("flex flex-col gap-1.5").children(
+                                    ...filteredActive.map((t) => {
+                                      const dotClass =
+                                        t.triageState === "waiting_on_user" ||
+                                        t.triageState === "ready_for_review"
+                                          ? "bg-warning"
+                                          : t.triageState === "working"
+                                            ? "bg-info"
+                                            : "bg-success"
+                                      const statusColor =
+                                        t.triageState === "waiting_on_user" ||
+                                        t.triageState === "ready_for_review"
+                                          ? "text-warning"
+                                          : t.triageState === "working"
+                                            ? "text-secondary"
+                                            : "text-tertiary"
+                                      const statusLabel =
+                                        t.triageState === "waiting_on_user"
+                                          ? "Needs input"
+                                          : t.triageState === "ready_for_review"
+                                            ? "Needs review"
+                                            : t.triageState === "working"
+                                              ? t.progressTotal > 0
+                                                ? `Working · ${t.progressDone}/${t.progressTotal}`
+                                                : "Working"
+                                              : "Ready"
+                                      const subtitle =
+                                        t.blockedQuestion?.trim() ||
+                                        t.triageSummary?.trim() ||
+                                        t.branchName
+                                      return h.div
+                                        .key(t.conversationId)
+                                        .attrs({
+                                          "data-testid": `advanced-thread-card-${t.conversationId}`
+                                        })
+                                        .class(
+                                          "rounded-xl border border-subtle bg-surface-elevated/40 hover:border-default px-3 py-2.5 transition-colors"
+                                        )
+                                        .children(
+                                          h.div.class("flex items-center justify-between gap-2 min-w-0").children(
+                                            h.div.class("flex min-w-0 flex-1 items-center gap-2 overflow-hidden").children(
+                                              h.span.class(`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`),
+                                              Button(h, {
+                                                color: "secondary",
+                                                variant: "ghost",
+                                                size: "2xs",
+                                                className:
+                                                  "!h-auto !p-0 min-w-0 max-w-full !justify-start text-left oa-text-13 font-medium text-primary",
+                                                onClick: ProjectWorkspacePageMessage.SelectedThread({
+                                                  conversationId: t.conversationId
+                                                }),
+                                                children: h.span
+                                                  .class("block truncate")
+                                                  .children(t.title)
+                                              })
+                                            ),
+                                            h.span
+                                              .class(`oa-text-12 shrink-0 whitespace-nowrap tabular-nums ${statusColor}`)
+                                              .children(statusLabel)
+                                          ),
+                                          h.div
+                                            .class("mt-1 pl-3.5 oa-text-12 truncate text-tertiary")
+                                            .children(subtitle)
+                                        )
+                                    })
+                                  )
+                              : null
+                          ),
+
+                          // Artifacts thumbnail strip
+                          workspace.libraryItems.length > 0
+                            ? h.div.class("flex flex-col gap-2 pt-1").children(
+                                Button(h, {
+                                  color: "secondary",
+                                  variant: "ghost",
+                                  size: "2xs",
+                                  className: "!w-fit !px-1 text-tertiary hover:text-primary",
+                                  onClick:
+                                    ProjectWorkspacePageMessage.ToggledAdvancedArtifactsGroup(),
+                                  children: [
+                                    h.span(`Artifacts · ${workspace.libraryItems.length}`),
+                                    Icon(h, {
+                                      name: model.advancedArtifactsCollapsed
+                                        ? "chevron-right"
+                                        : "chevron-down",
+                                      size: 11
+                                    })
+                                  ]
+                                }),
+                                !model.advancedArtifactsCollapsed
+                                  ? h.div.class("grid grid-cols-3 gap-1.5").children(
+                                      ...workspace.libraryItems.slice(0, 3).map((item) =>
+                                        Button(h, {
+                                          key: `adv-art-${item.id}`,
+                                          color: "secondary",
+                                          variant: "outline",
+                                          size: "sm",
+                                          className:
+                                            "!h-auto !flex-col !items-start !gap-1.5 !p-2 rounded-lg !border-subtle !bg-surface-elevated/50 hover:!border-default",
+                                          onClick: ProjectWorkspacePageMessage.OpenedArtifact({
+                                            itemId: item.id
+                                          }),
+                                          children: [
+                                            h.div
+                                              .class(
+                                                "flex h-10 w-full flex-col justify-center gap-1 rounded bg-[var(--oa-frame-bg)] p-1.5 border border-subtle"
+                                              )
+                                              .children(
+                                                h.div.class("h-1 w-8 rounded-full bg-secondary/40"),
+                                                h.div.class("h-1 w-11 rounded-full bg-secondary/20"),
+                                                h.div.class("h-1 w-6 rounded-full bg-secondary/25")
+                                              ),
+                                            h.span
+                                              .class("w-full truncate text-left text-[11px] text-secondary")
+                                              .children(item.title)
+                                          ]
+                                        })
+                                      )
+                                    )
+                                  : null
+                              )
+                            : null,
+
+                          // Collapsible Resolved footer
+                          h.div.class("mt-auto border-t border-subtle pt-2.5").children(
+                            h.div.class("flex items-center justify-between gap-2").children(
+                              Button(h, {
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "2xs",
+                                className: "!px-1 text-tertiary hover:text-primary",
+                                onClick: ProjectWorkspacePageMessage.ToggledAdvancedResolvedGroup(),
+                                children: [
+                                  h.span(`Resolved · ${filteredResolved.length}`),
+                                  Icon(h, {
+                                    name: model.advancedResolvedExpanded
+                                      ? "chevron-down"
+                                      : "chevron-right",
+                                    size: 11
+                                  })
+                                ]
+                              }),
+                              filteredResolved.length > 0
+                                ? h.span
+                                    .class("oa-text-12 truncate text-tertiary")
+                                    .children(filteredResolved[0]!.title)
+                                : null
+                            ),
+                            model.advancedResolvedExpanded && filteredResolved.length > 0
+                              ? h.div.class("mt-2 flex flex-col gap-1").children(
+                                  ...filteredResolved.map((r) =>
+                                    Button(h, {
+                                      key: `adv-res-${r.conversationId}`,
+                                      color: "secondary",
+                                      variant: "ghost",
+                                      size: "2xs",
+                                      className:
+                                        "!w-full !justify-between rounded-lg border border-subtle bg-surface-elevated/30 px-2.5 py-1.5",
+                                      onClick: ProjectWorkspacePageMessage.SelectedThread({
+                                        conversationId: r.conversationId
+                                      }),
+                                      children: [
+                                        h.span
+                                          .class("truncate oa-text-12 text-secondary")
+                                          .children(r.title),
+                                        h.span
+                                          .class("oa-text-11 shrink-0 text-tertiary")
+                                          .children("Resolved")
+                                      ]
+                                    })
+                                  )
+                                )
+                              : null
+                          )
+                        )
+                      : // Context tab
+                        h.div.class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3").children(
+                          h.div
+                            .class("rounded-xl border border-subtle bg-surface-elevated/40 p-3 flex flex-col gap-2")
+                            .children(
+                              h.div.class("flex items-center justify-between").children(
+                                h.span.class("oa-text-12 font-medium text-primary").children("Environment"),
+                                Badge(h, {
+                                  color: "secondary",
+                                  variant: "outline",
+                                  size: "sm",
+                                  children: activeEnvObj?.isDefault ? "Default" : "Sandbox"
+                                })
+                              ),
+                              h.div.class("oa-text-12 text-secondary").children(
+                                activeEnvObj?.name ?? "Default Sandbox"
+                              ),
+                              h.div.class("oa-text-12 text-tertiary font-mono truncate").children(
+                                project.repos.length > 0
+                                  ? project.repos.map((r) => r.slug).join(", ")
+                                  : project.githubRepo || "No linked repositories"
+                              ),
+                              h.div.class("flex items-center justify-between pt-1 border-t border-subtle").children(
+                                h.span.class("oa-text-12 text-tertiary").children(
+                                  `${openPrs.length} open PR${openPrs.length === 1 ? "" : "s"}`
+                                ),
+                                Button(h, {
+                                  color: "secondary",
+                                  variant: "ghost",
+                                  size: "2xs",
+                                  onClick: ProjectWorkspacePageMessage.RequestedOpenSettings(),
+                                  children: [
+                                    Icon(h, { name: "settings", size: 11 }),
+                                    h.span("Settings")
+                                  ]
+                                })
+                              )
+                            ),
+                          h.div
+                            .class("rounded-xl border border-subtle bg-surface-elevated/40 p-3 flex flex-col gap-1.5")
+                            .children(
+                              h.div.class("flex items-center justify-between").children(
+                                h.span.class("oa-text-12 font-medium text-primary").children("Instructions"),
+                                h.span.class("oa-text-11 text-tertiary").children("Project context")
+                              ),
+                              h.p
+                                .class("oa-text-12 leading-relaxed text-secondary whitespace-pre-wrap")
+                                .children(
+                                  project.instructions?.trim() ||
+                                    "No project instructions yet. Add shared goals, constraints, or conventions in Project Settings."
+                                )
+                            )
+                        )
+                )
+            })()
+          : props.overviewOpen
           ? h.aside
             .attrs({ "data-testid": "project-overview-pane" })
             .class(

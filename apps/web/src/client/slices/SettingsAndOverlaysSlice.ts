@@ -30,6 +30,7 @@ import {
 import {
   UiComposerPage,
   UiDesktopKitPage,
+  UiMultiplayerRoomShowcase,
   UiShowcase,
   UiSidebarShowcase
 } from "@openagentsinc/ui/showcase"
@@ -349,6 +350,18 @@ export const renderEarlyPublicOrAuthRoute = (
     opts.authStatus.authRequired &&
     !isAdmin
 
+  const isLocalhostDev =
+    typeof window !== "undefined"
+      ? window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+      : process.env["VERCEL"] !== "1" && process.env["NODE_ENV"] !== "production"
+
+  if (model.route._tag === "UiMultiplayer" && isLocalhostDev) {
+    return UiMultiplayerRoomShowcase(h, {
+      key: "ui-multiplayer-room-showcase",
+      props: { theme: model.theme }
+    })
+  }
+
   if (model.route._tag === "UiSidebar" && !uiRouteBlocked) {
     return ThemeProvider(h, {
       theme: model.theme,
@@ -624,6 +637,7 @@ export const renderDomainWorkspaceScreen = (
         speakingMessageId: model.speakingMessageId,
         overviewOpen: model.projectOverviewOpen,
         settingsOpen: model.projectSettingsOpen,
+        advancedProjectView: model.advancedProjectView,
         ...(model.pendingDeepLinkThreadId !== null
           ? { initialSelectedThreadId: model.pendingDeepLinkThreadId }
           : {}),
@@ -717,6 +731,7 @@ export const renderDomainWorkspaceScreen = (
         voiceCustomDictionary: [...model.voiceCustomDictionary],
         activityLogMode: model.activityLogMode,
         minimapEnabled: model.minimapEnabled,
+        advancedProjectView: model.advancedProjectView,
         autoSettleInactiveDays: model.autoSettleInactiveDays,
         announcerLevel: model.announcerLevel,
         keybindingOverrides: [...model.keybindingOverrides],
@@ -729,6 +744,8 @@ export const renderDomainWorkspaceScreen = (
         SelectedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
         ChangedActivityLogMode: ({ mode }) => AppMessage.ChangedActivityLogMode({ mode }),
         ChangedMinimapEnabled: ({ enabled }) => AppMessage.ChangedMinimapEnabled({ enabled }),
+        ChangedAdvancedProjectView: ({ enabled }) =>
+          AppMessage.ChangedAdvancedProjectView({ enabled }),
         ChangedAutoSettleDays: ({ days }) => AppMessage.ChangedAutoSettleDays({ days }),
         ChangedAnnouncerLevel: ({ level }) => AppMessage.ChangedAnnouncerLevel({ level }),
         RequestedRunAutoSettle: () => AppMessage.RequestedRunAutoSettle(),

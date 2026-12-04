@@ -43,6 +43,7 @@ export const renderTranscript = <Msg>(
     readonly sessionId?: string | undefined
     readonly projectId?: string | null | undefined
     readonly multiplayer?: boolean | undefined
+    readonly roomMode?: boolean | undefined
     readonly currentAccountId?: string | null | undefined
     readonly running?: boolean | undefined
     readonly providerLabel?: string | undefined
@@ -229,6 +230,7 @@ export const renderTranscript = <Msg>(
                       ? options?.activeFindOccurrenceIndex
                       : null,
                     showUserAuthor: showUserAuthors,
+                    roomMode: options?.roomMode,
                     currentAccountId: options?.currentAccountId,
                     onForkFromMessage: options?.onForkFromMessage,
                     onEditPrompt: options?.onEditPrompt,
