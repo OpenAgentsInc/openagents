@@ -662,23 +662,25 @@ export const renderActiveSessionChatMain = (
                     )
                     .children(
                       ...recentThreads.map((thread) =>
-                        h.button
-                          .key(`empty-recent-${thread.id}`)
-                          .attrs({
-                            type: "button",
+                        Button(h, {
+                          key: `empty-recent-${thread.id}`,
+                          color: "secondary",
+                          variant: "ghost",
+                          size: "xs",
+                          block: true,
+                          className:
+                            "group !justify-between gap-3 px-2.5 py-1.5 text-left font-normal",
+                          attrs: {
                             "data-testid": `empty-recent-thread-${thread.id}`
-                          })
-                          .class(
-                            "group flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.045] focus-visible:outline-1 focus-visible:outline-[var(--color-ring)]"
-                          )
-                          .on("click", AppMessage.SelectedConversation({ id: thread.id }))
-                          .children(
+                          },
+                          onClick: AppMessage.SelectedConversation({ id: thread.id }),
+                          children: [
                             h.span.class("flex min-w-0 items-center gap-2").children(
                               h.span
                                 .attrs({ "aria-hidden": "true" })
                                 .class(
                                   thread.running
-                                    ? "h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                                    ? "h-1.5 w-1.5 shrink-0 rounded-full bg-success"
                                     : "h-1.5 w-1.5 shrink-0 rounded-full bg-white/25 group-hover:bg-white/45"
                                 ),
                               h.span
@@ -692,7 +694,8 @@ export const renderActiveSessionChatMain = (
                                   .class("oa-text-12 shrink-0 tabular-nums text-tertiary")
                                   .children(formatSidebarRelativeAge(thread.updatedAtMs))
                               : null
-                          )
+                          ]
+                        })
                       )
                     )
                 : null
