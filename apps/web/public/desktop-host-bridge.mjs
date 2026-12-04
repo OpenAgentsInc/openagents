@@ -70,7 +70,7 @@ var clipText = (text, maxChars) => {
 };
 var collapseLine = (text, maxChars) => clipText(text.replace(/\s+/g, " ").trim(), maxChars);
 var parseTimestampMs = (raw) => {
-	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw < 1e12 ? Math.floor(raw * 1e3) : Math.floor(raw);
+	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw < 0xe8d4a51000 ? Math.floor(raw * 1e3) : Math.floor(raw);
 	if (typeof raw === "string" && raw.trim().length > 0) {
 		const parsed = Date.parse(raw);
 		if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -7786,7 +7786,7 @@ var extractDesktopZipSafely = (zipBuf, destDir) => {
 	const minEocd = 22;
 	const maxSearch = Math.min(zipBuf.length, 65557);
 	let eocdOffset = -1;
-	for (let i = zipBuf.length - minEocd; i >= zipBuf.length - maxSearch; i--) if (zipBuf.readUInt32LE(i) === 0x6054b50) {
+	for (let i = zipBuf.length - minEocd; i >= zipBuf.length - maxSearch; i--) if (zipBuf.readUInt32LE(i) === 101010256) {
 		eocdOffset = i;
 		break;
 	}

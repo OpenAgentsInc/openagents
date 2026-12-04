@@ -173,8 +173,8 @@ describe("ProviderAdapter Contract, Capabilities, Usage Limits & 6-Harness Norma
       nativeFork: false,
       nativeRollback: false,
       midTurnSteer: true,
-      planCard: false,
-      permissionModes: ["default", "auto-accept-edits", "auto", "bypass"],
+      planCard: true,
+      permissionModes: ["default", "auto-accept-edits", "plan", "auto", "bypass"],
       supportsCloud: true,
       supportsLocal: true
     })
@@ -735,5 +735,30 @@ describe("ProviderAdapter Contract, Capabilities, Usage Limits & 6-Harness Norma
     expect(redactProviderSecrets('Rejected authorization: "q_auth_8"')).not.toContain("q_auth_8")
     // Empty quoted secret must remain uncorrupted
     expect(redactProviderSecrets('client_secret=""')).toBe('client_secret=""')
+  })
+
+  it("classifies Antigravity single-line soft quota exhaustion even when ACP turn ending is end_turn (#14343)", () => {
+    const now = Date.UTC(2026, 11, 4, 6, 0, 0)
+    const soft = classifyProviderUsageLimit({
+      provider: "google",
+      ending: "end_turn",
+      text: "⚠️ Individual quota reached on gemini-3.1-pro. Quota resets in 1h 30m.",
+      nowMs: now
+    })
+    expect(soft).not.toBeNull()
+    expect(soft?.scope).toBe("quota_exhausted")
+    expect(soft?.retryable).toBe(true)
+    expect(soft?.retryAfterMs).toBe(90 * 60_000)
+    expect(soft?.resetAtMs).toBe(now + 90 * 60_000)
+
+    // Normal multiline assistant output with end_turn must never trigger false positives
+    expect(
+      classifyProviderUsageLimit({
+        provider: "google",
+        ending: "end_turn",
+        text: "⚠️ Individual quota reached\nMore lines of regular prose.",
+        nowMs: now
+      })
+    ).toBeNull()
   })
 })

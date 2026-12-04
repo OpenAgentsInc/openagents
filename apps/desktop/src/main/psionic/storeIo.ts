@@ -1,0 +1,654 @@
+// Firm reason: 6 (Extracted Electron Psionic store types, GGUF header validator, SHA-256 verifier, and HTTP Range streamer #14343).
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import {
+  isRetryableStatus,
+  sleep,
+} from "@openagentsinc/agent/sidecars/storeHelpers.ts";
+import {
+  resolveVariantModelFamily,
+  type PsionicCompanionFile,
+  type PsionicModelVariant,
+} from "./catalog.ts";
+
+export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp";
+
+/**
+ * Validates a GGUF v3 checkpoint (magic `"GGUF"`, version 3, `general.architecture` matching
+ * `"inkling2_loop"` or `"qwen4exp"`) or overlay file (GGUF LoRA adapter or Maple safetensors overlay).
+ * Returns `null` when valid, or a descriptive error string otherwise.
+ */
+export async function validateGGUFHeader(
+  filePath: string,
+  expectOverlay: boolean,
+  expectedArch: ExpectedGgufArchitecture = "inkling2_loop",
+): Promise<string | null> {
+  const baseName = path.basename(filePath);
+  let fh: fsp.FileHandle | null = null;
+  try {
+    fh = await fsp.open(filePath, "r");
+    const buf = Buffer.alloc(131_072);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead);
+
+    if (head.length < 24) {
+      return `${baseName} is too small to be a valid GGUF file.`;
+    }
+
+    if (expectOverlay && filePath.toLowerCase().endsWith(".safetensors")) {
+      const headerLen = head.readBigUInt64LE(0);
+      if (headerLen < 2n || headerLen > 67_108_864n || head[8] !== 0x7b) {
+        return `${baseName} is not a valid safetensors attention overlay.`;
+      }
+      if (!head.includes(Buffer.from("model.llm.layers.0.attn.wq_du.weight", "utf8"))) {
+        return `${baseName} is missing Inkling 2 Mini attention overlay tensors.`;
+      }
+      return null;
+    }
+
+    if (
+      head[0] !== 0x47 ||
+      head[1] !== 0x47 ||
+      head[2] !== 0x55 ||
+      head[3] !== 0x46
+    ) {
+      return `${baseName} is not a valid GGUF file (bad magic header).`;
+    }
+
+    const version = head.readUInt32LE(4);
+    if (version !== 3) {
+      return `${baseName} has unsupported GGUF version v${version} (expected v3).`;
+    }
+
+    if (expectOverlay) {
+      const hasLora =
+        head.includes(Buffer.from("lora", "utf8")) ||
+        head.includes(Buffer.from("adapter", "utf8"));
+      if (!hasLora) {
+        return `${baseName} does not appear to be a GGUF LoRA adapter.`;
+      }
+      return null;
+    }
+
+    if (expectedArch === "qwen4exp") {
+      if (!head.includes(Buffer.from("qwen4exp", "utf8"))) {
+        return `${baseName} is not a Qwen4 35B-A3B checkpoint (expected GGUF v3 architecture 'qwen4exp').`;
+      }
+      return null;
+    }
+
+    if (!head.includes(Buffer.from("inkling2_loop", "utf8"))) {
+      return `${baseName} is not an Inkling 2 Mini checkpoint (expected GGUF v3 architecture 'inkling2_loop').`;
+    }
+    return null;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return `Could not open ${baseName} to validate GGUF header: ${message}`;
+  } finally {
+    if (fh) {
+      await fh.close().catch(() => {});
+    }
+  }
+}
+
+export function expectedArchitectureForVariant(
+  variant: Pick<PsionicModelVariant, "id" | "modelFamily">,
+): ExpectedGgufArchitecture {
+  return resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? "qwen4exp" : "inkling2_loop";
+}
+
+export interface PsionicManifestShard {
+  fileName: string;
+  bytes: number;
+  sha256: string;
+  mtime: number;
+}
+
+/** Legacy-compatible manifest.json schema shared with Swift/Coax stores (+ optional multi-shard metadata). */
+export interface PsionicManifest {
+  model_id: string;
+  weights: string;
+  bytes: number;
+  sha256: string;
+  mtime: number;
+  verified: boolean;
+  loops: number;
+  verified_at: number;
+  shards?: readonly PsionicManifestShard[];
+}
+
+export type PsionicVariantInstallState =
+  | "not_installed"
+  | "downloading"
+  | "paused"
+  | "verifying"
+  | "ready"
+  | "error";
+
+export interface PsionicDownloadProgress {
+  variantId: string;
+  phase: "downloading" | "verifying";
+  downloadedBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  etaSeconds: number | null;
+  verifyPct: number;
+}
+
+export interface PsionicVariantStatus {
+  variantId: string;
+  state: PsionicVariantInstallState;
+  installed: boolean;
+  weightsPath: string;
+  partPath: string;
+  manifestPath: string;
+  manifest: PsionicManifest | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  verifyPct: number;
+  error: string | null;
+}
+
+export interface PsionicCompanionStatus {
+  id: string;
+  fileName: string;
+  state: PsionicVariantInstallState;
+  installed: boolean;
+  verified: boolean;
+  path: string;
+  partPath: string;
+  bytes: number;
+  expectedBytes: number;
+  downloadedBytes: number;
+  verifyPct: number;
+  sha256: string;
+  description: string;
+  error: string | null;
+}
+
+export interface PsionicSecretStorage {
+  save(token: string): Promise<void>;
+  load(): Promise<string | null>;
+  clear(): Promise<void>;
+}
+
+export interface PsionicStoreOptions {
+  rootDir?: string;
+  homeDir?: string;
+  catalog?: readonly PsionicModelVariant[];
+  companion?: PsionicCompanionFile;
+  companions?: readonly PsionicCompanionFile[];
+  fetchFn?: typeof fetch;
+  secretStorage?: PsionicSecretStorage;
+  env?: NodeJS.ProcessEnv;
+  progressIntervalMs?: number;
+  retryDelayMs?: number;
+  maxRetries?: number;
+  verifyChunkBytes?: number;
+  freeDiskBytesFn?: (targetPath: string) => number;
+}
+
+export interface DeleteVariantOptions {
+  isTurnActive?: () => boolean;
+  stopServer?: () => Promise<void>;
+}
+
+export interface VerifyFileResult {
+  ok: boolean;
+  bytes: number;
+  sha256: string;
+  error: string | null;
+}
+
+const EMA_ALPHA = 0.25;
+
+export async function verifyFileSha256OnDisk(opts: {
+  readonly filePath: string;
+  readonly expectedSha256: string;
+  readonly variantId: string;
+  readonly verifyChunkBytes: number;
+  readonly progressIntervalMs: number;
+  readonly aggregate?: { readonly offsetBytes: number; readonly grandTotalBytes: number };
+  readonly onProgress: (pct: number, progress: PsionicDownloadProgress) => void;
+}): Promise<VerifyFileResult> {
+  const stat = await fsp.stat(opts.filePath);
+  const fileTotal = stat.size;
+  const grandTotal = opts.aggregate?.grandTotalBytes ?? fileTotal;
+  const baseOffset = opts.aggregate?.offsetBytes ?? 0;
+  const hash = crypto.createHash("sha256");
+  let processed = 0;
+  let lastEmitAt = 0;
+
+  const emitVerify = (force: boolean) => {
+    const now = Date.now();
+    if (!force && now - lastEmitAt < opts.progressIntervalMs) {
+      return;
+    }
+    lastEmitAt = now;
+    const doneBytes = baseOffset + processed;
+    const pct =
+      grandTotal > 0 ? Math.min(100, Math.round((doneBytes / grandTotal) * 100)) : 100;
+    opts.onProgress(pct, {
+      variantId: opts.variantId,
+      phase: "verifying",
+      downloadedBytes: doneBytes,
+      totalBytes: grandTotal,
+      bytesPerSec: 0,
+      etaSeconds: null,
+      verifyPct: pct,
+    });
+  };
+
+  emitVerify(true);
+
+  let fh: fsp.FileHandle | null = null;
+  try {
+    fh = await fsp.open(opts.filePath, "r");
+    const buf = Buffer.allocUnsafe(opts.verifyChunkBytes);
+    while (processed < fileTotal) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, processed);
+      if (bytesRead <= 0) break;
+      hash.update(buf.subarray(0, bytesRead));
+      processed += bytesRead;
+      emitVerify(false);
+    }
+  } finally {
+    if (fh) {
+      await fh.close().catch(() => {});
+    }
+  }
+
+  const digest = hash.digest("hex").toLowerCase();
+  emitVerify(true);
+
+  if (opts.expectedSha256 && digest !== opts.expectedSha256.toLowerCase()) {
+    return {
+      ok: false,
+      bytes: processed,
+      sha256: digest,
+      error: `SHA-256 mismatch for ${path.basename(opts.filePath)} (expected ${opts.expectedSha256.toLowerCase()}, got ${digest}).`,
+    };
+  }
+
+  return { ok: true, bytes: processed, sha256: digest, error: null };
+}
+
+export async function streamRangeUrlToPartFile(opts: {
+  readonly id: string;
+  readonly name: string;
+  readonly fileName: string;
+  readonly downloadURL: string;
+  readonly expectedBytes: number;
+  readonly diskHeadroomBytes: number;
+  readonly requiresHFToken: boolean;
+  readonly httpRangeEnd: number | null;
+  readonly dir: string;
+  readonly partPath: string;
+  readonly signal: AbortSignal;
+  readonly aggregateOffsetBytes?: number;
+  readonly aggregateTotalBytes?: number;
+  readonly fetchFn: typeof fetch;
+  readonly freeDiskBytesFn: (targetPath: string) => number;
+  readonly hfToken: string | null;
+  readonly maxRetries: number;
+  readonly retryDelayMs: number;
+  readonly progressIntervalMs: number;
+  readonly onProgress: (progress: PsionicDownloadProgress) => void;
+}): Promise<void> {
+  const { dir, partPath: pPath, signal } = opts;
+  const aggOffset = opts.aggregateOffsetBytes ?? 0;
+  await fsp.mkdir(dir, { recursive: true });
+
+  let curBytes = 0;
+  try {
+    curBytes = (await fsp.stat(pPath)).size;
+  } catch {
+    curBytes = 0;
+  }
+
+  if (opts.expectedBytes > 0 && curBytes > opts.expectedBytes) {
+    await fsp.rm(pPath, { force: true });
+    curBytes = 0;
+  }
+
+  const remainingBytes = Math.max(0, opts.expectedBytes - curBytes);
+  const requiredFree = remainingBytes + opts.diskHeadroomBytes;
+  const freeBytes = opts.freeDiskBytesFn(dir);
+  if (freeBytes > 0 && freeBytes < requiredFree) {
+    throw new Error(
+      `Insufficient free disk space for ${opts.name}: need ${requiredFree} bytes, only ${freeBytes} bytes available.`,
+    );
+  }
+
+  const headers: Record<string, string> = {};
+  if (opts.hfToken) {
+    headers.Authorization = `Bearer ${opts.hfToken}`;
+  } else if (opts.requiresHFToken) {
+    throw new Error(
+      `${opts.name} requires a Hugging Face token. Configure a token before downloading.`,
+    );
+  }
+
+  let attempt = 0;
+  let emaBytesPerSec = 0;
+
+  while (opts.expectedBytes === 0 || curBytes < opts.expectedBytes) {
+    if (signal.aborted) {
+      throw new Error("Aborted");
+    }
+
+    const reqHeaders: Record<string, string> = { ...headers };
+    if (curBytes > 0 || opts.httpRangeEnd !== null) {
+      const rangeEnd = opts.httpRangeEnd !== null ? String(opts.httpRangeEnd) : "";
+      reqHeaders.Range = `bytes=${curBytes}-${rangeEnd}`;
+    }
+
+    let response: Response;
+    try {
+      response = await opts.fetchFn(opts.downloadURL, {
+        method: "GET",
+        headers: reqHeaders,
+        redirect: "follow",
+        signal,
+      });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      attempt += 1;
+      if (attempt > opts.maxRetries) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`Network error downloading ${opts.fileName}: ${msg}`);
+      }
+      await sleep(opts.retryDelayMs * attempt, signal);
+      continue;
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        `Access denied (HTTP ${response.status}) for ${opts.fileName}. Check your Hugging Face token.`,
+      );
+    }
+
+    if (response.status === 416) {
+      if (opts.expectedBytes > 0 && curBytes === opts.expectedBytes) {
+        break;
+      }
+      await fsp.rm(pPath, { force: true });
+      curBytes = 0;
+      attempt += 1;
+      if (attempt > opts.maxRetries) {
+        throw new Error(`HTTP 416 Range Not Satisfiable for ${opts.fileName}.`);
+      }
+      continue;
+    }
+
+    if (isRetryableStatus(response.status)) {
+      attempt += 1;
+      if (attempt > opts.maxRetries) {
+        throw new Error(
+          `Download failed for ${opts.fileName} after ${opts.maxRetries} retries (HTTP ${response.status}).`,
+        );
+      }
+      await sleep(opts.retryDelayMs * attempt, signal);
+      continue;
+    }
+
+    if (response.status !== 200 && response.status !== 206) {
+      throw new Error(
+        `Unexpected HTTP ${response.status} while downloading ${opts.fileName}.`,
+      );
+    }
+
+    let append = curBytes > 0 && response.status === 206;
+    if (curBytes > 0 && response.status === 200) {
+      curBytes = 0;
+      append = false;
+    }
+
+    const contentLengthHeader = response.headers.get("content-length");
+    const contentLength = contentLengthHeader ? Number(contentLengthHeader) : 0;
+    const singleTotalBytes =
+      opts.expectedBytes > 0
+        ? opts.expectedBytes
+        : contentLength > 0
+          ? curBytes + contentLength
+          : 0;
+    const totalBytes = opts.aggregateTotalBytes ?? singleTotalBytes;
+
+    if (!response.body) {
+      throw new Error(`Empty response body while downloading ${opts.fileName}.`);
+    }
+
+    const writer = fs.createWriteStream(pPath, { flags: append ? "a" : "w" });
+    const reader = response.body.getReader();
+
+    let lastTickAt = Date.now();
+    let lastTickBytes = curBytes;
+    let streamFailed = false;
+
+    const emitDownloadProgress = (force: boolean) => {
+      const now = Date.now();
+      const elapsedMs = now - lastTickAt;
+      if (!force && elapsedMs < opts.progressIntervalMs) {
+        return;
+      }
+      if (elapsedMs > 0) {
+        const instRate = ((curBytes - lastTickBytes) * 1000) / elapsedMs;
+        emaBytesPerSec =
+          emaBytesPerSec === 0
+            ? instRate
+            : EMA_ALPHA * instRate + (1 - EMA_ALPHA) * emaBytesPerSec;
+        lastTickAt = now;
+        lastTickBytes = curBytes;
+      }
+      const reportedDownloaded = aggOffset + curBytes;
+      const rem = totalBytes > 0 ? Math.max(0, totalBytes - reportedDownloaded) : 0;
+      const etaSeconds =
+        totalBytes > 0 && emaBytesPerSec > 0 ? Math.ceil(rem / emaBytesPerSec) : null;
+      opts.onProgress({
+        variantId: opts.id,
+        phase: "downloading",
+        downloadedBytes: reportedDownloaded,
+        totalBytes,
+        bytesPerSec: Math.round(emaBytesPerSec),
+        etaSeconds,
+        verifyPct: 0,
+      });
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          if (!writer.write(value)) {
+            await new Promise<void>((resolve, reject) => {
+              const onDrain = () => {
+                writer.off("error", onError);
+                resolve();
+              };
+              const onError = (err: Error) => {
+                writer.off("drain", onDrain);
+                reject(err);
+              };
+              writer.once("drain", onDrain);
+              writer.once("error", onError);
+            });
+          }
+          curBytes += value.byteLength;
+          emitDownloadProgress(false);
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        const onFinish = () => {
+          writer.off("error", onError);
+          resolve();
+        };
+        const onError = (err: Error) => {
+          writer.off("finish", onFinish);
+          reject(err);
+        };
+        writer.once("finish", onFinish);
+        writer.once("error", onError);
+        writer.end();
+      });
+      emitDownloadProgress(true);
+    } catch (err) {
+      writer.destroy();
+      await reader.cancel().catch(() => {});
+      if (signal.aborted) {
+        throw err;
+      }
+      streamFailed = true;
+      attempt += 1;
+      if (attempt > opts.maxRetries) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`Stream interrupted downloading ${opts.fileName}: ${msg}`);
+      }
+      await sleep(opts.retryDelayMs * attempt, signal);
+    }
+
+    if (!streamFailed) {
+      if (opts.expectedBytes === 0 || curBytes >= opts.expectedBytes) {
+        break;
+      }
+      attempt += 1;
+      if (attempt > opts.maxRetries) {
+        throw new Error(
+          `Download truncated for ${opts.fileName}: received ${curBytes} of ${opts.expectedBytes} bytes.`,
+        );
+      }
+      await sleep(opts.retryDelayMs * attempt, signal);
+    }
+  }
+}
+
+export function readVerifiedVariantManifestFromDisk(opts: {
+  readonly variant: PsionicModelVariant;
+  readonly candidateManifestPaths: readonly string[];
+  readonly weightsPath: string;
+  readonly shardWeightsPath: (shard: NonNullable<PsionicModelVariant["shards"]>[number]) => string;
+  readonly defaultLoops: number;
+}): PsionicManifest | null {
+  const { variant: v } = opts;
+  let raw: string | null = null;
+  for (const candidate of opts.candidateManifestPaths) {
+    try {
+      const text = fs.readFileSync(candidate, "utf8");
+      const peek = JSON.parse(text) as Partial<PsionicManifest>;
+      if (peek.model_id === v.id) {
+        raw = text;
+        break;
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  if (raw === null) return null;
+
+  let parsed: Partial<PsionicManifest>;
+  try {
+    parsed = JSON.parse(raw) as Partial<PsionicManifest>;
+  } catch {
+    return null;
+  }
+
+  if (
+    parsed.verified !== true ||
+    parsed.model_id !== v.id ||
+    parsed.weights !== v.fileName ||
+    typeof parsed.bytes !== "number" ||
+    typeof parsed.mtime !== "number" ||
+    typeof parsed.sha256 !== "string" ||
+    parsed.sha256.length === 0
+  ) {
+    return null;
+  }
+
+  if (v.sha256 && parsed.sha256.toLowerCase() !== v.sha256.toLowerCase()) {
+    return null;
+  }
+
+  if (v.shards && v.shards.length > 0) {
+    if (!Array.isArray(parsed.shards) || parsed.shards.length !== v.shards.length) {
+      return null;
+    }
+    let totalDiskBytes = 0;
+    const verifiedShards: PsionicManifestShard[] = [];
+    for (let i = 0; i < v.shards.length; i += 1) {
+      const specShard = v.shards[i]!;
+      const recShard = parsed.shards[i];
+      if (
+        !recShard ||
+        recShard.fileName !== specShard.fileName ||
+        typeof recShard.bytes !== "number" ||
+        typeof recShard.mtime !== "number" ||
+        typeof recShard.sha256 !== "string"
+      ) {
+        return null;
+      }
+      if (
+        specShard.sha256 &&
+        recShard.sha256.toLowerCase() !== specShard.sha256.toLowerCase()
+      ) {
+        return null;
+      }
+      let sStat: fs.Stats;
+      try {
+        sStat = fs.statSync(opts.shardWeightsPath(specShard));
+      } catch {
+        return null;
+      }
+      const shardMtimeSec = Math.floor(sStat.mtimeMs / 1000);
+      if (sStat.size !== recShard.bytes || shardMtimeSec !== recShard.mtime) {
+        return null;
+      }
+      totalDiskBytes += sStat.size;
+      verifiedShards.push({
+        fileName: recShard.fileName,
+        bytes: recShard.bytes,
+        sha256: recShard.sha256.toLowerCase(),
+        mtime: recShard.mtime,
+      });
+    }
+    if (totalDiskBytes !== parsed.bytes) {
+      return null;
+    }
+    return {
+      model_id: parsed.model_id,
+      weights: parsed.weights,
+      bytes: parsed.bytes,
+      sha256: parsed.sha256.toLowerCase(),
+      mtime: parsed.mtime,
+      verified: true,
+      loops: typeof parsed.loops === "number" ? parsed.loops : opts.defaultLoops,
+      verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : parsed.mtime,
+      shards: verifiedShards,
+    };
+  }
+
+  let weightsStat: fs.Stats;
+  try {
+    weightsStat = fs.statSync(opts.weightsPath);
+  } catch {
+    return null;
+  }
+
+  const diskMtimeSec = Math.floor(weightsStat.mtimeMs / 1000);
+  if (weightsStat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
+    return null;
+  }
+
+  return {
+    model_id: parsed.model_id,
+    weights: parsed.weights,
+    bytes: parsed.bytes,
+    sha256: parsed.sha256.toLowerCase(),
+    mtime: parsed.mtime,
+    verified: true,
+    loops: typeof parsed.loops === "number" ? parsed.loops : opts.defaultLoops,
+    verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
+  };
+}

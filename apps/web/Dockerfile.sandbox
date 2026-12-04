@@ -78,6 +78,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=build /out-oa-worker /usr/local/bin/oa-worker
 COPY --from=build /out-gitguard /usr/local/bin/gitguard
 
+# Install pinned SHA-512-verified Google Antigravity CLI (`antigravity` + `agy` symlink, read-only `0555`)
+ARG AGY_CLI_VERSION="1.5.23"
+ARG AGY_CLI_BUILD="1.5.23-4790387785728000"
+ARG AGY_LINUX_X64_SHA512="cc4e39f1b45ea810ffebb0616d0d411202462429078fc95bd70ca944f6d9845c55b07c2a768107b19460aa8b7cdd83ec6894d050d43eba56dcee36414ca88397"
+ARG AGY_LINUX_ARM64_SHA512="88cae256113f33260a6bff218c23e69724f07d2e62a50637b0195b5082abd73e7d2189fde58ed7ee8d6014b1720e71feab529f9a3579ddc26834c3c9eeeaa4e3"
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    if [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; then \
+      agy_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_CLI_BUILD}/linux-arm/cli_linux_arm64.tar.gz"; \
+      agy_sha="${AGY_LINUX_ARM64_SHA512}"; \
+    else \
+      agy_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_CLI_BUILD}/linux-x64/cli_linux_x64.tar.gz"; \
+      agy_sha="${AGY_LINUX_X64_SHA512}"; \
+    fi; \
+    mkdir -p /tmp/agy-install; \
+    curl -fsSL "$agy_url" -o /tmp/agy-install/cli.tar.gz; \
+    echo "${agy_sha}  /tmp/agy-install/cli.tar.gz" | sha512sum -c -; \
+    tar -xzf /tmp/agy-install/cli.tar.gz -C /tmp/agy-install; \
+    agy_bin="$(find /tmp/agy-install -type f -name antigravity | head -n 1)"; \
+    install -m 0555 "$agy_bin" /usr/local/bin/antigravity; \
+    ln -sf /usr/local/bin/antigravity /usr/local/bin/agy; \
+    rm -rf /tmp/agy-install; \
+    SSH_CONNECTION=1 AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/local/bin/agy --version
+
 COPY src/sandbox/git-credential-oa.cjs /usr/local/bin/git-credential-oa
 COPY public/oa-desktop.cjs /usr/local/bin/oa-desktop
 COPY public/oa-chats.cjs /usr/local/bin/oa-chats
@@ -109,6 +133,8 @@ COPY src/sandbox/pty-manager.ts ./src/sandbox/pty-manager.ts
 COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
 COPY src/sandbox/handoff.ts ./src/sandbox/handoff.ts
 COPY src/sandbox/providers.ts ./src/sandbox/providers.ts
+COPY src/sandbox/driver-types.ts ./src/sandbox/driver-types.ts
+COPY src/sandbox/acp-sandbox-driver.ts ./src/sandbox/acp-sandbox-driver.ts
 COPY src/sandbox/provider-drivers.ts ./src/sandbox/provider-drivers.ts
 COPY src/sandbox/bridge-types.ts ./src/sandbox/bridge-types.ts
 COPY src/sandbox/bridge-state.ts ./src/sandbox/bridge-state.ts

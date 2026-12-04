@@ -2951,7 +2951,7 @@ if (Boolean(process.argv[1]) && resolveRealPath(process.argv[1]) === resolveReal
 	};
 	readline.createInterface({
 		input: process.stdin,
-		crlfDelay: 1e400
+		crlfDelay: Infinity
 	}).on("line", (line) => {
 		const trimmed = line.trim();
 		if (!trimmed) return;
