@@ -27,8 +27,8 @@ import {
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
+import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
-import { UsageStrip } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, EmptyMessage, Input } from "@openagentsinc/ui/primitives"
 import {
@@ -1539,18 +1539,33 @@ export const Sidebar = Html.component({
           })
         : null,
       footer: [
-        UsageStrip(h, {
-          summary: h.props.usageSummary ?? null,
-          contextPct: h.props.sessionContextPct ?? 0,
-          creditsMicros: h.props.creditsMicros ?? null,
-          creditsExpiresAtMs: h.props.creditsExpiresAtMs ?? null,
-          starterClaimed: h.props.starterClaimed,
-          starterCapReached: h.props.starterCapReached,
-          signedIn: h.props.signedIn,
-          onOpenDetails: SidebarMessage.ClickedOpenUsage(),
-          onClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),
-          onRefresh: SidebarMessage.ClickedRefreshUsage()
-        }),
+        (() => {
+          const creditsMicros =
+            h.props.creditsMicros !== undefined && h.props.creditsMicros !== null
+              ? Math.max(0, h.props.creditsMicros)
+              : Math.max(0, h.props.usageSummary?.usdCreditsMicros ?? 0)
+          const starterClaimed =
+            h.props.starterClaimed ?? h.props.usageSummary?.starterClaimed ?? false
+          const starterCapReached =
+            h.props.starterCapReached ?? h.props.usageSummary?.starterCapReached ?? false
+          const showClaimCta =
+            h.props.signedIn === true &&
+            creditsMicros <= 0 &&
+            !starterClaimed &&
+            !starterCapReached
+          return showClaimCta
+            ? Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "xs",
+                block: true,
+                className: "mb-1 justify-center font-medium",
+                attrs: { "data-testid": "usage-strip-claim-btn" },
+                onClick: SidebarMessage.ClickedOpenClaimCredits(),
+                children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+              })
+            : null
+        })(),
         h.props.workosEnabled && h.props.authChecked
           ? h.props.signedIn
             ? SidebarAccountMenu(h, {

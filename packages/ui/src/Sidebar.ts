@@ -633,7 +633,15 @@ export const SidebarAccountMenu = Html.component({
                 h.span.class("oa-sidebar-avatar").children(props.initials),
                 h.span.class("oa-text-12 truncate text-primary").children(displayName)
               ),
-              Icon(h, { name: "chevrons-up-down", size: 13, className: "text-tertiary shrink-0" })
+              h.span.class("flex shrink-0 items-center gap-1.5").children(
+                props.creditsBadge
+                  ? h.span
+                      .class("oa-text-12 tabular-nums text-tertiary")
+                      .attrs({ "data-testid": "sidebar-account-credits" })
+                      .children(props.creditsBadge)
+                  : null,
+                Icon(h, { name: "chevrons-up-down", size: 13, className: "text-tertiary shrink-0" })
+              )
             ),
           menu.positioner(h.div.class("oa-positioner")).children(
             menu

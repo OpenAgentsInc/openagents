@@ -703,9 +703,9 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: hidden;
-  gap: 4px;
+  gap: 2px;
   padding: var(--oa-sidebar-pad);
-  border-top: 1px solid var(--oa-border-divider);
+  border-top: 0;
   background-color: var(--oa-sidebar-bg);
 }
 
