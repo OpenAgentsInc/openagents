@@ -56,6 +56,15 @@ export const ensureActiveAssistant = (
   return next
 }
 
+const stripMultiplayerSpeakerPrefix = (text: string): string =>
+  text.replace(/^\[Speaker: [^\n\]]+\]\n/, "")
+
+const matchesEchoedUserText = (existingText: string, echoedText: string): boolean => {
+  if (existingText === echoedText) return true
+  const stripped = stripMultiplayerSpeakerPrefix(echoedText)
+  return stripped !== echoedText && existingText === stripped
+}
+
 export const appendSteerMessage = (
   session: ManagedSession,
   messages: ReadonlyArray<ChatMessage>,
@@ -66,8 +75,9 @@ export const appendSteerMessage = (
   if (trimmed.length === 0) return [...messages]
   const next = [...messages]
   const last = next[next.length - 1]
-  // Deduplicate when both SessionHub.steer and bridge NDJSON echo the same steer text.
-  if (last && last.role === "user" && last.text === trimmed) {
+  // Deduplicate when both SessionHub.steer and bridge NDJSON echo the same steer text
+  // (including multiplayer `[Speaker: ...]` prefixed steers).
+  if (last && last.role === "user" && matchesEchoedUserText(last.text, trimmed)) {
     return next
   }
   if (
@@ -76,7 +86,7 @@ export const appendSteerMessage = (
     last.streaming &&
     next.length >= 2 &&
     next[next.length - 2]?.role === "user" &&
-    next[next.length - 2]?.text === trimmed
+    matchesEchoedUserText(next[next.length - 2]!.text, trimmed)
   ) {
     return next
   }
@@ -192,7 +202,7 @@ export const applyWorkerEvent = (
               : undefined
         const alreadyHaveUser =
           prevUser !== undefined &&
-          (prevUser.text === event.text ||
+          (matchesEchoedUserText(prevUser.text, event.text) ||
             (prevUser.turn === turn && (prevUser.attachments?.length ?? 0) > 0))
         if (!alreadyHaveUser) {
           session.nextMsgSeq += 1

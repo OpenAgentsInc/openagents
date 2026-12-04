@@ -480,7 +480,7 @@ export class SessionHub extends Context.Service<
             }
             if (useDirect && backend.direct) {
               yield* backend.direct
-                .sendAnswer(sessionId, req)
+                .sendAnswer(sessionId, req, managed.accountId)
                 .pipe(
                   Effect.mapError((e: SandboxBridgeError) => new SessionHubError(e.message, e.status))
                 )
@@ -569,7 +569,7 @@ export class SessionHub extends Context.Service<
             }
             if (useDirect && backend.direct) {
               yield* backend.direct
-                .sendSteer(sessionId, steerPayload)
+                .sendSteer(sessionId, steerPayload, managed.accountId)
                 .pipe(
                   Effect.mapError((e: SandboxBridgeError) => new SessionHubError(e.message, e.status))
                 )
@@ -587,19 +587,21 @@ export class SessionHub extends Context.Service<
           Effect.gen(function*() {
             const accountId = resolveAccount(ctx)
             const kind = resolveKind(ctx)
-            yield* store.markTurnStopRequested(accountId, sessionId).pipe(Effect.ignore)
             const { managed, worker: attachedWorker, useDirect } =
               yield* workerSup.ensureAttachedOrDirect(accountId, kind, sessionId, undefined, {
                 preferDirectIfIdle: true
               })
+            yield* store.markTurnStopRequested(managed.accountId, sessionId).pipe(Effect.ignore)
             if (managed.currentTurnId.length > 0) {
               yield* store
-                .markTurnStopRequested(accountId, sessionId, managed.currentTurnId)
+                .markTurnStopRequested(managed.accountId, sessionId, managed.currentTurnId)
                 .pipe(Effect.ignore)
             }
             let stopDelivered = false
             if (useDirect && backend.direct) {
-              const res = yield* backend.direct.sendStop(sessionId, req).pipe(Effect.result)
+              const res = yield* backend.direct
+                .sendStop(sessionId, req, managed.accountId)
+                .pipe(Effect.result)
               if (res._tag === "Success") {
                 stopDelivered = true
               } else if (

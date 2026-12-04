@@ -757,6 +757,7 @@ export const createSessionWorkerSupervisor = (
       const managed = yield* stateMgr.ensureManaged(accountId, sessionId, cwd, {
         createIfMissing: true
       })
+      yield* stateMgr.assertSessionWriteAccess(accountId, sessionId, managed)
       if (managed.worker !== null) {
         return { managed, worker: managed.worker, useDirect: false }
       }

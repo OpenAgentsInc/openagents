@@ -286,6 +286,7 @@ export const createStartTurnHandler = (
           preferDirectIfIdle: Boolean(callbackUrl && callbackUrl.length > 0)
         }
       )
+      const sessionOwnerAccountId = managed.accountId
       managed.activeProviderAccountId = requestedProviderAccountId
       managed.activeProviderLabel =
         providerExecution !== undefined
@@ -682,7 +683,12 @@ export const createStartTurnHandler = (
         const delegatedByHost: Record<string, number> = {}
         let cloudSandboxActive = 0
         for (const other of sessions.values()) {
-          if (other.accountId !== accountId || other.sessionId === sessionId) continue
+          if (
+            (other.accountId !== accountId && other.accountId !== sessionOwnerAccountId) ||
+            other.sessionId === sessionId
+          ) {
+            continue
+          }
           const isOtherActive =
             (other.snapshot.status === "running" ||
               other.snapshot.status === "waiting_approval") &&
@@ -1151,7 +1157,7 @@ export const createStartTurnHandler = (
             })
             void Effect.runPromise(
               store
-                .updateConversationMeta(accountId, sessionId, { title })
+                .updateConversationMeta(sessionOwnerAccountId, sessionId, { title })
                 .pipe(Effect.ignore)
             )
           })
@@ -1168,7 +1174,12 @@ export const createStartTurnHandler = (
         ...(documentAttachments.length > 0 ? { documentAttachments: [...documentAttachments] } : {}),
         session: sessionId,
         cwd,
-        accountId,
+        // Sandbox isolation (`x-oa-account-id` / `sessionIsolation`) and Convex persistence
+        // are immutably bound to the canonical conversation owner (`managed.accountId`),
+        // matching `attachWorker` (`GET /stream`) and `recoverDurableTurn`. Write access for
+        // non-owner team writers (`accountId !== sessionOwnerAccountId`) is already enforced
+        // by `assertSessionWriteAccess` above, and caller attribution stays in `speakerAuthor`.
+        accountId: sessionOwnerAccountId,
         ...(activeProject !== null ? { projectId: activeProject.id } : {}),
         turnId,
         callbackUrl,
@@ -1215,7 +1226,7 @@ export const createStartTurnHandler = (
         managed.activeTurnStartedAtMs = 0
         void Effect.runPromise(
           store
-            .updateTurnState(accountId, turnId, {
+            .updateTurnState(sessionOwnerAccountId, turnId, {
               state: TURN_STATE_FAILED,
               stopReason: "dispatch_failed",
               error: err.message

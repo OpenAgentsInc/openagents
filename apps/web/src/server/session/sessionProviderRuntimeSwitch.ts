@@ -69,6 +69,7 @@ export const createSessionProviderRuntimeSwitch = (
       const managed = yield* stateMgr.ensureManaged(accountId, sessionId, undefined, {
         createIfMissing: true
       })
+      yield* stateMgr.assertSessionWriteAccess(accountId, sessionId, managed)
       if (ctx?.accountKind !== undefined) {
         managed.accountKind = ctx.accountKind
       }
@@ -326,6 +327,7 @@ export const createSessionProviderRuntimeSwitch = (
       const managed = yield* stateMgr.ensureManaged(accountId, sessionId, undefined, {
         createIfMissing: true
       })
+      yield* stateMgr.assertSessionWriteAccess(accountId, sessionId, managed)
       if (ctx?.accountKind !== undefined) {
         managed.accountKind = ctx.accountKind
       }

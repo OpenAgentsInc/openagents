@@ -177,16 +177,10 @@ export interface WorkerBackendHealth {
 }
 
 export interface DirectRemoteCommands {
-  readonly sendTask: (
-    sessionId: string,
-    req: SandboxTurnDispatchPayload
-  ) => Effect.Effect<void, SandboxBridgeError>
-  readonly sendAnswer: (sessionId: string, req: ApproveRequest) => Effect.Effect<void, SandboxBridgeError>
-  readonly sendSteer: (
-    sessionId: string,
-    req: SteerRequest & { readonly id: string; readonly turn: number }
-  ) => Effect.Effect<void, SandboxBridgeError>
-  readonly sendStop: (sessionId: string, req?: StopRequest | undefined) => Effect.Effect<void, SandboxBridgeError>
+  readonly sendTask: (sessionId: string, req: SandboxTurnDispatchPayload) => Effect.Effect<void, SandboxBridgeError>
+  readonly sendAnswer: (sessionId: string, req: ApproveRequest, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
+  readonly sendSteer: (sessionId: string, req: SteerRequest & { readonly id: string; readonly turn: number }, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
+  readonly sendStop: (sessionId: string, req?: StopRequest | undefined, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
 }
 
 export interface RemoteWorkspaceClient {
@@ -987,6 +981,26 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
         : {})
     })
 
+    const parseBridgeErrorBody = (
+      rawText: string,
+      fallback: string
+    ): { readonly message: string; readonly code?: unknown } => {
+      const trimmed = rawText.trim()
+      if (trimmed.length === 0) return { message: fallback }
+      try {
+        const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown; code?: unknown }
+        const msg =
+          typeof parsed.error === "string" && parsed.error.trim().length > 0
+            ? parsed.error.trim()
+            : typeof parsed.message === "string" && parsed.message.trim().length > 0
+              ? parsed.message.trim()
+              : fallback
+        return { message: msg, code: parsed.code }
+      } catch {
+        return { message: trimmed.slice(0, 240) }
+      }
+    }
+
     const postJson = (
       path: string,
       body: unknown,
@@ -1001,8 +1015,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
           })
           if (!res.ok) {
             const text = await res.text().catch(() => "")
+            const { message } = parseBridgeErrorBody(text, `Sandbox bridge POST ${path} failed (${res.status})`)
             throw new SandboxBridgeError(
-              text || `Sandbox bridge POST ${path} failed (${res.status})`,
+              message,
               res.status >= 400 && res.status < 600 ? res.status : 502
             )
           }
@@ -1068,12 +1083,12 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
           },
           req.accountId
         ),
-      sendAnswer: (sessionId, req) =>
-        postJson(`/sessions/${encodeURIComponent(sessionId)}/approve`, req),
-      sendSteer: (sessionId, req) =>
-        postJson(`/sessions/${encodeURIComponent(sessionId)}/steer`, req),
-      sendStop: (sessionId, req) =>
-        postJson(`/sessions/${encodeURIComponent(sessionId)}/stop`, req ?? {})
+      sendAnswer: (sessionId, req, accountId) =>
+        postJson(`/sessions/${encodeURIComponent(sessionId)}/approve`, req, accountId),
+      sendSteer: (sessionId, req, accountId) =>
+        postJson(`/sessions/${encodeURIComponent(sessionId)}/steer`, req, accountId),
+      sendStop: (sessionId, req, accountId) =>
+        postJson(`/sessions/${encodeURIComponent(sessionId)}/stop`, req ?? {}, accountId)
     }
 
     const fetchWorkspaceJson = <T>(
@@ -1099,21 +1114,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             })
             if (!res.ok) {
               const rawText = await res.text().catch(() => "")
-              let message = `Sandbox workspace request failed (${res.status})`
-              let code: WorkspaceError["code"] | undefined = undefined
-              if (rawText.trim().length > 0) {
-                try {
-                  const parsed = JSON.parse(rawText) as { error?: unknown; code?: unknown }
-                  if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-                    message = parsed.error.trim()
-                  }
-                  if (isWorkspaceErrorCode(parsed.code)) {
-                    code = parsed.code
-                  }
-                } catch {
-                  message = rawText.slice(0, 240)
-                }
-              }
+              const parsedErr = parseBridgeErrorBody(rawText, `Sandbox workspace request failed (${res.status})`)
+              const message = parsedErr.message
+              const code = isWorkspaceErrorCode(parsedErr.code) ? parsedErr.code : undefined
               const status =
                 res.status === 400 ||
                 res.status === 403 ||
@@ -1338,21 +1341,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             })
             if (!res.ok) {
               const rawText = await res.text().catch(() => "")
-              let message = `Sandbox PTY request failed (${res.status})`
-              let code: TerminalError["code"] | undefined = undefined
-              if (rawText.trim().length > 0) {
-                try {
-                  const parsed = JSON.parse(rawText) as { error?: unknown; code?: unknown }
-                  if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-                    message = parsed.error.trim()
-                  }
-                  if (isPtyErrorCode(parsed.code)) {
-                    code = parsed.code
-                  }
-                } catch {
-                  message = rawText.slice(0, 240)
-                }
-              }
+              const parsedErr = parseBridgeErrorBody(rawText, `Sandbox PTY request failed (${res.status})`)
+              const message = parsedErr.message
+              const code = isPtyErrorCode(parsedErr.code) ? parsedErr.code : undefined
               const status =
                 res.status >= 400 && res.status < 600
                   ? res.status >= 500 && res.status !== 503 && res.status !== 504
@@ -1806,8 +1797,18 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
 
             if (!streamRes.ok || !streamRes.body) {
               releaseCounters()
+              const rawErr = yield* Effect.promise(() => streamRes.text().catch(() => ""))
+              const fallback = `Sandbox stream returned HTTP ${streamRes.status}`
+              const { message } = parseBridgeErrorBody(rawErr, fallback)
+              const fullMessage =
+                message !== fallback && !message.includes(String(streamRes.status))
+                  ? `${fallback}: ${message}`
+                  : message
               return yield* Effect.fail(
-                new SandboxBridgeError(`Sandbox stream returned HTTP ${streamRes.status}`, 502)
+                new SandboxBridgeError(
+                  fullMessage,
+                  streamRes.status >= 400 && streamRes.status < 600 ? streamRes.status : 502
+                )
               )
             }
 
@@ -1885,7 +1886,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
               sendTask: (req) =>
                 directCommands.sendTask(opts.sessionId, {
                   ...req,
-                  accountId: req.accountId ?? opts.accountId
+                  accountId: opts.accountId || req.accountId
                 }),
               sendAnswer: (req) =>
                 postJson(`/sessions/${sid}/approve`, req, opts.accountId),

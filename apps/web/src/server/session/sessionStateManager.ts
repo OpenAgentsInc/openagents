@@ -8,7 +8,8 @@ import {
   foldCloudEventsToSnapshot,
   makeTurnId,
   SB_MAX_PER_ACCT,
-  workerEventToCloudEventInput
+  workerEventToCloudEventInput,
+  type ConversationSummary
 } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildTaskWithComposerContext,
@@ -18,6 +19,7 @@ import {
 } from "@openagentsinc/shared/composer.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import { isProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
+import { canWriteTeamRole } from "@openagentsinc/shared/teams-projects.ts"
 import {
   isTurnActivityStale,
   TURN_STATE_CANCELLED
@@ -47,9 +49,84 @@ export const publishSnapshot = (session: ManagedSession, next: SessionSnapshot):
 }
 
 export const createSessionStateManager = (deps: SessionHubDeps) => {
-  const { store, backend, uploadStoreOpt, sessions, callbacks } = deps
+  const { store, backend, teamProjectStore, uploadStoreOpt, sessions, callbacks } = deps
 
   const publish = publishSnapshot
+
+  /**
+   * Enforces write authorization before any mutating session action (`startTurn`,
+   * `approve`, `steer`, `stop`, queue edits, provider/runtime switches, or handoffs)
+   * can run against a session owned by `managed.accountId`.
+   *
+   * Closes BOTH read-only `isShared: true` share links and team `viewer` roles so
+   * dispatching to the sandbox bridge under the canonical conversation owner
+   * (`managed.accountId`) can NEVER be abused by read-only viewers or outsiders.
+   */
+  const assertSessionWriteAccess = (
+    callerAccountId: string,
+    sessionId: string,
+    managed: ManagedSession,
+    convHint?: ConversationSummary | null
+  ): Effect.Effect<void, SessionHubError> =>
+    Effect.gen(function*() {
+      const ownerAccountId = managed.accountId
+      if (ownerAccountId.length === 0 || callerAccountId === ownerAccountId) {
+        return
+      }
+      const conv =
+        convHint !== undefined
+          ? convHint
+          : yield* store
+              .getConversation(callerAccountId, sessionId)
+              .pipe(Effect.orElseSucceed(() => null))
+      if (conv === null) {
+        return yield* Effect.fail(
+          new SessionHubError("Conversation not found or access denied.", 403)
+        )
+      }
+      let effectiveTeamId = (conv.teamId ?? managed.snapshot.teamId ?? "").trim()
+      const projectId = (conv.projectId ?? managed.snapshot.projectId ?? "").trim()
+      if (
+        effectiveTeamId.length === 0 &&
+        projectId.length > 0 &&
+        teamProjectStore._tag === "Some"
+      ) {
+        const proj = yield* teamProjectStore.value
+          .getProject(callerAccountId, projectId)
+          .pipe(Effect.orElseSucceed(() => null))
+        effectiveTeamId = (proj?.teamId ?? "").trim()
+      }
+      if (effectiveTeamId.length === 0) {
+        return yield* Effect.fail(
+          new SessionHubError(
+            "Read-only access: only the conversation owner or team writers can modify this session.",
+            403
+          )
+        )
+      }
+      if (teamProjectStore._tag === "Some") {
+        const verifiedTeam = yield* teamProjectStore.value
+          .getTeam(callerAccountId, effectiveTeamId)
+          .pipe(Effect.orElseSucceed(() => null))
+        if (verifiedTeam === null) {
+          return yield* Effect.fail(
+            new SessionHubError("You do not have access to this team conversation.", 403)
+          )
+        }
+        const memberRole =
+          verifiedTeam.currentUserRole ??
+          verifiedTeam.members.find((m) => m.accountId === callerAccountId)?.role ??
+          "viewer"
+        if (!canWriteTeamRole(memberRole)) {
+          return yield* Effect.fail(
+            new SessionHubError(
+              "Read-only access: team viewers cannot send messages or control this session.",
+              403
+            )
+          )
+        }
+      }
+    })
 
   const evictIdleRemoteSessions = (
     accountId: string,
@@ -466,6 +543,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
       const managed = yield* ensureManaged(accountId, sessionId, undefined, {
         createIfMissing: true
       })
+      yield* assertSessionWriteAccess(accountId, sessionId, managed)
       if (ctx?.accountKind !== undefined) {
         managed.accountKind = ctx.accountKind
       }
@@ -511,6 +589,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
     Effect.gen(function*() {
       const accountId = resolveAccount(ctx)
       const managed = yield* ensureManaged(accountId, sessionId)
+      yield* assertSessionWriteAccess(accountId, sessionId, managed)
       const idx = managed.queuedTurns.findIndex((item) => item.id === queuedId)
       if (idx < 0) {
         return yield* Effect.fail(new SessionHubError("Queued turn not found", 404))
@@ -586,6 +665,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
     Effect.gen(function*() {
       const accountId = resolveAccount(ctx)
       const managed = yield* ensureManaged(accountId, sessionId)
+      yield* assertSessionWriteAccess(accountId, sessionId, managed)
       const idx = managed.queuedTurns.findIndex((item) => item.id === queuedId)
       if (idx < 0) {
         return { removed: false, queue: [...managed.queuedTurns], snapshot: managed.snapshot }
@@ -603,6 +683,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
     Effect.gen(function*() {
       const accountId = resolveAccount(ctx)
       const managed = yield* ensureManaged(accountId, sessionId)
+      yield* assertSessionWriteAccess(accountId, sessionId, managed)
       const idx = managed.queuedTurns.findIndex((item) => item.id === queuedId)
       if (idx < 0) {
         return yield* Effect.fail(new SessionHubError("Queued turn not found", 404))
@@ -668,6 +749,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
 
   return {
     publish,
+    assertSessionWriteAccess,
     evictIdleRemoteSessions,
     persistWorkerEvent,
     syncManagedFromStore,
