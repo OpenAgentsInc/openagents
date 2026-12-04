@@ -92,15 +92,15 @@ const computeBackingDimensions = (
       : { width: 0, height: 0 }
   const cssW = Math.max(
     240,
-    Math.min(1440, Math.round(opts?.width ?? (rect.width || container.clientWidth || 520)))
+    Math.min(1920, Math.round(opts?.width ?? (rect.width || container.clientWidth || 520)))
   )
   const cssH = Math.max(
     220,
-    Math.min(960, Math.round(opts?.height ?? (rect.height || container.clientHeight || 420)))
+    Math.min(1200, Math.round(opts?.height ?? (rect.height || container.clientHeight || 420)))
   )
   const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
-  let dpr = opts?.forceCanvas2d ? 1 : Math.min(rawDpr, 1.5)
-  while (Math.round(cssW * dpr) * Math.round(cssH * dpr) > 1_280_000 && dpr > 1) {
+  let dpr = opts?.forceCanvas2d ? 1 : Math.min(rawDpr, 2)
+  while (Math.round(cssW * dpr) * Math.round(cssH * dpr) > 2_000_000 && dpr > 1) {
     dpr = Math.max(1, dpr - 0.25)
   }
   return {
@@ -128,13 +128,13 @@ const makeResilientGpuLayer = (
     dpr,
     bloom: {
       enabled: !reducedMotion,
-      threshold: 0.85,
-      knee: 0.25,
-      mix: 0.28,
+      threshold: 1.08,
+      knee: 0.35,
+      mix: 0.14,
       levels: 4
     },
-    exposure: 1.35,
-    blackLift: 0.014,
+    exposure: 1.08,
+    blackLift: 0.008,
     reducedMotion
   } as const
 
@@ -142,8 +142,8 @@ const makeResilientGpuLayer = (
     hdrEnabled: false,
     dpr: 1,
     bloom: { enabled: false, levels: 0 },
-    exposure: 1.35,
-    blackLift: 0.014,
+    exposure: 1.08,
+    blackLift: 0.008,
     reducedMotion
   } as const
 
@@ -220,20 +220,23 @@ const buildQwen4SceneEffect = (
   hooks: InternalHooks
 ): Effect.Effect<InternalSceneRuntime, unknown> =>
   Effect.gen(function* () {
-    const appLayer = Layer.mergeAll(World.layer({ clearColor: [0, 0, 0, 1] }), gpuLayer)
+    const appLayer = Layer.mergeAll(
+      World.layer({ clearColor: [0.014, 0.018, 0.026, 1] }),
+      gpuLayer
+    )
     const ctx = yield* Layer.buildWithScope(appLayer, outerScope)
     const world = Context.get(ctx, World)
     const gpu = Context.get(ctx, GpuBackend)
 
     return yield* Effect.gen(function* () {
-      yield* world.setClearColor([0, 0, 0, 1])
-      yield* world.setAmbientLight(0.24)
-      yield* world.setDirectionalLight({ direction: [0.55, 0.92, 0.62], intensity: 0.92 })
+      yield* world.setClearColor([0.014, 0.018, 0.026, 1])
+      yield* world.setAmbientLight(0.34)
+      yield* world.setDirectionalLight({ direction: [0.58, 0.94, 0.56], intensity: 1.18 })
 
       const camHandle = yield* Camera({
-        position: [13.5, 11.8, 16.4],
-        target: [0.2, 0.9, -0.4],
-        fovYDegrees: 45,
+        position: [13.2, 12.2, 16.4],
+        target: [0.35, 0.35, 0.45],
+        fovYDegrees: 42,
         near: 0.15,
         far: 240
       })
@@ -378,6 +381,8 @@ export const mountQwen4VizScene = async (
   let selectedLayer = Math.max(0, Math.min(40, Math.round(options?.initialLayer ?? 1)))
   let accentMode: Qwen4ViewerAccent = options?.initialAccent ?? "cyan"
   let frozen = false
+  let showLabels = false
+  let currentDpr = dims.dpr
   let disposed = false
   let selectedKey: string | null = null
   let frameCount = 0
@@ -485,6 +490,22 @@ export const mountQwen4VizScene = async (
     },
     onFrameTick: (elapsed, dt) => {
       if (!runtimeRef) return
+      // Keep WebGPU/Canvas2D backing dimensions locked 1:1 to live container CSS bounds (zero aspect stretch!)
+      if (!options?.width && !options?.height && runtimeRef.gpu.resize) {
+        const liveDims = computeBackingDimensions(container, options)
+        if (
+          liveDims.backingW !== runtimeRef.gpu.width ||
+          liveDims.backingH !== runtimeRef.gpu.height
+        ) {
+          currentDpr = liveDims.dpr
+          // arch-allow-effect-run: Synchronize GPU framebuffer size before rendering current frame
+          Effect.runSync(
+            runtimeRef.gpu
+              .resize(liveDims.backingW, liveDims.backingH)
+              .pipe(Effect.catch(() => Effect.void))
+          )
+        }
+      }
       const mono = accentMode === "monochrome"
       if (!frozen) {
         runtimeRef.trunkPle.update(currentFrame, elapsed, dt, mono, selectedKey)
@@ -494,8 +515,8 @@ export const mountQwen4VizScene = async (
       const selectedEntity = selectedKey
         ? (runtimeRef.allEntities.find((e) => e.key === selectedKey) ?? null)
         : null
-      const vw = Math.max(1, Math.round(runtimeRef.gpu.width / dims.dpr))
-      const vh = Math.max(1, Math.round(runtimeRef.gpu.height / dims.dpr))
+      const vw = Math.max(1, Math.round(runtimeRef.gpu.width / currentDpr))
+      const vh = Math.max(1, Math.round(runtimeRef.gpu.height / currentDpr))
       runtimeRef.hudOverlay.render({
         viewportWidth: vw,
         viewportHeight: vh,
@@ -504,6 +525,7 @@ export const mountQwen4VizScene = async (
         focusId: currentFocus,
         accentMode,
         frozen,
+        showLabels,
         frame: currentFrame,
         tokHistory,
         tokHistoryCount,
@@ -551,17 +573,45 @@ export const mountQwen4VizScene = async (
   hooks.onFrameRendered(warmup)
 
   let resizeObserver: ResizeObserver | null = null
+  let resizeRafId: number | null = null
+  const applyLiveResize = (): void => {
+    if (disposed || !runtimeRef) return
+    const next = computeBackingDimensions(container, options)
+    currentDpr = next.dpr
+    if (runtimeRef.gpu.width !== next.backingW || runtimeRef.gpu.height !== next.backingH) {
+      if (runtimeRef.gpu.resize) {
+        // arch-allow-effect-run: Resize WebGPU/Canvas2D render targets & swapchain to match live DOM bounds
+        Effect.runSync(
+          runtimeRef.gpu.resize(next.backingW, next.backingH).pipe(Effect.catch(() => Effect.void))
+        )
+      } else if (runtimeRef.gpu.kind === "canvas2d") {
+        canvas.width = next.backingW
+        canvas.height = next.backingH
+      }
+      // arch-allow-effect-run: Immediately render a crisp frame at the updated aspect ratio
+      const resizedFrame = Effect.runSync(
+        stepAndRender(1 / 60).pipe(
+          Effect.provideService(World, runtimeRef.world),
+          Effect.provideService(GpuBackend, runtimeRef.gpu)
+        )
+      )
+      hooks.onFrameRendered(resizedFrame)
+    }
+    hooks.markActivity()
+  }
+
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
       if (disposed || !runtimeRef) return
-      if (runtimeRef.gpu.kind === "canvas2d") {
-        const next = computeBackingDimensions(container, options)
-        if (canvas.width !== next.backingW || canvas.height !== next.backingH) {
-          canvas.width = next.backingW
-          canvas.height = next.backingH
-        }
+      if (typeof requestAnimationFrame === "function") {
+        if (resizeRafId !== null) return
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null
+          applyLiveResize()
+        })
+      } else {
+        applyLiveResize()
       }
-      hooks.markActivity()
     })
     resizeObserver.observe(container)
   }
@@ -570,6 +620,10 @@ export const mountQwen4VizScene = async (
     dispose: async () => {
       if (disposed) return
       disposed = true
+      if (resizeRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(resizeRafId)
+        resizeRafId = null
+      }
       resizeObserver?.disconnect()
       resizeObserver = null
       // arch-allow-effect-run: Cleanly release all GPU/World resources held in outerScope
@@ -603,6 +657,11 @@ export const mountQwen4VizScene = async (
       frozen = nextFrozen
       hooks.markActivity()
     },
+    setShowLabels: (nextShow) => {
+      showLabels = nextShow
+      hooks.markActivity()
+    },
+    resizeNow: applyLiveResize,
     stepFrame: (dtSec = 1 / 60) => {
       if (disposed || !runtimeRef) return null
       // arch-allow-effect-run: Deterministic synchronous test/scrub frame step

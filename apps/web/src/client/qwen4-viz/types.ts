@@ -41,65 +41,65 @@ export const QWEN4_CAMERA_BOOKMARKS: ReadonlyArray<CameraBookmark> = [
   {
     id: "overview",
     label: "Overview",
-    theta: 0.68,
-    phi: 1.02,
-    radius: 21.8,
-    target: [0.2, 0.9, -0.4],
-    fovYDegrees: 45
+    theta: 0.56,
+    phi: 0.94,
+    radius: 22.8,
+    target: [0.35, 0.35, 0.45],
+    fovYDegrees: 42
   },
   {
     id: "hc_streams",
     label: "4-Stream HC",
-    theta: 0.49,
-    phi: 1.18,
-    radius: 11.8,
+    theta: 0.46,
+    phi: 1.12,
+    radius: 11.4,
     target: [0.0, 1.15, 0.0],
-    fovYDegrees: 42
+    fovYDegrees: 40
   },
   {
     id: "ple_ngram",
     label: "0-VRAM PLE",
-    theta: -0.76,
-    phi: 1.04,
-    radius: 8.6,
-    target: [-4.4, 0.85, 4.4],
-    fovYDegrees: 40
+    theta: -0.74,
+    phi: 1.0,
+    radius: 8.2,
+    target: [-4.6, 0.75, 4.4],
+    fovYDegrees: 38
   },
   {
     id: "hybrid_stack",
     label: "30 GDN + 10 QSA",
-    theta: -1.06,
-    phi: 1.02,
+    theta: -1.02,
+    phi: 0.98,
     radius: 9.8,
-    target: [-2.4, 1.0, -1.2],
-    fovYDegrees: 42
+    target: [-2.4, 0.9, -1.2],
+    fovYDegrees: 40
   },
   {
     id: "moe_256",
     label: "256+1 MoE",
-    theta: 0.8,
-    phi: 1.0,
-    radius: 8.9,
-    target: [5.0, 1.1, 0.2],
-    fovYDegrees: 40
+    theta: 0.76,
+    phi: 0.96,
+    radius: 8.6,
+    target: [4.9, 1.0, 0.15],
+    fovYDegrees: 38
   },
   {
     id: "mtp_nextn",
     label: "MTP Rollback",
-    theta: 0.88,
-    phi: 1.06,
-    radius: 8.1,
-    target: [3.6, 1.0, -6.0],
-    fovYDegrees: 40
+    theta: 0.86,
+    phi: 1.02,
+    radius: 7.9,
+    target: [3.8, 0.92, -5.85],
+    fovYDegrees: 38
   },
   {
     id: "vision_mmproj",
     label: "27L Vision",
-    theta: 0.76,
-    phi: 1.05,
-    radius: 8.4,
-    target: [4.6, 0.95, 5.0],
-    fovYDegrees: 40
+    theta: 0.74,
+    phi: 1.0,
+    radius: 8.1,
+    target: [4.7, 0.85, 4.9],
+    fovYDegrees: 38
   }
 ]
 
@@ -164,6 +164,8 @@ export interface MountedQwen4VizScene {
   readonly setSelectedLayer: (layerIndex: number) => void
   readonly setAccentMode: (accent: Qwen4ViewerAccent) => void
   readonly setFrozen: (frozen: boolean) => void
+  readonly setShowLabels?: (show: boolean) => void
+  readonly resizeNow?: () => void
   readonly stepFrame: (dtSec?: number) => RenderedFrame | null
   readonly getDiagnostics: () => Qwen4SceneDiagnostics
 }

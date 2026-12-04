@@ -9,7 +9,7 @@ import {
   GRID_MONOCHROME_WHITE,
   GpuBackend,
   INSTANCE_FLAG_HIGHLIGHT,
-  INSTANCE_FLAG_UNLIT,
+  MonolithBox,
   PylonMesh,
   TensorMatrix,
   World,
@@ -91,19 +91,31 @@ export const buildHybridAndMoeSubsystems = (
     for (let l = 0; l < QWEN4_ARCH_CONSTANTS.trunkLayers; l += 1) {
       const z = TRUNK_START_Z - l * LAYER_STEP_Z
       const isQsa = isQwen4QsaLayer(l)
-      const h = isQsa ? 0.92 : l === 1 ? 0.72 : 0.48
-      const w = isQsa ? 2.48 : 2.12
-      layerBatch.setInstanceTransform(l, 0, h * 0.5, z, 0, 0, 0, w, h, 0.22)
+      const h = isQsa ? 0.96 : l === 1 ? 0.76 : 0.46
+      const w = isQsa ? 2.52 : 2.1
+      layerBatch.setInstanceTransform(l, 0, 0.12 + h * 0.5, z, 0, 0, 0, w, h, 0.2)
       if (isQsa) {
-        layerBatch.setInstanceColor(l, 0.22, 0.85, 0.85, 0.95, 1.05)
+        layerBatch.setInstanceColor(l, 0.34, 0.58, 1.0, 0.96, 0.72)
       } else if (l === 1) {
-        layerBatch.setInstanceColor(l, 0.86, 0.96, 0.96, 0.95, 0.95)
+        layerBatch.setInstanceColor(l, 0.96, 0.68, 0.22, 0.96, 0.78)
       } else {
-        layerBatch.setInstanceColor(l, 0.56, 0.62, 0.66, 0.88, 0.58)
+        layerBatch.setInstanceColor(l, 0.18, 0.46, 0.52, 0.92, 0.38)
       }
-      layerBatch.setInstanceState(l, isQsa ? 0.9 : 0.45, INSTANCE_FLAG_UNLIT, stackAnchor.id)
+      layerBatch.setInstanceState(l, isQsa ? 0.85 : 0.4, 0, stackAnchor.id)
     }
     layerBatch.setCount(QWEN4_ARCH_CONSTANTS.trunkLayers)
+
+    // Machined obsidian plinth beneath GDN S_t matrix (rich teal rim)
+    yield* MonolithBox({
+      size: [3.2, 0.14, 3.2],
+      position: [GDN_MATRIX_X, 0.07, GDN_MATRIX_Z],
+      cutCorners: true,
+      interiorFill: 0.22,
+      edgeRgba: [0.18, 0.82, 0.76, 0.88],
+      edgeCorePx: 0.65,
+      edgeGlowPx: 1.7,
+      edgeLight: 0.44
+    })
 
     // 30x Gated DeltaNet recurrent S_t matrix (16 QK / 32 V tiled heads, hk = hv % 16, 60 MB O(1))
     const gdnStateMatrix: TensorMatrixHandle = yield* TensorMatrix({
@@ -112,8 +124,10 @@ export const buildHybridAndMoeSubsystems = (
       tileWidth: 0.14,
       tileDepth: 0.14,
       gap: 0.032,
-      maxElevation: 0.46,
-      position: [GDN_MATRIX_X, 0.04, GDN_MATRIX_Z],
+      maxElevation: 0.48,
+      accentColor: [0.18, 0.84, 0.76, 1.0],
+      borderColor: [0.16, 0.62, 0.6, 0.85],
+      position: [GDN_MATRIX_X, 0.16, GDN_MATRIX_Z],
       label: "qwen4.gdn.state-matrix"
     })
 
@@ -124,6 +138,10 @@ export const buildHybridAndMoeSubsystems = (
       pathKind: "bezier",
       arcHeight: 0.75,
       state: "active",
+      rgba: [0.18, 0.84, 0.76, 0.92],
+      corePx: 0.95,
+      glowPx: 2.1,
+      light: 0.72,
       packetStream,
       packetRate: 1.5,
       packetShape: "diamond",
@@ -131,18 +149,37 @@ export const buildHybridAndMoeSubsystems = (
       packetSize: 0.13
     })
 
+    // Machined obsidian plinth beneath the 10x QSA 1M Sparse Attention rail (electric cobalt rim)
+    yield* MonolithBox({
+      size: [5.9, 0.14, 2.2],
+      position: [QSA_RAIL_X, 0.07, QSA_RAIL_Z],
+      cutCorners: true,
+      interiorFill: 0.2,
+      edgeRgba: [0.38, 0.64, 1.0, 0.88],
+      edgeCorePx: 0.65,
+      edgeGlowPx: 1.7,
+      edgeLight: 0.46
+    })
+
     // 10x Qwen Sparse Attention (QSA) 1M Context + k-pool Top-512 KV Selector
     const qsaArcs: AttentionArcsHandle = yield* AttentionArcs({
       maxTokens: 4096,
-      windowLen: 512,
+      windowLen: 768,
       slotCount: QWEN4_ARCH_CONSTANTS.qsaLayerCount,
       globalStride: 2,
-      railLength: 5.4,
-      slotSpreadZ: 1.2,
-      localArcHeight: 0.55,
+      railLength: 5.3,
+      slotSpreadZ: 1.25,
+      localArcHeight: 0.62,
       globalArcHeight: 1.95,
-      cachedWallHeight: 0.42,
-      position: [QSA_RAIL_X, 0.05, QSA_RAIL_Z],
+      cachedWallHeight: 0.36,
+      cachedWallBands: 3,
+      localColor: [0.24, 0.8, 0.94, 0.92],
+      globalColor: [0.38, 0.64, 1.0, 0.96],
+      cachedWallColor: [0.22, 0.42, 0.86, 0.52],
+      railColor: [0.32, 0.54, 0.94, 0.78],
+      initialPos: 2680,
+      initialCachedFraction: 0.62,
+      position: [QSA_RAIL_X, 0.16, QSA_RAIL_Z],
       label: "qwen4.qsa.sparse-1m-arcs"
     })
 
@@ -153,11 +190,27 @@ export const buildHybridAndMoeSubsystems = (
       pathKind: "bezier",
       arcHeight: 0.9,
       state: "active",
+      rgba: [0.38, 0.64, 1.0, 0.94],
+      corePx: 0.95,
+      glowPx: 2.1,
+      light: 0.74,
       packetStream,
       packetRate: 1.4,
       packetShape: "chevron",
       packetSpeed: 4.4,
-      packetSize: 0.14
+      packetSize: 0.13
+    })
+
+    // Machined dark silicon die plinth beneath the 256-expert MoE array (cyan-aqua rim)
+    yield* MonolithBox({
+      size: [4.35, 0.14, 4.35],
+      position: [MOE_FIELD_X, 0.07, MOE_FIELD_Z],
+      cutCorners: true,
+      interiorFill: 0.2,
+      edgeRgba: [0.2, 0.82, 0.94, 0.88],
+      edgeCorePx: 0.65,
+      edgeGlowPx: 1.7,
+      edgeLight: 0.46
     })
 
     // Subsystem 4: 256-Expert Routed SwiGLU MoE (16 x 16 = 256 mini-pylons!) + 1 Shared Expert Pylon
@@ -166,23 +219,25 @@ export const buildHybridAndMoeSubsystems = (
       cols: QWEN4_ARCH_CONSTANTS.expertGridCols,
       cellSpacingX: 0.24,
       cellSpacingZ: 0.24,
-      pillarWidth: 0.15,
-      minHeight: 0.08,
-      maxHeight: 1.55,
-      persistenceHeight: 0.26,
+      pillarWidth: 0.14,
+      minHeight: 0.09,
+      maxHeight: 1.85,
+      persistenceHeight: 0.28,
       routerOrigin: [-2.45, 1.25, 0],
       gatherTarget: [2.35, 1.2, 0],
-      position: [MOE_FIELD_X, 0.02, MOE_FIELD_Z],
+      accentColor: [0.22, 0.86, 0.94, 1.0],
+      gatherColor: [0.96, 0.72, 0.28, 0.92],
+      position: [MOE_FIELD_X, 0.15, MOE_FIELD_Z],
       label: "qwen4.moe.256-experts"
     })
 
     const sharedExpertPylon: PylonHandle = yield* PylonMesh({
       archetype: "gpu",
       status: "online",
-      load: 0.72,
-      sparkRate: 2.0,
+      load: 0.65,
+      sparkRate: 1.8,
       position: [SHARED_PYLON_X, 0, SHARED_PYLON_Z],
-      scale: [0.68, 0.78, 0.68],
+      scale: [0.6, 0.72, 0.6],
       plinthRings: [
         { fraction: 1.0, label: "SHARED SWIGLU (SIGMOID)", highlight: true },
         { fraction: 8 / 256, label: "8 / 256 ROUTED ACTIVE", highlight: false }
@@ -197,6 +252,10 @@ export const buildHybridAndMoeSubsystems = (
       pathKind: "bezier",
       arcHeight: 0.65,
       state: "active",
+      rgba: [0.22, 0.86, 0.94, 0.94],
+      corePx: 0.95,
+      glowPx: 2.1,
+      light: 0.74,
       packetStream,
       packetRate: 2.0,
       packetShape: "diamond",
@@ -317,45 +376,54 @@ export const buildHybridAndMoeSubsystems = (
         frame.phase === "tool_call" ||
         frame.phase === "verifying"
       const accent: RgbaTuple = monochrome ? GRID_MONOCHROME_WHITE : GRID_ACCENT_CYAN
+      const qsaCobalt: RgbaTuple = monochrome ? [0.84, 0.84, 0.88, 1.0] : [0.36, 0.62, 1.0, 1.0]
+      const pleAmber: RgbaTuple = monochrome ? [0.9, 0.9, 0.9, 1.0] : [0.96, 0.68, 0.22, 1.0]
       const activeSweepLayer = isBusy
         ? Math.floor((elapsed * (frame.phase === "prefill" ? 18 : 28)) % QWEN4_ARCH_CONSTANTS.trunkLayers)
         : selectedLayer
 
-      // Update all 40 hybrid layers (30 GDN + 10 QSA + blk.1 PLE highlight)
+      // Update all 40 hybrid layers (30 GDN + 10 QSA + blk.1 PLE highlight) with crisp 3D shading
       for (let l = 0; l < QWEN4_ARCH_CONSTANTS.trunkLayers; l += 1) {
         const z = TRUNK_START_Z - l * LAYER_STEP_Z
         const isQsa = isQwen4QsaLayer(l)
         const isPickedLayer = l === selectedLayer
         const dist = Math.abs(l - activeSweepLayer)
         const sweepBoost = dist === 0 ? 1.0 : dist === 1 ? 0.55 : dist === 2 ? 0.25 : 0
-        const baseH = isQsa ? 0.92 : l === 1 ? 0.72 : 0.46
+        const baseH = isQsa ? 0.96 : l === 1 ? 0.76 : 0.46
         const h = baseH + sweepBoost * 0.22 + (isPickedLayer ? 0.18 : 0)
-        const w = (isQsa ? 2.48 : 2.12) + (isPickedLayer ? 0.22 : 0)
-        layerBatch.setInstanceTransform(l, 0, h * 0.5, z, 0, 0, 0, w, h, 0.22)
+        const w = (isQsa ? 2.52 : 2.1) + (isPickedLayer ? 0.2 : 0)
+        layerBatch.setInstanceTransform(l, 0, 0.12 + h * 0.5, z, 0, 0, 0, w, h, 0.2)
 
         const flags =
-          isPickedLayer || selectedKey === "qwen4:hybrid_stack"
-            ? INSTANCE_FLAG_UNLIT | INSTANCE_FLAG_HIGHLIGHT
-            : INSTANCE_FLAG_UNLIT
+          isPickedLayer || selectedKey === "qwen4:hybrid_stack" ? INSTANCE_FLAG_HIGHLIGHT : 0
 
         if (isPickedLayer) {
-          layerBatch.setInstanceColor(l, accent[0], accent[1], accent[2], 1.0, 1.45)
+          layerBatch.setInstanceColor(l, accent[0], accent[1], accent[2], 1.0, 1.05)
         } else if (isQsa) {
           layerBatch.setInstanceColor(
             l,
-            accent[0],
-            accent[1],
-            accent[2],
-            0.94,
-            0.85 + sweepBoost * 0.65
+            qsaCobalt[0],
+            qsaCobalt[1],
+            qsaCobalt[2],
+            0.96,
+            0.62 + sweepBoost * 0.45
           )
         } else if (l === 1) {
-          layerBatch.setInstanceColor(l, 0.9, 0.96, 0.96, 0.95, 0.85 + sweepBoost * 0.55)
+          layerBatch.setInstanceColor(
+            l,
+            pleAmber[0],
+            pleAmber[1],
+            pleAmber[2],
+            0.96,
+            0.68 + sweepBoost * 0.42
+          )
         } else {
-          const lum = 0.42 + sweepBoost * 0.45
-          layerBatch.setInstanceColor(l, lum, lum * 1.04, lum * 1.08, 0.88, 0.48 + sweepBoost * 0.55)
+          const r = monochrome ? 0.34 + sweepBoost * 0.38 : 0.16 + sweepBoost * 0.12
+          const g = monochrome ? 0.34 + sweepBoost * 0.38 : 0.44 + sweepBoost * 0.4
+          const b = monochrome ? 0.36 + sweepBoost * 0.4 : 0.5 + sweepBoost * 0.36
+          layerBatch.setInstanceColor(l, r, g, b, 0.92, 0.34 + sweepBoost * 0.45)
         }
-        layerBatch.setInstanceState(l, clamp(0.35 + sweepBoost, 0, 1), flags, stackAnchor.id)
+        layerBatch.setInstanceState(l, clamp(0.3 + sweepBoost * 0.7, 0, 1), flags, stackAnchor.id)
       }
 
       // GDN S_t delta update wavefront (2D GEMM in prefill, rank-1 delta rule sweep in decode)
@@ -373,12 +441,16 @@ export const buildHybridAndMoeSubsystems = (
       }
       gdnConduit.setState(isBusy ? "active" : "idle")
 
-      // QSA 1M Sparse Attention rail + cached prefix wall
-      const totalSeq = Math.max(64, frame.metrics.promptTokens + frame.metrics.completionTokens)
-      const mappedPos = clamp(Math.round((totalSeq / Math.max(4096, frame.hardware.contextMaxTokens)) * 4096), 96, 4095)
+      // QSA 1M Sparse Attention rail + cached prefix wall (log-scaled so arcs fan gracefully across the rail)
+      const totalSeq = Math.max(512, frame.metrics.promptTokens + frame.metrics.completionTokens)
+      const maxCtx = Math.max(4096, frame.hardware.contextMaxTokens)
+      const logFrac = clamp(Math.log2(totalSeq) / Math.log2(maxCtx), 0.45, 0.96)
+      const mappedPos = Math.round(logFrac * 4095)
+      const effectiveCacheFrac =
+        frame.metrics.cacheHitRate > 0 ? clamp(frame.metrics.cacheHitRate, 0.12, 0.92) : 0.48
       qsaArcs.setAttentionState(
         mappedPos,
-        clamp(frame.metrics.cacheHitRate, 0, 1),
+        effectiveCacheFrac,
         (elapsed * (isBusy ? 1.8 : 0.4)) % 1
       )
       qsaConduit.setState(isBusy ? "active" : "idle")

@@ -174,6 +174,10 @@ export interface GpuBackendService {
   readonly setRenderGraphConfig: (
     config: RenderGraphConfigPatch
   ) => Effect.Effect<RenderGraphConfig, OutOfVramError>
+  readonly resize?: (
+    width: number,
+    height: number
+  ) => Effect.Effect<void, OutOfVramError>
   readonly getRenderGraphConfig: () => RenderGraphConfig
   readonly getFrameTimings: () => FrameTimings
   readonly pickEntityAt: (xPx: number, yPx: number) => Effect.Effect<PickResult, PickingError>
@@ -187,164 +191,23 @@ export class GpuBackend extends Context.Service<GpuBackend, GpuBackendService>()
   "@openagentsinc/effect-3d/GpuBackend"
 ) {}
 
-// ---- Structural WebGPU Types (zero dependency on @webgpu/types) ----
-
-export interface WebGpuBufferLike {
-  readonly destroy: () => void
-  readonly mapAsync?: (mode: number, offset?: number, size?: number) => Promise<void>
-  readonly getMappedRange?: (offset?: number, size?: number) => ArrayBuffer
-  readonly unmap?: () => void
-}
-
-export interface WebGpuTextureViewLike {}
-
-export interface WebGpuTextureLike {
-  readonly createView: () => WebGpuTextureViewLike
-  readonly destroy: () => void
-}
-
-export interface WebGpuSamplerLike {}
-
-export interface WebGpuCompilationMessageLike {
-  readonly type: string
-  readonly message: string
-  readonly lineNum?: number | undefined
-  readonly linePos?: number | undefined
-}
-
-export interface WebGpuShaderModuleLike {
-  readonly getCompilationInfo?: () => Promise<{
-    readonly messages: ReadonlyArray<WebGpuCompilationMessageLike>
-  }>
-}
-
-export interface WebGpuBindGroupLayoutLike {}
-export interface WebGpuBindGroupLike {}
-
-export interface WebGpuRenderPipelineLike {
-  readonly getBindGroupLayout: (index: number) => WebGpuBindGroupLayoutLike
-}
-
-export interface WebGpuRenderPassEncoderLike {
-  readonly setPipeline: (pipeline: WebGpuRenderPipelineLike) => void
-  readonly setBindGroup: (index: number, bindGroup: WebGpuBindGroupLike) => void
-  readonly setVertexBuffer: (slot: number, buffer: WebGpuBufferLike) => void
-  readonly setIndexBuffer: (buffer: WebGpuBufferLike, format: "uint16" | "uint32") => void
-  readonly draw?: (
-    vertexCount: number,
-    instanceCount?: number,
-    firstVertex?: number,
-    firstInstance?: number
-  ) => void
-  readonly drawIndexed: (
-    indexCount: number,
-    instanceCount?: number,
-    firstIndex?: number,
-    baseVertex?: number,
-    firstInstance?: number
-  ) => void
-  readonly end: () => void
-}
-
-export interface WebGpuCommandEncoderLike {
-  readonly beginRenderPass: (descriptor: unknown) => WebGpuRenderPassEncoderLike
-  readonly copyTextureToBuffer?: (
-    source: unknown,
-    destination: unknown,
-    copySize: ReadonlyArray<number>
-  ) => void
-  readonly finish: () => unknown
-}
-
-export interface WebGpuQueueLike {
-  readonly writeBuffer: (
-    buffer: WebGpuBufferLike,
-    bufferOffset: number,
-    data: ArrayBufferView
-  ) => void
-  readonly writeTexture?: (
-    destination: unknown,
-    data: ArrayBufferView,
-    dataLayout: unknown,
-    size: ReadonlyArray<number>
-  ) => void
-  readonly submit: (commandBuffers: ReadonlyArray<unknown>) => void
-}
-
-export interface WebGpuDeviceLike {
-  readonly queue: WebGpuQueueLike
-  readonly createBuffer: (descriptor: {
-    readonly label?: string
-    readonly size: number
-    readonly usage: number
-  }) => WebGpuBufferLike
-  readonly createTexture: (descriptor: {
-    readonly label?: string
-    readonly size: ReadonlyArray<number>
-    readonly format: string
-    readonly usage: number
-  }) => WebGpuTextureLike
-  readonly createSampler?: (descriptor?: unknown) => WebGpuSamplerLike
-  readonly createShaderModule: (descriptor: {
-    readonly label?: string
-    readonly code: string
-  }) => WebGpuShaderModuleLike
-  readonly createRenderPipeline: (descriptor: unknown) => WebGpuRenderPipelineLike
-  readonly createBindGroup: (descriptor: unknown) => WebGpuBindGroupLike
-  readonly createCommandEncoder: (descriptor?: {
-    readonly label?: string
-  }) => WebGpuCommandEncoderLike
-  readonly destroy?: () => void
-}
-
-export interface WebGpuAdapterLike {
-  readonly requestDevice: () => Promise<WebGpuDeviceLike | null>
-}
-
-export interface WebGpuNavigatorLike {
-  readonly requestAdapter: (options?: {
-    readonly powerPreference?: "high-performance" | "low-power"
-  }) => Promise<WebGpuAdapterLike | null>
-  readonly getPreferredCanvasFormat: () => string
-}
-
-export interface WebGpuCanvasContextLike {
-  readonly configure: (config: {
-    readonly device: WebGpuDeviceLike
-    readonly format: string
-    readonly alphaMode?: string
-  }) => void
-  readonly getCurrentTexture: () => WebGpuTextureLike
-  readonly unconfigure?: () => void
-}
-
-export interface BrowserCanvasLike {
-  width: number
-  height: number
-  readonly getContext: (contextId: string) => unknown
-}
-
-// Standard WebGPU bitflag constants (avoid runtime reliance on browser globals in Node)
-const GPU_BUFFER_USAGE = {
-  MAP_READ: 0x0001,
-  COPY_SRC: 0x0004,
-  COPY_DST: 0x0008,
-  INDEX: 0x0010,
-  VERTEX: 0x0020,
-  UNIFORM: 0x0040,
-  STORAGE: 0x0080
-} as const
-
-const GPU_TEXTURE_USAGE = {
-  COPY_SRC: 0x0001,
-  COPY_DST: 0x0002,
-  TEXTURE_BINDING: 0x0004,
-  RENDER_ATTACHMENT: 0x0010
-} as const
-
-const GPU_MAP_MODE = {
-  READ: 0x0001
-} as const
+import {
+  GPU_BUFFER_USAGE,
+  GPU_MAP_MODE,
+  GPU_TEXTURE_USAGE,
+  type BrowserCanvasLike,
+  type WebGpuBindGroupLike,
+  type WebGpuBufferLike,
+  type WebGpuCanvasContextLike,
+  type WebGpuCompilationMessageLike,
+  type WebGpuNavigatorLike,
+  type WebGpuRenderPipelineLike,
+  type WebGpuSamplerLike,
+  type WebGpuShaderModuleLike,
+  type WebGpuTextureLike,
+  type WebGpuTextureViewLike
+} from "./gpu-types.ts"
+export type * from "./gpu-types.ts"
 
 const align4 = (n: number): number => Math.max(4, Math.ceil(n / 4) * 4)
 
@@ -1450,12 +1313,16 @@ export const renderAsciiPreview = (
 
 const createCpuRasterGpuService = (
   kind: "software" | "canvas2d",
-  width: number,
-  height: number,
-  rgba: Uint8ClampedArray,
+  initialWidth: number,
+  initialHeight: number,
+  initialRgba: Uint8ClampedArray,
   config?: GpuBackendConfig,
-  onPresent?: () => void
+  onPresent?: (rgba: Uint8ClampedArray) => void,
+  onResizeCanvas?: (width: number, height: number) => Uint8ClampedArray
 ): GpuBackendService => {
+  let width = Math.max(1, Math.floor(initialWidth))
+  let height = Math.max(1, Math.floor(initialHeight))
+  let rgba = initialRgba
   const vramBudgetBytes = config?.vramBudgetBytes ?? 64 * 1024 * 1024
   let rgConfig = resolveRenderGraphConfig(config?.renderGraph, {
     ...DEFAULT_RENDER_GRAPH_CONFIG,
@@ -1469,9 +1336,9 @@ const createCpuRasterGpuService = (
   const shaders = new Map<number, ShaderHandle>()
   const instanceBuffers = new Map<number, StoredCpuInstanceBuffer>()
   const strokeBuffers = new Map<number, StoredCpuStrokeBuffer>()
-  const hdrBuf = new Float32Array(width * height * 4)
-  const depthBuf = new Float32Array(width * height)
-  const pickBuf = new Uint32Array(width * height)
+  let hdrBuf = new Float32Array(width * height * 4)
+  let depthBuf = new Float32Array(width * height)
+  let pickBuf = new Uint32Array(width * height)
   let lastTimings: FrameTimings = createEmptyTimings(vramBudgetBytes, isBloomActive(rgConfig))
 
   const calcSoftwareTargetVram = (cfg: RenderGraphConfig): number => {
@@ -1719,7 +1586,7 @@ const createCpuRasterGpuService = (
         kind,
         config?.glyphAtlas
       )
-      onPresent?.()
+      onPresent?.(rgba)
       const elapsedMs = Math.max(0, nowMs() - t0)
       lastTimings = {
         frame: snapshot.frame,
@@ -1748,10 +1615,46 @@ const createCpuRasterGpuService = (
       }
     })
 
+  const resize: NonNullable<GpuBackendService["resize"]> = (nextW, nextH) =>
+    Effect.suspend(() => {
+      const w = Math.max(1, Math.floor(nextW))
+      const h = Math.max(1, Math.floor(nextH))
+      if (w === width && h === height) return Effect.void
+      const prevW = width
+      const prevH = height
+      width = w
+      height = h
+      const nextTargetVram = calcSoftwareTargetVram(rgConfig)
+      const baseVram = vramAllocated - renderTargetVramBytes
+      if (baseVram + nextTargetVram > vramBudgetBytes) {
+        width = prevW
+        height = prevH
+        return Effect.fail(
+          new OutOfVramError({
+            label: "effect-3d.software-resize",
+            requestedBytes: nextTargetVram,
+            budgetBytes: vramBudgetBytes,
+            allocatedBytes: baseVram
+          })
+        )
+      }
+      renderTargetVramBytes = nextTargetVram
+      vramAllocated = baseVram + nextTargetVram
+      rgba = onResizeCanvas ? onResizeCanvas(w, h) : new Uint8ClampedArray(w * h * 4)
+      hdrBuf = new Float32Array(w * h * 4)
+      depthBuf = new Float32Array(w * h)
+      pickBuf = new Uint32Array(w * h)
+      return Effect.void
+    })
+
   return GpuBackend.of({
     kind,
-    width,
-    height,
+    get width() {
+      return width
+    },
+    get height() {
+      return height
+    },
     vramBudgetBytes,
     vramAllocatedBytes: () => vramAllocated,
     liveResourceCount: () =>
@@ -1761,6 +1664,7 @@ const createCpuRasterGpuService = (
     createInstanceBuffer,
     createStrokeBuffer,
     setRenderGraphConfig,
+    resize,
     getRenderGraphConfig: () => rgConfig,
     getFrameTimings: () => lastTimings,
     pickEntityAt,
@@ -1878,8 +1782,8 @@ const createWebGpuServiceScoped = (
       })
     }
 
-    const width = Math.max(1, Math.floor(options?.width ?? (canvas.width || 640)))
-    const height = Math.max(1, Math.floor(options?.height ?? (canvas.height || 480)))
+    let width = Math.max(1, Math.floor(options?.width ?? (canvas.width || 640)))
+    let height = Math.max(1, Math.floor(options?.height ?? (canvas.height || 480)))
     canvas.width = width
     canvas.height = height
 
@@ -1981,13 +1885,22 @@ const createWebGpuServiceScoped = (
       ).pipe(Effect.map(({ tex }) => tex))
 
     // Core depth, frame uniform & object storage buffers (preserving canonical labels)
-    const depthTexture = yield* acquireScopedTexture(
-      "effect-3d.depth",
-      width,
-      height,
-      "depth24plus",
-      GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
-      4
+    let depthBytes = width * height * 4
+    yield* tryReserveVram("effect-3d.depth", depthBytes)
+    let depthTexture: WebGpuTextureLike = device.createTexture({
+      label: "effect-3d.depth",
+      size: [width, height],
+      format: "depth24plus",
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT
+    })
+    internalResourceCount += 1
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        depthTexture.destroy()
+        releaseVram(depthBytes)
+        depthBytes = 0
+        internalResourceCount = Math.max(0, internalResourceCount - 1)
+      })
     )
 
     const maxObjects = Math.max(1, Math.floor(options?.maxObjects ?? 1024))
@@ -3231,6 +3144,58 @@ const createWebGpuServiceScoped = (
         return rgConfig
       })
 
+    const resize: NonNullable<GpuBackendService["resize"]> = (nextW, nextH) =>
+      Effect.gen(function* () {
+        const w = Math.max(1, Math.floor(nextW))
+        const h = Math.max(1, Math.floor(nextH))
+        if (w === width && h === height) return
+
+        const nextDepthBytes = w * h * 4
+        const wantHdr = supportsFullRenderGraph && rgConfig.hdrEnabled
+        const wantBloom = supportsFullRenderGraph && isBloomActive(rgConfig)
+        const nextHdrBytes = wantHdr ? w * h * 8 : 0
+        let nextBloomBytes = 0
+        if (wantBloom) {
+          for (const m of computeBloomMipChain(w, h, rgConfig.bloom.levels)) {
+            nextBloomBytes += m.bytes
+          }
+        }
+        const currentResizable = depthBytes + targets.hdrBytes + targets.bloomBytes + targets.pickBytes
+        const baseVram = Math.max(0, vramAllocated - currentResizable)
+        const requested = nextDepthBytes + nextHdrBytes + nextBloomBytes
+        if (baseVram + requested > vramBudgetBytes) {
+          return yield* new OutOfVramError({
+            label: "effect-3d.webgpu-resize",
+            requestedBytes: requested,
+            budgetBytes: vramBudgetBytes,
+            allocatedBytes: baseVram
+          })
+        }
+
+        // Release old size-dependent render targets cleanly before allocating new dimensions
+        destroyRenderTargets()
+        depthTexture.destroy()
+        releaseVram(depthBytes)
+        depthBytes = 0
+
+        width = w
+        height = h
+        canvas.width = w
+        canvas.height = h
+        ctx.configure({ device, format: swapchainFormat, alphaMode: "opaque" })
+
+        depthBytes = nextDepthBytes
+        vramAllocated += nextDepthBytes
+        depthTexture = device.createTexture({
+          label: "effect-3d.depth",
+          size: [w, h],
+          format: "depth24plus",
+          usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT
+        })
+
+        yield* syncHdrAndBloomTargets(rgConfig)
+      })
+
     const ensurePickTarget = (): Effect.Effect<boolean, never> =>
       Effect.sync(() => {
         if (!fullGraph) return false
@@ -4140,8 +4105,12 @@ const createWebGpuServiceScoped = (
 
     return GpuBackend.of({
       kind: "webgpu",
-      width,
-      height,
+      get width() {
+        return width
+      },
+      get height() {
+        return height
+      },
       vramBudgetBytes,
       vramAllocatedBytes: () => vramAllocated,
       liveResourceCount: () =>
@@ -4155,6 +4124,7 @@ const createWebGpuServiceScoped = (
       createInstanceBuffer,
       createStrokeBuffer,
       setRenderGraphConfig,
+      resize,
       getRenderGraphConfig: () => rgConfig,
       getFrameTimings: () => lastTimings,
       pickEntityAt,
@@ -4204,12 +4174,25 @@ const createCanvas2dFallbackService = (
     const height = Math.max(1, Math.floor(config?.height ?? (canvas.height || 480)))
     canvas.width = width
     canvas.height = height
-    const imageData = ctx.createImageData(width, height)
+    let imageData = ctx.createImageData(width, height)
 
     return Effect.succeed(
-      createCpuRasterGpuService("canvas2d", width, height, imageData.data, config, () => {
-        ctx.putImageData(imageData, 0, 0)
-      })
+      createCpuRasterGpuService(
+        "canvas2d",
+        width,
+        height,
+        imageData.data,
+        config,
+        () => {
+          ctx.putImageData(imageData, 0, 0)
+        },
+        (nextW, nextH) => {
+          canvas.width = nextW
+          canvas.height = nextH
+          imageData = ctx.createImageData(nextW, nextH)
+          return imageData.data
+        }
+      )
     )
   })
 

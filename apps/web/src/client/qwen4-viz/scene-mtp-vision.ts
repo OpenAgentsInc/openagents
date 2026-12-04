@@ -8,7 +8,6 @@ import {
   GRID_MONOCHROME_WHITE,
   GpuBackend,
   INSTANCE_FLAG_HIGHLIGHT,
-  INSTANCE_FLAG_UNLIT,
   MonolithBox,
   PylonMesh,
   RingCylinder,
@@ -66,14 +65,26 @@ export const buildMtpAndVisionSubsystems = (
     const world = yield* World
     const gpu = yield* GpuBackend
 
+    // Machined plinth grounding the MTP speculative head + rollback bay (emerald mint rim)
+    yield* MonolithBox({
+      size: [4.5, 0.14, 3.6],
+      position: [MTP_X + 0.15, 0.07, MTP_Z - 0.1],
+      cutCorners: true,
+      interiorFill: 0.2,
+      edgeRgba: [0.2, 0.88, 0.62, 0.9],
+      edgeCorePx: 0.65,
+      edgeGlowPx: 1.7,
+      edgeLight: 0.46
+    })
+
     // Subsystem 5: blk.40.nextn MTP Drafter Pylon + K=1..4 Draft Track + 5-Subsystem Rollback Ring
     const mtpPylon: PylonHandle = yield* PylonMesh({
       archetype: "unified",
       status: "online",
-      load: 0.65,
-      sparkRate: 2.2,
-      position: [MTP_X - 1.25, 0, MTP_Z],
-      scale: [0.66, 0.76, 0.66],
+      load: 0.6,
+      sparkRate: 1.8,
+      position: [MTP_X - 1.25, 0.12, MTP_Z],
+      scale: [0.6, 0.72, 0.6],
       plinthRings: [
         { fraction: 0.75, label: "BLK.40.NEXTN [8192]", highlight: true },
         { fraction: 1.0, label: "5-STATE ROLLBACK", highlight: false }
@@ -88,11 +99,15 @@ export const buildMtpAndVisionSubsystems = (
       pathKind: "bezier",
       arcHeight: 0.85,
       state: "active",
+      rgba: [0.2, 0.88, 0.62, 0.94],
+      corePx: 0.95,
+      glowPx: 2.1,
+      light: 0.74,
       packetStream,
       packetRate: 2.0,
       packetShape: "chevron",
       packetSpeed: 4.8,
-      packetSize: 0.15
+      packetSize: 0.14
     })
 
     const draftGeom = yield* gpu.uploadGeometry(BoxGeometry.create(1, 1, 1, [[1, 1, 1, 1]]))
@@ -108,9 +123,9 @@ export const buildMtpAndVisionSubsystems = (
     })
     for (let k = 0; k < QWEN4_ARCH_CONSTANTS.maxDraftK; k += 1) {
       const dx = MTP_X + 0.05 + k * 0.56
-      draftBatch.setInstanceTransform(k, dx, 0.32, MTP_Z + 1.05, 0, 0, 0, 0.38, 0.64, 0.38)
-      draftBatch.setInstanceColor(k, 0.22, 0.85, 0.85, 0.95, 0.8)
-      draftBatch.setInstanceState(k, 0.7, INSTANCE_FLAG_UNLIT, mtpPylon.entityId)
+      draftBatch.setInstanceTransform(k, dx, 0.44, MTP_Z + 1.05, 0, 0, 0, 0.36, 0.66, 0.36)
+      draftBatch.setInstanceColor(k, 0.2, 0.88, 0.64, 0.96, 0.72)
+      draftBatch.setInstanceState(k, 0.7, 0, mtpPylon.entityId)
     }
     draftBatch.setCount(QWEN4_ARCH_CONSTANTS.maxDraftK)
 
@@ -118,15 +133,27 @@ export const buildMtpAndVisionSubsystems = (
     const rollbackCylinder: RingCylinderHandle = yield* RingCylinder({
       segments: 20,
       rings: QWEN4_ARCH_CONSTANTS.rollbackSubsystemCount,
-      radius: 0.92,
+      radius: 0.94,
       ringHeight: 0.16,
       ringGap: 0.05,
       segmentThickness: 0.11,
       maxSnapshots: 5,
       initialFillFraction: 0.72,
       initialCachedFraction: 0.55,
-      position: [MTP_X + 0.95, 0.04, MTP_Z - 0.85],
+      position: [MTP_X + 0.95, 0.16, MTP_Z - 0.85],
       label: "qwen4.mtp.rollback5"
+    })
+
+    // Machined obsidian plinth beneath the 27L Vision optical stage (ultraviolet rim)
+    yield* MonolithBox({
+      size: [4.6, 0.14, 3.4],
+      position: [VISION_X - 0.15, 0.07, VISION_Z + 0.25],
+      cutCorners: true,
+      interiorFill: 0.2,
+      edgeRgba: [0.66, 0.54, 0.98, 0.9],
+      edgeCorePx: 0.65,
+      edgeGlowPx: 1.7,
+      edgeLight: 0.48
     })
 
     // Subsystem 6: Native 27-Layer mmproj Vision Encoder + 2x2 Merger + 3D (t,h,w) M-RoPE
@@ -136,31 +163,40 @@ export const buildMtpAndVisionSubsystems = (
       tileWidth: 0.12,
       tileDepth: 0.12,
       gap: 0.026,
-      maxElevation: 0.36,
-      position: [VISION_X + 0.6, 0.04, VISION_Z + 0.5],
+      maxElevation: 0.38,
+      accentColor: [0.68, 0.54, 1.0, 1.0],
+      borderColor: [0.54, 0.42, 0.86, 0.85],
+      position: [VISION_X + 0.6, 0.16, VISION_Z + 0.5],
       label: "qwen4.vision.patches16x16"
     })
 
     const visionMergerBox: MonolithHandle = yield* MonolithBox({
-      size: [1.35, 0.95, 1.35],
-      position: [VISION_X - 1.45, 0.48, VISION_Z - 0.45],
+      size: [1.3, 0.92, 1.3],
+      position: [VISION_X - 1.45, 0.58, VISION_Z - 0.45],
       cutCorners: true,
-      interiorFill: 0.65,
-      edgeLight: 0.85
+      interiorFill: 0.4,
+      edgeRgba: [0.7, 0.58, 1.0, 0.94],
+      edgeCorePx: 0.72,
+      edgeGlowPx: 1.9,
+      edgeLight: 0.58
     })
 
     const visionMropeConduit: DataConduitHandle = yield* DataConduit({
       id: "qwen4.vision.mrope3d",
-      from: [VISION_X - 1.45, 0.78, VISION_Z - 0.45],
+      from: [VISION_X - 1.45, 0.88, VISION_Z - 0.45],
       to: [1.05, 0.95, 6.75],
       pathKind: "bezier",
       arcHeight: 1.15,
       state: "idle",
+      rgba: [0.68, 0.54, 1.0, 0.94],
+      corePx: 0.95,
+      glowPx: 2.1,
+      light: 0.72,
       packetStream,
       packetRate: 1.6,
       packetShape: "square",
       packetSpeed: 4.2,
-      packetSize: 0.15
+      packetSize: 0.14
     })
 
     const rollbackSnaps = new Float32Array([0.15, 0.35, 0.55, 0.75, 0.92])
@@ -259,6 +295,7 @@ export const buildMtpAndVisionSubsystems = (
         frame.phase === "tool_call" ||
         frame.phase === "verifying"
       const accent: RgbaTuple = monochrome ? GRID_MONOCHROME_WHITE : GRID_ACCENT_CYAN
+      const mtpEmerald: RgbaTuple = monochrome ? [0.88, 0.88, 0.9, 1.0] : [0.2, 0.9, 0.64, 1.0]
       const mtpPicked =
         selectedKey === "qwen4:mtp_nextn" ||
         selectedKey === "qwen4:mtp_rollback" ||
@@ -266,7 +303,7 @@ export const buildMtpAndVisionSubsystems = (
 
       const mtpOn = frame.metrics.mtpActive
       mtpPylon.setStatus(!mtpOn ? "stale" : isBusy ? "busy" : "online")
-      mtpPylon.setLoad(mtpOn ? clamp(0.45 + frame.metrics.avgAccept * 0.25, 0.3, 1.0) : 0.18)
+      mtpPylon.setLoad(mtpOn ? clamp(0.42 + frame.metrics.avgAccept * 0.22, 0.28, 0.92) : 0.18)
       mtpPylon.setSelected(mtpPicked)
       mtpConduit.setState(!mtpOn ? "idle" : isBusy ? "active" : "idle")
 
@@ -283,24 +320,29 @@ export const buildMtpAndVisionSubsystems = (
         const inDraftWindow = k < activeDraftK
         const acceptedSlot = inDraftWindow && k < Math.ceil(acceptedFloat - cyclePhase * 0.35)
         const rejectedSlot = inDraftWindow && !acceptedSlot
-        const h = !inDraftWindow ? 0.22 : acceptedSlot ? 0.78 : 0.46
-        const flags = mtpPicked
-          ? INSTANCE_FLAG_UNLIT | INSTANCE_FLAG_HIGHLIGHT
-          : INSTANCE_FLAG_UNLIT
+        const h = !inDraftWindow ? 0.22 : acceptedSlot ? 0.84 : 0.48
+        const flags = mtpPicked ? INSTANCE_FLAG_HIGHLIGHT : 0
 
-        draftBatch.setInstanceTransform(k, dx, h * 0.5, MTP_Z + 1.05, 0, 0, 0, 0.38, h, 0.38)
+        draftBatch.setInstanceTransform(k, dx, 0.14 + h * 0.5, MTP_Z + 1.05, 0, 0, 0, 0.36, h, 0.36)
         if (!inDraftWindow) {
-          draftBatch.setInstanceColor(k, 0.28, 0.28, 0.3, 0.75, 0.3)
+          draftBatch.setInstanceColor(k, 0.24, 0.26, 0.3, 0.8, 0.24)
         } else if (acceptedSlot) {
-          draftBatch.setInstanceColor(k, accent[0], accent[1], accent[2], 1.0, isBusy ? 1.35 : 0.9)
+          draftBatch.setInstanceColor(
+            k,
+            mtpEmerald[0],
+            mtpEmerald[1],
+            mtpEmerald[2],
+            1.0,
+            isBusy ? 0.92 : 0.68
+          )
         } else if (rejectedSlot) {
           draftBatch.setInstanceColor(
             k,
             CONDUIT_ERROR_RGBA[0],
             CONDUIT_ERROR_RGBA[1],
             CONDUIT_ERROR_RGBA[2],
-            0.95,
-            0.95
+            0.96,
+            0.78
           )
         }
         draftBatch.setInstanceState(k, acceptedSlot ? 1.0 : 0.35, flags, mtpPylon.entityId)
@@ -316,10 +358,10 @@ export const buildMtpAndVisionSubsystems = (
       const visionFiring = frame.metrics.visionTokens > 0 || frame.metrics.imageCount > 0
       visionMergerBox.setHighlighted(visionPicked)
       visionMergerBox.setEdgeLight(
-        visionFiring ? 1.35 : frame.metrics.visionReady ? 0.9 : 0.45
+        visionFiring ? 0.84 : frame.metrics.visionReady ? 0.58 : 0.44
       )
       visionMergerBox.setInteriorFill(
-        visionFiring ? 0.92 : frame.metrics.visionReady ? 0.55 : 0.18
+        visionFiring ? 0.68 : frame.metrics.visionReady ? 0.42 : 0.18
       )
       visionMropeConduit.setState(visionFiring ? "active" : "idle")
       visionPatchGrid.stepWavefront(
@@ -327,9 +369,10 @@ export const buildMtpAndVisionSubsystems = (
         "gemm",
         {
           speed: visionFiring ? 2.1 : 0.45,
-          accentMix: monochrome || !frame.metrics.visionReady ? 0 : 0.65
+          accentMix: monochrome || !frame.metrics.visionReady ? 0 : 0.55
         }
       )
+      void accent
     }
 
     return {

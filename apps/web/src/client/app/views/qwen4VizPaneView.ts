@@ -122,6 +122,7 @@ export const renderQwen4VizPane = (
       "data-accent": model.qwen4VizAccent,
       "data-focus": model.qwen4VizFocus,
       "data-phase": frame.phase,
+      "data-expanded": model.rightPaneExpanded || isPopout ? "true" : "false",
       "data-frozen": model.qwen4VizFrozen ? "true" : "false",
       "aria-label": "Qwen4-35B-A3B 3D Inference Visualizer"
     })
@@ -259,14 +260,10 @@ export const renderQwen4VizPane = (
           })
         ),
 
-      // 3. Effect 3D WebGPU / Canvas2D Viewport
+      // 3. Unobstructed Effect 3D WebGPU / Canvas2D Viewport (stable key so ResizeObserver smoothly updates WebGPU aspect!)
       h.div
         .key(
-          isPopout
-            ? "app-qwen4-viz-canvas-host-popout"
-            : model.rightPaneExpanded
-              ? "app-qwen4-viz-canvas-host-expanded"
-              : "app-qwen4-viz-canvas-host-docked"
+          isPopout ? "app-qwen4-viz-canvas-host-popout" : "app-qwen4-viz-canvas-host"
         )
         .class("oa-qwen4-viz-canvas-host")
         .attrs({ "data-testid": "app-qwen4-viz-canvas-host" })
@@ -279,6 +276,39 @@ export const renderQwen4VizPane = (
                 focusId: sig.focusId,
                 ...(sig.layerIndex !== undefined ? { layerIndex: sig.layerIndex } : {})
               })
+            })
+          )
+        ),
+
+      // 3b. Clean Color-Coded Subsystem Legend Strip (below viewport — zero canvas obstruction)
+      h.div
+        .class("oa-qwen4-viz-legend")
+        .attrs({ "data-testid": "app-qwen4-viz-legend" })
+        .children(
+          ...(
+            [
+              { focusId: "hc_streams", dot: "cyan", label: "4×2048 HC Trunk" },
+              { focusId: "ple_ngram", dot: "amber", label: "20B PLE (0 MB VRAM)" },
+              { focusId: "hybrid_stack", dot: "cobalt", label: "30 GDN · 10 QSA 1M" },
+              { focusId: "moe_256", dot: "cyan", label: "256+1 Sparse MoE" },
+              { focusId: "mtp_nextn", dot: "emerald", label: "blk.40 MTP Rollback" },
+              { focusId: "vision_mmproj", dot: "violet", label: "27L Vision M-RoPE" }
+            ] as const
+          ).map((item) =>
+            Button(h, {
+              key: `qwen4-legend-${item.focusId}`,
+              size: "2xs",
+              variant: "ghost",
+              color: "secondary",
+              selected: model.qwen4VizFocus === item.focusId,
+              className: "oa-qwen4-viz-legend-item",
+              onClick: AppMsg.Qwen4VizSelectedFocus({ focusId: item.focusId }),
+              children: [
+                h.span.class(`oa-qwen4-viz-dot oa-qwen4-viz-dot-${item.dot}`).attrs({
+                  "aria-hidden": "true"
+                }),
+                h.span(item.label)
+              ]
             })
           )
         ),

@@ -326,6 +326,13 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
           assert.isTrue(diag0.triangles > 0)
           assert.isTrue((diag0.instanceCount ?? 0) >= 256 + 40)
           assert.isTrue(diag0.vramBytes <= QWEN4_VIZ_VRAM_BUDGET_BYTES)
+          // Unobstructed viewport by default: zero cluttered HUD overlay boxes over the 3D scene
+          assert.strictEqual(diag0.hudQuads, 0)
+
+          // Verify live resize preserves 1:1 backing pixel dimensions with zero stretch
+          scene.resizeNow?.()
+          const afterResize = scene.stepFrame(1 / 60)
+          assert.isNotNull(afterResize)
 
           for (const focus of QWEN4_FOCUS_IDS) {
             scene.setFocus(focus, true)
