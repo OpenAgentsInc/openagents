@@ -301,10 +301,11 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           expect(startedTurns[0]?.projectId).toBe("prj_personal_1")
           expect(startedTurns[0]?.teamId).toBeUndefined()
 
-          // Opening a persisted project-tagged conversation still shows its project even in All Sessions
+          // Opening a persisted project-tagged conversation still shows its project even when unfiltering the project
           yield* play.click(Locator.testId("sidebar-conv-cnv_personal-hit"))
           yield* TestClock.adjust("30 millis")
-          yield* play.click(Locator.testId("sidebar-project-all"))
+          yield* play.expect(Locator.testId("sidebar-project-all")).toBeAbsent()
+          yield* play.click(Locator.testId("sidebar-project-prj_personal_1"))
           yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("workspace-header-project")).toHaveText("Personal Research")
 

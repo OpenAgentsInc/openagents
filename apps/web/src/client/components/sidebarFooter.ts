@@ -15,6 +15,7 @@ import {
 export interface RenderSidebarFooterOptions<Msg> {
   readonly webUpdate?: AppUpdateState | null | undefined
   readonly creditsMicros?: number | null | undefined
+  readonly creditsLoaded?: boolean | undefined
   readonly usageSummary?: UsageSummary | null | undefined
   readonly starterClaimed?: boolean | undefined
   readonly starterCapReached?: boolean | undefined
@@ -47,7 +48,11 @@ export const renderSidebarFooter = <Msg>(
   const starterCapReached =
     opts.starterCapReached ?? opts.usageSummary?.starterCapReached ?? false
   const showClaimCta =
-    opts.signedIn === true && creditsMicros <= 0 && !starterClaimed && !starterCapReached
+    opts.signedIn === true &&
+    opts.creditsLoaded === true &&
+    creditsMicros <= 0 &&
+    !starterClaimed &&
+    !starterCapReached
   const displayName = opts.userLabel || opts.userEmail || "Account"
 
   return [

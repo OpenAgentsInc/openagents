@@ -1331,10 +1331,14 @@ export const App = AppSpec.make({
       (activeProviderAccount === undefined ||
         activeProviderAccount.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID)
     const creditsBalanceLoaded =
-      (AsyncResult.isSuccess(balanceResult) &&
-        accountBalance !== null &&
-        !resolvedCredits.balanceExpired) ||
-      AsyncResult.isSuccess(usageResult)
+      isBrowserHydrated(model.invalidations) &&
+      authChecked &&
+      AsyncResult.isSuccess(balanceResult) &&
+      !AsyncResult.isWaiting(balanceResult) &&
+      accountBalance !== null &&
+      !resolvedCredits.balanceExpired &&
+      AsyncResult.isSuccess(usageResult) &&
+      !AsyncResult.isWaiting(usageResult)
     const paidMsat = accountBalance?.paidMsat ?? 0
     const showZeroCreditsBanner =
       authSignedIn &&
@@ -1545,10 +1549,21 @@ export const App = AppSpec.make({
     const headerProject =
       !isEmptyChat && sessionProject !== null ? sessionProject : (activeProject ?? sessionProject)
     const rawSessionTitle = (snapshot?.title ?? "").trim()
+    const firstUserMessageTitle = (() => {
+      if (isEmptyChat) return ""
+      const firstUser = displayMessages.find((m) => m.role === "user" && m.text.trim().length > 0)
+      if (!firstUser) return ""
+      const singleLine = firstUser.text.replace(/\s+/g, " ").trim()
+      return singleLine.length > 48 ? `${singleLine.slice(0, 47).trimEnd()}…` : singleLine
+    })()
     const sessionTitle =
       rawSessionTitle.length > 0 && rawSessionTitle.toLowerCase() !== "new chat"
         ? rawSessionTitle
-        : ""
+        : firstUserMessageTitle.length > 0
+          ? firstUserMessageTitle
+          : !isEmptyChat
+            ? "New Session"
+            : ""
     const modelShortLabel = model.model.includes("/")
       ? model.model.slice(model.model.indexOf("/") + 1)
       : model.model || "gemini-4-neon"
@@ -1647,6 +1662,8 @@ export const App = AppSpec.make({
                 props: {
                   activeSessionId: model.sessionId,
                   activeSessionRunning,
+                  activeSessionTitle: sessionTitle,
+                  activeSessionHasMessages: !isEmptyChat,
                   activeRouteTag: model.route._tag,
                   refreshNonce: invalidationToken(model.invalidations, "sidebar"),
                   activeTeamId: effectiveTeamId,
@@ -1675,6 +1692,7 @@ export const App = AppSpec.make({
                   usageSummary,
                   sessionContextPct,
                   creditsMicros: effectiveCreditsMicros,
+                  creditsLoaded: creditsBalanceLoaded,
                   creditsExpiresAtMs,
                   starterClaimed,
                   starterCapReached,

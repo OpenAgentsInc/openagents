@@ -342,6 +342,7 @@
 
 [data-slot="sidebar-menu-button"][data-active="true"] {
   background-color: var(--oa-tint-secondary);
+  box-shadow: inset 0 0 0 var(--oa-thin-pixel, 1px) var(--oa-border-subtle);
 }
 
 /* Full-row stretched hit target behind pointer-events-none content */

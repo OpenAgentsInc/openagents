@@ -117,6 +117,8 @@ const RunThreadHygienePostCmd = Command.make(
 export const SidebarProps = Schema.Struct({
   activeSessionId: Schema.String,
   activeSessionRunning: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  activeSessionTitle: Schema.optional(Schema.String),
+  activeSessionHasMessages: Schema.optional(Schema.Boolean),
   activeRouteTag: Schema.optional(Schema.String),
   refreshNonce: Schema.Number,
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -144,6 +146,7 @@ export const SidebarProps = Schema.Struct({
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
   sessionContextPct: Schema.optional(Schema.Number),
   creditsMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  creditsLoaded: Schema.optional(Schema.Boolean),
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
   starterCapReached: Schema.optional(Schema.Boolean),
@@ -747,11 +750,35 @@ export const Sidebar = Html.component({
       activeTeamName: activeTeamId ? (teamsById.get(activeTeamId) ?? null) : null
     }
 
-    const allConvs = AsyncResult.isSuccess(convResult)
+    const queriedConvs = AsyncResult.isSuccess(convResult)
       ? convResult.value.conversations.filter(
           (c) => c.archived !== true && isNonEmptyConversation(c) && c.isSideChat !== true
         )
       : []
+    const allConvs: Array<ConversationSummary> =
+      activeId.length > 0 &&
+      h.props.activeSessionHasMessages === true &&
+      !queriedConvs.some((c) => c.id === activeId)
+        ? [
+            {
+              id: activeId,
+              account: "",
+              revision: 0,
+              title: (h.props.activeSessionTitle ?? "").trim() || "New Session",
+              sourceDevice: "web",
+              workspace: "",
+              pinned: false,
+              archived: false,
+              lastEventId: 1,
+              running: activeRunning === true,
+              createdAtMs: nowMs,
+              updatedAtMs: nowMs,
+              ...(activeTeamId !== null ? { teamId: activeTeamId } : {}),
+              ...(activeProjectId !== null ? { projectId: activeProjectId } : {})
+            },
+            ...queriedConvs
+          ]
+        : queriedConvs
     const convConfirmed =
       AsyncResult.isSuccess(convResult) && convResult.value.confirmed !== false
     const isLoadingSessions =
@@ -1117,20 +1144,6 @@ export const Sidebar = Html.component({
               testId: "sidebar-new-chat",
               onClick: SidebarMessage.ClickedNew()
             }),
-            teamsProjectsUi && projects.length > 0
-              ? SidebarPrimaryAction(h, {
-                  icon: "layers",
-                  label: "All Sessions",
-                  active:
-                    activeProjectId === null &&
-                    (h.props.activeRouteTag === undefined ||
-                      h.props.activeRouteTag === "ChatIndex" ||
-                      h.props.activeRouteTag === "Conversation" ||
-                      h.props.activeRouteTag === "LegacyConversation"),
-                  testId: "sidebar-project-all",
-                  onClick: SidebarMessage.ClickedSelectProject({ projectId: null })
-                })
-              : null,
             (h.props.canPickLocalFolder ?? h.props.isDesktop)
               ? SidebarPrimaryAction(h, {
                   icon: "folder",
@@ -1276,7 +1289,9 @@ export const Sidebar = Html.component({
                                   .children(repoShort)
                               : undefined,
                           testId: `sidebar-project-${proj.id}`,
-                          onClick: SidebarMessage.ClickedSelectProject({ projectId: proj.id })
+                          onClick: SidebarMessage.ClickedSelectProject({
+                            projectId: activeProjectId === proj.id ? null : proj.id
+                          })
                         })
                       })
                     })
@@ -1483,6 +1498,7 @@ export const Sidebar = Html.component({
       footer: renderSidebarFooter(h, {
         webUpdate: h.props.webUpdate,
         creditsMicros: h.props.creditsMicros,
+        creditsLoaded: h.props.creditsLoaded,
         usageSummary: h.props.usageSummary,
         starterClaimed: h.props.starterClaimed,
         starterCapReached: h.props.starterCapReached,
