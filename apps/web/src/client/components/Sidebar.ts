@@ -28,8 +28,8 @@ import {
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
-import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
+import { renderSidebarFooter } from "./sidebarFooter.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, EmptyMessage, Input } from "@openagentsinc/ui/primitives"
 import {
@@ -39,8 +39,6 @@ import {
   getAccountInitials,
   meaningfulWorkspaceName,
   shortRepoLabel,
-  SidebarAccountMenu,
-  SidebarFooterRow,
   SidebarGroup,
   SidebarIconButton,
   SidebarLifecycleShelf,
@@ -50,8 +48,7 @@ import {
   SidebarRecentEmptyNotice,
   SidebarSessionRow,
   SidebarShell,
-  SidebarTeamContextHeader,
-  SidebarUpdateBanner
+  SidebarTeamContextHeader
 } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
@@ -1525,91 +1522,28 @@ export const Sidebar = Html.component({
             ]
           })
         : null,
-      footer: [
-        h.props.webUpdate?.status === "available"
-          ? SidebarUpdateBanner(h, {
-              status: h.props.webUpdate.status,
-              channel: h.props.webUpdate.channel,
-              latestVersion: h.props.webUpdate.latestVersion,
-              latestCommit: h.props.webUpdate.latestCommit,
-              autoApplyMode: "reload",
-              variant: "sidebar",
-              testId: "web-update-banner",
-              actionTestId: "web-update-reload",
-              onApply: SidebarMessage.ClickedReloadForWebUpdate()
-            })
-          : null,
-        (() => {
-          const creditsMicros =
-            h.props.creditsMicros !== undefined && h.props.creditsMicros !== null
-              ? Math.max(0, h.props.creditsMicros)
-              : Math.max(0, h.props.usageSummary?.usdCreditsMicros ?? 0)
-          const starterClaimed =
-            h.props.starterClaimed ?? h.props.usageSummary?.starterClaimed ?? false
-          const starterCapReached =
-            h.props.starterCapReached ?? h.props.usageSummary?.starterCapReached ?? false
-          const showClaimCta =
-            h.props.signedIn === true &&
-            creditsMicros <= 0 &&
-            !starterClaimed &&
-            !starterCapReached
-          return showClaimCta
-            ? Button(h, {
-                color: "primary",
-                variant: "solid",
-                size: "xs",
-                block: true,
-                className: "mb-1 justify-center font-medium",
-                attrs: { "data-testid": "usage-strip-claim-btn" },
-                onClick: SidebarMessage.ClickedOpenClaimCredits(),
-                children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
-              })
-            : null
-        })(),
-        h.props.workosEnabled && h.props.authChecked
-          ? h.props.signedIn
-            ? SidebarAccountMenu(h, {
-                key: "sidebar-account-menu",
-                props: {
-                  userLabel: h.props.userLabel || h.props.userEmail || "Account",
-                  userEmail: h.props.userEmail ?? null,
-                  initials: getInitials(h.props.userLabel || h.props.userEmail || "Account"),
-                  theme: h.props.theme ?? "dark",
-                  creditsBadge: h.props.creditsBadge ?? null,
-                  appVersion: h.props.appVersion ?? null,
-                  showTeams: teamsProjectsUi,
-                  ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
-                  testId: "sidebar-account-menu-trigger"
-                },
-                onEmit: {
-                  Picked: ({ action }) => SidebarMessage.PickedAccountMenuAction({ action })
-                }
-              })
-            : h.props.isDesktop
-              ? SidebarFooterRow(h, {
-                  onClick: SidebarMessage.ClickedDesktopSignIn(),
-                  testId: "sidebar-signin-btn",
-                  title: "Sign in to OpenAgents Cloud",
-                  children: [
-                    h.div.class("flex min-w-0 items-center gap-2").children(
-                      Icon(h, { name: "user", size: 13, className: "text-secondary shrink-0" }),
-                      h.span.class("oa-text-12 truncate text-primary").children("Sign in")
-                    )
-                  ]
-                })
-              : SidebarFooterRow(h, {
-                  href: "/login",
-                  testId: "sidebar-signin-btn",
-                  title: "Sign in to OpenAgents",
-                  children: [
-                    h.div.class("flex min-w-0 items-center gap-2").children(
-                      Icon(h, { name: "user", size: 13, className: "text-secondary shrink-0" }),
-                      h.span.class("oa-text-12 truncate text-primary").children("Sign in")
-                    )
-                  ]
-                })
-          : null
-      ]
+      footer: renderSidebarFooter(h, {
+        webUpdate: h.props.webUpdate,
+        creditsMicros: h.props.creditsMicros,
+        usageSummary: h.props.usageSummary,
+        starterClaimed: h.props.starterClaimed,
+        starterCapReached: h.props.starterCapReached,
+        signedIn: h.props.signedIn,
+        workosEnabled: h.props.workosEnabled,
+        authChecked: h.props.authChecked,
+        userLabel: h.props.userLabel,
+        userEmail: h.props.userEmail,
+        theme: h.props.theme,
+        creditsBadge: h.props.creditsBadge,
+        appVersion: h.props.appVersion,
+        teamsProjectsUi,
+        envCount: h.props.envCount,
+        isDesktop: h.props.isDesktop,
+        onReloadForWebUpdate: SidebarMessage.ClickedReloadForWebUpdate(),
+        onOpenClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),
+        onPickedAccountAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
+        onDesktopSignIn: SidebarMessage.ClickedDesktopSignIn()
+      })
     })
   }
 })
