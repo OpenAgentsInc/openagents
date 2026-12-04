@@ -38,10 +38,12 @@ import {
   formatLocalEta,
   formatLocalSpeed,
   formatServerEngineLabel,
+  isAppModelTextOnly,
   isFireworksModel,
   isLocalPsionicModel,
   isPsionicErgoLocalModel,
   isPsionicErgoModel,
+  isPsionicQwen4Model,
   isSubqModel,
   psionicTextOnlyTooltip
 } from "../helpers.ts"
@@ -77,11 +79,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
 
     const isLocalOnly = model.authState === "local_only"
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+    const activeModelIsQwen4 = isPsionicQwen4Model(model.selectedModel)
     const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
     const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
     const activeModelIsSubq = isSubqModel(model.selectedModel)
     const activeModelIsFireworks = isFireworksModel(model.selectedModel)
-    const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo || activeModelIsErgoLocal
+    const activeModelIsPsionic =
+      activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
+    const activeModelTextOnly = isAppModelTextOnly(model.selectedModel, model.localModel)
     const activeModelBypassesCloudCredits =
       activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const shouldShowClaimGate =
@@ -105,11 +110,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         ? "SubQ Savant · 4M Context (BYOK)"
         : activeModelIsFireworks
           ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
-          : activeModelIsErgoLocal
-            ? "Offline · Ergo E32 Maya-S ($0.00)"
-            : activeModelIsErgo
-              ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-              : "Offline · Inkling 2 Mini ($0.00)"
+          : activeModelIsQwen4
+            ? "Offline · Qwen4 35B-A3B ($0.00)"
+            : activeModelIsErgoLocal
+              ? "Offline · Ergo E32 Maya-S ($0.00)"
+              : activeModelIsErgo
+                ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+                : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
     const sidebarCreditsBadge =
@@ -119,11 +126,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           ? "BYOK (Fireworks)"
           : activeModelIsErgo || activeModelIsErgoLocal
             ? "$0.00 (Ergo)"
-            : activeModelIsLocal || isLocalOnly
-              ? "$0.00 (Local)"
-              : model.credits.loaded
-                ? formatUsdCredits(model.credits.balanceUsdMicros)
-                : null
+            : activeModelIsQwen4
+              ? "$0.00 (Qwen4)"
+              : activeModelIsLocal || isLocalOnly
+                ? "$0.00 (Local)"
+                : model.credits.loaded
+                  ? formatUsdCredits(model.credits.balanceUsdMicros)
+                  : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -147,10 +156,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       !isLoadingConv &&
       !model.processingImages &&
       !localCloudBlocked &&
-      (model.draft.trim().length > 0 || (!activeModelIsPsionic && model.attachments.length > 0))
+      (model.draft.trim().length > 0 || (!activeModelTextOnly && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
     const attachDisabled =
-      activeModelIsPsionic || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
+      activeModelTextOnly || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
     const runningSubagents = model.subagents.filter((s) => s.status === "running").length
     const hasSubagents = model.subagents.length > 0
@@ -324,7 +333,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           model.sidebarOpen
           ? renderAppSidebar(h, model, {
               isLocalOnly,
-              activeModelIsLocal: activeModelIsLocal || activeModelIsErgoLocal,
+              activeModelIsLocal:
+                activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal,
               isBusy,
               accountLabel,
               accountEmail,
@@ -865,9 +875,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       }
                       return null
                     }
-                    if (!activeModelIsLocal || model.localModel === null) return null
+                    if ((!activeModelIsLocal && !activeModelIsQwen4) || model.localModel === null) {
+                      return null
+                    }
                     const lm = model.localModel
-                    if (lm.server.state === "starting") {
+                    const serverStarting = activeModelIsQwen4
+                      ? lm.qwen4?.server.state === "starting"
+                      : lm.server.state === "starting"
+                    if (serverStarting) {
+                      const loadingModelName = activeModelIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"
+                      const srvEngine = activeModelIsQwen4 ? (lm.qwen4?.server.engine ?? null) : lm.server.engine
                       return h.div
                         .key("app-local-warmup")
                         .class("oa-app-local-warmup")
@@ -876,26 +893,38 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           "data-testid": "app-local-warmup-banner"
                         })
                         .children(
-                          LoadingIndicator(h, { size: 12, label: "Loading Inkling 2 Mini" }),
+                          LoadingIndicator(h, { size: 12, label: `Loading ${loadingModelName}` }),
                           h.span(
-                            `Loading Inkling 2 Mini on ${formatServerEngineLabel(
-                              lm.server.engine,
+                            `Loading ${loadingModelName} on ${formatServerEngineLabel(
+                              srvEngine,
                               lm.hardware.backend
                             )}…`
                           )
                         )
                     }
-                    const activeVariant =
-                      lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+                    const activeVariant = activeModelIsQwen4
+                      ? (lm.qwen4
+                          ? lm.variants.find((v) => v.id === lm.qwen4?.activeVariantId) ?? null
+                          : lm.variants.find((v) => v.modelFamily === "qwen4-35b-a3b") ?? null)
+                      : (lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null)
                     const dl = lm.download
                     if (dl.phase === "downloading" || dl.phase === "verifying" || dl.phase === "paused") {
-                      const isDsparkDl = dl.variantId === "dspark-mtp"
-                      if (showLocalOnlyHomeWidget && !isDsparkDl) {
+                      const isCompanionDl =
+                        dl.variantId === "dspark-mtp" ||
+                        dl.variantId === "qwen4-mtp-q4km" ||
+                        dl.variantId === "qwen4-mmproj-bf16"
+                      if (showLocalOnlyHomeWidget && !isCompanionDl) {
                         return null
                       }
-                      const dlLabel = isDsparkDl
-                        ? "Fast Decode (DSpark)"
-                        : (lm.variants.find((v) => v.id === dl.variantId)?.name ?? "Inkling 2 Mini")
+                      const dlLabel =
+                        dl.variantId === "dspark-mtp"
+                          ? "Fast Decode (DSpark)"
+                          : dl.variantId === "qwen4-mtp-q4km"
+                            ? "Qwen4 Turbo Decode (MTP)"
+                            : dl.variantId === "qwen4-mmproj-bf16"
+                              ? "Qwen4 Vision Encoder"
+                              : (lm.variants.find((v) => v.id === dl.variantId)?.name ??
+                                  (activeModelIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"))
                       const pct =
                         dl.phase === "verifying"
                           ? Math.max(0, Math.min(100, Math.round(dl.verifyPct)))
@@ -930,7 +959,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           ),
                           h.div.class("oa-app-local-composer-banner-actions").children(
                             dl.phase === "downloading"
-                              ? isDsparkDl
+                              ? isCompanionDl
                                 ? Button(h, {
                                     color: "secondary",
                                     variant: "outline",
@@ -970,9 +999,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           )
                         )
                     }
-                    if (activeVariant && !activeVariant.installed) {
+                    const variantInstalled = activeModelIsQwen4
+                      ? Boolean(lm.qwen4?.installed ?? activeVariant?.installed)
+                      : Boolean(activeVariant?.installed)
+                    if (activeVariant && !variantInstalled) {
                       if (showLocalOnlyHomeWidget) return null
-                      const supported = lm.hardware.supported
+                      const supported = activeModelIsQwen4
+                        ? Boolean(lm.qwen4?.supported ?? lm.hardware.supported)
+                        : lm.hardware.supported
                       return h.div
                         .key("app-local-download-banner")
                         .class("oa-app-local-composer-banner")
@@ -986,8 +1020,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               Icon(h, { name: supported ? "download" : "warning", size: 13 }),
                               h.span(
                                 supported
-                                  ? `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) to run locally at $0.`
-                                  : "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM."
+                                  ? `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) to run locally at $0.00.`
+                                  : activeVariant.hardwareReason ||
+                                    "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM."
                               )
                             )
                           ),
@@ -1081,8 +1116,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               isElectronLocalModelHost()
                                 ? AppMsg.RequestedOpenLocalModelsSettings()
                                 : AppMsg.RequestedOpenSettings(),
-                            RequestedDownloadLocal: () =>
-                              AppMsg.ModelPickerRequestedDownloadLocal()
+                            RequestedDownloadLocal: ({ modelId }) =>
+                              AppMsg.ModelPickerRequestedDownloadLocal(
+                                modelId ? { modelId } : {}
+                              )
                           }
                         })
                       )
@@ -1273,12 +1310,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           processingImages: model.processingImages,
                           attachmentError: model.attachmentError,
                           attachDisabled,
-                          attachTitle: activeModelIsPsionic
+                          attachTitle: activeModelTextOnly
                             ? psionicTextOnlyTooltip(model.selectedModel)
                             : atAttachmentLimit
                               ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
                               : "Attach images (or paste / drag & drop)",
-                          attachAriaLabel: activeModelIsPsionic
+                          attachAriaLabel: activeModelTextOnly
                             ? psionicTextOnlyTooltip(model.selectedModel)
                             : "Attach image",
                           isBusy,

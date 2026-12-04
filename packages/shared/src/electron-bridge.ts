@@ -438,6 +438,10 @@ export type DesktopLocalModelIdeMethod =
   | "localModelDownloadDspark"
   | "localModelVerifyDspark"
   | "localModelDeleteDspark"
+  | "localModelToggleCompanion"
+  | "localModelDownloadCompanion"
+  | "localModelVerifyCompanion"
+  | "localModelDeleteCompanion"
 
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
@@ -500,6 +504,10 @@ export interface LocalModelVariantSnapshot {
   readonly baseVariantId: string | null
   readonly requiresHFToken: boolean
   readonly overlayKind: "lora" | "maple" | null
+  readonly modelFamily?: "inkling-2-mini" | "qwen4-35b-a3b" | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly pleMmapBytes?: number | undefined
+  readonly shardCount?: number | undefined
   readonly state: LocalModelVariantState
   readonly installed: boolean
   readonly supportedOnHardware: boolean
@@ -508,6 +516,51 @@ export interface LocalModelVariantSnapshot {
   readonly totalBytes: number
   readonly verifyPct: number
   readonly error: string | null
+}
+
+export type Qwen4CompanionId = "qwen4-mtp-q4km" | "qwen4-mmproj-bf16"
+
+export interface LocalModelCompanionSnapshot {
+  readonly id: Qwen4CompanionId
+  readonly name: string
+  readonly enabled: boolean
+  readonly installed: boolean
+  readonly active: boolean
+  readonly state: LocalModelVariantState
+  readonly fileName: string
+  readonly expectedBytes: number
+  readonly downloadedBytes: number
+  readonly verifyPct: number
+  readonly sha256: string
+  readonly description: string
+  readonly error: string | null
+}
+
+export interface LocalModelQwen4ServerSnapshot {
+  readonly state: LocalModelServerState
+  readonly port: number | null
+  readonly baseUrl: string | null
+  readonly engine: string | null
+  readonly ctx: number | null
+  readonly modelFile: string | null
+  readonly mtpActive: boolean
+  readonly visionReady: boolean
+  readonly error: string | null
+}
+
+export interface LocalModelQwen4Snapshot {
+  readonly supported: boolean
+  readonly binaryAvailable: boolean
+  readonly activeVariantId: string
+  readonly selectedVariantId: string
+  readonly contextTokens: number
+  readonly effectiveContextTokens: number
+  readonly recommendedCtx: number
+  readonly maxContextTokens: number
+  readonly installed: boolean
+  readonly mtp: LocalModelCompanionSnapshot
+  readonly mmproj: LocalModelCompanionSnapshot
+  readonly server: LocalModelQwen4ServerSnapshot
 }
 
 export interface LocalModelDownloadSnapshot {
@@ -576,6 +629,7 @@ export interface LocalModelSnapshot {
   readonly download: LocalModelDownloadSnapshot
   readonly verifyPct: number
   readonly dspark: LocalModelDsparkSnapshot
+  readonly qwen4?: LocalModelQwen4Snapshot | undefined
   readonly server: LocalModelServerSnapshot
   readonly telemetry: LocalModelTelemetrySnapshot | null
   readonly logPath: string

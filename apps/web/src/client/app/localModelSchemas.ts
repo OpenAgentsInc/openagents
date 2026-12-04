@@ -1,0 +1,191 @@
+// Firm reason: 6 (Effect v4 schemas for Electron Local Models Inkling & Qwen4 PLE/companion snapshots #14339).
+import { Schema } from "effect"
+
+export const AppLocalModelHardware = Schema.Struct({
+  probed: Schema.Boolean,
+  supported: Schema.Boolean,
+  verdict: Schema.String,
+  reason: Schema.String,
+  backend: Schema.Literals(["metal", "cuda", "none"]),
+  deviceName: Schema.String,
+  unifiedMemory: Schema.Boolean,
+  systemRamGB: Schema.Number,
+  gpuVramTotalGB: Schema.Number,
+  appleFamily: Schema.Number,
+  smMajor: Schema.Number,
+  smMinor: Schema.Number,
+  recommendedCtx: Schema.Number,
+  recommendedVariantId: Schema.String,
+  freeDiskBytes: Schema.Number,
+  binaryAvailable: Schema.Boolean,
+  probeError: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelHardware = typeof AppLocalModelHardware.Type
+
+export const AppLocalModelVariant = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  shortLabel: Schema.String,
+  quantization: Schema.String,
+  fileName: Schema.String,
+  expectedBytes: Schema.Number,
+  minRamGB: Schema.Number,
+  minVramGB: Schema.Number,
+  isCustom: Schema.Boolean,
+  baseVariantId: Schema.NullOr(Schema.String),
+  requiresHFToken: Schema.Boolean,
+  overlayKind: Schema.NullOr(Schema.Literals(["lora", "maple"])),
+  modelFamily: Schema.optional(Schema.Literals(["inkling-2-mini", "qwen4-35b-a3b"])),
+  gpuResidentBytes: Schema.optional(Schema.Number),
+  pleMmapBytes: Schema.optional(Schema.Number),
+  shardCount: Schema.optional(Schema.Number),
+  state: Schema.Literals([
+    "not_installed",
+    "downloading",
+    "paused",
+    "verifying",
+    "ready",
+    "error"
+  ]),
+  installed: Schema.Boolean,
+  supportedOnHardware: Schema.Boolean,
+  hardwareReason: Schema.String,
+  downloadedBytes: Schema.Number,
+  totalBytes: Schema.Number,
+  verifyPct: Schema.Number,
+  error: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelVariant = typeof AppLocalModelVariant.Type
+
+export const AppQwen4CompanionId = Schema.Literals(["qwen4-mtp-q4km", "qwen4-mmproj-bf16"])
+export type AppQwen4CompanionId = typeof AppQwen4CompanionId.Type
+
+export const AppLocalModelCompanion = Schema.Struct({
+  id: AppQwen4CompanionId,
+  name: Schema.String,
+  enabled: Schema.Boolean,
+  installed: Schema.Boolean,
+  active: Schema.Boolean,
+  state: Schema.Literals([
+    "not_installed",
+    "downloading",
+    "paused",
+    "verifying",
+    "ready",
+    "error"
+  ]),
+  fileName: Schema.String,
+  expectedBytes: Schema.Number,
+  downloadedBytes: Schema.Number,
+  verifyPct: Schema.Number,
+  sha256: Schema.String,
+  description: Schema.String,
+  error: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelCompanion = typeof AppLocalModelCompanion.Type
+
+export const AppLocalModelQwen4Server = Schema.Struct({
+  state: Schema.Literals(["idle", "starting", "ready", "failed"]),
+  port: Schema.NullOr(Schema.Number),
+  baseUrl: Schema.NullOr(Schema.String),
+  engine: Schema.NullOr(Schema.String),
+  ctx: Schema.NullOr(Schema.Number),
+  modelFile: Schema.NullOr(Schema.String),
+  mtpActive: Schema.Boolean,
+  visionReady: Schema.Boolean,
+  error: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelQwen4Server = typeof AppLocalModelQwen4Server.Type
+
+export const AppLocalModelQwen4 = Schema.Struct({
+  supported: Schema.Boolean,
+  binaryAvailable: Schema.Boolean,
+  activeVariantId: Schema.String,
+  selectedVariantId: Schema.String,
+  contextTokens: Schema.Number,
+  effectiveContextTokens: Schema.Number,
+  recommendedCtx: Schema.Number,
+  maxContextTokens: Schema.Number,
+  installed: Schema.Boolean,
+  mtp: AppLocalModelCompanion,
+  mmproj: AppLocalModelCompanion,
+  server: AppLocalModelQwen4Server
+})
+export type AppLocalModelQwen4 = typeof AppLocalModelQwen4.Type
+
+export const AppLocalModelDownload = Schema.Struct({
+  active: Schema.Boolean,
+  variantId: Schema.NullOr(Schema.String),
+  phase: Schema.Literals(["idle", "downloading", "verifying", "paused"]),
+  downloadedBytes: Schema.Number,
+  totalBytes: Schema.Number,
+  pct: Schema.Number,
+  bytesPerSec: Schema.Number,
+  etaSeconds: Schema.NullOr(Schema.Number),
+  verifyPct: Schema.Number
+})
+
+export const AppLocalModelDspark = Schema.Struct({
+  enabled: Schema.Boolean,
+  installed: Schema.Boolean,
+  active: Schema.optional(Schema.Boolean),
+  state: Schema.optional(
+    Schema.Literals(["not_installed", "downloading", "paused", "verifying", "ready", "error"])
+  ),
+  fileName: Schema.String,
+  expectedBytes: Schema.optional(Schema.Number),
+  downloadedBytes: Schema.optional(Schema.Number),
+  verifyPct: Schema.optional(Schema.Number),
+  sha256: Schema.optional(Schema.String),
+  description: Schema.String,
+  error: Schema.optional(Schema.NullOr(Schema.String))
+})
+
+export const AppLocalModelTelemetry = Schema.Struct({
+  decodeTokPerSec: Schema.Number,
+  promptTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  cacheHitRate: Schema.Number,
+  completionTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  prefillMs: Schema.Number,
+  decodeMs: Schema.Number,
+  elapsedMs: Schema.Number,
+  dsparkActive: Schema.Boolean,
+  costUsd: Schema.Number,
+  atMs: Schema.Number
+})
+
+export const AppLocalModelServer = Schema.Struct({
+  state: Schema.Literals(["idle", "starting", "ready", "failed"]),
+  port: Schema.NullOr(Schema.Number),
+  baseUrl: Schema.NullOr(Schema.String),
+  engine: Schema.NullOr(Schema.String),
+  ctx: Schema.NullOr(Schema.Number),
+  modelId: Schema.NullOr(Schema.String),
+  modelFile: Schema.NullOr(Schema.String),
+  loraFile: Schema.String,
+  dsparkActive: Schema.optional(Schema.Boolean),
+  error: Schema.NullOr(Schema.String)
+})
+
+export const AppLocalModelSnapshot = Schema.Struct({
+  hardware: AppLocalModelHardware,
+  activeVariantId: Schema.String,
+  selectedVariantId: Schema.String,
+  contextTokens: Schema.Number,
+  effectiveContextTokens: Schema.Number,
+  reasoningEffort: Schema.Literals(["low", "medium", "high"]),
+  prewarm: Schema.Boolean,
+  variants: Schema.Array(AppLocalModelVariant),
+  download: AppLocalModelDownload,
+  verifyPct: Schema.Number,
+  dspark: AppLocalModelDspark,
+  qwen4: Schema.optional(AppLocalModelQwen4),
+  server: AppLocalModelServer,
+  telemetry: Schema.optional(Schema.NullOr(AppLocalModelTelemetry)),
+  logPath: Schema.String,
+  modelsRootDir: Schema.String,
+  hfTokenConfigured: Schema.Boolean
+})
+export type AppLocalModelSnapshot = typeof AppLocalModelSnapshot.Type

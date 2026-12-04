@@ -34,9 +34,13 @@ export interface DesktopPrefs {
   readonly fontSize: number
   readonly localModelVariantId: string
   readonly localModelContextTokens: number
+  readonly localModelQwen4VariantId: string
+  readonly localModelQwen4ContextTokens: number
   readonly localModelReasoningEffort: LocalModelReasoningEffort
   readonly localModelPrewarm: boolean
   readonly localModelDsparkEnabled: boolean
+  readonly localModelQwen4MtpEnabled: boolean
+  readonly localModelQwen4VisionEnabled: boolean
   readonly localOnlyMode: boolean
   readonly ergoEndpointUrl: string
   readonly claudeDelegateEnabled: boolean
@@ -59,9 +63,13 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   fontSize: 13,
   localModelVariantId: "",
   localModelContextTokens: 0,
+  localModelQwen4VariantId: "",
+  localModelQwen4ContextTokens: 0,
   localModelReasoningEffort: "medium",
   localModelPrewarm: true,
   localModelDsparkEnabled: true,
+  localModelQwen4MtpEnabled: true,
+  localModelQwen4VisionEnabled: true,
   localOnlyMode: false,
   ergoEndpointUrl: "",
   claudeDelegateEnabled: false,
@@ -115,6 +123,13 @@ function normalizeLocalModelContextTokens(raw: unknown, fallback: number): numbe
   const rounded = Math.round(raw)
   if (rounded <= 0) return 0
   return Math.max(4096, Math.min(65536, rounded))
+}
+
+function normalizeQwen4ModelContextTokens(raw: unknown, fallback: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
+  const rounded = Math.round(raw)
+  if (rounded <= 0) return 0
+  return Math.max(4096, Math.min(1_048_576, rounded))
 }
 
 function defaultConfigDir(): string {
@@ -329,6 +344,14 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       raw["localModelContextTokens"],
       DEFAULT_DESKTOP_PREFS.localModelContextTokens
     )
+    const localModelQwen4VariantId =
+      typeof raw["localModelQwen4VariantId"] === "string"
+        ? raw["localModelQwen4VariantId"].trim()
+        : DEFAULT_DESKTOP_PREFS.localModelQwen4VariantId
+    const localModelQwen4ContextTokens = normalizeQwen4ModelContextTokens(
+      raw["localModelQwen4ContextTokens"],
+      DEFAULT_DESKTOP_PREFS.localModelQwen4ContextTokens
+    )
     const localModelReasoningEffort =
       typeof raw["localModelReasoningEffort"] === "string" &&
       VALID_REASONING_EFFORTS.has(raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
@@ -353,6 +376,8 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       fontSize,
       localModelVariantId,
       localModelContextTokens,
+      localModelQwen4VariantId,
+      localModelQwen4ContextTokens,
       localModelReasoningEffort,
       localModelPrewarm:
         typeof raw["localModelPrewarm"] === "boolean"
@@ -362,6 +387,14 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localModelDsparkEnabled"] === "boolean"
           ? raw["localModelDsparkEnabled"]
           : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled,
+      localModelQwen4MtpEnabled:
+        typeof raw["localModelQwen4MtpEnabled"] === "boolean"
+          ? raw["localModelQwen4MtpEnabled"]
+          : DEFAULT_DESKTOP_PREFS.localModelQwen4MtpEnabled,
+      localModelQwen4VisionEnabled:
+        typeof raw["localModelQwen4VisionEnabled"] === "boolean"
+          ? raw["localModelQwen4VisionEnabled"]
+          : DEFAULT_DESKTOP_PREFS.localModelQwen4VisionEnabled,
       localOnlyMode:
         typeof raw["localOnlyMode"] === "boolean"
           ? raw["localOnlyMode"]
@@ -446,6 +479,17 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
               prev.localModelContextTokens
             )
           : prev.localModelContextTokens,
+      localModelQwen4VariantId:
+        typeof patch.localModelQwen4VariantId === "string"
+          ? patch.localModelQwen4VariantId.trim()
+          : prev.localModelQwen4VariantId,
+      localModelQwen4ContextTokens:
+        patch.localModelQwen4ContextTokens !== undefined
+          ? normalizeQwen4ModelContextTokens(
+              patch.localModelQwen4ContextTokens,
+              prev.localModelQwen4ContextTokens
+            )
+          : prev.localModelQwen4ContextTokens,
       localModelReasoningEffort:
         patch.localModelReasoningEffort && VALID_REASONING_EFFORTS.has(patch.localModelReasoningEffort)
           ? patch.localModelReasoningEffort
@@ -458,6 +502,14 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localModelDsparkEnabled === "boolean"
           ? patch.localModelDsparkEnabled
           : prev.localModelDsparkEnabled,
+      localModelQwen4MtpEnabled:
+        typeof patch.localModelQwen4MtpEnabled === "boolean"
+          ? patch.localModelQwen4MtpEnabled
+          : prev.localModelQwen4MtpEnabled,
+      localModelQwen4VisionEnabled:
+        typeof patch.localModelQwen4VisionEnabled === "boolean"
+          ? patch.localModelQwen4VisionEnabled
+          : prev.localModelQwen4VisionEnabled,
       localOnlyMode:
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode

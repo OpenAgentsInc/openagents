@@ -1,15 +1,22 @@
-import { formatTurnInfoText } from "@openagentsinc/ui/ai"
-import { type ModelPickerOption } from "@openagentsinc/ui/ai"
+import {
+  formatPleMemorySplitSubtitle,
+  formatQwen4LocalPickerLabel,
+  formatTurnInfoText,
+  type ModelPickerOption
+} from "@openagentsinc/ui/ai"
 import {
   type AppConversationItem,
   type AppErgoEndpointStatus,
   type AppFireworksEndpointStatus,
+  type AppLocalModelCompanion,
   type AppLocalModelHardware,
+  type AppLocalModelQwen4,
   type AppLocalModelSnapshot,
   type AppLocalModelVariant,
   type AppMessage,
   type AppModel,
   type AppModelOption,
+  type AppQwen4CompanionId,
   type AppSubqEndpointStatus,
   type AppTurnStats,
   DEFAULT_APP_MODELS,
@@ -17,7 +24,7 @@ import {
   parseAppTurnStats
 } from "./schemas.ts"
 import { ActivityItem, ImageAttachment } from "@openagentsinc/shared/wire.ts"
-export { FIREWORKS_DEEPSEEK_WIRE_MODEL }
+export { FIREWORKS_DEEPSEEK_WIRE_MODEL, formatPleMemorySplitSubtitle, formatQwen4LocalPickerLabel }
 
 export const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
   "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
@@ -25,6 +32,9 @@ export const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
   "Amazon Ergo 1.1T is text-only. Switch to Gemini 4 Neon to attach images."
 export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
   "Ergo E32 Maya-S is text-only. Switch to Gemini 4 Neon to attach images."
+export const QWEN4_VISION_REQUIRED_TOOLTIP =
+  "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images, or switch to Gemini 4 Neon."
+export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 export const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
@@ -83,9 +93,32 @@ export const isPsionicErgoModel = (modelId: string): boolean => {
   )
 }
 
+export const isPsionicQwen4Model = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  if (lower.length === 0) return false
+  let stripped = lower.startsWith("psionic/") ? lower.slice(8) : lower
+  if (stripped.startsWith("qwen/")) {
+    stripped = stripped.slice(5)
+  }
+  return (
+    stripped === "qwen4-35b-a3b" ||
+    stripped === "qwen4-35b" ||
+    stripped === "qwen4" ||
+    lower === "oa:qwen4" ||
+    stripped.startsWith("qwen4-35b-") ||
+    stripped.startsWith("qwen4-35b_")
+  )
+}
+
 export const isLocalPsionicModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
-  if (isPsionicErgoModel(lower) || isPsionicErgoLocalModel(lower)) return false
+  if (
+    isPsionicErgoModel(lower) ||
+    isPsionicErgoLocalModel(lower) ||
+    isPsionicQwen4Model(lower)
+  ) {
+    return false
+  }
   return (
     lower === "local" ||
     lower === "oa:local" ||
@@ -96,15 +129,46 @@ export const isLocalPsionicModel = (modelId: string): boolean => {
   )
 }
 
+export const isManagedLocalPsionicModel = (modelId: string): boolean =>
+  isLocalPsionicModel(modelId) || isPsionicQwen4Model(modelId)
+
 export const isAnyPsionicModel = (modelId: string): boolean =>
-  isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId) || isPsionicErgoLocalModel(modelId)
+  isLocalPsionicModel(modelId) ||
+  isPsionicQwen4Model(modelId) ||
+  isPsionicErgoModel(modelId) ||
+  isPsionicErgoLocalModel(modelId)
+
+export const isQwen4VisionReady = (lm: AppLocalModelSnapshot | null | undefined): boolean => {
+  const q4 = lm?.qwen4
+  if (!q4 || !q4.installed) return false
+  if (q4.server.state === "ready") {
+    return q4.server.visionReady
+  }
+  return q4.server.visionReady || (q4.mmproj.installed && q4.mmproj.enabled)
+}
+
+export const isAppModelTextOnly = (
+  modelId: string,
+  lm?: AppLocalModelSnapshot | null
+): boolean => {
+  if (isPsionicQwen4Model(modelId)) {
+    return !isQwen4VisionReady(lm)
+  }
+  return (
+    isLocalPsionicModel(modelId) ||
+    isPsionicErgoModel(modelId) ||
+    isPsionicErgoLocalModel(modelId)
+  )
+}
 
 export const psionicTextOnlyTooltip = (modelId: string): string =>
-  isPsionicErgoLocalModel(modelId)
-    ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-    : isPsionicErgoModel(modelId)
-      ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
-      : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+  isPsionicQwen4Model(modelId)
+    ? QWEN4_VISION_REQUIRED_TOOLTIP
+    : isPsionicErgoLocalModel(modelId)
+      ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+      : isPsionicErgoModel(modelId)
+        ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+        : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
 
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
   isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
@@ -119,6 +183,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
     const slashFw = clean.lastIndexOf("/")
     return slashFw >= 0 ? clean.slice(slashFw + 1) : clean
   }
+  if (isPsionicQwen4Model(clean)) return "Qwen4 35B-A3B"
   if (isPsionicErgoLocalModel(clean)) return "Ergo E32 Maya-S"
   if (isPsionicErgoModel(clean)) return "Ergo 1.1T"
   if (isLocalPsionicModel(clean)) return "Inkling 2 Mini"
@@ -195,7 +260,7 @@ export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined
       ? "SubQ"
       : rawModel && isFireworksModel(rawModel)
         ? "Fireworks"
-        : rawModel && isPsionicErgoLocalModel(rawModel)
+        : rawModel && (isPsionicErgoLocalModel(rawModel) || isPsionicQwen4Model(rawModel))
           ? "Psionic Local"
           : rawModel && isPsionicErgoModel(rawModel)
             ? "Psionic"
@@ -289,8 +354,32 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
       const rawOverlay = v["overlayKind"]
       const overlayKind: "lora" | "maple" | null =
         rawOverlay === "lora" || rawOverlay === "maple" ? rawOverlay : null
+      const id = String(v["id"] ?? "")
+      const rawFamily = v["modelFamily"]
+      const modelFamily: "inkling-2-mini" | "qwen4-35b-a3b" =
+        rawFamily === "qwen4-35b-a3b" || id.startsWith("qwen4-")
+          ? "qwen4-35b-a3b"
+          : "inkling-2-mini"
+      const gpuResidentBytes =
+        typeof v["gpuResidentBytes"] === "number" &&
+        Number.isFinite(v["gpuResidentBytes"]) &&
+        v["gpuResidentBytes"] > 0
+          ? v["gpuResidentBytes"]
+          : undefined
+      const pleMmapBytes =
+        typeof v["pleMmapBytes"] === "number" &&
+        Number.isFinite(v["pleMmapBytes"]) &&
+        v["pleMmapBytes"] > 0
+          ? v["pleMmapBytes"]
+          : undefined
+      const shardCount =
+        typeof v["shardCount"] === "number" &&
+        Number.isFinite(v["shardCount"]) &&
+        v["shardCount"] > 1
+          ? Math.trunc(v["shardCount"])
+          : undefined
       return {
-        id: String(v["id"] ?? ""),
+        id,
         name: String(v["name"] ?? ""),
         shortLabel: String(v["shortLabel"] ?? v["name"] ?? ""),
         quantization: String(v["quantization"] ?? ""),
@@ -302,6 +391,10 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         baseVariantId: typeof v["baseVariantId"] === "string" ? v["baseVariantId"] : null,
         requiresHFToken: v["requiresHFToken"] === true,
         overlayKind,
+        modelFamily,
+        ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+        ...(pleMmapBytes !== undefined ? { pleMmapBytes } : {}),
+        ...(shardCount !== undefined ? { shardCount } : {}),
         state,
         installed: v["installed"] === true,
         supportedOnHardware: v["supportedOnHardware"] !== false,
@@ -368,6 +461,167 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         }
       : null
 
+  const parseQwen4Companion = (
+    rawComp: unknown,
+    fallbackId: AppQwen4CompanionId,
+    fallbackName: string,
+    fallbackFileName: string,
+    fallbackExpectedBytes: number,
+    fallbackDescription: string
+  ): AppLocalModelCompanion => {
+    const c = (typeof rawComp === "object" && rawComp !== null && !Array.isArray(rawComp)
+      ? rawComp
+      : {}) as Record<string, unknown>
+    const installed = c["installed"] === true
+    const rawCompState = String(c["state"] ?? (installed ? "ready" : "not_installed"))
+    const compState: AppLocalModelVariant["state"] =
+      rawCompState === "downloading" ||
+      rawCompState === "paused" ||
+      rawCompState === "verifying" ||
+      rawCompState === "ready" ||
+      rawCompState === "error"
+        ? rawCompState
+        : "not_installed"
+    return {
+      id: fallbackId,
+      name: String(c["name"] ?? fallbackName),
+      enabled: c["enabled"] !== false,
+      installed,
+      active: c["active"] === true,
+      state: compState,
+      fileName: String(c["fileName"] ?? fallbackFileName),
+      expectedBytes: Number(c["expectedBytes"] ?? fallbackExpectedBytes) || fallbackExpectedBytes,
+      downloadedBytes: Number(c["downloadedBytes"] ?? 0) || 0,
+      verifyPct: Math.max(0, Math.min(100, Number(c["verifyPct"] ?? (installed ? 100 : 0)) || 0)),
+      sha256: String(c["sha256"] ?? ""),
+      description: String(c["description"] ?? fallbackDescription),
+      error: typeof c["error"] === "string" && c["error"].length > 0 ? c["error"] : null
+    }
+  }
+
+  const qwen4VariantsInSnap = variants.filter((v) => v.modelFamily === "qwen4-35b-a3b")
+  const rawQwen4 =
+    typeof src["qwen4"] === "object" && src["qwen4"] !== null && !Array.isArray(src["qwen4"])
+      ? (src["qwen4"] as Record<string, unknown>)
+      : null
+  let qwen4: AppLocalModelQwen4 | undefined
+  if (rawQwen4 !== null || qwen4VariantsInSnap.length > 0) {
+    const q4 = rawQwen4 ?? {}
+    const defaultActiveQwen4Id = String(
+      q4["activeVariantId"] ?? qwen4VariantsInSnap[0]?.id ?? "qwen4-35b-a3b-q4km"
+    )
+    const activeQwen4Var = qwen4VariantsInSnap.find((v) => v.id === defaultActiveQwen4Id) ?? null
+    const hwSupported = hw["supported"] === true || hw["ok"] === true
+    const sysRam = Number(hw["systemRamGB"] ?? 0) || 0
+    const vram = Number(hw["gpuVramTotalGB"] ?? 0) || 0
+    const fallbackMaxCtx =
+      backend === "cuda"
+        ? vram >= 48
+          ? 1_048_576
+          : vram >= 24
+            ? 262_144
+            : vram >= 16
+              ? 131_072
+              : 65_536
+        : sysRam >= 64
+          ? 1_048_576
+          : sysRam >= 36
+            ? 262_144
+            : sysRam >= 24
+              ? 131_072
+              : 65_536
+    const fallbackRecCtx =
+      backend === "cuda"
+        ? vram >= 80
+          ? 262_144
+          : vram >= 48
+            ? 131_072
+            : vram >= 32
+              ? 65_536
+              : 32_768
+        : sysRam >= 96
+          ? 262_144
+          : sysRam >= 64
+            ? 131_072
+            : sysRam >= 48
+              ? 65_536
+              : 32_768
+    const mtp = parseQwen4Companion(
+      q4["mtp"],
+      "qwen4-mtp-q4km",
+      "Qwen4 MTP Speculative Drafter (Q4_K_M)",
+      "mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+      1_288_913_120,
+      "Optional Qwen4 Multi-Token Prediction draft head for faster decoding (+1.29 GB)"
+    )
+    const mmproj = parseQwen4Companion(
+      q4["mmproj"],
+      "qwen4-mmproj-bf16",
+      "Qwen4 Vision Projector (BF16)",
+      "mmproj-Qwen4-35B-A3B-BF16.gguf",
+      902_822_368,
+      "Optional Qwen4 BF16 multimodal vision projector for image attachments (+0.90 GB)"
+    )
+    const rawQ4Srv = (typeof q4["server"] === "object" && q4["server"] !== null
+      ? q4["server"]
+      : {}) as Record<string, unknown>
+    const rawQ4SrvState = String(rawQ4Srv["state"] ?? "idle")
+    const q4SrvState: "idle" | "starting" | "ready" | "failed" =
+      rawQ4SrvState === "starting" || rawQ4SrvState === "ready" || rawQ4SrvState === "failed"
+        ? rawQ4SrvState
+        : "idle"
+    const q4Installed =
+      typeof q4["installed"] === "boolean"
+        ? q4["installed"]
+        : Boolean(hwSupported && activeQwen4Var?.installed)
+    const mtpActive =
+      typeof rawQ4Srv["mtpActive"] === "boolean"
+        ? rawQ4Srv["mtpActive"]
+        : Boolean(q4Installed && mtp.installed && mtp.enabled)
+    const visionReady =
+      typeof rawQ4Srv["visionReady"] === "boolean"
+        ? rawQ4Srv["visionReady"]
+        : Boolean(q4Installed && mmproj.installed && mmproj.enabled)
+
+    qwen4 = {
+      supported:
+        typeof q4["supported"] === "boolean"
+          ? q4["supported"]
+          : Boolean(hwSupported && (activeQwen4Var ? activeQwen4Var.supportedOnHardware : true)),
+      binaryAvailable: q4["binaryAvailable"] !== false,
+      activeVariantId: defaultActiveQwen4Id,
+      selectedVariantId: String(q4["selectedVariantId"] ?? ""),
+      contextTokens: Number(q4["contextTokens"] ?? 0) || 0,
+      effectiveContextTokens:
+        Number(q4["effectiveContextTokens"] ?? fallbackRecCtx) || fallbackRecCtx,
+      recommendedCtx: Number(q4["recommendedCtx"] ?? fallbackRecCtx) || fallbackRecCtx,
+      maxContextTokens: Number(q4["maxContextTokens"] ?? fallbackMaxCtx) || fallbackMaxCtx,
+      installed: q4Installed,
+      mtp: { ...mtp, active: mtp.active || mtpActive },
+      mmproj: { ...mmproj, active: mmproj.active || visionReady },
+      server: {
+        state: q4SrvState,
+        port:
+          typeof rawQ4Srv["port"] === "number" && Number.isFinite(rawQ4Srv["port"])
+            ? rawQ4Srv["port"]
+            : null,
+        baseUrl: typeof rawQ4Srv["baseUrl"] === "string" ? rawQ4Srv["baseUrl"] : null,
+        engine: typeof rawQ4Srv["engine"] === "string" ? rawQ4Srv["engine"] : null,
+        ctx:
+          typeof rawQ4Srv["ctx"] === "number" && Number.isFinite(rawQ4Srv["ctx"])
+            ? rawQ4Srv["ctx"]
+            : null,
+        modelFile: typeof rawQ4Srv["modelFile"] === "string" ? rawQ4Srv["modelFile"] : null,
+        mtpActive,
+        visionReady,
+        error:
+          typeof rawQ4Srv["error"] === "string" && rawQ4Srv["error"].length > 0
+            ? rawQ4Srv["error"]
+            : null
+      }
+    }
+  }
+
   return {
     hardware: {
       probed: hw["probed"] !== false,
@@ -428,6 +682,7 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
       ),
       error: typeof dspark["error"] === "string" && dspark["error"].length > 0 ? dspark["error"] : null
     },
+    ...(qwen4 !== undefined ? { qwen4 } : {}),
     server: {
       state: srvState,
       port: typeof srv["port"] === "number" && Number.isFinite(srv["port"]) ? srv["port"] : null,
@@ -492,8 +747,18 @@ export const formatServerEngineLabel = (engine: string | null, backend: string):
   return "Psionic"
 }
 
+export const formatDecimalGb = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.00 GB"
+  return `${(bytes / 1_000_000_000).toFixed(2)} GB`
+}
+
 export const formatContextK = (ctx: number | null): string => {
   if (!ctx || !Number.isFinite(ctx) || ctx <= 0) return ""
+  if (ctx >= 1_000_000) {
+    const m = ctx >= 1_048_576 ? ctx / 1_048_576 : ctx / 1_000_000
+    const nearestInt = Math.round(m)
+    return `${Math.abs(m - nearestInt) < 0.06 ? nearestInt : m.toFixed(1)}M ctx`
+  }
   return `${Math.round(ctx / 1024)}K ctx`
 }
 
@@ -529,7 +794,9 @@ export const syncAvailableModelsWithLocalSnapshot = (
     }
   }
   if (lm !== null) {
-    const activeVariant = lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+    const inklingVariants = lm.variants.filter((v) => v.modelFamily !== "qwen4-35b-a3b")
+    const activeVariant =
+      inklingVariants.find((v) => v.id === lm.activeVariantId) ?? inklingVariants[0] ?? null
     const ready = Boolean(
       lm.hardware.supported && activeVariant && activeVariant.installed && activeVariant.supportedOnHardware
     )
@@ -548,6 +815,43 @@ export const syncAvailableModelsWithLocalSnapshot = (
       base[existingIdx] = { ...base[existingIdx]!, ...localEntry }
     } else {
       base.push(localEntry)
+    }
+
+    const q4 = lm.qwen4
+    const existingQwen4Idx = base.findIndex((m) => isPsionicQwen4Model(m.id))
+    if (q4 !== undefined || existingQwen4Idx >= 0) {
+      const activeQ4Variant = q4
+        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
+        : null
+      const q4Ready = q4 ? Boolean(q4.installed && q4.supported) : Boolean(base[existingQwen4Idx]?.ready)
+      const q4Ctx = Math.max(4096, q4?.effectiveContextTokens ?? base[existingQwen4Idx]?.contextLimit ?? 262_144)
+      const q4Out = Math.min(16_384, Math.floor(q4Ctx / 4))
+      const q4Name = formatQwen4LocalPickerLabel({
+        installed: q4Ready,
+        quantization: activeQ4Variant?.quantization ?? null,
+        mtpActive: q4 ? q4.server.mtpActive : false,
+        visionReady: q4 ? q4.server.visionReady : false
+      })
+      const q4Entry: AppModelOption = {
+        id: QWEN4_LOCAL_MODEL_ID,
+        name: q4Name,
+        contextLimit: q4Ctx,
+        outputLimit: q4Out,
+        local: true,
+        ready: q4Ready
+      }
+      if (existingQwen4Idx >= 0) {
+        base[existingQwen4Idx] = { ...base[existingQwen4Idx]!, ...q4Entry }
+      } else {
+        const insertAfterIdx = base.findIndex((m) => isPsionicErgoLocalModel(m.id))
+        const inkIdx = base.findIndex((m) => isLocalPsionicModel(m.id))
+        const anchorIdx = insertAfterIdx >= 0 ? insertAfterIdx : inkIdx
+        if (anchorIdx >= 0) {
+          base.splice(anchorIdx + 1, 0, q4Entry)
+        } else {
+          base.push(q4Entry)
+        }
+      }
     }
   }
   if (ergoStatus !== undefined && ergoStatus !== null) {
@@ -598,11 +902,127 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
   const ergo = model.ergoStatus
   const subq = model.subqStatus
   const fw = model.fireworksStatus
+  const inklingVariants = lm
+    ? lm.variants.filter((v) => v.modelFamily !== "qwen4-35b-a3b")
+    : []
   const activeVariant = lm
-    ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+    ? inklingVariants.find((v) => v.id === lm.activeVariantId) ?? inklingVariants[0] ?? null
     : null
 
   return source.map((m): ModelPickerOption => {
+    if (isPsionicQwen4Model(m.id)) {
+      const q4 = lm?.qwen4 ?? null
+      const activeQ4Variant = q4 && lm
+        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
+        : null
+      const hwSupported = q4 ? q4.supported : (lm ? lm.hardware.supported : true)
+      const dl = lm?.download ?? null
+      const dlTargetsQwen4 = Boolean(
+        dl?.variantId &&
+          (dl.variantId.startsWith("qwen4-") ||
+            dl.variantId === "qwen4-mtp-q4km" ||
+            dl.variantId === "qwen4-mmproj-bf16")
+      )
+      const isDownloading = dlTargetsQwen4 && dl?.phase === "downloading"
+      const isVerifying = dlTargetsQwen4 && dl?.phase === "verifying"
+      const isPaused = dlTargetsQwen4 && dl?.phase === "paused"
+      const isRunning = q4?.server.state === "ready"
+      const isStarting = q4?.server.state === "starting"
+      const installed = Boolean(q4 ? q4.installed : m.ready)
+      const mtpActive = Boolean(installed && q4?.server.mtpActive)
+      const visionReady = Boolean(installed && q4?.server.visionReady)
+
+      let statusBadge: string | undefined
+      let statusTone: ModelPickerOption["statusTone"] = "neutral"
+      if (lm && !hwSupported) {
+        statusBadge = "Unsupported"
+        statusTone = "warning"
+      } else if (isDownloading && dl) {
+        statusBadge = `Downloading ${Math.round(dl.pct)}%`
+        statusTone = "info"
+      } else if (isVerifying && dl) {
+        statusBadge = `Verifying ${Math.round(dl.verifyPct)}%`
+        statusTone = "info"
+      } else if (isPaused) {
+        statusBadge = "Paused"
+        statusTone = "warning"
+      } else if (isStarting) {
+        statusBadge = "Starting…"
+        statusTone = "info"
+      } else if (isRunning) {
+        statusBadge = "Running"
+        statusTone = "success"
+      } else if (installed) {
+        statusBadge = "Ready"
+        statusTone = "success"
+      } else if (lm !== null) {
+        statusBadge = "Download"
+        statusTone = "info"
+      } else {
+        statusBadge = "Not Installed"
+        statusTone = "neutral"
+      }
+
+      const displayLabel = q4
+        ? formatQwen4LocalPickerLabel({
+            installed: installed && hwSupported,
+            quantization: activeQ4Variant?.quantization ?? null,
+            mtpActive,
+            visionReady
+          })
+        : m.name || "Qwen4 35B-A3B (Local)"
+
+      const pleSubtitle = activeQ4Variant
+        ? formatPleMemorySplitSubtitle(activeQ4Variant)
+        : null
+      const modalityDetail = visionReady
+        ? "Multimodal Vision + Tools"
+        : "Text + Tools (install Vision Encoder for images)"
+      const detailParts = [
+        pleSubtitle ?? "35B-A3B MoE + QSA + PLE",
+        modalityDetail,
+        "Local · Free ($0.00)"
+      ]
+      const hardwareSummary =
+        lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
+
+      return {
+        id: m.id,
+        name: displayLabel,
+        providerId: "psionic",
+        providerName: "Local · Psionic",
+        contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
+        outputLimit: m.outputLimit ?? 16_384,
+        local: true,
+        ready: installed && hwSupported,
+        supported: hwSupported,
+        costBadge: "$0.00",
+        ...(statusBadge !== undefined ? { statusBadge, statusTone } : {}),
+        ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
+        detailNote: detailParts.join(" · "),
+        supportsImages: visionReady,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: [
+          "qwen",
+          "qwen4",
+          "35b",
+          "a3b",
+          "moe",
+          "ple",
+          "qsa",
+          "psionic",
+          "local",
+          "offline",
+          "free",
+          "$0",
+          "$0.00",
+          ...(activeQ4Variant ? [activeQ4Variant.id, activeQ4Variant.quantization] : []),
+          ...(mtpActive ? ["mtp", "turbo"] : []),
+          ...(visionReady ? ["vision", "mmproj", "multimodal"] : [])
+        ]
+      }
+    }
     if (isSubqModel(m.id)) {
       const configured = Boolean(subq?.configured ?? m.ready)
       const reachable = Boolean(subq?.reachable)

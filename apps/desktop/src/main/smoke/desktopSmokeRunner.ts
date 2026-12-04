@@ -17,10 +17,20 @@ import {
   ERGO_LOCAL_MODEL_OPTION_ID,
   FIREWORKS_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   SUBQ_MODEL_OPTION_ID,
   buildDesktopModelsList
 } from "../providers/byokDesktopHelpers.ts"
+import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
+
+export function isQwen4SmokeTargetSupported(platform: NodeJS.Platform, arch: string): boolean {
+  return (
+    (platform === "darwin" && arch === "arm64") ||
+    (platform === "win32" && arch === "x64") ||
+    (platform === "linux" && (arch === "x64" || arch === "arm64"))
+  )
+}
 
 export interface PsionicSmokeEvaluationInput {
   readonly isPackaged: boolean
@@ -30,6 +40,8 @@ export interface PsionicSmokeEvaluationInput {
   readonly skipPsionic: boolean
   readonly localModelPresent: boolean
   readonly localModelInModels: boolean
+  readonly qwen4LocalInModels?: boolean | undefined
+  readonly qwen4SnapshotPresent?: boolean | undefined
   readonly localModelHardware: LocalModelHardwareSnapshot | null
   readonly hardwareReport: PsionicHardwareReport | null
   readonly resolvedBinaryPath: string | null
@@ -41,6 +53,7 @@ export interface PsionicSmokeEvaluationResult {
   readonly requiredSidecar: boolean
   readonly psionicSidecarPresent: boolean
   readonly psionicProbeOk: boolean
+  readonly qwen4WiringOk: boolean
   readonly bundledBinaryPath: string | null
   readonly bundledKernelsPath: string | null
   readonly resolvedBinaryPath: string | null
@@ -115,9 +128,16 @@ export function evaluatePackagedPsionicSmoke(
       )
     : baseProbeOk
 
+  const qwen4Expected = isQwen4SmokeTargetSupported(input.platform, input.arch)
+  const qwen4WiringOk = qwen4Expected
+    ? (input.qwen4LocalInModels === undefined || input.qwen4LocalInModels === true) &&
+      (input.qwen4SnapshotPresent === undefined || input.qwen4SnapshotPresent === true)
+    : true
+
   const ok =
     input.localModelPresent &&
     input.localModelInModels &&
+    qwen4WiringOk &&
     (!requiredSidecar || (psionicSidecarPresent && psionicProbeOk))
 
   return {
@@ -125,6 +145,7 @@ export function evaluatePackagedPsionicSmoke(
     requiredSidecar,
     psionicSidecarPresent,
     psionicProbeOk,
+    qwen4WiringOk,
     bundledBinaryPath: bundledBinaryPresent ? bundledBinaryCandidate : null,
     bundledKernelsPath: bundledKernelsPresent ? bundledKernelsCandidate : null,
     resolvedBinaryPath: input.resolvedBinaryPath
@@ -438,6 +459,112 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             ergoLocalE2E = { pickerFound: false, rowFound: false };
           }
         }
+        let qwen4LocalE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_QWEN4_LOCAL"] === "1")}) {
+          const waitForSelector = async (selector, timeoutMs) => {
+            const until = Date.now() + timeoutMs;
+            while (Date.now() < until) {
+              const el = document.querySelector(selector);
+              if (el) return el;
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            return null;
+          };
+          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 4000);
+          if (!trigger) {
+            const localBtn =
+              (await waitForSelector('[data-testid="app-local-only-btn"]', 4000)) ||
+              document.querySelector('[data-testid="app-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 6000);
+          }
+          if (trigger) {
+            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            } else {
+              trigger.click();
+            }
+            const qwenRow = await waitForSelector('[data-testid="model-picker-row-psionic/qwen4-35b-a3b"]', 5000);
+            if (qwenRow) {
+              const rowText = qwenRow.textContent?.trim() || "";
+              qwenRow.click();
+              await new Promise((r) => setTimeout(r, 250));
+              const newChatBtn =
+                document.querySelector('[data-testid="rail-new-chat-btn"]') ||
+                document.querySelector('[data-testid="app-new-chat"]');
+              if (newChatBtn && document.querySelectorAll('[data-testid="app-reply"]').length > 0) {
+                newChatBtn.click();
+                await new Promise((r) => setTimeout(r, 350));
+              }
+              const triggerTextAfter =
+                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]')?.textContent?.trim() || "";
+              const sendAndWait = async (promptStr, prevCount, timeoutMs) => {
+                const textarea = await waitForSelector('[data-testid="app-input"]', 3000);
+                if (!textarea) return { reply: null, metrics: null, err: "missing app-input" };
+                if (typeof textarea.focus === "function") textarea.focus();
+                if (textarea.getAttribute("data-oa-editor") === "prosemirror") {
+                  textarea.textContent = "";
+                  textarea.dispatchEvent(
+                    new InputEvent("beforeinput", {
+                      inputType: "insertText",
+                      data: promptStr,
+                      bubbles: true,
+                      cancelable: true
+                    })
+                  );
+                  if (!textarea.textContent || textarea.textContent.trim().length === 0) {
+                    textarea.textContent = promptStr;
+                    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+                  }
+                } else {
+                  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+                  if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, promptStr);
+                  else textarea.value = promptStr;
+                  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                await new Promise((r) => setTimeout(r, 250));
+                const submitBtn = await waitForSelector('[data-testid="app-submit"]:not([disabled])', 3000);
+                if (submitBtn) submitBtn.click();
+                else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+                const until = Date.now() + timeoutMs;
+                while (Date.now() < until) {
+                  const busy = Boolean(document.querySelector('[data-testid="app-stop"]'));
+                  const replies = Array.from(document.querySelectorAll('[data-testid="app-reply"]'));
+                  const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
+                  const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
+                  const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+                  if (lastErr.length > 0) return { reply: null, metrics: null, err: lastErr };
+                  if (!busy && replies.length > prevCount && metrics.length > prevCount) {
+                    const rtxt = replies[replies.length - 1]?.textContent?.trim() || "";
+                    const mtxt = metrics[metrics.length - 1]?.textContent?.trim() || "";
+                    if (rtxt.length > 0 && mtxt.length > 0) {
+                      return { reply: rtxt.slice(0, 300), metrics: mtxt, err: null, count: replies.length };
+                    }
+                  }
+                  await new Promise((r) => setTimeout(r, 200));
+                }
+                return { reply: null, metrics: null, err: "timeout" };
+              };
+              const baseCount = document.querySelectorAll('[data-testid="app-reply"]').length;
+              const prompt1 = ${JSON.stringify(
+                process.env["OA_SMOKE_QWEN4_PROMPT"]?.trim() ||
+                  "Reply with the single word QWEN4_DESKTOP_OK and do not call any tools."
+              )};
+              const turn1 = await sendAndWait(prompt1, baseCount, 180000);
+              qwen4LocalE2E = {
+                pickerFound: true,
+                rowFound: true,
+                rowText: rowText.slice(0, 160),
+                triggerTextAfter,
+                turn1
+              };
+            } else {
+              qwen4LocalE2E = { pickerFound: true, rowFound: false };
+            }
+          } else {
+            qwen4LocalE2E = { pickerFound: false, rowFound: false };
+          }
+        }
         let voiceE2E = null;
         if (${JSON.stringify(process.env["OA_SMOKE_VOICE"] === "1")}) {
           const waitFor = async (selector, timeoutMs) => {
@@ -669,12 +796,29 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             if (localBtn) localBtn.click();
             oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 4000);
           }
+          let hasQwen4PickerRow = false;
+          let qwen4PickerRowText = null;
+          if (oaTrigger && ${JSON.stringify(isQwen4SmokeTargetSupported(process.platform, process.arch))}) {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            const qRow = await waitDom(() => document.querySelector('[data-testid="model-picker-row-psionic/qwen4-35b-a3b"]'), 2500);
+            if (qRow) {
+              hasQwen4PickerRow = true;
+              qwen4PickerRowText = qRow.textContent?.trim()?.slice(0, 160) || null;
+            }
+            const searchInput = document.querySelector('[data-testid="model-picker-search"]');
+            if (searchInput) {
+              searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+              await new Promise((r) => setTimeout(r, 80));
+            }
+          }
           composerUxCheck = {
             hasOaModelTrigger: Boolean(oaTrigger),
             hasDuplicateAppModelTrigger: Boolean(document.querySelector('[data-testid="app-model-trigger"]')),
             hasCwdTrigger: Boolean(document.querySelector('[data-testid="app-cwd-trigger"]')),
             hasIdleJobsStrip: Boolean(document.querySelector('[data-testid="app-jobs-strip"]')),
-            hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="app-header-jobs-btn"]'))
+            hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="app-header-jobs-btn"]')),
+            hasQwen4PickerRow,
+            qwen4PickerRowText
           };
         }
         const appChildren = document.getElementById("app")?.children.length ?? 0;
@@ -705,6 +849,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           fireworksE2E,
           ergoLocalInModels: models.some((m) => m && m.id === ${JSON.stringify(ERGO_LOCAL_MODEL_OPTION_ID)}),
           ergoLocalE2E,
+          qwen4LocalInModels: models.some((m) => m && m.id === ${JSON.stringify(QWEN4_LOCAL_MODEL_OPTION_ID)}),
+          qwen4SnapshotPresent: Boolean(
+            localModel?.qwen4 &&
+              Array.isArray(localModel?.variants) &&
+              localModel.variants.some((v) => v && typeof v.id === "string" && v.id.startsWith("qwen4-"))
+          ),
+          qwen4LocalE2E,
           isolationE2E,
           composerUxCheck,
           modelCount: models.length,
@@ -739,6 +890,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly fireworksE2E: Record<string, unknown> | null
       readonly ergoLocalInModels: boolean
       readonly ergoLocalE2E: Record<string, unknown> | null
+      readonly qwen4LocalInModels: boolean
+      readonly qwen4SnapshotPresent: boolean
+      readonly qwen4LocalE2E: Record<string, unknown> | null
       readonly isolationE2E: Record<string, unknown> | null
       readonly composerUxCheck: {
         readonly hasOaModelTrigger: boolean
@@ -746,6 +900,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         readonly hasCwdTrigger: boolean
         readonly hasIdleJobsStrip: boolean
         readonly hasIdleJobsHeaderPill: boolean
+        readonly hasQwen4PickerRow: boolean
+        readonly qwen4PickerRowText: string | null
       } | null
       readonly modelCount: number
       readonly localModelPresent: boolean
@@ -762,6 +918,12 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       repoRoot: resolveDevRepoRoot(),
       env: process.env
     })
+    const qwen4ResolvedPaths = resolveQwen4LocalPaths({
+      resourcesPath: process.resourcesPath,
+      isPackaged: app.isPackaged,
+      repoRoot: resolveDevRepoRoot(),
+      env: process.env
+    })
 
     const psionicSmoke = evaluatePackagedPsionicSmoke({
       isPackaged: app.isPackaged,
@@ -771,6 +933,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       skipPsionic: process.env["OA_SKIP_PSIONIC"] === "1",
       localModelPresent: domCheck.localModelPresent,
       localModelInModels: domCheck.localModelInModels,
+      qwen4LocalInModels: domCheck.qwen4LocalInModels,
+      qwen4SnapshotPresent: domCheck.qwen4SnapshotPresent,
       localModelHardware: domCheck.localModelHardware,
       hardwareReport: hwReport,
       resolvedBinaryPath
@@ -793,6 +957,21 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           !ergoTurn2Reply.includes("[FireLoop]") &&
           ergoTurn2Reply.includes("0.85") &&
           !ergoTurn2?.["err"]
+      )
+
+    const qwen4SmokeRequired = process.env["OA_SMOKE_QWEN4_LOCAL"] === "1"
+    const qwen4Turn1 =
+      (domCheck.qwen4LocalE2E?.["turn1"] as Record<string, unknown> | undefined) ?? null
+    const qwen4Turn1Reply =
+      typeof qwen4Turn1?.["reply"] === "string" ? qwen4Turn1["reply"] : ""
+    const qwen4SmokeOk =
+      !qwen4SmokeRequired ||
+      Boolean(
+        domCheck.qwen4LocalInModels &&
+          domCheck.qwen4LocalE2E?.["rowFound"] === true &&
+          qwen4Turn1Reply.length > 0 &&
+          !qwen4Turn1Reply.includes("[FireLoop]") &&
+          !qwen4Turn1?.["err"]
       )
 
     const isolationSmokeRequired = process.env["OA_SMOKE_ISOLATION"] === "1"
@@ -819,13 +998,15 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           mcpParams["droppedHuge"] === false
       )
 
+    const qwen4ExpectedOnHost = isQwen4SmokeTargetSupported(process.platform, process.arch)
     const composerUxOk = Boolean(
       domCheck.composerUxCheck &&
         domCheck.composerUxCheck.hasOaModelTrigger === true &&
         domCheck.composerUxCheck.hasDuplicateAppModelTrigger === false &&
         domCheck.composerUxCheck.hasCwdTrigger === true &&
         domCheck.composerUxCheck.hasIdleJobsStrip === false &&
-        domCheck.composerUxCheck.hasIdleJobsHeaderPill === false
+        domCheck.composerUxCheck.hasIdleJobsHeaderPill === false &&
+        (!qwen4ExpectedOnHost || domCheck.composerUxCheck.hasQwen4PickerRow === true)
     )
     const harnessDiag = rt.engine.getHarnessDiagnostics()
 
@@ -846,6 +1027,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
       ergoSmokeOk &&
+      qwen4SmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
       harnessDiag.shellSandboxWraps === 0 &&
@@ -882,6 +1064,11 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         fireworksE2E: domCheck.fireworksE2E,
         ergoLocalInModels: domCheck.ergoLocalInModels,
         ergoLocalE2E: domCheck.ergoLocalE2E,
+        qwen4LocalInModels: domCheck.qwen4LocalInModels,
+        qwen4SnapshotPresent: domCheck.qwen4SnapshotPresent,
+        qwen4SidecarBinaryPath: qwen4ResolvedPaths.binaryPath,
+        qwen4Installed: qwen4ResolvedPaths.installed,
+        qwen4LocalE2E: domCheck.qwen4LocalE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,
         shellSandboxWraps: harnessDiag.shellSandboxWraps,
@@ -913,6 +1100,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.terminalManager.kill().catch(() => undefined)
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
+    await rt.qwen4Local.dispose().catch(() => undefined)
     await rt.engine.close()
     rt.store.close()
     app.exit(ok ? 0 : 1)
@@ -921,6 +1109,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.terminalManager.kill().catch(() => undefined)
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
+    await rt.qwen4Local.dispose().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)
     rt.store.close()
     app.exit(1)

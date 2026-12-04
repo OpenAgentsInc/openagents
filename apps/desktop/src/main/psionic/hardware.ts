@@ -105,6 +105,54 @@ export function recommendQwen4ContextTokens(
 }
 
 /**
+ * Returns the maximum manual Qwen4-35B-A3B context length permitted by hardware policy:
+ * - 64+ GB Apple Silicon unified memory or 48+ GB CUDA VRAM -> up to 1,048,576 (1M).
+ * - 36+ GB Apple Silicon unified memory or 24+ GB CUDA VRAM -> up to 262,144 (256K).
+ * - 24+ GB Apple Silicon unified memory or 16+ GB CUDA VRAM -> up to 131,072 (128K).
+ */
+export function maxAllowedQwen4ContextTokens(
+  backend: PsionicBackend,
+  systemRamGB: number,
+  gpuVramTotalGB: number,
+  supported = true,
+): number {
+  if (!supported || backend === "none") {
+    return 32768;
+  }
+  if (backend === "cuda") {
+    if (gpuVramTotalGB >= 48) return 1_048_576;
+    if (gpuVramTotalGB >= 24) return 262_144;
+    if (gpuVramTotalGB >= 16) return 131_072;
+    return 65_536;
+  }
+  if (systemRamGB >= 64) return 1_048_576;
+  if (systemRamGB >= 36) return 262_144;
+  if (systemRamGB >= 24) return 131_072;
+  return 65_536;
+}
+
+/**
+ * Formats Qwen4's GPU-resident MoE/QSA working set vs disk-mapped PLE table split
+ * (e.g. `"~23 GB GPU + 13 GB disk-mapped n-gram table"` for Q4_K_M).
+ */
+export function formatQwen4PleMemorySplit(input: {
+  readonly gpuResidentBytes?: number | undefined;
+  readonly pleMmapBytes?: number | undefined;
+}): string | null {
+  if (
+    typeof input.gpuResidentBytes !== "number" ||
+    input.gpuResidentBytes <= 0 ||
+    typeof input.pleMmapBytes !== "number" ||
+    input.pleMmapBytes <= 0
+  ) {
+    return null;
+  }
+  const gpuGB = Math.max(1, Math.round(input.gpuResidentBytes / GIB));
+  const pleGB = Math.max(1, Math.round(input.pleMmapBytes / GIB));
+  return `~${gpuGB} GB GPU + ${pleGB} GB disk-mapped n-gram table`;
+}
+
+/**
  * Evaluates local model hardware admission with PLE-aware GPU working-set accounting (`#14337`):
  * - For Qwen4-35B-A3B (`qwen4exp`), GPU residency is evaluated against `gpuResidentBytes`
  *   (e.g. 23.06 GiB for Q4_K_M, 12.05 GiB for UD-IQ2_XS) rather than total disk `expectedBytes`

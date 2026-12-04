@@ -135,6 +135,21 @@ export class PsionicLocalModelManager extends EventEmitter {
     });
   }
 
+  async downloadCompanion(companionId: string): Promise<PsionicManifest> {
+    return await this.store.downloadCompanion(companionId);
+  }
+
+  async verifyCompanion(companionId: string): Promise<PsionicManifest> {
+    return await this.store.verifyCompanion(companionId);
+  }
+
+  async deleteCompanion(
+    companionId: string,
+    opts: DeleteVariantOptions = {},
+  ): Promise<void> {
+    await this.store.deleteCompanion(companionId, opts);
+  }
+
   getActiveVariantId(): string {
     return this.activeVariantId;
   }

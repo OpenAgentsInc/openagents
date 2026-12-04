@@ -67,7 +67,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   const getCurrentPrefs = (): DesktopPrefs => opts.getRuntime()?.prefs ?? initialPrefs
 
   const psionic = new PsionicLocalModelManager({
-    ...(initialPrefs.localModelVariantId
+    ...(initialPrefs.localModelVariantId && !initialPrefs.localModelVariantId.startsWith("qwen4-")
       ? { defaultVariantId: initialPrefs.localModelVariantId }
       : {}),
     store: { secretStorage: hfSecretStorage },
@@ -75,39 +75,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     supervisor: { resourcesPath: process.resourcesPath, isPackaged: app.isPackaged, repoRoot },
     getContextOverride: () => getCurrentPrefs().localModelContextTokens,
     getDsparkEnabled: () => getCurrentPrefs().localModelDsparkEnabled
-  })
-
-  const localModels = createLocalModelController({
-    psionic,
-    getPrefs: () => getCurrentPrefs(),
-    savePrefs: (patch) => {
-      const next = store.savePrefs(patch)
-      const rt = opts.getRuntime()
-      if (rt) rt.prefs = next
-      return next
-    },
-    isTurnActive: () => opts.getEngine()?.isTurnActive() ?? false,
-    broadcastLocalModel: (snapshot) => windowBus.pushIdeEventToWeb({ kind: "local_model", snapshot }),
-    broadcastPrefs: (nextPrefs) => windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs }),
-    pickGgufFile: async () => {
-      const win = windowBus.primaryWindow()
-      const dialogOpts: Electron.OpenDialogOptions = {
-        title: "Import Inkling 2 Mini GGUF Checkpoint",
-        filters: [{ name: "GGUF Models", extensions: ["gguf"] }],
-        properties: ["openFile"]
-      }
-      const res = win
-        ? await dialog.showOpenDialog(win, dialogOpts)
-        : await dialog.showOpenDialog(dialogOpts)
-      return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
-    },
-    revealDir: (dirPath) => revealInFileManager(dirPath),
-    openLog: async (logPath) => {
-      if (!fs.existsSync(logPath)) return false
-      return (await shell.openPath(logPath)).length === 0
-    },
-    logInfo: (msg) => logger.info("psionic", msg),
-    logWarn: (msg) => logger.warn("psionic", msg)
   })
 
   const ergoLocal = new ErgoLocalSupervisor({
@@ -122,9 +89,46 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     resourcesPath: process.resourcesPath,
     isPackaged: app.isPackaged,
     repoRoot,
-    getContextOverride: () => getCurrentPrefs().localModelContextTokens,
-    getPreferredVariantId: () => getCurrentPrefs().localModelVariantId,
-    getMtpEnabled: () => getCurrentPrefs().localModelDsparkEnabled,
+    getContextOverride: () =>
+      getCurrentPrefs().localModelQwen4ContextTokens || getCurrentPrefs().localModelContextTokens,
+    getPreferredVariantId: () =>
+      getCurrentPrefs().localModelQwen4VariantId || getCurrentPrefs().localModelVariantId,
+    getMtpEnabled: () => getCurrentPrefs().localModelQwen4MtpEnabled,
+    getMmprojEnabled: () => getCurrentPrefs().localModelQwen4VisionEnabled,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const localModels = createLocalModelController({
+    psionic,
+    qwen4Local,
+    getPrefs: () => getCurrentPrefs(),
+    savePrefs: (patch) => {
+      const next = store.savePrefs(patch)
+      const rt = opts.getRuntime()
+      if (rt) rt.prefs = next
+      return next
+    },
+    isTurnActive: () => opts.getEngine()?.isTurnActive() ?? false,
+    broadcastLocalModel: (snapshot) => windowBus.pushIdeEventToWeb({ kind: "local_model", snapshot }),
+    broadcastPrefs: (nextPrefs) => windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs }),
+    pickGgufFile: async () => {
+      const win = windowBus.primaryWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: "Import Local GGUF Checkpoint",
+        filters: [{ name: "GGUF Models", extensions: ["gguf"] }],
+        properties: ["openFile"]
+      }
+      const res = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+      return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
+    },
+    revealDir: (dirPath) => revealInFileManager(dirPath),
+    openLog: async (logPath) => {
+      if (!fs.existsSync(logPath)) return false
+      return (await shell.openPath(logPath)).length === 0
+    },
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
   })

@@ -17,12 +17,14 @@ import {
 } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
-  isAnyPsionicModel,
+  QWEN4_LOCAL_MODEL_ID,
+  isAppModelTextOnly,
   isCloudAuthBypassModel,
   isFireworksModel,
   isLocalPsionicModel,
   isNarrowViewport,
   isPsionicErgoModel,
+  isPsionicQwen4Model,
   isSubqModel,
   syncAvailableModelsWithLocalSnapshot
 } from "../helpers.ts"
@@ -551,8 +553,12 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       return $.evolve({ favoriteModels: [...next] })
     },
 
-    ModelPickerRequestedDownloadLocal: ($) => {
-      const localId = "psionic/inkling-2-mini"
+    ModelPickerRequestedDownloadLocal: ($, { modelId }) => {
+      const isQwen4 = modelId !== undefined && isPsionicQwen4Model(modelId)
+      const localId = isQwen4 ? QWEN4_LOCAL_MODEL_ID : "psionic/inkling-2-mini"
+      const qwen4VariantId =
+        $.model.localModel?.qwen4?.activeVariantId ?? "qwen4-35b-a3b-q4km"
+      const clearImages = isAppModelTextOnly(localId, $.model.localModel)
       syncDesktopIdePreferences({ selectedModel: localId })
       postNativeMessage({ method: "setModel", model: localId, id: `model_${Date.now()}` })
       const nextRecent = pushRecentModelId($.model.recentModels, localId)
@@ -564,16 +570,22 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         recentModels: [...nextRecent],
         localModelActionBusy: true,
         localModelError: null,
-        attachments: [],
-        draggingImages: false,
         attachmentError: null,
-        attachmentGen: $.model.attachmentGen + 1
+        ...(clearImages
+          ? {
+              attachments: [],
+              draggingImages: false,
+              attachmentGen: $.model.attachmentGen + 1
+            }
+          : {})
       }).run(
         runLocalModelActionCmd.make({
           method: "localModelStartDownload",
-          paramsJson: JSON.stringify({
-            includeDspark: $.model.localModel?.dspark.enabled ?? true
-          })
+          paramsJson: JSON.stringify(
+            isQwen4
+              ? { variantId: qwen4VariantId }
+              : { includeDspark: $.model.localModel?.dspark.enabled ?? true }
+          )
         })
       )
     },
@@ -586,16 +598,18 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const nextRecent = pushRecentModelId($.model.recentModels, next)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       const selectingLocal = isLocalPsionicModel(next)
+      const selectingQwen4 = isPsionicQwen4Model(next)
       const selectingErgo = isPsionicErgoModel(next)
       const selectingSubq = isSubqModel(next)
       const selectingFireworks = isFireworksModel(next)
-      const selectingPsionic = isAnyPsionicModel(next)
+      const selectingTextOnly = isAppModelTextOnly(next, $.model.localModel)
       const lm = $.model.localModel
       const activeVariant = lm
         ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
         : null
-      const needsDownloadHighlight =
-        selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
+      const needsDownloadHighlight = selectingQwen4
+        ? Boolean(lm !== null && !lm.qwen4?.installed)
+        : selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
       if (needsDownloadHighlight && $.model.settingsOpen && typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>('[data-testid="app-settings-local-models"]')
@@ -613,7 +627,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         recentModels: [...nextRecent],
         localModelHighlight: needsDownloadHighlight,
         attachmentError: null,
-        ...(selectingPsionic
+        ...(selectingTextOnly
           ? {
               attachments: [],
               draggingImages: false,

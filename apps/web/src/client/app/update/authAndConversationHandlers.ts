@@ -23,7 +23,7 @@ import {
   isAppInteractiveAuth
 } from "../schemas.ts"
 import {
-  isAnyPsionicModel,
+  isAppModelTextOnly,
   isLocalPsionicModel,
   isCloudAuthBypassModel,
   isNarrowViewport,
@@ -1051,7 +1051,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       ) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
-      if (isAnyPsionicModel($.model.selectedModel)) {
+      if (isAppModelTextOnly($.model.selectedModel, $.model.localModel)) {
         if (
           getDesktopComposer() !== null &&
           !files.some((file) => file.type.toLowerCase().startsWith("image/"))
@@ -1102,7 +1102,10 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
 
     DraggingImagesChanged: ($, { dragging }) => {
-      if (!isAppInteractiveAuth($.model.authState) || isAnyPsionicModel($.model.selectedModel)) {
+      if (
+        !isAppInteractiveAuth($.model.authState) ||
+        isAppModelTextOnly($.model.selectedModel, $.model.localModel)
+      ) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       return $.model.draggingImages === dragging
@@ -1117,7 +1120,10 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }),
 
     SubmittedRichComposer: ($, { prompt, attachments, fileAttachments, chips }) => {
-      if (attachments.length > 0 && isAnyPsionicModel($.model.selectedModel)) {
+      if (
+        attachments.length > 0 &&
+        isAppModelTextOnly($.model.selectedModel, $.model.localModel)
+      ) {
         return $.evolve({
           attachmentError: psionicTextOnlyTooltip($.model.selectedModel)
         })

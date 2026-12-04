@@ -18,10 +18,13 @@ import type {
   FireworksApiKeySource,
   FireworksEndpointStatus,
   LocalModelBackend,
+  LocalModelCompanionSnapshot,
   LocalModelDownloadSnapshot,
   LocalModelDsparkSnapshot,
   LocalModelHardwareSnapshot,
   LocalModelHardwareVerdict,
+  LocalModelQwen4ServerSnapshot,
+  LocalModelQwen4Snapshot,
   LocalModelReasoningEffort,
   LocalModelServerSnapshot,
   LocalModelServerState,
@@ -29,6 +32,7 @@ import type {
   LocalModelTelemetrySnapshot,
   LocalModelVariantSnapshot,
   LocalModelVariantState,
+  Qwen4CompanionId,
   SubqEndpointStatus
 } from "@openagentsinc/shared/electron-bridge.ts"
 
@@ -50,10 +54,13 @@ export type {
   FireworksApiKeySource,
   FireworksEndpointStatus,
   LocalModelBackend,
+  LocalModelCompanionSnapshot,
   LocalModelDownloadSnapshot,
   LocalModelDsparkSnapshot,
   LocalModelHardwareSnapshot,
   LocalModelHardwareVerdict,
+  LocalModelQwen4ServerSnapshot,
+  LocalModelQwen4Snapshot,
   LocalModelReasoningEffort,
   LocalModelServerSnapshot,
   LocalModelServerState,
@@ -61,6 +68,7 @@ export type {
   LocalModelTelemetrySnapshot,
   LocalModelVariantSnapshot,
   LocalModelVariantState,
+  Qwen4CompanionId,
   SubqEndpointStatus
 }
 
@@ -124,6 +132,48 @@ export interface DesktopRpcPayload {
 }
 
 // ── Schema-Typed Electron IPC & Untrusted MCP Bridge Validators (#14271) ──
+
+export const Qwen4CompanionIdSchema = Schema.Literals([
+  "qwen4-mtp-q4km",
+  "qwen4-mmproj-bf16"
+])
+
+export const LocalModelCompanionParamsSchema = Schema.Struct({
+  companionId: Qwen4CompanionIdSchema,
+  enabled: Schema.optional(Schema.Boolean),
+  autoDownload: Schema.optional(Schema.Boolean)
+})
+
+export const validateLocalModelCompanionParams = (
+  raw: unknown
+):
+  | {
+      readonly ok: true
+      readonly value: {
+        readonly companionId: Qwen4CompanionId
+        readonly enabled?: boolean | undefined
+        readonly autoDownload?: boolean | undefined
+      }
+    }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelCompanionParamsSchema)(raw)
+    return {
+      ok: true,
+      value: {
+        companionId: decoded.companionId,
+        ...(decoded.enabled !== undefined ? { enabled: decoded.enabled } : {}),
+        ...(decoded.autoDownload !== undefined ? { autoDownload: decoded.autoDownload } : {})
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      error:
+        'Invalid Qwen4 companion payload (expected companionId "qwen4-mtp-q4km" or "qwen4-mmproj-bf16").'
+    }
+  }
+}
 
 export const DesktopIdeInvokeRequestSchema = Schema.Struct({
   method: Schema.String,

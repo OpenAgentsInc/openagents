@@ -201,6 +201,12 @@ export async function handleSessionIdeInvoke(
         ...(typeof params["localModelContextTokens"] === "number"
           ? { localModelContextTokens: params["localModelContextTokens"] }
           : {}),
+        ...(typeof params["localModelQwen4VariantId"] === "string"
+          ? { localModelQwen4VariantId: params["localModelQwen4VariantId"] }
+          : {}),
+        ...(typeof params["localModelQwen4ContextTokens"] === "number"
+          ? { localModelQwen4ContextTokens: params["localModelQwen4ContextTokens"] }
+          : {}),
         ...(effort === "low" || effort === "medium" || effort === "high"
           ? { localModelReasoningEffort: effort as LocalModelReasoningEffort }
           : {}),
@@ -209,6 +215,12 @@ export async function handleSessionIdeInvoke(
           : {}),
         ...(typeof params["localModelDsparkEnabled"] === "boolean"
           ? { localModelDsparkEnabled: params["localModelDsparkEnabled"] }
+          : {}),
+        ...(typeof params["localModelQwen4MtpEnabled"] === "boolean"
+          ? { localModelQwen4MtpEnabled: params["localModelQwen4MtpEnabled"] }
+          : {}),
+        ...(typeof params["localModelQwen4VisionEnabled"] === "boolean"
+          ? { localModelQwen4VisionEnabled: params["localModelQwen4VisionEnabled"] }
           : {})
       }
       rt.prefs = rt.store.savePrefs(patch)

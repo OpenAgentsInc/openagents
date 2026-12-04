@@ -138,10 +138,59 @@ export const inferModelProvider = (
 
 export const cleanModelDisplayName = (rawName: string): string =>
   rawName
-    .replace(/\s*\(Local\s*·\s*\$0\)\s*/gi, "")
+    .replace(/\s*\(Local\s*·\s*\$0(?:\.00)?\)\s*/gi, "")
     .replace(/\s*\(Fireworks\)\s*/gi, "")
     .replace(/\s*\(latest\)\s*/gi, "")
     .trim()
+
+/**
+ * Builds an honest display label for `psionic/qwen4-35b-a3b` reflecting only
+ * actually installed/active quantization and companion files (`MTP`, `Vision`).
+ */
+export const formatQwen4LocalPickerLabel = (input: {
+  readonly installed: boolean
+  readonly quantization?: string | null | undefined
+  readonly mtpActive?: boolean | undefined
+  readonly visionReady?: boolean | undefined
+}): string => {
+  const quant = typeof input.quantization === "string" ? input.quantization.trim() : ""
+  if (!input.installed || quant.length === 0) {
+    return "Qwen4 35B-A3B (Local)"
+  }
+  const parts: Array<string> = ["Local", quant]
+  if (input.mtpActive === true) {
+    parts.push("MTP")
+  }
+  if (input.visionReady === true) {
+    parts.push("Vision")
+  }
+  return `Qwen4 35B-A3B (${parts.join(" · ")})`
+}
+
+/**
+ * Formats Qwen4's GPU-resident MoE/QSA working set vs disk-mapped PLE table split
+ * (e.g. `"~23 GB GPU + 13 GB disk-mapped n-gram table"` for `Q4_K_M`,
+ * `"~12 GB GPU + 11 GB disk-mapped n-gram table"` for `UD-IQ2_XS`).
+ */
+export const formatPleMemorySplitSubtitle = (input: {
+  readonly gpuResidentBytes?: number | undefined
+  readonly pleMmapBytes?: number | undefined
+}): string | null => {
+  if (
+    typeof input.gpuResidentBytes !== "number" ||
+    !Number.isFinite(input.gpuResidentBytes) ||
+    input.gpuResidentBytes <= 0 ||
+    typeof input.pleMmapBytes !== "number" ||
+    !Number.isFinite(input.pleMmapBytes) ||
+    input.pleMmapBytes <= 0
+  ) {
+    return null
+  }
+  const gib = 1024 ** 3
+  const gpuGB = Math.max(1, Math.round(input.gpuResidentBytes / gib))
+  const pleGB = Math.max(1, Math.round(input.pleMmapBytes / gib))
+  return `~${gpuGB} GB GPU + ${pleGB} GB disk-mapped n-gram table`
+}
 
 /**
  * Adapted from OpenCode `packages/app/src/composer/model-label.ts`.
@@ -175,7 +224,8 @@ export const formatContextCompact = (contextLimit: number | undefined): string =
   }
   if (contextLimit >= 1_000_000) {
     const m = contextLimit / 1_000_000
-    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`
+    const nearestInt = Math.round(m)
+    return Math.abs(m - nearestInt) < 0.06 ? `${nearestInt}M` : `${m.toFixed(1)}M`
   }
   if (contextLimit >= 1_000) {
     const k = Math.round(contextLimit / 1024)
@@ -206,7 +256,7 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
     ...(option.detailNote ? [option.detailNote] : []),
     ...(option.hardwareSummary ? [option.hardwareSummary] : []),
     ...(isLocal
-      ? ["local", "psionic", "offline", "free", "$0", "on-device"]
+      ? ["local", "psionic", "offline", "free", "$0", "$0.00", "on-device"]
       : isFireworks
         ? ["fireworks", "byok", "ultrafast", "deepseek"]
         : ["cloud", "openagents"]),
@@ -438,7 +488,7 @@ export const ModelPickerEvents = UiSchema.TaggedEnum({
   SelectedModel: { modelId: Schema.String },
   ToggledFavorite: { modelId: Schema.String },
   RequestedManage: {},
-  RequestedDownloadLocal: {}
+  RequestedDownloadLocal: { modelId: Schema.optional(Schema.String) }
 })
 export type ModelPickerEvents = typeof ModelPickerEvents.Type
 
@@ -458,7 +508,7 @@ const ModelPickerMessage = UiSchema.TaggedEnum({
   ToggledActiveFavorite: {},
   ClickedRowFavorite: { modelId: Schema.String },
   ClickedManage: {},
-  ClickedDownloadLocal: {}
+  ClickedDownloadLocal: { modelId: Schema.optional(Schema.String) }
 })
 
 const resolveVisibleRows = (props: ModelPickerProps, query: string): ReadonlyArray<ModelPickerOption> =>
@@ -577,11 +627,13 @@ export const ModelPicker = Html.component({
         activeId: ""
       }).emit(ModelPickerEvents.RequestedManage()),
 
-    ClickedDownloadLocal: ($) =>
+    ClickedDownloadLocal: ($, { modelId }) =>
       $.evolve({
         query: "",
         activeId: ""
-      }).emit(ModelPickerEvents.RequestedDownloadLocal())
+      }).emit(
+        ModelPickerEvents.RequestedDownloadLocal(modelId ? { modelId } : {})
+      )
   },
   view: (h, model) => {
     const props = h.props
@@ -862,7 +914,10 @@ export const ModelPicker = Html.component({
                     ? `${activeRow.contextLimit.toLocaleString()} ctx`
                     : ""
                 const caps: Array<string> = []
-                if (activeRow.supportsImages !== false && !activeRow.local) caps.push("Images")
+                const supportsImages = activeRow.local
+                  ? activeRow.supportsImages === true
+                  : activeRow.supportsImages !== false
+                if (supportsImages) caps.push(activeRow.local ? "Vision" : "Images")
                 if (activeRow.supportsTools !== false) caps.push("Tools")
                 if (activeRow.supportsReasoning !== false) caps.push("Reasoning")
                 const summaryParts = [
@@ -898,7 +953,9 @@ export const ModelPicker = Html.component({
                           variant: "soft",
                           size: "xs",
                           attrs: { "data-testid": "model-picker-download-local-btn" },
-                          onClick: ModelPickerMessage.ClickedDownloadLocal(),
+                          onClick: ModelPickerMessage.ClickedDownloadLocal({
+                            modelId: activeRow.id
+                          }),
                           children: [
                             Icon(h, { name: "download", size: 12 }),
                             h.span("Download")

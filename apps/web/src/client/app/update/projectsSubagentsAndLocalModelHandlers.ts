@@ -6,6 +6,7 @@ import type {
 } from "@openagentsinc/shared/teams-projects.ts"
 import { normalizeRepoSlug } from "../../components/AppTeamsProjects.ts"
 import {
+  isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot,
 } from "../helpers.ts"
 import {
@@ -625,6 +626,10 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
     // Electron-only Psionic Local Models update handlers
     LocalModelSnapshotReceived: ($, { snapshot }) => {
       const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
+      const q4Installed = Boolean(snapshot.qwen4?.installed)
+      const clearHighlight = isPsionicQwen4Model($.model.selectedModel)
+        ? q4Installed
+        : Boolean(activeVar?.installed)
       return $.evolve({
         localModel: snapshot,
         availableModels: syncAvailableModelsWithLocalSnapshot(
@@ -634,7 +639,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
           $.model.subqStatus,
           $.model.fireworksStatus
         ),
-        ...(activeVar?.installed ? { localModelHighlight: false } : {})
+        ...(clearHighlight ? { localModelHighlight: false } : {})
       })
     },
 
@@ -643,6 +648,10 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       const activeVar = nextLm
         ? nextLm.variants.find((v) => v.id === nextLm.activeVariantId) ?? null
         : null
+      const q4Installed = Boolean(nextLm?.qwen4?.installed)
+      const clearHighlight = isPsionicQwen4Model($.model.selectedModel)
+        ? q4Installed
+        : Boolean(activeVar?.installed)
       return $.evolve({
         localModelActionBusy: false,
         ...(snapshot !== null
@@ -658,7 +667,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
             }
           : {}),
         localModelError: error,
-        ...(activeVar?.installed ? { localModelHighlight: false } : {}),
+        ...(clearHighlight ? { localModelHighlight: false } : {}),
         ...(clearHfDraft ? { localModelHfTokenDraft: "" } : {})
       })
     },
@@ -734,6 +743,14 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         })
       ),
 
+    LocalModelClickedImportCustomVariant: ($, { customVariantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelImportGguf",
+          paramsJson: JSON.stringify({ customVariantId })
+        })
+      ),
+
     LocalModelClickedServerStart: ($) =>
       $.evolve({ localModelActionBusy: true, localModelError: null }).run(
         runLocalModelActionCmd.make({
@@ -788,6 +805,17 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       )
     },
 
+    LocalModelSelectedQwen4Context: ($, { value }) => {
+      const parsed = Number.parseInt(value, 10)
+      const tokens = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelQwen4ContextTokens: tokens })
+        })
+      )
+    },
+
     LocalModelSelectedReasoningEffort: ($, { value }) => {
       const effort = value === "low" || value === "high" ? value : "medium"
       return $.evolve({ localModelError: null }).run(
@@ -827,6 +855,30 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         runLocalModelActionCmd.make({
           method: "localModelDeleteDspark",
           paramsJson: ""
+        })
+      ),
+
+    LocalModelToggledQwen4Companion: ($, { companionId, enabled }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelToggleCompanion",
+          paramsJson: JSON.stringify({ companionId, enabled, autoDownload: true })
+        })
+      ),
+
+    LocalModelClickedInstallQwen4Companion: ($, { companionId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDownloadCompanion",
+          paramsJson: JSON.stringify({ companionId })
+        })
+      ),
+
+    LocalModelClickedRemoveQwen4Companion: ($, { companionId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDeleteCompanion",
+          paramsJson: JSON.stringify({ companionId })
         })
       ),
 

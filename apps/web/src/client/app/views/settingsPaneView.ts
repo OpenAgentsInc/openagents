@@ -33,6 +33,7 @@ import {
   isLocalPsionicModel,
   isPsionicErgoLocalModel,
   isPsionicErgoModel,
+  isPsionicQwen4Model,
   isSubqModel
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
@@ -54,11 +55,13 @@ export const renderAppSettingsPane = (
 ) => {
   const isLocalOnly = model.authState === "local_only"
   const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+  const activeModelIsQwen4 = isPsionicQwen4Model(model.selectedModel)
   const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
   const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
   const activeModelIsSubq = isSubqModel(model.selectedModel)
   const activeModelIsFireworks = isFireworksModel(model.selectedModel)
-  const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo || activeModelIsErgoLocal
+  const activeModelIsPsionic =
+    activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
   const activeModelBypassesCloudCredits =
     activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
   const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
@@ -96,6 +99,8 @@ export const renderAppSettingsPane = (
       ? "SubQ Savant uses your own SubQ API key directly (https://api.subq.ai/v1) and does not consume OpenAgents cloud credits."
       : activeModelIsFireworks
         ? "DeepSeek V4.1 Flash Ultra-fast runs directly via your Fireworks AI API key at $0.00 OpenAgents cloud credit cost."
+      : activeModelIsQwen4
+        ? "Local Qwen4 35B-A3B runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
       : activeModelIsErgoLocal
         ? "Local Ergo E32 Maya-S runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
       : activeModelIsErgo
