@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
+import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID, providerDisplayName } from "@openagentsinc/shared/provider-accounts.ts"
 import type { ProjectLibraryItem, ProjectPullRequest, ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
@@ -2068,7 +2068,7 @@ export const ProjectWorkspacePage = Html.component({
                     : null,
 
                   workspace.threads.length > 0 ||
-                  (ENABLE_WEB_EXTENDED_WORKSPACE_UI && (openPrs.length > 0 || mergedPrs.length > 0))
+                  (isWebExtendedWorkspaceUiEnabled() && (openPrs.length > 0 || mergedPrs.length > 0))
                     ? h.div
                       .attrs({ "data-slot": "coordinator-inline-strip", "data-testid": "coordinator-inline-strip" })
                       .class("oa-inline-strip mx-auto mb-1.5 w-full max-w-3xl flex-nowrap items-center gap-1.5 overflow-x-auto px-3 text-xs sm:flex-wrap sm:overflow-visible sm:px-6")
@@ -2105,7 +2105,7 @@ export const ProjectWorkspacePage = Html.component({
                             children: [Icon(h, { name: "git-branch", size: 11, className: "shrink-0" }), h.span.class("truncate").children(t.title)]
                           })
                         }),
-                        ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                        ...(isWebExtendedWorkspaceUiEnabled()
                           ? openPrs.slice(0, 2).map((pr) =>
                               Button(h, {
                                 key: `inline-pr-merge-${pr.id}`,
@@ -2119,7 +2119,7 @@ export const ProjectWorkspacePage = Html.component({
                               })
                             )
                           : []),
-                        ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                        ...(isWebExtendedWorkspaceUiEnabled()
                           ? mergedPrs.slice(0, 2).map((pr) =>
                               Badge(h, { color: "discovery", variant: "soft", size: "sm", pill: true, className: "shrink-0", children: `Merged #${pr.prNumber}` })
                             )
@@ -2762,7 +2762,7 @@ export const ProjectWorkspacePage = Html.component({
                 : h.div.class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden overflow-x-hidden px-3 pt-2").children(
                   Tabs(h, {
                     key: `overview-tabs-${project.id}`,
-                    value: ENABLE_WEB_EXTENDED_WORKSPACE_UI ? model.overviewTab : "threads",
+                    value: isWebExtendedWorkspaceUiEnabled() ? model.overviewTab : "threads",
                     size: "xs",
                     testId: "project-overview-tabs",
                     className: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden",
@@ -2929,7 +2929,7 @@ export const ProjectWorkspacePage = Html.component({
                               )
                           )
                       },
-                      ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                      ...(isWebExtendedWorkspaceUiEnabled()
                         ? [
                       {
                         value: "prs",

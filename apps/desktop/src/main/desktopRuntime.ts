@@ -21,6 +21,7 @@ import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import type { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
+import type { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
@@ -119,6 +120,7 @@ export interface DesktopRuntime {
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
   readonly qwen4Popout: Qwen4InferencePopoutController
   readonly localModels: LocalModelController
+  readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined
   readonly engine: OpenAgentsEngine
   readonly claudeDelegate: ClaudeDelegateManager
   readonly antigravityDelegate: AntigravityDelegateManager

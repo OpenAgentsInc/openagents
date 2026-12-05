@@ -2,7 +2,7 @@
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { assert, describe, it } from "@effect/vitest"
+import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
@@ -15,8 +15,9 @@ import {
   StopCommand
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { ProjectsQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
+import { ProjectsQuery, TeamsQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const baseSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
@@ -37,6 +38,9 @@ const baseSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot
 })
 
 describe("ChatFlow Play & SSR", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
+
   it.effect("drives full prompt -> stream -> approval -> steer -> reply flow on TestHost", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<SessionSnapshot>()
@@ -49,6 +53,8 @@ describe("ChatFlow Play & SSR", () => {
         Router.memory({ routes: AppRoute, url: "/chat" }),
         TestHost.layer(),
         WorkspaceQueriesSsr,
+        TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
+        ProjectsQuery.toLayer(() => Stream.succeed({ projects: [], confirmed: true })),
         SessionCommandsNoop,
         SessionStream.toLayer(() =>
           Stream.concat(

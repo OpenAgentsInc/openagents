@@ -1,5 +1,5 @@
 // Firm reason: 6 (Effect v4 update handlers for the Desktop BitTorrent v1+v2 BEP 52 Swarm Client #14371).
-import { syncAvailableModelsWithLocalSnapshot } from "../helpers.ts"
+import { isNarrowViewport, syncAvailableModelsWithLocalSnapshot } from "../helpers.ts"
 import { appendSwarmThroughputSample, type AppLocalModelSnapshot } from "../schemas.ts"
 import {
   copySwarmValueCmd,
@@ -27,18 +27,57 @@ const resolveNextSelectedTorrentId = (
 }
 
 export const swarmHandlers = defineAppUpdateHandlers({
-  SwarmOpenedView: ($) => {
+  SwarmOpenedView: ($, { hostId }) => {
     const selectedTorrentId = resolveNextSelectedTorrentId(
       $.model.swarm.selectedTorrentId,
       $.model.localModel
     )
+    const closeAfter = isNarrowViewport()
+    const nextHostId =
+      hostId && hostId.trim().length > 0 ? hostId.trim() : $.model.swarm.readOnlyHostId
     return $.evolve({
       activeView: "swarm" as const,
       settingsOpen: false,
+      ...(closeAfter ? { sidebarOpen: false } : {}),
       swarm: {
         ...$.model.swarm,
         selectedTorrentId,
+        readOnlyHostId: nextHostId,
         error: null
+      }
+    })
+  },
+
+  SwarmReadOnlySelectedHost: ($, { hostId }) =>
+    $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        readOnlyHostId: hostId
+      }
+    }),
+
+  SwarmReadOnlyToggledRow: ($, { torrentId }) => {
+    const exists = $.model.swarm.readOnlyExpandedIds.includes(torrentId)
+    const nextIds = exists
+      ? $.model.swarm.readOnlyExpandedIds.filter((id) => id !== torrentId)
+      : [...$.model.swarm.readOnlyExpandedIds, torrentId]
+    return $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        readOnlyExpandedIds: nextIds
+      }
+    })
+  },
+
+  SwarmToggledBundle: ($, { bundleKey }) => {
+    const exists = $.model.swarm.collapsedBundles.includes(bundleKey)
+    const nextCollapsed = exists
+      ? $.model.swarm.collapsedBundles.filter((k) => k !== bundleKey)
+      : [...$.model.swarm.collapsedBundles, bundleKey]
+    return $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        collapsedBundles: nextCollapsed
       }
     })
   },

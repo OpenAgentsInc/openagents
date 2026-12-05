@@ -5,7 +5,8 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { afterEach } from "vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { DesktopHostStateQuery } from "../client/queries/DesktopQueries.ts"
@@ -78,6 +79,8 @@ afterEach(() => {
 })
 
 describe("Universal Introspection Sidebar Sections (#14180)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it("encodes and parses tmux panes in NIP-HOST capabilities and strips legacy harness tags", () => {
     const caps = encodeDesktopHostTelemetry({
       baseCapabilities: ["terminal", "harness:claude-code|8812|/Applications/Claude.app/Contents/MacOS/Claude"],

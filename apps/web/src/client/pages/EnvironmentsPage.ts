@@ -53,6 +53,10 @@ import {
   CloudAccessState,
   DesktopHostsQuery
 } from "../queries/WorkspaceQueries.ts"
+import {
+  renderSwarmReadOnlyMonitor,
+  selectSwarmMonitorHosts
+} from "../app/views/swarmReadOnlyView.ts"
 
 export const EnvironmentsPageProps = Schema.Struct({
   activeEnvId: Schema.String,
@@ -91,7 +95,9 @@ export const EnvironmentsPageModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   savedNotice: Schema.NullOr(Schema.String),
   desktopRefresh: Schema.Number,
-  desktopConnectCommand: Schema.NullOr(Schema.String)
+  desktopConnectCommand: Schema.NullOr(Schema.String),
+  selectedSwarmHostId: Schema.NullOr(Schema.String),
+  expandedSwarmIds: Schema.Array(Schema.String)
 })
 export type EnvironmentsPageModel = typeof EnvironmentsPageModel.Type
 
@@ -120,6 +126,8 @@ export const EnvironmentsPageMessage = UiSchema.TaggedEnum({
   ClickedRevokeDesktop: { hostId: Schema.String },
   SettledRevokeDesktop: { result: CommandAck },
   ClickedRefreshDesktops: {},
+  SelectedSwarmHost: { hostId: Schema.String },
+  ToggledSwarmRow: { torrentId: Schema.String },
   ClickedSignIn: {},
   ClickedRetryCloud: {}
 })
@@ -208,7 +216,9 @@ export const EnvironmentsPage = Html.component({
     error: null,
     savedNotice: null,
     desktopRefresh: 0,
-    desktopConnectCommand: null
+    desktopConnectCommand: null,
+    selectedSwarmHostId: null,
+    expandedSwarmIds: []
   }),
   update: {
     SelectedViewMode: ($, { mode }) =>
@@ -458,6 +468,18 @@ export const EnvironmentsPage = Html.component({
 
     ClickedRefreshDesktops: ($) =>
       $.evolve({ desktopRefresh: $.model.desktopRefresh + 1 }),
+
+    SelectedSwarmHost: ($, { hostId }) =>
+      $.evolve({ selectedSwarmHostId: hostId }),
+
+    ToggledSwarmRow: ($, { torrentId }) => {
+      const exists = $.model.expandedSwarmIds.includes(torrentId)
+      return $.evolve({
+        expandedSwarmIds: exists
+          ? $.model.expandedSwarmIds.filter((id) => id !== torrentId)
+          : [...$.model.expandedSwarmIds, torrentId]
+      })
+    },
 
     ClickedSignIn: ($) => $.emit(EnvironmentsPageEmit.RequestedSignIn()),
 
@@ -1016,15 +1038,34 @@ export const EnvironmentsPage = Html.component({
                               variant: "ghost",
                               size: "xs",
                               attrs: { "data-testid": `desktop-revoke-${host.id}` },
-                              onClick: EnvironmentsPageMessage.ClickedRevokeDesktop({
-                                hostId: host.id
-                              }),
-                              children: "Revoke"
-                            })
-                          ])
+                                onClick: EnvironmentsPageMessage.ClickedRevokeDesktop({
+                                  hostId: host.id
+                                }),
+                                children: "Revoke"
+                              })
+                            ])
+                          )
+                        })
+                      ),
+                    (() => {
+                      const swarmHosts = selectSwarmMonitorHosts(filteredHosts)
+                      if (swarmHosts.length === 0) return null
+                      return h.div
+                        .class("pt-2")
+                        .attrs({ "data-testid": "connected-desktops-swarm-monitor" })
+                        .children(
+                          renderSwarmReadOnlyMonitor(h, {
+                            hosts: swarmHosts,
+                            selectedHostId: model.selectedSwarmHostId,
+                            expandedIds: model.expandedSwarmIds,
+                            onSelectHost: (hostId) =>
+                              EnvironmentsPageMessage.SelectedSwarmHost({ hostId }),
+                            onToggleRow: (torrentId) =>
+                              EnvironmentsPageMessage.ToggledSwarmRow({ torrentId }),
+                            onRefresh: () => EnvironmentsPageMessage.ClickedRefreshDesktops()
+                          })
                         )
-                      })
-                    )
+                    })()
                 ),
 
               props.workosEnabled

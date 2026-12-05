@@ -35,6 +35,7 @@ import {
   resolveSwarmBinaryPath
 } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
+import { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
 import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
@@ -213,6 +214,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   })
   qwen4PopoutRef = qwen4Popout
 
+  let hostSwarmSyncRef: DesktopHostSwarmSync | null = null
   const localModels = createLocalModelController({
     psionic,
     qwen4Local,
@@ -228,7 +230,10 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       return next
     },
     isTurnActive: () => opts.getEngine()?.isTurnActive() ?? false,
-    broadcastLocalModel: (snapshot) => windowBus.pushIdeEventToWeb({ kind: "local_model", snapshot }),
+    broadcastLocalModel: (snapshot) => {
+      windowBus.pushIdeEventToWeb({ kind: "local_model", snapshot })
+      hostSwarmSyncRef?.notifySwarmChanged()
+    },
     broadcastPrefs: (nextPrefs) => windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs }),
     pickGgufFile: async () => {
       const win = windowBus.primaryWindow()
@@ -281,6 +286,17 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
   })
+
+  const desktopHostSwarmSync = new DesktopHostSwarmSync({
+    authManager,
+    getSnapshot: () => localModels.buildSnapshot(),
+    isLocalOnlyMode: () => Boolean(opts.getRuntime()?.localOnlyMode || getCurrentPrefs().localOnlyMode),
+    getAppVersion: () => getDisplayAppVersion(),
+    summaryFileDir: () => psionic.store.rootDir,
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+  hostSwarmSyncRef = desktopHostSwarmSync
+  desktopHostSwarmSync.start()
 
   const terminalManager = new DesktopTerminalManager(
     persistedCwd.cwd,
@@ -460,6 +476,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getCurrentPrefs,
     psionic,
     localModels,
+    desktopHostSwarmSync,
     ergoLocal,
     qwen4Local,
     qwen4TelemetryHub,

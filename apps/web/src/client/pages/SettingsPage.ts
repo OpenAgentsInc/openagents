@@ -5,7 +5,7 @@ import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
-import { ENABLE_TEAMS_AND_PROJECTS_UI, ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
+import { ENABLE_TEAMS_AND_PROJECTS_UI, isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
 import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
@@ -1536,7 +1536,7 @@ export const SettingsPage = Html.component({
           ? "No USD credits currently remaining on this account."
           : "Live credit balance will appear here once synced for your account."
 
-    const extendedUi = ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const extendedUi = isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const filteredNavItems = filterSettingsNavItems(model.navSearchQuery).filter(
       (item) => extendedUi || item.section === "general" || item.section === "usage"

@@ -4,6 +4,8 @@ import { Html, HtmlServer } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
@@ -375,6 +377,8 @@ const sampleWorkspaceBundle = (projectId = "prj_wf_ui"): ProjectWorkspaceBundle 
 })
 
 describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "drives multi-provider step timeline, Needs you requireReason validation, Pause resume, Cancel, and Triggers/Webhooks inspector",
     () =>

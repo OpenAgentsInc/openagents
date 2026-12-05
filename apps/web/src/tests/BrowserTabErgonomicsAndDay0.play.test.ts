@@ -2,7 +2,7 @@
 import { Router } from "effect/ui"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { assert, describe, expect, it } from "@effect/vitest"
+import { afterEach, assert, beforeEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Result, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -79,6 +79,7 @@ import {
   resolveKeybindings
 } from "@openagentsinc/shared/keybindings.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
 
@@ -352,9 +353,9 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
         cachedRepos: []
       })
     ),
-    TeamsQuery.layerSsr,
+    TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
     TeamDetailsQuery.layerSsr,
-    ProjectsQuery.layerSsr,
+    ProjectsQuery.toLayer(() => Stream.succeed({ projects: [], confirmed: true })),
     ProjectWorkspaceQuery.layerSsr,
     ProjectMcpStateQuery.layerSsr,
     ProjectWorkflowsQuery.layerSsr,
@@ -414,6 +415,9 @@ const setViewportWidth = (width: number) => {
 // ---- 1. Browser-Grade Tab Ergonomics (`HtmlPlay`) ----
 
 describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
+
   it("registers MRU switcher, ⌘1-9 direct jump, and split-compare commands in keybindings engine", () => {
     expect(DEFAULT_KEYBINDING_DESCRIPTORS.length).toBe(KEYBINDING_COMMANDS.length)
     expect(recordMruThread(["a", "b", "c"], "b")).toEqual(["b", "a", "c"])

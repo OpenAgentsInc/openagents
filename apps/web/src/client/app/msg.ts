@@ -358,6 +358,10 @@ export const AppMsg = UiSchema.TaggedEnum({
     cachedRepos: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String)
   },
+  DesktopHostsLiveSynced: {
+    accountId: Schema.String,
+    hosts: Schema.Array(AppDesktopHostItem)
+  },
   EnvTabSelected: { tab: AppEnvironmentsTab },
   EnvSelectedEnvironment: { envId: Schema.String },
   EnvSelectedDesktopHost: { hostId: Schema.String },
@@ -675,8 +679,11 @@ export const AppMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
 
-  // Desktop BitTorrent v1+v2 (BEP 52) Swarm & Torrent Client UI (#14371)
-  SwarmOpenedView: {},
+  // Desktop BitTorrent v1+v2 (BEP 52) Swarm & Torrent Client UI (#14371) + Read-Only Monitor (#14372)
+  SwarmOpenedView: { hostId: Schema.optional(Schema.String) },
+  SwarmReadOnlySelectedHost: { hostId: Schema.String },
+  SwarmReadOnlyToggledRow: { torrentId: Schema.String },
+  SwarmToggledBundle: { bundleKey: Schema.String },
   SwarmFilterTabSelected: { tab: AppSwarmFilterTab },
   SwarmSearchFilterChanged: { value: Schema.String },
   SwarmSortColumnClicked: { column: AppSwarmSortColumn },

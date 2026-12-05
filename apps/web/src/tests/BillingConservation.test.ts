@@ -253,7 +253,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
     () =>
       Effect.gen(function*() {
         const testConfect = yield* TestConfect
-        const now = Date.UTC(2026, 11, 1, 14, 0, 0)
+        const now = Date.now() - 60_000
         const identity = {
           subject: "wos_conserve_alice",
           issuer: "https://openagents.com",

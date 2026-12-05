@@ -83,7 +83,7 @@ export const renderLocalModelSwarmSection = (
           variant: "outline",
           color: "primary",
           attrs: { "data-testid": "app-local-model-open-swarm-client" },
-          onClick: AppMsg.SwarmOpenedView(),
+          onClick: AppMsg.SwarmOpenedView({}),
           children: "Open Swarm Client"
         }),
         Select(h, {

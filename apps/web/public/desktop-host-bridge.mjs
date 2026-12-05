@@ -12192,7 +12192,22 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 			lastDiscoveredFingerprint = fingerprint;
 		} catch {}
 	};
+	const readLocalSwarmSummaryForRelay = () => {
+		try {
+			const modelsRoot = process.env["OPENAGENTS_MODELS_DIR"]?.trim() || path.join(os.homedir(), ".openagents", "models");
+			const summaryPath = path.join(modelsRoot, "swarm-summary.json");
+			if (!fs.existsSync(summaryPath)) return void 0;
+			const st = fs.statSync(summaryPath);
+			if (!st.isFile() || st.size <= 0 || st.size > 65536) return void 0;
+			const raw = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+			if (!isObj(raw) || typeof raw["enabled"] !== "boolean" || !Array.isArray(raw["torrents"])) return;
+			return raw;
+		} catch {
+			return;
+		}
+	};
 	await collectCapabilities.refreshLocalModels?.().catch(() => void 0);
+	const initialSwarmSummary = readLocalSwarmSummaryForRelay();
 	const hostDoc = asObj(await client.mutation(refRegisterHost, {
 		hostId,
 		label: opts.label,
@@ -12201,7 +12216,8 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		arch: process.arch,
 		generation,
 		workspaceRoots: grantWorkspaceRoots,
-		capabilities: collectCapabilities(0)
+		capabilities: collectCapabilities(0),
+		...initialSwarmSummary !== void 0 ? { swarmSummary: initialSwarmSummary } : {}
 	}));
 	const grantDoc = asObj(await client.mutation(refIssueGrant, {
 		hostId,
@@ -12236,9 +12252,11 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		if (stopping) return;
 		try {
 			await collectCapabilities.refreshLocalModels?.().catch(() => void 0);
+			const hbSwarmSummary = readLocalSwarmSummaryForRelay();
 			const rawHb = await client.mutation(refHeartbeatHost, {
 				hostId,
-				capabilities: collectCapabilities(activeExecCount)
+				capabilities: collectCapabilities(activeExecCount),
+				...hbSwarmSummary !== void 0 ? { swarmSummary: hbSwarmSummary } : {}
 			});
 			const hbEpoch = asObj(rawHb)["epoch"];
 			if (isObj(rawHb) && typeof hbEpoch === "number" && hbEpoch > currentEpoch) {

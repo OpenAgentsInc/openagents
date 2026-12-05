@@ -77,6 +77,7 @@ import {
 } from "./qwen4VizPaneView.ts"
 import { renderComposerProviderSetupBanner } from "./composerProviderBannersView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
+import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
@@ -399,7 +400,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onSaveEnvironment: () => AppMsg.EnvSavedEnvironment(),
                     onDeleteEnvironment: (envId) => AppMsg.EnvDeletedEnvironment({ envId }),
                     onMintConnectCommand: () => AppMsg.EnvMintConnectCommand(),
-                    onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId })
+                    onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
+                    onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId })
                   }
                 })
             : model.activeView === "teams"
@@ -507,7 +509,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
                     })
                   : model.activeView === "swarm"
-                    ? renderSwarmClientPane(h, model)
+                    ? isElectronLocalModelHost()
+                      ? renderSwarmClientPane(h, model)
+                      : renderSwarmReadOnlyPane(h, model)
                     : model.activeView === "voice"
                     ? renderAppVoiceScreen(h, model.voice, {
                         onConnect: () => AppMsg.VoiceConnectRequested(),

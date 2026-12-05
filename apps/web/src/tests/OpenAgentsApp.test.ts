@@ -3003,7 +3003,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Local Models (Psionic) card renders with Apple Silicon hardware row and $0.00 (Local) badge
             yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
             yield* play.expect(Locator.testId("app-local-model-hardware")).toHaveText(
-              "Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB freeSupported"
+              "Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB freeSupportedRe-probe"
             )
             yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText("Idle")
 
@@ -3324,9 +3324,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-local-model-unsupported")).toExist()
             yield* play
               .expect(
-                Locator.text(
-                  "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available."
-                )
+                Locator.text("No supported GPU detected.")
               )
               .toExist()
             yield* play

@@ -189,6 +189,9 @@ export const liveGitHubStatusListeners = new Set<
 export const liveAccountProfileListeners = new Set<
   (accountId: string, profile: AppLiveAccountProfile) => void
 >()
+export const liveDesktopHostsListeners = new Set<
+  (accountId: string, rawHosts: ReadonlyArray<unknown>) => void
+>()
 export const scanByMessageId = new Map<string, AssistantTextScan>()
 
 export const RIGHT_PANE_MIN_WIDTH_PX = 340
@@ -408,6 +411,15 @@ export const dispatchAppLiveAccountProfile = (
   }
 }
 
+export const dispatchAppLiveDesktopHosts = (
+  accountId: string,
+  rawHosts: ReadonlyArray<unknown>
+): void => {
+  for (const listener of liveDesktopHostsListeners) {
+    listener(accountId, rawHosts)
+  }
+}
+
 export const requestAppLiveRefresh = (force = false): void => {
   if (liveConvexConnection === null) return
   const now = Date.now()
@@ -464,6 +476,9 @@ export const enableAppLiveConvexSync = (opts?: {
     },
     onAccountProfile: (accountId, profile) => {
       dispatchAppLiveAccountProfile(accountId, profile)
+    },
+    onDesktopHosts: (accountId, rawHosts) => {
+      dispatchAppLiveDesktopHosts(accountId, rawHosts)
     }
   })
 }

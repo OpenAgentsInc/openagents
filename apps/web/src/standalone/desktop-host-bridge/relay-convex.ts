@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
+import path from "node:path"
 import type { DesktopChatsOptions } from "@openagentsinc/shared/node/desktop-chat-history.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {
@@ -580,7 +581,27 @@ export const runConvexRelay = async <TFnRef = unknown>({
     }
   }
 
+  const readLocalSwarmSummaryForRelay = (): UnknownRecord | undefined => {
+    try {
+      const modelsRoot =
+        process.env["OPENAGENTS_MODELS_DIR"]?.trim() ||
+        path.join(os.homedir(), ".openagents", "models")
+      const summaryPath = path.join(modelsRoot, "swarm-summary.json")
+      if (!fs.existsSync(summaryPath)) return undefined
+      const st = fs.statSync(summaryPath)
+      if (!st.isFile() || st.size <= 0 || st.size > 65_536) return undefined
+      const raw: unknown = JSON.parse(fs.readFileSync(summaryPath, "utf8"))
+      if (!isObj(raw) || typeof raw["enabled"] !== "boolean" || !Array.isArray(raw["torrents"])) {
+        return undefined
+      }
+      return raw
+    } catch {
+      return undefined
+    }
+  }
+
   await collectCapabilities.refreshLocalModels?.().catch(() => undefined)
+  const initialSwarmSummary = readLocalSwarmSummaryForRelay()
   const rawHostDoc = await client.mutation(refRegisterHost, {
     hostId,
     label: opts.label,
@@ -589,7 +610,8 @@ export const runConvexRelay = async <TFnRef = unknown>({
     arch: process.arch,
     generation,
     workspaceRoots: grantWorkspaceRoots,
-    capabilities: collectCapabilities(0)
+    capabilities: collectCapabilities(0),
+    ...(initialSwarmSummary !== undefined ? { swarmSummary: initialSwarmSummary } : {})
   })
   const hostDoc = asObj(rawHostDoc)
 
@@ -638,9 +660,11 @@ export const runConvexRelay = async <TFnRef = unknown>({
     if (stopping) return
     try {
       await collectCapabilities.refreshLocalModels?.().catch(() => undefined)
+      const hbSwarmSummary = readLocalSwarmSummaryForRelay()
       const rawHb = await client.mutation(refHeartbeatHost, {
         hostId,
-        capabilities: collectCapabilities(activeExecCount)
+        capabilities: collectCapabilities(activeExecCount),
+        ...(hbSwarmSummary !== undefined ? { swarmSummary: hbSwarmSummary } : {})
       })
       const hb = asObj(rawHb)
       const hbEpoch = hb["epoch"]

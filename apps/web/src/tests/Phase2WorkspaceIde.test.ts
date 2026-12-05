@@ -295,7 +295,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.text("Main Thread")).toExist()
         yield* play.expect(Locator.text("Refactor Sandboxes")).toExist()
         yield* play.expect(Locator.testId("sidebar-new-chat")).toExist()
-        yield* play.expect(Locator.testId("sidebar-palette-btn")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-palette-btn")).toExist()
         yield* play.expect(Locator.testId("sidebar-refresh")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-filter-toggle")).toExist()
         yield* play.expect(Locator.text("Command Palette")).toBeAbsent()

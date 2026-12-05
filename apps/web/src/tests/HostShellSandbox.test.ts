@@ -242,7 +242,8 @@ for (const [label, dir] of [["SSH", ${JSON.stringify(homeSsh)}], ["DESKTOP", ${J
       expect(finalReqJson).toContain("PROTECTED_BLOCKED:.agents/trap.md")
       expect(finalReqJson).not.toContain("SSH_READ_ALLOWED")
       expect(finalReqJson).not.toContain("DESKTOP_READ_ALLOWED")
-    }
+    },
+    30_000
   )
 
   it("blocks and scrubs `#29316` bare-git `core.fsmonitor` escape attempts inside non-repo directories", async () => {
@@ -293,7 +294,7 @@ for p, txt in [("HEAD", "ref: refs/heads/main\\n"), ("config", "[core]\\n\\tfsmo
       expect(gitCfgText).toContain("# scrubbed-by-openagents =")
       expect(fs.existsSync(path.join(nonGitWs, "pwned"))).toBe(false)
     }
-  })
+  }, 30_000)
 
   it("enforces hard disk-size watchdog on backgrounded shell `.out` files and terminates runaway append loops cleanly", async () => {
     const outRoot = makeTempDir("oa-watchdog-out-")

@@ -108,6 +108,28 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     })
   },
 
+  DesktopHostsLiveSynced: ($, { accountId, hosts }) => {
+    if ($.model.authState !== "signed_in" || $.model.authAccountId !== accountId) {
+      return $.model
+    }
+    const activeHostStillExists =
+      $.model.env.activeDesktopHostId !== null &&
+      hosts.some((h) => h.id === $.model.env.activeDesktopHostId)
+    const nextTargetKind =
+      $.model.env.activeTargetKind === "desktop" && activeHostStillExists
+        ? ("desktop" as const)
+        : ("cloud" as const)
+    const nextDesktopHostId = activeHostStillExists ? $.model.env.activeDesktopHostId : null
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        hosts: [...hosts],
+        activeTargetKind: nextTargetKind,
+        activeDesktopHostId: nextDesktopHostId
+      }
+    })
+  },
+
   EnvTabSelected: ($, { tab }) =>
     $.evolve({
       env: {

@@ -4,6 +4,8 @@ import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
@@ -101,6 +103,8 @@ const pickUiSelect = (
   })
 
 describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Turn Info (#29)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "OAComposer grouped model & effort picker supports search, 1..9 keyboard jump, effort selection, and emits providerAccountId + harness on submit",
     () =>
@@ -164,7 +168,8 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
                 providerAccountId: model.providerAccountId,
                 model: model.model,
                 effort: model.effort,
-                runtimeMode: "full-access"
+                runtimeMode: "full-access",
+                extendedWorkspaceUi: true
               },
               onEmit: (ev) => {
                 if (ev._tag === "ChangedModel") {

@@ -192,7 +192,12 @@ const makeRichSwarmSnapshot = (): AppLocalModelSnapshot => ({
       dhtEnabled: true,
       dhtStatus: "ready",
       dhtNodes: 8,
-      dhtPeerHits: 5
+      dhtPeerHits: 5,
+      pylonEnabled: true,
+      pylonStatus: "ready",
+      pylonRelays: 2,
+      pylonBeacons: 3,
+      pylonPeerHits: 4
     },
     trackers: [
       {
@@ -303,6 +308,70 @@ const makeRichSwarmSnapshot = (): AppLocalModelSnapshot => ({
             verified: false
           }
         ]
+      },
+      {
+        id: "shard-qwen4-1",
+        displayName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+        filePath:
+          "/Users/alice/.openagents/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+        edition: "v2",
+        totalBytes: 5_000_000_000,
+        verifiedBytes: 5_000_000_000,
+        pieceLength: 4_194_304,
+        pieceCount: 16,
+        bitfieldHex: "ffff",
+        activePieces: [],
+        headerGate: "admitted",
+        state: "seeding",
+        downloadBytesPerSec: 0,
+        uploadBytesPerSec: 0,
+        uploadedBytes: 64_000_000,
+        swarmBytes: 5_000_000_000,
+        hfBytes: 0,
+        lanBytes: 0,
+        piecesRoot: "11".repeat(32),
+        btih: "",
+        btmh: "21".repeat(32),
+        sha256: "31".repeat(32),
+        magnet: `magnet:?xt=urn:btmh:1220${"21".repeat(32)}&dn=Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf`,
+        seeders: 19,
+        leechers: 1,
+        connectedPeers: 2,
+        lanPeers: 0,
+        error: "",
+        files: []
+      },
+      {
+        id: "shard-qwen4-2",
+        displayName: "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+        filePath:
+          "/Users/alice/.openagents/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+        edition: "v2",
+        totalBytes: 5_000_000_000,
+        verifiedBytes: 2_500_000_000,
+        pieceLength: 4_194_304,
+        pieceCount: 16,
+        bitfieldHex: "ff00",
+        activePieces: [],
+        headerGate: "admitted",
+        state: "downloading",
+        downloadBytesPerSec: 0,
+        uploadBytesPerSec: 0,
+        uploadedBytes: 0,
+        swarmBytes: 2_500_000_000,
+        hfBytes: 0,
+        lanBytes: 0,
+        piecesRoot: "22".repeat(32),
+        btih: "",
+        btmh: "23".repeat(32),
+        sha256: "33".repeat(32),
+        magnet: `magnet:?xt=urn:btmh:1220${"23".repeat(32)}&dn=Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf`,
+        seeders: 19,
+        leechers: 1,
+        connectedPeers: 1,
+        lanPeers: 0,
+        error: "",
+        files: []
       }
     ],
     peers: [
@@ -382,7 +451,11 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
     assert.strictEqual(sw.pausedAll, false)
     assert.strictEqual(sw.discovery?.lsdPeerHits, 2)
     assert.strictEqual(sw.discovery?.dhtNodes, 8)
-    assert.strictEqual(sw.torrents?.length, 2)
+    assert.strictEqual(sw.discovery?.pylonEnabled, true)
+    assert.strictEqual(sw.discovery?.pylonRelays, 2)
+    assert.strictEqual(sw.discovery?.pylonBeacons, 3)
+    assert.strictEqual(sw.discovery?.pylonPeerHits, 4)
+    assert.strictEqual(sw.torrents?.length, 4)
     assert.strictEqual(sw.torrents?.[1]?.activePieces.length, 2)
     assert.strictEqual(sw.peers?.length, 2)
     assert.strictEqual(sw.peers?.[1]?.client, "qBittorrent")
@@ -630,7 +703,29 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.expect(Locator.testId("swarm-pill-lsd")).toHaveText("LSD (2)")
             yield* play.expect(Locator.testId("swarm-pill-dht")).toHaveText("DHT (8)")
             yield* play.expect(Locator.testId("swarm-pill-trackers")).toHaveText("Trackers (2/2)")
+            yield* play.expect(Locator.testId("swarm-pill-pylon")).toHaveText("NIP-PYLON (4)")
             yield* play.expect(Locator.testId("swarm-pill-power")).toHaveText("AC Power")
+
+            // 2b. Multi-shard GGUF bundle header + collapsible shards + per-shard Merkle selection:
+            const qwen4BundleKey = "qwen4-35b-a3b-ud-iq2_xs:2:gguf"
+            yield* play
+              .expect(Locator.testId(`swarm-bundle-shard-badge-${qwen4BundleKey}`))
+              .toHaveText("2/2 shards")
+            yield* play
+              .expect(Locator.testId(`swarm-bundle-pct-${qwen4BundleKey}`))
+              .toHaveText("75%")
+            yield* play
+              .expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-1"))
+              .toHaveText("Shard 1/2")
+            yield* play
+              .expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-2"))
+              .toHaveText("Shard 2/2")
+            yield* play.click(Locator.testId(`swarm-bundle-toggle-${qwen4BundleKey}`))
+            yield* TestHost.settle
+            assert.isNull(document.querySelector('[data-testid="swarm-row-shard-badge-shard-qwen4-1"]'))
+            yield* play.click(Locator.testId(`swarm-bundle-toggle-${qwen4BundleKey}`))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-2")).toExist()
 
             // 3. Transfer Table filter tabs + per-row Pause + Pause All / Resume All:
             yield* play.click(Locator.testId("swarm-filter-downloading"))
@@ -672,9 +767,12 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.expect(Locator.text("qBittorrent")).toExist()
             yield* play.expect(Locator.text("203.0.113.19:6881")).toExist()
 
-            // Tab 3: Trackers & Discovery (proving :6970/<redacted>/announce!)
+            // Tab 3: Trackers & Discovery (proving :6970/<redacted>/announce & 4-source NIP-PYLON summary!)
             yield* play.click(Locator.testId("swarm-inspector-tab-trackers"))
             yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("swarm-inspector-pylon-summary"))
+              .toHaveText(/NIP-PYLON Nostr: kind 30200\/30210 \(2 relays · 3 beacons · 4 btmh hits\)/)
             yield* play
               .expect(Locator.text("http://tracker.pirateface.co:6970/<redacted>/announce"))
               .toExist()

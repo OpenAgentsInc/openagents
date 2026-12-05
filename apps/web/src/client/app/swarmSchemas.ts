@@ -113,7 +113,12 @@ export const AppSwarmDiscovery = Schema.Struct({
   dhtEnabled: Schema.Boolean,
   dhtStatus: Schema.String,
   dhtNodes: Schema.Number,
-  dhtPeerHits: Schema.Number
+  dhtPeerHits: Schema.Number,
+  pylonEnabled: Schema.optional(Schema.Boolean),
+  pylonStatus: Schema.optional(Schema.String),
+  pylonRelays: Schema.optional(Schema.Number),
+  pylonBeacons: Schema.optional(Schema.Number),
+  pylonPeerHits: Schema.optional(Schema.Number)
 })
 export type AppSwarmDiscovery = typeof AppSwarmDiscovery.Type
 
@@ -293,7 +298,10 @@ export const AppSwarmUiState = Schema.Struct({
   publishDirect: Schema.Boolean,
   publishSelectedFiles: Schema.Array(Schema.String),
   publishPreview: Schema.NullOr(AppSwarmSubmitResult),
-  publishResult: Schema.NullOr(AppSwarmSubmitResult)
+  publishResult: Schema.NullOr(AppSwarmSubmitResult),
+  readOnlyHostId: Schema.NullOr(Schema.String),
+  readOnlyExpandedIds: Schema.Array(Schema.String),
+  collapsedBundles: Schema.Array(Schema.String)
 })
 export type AppSwarmUiState = typeof AppSwarmUiState.Type
 
@@ -329,7 +337,10 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   publishDirect: false,
   publishSelectedFiles: [],
   publishPreview: null,
-  publishResult: null
+  publishResult: null,
+  readOnlyHostId: null,
+  readOnlyExpandedIds: [],
+  collapsedBundles: []
 }
 
 export const redactClientTrackerUrl = (rawUrl: string): string => {
@@ -368,7 +379,12 @@ export const parseClientSwarmDiscovery = (raw: unknown): AppSwarmDiscovery | und
     dhtEnabled: raw["dhtEnabled"] === true,
     dhtStatus: typeof raw["dhtStatus"] === "string" ? raw["dhtStatus"] : "disabled",
     dhtNodes: Math.max(0, Number(raw["dhtNodes"] ?? 0) || 0),
-    dhtPeerHits: Math.max(0, Number(raw["dhtPeerHits"] ?? 0) || 0)
+    dhtPeerHits: Math.max(0, Number(raw["dhtPeerHits"] ?? 0) || 0),
+    pylonEnabled: raw["pylonEnabled"] === true,
+    pylonStatus: typeof raw["pylonStatus"] === "string" ? raw["pylonStatus"] : "disabled",
+    pylonRelays: Math.max(0, Number(raw["pylonRelays"] ?? 0) || 0),
+    pylonBeacons: Math.max(0, Number(raw["pylonBeacons"] ?? 0) || 0),
+    pylonPeerHits: Math.max(0, Number(raw["pylonPeerHits"] ?? 0) || 0)
   }
 }
 

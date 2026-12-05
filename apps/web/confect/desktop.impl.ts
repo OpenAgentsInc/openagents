@@ -43,6 +43,7 @@ const registerHost = FunctionImpl.make(
     maxRuns,
     platform,
     stagedVersion,
+    swarmSummary,
     updateStatus,
     uptimeMs,
     workerVersion,
@@ -82,6 +83,7 @@ const registerHost = FunctionImpl.make(
         updateStatus,
         activeRuns,
         maxRuns,
+        swarmSummary,
       });
 
       const now = Date.now();
@@ -159,6 +161,7 @@ const heartbeatHost = FunctionImpl.make(
     lastCrashSummary,
     maxRuns,
     stagedVersion,
+    swarmSummary,
     updateStatus,
     uptimeMs,
     workerVersion,
@@ -196,6 +199,7 @@ const heartbeatHost = FunctionImpl.make(
         updateStatus,
         activeRuns,
         maxRuns,
+        swarmSummary,
       });
 
       const now = Date.now();

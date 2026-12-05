@@ -5,6 +5,7 @@
 // 3. Disk-backed BEP 52 multi-peer + HTTP Range co-scheduler supporting piece_length up to 64 MiB
 #load "pirateface-http.coax";
 #load "torrent-telemetry-policy.coax";
+#load "pylon-swarm-discovery.coax";
 #load "torrent-co-scheduler-io.coax";
 #load "@coax/bittorrent/swarm_session.coax";
 #load "@coax/bittorrent/dht.coax";
@@ -102,6 +103,43 @@ oa_torrents_dir :: (sub: string, out: [] u8) -> string #effects(all) {
     return cast(string) out[0..<base.count];
   }
   return fs_join(base, sub, out);
+}
+
+oa_pylon_relay_count :: (network_enabled: bool) -> int #effects(all) {
+  if !network_enabled { return 0; }
+  off_buf: [32] u8;
+  off := proc_getenv("OPENAGENTS_NO_PYLON", off_buf[..]);
+  if off == "1" || off == "true" { return 0; }
+  rel_buf: [1024] u8;
+  rel := proc_getenv("OPENAGENTS_NOSTR_RELAYS", rel_buf[..]);
+  if rel.count == 0 { return 1; }
+  cnt := 0;
+  in_tok := false;
+  for i: 0..<rel.count {
+    c := rel[i];
+    if c == ',' || c == ' ' || c == '\t' || c == '\n' {
+      in_tok = false;
+    } else if !in_tok {
+      in_tok = true;
+      cnt += 1;
+    }
+  }
+  return cnt;
+}
+
+oa_pylon_load_cached_hints :: (out_hints: [] PsdSwarmHint) -> int #effects(all) {
+  ov_buf: [1024] u8;
+  path_buf: [1024] u8;
+  p := proc_getenv("OPENAGENTS_PYLON_HINTS_FILE", ov_buf[..]);
+  if p.count == 0 {
+    p = oa_torrents_dir("pylon-btmh-tags.json", path_buf[..]);
+  }
+  if p.count == 0 || fs_kind(p) != FS_FILE { return 0; }
+  raw_buf: [16384] u8;
+  rn := fs_read(p, raw_buf[..]);
+  if rn <= 0 { return 0; }
+  n := psd_extract_btmh_hints(cast(string) raw_buf[0..<rn], true, false, out_hints);
+  return ifx n > 0 then n else 0;
 }
 
 oa_b64_encode :: (raw: [] const u8, out: [] u8) -> string #effects(all) {
@@ -500,6 +538,10 @@ SwarmSeedDaemon :: struct {
   lsd_announces_sent: int;
   lsd_peer_hits: int;
   dht_enabled: bool;
+  pylon_enabled: bool;
+  pylon_relays: int;
+  pylon_beacons: int;
+  pylon_peer_hits: int;
   trackers_enabled: bool;
   tracker_arena: [2048] u8;
   tracker_urls: [8] string;
@@ -798,6 +840,11 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
   jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx d[0].dht_enabled then "ready" else "disabled");
   jo_key(o[..], "dhtNodes"); jo_int(o[..], ifx d[0].dht_enabled then 8 else 0);
   jo_key(o[..], "dhtPeerHits"); jo_int(o[..], 0);
+  jo_key(o[..], "pylonEnabled"); jo_bool(o[..], d[0].pylon_enabled);
+  jo_key(o[..], "pylonStatus"); jo_str(o[..], ifx d[0].pylon_enabled then "ready" else "disabled");
+  jo_key(o[..], "pylonRelays"); jo_int(o[..], d[0].pylon_relays);
+  jo_key(o[..], "pylonBeacons"); jo_int(o[..], d[0].pylon_beacons);
+  jo_key(o[..], "pylonPeerHits"); jo_int(o[..], d[0].pylon_peer_hits);
   jo_end(o[..]);
 
   // Trackers (strictly redacted via #authority oa_redact_tracker_url):
@@ -1553,7 +1600,61 @@ oa_seed_set_target_paused :: (d: [] SwarmSeedDaemon, target: string, paused: boo
   return changed;
 }
 
+oa_seed_refresh_pylon_discovery :: (d: [] SwarmSeedDaemon) #effects(all) {
+  relays := oa_pylon_relay_count(d[0].trackers_enabled);
+  d[0].pylon_enabled = relays > 0;
+  d[0].pylon_relays = relays;
+  if !d[0].pylon_enabled {
+    d[0].pylon_beacons = 0;
+    d[0].pylon_peer_hits = 0;
+    return;
+  }
+
+  hints: [PSD_MAX_HINTS] PsdSwarmHint;
+  nh := oa_pylon_load_cached_hints(hints[..]);
+  d[0].pylon_beacons = ifx nh > 0 then 1 else 0;
+  pool: [1] PsdPeerPool;
+  ih2_hex: [64] u8;
+  hits := 0;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[s].used || !d[0].entries[s].has_v2 { continue; }
+    btmh_s := oa_hex_encode(d[0].entries[s].infohash_v2[..], ih2_hex[..]);
+    hits += psd_pool_add_hints_for_btmh(pool[..], btmh_s, hints[0..<nh]);
+  }
+  d[0].pylon_peer_hits = hits;
+
+  adv_buf: [256] u8;
+  adv_host := proc_getenv("OPENAGENTS_PYLON_ADVERTISE_HOST", adv_buf[..]);
+  if adv_host.count > 0 && d[0].listen_port > 0 {
+    ep_buf: [128] u8;
+    ep_txt := oa_format_ip_port(adv_host, d[0].listen_port, ep_buf[..]);
+    tags_a: [4096] u8;
+    tags_b: [4096] u8;
+    tags_a[0] = '['; tags_a[1] = ']';
+    cur := cast(string) tags_a[0..<2];
+    flip := false;
+    wrote_any := false;
+    for s: 0..<OA_SWARM_SEED_SLOTS {
+      if !d[0].entries[s].used || d[0].entries[s].paused || !d[0].entries[s].has_v2 { continue; }
+      btmh_s := oa_hex_encode(d[0].entries[s].infohash_v2[..], ih2_hex[..]);
+      dst := ifx !flip then tags_b[..] else tags_a[..];
+      nn := psd_append_btmh_tag(cur, true, btmh_s, ep_txt, true, false, dst);
+      if nn > 0 {
+        cur = cast(string) dst[0..<nn];
+        flip = !flip;
+        wrote_any = true;
+      }
+    }
+    if wrote_any {
+      out_p_buf: [1024] u8;
+      out_p := oa_torrents_dir("pylon-local-btmh-tags.json", out_p_buf[..]);
+      if out_p.count > 0 { _ = fs_replace_durable(out_p, cur); }
+    }
+  }
+}
+
 oa_seed_reannounce_target :: (d: [] SwarmSeedDaemon, target: string, now_ms: int) -> bool #effects(all) {
+  oa_seed_refresh_pylon_discovery(d);
   any := false;
   for s: 0..<OA_SWARM_SEED_SLOTS {
     match := ifx target == "" then d[0].entries[s].used else oa_seed_entry_matches(d, s, target);
@@ -2016,6 +2117,7 @@ oa_seed_run :: (
   d[0].last_lsd_ms = 0;
   oa_seed_apply_rate(d, now0);
   oa_seed_init_trackers(d);
+  oa_seed_refresh_pylon_discovery(d);
 
   added_any := false;
   for p: initial_paths {
@@ -2028,6 +2130,7 @@ oa_seed_run :: (
       return 1;
     }
   }
+  oa_seed_refresh_pylon_discovery(d);
   if !control_stdin && initial_paths.count > 0 && !added_any {
     tool_errln("openagents-swarm: no eligible model files could be seeded");
     oa_seed_close_all(d);
@@ -2328,6 +2431,11 @@ SwarmFetchSession :: struct {
   dht_enabled: bool;
   dht_nodes: int;
   dht_peer_hits: int;
+  pylon_enabled: bool;
+  pylon_relays: int;
+  pylon_beacons: int;
+  pylon_peer_hits: int;
+  peer_pool: [1] PsdPeerPool;
   tracker_slots: [8] SwarmTrackerSlot;
   tracker_count: int;
 
@@ -2485,6 +2593,11 @@ oa_fetch_emit_progress :: (s: [] SwarmFetchSession, phase: string, now_ms: int, 
   jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx s[0].dht_enabled then "ready" else "disabled");
   jo_key(o[..], "dhtNodes"); jo_int(o[..], s[0].dht_nodes);
   jo_key(o[..], "dhtPeerHits"); jo_int(o[..], s[0].dht_peer_hits);
+  jo_key(o[..], "pylonEnabled"); jo_bool(o[..], s[0].pylon_enabled);
+  jo_key(o[..], "pylonStatus"); jo_str(o[..], ifx s[0].pylon_enabled then "ready" else "disabled");
+  jo_key(o[..], "pylonRelays"); jo_int(o[..], s[0].pylon_relays);
+  jo_key(o[..], "pylonBeacons"); jo_int(o[..], s[0].pylon_beacons);
+  jo_key(o[..], "pylonPeerHits"); jo_int(o[..], s[0].pylon_peer_hits);
   jo_end(o[..]);
 
   jo_key(o[..], "trackers"); jo_arr(o[..]);
@@ -3435,6 +3548,27 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
       s[0].tracker_slots[t_i].redacted_len = red.count;
     }
 
+    // NIP-PYLON Nostr kind 30200/30210 `btmh` peer discovery & 4-source deduplicated pool (#14367):
+    relays := oa_pylon_relay_count(true);
+    s[0].pylon_enabled = relays > 0;
+    s[0].pylon_relays = relays;
+    if s[0].pylon_enabled && s[0].has_v2 {
+      hints: [PSD_MAX_HINTS] PsdSwarmHint;
+      nh := oa_pylon_load_cached_hints(hints[..]);
+      s[0].pylon_beacons = ifx nh > 0 then 1 else 0;
+      ih2_hex_p: [64] u8;
+      btmh_target := oa_hex_encode(s[0].infohash_v2[..], ih2_hex_p[..]);
+      added_pylon := psd_pool_add_hints_for_btmh(s[0].peer_pool[..], btmh_target, hints[0..<nh]);
+      s[0].pylon_peer_hits = added_pylon;
+      for p_i: 0..<s[0].peer_pool[0].count {
+        pe := s[0].peer_pool[0].peers[p_i];
+        if pe.pylon_verified && pe.endpoint.ok && pe.endpoint.host_kind == PSD_HOST_IPV4 {
+          ep4 := udp_ep4(pe.endpoint.ip[0], pe.endpoint.ip[1], pe.endpoint.ip[2], pe.endpoint.ip[3], pe.endpoint.port);
+          _ = oa_fetch_add_peer_ex(s, ep4, pe.endpoint.scope == PSD_SCOPE_LAN);
+        }
+      }
+    }
+
     found: [32] UdpEndpoint;
     wall_ms := pf_http_now_ms();
     for h_i: 0..<s[0].announce_hash_count {
@@ -3525,6 +3659,11 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   s[0].dht_enabled = false;
   s[0].dht_nodes = 0;
   s[0].dht_peer_hits = 0;
+  s[0].pylon_enabled = false;
+  s[0].pylon_relays = 0;
+  s[0].pylon_beacons = 0;
+  s[0].pylon_peer_hits = 0;
+  s[0].peer_pool[0] = PsdPeerPool.{};
   s[0].torrent_len = 0;
   s[0].seeders_hint = 0;
   s[0].leechers_hint = 0;

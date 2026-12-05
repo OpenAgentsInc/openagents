@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Router } from "effect/ui"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -790,6 +792,8 @@ describe("Owner-Encrypted NIP-ATIF Privacy, Consent Gate & Redaction", () => {
 })
 
 describe("Quiet Web-First UI: SovereignIdentitySection (/settings/general) & LoginPage NIP-98 Link", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "renders quiet SovereignIdentitySection inside /settings/general with zero new tabs and working switches/export",
     () =>

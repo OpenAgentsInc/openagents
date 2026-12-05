@@ -4,6 +4,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Result, Schema, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -1111,6 +1113,8 @@ describe("ADE-3 HTTP Routes (/api/consumer-apps/*) & MCP Control Plane (openagen
 // ---- 4. @effect/ui HtmlPlay UI Tests (DraftApprovalCard & ConnectedConsumerAppsSection) ----
 
 describe("ADE-3 Minimal Monochrome UI: DraftApprovalCard & /settings/accounts Rows (#51)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "drives DraftApprovalCard inline Edit draft -> Approve & Send, plus Snooze and Archive flows",
     () =>

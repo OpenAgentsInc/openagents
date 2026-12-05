@@ -68,9 +68,9 @@ import {
   NIP_TERM_MAX_TIMEOUT_MS,
   normalizePosixPath,
   normalizeWorkspaceRoots,
-  parseDesktopHostTelemetry,
   redactFleetSecrets,
   resolveDesktopHostSelector,
+  resolveFleetTelemetryFields,
   type DesktopAuditEntry,
   type DesktopExecOpKind,
   type DesktopExecOpResult,
@@ -85,7 +85,9 @@ import {
   type DesktopHostDrainState,
   type DesktopHostPresence,
   type DesktopHostRight,
+  type DesktopHostSwarmSummary,
   type DesktopHostUpdateStatus,
+  type ResolvedFleetTelemetryPatch,
   type DesktopPendingExec,
   type DesktopPendingExecOp,
   type DesktopRefusalCode,
@@ -1094,96 +1096,6 @@ const clampDetachedTimeoutMs = (timeoutMs: number | undefined): number | undefin
   return Math.min(24 * 60 * 60 * 1000, Math.floor(timeoutMs))
 }
 
-interface ResolvedFleetTelemetryPatch {
-  readonly daemonVersion?: string
-  readonly workerVersion?: string
-  readonly stagedVersion?: string
-  readonly drainState?: DesktopHostDrainState
-  readonly diskFreeGb?: number
-  readonly uptimeMs?: number
-  readonly lastCrashSummary?: string
-  readonly updateStatus?: DesktopHostUpdateStatus
-  readonly activeRuns?: number
-  readonly maxRuns?: number
-}
-
-const resolveFleetTelemetryFields = (input: {
-  readonly capabilities?: ReadonlyArray<string> | undefined
-  readonly daemonVersion?: string | undefined
-  readonly workerVersion?: string | undefined
-  readonly stagedVersion?: string | undefined
-  readonly drainState?: DesktopHostDrainState | undefined
-  readonly diskFreeGb?: number | undefined
-  readonly uptimeMs?: number | undefined
-  readonly lastCrashSummary?: string | undefined
-  readonly updateStatus?: DesktopHostUpdateStatus | undefined
-  readonly activeRuns?: number | undefined
-  readonly maxRuns?: number | undefined
-}): ResolvedFleetTelemetryPatch => {
-  const parsed = input.capabilities !== undefined ? parseDesktopHostTelemetry(input.capabilities) : undefined
-  const hasSysTag = (input.capabilities ?? []).some(
-    (c) => typeof c === "string" && c.trim().startsWith("sys:v1:")
-  )
-
-  const daemonVersion =
-    input.daemonVersion !== undefined
-      ? input.daemonVersion.trim().slice(0, 64)
-      : parsed?.daemonVersion !== undefined
-        ? parsed.daemonVersion.slice(0, 64)
-        : undefined
-  const workerVersion =
-    input.workerVersion !== undefined
-      ? input.workerVersion.trim().slice(0, 64)
-      : parsed?.workerVersion !== undefined
-        ? parsed.workerVersion.slice(0, 64)
-        : undefined
-  const stagedVersion =
-    input.stagedVersion !== undefined
-      ? input.stagedVersion.trim().slice(0, 64)
-      : parsed?.stagedVersion !== undefined
-        ? parsed.stagedVersion.slice(0, 64)
-        : undefined
-  const drainState = input.drainState !== undefined ? input.drainState : parsed?.drainState
-  const diskFreeGb =
-    input.diskFreeGb !== undefined && Number.isFinite(input.diskFreeGb) && input.diskFreeGb >= 0
-      ? input.diskFreeGb
-      : parsed?.diskFreeGb
-  const uptimeMs =
-    input.uptimeMs !== undefined && Number.isFinite(input.uptimeMs) && input.uptimeMs >= 0
-      ? Math.floor(input.uptimeMs)
-      : parsed?.uptimeMs
-  const lastCrashSummary =
-    input.lastCrashSummary !== undefined
-      ? redactFleetSecrets(input.lastCrashSummary.trim()).slice(0, 2048)
-      : undefined
-  const updateStatus = input.updateStatus !== undefined ? input.updateStatus : parsed?.updateStatus
-  const activeRuns =
-    input.activeRuns !== undefined && Number.isFinite(input.activeRuns) && input.activeRuns >= 0
-      ? Math.floor(input.activeRuns)
-      : hasSysTag
-        ? parsed!.activeRuns
-        : undefined
-  const maxRuns =
-    input.maxRuns !== undefined && Number.isFinite(input.maxRuns) && input.maxRuns >= 1
-      ? Math.floor(input.maxRuns)
-      : hasSysTag
-        ? parsed!.maxRuns
-        : undefined
-
-  return {
-    ...(daemonVersion !== undefined ? { daemonVersion } : {}),
-    ...(workerVersion !== undefined ? { workerVersion } : {}),
-    ...(stagedVersion !== undefined ? { stagedVersion } : {}),
-    ...(drainState !== undefined ? { drainState } : {}),
-    ...(diskFreeGb !== undefined ? { diskFreeGb } : {}),
-    ...(uptimeMs !== undefined ? { uptimeMs } : {}),
-    ...(lastCrashSummary !== undefined ? { lastCrashSummary } : {}),
-    ...(updateStatus !== undefined ? { updateStatus } : {}),
-    ...(activeRuns !== undefined ? { activeRuns } : {}),
-    ...(maxRuns !== undefined ? { maxRuns } : {})
-  }
-}
-
 const isDrainingControlAction = (action: DesktopHostControlAction): boolean =>
   action === "drain" ||
   action === "upgrade_now" ||
@@ -1285,6 +1197,7 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
       updateStatus?: DesktopHostUpdateStatus | undefined
       activeRuns?: number | undefined
       maxRuns?: number | undefined
+      swarmSummary?: DesktopHostSwarmSummary | undefined
     }
     interface MemExec {
       request: DesktopPendingExec
@@ -1384,7 +1297,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
         ...(h.lastCrashSummary !== undefined ? { lastCrashSummary: h.lastCrashSummary } : {}),
         ...(h.updateStatus !== undefined ? { updateStatus: h.updateStatus } : {}),
         ...(h.activeRuns !== undefined ? { activeRuns: h.activeRuns } : {}),
-        ...(h.maxRuns !== undefined ? { maxRuns: h.maxRuns } : {})
+        ...(h.maxRuns !== undefined ? { maxRuns: h.maxRuns } : {}),
+        ...(h.swarmSummary !== undefined ? { swarmSummary: h.swarmSummary } : {})
       }
     }
 
@@ -1399,6 +1313,7 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
       if (patch.updateStatus !== undefined) host.updateStatus = patch.updateStatus
       if (patch.activeRuns !== undefined) host.activeRuns = patch.activeRuns
       if (patch.maxRuns !== undefined) host.maxRuns = patch.maxRuns
+      if (patch.swarmSummary !== undefined) host.swarmSummary = patch.swarmSummary
     }
 
     const claimNextControl = (accountId: string, hostId: string, nowMs: number): DesktopHostControlCommand | null => {
@@ -1520,7 +1435,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             lastCrashSummary: req.lastCrashSummary,
             updateStatus: req.updateStatus,
             activeRuns: req.activeRuns,
-            maxRuns: req.maxRuns
+            maxRuns: req.maxRuns,
+            swarmSummary: req.swarmSummary
           })
           const host: MemHost = {
             id,
@@ -1545,7 +1461,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             ...(existing?.lastCrashSummary !== undefined ? { lastCrashSummary: existing.lastCrashSummary } : {}),
             ...(existing?.updateStatus !== undefined ? { updateStatus: existing.updateStatus } : {}),
             ...(existing?.activeRuns !== undefined ? { activeRuns: existing.activeRuns } : {}),
-            ...(existing?.maxRuns !== undefined ? { maxRuns: existing.maxRuns } : {})
+            ...(existing?.maxRuns !== undefined ? { maxRuns: existing.maxRuns } : {}),
+            ...(existing?.swarmSummary !== undefined ? { swarmSummary: existing.swarmSummary } : {})
           }
           applyTelemetryToHost(host, telemetryPatch)
           hosts.set(key, host)
@@ -1603,7 +1520,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             lastCrashSummary: req.lastCrashSummary,
             updateStatus: req.updateStatus,
             activeRuns: req.activeRuns,
-            maxRuns: req.maxRuns
+            maxRuns: req.maxRuns,
+            swarmSummary: req.swarmSummary
           })
           applyTelemetryToHost(host, telemetryPatch)
           host.lastSeenMs = now
@@ -2595,6 +2513,7 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
       readonly updateStatus?: DesktopHostUpdateStatus | undefined
       readonly activeRuns?: number | undefined
       readonly maxRuns?: number | undefined
+      readonly swarmSummary?: DesktopHostSwarmSummary | undefined
     }
 
     interface ConvexDesktopExecOpDoc {
@@ -2741,7 +2660,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
       ...(doc.lastCrashSummary !== undefined ? { lastCrashSummary: doc.lastCrashSummary } : {}),
       ...(doc.updateStatus !== undefined ? { updateStatus: doc.updateStatus } : {}),
       ...(doc.activeRuns !== undefined ? { activeRuns: doc.activeRuns } : {}),
-      ...(doc.maxRuns !== undefined ? { maxRuns: doc.maxRuns } : {})
+      ...(doc.maxRuns !== undefined ? { maxRuns: doc.maxRuns } : {}),
+      ...(doc.swarmSummary !== undefined ? { swarmSummary: doc.swarmSummary } : {})
     })
 
     const summaryToPresence = (s: ConvexHostSummary): DesktopHostPresence =>
@@ -2917,7 +2837,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             lastCrashSummary: req.lastCrashSummary,
             updateStatus: req.updateStatus,
             activeRuns: req.activeRuns,
-            maxRuns: req.maxRuns
+            maxRuns: req.maxRuns,
+            swarmSummary: req.swarmSummary
           })
           const summary = yield* client
             .mutation<ConvexHostSummary>("snapshots:registerDesktopHostInternal", {
@@ -2949,7 +2870,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             lastCrashSummary: req.lastCrashSummary,
             updateStatus: req.updateStatus,
             activeRuns: req.activeRuns,
-            maxRuns: req.maxRuns
+            maxRuns: req.maxRuns,
+            swarmSummary: req.swarmSummary
           })
           const outcome = yield* client
             .mutation<{

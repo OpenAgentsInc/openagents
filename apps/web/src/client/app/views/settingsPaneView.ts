@@ -29,6 +29,7 @@ import { formatAppEnvironmentSummary } from "../../components/AppEnvironments.ts
 import { type AppModel, DEFAULT_APP_MODELS } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
+  formatLocalSpeed,
   isFireworksModel,
   isLocalPsionicModel,
   isPsionicErgoLocalModel,
@@ -47,6 +48,7 @@ import {
   renderCentralizedMcpSettingsCard
 } from "./antigravityAndMcpSettingsView.ts"
 import { renderLocalModelsSettingsCard } from "./localModelsView.ts"
+import { selectSwarmMonitorHosts } from "./swarmReadOnlyView.ts"
 
 export const renderAppSettingsPane = (
   h: Html.H<AppMsg>,
@@ -173,7 +175,7 @@ export const renderAppSettingsPane = (
             onClearPreview: () => AppMsg.SettingsClearedColorThemePreview()
           }),
 
-          // 2b. Workspace — Environments & Machines + Teams (when signed in)
+          // 2b. Workspace — Environments & Machines + Read-only Swarm Monitor + Teams (when signed in)
           !isLocalOnly
             ? Item(h, {
                 variant: "outline",
@@ -194,6 +196,61 @@ export const renderAppSettingsPane = (
                   })
                 ])
               )
+            : null,
+
+          !isLocalOnly && !isElectronLocalModelHost()
+            ? (() => {
+                const swarmHosts = selectSwarmMonitorHosts(model.env.hosts)
+                if (swarmHosts.length === 0) return null
+                const onlineSwarmHosts = swarmHosts.filter((entry) => entry.online)
+                const pool = onlineSwarmHosts.length > 0 ? onlineSwarmHosts : swarmHosts
+                const dlCount = pool.reduce((n, entry) => n + entry.swarmSummary.downloadingCount, 0)
+                const seedCount = pool.reduce((n, entry) => n + entry.swarmSummary.seedingCount, 0)
+                const downBps = pool.reduce(
+                  (n, entry) => n + entry.swarmSummary.downloadBytesPerSec,
+                  0
+                )
+                const upBps = pool.reduce((n, entry) => n + entry.swarmSummary.uploadBytesPerSec, 0)
+                const hostSummary =
+                  swarmHosts.length === 1
+                    ? swarmHosts[0]!.label
+                    : `${swarmHosts.length} connected hosts`
+                const rateSummary =
+                  downBps + upBps > 0
+                    ? ` · ↓ ${formatLocalSpeed(downBps)} · ↑ ${formatLocalSpeed(upBps)}`
+                    : ""
+                return Item(h, {
+                  variant: "outline",
+                  attrs: { "data-testid": "app-settings-swarm-readonly" }
+                }).children(
+                  ItemContent(h, [
+                    h.div.class("flex flex-wrap items-center gap-2").children(
+                      ItemTitle(h, "Swarm Monitor"),
+                      Badge(h, {
+                        color: "secondary",
+                        variant: "soft",
+                        size: "sm",
+                        pill: true,
+                        children: "Read-only"
+                      })
+                    ),
+                    ItemDescription(
+                      h,
+                      `${hostSummary} · ${dlCount} downloading · ${seedCount} seeding${rateSummary}`
+                    )
+                  ]),
+                  ItemActions(h, [
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      attrs: { "data-testid": "app-settings-swarm-readonly-btn" },
+                      onClick: AppMsg.SwarmOpenedView({}),
+                      children: [Icon(h, { name: "globe", size: 12 }), h.span("Open Monitor")]
+                    })
+                  ])
+                )
+              })()
             : null,
 
           !isLocalOnly

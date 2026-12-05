@@ -4,6 +4,8 @@ import { Html, HtmlServer } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { WorkOnIssueCommand, WorkOnItemAck } from "../client/commands/SourceControlCommands.ts"
@@ -264,6 +266,8 @@ const sampleIssueDetail: IssueDetail = {
 }
 
 describe("Monochrome @effect/ui PullRequestReviewPane & IssuesInboxPane (Play + SSR) (#37)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "drives PullRequestReviewPane across Summary, Timeline, Code (inline diff comment + draft review + thread reply/resolve), Guide (Look closely + stops), popovers, and Work on PR",
     () =>

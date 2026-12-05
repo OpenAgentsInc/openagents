@@ -305,8 +305,8 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
               );
               expect(sidebar.map((x) => x.externalId)).toEqual([
                 "cnv_01", // pinned first
-                "cnv_02", // unpinned, most recently updated
-                "cnv_03", // unpinned, older
+                "cnv_03", // unpinned, newest message/turn timestamp
+                "cnv_02", // unpinned, metadata title rename preserves updatedMs
               ]);
 
               // Archive c3 and verify archive filter

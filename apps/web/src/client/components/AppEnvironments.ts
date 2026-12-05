@@ -2,6 +2,10 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
+  DesktopHostSwarmSummary,
+  sanitizeDesktopHostSwarmSummary
+} from "@openagentsinc/shared/desktop-host.ts"
+import {
   builtInEnvironments,
   DEFAULT_ENV_ID,
   DEFAULT_SANDBOX_IMAGE,
@@ -51,7 +55,8 @@ export const AppDesktopHostItem = Schema.Struct({
   lastSeenMs: Schema.Number,
   workspaceRoots: Schema.Array(Schema.String),
   capabilities: Schema.Array(Schema.String),
-  activeGrantsCount: Schema.Number
+  activeGrantsCount: Schema.Number,
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
 })
 export type AppDesktopHostItem = typeof AppDesktopHostItem.Type
 
@@ -215,8 +220,10 @@ export const parseAppSandboxEnvironment = (raw: unknown): SandboxEnvironment | n
 }
 
 export const parseAppDesktopHostItem = (raw: unknown): AppDesktopHostItem | null => {
-  const rec = asRecord(raw)
-  if (!rec) return null
+  const outer = asRecord(raw)
+  if (!outer) return null
+  const nestedHost = asRecord(outer["host"])
+  const rec = nestedHost ?? outer
   const id = (str(rec, "id") || str(rec, "hostId") || str(rec, "host_pubkey")).trim()
   if (!id) return null
   const hostname = str(rec, "hostname").trim()
@@ -229,20 +236,27 @@ export const parseAppDesktopHostItem = (raw: unknown): AppDesktopHostItem | null
     ? (rec["capabilities"] as ReadonlyArray<unknown>)
         .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
     : []
-  const activeGrantsCount = Array.isArray(rec["activeGrants"])
-    ? rec["activeGrants"].length
+  const rawActiveGrants = nestedHost ? outer["activeGrants"] : rec["activeGrants"]
+  const activeGrantsCount = Array.isArray(rawActiveGrants)
+    ? rawActiveGrants.length
     : num(rec, "activeGrantsCount", 0)
+  const online = nestedHost ? outer["online"] === true : rec["online"] === true
+  const rawSwarm = asRecord(rec["swarmSummary"])
+  const swarmSummary = rawSwarm
+    ? sanitizeDesktopHostSwarmSummary(rawSwarm as unknown as DesktopHostSwarmSummary)
+    : undefined
   return {
     id,
     label,
     hostname,
     platform: str(rec, "platform"),
     arch: str(rec, "arch"),
-    online: rec["online"] === true,
+    online,
     lastSeenMs: num(rec, "lastSeenMs", 0) || num(rec, "last_seen_ms", 0),
     workspaceRoots,
     capabilities,
-    activeGrantsCount
+    activeGrantsCount,
+    ...(swarmSummary !== undefined ? { swarmSummary } : {})
   }
 }
 
@@ -285,6 +299,7 @@ export interface AppEnvironmentsHandlers<Msg> {
   readonly onDeleteEnvironment: (envId: string) => Msg
   readonly onMintConnectCommand: () => Msg
   readonly onRevokeHost: (hostId: string) => Msg
+  readonly onOpenHostSwarm?: ((hostId: string) => Msg) | undefined
 }
 
 export const renderAppEnvironmentsPane = <Msg>(
@@ -844,6 +859,19 @@ export const renderAppEnvironmentsPane = <Msg>(
                                       : null
                                   ]),
                                   ItemActions(h, [
+                                    host.swarmSummary !== undefined && handlers.onOpenHostSwarm
+                                      ? Button(h, {
+                                          color: "secondary",
+                                          variant: "outline",
+                                          size: "xs",
+                                          attrs: { "data-testid": `app-host-swarm-${host.id}` },
+                                          onClick: handlers.onOpenHostSwarm(host.id),
+                                          children: [
+                                            Icon(h, { name: "globe", size: 11 }),
+                                            h.span("View Swarm")
+                                          ]
+                                        })
+                                      : null,
                                     host.online && !isActiveHost
                                       ? Button(h, {
                                           color: "primary",

@@ -7,7 +7,8 @@ import { Effect, Layer, Result, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
-import { afterEach } from "vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { App } from "../client/App.ts"
 import {
   DisconnectRuntimeAck,
@@ -962,6 +963,8 @@ describe("ACP-4 End-to-End Conversational Runtime Setup, Coordinator Routing & H
 // ---- 4. Whisper-Quiet Monochrome `/settings/accounts` @effect/ui HtmlPlay Test ----
 
 describe("ACP-4 Settings → Connected Accounts: whisper-quiet runtime rows & conversational CTA (#45)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "renders single-line monochrome runtime rows (Test & Disconnect), adds ZERO new settings tabs/forms, and launches chat with prefilled prompt",
     () =>

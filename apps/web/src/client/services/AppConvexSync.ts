@@ -22,6 +22,9 @@ import {
   type ConvexSessionSnapshotWire,
   type ConvexStreamDeltaWire,
   type ConvexTurnEventWire,
+  buildAssistantTurnSyncEvents,
+  buildMinimalAssistantTurnSyncEvents,
+  clipUtf8Bytes,
   DEFAULT_CONVEX_URL,
   extractConvexEnvironmentRepos,
   mapConvexEventsToAppMessages,
@@ -31,7 +34,8 @@ import {
   normalizeConvexCreditStatus,
   normalizeConvexGitHubStatus,
   normalizeConvexTeamDetails,
-  normalizeConvexTeamsBundle
+  normalizeConvexTeamsBundle,
+  type SyncEventPayload
 } from "./SharedSyncNormalizer.ts"
 
 export {
@@ -48,6 +52,10 @@ export {
   type ConvexSessionSnapshotWire,
   type ConvexStreamDeltaWire,
   type ConvexTurnEventWire,
+  type SyncEventPayload,
+  buildAssistantTurnSyncEvents,
+  buildMinimalAssistantTurnSyncEvents,
+  clipUtf8Bytes,
   DEFAULT_CONVEX_URL,
   extractConvexEnvironmentRepos,
   mapConvexEventsToAppMessages,
@@ -60,9 +68,6 @@ export {
   normalizeConvexTeamsBundle
 }
 
-const MAX_INLINE_TEXT_BYTES = 110 * 1024
-const MAX_SYNC_EVENTS_TOTAL_BYTES = 512 * 1024
-const MAX_SYNC_ACTIVITY_ITEMS = 250
 const MAX_STREAM_DELTA_BYTES = 32 * 1024
 const TOKEN_REFRESH_MARGIN_MS = 60_000
 const DEFAULT_RETRY_DELAYS_MS: ReadonlyArray<number> = [300, 1000]
@@ -151,26 +156,11 @@ const ACCOUNT_ME_QUERY = makeFunctionReference<
   unknown
 >("accounts:me")
 
-const encoder = new TextEncoder()
-
-const utf8ByteLength = (text: string): number =>
-  text.length === 0 ? 0 : encoder.encode(text).byteLength
-
-export const clipUtf8Bytes = (text: string, maxBytes = MAX_INLINE_TEXT_BYTES): string => {
-  if (text.length === 0 || maxBytes <= 0) return ""
-  if (encoder.encode(text).byteLength <= maxBytes) return text
-  let lo = 0
-  let hi = text.length
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    if (encoder.encode(text.slice(0, mid)).byteLength <= maxBytes) {
-      lo = mid
-    } else {
-      hi = mid - 1
-    }
-  }
-  return text.slice(0, lo)
-}
+const DESKTOP_LIST_HOSTS_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  ReadonlyArray<unknown>
+>("desktop:listHosts")
 
 export const generateAppUuid = (): string => {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -193,232 +183,6 @@ export const detectAppSourceDevice = (): string => {
 export const deriveAppTitle = (prompt: string): string => {
   const single = prompt.replace(/\s+/g, " ").trim()
   return single.length <= 72 ? single : `${single.slice(0, 69)}...`
-}
-
-export interface SyncEventPayload {
-  readonly kind:
-    | "user_message"
-    | "thinking_delta"
-    | "tool_call"
-    | "tool_result"
-    | "completed"
-    | "failed"
-    | "cancelled"
-  readonly text?: string | undefined
-  readonly toolId?: string | undefined
-  readonly toolName?: string | undefined
-  readonly toolArgs?: string | undefined
-  readonly failed?: boolean | undefined
-  readonly stopReason?: string | undefined
-  readonly createdMs?: number | undefined
-}
-
-const estimateSyncEventBytes = (ev: SyncEventPayload): number =>
-  128 +
-  utf8ByteLength(ev.text ?? "") +
-  utf8ByteLength(ev.toolId ?? "") +
-  utf8ByteLength(ev.toolName ?? "") +
-  utf8ByteLength(ev.toolArgs ?? "")
-
-const buildTerminalSyncEvent = (params: {
-  readonly text: string
-  readonly errorText: string
-  readonly ending: string
-  readonly createdMs: number
-}): SyncEventPayload => {
-  const normalizedEnding = params.ending.trim().toLowerCase()
-  if (normalizedEnding === "interrupted" || normalizedEnding === "cancelled" || normalizedEnding === "stopped") {
-    const persistedText = params.text.trim().length > 0 ? params.text : params.errorText
-    return {
-      kind: "cancelled",
-      text: clipUtf8Bytes(persistedText),
-      stopReason: "cancelled",
-      createdMs: params.createdMs
-    }
-  }
-  if (
-    params.errorText.length > 0 ||
-    normalizedEnding === "error" ||
-    normalizedEnding === "failed" ||
-    normalizedEnding === "auth_required" ||
-    normalizedEnding === "usage_limit" ||
-    normalizedEnding === "dispatch_failed" ||
-    normalizedEnding === "timeout" ||
-    normalizedEnding === "bad_replies" ||
-    normalizedEnding === "no_capacity"
-  ) {
-    return {
-      kind: "failed",
-      text: clipUtf8Bytes(params.errorText || params.text || "Turn failed"),
-      failed: true,
-      stopReason:
-        normalizedEnding.length > 0 && normalizedEnding !== "finished"
-          ? normalizedEnding
-          : "failed",
-      createdMs: params.createdMs
-    }
-  }
-  return {
-    kind: "completed",
-    text: clipUtf8Bytes(params.text),
-    stopReason: "finished",
-    createdMs: params.createdMs
-  }
-}
-
-export const buildMinimalAssistantTurnSyncEvents = (params: {
-  readonly text: string
-  readonly errorText: string
-  readonly ending: string
-  readonly createdMs: number
-}): ReadonlyArray<SyncEventPayload> => [buildTerminalSyncEvent(params)]
-
-export const buildAssistantTurnSyncEvents = (params: {
-  readonly text: string
-  readonly activity: ReadonlyArray<ActivityItem>
-  readonly errorText: string
-  readonly ending: string
-  readonly createdMs: number
-  readonly maxTotalBytes?: number | undefined
-}): ReadonlyArray<SyncEventPayload> => {
-  const totalBudget = Math.max(
-    128 * 1024,
-    params.maxTotalBytes ?? MAX_SYNC_EVENTS_TOTAL_BYTES
-  )
-  const items =
-    params.activity.length > MAX_SYNC_ACTIVITY_ITEMS
-      ? params.activity.slice(params.activity.length - MAX_SYNC_ACTIVITY_ITEMS)
-      : params.activity
-
-  const terminalEvent = buildTerminalSyncEvent({
-    text: params.text,
-    errorText: params.errorText,
-    ending: params.ending,
-    createdMs: params.createdMs + items.length + 1
-  })
-  const terminalBytes = estimateSyncEventBytes(terminalEvent)
-  const activityBudget = Math.max(0, totalBudget - terminalBytes - 8 * 1024)
-
-  const itemCount = Math.max(1, items.length)
-  const perThoughtCap = Math.min(
-    MAX_INLINE_TEXT_BYTES,
-    Math.max(1024, Math.floor(activityBudget / itemCount))
-  )
-  const perCommandOutputCap = Math.min(
-    32 * 1024,
-    Math.max(512, Math.floor(activityBudget / (itemCount * 2)))
-  )
-
-  const events: Array<SyncEventPayload> = []
-  let usedBytes = 0
-  let seqIdx = 0
-
-  for (const item of items) {
-    seqIdx += 1
-    const remaining = activityBudget - usedBytes
-    if (remaining < 256) break
-
-    if (item.kind === "thought") {
-      const cap = Math.min(perThoughtCap, Math.max(0, remaining - 160))
-      const thoughtText = clipUtf8Bytes(item.text ?? "", cap)
-      if (thoughtText.length > 0) {
-        const ev: SyncEventPayload = {
-          kind: "thinking_delta",
-          text: thoughtText,
-          createdMs: params.createdMs + seqIdx
-        }
-        const evBytes = estimateSyncEventBytes(ev)
-        if (usedBytes + evBytes <= activityBudget) {
-          events.push(ev)
-          usedBytes += evBytes
-        }
-      }
-    } else if (item.kind === "command") {
-      const toolId = item.id || `cmd-${seqIdx}`
-      const cmdCap = Math.min(16 * 1024, Math.max(128, Math.floor(remaining / 4)))
-      const cmd = clipUtf8Bytes(item.command ?? "", cmdCap)
-      const callEv: SyncEventPayload = {
-        kind: "tool_call",
-        toolId,
-        toolName: "Bash",
-        toolArgs: cmd,
-        createdMs: params.createdMs + seqIdx
-      }
-      const callBytes = estimateSyncEventBytes(callEv)
-      const outputRemaining = Math.max(0, activityBudget - usedBytes - callBytes - 256)
-      const outCap = Math.min(perCommandOutputCap, outputRemaining)
-      const resultEv: SyncEventPayload = {
-        kind: "tool_result",
-        toolId,
-        toolName: "Bash",
-        text: clipUtf8Bytes(item.output ?? "", outCap),
-        failed: Boolean(item.timedOut) || (typeof item.exit === "number" && item.exit !== 0),
-        createdMs: params.createdMs + seqIdx
-      }
-      const pairBytes = callBytes + estimateSyncEventBytes(resultEv)
-      if (usedBytes + pairBytes <= activityBudget) {
-        events.push(callEv, resultEv)
-        usedBytes += pairBytes
-      }
-    } else if (item.kind === "view") {
-      const toolId = item.id || `view-${seqIdx}`
-      const pathCap = Math.min(8 * 1024, Math.max(128, Math.floor(remaining / 4)))
-      const path = clipUtf8Bytes(item.path ?? "", pathCap)
-      const callEv: SyncEventPayload = {
-        kind: "tool_call",
-        toolId,
-        toolName: "Read",
-        toolArgs: path,
-        createdMs: params.createdMs + seqIdx
-      }
-      const resultEv: SyncEventPayload = {
-        kind: "tool_result",
-        toolId,
-        toolName: "Read",
-        text: path,
-        failed: item.found === false,
-        createdMs: params.createdMs + seqIdx
-      }
-      const pairBytes = estimateSyncEventBytes(callEv) + estimateSyncEventBytes(resultEv)
-      if (usedBytes + pairBytes <= activityBudget) {
-        events.push(callEv, resultEv)
-        usedBytes += pairBytes
-      }
-    } else if (item.kind === "subagent") {
-      const toolId = item.id || `subagent-${seqIdx}`
-      const argsPayload = JSON.stringify({
-        ...(item.subagentId ? { sessionId: item.subagentId } : {}),
-        ...(item.agent ? { agent: item.agent } : {}),
-        ...(item.description ? { description: item.description } : {}),
-        ...(item.directory ? { directory: item.directory } : {}),
-        ...(item.status ? { status: item.status } : {})
-      })
-      const callEv: SyncEventPayload = {
-        kind: "tool_call",
-        toolId,
-        toolName: "subagent",
-        toolArgs: clipUtf8Bytes(argsPayload, 4 * 1024),
-        createdMs: params.createdMs + seqIdx
-      }
-      const outCap = Math.min(perCommandOutputCap, Math.max(512, remaining - 512))
-      const resultEv: SyncEventPayload = {
-        kind: "tool_result",
-        toolId,
-        toolName: "subagent",
-        text: clipUtf8Bytes(item.output ?? "", outCap),
-        failed: item.status === "failed" || item.status === "error",
-        createdMs: params.createdMs + seqIdx
-      }
-      const pairBytes = estimateSyncEventBytes(callEv) + estimateSyncEventBytes(resultEv)
-      if (usedBytes + pairBytes <= activityBudget) {
-        events.push(callEv, resultEv)
-        usedBytes += pairBytes
-      }
-    }
-  }
-
-  events.push(terminalEvent)
-  return events
 }
 
 export type SyncTokenFetcher = (forceRefresh: boolean) => Promise<AppConvexSyncToken | null>
@@ -971,6 +735,11 @@ export class AppConvexSyncClient {
     return normalizeConvexAccountProfile(raw)
   }
 
+  async listDesktopHosts(): Promise<ReadonlyArray<unknown> | null> {
+    const raw = await this.callConvex<unknown>("query", "desktop:listHosts", {})
+    return Array.isArray(raw) ? raw : null
+  }
+
   async loadLatestConversation(): Promise<{
     readonly conversations: ReadonlyArray<AppConversationSummary>
     readonly conversationId: string
@@ -1032,6 +801,9 @@ export class AppConvexLiveConnection {
   private readonly onAccountProfile:
     | ((accountId: string, profile: AppLiveAccountProfile) => void)
     | undefined
+  private readonly onDesktopHosts:
+    | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
+    | undefined
   private accountId = ""
   private watchedConversationId = ""
   private watchedProjectsTeamId: string | null = null
@@ -1048,6 +820,7 @@ export class AppConvexLiveConnection {
   private unsubProjectWorkspace: (() => void) | null = null
   private unsubGitHubStatus: (() => void) | null = null
   private unsubAccountProfile: (() => void) | null = null
+  private unsubDesktopHosts: (() => void) | null = null
   private unsubWriteSettled: (() => void) | null = null
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private startGen = 0
@@ -1090,6 +863,9 @@ export class AppConvexLiveConnection {
     readonly onAccountProfile?:
       | ((accountId: string, profile: AppLiveAccountProfile) => void)
       | undefined
+    readonly onDesktopHosts?:
+      | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
+      | undefined
   }) {
     this.syncClient = opts.syncClient
     this.onConversations = opts.onConversations
@@ -1102,6 +878,7 @@ export class AppConvexLiveConnection {
     this.onProjectWorkspace = opts.onProjectWorkspace
     this.onGitHubStatus = opts.onGitHubStatus
     this.onAccountProfile = opts.onAccountProfile
+    this.onDesktopHosts = opts.onDesktopHosts
   }
 
   start(accountId: string): void {
@@ -1245,7 +1022,8 @@ export class AppConvexLiveConnection {
       cachedRepos,
       projectWorkspace,
       githubStatus,
-      accountProfile
+      accountProfile,
+      desktopHosts
     ] = await Promise.all([
       this.syncClient.listConversations(50),
       this.onCreditsStatus ? this.syncClient.getCreditStatus() : Promise.resolve(null),
@@ -1259,7 +1037,8 @@ export class AppConvexLiveConnection {
         ? this.syncClient.getProjectWorkspace(projectWorkspaceId)
         : Promise.resolve(null),
       this.onGitHubStatus ? this.syncClient.getGitHubStatus() : Promise.resolve(null),
-      this.onAccountProfile ? this.syncClient.getAccountProfile() : Promise.resolve(null)
+      this.onAccountProfile ? this.syncClient.getAccountProfile() : Promise.resolve(null),
+      this.onDesktopHosts ? this.syncClient.listDesktopHosts() : Promise.resolve(null)
     ])
     if (this.accountId !== accountId) return
     if (conversations !== null) {
@@ -1293,6 +1072,9 @@ export class AppConvexLiveConnection {
     if (accountProfile !== null && this.onAccountProfile) {
       this.onAccountProfile(accountId, accountProfile)
     }
+    if (desktopHosts !== null && this.onDesktopHosts) {
+      this.onDesktopHosts(accountId, desktopHosts)
+    }
     const convId = this.watchedConversationId
     if (convId.length > 0) {
       await this.refreshConversationHttp(accountId, convId)
@@ -1325,7 +1107,8 @@ export class AppConvexLiveConnection {
       this.unsubEnvironments,
       this.unsubProjectWorkspace,
       this.unsubGitHubStatus,
-      this.unsubAccountProfile
+      this.unsubAccountProfile,
+      this.unsubDesktopHosts
     ]
     this.unsubSnapshot = null
     this.unsubConversations = null
@@ -1337,6 +1120,7 @@ export class AppConvexLiveConnection {
     this.unsubProjectWorkspace = null
     this.unsubGitHubStatus = null
     this.unsubAccountProfile = null
+    this.unsubDesktopHosts = null
     for (const unsub of unsubs) {
       if (unsub !== null) {
         try {
@@ -1516,6 +1300,21 @@ export class AppConvexLiveConnection {
           if (!normalized) return
           this.wsConnected = true
           this.onAccountProfile?.(accountId, normalized)
+        },
+        () => {
+          // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.onDesktopHosts) {
+      this.unsubDesktopHosts = client.onUpdate(
+        DESKTOP_LIST_HOSTS_QUERY,
+        {},
+        (rawHosts) => {
+          if (this.accountId !== accountId || !Array.isArray(rawHosts)) return
+          this.wsConnected = true
+          this.onDesktopHosts?.(accountId, rawHosts)
         },
         () => {
           // Recovered by ConvexClient + focus refresh.

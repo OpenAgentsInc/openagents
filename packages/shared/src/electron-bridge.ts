@@ -765,6 +765,11 @@ export interface SwarmDiscoverySnapshot {
   readonly dhtStatus: string
   readonly dhtNodes: number
   readonly dhtPeerHits: number
+  readonly pylonEnabled?: boolean | undefined
+  readonly pylonStatus?: string | undefined
+  readonly pylonRelays?: number | undefined
+  readonly pylonBeacons?: number | undefined
+  readonly pylonPeerHits?: number | undefined
 }
 
 export interface PirateFaceSearchRow {

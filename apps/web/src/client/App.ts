@@ -41,7 +41,7 @@ import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
-  ENABLE_WEB_EXTENDED_WORKSPACE_UI
+  isWebExtendedWorkspaceUiEnabled
 } from "@openagentsinc/shared/workspace-flags.ts"
 import { agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
 import {
@@ -1521,7 +1521,7 @@ export const App = AppSpec.make({
       return renderUiShowcaseOrNotFoundView(h, model, authStatus)
     }
 
-    const extendedUi = ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const extendedUi = isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const onProjectsScreen = teamsProjectsUi && model.route._tag === "Projects"
     const onProjectWorkspaceScreen = teamsProjectsUi && model.route._tag === "ProjectWorkspace"

@@ -488,6 +488,7 @@ export const OAComposerProps = Schema.Struct({
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
   desktopHosts: Schema.optional(Schema.Array(OAHandoffHostOption)),
+  extendedWorkspaceUi: Schema.optional(Schema.Boolean),
   draftKey: Schema.optional(Schema.String),
   testId: Schema.optional(Schema.String)
 })

@@ -2473,6 +2473,7 @@ export const OAComposer = Html.component({
                     stashEntries: model.stashEntries,
                     voiceState,
                     voiceDuplexActive,
+                    extendedWorkspaceUi: props.extendedWorkspaceUi,
                     sendAriaLabel: props.sendAriaLabel,
                     stopAriaLabel: props.stopAriaLabel,
                     sendTestId: props.sendTestId,

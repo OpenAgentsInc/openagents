@@ -7,6 +7,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -283,6 +285,8 @@ describe("ManagedPolicy fail-closed enforcement & DiagnosticsRoutes", () => {
 })
 
 describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/ui Play + SSR)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "renders DiagnosticsSettingsPanel under /settings/diagnostics with live health, pressure warning, policy, trace copy, OTLP save, and locale switching",
     () =>

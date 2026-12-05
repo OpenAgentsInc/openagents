@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { parseDesktopHostTelemetry, redactFleetSecrets } from "./desktop-host-telemetry.ts"
 
 /**
  * Shared NIP-HOST + NIP-REACH + NIP-TERM + NIP-WS contract types and
@@ -82,6 +83,260 @@ export const DesktopGrantRecord = Schema.Struct({
 })
 export type DesktopGrantRecord = typeof DesktopGrantRecord.Type
 
+export const MAX_DESKTOP_HOST_SWARM_TORRENTS = 24 as const
+
+export const DesktopHostSwarmSourceMix = Schema.Literals([
+  "lan",
+  "swarm",
+  "swarm+hf",
+  "hf"
+])
+export type DesktopHostSwarmSourceMix = typeof DesktopHostSwarmSourceMix.Type
+
+export const DesktopHostSwarmEdition = Schema.Literals(["v1", "v2", "hybrid"])
+export type DesktopHostSwarmEdition = typeof DesktopHostSwarmEdition.Type
+
+export const DesktopHostSwarmTorrentState = Schema.Literals([
+  "downloading",
+  "seeding",
+  "verifying",
+  "paused",
+  "error"
+])
+export type DesktopHostSwarmTorrentState = typeof DesktopHostSwarmTorrentState.Type
+
+export const DesktopHostSwarmTorrentRow = Schema.Struct({
+  id: Schema.String,
+  displayName: Schema.String,
+  edition: DesktopHostSwarmEdition,
+  state: DesktopHostSwarmTorrentState,
+  totalBytes: Schema.Number,
+  verifiedBytes: Schema.Number,
+  downloadBytesPerSec: Schema.Number,
+  uploadBytesPerSec: Schema.Number,
+  uploadedBytes: Schema.Number,
+  seeders: Schema.Number,
+  connectedPeers: Schema.Number,
+  sourceMix: DesktopHostSwarmSourceMix,
+  btmh: Schema.optional(Schema.String),
+  btih: Schema.optional(Schema.String),
+  piecesRoot: Schema.optional(Schema.String),
+  pieceCount: Schema.optional(Schema.Number),
+  merkleVerified: Schema.optional(Schema.Boolean)
+})
+export type DesktopHostSwarmTorrentRow = typeof DesktopHostSwarmTorrentRow.Type
+
+export const DesktopHostSwarmSummary = Schema.Struct({
+  enabled: Schema.Boolean,
+  pausedOnBattery: Schema.Boolean,
+  pausedAll: Schema.Boolean,
+  activeTorrents: Schema.Number,
+  downloadingCount: Schema.Number,
+  seedingCount: Schema.Number,
+  connectedPeers: Schema.Number,
+  lanPeers: Schema.Number,
+  downloadBytesPerSec: Schema.Number,
+  uploadBytesPerSec: Schema.Number,
+  uploadedBytesTotal: Schema.Number,
+  listenPort: Schema.Number,
+  dhtNodes: Schema.Number,
+  lsdPeerHits: Schema.Number,
+  nipPylonPeerHits: Schema.optional(Schema.Number),
+  trackersOk: Schema.Number,
+  trackersTotal: Schema.Number,
+  updatedAtMs: Schema.Number,
+  torrents: Schema.Array(DesktopHostSwarmTorrentRow)
+})
+export type DesktopHostSwarmSummary = typeof DesktopHostSwarmSummary.Type
+
+const HEX_40_RE = /^[0-9a-f]{40}$/i
+const HEX_64_RE = /^[0-9a-f]{64}$/i
+const SAFE_SWARM_ID_RE = /^[A-Za-z0-9._-]{1,96}$/
+const SECRET_SWARM_TOKEN_RE = /pfct_[A-Za-z0-9._~+=-]*/gi
+const SCHEME_PREFIX_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
+const TRACKER_PASSKEY_RE = /:6970\/[^\s/?#]+\/announce/gi
+
+export const sanitizeDesktopHostSwarmBasename = (
+  raw: string | null | undefined,
+  fallback = "model-shard"
+): string => {
+  if (!raw || typeof raw !== "string") return fallback
+  let cleaned = raw
+    .replace(/[\r\n\0]+/g, " ")
+    .replace(TRACKER_PASSKEY_RE, "")
+    .replace(SECRET_SWARM_TOKEN_RE, "")
+    .trim()
+  if (SCHEME_PREFIX_RE.test(cleaned)) {
+    cleaned = cleaned.replace(SCHEME_PREFIX_RE, "")
+  }
+  const qIdx = cleaned.search(/[?#]/)
+  if (qIdx >= 0) cleaned = cleaned.slice(0, qIdx)
+  cleaned = cleaned.replace(/\\/g, "/").replace(/^[A-Za-z]:\//, "/")
+  const segments = cleaned
+    .split("/")
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        s.length > 0 &&
+        s !== "." &&
+        s !== ".." &&
+        s.toLowerCase() !== "announce" &&
+        !/^pfct_/i.test(s) &&
+        !/:6970\b/.test(s)
+    )
+  const base = (segments[segments.length - 1] ?? "")
+    .replace(SECRET_SWARM_TOKEN_RE, "")
+    .replace(/[/:\\]+/g, "_")
+    .trim()
+    .slice(0, 128)
+  if (!base || base === "." || base === "..") return fallback
+  return base
+}
+
+export const sanitizeDesktopHostSwarmHash = (
+  raw: string | null | undefined,
+  expectedHexLen: 40 | 64
+): string | undefined => {
+  if (!raw || typeof raw !== "string") return undefined
+  const trimmed = raw.trim().toLowerCase()
+  const ok = expectedHexLen === 64 ? HEX_64_RE.test(trimmed) : HEX_40_RE.test(trimmed)
+  return ok ? trimmed : undefined
+}
+
+export const sanitizeDesktopHostSwarmId = (
+  rawId: string | null | undefined,
+  btmh: string | undefined,
+  btih: string | undefined,
+  fallbackIndex: number
+): string => {
+  if (btmh) return btmh
+  if (btih) return btih
+  const base = sanitizeDesktopHostSwarmBasename(rawId, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96)
+  if (base.length > 0 && SAFE_SWARM_ID_RE.test(base) && !/^pfct_/i.test(base)) {
+    return base
+  }
+  return `swarm-${fallbackIndex + 1}`
+}
+
+const clampNonNegInt = (v: unknown): number => {
+  const n = typeof v === "number" ? v : Number(v)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+const swarmStateSortRank = (state: DesktopHostSwarmTorrentState): number => {
+  if (state === "downloading") return 0
+  if (state === "verifying") return 1
+  if (state === "seeding") return 2
+  if (state === "paused") return 3
+  return 4
+}
+
+export const sanitizeDesktopHostSwarmSummary = (
+  input: DesktopHostSwarmSummary | null | undefined
+): DesktopHostSwarmSummary | undefined => {
+  if (!input || typeof input !== "object") return undefined
+  const rawRows = Array.isArray(input.torrents) ? input.torrents : []
+  const cleanedRows: Array<DesktopHostSwarmTorrentRow> = rawRows.map((row, idx) => {
+    const btmh = sanitizeDesktopHostSwarmHash(row.btmh, 64)
+    const btih = sanitizeDesktopHostSwarmHash(row.btih, 40)
+    const piecesRoot = sanitizeDesktopHostSwarmHash(row.piecesRoot, 64)
+    const id = sanitizeDesktopHostSwarmId(row.id, btmh, btih, idx)
+    const displayName = sanitizeDesktopHostSwarmBasename(row.displayName, id)
+    const edition: DesktopHostSwarmEdition =
+      row.edition === "v1" || row.edition === "v2" || row.edition === "hybrid"
+        ? row.edition
+        : "v2"
+    const state: DesktopHostSwarmTorrentState =
+      row.state === "downloading" ||
+      row.state === "seeding" ||
+      row.state === "verifying" ||
+      row.state === "paused" ||
+      row.state === "error"
+        ? row.state
+        : "seeding"
+    const sourceMix: DesktopHostSwarmSourceMix =
+      row.sourceMix === "lan" ||
+      row.sourceMix === "swarm" ||
+      row.sourceMix === "swarm+hf" ||
+      row.sourceMix === "hf"
+        ? row.sourceMix
+        : "swarm"
+    const totalBytes = clampNonNegInt(row.totalBytes)
+    const verifiedBytes = Math.min(
+      totalBytes > 0 ? totalBytes : clampNonNegInt(row.verifiedBytes),
+      clampNonNegInt(row.verifiedBytes)
+    )
+    const pieceCount =
+      row.pieceCount !== undefined ? clampNonNegInt(row.pieceCount) : undefined
+    return {
+      id,
+      displayName,
+      edition,
+      state,
+      totalBytes,
+      verifiedBytes,
+      downloadBytesPerSec: clampNonNegInt(row.downloadBytesPerSec),
+      uploadBytesPerSec: clampNonNegInt(row.uploadBytesPerSec),
+      uploadedBytes: clampNonNegInt(row.uploadedBytes),
+      seeders: clampNonNegInt(row.seeders),
+      connectedPeers: clampNonNegInt(row.connectedPeers),
+      sourceMix,
+      ...(btmh ? { btmh } : {}),
+      ...(btih ? { btih } : {}),
+      ...(piecesRoot ? { piecesRoot } : {}),
+      ...(pieceCount !== undefined && pieceCount > 0 ? { pieceCount } : {}),
+      ...(typeof row.merkleVerified === "boolean"
+        ? { merkleVerified: row.merkleVerified }
+        : {})
+    }
+  })
+
+  cleanedRows.sort((a, b) => {
+    const rankDiff = swarmStateSortRank(a.state) - swarmStateSortRank(b.state)
+    if (rankDiff !== 0) return rankDiff
+    if (a.state === "downloading" || a.state === "verifying") {
+      if (b.downloadBytesPerSec !== a.downloadBytesPerSec) {
+        return b.downloadBytesPerSec - a.downloadBytesPerSec
+      }
+    } else if (b.uploadBytesPerSec !== a.uploadBytesPerSec) {
+      return b.uploadBytesPerSec - a.uploadBytesPerSec
+    }
+    if (b.totalBytes !== a.totalBytes) return b.totalBytes - a.totalBytes
+    return a.displayName.localeCompare(b.displayName)
+  })
+
+  const boundedRows = cleanedRows.slice(0, MAX_DESKTOP_HOST_SWARM_TORRENTS)
+  const nipPylonPeerHits =
+    input.nipPylonPeerHits !== undefined
+      ? clampNonNegInt(input.nipPylonPeerHits)
+      : undefined
+
+  return {
+    enabled: Boolean(input.enabled),
+    pausedOnBattery: Boolean(input.pausedOnBattery),
+    pausedAll: Boolean(input.pausedAll),
+    activeTorrents: clampNonNegInt(input.activeTorrents),
+    downloadingCount: clampNonNegInt(input.downloadingCount),
+    seedingCount: clampNonNegInt(input.seedingCount),
+    connectedPeers: clampNonNegInt(input.connectedPeers),
+    lanPeers: clampNonNegInt(input.lanPeers),
+    downloadBytesPerSec: clampNonNegInt(input.downloadBytesPerSec),
+    uploadBytesPerSec: clampNonNegInt(input.uploadBytesPerSec),
+    uploadedBytesTotal: clampNonNegInt(input.uploadedBytesTotal),
+    listenPort: clampNonNegInt(input.listenPort),
+    dhtNodes: clampNonNegInt(input.dhtNodes),
+    lsdPeerHits: clampNonNegInt(input.lsdPeerHits),
+    ...(nipPylonPeerHits !== undefined ? { nipPylonPeerHits } : {}),
+    trackersOk: clampNonNegInt(input.trackersOk),
+    trackersTotal: clampNonNegInt(input.trackersTotal),
+    updatedAtMs: clampNonNegInt(input.updatedAtMs),
+    torrents: boundedRows
+  }
+}
+
 export const DesktopHostPresence = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
@@ -106,7 +361,8 @@ export const DesktopHostPresence = Schema.Struct({
   lastCrashSummary: Schema.optional(Schema.String),
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
-  maxRuns: Schema.optional(Schema.Number)
+  maxRuns: Schema.optional(Schema.Number),
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
 })
 export type DesktopHostPresence = typeof DesktopHostPresence.Type
 
@@ -174,7 +430,8 @@ export const RegisterDesktopHostRequest = Schema.Struct({
   lastCrashSummary: Schema.optional(Schema.String),
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
-  maxRuns: Schema.optional(Schema.Number)
+  maxRuns: Schema.optional(Schema.Number),
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
 })
 export type RegisterDesktopHostRequest = typeof RegisterDesktopHostRequest.Type
 
@@ -196,7 +453,8 @@ export const HeartbeatDesktopHostRequest = Schema.Struct({
   lastCrashSummary: Schema.optional(Schema.String),
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
-  maxRuns: Schema.optional(Schema.Number)
+  maxRuns: Schema.optional(Schema.Number),
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
 })
 export type HeartbeatDesktopHostRequest = typeof HeartbeatDesktopHostRequest.Type
 
@@ -568,6 +826,99 @@ export const resolveDesktopHostSelector = <T extends DesktopHostTargetCandidate>
   if (bySub) return bySub
 
   return { ok: false, reason: "not_found", candidates: sorted }
+}
+
+export interface ResolvedFleetTelemetryPatch {
+  readonly daemonVersion?: string
+  readonly workerVersion?: string
+  readonly stagedVersion?: string
+  readonly drainState?: DesktopHostDrainState
+  readonly diskFreeGb?: number
+  readonly uptimeMs?: number
+  readonly lastCrashSummary?: string
+  readonly updateStatus?: DesktopHostUpdateStatus
+  readonly activeRuns?: number
+  readonly maxRuns?: number
+  readonly swarmSummary?: DesktopHostSwarmSummary
+}
+
+export const resolveFleetTelemetryFields = (input: {
+  readonly capabilities?: ReadonlyArray<string> | undefined
+  readonly daemonVersion?: string | undefined
+  readonly workerVersion?: string | undefined
+  readonly stagedVersion?: string | undefined
+  readonly drainState?: DesktopHostDrainState | undefined
+  readonly diskFreeGb?: number | undefined
+  readonly uptimeMs?: number | undefined
+  readonly lastCrashSummary?: string | undefined
+  readonly updateStatus?: DesktopHostUpdateStatus | undefined
+  readonly activeRuns?: number | undefined
+  readonly maxRuns?: number | undefined
+  readonly swarmSummary?: DesktopHostSwarmSummary | undefined
+}): ResolvedFleetTelemetryPatch => {
+  const parsed =
+    input.capabilities !== undefined ? parseDesktopHostTelemetry(input.capabilities) : undefined
+  const hasSysTag = (input.capabilities ?? []).some(
+    (c) => typeof c === "string" && c.trim().startsWith("sys:v1:")
+  )
+  const daemonVersion =
+    input.daemonVersion !== undefined
+      ? input.daemonVersion.trim().slice(0, 64)
+      : parsed?.daemonVersion !== undefined
+        ? parsed.daemonVersion.slice(0, 64)
+        : undefined
+  const workerVersion =
+    input.workerVersion !== undefined
+      ? input.workerVersion.trim().slice(0, 64)
+      : parsed?.workerVersion !== undefined
+        ? parsed.workerVersion.slice(0, 64)
+        : undefined
+  const stagedVersion =
+    input.stagedVersion !== undefined
+      ? input.stagedVersion.trim().slice(0, 64)
+      : parsed?.stagedVersion !== undefined
+        ? parsed.stagedVersion.slice(0, 64)
+        : undefined
+  const drainState = input.drainState !== undefined ? input.drainState : parsed?.drainState
+  const diskFreeGb =
+    input.diskFreeGb !== undefined && Number.isFinite(input.diskFreeGb) && input.diskFreeGb >= 0
+      ? input.diskFreeGb
+      : parsed?.diskFreeGb
+  const uptimeMs =
+    input.uptimeMs !== undefined && Number.isFinite(input.uptimeMs) && input.uptimeMs >= 0
+      ? Math.floor(input.uptimeMs)
+      : parsed?.uptimeMs
+  const lastCrashSummary =
+    input.lastCrashSummary !== undefined
+      ? redactFleetSecrets(input.lastCrashSummary.trim()).slice(0, 2048)
+      : undefined
+  const updateStatus = input.updateStatus !== undefined ? input.updateStatus : parsed?.updateStatus
+  const activeRuns =
+    input.activeRuns !== undefined && Number.isFinite(input.activeRuns) && input.activeRuns >= 0
+      ? Math.floor(input.activeRuns)
+      : hasSysTag
+        ? parsed!.activeRuns
+        : undefined
+  const maxRuns =
+    input.maxRuns !== undefined && Number.isFinite(input.maxRuns) && input.maxRuns >= 1
+      ? Math.floor(input.maxRuns)
+      : hasSysTag
+        ? parsed!.maxRuns
+        : undefined
+  const swarmSummary = sanitizeDesktopHostSwarmSummary(input.swarmSummary)
+  return {
+    ...(daemonVersion !== undefined ? { daemonVersion } : {}),
+    ...(workerVersion !== undefined ? { workerVersion } : {}),
+    ...(stagedVersion !== undefined ? { stagedVersion } : {}),
+    ...(drainState !== undefined ? { drainState } : {}),
+    ...(diskFreeGb !== undefined ? { diskFreeGb } : {}),
+    ...(uptimeMs !== undefined ? { uptimeMs } : {}),
+    ...(lastCrashSummary !== undefined ? { lastCrashSummary } : {}),
+    ...(updateStatus !== undefined ? { updateStatus } : {}),
+    ...(activeRuns !== undefined ? { activeRuns } : {}),
+    ...(maxRuns !== undefined ? { maxRuns } : {}),
+    ...(swarmSummary !== undefined ? { swarmSummary } : {})
+  }
 }
 
 export {

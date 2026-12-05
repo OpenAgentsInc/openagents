@@ -911,6 +911,7 @@ const mapConvexDesktopHosts = (
       readonly capabilities: ReadonlyArray<string>
       readonly lastSeenMs: number
       readonly updatedMs: number
+      readonly swarmSummary?: DesktopHostPresence["swarmSummary"]
     }
     readonly online: boolean
     readonly activeGrants: ReadonlyArray<{
@@ -954,6 +955,7 @@ const mapConvexDesktopHosts = (
     online: s.online,
     lastSeenMs: s.host.lastSeenMs,
     updatedAtMs: s.host.updatedMs,
+    ...(s.host.swarmSummary !== undefined ? { swarmSummary: s.host.swarmSummary } : {}),
     activeGrants: s.activeGrants.map(
       (g): DesktopGrantRecord => ({
         id: g.grantId,

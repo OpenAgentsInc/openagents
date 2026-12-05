@@ -3,7 +3,7 @@ import { TestConfect as TestConfect_ } from "@confect/test"
 import { Router } from "effect/ui"
 import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -32,6 +32,7 @@ import {
   EnvironmentsQuery,
   ProjectsQuery,
   ProjectWorkspaceQuery,
+  TeamsQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
@@ -367,7 +368,11 @@ const confectModules: Record<string, () => Promise<unknown>> = {
   "../../convex/_generated/api.js": async () => ({})
 }
 
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
+
 describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "persists Coordinator, Threads, multi-repo PRs, Library/Comments, Routines, Connectors & MEMORY.md in Confect tables with team sharing",
     () =>
@@ -1000,6 +1005,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           }),
           SessionStream.toLayer(({ sessionId }) => Stream.succeed(sampleSnapshot(sessionId))),
           WorkspaceQueriesSsr,
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
           EnvironmentsQuery.toLayer(() =>
             Effect.succeed({
               environments: [...builtInEnvironments(1000)],
@@ -1518,6 +1524,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
             Stream.succeed(sampleSnapshot(sessionId, { messages: [], status: "ready" }))
           ),
           WorkspaceQueriesSsr,
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
           EnvironmentsQuery.toLayer(() =>
             Effect.succeed({
               environments: [...builtInEnvironments(1000)],

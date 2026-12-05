@@ -9,6 +9,7 @@ import RequireAccount from "./middleware/RequireAccount.spec";
 import {
   DesktopHostDrainStateSchema,
   DesktopHostRightSchema,
+  DesktopHostSwarmSummarySchema,
   DesktopHostUpdateStatusSchema,
   DesktopRefusalCodeSchema,
 } from "./shared/schemas";
@@ -57,6 +58,7 @@ export default GroupSpec.make()
         updateStatus: Schema.optional(DesktopHostUpdateStatusSchema),
         activeRuns: Schema.optional(Schema.Number),
         maxRuns: Schema.optional(Schema.Number),
+        swarmSummary: Schema.optional(DesktopHostSwarmSummarySchema),
       }),
       returns: () => desktopHostsTable.Doc,
       error: () => DesktopRefusalError,
@@ -79,6 +81,7 @@ export default GroupSpec.make()
         updateStatus: Schema.optional(DesktopHostUpdateStatusSchema),
         activeRuns: Schema.optional(Schema.Number),
         maxRuns: Schema.optional(Schema.Number),
+        swarmSummary: Schema.optional(DesktopHostSwarmSummarySchema),
       }),
       returns: () => desktopHostsTable.Doc,
       error: () => DesktopRefusalError,

@@ -268,25 +268,39 @@ const renderTrackersTab = (
   trackers: ReadonlyArray<AppSwarmTracker>,
   discovery: AppSwarmDiscovery | undefined,
   busy: boolean
-) =>
-  h.div
+) => {
+  const okTrackers = trackers.filter((t) => t.status === "ok" || t.status === "announcing").length
+  return h.div
     .class("flex flex-col gap-3")
     .attrs({ "data-testid": "swarm-inspector-trackers" })
     .children(
       h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-        h.div.class("flex items-center gap-3 flex-wrap text-xs font-mono text-secondary").children(
-          h.span(
-            discovery?.lsdEnabled
-              ? `BEP 14 LAN LSD: port ${discovery.lsdPort} · ${discovery.lsdAnnounces} announces · ${discovery.lsdPeerHits} hits`
-              : "BEP 14 LAN LSD: disabled"
+        h.div
+          .class("flex items-center gap-3 flex-wrap text-xs font-mono text-secondary")
+          .attrs({ "data-testid": "swarm-inspector-discovery-sources" })
+          .children(
+            h.span(`Trackers: ${okTrackers}/${trackers.length} active`),
+            h.span("·"),
+            h.span(
+              discovery?.lsdEnabled
+                ? `BEP 14 LAN LSD: port ${discovery.lsdPort} · ${discovery.lsdAnnounces} announces · ${discovery.lsdPeerHits} hits`
+                : "BEP 14 LAN LSD: disabled"
+            ),
+            h.span("·"),
+            h.span(
+              discovery?.dhtEnabled
+                ? `Mainline DHT: ${discovery.dhtStatus} (${discovery.dhtNodes} bootstrap nodes · ${discovery.dhtPeerHits} hits)`
+                : "Mainline DHT: disabled"
+            ),
+            h.span("·"),
+            h.span
+              .attrs({ "data-testid": "swarm-inspector-pylon-summary" })
+              .children(
+                discovery?.pylonEnabled
+                  ? `NIP-PYLON Nostr: kind 30200/30210 (${discovery.pylonRelays ?? 1} relays · ${discovery.pylonBeacons ?? 0} beacons · ${discovery.pylonPeerHits ?? 0} btmh hits)`
+                  : "NIP-PYLON Nostr: disabled"
+              )
           ),
-          h.span("·"),
-          h.span(
-            discovery?.dhtEnabled
-              ? `Mainline DHT: ${discovery.dhtStatus} (${discovery.dhtNodes} bootstrap nodes · ${discovery.dhtPeerHits} hits)`
-              : "Mainline DHT: disabled"
-          )
-        ),
         Button(h, {
           size: "xs",
           variant: "outline",
@@ -367,6 +381,7 @@ const renderTrackersTab = (
             )
           )
     )
+}
 
 const renderFilesTab = (h: Html.H<AppMsg>, torrent: AppSwarmTorrentRow) =>
   h.div

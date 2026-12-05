@@ -4,6 +4,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { DiagnosticsSettingsPanel } from "../client/components/DiagnosticsSettingsPanel.ts"
@@ -252,6 +254,8 @@ const sampleUsageSummary: UsageSummary = {
 }
 
 describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage & voice", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "auto-fetches live diagnostics on mount when hydrated with uninitialized placeholder snapshot (without clicking Refresh)",
     () =>

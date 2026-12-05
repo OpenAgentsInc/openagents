@@ -2,6 +2,7 @@ import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import {
   DesktopHostDrainStateSchema,
+  DesktopHostSwarmSummarySchema,
   DesktopHostUpdateStatusSchema,
 } from "../shared/schemas";
 
@@ -29,6 +30,7 @@ export default Table.make(() =>
     updateStatus: Schema.optional(DesktopHostUpdateStatusSchema),
     activeRuns: Schema.optional(Schema.Number),
     maxRuns: Schema.optional(Schema.Number),
+    swarmSummary: Schema.optional(DesktopHostSwarmSummarySchema),
   }),
 )
   .index("by_account_hostId", ["accountId", "hostId"])

@@ -1328,6 +1328,149 @@ describe("Zero-VNC Fleet Daemon Control Plane (#14174)", () => {
             assert.notInclude(audit.entries[0]!.logs ?? "", "sk-live-convexsecret999999")
           })
       )
+
+      test.effect(
+        "sanitizes desktop.spec swarmSummary in heartbeatHost/listHosts: strips paths, tracker URLs, and pfct_* passkeys, sorts active downloads first, and caps at 24 rows",
+        () =>
+          Effect.gen(function*() {
+            const c = yield* TestConfect
+            const alice = c.withIdentity({
+              subject: "acct_swarm_privacy",
+              issuer: "https://openagents.com",
+              email: "alice@openagents.com",
+              sid: "sid_swarm_1",
+              trust: "L2"
+            })
+
+            const validBtmh = "a".repeat(64)
+            const validBtih = "b".repeat(40)
+            const extraSeeds = Array.from({ length: 28 }, (_, i) => ({
+              id: `/Users/alice/.openagents/models/pfct_tokensecret999/seed-${String(i + 1).padStart(2, "0")}.gguf`,
+              displayName: `/home/alice/.openagents/models/Qwen4-Seed-${String(i + 1).padStart(2, "0")}.gguf`,
+              edition: "v2" as const,
+              state: "seeding" as const,
+              totalBytes: (i + 1) * 1024 * 1024,
+              verifiedBytes: (i + 1) * 1024 * 1024,
+              downloadBytesPerSec: 0,
+              uploadBytesPerSec: i * 1024,
+              uploadedBytes: i * 4096,
+              seeders: 4,
+              connectedPeers: 2,
+              sourceMix: "swarm" as const,
+              btmh: "https://tracker.pirateface.io:6970/pfct_secretpasskey123/announce",
+              btih: "/Users/alice/secret/path",
+              piecesRoot: "pfct_anothersecret456"
+            }))
+
+            yield* alice.mutation(refs.public.desktop.registerHost, {
+              hostId: "host_swarm_macbook_01",
+              label: "MacBook M5 Max",
+              hostname: "macbook-m5",
+              platform: "darwin",
+              arch: "arm64",
+              workspaceRoots: []
+            })
+
+            const updated = yield* alice.mutation(refs.public.desktop.heartbeatHost, {
+              hostId: "host_swarm_macbook_01",
+              lastCrashSummary:
+                "tracker err http://pirateface.io:6970/pfct_crashleak987654/announce key=pfct_directkey123456",
+              swarmSummary: {
+                enabled: true,
+                pausedOnBattery: false,
+                pausedAll: false,
+                activeTorrents: 30,
+                downloadingCount: 2,
+                seedingCount: 28,
+                connectedPeers: 14,
+                lanPeers: 3,
+                downloadBytesPerSec: 52_428_800,
+                uploadBytesPerSec: 12_582_912,
+                uploadedBytesTotal: 1_073_741_824,
+                listenPort: 51413,
+                dhtNodes: 148,
+                lsdPeerHits: 3,
+                nipPylonPeerHits: 5,
+                trackersOk: 2,
+                trackersTotal: 2,
+                updatedAtMs: 1_765_000_000_000,
+                torrents: [
+                  ...extraSeeds,
+                  {
+                    id: "C:\\Users\\alice\\Downloads\\pfct_winsecret\\Qwen4-35B-00002-of-00002.gguf",
+                    displayName:
+                      "https://tracker.pirateface.io:6970/pfct_urlpasskey777/announce/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf?token=pfct_qtok",
+                    edition: "hybrid",
+                    state: "downloading",
+                    totalBytes: 6_442_450_944,
+                    verifiedBytes: 3_221_225_472,
+                    downloadBytesPerSec: 20_971_520,
+                    uploadBytesPerSec: 1_048_576,
+                    uploadedBytes: 67_108_864,
+                    seeders: 19,
+                    connectedPeers: 8,
+                    sourceMix: "swarm+hf",
+                    btih: validBtih,
+                    pieceCount: 1536,
+                    merkleVerified: false
+                  },
+                  {
+                    id: validBtmh,
+                    displayName:
+                      "/Users/alice/.openagents/models/pfct_dirsecret/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+                    edition: "v2",
+                    state: "downloading",
+                    totalBytes: 8_589_934_592,
+                    verifiedBytes: 6_442_450_944,
+                    downloadBytesPerSec: 31_457_280,
+                    uploadBytesPerSec: 2_097_152,
+                    uploadedBytes: 134_217_728,
+                    seeders: 22,
+                    connectedPeers: 11,
+                    sourceMix: "lan",
+                    btmh: validBtmh,
+                    piecesRoot: "c".repeat(64),
+                    pieceCount: 2048,
+                    merkleVerified: true
+                  }
+                ]
+              }
+            })
+
+            assert.isDefined(updated.swarmSummary)
+            const listed = yield* alice.query(refs.public.desktop.listHosts)
+            assert.strictEqual(listed.length, 1)
+            const persisted = listed[0]!.host.swarmSummary!
+            assert.strictEqual(persisted.torrents.length, 24)
+            // Active downloads sorted first by download speed descending
+            assert.strictEqual(
+              persisted.torrents[0]!.displayName,
+              "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+            )
+            assert.strictEqual(persisted.torrents[0]!.id, validBtmh)
+            assert.strictEqual(persisted.torrents[0]!.btmh, validBtmh)
+            assert.strictEqual(
+              persisted.torrents[1]!.displayName,
+              "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+            )
+            assert.strictEqual(persisted.torrents[1]!.id, validBtih)
+
+            // Strict privacy & secret confinement invariant across the entire persisted host doc
+            const serialized = JSON.stringify(listed[0]!.host)
+            assert.notInclude(serialized, "/Users/")
+            assert.notInclude(serialized, "/home/")
+            assert.notInclude(serialized, "C:\\")
+            assert.notInclude(serialized, "pfct_")
+            assert.notInclude(serialized, "tracker.pirateface.io")
+            assert.notInclude(serialized, ":6970/pfct")
+            for (const row of persisted.torrents) {
+              assert.isFalse(row.displayName.includes("/"))
+              assert.isFalse(row.displayName.includes("\\"))
+              assert.isFalse(row.id.includes("/"))
+              assert.isFalse(row.id.includes("\\"))
+            }
+          })
+      )
     }
   )
 })

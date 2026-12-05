@@ -21,6 +21,11 @@ import type {
 } from "../schemas.ts"
 import { renderSwarmDetailInspector } from "./swarmInspectorView.ts"
 import { renderSwarmActiveModal } from "./swarmModalsView.ts"
+import {
+  groupSwarmTorrentRows,
+  type SwarmShardBundle,
+  type SwarmShardInfo
+} from "./swarmShardGrouping.ts"
 
 const UPLOAD_LIMIT_ITEMS = [
   { value: "2", label: "Up: 2 MB/s" },
@@ -208,11 +213,300 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
     model.swarm.sortColumn,
     model.swarm.sortDir
   )
+  const groupedItems = groupSwarmTorrentRows(sortedRows)
   const selectedTorrent =
     allTorrents.find((t) => t.id === model.swarm.selectedTorrentId) ??
     sortedRows[0] ??
     allTorrents[0] ??
     null
+
+  const renderTorrentTableRow = (
+    row: AppSwarmTorrentRow,
+    shardInfo: SwarmShardInfo | null,
+    indented: boolean
+  ) => {
+    const pct = Math.round(computeProgressRatio(row) * 100)
+    const ratio = computeShareRatio(row)
+    const mix = formatSourceMixBadge(row)
+    const isSelected = selectedTorrent?.id === row.id
+    const isPaused = row.state === "paused"
+    const stateColor:
+      | "success"
+      | "info"
+      | "warning"
+      | "danger"
+      | "secondary" =
+      row.state === "seeding"
+        ? "success"
+        : row.state === "downloading" || row.state === "verifying"
+          ? "info"
+          : row.state === "paused"
+            ? "warning"
+            : row.state === "error"
+              ? "danger"
+              : "secondary"
+
+    const selectRow = () =>
+      AppMsg.SwarmSelectedTorrent({ torrentId: row.id })
+
+    return h.tr
+      .key(row.id)
+      .attrs({
+        "data-selected": isSelected ? "true" : "false",
+        "data-testid": "swarm-transfer-row",
+        "data-torrent-id": row.id
+      })
+      .children(
+        h.td.on("click", selectRow).children(
+          h.div.class(`flex items-center gap-2 min-w-0${indented ? " pl-5" : ""}`).children(
+            shardInfo
+              ? Badge(h, {
+                  size: "sm",
+                  variant: "outline",
+                  color: "secondary",
+                  pill: true,
+                  attrs: { "data-testid": `swarm-row-shard-badge-${row.id}` },
+                  children: `Shard ${shardInfo.shardIndex}/${shardInfo.expectedShards}`
+                })
+              : null,
+            h.span
+              .class("font-medium text-primary truncate max-w-[260px]")
+              .attrs({ title: row.filePath })
+              .children(row.displayName),
+            Badge(h, {
+              size: "sm",
+              variant: "soft",
+              color: stateColor,
+              pill: true,
+              children: row.state
+            })
+          )
+        ),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .on("click", selectRow)
+          .children(formatLocalBytes(row.totalBytes)),
+        h.td.on("click", selectRow).children(
+          h.div.class("flex items-center gap-2 min-w-[120px]").children(
+            h.div.class("oa-swarm-progress-track").children(
+              h.div
+                .class(
+                  `oa-swarm-progress-fill${
+                    row.state === "downloading"
+                      ? " oa-swarm-progress-fill--downloading"
+                      : row.state === "paused"
+                        ? " oa-swarm-progress-fill--paused"
+                        : row.state === "error"
+                          ? " oa-swarm-progress-fill--error"
+                          : ""
+                  }`
+                )
+                .style({ width: `${pct}%` })
+            ),
+            h.span
+              .class("font-mono tabular-nums text-xs text-tertiary w-9 text-right")
+              .children(`${pct}%`)
+          )
+        ),
+        h.td.on("click", selectRow).children(
+          Badge(h, {
+            size: "sm",
+            variant: "soft",
+            color: mix.color,
+            pill: true,
+            children: mix.label
+          })
+        ),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .on("click", selectRow)
+          .children(formatLocalSpeed(row.downloadBytesPerSec)),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .on("click", selectRow)
+          .children(formatLocalSpeed(row.uploadBytesPerSec)),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .on("click", selectRow)
+          .children(`${row.connectedPeers} (${row.seeders})`),
+        h.td
+          .class("font-mono tabular-nums text-tertiary whitespace-nowrap")
+          .on("click", selectRow)
+          .children(
+            `${formatLocalBytes(row.uploadedBytes)} · ${ratio.toFixed(2)}x`
+          ),
+        h.td.children(
+          h.div.class("flex items-center gap-1").children(
+            Button(h, {
+              size: "xs",
+              variant: "outline",
+              color: "secondary",
+              attrs: {
+                "data-testid": `swarm-row-${isPaused ? "resume" : "pause"}-${row.id}`
+              },
+              onClick: AppMsg.SwarmClickedAction({
+                action: isPaused ? "resume" : "pause",
+                torrentId: row.id,
+                filePath: row.filePath
+              }),
+              children: isPaused ? "Resume" : "Pause"
+            }),
+            row.state === "seeding" || row.state === "paused"
+              ? Button(h, {
+                  size: "xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  attrs: {
+                    title: "Re-verify BEP 52 Merkle roots on disk (O_RDONLY)",
+                    "data-testid": `swarm-row-verify-${row.id}`
+                  },
+                  onClick: AppMsg.SwarmClickedAction({
+                    action: "verify",
+                    torrentId: row.id
+                  }),
+                  children: Icon(h, { name: "shield", size: 12 })
+                })
+              : null,
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              attrs: {
+                title: "Re-announce to trackers, LAN LSD & NIP-PYLON",
+                "data-testid": `swarm-row-reannounce-${row.id}`
+              },
+              onClick: AppMsg.SwarmClickedAction({
+                action: "reannounce",
+                torrentId: row.id
+              }),
+              children: Icon(h, { name: "refresh", size: 12 })
+            }),
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              attrs: {
+                title: "Reveal in Finder",
+                "data-testid": `swarm-row-reveal-${row.id}`
+              },
+              onClick: AppMsg.SwarmClickedAction({
+                action: "revealInFinder",
+                torrentId: row.id,
+                filePath: row.filePath
+              }),
+              children: Icon(h, { name: "folder", size: 12 })
+            }),
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              attrs: {
+                title: "Detach from seeding (keeps weights on disk)",
+                "data-testid": `swarm-row-detach-${row.id}`
+              },
+              onClick: AppMsg.SwarmClickedAction({
+                action: "detach",
+                torrentId: row.id,
+                filePath: row.filePath
+              }),
+              children: Icon(h, { name: "x", size: 12 })
+            })
+          )
+        )
+      )
+  }
+
+  const renderBundleHeaderRow = (bundle: SwarmShardBundle) => {
+    const collapsed = model.swarm.collapsedBundles.includes(bundle.bundleKey)
+    const pct = Math.round(bundle.progressRatio * 100)
+    const ratio = bundle.uploadedBytes / Math.max(1, bundle.verifiedBytes || bundle.totalBytes)
+    const toggle = () => AppMsg.SwarmToggledBundle({ bundleKey: bundle.bundleKey })
+    return h.tr
+      .key(`bundle-${bundle.bundleKey}`)
+      .class("bg-surface-secondary/50")
+      .attrs({
+        "data-testid": "swarm-bundle-row",
+        "data-bundle-key": bundle.bundleKey,
+        "data-collapsed": collapsed ? "true" : "false"
+      })
+      .children(
+        h.td.children(
+          h.div.class("flex items-center gap-2 min-w-0").children(
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              attrs: {
+                "aria-expanded": collapsed ? "false" : "true",
+                "aria-label": `${collapsed ? "Expand" : "Collapse"} ${bundle.bundleLabel} shards`,
+                "data-testid": `swarm-bundle-toggle-${bundle.bundleKey}`
+              },
+              onClick: toggle,
+              children: Icon(h, {
+                name: collapsed ? "chevron-right" : "chevron-down",
+                size: 12
+              })
+            }),
+            h.span
+              .class("font-semibold text-primary truncate max-w-[240px]")
+              .children(bundle.bundleLabel),
+            Badge(h, {
+              size: "sm",
+              variant: "soft",
+              color: "info",
+              pill: true,
+              attrs: { "data-testid": `swarm-bundle-shard-badge-${bundle.bundleKey}` },
+              children: `${bundle.presentShards}/${bundle.expectedShards} shards`
+            })
+          )
+        ),
+        h.td
+          .class("font-mono tabular-nums font-medium text-primary whitespace-nowrap")
+          .attrs({ "data-testid": `swarm-bundle-size-${bundle.bundleKey}` })
+          .children(formatLocalBytes(bundle.totalBytes)),
+        h.td.children(
+          h.div.class("flex items-center gap-2 min-w-[120px]").children(
+            h.div.class("oa-swarm-progress-track").children(
+              h.div
+                .class(
+                  `oa-swarm-progress-fill${
+                    bundle.state === "downloading" ? " oa-swarm-progress-fill--downloading" : ""
+                  }`
+                )
+                .style({ width: `${pct}%` })
+            ),
+            h.span
+              .class("font-mono tabular-nums text-xs font-medium text-secondary w-9 text-right")
+              .attrs({ "data-testid": `swarm-bundle-pct-${bundle.bundleKey}` })
+              .children(`${pct}%`)
+          )
+        ),
+        h.td.children(
+          Badge(h, {
+            size: "sm",
+            variant: "outline",
+            color: "secondary",
+            pill: true,
+            children: "Multi-Shard GGUF"
+          })
+        ),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .children(formatLocalSpeed(bundle.downloadBytesPerSec)),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .children(formatLocalSpeed(bundle.uploadBytesPerSec)),
+        h.td
+          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
+          .children(`${bundle.connectedPeers} (${bundle.maxSeeders})`),
+        h.td
+          .class("font-mono tabular-nums text-tertiary whitespace-nowrap")
+          .children(`${formatLocalBytes(bundle.uploadedBytes)} · ${ratio.toFixed(2)}x`),
+        h.td.children(
+          h.span.class("text-xs text-tertiary font-mono").children("Per-shard Merkle")
+        )
+      )
+  }
 
   return h.div
     .class("oa-swarm-pane")
@@ -308,6 +602,16 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   pill: true,
                   attrs: { "data-testid": "swarm-pill-trackers" },
                   children: `Trackers (${okTrackers}/${trackers.length})`
+                }),
+                Badge(h, {
+                  size: "sm",
+                  variant: "soft",
+                  color: discovery?.pylonEnabled ? "success" : "secondary",
+                  pill: true,
+                  attrs: { "data-testid": "swarm-pill-pylon" },
+                  children: discovery?.pylonEnabled
+                    ? `NIP-PYLON (${discovery.pylonPeerHits ?? 0})`
+                    : "NIP-PYLON off"
                 }),
                 Badge(h, {
                   size: "sm",
@@ -502,186 +806,30 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                       )
                     ),
                     h.tbody.children(
-                      ...sortedRows.map((row) => {
-                        const pct = Math.round(computeProgressRatio(row) * 100)
-                        const ratio = computeShareRatio(row)
-                        const mix = formatSourceMixBadge(row)
-                        const isSelected = selectedTorrent?.id === row.id
-                        const isPaused = row.state === "paused"
-                        const stateColor:
-                          | "success"
-                          | "info"
-                          | "warning"
-                          | "danger"
-                          | "secondary" =
-                          row.state === "seeding"
-                            ? "success"
-                            : row.state === "downloading" || row.state === "verifying"
-                              ? "info"
-                              : row.state === "paused"
-                                ? "warning"
-                                : row.state === "error"
-                                  ? "danger"
-                                  : "secondary"
-
-                        const selectRow = () =>
-                          AppMsg.SwarmSelectedTorrent({ torrentId: row.id })
-
-                        return h.tr
-                          .key(row.id)
-                          .attrs({
-                            "data-selected": isSelected ? "true" : "false",
-                            "data-testid": "swarm-transfer-row",
-                            "data-torrent-id": row.id
-                          })
-                          .children(
-                            h.td.on("click", selectRow).children(
-                              h.div.class("flex items-center gap-2 min-w-0").children(
-                                h.span
-                                  .class("font-medium text-primary truncate max-w-[260px]")
-                                  .attrs({ title: row.filePath })
-                                  .children(row.displayName),
-                                Badge(h, {
-                                  size: "sm",
-                                  variant: "soft",
-                                  color: stateColor,
-                                  pill: true,
-                                  children: row.state
-                                })
-                              )
-                            ),
-                            h.td
-                              .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-                              .on("click", selectRow)
-                              .children(formatLocalBytes(row.totalBytes)),
-                            h.td.on("click", selectRow).children(
-                              h.div.class("flex items-center gap-2 min-w-[120px]").children(
-                                h.div.class("oa-swarm-progress-track").children(
-                                  h.div
-                                    .class(
-                                      `oa-swarm-progress-fill${
-                                        row.state === "downloading"
-                                          ? " oa-swarm-progress-fill--downloading"
-                                          : row.state === "paused"
-                                            ? " oa-swarm-progress-fill--paused"
-                                            : row.state === "error"
-                                              ? " oa-swarm-progress-fill--error"
-                                              : ""
-                                      }`
-                                    )
-                                    .style({ width: `${pct}%` })
-                                ),
-                                h.span
-                                  .class("font-mono tabular-nums text-xs text-tertiary w-9 text-right")
-                                  .children(`${pct}%`)
-                              )
-                            ),
-                            h.td.on("click", selectRow).children(
-                              Badge(h, {
-                                size: "sm",
-                                variant: "soft",
-                                color: mix.color,
-                                pill: true,
-                                children: mix.label
-                              })
-                            ),
-                            h.td
-                              .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-                              .on("click", selectRow)
-                              .children(formatLocalSpeed(row.downloadBytesPerSec)),
-                            h.td
-                              .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-                              .on("click", selectRow)
-                              .children(formatLocalSpeed(row.uploadBytesPerSec)),
-                            h.td
-                              .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-                              .on("click", selectRow)
-                              .children(`${row.connectedPeers} (${row.seeders})`),
-                            h.td
-                              .class("font-mono tabular-nums text-tertiary whitespace-nowrap")
-                              .on("click", selectRow)
-                              .children(
-                                `${formatLocalBytes(row.uploadedBytes)} · ${ratio.toFixed(2)}x`
-                              ),
-                            h.td.children(
-                                h.div.class("flex items-center gap-1").children(
-                                  Button(h, {
-                                    size: "xs",
-                                    variant: "outline",
-                                    color: "secondary",
-                                    attrs: {
-                                      "data-testid": `swarm-row-${isPaused ? "resume" : "pause"}-${row.id}`
-                                    },
-                                    onClick: AppMsg.SwarmClickedAction({
-                                      action: isPaused ? "resume" : "pause",
-                                      torrentId: row.id,
-                                      filePath: row.filePath
-                                    }),
-                                    children: isPaused ? "Resume" : "Pause"
-                                  }),
-                                  row.state === "seeding" || row.state === "paused"
-                                    ? Button(h, {
-                                        size: "xs",
-                                        variant: "ghost",
-                                        color: "secondary",
-                                        attrs: {
-                                          title: "Re-verify BEP 52 Merkle roots on disk (O_RDONLY)",
-                                          "data-testid": `swarm-row-verify-${row.id}`
-                                        },
-                                        onClick: AppMsg.SwarmClickedAction({
-                                          action: "verify",
-                                          torrentId: row.id
-                                        }),
-                                        children: Icon(h, { name: "shield", size: 12 })
-                                      })
-                                    : null,
-                                  Button(h, {
-                                    size: "xs",
-                                    variant: "ghost",
-                                    color: "secondary",
-                                    attrs: {
-                                      title: "Re-announce to trackers & LAN LSD",
-                                      "data-testid": `swarm-row-reannounce-${row.id}`
-                                    },
-                                    onClick: AppMsg.SwarmClickedAction({
-                                      action: "reannounce",
-                                      torrentId: row.id
-                                    }),
-                                    children: Icon(h, { name: "refresh", size: 12 })
-                                  }),
-                                  Button(h, {
-                                    size: "xs",
-                                    variant: "ghost",
-                                    color: "secondary",
-                                    attrs: {
-                                      title: "Reveal in Finder",
-                                      "data-testid": `swarm-row-reveal-${row.id}`
-                                    },
-                                    onClick: AppMsg.SwarmClickedAction({
-                                      action: "revealInFinder",
-                                      torrentId: row.id,
-                                      filePath: row.filePath
-                                    }),
-                                    children: Icon(h, { name: "folder", size: 12 })
-                                  }),
-                                  Button(h, {
-                                    size: "xs",
-                                    variant: "ghost",
-                                    color: "secondary",
-                                    attrs: {
-                                      title: "Detach from seeding (keeps weights on disk)",
-                                      "data-testid": `swarm-row-detach-${row.id}`
-                                    },
-                                    onClick: AppMsg.SwarmClickedAction({
-                                      action: "detach",
-                                      torrentId: row.id,
-                                      filePath: row.filePath
-                                    }),
-                                    children: Icon(h, { name: "x", size: 12 })
-                                  })
+                      ...groupedItems.flatMap((item) => {
+                        if (item.kind === "single") {
+                          return [renderTorrentTableRow(item.row, item.shardInfo, false)]
+                        }
+                        const collapsed = model.swarm.collapsedBundles.includes(
+                          item.bundle.bundleKey
+                        )
+                        return [
+                          renderBundleHeaderRow(item.bundle),
+                          ...(collapsed
+                            ? []
+                            : item.bundle.shards.map((member) =>
+                                renderTorrentTableRow(
+                                  member.row,
+                                  {
+                                    bundleKey: item.bundle.bundleKey,
+                                    bundleLabel: item.bundle.bundleLabel,
+                                    shardIndex: member.shardIndex,
+                                    expectedShards: member.expectedShards
+                                  },
+                                  true
                                 )
-                              )
-                          )
+                              ))
+                        ]
                       })
                     )
                   )

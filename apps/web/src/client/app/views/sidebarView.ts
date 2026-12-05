@@ -17,6 +17,7 @@ import {
   SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
 import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
+import { isMobileHost } from "../../services/MobileBridge.ts"
 import { type AppModel } from "../schemas.ts"
 import {
   formatAppConversationMeta,
@@ -29,6 +30,11 @@ import {
   readBakedBuildVersionLabel,
   readNativeInitVersionLabel
 } from "../bridge.ts"
+import {
+  formatRemoteSwarmSidebarBadge,
+  hasActiveHostSwarmActivity,
+  selectSwarmMonitorHosts
+} from "./swarmReadOnlyView.ts"
 
 export interface AppSidebarViewContext {
   readonly isLocalOnly: boolean
@@ -149,10 +155,33 @@ export const renderAppSidebar = (
                           .children(badgeText)
                       : undefined,
                   testId: "app-sidebar-swarm-btn",
-                  onClick: AppMsg.SwarmOpenedView()
+                  onClick: AppMsg.SwarmOpenedView({})
                 })
               })()
-            : null
+            : !isLocalOnly
+              ? (() => {
+                  const remoteSwarmHosts = selectSwarmMonitorHosts(model.env.hosts)
+                  const showRemoteSwarm = isMobileHost()
+                    ? remoteSwarmHosts.length > 0
+                    : hasActiveHostSwarmActivity(remoteSwarmHosts)
+                  if (!showRemoteSwarm) return null
+                  const badgeText = formatRemoteSwarmSidebarBadge(remoteSwarmHosts)
+                  return SidebarPrimaryAction(h, {
+                    icon: "globe",
+                    label: "Swarm",
+                    active: model.activeView === "swarm",
+                    trailing:
+                      badgeText !== null
+                        ? h.span
+                            .class("oa-text-12 font-mono text-tertiary")
+                            .attrs({ "data-testid": "app-sidebar-swarm-badge" })
+                            .children(badgeText)
+                        : undefined,
+                    testId: "app-sidebar-swarm-btn",
+                    onClick: AppMsg.SwarmOpenedView({})
+                  })
+                })()
+              : null
         )
     ],
     content: [

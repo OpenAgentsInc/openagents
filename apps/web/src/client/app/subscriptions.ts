@@ -7,6 +7,10 @@ import {
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { VoiceThinkingLevel } from "@openagentsinc/voice"
 import {
+  type AppDesktopHostItem,
+  parseAppDesktopHostItem
+} from "../components/AppEnvironments.ts"
+import {
   AppProjectItem,
   AppTeamInvitationItem,
   AppTeamItem,
@@ -72,6 +76,7 @@ import {
   liveCachedReposListeners,
   liveConversationsListeners,
   liveCreditsListeners,
+  liveDesktopHostsListeners,
   liveGitHubStatusListeners,
   liveProjectsListeners,
   liveProjectWorkspaceListeners,
@@ -229,6 +234,12 @@ export const bareWorkerEventsSubscription = Subscription.make(
             })
           )
         }
+        const onLiveDesktopHosts = (accountId: string, rawHosts: ReadonlyArray<unknown>) => {
+          const hosts = rawHosts
+            .map(parseAppDesktopHostItem)
+            .filter((h): h is AppDesktopHostItem => h !== null)
+          Queue.offerUnsafe(queue, AppMsg.DesktopHostsLiveSynced({ accountId, hosts }))
+        }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
@@ -245,6 +256,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         liveProjectWorkspaceListeners.add(onLiveProjectWorkspace)
         liveGitHubStatusListeners.add(onLiveGitHubStatus)
         liveAccountProfileListeners.add(onLiveAccountProfile)
+        liveDesktopHostsListeners.add(onLiveDesktopHosts)
         const onWindowOnline = () => {
           postNativeMessage({ method: "networkOnline" })
         }
@@ -335,7 +347,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
           onLiveCachedRepos,
           onLiveProjectWorkspace,
           onLiveGitHubStatus,
-          onLiveAccountProfile
+          onLiveAccountProfile,
+          onLiveDesktopHosts
         }
       }),
       ({
@@ -356,7 +369,8 @@ export const bareWorkerEventsSubscription = Subscription.make(
         onLiveCachedRepos,
         onLiveProjectWorkspace,
         onLiveGitHubStatus,
-        onLiveAccountProfile
+        onLiveAccountProfile,
+        onLiveDesktopHosts
       }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
@@ -375,6 +389,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           liveProjectWorkspaceListeners.delete(onLiveProjectWorkspace)
           liveGitHubStatusListeners.delete(onLiveGitHubStatus)
           liveAccountProfileListeners.delete(onLiveAccountProfile)
+          liveDesktopHostsListeners.delete(onLiveDesktopHosts)
           if (typeof window !== "undefined") {
             window.removeEventListener("keydown", onWindowKeyDown)
             window.removeEventListener("online", onWindowOnline)

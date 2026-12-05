@@ -211,7 +211,8 @@ export async function signMacPsionicSidecar(
   const sidecarNames = [
     "psionic-inkling-serve",
     "psionic-ergo-metal",
-    "psionic-qwen4-serve"
+    "psionic-qwen4-serve",
+    "openagents-swarm"
   ] as const
   const entitlementsPath =
     opts?.entitlementsPath ?? path.join(packageDir, "resources", "mac", "entitlements.mac.plist")

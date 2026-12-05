@@ -12,7 +12,7 @@ import {
   ProjectRecord,
   ProjectVisibility
 } from "@openagentsinc/shared/teams-projects.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
+import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   Item,
   ItemActions,
@@ -516,7 +516,7 @@ export const ProjectsPage = Html.component({
             h.div.class("flex flex-col gap-1").children(
               h.h2.class("text-lg font-semibold text-primary").children("Projects"),
               h.p.class("text-xs text-secondary").children(
-                ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                isWebExtendedWorkspaceUiEnabled()
                   ? "Coordinate parallel branches, PRs, shared Library artifacts, scheduled Routines, Connectors, and persistent MEMORY.md."
                   : "Organize repositories, environments, and parallel agent threads by project."
               )

@@ -6,7 +6,8 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { afterEach } from "vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { App } from "../client/App.ts"
 import {
   MobilePushDeviceRemoveAck,
@@ -253,6 +254,8 @@ afterEach(() => {
 })
 
 describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings UI", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it("persists unsent messages, draft attachments, approval replies, and triage mutations in IndexedDB across reload and flushes FIFO with idempotency keys", async () => {
     const fakeIdb = new FakeIndexedDbFactory()
     Object.defineProperty(globalThis, "indexedDB", {

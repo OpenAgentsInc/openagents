@@ -24,7 +24,7 @@ import { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
 import { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
-  ENABLE_WEB_EXTENDED_WORKSPACE_UI,
+  isWebExtendedWorkspaceUiEnabled,
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
@@ -727,7 +727,7 @@ export const Sidebar = Html.component({
     RefreshedBriefings: ($) => $.evolve({ localRefresh: $.model.localRefresh + 1 })
   },
   view: (h, model) => {
-    const extendedUi = h.props.extendedWorkspaceUi ?? ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const extendedUi = h.props.extendedWorkspaceUi ?? isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const activeId = h.props.activeSessionId
     const activeRunning = h.props.activeSessionRunning ?? null

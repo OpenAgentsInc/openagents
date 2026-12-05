@@ -32,6 +32,7 @@ const registerDesktopHostInternal = FunctionImpl.make(
     maxRuns,
     platform,
     stagedVersion,
+    swarmSummary,
     updateStatus,
     uptimeMs,
     workerVersion,
@@ -54,6 +55,7 @@ const registerDesktopHostInternal = FunctionImpl.make(
         updateStatus,
         activeRuns,
         maxRuns,
+        swarmSummary,
       });
 
       const existing = yield* reader
@@ -171,6 +173,7 @@ const heartbeatDesktopHostInternal = FunctionImpl.make(
     maxRuns,
     platform,
     stagedVersion,
+    swarmSummary,
     updateStatus,
     uptimeMs,
     workerVersion,
@@ -229,6 +232,7 @@ const heartbeatDesktopHostInternal = FunctionImpl.make(
         updateStatus,
         activeRuns,
         maxRuns,
+        swarmSummary,
       });
 
       const normalizedRoots =

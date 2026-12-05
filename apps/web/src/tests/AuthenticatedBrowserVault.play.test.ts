@@ -5,6 +5,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Result, Schema, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -1041,6 +1043,8 @@ describe("ADE-2 Vault, Authenticated HTTP Routes & 5 MCP Tools (OutputSchemaVali
 // ---- 4. @effect/ui HtmlPlay UI Tests (BrowserSignInCard & /settings/accounts) ----
 
 describe("ADE-2 Minimal Monochrome UI: BrowserSignInCard & /settings/accounts Rows (#50)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "drives BrowserSignInCard Take control -> Done — Hand back to agent flow with ZERO password inputs",
     () =>

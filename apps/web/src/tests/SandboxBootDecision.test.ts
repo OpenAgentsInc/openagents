@@ -321,14 +321,22 @@ describe("Gemini Decision 1 Sandbox Boot Router", () => {
         )
 
         const storeLayer = SessionEventStore.layerMemory
+        const envLayer = EnvironmentStore.layerMemory
         const hubLayer = SessionHub.layer.pipe(
-          Layer.provide(Layer.mergeAll(storeLayer, mockBackend, EnvironmentStore.layerMemory))
+          Layer.provide(Layer.mergeAll(storeLayer, mockBackend, envLayer))
         )
 
         yield* Effect.gen(function*() {
           const store = yield* SessionEventStore
+          const envStore = yield* EnvironmentStore
           const hub = yield* SessionHub
           const acct = "acct_decision_test"
+          yield* envStore.upsert(acct, {
+            id: "env_oa_repo",
+            name: "OpenAgents Repo",
+            repos: [{ slug: "OpenAgentsInc/openagents" }],
+            isDefault: false
+          })
           const ctx = {
             accountId: acct,
             accountKind: "person" as const,
@@ -371,7 +379,7 @@ describe("Gemini Decision 1 Sandbox Boot Router", () => {
           // 2. Follow-up Turn 2 in SAME chat asks to review commits -> lazy boot upgrades to bootSandbox: true!
           const snapCode = yield* hub.startTurn(
             "conv-chat-1",
-            { task: "now review recent commits in openagents" },
+            { task: "now review recent commits in openagents", environmentId: "env_oa_repo" },
             ctx
           )
           assert.strictEqual(snapCode.phase, "Starting sandbox…")
@@ -389,7 +397,7 @@ describe("Gemini Decision 1 Sandbox Boot Router", () => {
           assert.isTrue((dispatched[2]!.recall?.length ?? 0) > 0)
           assert.include(dispatched[2]!.recall![0]!.task, "Tinygrad 4080 Benchmarks")
           assert.include(dispatched[2]!.recall![0]!.task, "68 TFLOPS FP16 GEMM")
-        }).pipe(Effect.provide(Layer.mergeAll(storeLayer, hubLayer)))
+        }).pipe(Effect.provide(Layer.mergeAll(storeLayer, envLayer, hubLayer)))
       } finally {
         globalThis.fetch = origFetch
         if (origKey === undefined) delete process.env["OA_GEMINI_DECISIONS_KEY"]

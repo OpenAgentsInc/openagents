@@ -116,6 +116,11 @@ export function parseSwarmDiscovery(raw: unknown): SwarmDiscoverySnapshot | unde
     dhtStatus: typeof raw["dhtStatus"] === "string" ? raw["dhtStatus"] : "disabled",
     dhtNodes: Math.max(0, Number(raw["dhtNodes"] ?? 0) || 0),
     dhtPeerHits: Math.max(0, Number(raw["dhtPeerHits"] ?? 0) || 0),
+    pylonEnabled: raw["pylonEnabled"] === true,
+    pylonStatus: typeof raw["pylonStatus"] === "string" ? raw["pylonStatus"] : "disabled",
+    pylonRelays: Math.max(0, Number(raw["pylonRelays"] ?? 0) || 0),
+    pylonBeacons: Math.max(0, Number(raw["pylonBeacons"] ?? 0) || 0),
+    pylonPeerHits: Math.max(0, Number(raw["pylonPeerHits"] ?? 0) || 0),
   };
 }
 

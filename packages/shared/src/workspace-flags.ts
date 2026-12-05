@@ -14,6 +14,15 @@ export const ENABLE_TEAMS_AND_PROJECTS_UI = true
  */
 export const ENABLE_WEB_EXTENDED_WORKSPACE_UI = false
 
+let testExtendedWorkspaceUiOverride: boolean | null = null
+
+export const isWebExtendedWorkspaceUiEnabled = (): boolean =>
+  testExtendedWorkspaceUiOverride ?? ENABLE_WEB_EXTENDED_WORKSPACE_UI
+
+export const setWebExtendedWorkspaceUiForTests = (enabled: boolean | null): void => {
+  testExtendedWorkspaceUiOverride = enabled
+}
+
 /** Recent chat recency cutoff in sidebars (12 hours). Older chats sit behind "Load more". */
 export const RECENT_CHAT_WINDOW_MS = 12 * 60 * 60 * 1000
 

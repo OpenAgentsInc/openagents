@@ -1105,3 +1105,255 @@ export const mapConvexSnapshotToAppMessages = (
     remoteStreaming
   }
 }
+
+const MAX_INLINE_TEXT_BYTES = 110 * 1024
+const MAX_SYNC_EVENTS_TOTAL_BYTES = 512 * 1024
+const MAX_SYNC_ACTIVITY_ITEMS = 250
+
+const syncTextEncoder = new TextEncoder()
+
+const syncUtf8ByteLength = (text: string): number =>
+  text.length === 0 ? 0 : syncTextEncoder.encode(text).byteLength
+
+export const clipUtf8Bytes = (text: string, maxBytes = MAX_INLINE_TEXT_BYTES): string => {
+  if (text.length === 0 || maxBytes <= 0) return ""
+  if (syncTextEncoder.encode(text).byteLength <= maxBytes) return text
+  let lo = 0
+  let hi = text.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (syncTextEncoder.encode(text.slice(0, mid)).byteLength <= maxBytes) {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
+  }
+  return text.slice(0, lo)
+}
+
+export interface SyncEventPayload {
+  readonly kind:
+    | "user_message"
+    | "thinking_delta"
+    | "tool_call"
+    | "tool_result"
+    | "completed"
+    | "failed"
+    | "cancelled"
+  readonly text?: string | undefined
+  readonly toolId?: string | undefined
+  readonly toolName?: string | undefined
+  readonly toolArgs?: string | undefined
+  readonly failed?: boolean | undefined
+  readonly stopReason?: string | undefined
+  readonly createdMs?: number | undefined
+}
+
+const estimateSyncEventBytes = (ev: SyncEventPayload): number =>
+  128 +
+  syncUtf8ByteLength(ev.text ?? "") +
+  syncUtf8ByteLength(ev.toolId ?? "") +
+  syncUtf8ByteLength(ev.toolName ?? "") +
+  syncUtf8ByteLength(ev.toolArgs ?? "")
+
+const buildTerminalSyncEvent = (params: {
+  readonly text: string
+  readonly errorText: string
+  readonly ending: string
+  readonly createdMs: number
+}): SyncEventPayload => {
+  const normalizedEnding = params.ending.trim().toLowerCase()
+  if (
+    normalizedEnding === "interrupted" ||
+    normalizedEnding === "cancelled" ||
+    normalizedEnding === "stopped"
+  ) {
+    const persistedText = params.text.trim().length > 0 ? params.text : params.errorText
+    return {
+      kind: "cancelled",
+      text: clipUtf8Bytes(persistedText),
+      stopReason: "cancelled",
+      createdMs: params.createdMs
+    }
+  }
+  if (
+    params.errorText.length > 0 ||
+    normalizedEnding === "error" ||
+    normalizedEnding === "failed" ||
+    normalizedEnding === "auth_required" ||
+    normalizedEnding === "usage_limit" ||
+    normalizedEnding === "dispatch_failed" ||
+    normalizedEnding === "timeout" ||
+    normalizedEnding === "bad_replies" ||
+    normalizedEnding === "no_capacity"
+  ) {
+    return {
+      kind: "failed",
+      text: clipUtf8Bytes(params.errorText || params.text || "Turn failed"),
+      failed: true,
+      stopReason:
+        normalizedEnding.length > 0 && normalizedEnding !== "finished"
+          ? normalizedEnding
+          : "failed",
+      createdMs: params.createdMs
+    }
+  }
+  return {
+    kind: "completed",
+    text: clipUtf8Bytes(params.text),
+    stopReason: "finished",
+    createdMs: params.createdMs
+  }
+}
+
+export const buildMinimalAssistantTurnSyncEvents = (params: {
+  readonly text: string
+  readonly errorText: string
+  readonly ending: string
+  readonly createdMs: number
+}): ReadonlyArray<SyncEventPayload> => [buildTerminalSyncEvent(params)]
+
+export const buildAssistantTurnSyncEvents = (params: {
+  readonly text: string
+  readonly activity: ReadonlyArray<ActivityItem>
+  readonly errorText: string
+  readonly ending: string
+  readonly createdMs: number
+  readonly maxTotalBytes?: number | undefined
+}): ReadonlyArray<SyncEventPayload> => {
+  const totalBudget = Math.max(128 * 1024, params.maxTotalBytes ?? MAX_SYNC_EVENTS_TOTAL_BYTES)
+  const items =
+    params.activity.length > MAX_SYNC_ACTIVITY_ITEMS
+      ? params.activity.slice(params.activity.length - MAX_SYNC_ACTIVITY_ITEMS)
+      : params.activity
+
+  const terminalEvent = buildTerminalSyncEvent({
+    text: params.text,
+    errorText: params.errorText,
+    ending: params.ending,
+    createdMs: params.createdMs + items.length + 1
+  })
+  const terminalBytes = estimateSyncEventBytes(terminalEvent)
+  const activityBudget = Math.max(0, totalBudget - terminalBytes - 8 * 1024)
+
+  const itemCount = Math.max(1, items.length)
+  const perThoughtCap = Math.min(
+    MAX_INLINE_TEXT_BYTES,
+    Math.max(1024, Math.floor(activityBudget / itemCount))
+  )
+  const perCommandOutputCap = Math.min(
+    32 * 1024,
+    Math.max(512, Math.floor(activityBudget / (itemCount * 2)))
+  )
+
+  const events: Array<SyncEventPayload> = []
+  let usedBytes = 0
+  let seqIdx = 0
+
+  for (const item of items) {
+    seqIdx += 1
+    const remaining = activityBudget - usedBytes
+    if (remaining < 256) break
+
+    if (item.kind === "thought") {
+      const cap = Math.min(perThoughtCap, Math.max(0, remaining - 160))
+      const thoughtText = clipUtf8Bytes(item.text ?? "", cap)
+      if (thoughtText.length > 0) {
+        const ev: SyncEventPayload = {
+          kind: "thinking_delta",
+          text: thoughtText,
+          createdMs: params.createdMs + seqIdx
+        }
+        const evBytes = estimateSyncEventBytes(ev)
+        if (usedBytes + evBytes <= activityBudget) {
+          events.push(ev)
+          usedBytes += evBytes
+        }
+      }
+    } else if (item.kind === "command") {
+      const toolId = item.id || `cmd-${seqIdx}`
+      const cmdCap = Math.min(16 * 1024, Math.max(128, Math.floor(remaining / 4)))
+      const cmd = clipUtf8Bytes(item.command ?? "", cmdCap)
+      const callEv: SyncEventPayload = {
+        kind: "tool_call",
+        toolId,
+        toolName: "Bash",
+        toolArgs: cmd,
+        createdMs: params.createdMs + seqIdx
+      }
+      const callBytes = estimateSyncEventBytes(callEv)
+      const outputRemaining = Math.max(0, activityBudget - usedBytes - callBytes - 256)
+      const outCap = Math.min(perCommandOutputCap, outputRemaining)
+      const resultEv: SyncEventPayload = {
+        kind: "tool_result",
+        toolId,
+        toolName: "Bash",
+        text: clipUtf8Bytes(item.output ?? "", outCap),
+        failed: Boolean(item.timedOut) || (typeof item.exit === "number" && item.exit !== 0),
+        createdMs: params.createdMs + seqIdx
+      }
+      const pairBytes = callBytes + estimateSyncEventBytes(resultEv)
+      if (usedBytes + pairBytes <= activityBudget) {
+        events.push(callEv, resultEv)
+        usedBytes += pairBytes
+      }
+    } else if (item.kind === "view") {
+      const toolId = item.id || `view-${seqIdx}`
+      const pathCap = Math.min(8 * 1024, Math.max(128, Math.floor(remaining / 4)))
+      const path = clipUtf8Bytes(item.path ?? "", pathCap)
+      const callEv: SyncEventPayload = {
+        kind: "tool_call",
+        toolId,
+        toolName: "Read",
+        toolArgs: path,
+        createdMs: params.createdMs + seqIdx
+      }
+      const resultEv: SyncEventPayload = {
+        kind: "tool_result",
+        toolId,
+        toolName: "Read",
+        text: path,
+        failed: item.found === false,
+        createdMs: params.createdMs + seqIdx
+      }
+      const pairBytes = estimateSyncEventBytes(callEv) + estimateSyncEventBytes(resultEv)
+      if (usedBytes + pairBytes <= activityBudget) {
+        events.push(callEv, resultEv)
+        usedBytes += pairBytes
+      }
+    } else if (item.kind === "subagent") {
+      const toolId = item.id || `subagent-${seqIdx}`
+      const argsPayload = JSON.stringify({
+        ...(item.subagentId ? { sessionId: item.subagentId } : {}),
+        ...(item.agent ? { agent: item.agent } : {}),
+        ...(item.description ? { description: item.description } : {}),
+        ...(item.directory ? { directory: item.directory } : {}),
+        ...(item.status ? { status: item.status } : {})
+      })
+      const callEv: SyncEventPayload = {
+        kind: "tool_call",
+        toolId,
+        toolName: "subagent",
+        toolArgs: clipUtf8Bytes(argsPayload, 4 * 1024),
+        createdMs: params.createdMs + seqIdx
+      }
+      const outCap = Math.min(perCommandOutputCap, Math.max(512, remaining - 512))
+      const resultEv: SyncEventPayload = {
+        kind: "tool_result",
+        toolId,
+        toolName: "subagent",
+        text: clipUtf8Bytes(item.output ?? "", outCap),
+        failed: item.status === "failed" || item.status === "error",
+        createdMs: params.createdMs + seqIdx
+      }
+      const pairBytes = estimateSyncEventBytes(callEv) + estimateSyncEventBytes(resultEv)
+      if (usedBytes + pairBytes <= activityBudget) {
+        events.push(callEv, resultEv)
+        usedBytes += pairBytes
+      }
+    }
+  }
+
+  events.push(terminalEvent)
+  return events
+}

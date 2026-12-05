@@ -4,6 +4,8 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay, HtmlLocator } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach } from "vitest"
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
@@ -89,6 +91,8 @@ const sampleDesktopHosts = (): Array<PlanDesktopHostOption> => [
 ]
 
 describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "supports Shift-click multi-model selection in OAComposer, renders removable monochrome chips, and emits SubmittedMultiModel with N selected targets",
     () =>

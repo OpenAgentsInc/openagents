@@ -1,5 +1,36 @@
 import * as Schema from "effect/Schema";
 import { NotificationPreferencesSchema } from "./notifications";
+import {
+  DesktopHostSwarmEditionSchema,
+  DesktopHostSwarmSourceMixSchema,
+  DesktopHostSwarmSummarySchema,
+  DesktopHostSwarmTorrentRowSchema,
+  DesktopHostSwarmTorrentStateSchema,
+  MAX_DESKTOP_HOST_SWARM_TORRENTS,
+  sanitizeDesktopHostSwarmBasename,
+  sanitizeDesktopHostSwarmSummary,
+  type DesktopHostSwarmEdition,
+  type DesktopHostSwarmSourceMix,
+  type DesktopHostSwarmSummary,
+  type DesktopHostSwarmTorrentRow,
+  type DesktopHostSwarmTorrentState,
+} from "./swarmTelemetry";
+
+export {
+  DesktopHostSwarmEditionSchema,
+  DesktopHostSwarmSourceMixSchema,
+  DesktopHostSwarmSummarySchema,
+  DesktopHostSwarmTorrentRowSchema,
+  DesktopHostSwarmTorrentStateSchema,
+  MAX_DESKTOP_HOST_SWARM_TORRENTS,
+  sanitizeDesktopHostSwarmBasename,
+  sanitizeDesktopHostSwarmSummary,
+  type DesktopHostSwarmEdition,
+  type DesktopHostSwarmSourceMix,
+  type DesktopHostSwarmSummary,
+  type DesktopHostSwarmTorrentRow,
+  type DesktopHostSwarmTorrentState,
+};
 
 // ---- Hard system limits & recovery constants (docs/v1 + Convex G2/G3 guardrails) ----
 
@@ -830,6 +861,8 @@ export const redactFleetSecrets = (input: string): string => {
     /(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|AIza[0-9A-Za-z_-]{10,}|AKIA[0-9A-Z]{16}|github_pat_|gh[pousr]_|xox[baprs]-|nsec1|oa_sess_)[A-Za-z0-9._~+/=-]{6,}/gi,
     "[REDACTED]",
   );
+  out = out.replace(/(?<![A-Za-z0-9_])pfct_[A-Za-z0-9._~+=-]{4,}/gi, "[REDACTED]");
+  out = out.replace(/(:6970\/)[^\s/?#"']+(\/announce)/gi, "$1[REDACTED]$2");
   out = out.replace(
     /(?<![A-Za-z0-9_])eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g,
     "[REDACTED]",
@@ -857,6 +890,7 @@ export interface FleetTelemetryPatchInput {
   readonly updateStatus?: DesktopHostUpdateStatus | undefined;
   readonly activeRuns?: number | undefined;
   readonly maxRuns?: number | undefined;
+  readonly swarmSummary?: DesktopHostSwarmSummary | undefined;
 }
 
 export interface FleetTelemetryPatch {
@@ -870,6 +904,7 @@ export interface FleetTelemetryPatch {
   readonly updateStatus?: DesktopHostUpdateStatus;
   readonly activeRuns?: number;
   readonly maxRuns?: number;
+  readonly swarmSummary?: DesktopHostSwarmSummary;
 }
 
 export const resolveFleetTelemetryPatch = (
@@ -974,6 +1009,8 @@ export const resolveFleetTelemetryPatch = (
       ? Math.floor(input.maxRuns)
       : fbMaxRuns;
 
+  const swarmSummary = sanitizeDesktopHostSwarmSummary(input.swarmSummary);
+
   return {
     ...(daemonVersion !== undefined ? { daemonVersion } : {}),
     ...(workerVersion !== undefined ? { workerVersion } : {}),
@@ -985,6 +1022,7 @@ export const resolveFleetTelemetryPatch = (
     ...(updateStatus !== undefined ? { updateStatus } : {}),
     ...(activeRuns !== undefined ? { activeRuns } : {}),
     ...(maxRuns !== undefined ? { maxRuns } : {}),
+    ...(swarmSummary !== undefined ? { swarmSummary } : {}),
   };
 };
 

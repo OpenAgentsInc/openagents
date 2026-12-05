@@ -509,6 +509,7 @@ const renderPublishModal = (h: Html.H<AppMsg>, model: AppModel) => {
                     .class("flex items-center justify-between gap-2 text-xs")
                     .children(
                       Checkbox(h, {
+                        key: `publish-seed-${t.id || t.filePath}`,
                         checked,
                         label: t.displayName,
                         onCheckedChange: () =>

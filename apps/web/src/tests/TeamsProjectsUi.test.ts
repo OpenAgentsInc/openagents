@@ -2,7 +2,7 @@
 import { Router } from "effect/ui"
 import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
@@ -21,6 +21,7 @@ import {
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
+  AuthStatusQuery,
   ConversationsStreamQuery,
   EnvironmentsQuery,
   ProjectsQuery,
@@ -62,7 +63,11 @@ const sampleSnapshot = (
   ...overrides
 })
 
+import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
+
 describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
+  beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
+  afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
     "drives Sidebar context switching, clears activeProjectId on team change, and creates teams & projects via modals",
     () =>
@@ -174,6 +179,23 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           }),
           WorkspaceQueriesSsr,
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              checked: true,
+              authenticated: true,
+              signedIn: true,
+              isAdmin: false,
+              authRequired: false,
+              workosEnabled: true,
+              accountId: "acct_alice",
+              label: "Alice",
+              email: "alice@openagents.com",
+              githubConnected: true,
+              githubNeedsReauth: false,
+              githubLogin: "alice",
+              githubScopes: []
+            })
+          ),
           EnvironmentsQuery.toLayer(() =>
             Effect.succeed({
               environments: [
@@ -263,8 +285,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
                   pinned: false,
                   archived: false,
                   lastEventId: 1,
-                  createdAtMs: 1000,
-                  updatedAtMs: 2000
+                  createdAtMs: Date.now() - 2000,
+                  updatedAtMs: Date.now() - 1000
                 }
               ]
             })
@@ -310,7 +332,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.expect(Locator.testId("workspace-header-project")).toHaveText("Personal Research")
 
           // 2. Navigate to /teams page (no modal overlay!) and switch to Alpha Labs (clears activeProjectId!)
-          yield* play.click(Locator.testId("sidebar-teams-btn"))
+          yield* play.click(Locator.testId("sidebar-team-switcher"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("teams-page")).toExist()
           yield* play.expect(Locator.testId("team-modal")).toBeAbsent()
@@ -332,7 +354,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.expect(Locator.testId("workspace-header-project")).toHaveText("Shared Platform")
 
           // Navigate to /teams page again to create a brand new team
-          yield* play.click(Locator.testId("sidebar-teams-btn"))
+          yield* play.click(Locator.testId("sidebar-team-switcher"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("teams-page")).toExist()
           yield* play.click(Locator.testId("team-new-btn"))
@@ -561,6 +583,23 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           }),
           SessionStream.toLayer(({ sessionId }) => Stream.succeed(sampleSnapshot(sessionId))),
           WorkspaceQueriesSsr,
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              checked: true,
+              authenticated: true,
+              signedIn: true,
+              isAdmin: false,
+              authRequired: false,
+              workosEnabled: true,
+              accountId: "acct_alice",
+              label: "Alice",
+              email: "alice@openagents.com",
+              githubConnected: true,
+              githubNeedsReauth: false,
+              githubLogin: "alice",
+              githubScopes: []
+            })
+          ),
           EnvironmentsQuery.toLayer(() =>
             Effect.succeed({
               // Deliberately omit built-ins from query payload to prove recovery of OpenAgents Fullstack
