@@ -1,0 +1,1029 @@
+// NIP-PYLON Nostr Swarm Peer Discovery & 4-Source Peer-Pool Deduplicator (#14367):
+// - Formats & parses backward-compatible `["btmh", "<64-hex>", "<host:port>"]`
+//   swarm seeder tags on NIP-PYLON kind 30200 beacons (`oa:pylon-beacon:v1`,
+//   verified through `@psionic/pylon/beacon.coax` `pb_read` + `pb_fresh`) and
+//   kind 30210 `ExecutionTraceReceipt` (`oa:executor-receipt:v1`) events without
+//   altering frozen compatibility schemas.
+// - Enforces strict anti-SSRF endpoint validation across IPv4, RFC 4291 IPv6
+//   (`[addr]:port`), and DNS/Tailscale hostnames (rejecting loopback, multicast,
+//   unspecified, and LAN-rebinding on untrusted WAN `tracker`/`dht` sources).
+// - Deduplicates and ranks swarm peers across all 4 sources:
+//   `tracker`, `dht`, `lsd`, and `nip-pylon`.
+#load "@psionic/pylon/beacon.coax";
+#authority;
+
+PSD_KIND_BEACON :: 30200;
+PSD_KIND_RECEIPT :: 30210;
+PSD_MARKER_RECEIPT :: "oa:executor-receipt:v1";
+PSD_TAG_BTMH :: "btmh";
+
+PSD_MAX_HINTS :: 16;
+PSD_MAX_POOL :: 64;
+PSD_MAX_HOST :: 128;
+
+PSD_HOST_IPV4 :: 1;
+PSD_HOST_IPV6 :: 2;
+PSD_HOST_DNS :: 3;
+
+PSD_SCOPE_INVALID :: 0;
+PSD_SCOPE_PUBLIC :: 1;
+PSD_SCOPE_LAN :: 2;
+PSD_SCOPE_LOOPBACK :: 3;
+
+PSD_SRC_TRACKER :: 0;
+PSD_SRC_DHT :: 1;
+PSD_SRC_LSD :: 2;
+PSD_SRC_NIP_PYLON :: 3;
+
+PSD_MASK_TRACKER :: 1;
+PSD_MASK_DHT :: 2;
+PSD_MASK_LSD :: 4;
+PSD_MASK_NIP_PYLON :: 8;
+
+PsdEndpoint :: struct {
+  host_kind: int;
+  scope: int;
+  ip: [16] u8;
+  dns: [PSD_MAX_HOST] u8;
+  dns_len: int;
+  port: int;
+  ok: bool;
+}
+
+PsdSwarmHint :: struct {
+  btmh: [64] u8;
+  endpoint: PsdEndpoint;
+  ok: bool;
+}
+
+PsdPeerEntry :: struct {
+  endpoint: PsdEndpoint;
+  sources_mask: int;
+  pylon_verified: bool;
+}
+
+PsdPeerPool :: struct {
+  peers: [PSD_MAX_POOL] PsdPeerEntry;
+  count: int;
+}
+
+// ---- Strict Endpoint Parsing & Network Scope Classification ----
+
+psd_parse_port :: (s: string) -> int #effects(all) {
+  if s.count == 0 || s[0] == '0' { return -1; }
+  val := 0;
+  for i: 0..<s.count {
+    c := s[i];
+    if c < '0' || c > '9' { return -1; }
+    val = val * 10 + cast(int) (c - '0');
+    if val > 65535 { return -1; }
+  }
+  return val;
+}
+
+psd_parse_colon_port :: (s: string) -> int #effects(all) {
+  if s.count < 2 || s[0] != ':' || s[1] == '0' { return -1; }
+  return psd_parse_port(s[1..<s.count]);
+}
+
+psd_classify_ipv4 :: (ip4: [] const u8) -> int #effects(all) {
+  b0 := ip4[0];
+  b1 := ip4[1];
+  // Reject 0.0.0.0/8 and multicast/reserved 224.0.0.0/3 (>= 224):
+  if b0 == 0 || b0 >= 224 { return PSD_SCOPE_INVALID; }
+  if b0 == 127 { return PSD_SCOPE_LOOPBACK; }
+  // RFC 1918 + RFC 3927 link-local + RFC 6598 Tailscale CGNAT (100.64.0.0/10):
+  if b0 == 10 { return PSD_SCOPE_LAN; }
+  if b0 == 172 && (b1 & 0xf0) == 16 { return PSD_SCOPE_LAN; }
+  if b0 == 192 && b1 == 168 { return PSD_SCOPE_LAN; }
+  if b0 == 169 && b1 == 254 { return PSD_SCOPE_LAN; }
+  if b0 == 100 && (b1 & 0xc0) == 64 { return PSD_SCOPE_LAN; }
+  return PSD_SCOPE_PUBLIC;
+}
+
+psd_parse_ipv4 :: (host: string, out4: [] u8) -> bool #effects(all) {
+  pos := 0;
+  for part: 0..<4 {
+    start := pos;
+    acc := 0;
+    while pos < host.count && host[pos] != '.' {
+      c := host[pos];
+      if c < '0' || c > '9' { return false; }
+      if pos > start && host[start] == '0' { return false; }
+      acc = acc * 10 + cast(int) (c - '0');
+      if acc > 255 { return false; }
+      pos += 1;
+    }
+    if pos == start { return false; }
+    if part < 3 {
+      if pos >= host.count { return false; } // mutant: equivalent // while exited with pos == host.count or host[pos] == '.', and pos == host.count fails start == pos on next part
+      pos += 1;
+    } else if pos != host.count {
+      return false;
+    }
+    out4[part] = cast(u8) acc;
+  }
+  return true;
+}
+
+psd_hex_val :: (c: u8) -> int #effects(all) {
+  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
+  if c >= 'a' && c <= 'f' { return cast(int) (c - 'a') + 10; }
+  if c >= 'A' && c <= 'F' { return cast(int) (c - 'A') + 10; }
+  return -1;
+}
+
+psd_parse_ipv6 :: (inner: string, out16: [] u8) -> bool #effects(all) {
+  if inner.count < 2 { return false; }
+  head: [8] u16;
+  tail: [8] u16;
+  head_n := 0;
+  tail_n := 0;
+  seen_compress := false;
+
+  pos := 0;
+  if inner[0] == ':' {
+    if inner[1] != ':' { return false; }
+    seen_compress = true;
+    pos = 2;
+  }
+
+  while pos < inner.count {
+    if head_n + tail_n >= 8 { return false; }
+    digits := 0;
+    val: u16 = 0;
+    while pos < inner.count && inner[pos] != ':' {
+      hv := psd_hex_val(inner[pos]);
+      if hv < 0 || digits >= 4 { return false; }
+      val = (val << 4) | cast(u16) hv;
+      digits += 1;
+      pos += 1;
+    }
+    if digits == 0 { return false; }
+    if seen_compress {
+      tail[tail_n] = val;
+      tail_n += 1;
+    } else {
+      head[head_n] = val;
+      head_n += 1;
+    }
+    if pos < inner.count {
+      pos += 1; // consume ':'
+      if pos == inner.count { return false; }
+      if inner[pos] == ':' {
+        if seen_compress { return false; }
+        seen_compress = true;
+        pos += 1;
+      }
+    }
+  }
+
+  if seen_compress {
+    if head_n + tail_n >= 8 { return false; }
+  } else if head_n != 8 {
+    return false;
+  }
+
+  for i: 0..<16 { out16[i] = 0; }
+  for i: 0..<head_n {
+    out16[i * 2] = cast,trunc(u8) (head[i] >> 8);
+    out16[i * 2 + 1] = cast,trunc(u8) head[i];
+  }
+  tail_start := 8 - tail_n;
+  for i: 0..<tail_n {
+    g := tail_start + i;
+    out16[g * 2] = cast,trunc(u8) (tail[i] >> 8);
+    out16[g * 2 + 1] = cast,trunc(u8) tail[i];
+  }
+  return true;
+}
+
+psd_classify_ipv6 :: (ip16: [] const u8) -> int #effects(all) {
+  if ip16[0] == 0xff { return PSD_SCOPE_INVALID; } // multicast ff00::/8
+  if (ip16[0] & 0xfe) == 0xfc { return PSD_SCOPE_LAN; } // ULA fc00::/7 (incl. Tailscale fd7a::)
+  if ip16[0] == 0xfe && (ip16[1] & 0xc0) == 0x80 { return PSD_SCOPE_LAN; } // link-local fe80::/10
+  all_zero_prefix := true;
+  for i: 0..<15 {
+    if ip16[i] != 0 { all_zero_prefix = false; }
+  }
+  if all_zero_prefix {
+    if ip16[15] == 0 { return PSD_SCOPE_INVALID; } // unspecified ::
+    if ip16[15] == 1 { return PSD_SCOPE_LOOPBACK; } // loopback ::1
+  }
+  // IPv4-mapped ::ffff:a.b.c.d inherits IPv4 scope!
+  is_v4_mapped := true;
+  for i: 0..<10 {
+    if ip16[i] != 0 { is_v4_mapped = false; }
+  }
+  if is_v4_mapped && ip16[10] == 0xff && ip16[11] == 0xff {
+    return psd_classify_ipv4(ip16[12..<16]);
+  }
+  return PSD_SCOPE_PUBLIC;
+}
+
+psd_lower_ascii :: (c: u8) -> u8 #effects(all) {
+  return ifx c >= 'A' && c <= 'Z' then c + 32 else c;
+}
+
+psd_ends_with :: (s: string, suffix: string) -> bool #effects(all) {
+  if suffix.count > s.count { return false; }
+  return s[s.count - suffix.count..<s.count] == suffix;
+}
+
+psd_parse_dns :: (host: string, out_dns: [] u8) -> int #effects(all) {
+  if host.count > PSD_MAX_HOST { return PSD_SCOPE_INVALID; }
+  for i: 0..<host.count {
+    out_dns[i] = psd_lower_ascii(host[i]);
+  }
+  low := cast(string) out_dns[0..<host.count];
+  if low == "localhost" || psd_ends_with(low, ".localhost") {
+    return PSD_SCOPE_LOOPBACK;
+  }
+
+  label_len := 0;
+  has_dot := false;
+  last_label_all_digits := true; // mutant: equivalent // has_dot requires at least one '.' which resets last_label_all_digits = true
+  for i: 0..<low.count {
+    c := low[i];
+    if c == '.' {
+      if label_len == 0 || label_len > 63 || low[i - 1] == '-' {
+        return PSD_SCOPE_INVALID;
+      }
+      label_len = 0;
+      has_dot = true;
+      last_label_all_digits = true;
+    } else {
+      is_alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+      if !is_alnum && c != '-' { return PSD_SCOPE_INVALID; }
+      if label_len == 0 && c == '-' { return PSD_SCOPE_INVALID; }
+      if c < '0' || c > '9' { last_label_all_digits = false; } // mutant: equivalent // lines above restrict c to '-', '0'..'9', or 'a'..'z' so c == 58 is unreachable
+      label_len += 1;
+    }
+  }
+  if label_len == 0 || label_len > 63 || low[low.count - 1] == '-' {
+    return PSD_SCOPE_INVALID;
+  }
+  if !has_dot || last_label_all_digits {
+    return PSD_SCOPE_INVALID;
+  }
+  if psd_ends_with(low, ".local") || psd_ends_with(low, ".lan") || psd_ends_with(low, ".ts.net") {
+    return PSD_SCOPE_LAN;
+  }
+  return PSD_SCOPE_PUBLIC;
+}
+
+psd_scope_admitted :: (scope: int, allow_lan: bool, allow_loopback: bool) -> bool #effects(all) {
+  if scope == PSD_SCOPE_PUBLIC { return true; }
+  if scope == PSD_SCOPE_LAN { return allow_lan; }
+  if scope == PSD_SCOPE_LOOPBACK { return allow_loopback; }
+  return false;
+}
+
+// Parse `<ipv4>:port`, `[<ipv6>]:port`, or `<dns>:port` and enforce scope admission.
+psd_parse_endpoint :: (text: string, allow_lan: bool, allow_loopback: bool) -> PsdEndpoint #effects(all) {
+  ep: PsdEndpoint;
+  if text.count > 0 && text[0] == '[' { // mutant: equivalent // 1-char "[" has no ':' so non-bracket path also returns PsdEndpoint.{}
+    close := 1; // mutant: equivalent // close == 1 yields empty inner "" which psd_parse_ipv6 rejects
+    while close < text.count && text[close] != ']' {
+      close += 1;
+    }
+    if close == text.count { return PsdEndpoint.{}; }
+    port := psd_parse_colon_port(text[close + 1..<text.count]);
+    if port < 0 { return PsdEndpoint.{}; } // mutant: equivalent // psd_parse_colon_port returns -1 on error or >= 1 on success
+    if !psd_parse_ipv6(text[1..<close], ep.ip[..]) { return PsdEndpoint.{}; }
+    scope := psd_classify_ipv6(ep.ip[..]);
+    if !psd_scope_admitted(scope, allow_lan, allow_loopback) { return PsdEndpoint.{}; }
+    ep.host_kind = PSD_HOST_IPV6;
+    ep.scope = scope;
+    ep.port = port;
+    ep.ok = true;
+    return ep;
+  }
+
+  colon := 0; // mutant: equivalent // colon == 0 yields host == "" which both IPv4 and DNS parsers reject
+  while colon < text.count && text[colon] != ':' {
+    colon += 1;
+  }
+  port := psd_parse_colon_port(text[colon..<text.count]);
+  if port < 0 { return PsdEndpoint.{}; } // mutant: equivalent // psd_parse_colon_port returns -1 on error or >= 1 on success
+  host := text[0..<colon];
+
+  if psd_parse_ipv4(host, ep.ip[..]) {
+    scope := psd_classify_ipv4(ep.ip[..]);
+    if !psd_scope_admitted(scope, allow_lan, allow_loopback) { return PsdEndpoint.{}; }
+    ep.host_kind = PSD_HOST_IPV4;
+    ep.scope = scope;
+    ep.port = port;
+    ep.ok = true;
+    return ep;
+  }
+
+  dns_scope := psd_parse_dns(host, ep.dns[..]);
+  if !psd_scope_admitted(dns_scope, allow_lan, allow_loopback) { return PsdEndpoint.{}; }
+  ep.host_kind = PSD_HOST_DNS;
+  ep.scope = dns_scope;
+  ep.dns_len = host.count;
+  ep.port = port;
+  ep.ok = true;
+  return ep;
+}
+
+// ---- NIP-PYLON `["btmh", "<64-hex>", "<host:port>"]` Tag Writer & Reader ----
+
+// Append `,["btmh","<64-hex>","<host:port>"]` (or `["btmh",...]` into `[]`) to an
+// existing valid NIP-01 `tags` JSON array when `seed_models` is enabled.
+// Preserves full backward compatibility with `@psionic/pylon/beacon.coax` (`pb_read`).
+psd_append_btmh_tag :: (
+  base_tags: string,
+  seed_models: bool,
+  btmh_hex: string,
+  endpoint_text: string,
+  allow_lan: bool,
+  allow_loopback: bool,
+  out: [] u8
+) -> int #effects(all) {
+  if !pt_tag(base_tags, PSD_TAG_BTMH).ok { return -1; }
+
+  if !seed_models {
+    return json_raw(out, 0, base_tags);
+  }
+  if !pt_hex64(btmh_hex) { return -1; }
+  ep := psd_parse_endpoint(endpoint_text, allow_lan, allow_loopback);
+  if !ep.ok { return -1; }
+
+  prefix := base_tags[0..<base_tags.count - 1];
+  n := json_raw(out, 0, prefix);
+  if base_tags != "[]" {
+    n = json_raw(out, n, ",");
+  }
+  n = json_raw(out, n, "[\"btmh\",\"");
+  n = json_raw(out, n, btmh_hex);
+  n = json_raw(out, n, "\",\"");
+  n = json_raw(out, n, endpoint_text);
+  n = json_raw(out, n, "\"]]");
+  return n;
+}
+
+// Extract all valid `["btmh", "<64-hex>", "<host:port>"]` swarm hints from a NIP-01 `tags` JSON array.
+// Returns count of admitted hints (0..out_hints.count), or -1 if `tags` itself is malformed JSON/tag-shape.
+psd_extract_btmh_hints :: (
+  tags: string,
+  allow_lan: bool,
+  allow_loopback: bool,
+  out_hints: [] PsdSwarmHint
+) -> int #effects(all) {
+  j: [1] Json;
+  json_start(j[..], tags);
+  if json_next(j[..]) != JSON_ARRAY { return -1; }
+
+  found := 0;
+  t := json_next(j[..]);
+  while t != JSON_ARRAY_END {
+    if t != JSON_ARRAY { return -1; }
+    vals: [3] string;
+    sz := 0;
+    v := json_next(j[..]);
+    while v != JSON_ARRAY_END {
+      if v != JSON_STRING { return -1; }
+      s := json_text(j[..]);
+      for c: s {
+        if c == '\\' { return -1; }
+      }
+      if sz < 3 { vals[sz] = s; }
+      sz += 1;
+      v = json_next(j[..]);
+    }
+    if sz == 3 && vals[0] == PSD_TAG_BTMH && pt_hex64(vals[1]) {
+      ep := psd_parse_endpoint(vals[2], allow_lan, allow_loopback);
+      if ep.ok && found < out_hints.count {
+        h: PsdSwarmHint;
+        for i: 0..<64 { h.btmh[i] = vals[1][i]; }
+        h.endpoint = ep;
+        h.ok = true;
+        out_hints[found] = h;
+        found += 1;
+      }
+    }
+    t = json_next(j[..]);
+  }
+  if json_next(j[..]) != JSON_END { return -1; }
+  return found;
+}
+
+// Admit swarm hints from a signed NIP-PYLON kind 30200 beacon ONLY when `pb_read`
+// (digest, schema, provider binding) succeeds, `status == online`, and `pb_fresh == fresh`.
+psd_admit_beacon_hints :: (
+  kind: int,
+  signer: string,
+  tags: string,
+  content: string,
+  content_sha256_hex: string,
+  now_sec: int,
+  allow_lan: bool,
+  allow_loopback: bool,
+  out_hints: [] PsdSwarmHint
+) -> int #effects(all) {
+  b := pb_read(kind, signer, tags, content, content_sha256_hex);
+  if b.code != PbCode.ok || b.status != PbStatus.online { return 0; }
+  if pb_fresh(b, now_sec, PbHeld.{}) != PbFresh.fresh { return 0; }
+  n := psd_extract_btmh_hints(tags, allow_lan, allow_loopback, out_hints);
+  return ifx n < 0 then 0 else n; // mutant: equivalent // pb_read already verified tags via pt_tag so psd_extract_btmh_hints >= 0
+}
+
+// Admit swarm hints from a signed NIP-PYLON kind 30210 ExecutionTraceReceipt
+// (`oa:executor-receipt:v1`) within `[now_sec - max_age_sec, now_sec + PB_FUTURE]`.
+psd_admit_receipt_hints :: (
+  kind: int,
+  signer: string,
+  created_at: int,
+  tags: string,
+  now_sec: int,
+  max_age_sec: int,
+  allow_lan: bool,
+  allow_loopback: bool,
+  out_hints: [] PsdSwarmHint
+) -> int #effects(all) {
+  if kind != PSD_KIND_RECEIPT || !pt_hex64(signer) || max_age_sec <= 0 {
+    return 0;
+  }
+  if created_at > now_sec + PB_FUTURE || created_at < now_sec - max_age_sec {
+    return 0;
+  }
+  d := pt_tag(tags, "d");
+  t := pt_tag(tags, "t");
+  x := pt_tag(tags, "x");
+  if d.count != 1 || d.size != 2 || d.v[1].count == 0 { return 0; }
+  if t.count != 1 || t.size != 2 || t.v[1] != PSD_MARKER_RECEIPT { return 0; }
+  if x.count != 1 || x.size != 2 || !pt_hex64(x.v[1]) { return 0; }
+  n := psd_extract_btmh_hints(tags, allow_lan, allow_loopback, out_hints);
+  return ifx n < 0 then 0 else n; // mutant: equivalent // pt_tag already validated tags array structure
+}
+
+// ---- 4-Source Peer-Pool Deduplicator & Priority Ranker ----
+
+psd_endpoint_eq :: (a: PsdEndpoint, b: PsdEndpoint) -> bool #effects(all) {
+  if !a.ok || !b.ok || a.host_kind != b.host_kind || a.port != b.port {
+    return false;
+  }
+  if a.host_kind == PSD_HOST_IPV4 || a.host_kind == PSD_HOST_IPV6 {
+    for i: 0..<16 {
+      if a.ip[i] != b.ip[i] { return false; }
+    }
+    return true;
+  }
+  if a.dns_len != b.dns_len { return false; }
+  for i: 0..<a.dns_len {
+    if a.dns[i] != b.dns[i] { return false; }
+  }
+  return true;
+}
+
+psd_source_bit :: (source: int) -> int #effects(all) {
+  if source < PSD_SRC_TRACKER || source > PSD_SRC_NIP_PYLON { return 0; }
+  return 1 << source;
+}
+
+// Source-aware network admission:
+// - `tracker` & `dht` (untrusted internet directories) admit ONLY public WAN endpoints
+//   unless `allow_lan_wan` is explicitly enabled (local test override).
+// - `lsd` (LAN multicast) and `nip_pylon` (signed Pylon beacons) admit both public WAN
+//   and LAN/Tailscale endpoints, refusing loopback unless `allow_loopback` is true.
+psd_pool_add_raw :: (
+  pool: [] PsdPeerPool,
+  source: int,
+  endpoint_text: string,
+  allow_lan_wan: bool,
+  allow_loopback: bool
+) -> bool #effects(all) {
+  if pool.count == 0 { return false; }
+  bit := psd_source_bit(source);
+  if bit == 0 { return false; }
+  is_pylon := source == PSD_SRC_NIP_PYLON; // mutant: equivalent // psd_source_bit already rejected source > 3 so == 3 and >= 3 coincide
+  allow_lan := allow_lan_wan || source == PSD_SRC_LSD || is_pylon;
+  ep := psd_parse_endpoint(endpoint_text, allow_lan, allow_loopback);
+  if !ep.ok { return false; }
+
+  cnt := pool[0].count;
+  for i: 0..<cnt {
+    if psd_endpoint_eq(pool[0].peers[i].endpoint, ep) {
+      pool[0].peers[i].sources_mask = pool[0].peers[i].sources_mask | bit;
+      if is_pylon {
+        pool[0].peers[i].pylon_verified = true;
+      }
+      return true;
+    }
+  }
+  if cnt >= PSD_MAX_POOL { return false; }
+  pool[0].peers[cnt] = PsdPeerEntry.{
+    endpoint = ep,
+    sources_mask = bit,
+    pylon_verified = is_pylon
+  };
+  pool[0].count = cnt + 1;
+  return true;
+}
+
+// Add all matching `target_btmh` hints from a verified NIP-PYLON event into `pool`.
+psd_pool_add_hints_for_btmh :: (
+  pool: [] PsdPeerPool,
+  target_btmh: string,
+  hints: [] const PsdSwarmHint
+) -> int #effects(all) {
+  if pool.count == 0 || !pt_hex64(target_btmh) { return 0; }
+  added := 0;
+  for i: 0..<hints.count {
+    h := hints[i];
+    if h.ok && h.endpoint.ok && cast(string) h.btmh[..] == target_btmh {
+      merged_existing := false;
+      cnt := pool[0].count;
+      for k: 0..<cnt {
+        if psd_endpoint_eq(pool[0].peers[k].endpoint, h.endpoint) {
+          pool[0].peers[k].sources_mask = pool[0].peers[k].sources_mask | PSD_MASK_NIP_PYLON;
+          pool[0].peers[k].pylon_verified = true;
+          merged_existing = true;
+          added += 1;
+        }
+      }
+      if !merged_existing && cnt < PSD_MAX_POOL {
+        pool[0].peers[cnt] = PsdPeerEntry.{
+          endpoint = h.endpoint,
+          sources_mask = PSD_MASK_NIP_PYLON,
+          pylon_verified = true
+        };
+        pool[0].count = cnt + 1;
+        added += 1;
+      }
+    }
+  }
+  return added;
+}
+
+// Score a pooled peer for `< 200 ms` connection dial order:
+// LAN LSD (+40) & verified NIP-PYLON (+30) & Tracker (+15) & DHT (+5).
+psd_peer_score :: (entry: PsdPeerEntry) -> int #effects(all) {
+  score := 0;
+  if (entry.sources_mask & PSD_MASK_LSD) != 0 { score += 40; }
+  if (entry.sources_mask & PSD_MASK_NIP_PYLON) != 0 { score += 30; }
+  if (entry.sources_mask & PSD_MASK_TRACKER) != 0 { score += 15; }
+  if (entry.sources_mask & PSD_MASK_DHT) != 0 { score += 5; }
+  return score;
+}
+
+psd_pool_select_ranked :: (pool: [] PsdPeerPool, out: [] PsdPeerEntry) -> int #effects(all) {
+  if pool.count == 0 || out.count == 0 { return 0; }
+  cnt := pool[0].count;
+  written := 0;
+  for i: 0..<cnt {
+    cand := pool[0].peers[i];
+    c_score := psd_peer_score(cand);
+    pos := written;
+    while pos > 0 && psd_peer_score(out[pos - 1]) < c_score {
+      pos -= 1;
+    }
+    if written < out.count {
+      j := written;
+      while j > pos {
+        out[j] = out[j - 1];
+        j -= 1;
+      }
+      out[pos] = cand;
+      written += 1;
+    } else if pos < out.count {
+      j := out.count - 1;
+      while j > pos {
+        out[j] = out[j - 1];
+        j -= 1;
+      }
+      out[pos] = cand;
+    }
+  }
+  return written;
+}
+
+// ---- Comprehensive `#test` & `#forall` Verification ----
+
+#test "direct helper boundary tests for port, hex, IPv4, IPv6, and DNS parsers" {
+  // Port digit & range boundaries:
+  #assert psd_parse_port("") == -1 && psd_parse_port("0") == -1 && psd_parse_port("01") == -1;
+  #assert psd_parse_port("1") == 1 && psd_parse_port("10") == 10 && psd_parse_port("19") == 19;
+  #assert psd_parse_port("65535") == 65535 && psd_parse_port("65536") == -1 && psd_parse_port("100000") == -1;
+  #assert psd_parse_port("/") == -1 && psd_parse_port(":") == -1 && psd_parse_port("1/") == -1 && psd_parse_port("1:") == -1;
+  #assert psd_parse_colon_port("") == -1 && psd_parse_colon_port(":") == -1 && psd_parse_colon_port(":0") == -1 && psd_parse_colon_port(";1") == -1 && psd_parse_colon_port(":1") == 1;
+
+  // ASCII lower helper boundaries:
+  #assert psd_lower_ascii('A') == 'a' && psd_lower_ascii('Z') == 'z' && psd_lower_ascii('@') == '@' && psd_lower_ascii('[') == '[';
+
+  // Hex digit boundaries ('0'..'9', 'a'..'f', 'A'..'F'):
+  #assert psd_hex_val('0') == 0 && psd_hex_val('9') == 9 && psd_hex_val('/') == -1 && psd_hex_val(':') == -1;
+  #assert psd_hex_val('a') == 10 && psd_hex_val('f') == 15 && psd_hex_val('`') == -1 && psd_hex_val('g') == -1;
+  #assert psd_hex_val('A') == 10 && psd_hex_val('F') == 15 && psd_hex_val('@') == -1 && psd_hex_val('G') == -1;
+
+  // Direct IPv4 syntax boundaries (without DNS fallback masking):
+  ip4: [4] u8;
+  #assert psd_parse_ipv4("1.9.0.255", ip4[..]) && ip4[0] == 1 && ip4[1] == 9 && ip4[2] == 0 && ip4[3] == 255;
+  #assert !psd_parse_ipv4("", ip4[..]) && !psd_parse_ipv4("1.2.3", ip4[..]) && !psd_parse_ipv4("1.2.3.", ip4[..]);
+  #assert !psd_parse_ipv4(".1.2.3", ip4[..]) && !psd_parse_ipv4("1..2.3", ip4[..]) && !psd_parse_ipv4("01.2.3.4", ip4[..]);
+  #assert !psd_parse_ipv4(":.2.3.4", ip4[..]) && !psd_parse_ipv4("1.2.3:4", ip4[..]) && !psd_parse_ipv4("1.2.3/4", ip4[..]) && !psd_parse_ipv4("1.2.3.256", ip4[..]);
+  #assert !psd_parse_ipv4("1.2.3.4.5", ip4[..]);
+
+  // Direct IPv6 syntax + zeroing of dirty output buffer + IPv6 scope classification:
+  ip6: [16] u8;
+  for i: 0..<16 { ip6[i] = 0xaa; }
+  #assert psd_parse_ipv6("::", ip6[..]) && ip6[0] == 0 && ip6[15] == 0;
+  for i: 0..<16 { ip6[i] = 0xaa; }
+  #assert psd_parse_ipv6("::1", ip6[..]) && ip6[0] == 0 && ip6[14] == 0 && ip6[15] == 1;
+  #assert psd_parse_ipv6("ABcd:EF09::1", ip6[..]) && ip6[0] == 0xab && ip6[1] == 0xcd && ip6[2] == 0xef && ip6[3] == 0x09;
+  #assert psd_parse_ipv6("1:2:3:4::5:6:7", ip6[..]) && ip6[15] == 7;
+  #assert !psd_parse_ipv6("", ip6[..]) && !psd_parse_ipv6(":", ip6[..]) && !psd_parse_ipv6(":1", ip6[..]) && !psd_parse_ipv6(":::", ip6[..]);
+  #assert !psd_parse_ipv6("1:", ip6[..]) && !psd_parse_ipv6("1::2::3", ip6[..]) && !psd_parse_ipv6("12345::1", ip6[..]);
+  #assert !psd_parse_ipv6("1:2:3:4:5:6:7", ip6[..]) && !psd_parse_ipv6("1:2:3:4::5:6:7:8", ip6[..]) && !psd_parse_ipv6("1:2:3:4:5:6:7:8:9", ip6[..]) && !psd_parse_ipv6("1::2:3:4:5:6:7:8:9:a", ip6[..]);
+
+  // IPv6 scope edge cases (non-zero byte[0] with byte[15]==1, non-mapped 0xff):
+  v6_b0_one := [16] u8.[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  v6_not_map0 := [16] u8.[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 10, 0, 0, 1];
+  v6_not_map10 := [16] u8.[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfe, 0xff, 10, 0, 0, 1];
+  v6_not_map11 := [16] u8.[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 10, 0, 0, 1];
+  #assert psd_classify_ipv6(v6_b0_one[..]) == PSD_SCOPE_PUBLIC;
+  #assert psd_classify_ipv6(v6_not_map0[..]) == PSD_SCOPE_PUBLIC;
+  #assert psd_classify_ipv6(v6_not_map10[..]) == PSD_SCOPE_PUBLIC;
+  #assert psd_classify_ipv6(v6_not_map11[..]) == PSD_SCOPE_PUBLIC;
+
+  // Direct DNS boundaries ('A'..'Z', 'a'..'z', '0'..'9', label 1..63, total 128..129, ends_with):
+  dns_out: [160] u8;
+  #assert !psd_ends_with("local", ".local") && psd_ends_with(".local", ".local");
+  #assert psd_parse_dns("", dns_out[..]) == PSD_SCOPE_INVALID;
+  #assert psd_parse_dns(".local", dns_out[..]) == PSD_SCOPE_INVALID;
+  #assert psd_parse_dns("a.b", dns_out[..]) == PSD_SCOPE_PUBLIC;
+  #assert psd_parse_dns("A-Z09z.com", dns_out[..]) == PSD_SCOPE_PUBLIC && cast(string) dns_out[0..<10] == "a-z09z.com";
+  #assert psd_parse_dns("123.com", dns_out[..]) == PSD_SCOPE_PUBLIC;
+  #assert psd_parse_dns("com.123", dns_out[..]) == PSD_SCOPE_INVALID;
+  #assert psd_parse_dns("com.09", dns_out[..]) == PSD_SCOPE_INVALID;
+  for bad_d: [10] string.["a@b.com", "a[b.com", "a`b.com", "a{b.com", "a/b.com", "a:b.com", "a.b-", "a.b.", "a.-b.com", "a-.com"] {
+    #assert psd_parse_dns(bad_d, dns_out[..]) == PSD_SCOPE_INVALID;
+  }
+
+  // Exact 63-char label accepted, 64-char label rejected (both non-final and final label!):
+  lbl: [140] u8;
+  for i: 0..<63 { lbl[i] = 'a'; }
+  lbl[63] = '.'; lbl[64] = 'c'; lbl[65] = 'o'; lbl[66] = 'm';
+  #assert psd_parse_dns(cast(string) lbl[0..<67], dns_out[..]) == PSD_SCOPE_PUBLIC;
+  lbl[63] = 'a'; lbl[64] = '.'; lbl[65] = 'c'; lbl[66] = 'o'; lbl[67] = 'm';
+  #assert psd_parse_dns(cast(string) lbl[0..<68], dns_out[..]) == PSD_SCOPE_INVALID;
+
+  lbl_end63: [70] u8;
+  lbl_end63[0] = 'x'; lbl_end63[1] = '.';
+  for i: 0..<63 { lbl_end63[2 + i] = 'z'; }
+  #assert psd_parse_dns(cast(string) lbl_end63[0..<65], dns_out[..]) == PSD_SCOPE_PUBLIC;
+  lbl_end63[65] = 'z';
+  #assert psd_parse_dns(cast(string) lbl_end63[0..<66], dns_out[..]) == PSD_SCOPE_INVALID;
+
+  // Exact 128-char DNS host accepted, 129-char rejected:
+  h129: [130] u8;
+  for i: 0..<63 { h129[i] = 'a'; }
+  h129[63] = '.';
+  for i: 0..<60 { h129[64 + i] = 'b'; }
+  h129[124] = '.'; h129[125] = 'c'; h129[126] = 'o'; h129[127] = 'm';
+  #assert psd_parse_dns(cast(string) h129[0..<128], dns_out[..]) == PSD_SCOPE_PUBLIC;
+  h129[128] = 's';
+  #assert psd_parse_dns(cast(string) h129[0..<129], dns_out[..]) == PSD_SCOPE_INVALID;
+}
+
+#test "strict IPv4, IPv6, Tailscale, and DNS endpoint parsing and anti-SSRF admission" {
+  // Public IPv4 + port boundaries (1 and 65535):
+  ep1 := psd_parse_endpoint("203.0.113.7:1", false, false);
+  #assert ep1.ok && ep1.host_kind == PSD_HOST_IPV4 && ep1.scope == PSD_SCOPE_PUBLIC && ep1.port == 1;
+  #assert ep1.ip[0] == 203 && ep1.ip[1] == 0 && ep1.ip[2] == 113 && ep1.ip[3] == 7;
+  ep65 := psd_parse_endpoint("84.124.73.14:65535", false, false);
+  #assert ep65.ok && ep65.port == 65535 && ep65.scope == PSD_SCOPE_PUBLIC;
+
+  // Private RFC 1918, Link-Local, and Tailscale CGNAT (100.64.0.0/10):
+  lan_eps := [7] string.[
+    "10.0.0.5:6881",
+    "172.16.0.1:6881",
+    "172.31.255.9:6881",
+    "192.168.1.42:6881",
+    "169.254.10.20:6881",
+    "100.64.0.1:51413",
+    "100.127.255.254:51413"
+  ];
+  for le: lan_eps {
+    #assert !psd_parse_endpoint(le, false, false).ok;
+    ok_le := psd_parse_endpoint(le, true, false);
+    #assert ok_le.ok && ok_le.scope == PSD_SCOPE_LAN;
+  }
+  // Adjacent public ranges around RFC 1918 / CGNAT / link-local stay PUBLIC:
+  pub_adj := [6] string.[
+    "172.15.0.1:6881",
+    "172.32.0.1:6881",
+    "192.169.1.1:6881",
+    "169.253.1.1:6881",
+    "100.63.255.1:6881",
+    "100.128.0.1:6881"
+  ];
+  for pa: pub_adj {
+    #assert psd_parse_endpoint(pa, false, false).scope == PSD_SCOPE_PUBLIC;
+  }
+
+  // Loopback IPv4/IPv6/DNS refused unless allow_loopback is true:
+  loops := [4] string.["127.0.0.1:6881", "[::1]:6881", "localhost:6881", "sub.LOCALHOST:6881"];
+  for lp: loops {
+    #assert !psd_parse_endpoint(lp, true, false).ok;
+    ok_lp := psd_parse_endpoint(lp, false, true);
+    #assert ok_lp.ok && ok_lp.scope == PSD_SCOPE_LOOPBACK;
+  }
+
+  // IPv6 global, compressed, Tailscale ULA (`fd7a:115c:a1e0::1`), link-local (`fe80::1`), IPv4-mapped:
+  v6_pub := psd_parse_endpoint("[2001:db8:abcd::1]:51413", false, false);
+  #assert v6_pub.ok && v6_pub.host_kind == PSD_HOST_IPV6 && v6_pub.scope == PSD_SCOPE_PUBLIC;
+  #assert v6_pub.ip[0] == 0x20 && v6_pub.ip[1] == 0x01 && v6_pub.ip[15] == 1 && v6_pub.port == 51413;
+
+  v6_full := psd_parse_endpoint("[2001:0db8:0001:0002:0003:0004:0005:0006]:6881", false, false);
+  #assert v6_full.ok && v6_full.ip[4] == 0 && v6_full.ip[5] == 1 && v6_full.ip[15] == 6;
+
+  v6_lead := psd_parse_endpoint("[::2]:6881", false, false);
+  #assert v6_lead.ok && v6_lead.scope == PSD_SCOPE_PUBLIC && v6_lead.ip[15] == 2;
+
+  v6_ts := psd_parse_endpoint("[fd7a:115c:a1e0::9]:51413", true, false);
+  #assert v6_ts.ok && v6_ts.scope == PSD_SCOPE_LAN && !psd_parse_endpoint("[fd7a:115c:a1e0::9]:51413", false, false).ok;
+
+  v6_ula := psd_parse_endpoint("[fc00::1]:51413", true, false);
+  #assert v6_ula.ok && v6_ula.scope == PSD_SCOPE_LAN;
+
+  v6_ll := psd_parse_endpoint("[fe81::1]:51413", true, false);
+  #assert v6_ll.ok && v6_ll.scope == PSD_SCOPE_LAN;
+  #assert psd_parse_endpoint("[fec0::1]:51413", false, false).scope == PSD_SCOPE_PUBLIC;
+
+  v6_map_lan := psd_parse_endpoint("[::ffff:0a00:0001]:6881", true, false);
+  #assert v6_map_lan.ok && v6_map_lan.scope == PSD_SCOPE_LAN && !psd_parse_endpoint("[::ffff:0a00:0001]:6881", false, false).ok;
+  v6_map_pub := psd_parse_endpoint("[::ffff:547c:490e]:6881", false, false);
+  #assert v6_map_pub.ok && v6_map_pub.scope == PSD_SCOPE_PUBLIC;
+
+  // DNS public vs Tailscale MagicDNS (`.ts.net`) / `.local` / `.lan`:
+  dns_pub := psd_parse_endpoint("Pylon-1.OpenAgents.com:51413", false, false);
+  #assert dns_pub.ok && dns_pub.host_kind == PSD_HOST_DNS && dns_pub.scope == PSD_SCOPE_PUBLIC && dns_pub.port == 51413;
+  #assert cast(string) dns_pub.dns[0..<dns_pub.dns_len] == "pylon-1.openagents.com";
+
+  for lan_dns: [3] string.["gpu-box.tailnet.ts.net:51413", "pylon.local:6881", "nas.lan:6881"] {
+    #assert !psd_parse_endpoint(lan_dns, false, false).ok;
+    #assert psd_parse_endpoint(lan_dns, true, false).scope == PSD_SCOPE_LAN;
+  }
+
+  // Always-invalid endpoints (brackets, colons, port 0, multicast, etc.):
+  bad_eps := [21] string.[
+    "", "a", "[]:6881", "[::1]]:6881", "[::1]:", "[::1]:0", "[2001:db8::1", "[2001:db8::1]", "[2001:db8::1]6881",
+    "[::]:6881", "[ff02::1]:6881", "0.0.0.0:6881", "224.0.0.1:6881", "255.255.255.255:6881",
+    ":6881", "a.com:", "a.com:0", "a.com:b:80", "1.2.3.4:6881:1", "singlelabel:6881", "-bad.com:6881"
+  ];
+  for be: bad_eps {
+    #assert !psd_parse_endpoint(be, true, true).ok;
+  }
+}
+
+#test "NIP-PYLON kind 30200 beacon & kind 30210 receipt btmh swarm tags preserve pb_read compatibility" {
+  btmh1 := "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b";
+  btmh2 := "61a824da94cc1d4b0daa04a3db974bc9374ef4b7faee324f84715bbbc4429527";
+
+  base_buf: [512] u8;
+  base_tags := pb_tags_for(base_buf[..], PB_CONTENT, "1791400300", "");
+
+  // When seed_models == false, tags are unchanged:
+  t_off: [512] u8;
+  n_off := psd_append_btmh_tag(base_tags, false, "not-checked", "bad", false, false, t_off[..]);
+  #assert n_off == base_tags.count && cast(string) t_off[0..<n_off] == base_tags;
+
+  // Append 2 swarm hints (public WAN + Tailscale IPv4) onto kind 30200 beacon tags:
+  t1: [1024] u8;
+  t2: [1024] u8;
+  n1 := psd_append_btmh_tag(base_tags, true, btmh1, "203.0.113.10:51413", true, false, t1[..]);
+  #assert n1 > 0;
+  n2 := psd_append_btmh_tag(cast(string) t1[0..<n1], true, btmh2, "100.88.1.9:51413", true, false, t2[..]);
+  #assert n2 > 0;
+  tags_with_swarm := cast(string) t2[0..<n2];
+
+  // Append into empty array `[]` also produces valid `[[\"btmh\",...]]`:
+  t_empty: [256] u8;
+  ne := psd_append_btmh_tag("[]", true, btmh1, "203.0.113.10:51413", false, false, t_empty[..]);
+  #assert ne > 0 && cast(string) t_empty[0..<ne] == "[[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"203.0.113.10:51413\"]]";
+
+  // Frozen `@psionic/pylon/beacon.coax` `pb_read` STILL admits the beacon with `PbCode.ok`!
+  read_ok := pb_read(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_X);
+  #assert read_ok.code == PbCode.ok && read_ok.pylon == "studio-gpu";
+
+  // `psd_admit_beacon_hints` admits both hints when allow_lan=true, and only public hint when allow_lan=false:
+  hints: [8] PsdSwarmHint;
+  cnt_all := psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_X, 1791400010, true, false, hints[..]);
+  #assert cnt_all == 2;
+  #assert cast(string) hints[0].btmh[..] == btmh1 && hints[0].endpoint.port == 51413;
+  #assert cast(string) hints[1].btmh[..] == btmh2 && hints[1].endpoint.scope == PSD_SCOPE_LAN;
+
+  cnt_pub := psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_X, 1791400010, false, false, hints[..]);
+  #assert cnt_pub == 1 && cast(string) hints[0].btmh[..] == btmh1;
+
+  // Stale, future, draining/offline, wrong-digest, or wrong-signer beacons admit ZERO hints:
+  #assert psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_X, 1791400301, true, false, hints[..]) == 0;
+  #assert psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_X, 1791399900, true, false, hints[..]) == 0;
+  #assert psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, PB_CONTENT, PB_Y, 1791400010, true, false, hints[..]) == 0;
+  #assert psd_admit_beacon_hints(30200, PB_OWNER, tags_with_swarm, PB_CONTENT, PB_X, 1791400010, true, false, hints[..]) == 0;
+  cbuf: [2048] u8;
+  draining := pb_case(cbuf[..], "\"status\":\"online\"", "\"status\":\"draining\"");
+  #assert psd_admit_beacon_hints(30200, PB_KEY, tags_with_swarm, draining, PB_X, 1791400010, true, false, hints[..]) == 0;
+
+  // Kind 30210 ExecutionTraceReceipt (`oa:executor-receipt:v1`) swarm hint admission & refusals:
+  rec_base := "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\"],[\"device\",\"dev-a\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]";
+  rt_buf: [1024] u8;
+  rn := psd_append_btmh_tag(rec_base, true, btmh1, "203.0.113.55:6881", false, false, rt_buf[..]);
+  #assert rn > 0;
+  rec_tags := cast(string) rt_buf[0..<rn];
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 1000, rec_tags, 1001, 1, false, false, hints[..]) == 1;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 1080, rec_tags, 1050, 300, false, false, hints[..]) == 1;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 1081, rec_tags, 1050, 300, false, false, hints[..]) == 0;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 750, rec_tags, 1050, 300, false, false, hints[..]) == 1;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 749, rec_tags, 1050, 300, false, false, hints[..]) == 0;
+  #assert psd_admit_receipt_hints(30211, PB_KEY, 1000, rec_tags, 1050, 300, false, false, hints[..]) == 0;
+  #assert psd_admit_receipt_hints(30210, "short", 1000, rec_tags, 1050, 300, false, false, hints[..]) == 0;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 1050, rec_tags, 1050, 0, false, false, hints[..]) == 0;
+  #assert psd_admit_receipt_hints(30210, PB_KEY, 1050, "{", 1050, 300, false, false, hints[..]) == 0;
+
+  // Individual tag count / arity / value refusals on kind 30210 (each carrying a valid `btmh` tag so bypassing any check would return 1!):
+  bad_rec_bases := [12] string.[
+    "[[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\",\"extra\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"d\",\"w2\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\",\"extra\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"wrong\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"1111111111111111111111111111111111111111111111111111111111111111\",\"extra\"]]",
+    "[[\"d\",\"w\"],[\"t\",\"oa:executor-receipt:v1\"],[\"x\",\"bad\"]]"
+  ];
+  for brb: bad_rec_bases {
+    br_buf: [1024] u8;
+    br_n := psd_append_btmh_tag(brb, true, btmh1, "203.0.113.55:6881", false, false, br_buf[..]);
+    #assert br_n > 0;
+    #assert psd_admit_receipt_hints(30210, PB_KEY, 1000, cast(string) br_buf[0..<br_n], 1050, 300, false, false, hints[..]) == 0;
+  }
+
+  // Tag writer/extractor negative cases & arity edge cases:
+  #assert psd_append_btmh_tag("{}", true, btmh1, "203.0.113.1:6881", false, false, t1[..]) == -1;
+  #assert psd_append_btmh_tag("[1]", true, btmh1, "203.0.113.1:6881", false, false, t1[..]) == -1;
+  #assert psd_append_btmh_tag("[]", true, "badhex", "203.0.113.1:6881", false, false, t1[..]) == -1;
+  #assert psd_append_btmh_tag("[]", true, btmh1, "127.0.0.1:6881", false, false, t1[..]) == -1;
+  #assert psd_extract_btmh_hints("{}", false, false, hints[..]) == -1;
+  #assert psd_extract_btmh_hints("[1]", false, false, hints[..]) == -1;
+  #assert psd_extract_btmh_hints("[[1]]", false, false, hints[..]) == -1;
+  #assert psd_extract_btmh_hints("[[\"btmh\",\"a\\\"b\"]]", false, false, hints[..]) == -1;
+  #assert psd_extract_btmh_hints("[[\"btmh\"]] trailing", false, false, hints[..]) == -1;
+  // Empty tag `[]`, 2-element `["btmh","x"]`, and 4-element `["btmh",...,"extra"]` ignored cleanly:
+  mixed_tags := "[[],[\"btmh\",\"only-two\"],[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"203.0.113.1:6881\",\"extra4\"],[\"btmh\",\"badhex\",\"203.0.113.1:6881\"],[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"203.0.113.9:6881\"]]";
+  #assert psd_extract_btmh_hints(mixed_tags, false, false, hints[..]) == 1 && hints[0].endpoint.ip[3] == 9;
+  #assert psd_extract_btmh_hints(tags_with_swarm, true, false, hints[0..<1]) == 1;
+}
+
+#test "4-source peer-pool deduplication (tracker, dht, lsd, nip-pylon), LAN confinement, and ranking" {
+  btmh1 := "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b";
+
+  pool: [1] PsdPeerPool;
+  #assert !psd_pool_add_raw(pool[0..<0], PSD_SRC_DHT, "203.0.113.1:6881", false, false);
+  #assert !psd_pool_add_raw(pool[..], -1, "203.0.113.1:6881", false, false);
+  #assert !psd_pool_add_raw(pool[..], 4, "203.0.113.1:6881", false, false);
+
+  // Untrusted WAN sources (`tracker`, `dht`) REFUSE LAN/RFC1918/Tailscale & loopback rebinding:
+  #assert !psd_pool_add_raw(pool[..], PSD_SRC_DHT, "192.168.1.50:6881", false, false);
+  #assert !psd_pool_add_raw(pool[..], PSD_SRC_TRACKER, "10.0.0.8:6881", false, false);
+  #assert !psd_pool_add_raw(pool[..], PSD_SRC_LSD, "127.0.0.1:6881", false, false);
+
+  // 1. Add DHT-only peer at index 0 (score 5), then corroborate index 0 via hints (`PSD_MASK_DHT | PSD_MASK_NIP_PYLON` == 10, NOT 11!):
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_DHT, "203.0.113.10:51413", false, false);
+  #assert !pool[0].peers[0].pylon_verified;
+  // 2. Add another DHT-only peer (score 5):
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_DHT, "198.51.100.20:6881", false, false);
+
+  // Merge NIP-PYLON hints (corroborates index 0, adds Tailscale 100.88.1.9:51413, ignores uninitialized & wrong btmh):
+  h_list: [4] PsdSwarmHint;
+  _ = psd_extract_btmh_hints(
+    "[[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"203.0.113.10:51413\"],[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"100.88.1.9:51413\"],[\"btmh\",\"61a824da94cc1d4b0daa04a3db974bc9374ef4b7faee324f84715bbbc4429527\",\"203.0.113.99:51413\"]]",
+    true,
+    false,
+    h_list[0..<3]
+  );
+  // h_list[3] has ok=false -> ignored!
+  #assert psd_pool_add_hints_for_btmh(pool[..], btmh1, h_list[..]) == 2;
+  #assert psd_pool_add_hints_for_btmh(pool[0..<0], btmh1, h_list[..]) == 0;
+  #assert psd_pool_add_hints_for_btmh(pool[..], "bad", h_list[..]) == 0;
+  #assert pool[0].count == 3;
+  #assert pool[0].peers[0].pylon_verified && pool[0].peers[0].sources_mask == (PSD_MASK_DHT | PSD_MASK_NIP_PYLON);
+  #assert pool[0].peers[2].pylon_verified && pool[0].peers[2].sources_mask == PSD_MASK_NIP_PYLON;
+
+  // Also add Tracker to index 0 -> score becomes 30 + 15 + 5 = 50:
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_TRACKER, "203.0.113.10:51413", false, false);
+  #assert pool[0].peers[0].sources_mask == (PSD_MASK_TRACKER | PSD_MASK_DHT | PSD_MASK_NIP_PYLON);
+
+  // Add DNS peer via Tracker first (`pylon_verified == false`), then upgrade via `PSD_SRC_NIP_PYLON` (`pylon_verified == true`!):
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_TRACKER, "seeder.openagents.com:51413", false, false);
+  #assert !pool[0].peers[3].pylon_verified;
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_NIP_PYLON, "Seeder.OpenAgents.com:51413", false, false);
+  #assert pool[0].peers[3].pylon_verified;
+
+  // Also add fresh NIP-PYLON peer via `psd_pool_add_raw` directly (`pylon_verified == true` on insert) + LAN LSD peer:
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_NIP_PYLON, "100.88.1.10:51413", false, false);
+  #assert pool[0].peers[4].pylon_verified;
+  #assert psd_pool_add_raw(pool[..], PSD_SRC_LSD, "[fe80::42]:6881", false, false);
+  #assert !pool[0].peers[5].pylon_verified;
+  #assert pool[0].count == 6;
+
+  // Verify ranked selection order + tie stability (two peers with score 30 keep insertion order 100.88.1.9 then 100.88.1.10!):
+  ranked: [8] PsdPeerEntry;
+  rn := psd_pool_select_ranked(pool[..], ranked[..]);
+  #assert rn == 6;
+  #assert psd_peer_score(ranked[0]) == 50 && ranked[0].endpoint.ip[3] == 10;
+  #assert psd_peer_score(ranked[1]) == 45 && ranked[1].endpoint.host_kind == PSD_HOST_DNS;
+  #assert psd_peer_score(ranked[2]) == 40 && ranked[2].endpoint.host_kind == PSD_HOST_IPV6;
+  #assert psd_peer_score(ranked[3]) == 30 && ranked[3].endpoint.ip[3] == 9;
+  #assert psd_peer_score(ranked[4]) == 30 && ranked[4].endpoint.ip[3] == 10;
+  #assert psd_peer_score(ranked[5]) == 5 && ranked[5].endpoint.ip[3] == 20;
+
+  // Test bounded top-3 insertion when low-score peers come FIRST, high-score peers arrive AFTER `written == 3`,
+  // AND a lower-score peer arrives after `written == 3` (`pos == out.count`):
+  rev_pool: [1] PsdPeerPool;
+  #assert psd_pool_add_raw(rev_pool[..], PSD_SRC_DHT, "198.51.100.1:6881", false, false);       // score 5
+  #assert psd_pool_add_raw(rev_pool[..], PSD_SRC_TRACKER, "198.51.100.2:6881", false, false);   // score 15
+  #assert psd_pool_add_raw(rev_pool[..], PSD_SRC_NIP_PYLON, "198.51.100.3:6881", false, false); // score 30
+  #assert psd_pool_add_raw(rev_pool[..], PSD_SRC_LSD, "198.51.100.4:6881", false, false);       // score 40 (shifts all 3!)
+  #assert psd_pool_add_raw(rev_pool[..], PSD_SRC_DHT, "198.51.100.5:6881", false, false);       // score 5 (pos == 3 == out.count, dropped!)
+  top3: [3] PsdPeerEntry;
+  #assert psd_pool_select_ranked(rev_pool[..], top3[..]) == 3;
+  #assert psd_peer_score(top3[0]) == 40 && top3[0].endpoint.ip[3] == 4;
+  #assert psd_peer_score(top3[1]) == 30 && top3[1].endpoint.ip[3] == 3;
+  #assert psd_peer_score(top3[2]) == 15 && top3[2].endpoint.ip[3] == 2;
+  #assert psd_pool_select_ranked(rev_pool[..], top3[0..<1]) == 1 && top3[0].endpoint.ip[3] == 4;
+  #assert psd_pool_select_ranked(pool[0..<0], top3[..]) == 0;
+  #assert psd_pool_select_ranked(pool[..], top3[0..<0]) == 0;
+
+  // Endpoint equality & inequality across every field (`ok`, `host_kind`, `port`, `ip[0]`, `ip[3]`, `ip[15]`, `dns_len`, `dns[0]`):
+  e_v4 := psd_parse_endpoint("203.0.113.10:51413", false, false);
+  e_v4_unok := e_v4;
+  e_v4_unok.ok = false;
+  e_v4_p := psd_parse_endpoint("203.0.113.10:51414", false, false);
+  e_v4_b0 := psd_parse_endpoint("204.0.113.10:51413", false, false);
+  e_v4_b3 := psd_parse_endpoint("203.0.113.11:51413", false, false);
+  e_v6 := psd_parse_endpoint("[2001:db8::1]:51413", false, false);
+  e_v6_b0 := psd_parse_endpoint("[2101:db8::1]:51413", false, false);
+  e_v6_b15 := psd_parse_endpoint("[2001:db8::2]:51413", false, false);
+  e_dns := psd_parse_endpoint("alpha.openagents.com:51413", false, false);
+  e_dns_b0 := psd_parse_endpoint("blpha.openagents.com:51413", false, false);
+  e_dns_len := psd_parse_endpoint("longeralpha.openagents.com:51413", false, false);
+  #assert psd_endpoint_eq(e_v4, e_v4) && psd_endpoint_eq(e_v6, e_v6) && psd_endpoint_eq(e_dns, e_dns);
+  #assert !psd_endpoint_eq(e_v4_unok, e_v4);
+  #assert !psd_endpoint_eq(e_v4, e_v4_unok);
+  #assert !psd_endpoint_eq(e_v4, e_v6);
+  #assert !psd_endpoint_eq(e_v4, e_v4_p);
+  #assert !psd_endpoint_eq(e_v4, e_v4_b0);
+  #assert !psd_endpoint_eq(e_v4, e_v4_b3);
+  #assert !psd_endpoint_eq(e_v6, e_v6_b0);
+  #assert !psd_endpoint_eq(e_v6, e_v6_b15);
+  #assert !psd_endpoint_eq(e_dns, e_dns_b0);
+  #assert !psd_endpoint_eq(e_dns, e_dns_len);
+
+  // Partial-struct hint refusals (`h.ok == false` with valid endpoint/btmh, and `h.ok == true` with `endpoint.ok == false`):
+  bad_hints: [2] PsdSwarmHint;
+  for bi: 0..<64 {
+    bad_hints[0].btmh[bi] = btmh1[bi];
+    bad_hints[1].btmh[bi] = btmh1[bi];
+  }
+  bad_hints[0].endpoint = e_v4;
+  bad_hints[0].ok = false;
+  bad_hints[1].endpoint = e_v4_unok;
+  bad_hints[1].ok = true;
+  #assert psd_pool_add_hints_for_btmh(rev_pool[..], btmh1, bad_hints[..]) == 0;
+
+  // Pool capacity bound (PSD_MAX_POOL == 64) for BOTH `psd_pool_add_raw` AND `psd_pool_add_hints_for_btmh`:
+  full_pool: [1] PsdPeerPool;
+  for p_i: 0..<PSD_MAX_POOL {
+    ep_b: [32] u8;
+    en := json_raw(ep_b[..], 0, "198.51.100.");
+    en = json_write_int(ep_b[..], en, p_i + 1);
+    en = json_raw(ep_b[..], en, ":6881");
+    #assert psd_pool_add_raw(full_pool[..], PSD_SRC_DHT, cast(string) ep_b[0..<en], false, false);
+  }
+  #assert full_pool[0].count == PSD_MAX_POOL;
+  #assert !psd_pool_add_raw(full_pool[..], PSD_SRC_DHT, "198.51.100.250:6881", false, false);
+  overflow_h: [1] PsdSwarmHint;
+  _ = psd_extract_btmh_hints(
+    "[[\"btmh\",\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"198.51.100.251:6881\"]]",
+    false,
+    false,
+    overflow_h[..]
+  );
+  #assert psd_pool_add_hints_for_btmh(full_pool[..], btmh1, overflow_h[..]) == 0;
+}
+
+#forall "duplicate peer announcements across all 4 sources converge to one entry with ORed bitmask" s1: 0..<4, s2: 0..<4 {
+  p: [1] PsdPeerPool;
+  #assert psd_pool_add_raw(p[..], s1, "203.0.113.77:51413", false, false);
+  #assert psd_pool_add_raw(p[..], s2, "203.0.113.77:51413", false, false);
+  #assert p[0].count == 1;
+  #assert p[0].peers[0].sources_mask == ((1 << s1) | (1 << s2));
+}
