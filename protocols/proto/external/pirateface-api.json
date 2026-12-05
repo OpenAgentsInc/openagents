@@ -71,6 +71,22 @@
     "first": "udp://tracker.pirateface.co:6969/announce",
     "second": "http://tracker.pirateface.co:6969/announce"
    }
+  },
+  {
+   "name": "search-qwen4",
+   "kind": "search",
+   "source": "Recorded live from GET https://pirateface.co/s/qwen on 2026-12-05",
+   "status": 200,
+   "body": "Qwen/Qwen4-35B-A3B                                                                             106 GiB  41 seeds  magnet:?xt=urn:btih:cf0e8badfd27dedc8df2fff7c4c2699a7ceb67c5&xt=urn:btmh:1220d7b3b540bcde474f52f3c76ea9e8ee8b2f0e37c4ccd1b82c4d61fd6d6621d93c&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2FQwen%2FQwen4-35B-A3B%2Fc06f0c19d9411aba77f8d5948f69ae825c7161cb%2F\n",
+   "want": {
+    "outcome": "ok",
+    "count": 1,
+    "repo_id": "Qwen/Qwen4-35B-A3B",
+    "size_label": "106 GiB",
+    "seeders": 41,
+    "infohash_v1": "cf0e8badfd27dedc8df2fff7c4c2699a7ceb67c5",
+    "infohash_v2": "d7b3b540bcde474f52f3c76ea9e8ee8b2f0e37c4ccd1b82c4d61fd6d6621d93c"
+   }
   }
  ]
 }

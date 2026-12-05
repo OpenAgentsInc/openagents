@@ -8,8 +8,19 @@ import type { Readable, Writable } from "node:stream";
 import type {
   LocalModelDownloadSource,
   LocalModelSwarmSeedingSnapshot,
+  SwarmDiscoverySnapshot,
+  SwarmPeerSnapshot,
+  SwarmTorrentRowSnapshot,
+  SwarmTrackerSnapshot,
 } from "@openagentsinc/shared/electron-bridge.ts";
 import type { SwarmLocator } from "./catalog.ts";
+import {
+  parseSwarmDiscovery,
+  parseSwarmPeers,
+  parseSwarmTorrentRows,
+  parseSwarmTrackers,
+  sanitizeSwarmSecretText,
+} from "./swarmOperations.ts";
 
 export interface ResolveSwarmBinaryOptions {
   readonly resourcesPath?: string | undefined;
@@ -248,7 +259,9 @@ export async function runSwarmFetch(
         if (code === 0) {
           resolve({ lastEvent });
         } else {
-          const detail = stderrBuf.trim() || `openagents-swarm fetch exited with code ${String(code)}`;
+          const detail =
+            sanitizeSwarmSecretText(stderrBuf.trim()) ||
+            `openagents-swarm fetch exited with code ${String(code)}`;
           reject(new Error(detail));
         }
       });
@@ -260,8 +273,16 @@ export interface SwarmSeedManagerOptions {
   readonly binaryPath: string | null;
   readonly getEnabled: () => boolean;
   readonly getMaxUploadMbps: () => number;
+  readonly getMaxDownloadMbps?: (() => number) | undefined;
   readonly getHfFirst: () => boolean;
   readonly hasPiratefaceKey: () => boolean;
+  readonly getPiratefaceKey?: (() => string | null) | undefined;
+  readonly getExtraTransfers?: (() => {
+    readonly rows: readonly SwarmTorrentRowSnapshot[];
+    readonly peers: readonly SwarmPeerSnapshot[];
+    readonly trackers: readonly SwarmTrackerSnapshot[];
+    readonly downloadBytesPerSec: number;
+  }) | undefined;
   readonly isOnBattery?: (() => boolean) | undefined;
   readonly bindPort?: number | undefined;
   readonly disableTrackers?: boolean | undefined;
@@ -279,24 +300,48 @@ export interface SeededFileMetadata {
 
 export class SwarmSeedManager extends EventEmitter {
   private readonly opts: SwarmSeedManagerOptions;
+  private extraTransfersProvider: SwarmSeedManagerOptions["getExtraTransfers"] = undefined;
   private proc: ChildProcessByStdio<Writable, Readable, Readable> | null = null;
   private stdoutBuf = "";
   private readonly desiredPaths = new Set<string>();
   private readonly activePaths = new Set<string>();
+  private readonly userDetachedPaths = new Set<string>();
   private readonly seededFileMeta = new Map<string, SeededFileMetadata>();
   private readonly pendingDetachWaiters = new Map<string, Array<() => void>>();
   private listenPort = 0;
   private activeTorrents = 0;
   private connectedPeers = 0;
+  private lanPeers = 0;
   private uploadBytesPerSec = 0;
   private uploadedBytesTotal = 0;
+  private pausedAll = false;
+  private discovery: SwarmDiscoverySnapshot | undefined = undefined;
+  private trackers: SwarmTrackerSnapshot[] = [];
+  private torrents: SwarmTorrentRowSnapshot[] = [];
+  private peers: SwarmPeerSnapshot[] = [];
   private onBattery = false;
+  private batteryOverride = false;
   private stopping = false;
 
   constructor(opts: SwarmSeedManagerOptions) {
     super();
     this.opts = opts;
+    this.extraTransfersProvider = opts.getExtraTransfers;
     this.onBattery = opts.isOnBattery?.() ?? false;
+  }
+
+  getBinaryPath(): string | null {
+    return this.opts.binaryPath;
+  }
+
+  getEnv(): NodeJS.ProcessEnv | undefined {
+    return this.opts.env;
+  }
+
+  setExtraTransfersProvider(
+    provider: SwarmSeedManagerOptions["getExtraTransfers"],
+  ): void {
+    this.extraTransfersProvider = provider;
   }
 
   getListenPort(): number {
@@ -307,25 +352,81 @@ export class SwarmSeedManager extends EventEmitter {
     return this.seededFileMeta.get(filePath) ?? null;
   }
 
+  findTorrentByIdOrPath(idOrPath: string): SwarmTorrentRowSnapshot | null {
+    const extra = this.extraTransfersProvider?.();
+    for (const row of [...this.torrents, ...(extra?.rows ?? [])]) {
+      if (
+        row.id === idOrPath ||
+        row.filePath === idOrPath ||
+        row.btmh === idOrPath ||
+        row.btih === idOrPath ||
+        row.piecesRoot === idOrPath
+      ) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  private isEffectivelyBatteryPaused(): boolean {
+    return this.onBattery && !this.batteryOverride;
+  }
+
   getSnapshot(): LocalModelSwarmSeedingSnapshot {
     const enabled = this.opts.getEnabled();
-    const pausedOnBattery = enabled && this.onBattery;
+    const pausedOnBattery = enabled && this.isEffectivelyBatteryPaused();
+    const extra = this.extraTransfersProvider?.();
+    const seedRows = enabled ? this.torrents : [];
+    const extraRows = extra?.rows ?? [];
+    const mergedTorrents = [...extraRows, ...seedRows];
+    const seedPeers = enabled ? this.peers : [];
+    const mergedPeers = [...(extra?.peers ?? []), ...seedPeers];
+
+    const trackerByUrl = new Map<string, SwarmTrackerSnapshot>();
+    for (const t of [...(enabled ? this.trackers : []), ...(extra?.trackers ?? [])]) {
+      if (!trackerByUrl.has(t.url)) {
+        trackerByUrl.set(t.url, t);
+      }
+    }
+    const mergedTrackers = [...trackerByUrl.values()];
+    const extraConnectedPeers = (extra?.peers ?? []).length;
+    const extraLanPeers = (extra?.peers ?? []).filter((p) => p.isLan).length;
+    const totalActiveTorrents = (enabled ? this.activeTorrents : 0) + extraRows.length;
+
     return {
       enabled,
       pausedOnBattery,
-      activeTorrents: enabled ? this.activeTorrents : 0,
-      connectedPeers: enabled ? this.connectedPeers : 0,
-      uploadBytesPerSec: enabled && !pausedOnBattery ? this.uploadBytesPerSec : 0,
+      activeTorrents: totalActiveTorrents,
+      connectedPeers: (enabled ? this.connectedPeers : 0) + extraConnectedPeers,
+      uploadBytesPerSec:
+        enabled && !pausedOnBattery && !this.pausedAll ? this.uploadBytesPerSec : 0,
       uploadedBytesTotal: this.uploadedBytesTotal,
       maxUploadMbps: this.opts.getMaxUploadMbps(),
+      maxDownloadMbps: this.opts.getMaxDownloadMbps?.() ?? 0,
       hfFirst: this.opts.getHfFirst(),
       piratefaceKeyConfigured: this.opts.hasPiratefaceKey(),
       binaryAvailable: this.opts.binaryPath !== null,
+      listenPort: enabled ? this.listenPort : 0,
+      lanPeers: (enabled ? this.lanPeers : 0) + extraLanPeers,
+      downloadBytesPerSec: extra?.downloadBytesPerSec ?? 0,
+      pausedAll: this.pausedAll || pausedOnBattery,
+      ...(this.discovery !== undefined ? { discovery: this.discovery } : {}),
+      trackers: mergedTrackers,
+      torrents: mergedTorrents,
+      peers: mergedPeers,
     };
   }
 
   private maxUploadBps(): number {
     const mbps = this.opts.getMaxUploadMbps();
+    if (!Number.isFinite(mbps) || mbps <= 0) {
+      return -1; // unlimited
+    }
+    return Math.round(mbps * 1024 * 1024);
+  }
+
+  private maxDownloadBps(): number {
+    const mbps = this.opts.getMaxDownloadMbps?.() ?? 0;
     if (!Number.isFinite(mbps) || mbps <= 0) {
       return -1; // unlimited
     }
@@ -361,12 +462,18 @@ export class SwarmSeedManager extends EventEmitter {
     if (this.opts.disableLsd) {
       args.push("--no-lsd");
     }
-    if (this.onBattery) {
+    if (this.isEffectivelyBatteryPaused() || this.pausedAll) {
       args.push("--paused");
     }
 
+    const childEnv: NodeJS.ProcessEnv = { ...(this.opts.env ?? process.env) };
+    const pfKey = this.opts.getPiratefaceKey?.();
+    if (pfKey && pfKey.trim().length > 0) {
+      childEnv["PIRATEFACE_KEY"] = pfKey.trim();
+    }
+
     const proc = spawn(this.opts.binaryPath, args, {
-      env: this.opts.env ?? process.env,
+      env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.proc = proc;
@@ -388,7 +495,7 @@ export class SwarmSeedManager extends EventEmitter {
 
     proc.stderr.setEncoding("utf8");
     proc.stderr.on("data", (chunk: string) => {
-      const msg = chunk.trim();
+      const msg = sanitizeSwarmSecretText(chunk.trim());
       if (msg) {
         this.opts.logWarn?.(`[swarm-seed] ${msg}`);
       }
@@ -399,8 +506,12 @@ export class SwarmSeedManager extends EventEmitter {
         this.proc = null;
         this.activeTorrents = 0;
         this.connectedPeers = 0;
+        this.lanPeers = 0;
         this.uploadBytesPerSec = 0;
         this.listenPort = 0;
+        this.torrents = [];
+        this.peers = [];
+        this.trackers = [];
         this.activePaths.clear();
         this.seededFileMeta.clear();
         for (const [, waiters] of this.pendingDetachWaiters) {
@@ -411,10 +522,15 @@ export class SwarmSeedManager extends EventEmitter {
       }
     });
 
+    const dlBps = this.maxDownloadBps();
+    if (dlBps > 0) {
+      this.sendLine(`DL_LIMIT ${dlBps}`);
+    }
     for (const p of this.desiredPaths) {
       this.sendLine(`ADD ${p}`);
       this.activePaths.add(p);
     }
+    this.sendLine("STATUS");
   }
 
   private handleEventLine(line: string): void {
@@ -425,8 +541,35 @@ export class SwarmSeedManager extends EventEmitter {
         this.listenPort = Number(ev["listenPort"]) || this.listenPort;
         this.activeTorrents = Number(ev["activeTorrents"]) || 0;
         this.connectedPeers = Number(ev["connectedPeers"]) || 0;
+        this.lanPeers = Number(ev["lanPeers"]) || 0;
         this.uploadBytesPerSec = Number(ev["uploadBytesPerSec"]) || 0;
         this.uploadedBytesTotal = Number(ev["uploadedBytesTotal"]) || this.uploadedBytesTotal;
+        if (typeof ev["paused"] === "boolean" && !this.onBattery) {
+          this.pausedAll = ev["paused"];
+        }
+        const parsedDisc = parseSwarmDiscovery(ev["discovery"]);
+        if (parsedDisc) this.discovery = parsedDisc;
+        if (Array.isArray(ev["trackers"])) {
+          this.trackers = parseSwarmTrackers(ev["trackers"]);
+        }
+        if (Array.isArray(ev["torrents"])) {
+          this.torrents = parseSwarmTorrentRows(ev["torrents"]);
+        }
+        if (Array.isArray(ev["peers"])) {
+          this.peers = parseSwarmPeers(ev["peers"]);
+        }
+        this.emit("change", this.getSnapshot());
+      } else if (
+        kind === "paused_torrent" ||
+        kind === "resumed_torrent" ||
+        kind === "verified" ||
+        kind === "reannounced" ||
+        kind === "paused" ||
+        kind === "resumed" ||
+        kind === "limited" ||
+        kind === "dl_limited"
+      ) {
+        this.sendLine("STATUS");
         this.emit("change", this.getSnapshot());
       } else if (kind === "added") {
         this.listenPort = Number(ev["listenPort"]) || this.listenPort;
@@ -438,6 +581,7 @@ export class SwarmSeedManager extends EventEmitter {
         if (p && btmh && piecesRoot) {
           this.seededFileMeta.set(p, { btmh, piecesRoot, bytes });
         }
+        this.sendLine("STATUS");
         this.emit("change", this.getSnapshot());
       } else if (kind === "detached") {
         const p = typeof ev["path"] === "string" ? ev["path"] : "";
@@ -450,6 +594,7 @@ export class SwarmSeedManager extends EventEmitter {
             for (const w of waiters) w();
           }
         }
+        this.sendLine("STATUS");
         this.emit("change", this.getSnapshot());
       }
     } catch {
@@ -460,6 +605,7 @@ export class SwarmSeedManager extends EventEmitter {
   syncVerifiedFiles(paths: readonly string[]): void {
     const normalized = new Set<string>();
     for (const p of paths) {
+      if (this.userDetachedPaths.has(p)) continue;
       try {
         if (fs.statSync(p).isFile()) {
           normalized.add(p);
@@ -529,11 +675,111 @@ export class SwarmSeedManager extends EventEmitter {
     }
   }
 
+  addSeedPath(filePath: string): void {
+    this.userDetachedPaths.delete(filePath);
+    try {
+      if (!fs.statSync(filePath).isFile()) return;
+    } catch {
+      return;
+    }
+    this.desiredPaths.add(filePath);
+    if (!this.opts.getEnabled()) return;
+    if (!this.proc) {
+      this.ensureProcess();
+    } else if (!this.activePaths.has(filePath)) {
+      this.activePaths.add(filePath);
+      this.sendLine(`ADD ${filePath}`);
+    }
+  }
+
+  pauseAll(): void {
+    this.pausedAll = true;
+    this.batteryOverride = false;
+    if (this.proc) {
+      this.sendLine("PAUSE");
+    }
+    this.emit("change", this.getSnapshot());
+  }
+
+  resumeAll(): void {
+    this.pausedAll = false;
+    if (this.onBattery) {
+      this.batteryOverride = true;
+    }
+    if (this.proc) {
+      this.sendLine("RESUME");
+    }
+    this.emit("change", this.getSnapshot());
+  }
+
+  pauseTorrent(idOrPath: string): boolean {
+    if (!this.proc) return false;
+    this.sendLine(`PAUSE_TORRENT ${idOrPath}`);
+    return true;
+  }
+
+  resumeTorrent(idOrPath: string): boolean {
+    const matched = this.findTorrentByIdOrPath(idOrPath);
+    if (matched?.filePath) {
+      this.userDetachedPaths.delete(matched.filePath);
+    }
+    if (!this.proc) return false;
+    if (this.onBattery) {
+      this.batteryOverride = true;
+    }
+    this.pausedAll = false;
+    this.sendLine(`RESUME_TORRENT ${idOrPath}`);
+    this.emit("change", this.getSnapshot());
+    return true;
+  }
+
+  verifyTorrent(idOrPath: string): boolean {
+    if (!this.proc) return false;
+    this.sendLine(`VERIFY ${idOrPath}`);
+    return true;
+  }
+
+  reannounceTorrent(idOrPath: string): boolean {
+    if (!this.proc) return false;
+    this.sendLine(`REANNOUNCE ${idOrPath}`);
+    return true;
+  }
+
+  reannounceAll(): boolean {
+    if (!this.proc) return false;
+    this.sendLine("REANNOUNCE_ALL");
+    return true;
+  }
+
+  async detachUserTorrent(idOrPath: string): Promise<boolean> {
+    const matched = this.findTorrentByIdOrPath(idOrPath);
+    const targetPath = matched?.filePath || (path.isAbsolute(idOrPath) ? idOrPath : "");
+    if (targetPath) {
+      this.userDetachedPaths.add(targetPath);
+      await this.detachPaths([targetPath]);
+      if (this.desiredPaths.size === 0) {
+        await this.stopProcessOnly();
+      }
+      this.emit("change", this.getSnapshot());
+      return true;
+    }
+    if (!this.proc) return false;
+    this.sendLine(`DETACH ${idOrPath}`);
+    return true;
+  }
+
+  notifyExternalTransferChange(): void {
+    this.emit("change", this.getSnapshot());
+  }
+
   setBatteryPower(onBattery: boolean): void {
     if (this.onBattery === onBattery) return;
     this.onBattery = onBattery;
+    if (onBattery) {
+      this.batteryOverride = false;
+    }
     if (this.proc) {
-      this.sendLine(onBattery ? "PAUSE" : "RESUME");
+      this.sendLine(this.isEffectivelyBatteryPaused() || this.pausedAll ? "PAUSE" : "RESUME");
     }
     this.emit("change", this.getSnapshot());
   }
@@ -548,7 +794,10 @@ export class SwarmSeedManager extends EventEmitter {
       this.ensureProcess();
     } else if (this.proc) {
       this.sendLine(`LIMIT ${this.maxUploadBps()}`);
-      this.sendLine(this.onBattery ? "PAUSE" : "RESUME");
+      this.sendLine(`DL_LIMIT ${this.maxDownloadBps()}`);
+      if (this.isEffectivelyBatteryPaused() || this.pausedAll) {
+        this.sendLine("PAUSE");
+      }
     }
     this.emit("change", this.getSnapshot());
   }
@@ -561,8 +810,12 @@ export class SwarmSeedManager extends EventEmitter {
     this.seededFileMeta.clear();
     this.activeTorrents = 0;
     this.connectedPeers = 0;
+    this.lanPeers = 0;
     this.uploadBytesPerSec = 0;
     this.listenPort = 0;
+    this.torrents = [];
+    this.peers = [];
+    this.trackers = [];
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         try {

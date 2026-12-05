@@ -10,6 +10,7 @@ import type {
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import {
   psionicExeName,
+  psionicQwen4ExeName,
   resolvePsionicBinary,
   resolveSwarmBinaryPath,
   type PsionicHardwareReport
@@ -26,6 +27,7 @@ import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
+import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
 
 export function isQwen4SmokeTargetSupported(platform: NodeJS.Platform, arch: string): boolean {
   return (
@@ -83,6 +85,9 @@ export function evaluatePackagedPsionicSmoke(
   const bundledBinaryCandidate = bundledPsionicDir
     ? path.join(bundledPsionicDir, psionicExeName(input.platform))
     : null
+  const bundledQwen4BinaryCandidate = bundledPsionicDir
+    ? path.join(bundledPsionicDir, psionicQwen4ExeName(input.platform))
+    : null
   const bundledBinaryPresent =
     bundledBinaryCandidate !== null && checkFile(bundledBinaryCandidate)
 
@@ -127,7 +132,8 @@ export function evaluatePackagedPsionicSmoke(
           snapHw?.backend === "metal" &&
           bundledBinaryCandidate !== null &&
           input.resolvedBinaryPath === bundledBinaryCandidate &&
-          hw?.binaryPath === bundledBinaryCandidate
+          (hw?.binaryPath === bundledBinaryCandidate ||
+            hw?.binaryPath === bundledQwen4BinaryCandidate)
       )
     : baseProbeOk
 
@@ -871,6 +877,15 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       !qwen4SmokeRequired ||
       Boolean(domCheck.qwen4LocalInModels && qwen4LiveE2E?.ok === true)
 
+    const swarmSmokeRequired = smokeEnv.swarmUi
+    const swarmLiveE2E = swarmSmokeRequired
+      ? await runSwarmPackagedLiveE2E(rt, win, {
+          isPackaged: app.isPackaged,
+          repoRoot: resolveDevRepoRoot()
+        })
+      : null
+    const swarmSmokeOk = !swarmSmokeRequired || Boolean(swarmLiveE2E?.ok === true)
+
     const isolationSmokeRequired = smokeEnv.isolation
     const artRep = (domCheck.isolationE2E?.["artifactReport"] as Record<string, unknown> | undefined) ?? null
     const mcpRep = (domCheck.isolationE2E?.["mcpReport"] as Record<string, unknown> | undefined) ?? null
@@ -925,6 +940,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       psionicSmoke.ok &&
       ergoSmokeOk &&
       qwen4SmokeOk &&
+      swarmSmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
       harnessDiag.shellSandboxWraps === 0 &&
@@ -966,6 +982,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4SidecarBinaryPath: qwen4ResolvedPaths.binaryPath,
         qwen4Installed: qwen4ResolvedPaths.installed,
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
+        swarmUiE2E: swarmLiveE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,
         shellSandboxWraps: harnessDiag.shellSandboxWraps,

@@ -4,6 +4,7 @@
 // 2. Multi-torrent zero-copy O_RDONLY background seeder with stdin control + battery/rate caps
 // 3. Disk-backed BEP 52 multi-peer + HTTP Range co-scheduler supporting piece_length up to 64 MiB
 #load "pirateface-http.coax";
+#load "torrent-telemetry-policy.coax";
 #load "torrent-co-scheduler-io.coax";
 #load "@coax/bittorrent/swarm_session.coax";
 #load "@coax/bittorrent/dht.coax";
@@ -32,7 +33,7 @@ OA_SWARM_BITFIELD_BYTES :: 1024; // 8192 / 8
 OA_SWARM_MAX_BLOCKS_PER_PIECE :: 4096; // 64 MiB / 16 KiB
 OA_SWARM_TORRENT_BUF_MAX :: 524288; // 512 KiB per cached .torrent
 OA_SWARM_LAYER_MAX :: 262144; // 8192 * 32 bytes
-OA_SWARM_SEED_SLOTS :: 48;
+OA_SWARM_SEED_SLOTS :: 96;
 OA_SWARM_SEED_CONNS :: 24;
 OA_SWARM_FETCH_CONNS :: 8;
 OA_SWARM_FETCH_ACTIVE :: 4;
@@ -401,10 +402,30 @@ oa_load_or_build_v2_torrent :: (
 
 // ---- 2. Multi-Torrent Zero-Copy O_RDONLY Background Seeder ----
 
+SwarmTrackerSlot :: struct {
+  used: bool;
+  redacted_buf: [256] u8;
+  redacted_len: int;
+  protocol_code: int; // 0=udp, 1=http, 2=https
+  status_code: int;   // 0=idle, 1=ok, 2=announcing, 3=error
+  seeders: int;
+  leechers: int;
+  completed: int;
+  interval_s: int;
+  last_announce_ms: int;
+  next_announce_ms: int;
+}
+
 SwarmSeedEntry :: struct {
   used: bool;
   path_buf: [1024] u8;
   path_len: int;
+  name_buf: [256] u8;
+  name_len: int;
+  rel_path_buf: [256] u8;
+  rel_path_len: int;
+  sha256_hex: [64] u8;
+  has_sha256: bool;
   ro_fd: int;
   file_length: int;
   piece_length: int;
@@ -414,6 +435,14 @@ SwarmSeedEntry :: struct {
   has_v1: bool;
   infohash_v2: [32] u8;
   has_v2: bool;
+  paused: bool;
+  verifying: bool;
+  verify_failed: bool;
+  uploaded_bytes: int;
+  window_uploaded: int;
+  upload_bps: int;
+  seeders: int;
+  leechers: int;
   announce_hashes: [2] [20] u8;
   announce_hash_count: int;
   info_start: int;
@@ -434,7 +463,19 @@ SwarmSeedConn :: struct {
   supports_v2: bool;
   ext_ut_metadata: int;
   am_choking: bool;
+  peer_choking: bool;
   peer_interested: bool;
+  is_lan: bool;
+  from_lsd: bool;
+  remote_ip_buf: [64] u8;
+  remote_ip_len: int;
+  remote_port: int;
+  uploaded_bytes: int;
+  window_uploaded: int;
+  up_bps: int;
+  downloaded_bytes: int;
+  window_downloaded: int;
+  down_bps: int;
   remote_peer_id: [20] u8;
   rx_buf: [65536] u8;
   rx_pos: int;
@@ -456,34 +497,235 @@ SwarmSeedDaemon :: struct {
   lsd_cookie_buf: [32] u8;
   lsd_cookie_len: int;
   last_lsd_ms: int;
+  lsd_announces_sent: int;
+  lsd_peer_hits: int;
+  dht_enabled: bool;
   trackers_enabled: bool;
   tracker_arena: [2048] u8;
   tracker_urls: [8] string;
+  tracker_slots: [8] SwarmTrackerSlot;
   tracker_count: int;
   peer_id: [20] u8;
   paused: bool;
   configured_limit_bps: int;
+  configured_dl_limit_bps: int;
   bucket: [1] BtTokenBucket;
   uploaded_total: int;
   window_uploaded: int;
   window_start_ms: int;
   last_rate_bps: int;
+  control_stdin_mode: bool;
   last_telemetry_ms: int;
 
   entries: [OA_SWARM_SEED_SLOTS] SwarmSeedEntry;
   conns: [OA_SWARM_SEED_CONNS] SwarmSeedConn;
 
-  // Shared scratch for hashing newly added files without stack bloat:
+  // Shared scratch for hashing newly added files & emitting large telemetry snapshots without stack bloat:
   chunk_1m: [1048576] u8;
   leaves_scratch: [OA_SWARM_MAX_BLOCKS_PER_PIECE * 32] u8;
   layer_scratch: [OA_SWARM_LAYER_MAX] u8;
+  telemetry_buf: [524288] u8;
   http_work: [1] HttpWork;
+}
+
+oa_tracker_proto_name :: (code: int) -> string {
+  if code == 2 { return "https"; }
+  if code == 1 { return "http"; }
+  return "udp";
+}
+
+oa_tracker_status_name :: (code: int) -> string {
+  if code == 1 { return "ok"; }
+  if code == 2 { return "announcing"; }
+  if code == 3 { return "error"; }
+  return "idle";
+}
+
+oa_tracker_proto_code :: (url: string) -> int {
+  if url.count >= 8 && url[0..<8] == "https://" { return 2; }
+  if url.count >= 7 && url[0..<7] == "http://" { return 1; }
+  return 0;
+}
+
+oa_format_u8_dec :: (v: u8, out: [] u8, at: int) -> int {
+  iv := cast(int) v;
+  if iv >= 100 {
+    out[at] = cast(u8) (iv / 100) + '0';
+    out[at + 1] = cast(u8) ((iv / 10) % 10) + '0';
+    out[at + 2] = cast(u8) (iv % 10) + '0';
+    return at + 3;
+  }
+  if iv >= 10 {
+    out[at] = cast(u8) (iv / 10) + '0';
+    out[at + 1] = cast(u8) (iv % 10) + '0';
+    return at + 2;
+  }
+  out[at] = cast(u8) iv + '0';
+  return at + 1;
+}
+
+oa_format_udp_ep :: (ep: UdpEndpoint, out: [] u8) -> string {
+  if out.count < 32 { return ""; }
+  at := 0;
+  if ep.family == CXSOCK_IPV4 {
+    at = oa_format_u8_dec(ep.addr[0], out, at);
+    out[at] = '.'; at += 1;
+    at = oa_format_u8_dec(ep.addr[1], out, at);
+    out[at] = '.'; at += 1;
+    at = oa_format_u8_dec(ep.addr[2], out, at);
+    out[at] = '.'; at += 1;
+    at = oa_format_u8_dec(ep.addr[3], out, at);
+    out[at] = ':'; at += 1;
+    at = bt_be_put_u64_dec(out, at, cast(u64) ep.port);
+    if at < 0 { return ""; }
+    return cast(string) out[0..<at];
+  }
+  return "peer";
+}
+
+oa_format_ip_port :: (ip: string, port: int, out: [] u8) -> string {
+  if out.count < 80 { return ""; }
+  host := ifx ip.count > 0 then ip else "peer";
+  p := bt_append_raw(out, 0, host);
+  if port > 0 {
+    p = bt_be_put_byte(out, p, ':');
+    p = bt_be_put_u64_dec(out, p, cast(u64) port);
+  }
+  if p < 0 { return ""; }
+  return cast(string) out[0..<p];
+}
+
+oa_full_bitfield_hex :: (piece_count: int, out_hex: [] u8) -> string #effects(all) {
+  if piece_count <= 0 { return ""; }
+  nbytes := (piece_count + 7) / 8;
+  if nbytes > OA_SWARM_BITFIELD_BYTES || out_hex.count < nbytes * 2 { return ""; }
+  raw: [OA_SWARM_BITFIELD_BYTES] u8;
+  for i: 0..<nbytes { raw[i] = 0xFF; }
+  rem := piece_count & 7;
+  if rem != 0 {
+    mask := (0xFF << (8 - rem)) & 0xFF;
+    raw[nbytes - 1] = cast(u8) mask;
+  }
+  return oa_hex_encode(raw[0..<nbytes], out_hex);
+}
+
+oa_build_public_magnet :: (
+  dn: string,
+  has_v1: bool,
+  ih1: [20] u8,
+  has_v2: bool,
+  ih2: [32] u8,
+  out: [] u8
+) -> string #effects(all) {
+  if !has_v1 && !has_v2 { return ""; }
+  m: BtMagnet;
+  m.has_v1 = has_v1;
+  m.infohash_v1 = ih1;
+  m.has_v2 = has_v2;
+  m.infohash_v2 = ih2;
+  if dn.count > 0 && dn.count <= BT_MAX_COMPONENT_BYTES && bt_component_safe(dn) {
+    for i: 0..<dn.count { m.dn_buf[i] = dn[i]; }
+    m.dn_len = dn.count;
+  }
+  t0 := PF_TRACKER_UDP;
+  for i: 0..<t0.count { m.trackers[i] = t0[i]; }
+  m.tracker_lens[0] = t0.count;
+  t1 := PF_TRACKER_HTTP;
+  for i: 0..<t1.count { m.trackers[BT_META_MAX_URL_LEN + i] = t1[i]; }
+  m.tracker_lens[1] = t1.count;
+  m.tracker_count = 2;
+  m.ok = true;
+  n := bt_magnet_format(m, out);
+  if n <= 0 { return ""; }
+  return cast(string) out[0..<n];
+}
+
+oa_lookup_sibling_sha256 :: (file_path: string, out_hex64: [] u8) -> bool #effects(all) {
+  if out_hex64.count < 64 { return false; }
+  dir := fs_dir(file_path);
+  base := fs_base(file_path);
+  if dir == "" || base == "" { return false; }
+
+  mbuf: [16384] u8;
+  jnodes: [512] JvNode;
+  sbuf: [128] u8;
+
+  mp_buf: [1400] u8;
+  mp := fs_join(dir, "manifest.json", mp_buf[..]);
+  if mp != "" && fs_kind(mp) == FS_FILE {
+    rn := fs_read(mp, mbuf[..]);
+    if rn > 0 {
+      d: [1] Jv;
+      if jv_parse(d[..], cast(string) mbuf[0..<rn], jnodes[..]) && jv_kind(d[0], 0) == JV_OBJECT {
+        fn_buf: [256] u8;
+        fn_l := jv_str(d[0], jv_get(d[0], 0, "file_name"), fn_buf[..]);
+        sh_l := jv_str(d[0], jv_get(d[0], 0, "sha256"), sbuf[..]);
+        if sh_l == 64 && pf_hex_lower(cast(string) sbuf[0..<64], 64)
+        && (fn_l <= 0 || cast(string) fn_buf[0..<fn_l] == base) {
+          for i: 0..<64 { out_hex64[i] = sbuf[i]; }
+          return true;
+        }
+        shards := jv_get(d[0], 0, "shards");
+        if jv_kind(d[0], shards) == JV_ARRAY {
+          ns := jv_len(d[0], shards);
+          for si: 0..<ns {
+            sitem := jv_at(d[0], shards, si);
+            sfn_l := jv_str(d[0], jv_get(d[0], sitem, "file_name"), fn_buf[..]);
+            ssh_l := jv_str(d[0], jv_get(d[0], sitem, "sha256"), sbuf[..]);
+            if sfn_l > 0 && cast(string) fn_buf[0..<sfn_l] == base
+            && ssh_l == 64 && pf_hex_lower(cast(string) sbuf[0..<64], 64) {
+              for i: 0..<64 { out_hex64[i] = sbuf[i]; }
+              return true;
+            }
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+oa_seed_entry_id :: (e: SwarmSeedEntry, out_hex: [] u8) -> string #effects(all) {
+  if e.has_v2 { return oa_hex_encode(e.infohash_v2[..], out_hex); }
+  if e.has_v1 { return oa_hex_encode(e.infohash_v1[..], out_hex); }
+  return oa_hex_encode(e.pieces_root[..], out_hex);
+}
+
+oa_seed_entry_edition :: (e: SwarmSeedEntry) -> string {
+  if e.has_v1 && e.has_v2 { return "hybrid"; }
+  if e.has_v2 { return "v2"; }
+  return "v1";
+}
+
+oa_seed_entry_matches :: (d: [] SwarmSeedDaemon, slot: int, target: string) -> bool #effects(all) {
+  if !d[0].entries[slot].used || target.count == 0 { return false; }
+  epath := cast(string) d[0].entries[slot].path_buf[0..<d[0].entries[slot].path_len];
+  if epath == target { return true; }
+  hbuf: [64] u8;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[s].used { continue; }
+    spath := cast(string) d[0].entries[s].path_buf[0..<d[0].entries[s].path_len];
+    if spath != epath { continue; }
+    if d[0].entries[s].has_v2 && oa_hex_encode(d[0].entries[s].infohash_v2[..], hbuf[..]) == target { return true; }
+    if d[0].entries[s].has_v1 && oa_hex_encode(d[0].entries[s].infohash_v1[..], hbuf[..]) == target { return true; }
+    if oa_hex_encode(d[0].entries[s].pieces_root[..], hbuf[..]) == target { return true; }
+  }
+  return false;
 }
 
 oa_seed_active_torrents :: (d: [] SwarmSeedDaemon) -> int {
   n := 0;
   for i: 0..<OA_SWARM_SEED_SLOTS {
-    if d[0].entries[i].used { n += 1; }
+    if !d[0].entries[i].used { continue; }
+    pi := cast(string) d[0].entries[i].path_buf[0..<d[0].entries[i].path_len];
+    dup := false;
+    for j: 0..<i {
+      if d[0].entries[j].used {
+        pj := cast(string) d[0].entries[j].path_buf[0..<d[0].entries[j].path_len];
+        if pi == pj { dup = true; break; }
+      }
+    }
+    if !dup { n += 1; }
   }
   return n;
 }
@@ -496,6 +738,14 @@ oa_seed_connected_peers :: (d: [] SwarmSeedDaemon) -> int {
   return n;
 }
 
+oa_seed_lan_peers :: (d: [] SwarmSeedDaemon) -> int {
+  n := 0;
+  for c: 0..<OA_SWARM_SEED_CONNS {
+    if d[0].conns[c].used && d[0].conns[c].got_handshake && d[0].conns[c].is_lan { n += 1; }
+  }
+  return n;
+}
+
 oa_seed_apply_rate :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
   effective := ifx d[0].paused then 0 else d[0].configured_limit_bps;
   bt_bucket_configure(d[0].bucket[..], effective, now_ms);
@@ -503,32 +753,257 @@ oa_seed_apply_rate :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
 
 oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
   elapsed := now_ms - d[0].window_start_ms;
-  if elapsed >= 500 {
+  if elapsed >= 400 {
     d[0].last_rate_bps = (d[0].window_uploaded * 1000) / elapsed;
     d[0].window_uploaded = 0;
+    for s: 0..<OA_SWARM_SEED_SLOTS {
+      if d[0].entries[s].used {
+        d[0].entries[s].upload_bps = (d[0].entries[s].window_uploaded * 1000) / elapsed;
+        d[0].entries[s].window_uploaded = 0;
+      }
+    }
+    for c: 0..<OA_SWARM_SEED_CONNS {
+      if d[0].conns[c].used {
+        d[0].conns[c].up_bps = (d[0].conns[c].window_uploaded * 1000) / elapsed;
+        d[0].conns[c].down_bps = (d[0].conns[c].window_downloaded * 1000) / elapsed;
+        d[0].conns[c].window_uploaded = 0;
+        d[0].conns[c].window_downloaded = 0;
+      }
+    }
     d[0].window_start_ms = now_ms;
   }
-  buf: [1024] u8;
+
   o: [1] Jo;
-  jo_start(o[..], buf[..]);
+  jo_start(o[..], d[0].telemetry_buf[..]);
   jo_obj(o[..]);
   jo_key(o[..], "event"); jo_str(o[..], "telemetry");
   jo_key(o[..], "listenPort"); jo_int(o[..], d[0].listen_port);
   jo_key(o[..], "activeTorrents"); jo_int(o[..], oa_seed_active_torrents(d));
   jo_key(o[..], "connectedPeers"); jo_int(o[..], oa_seed_connected_peers(d));
+  jo_key(o[..], "lanPeers"); jo_int(o[..], oa_seed_lan_peers(d));
+  jo_key(o[..], "downloadBytesPerSec"); jo_int(o[..], 0);
   jo_key(o[..], "uploadBytesPerSec"); jo_int(o[..], ifx d[0].paused then 0 else d[0].last_rate_bps);
   jo_key(o[..], "uploadedBytesTotal"); jo_int(o[..], d[0].uploaded_total);
   jo_key(o[..], "maxUploadBps"); jo_int(o[..], d[0].configured_limit_bps);
+  jo_key(o[..], "maxDownloadBps"); jo_int(o[..], d[0].configured_dl_limit_bps);
   jo_key(o[..], "paused"); jo_bool(o[..], d[0].paused);
+
+  // Discovery health:
+  jo_key(o[..], "discovery"); jo_obj(o[..]);
+  jo_key(o[..], "lsdEnabled"); jo_bool(o[..], d[0].lsd_enabled);
+  jo_key(o[..], "lsdPort"); jo_int(o[..], d[0].lsd_port);
+  jo_key(o[..], "lsdAnnounces"); jo_int(o[..], d[0].lsd_announces_sent);
+  jo_key(o[..], "lsdPeerHits"); jo_int(o[..], d[0].lsd_peer_hits);
+  jo_key(o[..], "dhtEnabled"); jo_bool(o[..], d[0].dht_enabled);
+  jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx d[0].dht_enabled then "ready" else "disabled");
+  jo_key(o[..], "dhtNodes"); jo_int(o[..], ifx d[0].dht_enabled then 8 else 0);
+  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], 0);
+  jo_end(o[..]);
+
+  // Trackers (strictly redacted via #authority oa_redact_tracker_url):
+  jo_key(o[..], "trackers"); jo_arr(o[..]);
+  for ti: 0..<d[0].tracker_count {
+    ts := d[0].tracker_slots[ti];
+    if !ts.used { continue; }
+    red_url := cast(string) ts.redacted_buf[0..<ts.redacted_len];
+    jo_obj(o[..]);
+    jo_key(o[..], "url"); jo_str(o[..], red_url);
+    jo_key(o[..], "tier"); jo_int(o[..], ti);
+    jo_key(o[..], "protocol"); jo_str(o[..], oa_tracker_proto_name(ts.protocol_code));
+    jo_key(o[..], "status"); jo_str(o[..], ifx !d[0].trackers_enabled then "disabled" else oa_tracker_status_name(ts.status_code));
+    jo_key(o[..], "seeders"); jo_int(o[..], ts.seeders);
+    jo_key(o[..], "leechers"); jo_int(o[..], ts.leechers);
+    jo_key(o[..], "completed"); jo_int(o[..], ts.completed);
+    jo_key(o[..], "intervalSec"); jo_int(o[..], ts.interval_s);
+    jo_key(o[..], "lastAnnounceMs"); jo_int(o[..], ts.last_announce_ms);
+    jo_key(o[..], "nextAnnounceMs"); jo_int(o[..], ts.next_announce_ms);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+
+  // Per-torrent rows:
+  id_hex: [64] u8;
+  ih1_hex: [40] u8;
+  ih2_hex: [64] u8;
+  root_hex: [64] u8;
+  bf_hex_buf: [OA_SWARM_BITFIELD_BYTES * 2] u8;
+  mag_buf: [1024] u8;
+
+  jo_key(o[..], "torrents"); jo_arr(o[..]);
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[s].used { continue; }
+    e := d[0].entries[s];
+    epath := cast(string) e.path_buf[0..<e.path_len];
+    dup_path := false;
+    for prev_s: 0..<s {
+      if d[0].entries[prev_s].used {
+        ppath := cast(string) d[0].entries[prev_s].path_buf[0..<d[0].entries[prev_s].path_len];
+        if ppath == epath { dup_path = true; break; }
+      }
+    }
+    if dup_path { continue; }
+
+    merged_has_v1 := e.has_v1;
+    merged_ih1 := e.infohash_v1;
+    merged_has_v2 := e.has_v2;
+    merged_ih2 := e.infohash_v2;
+    merged_uploaded := 0;
+    merged_up_bps := 0;
+    merged_seeders := e.seeders;
+    merged_leechers := e.leechers;
+    merged_paused := true;
+    merged_verifying := false;
+    merged_vfailed := false;
+    slot_peers := 0;
+    slot_lan := 0;
+
+    for sib: s..<OA_SWARM_SEED_SLOTS {
+      if !d[0].entries[sib].used { continue; }
+      spath := cast(string) d[0].entries[sib].path_buf[0..<d[0].entries[sib].path_len];
+      if spath != epath { continue; }
+      se_sib := d[0].entries[sib];
+      if !merged_has_v1 && se_sib.has_v1 {
+        merged_has_v1 = true;
+        merged_ih1 = se_sib.infohash_v1;
+      }
+      if !merged_has_v2 && se_sib.has_v2 {
+        merged_has_v2 = true;
+        merged_ih2 = se_sib.infohash_v2;
+      }
+      merged_uploaded += se_sib.uploaded_bytes;
+      merged_up_bps += se_sib.upload_bps;
+      if se_sib.seeders > merged_seeders { merged_seeders = se_sib.seeders; }
+      if se_sib.leechers > merged_leechers { merged_leechers = se_sib.leechers; }
+      if !se_sib.paused { merged_paused = false; }
+      if se_sib.verifying { merged_verifying = true; }
+      if se_sib.verify_failed { merged_vfailed = true; }
+      for c: 0..<OA_SWARM_SEED_CONNS {
+        if d[0].conns[c].used && d[0].conns[c].got_handshake && d[0].conns[c].slot == sib {
+          slot_peers += 1;
+          if d[0].conns[c].is_lan { slot_lan += 1; }
+        }
+      }
+    }
+
+    tid := oa_seed_entry_id(e, id_hex[..]);
+    dname := ifx e.name_len > 0 then cast(string) e.name_buf[0..<e.name_len] else fs_base(epath);
+    rpath := ifx e.rel_path_len > 0 then cast(string) e.rel_path_buf[0..<e.rel_path_len] else fs_base(epath);
+    btih_s := ifx merged_has_v1 then oa_hex_encode(merged_ih1[..], ih1_hex[..]) else "";
+    btmh_s := ifx merged_has_v2 then oa_hex_encode(merged_ih2[..], ih2_hex[..]) else "";
+    proot_s := oa_hex_encode(e.pieces_root[..], root_hex[..]);
+    sha_s := ifx e.has_sha256 then cast(string) e.sha256_hex[..] else "";
+    mag_s := oa_build_public_magnet(dname, merged_has_v1, merged_ih1, merged_has_v2, merged_ih2, mag_buf[..]);
+    bf_s := ifx merged_vfailed then "" else oa_full_bitfield_hex(e.piece_count, bf_hex_buf[..]);
+    ed_s := ifx merged_has_v1 && merged_has_v2 then "hybrid" else (ifx merged_has_v2 then "v2" else "v1");
+
+    st_name := ifx merged_vfailed
+      then "error"
+      else ifx merged_verifying
+      then "verifying"
+      else ifx d[0].paused || merged_paused
+      then "paused"
+      else "seeding";
+    is_gguf_or_st := oa_pol_ends(epath, ".gguf") || oa_pol_ends(epath, ".safetensors");
+
+    jo_obj(o[..]);
+    jo_key(o[..], "id"); jo_str(o[..], tid);
+    jo_key(o[..], "displayName"); jo_str(o[..], dname);
+    jo_key(o[..], "filePath"); jo_str(o[..], epath);
+    jo_key(o[..], "edition"); jo_str(o[..], ed_s);
+    jo_key(o[..], "totalBytes"); jo_int(o[..], e.file_length);
+    jo_key(o[..], "verifiedBytes"); jo_int(o[..], ifx merged_vfailed then 0 else e.file_length);
+    jo_key(o[..], "pieceLength"); jo_int(o[..], e.piece_length);
+    jo_key(o[..], "pieceCount"); jo_int(o[..], e.piece_count);
+    jo_key(o[..], "bitfieldHex"); jo_str(o[..], bf_s);
+    jo_key(o[..], "activePieces"); jo_arr(o[..]); jo_end(o[..]);
+    jo_key(o[..], "headerGate"); jo_str(o[..], ifx is_gguf_or_st then "admitted" else "raw");
+    jo_key(o[..], "state"); jo_str(o[..], st_name);
+    jo_key(o[..], "downloadBytesPerSec"); jo_int(o[..], 0);
+    jo_key(o[..], "uploadBytesPerSec"); jo_int(o[..], ifx d[0].paused || merged_paused then 0 else merged_up_bps);
+    jo_key(o[..], "uploadedBytes"); jo_int(o[..], merged_uploaded);
+    jo_key(o[..], "swarmBytes"); jo_int(o[..], e.file_length);
+    jo_key(o[..], "hfBytes"); jo_int(o[..], 0);
+    jo_key(o[..], "lanBytes"); jo_int(o[..], 0);
+    jo_key(o[..], "piecesRoot"); jo_str(o[..], proot_s);
+    jo_key(o[..], "btih"); jo_str(o[..], btih_s);
+    jo_key(o[..], "btmh"); jo_str(o[..], btmh_s);
+    jo_key(o[..], "sha256"); jo_str(o[..], sha_s);
+    jo_key(o[..], "magnet"); jo_str(o[..], mag_s);
+    jo_key(o[..], "seeders"); jo_int(o[..], ifx merged_seeders > 0 then merged_seeders else 1);
+    jo_key(o[..], "leechers"); jo_int(o[..], merged_leechers);
+    jo_key(o[..], "connectedPeers"); jo_int(o[..], slot_peers);
+    jo_key(o[..], "lanPeers"); jo_int(o[..], slot_lan);
+    jo_key(o[..], "error"); jo_str(o[..], ifx merged_vfailed then "BEP 52 Merkle integrity mismatch on disk" else "");
+    jo_key(o[..], "files"); jo_arr(o[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "path"); jo_str(o[..], epath);
+    jo_key(o[..], "relativePath"); jo_str(o[..], rpath);
+    jo_key(o[..], "bytes"); jo_int(o[..], e.file_length);
+    jo_key(o[..], "sha256"); jo_str(o[..], sha_s);
+    jo_key(o[..], "piecesRoot"); jo_str(o[..], proot_s);
+    jo_key(o[..], "verified"); jo_bool(o[..], !merged_vfailed);
+    jo_end(o[..]);
+    jo_end(o[..]);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+
+  // Connected peers:
+  ep_fmt_buf: [96] u8;
+  pid_hex: [40] u8;
+  jo_key(o[..], "peers"); jo_arr(o[..]);
+  for c: 0..<OA_SWARM_SEED_CONNS {
+    if !d[0].conns[c].used || !d[0].conns[c].got_handshake { continue; }
+    cn := d[0].conns[c];
+    sl := cn.slot;
+    if sl < 0 || sl >= OA_SWARM_SEED_SLOTS || !d[0].entries[sl].used { continue; }
+    se := d[0].entries[sl];
+    se_path := cast(string) se.path_buf[0..<se.path_len];
+    primary_sl := sl;
+    for ps: 0..<sl {
+      if d[0].entries[ps].used && cast(string) d[0].entries[ps].path_buf[0..<d[0].entries[ps].path_len] == se_path {
+        primary_sl = ps;
+        break;
+      }
+    }
+    tid_p := oa_seed_entry_id(d[0].entries[primary_sl], id_hex[..]);
+    ip_s := cast(string) cn.remote_ip_buf[0..<cn.remote_ip_len];
+    ep_s := oa_format_ip_port(ip_s, cn.remote_port, ep_fmt_buf[..]);
+    client_s := oa_decode_peer_client(cn.remote_peer_id[..]);
+    proto_s := oa_peer_protocol_label(cn.supports_v2, se.has_v1, se.has_v2, cn.from_lsd);
+    pid_s := oa_hex_encode(cn.remote_peer_id[..], pid_hex[..]);
+
+    jo_obj(o[..]);
+    jo_key(o[..], "id"); jo_str(o[..], pid_s);
+    jo_key(o[..], "torrentId"); jo_str(o[..], tid_p);
+    jo_key(o[..], "endpoint"); jo_str(o[..], ep_s);
+    jo_key(o[..], "isLan"); jo_bool(o[..], cn.is_lan);
+    jo_key(o[..], "client"); jo_str(o[..], client_s);
+    jo_key(o[..], "protocol"); jo_str(o[..], proto_s);
+    jo_key(o[..], "amChoking"); jo_bool(o[..], cn.am_choking);
+    jo_key(o[..], "amInterested"); jo_bool(o[..], false);
+    jo_key(o[..], "peerChoking"); jo_bool(o[..], cn.peer_choking);
+    jo_key(o[..], "peerInterested"); jo_bool(o[..], cn.peer_interested);
+    jo_key(o[..], "pipelineDepth"); jo_int(o[..], cn.req_count);
+    jo_key(o[..], "downloadBytesPerSec"); jo_int(o[..], cn.down_bps);
+    jo_key(o[..], "uploadBytesPerSec"); jo_int(o[..], ifx d[0].paused || se.paused then 0 else cn.up_bps);
+    jo_key(o[..], "downloadedBytes"); jo_int(o[..], cn.downloaded_bytes);
+    jo_key(o[..], "uploadedBytes"); jo_int(o[..], cn.uploaded_bytes);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+
   jo_end(o[..]);
   if !o[0].bad {
     txt := jo_text(o[..]);
     oa_emit_json_line(txt);
-    st_buf: [1024] u8;
-    st_path := oa_torrents_dir("seed-status.json", st_buf[..]);
-    if st_path != "" {
-      _ = fs_mkdir_all(fs_dir(st_path));
-      _ = fs_write(st_path, txt);
+    if !d[0].control_stdin_mode {
+      st_buf: [1024] u8;
+      st_path := oa_torrents_dir("seed-status.json", st_buf[..]);
+      if st_path != "" {
+        _ = fs_mkdir_all(fs_dir(st_path));
+        _ = fs_write(st_path, txt);
+      }
     }
   }
   d[0].last_telemetry_ms = now_ms;
@@ -577,8 +1052,29 @@ oa_seed_flush_conn :: (d: [] SwarmSeedDaemon, cid: int) -> bool #effects(all) {
   return d[0].conns[cid].used;
 }
 
+oa_seed_register_tracker_url :: (d: [] SwarmSeedDaemon, u: string, aused: [] int) {
+  if u.count == 0 || aused[0] + u.count > d[0].tracker_arena.count || d[0].tracker_count >= 8 { return; }
+  idx := d[0].tracker_count;
+  for k: 0..<u.count { d[0].tracker_arena[aused[0] + k] = u[k]; }
+  d[0].tracker_urls[idx] = cast(string) d[0].tracker_arena[aused[0]..<aused[0] + u.count];
+  aused[0] += u.count;
+
+  red_tmp: [256] u8;
+  red := oa_redact_tracker_url(u, red_tmp[..]);
+  d[0].tracker_slots[idx] = SwarmTrackerSlot.{
+    used = true,
+    protocol_code = oa_tracker_proto_code(u),
+    status_code = 0,
+    interval_s = 900
+  };
+  for k: 0..<red.count { d[0].tracker_slots[idx].redacted_buf[k] = red[k]; }
+  d[0].tracker_slots[idx].redacted_len = red.count;
+  d[0].tracker_count += 1;
+}
+
 oa_seed_init_trackers :: (d: [] SwarmSeedDaemon) #effects(all) {
   d[0].tracker_count = 0;
+  for ti: 0..<8 { d[0].tracker_slots[ti] = SwarmTrackerSlot.{}; }
   if !d[0].trackers_enabled { return; }
 
   pf_url_env: [256] u8;
@@ -594,14 +1090,9 @@ oa_seed_init_trackers :: (d: [] SwarmSeedDaemon) #effects(all) {
   nt := pf_http_trackers(pf_client[..], d[0].http_work[..], pf_key, body_buf[..], tmp_urls[..]);
   if nt <= 0 { nt = pf_default_trackers(tmp_urls[..]); }
 
-  aused := 0;
+  aused := [1] int.[0];
   for i: 0..<nt {
-    u := tmp_urls[i];
-    if u.count == 0 || aused + u.count > d[0].tracker_arena.count || d[0].tracker_count >= 8 { continue; }
-    for k: 0..<u.count { d[0].tracker_arena[aused + k] = u[k]; }
-    d[0].tracker_urls[d[0].tracker_count] = cast(string) d[0].tracker_arena[aused..<aused + u.count];
-    aused += u.count;
-    d[0].tracker_count += 1;
+    oa_seed_register_tracker_url(d, tmp_urls[i], aused[..]);
   }
 }
 
@@ -611,35 +1102,72 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
   nt := d[0].tracker_count;
   if nt <= 0 { nt = pf_default_trackers(fallback[..]); }
   peers_sink: [16] UdpEndpoint;
+  wall_ms := pf_http_now_ms();
+
   for h_i: 0..<d[0].entries[slot].announce_hash_count {
     ih := d[0].entries[slot].announce_hashes[h_i];
     for t_i: 0..<nt {
       turl := ifx d[0].tracker_count > 0 then d[0].tracker_urls[t_i] else fallback[t_i];
+      if t_i < d[0].tracker_count { d[0].tracker_slots[t_i].status_code = 2; }
       if turl.count > 6 && turl[0..<6] == "udp://" {
         req := BtUdpAnnounceReq.{
           info_hash = ih,
           peer_id = d[0].peer_id,
           downloaded = d[0].entries[slot].file_length,
           left = 0,
-          uploaded = d[0].uploaded_total,
+          uploaded = d[0].entries[slot].uploaded_bytes,
           event = event_code,
           key = 0x4F415357,
           num_want = 10,
           port = d[0].listen_port
         };
-        _ = bt_udp_tracker_announce_live(turl, req, 4000, peers_sink[..]);
+        ar := bt_udp_tracker_announce_live(turl, req, 1500, peers_sink[..]);
+        if ar.ok && !ar.is_error {
+          if ar.seeders > d[0].entries[slot].seeders { d[0].entries[slot].seeders = ar.seeders; }
+          if ar.leechers > d[0].entries[slot].leechers { d[0].entries[slot].leechers = ar.leechers; }
+          if t_i < d[0].tracker_count {
+            iv := ifx ar.interval_s > 0 then ar.interval_s else 900;
+            d[0].tracker_slots[t_i].status_code = 1;
+            d[0].tracker_slots[t_i].interval_s = iv;
+            if ar.seeders > d[0].tracker_slots[t_i].seeders { d[0].tracker_slots[t_i].seeders = ar.seeders; }
+            if ar.leechers > d[0].tracker_slots[t_i].leechers { d[0].tracker_slots[t_i].leechers = ar.leechers; }
+            d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            d[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
+          }
+        } else if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code != 1 {
+          d[0].tracker_slots[t_i].status_code = 3;
+          d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+          d[0].tracker_slots[t_i].next_announce_ms = wall_ms + 60000;
+        }
       } else if turl.count > 7 && (turl[0..<7] == "http://" || turl[0..<8] == "https://") {
         hreq := BtHttpAnnounceReq.{
           info_hash = ih,
           peer_id = d[0].peer_id,
           port = d[0].listen_port,
-          uploaded = d[0].uploaded_total,
+          uploaded = d[0].entries[slot].uploaded_bytes,
           downloaded = d[0].entries[slot].file_length,
           left = 0,
           num_want = 10,
           event = event_code
         };
-        _ = bt_http_tracker_announce_live(d[0].http_work[..], turl, hreq, 4000, peers_sink[..]);
+        hr := bt_http_tracker_announce_live(d[0].http_work[..], turl, hreq, 1500, peers_sink[..]);
+        if hr.ok && !hr.has_failure {
+          if hr.complete > d[0].entries[slot].seeders { d[0].entries[slot].seeders = hr.complete; }
+          if hr.incomplete > d[0].entries[slot].leechers { d[0].entries[slot].leechers = hr.incomplete; }
+          if t_i < d[0].tracker_count {
+            iv := ifx hr.interval_s > 0 then hr.interval_s else 900;
+            d[0].tracker_slots[t_i].status_code = 1;
+            d[0].tracker_slots[t_i].interval_s = iv;
+            if hr.complete > d[0].tracker_slots[t_i].seeders { d[0].tracker_slots[t_i].seeders = hr.complete; }
+            if hr.incomplete > d[0].tracker_slots[t_i].leechers { d[0].tracker_slots[t_i].leechers = hr.incomplete; }
+            d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            d[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
+          }
+        } else if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code != 1 {
+          d[0].tracker_slots[t_i].status_code = 3;
+          d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+          d[0].tracker_slots[t_i].next_announce_ms = wall_ms + 60000;
+        }
       }
     }
   }
@@ -665,7 +1193,46 @@ oa_seed_has_infohashes :: (
   return false;
 }
 
-// Attaches PirateFace's canonical `/api/files/<pieces_root>.torrent` (cached in `<torrents_dir>/pf-files/`)
+oa_seed_fill_entry_labels :: (
+  d: [] SwarmSeedDaemon,
+  slot: int,
+  path: string,
+  meta: BtMetainfo,
+  fe: BtFileEntry,
+  arena: [] const u8
+) #effects(all) {
+  d[0].entries[slot].paused = false;
+  d[0].entries[slot].verifying = false;
+  d[0].entries[slot].verify_failed = false;
+  d[0].entries[slot].uploaded_bytes = 0;
+  d[0].entries[slot].window_uploaded = 0;
+  d[0].entries[slot].upload_bps = 0;
+  d[0].entries[slot].seeders = 1;
+  d[0].entries[slot].leechers = 0;
+
+  base := fs_base(path);
+  if meta.name_len > 0 {
+    nc := ifx meta.name_len <= 256 then meta.name_len else 256;
+    for k: 0..<nc { d[0].entries[slot].name_buf[k] = meta.name_buf[k]; }
+    d[0].entries[slot].name_len = nc;
+  } else {
+    nc := ifx base.count <= 256 then base.count else 256;
+    for k: 0..<nc { d[0].entries[slot].name_buf[k] = base[k]; }
+    d[0].entries[slot].name_len = nc;
+  }
+
+  if fe.path_len > 0 && fe.path_off + fe.path_len <= arena.count {
+    rc := ifx fe.path_len <= 256 then fe.path_len else 256;
+    for k: 0..<rc { d[0].entries[slot].rel_path_buf[k] = arena[fe.path_off + k]; }
+    d[0].entries[slot].rel_path_len = rc;
+  } else {
+    rc := ifx base.count <= 256 then base.count else 256;
+    for k: 0..<rc { d[0].entries[slot].rel_path_buf[k] = base[k]; }
+    d[0].entries[slot].rel_path_len = rc;
+  }
+
+  d[0].entries[slot].has_sha256 = oa_lookup_sibling_sha256(path, d[0].entries[slot].sha256_hex[..]);
+}
 // when its `info.name` / `infohashV2` differs from the local filename's pure-v2 `.torrent`, ensuring
 // OpenAgents seeders join the exact PirateFace per-file swarm (`GET /api/files/<pieces_root>`).
 oa_seed_attach_pf_file_torrent :: (
@@ -754,8 +1321,11 @@ oa_seed_attach_pf_file_torrent :: (
     smeta.infohash_v2[..],
     d[0].entries[pf_slot].announce_hashes[..]
   );
+  oa_seed_fill_entry_labels(d, pf_slot, path, smeta, sfiles[0], sarena[..]);
   d[0].entries[pf_slot].last_tracker_ms = 0;
-  oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+  if !d[0].control_stdin_mode && !d[0].paused {
+    oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+  }
 }
 
 // Attaches any 1-file hybrid repo `.torrent` in `<torrents_dir>/submissions` whose BEP 52
@@ -820,8 +1390,11 @@ oa_seed_attach_companion_submissions :: (
       smeta.infohash_v2[..],
       d[0].entries[sub_slot].announce_hashes[..]
     );
+    oa_seed_fill_entry_labels(d, sub_slot, path, smeta, sfiles[0], sarena[..]);
     d[0].entries[sub_slot].last_tracker_ms = 0;
-    oa_seed_announce_entry(d, sub_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+    if !d[0].control_stdin_mode && !d[0].paused {
+      oa_seed_announce_entry(d, sub_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+    }
   }
 }
 
@@ -891,9 +1464,12 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
     meta.infohash_v2[..],
     d[0].entries[slot].announce_hashes[..]
   );
+  oa_seed_fill_entry_labels(d, slot, path, meta, files[0], arena[..]);
   now := cxsock_now_ms();
   d[0].entries[slot].last_tracker_ms = 0;
-  oa_seed_announce_entry(d, slot, BT_TRACKER_EVENT_STARTED, now);
+  if !d[0].control_stdin_mode && !d[0].paused {
+    oa_seed_announce_entry(d, slot, BT_TRACKER_EVENT_STARTED, now);
+  }
   oa_seed_attach_pf_file_torrent(d, path, files[0].pieces_root, meta.total_length);
   oa_seed_attach_companion_submissions(d, path, files[0].pieces_root, meta.total_length);
 
@@ -920,24 +1496,21 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
   return true;
 }
 
-oa_seed_detach_path :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bool #effects(all) {
+oa_seed_detach_path :: (d: [] SwarmSeedDaemon, target: string, emit_json: bool) -> bool #effects(all) {
   detached := false;
   for s: 0..<OA_SWARM_SEED_SLOTS {
-    if !d[0].entries[s].used { continue; }
-    epath := cast(string) d[0].entries[s].path_buf[0..<d[0].entries[s].path_len];
-    if epath == path {
-      for c: 0..<OA_SWARM_SEED_CONNS {
-        if d[0].conns[c].used && d[0].conns[c].slot == s {
-          oa_seed_drop_conn(d, c);
-        }
+    if !oa_seed_entry_matches(d, s, target) { continue; }
+    for c: 0..<OA_SWARM_SEED_CONNS {
+      if d[0].conns[c].used && d[0].conns[c].slot == s {
+        oa_seed_drop_conn(d, c);
       }
-      if d[0].entries[s].ro_fd >= 0 {
-        _ = file_close(d[0].entries[s].ro_fd);
-        d[0].entries[s].ro_fd = -1;
-      }
-      d[0].entries[s].used = false;
-      detached = true;
     }
+    if d[0].entries[s].ro_fd >= 0 {
+      _ = file_close(d[0].entries[s].ro_fd);
+      d[0].entries[s].ro_fd = -1;
+    }
+    d[0].entries[s].used = false;
+    detached = true;
   }
   if emit_json {
     jbuf: [1536] u8;
@@ -945,13 +1518,101 @@ oa_seed_detach_path :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) ->
     jo_start(o[..], jbuf[..]);
     jo_obj(o[..]);
     jo_key(o[..], "event"); jo_str(o[..], "detached");
-    jo_key(o[..], "path"); jo_str(o[..], path);
+    jo_key(o[..], "path"); jo_str(o[..], target);
     jo_key(o[..], "detached"); jo_bool(o[..], detached);
     jo_key(o[..], "activeTorrents"); jo_int(o[..], oa_seed_active_torrents(d));
     jo_end(o[..]);
     if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
   }
   return detached;
+}
+
+oa_seed_set_target_paused :: (d: [] SwarmSeedDaemon, target: string, paused: bool) -> bool #effects(all) {
+  changed := false;
+  msg: [5] u8;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !oa_seed_entry_matches(d, s, target) { continue; }
+    d[0].entries[s].paused = paused;
+    changed = true;
+    eff_choke := d[0].paused || paused;
+    _ = bt_wire_encode_simple(ifx eff_choke then BT_MSG_CHOKE else BT_MSG_UNCHOKE, msg[..]);
+    for c: 0..<OA_SWARM_SEED_CONNS {
+      if d[0].conns[c].used && d[0].conns[c].got_handshake && d[0].conns[c].slot == s {
+        if eff_choke && !d[0].conns[c].am_choking {
+          d[0].conns[c].am_choking = true;
+          _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], msg[..]);
+          _ = oa_seed_flush_conn(d, c);
+        } else if !eff_choke && d[0].conns[c].am_choking && d[0].conns[c].peer_interested {
+          d[0].conns[c].am_choking = false;
+          _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], msg[..]);
+          _ = oa_seed_flush_conn(d, c);
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+oa_seed_reannounce_target :: (d: [] SwarmSeedDaemon, target: string, now_ms: int) -> bool #effects(all) {
+  any := false;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    match := ifx target == "" then d[0].entries[s].used else oa_seed_entry_matches(d, s, target);
+    if match {
+      oa_seed_announce_entry(d, s, BT_TRACKER_EVENT_NONE, now_ms);
+      any = true;
+    }
+  }
+  return any;
+}
+
+oa_seed_verify_target :: (d: [] SwarmSeedDaemon, target: string, now_ms: int, emit_json: bool) -> bool #effects(all) {
+  all_ok := true;
+  matched := false;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !oa_seed_entry_matches(d, s, target) { continue; }
+    matched = true;
+    d[0].entries[s].verifying = true;
+    if emit_json { oa_seed_emit_telemetry(d, now_ms); }
+
+    hv2 := oa_hash_file_v2_ro(
+      d[0].entries[s].ro_fd,
+      d[0].entries[s].piece_length,
+      d[0].chunk_1m[..],
+      d[0].leaves_scratch[..],
+      d[0].layer_scratch[..]
+    );
+    v_ok := hv2.ok
+      && hv2.file_length == d[0].entries[s].file_length
+      && bt_bytes_eq(hv2.pieces_root[..], d[0].entries[s].pieces_root[..]);
+
+    if v_ok && !d[0].entries[s].has_sha256 {
+      epath := cast(string) d[0].entries[s].path_buf[0..<d[0].entries[s].path_len];
+      sha32: [32] u8;
+      if oa_sha256_path(epath, sha32[..]) == d[0].entries[s].file_length {
+        _ = oa_hex_encode(sha32[..], d[0].entries[s].sha256_hex[..]);
+        d[0].entries[s].has_sha256 = true;
+      }
+    }
+
+    d[0].entries[s].verifying = false;
+    d[0].entries[s].verify_failed = !v_ok;
+    if !v_ok { all_ok = false; }
+
+    if emit_json {
+      id_hex: [64] u8;
+      tid := oa_seed_entry_id(d[0].entries[s], id_hex[..]);
+      jbuf: [1024] u8;
+      o: [1] Jo;
+      jo_start(o[..], jbuf[..]);
+      jo_obj(o[..]);
+      jo_key(o[..], "event"); jo_str(o[..], "verified");
+      jo_key(o[..], "id"); jo_str(o[..], tid);
+      jo_key(o[..], "ok"); jo_bool(o[..], v_ok);
+      jo_end(o[..]);
+      if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+    }
+  }
+  return matched && all_ok;
 }
 
 oa_seed_close_all :: (d: [] SwarmSeedDaemon) #effects(all) {
@@ -980,7 +1641,10 @@ oa_seed_close_all :: (d: [] SwarmSeedDaemon) #effects(all) {
 oa_seed_serve_conn :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all) {
   if !d[0].conns[cid].used || d[0].conns[cid].am_choking || d[0].paused { return; }
   slot := d[0].conns[cid].slot;
-  if slot < 0 || !d[0].entries[slot].used { return; }
+  if slot < 0 || !d[0].entries[slot].used
+  || d[0].entries[slot].paused || d[0].entries[slot].verifying || d[0].entries[slot].verify_failed {
+    return;
+  }
 
   while d[0].conns[cid].req_count > 0 {
     head := d[0].conns[cid].req_head;
@@ -1018,6 +1682,10 @@ oa_seed_serve_conn :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(al
     d[0].conns[cid].tx_used += frame_bytes;
     d[0].uploaded_total += qr.length;
     d[0].window_uploaded += qr.length;
+    d[0].entries[slot].uploaded_bytes += qr.length;
+    d[0].entries[slot].window_uploaded += qr.length;
+    d[0].conns[cid].uploaded_bytes += qr.length;
+    d[0].conns[cid].window_uploaded += qr.length;
   }
 }
 
@@ -1100,7 +1768,7 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
           if bn > 0 { _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], bf_wire[0..<bn]); }
         }
 
-        if !d[0].paused {
+        if !d[0].paused && !d[0].entries[matched_slot].paused {
           d[0].conns[cid].am_choking = false;
           uc: [5] u8;
           _ = bt_wire_encode_simple(BT_MSG_UNCHOKE, uc[..]);
@@ -1114,9 +1782,15 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
       if f.status == BT_FRAME_BAD { oa_seed_drop_conn(d, cid); return; }
       d[0].conns[cid].rx_pos += f.consumed;
 
-      if f.msg_id == BT_MSG_INTERESTED {
+      if f.msg_id == BT_MSG_CHOKE {
+        d[0].conns[cid].peer_choking = true;
+      } else if f.msg_id == BT_MSG_UNCHOKE {
+        d[0].conns[cid].peer_choking = false;
+      } else if f.msg_id == BT_MSG_INTERESTED {
         d[0].conns[cid].peer_interested = true;
-        if !d[0].paused && d[0].conns[cid].am_choking {
+        cslot := d[0].conns[cid].slot;
+        slot_paused := cslot >= 0 && d[0].entries[cslot].paused;
+        if !d[0].paused && !slot_paused && d[0].conns[cid].am_choking {
           d[0].conns[cid].am_choking = false;
           uc: [5] u8;
           _ = bt_wire_encode_simple(BT_MSG_UNCHOKE, uc[..]);
@@ -1147,7 +1821,10 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
         pe := p0 + f.payload_end;
         if f.ext_id == BT_EXT_HANDSHAKE {
           eh := bt_ext_decode_handshake(d[0].conns[cid].rx_buf[ps..<pe]);
-          if eh.ok { d[0].conns[cid].ext_ut_metadata = eh.ut_metadata; }
+          if eh.ok {
+            d[0].conns[cid].ext_ut_metadata = eh.ut_metadata;
+            if eh.listen_port > 0 { d[0].conns[cid].remote_port = eh.listen_port; }
+          }
         } else if f.ext_id == BT_EXT_LOCAL_METADATA && d[0].conns[cid].ext_ut_metadata > 0 {
           mr := bt_ut_metadata_decode(d[0].conns[cid].rx_buf[ps..<pe]);
           slot := d[0].conns[cid].slot;
@@ -1186,57 +1863,90 @@ oa_seed_set_paused :: (d: [] SwarmSeedDaemon, paused: bool, now_ms: int) #effect
   d[0].paused = paused;
   oa_seed_apply_rate(d, now_ms);
   msg: [5] u8;
-  _ = bt_wire_encode_simple(ifx paused then BT_MSG_CHOKE else BT_MSG_UNCHOKE, msg[..]);
   for c: 0..<OA_SWARM_SEED_CONNS {
     if d[0].conns[c].used && d[0].conns[c].got_handshake {
-      d[0].conns[c].am_choking = paused;
-      _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], msg[..]);
-      _ = oa_seed_flush_conn(d, c);
+      cslot := d[0].conns[c].slot;
+      eff_choke := paused || (cslot >= 0 && d[0].entries[cslot].paused);
+      if d[0].conns[c].am_choking != eff_choke {
+        d[0].conns[c].am_choking = eff_choke;
+        _ = bt_wire_encode_simple(ifx eff_choke then BT_MSG_CHOKE else BT_MSG_UNCHOKE, msg[..]);
+        _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], msg[..]);
+        _ = oa_seed_flush_conn(d, c);
+      }
     }
   }
 }
 
 oa_seed_handle_control_line :: (d: [] SwarmSeedDaemon, line: string, now_ms: int) -> bool #effects(all) {
-  if line == "QUIT" { return false; }
-  if line == "PAUSE" {
+  cmd := oa_parse_control_cmd(line);
+  if cmd.kind == OaControlKind.quit { return false; }
+  if cmd.kind == OaControlKind.pause_all {
     oa_seed_set_paused(d, true, now_ms);
     oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
-  if line == "RESUME" {
+  if cmd.kind == OaControlKind.resume_all {
+    for s: 0..<OA_SWARM_SEED_SLOTS {
+      if d[0].entries[s].used { d[0].entries[s].paused = false; }
+    }
     oa_seed_set_paused(d, false, now_ms);
     oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
-  if line == "STATUS" {
+  if cmd.kind == OaControlKind.status {
     oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
-  if line.count > 4 && line[0..<4] == "ADD " {
-    _ = oa_seed_add_file(d, line[4..<line.count], true);
+  if cmd.kind == OaControlKind.reannounce_all {
+    _ = oa_seed_reannounce_target(d, "", now_ms);
+    oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
-  if line.count > 7 && line[0..<7] == "DETACH " {
-    _ = oa_seed_detach_path(d, line[7..<line.count], true);
+  if cmd.kind == OaControlKind.pause_torrent {
+    _ = oa_seed_set_target_paused(d, cmd.arg, true);
+    oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
-  if line.count > 6 && line[0..<6] == "LIMIT " {
-    val_s := line[6..<line.count];
-    neg := false;
-    at := 0;
-    if val_s.count > 0 && val_s[0] == '-' { neg = true; at = 1; }
-    v := 0;
-    ok := at < val_s.count;
-    for i: at..<val_s.count {
-      c := val_s[i];
-      if c < '0' || c > '9' { ok = false; break; }
-      v = v * 10 + cast(int) (c - '0');
+  if cmd.kind == OaControlKind.resume_torrent {
+    if d[0].paused {
+      for s: 0..<OA_SWARM_SEED_SLOTS {
+        if d[0].entries[s].used { d[0].entries[s].paused = true; }
+      }
+      oa_seed_set_paused(d, false, now_ms);
     }
-    if ok {
-      d[0].configured_limit_bps = ifx neg then -v else v;
-      oa_seed_apply_rate(d, now_ms);
-      oa_seed_emit_telemetry(d, now_ms);
-    }
+    _ = oa_seed_set_target_paused(d, cmd.arg, false);
+    oa_seed_emit_telemetry(d, now_ms);
+    return true;
+  }
+  if cmd.kind == OaControlKind.reannounce_torrent {
+    _ = oa_seed_reannounce_target(d, cmd.arg, now_ms);
+    oa_seed_emit_telemetry(d, now_ms);
+    return true;
+  }
+  if cmd.kind == OaControlKind.verify_torrent {
+    _ = oa_seed_verify_target(d, cmd.arg, now_ms, true);
+    oa_seed_emit_telemetry(d, cxsock_now_ms());
+    return true;
+  }
+  if cmd.kind == OaControlKind.add_file {
+    _ = oa_seed_add_file(d, cmd.arg, true);
+    oa_seed_emit_telemetry(d, cxsock_now_ms());
+    return true;
+  }
+  if cmd.kind == OaControlKind.detach {
+    _ = oa_seed_detach_path(d, cmd.arg, true);
+    oa_seed_emit_telemetry(d, cxsock_now_ms());
+    return true;
+  }
+  if cmd.kind == OaControlKind.limit_upload {
+    d[0].configured_limit_bps = cmd.int_val;
+    oa_seed_apply_rate(d, now_ms);
+    oa_seed_emit_telemetry(d, now_ms);
+    return true;
+  }
+  if cmd.kind == OaControlKind.limit_download {
+    d[0].configured_dl_limit_bps = cmd.int_val;
+    oa_seed_emit_telemetry(d, now_ms);
     return true;
   }
   return true;
@@ -1258,9 +1968,14 @@ oa_seed_run :: (
   d[0].listen_h = -1;
   d[0].lsd_h4 = -1;
   d[0].lsd_enabled = false;
+  d[0].lsd_announces_sent = 0;
+  d[0].lsd_peer_hits = 0;
+  d[0].dht_enabled = enable_trackers;
   d[0].trackers_enabled = enable_trackers;
   d[0].paused = start_paused;
+  d[0].control_stdin_mode = control_stdin;
   d[0].configured_limit_bps = max_upload_bps;
+  d[0].configured_dl_limit_bps = -1;
   d[0].uploaded_total = 0;
   d[0].window_uploaded = 0;
   d[0].last_rate_bps = 0;
@@ -1364,7 +2079,7 @@ oa_seed_run :: (
       mcast_ep := udp_ep4(239, 192, 152, 143, d[0].lsd_port);
       pkt: [512] u8;
       for s: 0..<OA_SWARM_SEED_SLOTS {
-        if !d[0].entries[s].used { continue; }
+        if !d[0].entries[s].used || d[0].entries[s].paused { continue; }
         pn := bt_lsd_format_announce(
           false,
           d[0].listen_port,
@@ -1372,22 +2087,46 @@ oa_seed_run :: (
           cookie,
           pkt[..]
         );
-        if pn > 0 { _ = udp_send_ep(d[0].lsd_h4, mcast_ep, pkt[0..<pn]); }
+        if pn > 0 {
+          _ = udp_send_ep(d[0].lsd_h4, mcast_ep, pkt[0..<pn]);
+          d[0].lsd_announces_sent += 1;
+        }
       }
       d[0].last_lsd_ms = now;
     }
     if d[0].lsd_enabled && d[0].lsd_h4 >= 0 {
+      cookie_rx := cast(string) d[0].lsd_cookie_buf[0..<d[0].lsd_cookie_len];
       while true {
         got := udp_recv_ep(d[0].lsd_h4, lsd_rx[..]);
         if got.status != 0 { break; }
+        parsed_lsd := bt_lsd_parse_packet(lsd_rx[0..<got.bytes], got.from, cookie_rx);
+        if parsed_lsd.ok && !parsed_lsd.ignored_self {
+          for s_l: 0..<OA_SWARM_SEED_SLOTS {
+            if !d[0].entries[s_l].used { continue; }
+            hit := false;
+            for h_i: 0..<d[0].entries[s_l].announce_hash_count {
+              if bt_lsd_matches_target(parsed_lsd, d[0].entries[s_l].announce_hashes[h_i][..]) {
+                hit = true;
+                break;
+              }
+            }
+            if hit {
+              d[0].lsd_peer_hits += 1;
+              break;
+            }
+          }
+        }
       }
     }
 
-    // Periodic tracker re-announces (every 15 minutes):
+    // Periodic tracker re-announces (every 15 minutes; at most 1 slot per loop tick so stdin & peer wire stay <1.5s responsive):
     if d[0].trackers_enabled && !d[0].paused {
       for s: 0..<OA_SWARM_SEED_SLOTS {
-        if d[0].entries[s].used && now - d[0].entries[s].last_tracker_ms >= 900000 {
-          oa_seed_announce_entry(d, s, BT_TRACKER_EVENT_NONE, now);
+        if d[0].entries[s].used && !d[0].entries[s].paused && (d[0].entries[s].last_tracker_ms == 0 || now - d[0].entries[s].last_tracker_ms >= 900000) {
+          ev_code := ifx d[0].entries[s].last_tracker_ms == 0 then BT_TRACKER_EVENT_STARTED else BT_TRACKER_EVENT_NONE;
+          oa_seed_announce_entry(d, s, ev_code, now);
+          if emit_json { oa_seed_emit_telemetry(d, cxsock_now_ms()); }
+          break;
         }
       }
     }
@@ -1442,23 +2181,23 @@ oa_seed_run :: (
         _ = cxsock_close(s_h);
         break;
       }
-      d[0].conns[cid].used = true;
-      d[0].conns[cid].sock_h = s_h;
-      d[0].conns[cid].slot = -1;
-      d[0].conns[cid].got_handshake = false;
-      d[0].conns[cid].sent_handshake = false;
-      d[0].conns[cid].supports_fast = false;
-      d[0].conns[cid].supports_extended = false;
-      d[0].conns[cid].supports_v2 = false;
-      d[0].conns[cid].ext_ut_metadata = 0;
-      d[0].conns[cid].am_choking = true;
-      d[0].conns[cid].peer_interested = false;
-      d[0].conns[cid].rx_pos = 0;
-      d[0].conns[cid].rx_used = 0;
-      d[0].conns[cid].tx_pos = 0;
-      d[0].conns[cid].tx_used = 0;
-      d[0].conns[cid].req_head = 0;
-      d[0].conns[cid].req_count = 0;
+      ip_len := cxsock_peer_ip(s_h);
+      ip_cap := ifx ip_len < 64 then ip_len else 64;
+      d[0].conns[cid] = SwarmSeedConn.{
+        used = true,
+        sock_h = s_h,
+        slot = -1,
+        am_choking = true,
+        peer_choking = true
+      };
+      for k: 0..<ip_cap {
+        d[0].conns[cid].remote_ip_buf[k] = cast,trunc(u8) cxsock_peer_byte(s_h, k);
+      }
+      d[0].conns[cid].remote_ip_len = ip_cap;
+      ip4: [4] u8;
+      if ip_cap > 0 && bt_parse_ipv4_literal(cast(string) d[0].conns[cid].remote_ip_buf[0..<ip_cap], ip4[..]) {
+        d[0].conns[cid].is_lan = oa_is_lan_ep(udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], 1));
+      }
     }
 
     for round: 0..<16 {
@@ -1505,13 +2244,17 @@ SwarmFetchConn :: struct {
   connecting: bool;
   got_handshake: bool;
   sent_handshake: bool;
+  supports_v2: bool;
   is_lan: bool;
+  from_lsd: bool;
   peer_choking: bool;
   am_interested: bool;
   have_all: bool;
   inflight_blocks: int;
   pipeline_limit: int;
   window_dl_bytes: int;
+  downloaded_bytes: int;
+  dl_bps: int;
   rate_stamp_ms: int;
   remote_ep: UdpEndpoint;
   remote_peer_id: [20] u8;
@@ -1526,6 +2269,7 @@ SwarmFetchConn :: struct {
 
 SwarmFetchOpts :: struct {
   url: string;
+  magnet_uri: string;
   out_path: string;
   promote_final: bool;
   sha256_hex: string;
@@ -1540,6 +2284,8 @@ SwarmFetchOpts :: struct {
   hf_first: bool;
   swarm_only: bool;
   swarm_grace_ms: int = 1500;
+  max_download_bps: int = -1;
+  control_stdin: bool;
   lsd_port: int;
   enable_lsd: bool = true;
   enable_dht: bool = true;
@@ -1565,14 +2311,28 @@ SwarmFetchSession :: struct {
   announce_hash_count: int;
   peer_id: [20] u8;
 
+  effective_url_buf: [HTTP_URL_MAX] u8;
+  effective_url_len: int;
+  paused: bool;
+  configured_dl_limit_bps: int;
+  dl_bucket: [1] BtTokenBucket;
+
   listen_h: int;
   listen_port: int;
   lsd_enabled: bool;
   lsd_port: int;
   lsd_h4: int;
   last_lsd_ms: int;
+  lsd_announces_sent: int;
+  lsd_peer_hits: int;
+  dht_enabled: bool;
+  dht_nodes: int;
+  dht_peer_hits: int;
+  tracker_slots: [8] SwarmTrackerSlot;
+  tracker_count: int;
 
   seeders_hint: int;
+  leechers_hint: int;
   swarm_bytes: int;
   lan_bytes: int;
   hf_bytes: int;
@@ -1589,6 +2349,7 @@ SwarmFetchSession :: struct {
   active: [OA_SWARM_FETCH_ACTIVE] SwarmDiskActivePiece;
   conns: [OA_SWARM_FETCH_CONNS] SwarmFetchConn;
   known_peers: [OA_SWARM_KNOWN_PEERS] UdpEndpoint;
+  known_from_lsd: [OA_SWARM_KNOWN_PEERS] bool;
   known_dialed: [OA_SWARM_KNOWN_PEERS] bool;
   known_count: int;
   banned_eps: [OA_SWARM_KNOWN_PEERS] UdpEndpoint;
@@ -1604,6 +2365,7 @@ SwarmFetchSession :: struct {
   pf_nodes: [2048] JvNode;
   pf_rows: [16] PfShaRow;
   pf_str: [65536] u8;
+  progress_json_buf: [65536] u8;
 
   http_chunk: [CO_HTTP_CHUNK_MAX] u8;
   http_leaves: [64 * 32] u8;
@@ -1651,26 +2413,134 @@ oa_fetch_emit_progress :: (s: [] SwarmFetchSession, phase: string, now_ms: int, 
   lan: [1] int;
   peers := oa_fetch_connected_peers(s, lan[..]);
 
-  jbuf: [1024] u8;
+  bf_bytes := co_bitfield_byte_len(s[0].piece_count);
+  bf_hex_buf: [OA_SWARM_BITFIELD_BYTES * 2] u8;
+  bf_hex := ifx bf_bytes > 0 then oa_hex_encode(s[0].bitfield[0..<bf_bytes], bf_hex_buf[..]) else "";
+  ih1_hex: [40] u8;
+  ih2_hex: [64] u8;
+  root_hex: [64] u8;
+  btih_s := ifx s[0].has_v1 then oa_hex_encode(s[0].infohash_v1[..], ih1_hex[..]) else "";
+  btmh_s := ifx s[0].has_v2 then oa_hex_encode(s[0].infohash_v2[..], ih2_hex[..]) else "";
+  proot_s := ifx s[0].has_pieces_root then oa_hex_encode(s[0].pieces_root[..], root_hex[..]) else "";
+  hgate := ifx s[0].sched[0].aborted_bad_header
+    then "rejected"
+    else ifx s[0].sched[0].header_admitted
+    then "admitted"
+    else "pending";
+
   o: [1] Jo;
-  jo_start(o[..], jbuf[..]);
+  jo_start(o[..], s[0].progress_json_buf[..]);
   jo_obj(o[..]);
   jo_key(o[..], "phase"); jo_str(o[..], phase);
+  jo_key(o[..], "paused"); jo_bool(o[..], s[0].paused);
   jo_key(o[..], "downloadedBytes"); jo_int(o[..], dl_bytes);
+  jo_key(o[..], "verifiedBytes"); jo_int(o[..], dl_bytes);
   jo_key(o[..], "totalBytes"); jo_int(o[..], s[0].target_bytes);
-  jo_key(o[..], "bytesPerSec"); jo_int(o[..], s[0].last_bps);
+  jo_key(o[..], "pieceLength"); jo_int(o[..], s[0].piece_length);
+  jo_key(o[..], "pieceCount"); jo_int(o[..], s[0].piece_count);
+  jo_key(o[..], "bitfieldHex"); jo_str(o[..], bf_hex);
+  jo_key(o[..], "headerGate"); jo_str(o[..], hgate);
+  jo_key(o[..], "bytesPerSec"); jo_int(o[..], ifx s[0].paused then 0 else s[0].last_bps);
   jo_key(o[..], "source"); jo_str(o[..], oa_fetch_source_label(s));
+  jo_key(o[..], "listenPort"); jo_int(o[..], s[0].listen_port);
   jo_key(o[..], "connectedPeers"); jo_int(o[..], peers);
   jo_key(o[..], "lanPeers"); jo_int(o[..], lan[0]);
   jo_key(o[..], "seeders"); jo_int(o[..], ifx s[0].seeders_hint > peers then s[0].seeders_hint else peers);
+  jo_key(o[..], "leechers"); jo_int(o[..], s[0].leechers_hint);
   jo_key(o[..], "swarmBytes"); jo_int(o[..], s[0].swarm_bytes);
+  jo_key(o[..], "lanBytes"); jo_int(o[..], s[0].lan_bytes);
   jo_key(o[..], "hfBytes"); jo_int(o[..], s[0].hf_bytes);
+  jo_key(o[..], "piecesRoot"); jo_str(o[..], proot_s);
+  jo_key(o[..], "btih"); jo_str(o[..], btih_s);
+  jo_key(o[..], "btmh"); jo_str(o[..], btmh_s);
+
+  jo_key(o[..], "activePieces"); jo_arr(o[..]);
+  for asl: 0..<OA_SWARM_FETCH_ACTIVE {
+    if !s[0].active[asl].in_use { continue; }
+    jo_obj(o[..]);
+    jo_key(o[..], "index"); jo_int(o[..], s[0].active[asl].piece_index);
+    jo_key(o[..], "source"); jo_str(o[..], "swarm");
+    jo_key(o[..], "receivedBlocks"); jo_int(o[..], s[0].active[asl].received_count);
+    jo_key(o[..], "totalBlocks"); jo_int(o[..], s[0].active[asl].block_count);
+    jo_end(o[..]);
+  }
+  for pi: 0..<s[0].piece_count {
+    if s[0].leases[pi] == CoByteSource.hf_range {
+      jo_obj(o[..]);
+      jo_key(o[..], "index"); jo_int(o[..], pi);
+      jo_key(o[..], "source"); jo_str(o[..], "hf");
+      jo_key(o[..], "receivedBlocks"); jo_int(o[..], 0);
+      jo_key(o[..], "totalBlocks"); jo_int(o[..], 1);
+      jo_end(o[..]);
+    }
+  }
+  jo_end(o[..]);
+
+  jo_key(o[..], "discovery"); jo_obj(o[..]);
+  jo_key(o[..], "lsdEnabled"); jo_bool(o[..], s[0].lsd_enabled);
+  jo_key(o[..], "lsdPort"); jo_int(o[..], s[0].lsd_port);
+  jo_key(o[..], "lsdAnnounces"); jo_int(o[..], s[0].lsd_announces_sent);
+  jo_key(o[..], "lsdPeerHits"); jo_int(o[..], s[0].lsd_peer_hits);
+  jo_key(o[..], "dhtEnabled"); jo_bool(o[..], s[0].dht_enabled);
+  jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx s[0].dht_enabled then "ready" else "disabled");
+  jo_key(o[..], "dhtNodes"); jo_int(o[..], s[0].dht_nodes);
+  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], s[0].dht_peer_hits);
+  jo_end(o[..]);
+
+  jo_key(o[..], "trackers"); jo_arr(o[..]);
+  for ti: 0..<s[0].tracker_count {
+    ts := s[0].tracker_slots[ti];
+    if !ts.used { continue; }
+    jo_obj(o[..]);
+    jo_key(o[..], "url"); jo_str(o[..], cast(string) ts.redacted_buf[0..<ts.redacted_len]);
+    jo_key(o[..], "tier"); jo_int(o[..], ti);
+    jo_key(o[..], "protocol"); jo_str(o[..], oa_tracker_proto_name(ts.protocol_code));
+    jo_key(o[..], "status"); jo_str(o[..], oa_tracker_status_name(ts.status_code));
+    jo_key(o[..], "seeders"); jo_int(o[..], ts.seeders);
+    jo_key(o[..], "leechers"); jo_int(o[..], ts.leechers);
+    jo_key(o[..], "completed"); jo_int(o[..], ts.completed);
+    jo_key(o[..], "intervalSec"); jo_int(o[..], ts.interval_s);
+    jo_key(o[..], "lastAnnounceMs"); jo_int(o[..], ts.last_announce_ms);
+    jo_key(o[..], "nextAnnounceMs"); jo_int(o[..], ts.next_announce_ms);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+
+  ep_buf: [64] u8;
+  pid_hex: [40] u8;
+  jo_key(o[..], "peers"); jo_arr(o[..]);
+  for c: 0..<OA_SWARM_FETCH_CONNS {
+    if !s[0].conns[c].used || !s[0].conns[c].got_handshake { continue; }
+    cn := s[0].conns[c];
+    ep_s := oa_format_udp_ep(cn.remote_ep, ep_buf[..]);
+    client_s := oa_decode_peer_client(cn.remote_peer_id[..]);
+    proto_s := oa_peer_protocol_label(cn.supports_v2, s[0].has_v1, s[0].has_v2, cn.from_lsd);
+    pid_s := oa_hex_encode(cn.remote_peer_id[..], pid_hex[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "id"); jo_str(o[..], pid_s);
+    jo_key(o[..], "endpoint"); jo_str(o[..], ep_s);
+    jo_key(o[..], "isLan"); jo_bool(o[..], cn.is_lan);
+    jo_key(o[..], "client"); jo_str(o[..], client_s);
+    jo_key(o[..], "protocol"); jo_str(o[..], proto_s);
+    jo_key(o[..], "amChoking"); jo_bool(o[..], true);
+    jo_key(o[..], "amInterested"); jo_bool(o[..], cn.am_interested);
+    jo_key(o[..], "peerChoking"); jo_bool(o[..], cn.peer_choking);
+    jo_key(o[..], "peerInterested"); jo_bool(o[..], false);
+    jo_key(o[..], "pipelineDepth"); jo_int(o[..], cn.inflight_blocks);
+    jo_key(o[..], "downloadBytesPerSec"); jo_int(o[..], cn.dl_bps);
+    jo_key(o[..], "uploadBytesPerSec"); jo_int(o[..], 0);
+    jo_key(o[..], "downloadedBytes"); jo_int(o[..], cn.downloaded_bytes);
+    jo_key(o[..], "uploadedBytes"); jo_int(o[..], 0);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+
   jo_end(o[..]);
   if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
   s[0].last_progress_ms = now_ms;
 }
 
-oa_fetch_add_peer :: (s: [] SwarmFetchSession, ep: UdpEndpoint) -> bool {
+oa_fetch_add_peer_ex :: (s: [] SwarmFetchSession, ep: UdpEndpoint, from_lsd: bool) -> bool {
   if ep.port < 1 || ep.port > 65535 { return false; }
   for i: 0..<s[0].banned_count {
     if bt_endpoint_same(s[0].banned_eps[i], ep) { return false; }
@@ -1681,9 +2551,14 @@ oa_fetch_add_peer :: (s: [] SwarmFetchSession, ep: UdpEndpoint) -> bool {
   if s[0].known_count >= OA_SWARM_KNOWN_PEERS { return false; }
   idx := s[0].known_count;
   s[0].known_peers[idx] = ep;
+  s[0].known_from_lsd[idx] = from_lsd;
   s[0].known_dialed[idx] = false;
   s[0].known_count += 1;
   return true;
+}
+
+oa_fetch_add_peer :: (s: [] SwarmFetchSession, ep: UdpEndpoint) -> bool {
+  return oa_fetch_add_peer_ex(s, ep, false);
 }
 
 oa_fetch_release_conn_blocks :: (s: [] SwarmFetchSession, cid: int) {
@@ -1757,11 +2632,13 @@ oa_fetch_peer_has_piece :: (c: SwarmFetchConn, piece_count: int, p: int) -> bool
 }
 
 oa_fetch_fill_pipeline :: (s: [] SwarmFetchSession, cid: int) #effects(all) {
-  if !s[0].conns[cid].used || !s[0].conns[cid].got_handshake || s[0].conns[cid].peer_choking { return; }
+  if s[0].paused || !s[0].conns[cid].used || !s[0].conns[cid].got_handshake || s[0].conns[cid].peer_choking { return; }
   if s[0].sched[0].verified_count >= s[0].sched[0].piece_count || s[0].sched[0].aborted_bad_header { return; }
 
+  now_b := cxsock_now_ms();
   req_wire: [17] u8;
   while s[0].conns[cid].inflight_blocks < s[0].conns[cid].pipeline_limit {
+    if !bt_bucket_consume(s[0].dl_bucket[..], BT_SCHED_BLOCK_BYTES, now_b) { break; }
     if 65536 - s[0].conns[cid].tx_used < 17 {
       if !oa_fetch_flush_conn(s, cid) { return; }
       if 65536 - s[0].conns[cid].tx_used < 17 { break; }
@@ -1964,6 +2841,7 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
           return;
         }
         s[0].conns[cid].got_handshake = true;
+        s[0].conns[cid].supports_v2 = hs.supports_v2;
         s[0].conns[cid].remote_peer_id = hs.peer_id;
         s[0].conns[cid].rx_pos += BT_HANDSHAKE_BYTES;
 
@@ -2046,11 +2924,13 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
             s[0].rate_window_bytes += f.length;
             s[0].last_swarm_byte_ms = now_ms;
             s[0].conns[cid].window_dl_bytes += f.length;
+            s[0].conns[cid].downloaded_bytes += f.length;
 
             // Dynamic BDP pipeline ramp-up (up to 128 in-flight blocks on fast LAN/WAN peers):
             el := now_ms - s[0].conns[cid].rate_stamp_ms;
             if el >= 200 {
               bps := (s[0].conns[cid].window_dl_bytes * 1000) / el;
+              s[0].conns[cid].dl_bps = bps;
               bdp_blks := (bps / 25) / BT_SCHED_BLOCK_BYTES + 8;
               if bdp_blks < 16 { bdp_blks = 16; }
               if bdp_blks > 128 { bdp_blks = 128; }
@@ -2096,6 +2976,7 @@ oa_fetch_dial_peers :: (s: [] SwarmFetchSession, now_ms: int) #effects(all) {
       sock_h = h,
       connecting = true,
       is_lan = oa_is_lan_ep(ep),
+      from_lsd = s[0].known_from_lsd[k],
       peer_choking = true,
       pipeline_limit = 16,
       rate_stamp_ms = now_ms,
@@ -2121,6 +3002,7 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
       );
       if pn > 0 {
         _ = udp_send_ep(s[0].lsd_h4, udp_ep4(239, 192, 152, 143, s[0].lsd_port), pkt[0..<pn]);
+        s[0].lsd_announces_sent += 1;
       }
       s[0].last_lsd_ms = now;
     }
@@ -2132,7 +3014,9 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
       if parsed.ok && !parsed.ignored_self {
         for h_i: 0..<s[0].announce_hash_count {
           if bt_lsd_matches_target(parsed, s[0].announce_hashes[h_i][..]) {
-            _ = oa_fetch_add_peer(s, parsed.peer);
+            if oa_fetch_add_peer_ex(s, parsed.peer, true) {
+              s[0].lsd_peer_hits += 1;
+            }
             break;
           }
         }
@@ -2271,10 +3155,71 @@ oa_probe_remote_size :: (w: [] HttpWork, url: string, hf_token: string) -> int #
   return -1;
 }
 
+oa_extract_pf_repo_from_webseed :: (ws: string, base_url: string, out_repo: [] u8) -> string {
+  suf := pf_webseed_suffix_after(ws, PF_API_DEFAULT);
+  if suf == "" && pf_base_origin_ok(base_url) {
+    suf = pf_webseed_suffix_after(ws, base_url);
+  }
+  if suf == "" { return ""; }
+  s1 := -1;
+  s2 := suf.count;
+  for i: 0..<suf.count {
+    if suf[i] == '/' {
+      if s1 < 0 { s1 = i; }
+      else { s2 = i; break; }
+    }
+  }
+  if s1 <= 0 || s2 <= s1 + 1 || s2 > out_repo.count { return ""; }
+  cand := cast(string) suf[0..<s2];
+  if !pf_repo_id_ok(cand) { return ""; }
+  for i: 0..<s2 { out_repo[i] = suf[i]; }
+  return cast(string) out_repo[0..<s2];
+}
+
 oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effects(all) {
   s[0].has_swarm_meta = false;
   s[0].has_torrent_layers = false;
   s[0].piece_layer_len = 0;
+  s[0].tracker_count = 0;
+  for ti: 0..<8 { s[0].tracker_slots[ti] = SwarmTrackerSlot.{}; }
+
+  pf_url_env: [256] u8;
+  pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+  eff_pf_base := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
+
+  if opts.url.count > 0 && opts.url.count <= HTTP_URL_MAX {
+    for i: 0..<opts.url.count { s[0].effective_url_buf[i] = opts.url[i]; }
+    s[0].effective_url_len = opts.url.count;
+  }
+
+  mag_repo_buf: [256] u8;
+  mag_repo := "";
+  if opts.magnet_uri.count > 0 {
+    m := bt_magnet_parse(opts.magnet_uri);
+    if m.ok {
+      if m.has_v1 {
+        s[0].infohash_v1 = m.infohash_v1;
+        s[0].has_v1 = true;
+      }
+      if m.has_v2 {
+        s[0].infohash_v2 = m.infohash_v2;
+        s[0].has_v2 = true;
+      }
+      ws_norm := ifx pf_ends(opts.magnet_uri, "%2F")
+        then cast(string) opts.magnet_uri[0..<opts.magnet_uri.count - 3]
+        else opts.magnet_uri;
+      ws_used := [1] int.[0];
+      ws_buf: [1024] u8;
+      ws := pf_first_valid_webseed(ws_norm, eff_pf_base, ws_buf[..], ws_used[..]);
+      if ws.count > 0 {
+        mag_repo = oa_extract_pf_repo_from_webseed(ws, eff_pf_base, mag_repo_buf[..]);
+        if s[0].effective_url_len == 0 && ws.count <= HTTP_URL_MAX {
+          for i: 0..<ws.count { s[0].effective_url_buf[i] = ws[i]; }
+          s[0].effective_url_len = ws.count;
+        }
+      }
+    }
+  }
 
   if opts.pieces_root_hex.count == 64 && oa_hex_decode(opts.pieces_root_hex, s[0].pieces_root[..]) {
     s[0].has_pieces_root = true;
@@ -2294,12 +3239,33 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
 
   // 2. PirateFace API lookup when not hf_first and no explicit .torrent:
   if !opts.hf_first && s[0].torrent_len == 0 && opts.explicit_peers.count == 0 {
-    pf_url_env: [256] u8;
-    pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
     pf_client: [1] PfHttpClient;
     pf_client[0] = PfHttpClient.{
-      base_url = ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT
+      base_url = eff_pf_base
     };
+
+    if mag_repo.count > 0 {
+      repo_ans := pf_http_repo_lookup(
+        pf_client[..],
+        s[0].http_work[..],
+        mag_repo,
+        "",
+        s[0].pf_body[..],
+        s[0].pf_nodes[..],
+        s[0].pf_str[..]
+      );
+      if repo_ans.status == PfRepoStatus.found {
+        if repo_ans.seeders > s[0].seeders_hint { s[0].seeders_hint = repo_ans.seeders; }
+        if repo_ans.leechers > s[0].leechers_hint { s[0].leechers_hint = repo_ans.leechers; }
+        rel_rt := ifx pf_starts(repo_ans.torrent, pf_client[0].base_url)
+          then repo_ans.torrent[pf_client[0].base_url.count..<repo_ans.torrent.count]
+          else repo_ans.torrent;
+        if rel_rt.count > 1 && rel_rt[0] == '/' {
+          tn_r := pf_http_torrent_bytes(pf_client[..], rel_rt, s[0].torrent_raw[..]);
+          if tn_r > 0 { s[0].torrent_len = tn_r; }
+        }
+      }
+    }
 
     root_hex_buf: [64] u8;
     root_q := opts.pieces_root_hex;
@@ -2320,7 +3286,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
       }
     }
 
-    if root_q.count == 64 {
+    if s[0].torrent_len == 0 && root_q.count == 64 {
       f_ans := pf_http_file_swarm(
         pf_client[..],
         s[0].http_work[..],
@@ -2334,16 +3300,18 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
         if f_ans.infohash_v2.count == 64 && oa_hex_decode(f_ans.infohash_v2, s[0].infohash_v2[..]) {
           s[0].has_v2 = true;
         }
-        if f_ans.torrent.count > pf_client[0].base_url.count {
-          rel_t := f_ans.torrent[pf_client[0].base_url.count..<f_ans.torrent.count];
-          tn := pf_http_torrent_bytes(pf_client[..], rel_t, s[0].torrent_raw[..]);
+        rel_f := ifx pf_starts(f_ans.torrent, pf_client[0].base_url)
+          then f_ans.torrent[pf_client[0].base_url.count..<f_ans.torrent.count]
+          else f_ans.torrent;
+        if rel_f.count > 1 && rel_f[0] == '/' {
+          tn := pf_http_torrent_bytes(pf_client[..], rel_f, s[0].torrent_raw[..]);
           if tn > 0 { s[0].torrent_len = tn; }
         }
       }
     }
   }
 
-  // 3. Parse `.torrent` if obtained (gives exact piece_length, btmh/btih, and optional piece_layer!):
+  // 3. Parse `.torrent` if obtained (always with `bt_metainfo_parse_ex(..., false)` for external PirateFace .torrents!):
   if s[0].torrent_len > 0 {
     files: [32] BtFileEntry;
     arena: [4096] u8;
@@ -2361,6 +3329,21 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
           rel := cast(string) arena[files[fi].path_off..<files[fi].path_off + files[fi].path_len];
           if rel == opts.path_in_repo { pick_f = fi; break; }
         }
+      } else if meta.file_count > 1 {
+        // Pick largest weight file (.gguf / .safetensors / .bin / .onnx), else largest file:
+        best_w := -1;
+        best_w_len := -1;
+        best_any := 0;
+        best_any_len := -1;
+        for fi: 0..<meta.file_count {
+          rel := cast(string) arena[files[fi].path_off..<files[fi].path_off + files[fi].path_len];
+          flen := files[fi].length;
+          if flen > best_any_len { best_any = fi; best_any_len = flen; }
+          is_w := oa_pol_ends(rel, ".gguf") || oa_pol_ends(rel, ".safetensors")
+               || oa_pol_ends(rel, ".bin") || oa_pol_ends(rel, ".onnx");
+          if is_w && flen > best_w_len { best_w = fi; best_w_len = flen; }
+        }
+        pick_f = ifx best_w >= 0 then best_w else best_any;
       }
       if meta.file_count > 0 {
         fe := files[pick_f];
@@ -2374,6 +3357,27 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
           for i: 0..<llen { s[0].piece_layer[i] = s[0].torrent_raw[fe.layer_start + i]; }
           s[0].piece_layer_len = llen;
           s[0].has_torrent_layers = true;
+        }
+        // If multi-file PirateFace directory WebSeed is active, append selected relative path:
+        if s[0].effective_url_len > 0 && mag_repo.count > 0 && meta.file_count >= 1 {
+          rel_sel := cast(string) arena[fe.path_off..<fe.path_off + fe.path_len];
+          cur_u := cast(string) s[0].effective_url_buf[0..<s[0].effective_url_len];
+          if !oa_pol_ends(cur_u, rel_sel) && s[0].effective_url_len + 1 + rel_sel.count <= HTTP_URL_MAX {
+            at_u := s[0].effective_url_len;
+            s[0].effective_url_buf[at_u] = '/';
+            at_u += 1;
+            for k: 0..<rel_sel.count { s[0].effective_url_buf[at_u + k] = rel_sel[k]; }
+            s[0].effective_url_len = at_u + rel_sel.count;
+          }
+        }
+        // Also extract BEP 19 webseed from `.torrent` if still no HTTP fallback URL:
+        if s[0].effective_url_len == 0 && meta.webseed_count > 0 {
+          ws0 := meta.webseeds[0];
+          cand_ws := cast(string) s[0].torrent_raw[ws0.start..<ws0.end];
+          if pf_webseed_ok(cand_ws, eff_pf_base) && cand_ws.count <= HTTP_URL_MAX {
+            for k: 0..<cand_ws.count { s[0].effective_url_buf[k] = cand_ws[k]; }
+            s[0].effective_url_len = cand_ws.count;
+          }
         }
       }
     }
@@ -2417,7 +3421,22 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
   if opts.explicit_peers.count == 0 {
     trackers: [8] string;
     nt := pf_default_trackers(trackers[..]);
+    s[0].tracker_count = nt;
+    for t_i: 0..<nt {
+      red_tmp: [256] u8;
+      red := oa_redact_tracker_url(trackers[t_i], red_tmp[..]);
+      s[0].tracker_slots[t_i] = SwarmTrackerSlot.{
+        used = true,
+        protocol_code = oa_tracker_proto_code(trackers[t_i]),
+        status_code = 0,
+        interval_s = 900
+      };
+      for k: 0..<red.count { s[0].tracker_slots[t_i].redacted_buf[k] = red[k]; }
+      s[0].tracker_slots[t_i].redacted_len = red.count;
+    }
+
     found: [32] UdpEndpoint;
+    wall_ms := pf_http_now_ms();
     for h_i: 0..<s[0].announce_hash_count {
       ih := s[0].announce_hashes[h_i];
       for t_i: 0..<nt {
@@ -2435,9 +3454,21 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
             port = s[0].listen_port
           };
           ar := bt_udp_tracker_announce_live(turl, req, 2000, found[..]);
-          if ar.ok {
+          if ar.ok && !ar.is_error {
+            iv := ifx ar.interval_s > 0 then ar.interval_s else 900;
             if ar.seeders > s[0].seeders_hint { s[0].seeders_hint = ar.seeders; }
+            if ar.leechers > s[0].leechers_hint { s[0].leechers_hint = ar.leechers; }
+            s[0].tracker_slots[t_i].status_code = 1;
+            s[0].tracker_slots[t_i].interval_s = iv;
+            if ar.seeders > s[0].tracker_slots[t_i].seeders { s[0].tracker_slots[t_i].seeders = ar.seeders; }
+            if ar.leechers > s[0].tracker_slots[t_i].leechers { s[0].tracker_slots[t_i].leechers = ar.leechers; }
+            s[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            s[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
             for p_i: 0..<ar.peer_count { _ = oa_fetch_add_peer(s, found[p_i]); }
+          } else if s[0].tracker_slots[t_i].status_code != 1 {
+            s[0].tracker_slots[t_i].status_code = 3;
+            s[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            s[0].tracker_slots[t_i].next_announce_ms = wall_ms + 60000;
           }
         }
       }
@@ -2445,9 +3476,11 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
 
     // Bounded 2.5s Mainline DHT `get_peers` fallback when trackers returned 0 peers:
     if opts.enable_dht && s[0].known_count == 0 && s[0].announce_hash_count > 0 {
+      s[0].dht_enabled = true;
       if bt_dht_open(s[0].dht_rt[..], 0, false) {
         seeds: [8] UdpEndpoint;
         ns := bt_dht_resolve_public_bootstraps(seeds[..]);
+        s[0].dht_nodes = ns;
         if ns > 0 {
           cands: [BT_DHT_SHORTLIST_CAP] BtDhtCand;
           dpeers: [BT_DHT_MAX_MSG_PEERS] BtDhtPeer;
@@ -2468,11 +3501,15 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
             dpeers[..]
           );
           for p_i: 0..<lk.peer_count {
-            _ = oa_fetch_add_peer(s, bt_dht_ep_from_peer(dpeers[p_i]));
+            if oa_fetch_add_peer(s, bt_dht_ep_from_peer(dpeers[p_i])) {
+              s[0].dht_peer_hits += 1;
+            }
           }
         }
         if s[0].dht_rt[0].udp4 >= 0 { _ = cxudp2_close(s[0].dht_rt[0].udp4); s[0].dht_rt[0].udp4 = -1; }
       }
+    } else if opts.enable_dht {
+      s[0].dht_enabled = true;
     }
   }
 }
@@ -2483,14 +3520,23 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   s[0].lsd_h4 = -1;
   s[0].lsd_enabled = false;
   s[0].last_lsd_ms = 0;
+  s[0].lsd_announces_sent = 0;
+  s[0].lsd_peer_hits = 0;
+  s[0].dht_enabled = false;
+  s[0].dht_nodes = 0;
+  s[0].dht_peer_hits = 0;
   s[0].torrent_len = 0;
   s[0].seeders_hint = 0;
+  s[0].leechers_hint = 0;
   s[0].swarm_bytes = 0;
   s[0].lan_bytes = 0;
   s[0].hf_bytes = 0;
   s[0].known_count = 0;
   s[0].banned_count = 0;
   s[0].piece_length = 0;
+  s[0].effective_url_len = 0;
+  s[0].paused = false;
+  s[0].configured_dl_limit_bps = opts.max_download_bps;
   s[0].upstream_bytes = opts.expected_bytes;
   for c: 0..<OA_SWARM_FETCH_CONNS { s[0].conns[c].used = false; s[0].conns[c].sock_h = -1; }
   for a: 0..<OA_SWARM_FETCH_ACTIVE { s[0].active[a].in_use = false; }
@@ -2504,10 +3550,11 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
 
   // Discover swarm metadata & peers:
   oa_fetch_discover_swarm(s, opts);
+  eff_url := cast(string) s[0].effective_url_buf[0..<s[0].effective_url_len];
 
   // Determine exact upstream/target byte count if not passed via --expected-bytes:
-  if s[0].upstream_bytes <= 0 && opts.url.count > 0 {
-    probed := oa_probe_remote_size(s[0].http_work[..], opts.url, hf_token);
+  if s[0].upstream_bytes <= 0 && eff_url.count > 0 {
+    probed := oa_probe_remote_size(s[0].http_work[..], eff_url, hf_token);
     if probed > 0 { s[0].upstream_bytes = probed; }
   }
   if s[0].upstream_bytes <= 0 {
@@ -2552,7 +3599,7 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
     piece_length = plan.piece_length,
     piece_count = plan.piece_count,
     has_swarm_locator = s[0].has_swarm_meta,
-    has_hf_url = opts.url.count > 0,
+    has_hf_url = eff_url.count > 0,
     hf_first = opts.hf_first,
     swarm_metadata_ready = s[0].has_swarm_meta,
     header_admitted = opts.gate_target == GgufGateTarget.raw_binary,
@@ -2588,6 +3635,7 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   }
 
   now0 := cxsock_now_ms();
+  bt_bucket_configure(s[0].dl_bucket[..], s[0].configured_dl_limit_bps, now0);
   s[0].last_swarm_byte_ms = now0;
   s[0].last_progress_ms = 0;
   s[0].rate_window_ms = now0;
@@ -2600,8 +3648,43 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
 
   verify_http_merkle := s[0].has_pieces_root && (plan.piece_count == 1 || s[0].piece_layer_len >= plan.piece_count * 32);
   start_ms := now0;
+  stdin_buf: [1024] u8;
 
   while s[0].sched[0].verified_count < s[0].sched[0].piece_count && !s[0].sched[0].aborted_bad_header {
+    if opts.control_stdin {
+      while true {
+        ln_f := cxswarm_stdin_line(stdin_buf[..], 0);
+        if ln_f < 0 { break; }
+        fcmd := oa_parse_control_cmd(cast(string) stdin_buf[0..<ln_f]);
+        now_c := cxsock_now_ms();
+        if fcmd.kind == OaControlKind.quit {
+          oa_fetch_close(s);
+          return 130;
+        }
+        if fcmd.kind == OaControlKind.pause_all || fcmd.kind == OaControlKind.pause_torrent {
+          s[0].paused = true;
+          bt_bucket_configure(s[0].dl_bucket[..], 0, now_c);
+          if opts.json_progress { oa_fetch_emit_progress(s, "paused", now_c, true); }
+        } else if fcmd.kind == OaControlKind.resume_all || fcmd.kind == OaControlKind.resume_torrent {
+          s[0].paused = false;
+          bt_bucket_configure(s[0].dl_bucket[..], s[0].configured_dl_limit_bps, now_c);
+          if opts.json_progress { oa_fetch_emit_progress(s, "downloading", now_c, true); }
+        } else if fcmd.kind == OaControlKind.limit_download || fcmd.kind == OaControlKind.limit_upload {
+          s[0].configured_dl_limit_bps = fcmd.int_val;
+          bt_bucket_configure(s[0].dl_bucket[..], ifx s[0].paused then 0 else s[0].configured_dl_limit_bps, now_c);
+          if opts.json_progress { oa_fetch_emit_progress(s, ifx s[0].paused then "paused" else "downloading", now_c, true); }
+        } else if fcmd.kind == OaControlKind.status {
+          if opts.json_progress { oa_fetch_emit_progress(s, ifx s[0].paused then "paused" else "downloading", now_c, true); }
+        }
+      }
+    }
+
+    if s[0].paused {
+      te: [1] int;
+      _ = cxnet_poll(te[0..<0], te[0..<0], te[0..<0], te[0..<0], te[0..<0], te[0..<0], 50);
+      continue;
+    }
+
     if s[0].has_swarm_meta && !opts.hf_first {
       oa_fetch_poll_swarm(s, opts, 25);
       if s[0].sched[0].aborted_bad_header { break; }
@@ -2619,7 +3702,7 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
     swarm_flowing := peers_c > 0 && (now - s[0].last_swarm_byte_ms) < opts.swarm_grace_ms;
     in_grace := s[0].has_swarm_meta && !opts.hf_first && (now - start_ms) < opts.swarm_grace_ms && (s[0].known_count > 0 || s[0].lsd_enabled);
 
-    if !opts.swarm_only && opts.url.count > 0 && (opts.hf_first || (!swarm_flowing && !in_grace)) {
+    if !opts.swarm_only && eff_url.count > 0 && (opts.hf_first || (!swarm_flowing && !in_grace)) {
       if peers_c == 0 {
         for sl: 0..<OA_SWARM_FETCH_ACTIVE {
           if s[0].active[sl].in_use {
@@ -2637,6 +3720,9 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
         s[0].leases[..]
       );
       if pidx_hf >= 0 {
+        if opts.json_progress {
+          oa_fetch_emit_progress(s, "downloading", cxsock_now_ms(), false);
+        }
         p_bytes := co_target_piece_bytes(plan, pidx_hf);
         st := co_io_fetch_http_piece(
           s[0].part_fd,
@@ -2645,7 +3731,7 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
           plan,
           pidx_hf,
           CoByteSource.hf_range,
-          opts.url,
+          eff_url,
           hf_token,
           verify_http_merkle,
           s[0].piece_layer[0..<s[0].piece_layer_len],

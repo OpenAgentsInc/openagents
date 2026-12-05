@@ -25,8 +25,6 @@ export function stageSwarmHelperIfPossible(opts: {
     (opts.target.os === "linux" && opts.hostPlatform === "linux" && opts.hostArch === opts.target.cpu)
   if (!hostMatches) return
   const binName = "openagents-swarm"
-  if (opts.stagedFiles.includes(binName)) return
-
   const buildDir = path.join(opts.repoRoot, "runtime", "local", "build", `stage-${opts.target.target}`)
   fs.mkdirSync(buildDir, { recursive: true })
   opts.execFileSyncFn("bash", [swarmScript, buildDir], {
@@ -43,6 +41,8 @@ export function stageSwarmHelperIfPossible(opts: {
     fs.copyFileSync(srcBin, destBin)
     fs.chmodSync(destBin, 0o755)
     opts.validateBinary(destBin, opts.binaryFormat)
-    opts.stagedFiles.push(binName)
+    if (!opts.stagedFiles.includes(binName)) {
+      opts.stagedFiles.push(binName)
+    }
   }
 }

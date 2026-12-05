@@ -1,0 +1,198 @@
+// Unit and mutation checks for runtime/local/torrent-telemetry-policy.coax (#14371).
+
+oa_test_pid20 :: (s: string, out: [] u8) -> [] const u8 #effects(all) {
+  for i: 0..<20 { out[i] = s[i]; }
+  return out[0..<20];
+}
+
+#test "mandatory PirateFace :6970 and passkey tracker URL redaction" {
+  #assert oa_pol_starts("abc", "abc") && !oa_pol_starts("ab", "abc");
+  #assert oa_pol_ends("abc", "abc") && !oa_pol_ends("ab", "abc");
+
+  buf: [256] u8;
+  #assert oa_redact_tracker_url("", buf[..]) == "";
+  #assert oa_redact_tracker_url("https://a", buf[..]) == "https://a";
+  #assert oa_redact_tracker_url("https:///secret", buf[..]) == "<redacted>";
+  #assert oa_redact_tracker_url("https://@secret", buf[..]) == "<redacted>";
+  #assert oa_redact_tracker_url("udp://tracker.pirateface.co:6969/announce", buf[..]) == "udp://tracker.pirateface.co:6969/announce";
+  #assert oa_redact_tracker_url("http://tracker.pirateface.co:6969/announce", buf[..]) == "http://tracker.pirateface.co:6969/announce";
+  #assert oa_redact_tracker_url("https://tracker.pirateface.co:6969/scrape", buf[..]) == "https://tracker.pirateface.co:6969/scrape";
+  #assert oa_redact_tracker_url("udp://tracker.pirateface.co:6969", buf[..]) == "udp://tracker.pirateface.co:6969";
+  #assert oa_redact_tracker_url("udp://tracker.pirateface.co:6969/", buf[..]) == "udp://tracker.pirateface.co:6969/";
+
+  // Mandatory PirateFace :6970/<token>/announce redaction:
+  pf_keyed := "http://tracker.pirateface.co:6970/pfct_test_secret_token_999/announce";
+  #assert oa_redact_tracker_url(pf_keyed, buf[..]) == "http://tracker.pirateface.co:6970/<redacted>/announce";
+  pf_https := "https://tracker.pirateface.co:6970/abcdef0123456789secret/announce?extra=1";
+  #assert oa_redact_tracker_url(pf_https, buf[..]) == "https://tracker.pirateface.co:6970/<redacted>/announce";
+  pf_scrape := "http://tracker.pirateface.co:6970/secret_passkey/scrape";
+  #assert oa_redact_tracker_url(pf_scrape, buf[..]) == "http://tracker.pirateface.co:6970/<redacted>/scrape";
+  pf_other := "http://tracker.pirateface.co:6970/secret_passkey/custom";
+  #assert oa_redact_tracker_url(pf_other, buf[..]) == "http://tracker.pirateface.co:6970/<redacted>";
+
+  // Query/fragment redaction on standard paths:
+  #assert oa_redact_tracker_url("http://tracker.pirateface.co:6969/announce?passkey=secret", buf[..]) == "http://tracker.pirateface.co:6969/announce?<redacted>";
+  #assert oa_redact_tracker_url("http://tracker.pirateface.co:6969/announce#secret", buf[..]) == "http://tracker.pirateface.co:6969/announce?<redacted>";
+
+  // Malformed schemes, empty authority, userinfo, and control bytes never leak raw content:
+  #assert oa_redact_tracker_url("ws://tracker.example/secret", buf[..]) == "<redacted>";
+  #assert oa_redact_tracker_url("http:///secret/announce", buf[..]) == "<redacted>";
+  #assert oa_redact_tracker_url("http://?secret", buf[..]) == "<redacted>";
+  #assert oa_redact_tracker_url("http://user:secret@tracker.pirateface.co:6970/announce", buf[..]) == "<redacted>";
+  sp_url := [15] u8.['h', 't', 't', 'p', ':', '/', '/', 'a', ' ', 's', 'e', 'c', 'r', 'e', 't'];
+  #assert oa_redact_tracker_url(cast(string) sp_url[..], buf[..]) == "<redacted>";
+  sp_url[8] = 33;
+  #assert oa_redact_tracker_url(cast(string) sp_url[..], buf[..]) == "http://a!secret";
+  sp_url[8] = 126;
+  #assert oa_redact_tracker_url(cast(string) sp_url[..], buf[..]) == "http://a~secret";
+  sp_url[8] = 127;
+  #assert oa_redact_tracker_url(cast(string) sp_url[..], buf[..]) == "<redacted>";
+
+  // Tight output buffer boundaries:
+  #assert oa_pol_put(buf[..], -1, "a") == -1;
+  #assert oa_redact_tracker_url("bad", buf[0..<9]) == "";
+  #assert oa_redact_tracker_url("bad", buf[0..<10]) == "<redacted>";
+  #assert oa_redact_tracker_url("http:///bad", buf[0..<9]) == "";
+  #assert oa_redact_tracker_url("udp://a/announce", buf[0..<15]) == "";
+  #assert oa_redact_tracker_url("udp://a/announce", buf[0..<16]) == "udp://a/announce";
+  #assert oa_redact_tracker_url("udp://a/tok/announce", buf[0..<26]) == "";
+  #assert oa_redact_tracker_url("udp://a/tok/announce", buf[0..<27]) == "udp://a/<redacted>/announce";
+}
+
+#test "BEP 20 peer_id client decoding and protocol classification" {
+  short_id: [19] u8;
+  long_id: [21] u8;
+  zero_id: [20] u8;
+  pb: [20] u8;
+  #assert oa_decode_peer_client(short_id[..]) == "Unknown";
+  #assert oa_decode_peer_client(long_id[..]) == "Unknown";
+  #assert oa_decode_peer_client(zero_id[..]) == "Pending";
+  only_b0: [20] u8;
+  only_b0[0] = 1;
+  #assert oa_decode_peer_client(only_b0[..]) == "BitTorrent";
+
+  #assert oa_decode_peer_client(oa_test_pid20("-OA0100-123456789012", pb[..])) == "OpenAgents";
+  #assert oa_decode_peer_client(oa_test_pid20("-qB4650-123456789012", pb[..])) == "qBittorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-LT2090-123456789012", pb[..])) == "libtorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-lt0E10-123456789012", pb[..])) == "libtorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-TR4050-123456789012", pb[..])) == "Transmission";
+  #assert oa_decode_peer_client(oa_test_pid20("-DE2110-123456789012", pb[..])) == "Deluge";
+  #assert oa_decode_peer_client(oa_test_pid20("-UT3550-123456789012", pb[..])) == "uTorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-UM3550-123456789012", pb[..])) == "uTorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-AZ5760-123456789012", pb[..])) == "BiglyBT";
+  #assert oa_decode_peer_client(oa_test_pid20("-BI3500-123456789012", pb[..])) == "BiglyBT";
+  #assert oa_decode_peer_client(oa_test_pid20("-A21-37-123456789012", pb[..])) == "aria2";
+  #assert oa_decode_peer_client(oa_test_pid20("-WW0210-123456789012", pb[..])) == "WebTorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("-RQ8000-123456789012", pb[..])) == "rqbit";
+  for partial: [23] string.[
+    "-OX0001-123456789012",
+    "-ZA0001-123456789012",
+    "-qX0001-123456789012",
+    "-ZB0001-123456789012",
+    "-LX0001-123456789012",
+    "-ZT0001-123456789012",
+    "-lX0001-123456789012",
+    "-Zt0001-123456789012",
+    "-TX0001-123456789012",
+    "-ZR0001-123456789012",
+    "-DX0001-123456789012",
+    "-ZE0001-123456789012",
+    "-UX0001-123456789012",
+    "-ZM0001-123456789012",
+    "-AX0001-123456789012",
+    "-ZZ0001-123456789012",
+    "-BX0001-123456789012",
+    "-ZI0001-123456789012",
+    "-Z20001-123456789012",
+    "-WX0001-123456789012",
+    "-ZW0001-123456789012",
+    "-RX0001-123456789012",
+    "-ZQ0001-123456789012"
+  ] {
+    #assert oa_decode_peer_client(oa_test_pid20(partial, pb[..])) == "BitTorrent";
+  }
+  #assert oa_decode_peer_client(oa_test_pid20("-OA0100X123456789012", pb[..])) == "BitTorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("M8-0-0--123456789012", pb[..])) == "Mainline";
+  #assert oa_decode_peer_client(oa_test_pid20("M8X0-0--123456789012", pb[..])) == "BitTorrent";
+  #assert oa_decode_peer_client(oa_test_pid20("S588-----12345678901", pb[..])) == "BitTorrent";
+
+  #assert oa_peer_protocol_label(true, true, true, true) == "LAN LSD";
+  #assert oa_peer_protocol_label(false, true, false, true) == "LAN LSD";
+  #assert oa_peer_protocol_label(true, true, true, false) == "Hybrid";
+  #assert oa_peer_protocol_label(true, false, true, false) == "BEP 52 v2";
+  #assert oa_peer_protocol_label(true, true, false, false) == "BEP 52 v2";
+  #assert oa_peer_protocol_label(false, false, true, false) == "BEP 52 v2";
+  #assert oa_peer_protocol_label(false, true, true, false) == "v1";
+  #assert oa_peer_protocol_label(false, true, false, false) == "v1";
+  #assert oa_peer_protocol_label(false, false, false, false) == "v1";
+}
+
+#test "per-torrent and global stdin control command parser" {
+  #assert oa_parse_control_cmd("QUIT").kind == OaControlKind.quit;
+  #assert oa_parse_control_cmd("STATUS").kind == OaControlKind.status;
+  #assert oa_parse_control_cmd("PAUSE").kind == OaControlKind.pause_all;
+  #assert oa_parse_control_cmd("RESUME").kind == OaControlKind.resume_all;
+  #assert oa_parse_control_cmd("REANNOUNCE_ALL").kind == OaControlKind.reannounce_all;
+
+  c_pt := oa_parse_control_cmd("PAUSE_TORRENT 70d5f201");
+  #assert c_pt.kind == OaControlKind.pause_torrent && c_pt.arg == "70d5f201";
+  c_rt := oa_parse_control_cmd("RESUME_TORRENT 70d5f201");
+  #assert c_rt.kind == OaControlKind.resume_torrent && c_rt.arg == "70d5f201";
+  c_ra := oa_parse_control_cmd("REANNOUNCE 70d5f201");
+  #assert c_ra.kind == OaControlKind.reannounce_torrent && c_ra.arg == "70d5f201";
+  c_vf := oa_parse_control_cmd("VERIFY /tmp/model name.gguf");
+  #assert c_vf.kind == OaControlKind.verify_torrent && c_vf.arg == "/tmp/model name.gguf";
+  c_ad := oa_parse_control_cmd("ADD /tmp/a.gguf");
+  #assert c_ad.kind == OaControlKind.add_file && c_ad.arg == "/tmp/a.gguf";
+  c_dt := oa_parse_control_cmd("DETACH /tmp/a.gguf");
+  #assert c_dt.kind == OaControlKind.detach && c_dt.arg == "/tmp/a.gguf";
+
+  c_lu := oa_parse_control_cmd("LIMIT 10485760");
+  #assert c_lu.kind == OaControlKind.limit_upload && c_lu.int_val == 10485760;
+  c_lu_unlim := oa_parse_control_cmd("LIMIT -1");
+  #assert c_lu_unlim.kind == OaControlKind.limit_upload && c_lu_unlim.int_val == -1;
+  c_lu_zero := oa_parse_control_cmd("LIMIT 0");
+  #assert c_lu_zero.kind == OaControlKind.limit_upload && c_lu_zero.int_val == 0;
+  c_dl := oa_parse_control_cmd("DL_LIMIT 52428809");
+  #assert c_dl.kind == OaControlKind.limit_download && c_dl.int_val == 52428809;
+
+  // Rejections and boundary cases:
+  for bad: [16] string.[
+    "",
+    "UNKNOWN",
+    "PAUSE_TORRENT ",
+    "RESUME_TORRENT ",
+    "REANNOUNCE ",
+    "VERIFY ",
+    "ADD ",
+    "DETACH ",
+    "LIMIT ",
+    "LIMIT -",
+    "LIMIT -0",
+    "LIMIT 12a",
+    "LIMIT /1",
+    "LIMIT :1",
+    "LIMIT 1234567890123456",
+    "DL_LIMIT "
+  ] {
+    #assert oa_parse_control_cmd(bad).kind == OaControlKind.invalid;
+  }
+
+  empty_i: [1] int;
+  #assert !oa_pol_parse_limit("10", empty_i[0..<0]);
+  #assert oa_pol_parse_limit("123456789012345", empty_i[..]) && empty_i[0] == 123456789012345;
+
+  ctrl_arg := [1] u8.[31];
+  #assert !oa_pol_arg_clean(cast(string) ctrl_arg[..]);
+  ctrl_arg[0] = 32;
+  #assert oa_pol_arg_clean(cast(string) ctrl_arg[..]);
+  ctrl_arg[0] = 126;
+  #assert oa_pol_arg_clean(cast(string) ctrl_arg[..]);
+  ctrl_arg[0] = 127;
+  #assert !oa_pol_arg_clean(cast(string) ctrl_arg[..]);
+
+  max_arg: [1025] u8;
+  for i: 0..<1025 { max_arg[i] = 'a'; }
+  #assert oa_pol_arg_clean(cast(string) max_arg[0..<1024]);
+  #assert !oa_pol_arg_clean(cast(string) max_arg[0..<1025]);
+}

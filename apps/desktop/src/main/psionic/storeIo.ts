@@ -839,13 +839,26 @@ export interface DownloadUrlToPartWithSwarmOptions {
   readonly onProgress: (progress: PsionicDownloadProgress) => void;
 }
 
+function isPlainLoopbackHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function downloadUrlToPartFileWithSwarm(
   opts: DownloadUrlToPartWithSwarmOptions,
 ): Promise<void> {
   const useSwarm =
     opts.swarmBinaryPath !== null &&
     opts.env["OPENAGENTS_SWARM_DISABLE"] !== "1" &&
-    (!opts.hasCustomFetchFn || opts.explicitSwarmBinary);
+    (!opts.hasCustomFetchFn || opts.explicitSwarmBinary) &&
+    (!isPlainLoopbackHttpUrl(opts.downloadURL) || opts.explicitSwarmBinary);
 
   if (useSwarm && opts.swarmBinaryPath) {
     await fsp.mkdir(opts.dir, { recursive: true });

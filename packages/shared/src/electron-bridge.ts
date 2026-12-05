@@ -473,6 +473,13 @@ export type DesktopLocalModelIdeMethod =
   | "localModelSetSwarmConfig"
   | "localModelSetPiratefaceKey"
   | "localModelClearPiratefaceKey"
+  | "localModelSwarmAction"
+  | "localModelSwarmSearch"
+  | "localModelSwarmRepoInfo"
+  | "localModelSwarmPickTorrent"
+  | "localModelSwarmPickPublishFiles"
+  | "localModelSwarmAddTransfer"
+  | "localModelSwarmSubmit"
 
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
@@ -654,6 +661,192 @@ export interface LocalModelDownloadSnapshot {
   readonly hfBytes?: number | undefined
 }
 
+export type SwarmTorrentState = "downloading" | "seeding" | "verifying" | "paused" | "error"
+export type SwarmTorrentEdition = "v2" | "hybrid" | "v1"
+export type SwarmTorrentHeaderGate = "admitted" | "pending" | "rejected" | "raw"
+
+export interface SwarmActivePieceSnapshot {
+  readonly index: number
+  readonly source: "swarm" | "hf"
+  readonly receivedBlocks: number
+  readonly totalBlocks: number
+}
+
+export interface SwarmTorrentFileEntry {
+  readonly path: string
+  readonly relativePath: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly piecesRoot: string
+  readonly verified: boolean
+}
+
+export interface SwarmTorrentRowSnapshot {
+  readonly id: string
+  readonly displayName: string
+  readonly filePath: string
+  readonly edition: SwarmTorrentEdition
+  readonly totalBytes: number
+  readonly verifiedBytes: number
+  readonly pieceLength: number
+  readonly pieceCount: number
+  readonly bitfieldHex: string
+  readonly activePieces: ReadonlyArray<SwarmActivePieceSnapshot>
+  readonly headerGate: SwarmTorrentHeaderGate
+  readonly state: SwarmTorrentState
+  readonly downloadBytesPerSec: number
+  readonly uploadBytesPerSec: number
+  readonly uploadedBytes: number
+  readonly swarmBytes: number
+  readonly hfBytes: number
+  readonly lanBytes: number
+  readonly piecesRoot: string
+  readonly btih: string
+  readonly btmh: string
+  readonly sha256: string
+  readonly magnet: string
+  readonly seeders: number
+  readonly leechers: number
+  readonly connectedPeers: number
+  readonly lanPeers: number
+  readonly error: string
+  readonly files: ReadonlyArray<SwarmTorrentFileEntry>
+}
+
+export interface SwarmPeerSnapshot {
+  readonly id: string
+  readonly torrentId: string
+  readonly endpoint: string
+  readonly isLan: boolean
+  readonly client: string
+  readonly protocol: string
+  readonly amChoking: boolean
+  readonly amInterested: boolean
+  readonly peerChoking: boolean
+  readonly peerInterested: boolean
+  readonly pipelineDepth: number
+  readonly downloadBytesPerSec: number
+  readonly uploadBytesPerSec: number
+  readonly downloadedBytes: number
+  readonly uploadedBytes: number
+}
+
+export interface SwarmTrackerSnapshot {
+  readonly url: string
+  readonly tier: number
+  readonly protocol: "udp" | "http" | "https"
+  readonly status: "idle" | "ok" | "announcing" | "error" | "disabled"
+  readonly seeders: number
+  readonly leechers: number
+  readonly completed: number
+  readonly intervalSec: number
+  readonly lastAnnounceMs: number
+  readonly nextAnnounceMs: number
+}
+
+export interface SwarmDiscoverySnapshot {
+  readonly lsdEnabled: boolean
+  readonly lsdPort: number
+  readonly lsdAnnounces: number
+  readonly lsdPeerHits: number
+  readonly dhtEnabled: boolean
+  readonly dhtStatus: string
+  readonly dhtNodes: number
+  readonly dhtPeerHits: number
+}
+
+export interface PirateFaceSearchRow {
+  readonly repoId: string
+  readonly sizeLabel: string
+  readonly seeders: number
+  readonly btih: string
+  readonly btmh: string
+  readonly magnet: string
+  readonly webseed: string
+  readonly commit: string
+  readonly source: "pirateface" | "offline_index" | "both"
+}
+
+export interface PirateFaceSearchResult {
+  readonly ok: boolean
+  readonly query: string
+  readonly onlineOutcome: string
+  readonly offlineEntries: number
+  readonly results: ReadonlyArray<PirateFaceSearchRow>
+  readonly error?: string | undefined
+}
+
+export interface PirateFaceRepoFileInfo {
+  readonly path: string
+  readonly sha256: string
+}
+
+export interface PirateFaceRepoInfoResult {
+  readonly ok: boolean
+  readonly repoId: string
+  readonly revision: string
+  readonly btih: string
+  readonly magnet: string
+  readonly webseed: string
+  readonly torrent: string
+  readonly seeders: number
+  readonly leechers: number
+  readonly files: ReadonlyArray<PirateFaceRepoFileInfo>
+  readonly error?: string | undefined
+}
+
+export interface SwarmInspectTorrentFileEntry {
+  readonly path: string
+  readonly bytes: number
+  readonly piecesRoot: string
+}
+
+export interface SwarmInspectTorrentResult {
+  readonly ok: boolean
+  readonly canceled?: boolean | undefined
+  readonly torrentPath?: string | undefined
+  readonly name?: string | undefined
+  readonly edition?: SwarmTorrentEdition | undefined
+  readonly pieceLength?: number | undefined
+  readonly totalBytes?: number | undefined
+  readonly hasPieceLayers?: boolean | undefined
+  readonly btih?: string | undefined
+  readonly btmh?: string | undefined
+  readonly files?: ReadonlyArray<SwarmInspectTorrentFileEntry> | undefined
+  readonly error?: string | undefined
+}
+
+export interface SwarmSubmitFileSummary {
+  readonly path: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly piecesRoot: string
+  readonly leaf0Sha256: string
+  readonly merkleProofDepth: number
+  readonly merkleProofVerified: boolean
+}
+
+export interface SwarmSubmitResult {
+  readonly ok: boolean
+  readonly dryRun: boolean
+  readonly submitted: boolean
+  readonly listingStatus: string
+  readonly repo: string
+  readonly revision?: string | undefined
+  readonly license?: string | undefined
+  readonly httpStatus?: number | undefined
+  readonly challengedBlocks?: number | undefined
+  readonly blockProofParts?: number | undefined
+  readonly torrentPath: string
+  readonly torrentBytes: number
+  readonly totalBytes: number
+  readonly pieceLength: number
+  readonly btih: string
+  readonly btmh: string
+  readonly files: ReadonlyArray<SwarmSubmitFileSummary>
+  readonly error?: string | undefined
+}
+
 export interface LocalModelSwarmSeedingSnapshot {
   readonly enabled: boolean
   readonly pausedOnBattery: boolean
@@ -665,6 +858,15 @@ export interface LocalModelSwarmSeedingSnapshot {
   readonly hfFirst: boolean
   readonly piratefaceKeyConfigured: boolean
   readonly binaryAvailable: boolean
+  readonly listenPort?: number | undefined
+  readonly lanPeers?: number | undefined
+  readonly downloadBytesPerSec?: number | undefined
+  readonly maxDownloadMbps?: number | undefined
+  readonly pausedAll?: boolean | undefined
+  readonly discovery?: SwarmDiscoverySnapshot | undefined
+  readonly trackers?: ReadonlyArray<SwarmTrackerSnapshot> | undefined
+  readonly torrents?: ReadonlyArray<SwarmTorrentRowSnapshot> | undefined
+  readonly peers?: ReadonlyArray<SwarmPeerSnapshot> | undefined
 }
 
 export interface LocalModelDsparkSnapshot {

@@ -32,8 +32,25 @@ import type {
   LocalModelTelemetrySnapshot,
   LocalModelVariantSnapshot,
   LocalModelVariantState,
+  PirateFaceRepoFileInfo,
+  PirateFaceRepoInfoResult,
+  PirateFaceSearchResult,
+  PirateFaceSearchRow,
   Qwen4CompanionId,
-  SubqEndpointStatus
+  SubqEndpointStatus,
+  SwarmActivePieceSnapshot,
+  SwarmDiscoverySnapshot,
+  SwarmInspectTorrentFileEntry,
+  SwarmInspectTorrentResult,
+  SwarmPeerSnapshot,
+  SwarmSubmitFileSummary,
+  SwarmSubmitResult,
+  SwarmTorrentEdition,
+  SwarmTorrentFileEntry,
+  SwarmTorrentHeaderGate,
+  SwarmTorrentRowSnapshot,
+  SwarmTorrentState,
+  SwarmTrackerSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
 
 export type {
@@ -68,8 +85,25 @@ export type {
   LocalModelTelemetrySnapshot,
   LocalModelVariantSnapshot,
   LocalModelVariantState,
+  PirateFaceRepoFileInfo,
+  PirateFaceRepoInfoResult,
+  PirateFaceSearchResult,
+  PirateFaceSearchRow,
   Qwen4CompanionId,
-  SubqEndpointStatus
+  SubqEndpointStatus,
+  SwarmActivePieceSnapshot,
+  SwarmDiscoverySnapshot,
+  SwarmInspectTorrentFileEntry,
+  SwarmInspectTorrentResult,
+  SwarmPeerSnapshot,
+  SwarmSubmitFileSummary,
+  SwarmSubmitResult,
+  SwarmTorrentEdition,
+  SwarmTorrentFileEntry,
+  SwarmTorrentHeaderGate,
+  SwarmTorrentRowSnapshot,
+  SwarmTorrentState,
+  SwarmTrackerSnapshot
 }
 
 export const ARTIFACT_PROTOCOL = "oa-artifact" as const
@@ -350,6 +384,7 @@ export const validateLocalModelCompanionParams = (
 export const LocalModelSwarmConfigParamsSchema = Schema.Struct({
   seedEnabled: Schema.optional(Schema.Boolean),
   maxUploadMbps: Schema.optional(Schema.Finite),
+  maxDownloadMbps: Schema.optional(Schema.Finite),
   hfFirst: Schema.optional(Schema.Boolean)
 })
 
@@ -363,9 +398,245 @@ export const validateLocalModelSwarmConfigParams = (
     if (decoded.maxUploadMbps !== undefined && decoded.maxUploadMbps < 0) {
       return { ok: false, error: "maxUploadMbps must be >= 0." }
     }
-    return { ok: true, value: decoded }
+    if (decoded.maxDownloadMbps !== undefined && decoded.maxDownloadMbps < 0) {
+      return { ok: false, error: "maxDownloadMbps must be >= 0." }
+    }
+    return {
+      ok: true,
+      value: {
+        ...(decoded.seedEnabled !== undefined ? { seedEnabled: decoded.seedEnabled } : {}),
+        ...(decoded.maxUploadMbps !== undefined ? { maxUploadMbps: decoded.maxUploadMbps } : {}),
+        ...(decoded.maxDownloadMbps !== undefined
+          ? { maxDownloadMbps: decoded.maxDownloadMbps }
+          : {}),
+        ...(decoded.hfFirst !== undefined ? { hfFirst: decoded.hfFirst } : {})
+      }
+    }
   } catch {
     return { ok: false, error: "Invalid localModelSetSwarmConfig payload." }
+  }
+}
+
+export const SwarmTorrentActionKindSchema = Schema.Literals([
+  "pause",
+  "resume",
+  "pauseAll",
+  "resumeAll",
+  "verify",
+  "reannounce",
+  "reannounceAll",
+  "detach",
+  "revealInFinder"
+])
+export type SwarmTorrentActionKind = typeof SwarmTorrentActionKindSchema.Type
+
+export const SwarmTorrentActionParamsSchema = Schema.Struct({
+  action: SwarmTorrentActionKindSchema,
+  torrentId: Schema.optional(Schema.String),
+  filePath: Schema.optional(Schema.String)
+})
+
+export const validateSwarmTorrentActionParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof SwarmTorrentActionParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(SwarmTorrentActionParamsSchema)(raw)
+    const torrentId = decoded.torrentId?.trim() || undefined
+    const filePath = decoded.filePath?.trim() || undefined
+    const globalAction =
+      decoded.action === "pauseAll" ||
+      decoded.action === "resumeAll" ||
+      decoded.action === "reannounceAll"
+    if (!globalAction && !torrentId && !filePath) {
+      return { ok: false, error: `Action "${decoded.action}" requires torrentId or filePath.` }
+    }
+    if (
+      (torrentId && /[\r\n\0]/.test(torrentId)) ||
+      (filePath && /[\r\n\0]/.test(filePath))
+    ) {
+      return { ok: false, error: "Invalid control characters in torrent target." }
+    }
+    return {
+      ok: true,
+      value: {
+        action: decoded.action,
+        ...(torrentId ? { torrentId } : {}),
+        ...(filePath ? { filePath } : {})
+      }
+    }
+  } catch {
+    return { ok: false, error: "Invalid localModelSwarmAction payload." }
+  }
+}
+
+export const SwarmSearchParamsSchema = Schema.Struct({
+  query: Schema.String,
+  offline: Schema.optional(Schema.Boolean),
+  syncIndex: Schema.optional(Schema.Boolean)
+})
+
+export const validateSwarmSearchParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof SwarmSearchParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(SwarmSearchParamsSchema)(raw)
+    const query = decoded.query.trim()
+    if (query.length > 160 || /[\r\n\0]/.test(query)) {
+      return { ok: false, error: "Search query must be <= 160 printable characters." }
+    }
+    return {
+      ok: true,
+      value: {
+        query,
+        ...(decoded.offline !== undefined ? { offline: decoded.offline } : {}),
+        ...(decoded.syncIndex !== undefined ? { syncIndex: decoded.syncIndex } : {})
+      }
+    }
+  } catch {
+    return { ok: false, error: "Invalid localModelSwarmSearch payload." }
+  }
+}
+
+export const SwarmRepoInfoParamsSchema = Schema.Struct({
+  repoId: Schema.String
+})
+
+export const validateSwarmRepoInfoParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: { readonly repoId: string } }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(SwarmRepoInfoParamsSchema)(raw)
+    const repoId = decoded.repoId.trim()
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(repoId)) {
+      return { ok: false, error: "Expected repoId in ORG/MODEL format." }
+    }
+    return { ok: true, value: { repoId } }
+  } catch {
+    return { ok: false, error: "Invalid localModelSwarmRepoInfo payload." }
+  }
+}
+
+export const SwarmAddTransferParamsSchema = Schema.Struct({
+  magnet: Schema.optional(Schema.String),
+  torrentPath: Schema.optional(Schema.String),
+  webseedUrl: Schema.optional(Schema.String),
+  repoId: Schema.optional(Schema.String),
+  pathInRepo: Schema.optional(Schema.String),
+  sha256: Schema.optional(Schema.String),
+  expectedBytes: Schema.optional(Schema.Finite),
+  displayName: Schema.optional(Schema.String)
+})
+
+export const validateSwarmAddTransferParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof SwarmAddTransferParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(SwarmAddTransferParamsSchema)(raw)
+    const magnet = decoded.magnet?.trim() || undefined
+    const torrentPath = decoded.torrentPath?.trim() || undefined
+    const webseedUrl = decoded.webseedUrl?.trim() || undefined
+    const repoId = decoded.repoId?.trim() || undefined
+    const pathInRepo = decoded.pathInRepo?.trim() || undefined
+    const sha256 = decoded.sha256?.trim().toLowerCase() || undefined
+    const displayName = decoded.displayName?.trim() || undefined
+
+    if (!magnet && !torrentPath && !repoId && !webseedUrl) {
+      return {
+        ok: false,
+        error: "Provide a magnet:? URI, .torrent file, PirateFace repoId, or HTTPS WebSeed URL."
+      }
+    }
+    if (magnet && !magnet.toLowerCase().startsWith("magnet:?")) {
+      return { ok: false, error: "Magnet URI must start with magnet:?." }
+    }
+    if (webseedUrl && !/^https?:\/\//i.test(webseedUrl)) {
+      return { ok: false, error: "WebSeed fallback URL must use https:// (or loopback http://)." }
+    }
+    if (sha256 && !/^[0-9a-f]{64}$/.test(sha256)) {
+      return { ok: false, error: "SHA-256 must be 64 hex characters." }
+    }
+    if (
+      [magnet, torrentPath, webseedUrl, repoId, pathInRepo, displayName].some(
+        (v) => v !== undefined && /[\r\n\0]/.test(v)
+      )
+    ) {
+      return { ok: false, error: "Transfer fields contain invalid control characters." }
+    }
+    return {
+      ok: true,
+      value: {
+        ...(magnet ? { magnet } : {}),
+        ...(torrentPath ? { torrentPath } : {}),
+        ...(webseedUrl ? { webseedUrl } : {}),
+        ...(repoId ? { repoId } : {}),
+        ...(pathInRepo ? { pathInRepo } : {}),
+        ...(sha256 ? { sha256 } : {}),
+        ...(decoded.expectedBytes !== undefined && decoded.expectedBytes > 0
+          ? { expectedBytes: Math.trunc(decoded.expectedBytes) }
+          : {}),
+        ...(displayName ? { displayName } : {})
+      }
+    }
+  } catch {
+    return { ok: false, error: "Invalid localModelSwarmAddTransfer payload." }
+  }
+}
+
+export const SwarmSubmitParamsSchema = Schema.Struct({
+  repoId: Schema.String,
+  filePaths: Schema.Array(Schema.String),
+  quant: Schema.optional(Schema.String),
+  revision: Schema.optional(Schema.String),
+  license: Schema.optional(Schema.String),
+  direct: Schema.optional(Schema.Boolean),
+  dryRun: Schema.optional(Schema.Boolean)
+})
+
+export const validateSwarmSubmitParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof SwarmSubmitParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(SwarmSubmitParamsSchema)(raw)
+    const repoId = decoded.repoId.trim()
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(repoId)) {
+      return { ok: false, error: "Repository must be in ORG/MODEL format (e.g. Qwen/Qwen3-8B-GGUF)." }
+    }
+    const filePaths = decoded.filePaths
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0 && !/[\r\n\0]/.test(p))
+    if (filePaths.length === 0 || filePaths.length > 16) {
+      return { ok: false, error: "Select 1 to 16 local model weight files to publish." }
+    }
+    const quant = decoded.quant?.trim() || undefined
+    const revision = decoded.revision?.trim() || undefined
+    const license = decoded.license?.trim() || undefined
+    if ([quant, revision, license].some((v) => v !== undefined && /[\r\n\0]/.test(v))) {
+      return { ok: false, error: "Invalid control characters in publish parameters." }
+    }
+    return {
+      ok: true,
+      value: {
+        repoId,
+        filePaths,
+        ...(quant ? { quant } : {}),
+        ...(revision ? { revision } : {}),
+        ...(license ? { license } : {}),
+        ...(decoded.direct !== undefined ? { direct: decoded.direct } : {}),
+        dryRun: decoded.dryRun !== false
+      }
+    }
+  } catch {
+    return { ok: false, error: "Invalid localModelSwarmSubmit payload." }
   }
 }
 

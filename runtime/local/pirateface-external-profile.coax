@@ -21,6 +21,7 @@ PfpWork :: struct {
   arg: [256] u8;
   want_s: [512] u8;
   rows: [16] PfShaRow;
+  search_rows: [16] PfSearchRow;
   trackers: [8] string;
 }
 
@@ -107,6 +108,17 @@ tool_main :: () -> int #export_c #effects(all) {
         && tc >= 2
         && w[0].trackers[0] == pfp_str(d, jv_get(d, want, "first"), w[0].want_s[..])
         && w[0].trackers[1] == pfp_str(d, jv_get(d, want, "second"), w[0].want_s[..]);
+    } else if kind == "search" {
+      sr := pf_parse_search_table(status, body, PF_API_DEFAULT, w[0].search_rows[..], w[0].str_buf[..]);
+      ok = pfp_outcome_name(sr.outcome) == pfp_str(d, jv_get(d, want, "outcome"), w[0].want_s[..])
+        && sr.count == jv_int(d, jv_get(d, want, "count"), -1);
+      if ok && sr.count > 0 {
+        ok = w[0].search_rows[0].repo_id == pfp_str(d, jv_get(d, want, "repo_id"), w[0].want_s[..])
+          && w[0].search_rows[0].size_label == pfp_str(d, jv_get(d, want, "size_label"), w[0].want_s[..])
+          && w[0].search_rows[0].seeders == jv_int(d, jv_get(d, want, "seeders"), -1)
+          && w[0].search_rows[0].infohash_v1 == pfp_str(d, jv_get(d, want, "infohash_v1"), w[0].want_s[..])
+          && w[0].search_rows[0].infohash_v2 == pfp_str(d, jv_get(d, want, "infohash_v2"), w[0].want_s[..]);
+      }
     }
     if ok { print("ok    %\n", name); }
     else { print("FAIL  %\n", name); bad += 1; }

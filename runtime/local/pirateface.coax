@@ -57,6 +57,21 @@ PfRepoAnswer :: struct {
   quant_count: int;
 }
 
+PfSearchRow :: struct {
+  repo_id: string;
+  size_label: string;
+  seeders: int;
+  infohash_v1: string;
+  infohash_v2: string;
+  magnet: string;
+  webseed: string;
+}
+
+PfSearchLookup :: struct {
+  outcome: PfOutcome;
+  count: int;
+}
+
 pf_starts :: (s: string, prefix: string) -> bool #effects(all) {
   return prefix.count <= s.count && cast(string) s[0..<prefix.count] == prefix;
 }
@@ -429,6 +444,132 @@ pf_parse_trackers :: (status: int, body: string, out: [] string) -> int #effects
   return n;
 }
 
+pf_ends :: (s: string, suf: string) -> bool #effects(all) {
+  return suf.count <= s.count && cast(string) s[s.count - suf.count..<s.count] == suf;
+}
+
+pf_push_raw :: (s: string, out: [] u8, used: [] int) -> string #effects(all) {
+  start := used[0];
+  for i: 0..<s.count { out[start + i] = s[i]; }
+  used[0] = start + s.count;
+  return cast(string) out[start..<start + s.count];
+}
+
+pf_slice_magnet_xt :: (magnet: string, prefix: string, hex_len: int) -> string #effects(all) {
+  q := cast(string) magnet[8..<magnet.count];
+  from := 0;
+  for i: 0..<q.count + 1 {
+    if i == q.count || q[i] == '&' {
+      part := cast(string) q[from..<i];
+      from = i + 1;
+      if pf_starts(part, prefix) {
+        val := cast(string) part[prefix.count..<part.count];
+        if pf_hex_lower(val, hex_len) { return val; }
+      }
+    }
+  }
+  return "";
+}
+
+pf_parse_uint_strict :: (s: string) -> int #effects(all) {
+  if s.count == 0 || s.count > 12 { return -1; }
+  v := 0;
+  for i: 0..<s.count {
+    c := s[i];
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  return v;
+}
+
+// Parses PirateFace `GET /s/<query>` text-table lines (`<repoId> <num> <unit> <N> seed[s] <magnet:?...>`)
+// into typed `PfSearchRow` records while rejecting captive-portal HTML and confining WebSeed origins.
+pf_parse_search_table :: (
+  status: int,
+  body: string,
+  base_url: string,
+  rows: [] PfSearchRow,
+  str_buf: [] u8
+) -> PfSearchLookup #effects(all) {
+  if pf_retryable_status(status) { return PfSearchLookup.{outcome = PfOutcome.unreachable}; }
+  if status == 404 { return PfSearchLookup.{outcome = PfOutcome.ok, count = 0}; }
+  if status != 200 { return PfSearchLookup.{outcome = PfOutcome.unreadable}; }
+
+  lead := 0;
+  while lead < body.count && pf_is_space(body[lead]) { lead += 1; }
+  if lead < body.count && body[lead] == '<' {
+    return PfSearchLookup.{outcome = PfOutcome.unreachable};
+  }
+
+  used: [1] int;
+  count := 0;
+  line_start := 0;
+  for idx: 0..<body.count + 1 {
+    if idx == body.count || body[idx] == '\n' {
+      line_end := idx;
+      if line_end > line_start && body[line_end - 1] == '\r' { line_end -= 1; }
+      line := cast(string) body[line_start..<line_end];
+      line_start = idx + 1;
+
+      toks: [6] string;
+      nt := 0;
+      t_from := 0;
+      for k: 0..<line.count + 1 {
+        if k == line.count || line[k] == ' ' || line[k] == '\t' {
+          if k > t_from {
+            if nt < 6 { toks[nt] = cast(string) line[t_from..<k]; }
+            nt += 1;
+          }
+          t_from = k + 1;
+        }
+      }
+      if nt == 6 && count < rows.count {
+        repo_tok := toks[0];
+        sz_num := toks[1];
+        sz_unit := toks[2];
+        seeds_num := pf_parse_uint_strict(toks[3]);
+        seeds_word := toks[4];
+        mag_tok := toks[5];
+        if pf_repo_id_ok(repo_tok)
+        && pf_starts(mag_tok, "magnet:?")
+        && (seeds_word == "seed" || seeds_word == "seeds")
+        && seeds_num != -1 {
+          sz_len := sz_num.count + 1 + sz_unit.count;
+          need := repo_tok.count + mag_tok.count + sz_len;
+          if str_buf.count - used[0] >= need {
+            mag_cp := pf_push_raw(mag_tok, str_buf, used[..]);
+            ih1 := pf_slice_magnet_xt(mag_cp, "xt=urn:btih:", 40);
+            ih2 := pf_slice_magnet_xt(mag_cp, "xt=urn:btmh:1220", 64);
+            if ih1.count == 40 || ih2.count == 64 {
+              repo_cp := pf_push_raw(repo_tok, str_buf, used[..]);
+              sz_at := used[0];
+              _ = pf_push_raw(sz_num, str_buf, used[..]);
+              _ = pf_push_raw(" ", str_buf, used[..]);
+              _ = pf_push_raw(sz_unit, str_buf, used[..]);
+              sz_cp := cast(string) str_buf[sz_at..<sz_at + sz_len];
+              ws_norm := ifx pf_ends(mag_cp, "%2F")
+                then cast(string) mag_cp[0..<mag_cp.count - 3]
+                else mag_cp;
+              ws := pf_first_valid_webseed(ws_norm, base_url, str_buf, used[..]);
+              rows[count] = PfSearchRow.{
+                repo_id = repo_cp,
+                size_label = sz_cp,
+                seeders = seeds_num,
+                infohash_v1 = ih1,
+                infohash_v2 = ih2,
+                magnet = mag_cp,
+                webseed = ws
+              };
+              count += 1;
+            }
+          }
+        }
+      }
+    }
+  }
+  return PfSearchLookup.{outcome = PfOutcome.ok, count = count};
+}
+
 #test "hex, relative path, repo ID, credential confinement, retryable status, and 30s latch rules" {
   #assert pf_starts("abc", "abc") && pf_starts("abcd", "abc") && !pf_starts("ab", "abc");
   #assert pf_nonneg(-5) == 0 && pf_nonneg(0) == 0 && pf_nonneg(1) == 1 && pf_nonneg(42) == 42;
@@ -658,4 +799,38 @@ pf_parse_trackers :: (status: int, body: string, out: [] string) -> int #effects
   tb[7] = 32; #assert !pf_tracker_token_ok(cast(string) tb[..]);
   tb[7] = '~'; #assert pf_tracker_token_ok(cast(string) tb[..]);
   tb[7] = '!'; #assert pf_tracker_token_ok(cast(string) tb[..]);
+
+  // Search table parser (`GET /s/<query>`)
+  #assert pf_ends("abc", "abc") && !pf_ends("ab", "abc");
+  srows: [4] PfSearchRow;
+  sbuf: [4096] u8;
+  stxt := "\n theostos/qwen-3.5-babel-0.8b-sft-agent   1.4 GiB  67 seeds  magnet:?&xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2&xt=urn:btmh:12201405a7108f8818d193564213176451cf34cdd579c4998a04a791f74ea3fdcf51&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Ftheostos%2Fqwen-3.5-babel-0.8b-sft-agent%2F8bf690%2F\r\nQwen/Qwen4-35B-A3B\t106\tGiB\t0\tseed\tmagnet:?xt=urn:btmh:1220d7b3b540bcde474f52f3c76ea9e8ee8b2f0e37c4ccd1b82c4d61fd6d6621d93c\ninvalid_repo 1 GiB 2 seeds magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2\norg/badseeds 1 GiB x seeds magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2\norg/badword 1 GiB 2 peers magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2\norg/notmag 1 GiB 2 seeds http://example.org\norg/seven 1 GiB 2 seeds extra magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2\norg/noih 1 GiB 0 seeds magnet:?dn=only";
+  sr := pf_parse_search_table(200, stxt, PF_API_DEFAULT, srows[..], sbuf[..]);
+  #assert sr.outcome == PfOutcome.ok && sr.count == 2;
+  #assert srows[0].repo_id == "theostos/qwen-3.5-babel-0.8b-sft-agent" && srows[0].size_label == "1.4 GiB" && srows[0].seeders == 67;
+  #assert srows[0].infohash_v1 == "ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2";
+  #assert srows[0].infohash_v2 == "1405a7108f8818d193564213176451cf34cdd579c4998a04a791f74ea3fdcf51";
+  #assert srows[0].webseed == "https://pirateface.co/api/ws/theostos/qwen-3.5-babel-0.8b-sft-agent/8bf690";
+  #assert srows[1].repo_id == "Qwen/Qwen4-35B-A3B" && srows[1].size_label == "106 GiB" && srows[1].seeders == 0 && srows[1].infohash_v1 == "" && srows[1].infohash_v2.count == 64;
+
+  // Exact str_buf capacity boundary (`need` vs `need - 1`, and 2nd row overflow when `used[0] > 0`):
+  exact_line := "a/b 1 G 2 seeds magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2";
+  // need = 3 ("a/b") + 60 (magnet) + 3 ("1 G") = 66
+  #assert pf_parse_search_table(200, exact_line, PF_API_DEFAULT, srows[..], sbuf[0..<65]).count == 0;
+  #assert pf_parse_search_table(200, exact_line, PF_API_DEFAULT, srows[..], sbuf[0..<66]).count == 1;
+  two_lines := "a/b 1 G 2 seeds magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2\nc/d 1 G 2 seeds magnet:?xt=urn:btih:ee292ef3136c54e6dc3a88e1d8f20ec0d23a72c2";
+  #assert pf_parse_search_table(200, two_lines, PF_API_DEFAULT, srows[..], sbuf[0..<131]).count == 1;
+  #assert pf_parse_search_table(200, two_lines, PF_API_DEFAULT, srows[..], sbuf[0..<132]).count == 2;
+  #assert srows[0].repo_id == "a/b" && srows[0].size_label == "1 G" && srows[0].seeders == 2;
+
+  sr_cap := pf_parse_search_table(200, stxt, PF_API_DEFAULT, srows[0..<1], sbuf[..]);
+  #assert sr_cap.outcome == PfOutcome.ok && sr_cap.count == 1;
+  #assert pf_parse_search_table(404, "not found", PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.ok;
+  #assert pf_parse_search_table(404, "not found", PF_API_DEFAULT, srows[..], sbuf[..]).count == 0;
+  #assert pf_parse_search_table(200, "", PF_API_DEFAULT, srows[..], sbuf[..]).count == 0;
+  #assert pf_parse_search_table(200, "<", PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_search_table(200, " <", PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_search_table(503, stxt, PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_search_table(400, stxt, PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_uint_strict("") == -1 && pf_parse_uint_strict("123456789012") == 123456789012 && pf_parse_uint_strict("1234567890123") == -1 && pf_parse_uint_strict("/0") == -1 && pf_parse_uint_strict(":0") == -1 && pf_parse_uint_strict("09") == 9;
 }

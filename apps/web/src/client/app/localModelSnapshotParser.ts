@@ -4,9 +4,17 @@ import type {
   AppLocalModelHardware,
   AppLocalModelQwen4,
   AppLocalModelSnapshot,
+  AppLocalModelSwarmSeeding,
   AppLocalModelVariant,
   AppQwen4CompanionId
 } from "./localModelSchemas.ts"
+import {
+  type AppSwarmTorrentRow,
+  parseClientSwarmDiscovery,
+  parseClientSwarmPeers,
+  parseClientSwarmTorrentRows,
+  parseClientSwarmTrackers
+} from "./swarmSchemas.ts"
 
 export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
@@ -456,20 +464,125 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
     !Array.isArray(src["swarmSeeding"])
       ? (src["swarmSeeding"] as Record<string, unknown>)
       : null
-  const swarmSeeding =
+  const swarmSeeding: AppLocalModelSwarmSeeding | undefined =
     rawSwarm !== null
-      ? {
-          enabled: rawSwarm["enabled"] !== false,
-          pausedOnBattery: rawSwarm["pausedOnBattery"] === true,
-          activeTorrents: Math.max(0, Number(rawSwarm["activeTorrents"] ?? 0) || 0),
-          connectedPeers: Math.max(0, Number(rawSwarm["connectedPeers"] ?? 0) || 0),
-          uploadBytesPerSec: Math.max(0, Number(rawSwarm["uploadBytesPerSec"] ?? 0) || 0),
-          uploadedBytesTotal: Math.max(0, Number(rawSwarm["uploadedBytesTotal"] ?? 0) || 0),
-          maxUploadMbps: Math.max(0, Number(rawSwarm["maxUploadMbps"] ?? 10)),
-          hfFirst: rawSwarm["hfFirst"] === true,
-          piratefaceKeyConfigured: rawSwarm["piratefaceKeyConfigured"] === true,
-          binaryAvailable: rawSwarm["binaryAvailable"] === true
-        }
+      ? (() => {
+          const parsedDiscovery = parseClientSwarmDiscovery(rawSwarm["discovery"])
+          const parsedTrackers = Array.isArray(rawSwarm["trackers"])
+            ? [...parseClientSwarmTrackers(rawSwarm["trackers"])]
+            : undefined
+          let parsedTorrents = Array.isArray(rawSwarm["torrents"])
+            ? [...parseClientSwarmTorrentRows(rawSwarm["torrents"])]
+            : undefined
+          const parsedPeers = Array.isArray(rawSwarm["peers"])
+            ? [...parseClientSwarmPeers(rawSwarm["peers"])]
+            : undefined
+
+          // Reflect active catalog variant downloads in `torrents` when not already listed:
+          const activeDlVarId = typeof dl["variantId"] === "string" ? dl["variantId"] : null
+          if (
+            (phase === "downloading" || phase === "verifying" || phase === "paused") &&
+            activeDlVarId &&
+            !(parsedTorrents ?? []).some((t) => t.id === activeDlVarId)
+          ) {
+            const matchedVar = variants.find((v) => v.id === activeDlVarId)
+            const totalB = Number(dl["totalBytes"] ?? matchedVar?.expectedBytes ?? 0) || 0
+            const doneB = Number(dl["downloadedBytes"] ?? 0) || 0
+            const pCount = totalB > 0 ? Math.max(1, Math.min(256, Math.ceil(totalB / 1_048_576))) : 0
+            const donePieces = totalB > 0 ? Math.floor((doneB / totalB) * pCount) : 0
+            const fullBytes = Math.floor(donePieces / 8)
+            const remBits = donePieces % 8
+            let bfHex = "ff".repeat(fullBytes)
+            if (remBits > 0) {
+              bfHex += ((0xff << (8 - remBits)) & 0xff).toString(16).padStart(2, "0")
+            }
+            const synthRow: AppSwarmTorrentRow = {
+              id: activeDlVarId,
+              displayName: matchedVar?.name ?? activeDlVarId,
+              filePath: matchedVar?.fileName ?? activeDlVarId,
+              edition: "v2",
+              totalBytes: totalB,
+              verifiedBytes: doneB,
+              pieceLength: 1_048_576,
+              pieceCount: pCount,
+              bitfieldHex: bfHex,
+              activePieces:
+                phase === "downloading" && donePieces < pCount
+                  ? [
+                      {
+                        index: donePieces,
+                        source: dlSource === "huggingface" ? "hf" : "swarm",
+                        receivedBlocks: 1,
+                        totalBlocks: 2
+                      }
+                    ]
+                  : [],
+              headerGate: doneB >= 65_536 ? "admitted" : "pending",
+              state: phase === "paused" ? "paused" : phase === "verifying" ? "verifying" : "downloading",
+              downloadBytesPerSec: phase === "downloading" ? Number(dl["bytesPerSec"] ?? 0) || 0 : 0,
+              uploadBytesPerSec: 0,
+              uploadedBytes: 0,
+              swarmBytes: Math.max(0, Number(dl["swarmBytes"] ?? 0) || 0),
+              hfBytes: Math.max(0, Number(dl["hfBytes"] ?? 0) || 0),
+              lanBytes: dlSource === "lan" ? Math.max(0, Number(dl["swarmBytes"] ?? 0) || 0) : 0,
+              piecesRoot: "",
+              btih: "",
+              btmh: "",
+              sha256: "",
+              magnet: "",
+              seeders: Math.max(0, Number(dl["seeders"] ?? 0) || 0),
+              leechers: 0,
+              connectedPeers: Math.max(0, Number(dl["connectedPeers"] ?? 0) || 0),
+              lanPeers: Math.max(0, Number(dl["lanPeers"] ?? 0) || 0),
+              error: "",
+              files: [
+                {
+                  path: matchedVar?.fileName ?? activeDlVarId,
+                  relativePath: matchedVar?.fileName ?? activeDlVarId,
+                  bytes: totalB,
+                  sha256: "",
+                  piecesRoot: "",
+                  verified: phase === "verifying" && Number(dl["verifyPct"] ?? 0) >= 100
+                }
+              ]
+            }
+            parsedTorrents = [synthRow, ...(parsedTorrents ?? [])]
+          }
+
+          return {
+            enabled: rawSwarm["enabled"] !== false,
+            pausedOnBattery: rawSwarm["pausedOnBattery"] === true,
+            activeTorrents: Math.max(0, Number(rawSwarm["activeTorrents"] ?? 0) || 0),
+            connectedPeers: Math.max(0, Number(rawSwarm["connectedPeers"] ?? 0) || 0),
+            uploadBytesPerSec: Math.max(0, Number(rawSwarm["uploadBytesPerSec"] ?? 0) || 0),
+            uploadedBytesTotal: Math.max(0, Number(rawSwarm["uploadedBytesTotal"] ?? 0) || 0),
+            maxUploadMbps: Math.max(0, Number(rawSwarm["maxUploadMbps"] ?? 10)),
+            ...(typeof rawSwarm["maxDownloadMbps"] === "number"
+              ? { maxDownloadMbps: Math.max(0, rawSwarm["maxDownloadMbps"]) }
+              : {}),
+            hfFirst: rawSwarm["hfFirst"] === true,
+            piratefaceKeyConfigured: rawSwarm["piratefaceKeyConfigured"] === true,
+            binaryAvailable: rawSwarm["binaryAvailable"] === true,
+            ...(typeof rawSwarm["listenPort"] === "number"
+              ? { listenPort: Math.max(0, rawSwarm["listenPort"]) }
+              : {}),
+            ...(typeof rawSwarm["lanPeers"] === "number"
+              ? { lanPeers: Math.max(0, rawSwarm["lanPeers"]) }
+              : {}),
+            ...(typeof rawSwarm["downloadBytesPerSec"] === "number"
+              ? { downloadBytesPerSec: Math.max(0, rawSwarm["downloadBytesPerSec"]) }
+              : phase === "downloading"
+                ? { downloadBytesPerSec: Math.max(0, Number(dl["bytesPerSec"] ?? 0) || 0) }
+                : {}),
+            ...(typeof rawSwarm["pausedAll"] === "boolean"
+              ? { pausedAll: rawSwarm["pausedAll"] }
+              : {}),
+            ...(parsedDiscovery !== undefined ? { discovery: parsedDiscovery } : {}),
+            ...(parsedTrackers !== undefined ? { trackers: parsedTrackers } : {}),
+            ...(parsedTorrents !== undefined ? { torrents: parsedTorrents } : {}),
+            ...(parsedPeers !== undefined ? { peers: parsedPeers } : {})
+          }
+        })()
       : undefined
 
   return {

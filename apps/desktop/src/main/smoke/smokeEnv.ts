@@ -7,6 +7,8 @@ export interface DesktopSmokeEnv {
   readonly ergoLocal: boolean
   readonly qwen4Local: boolean
   readonly qwen4ScreenshotDir: string | undefined
+  readonly swarmUi: boolean
+  readonly swarmScreenshotDir: string | undefined
   readonly voice: boolean
   readonly voiceCoding: boolean
   readonly isolation: boolean
@@ -16,6 +18,7 @@ let capturedSmokeEnv: DesktopSmokeEnv | null = null
 
 function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
   const rawDir = env["OA_SMOKE_QWEN4_SCREENSHOT_DIR"]?.trim()
+  const rawSwarmDir = env["OA_SMOKE_SWARM_SCREENSHOT_DIR"]?.trim()
   return {
     exit: env["OA_SMOKE_EXIT"] === "1",
     subq: env["OA_SMOKE_SUBQ"] === "1",
@@ -23,6 +26,8 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
     ergoLocal: env["OA_SMOKE_ERGO_LOCAL"] === "1",
     qwen4Local: env["OA_SMOKE_QWEN4_LOCAL"] === "1",
     qwen4ScreenshotDir: rawDir && rawDir.length > 0 ? rawDir : undefined,
+    swarmUi: env["OA_SMOKE_SWARM_UI"] === "1",
+    swarmScreenshotDir: rawSwarmDir && rawSwarmDir.length > 0 ? rawSwarmDir : undefined,
     voice: env["OA_SMOKE_VOICE"] === "1",
     voiceCoding: env["OA_SMOKE_VOICE_CODING"] === "1",
     isolation: env["OA_SMOKE_ISOLATION"] === "1"

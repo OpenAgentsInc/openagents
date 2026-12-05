@@ -78,6 +78,14 @@ export const renderLocalModelSwarmSection = (
         )
       ),
       h.div.class("flex items-center gap-2 shrink-0 flex-wrap").children(
+        Button(h, {
+          size: "xs",
+          variant: "outline",
+          color: "primary",
+          attrs: { "data-testid": "app-local-model-open-swarm-client" },
+          onClick: AppMsg.SwarmOpenedView(),
+          children: "Open Swarm Client"
+        }),
         Select(h, {
           key: "app-local-model-swarm-limit-select",
           props: {

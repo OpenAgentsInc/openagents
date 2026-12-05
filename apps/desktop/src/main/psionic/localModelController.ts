@@ -27,8 +27,7 @@ import {
   validateLocalModelCompanionParams,
   validateLocalModelEntryConfigParams,
   validateLocalModelPiratefaceKeyParams,
-  validateLocalModelSetLoraParams,
-  validateLocalModelSwarmConfigParams
+  validateLocalModelSetLoraParams
 } from "../../shared/ipc.ts"
 import { getLocalModelEntryConfig, type DesktopPrefs } from "../storage.ts"
 import {
@@ -45,6 +44,10 @@ import {
   type SwarmSeedManager
 } from "./index.ts"
 import { enrichLocalModelSnapshot } from "./localModelSnapshotEnricher.ts"
+import {
+  collectAllSeedablePathsForManager,
+  createSwarmControllerBridge
+} from "./swarmControllerHandlers.ts"
 
 export type { LocalModelPrefsSlice }
 
@@ -54,8 +57,13 @@ export interface LocalModelControllerDeps
   readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
   readonly qwen4Local?: Qwen4LocalSupervisor | undefined
   readonly swarmSeedManager?: SwarmSeedManager | undefined
+  readonly swarmBinaryPath?: string | null | undefined
+  readonly swarmEnv?: NodeJS.ProcessEnv | undefined
   readonly piratefaceSecretStorage?: PsionicSecretStorage | undefined
   readonly hasPiratefaceKey?: (() => boolean) | undefined
+  readonly pickTorrentFile?: (() => Promise<string | null>) | undefined
+  readonly pickPublishFiles?: (() => Promise<ReadonlyArray<string>>) | undefined
+  readonly revealFile?: ((filePath: string) => boolean) | undefined
   readonly profileStore?: ModelProfileStore | undefined
   readonly qualifyFetchFn?: typeof fetch | undefined
   readonly bootstrapTurnPollMs?: number | undefined
@@ -108,7 +116,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     lastProgress = progress
   }
   const syncSwarmSeeds = (): void => {
-    swarmSeedManager?.syncVerifiedFiles(psionic.store.listVerifiedFilePaths())
+    swarmSeedManager?.syncVerifiedFiles(collectAllSeedablePathsForManager(psionic))
   }
   const onIdleCheck = (): void => {
     if (!psionic.store.isBusy()) {
@@ -216,9 +224,17 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           uploadBytesPerSec: 0,
           uploadedBytesTotal: 0,
           maxUploadMbps: prefs.localModelMaxUploadMbps ?? 10,
+          maxDownloadMbps: prefs.localModelMaxDownloadMbps ?? 0,
           hfFirst: prefs.localModelHfFirst === true,
           piratefaceKeyConfigured: deps.hasPiratefaceKey?.() ?? false,
-          binaryAvailable: false
+          binaryAvailable: false,
+          listenPort: 0,
+          lanPeers: 0,
+          downloadBytesPerSec: 0,
+          pausedAll: false,
+          trackers: [],
+          torrents: [],
+          peers: []
         }
     return enrichLocalModelSnapshot({
       raw,
@@ -252,6 +268,23 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   })
 
   const buildEnrichedSnapshot = (): LocalModelSnapshot => enrichSnapshot(inner.buildSnapshot())
+
+  const swarmBridge = createSwarmControllerBridge({
+    psionic,
+    swarmSeedManager,
+    swarmBinaryPath: deps.swarmBinaryPath,
+    swarmEnv: deps.swarmEnv,
+    piratefaceSecretStorage: deps.piratefaceSecretStorage,
+    getPrefs: deps.getPrefs,
+    savePrefs: deps.savePrefs,
+    broadcastPrefs: deps.broadcastPrefs,
+    broadcastNow: () => inner.broadcastNow(),
+    buildSnapshot: buildEnrichedSnapshot,
+    syncSwarmSeeds,
+    pickTorrentFile: deps.pickTorrentFile,
+    pickPublishFiles: deps.pickPublishFiles,
+    revealFile: deps.revealFile ?? deps.revealDir
+  })
 
   qwen4Local?.onStartupStatusChange?.(() => {
     inner.broadcastNow()
@@ -1253,27 +1286,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         return { ok: true, snapshot, prefs: nextPrefs }
       }
 
-      if (method === "localModelSetSwarmConfig") {
-        const parsed = validateLocalModelSwarmConfigParams(params)
-        if (!parsed.ok) {
-          return { ok: false, error: parsed.error, snapshot: buildEnrichedSnapshot() }
-        }
-        const patch: Partial<DesktopPrefs> = {
-          ...(parsed.value.seedEnabled !== undefined
-            ? { localModelSeedSwarm: parsed.value.seedEnabled }
-            : {}),
-          ...(parsed.value.maxUploadMbps !== undefined
-            ? { localModelMaxUploadMbps: parsed.value.maxUploadMbps }
-            : {}),
-          ...(parsed.value.hfFirst !== undefined ? { localModelHfFirst: parsed.value.hfFirst } : {})
-        }
-        const nextPrefs = deps.savePrefs(patch)
-        deps.broadcastPrefs?.(nextPrefs)
-        syncSwarmSeeds()
-        swarmSeedManager?.refreshConfig()
-        const snapshot = buildEnrichedSnapshot()
-        inner.broadcastNow()
-        return { ok: true, snapshot, prefs: nextPrefs }
+      const swarmHandled = await swarmBridge.handleInvoke(method, params)
+      if (swarmHandled !== null) {
+        return swarmHandled
       }
 
       if (method === "localModelSetPiratefaceKey") {
@@ -1289,6 +1304,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           }
         }
         await deps.piratefaceSecretStorage.save(parsed.value.key)
+        await swarmBridge.refreshCachedPiratefaceKey()
         swarmSeedManager?.refreshConfig()
         const snapshot = buildEnrichedSnapshot()
         inner.broadcastNow()
@@ -1299,6 +1315,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         if (deps.piratefaceSecretStorage) {
           await deps.piratefaceSecretStorage.clear()
         }
+        await swarmBridge.refreshCachedPiratefaceKey()
         swarmSeedManager?.refreshConfig()
         const snapshot = buildEnrichedSnapshot()
         inner.broadcastNow()
@@ -1319,6 +1336,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       psionic.off("status-change", onIdleCheck)
       psionic.off("companion-change", onIdleCheck)
       swarmSeedManager?.off("change", onSwarmChange)
+      await swarmBridge.stopTransfers()
       await swarmSeedManager?.stop()
       await inner.dispose()
     }

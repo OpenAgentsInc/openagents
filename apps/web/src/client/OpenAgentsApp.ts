@@ -115,7 +115,9 @@ import {
   INITIAL_APP_ANTIGRAVITY_UI_STATE,
   INITIAL_APP_MCP_UI_STATE
 } from "./app/antigravityAndMcpSchemas.ts"
+import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
 import { antigravityAndMcpHandlers } from "./app/update/antigravityAndMcpHandlers.ts"
+import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
@@ -291,6 +293,7 @@ export const OpenAgentsApp = Html.component({
       claudeDelegateError: null,
       antigravity: INITIAL_APP_ANTIGRAVITY_UI_STATE,
       mcp: INITIAL_APP_MCP_UI_STATE,
+      swarm: INITIAL_APP_SWARM_UI_STATE,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -388,6 +391,7 @@ export const OpenAgentsApp = Html.component({
     ...antigravityAndMcpHandlers,
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
+    ...swarmHandlers,
     ...qwen4VizHandlers
   },
   view: renderAppAppView

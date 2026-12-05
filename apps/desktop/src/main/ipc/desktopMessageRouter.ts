@@ -593,7 +593,29 @@ export function handleDesktopMessageWithContext(
       return
     }
 
-    default:
+    default: {
+      if (method.startsWith("localModel")) {
+        const invokeParams =
+          typeof body["params"] === "object" &&
+          body["params"] !== null &&
+          !Array.isArray(body["params"])
+            ? (body["params"] as Record<string, unknown>)
+            : body
+        void rt.localModels
+          .handleInvoke(method, invokeParams)
+          .then((res) => {
+            if (id && res) replyRpc(id, res)
+          })
+          .catch((err: unknown) => {
+            if (id) {
+              replyRpc(id, {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
+          })
+      }
       return
+    }
   }
 }

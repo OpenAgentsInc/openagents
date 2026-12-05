@@ -1,17 +1,8 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { parseRepoSpec } from "@openagentsinc/shared/environments.ts"
-import { Alert } from "@openagentsinc/ui/primitives"
-import { Badge } from "@openagentsinc/ui/primitives"
-import { Button } from "@openagentsinc/ui/primitives"
-import { EmptyMessage } from "@openagentsinc/ui/primitives"
+import { Alert, Badge, Button, EmptyMessage, Input, LoadingIndicator, Select, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
 import { Icon } from "@openagentsinc/ui/icons"
-import { LoadingIndicator } from "@openagentsinc/ui/primitives"
-import { Input } from "@openagentsinc/ui/primitives"
-import { Select } from "@openagentsinc/ui/primitives"
-import { Switch } from "@openagentsinc/ui/primitives"
-import { Tabs } from "@openagentsinc/ui/primitives"
-import { Textarea } from "@openagentsinc/ui/primitives"
 import {
   Item,
   ItemActions,
@@ -105,11 +96,13 @@ export type AppProjectWorkspaceData = typeof AppProjectWorkspaceData.Type
 
 export const AppWorkspaceView = Schema.Literals([
   "chat",
-  "settings", "environments",
+  "settings",
+  "environments",
   "teams",
   "projects",
   "project",
-  "voice"
+  "voice",
+  "swarm"
 ])
 export type AppWorkspaceView = typeof AppWorkspaceView.Type
 

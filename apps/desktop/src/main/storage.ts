@@ -94,6 +94,7 @@ export interface DesktopPrefs {
   readonly qwen4ViewerWidthPx?: number | undefined
   readonly localModelSeedSwarm?: boolean | undefined
   readonly localModelMaxUploadMbps?: number | undefined
+  readonly localModelMaxDownloadMbps?: number | undefined
   readonly localModelHfFirst?: boolean | undefined
 }
 
@@ -158,6 +159,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   qwen4ViewerWidthPx: DEFAULT_QWEN4_VIEWER_PREFS.widthPx,
   localModelSeedSwarm: true,
   localModelMaxUploadMbps: 10,
+  localModelMaxDownloadMbps: 0,
   localModelHfFirst: false
 }
 
@@ -847,6 +849,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         const m = Number(raw["localModelMaxUploadMbps"])
         return Number.isFinite(m) && m >= 0 ? Math.min(1000, Math.round(m)) : 10
       })(),
+      localModelMaxDownloadMbps: (() => {
+        const m = Number(raw["localModelMaxDownloadMbps"])
+        return Number.isFinite(m) && m >= 0 ? Math.min(10000, Math.round(m)) : 0
+      })(),
       localModelHfFirst:
         typeof raw["localModelHfFirst"] === "boolean"
           ? raw["localModelHfFirst"]
@@ -1069,6 +1075,12 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         patch.localModelMaxUploadMbps >= 0
           ? Math.min(1000, Math.round(patch.localModelMaxUploadMbps))
           : (prev.localModelMaxUploadMbps ?? 10),
+      localModelMaxDownloadMbps:
+        typeof patch.localModelMaxDownloadMbps === "number" &&
+        Number.isFinite(patch.localModelMaxDownloadMbps) &&
+        patch.localModelMaxDownloadMbps >= 0
+          ? Math.min(10000, Math.round(patch.localModelMaxDownloadMbps))
+          : (prev.localModelMaxDownloadMbps ?? 0),
       localModelHfFirst:
         typeof patch.localModelHfFirst === "boolean"
           ? patch.localModelHfFirst

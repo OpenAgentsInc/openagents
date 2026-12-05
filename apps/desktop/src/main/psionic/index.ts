@@ -41,6 +41,7 @@ export * from "./hardware.ts";
 export * from "./store.ts";
 export * from "./supervisor.ts";
 export * from "./qwen4-local.ts";
+export * from "./swarmOperations.ts";
 export * from "./swarmSeedManager.ts";
 
 export interface PsionicManagerOptions {

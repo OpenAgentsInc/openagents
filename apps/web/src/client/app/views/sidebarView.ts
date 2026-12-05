@@ -20,10 +20,12 @@ import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
 import { type AppModel } from "../schemas.ts"
 import {
   formatAppConversationMeta,
-  formatAppConversationTitle
+  formatAppConversationTitle,
+  formatLocalSpeed
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import {
+  isElectronLocalModelHost,
   readBakedBuildVersionLabel,
   readNativeInitVersionLabel
 } from "../bridge.ts"
@@ -115,6 +117,39 @@ export const renderAppSidebar = (
                       : undefined,
                   testId: "app-sidebar-environments-btn",
                   onClick: AppMsg.EnvOpenedEnvironments()
+                })
+              })()
+            : null,
+          isElectronLocalModelHost()
+            ? (() => {
+                const sw = model.localModel?.swarmSeeding
+                const activeTransfers =
+                  (sw?.torrents ?? []).filter(
+                    (t) => t.state === "downloading" || t.state === "verifying"
+                  ).length + (model.localModel?.download.active ? 1 : 0)
+                const swarmCount = sw?.activeTorrents ?? 0
+                const liveBps = (sw?.downloadBytesPerSec ?? 0) + (sw?.uploadBytesPerSec ?? 0)
+                const badgeText =
+                  liveBps > 0
+                    ? formatLocalSpeed(liveBps)
+                    : activeTransfers > 0
+                      ? `${activeTransfers} dl`
+                      : swarmCount > 0
+                        ? String(swarmCount)
+                        : null
+                return SidebarPrimaryAction(h, {
+                  icon: "globe",
+                  label: "Swarm",
+                  active: model.activeView === "swarm",
+                  trailing:
+                    badgeText !== null
+                      ? h.span
+                          .class("oa-text-12 font-mono text-tertiary")
+                          .attrs({ "data-testid": "app-sidebar-swarm-badge" })
+                          .children(badgeText)
+                      : undefined,
+                  testId: "app-sidebar-swarm-btn",
+                  onClick: AppMsg.SwarmOpenedView()
                 })
               })()
             : null

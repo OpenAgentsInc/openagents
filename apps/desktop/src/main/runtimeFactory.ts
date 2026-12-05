@@ -30,6 +30,7 @@ import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
 import {
   PsionicLocalModelManager,
   SwarmSeedManager,
+  hasPiratefaceConfigKeyOnDisk,
   resolveSwarmBinaryPath
 } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
@@ -92,12 +93,16 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     isPackaged: app.isPackaged,
     repoRoot
   })
+  const hasAnyPiratefaceKey = (): boolean =>
+    store.hasSecret("psionic.pirateface_key") || hasPiratefaceConfigKeyOnDisk()
   const swarmSeedManager = new SwarmSeedManager({
     binaryPath: swarmBinaryPath,
     getEnabled: () => getCurrentPrefs().localModelSeedSwarm !== false,
     getMaxUploadMbps: () => getCurrentPrefs().localModelMaxUploadMbps ?? 10,
+    getMaxDownloadMbps: () => getCurrentPrefs().localModelMaxDownloadMbps ?? 0,
     getHfFirst: () => getCurrentPrefs().localModelHfFirst === true,
-    hasPiratefaceKey: () => store.hasSecret("psionic.pirateface_key"),
+    hasPiratefaceKey: hasAnyPiratefaceKey,
+    getPiratefaceKey: () => store.getSecret("psionic.pirateface_key", safeStorage),
     isOnBattery: () => {
       try {
         return app.isReady() ? powerMonitor.isOnBatteryPower() : false
@@ -211,8 +216,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     psionic,
     qwen4Local,
     swarmSeedManager,
+    swarmBinaryPath,
     piratefaceSecretStorage,
-    hasPiratefaceKey: () => store.hasSecret("psionic.pirateface_key"),
+    hasPiratefaceKey: hasAnyPiratefaceKey,
     getPrefs: () => getCurrentPrefs(),
     savePrefs: (patch) => {
       const next = store.savePrefs(patch)
@@ -235,6 +241,37 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
         : await dialog.showOpenDialog(dialogOpts)
       return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
     },
+    pickTorrentFile: async () => {
+      const win = windowBus.primaryWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: "Select BitTorrent Metainfo (.torrent)",
+        filters: [{ name: "BitTorrent Metainfo", extensions: ["torrent"] }],
+        properties: ["openFile"]
+      }
+      const res = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+      return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
+    },
+    pickPublishFiles: async () => {
+      const win = windowBus.primaryWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: "Select Local Model Weights to Publish",
+        defaultPath: psionic.store.rootDir,
+        filters: [
+          {
+            name: "Model Checkpoints",
+            extensions: ["gguf", "safetensors", "bin", "onnx"]
+          }
+        ],
+        properties: ["openFile", "multiSelections"]
+      }
+      const res = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+      return res.canceled ? [] : res.filePaths
+    },
+    revealFile: (filePath) => revealInFileManager(filePath),
     revealDir: (dirPath) => revealInFileManager(dirPath),
     openLog: async (logPath) => {
       if (!fs.existsSync(logPath)) return false

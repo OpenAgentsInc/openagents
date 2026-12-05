@@ -1,0 +1,241 @@
+// BitTorrent v1+v2 (BEP 52) Swarm Telemetry Redaction, Peer Client Identification,
+// and Stdin Control Command Admission Policy (#14371).
+// Guarantees credentialed tracker URLs (e.g. PirateFace :6970/<token>/announce)
+// are redacted before leaving Coax over stdout, IPC, or status files.
+#load "tests/torrent-telemetry-policy-checks.coax" #test;
+#authority;
+
+OaControlKind :: enum u8 {
+  invalid;
+  quit;
+  status;
+  pause_all;
+  resume_all;
+  reannounce_all;
+  pause_torrent;
+  resume_torrent;
+  reannounce_torrent;
+  verify_torrent;
+  add_file;
+  detach;
+  limit_upload;
+  limit_download;
+}
+
+OaControlCmd :: struct {
+  kind: OaControlKind;
+  arg: string;
+  int_val: int;
+}
+
+oa_pol_starts :: (s: string, pfx: string) -> bool #effects(all) {
+  return pfx.count <= s.count && cast(string) s[0..<pfx.count] == pfx;
+}
+
+oa_pol_ends :: (s: string, suf: string) -> bool #effects(all) {
+  return suf.count <= s.count && cast(string) s[s.count - suf.count..<s.count] == suf;
+}
+
+oa_pol_put :: (out: [] u8, at: int, part: string) -> int #effects(all) {
+  if at < 0 || out.count - at < part.count { return -1; }
+  for i: 0..<part.count {
+    out[at + i] = part[i];
+  }
+  return at + part.count;
+}
+
+oa_pol_scheme_len :: (url: string) -> int #effects(all) {
+  if oa_pol_starts(url, "udp://") { return 6; }
+  if oa_pol_starts(url, "http://") { return 7; }
+  if oa_pol_starts(url, "https://") { return 8; }
+  return 0;
+}
+
+// Redacts any passkey/token path segment or query parameter from a tracker URL before JSON/stdout emission:
+// - `udp://tracker.pirateface.co:6969/announce` -> unchanged
+// - `http://tracker.pirateface.co:6969/announce` -> unchanged
+// - `http://tracker.pirateface.co:6970/<token>/announce` -> `http://tracker.pirateface.co:6970/<redacted>/announce`
+// - `https://tracker.pirateface.co:6970/<token>/scrape` -> `https://tracker.pirateface.co:6970/<redacted>/scrape`
+// - `http://tracker.example:6969/announce?passkey=secret` -> `http://tracker.example:6969/announce?<redacted>`
+// - Any malformed URL, userinfo (`@`), or control byte -> `<redacted>` (never leaks raw input).
+oa_redact_tracker_url :: (url: string, out: [] u8) -> string #effects(all) {
+  if url.count == 0 { return ""; }
+  scheme_len := oa_pol_scheme_len(url);
+  if scheme_len == 0 {
+    n0 := oa_pol_put(out, 0, "<redacted>");
+    if n0 < 0 { return ""; } // mutant: equivalent // n0 == 0 is impossible for 10-byte "<redacted>"
+    return cast(string) out[0..<n0];
+  }
+  for i: scheme_len..<url.count {
+    c := url[i];
+    if c <= 32 || c >= 127 || c == '@' {
+      nb := oa_pol_put(out, 0, "<redacted>");
+      if nb < 0 { return ""; } // mutant: equivalent // nb == 0 is impossible for 10-byte "<redacted>"
+      return cast(string) out[0..<nb];
+    }
+  }
+
+  qmark := url.count;
+  for i: scheme_len..<url.count {
+    if url[i] == '?' || url[i] == '#' {
+      qmark = i;
+      break;
+    }
+  }
+
+  path_start := qmark;
+  for i: scheme_len..<qmark {
+    if url[i] == '/' {
+      path_start = i;
+      break;
+    }
+  }
+
+  if path_start == scheme_len {
+    n_bad := oa_pol_put(out, 0, "<redacted>");
+    if n_bad < 0 { return ""; } // mutant: equivalent // n_bad == 0 is impossible for 10-byte "<redacted>"
+    return cast(string) out[0..<n_bad];
+  }
+
+  origin := cast(string) url[0..<path_start];
+  path := cast(string) url[path_start..<qmark];
+  has_query := qmark < url.count;
+
+  if path == "" || path == "/" || path == "/announce" || path == "/scrape" {
+    p := oa_pol_put(out, 0, origin);
+    p = oa_pol_put(out, p, path);
+    if has_query {
+      p = oa_pol_put(out, p, "?<redacted>");
+    }
+    if p < 0 { return ""; } // mutant: equivalent // origin.count >= 7, so valid p is always >= 7, never 0
+    return cast(string) out[0..<p];
+  }
+
+  p2 := oa_pol_put(out, 0, origin);
+  if oa_pol_ends(path, "/announce") {
+    p2 = oa_pol_put(out, p2, "/<redacted>/announce");
+  } else if oa_pol_ends(path, "/scrape") {
+    p2 = oa_pol_put(out, p2, "/<redacted>/scrape");
+  } else {
+    p2 = oa_pol_put(out, p2, "/<redacted>");
+  }
+  if p2 < 0 { return ""; } // mutant: equivalent // origin.count >= 7, so valid p2 is always >= 18, never 0
+  return cast(string) out[0..<p2];
+}
+
+// Decodes BEP 20 20-byte `peer_id` into a clean display client label.
+oa_decode_peer_client :: (peer_id: [] const u8) -> string #effects(all) {
+  if peer_id.count != 20 { return "Unknown"; }
+  all_zero := true;
+  for i: 0..<20 {
+    if peer_id[i] != 0 { all_zero = false; }
+  }
+  if all_zero { return "Pending"; }
+
+  if peer_id[0] == '-' && peer_id[7] == '-' {
+    c0 := peer_id[1];
+    c1 := peer_id[2];
+    if c0 == 'O' && c1 == 'A' { return "OpenAgents"; }
+    if c0 == 'q' && c1 == 'B' { return "qBittorrent"; }
+    if (c0 == 'L' && c1 == 'T') || (c0 == 'l' && c1 == 't') { return "libtorrent"; }
+    if c0 == 'T' && c1 == 'R' { return "Transmission"; }
+    if c0 == 'D' && c1 == 'E' { return "Deluge"; }
+    if c0 == 'U' && (c1 == 'T' || c1 == 'M') { return "uTorrent"; }
+    if (c0 == 'A' && c1 == 'Z') || (c0 == 'B' && c1 == 'I') { return "BiglyBT"; }
+    if c0 == 'A' && c1 == '2' { return "aria2"; }
+    if c0 == 'W' && c1 == 'W' { return "WebTorrent"; }
+    if c0 == 'R' && c1 == 'Q' { return "rqbit"; }
+    return "BitTorrent";
+  }
+  if peer_id[0] == 'M' && peer_id[2] == '-' {
+    return "Mainline";
+  }
+  return "BitTorrent";
+}
+
+// Classifies peer session protocol/transport badge.
+oa_peer_protocol_label :: (supports_v2: bool, has_v1: bool, has_v2: bool, from_lsd: bool) -> string #effects(all) {
+  if from_lsd { return "LAN LSD"; }
+  if supports_v2 && has_v1 && has_v2 { return "Hybrid"; }
+  if supports_v2 || (has_v2 && !has_v1) { return "BEP 52 v2"; }
+  return "v1";
+}
+
+oa_pol_arg_clean :: (arg: string) -> bool #effects(all) {
+  if arg.count == 0 || arg.count > 1024 { return false; }
+  for i: 0..<arg.count {
+    c := arg[i];
+    if c < 32 || c == 127 { return false; }
+  }
+  return true;
+}
+
+oa_pol_parse_limit :: (raw: string, out_val: [] int) -> bool #effects(all) {
+  if raw.count == 0 || raw.count > 15 || out_val.count < 1 { return false; }
+  neg := false;
+  at := 0;
+  if raw[0] == '-' {
+    neg = true;
+    at = 1;
+  }
+  if at >= raw.count { return false; } // mutant: equivalent // at is 0 or 1 and raw.count >= 1, so at > raw.count is unreachable
+  v := 0;
+  for i: at..<raw.count {
+    c := raw[i];
+    if c < '0' || c > '9' { return false; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  if neg && v == 0 { return false; }
+  out_val[0] = ifx neg then -v else v;
+  return true;
+}
+
+oa_parse_control_cmd :: (line: string) -> OaControlCmd #effects(all) {
+  if line == "QUIT" { return OaControlCmd.{kind = OaControlKind.quit}; }
+  if line == "STATUS" { return OaControlCmd.{kind = OaControlKind.status}; }
+  if line == "PAUSE" { return OaControlCmd.{kind = OaControlKind.pause_all}; }
+  if line == "RESUME" { return OaControlCmd.{kind = OaControlKind.resume_all}; }
+  if line == "REANNOUNCE_ALL" { return OaControlCmd.{kind = OaControlKind.reannounce_all}; }
+
+  if oa_pol_starts(line, "PAUSE_TORRENT ") {
+    a := cast(string) line[14..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.pause_torrent, arg = a};
+  }
+  if oa_pol_starts(line, "RESUME_TORRENT ") {
+    a := cast(string) line[15..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.resume_torrent, arg = a};
+  }
+  if oa_pol_starts(line, "REANNOUNCE ") {
+    a := cast(string) line[11..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.reannounce_torrent, arg = a};
+  }
+  if oa_pol_starts(line, "VERIFY ") {
+    a := cast(string) line[7..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.verify_torrent, arg = a};
+  }
+  if oa_pol_starts(line, "ADD ") {
+    a := cast(string) line[4..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.add_file, arg = a};
+  }
+  if oa_pol_starts(line, "DETACH ") {
+    a := cast(string) line[7..<line.count];
+    if !oa_pol_arg_clean(a) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.detach, arg = a};
+  }
+  if oa_pol_starts(line, "LIMIT ") {
+    lv: [1] int;
+    if !oa_pol_parse_limit(cast(string) line[6..<line.count], lv[..]) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.limit_upload, int_val = lv[0]};
+  }
+  if oa_pol_starts(line, "DL_LIMIT ") {
+    dv: [1] int;
+    if !oa_pol_parse_limit(cast(string) line[9..<line.count], dv[..]) { return OaControlCmd.{}; }
+    return OaControlCmd.{kind = OaControlKind.limit_download, int_val = dv[0]};
+  }
+  return OaControlCmd.{};
+}

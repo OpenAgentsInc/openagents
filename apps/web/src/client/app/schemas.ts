@@ -23,6 +23,7 @@ import { AppEnvironmentsState } from "../components/AppEnvironments.ts"
 import { AppVoiceState } from "../components/AppVoiceScreen.ts"
 import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
+import { AppSwarmUiState } from "./swarmSchemas.ts"
 import {
   Qwen4FocusId,
   Qwen4InferenceTelemetryFrame,
@@ -30,6 +31,7 @@ import {
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 
 export * from "./localModelSchemas.ts"
+export * from "./swarmSchemas.ts"
 export * from "./questionSchemas.ts"
 
 export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
@@ -1353,6 +1355,7 @@ export const AppModel = Schema.Struct({
   claudeDelegateError: Schema.NullOr(Schema.String),
   antigravity: AppAntigravityUiState,
   mcp: AppMcpUiState,
+  swarm: AppSwarmUiState,
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,

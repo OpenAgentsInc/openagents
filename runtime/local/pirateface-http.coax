@@ -96,6 +96,27 @@ pf_http_repo_lookup :: (client: [] PfHttpClient, w: [] HttpWork, repo_id: string
   return ans;
 }
 
+pf_http_search :: (client: [] PfHttpClient, w: [] HttpWork, query: string, body_buf: [] u8, rows: [] PfSearchRow, str_buf: [] u8) -> PfSearchLookup #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) || query.count == 0 || query.count > 128 {
+    return PfSearchLookup.{outcome = PfOutcome.unreadable};
+  }
+  now := pf_http_now_ms();
+  if pf_latch_open(now, client[0].down_until_ms) { return PfSearchLookup.{outcome = PfOutcome.unreachable}; }
+  enc_q: [512] u8; url_buf: [1024] u8;
+  eq := pf_http_urlencode(query, enc_q[..]);
+  if eq.count == 0 { return PfSearchLookup.{outcome = PfOutcome.unreadable}; }
+  url := pf_http_cat(client[0].base_url, "/s/", eq, url_buf[..]);
+  hdr := [1] string.[client[0].user_agent];
+  r := http_do(w, "GET", url, hdr[..], "", PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+  if r.error != HTTP_OK {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return PfSearchLookup.{outcome = PfOutcome.unreachable};
+  }
+  ans := pf_parse_search_table(r.code, cast(string) body_buf[0..<r.n], client[0].base_url, rows, str_buf);
+  if ans.outcome == PfOutcome.unreachable { client[0].down_until_ms = pf_latch_trip(pf_http_now_ms()); }
+  return ans;
+}
+
 pf_http_trackers :: (client: [] PfHttpClient, w: [] HttpWork, pf_key: string, body_buf: [] u8, out: [] string) -> int #effects(all) {
   if !pf_base_origin_ok(client[0].base_url) { return pf_default_trackers(out); }
   if pf_latch_open(pf_http_now_ms(), client[0].down_until_ms) { return pf_default_trackers(out); }
