@@ -16,6 +16,7 @@ import {
   SessionMcpHost,
   type OpenAgentsEngine
 } from "@openagentsinc/agent"
+import { ChatTemplateOverrideIndex } from "@openagentsinc/agent/sidecars/chatTemplateOverrides.ts"
 import { DesktopAuthManager } from "./auth.ts"
 import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
@@ -33,6 +34,7 @@ import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
 import {
   createDesktopSecretStorage,
+  getLocalModelEntryConfig,
   getSharedDesktopStore,
   type DesktopPrefs
 } from "./storage.ts"
@@ -96,6 +98,10 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
+  const templateOverrideIndex = new ChatTemplateOverrideIndex()
+  let resolvedChatTemplateOverridePath: string | null = null
+  void templateOverrideIndex.loadIndex().catch(() => undefined)
+
   const qwen4Local = new Qwen4LocalSupervisor({
     resourcesPath: process.resourcesPath,
     isPackaged: app.isPackaged,
@@ -106,8 +112,35 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       getCurrentPrefs().localModelQwen4VariantId || getCurrentPrefs().localModelVariantId,
     getMtpEnabled: () => getCurrentPrefs().localModelQwen4MtpEnabled,
     getMmprojEnabled: () => getCurrentPrefs().localModelQwen4VisionEnabled,
+    getChatTemplateFile: () => resolvedChatTemplateOverridePath,
+    getLoraPath: () => {
+      const prefs = getCurrentPrefs()
+      const variantId = prefs.localModelQwen4VariantId || "qwen4-35b-a3b"
+      const entry = getLocalModelEntryConfig(prefs, variantId)
+      return entry.activeLoraId ?? null
+    },
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  // Refresh verified local Jinja template override path asynchronously whenever Qwen4 manifest exists.
+  const refreshQwen4TemplateOverride = async (): Promise<void> => {
+    const resolved = qwen4Local.resolvePaths()
+    if (!resolved.variantId) {
+      resolvedChatTemplateOverridePath = null
+      return
+    }
+    const status = psionic.store.getStatus(resolved.variantId)
+    const tplSha = status.manifest?.gguf_meta?.template_sha256 ?? null
+    const override = await templateOverrideIndex.resolve({
+      embeddedTemplateSha256: tplSha
+    })
+    resolvedChatTemplateOverridePath =
+      override.status === "applied" ? override.templatePath : null
+  }
+  void refreshQwen4TemplateOverride().catch(() => undefined)
+  psionic.on("status-change", () => {
+    void refreshQwen4TemplateOverride().catch(() => undefined)
   })
 
   let qwen4PopoutRef: ReturnType<typeof createQwen4InferencePopoutController> | null = null

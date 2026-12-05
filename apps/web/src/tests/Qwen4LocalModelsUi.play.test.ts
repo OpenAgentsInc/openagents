@@ -714,4 +714,255 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
         }
       })
   )
+
+  it.effect(
+    "drives live VRAM contention Re-probe Hardware, bootstrap & rollback alerts, and P1–P6 Verify Capabilities badges (#14358, #14359, #14360)",
+    () =>
+      Effect.gen(function* () {
+        resetAppNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevDesktopPost = win["__oaDesktopPostMessage"]
+
+        const base = makeInitialQwen4LocalSnapshot()
+        let currentSnap: AppLocalModelSnapshot & { readonly qwen4: AppLocalModelQwen4 } = {
+          ...base,
+          hardware: {
+            ...base.hardware,
+            supported: false,
+            temporarilyBlocked: true,
+            verdict: "LM_HW_VRAM_CONTENTION",
+            reason: "RTX 5090 has 48 GB total VRAM, but 42 GB is currently occupied by another process.",
+            backend: "cuda",
+            deviceName: "NVIDIA GeForce RTX 5090",
+            unifiedMemory: false,
+            gpuVramTotalGB: 48,
+            driverVersion: "572.42",
+            devices: [
+              {
+                index: 0,
+                vendor: "nvidia",
+                name: "NVIDIA GeForce RTX 5090",
+                memoryType: "discrete",
+                vramTotalMB: 49_152,
+                vramFreeMB: 6_144,
+                vramUsedByOthersMB: 43_008,
+                contentionWarning: true,
+                smMajor: 12,
+                smMinor: 0,
+                appleFamily: 0,
+                integratedIgpu: false,
+                interconnectRank: 2,
+                supportedByEngine: true,
+                diagnosticCode: null
+              },
+              {
+                index: 1,
+                vendor: "nvidia",
+                name: "NVIDIA GeForce RTX 4090",
+                memoryType: "discrete",
+                vramTotalMB: 24_576,
+                vramFreeMB: 23_000,
+                vramUsedByOthersMB: 1_576,
+                contentionWarning: false,
+                smMajor: 8,
+                smMinor: 9,
+                appleFamily: 0,
+                integratedIgpu: false,
+                interconnectRank: 1,
+                supportedByEngine: true,
+                diagnosticCode: null
+              }
+            ]
+          },
+          variants: base.variants.map((v) =>
+            v.id === "qwen4-35b-a3b-q4km"
+              ? {
+                  ...v,
+                  installed: true,
+                  state: "ready" as const,
+                  verifyPct: 100,
+                  downloadedBytes: v.expectedBytes,
+                  estimatedDeviceGiB: 24.5,
+                  estimatedHostGiB: 13.5
+                }
+              : v
+          ),
+          qwen4: {
+            ...base.qwen4,
+            installed: true,
+            supported: false
+          },
+          bootstrap: {
+            enabled: true,
+            phase: "serving_starter_downloading_target",
+            starterVariantId: "inkling-2-mini",
+            targetVariantId: "qwen4-35b-a3b-q4km",
+            statusText: "Ready now (Starter) · Upgrading to Qwen4 35B-A3B…",
+            error: null
+          },
+          rollbackNotice: {
+            failedVariantId: "qwen4-35b-a3b-custom",
+            restoredVariantId: "qwen4-35b-a3b-q4km",
+            reason: "Corrupt custom GGUF tensor layout",
+            atMs: 1_700_000_000_000
+          }
+        }
+
+        const ideCalls: Array<{ method: string; params?: Record<string, unknown> }> = []
+        const ideListeners = new Set<(event: unknown) => void>()
+        const emitIdeEvent = (event: unknown) => {
+          for (const fn of ideListeners) fn(event)
+        }
+
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            ideCalls.push({ method, ...(params ? { params } : {}) })
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "/Users/alice/work/openagents",
+                prefs: {
+                  selectedModel: "psionic/qwen4-35b-a3b",
+                  interactiveApprovals: false
+                },
+                models: [
+                  {
+                    id: "psionic/qwen4-35b-a3b",
+                    name: "Qwen4 35B-A3B",
+                    contextLimit: 262_144,
+                    outputLimit: 16_384,
+                    local: true,
+                    ready: true
+                  }
+                ],
+                localModel: currentSnap
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelReprobeHardware") {
+              currentSnap = {
+                ...currentSnap,
+                hardware: {
+                  ...currentSnap.hardware,
+                  supported: true,
+                  temporarilyBlocked: false,
+                  verdict: "LM_HW_OK",
+                  reason: "NVIDIA CUDA ready (RTX 5090, 48 GB VRAM)."
+                },
+                qwen4: {
+                  ...currentSnap.qwen4,
+                  supported: true
+                },
+                bootstrap: {
+                  ...currentSnap.bootstrap!,
+                  phase: "ready",
+                  statusText: "Qwen4 35B-A3B active"
+                }
+              }
+              emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelQualify") {
+              currentSnap = {
+                ...currentSnap,
+                rollbackNotice: null,
+                variants: currentSnap.variants.map((v) =>
+                  v.id === "qwen4-35b-a3b-q4km"
+                    ? {
+                        ...v,
+                        measuredTokPerSec: 88.4,
+                        verifiedTools: true,
+                        verifiedVision: true,
+                        qualificationPassed: true
+                      }
+                    : v
+                )
+              }
+              emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+              return { ok: true, snapshot: currentSnap }
+            }
+            return { ok: true, snapshot: currentSnap }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const rec = payload as Record<string, unknown>
+          if (String(rec["method"] ?? "") === "getAuth") {
+            dispatchAppWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_qwen4",
+              email: "alice@openagents.com",
+              label: "Alice"
+            })
+          }
+        }
+
+        try {
+          const submitted: Array<string> = []
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            yield* TestHost.settle
+            yield* TestClock.adjust("20 millis")
+            yield* TestHost.settle
+
+            // Open ModelPicker -> Manage Local Models Settings
+            yield* play.click(Locator.testId("app-model-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("model-picker-manage-btn"))
+            yield* TestHost.settle
+
+            // 1. VRAM contention alert, bootstrap banner, and rollback alert all render truthfully
+            yield* play.expect(Locator.testId("app-local-model-vram-contention")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-bootstrap-banner")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-rollback-alert")).toExist()
+            yield* play
+              .expect(Locator.testId("app-local-model-qwen4-memory-split"))
+              .toHaveText(/Est\. 24\.5 GiB GPU \/ 13\.5 GiB Host/)
+
+            // 2. Click Re-probe Hardware -> clears VRAM contention -> shows Supported (2 GPUs)
+            yield* play.click(Locator.testId("app-local-model-reprobe-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.method === "localModelReprobeHardware"))
+            yield* play.expect(Locator.testId("app-local-model-vram-contention")).toBeAbsent()
+            yield* play
+              .expect(Locator.testId("app-local-model-hardware"))
+              .toHaveText(/Supported \(2 GPUs\)/)
+
+            // 3. Click Verify Capabilities (`app-local-model-qwen4-qualify-btn`) -> renders verified tok/s & badges in Settings + ModelPicker
+            yield* play.click(Locator.testId("app-local-model-qwen4-qualify-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.method === "localModelQualify"))
+            yield* play
+              .expect(Locator.testId("app-local-model-qwen4-memory-split"))
+              .toHaveText(/Verified 88 tok\/s · Tools ✓ · Vision ✓/)
+
+            yield* play.click(Locator.testId("app-settings-back"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("app-model-trigger"))
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("model-picker-details"))
+              .toHaveText(/88 tok\/s/)
+            yield* play
+              .expect(Locator.testId("model-picker-details"))
+              .toHaveText(/Tools ✓/)
+          }).pipe(Effect.provide(makeQwen4AppTestLayer(submitted)))
+        } finally {
+          if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+          else win["__oaIdeBridge"] = prevIdeBridge
+          if (prevDesktopPost === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevDesktopPost
+        }
+      })
+  )
 })

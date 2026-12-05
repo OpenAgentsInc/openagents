@@ -1,6 +1,26 @@
 // Firm reason: 6 (Effect v4 schemas for Electron Local Models Inkling & Qwen4 PLE/companion snapshots #14339).
 import { Schema } from "effect"
 
+export const AppLocalModelGpuDevice = Schema.Struct({
+  index: Schema.Number,
+  vendor: Schema.Literals(["apple", "nvidia", "amd", "intel", "unknown"]),
+  name: Schema.String,
+  pciDeviceId: Schema.optional(Schema.String),
+  memoryType: Schema.Literals(["discrete", "unified", "none"]),
+  vramTotalMB: Schema.Number,
+  vramFreeMB: Schema.Number,
+  vramUsedByOthersMB: Schema.Number,
+  contentionWarning: Schema.Boolean,
+  smMajor: Schema.Number,
+  smMinor: Schema.Number,
+  appleFamily: Schema.Number,
+  integratedIgpu: Schema.Boolean,
+  interconnectRank: Schema.Number,
+  supportedByEngine: Schema.Boolean,
+  diagnosticCode: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelGpuDevice = typeof AppLocalModelGpuDevice.Type
+
 export const AppLocalModelHardware = Schema.Struct({
   probed: Schema.Boolean,
   supported: Schema.Boolean,
@@ -18,7 +38,16 @@ export const AppLocalModelHardware = Schema.Struct({
   recommendedVariantId: Schema.String,
   freeDiskBytes: Schema.Number,
   binaryAvailable: Schema.Boolean,
-  probeError: Schema.NullOr(Schema.String)
+  probeError: Schema.NullOr(Schema.String),
+  schemaVersion: Schema.optional(Schema.Number),
+  driverVersion: Schema.optional(Schema.NullOr(Schema.String)),
+  cudaDriverFloorOk: Schema.optional(Schema.Boolean),
+  temporarilyBlocked: Schema.optional(Schema.Boolean),
+  usableDeviceBytes: Schema.optional(Schema.Number),
+  displayMarginBytes: Schema.optional(Schema.Number),
+  diagnosticCode: Schema.optional(Schema.NullOr(Schema.String)),
+  gpuVramFreeMB: Schema.optional(Schema.Number),
+  devices: Schema.optional(Schema.Array(AppLocalModelGpuDevice))
 })
 export type AppLocalModelHardware = typeof AppLocalModelHardware.Type
 
@@ -53,7 +82,13 @@ export const AppLocalModelVariant = Schema.Struct({
   downloadedBytes: Schema.Number,
   totalBytes: Schema.Number,
   verifyPct: Schema.Number,
-  error: Schema.NullOr(Schema.String)
+  error: Schema.NullOr(Schema.String),
+  estimatedDeviceGiB: Schema.optional(Schema.Number),
+  estimatedHostGiB: Schema.optional(Schema.Number),
+  measuredTokPerSec: Schema.optional(Schema.Number),
+  verifiedTools: Schema.optional(Schema.Boolean),
+  verifiedVision: Schema.optional(Schema.Boolean),
+  qualificationPassed: Schema.optional(Schema.Boolean)
 })
 export type AppLocalModelVariant = typeof AppLocalModelVariant.Type
 
@@ -171,6 +206,32 @@ export const AppLocalModelServer = Schema.Struct({
   error: Schema.NullOr(Schema.String)
 })
 
+export const AppLocalModelBootstrap = Schema.Struct({
+  enabled: Schema.Boolean,
+  phase: Schema.Literals([
+    "idle",
+    "downloading_starter",
+    "serving_starter_downloading_target",
+    "awaiting_turn_settle",
+    "swapping_to_target",
+    "ready",
+    "failed"
+  ]),
+  starterVariantId: Schema.NullOr(Schema.String),
+  targetVariantId: Schema.NullOr(Schema.String),
+  statusText: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String)
+})
+export type AppLocalModelBootstrap = typeof AppLocalModelBootstrap.Type
+
+export const AppLocalModelRollbackNotice = Schema.Struct({
+  failedVariantId: Schema.String,
+  restoredVariantId: Schema.String,
+  reason: Schema.String,
+  atMs: Schema.Number
+})
+export type AppLocalModelRollbackNotice = typeof AppLocalModelRollbackNotice.Type
+
 export const AppLocalModelSnapshot = Schema.Struct({
   hardware: AppLocalModelHardware,
   activeVariantId: Schema.String,
@@ -184,6 +245,8 @@ export const AppLocalModelSnapshot = Schema.Struct({
   verifyPct: Schema.Number,
   dspark: AppLocalModelDspark,
   qwen4: Schema.optional(AppLocalModelQwen4),
+  bootstrap: Schema.optional(AppLocalModelBootstrap),
+  rollbackNotice: Schema.optional(Schema.NullOr(AppLocalModelRollbackNotice)),
   server: AppLocalModelServer,
   telemetry: Schema.optional(Schema.NullOr(AppLocalModelTelemetry)),
   logPath: Schema.String,

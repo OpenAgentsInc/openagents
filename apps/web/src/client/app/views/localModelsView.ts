@@ -3,18 +3,15 @@ import { formatContextCompact } from "@openagentsinc/ui/ai"
 import { Alert } from "@openagentsinc/ui/primitives"
 import { Badge } from "@openagentsinc/ui/primitives"
 import { Button } from "@openagentsinc/ui/primitives"
-import { Icon, type IconName } from "@openagentsinc/ui/icons"
+import { Icon } from "@openagentsinc/ui/icons"
 import { Input } from "@openagentsinc/ui/primitives"
 import { LoadingIndicator } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
 import {
-  type AppLocalModelCompanion,
-  type AppLocalModelQwen4,
   type AppLocalModelSnapshot,
   type AppLocalModelVariant,
-  type AppModel,
-  type AppQwen4CompanionId
+  type AppModel
 } from "../schemas.ts"
 import {
   formatContextK,
@@ -28,187 +25,12 @@ import {
   isPsionicQwen4Model
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
+import {
+  buildQwen4ContextSelectItems,
+  renderQwen4CompanionRow
+} from "./localModelsCompanions.ts"
 
-const QWEN4_CTX_TIERS: ReadonlyArray<{ readonly tokens: number; readonly label: string }> = [
-  { tokens: 32_768, label: "32K (32,768)" },
-  { tokens: 65_536, label: "64K (65,536)" },
-  { tokens: 131_072, label: "128K (131,072)" },
-  { tokens: 262_144, label: "256K (262,144)" },
-  { tokens: 1_048_576, label: "1M (1,048,576)" }
-]
-
-export const buildQwen4ContextSelectItems = (
-  q4: Pick<AppLocalModelQwen4, "recommendedCtx" | "maxContextTokens" | "contextTokens">
-): Array<{ readonly value: string; readonly label: string }> => {
-  const autoCompact = formatContextCompact(q4.recommendedCtx) || "256K"
-  const items: Array<{ readonly value: string; readonly label: string }> = [
-    { value: "0", label: `Auto (${autoCompact})` }
-  ]
-  for (const tier of QWEN4_CTX_TIERS) {
-    if (tier.tokens <= q4.maxContextTokens || tier.tokens === q4.contextTokens) {
-      items.push({ value: String(tier.tokens), label: tier.label })
-    }
-  }
-  return items
-}
-
-const renderQwen4CompanionRow = (
-  h: Html.H<AppMsg>,
-  opts: {
-    readonly companion: AppLocalModelCompanion
-    readonly companionId: AppQwen4CompanionId
-    readonly testIdPrefix: string
-    readonly icon: IconName
-    readonly title: string
-    readonly installLabel: string
-    readonly removeLabel: string
-    readonly switchAriaLabel: string
-    readonly activeCopy: string
-    readonly installedCopy: string
-    readonly installedOffCopy: string
-    readonly notInstalledCopy: string
-    readonly lm: AppLocalModelSnapshot
-    readonly hwSupported: boolean
-    readonly otherDownloadBusy: boolean
-    readonly actionBusy: boolean
-    readonly qwen4ServerStarting: boolean
-  }
-) => {
-  const { companion, companionId, lm, testIdPrefix } = opts
-  const dlMatches = lm.download.variantId === companionId
-  const isDownloading =
-    companion.state === "downloading" || (dlMatches && lm.download.phase === "downloading")
-  const isVerifying =
-    companion.state === "verifying" || (dlMatches && lm.download.phase === "verifying")
-  const isBusy = isDownloading || isVerifying
-  const downloadedBytes = dlMatches ? lm.download.downloadedBytes : companion.downloadedBytes
-  const totalBytes = dlMatches && lm.download.totalBytes > 0
-    ? lm.download.totalBytes
-    : companion.expectedBytes
-  const progressPct = isVerifying
-    ? Math.max(0, Math.min(100, Math.round(dlMatches ? lm.download.verifyPct : companion.verifyPct)))
-    : dlMatches
-      ? Math.max(0, Math.min(100, Math.round(lm.download.pct)))
-      : totalBytes > 0
-        ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
-        : 0
-  const etaText = dlMatches ? formatLocalEta(lm.download.etaSeconds) : ""
-  const progressLabel = isVerifying
-    ? `Verifying ${companion.fileName} SHA-256… ${progressPct}%`
-    : `${formatLocalBytes(downloadedBytes)} / ${formatLocalBytes(totalBytes)}${dlMatches && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${etaText ? ` · ETA ${etaText}` : ""}`
-
-  const badge: {
-    readonly label: string
-    readonly color: "secondary" | "success" | "warning" | "danger" | "info"
-  } = isDownloading
-    ? { label: "Downloading", color: "info" }
-    : isVerifying
-      ? { label: "Verifying", color: "info" }
-      : companion.active
-        ? { label: "Active", color: "success" }
-        : companion.installed
-          ? companion.enabled
-            ? { label: "Installed", color: "success" }
-            : { label: "Installed (Off)", color: "secondary" }
-          : companion.state === "error"
-            ? { label: "Error", color: "danger" }
-            : { label: "Not installed", color: "secondary" }
-
-  return h.div
-    .key(testIdPrefix)
-    .class("oa-app-local-dspark-row")
-    .attrs({ "data-testid": testIdPrefix })
-    .children(
-      h.div.class("flex flex-col gap-1 min-w-0 flex-1").children(
-        h.div.class("flex items-center gap-2 flex-wrap").children(
-          Icon(h, { name: opts.icon, size: 13 }),
-          h.span.class("text-xs font-medium text-primary").children(opts.title),
-          Badge(h, {
-            color: badge.color,
-            variant: "soft",
-            size: "sm",
-            pill: true,
-            attrs: { "data-testid": `${testIdPrefix}-badge` },
-            children: badge.label
-          })
-        ),
-        h.span.class("text-xs text-tertiary").children(
-          companion.active
-            ? opts.activeCopy
-            : companion.installed
-              ? companion.enabled
-                ? opts.installedCopy
-                : opts.installedOffCopy
-              : opts.notInstalledCopy
-        ),
-        isBusy
-          ? h.div
-              .class("oa-app-local-progress")
-              .attrs({ "data-testid": `${testIdPrefix}-progress` })
-              .children(
-                h.div
-                  .class("oa-app-local-progress-track")
-                  .attrs({
-                    role: "progressbar",
-                    "aria-valuemin": "0",
-                    "aria-valuemax": "100",
-                    "aria-valuenow": String(progressPct),
-                    "aria-label": isVerifying
-                      ? `${opts.title} verification progress`
-                      : `${opts.title} download progress`
-                  })
-                  .children(
-                    h.div
-                      .class("oa-app-local-progress-fill")
-                      .style({ width: `${progressPct}%` })
-                  ),
-                h.div
-                  .class("oa-app-local-progress-meta")
-                  .attrs({ "data-testid": `${testIdPrefix}-progress-text` })
-                  .children(progressLabel)
-              )
-          : null
-      ),
-      h.div.class("flex items-center gap-2 shrink-0").children(
-        isBusy
-          ? Button(h, {
-              color: "danger",
-              variant: "ghost",
-              size: "xs",
-              attrs: { "data-testid": `${testIdPrefix}-cancel-btn` },
-              onClick: AppMsg.LocalModelClickedCancel(),
-              children: "Cancel"
-            })
-          : companion.installed
-            ? Button(h, {
-                color: "danger",
-                variant: "ghost",
-                size: "xs",
-                disabled: opts.actionBusy,
-                attrs: { "data-testid": `${testIdPrefix}-remove-btn` },
-                onClick: AppMsg.LocalModelClickedRemoveQwen4Companion({ companionId }),
-                children: opts.removeLabel
-              })
-            : Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                disabled: !opts.hwSupported || opts.otherDownloadBusy || opts.actionBusy,
-                attrs: { "data-testid": `${testIdPrefix}-install-btn` },
-                onClick: AppMsg.LocalModelClickedInstallQwen4Companion({ companionId }),
-                children: [Icon(h, { name: "download", size: 12 }), h.span(opts.installLabel)]
-              }),
-        Switch(h, {
-          checked: companion.installed && companion.enabled,
-          disabled: !opts.hwSupported || opts.actionBusy || opts.qwen4ServerStarting,
-          ariaLabel: opts.switchAriaLabel,
-          testId: `${testIdPrefix}-switch`,
-          onCheckedChange: (checked) =>
-            AppMsg.LocalModelToggledQwen4Companion({ companionId, enabled: checked })
-        })
-      )
-    )
-}
+export { buildQwen4ContextSelectItems }
 
 export const renderLocalModelsSettingsCard = (
   h: Html.H<AppMsg>,
@@ -444,7 +266,7 @@ export const renderLocalModelsSettingsCard = (
         )
       ),
 
-      // Hardware row
+      // Hardware row + live re-probe + VRAM contention / driver diagnostics (#14358)
       !hw.probed
         ? h.div
             .class("oa-app-local-hw-row")
@@ -453,7 +275,7 @@ export const renderLocalModelsSettingsCard = (
               LoadingIndicator(h, { size: 12, label: "Probing hardware" }),
               h.span.class("text-xs text-secondary").children("Checking local GPU and memory…")
             )
-        : hw.supported
+        : hw.supported && !hw.temporarilyBlocked
           ? h.div
               .class("oa-app-local-hw-row")
               .attrs({ "data-testid": "app-local-model-hardware" })
@@ -462,24 +284,108 @@ export const renderLocalModelsSettingsCard = (
                   Icon(h, { name: "laptop", size: 14 }),
                   h.span
                     .class("text-xs text-primary truncate")
-                    .children(`${formatLocalHardwareSummary(hw)}${freeDiskHint}`)
+                    .children(
+                      `${formatLocalHardwareSummary(hw)}${hw.driverVersion ? ` · Driver ${hw.driverVersion}` : ""}${freeDiskHint}`
+                    )
                 ),
-                Badge(h, {
-                  color: "success",
-                  variant: "soft",
-                  size: "sm",
-                  pill: true,
-                  children: "Supported"
-                })
+                h.div.class("flex items-center gap-1.5 shrink-0").children(
+                  Badge(h, {
+                    color: "success",
+                    variant: "soft",
+                    size: "sm",
+                    pill: true,
+                    children:
+                      hw.devices && hw.devices.length > 1
+                        ? `Supported (${hw.devices.length} GPUs)`
+                        : "Supported"
+                  }),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
+                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
+                    children: "Re-probe"
+                  })
+                )
               )
-          : Alert(h, {
-              color: "warning",
-              variant: "soft",
-              title: "Local inference unavailable on this device",
-              description:
-                "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available.",
-              attrs: { "data-testid": "app-local-model-unsupported" }
-            }),
+          : hw.verdict === "LM_HW_VRAM_CONTENTION" || hw.temporarilyBlocked
+            ? h.div.class("flex flex-col gap-2").children(
+                Alert(h, {
+                  color: "warning",
+                  variant: "soft",
+                  title: "GPU memory temporarily occupied by another process",
+                  description:
+                    hw.reason ||
+                    "Your GPU has enough total capacity, but free VRAM is currently occupied. Close other GPU apps and click Re-probe Hardware.",
+                  attrs: { "data-testid": "app-local-model-vram-contention" }
+                }),
+                h.div.class("flex items-center justify-end").children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
+                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
+                    children: "Re-probe Hardware"
+                  })
+                )
+              )
+            : h.div.class("flex flex-col gap-2").children(
+                Alert(h, {
+                  color: "warning",
+                  variant: "soft",
+                  title:
+                    hw.verdict === "LM_HW_DRIVER_TOO_OLD"
+                      ? "GPU driver update required for local inference"
+                      : "Local inference unavailable on this device",
+                  description:
+                    hw.reason ||
+                    "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available.",
+                  attrs: { "data-testid": "app-local-model-unsupported" }
+                }),
+                h.div.class("flex items-center justify-end").children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
+                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
+                    children: "Re-probe Hardware"
+                  })
+                )
+              ),
+
+      // Transactional rollback notice (#14360)
+      lm.rollbackNotice
+        ? Alert(h, {
+            color: "warning",
+            variant: "soft",
+            title: `Rolled back to ${lm.rollbackNotice.restoredVariantId}`,
+            description: `Activating ${lm.rollbackNotice.failedVariantId} failed (${lm.rollbackNotice.reason}). Your previous verified local model remains active.`,
+            attrs: { "data-testid": "app-local-model-rollback-alert" }
+          })
+        : null,
+
+      // Instant-start bootstrap status banner (#14360)
+      lm.bootstrap &&
+      lm.bootstrap.phase !== "idle" &&
+      lm.bootstrap.phase !== "ready" &&
+      lm.bootstrap.statusText
+        ? Alert(h, {
+            color: lm.bootstrap.phase === "failed" ? "danger" : "info",
+            variant: "soft",
+            title:
+              lm.bootstrap.phase === "failed"
+                ? "Starter-to-Qwen4 upgrade failed"
+                : "Instant-Start Local Upgrade",
+            description: lm.bootstrap.statusText,
+            attrs: { "data-testid": "app-local-model-bootstrap-banner" }
+          })
+        : null,
 
       // Highlight callout when user picks local model before weights are downloaded
       model.localModelHighlight && calloutVariant && !calloutInstalled && hw.supported
@@ -1002,6 +908,17 @@ export const renderLocalModelsSettingsCard = (
                                     variant: "outline",
                                     size: "xs",
                                     disabled: model.localModelActionBusy,
+                                    attrs: { "data-testid": "app-local-model-qwen4-qualify-btn" },
+                                    onClick: AppMsg.LocalModelClickedQualify({
+                                      variantId: activeQwen4Variant.id
+                                    }),
+                                    children: "Verify Capabilities"
+                                  }),
+                                  Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    disabled: model.localModelActionBusy,
                                     attrs: { "data-testid": "app-local-model-qwen4-verify-btn" },
                                     onClick: AppMsg.LocalModelClickedVerify({
                                       variantId: activeQwen4Variant.id
@@ -1059,7 +976,17 @@ export const renderLocalModelsSettingsCard = (
                   h.p
                     .class("text-xs text-tertiary")
                     .attrs({ "data-testid": "app-local-model-qwen4-memory-split" })
-                    .children(pleSubtitleText),
+                    .children(
+                      `${pleSubtitleText}${
+                        activeQwen4Variant?.estimatedDeviceGiB !== undefined
+                          ? ` · Est. ${activeQwen4Variant.estimatedDeviceGiB.toFixed(1)} GiB GPU / ${(activeQwen4Variant.estimatedHostGiB ?? 0).toFixed(1)} GiB Host`
+                          : ""
+                      }${
+                        activeQwen4Variant?.measuredTokPerSec !== undefined
+                          ? ` · Verified ${Math.round(activeQwen4Variant.measuredTokPerSec)} tok/s${activeQwen4Variant.verifiedTools ? " · Tools ✓" : ""}${activeQwen4Variant.verifiedVision ? " · Vision ✓" : ""}`
+                          : ""
+                      }`
+                    ),
                   activeQwen4Variant &&
                   hw.supported &&
                   !activeQwen4Variant.supportedOnHardware &&

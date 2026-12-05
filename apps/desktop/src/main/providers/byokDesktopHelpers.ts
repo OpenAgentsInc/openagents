@@ -89,13 +89,39 @@ export function buildDesktopModelsList(
       : Boolean(qwen4Resolved?.mmprojPresent && ready)
   })
 
+  const contentionWarningText =
+    localSnapshot?.hardware.verdict === "LM_HW_VRAM_CONTENTION"
+      ? localSnapshot.hardware.reason
+      : undefined
+  const bootstrapStatusText =
+    localSnapshot?.bootstrap &&
+    localSnapshot.bootstrap.phase !== "idle" &&
+    localSnapshot.bootstrap.phase !== "ready" &&
+    localSnapshot.bootstrap.statusText
+      ? localSnapshot.bootstrap.statusText
+      : undefined
+  const activeSnapVariant = activeQwen4VariantId
+    ? localSnapshot?.variants.find((v) => v.id === activeQwen4VariantId)
+    : undefined
+
   const qwen4Opt: DesktopModelOption = {
     id: QWEN4_LOCAL_MODEL_OPTION_ID,
     name,
     contextLimit,
     outputLimit,
     local: true,
-    ready
+    ready,
+    ...(activeSnapVariant?.measuredTokPerSec !== undefined
+      ? { measuredTokPerSec: activeSnapVariant.measuredTokPerSec }
+      : {}),
+    ...(activeSnapVariant?.verifiedTools !== undefined
+      ? { verifiedTools: activeSnapVariant.verifiedTools }
+      : {}),
+    ...(activeSnapVariant?.verifiedVision !== undefined
+      ? { verifiedVision: activeSnapVariant.verifiedVision }
+      : {}),
+    ...(bootstrapStatusText !== undefined ? { bootstrapStatusText } : {}),
+    ...(contentionWarningText !== undefined ? { contentionWarningText } : {})
   }
 
   // Insert immediately after local Inkling / Ergo options.

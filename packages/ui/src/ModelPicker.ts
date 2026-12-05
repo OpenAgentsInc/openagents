@@ -49,6 +49,11 @@ export const ModelPickerOptionSchema = Schema.Struct({
   supportsImages: Schema.optional(Schema.Boolean),
   supportsTools: Schema.optional(Schema.Boolean),
   supportsReasoning: Schema.optional(Schema.Boolean),
+  measuredTokPerSec: Schema.optional(Schema.Number),
+  verifiedTools: Schema.optional(Schema.Boolean),
+  verifiedVision: Schema.optional(Schema.Boolean),
+  bootstrapStatusText: Schema.optional(Schema.String),
+  contentionWarningText: Schema.optional(Schema.String),
   searchTokens: Schema.optional(Schema.Array(Schema.String))
 })
 export type ModelPickerOption = typeof ModelPickerOptionSchema.Type
@@ -181,6 +186,31 @@ export const formatPleMemorySplitSubtitle = (input: {
 }
 
 /**
+ * Formats a concise verified local capability & throughput pill
+ * (e.g. `"Verified · Tools ✓ · 65 tok/s"`, `"Verified · Tools ✓ · Vision ✓ · 65 tok/s"`).
+ */
+export const formatVerifiedModelPill = (input: {
+  readonly measuredTokPerSec?: number | undefined
+  readonly verifiedTools?: boolean | undefined
+  readonly verifiedVision?: boolean | undefined
+}): string | null => {
+  const hasTok =
+    typeof input.measuredTokPerSec === "number" &&
+    Number.isFinite(input.measuredTokPerSec) &&
+    input.measuredTokPerSec > 0
+  const hasTools = input.verifiedTools === true
+  const hasVision = input.verifiedVision === true
+  if (!hasTok && !hasTools && !hasVision) {
+    return null
+  }
+  const parts: Array<string> = ["Verified"]
+  if (hasTools) parts.push("Tools ✓")
+  if (hasVision) parts.push("Vision ✓")
+  if (hasTok) parts.push(`${Math.round(input.measuredTokPerSec!)} tok/s`)
+  return parts.join(" · ")
+}
+
+/**
  * Adapted from OpenCode `packages/app/src/composer/model-label.ts`.
  * Produces a concise `Provider / Model` pair for the composer chip.
  */
@@ -233,6 +263,7 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
   const provider = inferModelProvider(option)
   const isLocal = option.local === true || provider.id === "psionic"
   const isFireworks = provider.id === "fireworks"
+  const verifiedPill = formatVerifiedModelPill(option)
   return [
     option.name,
     cleanModelDisplayName(option.name),
@@ -243,6 +274,9 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
     ...(option.costBadge ? [option.costBadge] : []),
     ...(option.detailNote ? [option.detailNote] : []),
     ...(option.hardwareSummary ? [option.hardwareSummary] : []),
+    ...(verifiedPill ? [verifiedPill, "verified"] : []),
+    ...(option.bootstrapStatusText ? [option.bootstrapStatusText, "bootstrap"] : []),
+    ...(option.contentionWarningText ? [option.contentionWarningText, "contention"] : []),
     ...(isLocal
       ? ["local", "psionic", "offline", "free", "$0", "$0.00", "on-device"]
       : isFireworks
@@ -813,6 +847,17 @@ export const ModelPicker = Html.component({
                           const provider = inferModelProvider(item)
                           const showProviderSubtitle =
                             section.kind === "favorite" || section.kind === "recent"
+                          const verifiedPill = formatVerifiedModelPill(item)
+                          const bootstrapPill =
+                            typeof item.bootstrapStatusText === "string" &&
+                            item.bootstrapStatusText.trim().length > 0
+                              ? item.bootstrapStatusText.trim()
+                              : null
+                          const contentionText =
+                            typeof item.contentionWarningText === "string" &&
+                            item.contentionWarningText.trim().length > 0
+                              ? item.contentionWarningText.trim()
+                              : null
 
                           return h.div
                             .key(`${section.key}:${item.id}`)
@@ -862,6 +907,42 @@ export const ModelPicker = Html.component({
                                           size: "sm",
                                           pill: true,
                                           children: item.statusBadge
+                                        })
+                                      : null,
+                                    verifiedPill
+                                      ? Badge(h, {
+                                          color: "success",
+                                          variant: "soft",
+                                          size: "sm",
+                                          pill: true,
+                                          attrs: {
+                                            "data-testid": `model-picker-verified-${item.id}`
+                                          },
+                                          children: verifiedPill
+                                        })
+                                      : null,
+                                    bootstrapPill
+                                      ? Badge(h, {
+                                          color: "info",
+                                          variant: "soft",
+                                          size: "sm",
+                                          pill: true,
+                                          attrs: {
+                                            "data-testid": `model-picker-bootstrap-${item.id}`
+                                          },
+                                          children: bootstrapPill
+                                        })
+                                      : null,
+                                    contentionText
+                                      ? Badge(h, {
+                                          color: "warning",
+                                          variant: "soft",
+                                          size: "sm",
+                                          pill: true,
+                                          attrs: {
+                                            "data-testid": `model-picker-contention-badge-${item.id}`
+                                          },
+                                          children: "VRAM contention"
                                         })
                                       : null
                                   ),
@@ -918,6 +999,17 @@ export const ModelPicker = Html.component({
                   activeRow.ready !== true &&
                   activeRow.supported !== false &&
                   props.canDownloadLocal === true
+                const activeVerifiedPill = formatVerifiedModelPill(activeRow)
+                const activeBootstrapStatus =
+                  typeof activeRow.bootstrapStatusText === "string" &&
+                  activeRow.bootstrapStatusText.trim().length > 0
+                    ? activeRow.bootstrapStatusText.trim()
+                    : null
+                const activeContentionWarning =
+                  typeof activeRow.contentionWarningText === "string" &&
+                  activeRow.contentionWarningText.trim().length > 0
+                    ? activeRow.contentionWarningText.trim()
+                    : null
 
                 return h.div
                   .class("oa-model-dialog-details")
@@ -933,6 +1025,44 @@ export const ModelPicker = Html.component({
                               .filter((s): s is string => Boolean(s && s.length > 0))
                               .join(" · ")
                           )
+                        : null,
+                      activeVerifiedPill || activeBootstrapStatus
+                        ? h.div
+                            .class("mt-1 flex flex-wrap items-center gap-1.5")
+                            .children(
+                              activeVerifiedPill
+                                ? Badge(h, {
+                                    color: "success",
+                                    variant: "soft",
+                                    size: "sm",
+                                    pill: true,
+                                    attrs: { "data-testid": "model-picker-verified-summary" },
+                                    children: activeVerifiedPill
+                                  })
+                                : null,
+                              activeBootstrapStatus
+                                ? Badge(h, {
+                                    color: "info",
+                                    variant: "soft",
+                                    size: "sm",
+                                    pill: true,
+                                    attrs: { "data-testid": "model-picker-bootstrap-status" },
+                                    children: activeBootstrapStatus
+                                  })
+                                : null
+                            )
+                        : null,
+                      activeContentionWarning
+                        ? h.div
+                            .class("mt-1 flex items-start gap-1.5 text-xs text-warning")
+                            .attrs({
+                              role: "status",
+                              "data-testid": "model-picker-contention-warning"
+                            })
+                            .children(
+                              Icon(h, { name: "warning", size: 12 }),
+                              h.span(activeContentionWarning)
+                            )
                         : null
                     ),
                     showDownloadAction

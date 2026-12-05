@@ -6,122 +6,96 @@ import {
   type LocalModelPrefsSlice
 } from "@openagentsinc/agent/sidecars/localModelController.ts"
 import { isPsionicQwen4ModelId } from "@openagentsinc/agent"
+import {
+  estimateInferenceMemory,
+  evaluateMemoryFit,
+  memoryInputFromInspection
+} from "@openagentsinc/agent/sidecars/memoryEstimator.ts"
+import {
+  ModelProfileStore,
+  qualifyLocalModel,
+  type ModelQualificationReceipt
+} from "@openagentsinc/agent/sidecars/modelQualification.ts"
 import type {
-  LocalModelCompanionSnapshot,
-  LocalModelDownloadSnapshot,
-  LocalModelQwen4ServerSnapshot,
-  LocalModelQwen4Snapshot,
-  LocalModelSnapshot,
-  Qwen4CompanionId
+  LocalModelBootstrapPhase,
+  LocalModelBootstrapSnapshot,
+  LocalModelRollbackNotice,
+  LocalModelSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
-import { validateLocalModelCompanionParams } from "../../shared/ipc.ts"
-import type { DesktopPrefs } from "../storage.ts"
+import {
+  validateLocalModelBootstrapParams,
+  validateLocalModelCompanionParams,
+  validateLocalModelEntryConfigParams,
+  validateLocalModelSetLoraParams
+} from "../../shared/ipc.ts"
+import { getLocalModelEntryConfig, type DesktopPrefs } from "../storage.ts"
 import {
   INKLING_2_MINI_CUSTOM,
-  QWEN4_MMPROJ_BF16_COMPANION,
-  QWEN4_MTP_Q4KM_COMPANION,
   evaluateHardwarePolicy,
   getVariantById,
-  maxAllowedQwen4ContextTokens,
-  recommendQwen4ContextTokens,
   resolveVariantModelFamily,
   selectDefaultQwen4Variant,
-  type PsionicCompanionStatus,
   type PsionicDownloadProgress,
   type PsionicLocalModelManager,
   type PsionicModelVariant,
   type Qwen4LocalSupervisor
 } from "./index.ts"
+import { enrichLocalModelSnapshot } from "./localModelSnapshotEnricher.ts"
 
 export type { LocalModelPrefsSlice }
 
 export interface LocalModelControllerDeps
-  extends Omit<AgentLocalModelControllerDeps<DesktopPrefs>, "psionic"> {
+  extends Omit<AgentLocalModelControllerDeps<DesktopPrefs>, "psionic" | "savePrefs"> {
   readonly psionic: PsionicLocalModelManager
+  readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
   readonly qwen4Local?: Qwen4LocalSupervisor | undefined
+  readonly profileStore?: ModelProfileStore | undefined
+  readonly qualifyFetchFn?: typeof fetch | undefined
+  readonly bootstrapTurnPollMs?: number | undefined
 }
 
 export type LocalModelController = AgentLocalModelController<DesktopPrefs>
 
-function toCompanionSnapshot(input: {
-  readonly id: Qwen4CompanionId
-  readonly name: string
-  readonly status: PsionicCompanionStatus
-  readonly diskPresent: boolean
-  readonly enabled: boolean
-  readonly active: boolean
-}): LocalModelCompanionSnapshot {
-  const installed = input.status.installed || input.diskPresent
-  const state =
-    input.status.state === "not_installed" && installed ? "ready" : input.status.state
-  return {
-    id: input.id,
-    name: input.name,
-    enabled: input.enabled,
-    installed,
-    active: input.active,
-    state,
-    fileName: input.status.fileName,
-    expectedBytes: input.status.expectedBytes,
-    downloadedBytes: installed && input.status.downloadedBytes === 0
-      ? input.status.expectedBytes
-      : input.status.downloadedBytes,
-    verifyPct: installed && input.status.verifyPct === 0 ? 100 : input.status.verifyPct,
-    sha256: input.status.sha256,
-    description: input.status.description,
-    error: input.status.error
-  }
-}
-
-function buildCompanionDownloadSnapshot(
-  status: PsionicCompanionStatus,
-  lastProgress: PsionicDownloadProgress | null
-): LocalModelDownloadSnapshot | null {
-  if (status.state === "downloading" || status.state === "verifying") {
-    const prog = lastProgress && lastProgress.variantId === status.id ? lastProgress : null
-    const downloadedBytes = prog ? prog.downloadedBytes : status.downloadedBytes
-    const totalBytes = prog ? prog.totalBytes : status.expectedBytes
-    const pct =
-      status.state === "verifying"
-        ? (prog?.verifyPct ?? status.verifyPct)
-        : totalBytes > 0
-          ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
-          : 0
-    return {
-      active: true,
-      variantId: status.id,
-      phase: status.state === "verifying" ? "verifying" : "downloading",
-      downloadedBytes,
-      totalBytes,
-      pct,
-      bytesPerSec: prog?.bytesPerSec ?? 0,
-      etaSeconds: prog?.etaSeconds ?? null,
-      verifyPct: prog?.verifyPct ?? status.verifyPct
-    }
-  }
-  if (status.state === "paused") {
-    const pct =
-      status.expectedBytes > 0
-        ? Math.min(100, Math.round((status.downloadedBytes / status.expectedBytes) * 100))
-        : 0
-    return {
-      active: false,
-      variantId: status.id,
-      phase: "paused",
-      downloadedBytes: status.downloadedBytes,
-      totalBytes: status.expectedBytes,
-      pct,
-      bytesPerSec: 0,
-      etaSeconds: null,
-      verifyPct: status.verifyPct
-    }
-  }
-  return null
-}
-
 export function createLocalModelController(deps: LocalModelControllerDeps): LocalModelController {
   const { psionic, qwen4Local } = deps
+  const profileStore =
+    deps.profileStore ??
+    new ModelProfileStore({
+      filePath: `${psionic.store.rootDir}/profiles.json`
+    })
+  const cachedReceiptsByModel = new Map<string, ModelQualificationReceipt>()
+  const cachedReceiptsByWeights = new Map<string, ModelQualificationReceipt>()
+
+  const indexReceiptInCache = (receipt: ModelQualificationReceipt): void => {
+    cachedReceiptsByModel.set(receipt.modelId, receipt)
+    if (receipt.weightsSha256) {
+      cachedReceiptsByWeights.set(receipt.weightsSha256.toLowerCase(), receipt)
+    }
+  }
+  void profileStore
+    .list()
+    .then((list) => {
+      for (const r of list) {
+        indexReceiptInCache(r)
+      }
+    })
+    .catch(() => undefined)
+
   let lastProgress: PsionicDownloadProgress | null = null
+  let bootstrapPhase: LocalModelBootstrapPhase = "idle"
+  let bootstrapStarterId: string | null = null
+  let bootstrapTargetId: string | null = null
+  let bootstrapStatusText: string | null = null
+  let bootstrapError: string | null = null
+  let bootstrapSettleTimer: ReturnType<typeof setInterval> | null = null
+  let rollbackNotice: LocalModelRollbackNotice | null = null
+
+  const clearBootstrapSettleTimer = (): void => {
+    if (bootstrapSettleTimer !== null) {
+      clearInterval(bootstrapSettleTimer)
+      bootstrapSettleTimer = null
+    }
+  }
 
   const onProgress = (progress: PsionicDownloadProgress): void => {
     lastProgress = progress
@@ -138,10 +112,42 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   const getCatalogQwen4Variants = (): ReadonlyArray<PsionicModelVariant> =>
     psionic.getCatalog().filter((v) => resolveVariantModelFamily(v) === "qwen4-35b-a3b")
 
+  const getCatalogInklingVariants = (): ReadonlyArray<PsionicModelVariant> =>
+    psionic.getCatalog().filter((v) => resolveVariantModelFamily(v) !== "qwen4-35b-a3b")
+
   const isQwen4VariantId = (variantId: string): boolean => {
     const found = getVariantById(variantId, psionic.getCatalog())
     if (found) return resolveVariantModelFamily(found) === "qwen4-35b-a3b"
     return variantId.startsWith("qwen4-")
+  }
+
+  const findCachedReceiptForVariant = (variantId: string): ModelQualificationReceipt | null => {
+    const status = (() => {
+      try {
+        return psionic.store.getStatus(variantId)
+      } catch {
+        return null
+      }
+    })()
+    const sha = status?.manifest?.sha256?.toLowerCase()
+    if (sha && cachedReceiptsByWeights.has(sha)) {
+      return cachedReceiptsByWeights.get(sha) ?? null
+    }
+    if (cachedReceiptsByModel.has(variantId)) {
+      return cachedReceiptsByModel.get(variantId) ?? null
+    }
+    if (isQwen4VariantId(variantId)) {
+      return (
+        cachedReceiptsByModel.get("qwen4-35b-a3b") ??
+        cachedReceiptsByModel.get("psionic/qwen4-35b-a3b") ??
+        null
+      )
+    }
+    return (
+      cachedReceiptsByModel.get("inkling-2-mini") ??
+      cachedReceiptsByModel.get("psionic/inkling-2-mini") ??
+      null
+    )
   }
 
   const resolveActiveQwen4VariantId = (): string | null => {
@@ -179,178 +185,27 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   }
 
   const enrichSnapshot = (raw: LocalModelSnapshot): LocalModelSnapshot => {
-    const hwReport = psionic.getLastHardwareReport()
-    const catalog = psionic.getCatalog()
-    const qwen4Catalog = getCatalogQwen4Variants()
-    const resolvedPaths = qwen4Local?.resolvePaths() ?? null
-
-    const variants = raw.variants.map((vSnap) => {
-      const variant = getVariantById(vSnap.id, catalog)
-      if (!variant) return vSnap
-      const family = resolveVariantModelFamily(variant)
-      const policy = hwReport ? evaluateHardwarePolicy(hwReport, variant) : null
-      const diskRecognized =
-        family === "qwen4-35b-a3b" &&
-        !vSnap.installed &&
-        vSnap.state === "not_installed" &&
-        resolvedPaths !== null &&
-        resolvedPaths.modelPath !== null &&
-        resolvedPaths.variantId === variant.id
-      return {
-        ...vSnap,
-        modelFamily: family,
-        ...(variant.gpuResidentBytes !== undefined
-          ? { gpuResidentBytes: variant.gpuResidentBytes }
-          : {}),
-        ...(variant.pleMmapBytes !== undefined ? { pleMmapBytes: variant.pleMmapBytes } : {}),
-        ...(variant.shards ? { shardCount: variant.shards.length } : {}),
-        ...(policy
-          ? {
-              supportedOnHardware: policy.supported,
-              hardwareReason: policy.reason
-            }
-          : {}),
-        ...(diskRecognized
-          ? {
-              installed: true,
-              state: "ready" as const,
-              verifyPct: 100
-            }
-          : {})
-      }
+    const prefs = deps.getPrefs()
+    const bootstrap: LocalModelBootstrapSnapshot = {
+      enabled: prefs.localModelBootstrapEnabled !== false,
+      phase: bootstrapPhase,
+      starterVariantId: bootstrapStarterId,
+      targetVariantId: bootstrapTargetId,
+      statusText: bootstrapStatusText,
+      error: bootstrapError
+    }
+    return enrichLocalModelSnapshot({
+      raw,
+      psionic,
+      qwen4Local,
+      prefs,
+      qwen4Catalog: getCatalogQwen4Variants(),
+      activeQwen4Id: resolveActiveQwen4VariantId(),
+      lastProgress,
+      findCachedReceiptForVariant,
+      bootstrap,
+      rollbackNotice
     })
-
-    const effectiveContextTokens = psionic.getActiveContextTokens(raw.activeVariantId)
-    const activeQwen4Id = resolveActiveQwen4VariantId()
-
-    let download = raw.download
-    let qwen4: LocalModelQwen4Snapshot | undefined
-    if (activeQwen4Id !== null && qwen4Catalog.length > 0) {
-      const prefs = deps.getPrefs()
-      const mtpStatus = psionic.getQwen4MtpStatus()
-      const mmprojStatus = psionic.getQwen4MmprojStatus()
-      if (download.phase === "idle") {
-        download =
-          buildCompanionDownloadSnapshot(mtpStatus, lastProgress) ??
-          buildCompanionDownloadSnapshot(mmprojStatus, lastProgress) ??
-          download
-      }
-
-      const activeQwen4Snap = variants.find((v) => v.id === activeQwen4Id) ?? null
-      const activeQwen4Variant = getVariantById(activeQwen4Id, catalog)
-      const qwen4Policy =
-        hwReport && activeQwen4Variant ? evaluateHardwarePolicy(hwReport, activeQwen4Variant) : null
-      const backend = resolvedPaths?.backend ?? raw.hardware.backend
-      const systemRamGB = hwReport?.systemRamGB ?? raw.hardware.systemRamGB
-      const gpuVramTotalGB = hwReport?.gpuVramTotalGB ?? raw.hardware.gpuVramTotalGB
-      const qwen4Supported =
-        (resolvedPaths ? resolvedPaths.supported : raw.hardware.supported) &&
-        (qwen4Policy ? qwen4Policy.supported : raw.hardware.supported)
-      const recommendedCtx =
-        qwen4Policy?.recommendedCtx ??
-        recommendQwen4ContextTokens(backend, systemRamGB, gpuVramTotalGB)
-      const maxContextTokens = maxAllowedQwen4ContextTokens(
-        backend,
-        systemRamGB,
-        gpuVramTotalGB,
-        resolvedPaths ? resolvedPaths.supported : raw.hardware.supported
-      )
-      const rawQwen4CtxOverride = prefs.localModelQwen4ContextTokens ?? 0
-      const qwen4EffectiveCtx =
-        rawQwen4CtxOverride > 0
-          ? Math.max(4096, Math.min(maxContextTokens, Math.round(rawQwen4CtxOverride)))
-          : recommendedCtx
-
-      const binaryAvailable = qwen4Local
-        ? Boolean(resolvedPaths?.binaryPath && resolvedPaths?.kernelsPath)
-        : raw.hardware.binaryAvailable
-      const weightsInstalled = Boolean(
-        activeQwen4Snap?.installed ||
-          (resolvedPaths?.modelPath !== null && resolvedPaths?.modelPath !== undefined)
-      )
-      const qwen4Installed = Boolean(
-        (resolvedPaths ? resolvedPaths.supported : raw.hardware.supported) &&
-          binaryAvailable &&
-          weightsInstalled
-      )
-
-      const mtpEnabled = prefs.localModelQwen4MtpEnabled !== false
-      const mmprojEnabled = prefs.localModelQwen4VisionEnabled !== false
-      const mtpDiskPresent = Boolean(resolvedPaths?.mtpPresent)
-      const mmprojDiskPresent = Boolean(resolvedPaths?.mmprojPresent)
-      const mtpInstalled = mtpStatus.installed || mtpDiskPresent
-      const mmprojInstalled = mmprojStatus.installed || mmprojDiskPresent
-
-      const rawSrv = qwen4Local?.getServerSnapshot()
-      const mtpActive = Boolean(
-        qwen4Installed &&
-          mtpEnabled &&
-          mtpInstalled &&
-          (rawSrv?.state === "ready" ? rawSrv.mtpActive : true)
-      )
-      const visionReady = Boolean(
-        qwen4Installed &&
-          mmprojEnabled &&
-          mmprojInstalled &&
-          (rawSrv?.state === "ready" ? rawSrv.visionReady : true)
-      )
-
-      const server: LocalModelQwen4ServerSnapshot = rawSrv
-        ? {
-            ...rawSrv,
-            mtpActive,
-            visionReady
-          }
-        : {
-            state: "idle",
-            port: null,
-            baseUrl: null,
-            engine: null,
-            ctx: null,
-            modelFile: null,
-            mtpActive,
-            visionReady,
-            error: null
-          }
-
-      qwen4 = {
-        supported: qwen4Supported,
-        binaryAvailable,
-        activeVariantId: activeQwen4Id,
-        selectedVariantId: prefs.localModelQwen4VariantId ?? "",
-        contextTokens: rawQwen4CtxOverride,
-        effectiveContextTokens: qwen4EffectiveCtx,
-        recommendedCtx,
-        maxContextTokens,
-        installed: qwen4Installed,
-        mtp: toCompanionSnapshot({
-          id: "qwen4-mtp-q4km",
-          name: QWEN4_MTP_Q4KM_COMPANION.name,
-          status: mtpStatus,
-          diskPresent: mtpDiskPresent,
-          enabled: mtpEnabled,
-          active: mtpActive
-        }),
-        mmproj: toCompanionSnapshot({
-          id: "qwen4-mmproj-bf16",
-          name: QWEN4_MMPROJ_BF16_COMPANION.name,
-          status: mmprojStatus,
-          diskPresent: mmprojDiskPresent,
-          enabled: mmprojEnabled,
-          active: visionReady
-        }),
-        server
-      }
-    }
-
-    return {
-      ...raw,
-      effectiveContextTokens,
-      variants,
-      download,
-      verifyPct: download.verifyPct,
-      ...(qwen4 !== undefined ? { qwen4 } : {})
-    }
   }
 
   const inner = createAgentLocalModelController<DesktopPrefs>({
@@ -420,6 +275,235 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     }
   }
 
+  const recordVerifiedSelection = (variantId: string): DesktopPrefs => {
+    const cur = deps.getPrefs()
+    const entry = getLocalModelEntryConfig(cur, variantId)
+    const ctx = isQwen4VariantId(variantId)
+      ? cur.localModelQwen4ContextTokens
+      : cur.localModelContextTokens
+    const nextPrefs = deps.savePrefs({
+      localModelLastVerifiedSelection: {
+        variantId,
+        contextTokens: ctx,
+        activeLoraId: entry.activeLoraId ?? null
+      }
+    })
+    deps.broadcastPrefs?.(nextPrefs)
+    return nextPrefs
+  }
+
+  const rollbackToLastVerifiedSelection = async (
+    failedVariantId: string,
+    reason: string
+  ): Promise<{
+    readonly restoredVariantId: string
+    readonly rollbackNotice: LocalModelRollbackNotice
+    readonly prefs: DesktopPrefs
+  } | null> => {
+    const cur = deps.getPrefs()
+    const last = cur.localModelLastVerifiedSelection
+    if (!last || !last.variantId || last.variantId === failedVariantId) {
+      return null
+    }
+    const restoredId = last.variantId
+    const isRestoredQwen4 = isQwen4VariantId(restoredId)
+    const nextConfigs = {
+      ...cur.localModelConfigs,
+      [isRestoredQwen4 ? "qwen4-35b-a3b" : "inkling-2-mini"]: {
+        ...cur.localModelConfigs[isRestoredQwen4 ? "qwen4-35b-a3b" : "inkling-2-mini"],
+        contextTokens: last.contextTokens,
+        ...(last.activeLoraId !== undefined ? { activeLoraId: last.activeLoraId } : {})
+      }
+    }
+    const patch: Partial<DesktopPrefs> = isRestoredQwen4
+      ? {
+          localModelQwen4VariantId: restoredId,
+          localModelQwen4ContextTokens: last.contextTokens,
+          localModelConfigs: nextConfigs
+        }
+      : {
+          localModelVariantId: restoredId,
+          localModelContextTokens: last.contextTokens,
+          localModelConfigs: nextConfigs
+        }
+    if (!isRestoredQwen4) {
+      try {
+        psionic.setActiveVariantId(restoredId)
+      } catch {
+        // Ignore unknown variant fallback.
+      }
+    }
+    const nextPrefs = deps.savePrefs(patch)
+    deps.broadcastPrefs?.(nextPrefs)
+
+    if (isRestoredQwen4 && qwen4Local && psionic.store.isInstalled(restoredId)) {
+      await qwen4Local.restartServerBaseUrl().catch(() => undefined)
+    } else if (!isRestoredQwen4 && psionic.store.isInstalled(restoredId)) {
+      await psionic.ensureServerReady(restoredId).catch(() => undefined)
+    }
+
+    const notice: LocalModelRollbackNotice = {
+      failedVariantId,
+      restoredVariantId: restoredId,
+      reason,
+      atMs: Date.now()
+    }
+    rollbackNotice = notice
+    inner.broadcastNow()
+    return { restoredVariantId: restoredId, rollbackNotice: notice, prefs: nextPrefs }
+  }
+
+  const runQualifyAndPersist = async (opts?: {
+    readonly variantId?: string | undefined
+    readonly preferSidecarEndpoint?: boolean | undefined
+  }): Promise<ModelQualificationReceipt> => {
+    const targetId =
+      opts?.variantId ??
+      (isPsionicQwen4ModelId(deps.getPrefs().selectedModel)
+        ? resolveActiveQwen4VariantId()
+        : null) ??
+      resolveActiveQwen4VariantId() ??
+      inner.resolveActiveVariantId()
+
+    const hw = psionic.getLastHardwareReport()
+    const gpuId = hw?.deviceName?.trim() || "gpu0"
+    const curPrefs = deps.getPrefs()
+    const entry = getLocalModelEntryConfig(curPrefs, targetId)
+    const loraSha = entry.activeLoraId ?? null
+
+    let baseUrl: string
+    let engineBuild = "psionic-local"
+    let visionReady = false
+    if (isQwen4VariantId(targetId) && qwen4Local) {
+      baseUrl = await qwen4Local.ensureServerBaseUrl()
+      const srv = qwen4Local.getServerSnapshot()
+      engineBuild = srv.engine ?? "psionic-qwen4"
+      visionReady = qwen4Local.isVisionReady()
+    } else {
+      const sup = await psionic.ensureServerReady(targetId)
+      baseUrl = sup.baseUrl ?? `http://127.0.0.1:${sup.port ?? 8091}`
+      engineBuild = sup.engine ?? "psionic-inkling"
+    }
+
+    const status = (() => {
+      try {
+        return psionic.store.getStatus(targetId)
+      } catch {
+        return null
+      }
+    })()
+    const variantSpec = getVariantById(targetId, psionic.getCatalog())
+    const weightsSha256 =
+      status?.manifest?.sha256 ||
+      variantSpec?.sha256 ||
+      targetId
+
+    const receipt = await qualifyLocalModel({
+      baseUrl,
+      weightsSha256,
+      loraSha256: loraSha,
+      engineBuild,
+      gpuId,
+      modelId: targetId,
+      visionReady,
+      preferSidecarQualifyEndpoint: opts?.preferSidecarEndpoint ?? true,
+      ...(deps.qualifyFetchFn !== undefined ? { fetchFn: deps.qualifyFetchFn } : {})
+    })
+    const saved = await profileStore.put(receipt)
+    indexReceiptInCache(saved)
+    if (saved.mandatoryPassed) {
+      recordVerifiedSelection(targetId)
+      rollbackNotice = null
+    }
+    return saved
+  }
+
+  const waitForTurnSettle = (): Promise<void> => {
+    if (!deps.isTurnActive()) return Promise.resolve()
+    const pollMs = Math.max(20, deps.bootstrapTurnPollMs ?? 200)
+    return new Promise<void>((resolve) => {
+      clearBootstrapSettleTimer()
+      bootstrapSettleTimer = setInterval(() => {
+        if (!deps.isTurnActive()) {
+          clearBootstrapSettleTimer()
+          resolve()
+        }
+      }, pollMs)
+      bootstrapSettleTimer.unref?.()
+    })
+  }
+
+  const executeBootstrapFlow = async (
+    starterId: string | null,
+    targetId: string
+  ): Promise<void> => {
+    try {
+      bootstrapError = null
+      bootstrapStarterId = starterId
+      bootstrapTargetId = targetId
+
+      if (starterId && !psionic.store.isInstalled(starterId)) {
+        bootstrapPhase = "downloading_starter"
+        bootstrapStatusText = "Downloading fast starter model…"
+        inner.broadcastNow()
+        await psionic.download(starterId)
+      }
+
+      if (starterId && psionic.store.isInstalled(starterId)) {
+        psionic.setActiveVariantId(starterId)
+        await psionic.ensureServerReady(starterId).catch(() => undefined)
+        bootstrapPhase = "serving_starter_downloading_target"
+        bootstrapStatusText = "Ready now (Starter) · Upgrading to Qwen4 35B-A3B…"
+        inner.broadcastNow()
+      } else {
+        bootstrapPhase = "serving_starter_downloading_target"
+        bootstrapStatusText = "Downloading Qwen4 35B-A3B…"
+        inner.broadcastNow()
+      }
+
+      if (!psionic.store.isInstalled(targetId)) {
+        await psionic.download(targetId)
+      }
+
+      if (deps.isTurnActive()) {
+        bootstrapPhase = "awaiting_turn_settle"
+        bootstrapStatusText =
+          "Qwen4 35B-A3B verified · Waiting for active turn to finish before swapping…"
+        inner.broadcastNow()
+        await waitForTurnSettle()
+      }
+
+      bootstrapPhase = "swapping_to_target"
+      bootstrapStatusText = "Activating Qwen4 35B-A3B…"
+      inner.broadcastNow()
+
+      if (psionic.getSupervisorSnapshot().state !== "idle") {
+        await psionic.stopServer().catch(() => undefined)
+      }
+      const nextPrefs = deps.savePrefs({
+        localModelQwen4VariantId: targetId,
+        selectedModel: "psionic/qwen4-35b-a3b"
+      } as Partial<DesktopPrefs>)
+      deps.broadcastPrefs?.(nextPrefs)
+
+      if (qwen4Local) {
+        await qwen4Local.ensureServerBaseUrl()
+      }
+      recordVerifiedSelection(targetId)
+      rollbackNotice = null
+      bootstrapPhase = "ready"
+      bootstrapStatusText = "Qwen4 35B-A3B active"
+      inner.broadcastNow()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      bootstrapPhase = "failed"
+      bootstrapError = msg
+      bootstrapStatusText = `Bootstrap upgrade failed: ${msg}`
+      deps.logWarn?.(`Bootstrap upgrade failed (${targetId}): ${msg}`)
+      inner.broadcastNow()
+    }
+  }
+
   return {
     ...inner,
     getEffectiveContextTokens: () => psionic.getActiveContextTokens(inner.resolveActiveVariantId()),
@@ -459,6 +543,238 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       }
     },
     handleInvoke: async (method, params) => {
+      if (method === "localModelReprobeHardware") {
+        const activeQ4 = resolveActiveQwen4VariantId() ?? undefined
+        const probeRes = await psionic.probeHardware(activeQ4)
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return {
+          ok: true,
+          hardware: snapshot.hardware,
+          policy: probeRes.policy,
+          snapshot
+        }
+      }
+
+      if (method === "localModelPreflightHf") {
+        await inner.ensureProbed()
+        const rawUrl = typeof params["url"] === "string" ? params["url"].trim() : ""
+        if (!rawUrl) {
+          return {
+            ok: false,
+            error: "Missing Hugging Face GGUF URL.",
+            snapshot: buildEnrichedSnapshot()
+          }
+        }
+        const preflight = await psionic.store.preflightHuggingFaceUrl(rawUrl, {
+          supportedArchitectures: ["qwen4exp", "inkling2_loop"]
+        })
+        const hw = psionic.getLastHardwareReport()
+        const contextTiers = [32_768, 65_536, 131_072, 262_144] as const
+        const contextEstimates = preflight.ok
+          ? contextTiers.map((ctxTokens) => {
+              const memInput = memoryInputFromInspection(preflight.inspection, {
+                ...(preflight.totalBytes !== null ? { sizeBytes: preflight.totalBytes } : {})
+              })
+              const estimate = estimateInferenceMemory(memInput, { ctxTokens })
+              const fit = hw
+                ? evaluateMemoryFit(estimate, {
+                    backend: hw.backend,
+                    vramTotalMB: hw.gpuVramTotalMB,
+                    vramFreeMB: hw.gpuVramFreeMB,
+                    workingSetMB: hw.workingSetMB,
+                    systemRamMB: hw.systemRamMB,
+                    unifiedMemory: hw.unifiedMemory
+                  })
+                : null
+              return { ctxTokens, estimate, fit }
+            })
+          : []
+        const snapshot = buildEnrichedSnapshot()
+        return {
+          ok: preflight.ok,
+          preflight,
+          contextEstimates,
+          ...(preflight.ok ? {} : { error: preflight.message }),
+          snapshot
+        }
+      }
+
+      if (method === "localModelSetBootstrap") {
+        const validated = validateLocalModelBootstrapParams(params)
+        if (!validated.ok) {
+          return { ok: false, error: validated.error, snapshot: buildEnrichedSnapshot() }
+        }
+        const nextPrefs = deps.savePrefs({
+          localModelBootstrapEnabled: validated.value.enabled
+        })
+        deps.broadcastPrefs?.(nextPrefs)
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return { ok: true, enabled: validated.value.enabled, snapshot, prefs: nextPrefs }
+      }
+
+      if (method === "localModelSetEntryConfig") {
+        const validated = validateLocalModelEntryConfigParams(params)
+        if (!validated.ok) {
+          return { ok: false, error: validated.error, snapshot: buildEnrichedSnapshot() }
+        }
+        const { modelId, ...restPatch } = validated.value
+        const prevPrefs = deps.getPrefs()
+        const prevEntry = prevPrefs.localModelConfigs[modelId] ?? {}
+        const nextConfigs = {
+          ...prevPrefs.localModelConfigs,
+          [modelId]: {
+            ...prevEntry,
+            ...restPatch
+          }
+        }
+        const nextPrefs = deps.savePrefs({ localModelConfigs: nextConfigs })
+        deps.broadcastPrefs?.(nextPrefs)
+        if (modelId.toLowerCase().includes("qwen4")) {
+          await restartQwen4IfRunning()
+        }
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return { ok: true, snapshot, prefs: nextPrefs }
+      }
+
+      if (method === "localModelSetLora") {
+        const validated = validateLocalModelSetLoraParams(params)
+        if (!validated.ok) {
+          return { ok: false, error: validated.error, snapshot: buildEnrichedSnapshot() }
+        }
+        const prevPrefs = deps.getPrefs()
+        const prevQ4 = prevPrefs.localModelConfigs["qwen4-35b-a3b"] ?? {}
+        const nextPrefs = deps.savePrefs({
+          localModelConfigs: {
+            ...prevPrefs.localModelConfigs,
+            "qwen4-35b-a3b": {
+              ...prevQ4,
+              activeLoraId: validated.value.loraPath
+            }
+          }
+        })
+        deps.broadcastPrefs?.(nextPrefs)
+
+        const loraRes = qwen4Local
+          ? await qwen4Local.setLora(
+              {
+                loraPath: validated.value.loraPath,
+                ...(validated.value.scale !== undefined ? { scale: validated.value.scale } : {})
+              },
+              { fallbackRestart: validated.value.fallbackRestart !== false }
+            )
+          : {
+              ok: true,
+              activeLoraPath: validated.value.loraPath,
+              scale: validated.value.scale ?? 1.0,
+              restarted: false,
+              error: null
+            }
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return {
+          ...loraRes,
+          snapshot,
+          prefs: nextPrefs
+        }
+      }
+
+      if (method === "localModelQualify") {
+        await inner.ensureProbed()
+        const requestedVariantId =
+          typeof params["variantId"] === "string" && params["variantId"].trim().length > 0
+            ? params["variantId"].trim()
+            : undefined
+        try {
+          const receipt = await runQualifyAndPersist({ variantId: requestedVariantId })
+          const snapshot = buildEnrichedSnapshot()
+          inner.broadcastNow()
+          return {
+            ok: receipt.mandatoryPassed,
+            receipt,
+            ...(receipt.mandatoryPassed
+              ? {}
+              : { error: receipt.failureCode ?? "Qualification mandatory probe failed." }),
+            snapshot
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          const snapshot = buildEnrichedSnapshot()
+          inner.broadcastNow()
+          return { ok: false, error: msg, snapshot }
+        }
+      }
+
+      if (
+        method === "localModelStartBootstrap" ||
+        (method === "localModelStartDownload" && params["bootstrap"] === true)
+      ) {
+        await inner.ensureProbed()
+        if (psionic.store.isBusy()) {
+          return {
+            ok: false,
+            error: "A local model download or verification is already in progress.",
+            snapshot: buildEnrichedSnapshot()
+          }
+        }
+        const targetId =
+          (typeof params["targetVariantId"] === "string" && params["targetVariantId"].trim()) ||
+          (typeof params["variantId"] === "string" && params["variantId"].trim()) ||
+          resolveActiveQwen4VariantId() ||
+          "qwen4-35b-a3b-q4km"
+        const targetVariant = getVariantById(targetId, psionic.getCatalog())
+        if (!targetVariant) {
+          return {
+            ok: false,
+            error: `Unknown target local model variant: ${targetId}`,
+            snapshot: buildEnrichedSnapshot()
+          }
+        }
+        const hw = psionic.getLastHardwareReport()
+        if (hw) {
+          const policy = evaluateHardwarePolicy(hw, targetVariant)
+          if (!policy.supported) {
+            return { ok: false, error: policy.reason, snapshot: buildEnrichedSnapshot() }
+          }
+        }
+        const inklingCatalog = getCatalogInklingVariants()
+        const starterId =
+          (typeof params["starterVariantId"] === "string" && params["starterVariantId"].trim()) ||
+          inklingCatalog.find((v) => psionic.store.isInstalled(v.id))?.id ||
+          inklingCatalog.find((v) => !v.isCustom && !v.baseVariantId)?.id ||
+          null
+
+        bootstrapStarterId = starterId
+        bootstrapTargetId = targetVariant.id
+        bootstrapError = null
+        bootstrapPhase =
+          starterId && !psionic.store.isInstalled(starterId)
+            ? "downloading_starter"
+            : "serving_starter_downloading_target"
+        bootstrapStatusText =
+          bootstrapPhase === "downloading_starter"
+            ? "Downloading fast starter model…"
+            : "Ready now (Starter) · Upgrading to Qwen4 35B-A3B…"
+
+        const bootstrapDone = executeBootstrapFlow(starterId, targetVariant.id)
+        if (params["awaitCompletion"] === true) {
+          await bootstrapDone
+        } else {
+          void bootstrapDone
+        }
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return {
+          ok: snapshot.bootstrap?.phase !== "failed",
+          started: true,
+          starterVariantId: starterId,
+          targetVariantId: targetVariant.id,
+          snapshot
+        }
+      }
+
       if (method === "localModelSelectVariant") {
         const rawVariantId =
           typeof params["variantId"] === "string" ? params["variantId"].trim() : ""
@@ -477,19 +793,49 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
             localModelQwen4VariantId: found.id
           } as Partial<DesktopPrefs>)
           deps.broadcastPrefs?.(nextPrefs)
-          if (prevQwen4Id !== found.id && qwen4Local) {
-            const srv = qwen4Local.getServerSnapshot()
-            if (srv.state === "ready" || srv.state === "starting") {
-              if (psionic.store.isInstalled(found.id)) {
-                await restartQwen4IfRunning()
-              } else {
-                await qwen4Local.dispose().catch(() => undefined)
+          const shouldActivate =
+            params["activate"] === true ||
+            params["verifyOnActivate"] === true ||
+            (prevQwen4Id !== found.id &&
+              Boolean(qwen4Local) &&
+              (qwen4Local!.getServerSnapshot().state === "ready" ||
+                qwen4Local!.getServerSnapshot().state === "starting"))
+
+          if (shouldActivate && qwen4Local) {
+            if (psionic.store.isInstalled(found.id) || qwen4Local.resolvePaths().installed) {
+              try {
+                await qwen4Local.restartServerBaseUrl()
+                if (params["verifyOnActivate"] === true) {
+                  const receipt = await runQualifyAndPersist({ variantId: found.id })
+                  if (!receipt.mandatoryPassed) {
+                    throw new Error(
+                      `Post-load qualification failed (${receipt.failureCode ?? "mandatory_probe_failed"}).`
+                    )
+                  }
+                } else {
+                  recordVerifiedSelection(found.id)
+                  rollbackNotice = null
+                }
+              } catch (err) {
+                const reason = err instanceof Error ? err.message : String(err)
+                const rb = await rollbackToLastVerifiedSelection(found.id, reason)
+                const snapshot = buildEnrichedSnapshot()
+                inner.broadcastNow()
+                return {
+                  ok: false,
+                  rolledBack: rb !== null,
+                  ...(rb ? { rollbackNotice: rb.rollbackNotice, prefs: rb.prefs } : {}),
+                  error: reason,
+                  snapshot
+                }
               }
+            } else {
+              await qwen4Local.dispose().catch(() => undefined)
             }
           }
           const snapshot = buildEnrichedSnapshot()
           inner.broadcastNow()
-          return { ok: true, snapshot, prefs: nextPrefs }
+          return { ok: true, snapshot, prefs: deps.getPrefs() }
         }
       }
 
@@ -585,6 +931,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           typeof params["customVariantId"] === "string" && params["customVariantId"].trim().length > 0
             ? params["customVariantId"].trim()
             : undefined
+        const verifyOnActivate = params["verifyOnActivate"] === true
+        const activateAfterImport = params["activate"] === true || verifyOnActivate
+
         if (customVariantId && isQwen4VariantId(customVariantId)) {
           await inner.ensureProbed()
           const filePath = await deps.pickGgufFile()
@@ -597,9 +946,37 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
               localModelQwen4VariantId: manifest.model_id
             } as Partial<DesktopPrefs>)
             deps.broadcastPrefs?.(nextPrefs)
+            if (activateAfterImport && qwen4Local) {
+              try {
+                await qwen4Local.restartServerBaseUrl()
+                if (verifyOnActivate) {
+                  const receipt = await runQualifyAndPersist({ variantId: manifest.model_id })
+                  if (!receipt.mandatoryPassed) {
+                    throw new Error(
+                      `Imported model failed qualification (${receipt.failureCode ?? "mandatory_probe_failed"}).`
+                    )
+                  }
+                } else {
+                  recordVerifiedSelection(manifest.model_id)
+                  rollbackNotice = null
+                }
+              } catch (actErr) {
+                const reason = actErr instanceof Error ? actErr.message : String(actErr)
+                const rb = await rollbackToLastVerifiedSelection(manifest.model_id, reason)
+                const snapshot = buildEnrichedSnapshot()
+                inner.broadcastNow()
+                return {
+                  ok: false,
+                  rolledBack: rb !== null,
+                  ...(rb ? { rollbackNotice: rb.rollbackNotice, prefs: rb.prefs } : {}),
+                  error: reason,
+                  snapshot
+                }
+              }
+            }
             const snapshot = buildEnrichedSnapshot()
             inner.broadcastNow()
-            return { ok: true, manifest, snapshot, prefs: nextPrefs }
+            return { ok: true, manifest, snapshot, prefs: deps.getPrefs() }
           } catch (err) {
             const snapshot = buildEnrichedSnapshot()
             inner.broadcastNow()
@@ -619,7 +996,8 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           }
           try {
             const manifest = await psionic.importCustomModel(filePath)
-            const nextPrefs = isQwen4VariantId(manifest.model_id)
+            const importedQwen4 = isQwen4VariantId(manifest.model_id)
+            const nextPrefs = importedQwen4
               ? deps.savePrefs({
                   localModelQwen4VariantId: manifest.model_id
                 } as Partial<DesktopPrefs>)
@@ -628,9 +1006,37 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
                   return deps.savePrefs({ localModelVariantId: INKLING_2_MINI_CUSTOM.id })
                 })()
             deps.broadcastPrefs?.(nextPrefs)
+            if (activateAfterImport && importedQwen4 && qwen4Local) {
+              try {
+                await qwen4Local.restartServerBaseUrl()
+                if (verifyOnActivate) {
+                  const receipt = await runQualifyAndPersist({ variantId: manifest.model_id })
+                  if (!receipt.mandatoryPassed) {
+                    throw new Error(
+                      `Imported model failed qualification (${receipt.failureCode ?? "mandatory_probe_failed"}).`
+                    )
+                  }
+                } else {
+                  recordVerifiedSelection(manifest.model_id)
+                  rollbackNotice = null
+                }
+              } catch (actErr) {
+                const reason = actErr instanceof Error ? actErr.message : String(actErr)
+                const rb = await rollbackToLastVerifiedSelection(manifest.model_id, reason)
+                const snapshot = buildEnrichedSnapshot()
+                inner.broadcastNow()
+                return {
+                  ok: false,
+                  rolledBack: rb !== null,
+                  ...(rb ? { rollbackNotice: rb.rollbackNotice, prefs: rb.prefs } : {}),
+                  error: reason,
+                  snapshot
+                }
+              }
+            }
             const snapshot = buildEnrichedSnapshot()
             inner.broadcastNow()
-            return { ok: true, manifest, snapshot, prefs: nextPrefs }
+            return { ok: true, manifest, snapshot, prefs: deps.getPrefs() }
           } catch (err) {
             const snapshot = buildEnrichedSnapshot()
             inner.broadcastNow()
@@ -825,6 +1231,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       return res
     },
     dispose: async () => {
+      clearBootstrapSettleTimer()
       psionic.off("download-progress", onProgress)
       psionic.off("status-change", onIdleCheck)
       psionic.off("companion-change", onIdleCheck)

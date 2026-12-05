@@ -463,6 +463,13 @@ export type DesktopLocalModelIdeMethod =
   | "localModelDownloadCompanion"
   | "localModelVerifyCompanion"
   | "localModelDeleteCompanion"
+  | "localModelReprobeHardware"
+  | "localModelPreflightHf"
+  | "localModelStartBootstrap"
+  | "localModelSetBootstrap"
+  | "localModelSetEntryConfig"
+  | "localModelSetLora"
+  | "localModelQualify"
 
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
@@ -474,6 +481,7 @@ export type DesktopIdeInvokeMethod =
   | DesktopLocalModelIdeMethod
 
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
+export type LocalModelEntryReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh"
 export type LocalModelBackend = "metal" | "cuda" | "none"
 export type LocalModelHardwareVerdict =
   | "LM_HW_OK"
@@ -481,6 +489,28 @@ export type LocalModelHardwareVerdict =
   | "LM_HW_LOW_RAM_MAC"
   | "LM_HW_NO_GPU"
   | "LM_HW_LOW_VRAM_CUDA"
+  | "LM_HW_VRAM_CONTENTION"
+  | "LM_HW_DRIVER_TOO_OLD"
+  | "LM_HW_UNSUPPORTED_GPU_VENDOR"
+
+export interface LocalModelGpuDeviceBridgeSnapshot {
+  readonly index: number
+  readonly vendor: "apple" | "nvidia" | "amd" | "intel" | "unknown"
+  readonly name: string
+  readonly pciDeviceId?: string | undefined
+  readonly memoryType: "discrete" | "unified" | "none"
+  readonly vramTotalMB: number
+  readonly vramFreeMB: number
+  readonly vramUsedByOthersMB: number
+  readonly contentionWarning: boolean
+  readonly smMajor: number
+  readonly smMinor: number
+  readonly appleFamily: number
+  readonly integratedIgpu: boolean
+  readonly interconnectRank: number
+  readonly supportedByEngine: boolean
+  readonly diagnosticCode: string | null
+}
 
 export type LocalModelVariantState =
   | "not_installed"
@@ -510,6 +540,15 @@ export interface LocalModelHardwareSnapshot {
   readonly freeDiskBytes: number
   readonly binaryAvailable: boolean
   readonly probeError: string | null
+  readonly schemaVersion?: 2 | undefined
+  readonly driverVersion?: string | null | undefined
+  readonly cudaDriverFloorOk?: boolean | undefined
+  readonly temporarilyBlocked?: boolean | undefined
+  readonly usableDeviceBytes?: number | undefined
+  readonly displayMarginBytes?: number | undefined
+  readonly diagnosticCode?: string | null | undefined
+  readonly gpuVramFreeMB?: number | undefined
+  readonly devices?: ReadonlyArray<LocalModelGpuDeviceBridgeSnapshot> | undefined
 }
 
 export interface LocalModelVariantSnapshot {
@@ -537,6 +576,12 @@ export interface LocalModelVariantSnapshot {
   readonly totalBytes: number
   readonly verifyPct: number
   readonly error: string | null
+  readonly estimatedDeviceGiB?: number | undefined
+  readonly estimatedHostGiB?: number | undefined
+  readonly measuredTokPerSec?: number | undefined
+  readonly verifiedTools?: boolean | undefined
+  readonly verifiedVision?: boolean | undefined
+  readonly qualificationPassed?: boolean | undefined
 }
 
 export type Qwen4CompanionId = "qwen4-mtp-q4km" | "qwen4-mmproj-bf16"
@@ -640,6 +685,31 @@ export interface LocalModelServerSnapshot {
   readonly error: string | null
 }
 
+export type LocalModelBootstrapPhase =
+  | "idle"
+  | "downloading_starter"
+  | "serving_starter_downloading_target"
+  | "awaiting_turn_settle"
+  | "swapping_to_target"
+  | "ready"
+  | "failed"
+
+export interface LocalModelBootstrapSnapshot {
+  readonly enabled: boolean
+  readonly phase: LocalModelBootstrapPhase
+  readonly starterVariantId: string | null
+  readonly targetVariantId: string | null
+  readonly statusText: string | null
+  readonly error: string | null
+}
+
+export interface LocalModelRollbackNotice {
+  readonly failedVariantId: string
+  readonly restoredVariantId: string
+  readonly reason: string
+  readonly atMs: number
+}
+
 export interface LocalModelSnapshot {
   readonly hardware: LocalModelHardwareSnapshot
   readonly activeVariantId: string
@@ -653,6 +723,8 @@ export interface LocalModelSnapshot {
   readonly verifyPct: number
   readonly dspark: LocalModelDsparkSnapshot
   readonly qwen4?: LocalModelQwen4Snapshot | undefined
+  readonly bootstrap?: LocalModelBootstrapSnapshot | undefined
+  readonly rollbackNotice?: LocalModelRollbackNotice | null | undefined
   readonly server: LocalModelServerSnapshot
   readonly telemetry: LocalModelTelemetrySnapshot | null
   readonly logPath: string
@@ -667,6 +739,11 @@ export interface DesktopModelOption {
   readonly outputLimit: number
   readonly local?: boolean | undefined
   readonly ready?: boolean | undefined
+  readonly measuredTokPerSec?: number | undefined
+  readonly verifiedTools?: boolean | undefined
+  readonly verifiedVision?: boolean | undefined
+  readonly bootstrapStatusText?: string | undefined
+  readonly contentionWarningText?: string | undefined
 }
 
 export interface ErgoEndpointStatus {

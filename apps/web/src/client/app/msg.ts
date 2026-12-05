@@ -611,6 +611,10 @@ export const AppMsg = UiSchema.TaggedEnum({
   LocalModelHfTokenDraftChanged: { value: Schema.String },
   LocalModelClickedSaveHfToken: {},
   LocalModelClickedClearHfToken: {},
+  LocalModelClickedReprobeHardware: {},
+  LocalModelClickedQualify: { variantId: Schema.optional(Schema.String) },
+  LocalModelClickedStartBootstrap: { targetVariantId: Schema.optional(Schema.String) },
+  LocalModelToggledBootstrap: { enabled: Schema.Boolean },
   LocalModelDismissedError: {},
 
   // Unified right split pane & Qwen4-35B-A3B Effect 3D Inference Visualizer

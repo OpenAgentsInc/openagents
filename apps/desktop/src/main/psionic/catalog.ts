@@ -18,6 +18,7 @@ import {
   type PsionicOverlayKind,
   type SwarmLocator,
 } from "@openagentsinc/agent/sidecars/catalog.ts";
+import type { PsionicHardwareReport } from "@openagentsinc/agent/sidecars/hardware.ts";
 
 export {
   DEFAULT_DISK_HEADROOM_BYTES,
@@ -415,4 +416,291 @@ export function selectDefaultQwen4Variant(
     return QWEN4_35B_A3B_Q4KM;
   }
   return QWEN4_35B_A3B_IQ2XS;
+}
+
+export interface SelectRecommendedLocalVariantOptions {
+  /** Minimum context length required for full-tier Qwen4 selection (defaults to `65_536` / `64K`). */
+  readonly contextFloorTokens?: number | undefined;
+  /** Optional explicit usable GPU memory override in bytes. */
+  readonly usableDeviceBytes?: number | undefined;
+  /** Optional explicit free disk space override in bytes. */
+  readonly freeDiskBytes?: number | undefined;
+  /** Include variants that require a Hugging Face token (defaults to `false`). */
+  readonly includeAuthRequired?: boolean | undefined;
+  /** Skip free-disk capacity gating (defaults to `false`). */
+  readonly ignoreDiskSpace?: boolean | undefined;
+  /** Optional extra KV-cache byte estimator when `contextFloorTokens > 65_536`. */
+  readonly estimateExtraContextBytes?:
+    | ((variant: PsionicModelVariant, contextFloorTokens: number) => number)
+    | undefined;
+}
+
+const CATALOG_GIB = 1024 ** 3;
+const CATALOG_MIB = 1024 * 1024;
+const DEFAULT_QWEN4_CONTEXT_FLOOR_TOKENS = 65_536;
+const QWEN4_QSA_KV_BYTES_PER_TOKEN = 24 * 1024;
+
+function variantCapabilityRank(variant: PsionicModelVariant): number {
+  switch (variant.id) {
+    case QWEN4_35B_A3B_Q8_0.id:
+      return 100;
+    case QWEN4_35B_A3B_Q4KM.id:
+      return 90;
+    case QWEN4_35B_A3B_IQ2XS.id:
+      return 80;
+    case INKLING_2_MINI_IQ4_NL.id:
+      return 60;
+    case INKLING_2_MINI_UNCENSORED_Q4K.id:
+      return 55;
+    case INKLING_2_MINI_UNCENSORED_IQ3S.id:
+      return 50;
+    case INKLING_2_MINI_UNCENSORED_IQ2M.id:
+      return 45;
+    default:
+      return resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? 75 : 40;
+  }
+}
+
+function resolveUsableDeviceBudgetForSelection(hwReport: PsionicHardwareReport): {
+  readonly supportedBackend: boolean;
+  readonly usableDeviceBytes: number;
+  readonly effectiveCudaGB: number;
+  readonly isUnifiedCuda: boolean;
+} {
+  if (hwReport.platform === "darwin") {
+    if (hwReport.arch !== "arm64") {
+      return {
+        supportedBackend: false,
+        usableDeviceBytes: 0,
+        effectiveCudaGB: 0,
+        isUnifiedCuda: false,
+      };
+    }
+    const sysConsistent =
+      hwReport.systemRamMB > 0 &&
+      Math.round(hwReport.systemRamMB / 1024) === hwReport.systemRamGB;
+    const sysRamMB = sysConsistent ? hwReport.systemRamMB : hwReport.systemRamGB * 1024;
+    const wsMB =
+      sysConsistent && hwReport.workingSetMB > 0
+        ? hwReport.workingSetMB
+        : Math.round(sysRamMB * 0.75);
+    return {
+      supportedBackend: true,
+      usableDeviceBytes: Math.max(0, wsMB * CATALOG_MIB),
+      effectiveCudaGB: 0,
+      isUnifiedCuda: false,
+    };
+  }
+
+  if (hwReport.backend !== "cuda" || hwReport.cudaDriverFloorOk === false) {
+    return {
+      supportedBackend: false,
+      usableDeviceBytes: 0,
+      effectiveCudaGB: 0,
+      isUnifiedCuda: false,
+    };
+  }
+
+  const nonIgpu = (hwReport.devices ?? []).filter((d) => !d.integratedIgpu);
+  const primaryCuda = nonIgpu.find((d) => d.vendor === "nvidia") ?? null;
+  if (
+    primaryCuda?.diagnosticCode === "driver_too_old" ||
+    primaryCuda?.diagnosticCode === "windows_driver_update_required"
+  ) {
+    return {
+      supportedBackend: false,
+      usableDeviceBytes: 0,
+      effectiveCudaGB: 0,
+      isUnifiedCuda: false,
+    };
+  }
+
+  const isUnifiedCuda =
+    hwReport.unifiedMemory === true ||
+    primaryCuda?.memoryType === "unified" ||
+    (hwReport.arch === "arm64" &&
+      hwReport.gpuVramTotalMB <= 0 &&
+      hwReport.gpuVramTotalGB <= 0 &&
+      (hwReport.systemRamMB > 0 || hwReport.systemRamGB > 0));
+
+  if (isUnifiedCuda) {
+    const sysRamMB =
+      hwReport.systemRamMB > 0 ? hwReport.systemRamMB : Math.max(0, hwReport.systemRamGB * 1024);
+    const wsMB =
+      hwReport.workingSetMB > 0 ? hwReport.workingSetMB : Math.round(sysRamMB * 0.75);
+    return {
+      supportedBackend: true,
+      usableDeviceBytes: Math.max(0, wsMB * CATALOG_MIB),
+      effectiveCudaGB: Math.round(wsMB / 1024),
+      isUnifiedCuda: true,
+    };
+  }
+
+  const mbMatchesGb =
+    hwReport.gpuVramTotalMB > 0 &&
+    Math.round(hwReport.gpuVramTotalMB / 1024) === hwReport.gpuVramTotalGB;
+  const vramTotalBytes = mbMatchesGb
+    ? hwReport.gpuVramTotalMB * CATALOG_MIB
+    : Math.max(0, hwReport.gpuVramTotalGB * CATALOG_GIB);
+  const displayMargin =
+    vramTotalBytes > 0 ? Math.max(256 * CATALOG_MIB, Math.round(vramTotalBytes * 0.03)) : 0;
+  const uncontendedCap = Math.max(0, vramTotalBytes - displayMargin);
+  const vramFreeBytes =
+    mbMatchesGb && hwReport.gpuVramFreeMB > 0
+      ? Math.min(vramTotalBytes, hwReport.gpuVramFreeMB * CATALOG_MIB)
+      : mbMatchesGb && primaryCuda && primaryCuda.vramTotalMB > 0
+        ? Math.min(vramTotalBytes, Math.max(0, primaryCuda.vramFreeMB) * CATALOG_MIB)
+        : uncontendedCap;
+
+  return {
+    supportedBackend: true,
+    usableDeviceBytes: Math.max(0, Math.min(vramFreeBytes, uncontendedCap)),
+    effectiveCudaGB: hwReport.gpuVramTotalGB,
+    isUnifiedCuda: false,
+  };
+}
+
+function maxQwen4CtxForSelection(
+  hwReport: PsionicHardwareReport,
+  effectiveCudaGB: number,
+): number {
+  if (hwReport.platform === "darwin") {
+    if (hwReport.systemRamGB >= 64) return 1_048_576;
+    if (hwReport.systemRamGB >= 36) return 262_144;
+    if (hwReport.systemRamGB >= 24) return 131_072;
+    return 65_536;
+  }
+  if (effectiveCudaGB >= 48) return 1_048_576;
+  if (effectiveCudaGB >= 24) return 262_144;
+  if (effectiveCudaGB >= 16) return 131_072;
+  return 65_536;
+}
+
+/**
+ * Deterministically picks the highest-capability standalone local variant fitting
+ * `usableDeviceBytes` and `freeDiskBytes - diskHeadroomBytes` at a `65,536` (`64K`) context floor (#14360):
+ * - `Q8_0` on `64G+` Mac / `48G+` CUDA
+ * - `Q4_K_M` on `36G+` Mac / `24G+` CUDA
+ * - `UD-IQ2_XS` on `24G+` Mac / `16G+` CUDA
+ * - `Inkling 2 Mini` compact tier on `12–20G` Mac / `8–12G` CUDA
+ * Returns `null` when the host GPU/RAM or free disk space cannot fit any catalog variant.
+ */
+export function selectRecommendedLocalVariant(
+  hwReport: PsionicHardwareReport,
+  catalog: readonly PsionicModelVariant[] = PSIONIC_MODEL_CATALOG,
+  opts: SelectRecommendedLocalVariantOptions = {},
+): PsionicModelVariant | null {
+  const budget = resolveUsableDeviceBudgetForSelection(hwReport);
+  if (!budget.supportedBackend) {
+    return null;
+  }
+
+  const usableDeviceBytes = opts.usableDeviceBytes ?? budget.usableDeviceBytes;
+  if (usableDeviceBytes <= 0) {
+    return null;
+  }
+
+  const freeDiskBytes = opts.freeDiskBytes ?? hwReport.freeDiskBytes;
+  const contextFloor = opts.contextFloorTokens ?? DEFAULT_QWEN4_CONTEXT_FLOOR_TOKENS;
+  const includeAuth = opts.includeAuthRequired === true;
+
+  const candidates = catalog
+    .filter(
+      (v) =>
+        !v.isCustom &&
+        v.baseVariantId === null &&
+        v.expectedBytes > 0 &&
+        (includeAuth || !v.requiresHFToken),
+    )
+    .sort((a, b) => {
+      const rankDiff = variantCapabilityRank(b) - variantCapabilityRank(a);
+      if (rankDiff !== 0) return rankDiff;
+      const aFootprint = a.gpuResidentBytes ?? a.expectedBytes;
+      const bFootprint = b.gpuResidentBytes ?? b.expectedBytes;
+      return bFootprint - aFootprint;
+    });
+
+  const maxQwenCtx = maxQwen4CtxForSelection(hwReport, budget.effectiveCudaGB);
+
+  for (const variant of candidates) {
+    if (!opts.ignoreDiskSpace) {
+      const availableForWeights = freeDiskBytes - variant.diskHeadroomBytes;
+      if (availableForWeights < variant.expectedBytes) {
+        continue;
+      }
+    }
+
+    const family = resolveVariantModelFamily(variant);
+    if (family === "qwen4-35b-a3b") {
+      if (contextFloor > maxQwenCtx) {
+        continue;
+      }
+      if (hwReport.platform === "darwin") {
+        if (hwReport.systemRamGB < variant.minRamGB) {
+          continue;
+        }
+      } else {
+        if (budget.effectiveCudaGB < variant.minVramGB) {
+          continue;
+        }
+        if (
+          !budget.isUnifiedCuda &&
+          variant.pleMmapBytes !== undefined &&
+          variant.pleMmapBytes > 0 &&
+          hwReport.systemRamGB > 0
+        ) {
+          const minHostRamForPleGB = Math.ceil(variant.pleMmapBytes / CATALOG_GIB) + 4;
+          if (hwReport.systemRamGB < minHostRamForPleGB) {
+            continue;
+          }
+        }
+      }
+
+      const baseResidentBytes =
+        variant.gpuResidentBytes && variant.gpuResidentBytes > 0
+          ? variant.gpuResidentBytes
+          : variant.expectedBytes;
+      const extraKvBytes =
+        contextFloor > DEFAULT_QWEN4_CONTEXT_FLOOR_TOKENS
+          ? (opts.estimateExtraContextBytes?.(variant, contextFloor) ??
+            Math.ceil(
+              (contextFloor - DEFAULT_QWEN4_CONTEXT_FLOOR_TOKENS) * QWEN4_QSA_KV_BYTES_PER_TOKEN,
+            ))
+          : 0;
+      if (baseResidentBytes + extraKvBytes > usableDeviceBytes) {
+        continue;
+      }
+      return variant;
+    }
+
+    // Compact tier (Inkling 2 Mini): max context is 65,536
+    if (opts.contextFloorTokens !== undefined && opts.contextFloorTokens > 65_536) {
+      continue;
+    }
+
+    if (hwReport.platform === "darwin") {
+      if (hwReport.systemRamGB < variant.minRamGB) {
+        continue;
+      }
+      const requiredMetalBytes = Math.min(
+        variant.expectedBytes,
+        Math.max(1, variant.minRamGB - 4) * CATALOG_GIB,
+      );
+      if (requiredMetalBytes > usableDeviceBytes) {
+        continue;
+      }
+      return variant;
+    }
+
+    if (budget.effectiveCudaGB < variant.minVramGB) {
+      continue;
+    }
+    const requiredCudaBytes = Math.max(1, variant.minVramGB - 1) * CATALOG_GIB;
+    if (requiredCudaBytes > usableDeviceBytes) {
+      continue;
+    }
+    return variant;
+  }
+
+  return null;
 }

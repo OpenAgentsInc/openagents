@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (4 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -102,3 +102,35 @@ Checks: `./vendor/coax/coax/bin/coax test runtime/agent/desktop/scheduled.coax`,
 `./vendor/coax/coax/bin/coax test runtime/agent/desktop/webhook-auth.coax`,
 `./vendor/coax/coax/bin/coax mutate runtime/agent/desktop/webhook-auth.coax --changed origin/main`,
 `./vendor/coax/coax/bin/coax test apps/daemon/host.coax`, and `apps/daemon/host.coax sched-selftest`.
+
+## Desktop & Agent local model onboarding enforces multi-GPU contention admission, zero-tensor GGUF preflight, and transactional switch rollback
+
+OpenAgents Desktop (`apps/desktop/src/main/psionic/`) and `@openagentsinc/agent`
+(`packages/agent/src/sidecars/`) enforce hardware, checkpoint, memory, and runtime verification
+invariants across local Inkling 2 Mini and Qwen4-35B-A3B inference (`#14358`, `#14359`, `#14360`):
+
+- **Schema v2 multi-GPU topology & live contention admission (`#14358`).** Hardware probing
+  enumerates per-device VRAM (`vramFreeMB` vs `vramTotalMB`), promotes unified-memory CUDA hosts
+  (e.g. Grace Blackwell `GB10`) to `0.75 * systemRamMB`, filters phantom `N/A` NPU rows and
+  secondary integrated iGPUs when a discrete GPU is present, checks NVIDIA driver floors
+  (`>= 535` standard, `>= 570` Blackwell SM 12+), and emits retryable `LM_HW_VRAM_CONTENTION`
+  (`temporarilyBlocked: true`) with live `localModelReprobeHardware` recovery rather than
+  permanently marking capable GPUs unsupported.
+- **Zero-tensor GGUF v3 header inspection & architecture-exact memory estimation (`#14359`).**
+  Local imports and Hugging Face `Range` preflights (`localModelPreflightHf`) parse GGUF v3 KV
+  metadata within bounded header windows (`MAX_ARRAY_DEPTH = 64`), refusing non-chat artifacts
+  (`vision_projector`, `lora_adapter`, `embedding`, `reranker`) with actionable routing guidance
+  before downloading multi-gigabyte weights. Memory estimation (`estimateInferenceMemory`)
+  separates CPU-mmap Per-Layer Embeddings (`pleMmapBytes`) from GPU-resident weights and prices
+  hybrid Gated DeltaNet recurrent state + QSA compressed KV caches accurately across context tiers.
+- **Turn-safe bootstrap hot-swap, post-load `P1–P6` receipts, & transactional rollback (`#14360`).**
+  Instant-start bootstrap (`localModelStartBootstrap`) never interrupts an active inference stream
+  (`isTurnActive() === true` holds at `awaiting_turn_settle` until turn completion before swapping
+  servers). Post-load `P1–P6` capability qualification (`qualifyLocalModel`, `ModelProfileStore`)
+  redacts credentials and local paths before persisting receipts to `~/.openagents/models/profiles.json`.
+  Local Jinja chat-template hotfixes (`ChatTemplateOverrideIndex`) verify exact `SHA-256` digests
+  with zero network I/O, and failed variant/custom GGUF activations roll back atomically to
+  `localModelLastVerifiedSelection`.
+
+Checks: `pnpm --dir packages/agent test`, `pnpm --dir packages/ui test`, and
+`pnpm --dir apps/desktop test`.

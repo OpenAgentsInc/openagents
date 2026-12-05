@@ -907,6 +907,42 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         })
       ),
 
+    LocalModelClickedReprobeHardware: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelReprobeHardware",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedQualify: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelQualify",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {})
+          })
+        })
+      ),
+
+    LocalModelClickedStartBootstrap: ($, { targetVariantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartBootstrap",
+          paramsJson: JSON.stringify({
+            ...(targetVariantId ? { targetVariantId } : {})
+          })
+        })
+      ),
+
+    LocalModelToggledBootstrap: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetBootstrap",
+          paramsJson: JSON.stringify({ enabled })
+        })
+      ),
+
     LocalModelDismissedError: ($) => $.evolve({ localModelError: null }),
 
     // Unified right split pane update handlers

@@ -26,6 +26,27 @@ import {
   type PsionicModelVariant,
 } from "./catalog.ts";
 import { recommendQwen4ContextTokens, type PsionicBackend } from "./hardware.ts";
+import {
+  fetchQwen4PropsHttp,
+  normalizeSetLoraInput,
+  runQwen4QualifyHttp,
+  type Qwen4LoraAdapterInfo,
+  type Qwen4QualifyOptions,
+  type Qwen4QualifyResult,
+  type Qwen4RpcHostContext,
+  type Qwen4ServerProps,
+  type Qwen4SetLoraInput,
+  type Qwen4SetLoraResult,
+} from "./qwen4-local-rpc.ts";
+
+export {
+  type Qwen4LoraAdapterInfo,
+  type Qwen4QualifyOptions,
+  type Qwen4QualifyResult,
+  type Qwen4ServerProps,
+  type Qwen4SetLoraInput,
+  type Qwen4SetLoraResult,
+};
 
 export interface Qwen4LocalResolvedPaths {
   readonly supported: boolean;
@@ -76,6 +97,10 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly getPrewarmCwd?: (() => string) | undefined;
   /** Whether `prewarm()` should background-warm the Qwen4 system prefix after `/health` passes (default `true`). */
   readonly autoPrewarmPrefix?: boolean | undefined;
+  readonly getChatTemplateFile?: (() => string | null | undefined) | undefined;
+  readonly getLoraPath?: (() => string | null | undefined) | undefined;
+  readonly chatTemplateFile?: string | null | undefined;
+  readonly loraPath?: string | null | undefined;
   readonly totalMemBytes?: number | undefined;
   readonly gpuVramTotalGB?: number | undefined;
   readonly spawnCommand?:
@@ -108,6 +133,8 @@ export interface Qwen4LocalServerSnapshot {
   readonly modelFile: string | null;
   readonly mtpActive: boolean;
   readonly visionReady: boolean;
+  readonly chatTemplateFile?: string | null | undefined;
+  readonly activeLoraPath?: string | null | undefined;
   readonly startupPhase?: string | null | undefined;
   readonly startupDetail?: string | null | undefined;
   readonly error: string | null;
@@ -616,6 +643,9 @@ export class Qwen4LocalSupervisor {
   private lastSpawnedWithMmproj = false;
   private activePrewarmController: AbortController | null = null;
   private activePrewarmPromise: Promise<boolean> | null = null;
+  private lastSpawnedChatTemplateFile: string | null = null;
+  private lastSpawnedLoraPath: string | null = null;
+  private runtimeLoraOverride: string | null | undefined = undefined;
   private readonly defaultPort: number;
   private readonly opts: Qwen4LocalSupervisorOptions;
   private readonly httpSupervisor: HttpSidecarSupervisor<Qwen4HealthPayload>;
@@ -941,6 +971,8 @@ export class Qwen4LocalSupervisor {
       modelFile: this.lastSpawnedModelFile ?? this.lastHealth?.model ?? null,
       mtpActive: this.isMtpActive(),
       visionReady: this.isVisionReady(),
+      chatTemplateFile: this.lastSpawnedChatTemplateFile,
+      activeLoraPath: this.lastSpawnedLoraPath,
       startupPhase: this.starting ? this.startupPhase : null,
       startupDetail: this.starting ? this.startupDetail : null,
       error: this.lastError,
@@ -990,8 +1022,164 @@ export class Qwen4LocalSupervisor {
   }
 
   async restartServerBaseUrl(): Promise<string> {
+    const keepRuntimeLora = this.runtimeLoraOverride;
     await this.dispose();
+    this.runtimeLoraOverride = keepRuntimeLora;
     return await this.ensureServerBaseUrl();
+  }
+
+  private async resolveRootServerUrl(ensureRunning = true): Promise<string | null> {
+    const envUrl = (this.opts.env ?? process.env)["OA_PSIONIC_QWEN4_URL"]?.trim();
+    if (envUrl) {
+      return envUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+    }
+    if (this.activeBaseUrl) {
+      return this.activeBaseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+    }
+    if (!ensureRunning) {
+      return null;
+    }
+    const baseUrl = await this.ensureServerBaseUrl();
+    return baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+  }
+
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    timeoutMs: number,
+  ): Promise<Response> {
+    const fetchImpl = this.opts.fetchFn ?? globalThis.fetch;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(100, timeoutMs));
+    try {
+      return await fetchImpl(url, {
+        ...init,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private buildRpcHostContext(): Qwen4RpcHostContext {
+    return {
+      fetchWithTimeout: (url, init, timeoutMs) => this.fetchWithTimeout(url, init, timeoutMs),
+      lastHealthCtx: this.lastHealth?.ctx ?? null,
+      lastHealthEngine: this.lastHealth?.engine ?? null,
+      effectiveContextTokens: this.getEffectiveContextTokens(),
+      visionReady: this.isVisionReady(),
+      mtpActive: this.isMtpActive(),
+      lastSpawnedLoraPath: this.lastSpawnedLoraPath,
+    };
+  }
+
+  async fetchProps(opts: {
+    readonly timeoutMs?: number | undefined;
+    readonly ensureRunning?: boolean | undefined;
+  } = {}): Promise<Qwen4ServerProps | null> {
+    const rootUrl = await this.resolveRootServerUrl(opts.ensureRunning ?? true);
+    if (!rootUrl) return null;
+    return fetchQwen4PropsHttp(rootUrl, opts.timeoutMs ?? 5_000, this.buildRpcHostContext());
+  }
+
+  async setLora(
+    input: Qwen4SetLoraInput,
+    opts: {
+      readonly timeoutMs?: number | undefined;
+      readonly ensureRunning?: boolean | undefined;
+      readonly fallbackRestart?: boolean | undefined;
+    } = {},
+  ): Promise<Qwen4SetLoraResult> {
+    const { loraPath, scale, adaptersPayload } = normalizeSetLoraInput(input);
+    const rootUrl = await this.resolveRootServerUrl(opts.ensureRunning ?? false);
+    if (!rootUrl) {
+      this.runtimeLoraOverride = loraPath;
+      this.lastSpawnedLoraPath = loraPath;
+      return {
+        ok: true,
+        activeLoraPath: loraPath,
+        scale: loraPath ? scale : 0,
+        restarted: false,
+        error: null,
+      };
+    }
+
+    const timeoutMs = opts.timeoutMs ?? 15_000;
+    const headers = { "content-type": "application/json" };
+    let res = await this.fetchWithTimeout(
+      `${rootUrl}/lora-adapters`,
+      { method: "POST", headers, body: JSON.stringify(adaptersPayload) },
+      timeoutMs,
+    );
+    if (res.status === 404 || res.status === 405) {
+      res = await this.fetchWithTimeout(
+        `${rootUrl}/v1/lora`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            action: loraPath ? "load" : "unload",
+            ...(loraPath ? { id: path.basename(loraPath) } : {}),
+            lora_path: loraPath,
+            path: loraPath,
+            scale: loraPath ? scale : 0,
+            adapters: adaptersPayload,
+          }),
+        },
+        timeoutMs,
+      );
+    }
+    if ((res.status === 404 || res.status === 405 || res.status === 501) && opts.fallbackRestart) {
+      this.runtimeLoraOverride = loraPath;
+      await this.restartServerBaseUrl();
+      return {
+        ok: true,
+        activeLoraPath: loraPath,
+        scale: loraPath ? scale : 0,
+        restarted: true,
+        error: null,
+      };
+    }
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      return {
+        ok: false,
+        activeLoraPath: this.lastSpawnedLoraPath,
+        scale,
+        restarted: false,
+        error: `LoRA update failed with HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 200)}` : ""}`,
+      };
+    }
+    const raw = (await res.json().catch(() => ({}))) as
+      | Readonly<Record<string, unknown>>
+      | ReadonlyArray<unknown>;
+    this.runtimeLoraOverride = loraPath;
+    this.lastSpawnedLoraPath = loraPath;
+    return {
+      ok: true,
+      activeLoraPath: loraPath,
+      scale: loraPath ? scale : 0,
+      restarted: false,
+      error: null,
+      raw,
+    };
+  }
+
+  async runQualify(opts: Qwen4QualifyOptions = {}): Promise<Qwen4QualifyResult> {
+    const rootUrl = await this.resolveRootServerUrl(opts.ensureRunning ?? true);
+    if (!rootUrl) {
+      return {
+        ok: false,
+        measuredTokPerSec: 0,
+        verifiedChat: false,
+        verifiedTools: false,
+        verifiedVision: false,
+        contextTokens: null,
+        activeLoraPath: this.lastSpawnedLoraPath,
+        error: "psionic-qwen4-serve is not running.",
+      };
+    }
+    return runQwen4QualifyHttp(rootUrl, opts, this.buildRpcHostContext());
   }
 
   private async spawnAndWait(): Promise<string> {
@@ -1083,6 +1271,48 @@ export class Qwen4LocalSupervisor {
       serverArgs.push("--mmproj", resolved.mmprojPath);
     }
 
+    const rawChatTemplateFile =
+      this.opts.getChatTemplateFile?.() ??
+      this.opts.chatTemplateFile ??
+      env["OA_PSIONIC_QWEN4_CHAT_TEMPLATE_FILE"]?.trim() ??
+      null;
+    const candidateChatTemplateFile =
+      typeof rawChatTemplateFile === "string" && rawChatTemplateFile.trim().length > 0
+        ? rawChatTemplateFile.trim()
+        : null;
+    let effectiveChatTemplateFile: string | null = null;
+    if (candidateChatTemplateFile) {
+      if (this.opts.spawnCommand || isNonEmptyFile(candidateChatTemplateFile)) {
+        effectiveChatTemplateFile = candidateChatTemplateFile;
+        serverArgs.push("--chat-template-file", effectiveChatTemplateFile);
+      } else {
+        this.opts.logWarn?.(
+          `Skipping missing Qwen4 chat template override file: ${candidateChatTemplateFile}`,
+        );
+      }
+    }
+
+    const rawLoraPath =
+      this.runtimeLoraOverride !== undefined
+        ? this.runtimeLoraOverride
+        : (this.opts.getLoraPath?.() ??
+          this.opts.loraPath ??
+          env["OA_PSIONIC_QWEN4_LORA_PATH"]?.trim() ??
+          null);
+    const candidateLoraPath =
+      typeof rawLoraPath === "string" && rawLoraPath.trim().length > 0
+        ? rawLoraPath.trim()
+        : null;
+    let effectiveLoraPath: string | null = null;
+    if (candidateLoraPath) {
+      if (this.opts.spawnCommand || isNonEmptyFile(candidateLoraPath)) {
+        effectiveLoraPath = candidateLoraPath;
+        serverArgs.push("--lora", effectiveLoraPath);
+      } else {
+        this.opts.logWarn?.(`Skipping missing Qwen4 LoRA adapter file: ${candidateLoraPath}`);
+      }
+    }
+
     this.starting = true;
     this.lastError = null;
     this.setStartupStatus({
@@ -1124,6 +1354,8 @@ export class Qwen4LocalSupervisor {
       this.lastSpawnedModelFile = resolved.modelPath ? path.basename(resolved.modelPath) : null;
       this.lastSpawnedWithMtp = useMtp;
       this.lastSpawnedWithMmproj = useMmproj;
+      this.lastSpawnedChatTemplateFile = effectiveChatTemplateFile;
+      this.lastSpawnedLoraPath = effectiveLoraPath;
       this.activeBaseUrl = baseUrl;
       return baseUrl;
     } catch (err) {
@@ -1150,6 +1382,9 @@ export class Qwen4LocalSupervisor {
     this.lastSpawnedModelFile = null;
     this.lastSpawnedWithMtp = false;
     this.lastSpawnedWithMmproj = false;
+    this.lastSpawnedChatTemplateFile = null;
+    this.lastSpawnedLoraPath = null;
+    this.runtimeLoraOverride = undefined;
     await this.httpSupervisor.stopProcess();
   }
 }

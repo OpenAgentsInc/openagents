@@ -5,6 +5,11 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import {
+  describeNonChatArtifactRefusal,
+  inspectLocalGgufFile,
+  type GgufInspection,
+} from "@openagentsinc/agent/sidecars/ggufInspector.ts";
+import {
   isRetryableStatus,
   sleep,
 } from "@openagentsinc/agent/sidecars/storeHelpers.ts";
@@ -63,6 +68,35 @@ export async function validateGGUFHeader(
       return `${baseName} has unsupported GGUF version v${version} (expected v3).`;
     }
 
+    const tensorCount = head.readBigUInt64LE(8);
+    const kvCount = head.readBigUInt64LE(16);
+    if (tensorCount <= 10_000_000n && kvCount > 0n && kvCount <= 1_000_000n) {
+      const inspected = await inspectLocalGgufFile(filePath);
+      if (!inspected.ok) {
+        return inspected.message;
+      }
+      const info: GgufInspection = inspected.inspection;
+      if (expectOverlay) {
+        if (info.kind !== "lora_adapter") {
+          return `${baseName} does not appear to be a GGUF LoRA adapter (detected kind '${info.kind}').`;
+        }
+        return null;
+      }
+      if (info.kind !== "chat") {
+        return (
+          describeNonChatArtifactRefusal(info.kind, baseName) ??
+          `${baseName} is a '${info.kind}' artifact rather than a base chat checkpoint.`
+        );
+      }
+      if (expectedArch === "qwen4exp" && info.architecture !== "qwen4exp") {
+        return `${baseName} is not a Qwen4 35B-A3B checkpoint (expected GGUF v3 architecture 'qwen4exp', got '${info.architecture ?? "unknown"}').`;
+      }
+      if (expectedArch === "inkling2_loop" && info.architecture !== "inkling2_loop") {
+        return `${baseName} is not an Inkling 2 Mini checkpoint (expected GGUF v3 architecture 'inkling2_loop', got '${info.architecture ?? "unknown"}').`;
+      }
+      return null;
+    }
+
     if (expectOverlay) {
       const hasLora =
         head.includes(Buffer.from("lora", "utf8")) ||
@@ -100,11 +134,104 @@ export function expectedArchitectureForVariant(
   return resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? "qwen4exp" : "inkling2_loop";
 }
 
+export function readVerifiedCompanionManifestFromDisk(opts: {
+  readonly companion: PsionicCompanionFile;
+  readonly manifestPath: string;
+  readonly companionPath: string;
+  readonly defaultLoops: number;
+}): PsionicManifest | null {
+  let raw: string;
+  let stat: fs.Stats;
+  try {
+    raw = fs.readFileSync(opts.manifestPath, "utf8");
+    stat = fs.statSync(opts.companionPath);
+  } catch {
+    return null;
+  }
+  let parsed: Partial<PsionicManifest>;
+  try {
+    parsed = JSON.parse(raw) as Partial<PsionicManifest>;
+  } catch {
+    return null;
+  }
+  if (
+    parsed.verified !== true ||
+    parsed.model_id !== opts.companion.id ||
+    parsed.weights !== opts.companion.fileName ||
+    typeof parsed.bytes !== "number" ||
+    typeof parsed.mtime !== "number" ||
+    typeof parsed.sha256 !== "string" ||
+    parsed.sha256.length === 0
+  ) {
+    return null;
+  }
+  if (opts.companion.sha256 && parsed.sha256.toLowerCase() !== opts.companion.sha256.toLowerCase()) {
+    return null;
+  }
+  const diskMtimeSec = Math.floor(stat.mtimeMs / 1000);
+  if (stat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
+    return null;
+  }
+  return {
+    model_id: parsed.model_id,
+    weights: parsed.weights,
+    bytes: parsed.bytes,
+    sha256: parsed.sha256.toLowerCase(),
+    mtime: parsed.mtime,
+    verified: true,
+    loops: typeof parsed.loops === "number" ? parsed.loops : opts.defaultLoops,
+    verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
+  };
+}
+
+export async function inspectManifestGgufMetaOnDisk(
+  filePath: string,
+): Promise<PsionicManifestGgufMeta | undefined> {
+  try {
+    const fh = await fsp.open(filePath, "r");
+    try {
+      const hdr = Buffer.alloc(24);
+      const { bytesRead } = await fh.read(hdr, 0, 24, 0);
+      if (bytesRead < 24) return undefined;
+      if (hdr[0] !== 0x47 || hdr[1] !== 0x47 || hdr[2] !== 0x55 || hdr[3] !== 0x46) {
+        return undefined;
+      }
+      const tensorCount = hdr.readBigUInt64LE(8);
+      const kvCount = hdr.readBigUInt64LE(16);
+      if (tensorCount > 10_000_000n || kvCount === 0n || kvCount > 1_000_000n) {
+        return undefined;
+      }
+    } finally {
+      await fh.close().catch(() => {});
+    }
+    const res = await inspectLocalGgufFile(filePath);
+    if (!res.ok) return undefined;
+    const info: GgufInspection = res.inspection;
+    return {
+      architecture: info.architecture,
+      quantization: info.quantizationLabel,
+      block_count: info.blockCount,
+      context_length: info.maxContextLength,
+      template_sha256: info.templateSignals.sha256,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export interface PsionicManifestShard {
   fileName: string;
   bytes: number;
   sha256: string;
   mtime: number;
+}
+
+export interface PsionicManifestGgufMeta {
+  architecture: string | null;
+  quantization: string | null;
+  block_count: number | null;
+  context_length: number | null;
+  template_sha256: string | null;
 }
 
 /** Legacy-compatible manifest.json schema shared with Swift/Coax stores (+ optional multi-shard metadata). */
@@ -118,6 +245,7 @@ export interface PsionicManifest {
   loops: number;
   verified_at: number;
   shards?: readonly PsionicManifestShard[];
+  gguf_meta?: PsionicManifestGgufMeta;
 }
 
 export type PsionicVariantInstallState =
@@ -626,6 +754,9 @@ export function readVerifiedVariantManifestFromDisk(opts: {
       loops: typeof parsed.loops === "number" ? parsed.loops : opts.defaultLoops,
       verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : parsed.mtime,
       shards: verifiedShards,
+      ...(parsed.gguf_meta && typeof parsed.gguf_meta === "object"
+        ? { gguf_meta: parsed.gguf_meta }
+        : {}),
     };
   }
 
@@ -650,5 +781,8 @@ export function readVerifiedVariantManifestFromDisk(opts: {
     verified: true,
     loops: typeof parsed.loops === "number" ? parsed.loops : opts.defaultLoops,
     verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
+    ...(parsed.gguf_meta && typeof parsed.gguf_meta === "object"
+      ? { gguf_meta: parsed.gguf_meta }
+      : {}),
   };
 }

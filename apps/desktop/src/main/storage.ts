@@ -13,6 +13,22 @@ import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
+export type LocalModelEntryReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh"
+
+export interface LocalModelEntryConfig {
+  readonly contextTokens?: number | undefined
+  readonly mtpEnabled?: boolean | undefined
+  readonly visionEnabled?: boolean | undefined
+  readonly activeLoraId?: string | null | undefined
+  readonly reasoningEffort?: LocalModelEntryReasoningEffort | undefined
+}
+
+export interface LocalModelLastVerifiedSelection {
+  readonly variantId: string
+  readonly contextTokens: number
+  readonly activeLoraId?: string | null | undefined
+}
+
 export type DesktopColorThemePref =
   | "institute-noir"
   | "dark"
@@ -47,6 +63,9 @@ export interface DesktopPrefs {
   readonly localModelDsparkEnabled: boolean
   readonly localModelQwen4MtpEnabled: boolean
   readonly localModelQwen4VisionEnabled: boolean
+  readonly localModelConfigs: Readonly<Record<string, LocalModelEntryConfig>>
+  readonly localModelLastVerifiedSelection: LocalModelLastVerifiedSelection | null
+  readonly localModelBootstrapEnabled: boolean
   readonly localOnlyMode: boolean
   readonly ergoEndpointUrl: string
   readonly claudeDelegateEnabled: boolean
@@ -93,6 +112,21 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelDsparkEnabled: true,
   localModelQwen4MtpEnabled: true,
   localModelQwen4VisionEnabled: true,
+  localModelConfigs: {
+    "inkling-2-mini": {
+      contextTokens: 0,
+      mtpEnabled: true,
+      reasoningEffort: "medium"
+    },
+    "qwen4-35b-a3b": {
+      contextTokens: 0,
+      mtpEnabled: true,
+      visionEnabled: true,
+      reasoningEffort: "medium"
+    }
+  },
+  localModelLastVerifiedSelection: null,
+  localModelBootstrapEnabled: true,
   localOnlyMode: false,
   ergoEndpointUrl: "",
   claudeDelegateEnabled: false,
@@ -147,6 +181,13 @@ export interface DesktopStore {
 
 const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
 const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
+const VALID_ENTRY_REASONING_EFFORTS = new Set<LocalModelEntryReasoningEffort>([
+  "off",
+  "low",
+  "medium",
+  "high",
+  "xhigh"
+])
 const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>([
   "institute-noir",
   "dark",
@@ -157,6 +198,26 @@ const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>([
   "light-high-contrast",
   "light-colorblind"
 ])
+
+function isQwen4ModelKey(rawKey: string): boolean {
+  const k = rawKey.trim().toLowerCase()
+  return k === "qwen4-35b-a3b" || k === "psionic/qwen4-35b-a3b" || k.startsWith("qwen4-")
+}
+
+function isInklingModelKey(rawKey: string): boolean {
+  const k = rawKey.trim().toLowerCase()
+  return k === "inkling-2-mini" || k === "psionic/inkling-2-mini" || k.startsWith("inkling-")
+}
+
+function coerceLegacyReasoningEffort(
+  effort: LocalModelEntryReasoningEffort | undefined,
+  fallback: LocalModelReasoningEffort
+): LocalModelReasoningEffort {
+  if (!effort) return fallback
+  if (effort === "off") return "low"
+  if (effort === "xhigh") return "high"
+  return VALID_REASONING_EFFORTS.has(effort) ? effort : fallback
+}
 
 function normalizeLocalModelContextTokens(raw: unknown, fallback: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
@@ -170,6 +231,147 @@ function normalizeQwen4ModelContextTokens(raw: unknown, fallback: number): numbe
   const rounded = Math.round(raw)
   if (rounded <= 0) return 0
   return Math.max(4096, Math.min(1_048_576, rounded))
+}
+
+function normalizeEntryConfigForKey(key: string, rawEntry: unknown): LocalModelEntryConfig | null {
+  if (typeof rawEntry !== "object" || rawEntry === null || Array.isArray(rawEntry)) {
+    return null
+  }
+  const rec = rawEntry as Record<string, unknown>
+  const isQwen = isQwen4ModelKey(key)
+  const contextTokens =
+    rec["contextTokens"] !== undefined
+      ? isQwen
+        ? normalizeQwen4ModelContextTokens(rec["contextTokens"], 0)
+        : normalizeLocalModelContextTokens(rec["contextTokens"], 0)
+      : undefined
+  const mtpEnabled = typeof rec["mtpEnabled"] === "boolean" ? rec["mtpEnabled"] : undefined
+  const visionEnabled = typeof rec["visionEnabled"] === "boolean" ? rec["visionEnabled"] : undefined
+  const activeLoraId =
+    rec["activeLoraId"] === null
+      ? null
+      : typeof rec["activeLoraId"] === "string"
+        ? rec["activeLoraId"].trim() || null
+        : undefined
+  const reasoningEffort =
+    typeof rec["reasoningEffort"] === "string" &&
+    VALID_ENTRY_REASONING_EFFORTS.has(rec["reasoningEffort"] as LocalModelEntryReasoningEffort)
+      ? (rec["reasoningEffort"] as LocalModelEntryReasoningEffort)
+      : undefined
+
+  return {
+    ...(contextTokens !== undefined ? { contextTokens } : {}),
+    ...(mtpEnabled !== undefined ? { mtpEnabled } : {}),
+    ...(visionEnabled !== undefined ? { visionEnabled } : {}),
+    ...(activeLoraId !== undefined ? { activeLoraId } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {})
+  }
+}
+
+function parseLocalModelConfigsMap(raw: unknown): Record<string, LocalModelEntryConfig> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return {}
+  }
+  const out: Record<string, LocalModelEntryConfig> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = k.trim()
+    if (!cleanKey) continue
+    const normalized = normalizeEntryConfigForKey(cleanKey, v)
+    if (normalized) {
+      out[cleanKey] = normalized
+    }
+  }
+  return out
+}
+
+function findFamilyEntryInMap(
+  configs: Readonly<Record<string, LocalModelEntryConfig>>,
+  family: "qwen4-35b-a3b" | "inkling-2-mini",
+  preferredVariantId?: string
+): LocalModelEntryConfig | undefined {
+  if (family === "qwen4-35b-a3b") {
+    if (configs["qwen4-35b-a3b"]) return configs["qwen4-35b-a3b"]
+    if (configs["psionic/qwen4-35b-a3b"]) return configs["psionic/qwen4-35b-a3b"]
+    if (preferredVariantId && configs[preferredVariantId]) return configs[preferredVariantId]
+    for (const [k, v] of Object.entries(configs)) {
+      if (isQwen4ModelKey(k)) return v
+    }
+    return undefined
+  }
+  if (configs["inkling-2-mini"]) return configs["inkling-2-mini"]
+  if (configs["psionic/inkling-2-mini"]) return configs["psionic/inkling-2-mini"]
+  if (preferredVariantId && !isQwen4ModelKey(preferredVariantId) && configs[preferredVariantId]) {
+    return configs[preferredVariantId]
+  }
+  for (const [k, v] of Object.entries(configs)) {
+    if (isInklingModelKey(k)) return v
+  }
+  return undefined
+}
+
+function parseLastVerifiedSelection(raw: unknown): LocalModelLastVerifiedSelection | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw !== "object" || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const variantId = typeof rec["variantId"] === "string" ? rec["variantId"].trim() : ""
+  if (!variantId) return null
+  const rawCtx = Number(rec["contextTokens"])
+  if (!Number.isFinite(rawCtx) || rawCtx < 0) return null
+  const contextTokens = rawCtx === 0 ? 0 : Math.max(4096, Math.min(1_048_576, Math.round(rawCtx)))
+  const activeLoraId =
+    rec["activeLoraId"] === null
+      ? null
+      : typeof rec["activeLoraId"] === "string"
+        ? rec["activeLoraId"].trim() || null
+        : undefined
+  return {
+    variantId,
+    contextTokens,
+    ...(activeLoraId !== undefined ? { activeLoraId } : {})
+  }
+}
+
+export function getLocalModelEntryConfig(
+  prefs: Pick<
+    DesktopPrefs,
+    | "localModelConfigs"
+    | "localModelContextTokens"
+    | "localModelDsparkEnabled"
+    | "localModelQwen4ContextTokens"
+    | "localModelQwen4MtpEnabled"
+    | "localModelQwen4VisionEnabled"
+    | "localModelReasoningEffort"
+  >,
+  modelOrVariantId: string
+): LocalModelEntryConfig {
+  const clean = modelOrVariantId.trim()
+  const exact = clean ? prefs.localModelConfigs[clean] : undefined
+  if (isQwen4ModelKey(clean)) {
+    const base = prefs.localModelConfigs["qwen4-35b-a3b"]
+    return {
+      contextTokens: exact?.contextTokens ?? base?.contextTokens ?? prefs.localModelQwen4ContextTokens,
+      mtpEnabled: exact?.mtpEnabled ?? base?.mtpEnabled ?? prefs.localModelQwen4MtpEnabled,
+      visionEnabled: exact?.visionEnabled ?? base?.visionEnabled ?? prefs.localModelQwen4VisionEnabled,
+      ...(exact?.activeLoraId !== undefined
+        ? { activeLoraId: exact.activeLoraId }
+        : base?.activeLoraId !== undefined
+          ? { activeLoraId: base.activeLoraId }
+          : {}),
+      reasoningEffort: exact?.reasoningEffort ?? base?.reasoningEffort ?? prefs.localModelReasoningEffort
+    }
+  }
+  const base = prefs.localModelConfigs["inkling-2-mini"]
+  return {
+    contextTokens: exact?.contextTokens ?? base?.contextTokens ?? prefs.localModelContextTokens,
+    mtpEnabled: exact?.mtpEnabled ?? base?.mtpEnabled ?? prefs.localModelDsparkEnabled,
+    ...(exact?.visionEnabled !== undefined ? { visionEnabled: exact.visionEnabled } : {}),
+    ...(exact?.activeLoraId !== undefined
+      ? { activeLoraId: exact.activeLoraId }
+      : base?.activeLoraId !== undefined
+        ? { activeLoraId: base.activeLoraId }
+        : {}),
+    reasoningEffort: exact?.reasoningEffort ?? base?.reasoningEffort ?? prefs.localModelReasoningEffort
+  }
 }
 
 function defaultConfigDir(): string {
@@ -376,27 +578,114 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       typeof raw["preferredEditor"] === "string" && raw["preferredEditor"].trim().length > 0
         ? raw["preferredEditor"].trim()
         : DEFAULT_DESKTOP_PREFS.preferredEditor
+    const rawConfigs = parseLocalModelConfigsMap(raw["localModelConfigs"])
     const localModelVariantId =
       typeof raw["localModelVariantId"] === "string"
         ? raw["localModelVariantId"].trim()
         : DEFAULT_DESKTOP_PREFS.localModelVariantId
-    const localModelContextTokens = normalizeLocalModelContextTokens(
-      raw["localModelContextTokens"],
-      DEFAULT_DESKTOP_PREFS.localModelContextTokens
-    )
     const localModelQwen4VariantId =
       typeof raw["localModelQwen4VariantId"] === "string"
         ? raw["localModelQwen4VariantId"].trim()
         : DEFAULT_DESKTOP_PREFS.localModelQwen4VariantId
-    const localModelQwen4ContextTokens = normalizeQwen4ModelContextTokens(
-      raw["localModelQwen4ContextTokens"],
-      DEFAULT_DESKTOP_PREFS.localModelQwen4ContextTokens
-    )
-    const localModelReasoningEffort =
+
+    const rawInklingEntry = findFamilyEntryInMap(rawConfigs, "inkling-2-mini", localModelVariantId)
+    const rawQwen4Entry = findFamilyEntryInMap(rawConfigs, "qwen4-35b-a3b", localModelQwen4VariantId)
+
+    const localModelContextTokens =
+      raw["localModelContextTokens"] !== undefined
+        ? normalizeLocalModelContextTokens(
+            raw["localModelContextTokens"],
+            DEFAULT_DESKTOP_PREFS.localModelContextTokens
+          )
+        : rawInklingEntry?.contextTokens !== undefined
+          ? normalizeLocalModelContextTokens(
+              rawInklingEntry.contextTokens,
+              DEFAULT_DESKTOP_PREFS.localModelContextTokens
+            )
+          : DEFAULT_DESKTOP_PREFS.localModelContextTokens
+
+    const localModelQwen4ContextTokens =
+      raw["localModelQwen4ContextTokens"] !== undefined
+        ? normalizeQwen4ModelContextTokens(
+            raw["localModelQwen4ContextTokens"],
+            DEFAULT_DESKTOP_PREFS.localModelQwen4ContextTokens
+          )
+        : rawQwen4Entry?.contextTokens !== undefined
+          ? normalizeQwen4ModelContextTokens(
+              rawQwen4Entry.contextTokens,
+              DEFAULT_DESKTOP_PREFS.localModelQwen4ContextTokens
+            )
+          : DEFAULT_DESKTOP_PREFS.localModelQwen4ContextTokens
+
+    const localModelReasoningEffort: LocalModelReasoningEffort =
       typeof raw["localModelReasoningEffort"] === "string" &&
       VALID_REASONING_EFFORTS.has(raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
         ? (raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
-        : DEFAULT_DESKTOP_PREFS.localModelReasoningEffort
+        : coerceLegacyReasoningEffort(
+            rawQwen4Entry?.reasoningEffort ?? rawInklingEntry?.reasoningEffort,
+            DEFAULT_DESKTOP_PREFS.localModelReasoningEffort
+          )
+
+    const localModelDsparkEnabled =
+      typeof raw["localModelDsparkEnabled"] === "boolean"
+        ? raw["localModelDsparkEnabled"]
+        : typeof rawInklingEntry?.mtpEnabled === "boolean"
+          ? rawInklingEntry.mtpEnabled
+          : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled
+
+    const localModelQwen4MtpEnabled =
+      typeof raw["localModelQwen4MtpEnabled"] === "boolean"
+        ? raw["localModelQwen4MtpEnabled"]
+        : typeof rawQwen4Entry?.mtpEnabled === "boolean"
+          ? rawQwen4Entry.mtpEnabled
+          : DEFAULT_DESKTOP_PREFS.localModelQwen4MtpEnabled
+
+    const localModelQwen4VisionEnabled =
+      typeof raw["localModelQwen4VisionEnabled"] === "boolean"
+        ? raw["localModelQwen4VisionEnabled"]
+        : typeof rawQwen4Entry?.visionEnabled === "boolean"
+          ? rawQwen4Entry.visionEnabled
+          : DEFAULT_DESKTOP_PREFS.localModelQwen4VisionEnabled
+
+    const inklingLoraFallback =
+      localModelVariantId === "inkling-2-mini-uncensored-lora"
+        ? "inkling-2-mini-uncensored-lora"
+        : undefined
+
+    const localModelConfigs: Record<string, LocalModelEntryConfig> = {
+      ...rawConfigs,
+      "inkling-2-mini": {
+        contextTokens: rawInklingEntry?.contextTokens ?? localModelContextTokens,
+        mtpEnabled: rawInklingEntry?.mtpEnabled ?? localModelDsparkEnabled,
+        reasoningEffort: rawInklingEntry?.reasoningEffort ?? localModelReasoningEffort,
+        ...(rawInklingEntry?.visionEnabled !== undefined
+          ? { visionEnabled: rawInklingEntry.visionEnabled }
+          : {}),
+        ...(rawInklingEntry?.activeLoraId !== undefined
+          ? { activeLoraId: rawInklingEntry.activeLoraId }
+          : inklingLoraFallback !== undefined
+            ? { activeLoraId: inklingLoraFallback }
+            : {})
+      },
+      "qwen4-35b-a3b": {
+        contextTokens: rawQwen4Entry?.contextTokens ?? localModelQwen4ContextTokens,
+        mtpEnabled: rawQwen4Entry?.mtpEnabled ?? localModelQwen4MtpEnabled,
+        visionEnabled: rawQwen4Entry?.visionEnabled ?? localModelQwen4VisionEnabled,
+        reasoningEffort: rawQwen4Entry?.reasoningEffort ?? localModelReasoningEffort,
+        ...(rawQwen4Entry?.activeLoraId !== undefined
+          ? { activeLoraId: rawQwen4Entry.activeLoraId }
+          : {})
+      }
+    }
+
+    const localModelLastVerifiedSelection = parseLastVerifiedSelection(
+      raw["localModelLastVerifiedSelection"]
+    )
+    const localModelBootstrapEnabled =
+      typeof raw["localModelBootstrapEnabled"] === "boolean"
+        ? raw["localModelBootstrapEnabled"]
+        : DEFAULT_DESKTOP_PREFS.localModelBootstrapEnabled
+
     const colorTheme =
       typeof raw["colorTheme"] === "string" &&
       VALID_COLOR_THEMES.has(raw["colorTheme"] as DesktopColorThemePref)
@@ -423,18 +712,12 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localModelPrewarm"] === "boolean"
           ? raw["localModelPrewarm"]
           : DEFAULT_DESKTOP_PREFS.localModelPrewarm,
-      localModelDsparkEnabled:
-        typeof raw["localModelDsparkEnabled"] === "boolean"
-          ? raw["localModelDsparkEnabled"]
-          : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled,
-      localModelQwen4MtpEnabled:
-        typeof raw["localModelQwen4MtpEnabled"] === "boolean"
-          ? raw["localModelQwen4MtpEnabled"]
-          : DEFAULT_DESKTOP_PREFS.localModelQwen4MtpEnabled,
-      localModelQwen4VisionEnabled:
-        typeof raw["localModelQwen4VisionEnabled"] === "boolean"
-          ? raw["localModelQwen4VisionEnabled"]
-          : DEFAULT_DESKTOP_PREFS.localModelQwen4VisionEnabled,
+      localModelDsparkEnabled,
+      localModelQwen4MtpEnabled,
+      localModelQwen4VisionEnabled,
+      localModelConfigs,
+      localModelLastVerifiedSelection,
+      localModelBootstrapEnabled,
       localOnlyMode:
         typeof raw["localOnlyMode"] === "boolean"
           ? raw["localOnlyMode"]
@@ -555,6 +838,163 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
 
   const savePrefs = (patch: Partial<DesktopPrefs>): DesktopPrefs => {
     const prev = getPrefs()
+    const nextLocalModelVariantId =
+      typeof patch.localModelVariantId === "string"
+        ? patch.localModelVariantId.trim()
+        : prev.localModelVariantId
+    const nextLocalModelQwen4VariantId =
+      typeof patch.localModelQwen4VariantId === "string"
+        ? patch.localModelQwen4VariantId.trim()
+        : prev.localModelQwen4VariantId
+
+    const patchConfigs =
+      patch.localModelConfigs !== undefined
+        ? parseLocalModelConfigsMap(patch.localModelConfigs)
+        : null
+    const patchedInklingEntry = patchConfigs
+      ? findFamilyEntryInMap(patchConfigs, "inkling-2-mini", nextLocalModelVariantId)
+      : undefined
+    const patchedQwen4Entry = patchConfigs
+      ? findFamilyEntryInMap(patchConfigs, "qwen4-35b-a3b", nextLocalModelQwen4VariantId)
+      : undefined
+
+    const nextLocalModelContextTokens =
+      patch.localModelContextTokens !== undefined
+        ? normalizeLocalModelContextTokens(
+            patch.localModelContextTokens,
+            prev.localModelContextTokens
+          )
+        : patchedInklingEntry?.contextTokens !== undefined
+          ? normalizeLocalModelContextTokens(
+              patchedInklingEntry.contextTokens,
+              prev.localModelContextTokens
+            )
+          : prev.localModelContextTokens
+
+    const nextLocalModelQwen4ContextTokens =
+      patch.localModelQwen4ContextTokens !== undefined
+        ? normalizeQwen4ModelContextTokens(
+            patch.localModelQwen4ContextTokens,
+            prev.localModelQwen4ContextTokens
+          )
+        : patchedQwen4Entry?.contextTokens !== undefined
+          ? normalizeQwen4ModelContextTokens(
+              patchedQwen4Entry.contextTokens,
+              prev.localModelQwen4ContextTokens
+            )
+          : prev.localModelQwen4ContextTokens
+
+    const explicitLegacyEffort =
+      patch.localModelReasoningEffort && VALID_REASONING_EFFORTS.has(patch.localModelReasoningEffort)
+        ? patch.localModelReasoningEffort
+        : undefined
+    const nextLocalModelReasoningEffort: LocalModelReasoningEffort =
+      explicitLegacyEffort ??
+      coerceLegacyReasoningEffort(
+        patchedQwen4Entry?.reasoningEffort ?? patchedInklingEntry?.reasoningEffort,
+        prev.localModelReasoningEffort
+      )
+
+    const nextLocalModelDsparkEnabled =
+      typeof patch.localModelDsparkEnabled === "boolean"
+        ? patch.localModelDsparkEnabled
+        : typeof patchedInklingEntry?.mtpEnabled === "boolean"
+          ? patchedInklingEntry.mtpEnabled
+          : prev.localModelDsparkEnabled
+
+    const nextLocalModelQwen4MtpEnabled =
+      typeof patch.localModelQwen4MtpEnabled === "boolean"
+        ? patch.localModelQwen4MtpEnabled
+        : typeof patchedQwen4Entry?.mtpEnabled === "boolean"
+          ? patchedQwen4Entry.mtpEnabled
+          : prev.localModelQwen4MtpEnabled
+
+    const nextLocalModelQwen4VisionEnabled =
+      typeof patch.localModelQwen4VisionEnabled === "boolean"
+        ? patch.localModelQwen4VisionEnabled
+        : typeof patchedQwen4Entry?.visionEnabled === "boolean"
+          ? patchedQwen4Entry.visionEnabled
+          : prev.localModelQwen4VisionEnabled
+
+    const prevInklingEntry = prev.localModelConfigs["inkling-2-mini"]
+    const prevQwen4Entry = prev.localModelConfigs["qwen4-35b-a3b"]
+    const inklingReasoning: LocalModelEntryReasoningEffort =
+      patchedInklingEntry?.reasoningEffort ??
+      (explicitLegacyEffort !== undefined
+        ? explicitLegacyEffort
+        : (prevInklingEntry?.reasoningEffort ?? nextLocalModelReasoningEffort))
+    const qwen4Reasoning: LocalModelEntryReasoningEffort =
+      patchedQwen4Entry?.reasoningEffort ??
+      (explicitLegacyEffort !== undefined
+        ? explicitLegacyEffort
+        : (prevQwen4Entry?.reasoningEffort ?? nextLocalModelReasoningEffort))
+
+    const inklingActiveLora =
+      patchedInklingEntry?.activeLoraId !== undefined
+        ? patchedInklingEntry.activeLoraId
+        : nextLocalModelVariantId === "inkling-2-mini-uncensored-lora"
+          ? "inkling-2-mini-uncensored-lora"
+          : prevInklingEntry?.activeLoraId
+    const qwen4ActiveLora =
+      patchedQwen4Entry?.activeLoraId !== undefined
+        ? patchedQwen4Entry.activeLoraId
+        : prevQwen4Entry?.activeLoraId
+
+    const mergedConfigs: Record<string, LocalModelEntryConfig> = {
+      ...prev.localModelConfigs,
+      ...(patchConfigs ?? {})
+    }
+    mergedConfigs["inkling-2-mini"] = {
+      contextTokens: nextLocalModelContextTokens,
+      mtpEnabled: nextLocalModelDsparkEnabled,
+      reasoningEffort: inklingReasoning,
+      ...(patchedInklingEntry?.visionEnabled !== undefined
+        ? { visionEnabled: patchedInklingEntry.visionEnabled }
+        : prevInklingEntry?.visionEnabled !== undefined
+          ? { visionEnabled: prevInklingEntry.visionEnabled }
+          : {}),
+      ...(inklingActiveLora !== undefined ? { activeLoraId: inklingActiveLora } : {})
+    }
+    mergedConfigs["qwen4-35b-a3b"] = {
+      contextTokens: nextLocalModelQwen4ContextTokens,
+      mtpEnabled: nextLocalModelQwen4MtpEnabled,
+      visionEnabled: nextLocalModelQwen4VisionEnabled,
+      reasoningEffort: qwen4Reasoning,
+      ...(qwen4ActiveLora !== undefined ? { activeLoraId: qwen4ActiveLora } : {})
+    }
+    // Keep any variant-specific Qwen4/Inkling entry in sync when flat RC8 fields were mutated directly.
+    if (
+      nextLocalModelQwen4VariantId &&
+      mergedConfigs[nextLocalModelQwen4VariantId] &&
+      patchConfigs?.[nextLocalModelQwen4VariantId] === undefined
+    ) {
+      mergedConfigs[nextLocalModelQwen4VariantId] = {
+        ...mergedConfigs[nextLocalModelQwen4VariantId]!,
+        ...(patch.localModelQwen4ContextTokens !== undefined
+          ? { contextTokens: nextLocalModelQwen4ContextTokens }
+          : {}),
+        ...(typeof patch.localModelQwen4MtpEnabled === "boolean"
+          ? { mtpEnabled: nextLocalModelQwen4MtpEnabled }
+          : {}),
+        ...(typeof patch.localModelQwen4VisionEnabled === "boolean"
+          ? { visionEnabled: nextLocalModelQwen4VisionEnabled }
+          : {}),
+        ...(explicitLegacyEffort !== undefined ? { reasoningEffort: explicitLegacyEffort } : {})
+      }
+    }
+
+    const nextLastVerifiedSelection =
+      patch.localModelLastVerifiedSelection === null
+        ? null
+        : patch.localModelLastVerifiedSelection !== undefined
+          ? parseLastVerifiedSelection(patch.localModelLastVerifiedSelection)
+          : prev.localModelLastVerifiedSelection
+
+    const nextBootstrapEnabled =
+      typeof patch.localModelBootstrapEnabled === "boolean"
+        ? patch.localModelBootstrapEnabled
+        : prev.localModelBootstrapEnabled
+
     const next: DesktopPrefs = {
       selectedModel:
         typeof patch.selectedModel === "string" && patch.selectedModel.trim().length > 0
@@ -586,48 +1026,21 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.fontSize === "number" && Number.isFinite(patch.fontSize)
           ? Math.max(11, Math.min(18, Math.round(patch.fontSize)))
           : prev.fontSize,
-      localModelVariantId:
-        typeof patch.localModelVariantId === "string"
-          ? patch.localModelVariantId.trim()
-          : prev.localModelVariantId,
-      localModelContextTokens:
-        patch.localModelContextTokens !== undefined
-          ? normalizeLocalModelContextTokens(
-              patch.localModelContextTokens,
-              prev.localModelContextTokens
-            )
-          : prev.localModelContextTokens,
-      localModelQwen4VariantId:
-        typeof patch.localModelQwen4VariantId === "string"
-          ? patch.localModelQwen4VariantId.trim()
-          : prev.localModelQwen4VariantId,
-      localModelQwen4ContextTokens:
-        patch.localModelQwen4ContextTokens !== undefined
-          ? normalizeQwen4ModelContextTokens(
-              patch.localModelQwen4ContextTokens,
-              prev.localModelQwen4ContextTokens
-            )
-          : prev.localModelQwen4ContextTokens,
-      localModelReasoningEffort:
-        patch.localModelReasoningEffort && VALID_REASONING_EFFORTS.has(patch.localModelReasoningEffort)
-          ? patch.localModelReasoningEffort
-          : prev.localModelReasoningEffort,
+      localModelVariantId: nextLocalModelVariantId,
+      localModelContextTokens: nextLocalModelContextTokens,
+      localModelQwen4VariantId: nextLocalModelQwen4VariantId,
+      localModelQwen4ContextTokens: nextLocalModelQwen4ContextTokens,
+      localModelReasoningEffort: nextLocalModelReasoningEffort,
       localModelPrewarm:
         typeof patch.localModelPrewarm === "boolean"
           ? patch.localModelPrewarm
           : prev.localModelPrewarm,
-      localModelDsparkEnabled:
-        typeof patch.localModelDsparkEnabled === "boolean"
-          ? patch.localModelDsparkEnabled
-          : prev.localModelDsparkEnabled,
-      localModelQwen4MtpEnabled:
-        typeof patch.localModelQwen4MtpEnabled === "boolean"
-          ? patch.localModelQwen4MtpEnabled
-          : prev.localModelQwen4MtpEnabled,
-      localModelQwen4VisionEnabled:
-        typeof patch.localModelQwen4VisionEnabled === "boolean"
-          ? patch.localModelQwen4VisionEnabled
-          : prev.localModelQwen4VisionEnabled,
+      localModelDsparkEnabled: nextLocalModelDsparkEnabled,
+      localModelQwen4MtpEnabled: nextLocalModelQwen4MtpEnabled,
+      localModelQwen4VisionEnabled: nextLocalModelQwen4VisionEnabled,
+      localModelConfigs: mergedConfigs,
+      localModelLastVerifiedSelection: nextLastVerifiedSelection,
+      localModelBootstrapEnabled: nextBootstrapEnabled,
       localOnlyMode:
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode

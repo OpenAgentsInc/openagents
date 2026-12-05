@@ -144,6 +144,178 @@ export const LocalModelCompanionParamsSchema = Schema.Struct({
   autoDownload: Schema.optional(Schema.Boolean)
 })
 
+export const DesktopGpuVendorSchema = Schema.Literals([
+  "apple",
+  "nvidia",
+  "amd",
+  "intel",
+  "unknown"
+])
+export type DesktopGpuVendor = typeof DesktopGpuVendorSchema.Type
+
+export const DesktopGpuMemoryTypeSchema = Schema.Literals([
+  "discrete",
+  "unified",
+  "none"
+])
+export type DesktopGpuMemoryType = typeof DesktopGpuMemoryTypeSchema.Type
+
+export const DesktopGpuDiagnosticCodeSchema = Schema.Literals([
+  "driver_too_old",
+  "windows_driver_update_required",
+  "amd_unified_apu_detected",
+  "amd_discrete_detected",
+  "intel_arc_detected"
+])
+export type DesktopGpuDiagnosticCode = typeof DesktopGpuDiagnosticCodeSchema.Type
+
+export const DesktopLocalModelExtendedVerdictSchema = Schema.Literals([
+  "LM_HW_OK",
+  "LM_HW_INTEL_MAC",
+  "LM_HW_LOW_RAM_MAC",
+  "LM_HW_NO_GPU",
+  "LM_HW_LOW_VRAM_CUDA",
+  "LM_HW_VRAM_CONTENTION",
+  "LM_HW_DRIVER_TOO_OLD",
+  "LM_HW_UNSUPPORTED_GPU_VENDOR"
+])
+export type DesktopLocalModelExtendedVerdict = typeof DesktopLocalModelExtendedVerdictSchema.Type
+
+export const LocalModelGpuDeviceSnapshotSchema = Schema.Struct({
+  index: Schema.Finite,
+  vendor: DesktopGpuVendorSchema,
+  name: Schema.String,
+  pciDeviceId: Schema.optional(Schema.String),
+  memoryType: DesktopGpuMemoryTypeSchema,
+  vramTotalMB: Schema.Finite,
+  vramFreeMB: Schema.Finite,
+  vramUsedByOthersMB: Schema.Finite,
+  contentionWarning: Schema.Boolean,
+  smMajor: Schema.Finite,
+  smMinor: Schema.Finite,
+  appleFamily: Schema.Finite,
+  integratedIgpu: Schema.Boolean,
+  interconnectRank: Schema.Finite,
+  supportedByEngine: Schema.Boolean,
+  diagnosticCode: Schema.NullOr(DesktopGpuDiagnosticCodeSchema)
+})
+export type LocalModelGpuDeviceSnapshot = typeof LocalModelGpuDeviceSnapshotSchema.Type
+
+export interface LocalModelHardwareV2Snapshot
+  extends Omit<LocalModelHardwareSnapshot, "verdict"> {
+  readonly verdict: DesktopLocalModelExtendedVerdict
+  readonly schemaVersion?: 2 | undefined
+  readonly driverVersion?: string | null | undefined
+  readonly cudaDriverFloorOk?: boolean | undefined
+  readonly temporarilyBlocked?: boolean | undefined
+  readonly usableDeviceBytes?: number | undefined
+  readonly displayMarginBytes?: number | undefined
+  readonly diagnosticCode?: DesktopGpuDiagnosticCode | null | undefined
+  readonly gpuVramFreeMB?: number | undefined
+  readonly devices?: ReadonlyArray<LocalModelGpuDeviceSnapshot> | undefined
+}
+
+export type DesktopLocalModelLifecycleIdeMethod =
+  | "localModelReprobeHardware"
+  | "localModelPreflightHf"
+  | "localModelStartBootstrap"
+  | "localModelSetBootstrap"
+  | "localModelSetEntryConfig"
+  | "localModelSetLora"
+  | "localModelQualify"
+
+export type DesktopLocalModelExtendedIdeMethod =
+  | DesktopLocalModelIdeMethod
+  | DesktopLocalModelLifecycleIdeMethod
+
+export const LocalModelBootstrapParamsSchema = Schema.Struct({
+  enabled: Schema.Boolean
+})
+
+export const validateLocalModelBootstrapParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: { readonly enabled: boolean } }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelBootstrapParamsSchema)(raw)
+    return { ok: true, value: { enabled: decoded.enabled } }
+  } catch {
+    return {
+      ok: false,
+      error: "Invalid local model bootstrap payload (expected boolean enabled)."
+    }
+  }
+}
+
+export const LocalModelEntryReasoningEffortSchema = Schema.Literals([
+  "off",
+  "low",
+  "medium",
+  "high",
+  "xhigh"
+])
+
+export const LocalModelEntryConfigParamsSchema = Schema.Struct({
+  modelId: Schema.String,
+  contextTokens: Schema.optional(Schema.Finite),
+  mtpEnabled: Schema.optional(Schema.Boolean),
+  visionEnabled: Schema.optional(Schema.Boolean),
+  activeLoraId: Schema.optional(Schema.NullOr(Schema.String)),
+  reasoningEffort: Schema.optional(LocalModelEntryReasoningEffortSchema)
+})
+
+export const validateLocalModelEntryConfigParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof LocalModelEntryConfigParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelEntryConfigParamsSchema)(raw)
+    const modelId = decoded.modelId.trim()
+    if (!modelId) {
+      return { ok: false, error: "modelId must be a non-empty string." }
+    }
+    return { ok: true, value: { ...decoded, modelId } }
+  } catch {
+    return {
+      ok: false,
+      error: "Invalid localModelSetEntryConfig payload."
+    }
+  }
+}
+
+export const LocalModelSetLoraParamsSchema = Schema.Struct({
+  loraPath: Schema.NullOr(Schema.String),
+  scale: Schema.optional(Schema.Finite),
+  fallbackRestart: Schema.optional(Schema.Boolean)
+})
+
+export const validateLocalModelSetLoraParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof LocalModelSetLoraParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelSetLoraParamsSchema)(raw)
+    return {
+      ok: true,
+      value: {
+        loraPath: decoded.loraPath !== null ? decoded.loraPath.trim() || null : null,
+        ...(decoded.scale !== undefined ? { scale: decoded.scale } : {}),
+        ...(decoded.fallbackRestart !== undefined
+          ? { fallbackRestart: decoded.fallbackRestart }
+          : {})
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      error: "Invalid localModelSetLora payload."
+    }
+  }
+}
+
 export const validateLocalModelCompanionParams = (
   raw: unknown
 ):

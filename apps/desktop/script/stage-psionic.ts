@@ -1026,20 +1026,38 @@ function resolveCoaxToolchain(opts: {
 }): { readonly coaxBin: string; readonly coaxLibDir: string } | null {
   const { repoRoot, sourceRepoRoot, env, execFileSyncFn } = opts
   const vendorCoaxRoot = path.join(repoRoot, "vendor", "coax")
-  const coaxBin =
-    findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn }) ??
-    (sourceRepoRoot !== repoRoot ? findCoaxBinary(repoRoot, env, { execFileSyncFn }) : null) ??
-    (fs.existsSync(path.join(vendorCoaxRoot, "coax"))
-      ? findCoaxBinary(vendorCoaxRoot, env, { execFileSyncFn })
-      : null)
+  const sourceVendorCoaxRoot = path.join(sourceRepoRoot, "vendor", "coax")
+  const candidateRoots = [
+    sourceRepoRoot,
+    sourceVendorCoaxRoot,
+    ...(sourceRepoRoot !== repoRoot ? [repoRoot] : []),
+    vendorCoaxRoot
+  ].filter((root, idx, arr) => arr.indexOf(root) === idx && fs.existsSync(path.join(root, "coax")))
+
+  let coaxBin: string | null = null
+  let matchedRoot: string | null = null
+  for (const root of candidateRoots) {
+    const found = findCoaxBinary(root, env, { execFileSyncFn })
+    if (found) {
+      coaxBin = found
+      matchedRoot = root
+      break
+    }
+  }
+  if (!coaxBin) {
+    coaxBin = findCoaxBinary(sourceRepoRoot, env, { execFileSyncFn })
+  }
   if (!coaxBin) {
     return null
   }
-  const coaxLibDir = fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
-    ? path.join(sourceRepoRoot, "coax", "lib")
-    : fs.existsSync(path.join(repoRoot, "coax", "lib"))
-      ? path.join(repoRoot, "coax", "lib")
-      : path.join(vendorCoaxRoot, "coax", "lib")
+  const coaxLibDir =
+    matchedRoot && fs.existsSync(path.join(matchedRoot, "coax", "lib"))
+      ? path.join(matchedRoot, "coax", "lib")
+      : fs.existsSync(path.join(sourceRepoRoot, "coax", "lib"))
+        ? path.join(sourceRepoRoot, "coax", "lib")
+        : fs.existsSync(path.join(repoRoot, "coax", "lib"))
+          ? path.join(repoRoot, "coax", "lib")
+          : path.join(vendorCoaxRoot, "coax", "lib")
   return { coaxBin, coaxLibDir }
 }
 

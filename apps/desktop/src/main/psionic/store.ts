@@ -6,6 +6,11 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  preflightHuggingFaceGguf,
+  type HfGgufPreflightOptions,
+  type HfGgufPreflightResult,
+} from "@openagentsinc/agent/sidecars/ggufInspector.ts";
+import {
   validateHFToken,
   writeAtomicFile,
 } from "@openagentsinc/agent/sidecars/storeHelpers.ts";
@@ -30,6 +35,8 @@ import {
 import { getFreeDiskBytes } from "./hardware.ts";
 import {
   expectedArchitectureForVariant,
+  inspectManifestGgufMetaOnDisk,
+  readVerifiedCompanionManifestFromDisk,
   readVerifiedVariantManifestFromDisk,
   streamRangeUrlToPartFile,
   validateGGUFHeader,
@@ -39,6 +46,7 @@ import {
   type PsionicCompanionStatus,
   type PsionicDownloadProgress,
   type PsionicManifest,
+  type PsionicManifestGgufMeta,
   type PsionicManifestShard,
   type PsionicSecretStorage,
   type PsionicStoreOptions,
@@ -53,9 +61,12 @@ export {
   validateHFToken,
   type DeleteVariantOptions,
   type ExpectedGgufArchitecture,
+  type HfGgufPreflightOptions,
+  type HfGgufPreflightResult,
   type PsionicCompanionStatus,
   type PsionicDownloadProgress,
   type PsionicManifest,
+  type PsionicManifestGgufMeta,
   type PsionicManifestShard,
   type PsionicSecretStorage,
   type PsionicStoreOptions,
@@ -293,55 +304,12 @@ export class PsionicModelStore extends EventEmitter {
   readVerifiedCompanionManifest(
     companion: PsionicCompanionFile = this.companion,
   ): PsionicManifest | null {
-    const mPath = this.companionManifestPath(companion);
-    const cPath = this.companionPath(companion);
-    let raw: string;
-    let stat: fs.Stats;
-    try {
-      raw = fs.readFileSync(mPath, "utf8");
-      stat = fs.statSync(cPath);
-    } catch {
-      return null;
-    }
-
-    let parsed: Partial<PsionicManifest>;
-    try {
-      parsed = JSON.parse(raw) as Partial<PsionicManifest>;
-    } catch {
-      return null;
-    }
-
-    if (
-      parsed.verified !== true ||
-      parsed.model_id !== companion.id ||
-      parsed.weights !== companion.fileName ||
-      typeof parsed.bytes !== "number" ||
-      typeof parsed.mtime !== "number" ||
-      typeof parsed.sha256 !== "string" ||
-      parsed.sha256.length === 0
-    ) {
-      return null;
-    }
-
-    if (companion.sha256 && parsed.sha256.toLowerCase() !== companion.sha256.toLowerCase()) {
-      return null;
-    }
-
-    const diskMtimeSec = Math.floor(stat.mtimeMs / 1000);
-    if (stat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
-      return null;
-    }
-
-    return {
-      model_id: parsed.model_id,
-      weights: parsed.weights,
-      bytes: parsed.bytes,
-      sha256: parsed.sha256.toLowerCase(),
-      mtime: parsed.mtime,
-      verified: true,
-      loops: typeof parsed.loops === "number" ? parsed.loops : INKLING_DEFAULT_LOOPS,
-      verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
-    };
+    return readVerifiedCompanionManifestFromDisk({
+      companion,
+      manifestPath: this.companionManifestPath(companion),
+      companionPath: this.companionPath(companion),
+      defaultLoops: INKLING_DEFAULT_LOOPS,
+    });
   }
 
   private async writeVerifiedCompanionManifest(
@@ -561,6 +529,22 @@ export class PsionicModelStore extends EventEmitter {
     };
   }
 
+  async preflightHuggingFaceUrl(
+    url: string,
+    opts?: Omit<HfGgufPreflightOptions, "hfToken" | "fetchFn" | "freeDiskBytes"> & {
+      readonly freeDiskBytes?: number | undefined;
+    },
+  ): Promise<HfGgufPreflightResult> {
+    const hfToken = await this.resolveHFToken();
+    const freeDiskBytes = opts?.freeDiskBytes ?? this.freeDiskBytesFn(this.rootDir);
+    return preflightHuggingFaceGguf(url, {
+      ...opts,
+      hfToken,
+      fetchFn: this.fetchFn,
+      freeDiskBytes,
+    });
+  }
+
   async writeVerifiedManifest(
     variant: PsionicModelVariant,
     sha256: string,
@@ -584,6 +568,8 @@ export class PsionicModelStore extends EventEmitter {
           mtime: Math.floor(sStat.mtimeMs / 1000),
         });
       }
+      const firstShardPath = this.shardWeightsPath(variant, variant.shards[0]!);
+      const ggufMeta = await inspectManifestGgufMetaOnDisk(firstShardPath);
       const primaryMtime = manifestShards[0]?.mtime ?? verifiedAt;
       const primarySha = (manifestShards[0]?.sha256 ?? sha256).toLowerCase();
       const manifest: PsionicManifest = {
@@ -596,15 +582,27 @@ export class PsionicModelStore extends EventEmitter {
         loops,
         verified_at: verifiedAt,
         shards: manifestShards,
+        ...(ggufMeta !== undefined ? { gguf_meta: ggufMeta } : {}),
       };
-      await writeAtomicFile(
-        this.manifestPath(variant),
-        `${JSON.stringify({ bytes: manifest.bytes, loops: manifest.loops, model_id: manifest.model_id, mtime: manifest.mtime, sha256: manifest.sha256, shards: manifest.shards, verified: manifest.verified, verified_at: manifest.verified_at, weights: manifest.weights })}\n`,
-      );
+      const sortedJson = `${JSON.stringify({
+        bytes: manifest.bytes,
+        ...(manifest.gguf_meta !== undefined ? { gguf_meta: manifest.gguf_meta } : {}),
+        loops: manifest.loops,
+        model_id: manifest.model_id,
+        mtime: manifest.mtime,
+        sha256: manifest.sha256,
+        shards: manifest.shards,
+        verified: manifest.verified,
+        verified_at: manifest.verified_at,
+        weights: manifest.weights,
+      })}\n`;
+      await writeAtomicFile(this.manifestPath(variant), sortedJson);
       return manifest;
     }
 
-    const stat = await fsp.stat(this.weightsPath(variant));
+    const wPath = this.weightsPath(variant);
+    const stat = await fsp.stat(wPath);
+    const ggufMeta = await inspectManifestGgufMetaOnDisk(wPath);
     const manifest: PsionicManifest = {
       model_id: variant.id,
       weights: variant.fileName,
@@ -614,11 +612,20 @@ export class PsionicModelStore extends EventEmitter {
       verified: true,
       loops,
       verified_at: verifiedAt,
+      ...(ggufMeta !== undefined ? { gguf_meta: ggufMeta } : {}),
     };
-    await writeAtomicFile(
-      this.manifestPath(variant),
-      `${JSON.stringify({ bytes: manifest.bytes, loops: manifest.loops, model_id: manifest.model_id, mtime: manifest.mtime, sha256: manifest.sha256, verified: manifest.verified, verified_at: manifest.verified_at, weights: manifest.weights })}\n`,
-    );
+    const sortedJson = `${JSON.stringify({
+      bytes: manifest.bytes,
+      ...(manifest.gguf_meta !== undefined ? { gguf_meta: manifest.gguf_meta } : {}),
+      loops: manifest.loops,
+      model_id: manifest.model_id,
+      mtime: manifest.mtime,
+      sha256: manifest.sha256,
+      verified: manifest.verified,
+      verified_at: manifest.verified_at,
+      weights: manifest.weights,
+    })}\n`;
+    await writeAtomicFile(this.manifestPath(variant), sortedJson);
     return manifest;
   }
 
