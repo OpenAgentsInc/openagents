@@ -266,6 +266,7 @@ export const OpenAgentsApp = Html.component({
       localModelAdvancedOpen: false,
       localModelHighlight: false,
       localModelHfTokenDraft: "",
+      localModelPiratefaceKeyDraft: "",
       ergoStatus: null,
       ergoUrlDraft: "",
       ergoApiKeyDraft: "",

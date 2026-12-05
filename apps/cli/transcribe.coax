@@ -90,25 +90,57 @@ tr_engine :: (out: [] u8) -> string {
   return bin;
 }
 
-// Downloads ggml-NAME.bin to the cache through a .part file. 0, or an exit code.
+// Downloads ggml-NAME.bin to the cache through BEP 52 swarm + Hugging Face Range
+// fallback (or verified curl if openagents-swarm is absent). 0, or an exit code.
 tr_fetch :: (r: [] Rep, name: string) -> int {
   p: [1024] u8; part: [1100] u8; url: [512] u8; c: [1024] u8;
   path := tr_model_path(name, p[..]);
   if fs_kind(path) == FS_FILE { return EXIT_OK; }
   if !fs_mkdir(tr_cache(c[..])) { return fail(r, EXIT_FAIL, "cannot make the model cache directory"); }
-  w: [1] WsOut; w[0].buf = part[..]; wsg_put(w[..], path); wsg_put(w[..], ".part");
-  tmp := cast(string) part[0..<w[0].n];
+  expected_bytes := tr_whisper_bytes(name);
+  expected_sha := tr_whisper_sha256(name);
+  if expected_bytes <= 0 || expected_sha == "" { return fail(r, EXIT_FAIL, "unpinned Whisper model checkpoint"); }
   u: [1] WsOut; u[0].buf = url[..]; wsg_put(u[..], TR_HF); wsg_put(u[..], name); wsg_put(u[..], ".bin");
+  full_url := cast(string) url[0..<u[0].n];
   mb: [24] u8;
   tool_err("transcribe: fetching "); tool_err(fs_base(path)); tool_err(" (about ");
   tool_err(int_text(tr_model_mb(name), mb[..])); tool_err(" MB) to "); tool_errln(fs_dir(path));
-  argv := [8] string.["curl", "-fL", "--retry", "3", "-sS", "-o", tmp, cast(string) url[0..<u[0].n]];
+
+  sb: [1200] u8;
+  swarm_bin := cli_swarm_bin(sb[..]);
+  if swarm_bin != "" {
+    btxt: [24] u8;
+    sargv := [11] string.[
+      swarm_bin, "fetch",
+      "--url", full_url,
+      "--out", path,
+      "--final",
+      "--sha256", expected_sha,
+      "--expected-bytes", int_text(expected_bytes, btxt[..])
+    ];
+    sout: [4096] u8; serr: [4096] u8;
+    sgot := proc_run(sargv[..], 900000, sout[..], serr[..]);
+    if sgot.started == 0 && sgot.status == 0 && !sgot.timed_out && fs_kind(path) == FS_FILE {
+      return EXIT_OK;
+    }
+    if sgot.err_n > 0 { tool_err(cast(string) serr[0..<sgot.err_n]); }
+    return fail(r, EXIT_FAIL, "the model download or SHA-256 verification failed (openagents-swarm)");
+  }
+
+  w: [1] WsOut; w[0].buf = part[..]; wsg_put(w[..], path); wsg_put(w[..], ".part");
+  tmp := cast(string) part[0..<w[0].n];
+  argv := [8] string.["curl", "-fL", "--retry", "3", "-sS", "-o", tmp, full_url];
   out: [256] u8; err: [4096] u8;
   got := proc_run(argv[..], 900000, out[..], err[..]);
   if got.started != 0 || got.status != 0 {
     rm := fs_remove(tmp);
     if got.err_n > 0 { tool_err(cast(string) err[0..<got.err_n]); }
     return fail(r, EXIT_FAIL, "the model download failed (curl)");
+  }
+  got_sha: [64] u8;
+  if fs_size(tmp) != expected_bytes || cli_sha256_file(tmp, got_sha[..]) != expected_sha {
+    rm := fs_remove(tmp);
+    return fail(r, EXIT_FAIL, "downloaded Whisper model failed pinned SHA-256 or byte-length verification");
   }
   if !fs_rename(tmp, path) { return fail(r, EXIT_FAIL, "cannot move the downloaded model into place"); }
   return EXIT_OK;

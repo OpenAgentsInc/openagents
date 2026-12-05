@@ -11,6 +11,7 @@ import type { DesktopRuntime } from "../desktopRuntime.ts"
 import {
   psionicExeName,
   resolvePsionicBinary,
+  resolveSwarmBinaryPath,
   type PsionicHardwareReport
 } from "../psionic/index.ts"
 import {
@@ -975,6 +976,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         psionicProbeOk: psionicSmoke.psionicProbeOk,
         psionicBinaryPath: psionicSmoke.resolvedBinaryPath,
         psionicKernelsPath: psionicSmoke.bundledKernelsPath,
+        swarmBinaryPath: resolveSwarmBinaryPath({
+          resourcesPath: process.resourcesPath,
+          isPackaged: app.isPackaged,
+          repoRoot: resolveDevRepoRoot(),
+          env: process.env
+        }),
+        swarmSeeding: rt.localModels.buildSnapshot().swarmSeeding ?? null,
         localModel: domCheck.localModelHardware
           ? {
               activeVariantId: domCheck.localModelActiveVariantId,

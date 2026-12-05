@@ -441,6 +441,37 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         }
       : null
 
+  const rawDlSource = dl["source"]
+  const dlSource: "lan" | "swarm" | "swarm+hf" | "huggingface" | undefined =
+    rawDlSource === "lan" ||
+    rawDlSource === "swarm" ||
+    rawDlSource === "swarm+hf" ||
+    rawDlSource === "huggingface"
+      ? rawDlSource
+      : undefined
+
+  const rawSwarm =
+    typeof src["swarmSeeding"] === "object" &&
+    src["swarmSeeding"] !== null &&
+    !Array.isArray(src["swarmSeeding"])
+      ? (src["swarmSeeding"] as Record<string, unknown>)
+      : null
+  const swarmSeeding =
+    rawSwarm !== null
+      ? {
+          enabled: rawSwarm["enabled"] !== false,
+          pausedOnBattery: rawSwarm["pausedOnBattery"] === true,
+          activeTorrents: Math.max(0, Number(rawSwarm["activeTorrents"] ?? 0) || 0),
+          connectedPeers: Math.max(0, Number(rawSwarm["connectedPeers"] ?? 0) || 0),
+          uploadBytesPerSec: Math.max(0, Number(rawSwarm["uploadBytesPerSec"] ?? 0) || 0),
+          uploadedBytesTotal: Math.max(0, Number(rawSwarm["uploadedBytesTotal"] ?? 0) || 0),
+          maxUploadMbps: Math.max(0, Number(rawSwarm["maxUploadMbps"] ?? 10)),
+          hfFirst: rawSwarm["hfFirst"] === true,
+          piratefaceKeyConfigured: rawSwarm["piratefaceKeyConfigured"] === true,
+          binaryAvailable: rawSwarm["binaryAvailable"] === true
+        }
+      : undefined
+
   return {
     hardware: {
       probed: hw["probed"] !== false,
@@ -507,7 +538,17 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         typeof dl["etaSeconds"] === "number" && Number.isFinite(dl["etaSeconds"])
           ? Math.max(0, Math.round(dl["etaSeconds"]))
           : null,
-      verifyPct: Math.max(0, Math.min(100, Number(dl["verifyPct"] ?? 0) || 0))
+      verifyPct: Math.max(0, Math.min(100, Number(dl["verifyPct"] ?? 0) || 0)),
+      ...(dlSource !== undefined ? { source: dlSource } : {}),
+      ...(typeof dl["connectedPeers"] === "number"
+        ? { connectedPeers: Math.max(0, dl["connectedPeers"]) }
+        : {}),
+      ...(typeof dl["lanPeers"] === "number" ? { lanPeers: Math.max(0, dl["lanPeers"]) } : {}),
+      ...(typeof dl["seeders"] === "number" ? { seeders: Math.max(0, dl["seeders"]) } : {}),
+      ...(typeof dl["swarmBytes"] === "number"
+        ? { swarmBytes: Math.max(0, dl["swarmBytes"]) }
+        : {}),
+      ...(typeof dl["hfBytes"] === "number" ? { hfBytes: Math.max(0, dl["hfBytes"]) } : {})
     },
     verifyPct: Math.max(0, Math.min(100, Number(src["verifyPct"] ?? dl["verifyPct"] ?? 0) || 0)),
     dspark: {
@@ -527,6 +568,7 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
     },
     ...(qwen4 !== undefined ? { qwen4 } : {}),
     ...(bootstrap !== undefined ? { bootstrap } : {}),
+    ...(swarmSeeding !== undefined ? { swarmSeeding } : {}),
     rollbackNotice,
     server: {
       state: srvState,

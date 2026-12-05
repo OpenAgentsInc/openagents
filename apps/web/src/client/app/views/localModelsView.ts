@@ -29,6 +29,11 @@ import {
   buildQwen4ContextSelectItems,
   renderQwen4CompanionRow
 } from "./localModelsCompanions.ts"
+import {
+  formatDownloadSourceBadge,
+  renderLocalModelSwarmAdvancedControls,
+  renderLocalModelSwarmSection
+} from "./localModelsSwarmView.ts"
 
 export { buildQwen4ContextSelectItems }
 
@@ -223,6 +228,12 @@ export const renderLocalModelsSettingsCard = (
     { value: "medium", label: "Medium" },
     { value: "high", label: "High" }
   ]
+  const swarm = lm.swarmSeeding ?? null
+  const activeSourceBadge = dlMatchesActive ? formatDownloadSourceBadge(lm.download) : null
+  const q4SourceBadge =
+    q4 !== null && activeQwen4Variant !== null && lm.download.variantId === activeQwen4Variant.id
+      ? formatDownloadSourceBadge(lm.download)
+      : null
 
   const freeDiskHint =
     hw.freeDiskBytes > 0 ? ` · ${formatLocalBytes(hw.freeDiskBytes)} free` : ""
@@ -591,10 +602,22 @@ export const renderLocalModelsSettingsCard = (
                             .class("oa-app-local-progress-fill")
                             .style({ width: `${progressPct}%` })
                         ),
-                      h.div
-                        .class("oa-app-local-progress-meta")
-                        .attrs({ "data-testid": "app-local-model-progress-text" })
-                        .children(progressLabel)
+                      h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
+                        h.div
+                          .class("oa-app-local-progress-meta")
+                          .attrs({ "data-testid": "app-local-model-progress-text" })
+                          .children(progressLabel),
+                        activeSourceBadge
+                          ? Badge(h, {
+                              color: activeSourceBadge.color,
+                              variant: "soft",
+                              size: "sm",
+                              pill: true,
+                              attrs: { "data-testid": "app-local-model-download-source-badge" },
+                              children: activeSourceBadge.label
+                            })
+                          : null
+                      )
                     )
                 : null
             )
@@ -1017,10 +1040,24 @@ export const renderLocalModelsSettingsCard = (
                                 .class("oa-app-local-progress-fill")
                                 .style({ width: `${q4Pct}%` })
                             ),
-                          h.div
-                            .class("oa-app-local-progress-meta")
-                            .attrs({ "data-testid": "app-local-model-qwen4-progress-text" })
-                            .children(q4ProgressLabel)
+                          h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
+                            h.div
+                              .class("oa-app-local-progress-meta")
+                              .attrs({ "data-testid": "app-local-model-qwen4-progress-text" })
+                              .children(q4ProgressLabel),
+                            q4SourceBadge
+                              ? Badge(h, {
+                                  color: q4SourceBadge.color,
+                                  variant: "soft",
+                                  size: "sm",
+                                  pill: true,
+                                  attrs: {
+                                    "data-testid": "app-local-model-qwen4-download-source-badge"
+                                  },
+                                  children: q4SourceBadge.label
+                                })
+                              : null
+                          )
                         )
                     : null
                 ),
@@ -1204,6 +1241,9 @@ export const renderLocalModelsSettingsCard = (
           )
         ),
 
+      // PirateFace BitTorrent v2 Swarm Seeding & Bandwidth Controls (#14369)
+      renderLocalModelSwarmSection(h, swarm),
+
       // Collapsible Advanced drawer
       h.div.class("oa-app-local-advanced-wrap").children(
         Button(h, {
@@ -1292,6 +1332,8 @@ export const renderLocalModelsSettingsCard = (
                       AppMsg.LocalModelToggledPrewarm({ enabled: checked })
                   })
                 ),
+
+                ...renderLocalModelSwarmAdvancedControls(h, model, swarm),
 
                 // Hugging Face token
                 h.div.class("flex flex-col gap-1.5").children(

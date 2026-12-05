@@ -1,0 +1,59 @@
+// Resolves or builds the companion native Coax `openagents-swarm` engine binary
+// beside `openagents` (or from `runtime/local/swarm-build.sh` in a source checkout).
+
+cli_swarm_bin :: (out: [] u8) -> string {
+  ov := proc_getenv("OPENAGENTS_SWARM_BIN", out);
+  if ov != "" && fs_kind(ov) == FS_FILE { return ov; }
+
+  exe: [4096] u8;
+  en := cxcli_exe_path(exe[..]);
+  if en > 0 {
+    cut := en;
+    while cut > 0 && exe[cut - 1] != '/' { cut -= 1; }
+    beside := fs_join(cast(string) exe[0..<cut], "openagents-swarm", out);
+    if beside != "" && fs_kind(beside) == FS_FILE { return beside; }
+  }
+
+  sr: [1024] u8;
+  root := source_root(sr[..]);
+  if root != "" {
+    b1: [1200] u8;
+    cand := fs_join(root, "runtime/local/build/openagents-swarm", b1[..]);
+    if cand != "" && fs_kind(cand) == FS_FILE {
+      if cand.count <= out.count {
+        for i: 0..<cand.count { out[i] = cand[i]; }
+        return cast(string) out[0..<cand.count];
+      }
+    }
+    sb: [1200] u8;
+    out_dir: [1200] u8;
+    script := fs_join(root, "runtime/local/swarm-build.sh", sb[..]);
+    dir := fs_join(root, "runtime/local/build", out_dir[..]);
+    if script != "" && fs_kind(script) == FS_FILE {
+      argv := [3] string.["bash", script, dir];
+      so: [1024] u8;
+      se: [4096] u8;
+      got := proc_run(argv[..], 180000, so[..], se[..]);
+      if got.started == 0 && got.status == 0 && !got.timed_out {
+        built := fs_join(dir, "openagents-swarm", out);
+        if built != "" && fs_kind(built) == FS_FILE { return built; }
+      }
+    }
+  }
+
+  h: [1024] u8;
+  installed := oa_path(home(h[..]), "bin/openagents-swarm", out);
+  return ifx installed != "" && fs_kind(installed) == FS_FILE then installed else "";
+}
+
+cli_sha256_file :: (path: string, out: [] u8) -> string {
+  b: [1024] u8;
+  err: [1024] u8;
+  argv := [4] string.["shasum", "-a", "256", path];
+  got := proc_run(argv[..], 120000, b[..], err[..]);
+  if got.started != 0 || got.status != 0 || got.timed_out || got.cut || got.out_n < 64 || out.count < 64 {
+    return "";
+  }
+  for i: 0..<64 { out[i] = b[i]; }
+  return cast(string) out[0..<64];
+}

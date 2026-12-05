@@ -1328,6 +1328,7 @@ export const AppModel = Schema.Struct({
   localModelAdvancedOpen: Schema.Boolean,
   localModelHighlight: Schema.Boolean,
   localModelHfTokenDraft: Schema.String,
+  localModelPiratefaceKeyDraft: Schema.String,
   ergoStatus: Schema.NullOr(AppErgoEndpointStatus),
   ergoUrlDraft: Schema.String,
   ergoApiKeyDraft: Schema.String,

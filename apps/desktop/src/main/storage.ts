@@ -92,6 +92,9 @@ export interface DesktopPrefs {
   readonly qwen4ViewerAccent?: Qwen4ViewerAccent | undefined
   readonly qwen4ViewerDefaultFocus?: Qwen4FocusId | undefined
   readonly qwen4ViewerWidthPx?: number | undefined
+  readonly localModelSeedSwarm?: boolean | undefined
+  readonly localModelMaxUploadMbps?: number | undefined
+  readonly localModelHfFirst?: boolean | undefined
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -152,7 +155,10 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   antigravityDelegateDisableTelemetry: true,
   qwen4ViewerAccent: DEFAULT_QWEN4_VIEWER_PREFS.accentMode,
   qwen4ViewerDefaultFocus: DEFAULT_QWEN4_VIEWER_PREFS.defaultFocus,
-  qwen4ViewerWidthPx: DEFAULT_QWEN4_VIEWER_PREFS.widthPx
+  qwen4ViewerWidthPx: DEFAULT_QWEN4_VIEWER_PREFS.widthPx,
+  localModelSeedSwarm: true,
+  localModelMaxUploadMbps: 10,
+  localModelHfFirst: false
 }
 
 export interface PersistedThemeSnapshot {
@@ -832,7 +838,19 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         return Number.isFinite(w)
           ? Math.max(380, Math.min(920, Math.round(w)))
           : DEFAULT_QWEN4_VIEWER_PREFS.widthPx
-      })()
+      })(),
+      localModelSeedSwarm:
+        typeof raw["localModelSeedSwarm"] === "boolean"
+          ? raw["localModelSeedSwarm"]
+          : true,
+      localModelMaxUploadMbps: (() => {
+        const m = Number(raw["localModelMaxUploadMbps"])
+        return Number.isFinite(m) && m >= 0 ? Math.min(1000, Math.round(m)) : 10
+      })(),
+      localModelHfFirst:
+        typeof raw["localModelHfFirst"] === "boolean"
+          ? raw["localModelHfFirst"]
+          : false
     }
   }
 
@@ -1041,6 +1059,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       localModelConfigs: mergedConfigs,
       localModelLastVerifiedSelection: nextLastVerifiedSelection,
       localModelBootstrapEnabled: nextBootstrapEnabled,
+      localModelSeedSwarm:
+        typeof patch.localModelSeedSwarm === "boolean"
+          ? patch.localModelSeedSwarm
+          : (prev.localModelSeedSwarm ?? true),
+      localModelMaxUploadMbps:
+        typeof patch.localModelMaxUploadMbps === "number" &&
+        Number.isFinite(patch.localModelMaxUploadMbps) &&
+        patch.localModelMaxUploadMbps >= 0
+          ? Math.min(1000, Math.round(patch.localModelMaxUploadMbps))
+          : (prev.localModelMaxUploadMbps ?? 10),
+      localModelHfFirst:
+        typeof patch.localModelHfFirst === "boolean"
+          ? patch.localModelHfFirst
+          : (prev.localModelHfFirst ?? false),
       localOnlyMode:
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode

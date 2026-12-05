@@ -1,0 +1,71 @@
+// Exact SHA-256 digests and byte counts for pinned Whisper ggml-*.bin checkpoints
+// on huggingface.co/ggerganov/whisper.cpp (#14369).
+#authority;
+
+TR_WHISPER_NAMES :: [10] string.[
+  "tiny", "tiny.en", "base", "base.en", "small",
+  "small.en", "medium", "medium.en", "large-v3", "large-v3-turbo"
+];
+
+TR_WHISPER_BYTES :: [10] int.[
+  77691713, 77704715, 147951465, 147964211, 487601967,
+  487614201, 1533763059, 1533774781, 3095033483, 1624555275
+];
+
+TR_WHISPER_SHA256 :: [10] string.[
+  "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+  "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+  "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+  "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+  "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+  "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+  "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+  "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+  "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+  "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+];
+
+tr_whisper_index :: (name: string) -> int #effects(all) {
+  for i: 0..<TR_WHISPER_NAMES.count {
+    if TR_WHISPER_NAMES[i] == name { return i; }
+  }
+  return -1;
+}
+
+tr_whisper_bytes :: (name: string) -> int #effects(all) {
+  idx := tr_whisper_index(name);
+  if idx == -1 { return -1; }
+  return TR_WHISPER_BYTES[idx];
+}
+
+tr_whisper_sha256 :: (name: string) -> string #effects(all) {
+  idx := tr_whisper_index(name);
+  if idx == -1 { return ""; }
+  return TR_WHISPER_SHA256[idx];
+}
+
+#test "whisper ggml-*.bin pins bind exact byte counts and 64-hex SHA-256 digests" {
+  #assert tr_whisper_index("") == -1 && tr_whisper_index("huge") == -1 && tr_whisper_index("large-v3.en") == -1;
+  #assert tr_whisper_bytes("") == -1 && tr_whisper_sha256("") == "";
+  #assert tr_whisper_bytes("tiny") == 77691713;
+  #assert tr_whisper_bytes("tiny.en") == 77704715;
+  #assert tr_whisper_bytes("base") == 147951465;
+  #assert tr_whisper_bytes("base.en") == 147964211;
+  #assert tr_whisper_bytes("small") == 487601967;
+  #assert tr_whisper_bytes("small.en") == 487614201;
+  #assert tr_whisper_bytes("medium") == 1533763059;
+  #assert tr_whisper_bytes("medium.en") == 1533774781;
+  #assert tr_whisper_bytes("large-v3") == 3095033483;
+  #assert tr_whisper_bytes("large-v3-turbo") == 1624555275;
+
+  #assert tr_whisper_sha256("tiny") == "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
+  #assert tr_whisper_sha256("tiny.en") == "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+  #assert tr_whisper_sha256("base") == "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe";
+  #assert tr_whisper_sha256("base.en") == "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+  #assert tr_whisper_sha256("small") == "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b";
+  #assert tr_whisper_sha256("small.en") == "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d";
+  #assert tr_whisper_sha256("medium") == "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208";
+  #assert tr_whisper_sha256("medium.en") == "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356";
+  #assert tr_whisper_sha256("large-v3") == "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2";
+  #assert tr_whisper_sha256("large-v3-turbo") == "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69";
+}

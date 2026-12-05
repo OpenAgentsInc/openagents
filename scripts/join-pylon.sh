@@ -92,7 +92,7 @@ else
   if [[ ! -e "$home_dir" ]]; then
     printf 'pylon: downloading source\n'
     git clone --depth 1 --filter=blob:none --sparse --branch main --single-branch https://github.com/OpenAgentsInc/openagents.git "$home_dir"
-    git -C "$home_dir" sparse-checkout set coax psionic scripts proto
+    git -C "$home_dir" sparse-checkout set coax psionic runtime scripts proto
   fi
   [[ -d "$home_dir/.git" ]] || die 'existing directory is not a standalone checkout; choose OPENAGENTS_PYLON_HOME'
   root="$(cd "$home_dir" && pwd -P)"
@@ -124,13 +124,13 @@ fi
 [[ ! -L "$home_dir/state" && ! -L "$state" ]] || die 'state path must not be a symlink'
 mkdir -p "$state"
 chmod 700 "$state"
-for name in stop demo-label engine.log pylon.log identity identity.generation identity.generation.lock slug model.json fleet.log self-test.json self-test-request.json; do
+for name in stop demo-label engine.log pylon.log swarm-seed.log identity identity.generation identity.generation.lock slug model.json fleet.log self-test.json self-test-request.json; do
   [[ ! -L "$state/$name" ]] || die 'state files must not be symlinks'
 done
 lock="$state/join.lock"
 if ! mkdir "$lock" 2>/dev/null; then die "another join is active (or remove stale $lock after checking its pid file)"; fi
 printf '%s\n' "$$" > "$lock/pid"
-engine_pid='' pylon_pid='' fleet_pid=''
+engine_pid='' pylon_pid='' fleet_pid='' seed_pid=''
 owned_running() { jobs -pr | grep -qx "$1"; }
 stop_owned() {
   local pid="$1" grace="$2" i
@@ -148,6 +148,7 @@ cleanup() {
   trap - EXIT INT TERM HUP
   [[ -L "$state/stop" ]] || : > "$state/stop"
   stop_owned "$fleet_pid" 0
+  stop_owned "$seed_pid" 10
   stop_owned "$pylon_pid" 450
   stop_owned "$engine_pid" 0
   rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
@@ -260,8 +261,9 @@ m=json.load(open(sys.argv[1]));print(m['revision'],m['capacity'])
 PY
 )
   [[ -n $model_cache ]] || model_cache="$home_dir/models/$model-$revision"
-  printf 'pylon: pinned originals cache %s (18.8 GB; interrupted downloads resume)\n' "$model_cache"
-  PYLON_STAGE='model download/checksum' build python3 "$root/scripts/pylon-fetch-model.py" "$state/model.json" "$model_cache"
+  build "$root/runtime/local/swarm-build.sh" "$out"
+  printf 'pylon: pinned originals cache %s (18.8 GB; BEP 52 swarm + HF Range fallback; interrupted downloads resume)\n' "$model_cache"
+  PYLON_STAGE='model download/checksum' build "$out/openagents-swarm" fetch-manifest "$state/model.json" "$model_cache"
 fi
 if [[ -z "$port" ]]; then
   port="$(python3 - <<'PY'
@@ -335,6 +337,10 @@ grep -E '^pylon: (TEST-ONLY key|npub |key link)' "$state/pylon.log" || true
 printf 'Model: %s\nLogs: %s\n' "$model" "$state"
 printf 'Stop: Ctrl-C, or touch %q\n' "$state/stop"
 printf 'Throwaway identity: keep its demo-label private. This demo does no paid work.\n'
+if [[ $model == elephant-1 && ${OPENAGENTS_PYLON_SEED:-1} != 0 && -x "$out/openagents-swarm" ]]; then
+  : > "$state/swarm-seed.log"
+  "$out/openagents-swarm" seed "$model_cache" > "$state/swarm-seed.log" 2>&1 & seed_pid=$!
+fi
 if $self_test; then
   provider=$(sed -nE 's/^pylon: TEST-ONLY key, signed in Coax; pubkey ([0-9a-f]{64})$/\1/p' "$state/pylon.log" | head -1)
   [[ ${#provider} == 64 ]] || die 'could not observe this Pylon public key for its native self-test'

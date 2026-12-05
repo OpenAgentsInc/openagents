@@ -12,6 +12,7 @@ import type {
   LocalModelQwen4Snapshot,
   LocalModelRollbackNotice,
   LocalModelSnapshot,
+  LocalModelSwarmSeedingSnapshot,
   Qwen4CompanionId
 } from "@openagentsinc/shared/electron-bridge.ts"
 import type { DesktopPrefs } from "../storage.ts"
@@ -83,7 +84,13 @@ export function buildCompanionDownloadSnapshot(
       pct,
       bytesPerSec: prog?.bytesPerSec ?? 0,
       etaSeconds: prog?.etaSeconds ?? null,
-      verifyPct: prog?.verifyPct ?? status.verifyPct
+      verifyPct: prog?.verifyPct ?? status.verifyPct,
+      ...(prog?.source !== undefined ? { source: prog.source } : {}),
+      ...(prog?.connectedPeers !== undefined ? { connectedPeers: prog.connectedPeers } : {}),
+      ...(prog?.lanPeers !== undefined ? { lanPeers: prog.lanPeers } : {}),
+      ...(prog?.seeders !== undefined ? { seeders: prog.seeders } : {}),
+      ...(prog?.swarmBytes !== undefined ? { swarmBytes: prog.swarmBytes } : {}),
+      ...(prog?.hfBytes !== undefined ? { hfBytes: prog.hfBytes } : {})
     }
   }
   if (status.state === "paused") {
@@ -117,6 +124,7 @@ export interface EnrichLocalModelSnapshotParams {
   readonly findCachedReceiptForVariant: (variantId: string) => ModelQualificationReceipt | null
   readonly bootstrap: LocalModelBootstrapSnapshot
   readonly rollbackNotice: LocalModelRollbackNotice | null
+  readonly swarmSeeding?: LocalModelSwarmSeedingSnapshot | undefined
 }
 
 export function enrichLocalModelSnapshot(params: EnrichLocalModelSnapshotParams): LocalModelSnapshot {
@@ -130,7 +138,8 @@ export function enrichLocalModelSnapshot(params: EnrichLocalModelSnapshotParams)
     lastProgress,
     findCachedReceiptForVariant,
     bootstrap,
-    rollbackNotice
+    rollbackNotice,
+    swarmSeeding
   } = params
   const hwReport = psionic.getLastHardwareReport()
   const catalog = psionic.getCatalog()
@@ -278,7 +287,20 @@ export function enrichLocalModelSnapshot(params: EnrichLocalModelSnapshotParams)
       : {})
   }
 
-  let download = raw.download
+  let download: LocalModelDownloadSnapshot =
+    raw.download.active && lastProgress && lastProgress.variantId === raw.download.variantId
+      ? {
+          ...raw.download,
+          ...(lastProgress.source !== undefined ? { source: lastProgress.source } : {}),
+          ...(lastProgress.connectedPeers !== undefined
+            ? { connectedPeers: lastProgress.connectedPeers }
+            : {}),
+          ...(lastProgress.lanPeers !== undefined ? { lanPeers: lastProgress.lanPeers } : {}),
+          ...(lastProgress.seeders !== undefined ? { seeders: lastProgress.seeders } : {}),
+          ...(lastProgress.swarmBytes !== undefined ? { swarmBytes: lastProgress.swarmBytes } : {}),
+          ...(lastProgress.hfBytes !== undefined ? { hfBytes: lastProgress.hfBytes } : {})
+        }
+      : raw.download
   let qwen4: LocalModelQwen4Snapshot | undefined
   if (activeQwen4Id !== null && qwen4Catalog.length > 0) {
     const mtpStatus = mtpStatusTop
@@ -413,6 +435,7 @@ export function enrichLocalModelSnapshot(params: EnrichLocalModelSnapshotParams)
     verifyPct: download.verifyPct,
     bootstrap,
     rollbackNotice,
-    ...(qwen4 !== undefined ? { qwen4 } : {})
+    ...(qwen4 !== undefined ? { qwen4 } : {}),
+    ...(swarmSeeding !== undefined ? { swarmSeeding } : {})
   }
 }

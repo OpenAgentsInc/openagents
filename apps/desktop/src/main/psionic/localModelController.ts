@@ -26,7 +26,9 @@ import {
   validateLocalModelBootstrapParams,
   validateLocalModelCompanionParams,
   validateLocalModelEntryConfigParams,
-  validateLocalModelSetLoraParams
+  validateLocalModelPiratefaceKeyParams,
+  validateLocalModelSetLoraParams,
+  validateLocalModelSwarmConfigParams
 } from "../../shared/ipc.ts"
 import { getLocalModelEntryConfig, type DesktopPrefs } from "../storage.ts"
 import {
@@ -38,7 +40,9 @@ import {
   type PsionicDownloadProgress,
   type PsionicLocalModelManager,
   type PsionicModelVariant,
-  type Qwen4LocalSupervisor
+  type PsionicSecretStorage,
+  type Qwen4LocalSupervisor,
+  type SwarmSeedManager
 } from "./index.ts"
 import { enrichLocalModelSnapshot } from "./localModelSnapshotEnricher.ts"
 
@@ -49,6 +53,9 @@ export interface LocalModelControllerDeps
   readonly psionic: PsionicLocalModelManager
   readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
   readonly qwen4Local?: Qwen4LocalSupervisor | undefined
+  readonly swarmSeedManager?: SwarmSeedManager | undefined
+  readonly piratefaceSecretStorage?: PsionicSecretStorage | undefined
+  readonly hasPiratefaceKey?: (() => boolean) | undefined
   readonly profileStore?: ModelProfileStore | undefined
   readonly qualifyFetchFn?: typeof fetch | undefined
   readonly bootstrapTurnPollMs?: number | undefined
@@ -57,7 +64,7 @@ export interface LocalModelControllerDeps
 export type LocalModelController = AgentLocalModelController<DesktopPrefs>
 
 export function createLocalModelController(deps: LocalModelControllerDeps): LocalModelController {
-  const { psionic, qwen4Local } = deps
+  const { psionic, qwen4Local, swarmSeedManager } = deps
   const profileStore =
     deps.profileStore ??
     new ModelProfileStore({
@@ -100,14 +107,19 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   const onProgress = (progress: PsionicDownloadProgress): void => {
     lastProgress = progress
   }
+  const syncSwarmSeeds = (): void => {
+    swarmSeedManager?.syncVerifiedFiles(psionic.store.listVerifiedFilePaths())
+  }
   const onIdleCheck = (): void => {
     if (!psionic.store.isBusy()) {
       lastProgress = null
     }
+    syncSwarmSeeds()
   }
   psionic.on("download-progress", onProgress)
   psionic.on("status-change", onIdleCheck)
   psionic.on("companion-change", onIdleCheck)
+  syncSwarmSeeds()
 
   const getCatalogQwen4Variants = (): ReadonlyArray<PsionicModelVariant> =>
     psionic.getCatalog().filter((v) => resolveVariantModelFamily(v) === "qwen4-35b-a3b")
@@ -194,6 +206,20 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       statusText: bootstrapStatusText,
       error: bootstrapError
     }
+    const swarmSeeding = swarmSeedManager
+      ? swarmSeedManager.getSnapshot()
+      : {
+          enabled: prefs.localModelSeedSwarm !== false,
+          pausedOnBattery: false,
+          activeTorrents: 0,
+          connectedPeers: 0,
+          uploadBytesPerSec: 0,
+          uploadedBytesTotal: 0,
+          maxUploadMbps: prefs.localModelMaxUploadMbps ?? 10,
+          hfFirst: prefs.localModelHfFirst === true,
+          piratefaceKeyConfigured: deps.hasPiratefaceKey?.() ?? false,
+          binaryAvailable: false
+        }
     return enrichLocalModelSnapshot({
       raw,
       psionic,
@@ -204,7 +230,8 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       lastProgress,
       findCachedReceiptForVariant,
       bootstrap,
-      rollbackNotice
+      rollbackNotice,
+      swarmSeeding
     })
   }
 
@@ -229,6 +256,10 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   qwen4Local?.onStartupStatusChange?.(() => {
     inner.broadcastNow()
   })
+  const onSwarmChange = (): void => {
+    inner.broadcastNow()
+  }
+  swarmSeedManager?.on("change", onSwarmChange)
 
   const prewarmIfConfigured = (): void => {
     const current = deps.getPrefs()
@@ -1222,6 +1253,58 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         return { ok: true, snapshot, prefs: nextPrefs }
       }
 
+      if (method === "localModelSetSwarmConfig") {
+        const parsed = validateLocalModelSwarmConfigParams(params)
+        if (!parsed.ok) {
+          return { ok: false, error: parsed.error, snapshot: buildEnrichedSnapshot() }
+        }
+        const patch: Partial<DesktopPrefs> = {
+          ...(parsed.value.seedEnabled !== undefined
+            ? { localModelSeedSwarm: parsed.value.seedEnabled }
+            : {}),
+          ...(parsed.value.maxUploadMbps !== undefined
+            ? { localModelMaxUploadMbps: parsed.value.maxUploadMbps }
+            : {}),
+          ...(parsed.value.hfFirst !== undefined ? { localModelHfFirst: parsed.value.hfFirst } : {})
+        }
+        const nextPrefs = deps.savePrefs(patch)
+        deps.broadcastPrefs?.(nextPrefs)
+        syncSwarmSeeds()
+        swarmSeedManager?.refreshConfig()
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return { ok: true, snapshot, prefs: nextPrefs }
+      }
+
+      if (method === "localModelSetPiratefaceKey") {
+        const parsed = validateLocalModelPiratefaceKeyParams(params)
+        if (!parsed.ok) {
+          return { ok: false, error: parsed.error, snapshot: buildEnrichedSnapshot() }
+        }
+        if (!deps.piratefaceSecretStorage) {
+          return {
+            ok: false,
+            error: "No secret storage configured to persist PirateFace key.",
+            snapshot: buildEnrichedSnapshot()
+          }
+        }
+        await deps.piratefaceSecretStorage.save(parsed.value.key)
+        swarmSeedManager?.refreshConfig()
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return { ok: true, snapshot }
+      }
+
+      if (method === "localModelClearPiratefaceKey") {
+        if (deps.piratefaceSecretStorage) {
+          await deps.piratefaceSecretStorage.clear()
+        }
+        swarmSeedManager?.refreshConfig()
+        const snapshot = buildEnrichedSnapshot()
+        inner.broadcastNow()
+        return { ok: true, snapshot }
+      }
+
       const res = await inner.handleInvoke(method, params)
       if (!res || typeof res !== "object") return res
       if ("snapshot" in res && res["snapshot"] && typeof res["snapshot"] === "object") {
@@ -1235,6 +1318,8 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       psionic.off("download-progress", onProgress)
       psionic.off("status-change", onIdleCheck)
       psionic.off("companion-change", onIdleCheck)
+      swarmSeedManager?.off("change", onSwarmChange)
+      await swarmSeedManager?.stop()
       await inner.dispose()
     }
   }

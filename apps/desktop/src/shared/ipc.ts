@@ -347,6 +347,49 @@ export const validateLocalModelCompanionParams = (
   }
 }
 
+export const LocalModelSwarmConfigParamsSchema = Schema.Struct({
+  seedEnabled: Schema.optional(Schema.Boolean),
+  maxUploadMbps: Schema.optional(Schema.Finite),
+  hfFirst: Schema.optional(Schema.Boolean)
+})
+
+export const validateLocalModelSwarmConfigParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: typeof LocalModelSwarmConfigParamsSchema.Type }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelSwarmConfigParamsSchema)(raw)
+    if (decoded.maxUploadMbps !== undefined && decoded.maxUploadMbps < 0) {
+      return { ok: false, error: "maxUploadMbps must be >= 0." }
+    }
+    return { ok: true, value: decoded }
+  } catch {
+    return { ok: false, error: "Invalid localModelSetSwarmConfig payload." }
+  }
+}
+
+export const LocalModelPiratefaceKeyParamsSchema = Schema.Struct({
+  key: Schema.String
+})
+
+export const validateLocalModelPiratefaceKeyParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: { readonly key: string } }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(LocalModelPiratefaceKeyParamsSchema)(raw)
+    const key = decoded.key.trim()
+    if (key.length < 8 || key.length > 256 || /\s/.test(key)) {
+      return { ok: false, error: "PirateFace key must be 8..256 non-whitespace characters." }
+    }
+    return { ok: true, value: { key } }
+  } catch {
+    return { ok: false, error: "Invalid localModelSetPiratefaceKey payload." }
+  }
+}
+
 export const DesktopIdeInvokeRequestSchema = Schema.Struct({
   method: Schema.String,
   params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))

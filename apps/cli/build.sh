@@ -68,6 +68,7 @@ if $only_cli; then
     fi
   fi
   mv -f "$work/openagents" "$here/build/openagents"
+  COAX="$coax" "$repo/runtime/local/swarm-build.sh" "$here/build" > /dev/null
   echo "$here/build/openagents"
   exit 0
 fi
@@ -86,6 +87,7 @@ mkdir -p "$here/build"
   "$repo/vendor/psionic/psionic/build/parakeet/libpsionic-parakeet.a" "${libs[@]}" ${dlibs[@]+"${dlibs[@]}"} -lpthread -lm
 mv -f "$work/openagents" "$here/build/openagents"
 mv -f "$work/openagents-dictate" "$here/build/openagents-dictate"
+COAX="$coax" "$repo/runtime/local/swarm-build.sh" "$here/build" > /dev/null
 if [[ "$(uname -s)" == Linux ]]; then
   (cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh apps/cli/dictate-stream-build.coax) > /dev/null
 fi

@@ -470,6 +470,9 @@ export type DesktopLocalModelIdeMethod =
   | "localModelSetEntryConfig"
   | "localModelSetLora"
   | "localModelQualify"
+  | "localModelSetSwarmConfig"
+  | "localModelSetPiratefaceKey"
+  | "localModelClearPiratefaceKey"
 
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
@@ -631,6 +634,8 @@ export interface LocalModelQwen4Snapshot {
   readonly server: LocalModelQwen4ServerSnapshot
 }
 
+export type LocalModelDownloadSource = "swarm" | "swarm+hf" | "huggingface" | "lan"
+
 export interface LocalModelDownloadSnapshot {
   readonly active: boolean
   readonly variantId: string | null
@@ -641,6 +646,25 @@ export interface LocalModelDownloadSnapshot {
   readonly bytesPerSec: number
   readonly etaSeconds: number | null
   readonly verifyPct: number
+  readonly source?: LocalModelDownloadSource | undefined
+  readonly connectedPeers?: number | undefined
+  readonly lanPeers?: number | undefined
+  readonly seeders?: number | undefined
+  readonly swarmBytes?: number | undefined
+  readonly hfBytes?: number | undefined
+}
+
+export interface LocalModelSwarmSeedingSnapshot {
+  readonly enabled: boolean
+  readonly pausedOnBattery: boolean
+  readonly activeTorrents: number
+  readonly connectedPeers: number
+  readonly uploadBytesPerSec: number
+  readonly uploadedBytesTotal: number
+  readonly maxUploadMbps: number
+  readonly hfFirst: boolean
+  readonly piratefaceKeyConfigured: boolean
+  readonly binaryAvailable: boolean
 }
 
 export interface LocalModelDsparkSnapshot {
@@ -730,6 +754,7 @@ export interface LocalModelSnapshot {
   readonly logPath: string
   readonly modelsRootDir: string
   readonly hfTokenConfigured: boolean
+  readonly swarmSeeding?: LocalModelSwarmSeedingSnapshot | undefined
 }
 
 export interface DesktopModelOption {

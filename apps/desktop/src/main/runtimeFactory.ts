@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main DesktopRuntime collaborator assembly for sidecars, Claude delegate, VM, WindowBus, AuthModeCoordinator, and diagnostics #14325).
-import { app, dialog, safeStorage, shell } from "electron"
+import { app, dialog, powerMonitor, safeStorage, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -27,7 +27,11 @@ import { getDesktopLogger } from "./logging.ts"
 import { createDesktopHostControlBackend } from "./mcp/desktopHostControlBackend.ts"
 import { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
-import { PsionicLocalModelManager } from "./psionic/index.ts"
+import {
+  PsionicLocalModelManager,
+  SwarmSeedManager,
+  resolveSwarmBinaryPath
+} from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
 import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
@@ -77,13 +81,58 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   })
 
   const hfSecretStorage = createDesktopSecretStorage(store, "psionic.hf_token", safeStorage)
+  const piratefaceSecretStorage = createDesktopSecretStorage(
+    store,
+    "psionic.pirateface_key",
+    safeStorage
+  )
   const getCurrentPrefs = (): DesktopPrefs => opts.getRuntime()?.prefs ?? initialPrefs
+  const swarmBinaryPath = resolveSwarmBinaryPath({
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    repoRoot
+  })
+  const swarmSeedManager = new SwarmSeedManager({
+    binaryPath: swarmBinaryPath,
+    getEnabled: () => getCurrentPrefs().localModelSeedSwarm !== false,
+    getMaxUploadMbps: () => getCurrentPrefs().localModelMaxUploadMbps ?? 10,
+    getHfFirst: () => getCurrentPrefs().localModelHfFirst === true,
+    hasPiratefaceKey: () => store.hasSecret("psionic.pirateface_key"),
+    isOnBattery: () => {
+      try {
+        return app.isReady() ? powerMonitor.isOnBatteryPower() : false
+      } catch {
+        return false
+      }
+    },
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+  const wirePowerMonitor = (): void => {
+    try {
+      swarmSeedManager.setBatteryPower(powerMonitor.isOnBatteryPower())
+      powerMonitor.on("on-battery", () => swarmSeedManager.setBatteryPower(true))
+      powerMonitor.on("on-ac", () => swarmSeedManager.setBatteryPower(false))
+    } catch {
+      // Ignore powerMonitor errors in headless test hosts.
+    }
+  }
+  if (app.isReady()) {
+    wirePowerMonitor()
+  } else {
+    void app.whenReady().then(wirePowerMonitor).catch(() => undefined)
+  }
 
   const psionic = new PsionicLocalModelManager({
     ...(initialPrefs.localModelVariantId && !initialPrefs.localModelVariantId.startsWith("qwen4-")
       ? { defaultVariantId: initialPrefs.localModelVariantId }
       : {}),
-    store: { secretStorage: hfSecretStorage },
+    store: {
+      secretStorage: hfSecretStorage,
+      swarmBinaryPath,
+      getHfFirst: () => getCurrentPrefs().localModelHfFirst === true,
+      onBeforeUnlinkPaths: (paths) => swarmSeedManager.detachPaths(paths)
+    },
     hardware: { resourcesPath: process.resourcesPath, isPackaged: app.isPackaged, repoRoot },
     supervisor: { resourcesPath: process.resourcesPath, isPackaged: app.isPackaged, repoRoot },
     getContextOverride: () => getCurrentPrefs().localModelContextTokens,
@@ -161,6 +210,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   const localModels = createLocalModelController({
     psionic,
     qwen4Local,
+    swarmSeedManager,
+    piratefaceSecretStorage,
+    hasPiratefaceKey: () => store.hasSecret("psionic.pirateface_key"),
     getPrefs: () => getCurrentPrefs(),
     savePrefs: (patch) => {
       const next = store.savePrefs(patch)

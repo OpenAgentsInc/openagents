@@ -39,6 +39,7 @@
 #load "tasks.coax";
 #load "referral.coax";
 #load "admin.coax";
+#load "swarm-launch.coax";
 #load "transcribe.coax";
 #load "dictate-launch.coax";
 #load "mcp.coax";

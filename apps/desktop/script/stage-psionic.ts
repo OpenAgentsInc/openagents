@@ -11,6 +11,7 @@ import {
   type DesktopChannel,
   type DesktopTarget
 } from "./utils.ts"
+import { stageSwarmHelperIfPossible } from "./stage-swarm-helper.ts"
 
 export type PsionicBackendKind = "metal" | "cuda" | "none"
 export type PsionicBinaryFormat = "macho-arm64" | "pe-x64" | "elf-x64" | "elf-arm64"
@@ -1219,6 +1220,19 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
           }
         }
       }
+      stageSwarmHelperIfPossible({
+        repoRoot,
+        stagingDir,
+        target,
+        binaryFormat: plan.binaryFormat,
+        hostPlatform,
+        hostArch,
+        env,
+        execFileSyncFn: runExec,
+        validateBinary: (fp, fmt) =>
+          validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
+        stagedFiles
+      })
       log(
         `Staged pinned Psionic ${PINNED_PSIONIC_RELEASE.tag} release for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
       )
@@ -1310,7 +1324,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
         warn(qwen4SkipWarning)
       }
     }
-    const { stagedFiles, warning } = stageFromArtifactDir({
+    const { stagedFiles: baseMetalStaged, warning } = stageFromArtifactDir({
       sourceDir: workBuildDir,
       stagingDir,
       plan,
@@ -1319,6 +1333,21 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       hostPlatform,
       execFileSyncFn: runExec,
       warn
+    })
+    const stagedFiles = [...baseMetalStaged]
+    stageSwarmHelperIfPossible({
+      repoRoot,
+      stagingDir,
+      target,
+      binaryFormat: plan.binaryFormat,
+      hostPlatform,
+      hostArch,
+      env,
+      coaxBin,
+      execFileSyncFn: runExec,
+      validateBinary: (fp, fmt) =>
+        validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
+      stagedFiles
     })
     log(
       `Built and staged Psionic Metal sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`

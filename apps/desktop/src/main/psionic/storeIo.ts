@@ -13,9 +13,11 @@ import {
   isRetryableStatus,
   sleep,
 } from "@openagentsinc/agent/sidecars/storeHelpers.ts";
+import type { LocalModelDownloadSource } from "@openagentsinc/shared/electron-bridge.ts";
 import {
   resolveVariantModelFamily,
   type PsionicCompanionFile,
+  type PsionicModelShard,
   type PsionicModelVariant,
 } from "./catalog.ts";
 
@@ -264,6 +266,12 @@ export interface PsionicDownloadProgress {
   bytesPerSec: number;
   etaSeconds: number | null;
   verifyPct: number;
+  source?: LocalModelDownloadSource | undefined;
+  connectedPeers?: number | undefined;
+  lanPeers?: number | undefined;
+  seeders?: number | undefined;
+  swarmBytes?: number | undefined;
+  hfBytes?: number | undefined;
 }
 
 export interface PsionicVariantStatus {
@@ -317,6 +325,13 @@ export interface PsionicStoreOptions {
   maxRetries?: number;
   verifyChunkBytes?: number;
   freeDiskBytesFn?: (targetPath: string) => number;
+  swarmBinaryPath?: string | null | undefined;
+  getHfFirst?: (() => boolean) | undefined;
+  swarmExtraPeers?: readonly string[] | undefined;
+  swarmDisableLsd?: boolean | undefined;
+  swarmDisableDht?: boolean | undefined;
+  swarmGraceMs?: number | undefined;
+  onBeforeUnlinkPaths?: ((paths: readonly string[]) => Promise<void>) | undefined;
 }
 
 export interface DeleteVariantOptions {
@@ -785,4 +800,331 @@ export function readVerifiedVariantManifestFromDisk(opts: {
       ? { gguf_meta: parsed.gguf_meta }
       : {}),
   };
+}
+
+
+export interface DownloadUrlToPartWithSwarmOptions {
+  readonly id: string;
+  readonly name: string;
+  readonly fileName: string;
+  readonly downloadURL: string;
+  readonly expectedBytes: number;
+  readonly sha256?: string | undefined;
+  readonly swarm?: import("./catalog.ts").SwarmLocator | undefined;
+  readonly gateTarget?: string | undefined;
+  readonly diskHeadroomBytes: number;
+  readonly requiresHFToken: boolean;
+  readonly httpRangeEnd: number | null;
+  readonly dir: string;
+  readonly partPath: string;
+  readonly signal: AbortSignal;
+  readonly aggregateOffsetBytes?: number | undefined;
+  readonly aggregateTotalBytes?: number | undefined;
+  readonly hfToken: string | null;
+  readonly swarmBinaryPath: string | null;
+  readonly hasCustomFetchFn: boolean;
+  readonly explicitSwarmBinary: boolean;
+  readonly env: NodeJS.ProcessEnv;
+  readonly getHfFirst?: (() => boolean) | undefined;
+  readonly swarmExtraPeers?: readonly string[] | undefined;
+  readonly swarmDisableLsd?: boolean | undefined;
+  readonly swarmDisableDht?: boolean | undefined;
+  readonly swarmGraceMs?: number | undefined;
+  readonly fetchFn: typeof fetch;
+  readonly freeDiskBytesFn: (targetPath: string) => number;
+  readonly maxRetries: number;
+  readonly retryDelayMs: number;
+  readonly progressIntervalMs: number;
+  readonly runSwarmFetchFn: typeof import("./swarmSeedManager.ts").runSwarmFetch;
+  readonly onProgress: (progress: PsionicDownloadProgress) => void;
+}
+
+export async function downloadUrlToPartFileWithSwarm(
+  opts: DownloadUrlToPartWithSwarmOptions,
+): Promise<void> {
+  const useSwarm =
+    opts.swarmBinaryPath !== null &&
+    opts.env["OPENAGENTS_SWARM_DISABLE"] !== "1" &&
+    (!opts.hasCustomFetchFn || opts.explicitSwarmBinary);
+
+  if (useSwarm && opts.swarmBinaryPath) {
+    await fsp.mkdir(opts.dir, { recursive: true });
+    const targetLen =
+      opts.httpRangeEnd !== null && opts.httpRangeEnd >= 0
+        ? opts.httpRangeEnd + 1
+        : opts.expectedBytes;
+    if (targetLen > 0) {
+      let existingBytes = 0;
+      try {
+        existingBytes = Math.min(targetLen, (await fsp.stat(opts.partPath)).size);
+      } catch {
+        existingBytes = 0;
+      }
+      const freeBytes = opts.freeDiskBytesFn(opts.dir);
+      const needed = Math.max(0, targetLen - existingBytes) + opts.diskHeadroomBytes;
+      if (freeBytes > 0 && freeBytes < needed) {
+        throw new Error(
+          `Insufficient free disk space for ${opts.name}: need ${needed} bytes, only ${freeBytes} bytes available.`,
+        );
+      }
+    }
+    if (opts.requiresHFToken && !opts.hfToken) {
+      throw new Error(`Hugging Face token required to download gated model "${opts.name}".`);
+    }
+    const hfFirst =
+      opts.getHfFirst?.() === true ||
+      opts.env["OPENAGENTS_HF_FIRST"] === "1" ||
+      opts.env["OPENAGENTS_HF_FIRST"] === "true";
+
+    try {
+      await opts.runSwarmFetchFn({
+        binaryPath: opts.swarmBinaryPath,
+        id: opts.id,
+        downloadURL: opts.downloadURL,
+        partPath: opts.partPath,
+        expectedBytes: opts.expectedBytes,
+        sha256: opts.sha256,
+        swarm: opts.swarm,
+        httpRangeEnd: opts.httpRangeEnd,
+        gateTarget: opts.gateTarget,
+        hfToken: opts.hfToken,
+        hfFirst,
+        extraPeers: opts.swarmExtraPeers,
+        disableLsd: opts.swarmDisableLsd,
+        disableDht: opts.swarmDisableDht,
+        swarmGraceMs: opts.swarmGraceMs,
+        env: opts.env,
+        signal: opts.signal,
+        onProgress: (ev) => {
+          const dl = (opts.aggregateOffsetBytes ?? 0) + ev.downloadedBytes;
+          const tot = opts.aggregateTotalBytes ?? ev.totalBytes;
+          const rem = Math.max(0, tot - dl);
+          const etaSeconds = ev.bytesPerSec > 0 ? Math.ceil(rem / ev.bytesPerSec) : null;
+          opts.onProgress({
+            variantId: opts.id,
+            phase: "downloading",
+            downloadedBytes: dl,
+            totalBytes: tot,
+            bytesPerSec: ev.bytesPerSec,
+            etaSeconds,
+            verifyPct: 0,
+            source: ev.source,
+            connectedPeers: ev.connectedPeers,
+            lanPeers: ev.lanPeers,
+            seeders: ev.seeders,
+            swarmBytes: ev.swarmBytes,
+            hfBytes: ev.hfBytes,
+          });
+        },
+      });
+      return;
+    } catch (err) {
+      if (opts.signal.aborted) {
+        throw err;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("piece-0 header gate")) {
+        await fsp.rm(opts.partPath, { force: true }).catch(() => {});
+        await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch(() => {});
+        throw err;
+      }
+      if (!opts.downloadURL.startsWith("http")) {
+        throw err;
+      }
+    }
+  }
+
+  await streamRangeUrlToPartFile({
+    id: opts.id,
+    name: opts.name,
+    fileName: opts.fileName,
+    downloadURL: opts.downloadURL,
+    expectedBytes: opts.expectedBytes,
+    diskHeadroomBytes: opts.diskHeadroomBytes,
+    requiresHFToken: opts.requiresHFToken,
+    httpRangeEnd: opts.httpRangeEnd,
+    dir: opts.dir,
+    partPath: opts.partPath,
+    signal: opts.signal,
+    ...(opts.aggregateOffsetBytes !== undefined
+      ? { aggregateOffsetBytes: opts.aggregateOffsetBytes }
+      : {}),
+    ...(opts.aggregateTotalBytes !== undefined
+      ? { aggregateTotalBytes: opts.aggregateTotalBytes }
+      : {}),
+    fetchFn: opts.fetchFn,
+    freeDiskBytesFn: opts.freeDiskBytesFn,
+    hfToken: opts.hfToken,
+    maxRetries: opts.maxRetries,
+    retryDelayMs: opts.retryDelayMs,
+    progressIntervalMs: opts.progressIntervalMs,
+    onProgress: (progress) =>
+      opts.onProgress({
+        ...progress,
+        source: "huggingface",
+      }),
+  });
+}
+
+export async function resolveCustomModelVariantTarget(opts: {
+  readonly sourcePath: string;
+  readonly customVariantId?: string | undefined;
+  readonly catalog: readonly PsionicModelVariant[];
+  readonly fallbackQwen4Custom: PsionicModelVariant;
+  readonly fallbackInklingCustom: PsionicModelVariant;
+  readonly getVariantByIdFn: (
+    id: string,
+    catalog: readonly PsionicModelVariant[],
+  ) => PsionicModelVariant | undefined;
+}): Promise<PsionicModelVariant> {
+  if (opts.customVariantId) {
+    const targetCustom =
+      opts.getVariantByIdFn(opts.customVariantId, opts.catalog) ??
+      (opts.customVariantId === opts.fallbackQwen4Custom.id
+        ? opts.fallbackQwen4Custom
+        : opts.fallbackInklingCustom);
+    const headerErr = await validateGGUFHeader(
+      opts.sourcePath,
+      false,
+      expectedArchitectureForVariant(targetCustom),
+    );
+    if (headerErr) {
+      throw new Error(headerErr);
+    }
+    return targetCustom;
+  }
+
+  const qwen4Err = await validateGGUFHeader(opts.sourcePath, false, "qwen4exp");
+  const qwen4VariantInCatalog = opts.getVariantByIdFn(opts.fallbackQwen4Custom.id, opts.catalog);
+  if (qwen4Err === null && qwen4VariantInCatalog) {
+    return qwen4VariantInCatalog;
+  }
+  const inklingErr = await validateGGUFHeader(opts.sourcePath, false, "inkling2_loop");
+  if (inklingErr) {
+    throw new Error(inklingErr);
+  }
+  return (
+    opts.getVariantByIdFn(opts.fallbackInklingCustom.id, opts.catalog) ?? opts.fallbackInklingCustom
+  );
+}
+
+
+export async function verifyAndPromoteShardsOnDisk(opts: {
+  readonly variant: PsionicModelVariant;
+  readonly shards: readonly PsionicModelShard[];
+  readonly grandTotalBytes: number;
+  readonly shardPartPath: (shard: PsionicModelShard) => string;
+  readonly shardWeightsPath: (shard: PsionicModelShard) => string;
+  readonly verifyFileSha256Fn: (
+    filePath: string,
+    expectedSha256: string,
+    variantId: string,
+    aggregate?: { readonly offsetBytes: number; readonly grandTotalBytes: number },
+  ) => Promise<VerifyFileResult>;
+}): Promise<Array<{ readonly fileName: string; readonly sha256: string }>> {
+  const shardVerifyTargets: Array<{
+    readonly shard: PsionicModelShard;
+    readonly checkPath: string;
+    readonly isPart: boolean;
+  }> = [];
+  for (const shard of opts.shards) {
+    const partPath = opts.shardPartPath(shard);
+    const finalPath = opts.shardWeightsPath(shard);
+    const hasPart = fs.existsSync(partPath);
+    shardVerifyTargets.push({
+      shard,
+      checkPath: hasPart ? partPath : finalPath,
+      isPart: hasPart,
+    });
+  }
+
+  const firstTarget = shardVerifyTargets[0];
+  if (firstTarget) {
+    const expectedArch = expectedArchitectureForVariant(opts.variant);
+    const headerError = await validateGGUFHeader(firstTarget.checkPath, false, expectedArch);
+    if (headerError) {
+      await fsp.rm(firstTarget.checkPath, { force: true }).catch(() => {});
+      throw new Error(headerError);
+    }
+  }
+
+  let verifyOffset = 0;
+  const shardDigests: Array<{ readonly fileName: string; readonly sha256: string }> = [];
+  for (const item of shardVerifyTargets) {
+    const verified = await opts.verifyFileSha256Fn(
+      item.checkPath,
+      item.shard.sha256,
+      opts.variant.id,
+      {
+        offsetBytes: verifyOffset,
+        grandTotalBytes: opts.grandTotalBytes,
+      },
+    );
+    if (!verified.ok) {
+      if (item.isPart) {
+        await fsp.rm(item.checkPath, { force: true }).catch(() => {});
+      }
+      throw new Error(verified.error ?? `Verification failed for ${item.shard.fileName}.`);
+    }
+    if (item.shard.expectedBytes > 0 && verified.bytes !== item.shard.expectedBytes) {
+      if (item.isPart) {
+        await fsp.rm(item.checkPath, { force: true }).catch(() => {});
+      }
+      throw new Error(
+        `Size mismatch for ${item.shard.fileName} (expected ${item.shard.expectedBytes} bytes, got ${verified.bytes} bytes).`,
+      );
+    }
+    verifyOffset += verified.bytes;
+    shardDigests.push({ fileName: item.shard.fileName, sha256: verified.sha256 });
+  }
+
+  for (const item of shardVerifyTargets) {
+    if (item.isPart) {
+      await fsp.rename(item.checkPath, opts.shardWeightsPath(item.shard));
+    }
+  }
+  return shardDigests;
+}
+
+export async function verifyExistingShardsOnDisk(opts: {
+  readonly variant: PsionicModelVariant;
+  readonly shards: readonly PsionicModelShard[];
+  readonly grandTotalBytes: number;
+  readonly shardWeightsPath: (shard: PsionicModelShard) => string;
+  readonly verifyFileSha256Fn: (
+    filePath: string,
+    expectedSha256: string,
+    variantId: string,
+    aggregate?: { readonly offsetBytes: number; readonly grandTotalBytes: number },
+  ) => Promise<VerifyFileResult>;
+}): Promise<Array<{ readonly fileName: string; readonly sha256: string }>> {
+  const firstPath = opts.shardWeightsPath(opts.shards[0]!);
+  const headerErr = await validateGGUFHeader(
+    firstPath,
+    false,
+    expectedArchitectureForVariant(opts.variant),
+  );
+  if (headerErr) {
+    throw new Error(headerErr);
+  }
+  let offset = 0;
+  const shardDigests: Array<{ readonly fileName: string; readonly sha256: string }> = [];
+  for (const shard of opts.shards) {
+    const sPath = opts.shardWeightsPath(shard);
+    const verified = await opts.verifyFileSha256Fn(sPath, shard.sha256, opts.variant.id, {
+      offsetBytes: offset,
+      grandTotalBytes: opts.grandTotalBytes,
+    });
+    if (!verified.ok) {
+      throw new Error(verified.error ?? `Verification failed for ${shard.fileName}.`);
+    }
+    if (shard.expectedBytes > 0 && verified.bytes !== shard.expectedBytes) {
+      throw new Error(
+        `Size mismatch for ${shard.fileName} (expected ${shard.expectedBytes} bytes, got ${verified.bytes} bytes).`,
+      );
+    }
+    offset += verified.bytes;
+    shardDigests.push({ fileName: shard.fileName, sha256: verified.sha256 });
+  }
+  return shardDigests;
 }

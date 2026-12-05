@@ -31,15 +31,20 @@ import {
   type PsionicCompanionFile,
   type PsionicModelShard,
   type PsionicModelVariant,
+  type SwarmLocator,
 } from "./catalog.ts";
 import { getFreeDiskBytes } from "./hardware.ts";
+import { runSwarmFetch } from "./swarmSeedManager.ts";
 import {
+  downloadUrlToPartFileWithSwarm,
   expectedArchitectureForVariant,
   inspectManifestGgufMetaOnDisk,
   readVerifiedCompanionManifestFromDisk,
   readVerifiedVariantManifestFromDisk,
-  streamRangeUrlToPartFile,
+  resolveCustomModelVariantTarget,
   validateGGUFHeader,
+  verifyAndPromoteShardsOnDisk,
+  verifyExistingShardsOnDisk,
   verifyFileSha256OnDisk,
   type DeleteVariantOptions,
   type ExpectedGgufArchitecture,
@@ -87,6 +92,7 @@ export class PsionicModelStore extends EventEmitter {
   readonly companions: readonly PsionicCompanionFile[];
   private readonly homeDir: string;
   private readonly fetchFn: typeof fetch;
+  private readonly hasCustomFetchFn: boolean;
   private readonly secretStorage: PsionicSecretStorage | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly progressIntervalMs: number;
@@ -94,6 +100,14 @@ export class PsionicModelStore extends EventEmitter {
   private readonly maxRetries: number;
   private readonly verifyChunkBytes: number;
   private readonly freeDiskBytesFn: (targetPath: string) => number;
+  private readonly swarmBinaryPath: string | null;
+  private readonly explicitSwarmBinary: boolean;
+  private readonly getHfFirst: (() => boolean) | undefined;
+  private readonly swarmExtraPeers: readonly string[] | undefined;
+  private readonly swarmDisableLsd: boolean | undefined;
+  private readonly swarmDisableDht: boolean | undefined;
+  private readonly swarmGraceMs: number | undefined;
+  private readonly onBeforeUnlinkPaths: ((paths: readonly string[]) => Promise<void>) | undefined;
 
   private activeDownload: {
     variantId: string;
@@ -118,6 +132,7 @@ export class PsionicModelStore extends EventEmitter {
     this.companion = opts.companion ?? DSPARK_MTP_COMPANION;
     this.companions = opts.companions ?? PSIONIC_COMPANION_CATALOG;
     this.fetchFn = opts.fetchFn ?? fetch;
+    this.hasCustomFetchFn = opts.fetchFn !== undefined;
     this.secretStorage = opts.secretStorage;
     this.env = opts.env ?? process.env;
     this.progressIntervalMs = opts.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
@@ -125,6 +140,14 @@ export class PsionicModelStore extends EventEmitter {
     this.maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.verifyChunkBytes = opts.verifyChunkBytes ?? DEFAULT_VERIFY_CHUNK_BYTES;
     this.freeDiskBytesFn = opts.freeDiskBytesFn ?? ((p) => getFreeDiskBytes(p));
+    this.swarmBinaryPath = opts.swarmBinaryPath ?? null;
+    this.explicitSwarmBinary = opts.swarmBinaryPath !== undefined && opts.swarmBinaryPath !== null;
+    this.getHfFirst = opts.getHfFirst;
+    this.swarmExtraPeers = opts.swarmExtraPeers;
+    this.swarmDisableLsd = opts.swarmDisableLsd;
+    this.swarmDisableDht = opts.swarmDisableDht;
+    this.swarmGraceMs = opts.swarmGraceMs;
+    this.onBeforeUnlinkPaths = opts.onBeforeUnlinkPaths;
   }
 
   getVariant(variantId: string): PsionicModelVariant {
@@ -434,6 +457,24 @@ export class PsionicModelStore extends EventEmitter {
       shardWeightsPath: (shard) => this.shardWeightsPath(v, shard),
       defaultLoops,
     });
+  }
+
+  listVerifiedFilePaths(): string[] {
+    const seen = new Set<string>();
+    for (const v of this.catalog) {
+      if (this.readVerifiedManifest(v) !== null || this.isPreexistingVariantRecognized(v)) {
+        for (const p of this.allWeightsPaths(v)) {
+          if (fs.existsSync(p)) seen.add(p);
+        }
+      }
+    }
+    for (const c of this.companions) {
+      if (this.readVerifiedCompanionManifest(c) !== null || this.isPreexistingCompanionRecognized(c)) {
+        const cp = this.companionPath(c);
+        if (fs.existsSync(cp)) seen.add(cp);
+      }
+    }
+    return [...seen];
   }
 
   isInstalled(variantId: string): boolean {
@@ -773,6 +814,7 @@ export class PsionicModelStore extends EventEmitter {
     await promise.catch(() => {});
     for (const pPath of partPaths) {
       await fsp.rm(pPath, { force: true }).catch(() => {});
+      await fsp.rm(`${pPath}.state.json`, { force: true }).catch(() => {});
     }
     this.variantErrors.delete(variantId);
     if (isCompanion) {
@@ -890,6 +932,13 @@ export class PsionicModelStore extends EventEmitter {
         fileName: companion.fileName,
         downloadURL: companion.downloadURL,
         expectedBytes: companion.expectedBytes,
+        sha256: companion.sha256,
+        swarm: companion.swarm,
+        gateTarget: companion.fileName.toLowerCase().endsWith(".safetensors")
+          ? "safetensors"
+          : companion.id.includes("mmproj")
+            ? "mmproj"
+            : "raw",
         diskHeadroomBytes: companion.diskHeadroomBytes,
         requiresHFToken: false,
         httpRangeEnd: null,
@@ -1010,8 +1059,13 @@ export class PsionicModelStore extends EventEmitter {
     if (opts.stopServer) {
       await opts.stopServer();
     }
-    await fsp.rm(this.companionPath(companion), { force: true });
+    const cPath = this.companionPath(companion);
+    if (this.onBeforeUnlinkPaths) {
+      await this.onBeforeUnlinkPaths([cPath]);
+    }
+    await fsp.rm(cPath, { force: true });
     await fsp.rm(this.companionPartPath(companion), { force: true });
+    await fsp.rm(`${this.companionPartPath(companion)}.state.json`, { force: true });
     await fsp.rm(this.companionManifestPath(companion), { force: true });
 
     this.pausedVariants.delete(companion.id);
@@ -1026,6 +1080,9 @@ export class PsionicModelStore extends EventEmitter {
     readonly fileName: string;
     readonly downloadURL: string;
     readonly expectedBytes: number;
+    readonly sha256?: string | undefined;
+    readonly swarm?: SwarmLocator | undefined;
+    readonly gateTarget?: string | undefined;
     readonly diskHeadroomBytes: number;
     readonly requiresHFToken: boolean;
     readonly httpRangeEnd: number | null;
@@ -1036,14 +1093,24 @@ export class PsionicModelStore extends EventEmitter {
     readonly aggregateTotalBytes?: number;
   }): Promise<void> {
     const hfToken = await this.resolveHFToken();
-    await streamRangeUrlToPartFile({
+    await downloadUrlToPartFileWithSwarm({
       ...target,
+      hfToken,
+      swarmBinaryPath: this.swarmBinaryPath,
+      hasCustomFetchFn: this.hasCustomFetchFn,
+      explicitSwarmBinary: this.explicitSwarmBinary,
+      env: this.env,
+      getHfFirst: this.getHfFirst,
+      swarmExtraPeers: this.swarmExtraPeers,
+      swarmDisableLsd: this.swarmDisableLsd,
+      swarmDisableDht: this.swarmDisableDht,
+      swarmGraceMs: this.swarmGraceMs,
       fetchFn: this.fetchFn,
       freeDiskBytesFn: this.freeDiskBytesFn,
-      hfToken,
       maxRetries: this.maxRetries,
       retryDelayMs: this.retryDelayMs,
       progressIntervalMs: this.progressIntervalMs,
+      runSwarmFetchFn: runSwarmFetch,
       onProgress: (progress) => this.emit("progress", progress),
     });
   }
@@ -1056,12 +1123,24 @@ export class PsionicModelStore extends EventEmitter {
     const pPath = this.partPath(variant);
     const wPath = this.weightsPath(variant);
 
+    const gateTarget =
+      variant.overlayKind === "maple"
+        ? "maple"
+        : variant.overlayKind === "lora"
+          ? "lora"
+          : expectedArchitectureForVariant(variant) === "qwen4exp"
+            ? "qwen4"
+            : "inkling2";
+
     await this.downloadUrlToPartFile({
       id: variant.id,
       name: variant.name,
       fileName: variant.fileName,
       downloadURL: variant.downloadURL,
       expectedBytes: variant.expectedBytes,
+      sha256: variant.sha256,
+      swarm: variant.swarm,
+      gateTarget,
       diskHeadroomBytes: variant.diskHeadroomBytes,
       requiresHFToken: variant.requiresHFToken,
       httpRangeEnd: variant.httpRangeEnd,
@@ -1161,6 +1240,9 @@ export class PsionicModelStore extends EventEmitter {
           fileName: shard.fileName,
           downloadURL: shard.downloadURL,
           expectedBytes: shard.expectedBytes,
+          sha256: shard.sha256,
+          swarm: shard.swarm,
+          gateTarget: completedOffsetBytes === 0 ? "qwen4" : "raw",
           diskHeadroomBytes: 0,
           requiresHFToken: variant.requiresHFToken,
           httpRangeEnd: null,
@@ -1177,69 +1259,15 @@ export class PsionicModelStore extends EventEmitter {
     this.activeVerifyVariantId = variant.id;
     this.emit("status-change", this.getStatus(variant.id));
 
-    const shardVerifyTargets: Array<{
-      readonly shard: PsionicModelShard;
-      readonly checkPath: string;
-      readonly isPart: boolean;
-    }> = [];
-    for (const shard of shards) {
-      const partPath = this.shardPartPath(variant, shard);
-      const finalPath = this.shardWeightsPath(variant, shard);
-      const hasPart = fs.existsSync(partPath);
-      shardVerifyTargets.push({
-        shard,
-        checkPath: hasPart ? partPath : finalPath,
-        isPart: hasPart,
-      });
-    }
-
-    // Validate GGUF v3 architecture on shard 1 before SHA-256 sweep.
-    const firstTarget = shardVerifyTargets[0];
-    if (firstTarget) {
-      const expectedArch = expectedArchitectureForVariant(variant);
-      const headerError = await validateGGUFHeader(firstTarget.checkPath, false, expectedArch);
-      if (headerError) {
-        await fsp.rm(firstTarget.checkPath, { force: true }).catch(() => {});
-        throw new Error(headerError);
-      }
-    }
-
-    let verifyOffset = 0;
-    const shardDigests: Array<{ readonly fileName: string; readonly sha256: string }> = [];
-    for (const item of shardVerifyTargets) {
-      const verified = await this.verifyFileSha256(
-        item.checkPath,
-        item.shard.sha256,
-        variant.id,
-        {
-          offsetBytes: verifyOffset,
-          grandTotalBytes,
-        },
-      );
-      if (!verified.ok) {
-        if (item.isPart) {
-          await fsp.rm(item.checkPath, { force: true }).catch(() => {});
-        }
-        throw new Error(verified.error ?? `Verification failed for ${item.shard.fileName}.`);
-      }
-      if (item.shard.expectedBytes > 0 && verified.bytes !== item.shard.expectedBytes) {
-        if (item.isPart) {
-          await fsp.rm(item.checkPath, { force: true }).catch(() => {});
-        }
-        throw new Error(
-          `Size mismatch for ${item.shard.fileName} (expected ${item.shard.expectedBytes} bytes, got ${verified.bytes} bytes).`,
-        );
-      }
-      verifyOffset += verified.bytes;
-      shardDigests.push({ fileName: item.shard.fileName, sha256: verified.sha256 });
-    }
-
-    // Atomic promotion: promote all `.part` files only after every shard passed SHA-256 + size checks.
-    for (const item of shardVerifyTargets) {
-      if (item.isPart) {
-        await fsp.rename(item.checkPath, this.shardWeightsPath(variant, item.shard));
-      }
-    }
+    const shardDigests = await verifyAndPromoteShardsOnDisk({
+      variant,
+      shards,
+      grandTotalBytes,
+      shardPartPath: (shard) => this.shardPartPath(variant, shard),
+      shardWeightsPath: (shard) => this.shardWeightsPath(variant, shard),
+      verifyFileSha256Fn: (fp, expected, vid, agg) =>
+        this.verifyFileSha256(fp, expected, vid, agg),
+    });
 
     const manifest = await this.writeVerifiedManifest(
       variant,
@@ -1297,34 +1325,14 @@ export class PsionicModelStore extends EventEmitter {
       this.emit("status-change", this.getStatus(variant.id));
 
       try {
-        const firstPath = this.shardWeightsPath(variant, variant.shards[0]!);
-        const headerErr = await validateGGUFHeader(
-          firstPath,
-          false,
-          expectedArchitectureForVariant(variant),
-        );
-        if (headerErr) {
-          throw new Error(headerErr);
-        }
-        let offset = 0;
-        const shardDigests: Array<{ readonly fileName: string; readonly sha256: string }> = [];
-        for (const shard of variant.shards) {
-          const sPath = this.shardWeightsPath(variant, shard);
-          const verified = await this.verifyFileSha256(sPath, shard.sha256, variant.id, {
-            offsetBytes: offset,
-            grandTotalBytes: grandTotal,
-          });
-          if (!verified.ok) {
-            throw new Error(verified.error ?? `Verification failed for ${shard.fileName}.`);
-          }
-          if (shard.expectedBytes > 0 && verified.bytes !== shard.expectedBytes) {
-            throw new Error(
-              `Size mismatch for ${shard.fileName} (expected ${shard.expectedBytes} bytes, got ${verified.bytes} bytes).`,
-            );
-          }
-          offset += verified.bytes;
-          shardDigests.push({ fileName: shard.fileName, sha256: verified.sha256 });
-        }
+        const shardDigests = await verifyExistingShardsOnDisk({
+          variant,
+          shards: variant.shards,
+          grandTotalBytes: grandTotal,
+          shardWeightsPath: (shard) => this.shardWeightsPath(variant, shard),
+          verifyFileSha256Fn: (fp, expected, vid, agg) =>
+            this.verifyFileSha256(fp, expected, vid, agg),
+        });
         const manifest = await this.writeVerifiedManifest(
           variant,
           shardDigests[0]?.sha256 ?? variant.sha256,
@@ -1404,34 +1412,14 @@ export class PsionicModelStore extends EventEmitter {
       throw new Error("Cannot import a custom model while another download or verification is active.");
     }
 
-    let targetCustom: PsionicModelVariant;
-    if (customVariantId) {
-      targetCustom =
-        getVariantById(customVariantId, this.catalog) ??
-        (customVariantId === QWEN4_35B_A3B_CUSTOM.id ? QWEN4_35B_A3B_CUSTOM : INKLING_2_MINI_CUSTOM);
-      const headerErr = await validateGGUFHeader(
-        sourcePath,
-        false,
-        expectedArchitectureForVariant(targetCustom),
-      );
-      if (headerErr) {
-        throw new Error(headerErr);
-      }
-    } else {
-      // Auto-detect `qwen4exp` when present in catalog, otherwise require `inkling2_loop`.
-      const qwen4Err = await validateGGUFHeader(sourcePath, false, "qwen4exp");
-      const qwen4VariantInCatalog = getVariantById(QWEN4_35B_A3B_CUSTOM.id, this.catalog);
-      if (qwen4Err === null && qwen4VariantInCatalog) {
-        targetCustom = qwen4VariantInCatalog;
-      } else {
-        const inklingErr = await validateGGUFHeader(sourcePath, false, "inkling2_loop");
-        if (inklingErr) {
-          throw new Error(inklingErr);
-        }
-        targetCustom =
-          getVariantById(INKLING_2_MINI_CUSTOM.id, this.catalog) ?? INKLING_2_MINI_CUSTOM;
-      }
-    }
+    const targetCustom = await resolveCustomModelVariantTarget({
+      sourcePath,
+      customVariantId,
+      catalog: this.catalog,
+      fallbackQwen4Custom: QWEN4_35B_A3B_CUSTOM,
+      fallbackInklingCustom: INKLING_2_MINI_CUSTOM,
+      getVariantByIdFn: getVariantById,
+    });
 
     const dir = this.variantDir(targetCustom);
     const pPath = this.partPath(targetCustom);
@@ -1481,10 +1469,16 @@ export class PsionicModelStore extends EventEmitter {
       await opts.stopServer();
     }
 
+    const weightsPaths = this.allWeightsPaths(v);
+    if (this.onBeforeUnlinkPaths) {
+      await this.onBeforeUnlinkPaths(weightsPaths);
+    }
+
     const repackCacheFiles = this.findQwen4RepackCacheFiles(v);
     for (const targetPath of [
-      ...this.allWeightsPaths(v),
+      ...weightsPaths,
       ...this.allPartPaths(v),
+      ...this.allPartPaths(v).map((p) => `${p}.state.json`),
       ...repackCacheFiles,
       this.manifestPath(v),
     ]) {

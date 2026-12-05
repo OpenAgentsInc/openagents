@@ -288,3 +288,6 @@ metaverse/gamebuilder/web/credits/
 /apps/web/node_modules/
 /apps/web/dist/
 /apps/web/.convex/
+
+# Native Coax swarm helper build output (#14369)
+/runtime/local/build/

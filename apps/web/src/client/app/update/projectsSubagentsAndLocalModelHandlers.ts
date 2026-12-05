@@ -907,6 +907,63 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         })
       ),
 
+    LocalModelToggledSwarmSeed: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetSwarmConfig",
+          paramsJson: JSON.stringify({ seedEnabled: enabled })
+        })
+      ),
+
+    LocalModelSelectedSwarmUploadLimit: ($, { value }) => {
+      const parsed = Number(value)
+      const maxUploadMbps = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : 10
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetSwarmConfig",
+          paramsJson: JSON.stringify({ maxUploadMbps })
+        })
+      )
+    },
+
+    LocalModelToggledSwarmHfFirst: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetSwarmConfig",
+          paramsJson: JSON.stringify({ hfFirst: enabled })
+        })
+      ),
+
+    LocalModelPiratefaceKeyDraftChanged: ($, { value }) =>
+      $.evolve({ localModelPiratefaceKeyDraft: value }),
+
+    LocalModelClickedSavePiratefaceKey: ($) => {
+      const key = $.model.localModelPiratefaceKeyDraft.trim()
+      if (key.length === 0) return $.model
+      return $.evolve({
+        localModelActionBusy: true,
+        localModelError: null,
+        localModelPiratefaceKeyDraft: ""
+      }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetPiratefaceKey",
+          paramsJson: JSON.stringify({ key })
+        })
+      )
+    },
+
+    LocalModelClickedClearPiratefaceKey: ($) =>
+      $.evolve({
+        localModelActionBusy: true,
+        localModelError: null,
+        localModelPiratefaceKeyDraft: ""
+      }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelClearPiratefaceKey",
+          paramsJson: ""
+        })
+      ),
+
     LocalModelClickedReprobeHardware: ($) =>
       $.evolve({ localModelActionBusy: true, localModelError: null }).run(
         runLocalModelActionCmd.make({

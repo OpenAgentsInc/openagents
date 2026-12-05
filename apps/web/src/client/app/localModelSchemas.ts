@@ -150,6 +150,14 @@ export const AppLocalModelQwen4 = Schema.Struct({
 })
 export type AppLocalModelQwen4 = typeof AppLocalModelQwen4.Type
 
+export const AppLocalModelDownloadSource = Schema.Literals([
+  "swarm",
+  "swarm+hf",
+  "huggingface",
+  "lan"
+])
+export type AppLocalModelDownloadSource = typeof AppLocalModelDownloadSource.Type
+
 export const AppLocalModelDownload = Schema.Struct({
   active: Schema.Boolean,
   variantId: Schema.NullOr(Schema.String),
@@ -159,8 +167,28 @@ export const AppLocalModelDownload = Schema.Struct({
   pct: Schema.Number,
   bytesPerSec: Schema.Number,
   etaSeconds: Schema.NullOr(Schema.Number),
-  verifyPct: Schema.Number
+  verifyPct: Schema.Number,
+  source: Schema.optional(AppLocalModelDownloadSource),
+  connectedPeers: Schema.optional(Schema.Number),
+  lanPeers: Schema.optional(Schema.Number),
+  seeders: Schema.optional(Schema.Number),
+  swarmBytes: Schema.optional(Schema.Number),
+  hfBytes: Schema.optional(Schema.Number)
 })
+
+export const AppLocalModelSwarmSeeding = Schema.Struct({
+  enabled: Schema.Boolean,
+  pausedOnBattery: Schema.Boolean,
+  activeTorrents: Schema.Number,
+  connectedPeers: Schema.Number,
+  uploadBytesPerSec: Schema.Number,
+  uploadedBytesTotal: Schema.Number,
+  maxUploadMbps: Schema.Number,
+  hfFirst: Schema.Boolean,
+  piratefaceKeyConfigured: Schema.Boolean,
+  binaryAvailable: Schema.Boolean
+})
+export type AppLocalModelSwarmSeeding = typeof AppLocalModelSwarmSeeding.Type
 
 export const AppLocalModelDspark = Schema.Struct({
   enabled: Schema.Boolean,
@@ -251,6 +279,7 @@ export const AppLocalModelSnapshot = Schema.Struct({
   telemetry: Schema.optional(Schema.NullOr(AppLocalModelTelemetry)),
   logPath: Schema.String,
   modelsRootDir: Schema.String,
-  hfTokenConfigured: Schema.Boolean
+  hfTokenConfigured: Schema.Boolean,
+  swarmSeeding: Schema.optional(AppLocalModelSwarmSeeding)
 })
 export type AppLocalModelSnapshot = typeof AppLocalModelSnapshot.Type

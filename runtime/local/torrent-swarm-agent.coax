@@ -1,0 +1,1029 @@
+// openagents-swarm: Native Coax BitTorrent v1+v2 (BEP 52) + Hugging Face Range Agent (#14369).
+// Subcommands:
+//   openagents-swarm fetch --url <https_url> --out <path> [--final] [--sha256 <hex>] ...
+//   openagents-swarm seed [--port <N>] [--max-upload-bps <N>] [--control-stdin] [--json] [files...]
+//   openagents-swarm fetch-manifest <manifest.json> <cache_dir> [--hf-first] [--timeout-seconds <N>]
+//   openagents-swarm submit --repo <org/model> <file_or_dir> [--quant <q>] [--dry-run] [--json]
+//   openagents-swarm index [--sync] [--repo <org/model>] [--index-dir <dir>] [--json]
+#import "Basic";
+#run_steps 250000000;
+#load "@coax/sys/tool.coax";
+#load "torrent-swarm-engine.coax";
+
+// Each subcommand allocates its workspace on tool-native.c's dedicated large stack (no globals in Coax).
+
+oa_parse_int :: (s: string, fallback: int) -> int {
+  if s.count == 0 { return fallback; }
+  neg := false;
+  at := 0;
+  if s[0] == '-' { neg = true; at = 1; }
+  if at >= s.count { return fallback; }
+  v := 0;
+  for i: at..<s.count {
+    c := s[i];
+    if c < '0' || c > '9' { return fallback; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  return ifx neg then -v else v;
+}
+
+oa_parse_gate :: (s: string) -> GgufGateTarget {
+  if s == "inkling2" || s == "inkling2_loop" || s == "gguf_inkling2" { return GgufGateTarget.gguf_inkling2; }
+  if s == "qwen4" || s == "qwen4exp" || s == "gguf_qwen4" { return GgufGateTarget.gguf_qwen4; }
+  if s == "mmproj" || s == "qwen4_mmproj" || s == "gguf_mmproj" { return GgufGateTarget.gguf_mmproj; }
+  if s == "lora" || s == "inkling2_lora" || s == "gguf_lora" { return GgufGateTarget.gguf_lora; }
+  if s == "maple" || s == "safetensors_maple_overlay" { return GgufGateTarget.safetensors_maple_overlay; }
+  if s == "safetensors" || s == "safetensors_checkpoint" { return GgufGateTarget.safetensors_checkpoint; }
+  return GgufGateTarget.raw_binary;
+}
+
+oa_usage :: () {
+  print("%\n", "openagents-swarm: pure Coax BitTorrent v1+v2 (BEP 52) + Hugging Face Range engine");
+  print("%\n", "  fetch --url URL --out PATH [--final] [--sha256 HEX] [--expected-bytes N]");
+  print("%\n", "        [--pieces-root HEX] [--btmh HEX] [--repo-btih HEX] [--path-in-repo REL]");
+  print("%\n", "        [--torrent-file PATH] [--peer IP:PORT]... [--http-range-end N]");
+  print("%\n", "        [--gate inkling2|qwen4|mmproj|lora|maple|safetensors|raw]");
+  print("%\n", "        [--hf-first] [--swarm-only] [--swarm-grace-ms N] [--json-progress]");
+  print("%\n", "  seed [--port N] [--lsd-port N] [--no-lsd] [--no-trackers] [--max-upload-bps N]");
+  print("%\n", "       [--paused] [--control-stdin] [--duration-ms N] [--json] [FILE...]");
+  print("%\n", "  fetch-manifest MANIFEST.json CACHE_DIR [--hf-first] [--timeout-seconds N]");
+  print("%\n", "  submit --repo ORG/MODEL FILE_OR_DIR [--quant LABEL] [--dry-run] [--json]");
+  print("%\n", "  index [--sync] [--repo ORG/MODEL] [--index-dir DIR] [--json]");
+}
+
+// ---- Subcommand 1: `fetch` ----
+
+oa_cmd_fetch :: (a: [] Args) -> int #effects(all) {
+  url := args_value(a, "--url", "");
+  out_path := args_value(a, "--out", "");
+  if out_path == "" {
+    tool_errln("openagents-swarm fetch: --out PATH is required");
+    return 2;
+  }
+
+  explicit_eps: [16] UdpEndpoint;
+  n_eps := 0;
+  i := 1;
+  while i < args_count(a) {
+    arg := args_at(a, i);
+    if arg == "--peer" && i + 1 < args_count(a) && n_eps < 16 {
+      ep_box: [1] UdpEndpoint;
+      if oa_parse_peer_ep(args_at(a, i + 1), ep_box[..]) {
+        explicit_eps[n_eps] = ep_box[0];
+        n_eps += 1;
+      }
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+
+  hf_env: [32] u8;
+  hf_first_env := proc_getenv("OPENAGENTS_HF_FIRST", hf_env[..]);
+
+  opts := SwarmFetchOpts.{
+    url = url,
+    out_path = out_path,
+    promote_final = args_has(a, "--final"),
+    sha256_hex = args_value(a, "--sha256", ""),
+    expected_bytes = oa_parse_int(args_value(a, "--expected-bytes", "0"), 0),
+    pieces_root_hex = args_value(a, "--pieces-root", ""),
+    btmh_hex = args_value(a, "--btmh", ""),
+    repo_btih_hex = args_value(a, "--repo-btih", ""),
+    path_in_repo = args_value(a, "--path-in-repo", ""),
+    torrent_file = args_value(a, "--torrent-file", ""),
+    http_range_end = oa_parse_int(args_value(a, "--http-range-end", "-1"), -1),
+    gate_target = oa_parse_gate(args_value(a, "--gate", "raw")),
+    hf_first = args_has(a, "--hf-first") || hf_first_env == "1" || hf_first_env == "true",
+    swarm_only = args_has(a, "--swarm-only"),
+    swarm_grace_ms = oa_parse_int(args_value(a, "--swarm-grace-ms", "1500"), 1500),
+    lsd_port = oa_parse_int(args_value(a, "--lsd-port", "0"), 0),
+    enable_lsd = !args_has(a, "--no-lsd"),
+    enable_dht = !args_has(a, "--no-dht"),
+    json_progress = args_has(a, "--json-progress") || args_has(a, "--json"),
+    explicit_peers = explicit_eps[0..<n_eps]
+  };
+
+  fetch_session: [1] SwarmFetchSession;
+  return oa_run_fetch(fetch_session[..], opts);
+}
+
+// ---- Subcommand 2: `seed` ----
+
+oa_collect_seed_files :: (target: string, out_paths: [] string, arena: [] u8, arena_used: [] int, count: [] int) #effects(all) {
+  k := fs_kind(target);
+  if k == FS_FILE {
+    base := fs_base(target);
+    if base.count > 5 && base[base.count - 5..<base.count] == ".part" { return; }
+    if base.count > 11 && base[base.count - 11..<base.count] == ".state.json" { return; }
+    if base == "manifest.json" || (base.count > 14 && base[base.count - 14..<base.count] == ".manifest.json") { return; }
+    if base == ".DS_Store" || base == "source.json" || base == ".fetch.lock" { return; }
+    if count[0] >= out_paths.count || arena_used[0] + target.count > arena.count { return; }
+    at := arena_used[0];
+    for i: 0..<target.count { arena[at + i] = target[i]; }
+    arena_used[0] += target.count;
+    out_paths[count[0]] = cast(string) arena[at..<at + target.count];
+    count[0] += 1;
+    return;
+  }
+  if k == FS_DIR {
+    l: [1] FsList;
+    n := fs_list(target, l[..]);
+    for i: 0..<n {
+      ent := fs_entry(l[..], i);
+      if ent.count > 0 && ent[0] == '.' { continue; }
+      child_buf: [2048] u8;
+      child := fs_join(target, ent, child_buf[..]);
+      if child != "" {
+        oa_collect_seed_files(child, out_paths, arena, arena_used, count);
+      }
+    }
+  }
+}
+
+oa_cmd_seed :: (a: [] Args) -> int #effects(all) {
+  emit_json := args_has(a, "--json") || args_has(a, "--control-stdin");
+  if args_has(a, "--status") {
+    st_buf: [1024] u8;
+    st_path := oa_torrents_dir("seed-status.json", st_buf[..]);
+    raw: [4096] u8;
+    rn := ifx st_path != "" && fs_kind(st_path) == FS_FILE then fs_read(st_path, raw[..]) else -1;
+    if rn > 0 {
+      if emit_json { oa_emit_json_line(cast(string) raw[0..<rn]); }
+      else { print("status: active (%)\n%\n", st_path, cast(string) raw[0..<rn]); }
+      return 0;
+    }
+    if emit_json { oa_emit_json_line("{\"event\":\"status\",\"running\":false,\"activeTorrents\":0}"); }
+    else { print("status: idle (no active headless seed daemon)\n"); }
+    return 0;
+  }
+  if args_has(a, "--stop") {
+    sp_buf: [1024] u8;
+    stop_path := oa_torrents_dir("seed.stop", sp_buf[..]);
+    st_buf: [1024] u8;
+    st_path := oa_torrents_dir("seed-status.json", st_buf[..]);
+    if stop_path == "" || !fs_mkdir_all(fs_dir(stop_path)) { return 1; }
+    _ = fs_write(stop_path, "stop\n");
+    t0 := cxsock_now_ms();
+    th: [1] int; tw: [1] int; tg: [1] int;
+    uh: [1] int; uw: [1] int; ug: [1] int;
+    while cxsock_now_ms() - t0 < 2000 {
+      if st_path != "" && fs_kind(st_path) == FS_NONE { break; }
+      _ = cxnet_poll(th[0..<0], tw[0..<0], tg[0..<0], uh[0..<0], uw[0..<0], ug[0..<0], 50);
+    }
+    if fs_kind(stop_path) != FS_NONE { _ = fs_remove(stop_path); }
+    if st_path != "" && fs_kind(st_path) != FS_NONE { _ = fs_remove(st_path); }
+    if emit_json { oa_emit_json_line("{\"event\":\"stopped\",\"ok\":true}"); }
+    else { print("stopped: true\n"); }
+    return 0;
+  }
+
+  port := oa_parse_int(args_value(a, "--port", "0"), 0);
+  lsd_port := oa_parse_int(args_value(a, "--lsd-port", "0"), 0);
+  enable_lsd := !args_has(a, "--no-lsd");
+  enable_trackers := !args_has(a, "--no-trackers");
+  max_bps := oa_parse_int(args_value(a, "--max-upload-bps", "-1"), -1);
+  if args_has(a, "--max-upload-mbps") {
+    mbps := oa_parse_int(args_value(a, "--max-upload-mbps", "0"), 0);
+    max_bps = ifx mbps <= 0 then -1 else mbps * 1048576;
+  }
+  paused := args_has(a, "--paused");
+  control_stdin := args_has(a, "--control-stdin");
+  duration_ms := oa_parse_int(args_value(a, "--duration-ms", "0"), 0);
+  if !control_stdin {
+    sp_clean: [1024] u8;
+    sp0 := oa_torrents_dir("seed.stop", sp_clean[..]);
+    if sp0 != "" && fs_kind(sp0) != FS_NONE { _ = fs_remove(sp0); }
+  }
+
+  paths: [OA_SWARM_SEED_SLOTS] string;
+  arena: [32768] u8;
+  aused := [1] int.[0];
+  pcount := [1] int.[0];
+
+  i := 1;
+  while i < args_count(a) {
+    arg := args_at(a, i);
+    if arg == "--port" || arg == "--lsd-port" || arg == "--max-upload-bps"
+    || arg == "--max-upload-mbps" || arg == "--duration-ms" {
+      i += 2;
+      continue;
+    }
+    if arg.count > 0 && arg[0] == '-' {
+      i += 1;
+      continue;
+    }
+    oa_collect_seed_files(arg, paths[..], arena[..], aused[..], pcount[..]);
+    i += 1;
+  }
+
+  if !control_stdin && pcount[0] == 0 {
+    tool_errln("openagents-swarm seed: specify at least one file/directory or --control-stdin");
+    return 2;
+  }
+
+  seed_daemon: [1] SwarmSeedDaemon;
+  return oa_seed_run(
+    seed_daemon[..],
+    port,
+    lsd_port,
+    enable_lsd,
+    enable_trackers,
+    max_bps,
+    paused,
+    control_stdin,
+    duration_ms,
+    emit_json,
+    paths[0..<pcount[0]]
+  );
+}
+
+// ---- Subcommand 3: `fetch-manifest` (Pylon Coax Manifest Fetcher) ----
+
+oa_manifest_name_ok :: (name: string) -> bool {
+  if name.count < 1 || name.count > 128 || name == "source.json" { return false; }
+  c0 := name[0];
+  if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || (c0 >= '0' && c0 <= '9')) {
+    return false;
+  }
+  for c: name {
+    ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+       || c == '.' || c == '_' || c == '-';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+oa_manifest_url_ok :: (url: string) -> bool {
+  if url.count < 10 || url[0..<8] != "https://" { return false; }
+  rest := url[8..<url.count];
+  slash := -1;
+  for i: 0..<rest.count {
+    c := rest[i];
+    if c == '#' || c <= 32 { return false; }
+    if slash < 0 && c == '@' { return false; }
+    if slash < 0 && c == '/' { slash = i; }
+  }
+  return slash != 0 && rest.count > 1;
+}
+
+oa_cmd_fetch_manifest :: (a: [] Args) -> int #effects(all) {
+  manifest_path := "";
+  cache_dir := "";
+  pos := 0;
+  i := 1;
+  while i < args_count(a) {
+    arg := args_at(a, i);
+    if arg == "--timeout-seconds" { i += 2; continue; }
+    if arg.count > 0 && arg[0] == '-' { i += 1; continue; }
+    if pos == 0 { manifest_path = arg; }
+    else if pos == 1 { cache_dir = arg; }
+    pos += 1;
+    i += 1;
+  }
+  if manifest_path == "" || cache_dir == "" {
+    tool_errln("pylon: usage: openagents-swarm fetch-manifest MANIFEST.json CACHE_DIR");
+    return 2;
+  }
+
+  manifest_buf: [262144] u8;
+  manifest_nodes: [4096] JvNode;
+  mn := fs_read(manifest_path, manifest_buf[..]);
+  if mn <= 0 {
+    tool_errln("pylon: cannot read model manifest");
+    return 1;
+  }
+  raw_manifest := cast(string) manifest_buf[0..<mn];
+  d: [1] Jv;
+  if !jv_parse(d[..], raw_manifest, manifest_nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT {
+    tool_errln("pylon: invalid Coax model manifest JSON");
+    return 1;
+  }
+  files_node := jv_get(d[0], 0, "files");
+  fcount := jv_len(d[0], files_node);
+  if jv_kind(d[0], files_node) != JV_ARRAY || fcount < 1 || fcount > 64 {
+    tool_errln("pylon: Coax model manifest has no files");
+    return 1;
+  }
+
+  if !fs_mkdir_private(cache_dir) {
+    tool_errln("pylon: model cache must be a private directory owned by this user (not a symlink)");
+    return 1;
+  }
+  src_json_buf: [2048] u8;
+  src_json_path := fs_join(cache_dir, "source.json", src_json_buf[..]);
+  if oa_lstat_regular_owned(src_json_path) < 0 {
+    tool_errln("pylon: cache source.json must be a regular file owned by this user");
+    return 1;
+  }
+  lock_buf: [2048] u8;
+  lock_path := fs_join(cache_dir, ".fetch.lock", lock_buf[..]);
+  if !fs_try_lock(lock_path) {
+    tool_errln("pylon: another model download owns this cache");
+    return 1;
+  }
+  defer { _ = fs_unlock(); }
+
+  hf_env: [32] u8;
+  hf_first := args_has(a, "--hf-first") || proc_getenv("OPENAGENTS_HF_FIRST", hf_env[..]) == "1";
+
+  // Validate all manifest entries upfront (rejecting duplicate names and `.part` collisions):
+  names_arena: [8192] u8;
+  names_used := 0;
+  names: [64] string;
+  for fi: 0..<fcount {
+    item := jv_at(d[0], files_node, fi);
+    nbuf: [256] u8; ubuf: [1024] u8; sbuf: [128] u8;
+    nl := jv_str(d[0], jv_get(d[0], item, "name"), nbuf[..]);
+    ul := jv_str(d[0], jv_get(d[0], item, "url"), ubuf[..]);
+    sl := jv_str(d[0], jv_get(d[0], item, "sha256"), sbuf[..]);
+    bval := jv_int(d[0], jv_get(d[0], item, "bytes"), -1);
+    if nl <= 0 || ul <= 0 || sl != 64 || bval < 0 {
+      tool_errln("pylon: invalid Coax model manifest file");
+      return 1;
+    }
+    nm := cast(string) nbuf[0..<nl];
+    ur := cast(string) ubuf[0..<ul];
+    sh := cast(string) sbuf[0..<sl];
+    if !oa_manifest_name_ok(nm) || !oa_manifest_url_ok(ur) || !pf_hex_lower(sh, 64) {
+      tool_errln("pylon: invalid Coax model manifest file");
+      return 1;
+    }
+    for prev: 0..<fi {
+      if names[prev] == nm {
+        tool_errln("pylon: duplicate Coax model manifest file");
+        return 1;
+      }
+    }
+    for c_i: 0..<nm.count { names_arena[names_used + c_i] = nm[c_i]; }
+    names[fi] = cast(string) names_arena[names_used..<names_used + nm.count];
+    names_used += nm.count;
+  }
+  for fi: 0..<fcount {
+    pchk_buf: [256] u8;
+    pchk := co_io_cat2(names[fi], ".part", pchk_buf[..]);
+    for fj: 0..<fcount {
+      if names[fj] == pchk {
+        tool_errln("pylon: model file collides with another file's partial download");
+        return 1;
+      }
+    }
+  }
+
+  fetch_session: [1] SwarmFetchSession;
+  for fi: 0..<fcount {
+    item := jv_at(d[0], files_node, fi);
+    nbuf: [256] u8; ubuf: [1024] u8; sbuf: [128] u8; rbuf: [128] u8; bbuf: [128] u8;
+    nl := jv_str(d[0], jv_get(d[0], item, "name"), nbuf[..]);
+    ul := jv_str(d[0], jv_get(d[0], item, "url"), ubuf[..]);
+    sl := jv_str(d[0], jv_get(d[0], item, "sha256"), sbuf[..]);
+    rl := jv_str(d[0], jv_get(d[0], item, "pieces_root"), rbuf[..]);
+    bl := jv_str(d[0], jv_get(d[0], item, "btmh"), bbuf[..]);
+    bval := jv_int(d[0], jv_get(d[0], item, "bytes"), -1);
+
+    nm := cast(string) nbuf[0..<nl];
+    ur := cast(string) ubuf[0..<ul];
+    sh := cast(string) sbuf[0..<sl];
+    pr := ifx rl == 64 then cast(string) rbuf[0..<rl] else "";
+    bm := ifx bl == 64 then cast(string) bbuf[0..<bl] else "";
+
+    tbuf: [2048] u8; pbuf: [2048] u8;
+    target := fs_join(cache_dir, nm, tbuf[..]);
+    partial := co_io_cat2(target, ".part", pbuf[..]);
+    if oa_lstat_regular_owned(target) < 0 || oa_lstat_regular_owned(partial) < 0 {
+      tool_errln("pylon: cache files must be regular files owned by this user");
+      return 1;
+    }
+
+    // Check if target is already cached and SHA-256 verified:
+    if fs_kind(target) == FS_FILE {
+      got32: [32] u8;
+      hex64: [64] u8;
+      nh := oa_sha256_path(target, got32[..]);
+      if (bval == 0 || nh == bval) && oa_hex_encode(got32[..], hex64[..]) == sh {
+        print("pylon: cached and SHA-256 checked %\n", nm);
+        _ = cxswarm_flush_stdout();
+        continue;
+      }
+      _ = fs_remove(target);
+    }
+
+    // Check if retained `.part` already matches complete SHA-256:
+    if fs_kind(partial) == FS_FILE {
+      got32: [32] u8;
+      hex64: [64] u8;
+      nh := oa_sha256_path(partial, got32[..]);
+      if (bval == 0 || nh == bval) && oa_hex_encode(got32[..], hex64[..]) == sh {
+        if !fs_rename(partial, target) {
+          tool_errln("pylon: failed to promote retained partial file");
+          return 1;
+        }
+        print("pylon: completed retained %\n", nm);
+        _ = cxswarm_flush_stdout();
+        continue;
+      }
+    }
+
+    print("pylon: fetching % (PirateFace swarm + HTTPS Range fallback)\n", nm);
+    _ = cxswarm_flush_stdout();
+    empty_eps: [1] UdpEndpoint;
+    fopts := SwarmFetchOpts.{
+      url = ur,
+      out_path = target,
+      promote_final = true,
+      sha256_hex = sh,
+      expected_bytes = bval,
+      pieces_root_hex = pr,
+      btmh_hex = bm,
+      hf_first = hf_first,
+      enable_lsd = true,
+      enable_dht = true,
+      explicit_peers = empty_eps[0..<0]
+    };
+    rc := oa_run_fetch(fetch_session[..], fopts);
+    if rc != 0 {
+      tool_err("pylon: download interrupted or failed verification for ");
+      tool_errln(nm);
+      return 1;
+    }
+    print("pylon: downloaded and SHA-256 checked %\n", nm);
+    _ = cxswarm_flush_stdout();
+  }
+
+  if !fs_replace_durable(src_json_path, raw_manifest) {
+    tool_errln("pylon: failed to write cache source.json receipt");
+    return 1;
+  }
+  return 0;
+}
+
+// ---- Subcommand 4: `submit` (Deterministic Hybrid/v2 Builder + 16 KiB Merkle Proof + Submit) ----
+
+SubmitFileSummary :: struct {
+  rel_path: string;
+  full_path: string;
+  length: int;
+  sha256_hex: [64] u8;
+  pieces_root: [32] u8;
+  pieces_root_hex: [64] u8;
+  layer_off: int;
+  layer_len: int;
+  proof_depth: int;
+  proof_verified: bool;
+  leaf0_hex: [64] u8;
+}
+
+oa_slugify_repo :: (repo: string, out: [] u8) -> string {
+  if repo.count == 0 || repo.count > out.count { return ""; }
+  for i: 0..<repo.count {
+    c := repo[i];
+    out[i] = ifx c == '/' then cast(u8) '_' else c;
+  }
+  return cast(string) out[0..<repo.count];
+}
+
+oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
+  repo := args_value(a, "--repo", "");
+  quant := args_value(a, "--quant", "");
+  dry_run := args_has(a, "--dry-run");
+  emit_json := args_has(a, "--json");
+
+  target := "";
+  i := 1;
+  while i < args_count(a) {
+    arg := args_at(a, i);
+    if arg == "--repo" || arg == "--quant" { i += 2; continue; }
+    if arg.count > 0 && arg[0] == '-' { i += 1; continue; }
+    target = arg;
+    break;
+  }
+  if !pf_repo_id_ok(repo) || target == "" {
+    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--quant LABEL] [--dry-run] [--json]");
+    return 2;
+  }
+
+  full_paths: [16] string;
+  arena: [16384] u8;
+  aused := [1] int.[0];
+  fcount_box := [1] int.[0];
+  oa_collect_seed_files(target, full_paths[..], arena[..], aused[..], fcount_box[..]);
+  fcount := fcount_box[0];
+  if fcount < 1 {
+    tool_errln("openagents-swarm submit: no eligible model files found in target");
+    return 1;
+  }
+
+  // Sort relative names lexicographically:
+  rel_arena: [8192] u8;
+  rel_used := 0;
+  sources: [16] BtBuildSource;
+  is_dir := fs_kind(target) == FS_DIR;
+  t_prefix_len := target.count + (ifx target[target.count - 1] == '/' then 0 else 1);
+
+  for fi: 0..<fcount {
+    fp := full_paths[fi];
+    rel := ifx is_dir && fp.count > t_prefix_len then fp[t_prefix_len..<fp.count] else fs_base(fp);
+    for c_i: 0..<rel.count { rel_arena[rel_used + c_i] = rel[c_i]; }
+    sources[fi] = BtBuildSource.{rel_path = cast(string) rel_arena[rel_used..<rel_used + rel.count], data = fp};
+    rel_used += rel.count;
+  }
+  // Insertion sort by `bt_torrent_path_lt`:
+  for fi: 1..<fcount {
+    cur := sources[fi];
+    j := fi - 1;
+    while j >= 0 && bt_torrent_path_lt(cur.rel_path, sources[j].rel_path) {
+      sources[j + 1] = sources[j];
+      j -= 1;
+    }
+    sources[j + 1] = cur;
+  }
+
+  total_bytes := 0;
+  for fi: 0..<fcount {
+    sz := fs_size(sources[fi].data);
+    if sz <= 0 {
+      tool_errln("openagents-swarm submit: unreadable or empty file");
+      return 1;
+    }
+    total_bytes += sz;
+  }
+
+  plen := bt_piece_length(total_bytes);
+  if plen < 16384 {
+    tool_errln("openagents-swarm submit: invalid piece length");
+    return 1;
+  }
+
+  submit_chunk_1m: [1048576] u8;
+  submit_leaves: [OA_SWARM_MAX_BLOCKS_PER_PIECE * 32] u8;
+  submit_layers: [524288] u8;
+  submit_v1_pieces: [262144] u8;
+  submit_torrent: [1048576] u8;
+
+  summaries: [16] SubmitFileSummary;
+  hashed: [16] BtHashedFile;
+  layer_used := 0;
+  vs: [1] BtV1PieceStream;
+  bt_v1_stream_init(vs[..], plen);
+
+  for fi: 0..<fcount {
+    fp := sources[fi].data;
+    rel := sources[fi].rel_path;
+    ro_fd := file_open_ro(fp);
+    if ro_fd < 0 {
+      tool_errln("openagents-swarm submit: failed to open file read-only");
+      return 1;
+    }
+
+    // 1. Streaming BEP 52 Merkle hash + piece layer:
+    hv2 := oa_hash_file_v2_ro(
+      ro_fd,
+      plen,
+      submit_chunk_1m[..],
+      submit_leaves[..],
+      submit_layers[layer_used..<submit_layers.count]
+    );
+    if !hv2.ok {
+      _ = file_close(ro_fd);
+      tool_errln("openagents-swarm submit: BEP 52 Merkle hashing failed");
+      return 1;
+    }
+
+    // 2. Generate & self-verify 16 KiB BEP 52 Merkle sibling challenge proof for block 0:
+    p0_bytes := ifx hv2.file_length < plen then hv2.file_length else plen;
+    p0_leaves := bt_merkle_ceil_blocks(p0_bytes);
+    got_p0 := 0;
+    while got_p0 < p0_bytes {
+      take := ifx p0_bytes - got_p0 < 1048576 then p0_bytes - got_p0 else 1048576;
+      nr := file_pread(ro_fd, got_p0, submit_chunk_1m[0..<take]);
+      if nr != take { _ = file_close(ro_fd); return 1; }
+      _ = sha256_blocks_16k(
+        submit_chunk_1m[0..<nr],
+        submit_leaves[(got_p0 / 16384) * 32..<((got_p0 / 16384) + 64) * 32]
+      );
+      got_p0 += nr;
+    }
+    p0_width := ifx hv2.file_length <= plen then bt_merkle_next_pow2(p0_leaves) else (plen / 16384);
+    sibs32: [40 * 32] u8;
+    pdepth := bt_merkle_siblings(submit_leaves[0..<p0_leaves * 32], p0_leaves, p0_width, 0, sibs32[..]);
+    exp_p0_root := ifx hv2.layer_bytes > 0
+      then submit_layers[layer_used..<layer_used + 32]
+      else hv2.pieces_root[..];
+    proof_ok := pdepth >= 0 && bt_merkle_verify_proof(submit_leaves[0..<32], 0, sibs32[0..<pdepth * 32], pdepth, exp_p0_root);
+
+    // 3. Stream v1 SHA-1 pieces (plus BEP 47 zero padding when fcount > 1):
+    off := 0;
+    while off < hv2.file_length {
+      take := ifx hv2.file_length - off < 1048576 then hv2.file_length - off else 1048576;
+      nr := file_pread(ro_fd, off, submit_chunk_1m[0..<take]);
+      if nr != take || !bt_v1_stream_add(vs[..], cast(string) submit_chunk_1m[0..<nr], submit_v1_pieces[..]) {
+        _ = file_close(ro_fd);
+        return 1;
+      }
+      off += nr;
+    }
+    _ = file_close(ro_fd);
+    if fcount > 1 && (hv2.file_length % plen) != 0 {
+      pad := plen - (hv2.file_length % plen);
+      if !bt_v1_stream_add_zeros(vs[..], pad, submit_v1_pieces[..]) { return 1; }
+    }
+
+    // 4. Whole-file SHA-256:
+    sha32: [32] u8;
+    _ = oa_sha256_path(fp, sha32[..]);
+
+    summaries[fi] = SubmitFileSummary.{
+      rel_path = rel,
+      full_path = fp,
+      length = hv2.file_length,
+      pieces_root = hv2.pieces_root,
+      layer_off = layer_used,
+      layer_len = hv2.layer_bytes,
+      proof_depth = pdepth,
+      proof_verified = proof_ok
+    };
+    _ = oa_hex_encode(sha32[..], summaries[fi].sha256_hex[..]);
+    _ = oa_hex_encode(hv2.pieces_root[..], summaries[fi].pieces_root_hex[..]);
+    _ = oa_hex_encode(submit_leaves[0..<32], summaries[fi].leaf0_hex[..]);
+
+    hashed[fi] = BtHashedFile.{
+      src_idx = fi,
+      length = hv2.file_length,
+      pieces_root = hv2.pieces_root,
+      has_root = hv2.file_length > 0,
+      layer_off = layer_used,
+      layer_len = hv2.layer_bytes
+    };
+    layer_used += hv2.layer_bytes;
+  }
+
+  v1_bytes := bt_v1_stream_finish(vs[..], submit_v1_pieces[..]);
+  if v1_bytes < 0 { return 1; }
+
+  // Assemble canonical BEP 47 + BEP 52 hybrid v1+v2 `.torrent`:
+  slug_buf: [256] u8;
+  slug := oa_slugify_repo(repo, slug_buf[..]);
+  trackers: [8] string;
+  nt := pf_default_trackers(trackers[..]);
+
+  w: [1] BtBeWriter;
+  _ = bt_be_begin_dict(w[..], submit_torrent[..]);
+  bt_write_announce_fields(w[..], submit_torrent[..], trackers[0..<nt]);
+  _ = bt_be_write_key(w[..], submit_torrent[..], "info");
+  info_start := w[0].pos;
+  _ = bt_be_begin_dict(w[..], submit_torrent[..]);
+  bt_write_file_tree_sorted(w[..], submit_torrent[..], sources[0..<fcount], hashed[0..<fcount], fcount);
+  bt_write_v1_files_list(w[..], submit_torrent[..], sources[0..<fcount], hashed[0..<fcount], fcount, plen);
+  _ = bt_be_write_key(w[..], submit_torrent[..], "meta version");
+  _ = bt_be_write_int(w[..], submit_torrent[..], 2);
+  _ = bt_be_write_key(w[..], submit_torrent[..], "name");
+  _ = bt_be_write_bytes(w[..], submit_torrent[..], slug);
+  _ = bt_be_write_key(w[..], submit_torrent[..], "piece length");
+  _ = bt_be_write_int(w[..], submit_torrent[..], plen);
+  _ = bt_be_write_key(w[..], submit_torrent[..], "pieces");
+  _ = bt_be_write_bytes(w[..], submit_torrent[..], cast(string) submit_v1_pieces[0..<v1_bytes]);
+  _ = bt_be_end(w[..], submit_torrent[..]);
+  info_end := w[0].pos;
+
+  // Sort `piece layers` keys bytewise by 32-byte `pieces_root` (required by canonical bencode!):
+  layer_order: [16] int;
+  layer_cnt := 0;
+  for fi: 0..<fcount {
+    if hashed[fi].layer_len > 0 {
+      layer_order[layer_cnt] = fi;
+      layer_cnt += 1;
+    }
+  }
+  for li: 1..<layer_cnt {
+    cur_idx := layer_order[li];
+    j := li - 1;
+    while j >= 0 {
+      ra := hashed[cur_idx].pieces_root;
+      rb := hashed[layer_order[j]].pieces_root;
+      if !bt_be_bytes_lt(cast(string) ra[..], cast(string) rb[..]) { break; }
+      layer_order[j + 1] = layer_order[j];
+      j -= 1;
+    }
+    layer_order[j + 1] = cur_idx;
+  }
+
+  _ = bt_be_write_key(w[..], submit_torrent[..], "piece layers");
+  _ = bt_be_begin_dict(w[..], submit_torrent[..]);
+  for li: 0..<layer_cnt {
+    idx := layer_order[li];
+    r32 := hashed[idx].pieces_root;
+    loff := hashed[idx].layer_off;
+    llen := hashed[idx].layer_len;
+    _ = bt_be_write_key(w[..], submit_torrent[..], cast(string) r32[..]);
+    _ = bt_be_write_bytes(w[..], submit_torrent[..], cast(string) submit_layers[loff..<loff + llen]);
+  }
+  _ = bt_be_end(w[..], submit_torrent[..]);
+  _ = bt_be_end(w[..], submit_torrent[..]);
+  tlen := bt_be_writer_finish(w[..]);
+  if tlen <= 0 {
+    tool_errln("openagents-swarm submit: failed to serialize hybrid .torrent");
+    return 1;
+  }
+
+  // Re-parse our own `.torrent` with `#authority` `bt_metainfo_parse` to prove 100% canonical validity!
+  chk_files: [32] BtFileEntry;
+  chk_arena: [4096] u8;
+  meta_chk := bt_metainfo_parse(submit_torrent[0..<tlen], chk_files[..], chk_arena[..]);
+  if !meta_chk.ok || !meta_chk.has_v1 || !meta_chk.has_v2 {
+    tool_errln("openagents-swarm submit: canonical metainfo self-check failed");
+    return 1;
+  }
+
+  btih_hex: [40] u8;
+  btmh_hex: [64] u8;
+  btih_s := oa_hex_encode(meta_chk.infohash_v1[..], btih_hex[..]);
+  btmh_s := oa_hex_encode(meta_chk.infohash_v2[..], btmh_hex[..]);
+
+  sub_dir_buf: [1024] u8;
+  sub_dir := oa_torrents_dir("submissions", sub_dir_buf[..]);
+  if sub_dir == "" || !fs_mkdir_all(sub_dir) {
+    tool_errln("openagents-swarm submit: cannot create submissions directory");
+    return 1;
+  }
+  tname_buf: [300] u8;
+  tname := co_io_cat2(slug, ".torrent", tname_buf[..]);
+  tpath_buf: [1200] u8;
+  tpath := fs_join(sub_dir, tname, tpath_buf[..]);
+  if !fs_replace_durable(tpath, cast(string) submit_torrent[0..<tlen]) {
+    tool_errln("openagents-swarm submit: failed to save .torrent file");
+    return 1;
+  }
+
+  submitted := false;
+  if !dry_run {
+    key_buf: [256] u8;
+    pf_key := proc_getenv("PIRATEFACE_KEY", key_buf[..]);
+    if !pf_key_allowed(pf_key) {
+      tool_errln("openagents-swarm submit: PIRATEFACE_KEY is missing or invalid (use --dry-run to build & verify locally)");
+      return 3;
+    }
+    pf_url_env: [256] u8;
+    pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+    base_url := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
+    if !pf_base_origin_ok(base_url) {
+      tool_errln("openagents-swarm submit: PIRATEFACE_API_URL is not an allowed PirateFace origin");
+      return 4;
+    }
+    url_buf: [512] u8;
+    auth_buf: [512] u8;
+    f_arg_buf: [1400] u8;
+    r_arg_buf: [300] u8;
+    url := pf_http_cat(base_url, "/api/community-torrents", "", url_buf[..]);
+    auth := pf_http_cat("Authorization: Bearer ", pf_key, "", auth_buf[..]);
+    f_arg := pf_http_cat("torrent=@", tpath, "", f_arg_buf[..]);
+    r_arg := pf_http_cat("repo_id=", repo, "", r_arg_buf[..]);
+    out_b: [65536] u8;
+    err_b: [4096] u8;
+    if quant.count > 0 {
+      q_arg_buf: [200] u8;
+      q_arg := pf_http_cat("quant=", quant, "", q_arg_buf[..]);
+      argv15 := [15] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "-H", auth, "-F", r_arg, "-F", q_arg, "-F", f_arg, url];
+      got := proc_run(argv15[..], 35000, out_b[..], err_b[..]);
+      if got.started != 0 || got.status != 0 || got.timed_out {
+        if got.err_n > 0 { tool_err(cast(string) err_b[0..<got.err_n]); }
+        tool_errln("openagents-swarm submit: community-torrents upload failed");
+        return 1;
+      }
+    } else {
+      argv13 := [13] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "-H", auth, "-F", r_arg, "-F", f_arg, url];
+      got := proc_run(argv13[..], 35000, out_b[..], err_b[..]);
+      if got.started != 0 || got.status != 0 || got.timed_out {
+        if got.err_n > 0 { tool_err(cast(string) err_b[0..<got.err_n]); }
+        tool_errln("openagents-swarm submit: community-torrents upload failed");
+        return 1;
+      }
+    }
+    submitted = true;
+  }
+
+  if emit_json {
+    jbuf: [16384] u8;
+    o: [1] Jo;
+    jo_start(o[..], jbuf[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "dryRun"); jo_bool(o[..], dry_run);
+    jo_key(o[..], "submitted"); jo_bool(o[..], submitted);
+    jo_key(o[..], "repo"); jo_str(o[..], repo);
+    jo_key(o[..], "torrentPath"); jo_str(o[..], tpath);
+    jo_key(o[..], "torrentBytes"); jo_int(o[..], tlen);
+    jo_key(o[..], "totalBytes"); jo_int(o[..], total_bytes);
+    jo_key(o[..], "pieceLength"); jo_int(o[..], plen);
+    jo_key(o[..], "btih"); jo_str(o[..], btih_s);
+    jo_key(o[..], "btmh"); jo_str(o[..], btmh_s);
+    jo_key(o[..], "files"); jo_arr(o[..]);
+    for fi: 0..<fcount {
+      jo_obj(o[..]);
+      jo_key(o[..], "path"); jo_str(o[..], summaries[fi].rel_path);
+      jo_key(o[..], "bytes"); jo_int(o[..], summaries[fi].length);
+      jo_key(o[..], "sha256"); jo_str(o[..], cast(string) summaries[fi].sha256_hex[..]);
+      jo_key(o[..], "piecesRoot"); jo_str(o[..], cast(string) summaries[fi].pieces_root_hex[..]);
+      jo_key(o[..], "leaf0Sha256"); jo_str(o[..], cast(string) summaries[fi].leaf0_hex[..]);
+      jo_key(o[..], "merkleProofDepth"); jo_int(o[..], summaries[fi].proof_depth);
+      jo_key(o[..], "merkleProofVerified"); jo_bool(o[..], summaries[fi].proof_verified);
+      jo_end(o[..]);
+    }
+    jo_end(o[..]);
+    jo_end(o[..]);
+    if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+  } else {
+    print("repo:         %\n", repo);
+    print("torrent:      % (% bytes)\n", tpath, tlen);
+    print("btih (v1):    %\n", btih_s);
+    print("btmh (v2):    %\n", btmh_s);
+    print("piece_length: % bytes\n", plen);
+    print("status:       %\n", ifx submitted then "submitted" else "verified (dry-run)");
+    for fi: 0..<fcount {
+      print("  file %: % bytes, pieces_root=%, proof_depth=%, verified=%\n",
+        summaries[fi].rel_path,
+        summaries[fi].length,
+        cast(string) summaries[fi].pieces_root_hex[..],
+        summaries[fi].proof_depth,
+        summaries[fi].proof_verified
+      );
+    }
+  }
+  return 0;
+}
+
+// ---- Subcommand 5: `index` (Offline Sharded Magnet Index Mirror) ----
+
+oa_cmd_index :: (a: [] Args) -> int #effects(all) {
+  do_sync := args_has(a, "--sync");
+  repo := args_value(a, "--repo", "");
+  emit_json := args_has(a, "--json");
+
+  dir_buf: [1024] u8;
+  idx_dir := args_value(a, "--index-dir", "");
+  if idx_dir == "" {
+    idx_dir = oa_torrents_dir("index/shards", dir_buf[..]);
+  }
+  if idx_dir == "" || !fs_mkdir_all(idx_dir) {
+    tool_errln("openagents-swarm index: cannot create index shards directory");
+    return 1;
+  }
+
+  pf_url_env: [256] u8;
+  pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+  base_url := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
+
+  l: [1] FsList;
+  n_files := fs_list(idx_dir, l[..]);
+  text_arena: [2097152] u8;
+  text_used := 0;
+  date_arena: [1024] u8;
+  date_used := 0;
+  builds: [64] PfShardFileInput;
+  build_count := 0;
+
+  for fi: 0..<n_files {
+    ent := fs_entry(l[..], fi);
+    d_box: [1] string;
+    kind := pf_idx_classify_name(ent, d_box[..]);
+    if kind == PfShardNameKind.other { continue; }
+    dt := d_box[0];
+    b_idx := -1;
+    for b: 0..<build_count {
+      if builds[b].date == dt { b_idx = b; break; }
+    }
+    if b_idx < 0 && build_count < 64 && date_used + 10 <= date_arena.count {
+      for k: 0..<10 { date_arena[date_used + k] = dt[k]; }
+      b_idx = build_count;
+      builds[b_idx] = PfShardFileInput.{
+        date = cast(string) date_arena[date_used..<date_used + 10],
+        shard_status = PfShardFileStatus.absent,
+        removed_status = PfShardFileStatus.absent
+      };
+      date_used += 10;
+      build_count += 1;
+    }
+    if b_idx < 0 { continue; }
+
+    fp_buf: [1400] u8;
+    fp := fs_join(idx_dir, ent, fp_buf[..]);
+    rn := fs_read(fp, text_arena[text_used..<text_arena.count]);
+    if kind == PfShardNameKind.shard {
+      if rn < 0 {
+        builds[b_idx].shard_status = PfShardFileStatus.unreadable;
+      } else {
+        builds[b_idx].shard_status = PfShardFileStatus.present;
+        builds[b_idx].shard_text = cast(string) text_arena[text_used..<text_used + rn];
+        text_used += rn;
+      }
+    } else if kind == PfShardNameKind.removed {
+      if rn < 0 {
+        builds[b_idx].removed_status = PfShardFileStatus.unreadable;
+      } else {
+        builds[b_idx].removed_status = PfShardFileStatus.present;
+        builds[b_idx].removed_text = cast(string) text_arena[text_used..<text_used + rn];
+        text_used += rn;
+      }
+    }
+  }
+
+  entries: [1024] PfIndexEntry;
+  gone_scratch: [512] string;
+  str_buf: [524288] u8;
+  mirror := pf_idx_evaluate_builds(
+    builds[..],
+    build_count,
+    base_url,
+    entries[..],
+    gone_scratch[..],
+    str_buf[..]
+  );
+
+  if repo == "" {
+    if emit_json {
+      jbuf: [1024] u8;
+      o: [1] Jo;
+      jo_start(o[..], jbuf[..]);
+      jo_obj(o[..]);
+      jo_key(o[..], "indexDir"); jo_str(o[..], idx_dir);
+      jo_key(o[..], "builds"); jo_int(o[..], build_count);
+      jo_key(o[..], "entries"); jo_int(o[..], mirror.count);
+      jo_key(o[..], "latestBuild"); jo_str(o[..], mirror.latest_build);
+      jo_key(o[..], "broken"); jo_bool(o[..], mirror.broken);
+      jo_key(o[..], "bootstrapMagnet"); jo_str(o[..], PF_INDEX_BOOTSTRAP_MAGNET);
+      jo_end(o[..]);
+      if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+    } else {
+      print("index_dir:    %\n", idx_dir);
+      print("builds:       %\n", build_count);
+      print("entries:      %\n", mirror.count);
+      print("latest_build: %\n", ifx mirror.latest_build == "" then "(none)" else mirror.latest_build);
+      print("broken:       %\n", mirror.broken);
+      if do_sync { print("index_repo:   % (%)\n", PF_INDEX_REPO, PF_INDEX_BOOTSTRAP_MAGNET); }
+    }
+    return ifx mirror.broken then 1 else 0;
+  }
+
+  if !pf_repo_id_ok(repo) {
+    tool_errln("openagents-swarm index: invalid --repo ORG/MODEL");
+    return 2;
+  }
+  hit_box: [1] PfIndexEntry;
+  found := pf_idx_resolve(mirror, entries[..], repo, hit_box[..]);
+  hit := hit_box[0];
+
+  if emit_json {
+    jbuf: [4096] u8;
+    o: [1] Jo;
+    jo_start(o[..], jbuf[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "repo"); jo_str(o[..], repo);
+    jo_key(o[..], "found"); jo_bool(o[..], found);
+    jo_key(o[..], "broken"); jo_bool(o[..], mirror.broken);
+    if found {
+      jo_key(o[..], "btih"); jo_str(o[..], hit.infohash_v1);
+      jo_key(o[..], "btmh"); jo_str(o[..], hit.btmh_v2);
+      jo_key(o[..], "commit"); jo_str(o[..], hit.commit);
+      jo_key(o[..], "buildDate"); jo_str(o[..], hit.build_date);
+      jo_key(o[..], "magnet"); jo_str(o[..], hit.magnet);
+      jo_key(o[..], "webseed"); jo_str(o[..], hit.webseed);
+    }
+    jo_end(o[..]);
+    if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+  } else {
+    print("repo:  %\n", repo);
+    print("found: %\n", found);
+    if found {
+      print("btih:    %\n", hit.infohash_v1);
+      print("btmh:    %\n", hit.btmh_v2);
+      print("commit:  %\n", hit.commit);
+      print("magnet:  %\n", hit.magnet);
+      print("webseed: %\n", hit.webseed);
+    }
+  }
+  return ifx found then 0 else 6;
+}
+
+// ---- Entrypoint ----
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) {
+    tool_errln("openagents-swarm: arguments too long");
+    return 2;
+  }
+  cmd := args_at(a[..], 0);
+  if cmd == "" || cmd == "help" || cmd == "--help" || cmd == "-h" {
+    oa_usage();
+    return ifx cmd == "" then 2 else 0;
+  }
+  if cmd == "fetch" { return oa_cmd_fetch(a[..]); }
+  if cmd == "seed" { return oa_cmd_seed(a[..]); }
+  if cmd == "fetch-manifest" { return oa_cmd_fetch_manifest(a[..]); }
+  if cmd == "submit" { return oa_cmd_submit(a[..]); }
+  if cmd == "index" { return oa_cmd_index(a[..]); }
+
+  tool_err("openagents-swarm: unknown subcommand: ");
+  tool_errln(cmd);
+  oa_usage();
+  return 2;
+}
