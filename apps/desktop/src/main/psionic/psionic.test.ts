@@ -23,6 +23,7 @@ import {
   PsionicProcessSupervisor,
   QWEN4_35B_A3B_CUSTOM,
   QWEN4_35B_A3B_IQ2XS,
+  QWEN4_35B_A3B_IQ2XS_SHARDS,
   QWEN4_35B_A3B_Q4KM,
   QWEN4_35B_A3B_Q8_0,
   QWEN4_GDN_STATE_BYTES,
@@ -31,6 +32,7 @@ import {
   QWEN4_MODEL_CATALOG,
   QWEN4_MTP_Q4KM_COMPANION,
   QWEN4_PLE_VRAM_BYTES,
+  PSIONIC_COMPANION_CATALOG,
   estimateQwen4SteadyGpuBytes,
   evaluateHardwarePolicy,
   getBaseVariant,
@@ -246,7 +248,13 @@ describe("catalog", () => {
     expect(QWEN4_35B_A3B_Q4KM.minVramGB).toBe(24);
 
     expect(QWEN4_35B_A3B_IQ2XS.shards).toHaveLength(2);
-    expect(QWEN4_35B_A3B_IQ2XS.expectedBytes).toBe(12_949_957_632 + 11_520_259_072);
+    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[0]?.expectedBytes).toBe(12_954_108_000);
+    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[1]?.expectedBytes).toBe(11_520_258_240);
+    expect(QWEN4_35B_A3B_IQ2XS.expectedBytes).toBe(12_954_108_000 + 11_520_258_240);
+    expect(QWEN4_35B_A3B_IQ2XS.expectedBytes).toBe(24_474_366_240);
+    expect(
+      QWEN4_35B_A3B_IQ2XS.shards?.reduce((sum, s) => sum + s.expectedBytes, 0),
+    ).toBe(QWEN4_35B_A3B_IQ2XS.expectedBytes);
     expect(QWEN4_35B_A3B_IQ2XS.shards?.[0]?.sha256).toBe(
       "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
     );
@@ -309,6 +317,46 @@ describe("catalog", () => {
     expect(selectDefaultVariant({ platform: "linux", ramGB: 16, cudaVramGB: 8 }).id).toBe(
       INKLING_2_MINI_IQ4_NL.id,
     );
+  });
+
+  it("pins verified BEP 52 SwarmLocators on all 12 Desktop/Agent indexed artifacts (#14362)", () => {
+    const pinnedArtifacts = [
+      QWEN4_35B_A3B_Q4KM,
+      QWEN4_35B_A3B_IQ2XS_SHARDS[0]!,
+      QWEN4_35B_A3B_IQ2XS_SHARDS[1]!,
+      QWEN4_35B_A3B_Q8_0,
+      QWEN4_MTP_Q4KM_COMPANION,
+      QWEN4_MMPROJ_BF16_COMPANION,
+      INKLING_2_MINI_IQ4_NL,
+      INKLING_2_MINI_UNCENSORED_LORA,
+      INKLING_2_MINI_UNCENSORED_Q4K,
+      INKLING_2_MINI_UNCENSORED_IQ3S,
+      INKLING_2_MINI_UNCENSORED_IQ2M,
+      DSPARK_MTP_COMPANION,
+    ];
+    expect(pinnedArtifacts).toHaveLength(12);
+    const seenRoots = new Set<string>();
+    for (const entry of pinnedArtifacts) {
+      expect(entry.swarm, `missing swarm on ${entry.fileName}`).toBeDefined();
+      expect(entry.swarm?.piecesRoot).toMatch(/^[0-9a-f]{64}$/);
+      expect(entry.swarm?.infohashV2).toMatch(/^[0-9a-f]{64}$/);
+      expect(entry.swarm?.repoInfohashV1).toMatch(/^[0-9a-f]{40}$/);
+      seenRoots.add(entry.swarm!.piecesRoot);
+    }
+    expect(seenRoots.size).toBe(12);
+    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[0]?.swarm?.pathInRepoTorrent).toBe(
+      "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+    );
+    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[1]?.swarm?.pathInRepoTorrent).toBe(
+      "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+    );
+    expect(INKLING_2_MINI_IQ4_NL.swarm?.pathInRepoTorrent).toBe(
+      "Inkling-2-Mini-OBLITERATED-prefill-IQ4_NL.gguf",
+    );
+    // Prefix-sliced Maple overlay and unpinned/custom variants omit SwarmLocator
+    expect(INKLING_2_MINI_UNCENSORED_MAPLE.swarm).toBeUndefined();
+    expect(QWEN4_35B_A3B_CUSTOM.swarm).toBeUndefined();
+    expect(PSIONIC_COMPANION_CATALOG.every((c) => Boolean(c.swarm?.piecesRoot))).toBe(true);
   });
 });
 

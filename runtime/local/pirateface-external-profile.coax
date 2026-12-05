@@ -1,0 +1,116 @@
+// PirateFace external wire profile checker (GitHub #14362):
+// Reads protocols/proto/external/pirateface-api.json and verifies every recorded
+// PirateFace REST response through runtime/local/pirateface.coax.
+//   vendor/coax/coax/web/tool.sh runtime/local/pirateface-external-profile.coax [protocols/proto/external/pirateface-api.json]
+#import "Basic";
+#load "pirateface.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/args.coax";
+#load "@coax/sys/fs.coax";
+
+PFP_DEFAULT :: "protocols/proto/external/pirateface-api.json";
+
+PfpWork :: struct {
+  nodes: [8192] JvNode;
+  body_nodes: [2048] JvNode;
+  file: [131072] u8;
+  body: [65536] u8;
+  str_buf: [16384] u8;
+  name: [256] u8;
+  kind: [64] u8;
+  arg: [256] u8;
+  want_s: [512] u8;
+  rows: [16] PfShaRow;
+  trackers: [8] string;
+}
+
+pfp_str :: (d: Jv, at: int, out: [] u8) -> string {
+  n := jv_str(d, at, out);
+  return ifx n < 0 then "" else cast(string) out[0..<n];
+}
+
+pfp_outcome_name :: (o: PfOutcome) -> string {
+  if o == PfOutcome.ok { return "ok"; }
+  if o == PfOutcome.not_listed { return "not_listed"; }
+  if o == PfOutcome.unreachable { return "unreachable"; }
+  return "unreadable";
+}
+
+pfp_repo_status_name :: (s: PfRepoStatus) -> string {
+  if s == PfRepoStatus.found { return "found"; }
+  if s == PfRepoStatus.not_listed { return "not_listed"; }
+  if s == PfRepoStatus.license_required { return "license_required"; }
+  if s == PfRepoStatus.unusable { return "unusable"; }
+  return "unreachable";
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  args: [1] Args;
+  loaded := args_load(args[..]);
+  path := ifx loaded && args_count(args[..]) >= 1 then args_at(args[..], 0) else PFP_DEFAULT;
+  w: [1] PfpWork; j: [1] Jv;
+  n := fs_read(path, w[0].file[..]);
+  if n <= 0 { tool_errln("pirateface external profile: cannot read fixture"); return 2; }
+  if !jv_parse(j[..], cast(string) w[0].file[0..<n], w[0].nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT {
+    print("FAIL  cannot parse fixture %\n", path);
+    return 1;
+  }
+  d := j[0];
+  fixtures := jv_get(d, 0, "fixtures");
+  if jv_kind(d, fixtures) != JV_ARRAY || jv_len(d, fixtures) == 0 {
+    print("FAIL  no fixtures in %\n", path);
+    return 1;
+  }
+  bad := 0;
+  for i: 0..<jv_len(d, fixtures) {
+    item := jv_at(d, fixtures, i);
+    name := pfp_str(d, jv_get(d, item, "name"), w[0].name[..]);
+    kind := pfp_str(d, jv_get(d, item, "kind"), w[0].kind[..]);
+    status := jv_int(d, jv_get(d, item, "status"), 0);
+    body := pfp_str(d, jv_get(d, item, "body"), w[0].body[..]);
+    want := jv_get(d, item, "want");
+    ok := false;
+    if kind == "by_sha256" {
+      digest := pfp_str(d, jv_get(d, item, "digest"), w[0].arg[..]);
+      r := pf_parse_by_sha256(status, body, digest, w[0].body_nodes[..], w[0].rows[..], w[0].str_buf[..]);
+      ok = pfp_outcome_name(r.outcome) == pfp_str(d, jv_get(d, want, "outcome"), w[0].want_s[..])
+        && r.count == jv_int(d, jv_get(d, want, "count"), -1);
+      if ok && r.count > 0 {
+        ok = w[0].rows[0].repo_id == pfp_str(d, jv_get(d, want, "repo_id"), w[0].want_s[..])
+          && w[0].rows[0].infohash_v1 == pfp_str(d, jv_get(d, want, "infohash_v1"), w[0].want_s[..])
+          && w[0].rows[0].path == pfp_str(d, jv_get(d, want, "path"), w[0].want_s[..])
+          && w[0].rows[0].length == jv_int(d, jv_get(d, want, "length"), -1)
+          && w[0].rows[0].root == pfp_str(d, jv_get(d, want, "root"), w[0].want_s[..]);
+      }
+    } else if kind == "file_swarm" {
+      root := pfp_str(d, jv_get(d, item, "root"), w[0].arg[..]);
+      sw := pf_parse_file_swarm(status, body, root, PF_API_DEFAULT, w[0].body_nodes[..], w[0].str_buf[..]);
+      ok = pfp_outcome_name(sw.outcome) == pfp_str(d, jv_get(d, want, "outcome"), w[0].want_s[..])
+        && sw.name == pfp_str(d, jv_get(d, want, "name"), w[0].want_s[..])
+        && sw.length == jv_int(d, jv_get(d, want, "length"), -1)
+        && sw.infohash_v2 == pfp_str(d, jv_get(d, want, "infohash_v2"), w[0].want_s[..])
+        && sw.webseed == pfp_str(d, jv_get(d, want, "webseed"), w[0].want_s[..])
+        && sw.seeders == jv_int(d, jv_get(d, want, "seeders"), -1)
+        && sw.siblings == jv_int(d, jv_get(d, want, "siblings"), -1);
+    } else if kind == "repo_lookup" {
+      ra := pf_parse_repo_lookup(status, body, PF_API_DEFAULT, w[0].body_nodes[..], w[0].str_buf[..]);
+      ok = pfp_repo_status_name(ra.status) == pfp_str(d, jv_get(d, want, "status"), w[0].want_s[..]);
+      if ok && ra.status == PfRepoStatus.found {
+        ok = ra.repo_id == pfp_str(d, jv_get(d, want, "repo_id"), w[0].want_s[..])
+          && ra.revision == pfp_str(d, jv_get(d, want, "revision"), w[0].want_s[..])
+          && ra.infohash_v1 == pfp_str(d, jv_get(d, want, "infohash_v1"), w[0].want_s[..])
+          && ra.file_count == jv_int(d, jv_get(d, want, "file_count"), -1);
+      }
+    } else if kind == "trackers" {
+      tc := pf_parse_trackers(status, body, w[0].trackers[..]);
+      ok = tc == jv_int(d, jv_get(d, want, "count"), -1)
+        && tc >= 2
+        && w[0].trackers[0] == pfp_str(d, jv_get(d, want, "first"), w[0].want_s[..])
+        && w[0].trackers[1] == pfp_str(d, jv_get(d, want, "second"), w[0].want_s[..]);
+    }
+    if ok { print("ok    %\n", name); }
+    else { print("FAIL  %\n", name); bad += 1; }
+  }
+  print("%\n", ifx bad == 0 then "pirateface external profile holds" else "pirateface external profile fails");
+  return ifx bad == 0 then 0 else 1;
+}

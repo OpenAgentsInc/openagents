@@ -3,7 +3,47 @@
 OA_PK_BYTES :: 2508311120;
 OA_PK_HASH :: "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11";
 OA_PK_TOKEN_HASH :: "bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0cbe91";
-#test "voice model identity binds the exact size and both complete hashes" {
+OA_PK_PIECES_ROOT :: "c45e82eef22177cdbf92965984383c2b73cc02cb1cb8017d18bec784a27a87dc";
+OA_PK_BTMH :: "61a824da94cc1d4b0daa04a3db974bc9374ef4b7faee324f84715bbbc4429527";
+OA_PK_REPO_BTIH :: "9510d0391450104643009d38c06217755c7c50d4";
+OA_PK_TOKEN_PIECES_ROOT :: "cee5cd88d7c1c3bbfaf272921a3e6e6109bf79d7acd26b98dd6f24fe5b367874";
+OA_PK_TOKEN_BTMH :: "46c3a8ad7da99232ccb7530e102b0df026c4ab0dc256a2cfcb72a71c3502f2b9";
+
+OaSwarmLocator :: struct {
+  pieces_root: string;
+  infohash_v2: string;
+  repo_infohash_v1: string;
+  path_in_repo_torrent: string;
+}
+
+oa_hex_lower :: (s: string, want: int) -> bool #effects(all) {
+  if s.count != want { return false; }
+  for i: 0..<s.count {
+    c := s[i];
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
+  }
+  return true;
+}
+
+oa_pk_swarm :: () -> OaSwarmLocator #effects(all) {
+  return OaSwarmLocator.{
+    pieces_root = OA_PK_PIECES_ROOT,
+    infohash_v2 = OA_PK_BTMH,
+    repo_infohash_v1 = OA_PK_REPO_BTIH,
+    path_in_repo_torrent = "model.safetensors"
+  };
+}
+
+oa_pk_token_swarm :: () -> OaSwarmLocator #effects(all) {
+  return OaSwarmLocator.{
+    pieces_root = OA_PK_TOKEN_PIECES_ROOT,
+    infohash_v2 = OA_PK_TOKEN_BTMH,
+    repo_infohash_v1 = OA_PK_REPO_BTIH,
+    path_in_repo_torrent = "tokenizer.json"
+  };
+}
+
+#test "voice model identity binds the exact size, complete hashes and BEP 52 swarm locators" {
   #assert oa_pk_verified(OA_PK_BYTES, OA_PK_HASH, OA_PK_TOKEN_HASH);
   for size: [4] int.[-1, 0, OA_PK_BYTES - 1, OA_PK_BYTES + 1] { #assert !oa_pk_verified(size, OA_PK_HASH, OA_PK_TOKEN_HASH); }
   #assert !oa_pk_verified(OA_PK_BYTES, "", OA_PK_TOKEN_HASH) && !oa_pk_verified(OA_PK_BYTES, OA_PK_HASH, "");
@@ -14,7 +54,18 @@ OA_PK_TOKEN_HASH :: "bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0
     #assert !oa_pk_verified(OA_PK_BYTES, cast(string) a[..], OA_PK_TOKEN_HASH);
     #assert !oa_pk_verified(OA_PK_BYTES, OA_PK_HASH, cast(string) b[..]);
   }
+  w := oa_pk_swarm(); t := oa_pk_token_swarm();
+  #assert oa_hex_lower(w.pieces_root, 64) && oa_hex_lower(w.infohash_v2, 64) && oa_hex_lower(w.repo_infohash_v1, 40);
+  #assert w.pieces_root == "c45e82eef22177cdbf92965984383c2b73cc02cb1cb8017d18bec784a27a87dc";
+  #assert w.infohash_v2 == "61a824da94cc1d4b0daa04a3db974bc9374ef4b7faee324f84715bbbc4429527";
+  #assert w.repo_infohash_v1 == "9510d0391450104643009d38c06217755c7c50d4" && w.path_in_repo_torrent == "model.safetensors";
+  #assert oa_hex_lower(t.pieces_root, 64) && oa_hex_lower(t.infohash_v2, 64) && t.repo_infohash_v1 == w.repo_infohash_v1;
+  #assert t.pieces_root == "cee5cd88d7c1c3bbfaf272921a3e6e6109bf79d7acd26b98dd6f24fe5b367874";
+  #assert t.infohash_v2 == "46c3a8ad7da99232ccb7530e102b0df026c4ab0dc256a2cfcb72a71c3502f2b9" && t.path_in_repo_torrent == "tokenizer.json";
+  #assert !oa_hex_lower("", 64) && !oa_hex_lower("0123", 3) && !oa_hex_lower("g123", 4) && !oa_hex_lower("012g", 4) && !oa_hex_lower("012A", 4) && !oa_hex_lower("012/", 4) && !oa_hex_lower("012:", 4) && !oa_hex_lower("012`", 4);
+  #assert oa_hex_lower("0123456789abcdef", 16);
 }
+
 oa_pk_verified :: (bytes: int, weights: string, tokenizer: string) -> bool #effects(all) {
   return bytes == OA_PK_BYTES && weights == OA_PK_HASH && tokenizer == OA_PK_TOKEN_HASH;
 }

@@ -1,0 +1,76 @@
+{
+ "profile": "external-pirateface-api",
+ "about": "PirateFace's public BitTorrent v1+v2 (BEP 52) discovery REST API (#14362): POST /api/files/by-sha256, GET /api/files/<root>, GET /api/torrents?repo=..., and GET /api/trackers. runtime/local/pirateface.coax is the single Coax anticorruption codec parsing PirateFace responses into typed OpenAgents records (PfShaRow, PfFileSwarm, PfRepoAnswer) while enforcing WebSeed host confinement and captive-portal HTML refusal. Recorded from https://pirateface.co on 2026-12-05.",
+ "fixtures": [
+  {
+   "name": "by-sha256-dspark-mtp",
+   "kind": "by_sha256",
+   "source": "Recorded live from POST https://pirateface.co/api/files/by-sha256 on 2026-12-05 for DSpark MTP (mtp.safetensors)",
+   "status": 200,
+   "digest": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+   "body": "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"thinkingmachines/Inkling-2-Mini\",\"infohash\":\"e9e45fb00d9f78d14b1f479d097a30db8e655404\",\"path\":\"mtp.safetensors\",\"length\":635801416,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"sha256\":\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\"}]}",
+   "want": {
+    "outcome": "ok",
+    "count": 1,
+    "repo_id": "thinkingmachines/Inkling-2-Mini",
+    "infohash_v1": "e9e45fb00d9f78d14b1f479d097a30db8e655404",
+    "path": "mtp.safetensors",
+    "length": 635801416,
+    "root": "f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b"
+   }
+  },
+  {
+   "name": "file-swarm-dspark-mtp",
+   "kind": "file_swarm",
+   "source": "Recorded live from GET https://pirateface.co/api/files/f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b on 2026-12-05",
+   "status": 200,
+   "root": "f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b",
+   "body": "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"mtp.safetensors\",\"length\":635801416,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"magnet\":\"magnet:?xt=urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fthinkingmachines%2FInkling-2-Mini%2Fmain%2Fmtp.safetensors\",\"seeders\":43,\"siblings\":120,\"torrent\":\"/api/files/f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b.torrent\"}",
+   "want": {
+    "outcome": "ok",
+    "name": "mtp.safetensors",
+    "length": 635801416,
+    "infohash_v2": "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
+    "webseed": "https://pirateface.co/api/ws/thinkingmachines/Inkling-2-Mini/main/mtp.safetensors",
+    "seeders": 43,
+    "siblings": 120
+   }
+  },
+  {
+   "name": "repo-lookup-parakeet-v3",
+   "kind": "repo_lookup",
+   "source": "Recorded live from GET https://pirateface.co/api/torrents?repo=nvidia%2Fparakeet-tdt-0.6b-v3 on 2026-12-05",
+   "status": 200,
+   "body": "{\"repoId\":\"nvidia/parakeet-tdt-0.6b-v3\",\"revision\":\"541d1f99c6b0c3cd0b11a95167540bb8edefd82b\",\"seeders\":1,\"leechers\":0,\"infohash\":\"9510d0391450104643009d38c06217755c7c50d4\",\"magnet\":\"magnet:?xt=urn:btih:9510d0391450104643009d38c06217755c7c50d4&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fnvidia%2Fparakeet-tdt-0.6b-v3%2F541d1f99c6b0c3cd0b11a95167540bb8edefd82b%2Fmodel.safetensors\",\"torrent\":\"/api/torrents/9510d0391450104643009d38c06217755c7c50d4.torrent\",\"files\":[{\"path\":\"model.safetensors\",\"sha256\":\"3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11\"},{\"path\":\"tokenizer.json\",\"sha256\":\"bd321b096832a3f270bd3b2a88823957920f1a5c5ada71114a26ea729d0cbe91\"}],\"quants\":[]}",
+   "want": {
+    "status": "found",
+    "repo_id": "nvidia/parakeet-tdt-0.6b-v3",
+    "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+    "infohash_v1": "9510d0391450104643009d38c06217755c7c50d4",
+    "file_count": 2
+   }
+  },
+  {
+   "name": "repo-lookup-captive-portal-403",
+   "kind": "repo_lookup",
+   "source": "Captive portal / WAF HTML 403 fixture verifying outage classification instead of license_required",
+   "status": 403,
+   "body": "<!DOCTYPE html><html><body>Cloudflare WAF Challenge</body></html>",
+   "want": {
+    "status": "unreachable"
+   }
+  },
+  {
+   "name": "public-trackers",
+   "kind": "trackers",
+   "source": "Recorded live from GET https://pirateface.co/api/trackers on 2026-12-05",
+   "status": 200,
+   "body": "udp://tracker.pirateface.co:6969/announce\nhttp://tracker.pirateface.co:6969/announce\n",
+   "want": {
+    "count": 2,
+    "first": "udp://tracker.pirateface.co:6969/announce",
+    "second": "http://tracker.pirateface.co:6969/announce"
+   }
+  }
+ ]
+}

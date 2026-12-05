@@ -623,6 +623,32 @@ export {
   type LocalModelControllerDeps,
   type LocalModelPrefsSlice
 } from "./sidecars/localModelController.ts"
+export {
+  createPirateFaceClient,
+  DEFAULT_PIRATEFACE_API_URL,
+  DEFAULT_PIRATEFACE_TRACKERS,
+  extractValidatedWebSeeds,
+  isRetryablePirateFaceStatus,
+  normalizePirateFaceBaseUrl,
+  PIRATEFACE_BY_SHA256_MAX_BATCH,
+  PIRATEFACE_LOOKUP_TIMEOUT_MS,
+  PIRATEFACE_MAX_TORRENT_BYTES,
+  PIRATEFACE_TORRENT_TIMEOUT_MS,
+  PIRATEFACE_UNREACHABLE_FOR_MS,
+  PirateFaceClient,
+  PirateFaceUnreachableError,
+  PirateFaceUnreadableError,
+  UNREACHABLE_FOR,
+  validatePirateFaceWebSeedUrl,
+  type PirateFaceClientOptions,
+  type PirateFaceFileSwarm,
+  type PirateFaceRepoEntry,
+  type PirateFaceRepoFileEntry,
+  type PirateFaceRepoLookupResult,
+  type PirateFaceRepoLookupStatus,
+  type PirateFaceRepoQuantEntry,
+  type PirateFaceSha256Row
+} from "./sidecars/piratefaceClient.ts"
 export * from "./delegates/claudeDelegateTypes.ts"
 export {
   buildClaudeSubprocessEnv,

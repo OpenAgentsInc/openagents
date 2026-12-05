@@ -1136,6 +1136,23 @@
       "note": "Claude quota windows, the credential lookup, the HTTP probe and its wait use runtime/agent/accounts/, shared by Coder's terminal and the environment service; Codex quota remains coder/tui/usage.coax until its account port."
     },
     {
+      "id": "pirateface-api",
+      "kind": "external",
+      "owner": "coder",
+      "schema": "",
+      "codec": "runtime/local/pirateface.coax",
+      "check": "vendor/coax/coax/web/tool.sh runtime/local/pirateface-external-profile.coax protocols/proto/external/pirateface-api.json",
+      "step": "new",
+      "files": [
+        "runtime/local/pirateface-http.coax"
+      ],
+      "tests": [
+        "protocols/proto/external/pirateface-api.json",
+        "runtime/local/pirateface-external-profile.coax"
+      ],
+      "note": "PirateFace's public BitTorrent v1+v2 (BEP 52) swarm discovery REST API (POST /api/files/by-sha256, GET /api/files/<root>, GET /api/torrents, GET /api/trackers; #14362). Anticorruption layer: runtime/local/pirateface.coax is the only Coax file that parses PirateFace JSON/tracker replies into typed OpenAgents records (PfShaRow, PfFileSwarm, PfRepoAnswer)."
+    },
+    {
       "id": "google.decisions.v1beta",
       "kind": "external",
       "owner": "psionic",

@@ -1,0 +1,661 @@
+// PirateFace BitTorrent v1+v2 (BEP 52) discovery policy, credential confinement,
+// 30s outage circuit-breaker, WebSeed origin guard, and wire codecs (#14362).
+// Anticorruption layer registered as "pirateface-api" in protocols/proto/registry.json.
+#load "@coax/json/json.coax";
+#authority;
+
+PF_API_DEFAULT :: "https://pirateface.co";
+PF_TRACKER_UDP :: "udp://tracker.pirateface.co:6969/announce";
+PF_TRACKER_HTTP :: "http://tracker.pirateface.co:6969/announce";
+PF_MAX_HASH_BATCH :: 200;
+PF_LOOKUP_TIMEOUT_MS :: 10000;
+PF_TORRENT_TIMEOUT_MS :: 30000;
+PF_MAX_TORRENT_BYTES :: 4000000;
+PF_UNREACHABLE_FOR_MS :: 30000;
+
+PfOutcome :: enum u8 { ok; not_listed; unreachable; unreadable; }
+PfRepoStatus :: enum u8 { found; not_listed; license_required; unusable; unreachable; }
+
+PfShaRow :: struct {
+  repo_id: string;
+  infohash_v1: string;
+  path: string;
+  length: int;
+  root: string;
+  sha256: string;
+}
+
+PfShaLookup :: struct {
+  outcome: PfOutcome;
+  count: int;
+}
+
+PfFileSwarm :: struct {
+  outcome: PfOutcome;
+  root: string;
+  name: string;
+  length: int;
+  infohash_v2: string;
+  magnet: string;
+  webseed: string;
+  seeders: int;
+  siblings: int;
+  torrent: string;
+}
+
+PfRepoAnswer :: struct {
+  status: PfRepoStatus;
+  repo_id: string;
+  revision: string;
+  infohash_v1: string;
+  magnet: string;
+  webseed: string;
+  torrent: string;
+  seeders: int;
+  leechers: int;
+  file_count: int;
+  quant_count: int;
+}
+
+pf_starts :: (s: string, prefix: string) -> bool #effects(all) {
+  return prefix.count <= s.count && cast(string) s[0..<prefix.count] == prefix;
+}
+
+pf_nonneg :: (v: int) -> int #effects(all) {
+  return ifx v < 1 then 0 else v;
+}
+
+pf_hex_lower :: (s: string, want: int) -> bool #effects(all) {
+  if s.count != want { return false; }
+  for i: 0..<s.count {
+    c := s[i];
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
+  }
+  return true;
+}
+
+pf_safe_rel_path :: (rel: string) -> bool #effects(all) {
+  for i: 0..<rel.count {
+    c := rel[i];
+    if c < 32 || c == 127 || c == '\\' { return false; }
+  }
+  from := 0;
+  for i: 0..<rel.count + 1 {
+    if i == rel.count || rel[i] == '/' {
+      seg := cast(string) rel[from..<i];
+      if seg.count == 0 || seg == "." || seg == ".." { return false; }
+      from = i + 1;
+    }
+  }
+  return true;
+}
+
+pf_repo_char_ok :: (c: u8) -> bool #effects(all) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+}
+
+pf_repo_id_ok :: (repo: string) -> bool #effects(all) {
+  slash := -1;
+  for i: 0..<repo.count {
+    c := repo[i];
+    if c == '/' {
+      if slash >= 0 { return false; }
+      slash = i;
+    } else if !pf_repo_char_ok(c) {
+      return false;
+    }
+  }
+  if slash <= 0 || slash + 1 >= repo.count { return false; }
+  owner := cast(string) repo[0..<slash];
+  model := cast(string) repo[slash + 1..<repo.count];
+  if owner == "." || owner == ".." || model == "." || model == ".." { return false; }
+  return true;
+}
+
+// Confines credentials: visible non-space ASCII only, and never a Hugging Face token (hf_*).
+pf_key_allowed :: (key: string) -> bool #effects(all) {
+  if key.count == 0 { return false; }
+  for i: 0..<key.count {
+    c := key[i];
+    if c <= 32 || c >= 127 { return false; }
+  }
+  if key.count >= 3 && (key[0] == 'h' || key[0] == 'H') && (key[1] == 'f' || key[1] == 'F') && key[2] == '_' {
+    return false;
+  }
+  return true;
+}
+
+pf_retryable_status :: (status: int) -> bool #effects(all) {
+  return status < 200 || (status >= 300 && status < 400) || status == 408 || status == 425 || status == 429 || status >= 500;
+}
+
+pf_latch_open :: (now_ms: int, down_until_ms: int) -> bool #effects(all) {
+  return now_ms < down_until_ms;
+}
+
+pf_latch_trip :: (now_ms: int) -> int #effects(all) {
+  return now_ms + PF_UNREACHABLE_FOR_MS;
+}
+
+pf_batch_end :: (start: int, total: int) -> int #effects(all) {
+  if start < 0 || start >= total { return 0; }
+  end := start + PF_MAX_HASH_BATCH;
+  // At end == total both branches evaluate to total.
+  return ifx end < total then end else total; // mutant: equivalent
+}
+
+pf_base_origin_ok :: (base_url: string) -> bool #effects(all) {
+  if base_url.count == 0 || base_url[base_url.count - 1] == '/' { return false; }
+  if pf_starts(base_url, "https://") {
+    host := cast(string) base_url[8..<base_url.count];
+    for i: 0..<host.count {
+      c := host[i];
+      if c <= 32 || c >= 127 || c == '/' || c == '?' || c == '#' || c == '@' { return false; }
+    }
+    return true;
+  }
+  if pf_starts(base_url, "http://127.0.0.1:") {
+    port := cast(string) base_url[17..<base_url.count];
+    if port.count == 0 { return false; }
+    for i: 0..<port.count {
+      c := port[i];
+      if c < '0' || c > '9' { return false; }
+    }
+    return true;
+  }
+  return false;
+}
+
+pf_webseed_suffix_after :: (ws_url: string, origin: string) -> string #effects(all) {
+  if !pf_starts(ws_url, origin) { return ""; }
+  rest := cast(string) ws_url[origin.count..<ws_url.count];
+  if !pf_starts(rest, "/api/ws/") { return ""; }
+  return cast(string) rest[8..<rest.count];
+}
+
+pf_suffix_clean :: (suffix: string) -> bool #effects(all) {
+  if !pf_safe_rel_path(suffix) { return false; }
+  for i: 0..<suffix.count {
+    c := suffix[i];
+    if c == '?' || c == '#' || c == '@' { return false; }
+  }
+  return true;
+}
+
+// Strict BEP 19 WebSeed host + path guard: only https://pirateface.co/api/ws/... or configured base_url/api/ws/...
+pf_webseed_ok :: (ws_url: string, base_url: string) -> bool #effects(all) {
+  s1 := pf_webseed_suffix_after(ws_url, PF_API_DEFAULT);
+  if pf_suffix_clean(s1) { return true; }
+  if !pf_base_origin_ok(base_url) { return false; }
+  s2 := pf_webseed_suffix_after(ws_url, base_url);
+  return pf_suffix_clean(s2);
+}
+
+pf_hex_val :: (c: u8) -> int #effects(all) {
+  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
+  if c >= 'a' && c <= 'f' { return cast(int) (c - 'a') + 10; }
+  if c >= 'A' && c <= 'F' { return cast(int) (c - 'A') + 10; }
+  return -1;
+}
+
+pf_percent_decode :: (enc: string, out: [] u8, used: [] int) -> string #effects(all) {
+  start := used[0];
+  at := start;
+  i := 0;
+  while i < enc.count {
+    if at >= out.count { return ""; }
+    if enc[i] == '%' {
+      if i + 2 >= enc.count { return ""; }
+      hi := pf_hex_val(enc[i + 1]); lo := pf_hex_val(enc[i + 2]);
+      if hi < 0 || lo < 0 { return ""; }
+      out[at] = cast(u8) ((hi << 4) | lo);
+      at += 1; i += 3;
+    } else {
+      out[at] = enc[i];
+      at += 1; i += 1;
+    }
+  }
+  used[0] = at;
+  return cast(string) out[start..<at];
+}
+
+// Extracts the first validated ws= WebSeed URL from a magnet:? URI into out[used[0]..], or "".
+pf_first_valid_webseed :: (magnet: string, base_url: string, out: [] u8, used: [] int) -> string #effects(all) {
+  if !pf_starts(magnet, "magnet:?") { return ""; }
+  q := cast(string) magnet[8..<magnet.count];
+  from := 0;
+  for i: 0..<q.count + 1 {
+    if i == q.count || q[i] == '&' {
+      part := cast(string) q[from..<i];
+      from = i + 1;
+      if pf_starts(part, "ws=") {
+        saved := used[0];
+        ws := pf_percent_decode(cast(string) part[3..<part.count], out, used);
+        if pf_webseed_ok(ws, base_url) { return ws; }
+        used[0] = saved;
+      }
+    }
+  }
+  return "";
+}
+
+pf_admit_torrent_head :: (status: int, total_bytes: int, head: [] u8) -> PfOutcome #effects(all) {
+  if pf_retryable_status(status) { return PfOutcome.unreachable; }
+  if status >= 400 || total_bytes > PF_MAX_TORRENT_BYTES { return PfOutcome.not_listed; }
+  if total_bytes < 2 || head.count < 1 || head[0] != 'd' { return PfOutcome.unreachable; }
+  return PfOutcome.ok;
+}
+
+pf_admit_torrent_bytes :: (status: int, data: [] u8) -> PfOutcome #effects(all) {
+  return pf_admit_torrent_head(status, data.count, data);
+}
+
+pf_write_sha256_request :: (hashes: [] string, out: [] u8) -> string #effects(all) {
+  if hashes.count == 0 || hashes.count > PF_MAX_HASH_BATCH { return ""; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]); jo_key(o[..], "hashes"); jo_arr(o[..]);
+  for i: 0..<hashes.count {
+    if !pf_hex_lower(hashes[i], 64) { return ""; }
+    jo_str(o[..], hashes[i]);
+  }
+  jo_end(o[..]); jo_end(o[..]);
+  if o[0].bad { return ""; }
+  return jo_text(o[..]);
+}
+
+pf_read_str :: (d: Jv, node: int, out: [] u8, used: [] int) -> string #effects(all) {
+  if jv_kind(d, node) != JV_STRING { return ""; }
+  start := used[0];
+  n := jv_str(d, node, out[start..<out.count]);
+  // For n == 0 (empty JSON string), start + 0 == start and out[start..<start] == "".
+  if n < 0 { return ""; } // mutant: equivalent
+  used[0] = start + n;
+  return cast(string) out[start..<start + n];
+}
+
+pf_parse_by_sha256 :: (status: int, body: string, digest: string, nodes: [] JvNode, rows: [] PfShaRow, str_buf: [] u8) -> PfShaLookup #effects(all) {
+  if !pf_hex_lower(digest, 64) { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+  if pf_retryable_status(status) { return PfShaLookup.{outcome = PfOutcome.unreachable}; }
+  j: [1] Jv;
+  if !jv_parse(j[..], body, nodes) { return PfShaLookup.{outcome = PfOutcome.unreachable}; }
+  if status != 200 || jv_kind(j[0], 0) != JV_OBJECT { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+  d := j[0];
+  arr := jv_get(d, 0, digest);
+  if arr == -1 { return PfShaLookup.{outcome = PfOutcome.ok, count = 0}; }
+  if jv_kind(d, arr) != JV_ARRAY { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+  n := jv_len(d, arr);
+  if n > rows.count { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+  used: [1] int;
+  for i: 0..<n {
+    item := jv_at(d, arr, i);
+    if jv_kind(d, item) != JV_OBJECT { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+    repo_id := pf_read_str(d, jv_get(d, item, "repoId"), str_buf, used[..]);
+    rel_path := pf_read_str(d, jv_get(d, item, "path"), str_buf, used[..]);
+    root := pf_read_str(d, jv_get(d, item, "root"), str_buf, used[..]);
+    ih_node := jv_get(d, item, "infohash");
+    ih := pf_read_str(d, ih_node, str_buf, used[..]);
+    sha_node := jv_get(d, item, "sha256");
+    row_sha := ifx sha_node == -1 then digest else pf_read_str(d, sha_node, str_buf, used[..]);
+    length := jv_int(d, jv_get(d, item, "length"), 0);
+    if !pf_repo_id_ok(repo_id) || !pf_safe_rel_path(rel_path) || !pf_hex_lower(root, 64) || row_sha != digest || length <= 0 {
+      return PfShaLookup.{outcome = PfOutcome.unreadable};
+    }
+    if jv_ok(d, ih_node) && !pf_hex_lower(ih, 40) { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+    rows[i] = PfShaRow.{repo_id = repo_id, infohash_v1 = ih, path = rel_path, length = length, root = root, sha256 = row_sha};
+  }
+  return PfShaLookup.{outcome = PfOutcome.ok, count = n};
+}
+
+pf_parse_file_swarm :: (status: int, body: string, want_root: string, base_url: string, nodes: [] JvNode, str_buf: [] u8) -> PfFileSwarm #effects(all) {
+  if !pf_hex_lower(want_root, 64) { return PfFileSwarm.{outcome = PfOutcome.unreadable}; }
+  if pf_retryable_status(status) { return PfFileSwarm.{outcome = PfOutcome.unreachable}; }
+  if status == 404 { return PfFileSwarm.{outcome = PfOutcome.not_listed}; }
+  j: [1] Jv;
+  if !jv_parse(j[..], body, nodes) { return PfFileSwarm.{outcome = PfOutcome.unreachable}; }
+  if status != 200 { return PfFileSwarm.{outcome = PfOutcome.not_listed}; }
+  d := j[0];
+  if jv_kind(d, 0) != JV_OBJECT { return PfFileSwarm.{outcome = PfOutcome.unreadable}; }
+  used: [1] int;
+  root := pf_read_str(d, jv_get(d, 0, "root"), str_buf, used[..]);
+  name := pf_read_str(d, jv_get(d, 0, "name"), str_buf, used[..]);
+  ih2 := pf_read_str(d, jv_get(d, 0, "infohashV2"), str_buf, used[..]);
+  length := jv_int(d, jv_get(d, 0, "length"), 0);
+  if root != want_root || !pf_safe_rel_path(name) || length <= 0 || !pf_hex_lower(ih2, 64) {
+    return PfFileSwarm.{outcome = PfOutcome.unreadable};
+  }
+  // pf_safe_rel_path already rejected leading '/' at index 0, so any '/' in name sits at >= 1.
+  for i: 1..<name.count { if name[i] == '/' { return PfFileSwarm.{outcome = PfOutcome.unreadable}; } }
+  magnet := pf_read_str(d, jv_get(d, 0, "magnet"), str_buf, used[..]);
+  torrent := pf_read_str(d, jv_get(d, 0, "torrent"), str_buf, used[..]);
+  webseed := pf_first_valid_webseed(magnet, base_url, str_buf, used[..]);
+  seeders := jv_int(d, jv_get(d, 0, "seeders"), 0);
+  siblings := jv_int(d, jv_get(d, 0, "siblings"), 0);
+  return PfFileSwarm.{
+    outcome = PfOutcome.ok,
+    root = root,
+    name = name,
+    length = length,
+    infohash_v2 = ih2,
+    magnet = magnet,
+    webseed = webseed,
+    seeders = pf_nonneg(seeders),
+    siblings = pf_nonneg(siblings),
+    torrent = torrent
+  };
+}
+
+pf_parse_repo_lookup :: (status: int, body: string, base_url: string, nodes: [] JvNode, str_buf: [] u8) -> PfRepoAnswer #effects(all) {
+  if pf_retryable_status(status) { return PfRepoAnswer.{status = PfRepoStatus.unreachable}; }
+  if status == 404 { return PfRepoAnswer.{status = PfRepoStatus.not_listed}; }
+  if status >= 400 && status != 401 && status != 403 { return PfRepoAnswer.{status = PfRepoStatus.unusable}; }
+  j: [1] Jv;
+  if !jv_parse(j[..], body, nodes) { return PfRepoAnswer.{status = PfRepoStatus.unreachable}; }
+  if status == 401 || status == 403 { return PfRepoAnswer.{status = PfRepoStatus.license_required}; }
+  d := j[0];
+  if jv_kind(d, 0) != JV_OBJECT { return PfRepoAnswer.{status = PfRepoStatus.unusable}; }
+  used: [1] int;
+  repo_id := pf_read_str(d, jv_get(d, 0, "repoId"), str_buf, used[..]);
+  if !pf_repo_id_ok(repo_id) { return PfRepoAnswer.{status = PfRepoStatus.unusable}; }
+  revision := pf_read_str(d, jv_get(d, 0, "revision"), str_buf, used[..]);
+  ih := pf_read_str(d, jv_get(d, 0, "infohash"), str_buf, used[..]);
+  if !pf_hex_lower(ih, 40) { ih = ""; }
+  magnet := pf_read_str(d, jv_get(d, 0, "magnet"), str_buf, used[..]);
+  torrent := pf_read_str(d, jv_get(d, 0, "torrent"), str_buf, used[..]);
+  webseed := pf_first_valid_webseed(magnet, base_url, str_buf, used[..]);
+  seeders := jv_int(d, jv_get(d, 0, "seeders"), 0);
+  leechers := jv_int(d, jv_get(d, 0, "leechers"), 0);
+  files_node := jv_get(d, 0, "files");
+  quants_node := jv_get(d, 0, "quants");
+  return PfRepoAnswer.{
+    status = PfRepoStatus.found,
+    repo_id = repo_id,
+    revision = revision,
+    infohash_v1 = ih,
+    magnet = magnet,
+    webseed = webseed,
+    torrent = torrent,
+    seeders = pf_nonneg(seeders),
+    leechers = pf_nonneg(leechers),
+    file_count = ifx jv_kind(d, files_node) == JV_ARRAY then jv_len(d, files_node) else 0,
+    quant_count = ifx jv_kind(d, quants_node) == JV_ARRAY then jv_len(d, quants_node) else 0
+  };
+}
+
+pf_tracker_scheme_len :: (tok: string) -> int #effects(all) {
+  if pf_starts(tok, "udp://") { return 6; }
+  if pf_starts(tok, "http://") { return 7; }
+  if pf_starts(tok, "https://") { return 8; }
+  return 0;
+}
+
+pf_tracker_token_ok :: (tok: string) -> bool #effects(all) {
+  scheme_len := pf_tracker_scheme_len(tok);
+  if scheme_len == 0 || tok.count <= scheme_len { return false; }
+  for i: scheme_len..<tok.count {
+    c := tok[i];
+    if c <= 32 || c >= 127 || c == '@' { return false; }
+  }
+  return true;
+}
+
+pf_default_trackers :: (out: [] string) -> int #effects(all) {
+  if out.count < 2 { return 0; }
+  out[0] = PF_TRACKER_UDP;
+  out[1] = PF_TRACKER_HTTP;
+  return 2;
+}
+
+pf_is_space :: (c: u8) -> bool #effects(all) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+pf_parse_trackers :: (status: int, body: string, out: [] string) -> int #effects(all) {
+  if out.count < 2 { return 0; }
+  if status < 200 || status >= 400 { return pf_default_trackers(out); }
+  n := 0;
+  from := 0;
+  for i: 0..<body.count + 1 {
+    if i == body.count || pf_is_space(body[i]) {
+      tok := cast(string) body[from..<i];
+      from = i + 1;
+      if pf_tracker_token_ok(tok) && n < out.count {
+        dup := false;
+        for k: 0..<n { if out[k] == tok { dup = true; } }
+        if !dup { out[n] = tok; n += 1; }
+      }
+    }
+  }
+  if n == 0 { return pf_default_trackers(out); }
+  return n;
+}
+
+#test "hex, relative path, repo ID, credential confinement, retryable status, and 30s latch rules" {
+  #assert pf_starts("abc", "abc") && pf_starts("abcd", "abc") && !pf_starts("ab", "abc");
+  #assert pf_nonneg(-5) == 0 && pf_nonneg(0) == 0 && pf_nonneg(1) == 1 && pf_nonneg(42) == 42;
+
+  #assert pf_hex_lower("0123456789abcdef", 16) && !pf_hex_lower("0123456789abcde", 16) && !pf_hex_lower("0123456789abcdef0", 16);
+  #assert !pf_hex_lower("/123", 4) && !pf_hex_lower(":123", 4) && !pf_hex_lower("`123", 4) && !pf_hex_lower("g123", 4);
+  #assert !pf_hex_lower("012/", 4) && !pf_hex_lower("012:", 4) && !pf_hex_lower("012`", 4) && !pf_hex_lower("012g", 4) && !pf_hex_lower("012A", 4);
+
+  #assert pf_safe_rel_path("a") && pf_safe_rel_path("a.gguf") && pf_safe_rel_path("UD-IQ2_XS/Qwen4 35B~1.gguf");
+  for bad: [9] string.["", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "a\\b"] { #assert !pf_safe_rel_path(bad); }
+  ctrl := [2] u8.[31, 'a']; #assert !pf_safe_rel_path(cast(string) ctrl[..]);
+  ctrl[0] = 32; #assert pf_safe_rel_path(cast(string) ctrl[..]);
+  ctrl[0] = 126; #assert pf_safe_rel_path(cast(string) ctrl[..]);
+  ctrl[0] = 127; #assert !pf_safe_rel_path(cast(string) ctrl[..]);
+
+  #assert pf_repo_id_ok("a/b") && pf_repo_id_ok("az/AZ09._-") && pf_repo_id_ok("ggml-org/Qwen4-35B-A3B_GGUF.v1");
+  for bad_repo: [14] string.["", "noslash", "/model", "/a/b", "org/", "a/b/c", "a//b", "./model", "../model", "org/.", "org/..", ":a/b", "org/mo del", "org/mo:del"] {
+    #assert !pf_repo_id_ok(bad_repo);
+  }
+  for ch: [6] u8.['/', ':', '@', '[', '`', '{'] {
+    rb := [4] u8.['a', '/', ch, 'b'];
+    #assert !pf_repo_id_ok(cast(string) rb[..]);
+  }
+
+  #assert pf_key_allowed("pfk_live_0123") && pf_key_allowed("!~") && pf_key_allowed("hf") && pf_key_allowed("hfx_ok") && pf_key_allowed("xhf_ok") && pf_key_allowed("h_ok");
+  for bad_key: [7] string.["", "hf_", "hf_secret", "HF_secret", "Hf_x", "hF_x", "pfk space"] { #assert !pf_key_allowed(bad_key); }
+  kb := [1] u8.[32]; #assert !pf_key_allowed(cast(string) kb[..]);
+  kb[0] = 33; #assert pf_key_allowed(cast(string) kb[..]);
+  kb[0] = 126; #assert pf_key_allowed(cast(string) kb[..]);
+  kb[0] = 127; #assert !pf_key_allowed(cast(string) kb[..]);
+
+  for st: [11] int.[0, 199, 300, 302, 399, 408, 425, 429, 500, 502, 503] { #assert pf_retryable_status(st); }
+  for ok_st: [13] int.[200, 299, 400, 401, 403, 404, 407, 409, 424, 426, 428, 430, 499] { #assert !pf_retryable_status(ok_st); }
+
+  #assert pf_latch_trip(1000) == 31000;
+  #assert pf_latch_open(30999, 31000) && !pf_latch_open(31000, 31000) && !pf_latch_open(31001, 31000);
+
+  #assert pf_batch_end(-1, 10) == 0 && pf_batch_end(0, 0) == 0 && pf_batch_end(10, 10) == 0 && pf_batch_end(11, 10) == 0;
+  #assert pf_batch_end(0, 199) == 199 && pf_batch_end(0, 200) == 200 && pf_batch_end(0, 201) == 200 && pf_batch_end(200, 405) == 400 && pf_batch_end(400, 405) == 405;
+}
+
+#test "WebSeed host/path validation, percent decoding, and 4 MB torrent admission" {
+  #assert pf_base_origin_ok("https://pirateface.co") && pf_base_origin_ok("https://mirror.openagents.com") && pf_base_origin_ok("http://127.0.0.1:8080") && pf_base_origin_ok("http://127.0.0.1:09");
+  for bad_base: [13] string.["", "https://pirateface.co/", "https://", "http://pirateface.co", "http://127.0.0.1:", "http://127.0.0.1:a8", "http://127.0.0.1:8/", "http://127.0.0.1:8:", "http://127.0.0.1:/", "https://a/b", "https://a?b", "https://a#b", "https://u@a"] {
+    #assert !pf_base_origin_ok(bad_base);
+  }
+  base_sp := [9] u8.['h', 't', 't', 'p', 's', ':', '/', '/', 32];
+  #assert !pf_base_origin_ok(cast(string) base_sp[..]);
+  base_sp[8] = 33; #assert pf_base_origin_ok(cast(string) base_sp[..]);
+  base_sp[8] = 126; #assert pf_base_origin_ok(cast(string) base_sp[..]);
+  base_sp[8] = 127; #assert !pf_base_origin_ok(cast(string) base_sp[..]);
+
+  #assert pf_webseed_suffix_after("https://pirateface.co/api/ws/", PF_API_DEFAULT) == "";
+  #assert pf_webseed_suffix_after("https://pirateface.co/api/ws/A", PF_API_DEFAULT) == "A";
+  #assert pf_webseed_ok("https://pirateface.co/api/ws/A", PF_API_DEFAULT);
+  #assert pf_webseed_ok("https://pirateface.co/api/ws/org/repo/main/model.gguf", PF_API_DEFAULT);
+  #assert pf_webseed_ok("https://mirror.openagents.com/api/ws/A", "https://mirror.openagents.com");
+  #assert pf_webseed_ok("http://127.0.0.1:9090/api/ws/org/repo/main/model.gguf", "http://127.0.0.1:9090");
+  for bad_ws: [13] string.[
+    "?https://pirateface.co/api/ws/a",
+    "https://pirateface.co/api/ws/?a",
+    "https://pirateface.co/api/ws/#a",
+    "https://pirateface.co/api/ws/@a",
+    "http://pirateface.co/api/ws/org/repo/main/model.gguf",
+    "https://evilpirateface.co/api/ws/org/repo/main/model.gguf",
+    "https://pirateface.co.evil.org/api/ws/org/repo/main/model.gguf",
+    "https://pirateface.co/api/ws/",
+    "https://pirateface.co/other/model.gguf",
+    "https://pirateface.co/api/ws/org/../secret",
+    "https://pirateface.co/api/ws/org/model.gguf?tok=1",
+    "https://pirateface.co/api/ws/org/model.gguf#frag",
+    "https://u@pirateface.co/api/ws/org/model.gguf"
+  ] {
+    #assert !pf_webseed_ok(bad_ws, PF_API_DEFAULT);
+  }
+  #assert !pf_webseed_ok("https://mirror.openagents.com/api/ws/", "https://mirror.openagents.com");
+  #assert !pf_webseed_ok("https://mirror.openagents.com/api/ws/a/../b", "https://mirror.openagents.com");
+  #assert !pf_webseed_ok("http://evil.org/api/ws/a", "http://evil.org");
+
+  #assert pf_hex_val('0') == 0 && pf_hex_val('9') == 9 && pf_hex_val('a') == 10 && pf_hex_val('f') == 15 && pf_hex_val('A') == 10 && pf_hex_val('F') == 15;
+  #assert pf_hex_val('/') == -1 && pf_hex_val(':') == -1 && pf_hex_val('@') == -1 && pf_hex_val('G') == -1 && pf_hex_val('`') == -1 && pf_hex_val('g') == -1;
+
+  buf: [64] u8; used := [1] int.[0];
+  #assert pf_percent_decode("%2F", buf[..], used[..]) == "/" && used[0] == 1;
+  #assert pf_percent_decode("%0a%20", buf[..], used[..]) == "\n " && used[0] == 3;
+  #assert pf_percent_decode("%", buf[..], used[..]) == "" && pf_percent_decode("%2", buf[..], used[..]) == "" && pf_percent_decode("%2g", buf[..], used[..]) == "" && pf_percent_decode("%g2", buf[..], used[..]) == "";
+  #assert pf_percent_decode("abcd", buf[0..<5], used[..]) == "";
+
+  // First ws= at offset 0 of query, leading '&', AND tight buffer requiring used[0] = saved rollback after invalid ws=
+  used[0] = 0;
+  #assert pf_first_valid_webseed("magnet:?ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2FA", PF_API_DEFAULT, buf[..], used[..]) == "https://pirateface.co/api/ws/A";
+  used[0] = 0;
+  #assert pf_first_valid_webseed("magnet:?&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2FA", PF_API_DEFAULT, buf[..], used[..]) == "https://pirateface.co/api/ws/A";
+  used[0] = 0;
+  tight: [32] u8;
+  mag := "magnet:?ws=https%3A%2F%2Fevil.example.org%2Fbad&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2FA";
+  ws := pf_first_valid_webseed(mag, PF_API_DEFAULT, tight[..], used[..]);
+  #assert ws == "https://pirateface.co/api/ws/A" && used[0] == 30;
+  #assert pf_first_valid_webseed("http://not-magnet", PF_API_DEFAULT, buf[..], used[..]) == "";
+  #assert pf_first_valid_webseed("magnet:?xt=urn:btmh:1220aa&ws=", PF_API_DEFAULT, buf[..], used[..]) == "";
+
+  min_tor := [2] u8.['d', 'e'];
+  html_tor := [4] u8.['<', 'h', 't', 'm'];
+  #assert pf_admit_torrent_bytes(200, min_tor[..]) == PfOutcome.ok;
+  #assert pf_admit_torrent_head(200, 2, min_tor[0..<1]) == PfOutcome.ok;
+  #assert pf_admit_torrent_head(200, PF_MAX_TORRENT_BYTES, min_tor[..]) == PfOutcome.ok;
+  #assert pf_admit_torrent_head(200, PF_MAX_TORRENT_BYTES + 1, min_tor[..]) == PfOutcome.not_listed;
+  #assert pf_admit_torrent_head(200, 1, min_tor[0..<1]) == PfOutcome.unreachable;
+  #assert pf_admit_torrent_head(200, 10, min_tor[0..<0]) == PfOutcome.unreachable;
+  #assert pf_admit_torrent_bytes(200, html_tor[..]) == PfOutcome.unreachable;
+  #assert pf_admit_torrent_bytes(404, min_tor[..]) == PfOutcome.not_listed && pf_admit_torrent_bytes(400, min_tor[..]) == PfOutcome.not_listed;
+  #assert pf_admit_torrent_bytes(0, min_tor[..]) == PfOutcome.unreachable && pf_admit_torrent_bytes(199, min_tor[..]) == PfOutcome.unreachable && pf_admit_torrent_bytes(503, min_tor[..]) == PfOutcome.unreachable && pf_admit_torrent_bytes(302, min_tor[..]) == PfOutcome.unreachable;
+}
+
+#test "PirateFace request builder and JSON/tracker response parsers" #steps 50000000 {
+  sha := "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2";
+  root := "f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b";
+  ih2 := "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b";
+  ih1 := "e9e45fb00d9f78d14b1f479d097a30db8e655404";
+
+  // Direct pf_read_str boundary tests: empty string, exact capacity, and start > out.count
+  rn: [8] JvNode; rd: [1] Jv; rbuf: [3] u8; rused := [1] int.[0];
+  #assert jv_parse(rd[..], "[\"\",\"a\",\"bc\"]", rn[..]);
+  #assert pf_read_str(rd[0], jv_at(rd[0], 0, 0), rbuf[0..<0], rused[..]) == "" && rused[0] == 0;
+  #assert pf_read_str(rd[0], jv_at(rd[0], 0, 1), rbuf[..], rused[..]) == "a" && rused[0] == 1;
+  #assert pf_read_str(rd[0], jv_at(rd[0], 0, 2), rbuf[..], rused[..]) == "bc" && rused[0] == 3;
+  #assert pf_read_str(rd[0], jv_at(rd[0], 0, 1), rbuf[..], rused[..]) == "" && rused[0] == 3;
+
+  req_buf: [20480] u8;
+  one := [1] string.[sha];
+  #assert pf_write_sha256_request(one[..], req_buf[..]) == "{\"hashes\":[\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\"]}";
+  #assert pf_write_sha256_request(one[0..<0], req_buf[..]) == "" && pf_write_sha256_request(one[..], req_buf[0..<10]) == "";
+  bad_one := [1] string.["not-a-sha"];
+  #assert pf_write_sha256_request(bad_one[..], req_buf[..]) == "";
+  many: [201] string;
+  for i: 0..<201 { many[i] = sha; }
+  #assert pf_write_sha256_request(many[0..<200], req_buf[..]).count > 13000;
+  #assert pf_write_sha256_request(many[..], req_buf[..]) == "";
+
+  nodes: [512] JvNode; str_buf: [4096] u8; rows: [4] PfShaRow;
+  by_sha_json := "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"thinkingmachines/Inkling-2-Mini\",\"infohash\":\"e9e45fb00d9f78d14b1f479d097a30db8e655404\",\"path\":\"mtp.safetensors\",\"length\":635801416,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"sha256\":\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\"}]}";
+  res := pf_parse_by_sha256(200, by_sha_json, sha, nodes[..], rows[1..<2], str_buf[..]);
+  #assert res.outcome == PfOutcome.ok && res.count == 1;
+  #assert rows[1].repo_id == "thinkingmachines/Inkling-2-Mini" && rows[1].infohash_v1 == ih1 && rows[1].path == "mtp.safetensors" && rows[1].length == 635801416 && rows[1].root == root && rows[1].sha256 == sha;
+  // Without optional infohash and sha256 fields in row
+  by_sha_min := "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"a.bin\",\"length\":1,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\"}]}";
+  res_min := pf_parse_by_sha256(200, by_sha_min, sha, nodes[..], rows[..], str_buf[..]);
+  #assert res_min.outcome == PfOutcome.ok && res_min.count == 1 && rows[0].infohash_v1 == "" && rows[0].sha256 == sha && rows[0].length == 1;
+  // Absent digest -> 0 rows
+  #assert pf_parse_by_sha256(200, "{}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.ok && pf_parse_by_sha256(200, "{}", sha, nodes[..], rows[..], str_buf[..]).count == 0;
+  // Error & malformed cases (including omitted length, empty infohash, rows.count == 0)
+  #assert pf_parse_by_sha256(200, by_sha_json, "bad", nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(199, by_sha_json, sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_by_sha256(503, by_sha_json, sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_by_sha256(200, "<html>portal</html>", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_by_sha256(404, "{}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "[]", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":1}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, by_sha_json, sha, nodes[..], rows[0..<0], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[1]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, by_sha_json, sha, nodes[..], rows[..], str_buf[0..<10]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"infohash\":\"\",\"path\":\"a.bin\",\"length\":1,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"a.bin\",\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"a.bin\",\"length\":0,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"../a.bin\",\"length\":1,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"a.bin\",\"length\":1,\"root\":\"bad\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_by_sha256(200, "{\"7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2\":[{\"repoId\":\"org/m\",\"path\":\"a.bin\",\"length\":1,\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}]}", sha, nodes[..], rows[..], str_buf[..]).outcome == PfOutcome.unreadable;
+
+  // File swarm parser (including omitted seeders/siblings/length and slash at index 1 "a/b")
+  file_json := "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"mtp.safetensors\",\"length\":635801416,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"magnet\":\"magnet:?xt=urn:btmh:122070d5f2&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fthinkingmachines%2FInkling-2-Mini%2Fmain%2Fmtp.safetensors\",\"seeders\":43,\"siblings\":120,\"torrent\":\"/api/files/f808.torrent\"}";
+  sw := pf_parse_file_swarm(200, file_json, root, PF_API_DEFAULT, nodes[..], str_buf[..]);
+  #assert sw.outcome == PfOutcome.ok && sw.root == root && sw.name == "mtp.safetensors" && sw.length == 635801416 && sw.infohash_v2 == ih2 && sw.seeders == 43 && sw.siblings == 120 && sw.torrent == "/api/files/f808.torrent";
+  #assert sw.webseed == "https://pirateface.co/api/ws/thinkingmachines/Inkling-2-Mini/main/mtp.safetensors";
+  file_min := "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"a\",\"length\":1,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\"}";
+  sw_min := pf_parse_file_swarm(200, file_min, root, PF_API_DEFAULT, nodes[..], str_buf[..]);
+  #assert sw_min.outcome == PfOutcome.ok && sw_min.magnet == "" && sw_min.torrent == "" && sw_min.seeders == 0 && sw_min.siblings == 0 && sw_min.length == 1;
+  #assert pf_parse_file_swarm(200, file_json, "bad", PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(199, file_json, root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_file_swarm(503, file_json, root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_file_swarm(404, "not found", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.not_listed;
+  #assert pf_parse_file_swarm(200, "<html>portal</html>", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreachable;
+  #assert pf_parse_file_swarm(403, "{}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.not_listed;
+  #assert pf_parse_file_swarm(200, "[]", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(200, "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"a/b\",\"length\":1,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\"}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(200, "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"a.bin\",\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\"}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(200, "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"a.bin\",\"length\":0,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\"}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(200, "{\"root\":\"f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b\",\"name\":\"a.bin\",\"length\":1,\"infohashV2\":\"bad\"}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+  #assert pf_parse_file_swarm(200, "{\"root\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\",\"name\":\"a.bin\",\"length\":1,\"infohashV2\":\"70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b\"}", root, PF_API_DEFAULT, nodes[..], str_buf[..]).outcome == PfOutcome.unreadable;
+
+  // Repo lookup parser
+  repo_json := "{\"repoId\":\"nvidia/parakeet-tdt-0.6b-v3\",\"revision\":\"541d1f99\",\"seeders\":5,\"leechers\":2,\"infohash\":\"9510d0391450104643009d38c06217755c7c50d4\",\"magnet\":\"magnet:?xt=urn:btih:9510&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fnvidia%2Fparakeet-tdt-0.6b-v3%2F541d%2Fmodel.safetensors\",\"torrent\":\"/api/torrents/9510.torrent\",\"files\":[{\"path\":\"model.safetensors\"}],\"quants\":[{\"quant\":\"BF16\"},{\"quant\":\"FP8\"}]}";
+  ra := pf_parse_repo_lookup(200, repo_json, PF_API_DEFAULT, nodes[..], str_buf[..]);
+  #assert ra.status == PfRepoStatus.found && ra.repo_id == "nvidia/parakeet-tdt-0.6b-v3" && ra.revision == "541d1f99" && ra.infohash_v1 == "9510d0391450104643009d38c06217755c7c50d4";
+  #assert ra.seeders == 5 && ra.leechers == 2 && ra.file_count == 1 && ra.quant_count == 2 && ra.torrent == "/api/torrents/9510.torrent";
+  #assert ra.webseed == "https://pirateface.co/api/ws/nvidia/parakeet-tdt-0.6b-v3/541d/model.safetensors";
+  ra_min := pf_parse_repo_lookup(200, "{\"repoId\":\"org/m\",\"infohash\":\"bad\"}", PF_API_DEFAULT, nodes[..], str_buf[..]);
+  #assert ra_min.status == PfRepoStatus.found && ra_min.revision == "" && ra_min.infohash_v1 == "" && ra_min.magnet == "" && ra_min.torrent == "" && ra_min.seeders == 0 && ra_min.leechers == 0 && ra_min.file_count == 0 && ra_min.quant_count == 0;
+  #assert pf_parse_repo_lookup(199, repo_json, PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unreachable;
+  #assert pf_parse_repo_lookup(502, repo_json, PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unreachable;
+  #assert pf_parse_repo_lookup(299, "{\"repoId\":\"org/m\"}", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.found;
+  #assert pf_parse_repo_lookup(404, "{\"error\":\"none\"}", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.not_listed;
+  #assert pf_parse_repo_lookup(400, "plain bad request", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unusable;
+  #assert pf_parse_repo_lookup(422, "not json", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unusable;
+  #assert pf_parse_repo_lookup(401, "{\"error\":\"gated\"}", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.license_required;
+  #assert pf_parse_repo_lookup(403, "{\"error\":\"gated\"}", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.license_required;
+  // HTML 401/403/200 from WAF or captive portal MUST be unreachable, never license_required or unusable!
+  #assert pf_parse_repo_lookup(401, "<html>waf</html>", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unreachable;
+  #assert pf_parse_repo_lookup(403, "<html>waf</html>", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unreachable;
+  #assert pf_parse_repo_lookup(200, "<html>portal</html>", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unreachable;
+  #assert pf_parse_repo_lookup(200, "[]", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unusable;
+  #assert pf_parse_repo_lookup(200, "{\"repoId\":\"bad\"}", PF_API_DEFAULT, nodes[..], str_buf[..]).status == PfRepoStatus.unusable;
+
+  // Trackers parser
+  #assert pf_is_space(' ') && pf_is_space('\t') && pf_is_space('\r') && pf_is_space('\n') && !pf_is_space('u');
+  tr_out: [4] string;
+  #assert pf_parse_trackers(200, " udp://a\thttp://a\r\nhttps://a udp://a", tr_out[..]) == 3;
+  #assert tr_out[0] == "udp://a" && tr_out[1] == "http://a" && tr_out[2] == "https://a";
+  #assert pf_parse_trackers(200, "udp:// http:// https:// udp://@a http://@a https://@a https://u@evil.org/ann <html>bad</html>", tr_out[..]) == 2;
+  #assert tr_out[0] == PF_TRACKER_UDP && tr_out[1] == PF_TRACKER_HTTP;
+  #assert pf_parse_trackers(199, "udp://a", tr_out[..]) == 2 && tr_out[0] == PF_TRACKER_UDP;
+  #assert pf_parse_trackers(400, "udp://a", tr_out[..]) == 2 && tr_out[1] == PF_TRACKER_HTTP;
+  #assert pf_parse_trackers(200, "udp://a\nhttp://a\nhttps://a", tr_out[0..<2]) == 2;
+  #assert pf_parse_trackers(200, "udp://a", tr_out[0..<1]) == 0 && pf_parse_trackers(200, "udp://a", tr_out[0..<2]) == 1;
+  #assert pf_default_trackers(tr_out[0..<1]) == 0 && pf_default_trackers(tr_out[0..<2]) == 2;
+  tb := [8] u8.['u', 'd', 'p', ':', '/', '/', 'a', 127];
+  #assert !pf_tracker_token_ok(cast(string) tb[..]);
+  tb[7] = 32; #assert !pf_tracker_token_ok(cast(string) tb[..]);
+  tb[7] = '~'; #assert pf_tracker_token_ok(cast(string) tb[..]);
+  tb[7] = '!'; #assert pf_tracker_token_ok(cast(string) tb[..]);
+}

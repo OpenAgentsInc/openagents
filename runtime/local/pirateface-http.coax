@@ -1,0 +1,142 @@
+// PirateFace HTTP/1.1 discovery transport: zero redirects (max_redirects = 0),
+// 30s outage circuit-breaker latch, <= 4 MB .torrent cap, and credential confinement (#14362).
+// Pure #authority policy & wire codecs live in runtime/local/pirateface.coax.
+#load "pirateface.coax";
+#load "@coax/net/http.coax";
+#load "@coax/sys/clock.coax";
+#load "@coax/sys/proc.coax";
+
+PfHttpClient :: struct {
+  base_url: string = PF_API_DEFAULT;
+  user_agent: string = "User-Agent: openagents/1.0";
+  down_until_ms: int;
+}
+
+pf_http_now_ms :: () -> int #effects(all) { return cxproc_wall_us() / 1000; }
+
+pf_http_cat :: (a: string, b: string, c: string, out: [] u8) -> string {
+  n := 0;
+  for x: a { if n >= out.count { return ""; } out[n] = x; n += 1; }
+  for x: b { if n >= out.count { return ""; } out[n] = x; n += 1; }
+  for x: c { if n >= out.count { return ""; } out[n] = x; n += 1; }
+  return cast(string) out[0..<n];
+}
+
+pf_http_urlencode :: (s: string, out: [] u8) -> string {
+  hex := "0123456789ABCDEF";
+  n := 0;
+  for c: s {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+      if n >= out.count { return ""; }
+      out[n] = c; n += 1;
+    } else {
+      if n + 3 > out.count { return ""; }
+      out[n] = '%'; out[n + 1] = hex[cast(int) (c >> 4)]; out[n + 2] = hex[cast(int) (c & 15)]; n += 3;
+    }
+  }
+  return cast(string) out[0..<n];
+}
+
+pf_http_by_sha256 :: (client: [] PfHttpClient, w: [] HttpWork, digest: string, body_buf: [] u8, nodes: [] JvNode, rows: [] PfShaRow, str_buf: [] u8) -> PfShaLookup #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) || !pf_hex_lower(digest, 64) { return PfShaLookup.{outcome = PfOutcome.unreadable}; }
+  now := pf_http_now_ms();
+  if pf_latch_open(now, client[0].down_until_ms) { return PfShaLookup.{outcome = PfOutcome.unreachable}; }
+  url_buf: [512] u8; req_buf: [256] u8;
+  url := pf_http_cat(client[0].base_url, "/api/files/by-sha256", "", url_buf[..]);
+  one := [1] string.[digest];
+  payload := pf_write_sha256_request(one[..], req_buf[..]);
+  hdr := [2] string.[client[0].user_agent, "Content-Type: application/json"];
+  r := http_do(w, "POST", url, hdr[..], payload, PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+  if r.error != HTTP_OK {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return PfShaLookup.{outcome = PfOutcome.unreachable};
+  }
+  ans := pf_parse_by_sha256(r.code, cast(string) body_buf[0..<r.n], digest, nodes, rows, str_buf);
+  if ans.outcome == PfOutcome.unreachable { client[0].down_until_ms = pf_latch_trip(pf_http_now_ms()); }
+  return ans;
+}
+
+pf_http_file_swarm :: (client: [] PfHttpClient, w: [] HttpWork, pieces_root: string, body_buf: [] u8, nodes: [] JvNode, str_buf: [] u8) -> PfFileSwarm #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) || !pf_hex_lower(pieces_root, 64) { return PfFileSwarm.{outcome = PfOutcome.unreadable}; }
+  now := pf_http_now_ms();
+  if pf_latch_open(now, client[0].down_until_ms) { return PfFileSwarm.{outcome = PfOutcome.unreachable}; }
+  url_buf: [512] u8;
+  url := pf_http_cat(client[0].base_url, "/api/files/", pieces_root, url_buf[..]);
+  hdr := [1] string.[client[0].user_agent];
+  r := http_do(w, "GET", url, hdr[..], "", PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+  if r.error != HTTP_OK {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return PfFileSwarm.{outcome = PfOutcome.unreachable};
+  }
+  ans := pf_parse_file_swarm(r.code, cast(string) body_buf[0..<r.n], pieces_root, client[0].base_url, nodes, str_buf);
+  if ans.outcome == PfOutcome.unreachable { client[0].down_until_ms = pf_latch_trip(pf_http_now_ms()); }
+  return ans;
+}
+
+pf_http_repo_lookup :: (client: [] PfHttpClient, w: [] HttpWork, repo_id: string, quant: string, body_buf: [] u8, nodes: [] JvNode, str_buf: [] u8) -> PfRepoAnswer #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) || !pf_repo_id_ok(repo_id) { return PfRepoAnswer.{status = PfRepoStatus.unusable}; }
+  now := pf_http_now_ms();
+  if pf_latch_open(now, client[0].down_until_ms) { return PfRepoAnswer.{status = PfRepoStatus.unreachable}; }
+  enc_repo: [256] u8; enc_quant: [128] u8; url_buf: [1024] u8;
+  er := pf_http_urlencode(repo_id, enc_repo[..]);
+  url := pf_http_cat(client[0].base_url, "/api/torrents?repo=", er, url_buf[..]);
+  if quant.count > 0 {
+    eq := pf_http_urlencode(quant, enc_quant[..]);
+    url2: [1024] u8;
+    url = pf_http_cat(url, "&quant=", eq, url2[..]);
+  }
+  hdr := [1] string.[client[0].user_agent];
+  r := http_do(w, "GET", url, hdr[..], "", PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+  if r.error != HTTP_OK {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return PfRepoAnswer.{status = PfRepoStatus.unreachable};
+  }
+  ans := pf_parse_repo_lookup(r.code, cast(string) body_buf[0..<r.n], client[0].base_url, nodes, str_buf);
+  if ans.status == PfRepoStatus.unreachable { client[0].down_until_ms = pf_latch_trip(pf_http_now_ms()); }
+  return ans;
+}
+
+pf_http_trackers :: (client: [] PfHttpClient, w: [] HttpWork, pf_key: string, body_buf: [] u8, out: [] string) -> int #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) { return pf_default_trackers(out); }
+  if pf_latch_open(pf_http_now_ms(), client[0].down_until_ms) { return pf_default_trackers(out); }
+  url_buf: [512] u8; auth_buf: [512] u8;
+  url := pf_http_cat(client[0].base_url, "/api/trackers", "", url_buf[..]);
+  if pf_key.count > 0 {
+    if !pf_key_allowed(pf_key) { return 0; }
+    auth := pf_http_cat("Authorization: Bearer ", pf_key, "", auth_buf[..]);
+    if auth.count == 0 { return 0; }
+    hdr := [2] string.[client[0].user_agent, auth];
+    r := http_do(w, "GET", url, hdr[..], "", PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+    if r.error != HTTP_OK { return pf_default_trackers(out); }
+    return pf_parse_trackers(r.code, cast(string) body_buf[0..<r.n], out);
+  }
+  hdr := [1] string.[client[0].user_agent];
+  r := http_do(w, "GET", url, hdr[..], "", PF_LOOKUP_TIMEOUT_MS, 0, body_buf);
+  if r.error != HTTP_OK { return pf_default_trackers(out); }
+  return pf_parse_trackers(r.code, cast(string) body_buf[0..<r.n], out);
+}
+
+// Fetches a same-origin .torrent up to PF_MAX_TORRENT_BYTES (4 MB) with zero redirects.
+pf_http_torrent_bytes :: (client: [] PfHttpClient, torrent_path: string, out: [] u8) -> int #effects(all) {
+  if !pf_base_origin_ok(client[0].base_url) || torrent_path.count < 2 || torrent_path[0] != '/' || torrent_path[1] == '/' { return -1; }
+  if !pf_safe_rel_path(cast(string) torrent_path[1..<torrent_path.count]) || out.count < 2 { return -1; }
+  if pf_latch_open(pf_http_now_ms(), client[0].down_until_ms) { return -2; }
+  url_buf: [1024] u8; err_buf: [1024] u8;
+  url := pf_http_cat(client[0].base_url, torrent_path, "", url_buf[..]);
+  if url.count == 0 { return -1; }
+  cap := ifx out.count <= PF_MAX_TORRENT_BYTES then out else out[0..<PF_MAX_TORRENT_BYTES];
+  // Zero redirects (no -L), strict 4,000,000 byte ceiling (--max-filesize), and 30s hard timeout.
+  argv := [9] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "--max-filesize", "4000000", url];
+  got := proc_run(argv[..], PF_TORRENT_TIMEOUT_MS + 2000, cap, err_buf[..]);
+  if got.timed_out || got.started != 0 {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return -2;
+  }
+  if got.cut || got.status != 0 { return -1; }
+  verdict := pf_admit_torrent_bytes(200, cap[0..<got.out_n]);
+  if verdict == PfOutcome.unreachable {
+    client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
+    return -2;
+  }
+  return ifx verdict == PfOutcome.ok then got.out_n else -1;
+}

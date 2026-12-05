@@ -16,6 +16,7 @@ import {
   selectDefaultVariant,
   type DefaultVariantSelectionInput,
   type PsionicOverlayKind,
+  type SwarmLocator,
 } from "@openagentsinc/agent/sidecars/catalog.ts";
 
 export {
@@ -33,6 +34,7 @@ export {
   selectDefaultVariant,
   type DefaultVariantSelectionInput,
   type PsionicOverlayKind,
+  type SwarmLocator,
 };
 
 export type PsionicModelFamily = "inkling-2-mini" | "qwen4-35b-a3b";
@@ -42,6 +44,8 @@ export interface PsionicModelShard {
   readonly downloadURL: string;
   readonly expectedBytes: number;
   readonly sha256: string;
+  /** Content-addressed BEP 52 BitTorrent v2 swarm locator when indexed. */
+  readonly swarm?: SwarmLocator;
 }
 
 export interface PsionicModelVariant {
@@ -84,6 +88,8 @@ export interface PsionicModelVariant {
   readonly kvCacheTierSummary?: string;
   /** Multi-shard split GGUF artifacts downloaded and SHA-256 verified atomically. */
   readonly shards?: readonly PsionicModelShard[];
+  /** Content-addressed BEP 52 BitTorrent v2 swarm locator when indexed. */
+  readonly swarm?: SwarmLocator;
 }
 
 export interface PsionicCompanionFile {
@@ -102,6 +108,8 @@ export interface PsionicCompanionFile {
   readonly optional: true;
   readonly modelFamily?: PsionicModelFamily;
   readonly installDirName?: string;
+  /** Content-addressed BEP 52 BitTorrent v2 swarm locator when indexed. */
+  readonly swarm?: SwarmLocator;
 }
 
 export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
@@ -133,6 +141,11 @@ export const QWEN4_35B_A3B_Q4KM: PsionicModelVariant = {
   activeStepBytes: 2_410_000_000,
   kvCacheTierSummary:
     "256K kv_q8 default (~3.17 GiB KV · ~22.4 GiB on 24 GB CUDA / ~21.1 GiB wired on 36 GB+ Mac; up to 1M on 64 GB+ Mac / 48 GB+ CUDA)",
+  swarm: {
+    piecesRoot: "4689736b18cb45291bb85217a07074e5de390fe24843d8990f63da865063505f",
+    infohashV2: "d30bc8b84bbc05d88bded31c856bb75260608c24f26e2ef253946a7f351ffa6c",
+    repoInfohashV1: "89077c4a7360fefe0f96db2bf1b523f439237e6c",
+  },
 };
 
 export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
@@ -140,15 +153,27 @@ export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
     fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
     downloadURL:
       "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
-    expectedBytes: 12_949_957_632,
+    expectedBytes: 12_954_108_000,
     sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+    swarm: {
+      piecesRoot: "4ed7fffbcfad2109049cc95793d623f4616a538e3900d0d7421fc8d84ab7f3ac",
+      infohashV2: "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
+      repoInfohashV1: "235f158a6f230d3447e7b7563e952997c712fccb",
+      pathInRepoTorrent: "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+    },
   },
   {
     fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
     downloadURL:
       "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
-    expectedBytes: 11_520_259_072,
+    expectedBytes: 11_520_258_240,
     sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    swarm: {
+      piecesRoot: "515358ea0b975c8e47799fd57e2ecf37415af42e80f3ce9062d6686d06b38636",
+      infohashV2: "ced5a8635efbe5bcd2ba252d532de685e0f531e767475975054aee7b3bccf0a2",
+      repoInfohashV1: "235f158a6f230d3447e7b7563e952997c712fccb",
+      pathInRepoTorrent: "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+    },
   },
 ];
 
@@ -160,7 +185,7 @@ export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
   quantization: "UD-IQ2_XS",
   fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
   downloadURL: QWEN4_35B_A3B_IQ2XS_SHARDS[0]!.downloadURL,
-  expectedBytes: 12_949_957_632 + 11_520_259_072,
+  expectedBytes: 12_954_108_000 + 11_520_258_240,
   sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   minRamGB: 24,
@@ -180,6 +205,7 @@ export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
   kvCacheTierSummary:
     "256K auto Hadamard q4_0 KV (~1.76 GiB KV · ~15.1 GiB VRAM on 16 GB CUDA) & kv_q8 on 24 GB+ Mac; disk-caches Q4 trunk repack",
   shards: QWEN4_35B_A3B_IQ2XS_SHARDS,
+  swarm: QWEN4_35B_A3B_IQ2XS_SHARDS[0]!.swarm,
 };
 
 export const QWEN4_35B_A3B_Q8_0: PsionicModelVariant = {
@@ -207,6 +233,11 @@ export const QWEN4_35B_A3B_Q8_0: PsionicModelVariant = {
   gpuResidentBytes: 41_104_179_200,
   pleMmapBytes: 18_298_531_232,
   kvCacheTierSummary: "256K–1M kv_q8 (64 GB+ Mac / 48 GB+ CUDA)",
+  swarm: {
+    piecesRoot: "5c1de0b2c4a16b99f494a74ac6c447ad42cf44483183b1d56de1a46e12fe79f1",
+    infohashV2: "610136b0a1fd152d96436a8f40ad4ebf997cdc09b8a7ebdcfd9dc89eb5b630b5",
+    repoInfohashV1: "89077c4a7360fefe0f96db2bf1b523f439237e6c",
+  },
 };
 
 export const QWEN4_35B_A3B_CUSTOM: PsionicModelVariant = {
@@ -275,6 +306,11 @@ export const QWEN4_MTP_Q4KM_COMPANION: PsionicCompanionFile = {
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: QWEN4_MODEL_DIR_NAME,
+  swarm: {
+    piecesRoot: "4d06425f0391074edcda95813bc2acbfecf78e1f8c82241cda0ee5b9a7b51a64",
+    infohashV2: "a47f5e8f6137ac17df9a5563a60acf0561debee22b714989bc269fb03b13e7c0",
+    repoInfohashV1: "89077c4a7360fefe0f96db2bf1b523f439237e6c",
+  },
 };
 
 /** Optional Qwen4 BF16 multimodal vision projector stored in `~/.openagents/models/qwen4-35b-a3b/`. */
@@ -295,6 +331,11 @@ export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: QWEN4_MODEL_DIR_NAME,
+  swarm: {
+    piecesRoot: "8cbcb29f06a16393ef8faa1053915510dc9af3b0c601e3c8893da28684322d45",
+    infohashV2: "22a90b7e0be2ddae22ec942c591fb09fc2296a442c76d302201cc5f35bb1da69",
+    repoInfohashV1: "89077c4a7360fefe0f96db2bf1b523f439237e6c",
+  },
 };
 
 export const QWEN4_COMPANIONS: readonly PsionicCompanionFile[] = [

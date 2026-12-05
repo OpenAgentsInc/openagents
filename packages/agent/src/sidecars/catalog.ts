@@ -2,6 +2,17 @@
 
 export type PsionicOverlayKind = "lora" | "maple";
 
+export interface SwarmLocator {
+  /** BEP 52 32-byte Merkle root over 16 KiB SHA-256 blocks (64 lowercase hex). */
+  readonly piecesRoot: string;
+  /** Single-file per-file torrent v2 infohash (`urn:btmh:1220<infohashV2>`, 64 lowercase hex). */
+  readonly infohashV2?: string;
+  /** Optional hybrid repo torrent v1 infohash (`urn:btih:<infohashV1>`, 40 lowercase hex). */
+  readonly repoInfohashV1?: string;
+  /** Relative path inside the repo hybrid torrent when different from `fileName`. */
+  readonly pathInRepoTorrent?: string;
+}
+
 export interface PsionicModelVariant {
   readonly id: string;
   readonly name: string;
@@ -26,6 +37,8 @@ export interface PsionicModelVariant {
   /** Inclusive byte range end when downloading a prefix slice from Hugging Face. */
   readonly httpRangeEnd: number | null;
   readonly overlayKind: PsionicOverlayKind | null;
+  /** Content-addressed BEP 52 BitTorrent v2 swarm locator when indexed. */
+  readonly swarm?: SwarmLocator;
 }
 
 export interface PsionicCompanionFile {
@@ -42,6 +55,8 @@ export interface PsionicCompanionFile {
   readonly diskHeadroomBytes: number;
   readonly description: string;
   readonly optional: true;
+  /** Content-addressed BEP 52 BitTorrent v2 swarm locator when indexed. */
+  readonly swarm?: SwarmLocator;
 }
 
 export const DEFAULT_DISK_HEADROOM_BYTES = 512 * 1024 * 1024;
@@ -67,6 +82,12 @@ export const INKLING_2_MINI_IQ4_NL: PsionicModelVariant = {
   requiresHFToken: false,
   httpRangeEnd: null,
   overlayKind: null,
+  swarm: {
+    piecesRoot: "df73a7d7d3d31c69e89d164170d70f5b92bf5a716b81ffe3b6480e48d0daade5",
+    infohashV2: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
+    repoInfohashV1: "f836c5b0f2c651753dfffcc0ee749b868ea05cd6",
+    pathInRepoTorrent: "Inkling-2-Mini-OBLITERATED-prefill-IQ4_NL.gguf",
+  },
 };
 
 export const INKLING_2_MINI_UNCENSORED_LORA: PsionicModelVariant = {
@@ -89,6 +110,11 @@ export const INKLING_2_MINI_UNCENSORED_LORA: PsionicModelVariant = {
   requiresHFToken: false,
   httpRangeEnd: null,
   overlayKind: "lora",
+  swarm: {
+    piecesRoot: "e698f6bf6b62b990c19047495b100b0049e645701b3ac8e7eca4d746e9fa6ce9",
+    infohashV2: "b8d92ba54506a467f8f6aef7d5dfe8666397bb1c5de214ad1dc21cb783274c2a",
+    repoInfohashV1: "8cebbfb0e2efe14428f79d426389386809beff57",
+  },
 };
 
 export const INKLING_2_MINI_UNCENSORED_MAPLE: PsionicModelVariant = {
@@ -133,6 +159,11 @@ export const INKLING_2_MINI_UNCENSORED_Q4K: PsionicModelVariant = {
   requiresHFToken: false,
   httpRangeEnd: null,
   overlayKind: null,
+  swarm: {
+    piecesRoot: "b34af5ca1dbd7d1da80f43b1d8daa84752dbc22d3edc538ceb35b4d3034b25a9",
+    infohashV2: "7bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
+    repoInfohashV1: "a5515ecc7c094aaa6db7713e40e314942754211e",
+  },
 };
 
 export const INKLING_2_MINI_UNCENSORED_IQ3S: PsionicModelVariant = {
@@ -155,6 +186,11 @@ export const INKLING_2_MINI_UNCENSORED_IQ3S: PsionicModelVariant = {
   requiresHFToken: false,
   httpRangeEnd: null,
   overlayKind: null,
+  swarm: {
+    piecesRoot: "974900333e1aa6657b1829867a439b8ed47ddb93c4ef981f55d28d30de796094",
+    infohashV2: "1cafe11e08e251017b5e8cfdfca6f2ea20673d6cc2f6f76a5bcd957ad754ed85",
+    repoInfohashV1: "94f6463c230205ae11388375f0691c6b98dec04e",
+  },
 };
 
 export const INKLING_2_MINI_UNCENSORED_IQ2M: PsionicModelVariant = {
@@ -177,6 +213,11 @@ export const INKLING_2_MINI_UNCENSORED_IQ2M: PsionicModelVariant = {
   requiresHFToken: false,
   httpRangeEnd: null,
   overlayKind: null,
+  swarm: {
+    piecesRoot: "e69473dc1bda88b311719332fe2ee05d4fc0b192e7a7d676a784dc9d0401a50a",
+    infohashV2: "9cb0c25a55f31c1b3660f6d125e88f91418464fffb699bd4e405eca33268427e",
+    repoInfohashV1: "bfe5f7741affe53f8883542f1790b5ddb2a70d63",
+  },
 };
 
 export const INKLING_2_MINI_ABLITERATED_MIX16G: PsionicModelVariant = {
@@ -271,6 +312,11 @@ export const DSPARK_MTP_COMPANION: PsionicCompanionFile = {
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini (+640 MB)",
   optional: true,
+  swarm: {
+    piecesRoot: "f8083d88c1a509c0a7b6b82a9d9a2ee90eec87eaba873fd53b8df4a8a929901b",
+    infohashV2: "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
+    repoInfohashV1: "e9e45fb00d9f78d14b1f479d097a30db8e655404",
+  },
 };
 
 export function getVariantById(
