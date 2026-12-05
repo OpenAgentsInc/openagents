@@ -13,6 +13,8 @@ import {
 } from "@openagentsinc/agent";
 import {
   forwardPsionicQwen4WorkspaceContext,
+  mapPsionicQwen4ReasoningEffort,
+  type PsionicReasoningEffortInput,
   type Qwen4WorkspaceContextSnippet,
 } from "@openagentsinc/agent/psionicProviderPlugin.ts";
 import {
@@ -162,8 +164,14 @@ export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | 
     const raw = JSON.parse(jsonPart) as unknown;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
     const rec = raw as Record<string, unknown>;
-    const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : "";
-    if (phase.length === 0) return null;
+    const rawPhase = typeof rec["phase"] === "string" ? rec["phase"].trim() : "";
+    if (rawPhase.length === 0) return null;
+    const phase =
+      rawPhase === "repack"
+        ? "Repacking 16 GB Q4 trunk…"
+        : rawPhase === "dvocab"
+          ? "Preparing 40.9K draft head…"
+          : rawPhase;
     let detail =
       typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
         ? rec["detail"].trim()
@@ -787,6 +795,7 @@ export class Qwen4LocalSupervisor {
   async prewarmPrefixSnapshot(opts?: {
     readonly systemPrompt?: string | undefined;
     readonly tools?: readonly unknown[] | undefined;
+    readonly reasoningEffort?: PsionicReasoningEffortInput | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly timeoutMs?: number | undefined;
   }): Promise<boolean> {
@@ -832,6 +841,9 @@ export class Qwen4LocalSupervisor {
           },
           body: JSON.stringify({
             model: PSIONIC_QWEN4_MODEL_ID,
+            ...(opts?.reasoningEffort !== undefined
+              ? { reasoning_effort: mapPsionicQwen4ReasoningEffort(opts.reasoningEffort) }
+              : {}),
             messages: [{ role: "system", content: systemPrompt }],
             ...(opts?.tools ? { tools: opts.tools } : {}),
           }),

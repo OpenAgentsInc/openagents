@@ -623,6 +623,9 @@ export class OpenAgentsEngine {
     if (telemetry.dsparkActive) acc.dsparkActive = true
     if (telemetry.avgAccept !== undefined) acc.avgAccept = telemetry.avgAccept
     if (telemetry.draftK !== undefined && telemetry.draftK > 0) acc.draftK = telemetry.draftK
+    if (telemetry.xmlSkippedTokens !== undefined && telemetry.xmlSkippedTokens > 0) {
+      acc.xmlSkippedTokens = (acc.xmlSkippedTokens ?? 0) + telemetry.xmlSkippedTokens
+    }
     if (telemetry.visionTokens !== undefined && telemetry.visionTokens > 0) {
       acc.visionTokens = telemetry.visionTokens
     }
@@ -694,6 +697,9 @@ export class OpenAgentsEngine {
         ...(acc.dsparkActive ? { dsparkActive: true } : {}),
         ...(acc.avgAccept !== undefined ? { avgAccept: acc.avgAccept } : {}),
         ...(acc.draftK !== undefined ? { draftK: acc.draftK } : {}),
+        ...(acc.xmlSkippedTokens !== undefined && acc.xmlSkippedTokens > 0
+          ? { xmlSkippedTokens: acc.xmlSkippedTokens }
+          : {}),
         ...(acc.visionTokens !== undefined ? { visionTokens: acc.visionTokens } : {}),
         ...(acc.sumRequestRawBytes > 0
           ? {

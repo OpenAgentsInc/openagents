@@ -32,6 +32,7 @@ export interface ProviderTurnTelemetry {
   readonly sessionId?: string | undefined
   readonly avgAccept?: number | undefined
   readonly draftK?: number | undefined
+  readonly xmlSkippedTokens?: number | undefined
   readonly visionTokens?: number | undefined
   readonly requestRawBytes?: number | undefined
   readonly requestWireBytes?: number | undefined
@@ -46,6 +47,7 @@ export interface ProviderServerMetrics {
   readonly decodeTokPerSec?: number | undefined
   readonly avgAccept?: number | undefined
   readonly draftK?: number | undefined
+  readonly xmlSkippedTokens?: number | undefined
   readonly visionTokens?: number | undefined
   readonly dsparkActive?: boolean | undefined
   readonly mtpActive?: boolean | undefined
@@ -97,7 +99,11 @@ const finiteNonNegativeInt = (v: unknown): number =>
 export const extractProviderUsageFromPayload = (payload: unknown): ProviderRawUsage | null => {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null
   const rec = payload as Record<string, unknown>
-  const usage = rec["usage"]
+  const nestedResp =
+    typeof rec["response"] === "object" && rec["response"] !== null && !Array.isArray(rec["response"])
+      ? (rec["response"] as Record<string, unknown>)
+      : null
+  const usage = rec["usage"] ?? nestedResp?.["usage"]
   if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return null
   const u = usage as Record<string, unknown>
   const hasPrompt = typeof u["prompt_tokens"] === "number" || typeof u["input_tokens"] === "number"
@@ -139,7 +145,12 @@ export const extractProviderServerMetricsFromPayload = (
   payload: unknown
 ): ProviderServerMetrics | null => {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null
-  const raw = (payload as Record<string, unknown>)["psionic_metrics"]
+  const rec = payload as Record<string, unknown>
+  const nestedResp =
+    typeof rec["response"] === "object" && rec["response"] !== null && !Array.isArray(rec["response"])
+      ? (rec["response"] as Record<string, unknown>)
+      : null
+  const raw = rec["psionic_metrics"] ?? nestedResp?.["psionic_metrics"]
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const m = raw as Record<string, unknown>
   const finitePos = (v: unknown): number | undefined =>
@@ -151,6 +162,8 @@ export const extractProviderServerMetricsFromPayload = (
   const avgAccept = finitePos(m["avg_accept"] ?? m["avgAccept"])
   const rawDraftK = finitePos(m["draft_k"] ?? m["draftK"])
   const draftK = rawDraftK !== undefined ? Math.round(rawDraftK) : undefined
+  const rawXmlSkipped = finitePos(m["xml_skipped_tokens"] ?? m["xmlSkippedTokens"])
+  const xmlSkippedTokens = rawXmlSkipped !== undefined ? Math.round(rawXmlSkipped) : undefined
   const rawVisionTokens = finitePos(m["vision_tokens"] ?? m["visionTokens"])
   const visionTokens = rawVisionTokens !== undefined ? Math.round(rawVisionTokens) : undefined
   const rawCached = finitePos(m["cached_tokens"] ?? m["cachedTokens"])
@@ -174,6 +187,7 @@ export const extractProviderServerMetricsFromPayload = (
     decodeTokPerSec === undefined &&
     avgAccept === undefined &&
     draftK === undefined &&
+    xmlSkippedTokens === undefined &&
     visionTokens === undefined &&
     cachedTokens === undefined &&
     dsparkActive === undefined &&
@@ -188,6 +202,7 @@ export const extractProviderServerMetricsFromPayload = (
     ...(decodeTokPerSec !== undefined ? { decodeTokPerSec } : {}),
     ...(avgAccept !== undefined ? { avgAccept } : {}),
     ...(draftK !== undefined ? { draftK } : {}),
+    ...(xmlSkippedTokens !== undefined ? { xmlSkippedTokens } : {}),
     ...(visionTokens !== undefined ? { visionTokens } : {}),
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(dsparkActive !== undefined ? { dsparkActive } : {}),
@@ -273,6 +288,7 @@ export const computeProviderTurnTelemetry = (input: {
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(sm?.avgAccept !== undefined ? { avgAccept: sm.avgAccept } : {}),
     ...(sm?.draftK !== undefined ? { draftK: sm.draftK } : {}),
+    ...(sm?.xmlSkippedTokens !== undefined ? { xmlSkippedTokens: sm.xmlSkippedTokens } : {}),
     ...(sm?.visionTokens !== undefined ? { visionTokens: sm.visionTokens } : {}),
     ...(input.requestRawBytes !== undefined ? { requestRawBytes: input.requestRawBytes } : {}),
     ...(input.requestWireBytes !== undefined ? { requestWireBytes: input.requestWireBytes } : {}),
@@ -289,7 +305,23 @@ interface SseGeneratedDeltaInfo {
 
 const extractSseGeneratedDelta = (payload: unknown): SseGeneratedDeltaInfo | null => {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null
-  const choices = (payload as Record<string, unknown>)["choices"]
+  const rec = payload as Record<string, unknown>
+  const evType = typeof rec["type"] === "string" ? rec["type"] : ""
+  if (evType === "response.reasoning_summary_text.delta" || evType === "response.reasoning_text.delta") {
+    const piece = typeof rec["delta"] === "string" ? rec["delta"] : ""
+    return piece.length > 0 ? { isReasoning: true, isToolCall: false, piece: piece.slice(0, 20) } : null
+  }
+  if (evType === "response.output_text.delta") {
+    const piece = typeof rec["delta"] === "string" ? rec["delta"] : ""
+    return piece.length > 0 ? { isReasoning: false, isToolCall: false, piece: piece.slice(0, 20) } : null
+  }
+  if (
+    evType === "response.function_call_arguments.delta" ||
+    evType === "response.function_call_arguments.done"
+  ) {
+    return { isReasoning: false, isToolCall: true, piece: "<tool_call>" }
+  }
+  const choices = rec["choices"]
   if (!Array.isArray(choices) || choices.length === 0) return null
   const first = choices[0]
   if (typeof first !== "object" || first === null) return null

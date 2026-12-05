@@ -937,6 +937,14 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
       phase: "Repacking 16 GB Q4 trunk…",
       detail: "50% (1024 / 2048 MiB · cached in ~/.openagents/cache/psionic)"
     })
+    expect(
+      parseQwen4StartupStatusLine(
+        '[psionic-qwen4-status] {"phase":"repack","repack_pct":25,"repack_done_mb":3200,"repack_total_mb":12800}'
+      )
+    ).toEqual({
+      phase: "Repacking 16 GB Q4 trunk…",
+      detail: "25% (3200 / 12800 MiB · cached in ~/.openagents/cache/psionic)"
+    })
     expect(parseQwen4StartupStatusLine("unrelated log line")).toBeNull()
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-status-test-"))

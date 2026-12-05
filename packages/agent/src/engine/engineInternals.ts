@@ -74,6 +74,7 @@ export interface TurnPerfState {
   dsparkActive: boolean
   avgAccept?: number | undefined
   draftK?: number | undefined
+  xmlSkippedTokens?: number | undefined
   visionTokens?: number | undefined
   sumRequestRawBytes: number
   sumRequestWireBytes: number

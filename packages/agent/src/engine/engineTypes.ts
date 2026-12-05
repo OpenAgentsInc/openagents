@@ -62,6 +62,7 @@ export interface EngineTurnStats {
   readonly dsparkActive?: boolean | undefined
   readonly avgAccept?: number | undefined
   readonly draftK?: number | undefined
+  readonly xmlSkippedTokens?: number | undefined
   readonly visionTokens?: number | undefined
   readonly requestRawBytes?: number | undefined
   readonly requestWireBytes?: number | undefined

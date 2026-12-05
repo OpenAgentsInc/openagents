@@ -41,8 +41,11 @@ import {
   extractQwen4ToolWorkspaceSnippet,
   forwardPsionicQwen4WorkspaceContext,
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  pushQwen4WorkspaceContext,
   resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4PrefixPrewarmUrl,
   resolvePsionicQwen4WorkspaceContextUrl,
+  type Qwen4WorkspaceContextPushResult,
   type Qwen4WorkspaceContextSnippet
 } from "./providers/qwen4WorkspaceContext.ts"
 import {
@@ -67,13 +70,16 @@ export {
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4XmlToolCalls,
+  pushQwen4WorkspaceContext,
   resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4PrefixPrewarmUrl,
   resolvePsionicQwen4WorkspaceContextUrl,
   wrapPsionicQwen4ResponseForToolCalls,
   type ParsedQwen4XmlToolCall,
   type ParseQwen4XmlToolCallsResult,
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap,
+  type Qwen4WorkspaceContextPushResult,
   type Qwen4WorkspaceContextSnippet
 }
 

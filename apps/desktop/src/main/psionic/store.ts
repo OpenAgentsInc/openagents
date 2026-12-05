@@ -38,6 +38,7 @@ import { runSwarmFetch } from "./swarmSeedManager.ts";
 import {
   downloadUrlToPartFileWithSwarm,
   expectedArchitectureForVariant,
+  findQwen4RepackCacheFilesOnDisk,
   inspectManifestGgufMetaOnDisk,
   readVerifiedCompanionManifestFromDisk,
   readVerifiedVariantManifestFromDisk,
@@ -226,29 +227,11 @@ export class PsionicModelStore extends EventEmitter {
 
   findQwen4RepackCacheFiles(variant: PsionicModelVariant | string): string[] {
     const v = typeof variant === "string" ? this.getVariant(variant) : variant;
-    if (resolveVariantModelFamily(v) !== "qwen4-35b-a3b") return [];
-    const prefixes = [v.sha256, this.readVerifiedManifest(v)?.sha256]
-      .filter((s): s is string => typeof s === "string" && s.length >= 12)
-      .flatMap((s) => [s.toLowerCase(), s.toLowerCase().slice(0, 16)]);
-    if (prefixes.length === 0) return [];
-    const cacheDir = this.psionicCacheDir();
-    try {
-      return fs
-        .readdirSync(cacheDir)
-        .filter((entry) => {
-          const lower = entry.toLowerCase();
-          return (
-            lower.startsWith("repack-") &&
-            lower.endsWith(".bin") &&
-            prefixes.some((p) => lower.startsWith(`repack-${p}`))
-          );
-        })
-        .map((entry) => path.join(cacheDir, entry))
-        .filter((full) => fs.statSync(full).size > 0)
-        .sort();
-    } catch {
-      return [];
-    }
+    return findQwen4RepackCacheFilesOnDisk(
+      v,
+      this.psionicCacheDir(),
+      this.readVerifiedManifest(v)?.sha256,
+    );
   }
 
   hasQwen4RepackCache(variant: PsionicModelVariant | string): boolean {

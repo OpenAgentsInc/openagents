@@ -14,10 +14,15 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   buildPsionicQwen4WorkspaceContextPayload,
   DEFAULT_QWEN4_REPEAT_PENALTY,
+  extractPsionicServerMetricsFromPayload,
+  extractPsionicUsageFromPayload,
   forwardPsionicQwen4WorkspaceContext,
   MAX_QWEN4_GPU_TOP_K,
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
-  resolvePsionicQwen4WorkspaceContextUrl
+  pushQwen4WorkspaceContext,
+  resolvePsionicQwen4PrefixPrewarmUrl,
+  resolvePsionicQwen4WorkspaceContextUrl,
+  wrapPsionicResponseForTelemetry
 } from "../src/psionicProviderPlugin.ts"
 import {
   buildPsionicQwen4ModelCapabilities,
@@ -1323,6 +1328,9 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
     expect(resolvePsionicQwen4WorkspaceContextUrl("http://127.0.0.1:8093/v1")).toBe(
       "http://127.0.0.1:8093/v1/workspace-context"
     )
+    expect(resolvePsionicQwen4PrefixPrewarmUrl("http://127.0.0.1:8093/v1")).toBe(
+      "http://127.0.0.1:8093/v1/prefix-prewarm"
+    )
     expect(() => resolvePsionicQwen4WorkspaceContextUrl("https://example.com/v1")).toThrow()
 
     const numberedRead = [
@@ -1365,6 +1373,110 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       timeoutMs: 80
     })
     expect(resTimeout).toEqual({ sent: false })
+
+    // Real qwen4-serve.c /v1/workspace-context JSON ack + raw string snippet + xmlSkippedTokens + /v1/responses SSE
+    const liveWs = await startMockQwen4Server(async (_req, res) => {
+      const rx = await readJsonBody(_req)
+      const files = Array.isArray(rx["files"]) ? rx["files"] : []
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          ingested_files: files.length,
+          ingested_tokens: 128,
+          total_files: files.length,
+          workspace_tokens: 128,
+          session_tokens: 64
+        })
+      )
+    })
+    const pushedRaw = await pushQwen4WorkspaceContext(
+      liveWs.baseUrl,
+      "export function fastAdd(a: number, b: number): number { return a + b }"
+    )
+    expect(pushedRaw).toEqual({
+      sent: true,
+      status: 200,
+      ingestedFiles: 1,
+      ingestedTokens: 128,
+      totalFiles: 1,
+      workspaceTokens: 128,
+      sessionTokens: 64
+    })
+
+    // Verify xmlSkippedTokens & /v1/responses nested response.completed extraction
+    const respCompletedFrame = {
+      type: "response.completed",
+      response: {
+        id: "resp-1",
+        object: "response",
+        status: "completed",
+        model: "qwen4-35b-a3b",
+        usage: {
+          prompt_tokens: 512,
+          completion_tokens: 48,
+          total_tokens: 560,
+          prompt_tokens_details: { cached_tokens: 480 },
+          completion_tokens_details: { reasoning_tokens: 18 }
+        },
+        psionic_metrics: {
+          ttftMs: 19.4,
+          prefillMs: 18.2,
+          decodeMs: 280.0,
+          decodeTokPerSec: 171.4,
+          mtpActive: true,
+          draftK: 2,
+          avgAccept: 1.65,
+          xmlSkippedTokens: 14,
+          visionTokens: 0
+        }
+      }
+    }
+    expect(extractPsionicUsageFromPayload(respCompletedFrame)).toEqual({
+      promptTokens: 512,
+      cachedTokens: 480,
+      completionTokens: 48,
+      reasoningTokens: 18
+    })
+    expect(extractPsionicServerMetricsFromPayload(respCompletedFrame)).toMatchObject({
+      mtpActive: true,
+      draftK: 2,
+      avgAccept: 1.65,
+      xmlSkippedTokens: 14
+    })
+    const sseRespBody = [
+      `event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"Checking"}\n\n`,
+      `event: response.function_call_arguments.done\ndata: {"type":"response.function_call_arguments.done","call_id":"call_1","name":"read_file","arguments":"{\\"path\\":\\"a.ts\\"}"}\n\n`,
+      `event: response.completed\ndata: ${JSON.stringify(respCompletedFrame)}\n\n`,
+      `data: [DONE]\n\n`
+    ].join("")
+    let capturedRespTel: PsionicTurnTelemetry | null = null
+    const wrappedResp = wrapPsionicResponseForTelemetry(
+      new Response(sseRespBody, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      }),
+      {
+        startPerfMs: performance.now() - 50,
+        modelId: "qwen4-35b-a3b",
+        onTelemetry: (t) => {
+          capturedRespTel = t
+        }
+      }
+    )
+    await wrappedResp.text()
+    expect(capturedRespTel).toMatchObject({
+      modelId: "qwen4-35b-a3b",
+      promptTokens: 512,
+      cachedTokens: 480,
+      completionTokens: 48,
+      reasoningTokens: 18,
+      dsparkActive: true,
+      avgAccept: 1.65,
+      draftK: 2,
+      xmlSkippedTokens: 14,
+      costUsd: 0
+    })
   })
 
   it("prewarms local Qwen4 prefix via /v1/prefix/prewarm with 404 fallback to max_tokens=1 and aborts immediately when a real user turn starts (#14357)", async () => {

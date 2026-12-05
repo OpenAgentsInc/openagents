@@ -1128,3 +1128,51 @@ export async function verifyExistingShardsOnDisk(opts: {
   }
   return shardDigests;
 }
+
+export function findQwen4RepackCacheFilesOnDisk(
+  variant: PsionicModelVariant,
+  cacheDir: string,
+  manifestSha256?: string | undefined,
+): string[] {
+  if (resolveVariantModelFamily(variant) !== "qwen4-35b-a3b") return [];
+  const prefixes = [variant.sha256, manifestSha256]
+    .filter((s): s is string => typeof s === "string" && s.length >= 12)
+    .flatMap((s) => [s.toLowerCase(), s.toLowerCase().slice(0, 16)]);
+  const allowMagicMatch = variant.repackPreset === true;
+  if (prefixes.length === 0 && !allowMagicMatch) return [];
+
+  const hasQ4RepackMagic = (filePath: string): boolean => {
+    try {
+      const fd = fs.openSync(filePath, "r");
+      try {
+        const hdr = Buffer.alloc(4);
+        const n = fs.readSync(fd, hdr, 0, 4, 0);
+        return n === 4 && hdr.readUInt32LE(0) === 0x50523451; // "Q4RP"
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+  };
+
+  try {
+    return fs
+      .readdirSync(cacheDir)
+      .filter((entry) => {
+        const lower = entry.toLowerCase();
+        if (!lower.startsWith("repack-") || !lower.endsWith(".bin")) return false;
+        if (prefixes.some((p) => lower.startsWith(`repack-${p}`))) return true;
+        return (
+          allowMagicMatch &&
+          /^repack-[0-9a-f]{16}\.bin$/.test(lower) &&
+          hasQ4RepackMagic(path.join(cacheDir, entry))
+        );
+      })
+      .map((entry) => path.join(cacheDir, entry))
+      .filter((full) => fs.statSync(full).size > 0)
+      .sort();
+  } catch {
+    return [];
+  }
+}

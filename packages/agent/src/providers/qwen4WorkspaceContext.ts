@@ -63,6 +63,16 @@ export const resolvePsionicQwen4WorkspaceContextUrl = (rawBaseUrl: string): stri
   return `${parsed.origin}${stripped}/v1/workspace-context`
 }
 
+export const resolvePsionicQwen4PrefixPrewarmUrl = (rawBaseUrl: string): string => {
+  const chatUrl = resolvePsionicQwen4ChatCompletionsUrl(rawBaseUrl)
+  const parsed = new URL(chatUrl)
+  const stripped = parsed.pathname
+    .replace(/\/v1\/chat\/completions$/, "")
+    .replace(/\/chat\/completions$/, "")
+    .replace(/\/+$/, "")
+  return `${parsed.origin}${stripped}/v1/prefix-prewarm`
+}
+
 const READ_LINE_GUTTER_RE = /^\s*\d+\s*[|:\t]\s?/
 
 const stripReadOutputDecorations = (rawText: string): string => {
@@ -167,6 +177,53 @@ export const buildPsionicQwen4WorkspaceContextPayload = (
   return Buffer.byteLength(currentJson, "utf8") <= hardCap ? currentJson : null
 }
 
+export interface Qwen4WorkspaceContextPushResult {
+  readonly sent: boolean
+  readonly status?: number | undefined
+  readonly ingestedFiles?: number | undefined
+  readonly ingestedTokens?: number | undefined
+  readonly totalFiles?: number | undefined
+  readonly workspaceTokens?: number | undefined
+  readonly sessionTokens?: number | undefined
+}
+
+const normalizeWorkspaceContextStringInput = (raw: string): string | null => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const rec = parsed as Record<string, unknown>
+        if (Buffer.byteLength(trimmed, "utf8") <= MAX_QWEN4_WORKSPACE_CONTEXT_BYTES) {
+          return trimmed
+        }
+        if (Array.isArray(rec["files"])) {
+          const repacked: Array<Qwen4WorkspaceContextSnippet> = []
+          for (const el of rec["files"]) {
+            if (typeof el === "object" && el !== null && !Array.isArray(el)) {
+              const er = el as Record<string, unknown>
+              const p = typeof er["path"] === "string" ? er["path"] : "workspace.ts"
+              const c = typeof er["content"] === "string" ? er["content"] : ""
+              const a =
+                er["action"] === "edit" || er["action"] === "write" ? er["action"] : "read"
+              if (c.trim().length > 0) {
+                repacked.push({ path: p, action: a, content: c })
+              }
+            }
+          }
+          return buildPsionicQwen4WorkspaceContextPayload(repacked)
+        }
+      }
+    } catch {
+      // Treat non-JSON text below as a raw source snippet.
+    }
+  }
+  return buildPsionicQwen4WorkspaceContextPayload([
+    { path: "workspace-snippet.ts", action: "read", content: trimmed }
+  ])
+}
+
 /**
  * Non-blockingly forwards active workspace file snippets (`<= 64 KB`) to
  * `POST http://127.0.0.1:<port>/v1/workspace-context`, silently ignoring `404` or timeouts
@@ -179,7 +236,7 @@ export const forwardPsionicQwen4WorkspaceContext = async (
     readonly fetchImpl?: typeof fetch | undefined
     readonly timeoutMs?: number | undefined
   }
-): Promise<{ readonly sent: boolean; readonly status?: number | undefined }> => {
+): Promise<Qwen4WorkspaceContextPushResult> => {
   let targetUrl: string
   try {
     targetUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl)
@@ -188,9 +245,7 @@ export const forwardPsionicQwen4WorkspaceContext = async (
   }
   const body =
     typeof snippetsOrPayload === "string"
-      ? Buffer.byteLength(snippetsOrPayload, "utf8") <= MAX_QWEN4_WORKSPACE_CONTEXT_BYTES
-        ? snippetsOrPayload
-        : utf8SliceToMaxBytes(snippetsOrPayload, MAX_QWEN4_WORKSPACE_CONTEXT_BYTES)
+      ? normalizeWorkspaceContextStringInput(snippetsOrPayload)
       : buildPsionicQwen4WorkspaceContextPayload(snippetsOrPayload)
   if (!body || body.length === 0) {
     return { sent: false }
@@ -207,15 +262,44 @@ export const forwardPsionicQwen4WorkspaceContext = async (
       body,
       signal: AbortSignal.timeout(timeoutMs)
     })
-    await resp.body?.cancel().catch(() => undefined)
     if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+      await resp.body?.cancel().catch(() => undefined)
       return { sent: false, status: resp.status }
     }
-    return { sent: resp.ok, status: resp.status }
+    let parsedMeta: Partial<Qwen4WorkspaceContextPushResult> = {}
+    if (resp.ok) {
+      try {
+        const rawJson = (await resp.json()) as unknown
+        if (typeof rawJson === "object" && rawJson !== null && !Array.isArray(rawJson)) {
+          const rec = rawJson as Record<string, unknown>
+          const num = (k: string): number | undefined =>
+            typeof rec[k] === "number" && Number.isFinite(rec[k]) ? Math.round(rec[k] as number) : undefined
+          const ingestedFiles = num("ingested_files")
+          const ingestedTokens = num("ingested_tokens")
+          const totalFiles = num("total_files")
+          const workspaceTokens = num("workspace_tokens")
+          const sessionTokens = num("session_tokens")
+          parsedMeta = {
+            ...(ingestedFiles !== undefined ? { ingestedFiles } : {}),
+            ...(ingestedTokens !== undefined ? { ingestedTokens } : {}),
+            ...(totalFiles !== undefined ? { totalFiles } : {}),
+            ...(workspaceTokens !== undefined ? { workspaceTokens } : {}),
+            ...(sessionTokens !== undefined ? { sessionTokens } : {})
+          }
+        }
+      } catch {
+        // Ignore non-JSON ack bodies.
+      }
+    } else {
+      await resp.body?.cancel().catch(() => undefined)
+    }
+    return { sent: resp.ok, status: resp.status, ...parsedMeta }
   } catch {
     return { sent: false }
   }
 }
+
+export const pushQwen4WorkspaceContext = forwardPsionicQwen4WorkspaceContext
 
 export const extractQwen4ToolWorkspaceSnippet = (event: {
   readonly tool?: unknown

@@ -14,6 +14,7 @@ import {
 } from "../oaHarnessCore.ts"
 import {
   isPsionicQwen4ModelId,
+  mapPsionicQwen4ReasoningEffort,
   PSIONIC_PROVIDER_ID,
   PSIONIC_QWEN4_MODEL_ID,
   resolvePsionicQwen4ChatCompletionsUrl,
@@ -114,6 +115,9 @@ async function prewarmLocalQwen4Prefix(
     modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
     contextTokens
   })
+  const reasoningEffort = mapPsionicQwen4ReasoningEffort(
+    ctx.options.psionic?.getReasoningEffort?.() ?? "medium"
+  )
 
   const run = (async (): Promise<InferencePrewarmResult> => {
     try {
@@ -127,6 +131,7 @@ async function prewarmLocalQwen4Prefix(
         },
         body: JSON.stringify({
           model: PSIONIC_QWEN4_MODEL_ID,
+          reasoning_effort: reasoningEffort,
           messages: [{ role: "system", content: systemPrompt }]
         }),
         signal
