@@ -100,8 +100,8 @@ copy :: (s: string, out: [] u8) -> int {
 // ---- arguments: flags anywhere, positionals in order ----------------------
 
 // Flags that take a value, a domain's on its own line ("" pads the array).
-VALUE_FLAGS :: [127] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
-  "--repo", "--quant", "--index-dir", "--max-upload-mbps", "--duration-ms", "--peer", // models swarm (#14369)
+VALUE_FLAGS :: [129] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
+  "--repo", "--quant", "--revision", "--license", "--index-dir", "--max-upload-mbps", "--duration-ms", "--peer", // models swarm (#14369)
   "--project-rev", "--legacy-thread", "--legacy-rev", // durable chat
   "--convex-url", "--sync-token", "--args", "--count", // Convex sync (#14160)
   "--tag", "--since", "--offset", "--tool", "--token", "--id", // historical trace archive (#14184)

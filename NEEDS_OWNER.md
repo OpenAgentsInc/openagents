@@ -2,17 +2,6 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
-## Submit `ggml-org/Inkling-2-Mini-GGUF` to PirateFace & start official catalog seeder (#14369, #14370, 2026-12-05)
-
-- [ ] Supply `PIRATEFACE_KEY` (`~/.config/pirateface/key` or env var) to publish the pre-verified hybrid v1+v2 `.torrent` + BEP 52 16 KiB Merkle block proofs (`pieces_root=df73a7d7d3d31c69e89d164170d70f5b92bf5a716b81ffe3b6480e48d0daade5`, `proof_depth=10`) for `ggml-org/Inkling-2-Mini-GGUF` to `https://pirateface.co/api/community-torrents`, and run the headless zero-copy seeder on an always-on OpenAgents seed host:
-  ```sh
-  apps/cli/build.sh --cli
-  PIRATEFACE_KEY="<your-pirateface-key>" apps/cli/build/openagents models submit \
-    --repo ggml-org/Inkling-2-Mini-GGUF \
-    "$HOME/.openagents/models/inkling-2-mini"
-  apps/cli/build/openagents models seed "$HOME/.openagents/models"
-  ```
-
 ## Redeploy self-hosted `relay` and `room` GCP VM TLS listeners for `X25519MLKEM768` (`OpenAgentsInc/pqc#1`, 2026-12-03)
 
 - [ ] All 15 edge/web/auth/Convex/voice/docs/coax domains already negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`). On the two self-hosted GCP VM services still negotiating classical `X25519`:

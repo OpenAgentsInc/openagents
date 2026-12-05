@@ -47,7 +47,7 @@ oa_usage :: () {
   print("%\n", "  seed [--port N] [--lsd-port N] [--no-lsd] [--no-trackers] [--max-upload-bps N]");
   print("%\n", "       [--paused] [--control-stdin] [--duration-ms N] [--json] [FILE...]");
   print("%\n", "  fetch-manifest MANIFEST.json CACHE_DIR [--hf-first] [--timeout-seconds N]");
-  print("%\n", "  submit --repo ORG/MODEL FILE_OR_DIR [--quant LABEL] [--dry-run] [--json]");
+  print("%\n", "  submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--direct] [--dry-run] [--json]");
   print("%\n", "  index [--sync] [--repo ORG/MODEL] [--index-dir DIR] [--json]");
 }
 
@@ -110,14 +110,33 @@ oa_cmd_fetch :: (a: [] Args) -> int #effects(all) {
 
 // ---- Subcommand 2: `seed` ----
 
-oa_collect_seed_files :: (target: string, out_paths: [] string, arena: [] u8, arena_used: [] int, count: [] int) #effects(all) {
+oa_ends_with :: (s: string, suf: string) -> bool {
+  return s.count >= suf.count && s[s.count - suf.count..<s.count] == suf;
+}
+
+oa_is_seedable_weight_file :: (base: string) -> bool {
+  return oa_ends_with(base, ".gguf")
+      || oa_ends_with(base, ".safetensors")
+      || oa_ends_with(base, ".bin")
+      || oa_ends_with(base, ".onnx");
+}
+
+oa_collect_seed_files :: (
+  target: string,
+  weights_only_in_dirs: bool,
+  in_dir: bool,
+  out_paths: [] string,
+  arena: [] u8,
+  arena_used: [] int,
+  count: [] int
+) #effects(all) {
   k := fs_kind(target);
   if k == FS_FILE {
     base := fs_base(target);
-    if base.count > 5 && base[base.count - 5..<base.count] == ".part" { return; }
-    if base.count > 11 && base[base.count - 11..<base.count] == ".state.json" { return; }
-    if base == "manifest.json" || (base.count > 14 && base[base.count - 14..<base.count] == ".manifest.json") { return; }
+    if oa_ends_with(base, ".part") || oa_ends_with(base, ".state.json") { return; }
+    if base == "manifest.json" || oa_ends_with(base, ".manifest.json") { return; }
     if base == ".DS_Store" || base == "source.json" || base == ".fetch.lock" { return; }
+    if in_dir && weights_only_in_dirs && !oa_is_seedable_weight_file(base) { return; }
     if count[0] >= out_paths.count || arena_used[0] + target.count > arena.count { return; }
     at := arena_used[0];
     for i: 0..<target.count { arena[at + i] = target[i]; }
@@ -135,7 +154,7 @@ oa_collect_seed_files :: (target: string, out_paths: [] string, arena: [] u8, ar
       child_buf: [2048] u8;
       child := fs_join(target, ent, child_buf[..]);
       if child != "" {
-        oa_collect_seed_files(child, out_paths, arena, arena_used, count);
+        oa_collect_seed_files(child, weights_only_in_dirs, true, out_paths, arena, arena_used, count);
       }
     }
   }
@@ -213,7 +232,7 @@ oa_cmd_seed :: (a: [] Args) -> int #effects(all) {
       i += 1;
       continue;
     }
-    oa_collect_seed_files(arg, paths[..], arena[..], aused[..], pcount[..]);
+    oa_collect_seed_files(arg, true, false, paths[..], arena[..], aused[..], pcount[..]);
     i += 1;
   }
 
@@ -482,9 +501,554 @@ oa_slugify_repo :: (repo: string, out: [] u8) -> string {
   return cast(string) out[0..<repo.count];
 }
 
+oa_repo_model_name :: (repo: string) -> string {
+  for i: 0..<repo.count {
+    if repo[i] == '/' && i + 1 < repo.count {
+      return repo[i + 1..<repo.count];
+    }
+  }
+  return repo;
+}
+
+oa_hidden_rel_path :: (rel: string) -> bool {
+  if rel.count == 0 || rel[0] == '.' { return true; }
+  for i: 0..<rel.count - 1 {
+    if rel[i] == '/' && rel[i + 1] == '.' { return true; }
+  }
+  return false;
+}
+
+oa_ascii_lower_trim :: (s: string, out: [] u8) -> string {
+  a := 0;
+  b := s.count;
+  while a < b && (s[a] <= 32 || s[a] >= 127) { a += 1; }
+  while b > a && (s[b - 1] <= 32 || s[b - 1] >= 127) { b -= 1; }
+  n := b - a;
+  if n <= 0 || n > out.count { return ""; }
+  for i: 0..<n {
+    c := s[a + i];
+    out[i] = ifx c >= 'A' && c <= 'Z' then c + 32 else c;
+  }
+  return cast(string) out[0..<n];
+}
+
+oa_uint_dec :: (v: int, out: [] u8) -> string {
+  if out.count < 1 { return ""; }
+  if v <= 0 { out[0] = '0'; return cast(string) out[0..<1]; }
+  tmp: [24] u8;
+  n := 0;
+  x := v;
+  while x > 0 && n < 24 {
+    tmp[n] = cast(u8) (x % 10) + '0';
+    x = x / 10;
+    n += 1;
+  }
+  if out.count < n { return ""; }
+  for i: 0..<n { out[i] = tmp[n - 1 - i]; }
+  return cast(string) out[0..<n];
+}
+
+OA_PF_TERMS_VERSION :: "2026-09-18.2";
+
+SubmitLiveResult :: struct {
+  ok: bool;
+  exit_code: int;
+  http_code: int;
+  challenged_blocks: int;
+  proof_parts: int;
+  matched_lfs: int;
+  total_lfs: int;
+  revision_buf: [64] u8;
+  revision_len: int;
+  license_buf: [64] u8;
+  license_len: int;
+  status_buf: [64] u8;
+  status_len: int;
+}
+
+oa_submit_live :: (
+  repo: string,
+  rev_arg: string,
+  lic_arg: string,
+  direct: bool,
+  btih_s: string,
+  btmh_s: string,
+  plen: int,
+  torrent_bytes: [] const u8,
+  summaries: [] SubmitFileSummary,
+  submit_layers: [] const u8,
+  chunk_1m: [] u8,
+  leaves_scratch: [] u8
+) -> SubmitLiveResult #effects(all) {
+  res: SubmitLiveResult;
+  res.exit_code = 1;
+
+  key_buf: [256] u8;
+  pf_key := oa_load_pf_key(key_buf[..]);
+  if !pf_key_allowed(pf_key) {
+    tool_errln("openagents-swarm submit: PIRATEFACE_KEY or ~/.config/pirateface/key is missing or invalid (use --dry-run to build & verify locally)");
+    res.exit_code = 3;
+    return res;
+  }
+
+  pf_url_env: [256] u8;
+  pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+  base_url := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
+  if !pf_base_origin_ok(base_url) {
+    tool_errln("openagents-swarm submit: PIRATEFACE_API_URL is not an allowed PirateFace origin");
+    res.exit_code = 4;
+    return res;
+  }
+
+  if torrent_bytes.count > 750000 {
+    tool_errln("openagents-swarm submit: .torrent exceeds inline JSON transport limit");
+    return res;
+  }
+
+  hw: [1] HttpWork;
+  resp_body: [524288] u8;
+  jnodes: [8192] JvNode;
+  str_arena: [65536] u8;
+
+  // 1. Query Hugging Face model revision & LFS SHA-256 manifest (unless --direct):
+  hf_sha_buf: [64] u8;
+  hf_sha := "";
+  hf_lic_buf: [64] u8;
+  hf_lic := "";
+  total_lfs := 0;
+  matched_lfs := 0;
+  bad_lfs := 0;
+
+  if !direct {
+    rev_q := ifx rev_arg.count > 0 then rev_arg else "main";
+    enc_rev_buf: [128] u8;
+    enc_rev := pf_http_urlencode(rev_q, enc_rev_buf[..]);
+    u1_buf: [512] u8;
+    u2_buf: [640] u8;
+    u1 := pf_http_cat("https://huggingface.co/api/models/", repo, "/revision/", u1_buf[..]);
+    hf_url := pf_http_cat(u1, enc_rev, "?blobs=true", u2_buf[..]);
+
+    hf_tok_buf: [512] u8;
+    hf_tok := proc_getenv("HF_TOKEN", hf_tok_buf[..]);
+    hr: HttpResult;
+    if co_should_send_hf_token(hf_url, hf_tok) {
+      hf_auth_buf: [600] u8;
+      hf_auth := co_io_cat2("Authorization: Bearer ", hf_tok, hf_auth_buf[..]);
+      hdrs := [1] string.[hf_auth];
+      hr = http_do(hw[..], "GET", hf_url, hdrs[..], "", 25000, 3, resp_body[..]);
+    } else {
+      empty_h: [1] string;
+      hr = http_do(hw[..], "GET", hf_url, empty_h[0..<0], "", 25000, 3, resp_body[..]);
+    }
+
+    if hr.error == HTTP_OK && hr.code == 200 {
+      hj: [1] Jv;
+      if jv_parse(hj[..], cast(string) resp_body[0..<hr.n], jnodes[..]) && jv_kind(hj[0], 0) == JV_OBJECT {
+        hd := hj[0];
+        used := [1] int.[0];
+        raw_sha := pf_read_str(hd, jv_get(hd, 0, "sha"), str_arena[..], used[..]);
+        if pf_hex_lower(raw_sha, 40) {
+          for k: 0..<40 { hf_sha_buf[k] = raw_sha[k]; }
+          hf_sha = cast(string) hf_sha_buf[0..<40];
+        }
+
+        card := jv_get(hd, 0, "cardData");
+        if jv_kind(hd, card) == JV_OBJECT {
+          lic_node := jv_get(hd, card, "license");
+          raw_lic := "";
+          if jv_kind(hd, lic_node) == JV_STRING {
+            raw_lic = pf_read_str(hd, lic_node, str_arena[..], used[..]);
+          } else if jv_kind(hd, lic_node) == JV_ARRAY && jv_len(hd, lic_node) > 0 {
+            raw_lic = pf_read_str(hd, jv_at(hd, lic_node, 0), str_arena[..], used[..]);
+          }
+          hf_lic = oa_ascii_lower_trim(raw_lic, hf_lic_buf[..]);
+        }
+
+        sibs := jv_get(hd, 0, "siblings");
+        if jv_kind(hd, sibs) == JV_ARRAY {
+          ns := jv_len(hd, sibs);
+          for si: 0..<ns {
+            sitem := jv_at(hd, sibs, si);
+            if jv_kind(hd, sitem) != JV_OBJECT { continue; }
+            s_used := [1] int.[0];
+            s_str: [1024] u8;
+            rfn := pf_read_str(hd, jv_get(hd, sitem, "rfilename"), s_str[..], s_used[..]);
+            if rfn == "" || oa_hidden_rel_path(rfn) { continue; }
+            lfs_obj := jv_get(hd, sitem, "lfs");
+            if jv_kind(hd, lfs_obj) == JV_OBJECT {
+              lfs_sha := pf_read_str(hd, jv_get(hd, lfs_obj, "sha256"), s_str[..], s_used[..]);
+              if pf_hex_lower(lfs_sha, 64) {
+                total_lfs += 1;
+                for fi: 0..<summaries.count {
+                  if summaries[fi].rel_path == rfn {
+                    local_sha := cast(string) summaries[fi].sha256_hex[..];
+                    if local_sha == lfs_sha { matched_lfs += 1; }
+                    else { bad_lfs += 1; }
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if bad_lfs > 0 {
+    tool_errln("openagents-swarm submit: local file SHA-256 differs from Hugging Face LFS digest");
+    return res;
+  }
+
+  lic_norm_buf: [64] u8;
+  lic := ifx lic_arg.count > 0 then oa_ascii_lower_trim(lic_arg, lic_norm_buf[..]) else hf_lic;
+  if lic == "" || lic == "-" || lic == "other" {
+    tool_errln("openagents-swarm submit: model card has no listed license; pass --license ID (e.g. --license apache-2.0)");
+    res.exit_code = 2;
+    return res;
+  }
+
+  has_hf_match := !direct && matched_lfs > 0 && bad_lfs == 0 && hf_sha.count == 40;
+  rev_norm_buf: [64] u8;
+  rev_in := oa_ascii_lower_trim(rev_arg, rev_norm_buf[..]);
+  rev := "";
+  if has_hf_match {
+    rev = hf_sha;
+  } else if pf_hex_lower(rev_in, 40) {
+    rev = rev_in;
+  } else if direct {
+    rev = btih_s;
+  } else {
+    tool_errln("openagents-swarm submit: need 40-character Hugging Face commit SHA (pass --revision SHA)");
+    res.exit_code = 2;
+    return res;
+  }
+
+  ev_buf: [1024] u8;
+  ev_pos := 0;
+  if has_hf_match {
+    m_txt_b: [24] u8;
+    t_txt_b: [24] u8;
+    m_txt := oa_uint_dec(matched_lfs, m_txt_b[..]);
+    t_txt := oa_uint_dec(total_lfs, t_txt_b[..]);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, "Source: https://huggingface.co/");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, repo);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, " at revision ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, rev);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, ". License per model card: ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, lic);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, ". ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, m_txt);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, " of the ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, t_txt);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, " Hugging Face LFS files at that revision are in this torrent, and their SHA-256 hashes match the local copy (checked by openagents models submit).");
+  } else if direct {
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, "Direct listing: submitted directly to Pirate Face (not on Hugging Face). License: ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, lic);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, ".");
+  } else {
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, "Source: https://huggingface.co/");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, repo);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, " at revision ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, rev);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, ". License per model card: ");
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, lic);
+    ev_pos = bt_append_raw(ev_buf[..], ev_pos, ". Local SHA-256 hashes verified by openagents models submit.");
+  }
+  if ev_pos <= 0 { return res; }
+  evidence := cast(string) ev_buf[0..<ev_pos];
+
+  // 2. Base64-encode canonical .torrent:
+  torrent_b64_buf: [1048576] u8;
+  torrent_b64 := oa_b64_encode(torrent_bytes, torrent_b64_buf[..]);
+  if torrent_b64 == "" {
+    tool_errln("openagents-swarm submit: failed to base64-encode .torrent");
+    return res;
+  }
+
+  auth_buf: [512] u8;
+  auth_hdr := pf_http_cat("Authorization: Bearer ", pf_key, "", auth_buf[..]);
+  pf_hdrs := [2] string.[auth_hdr, "Content-Type: application/json"];
+
+  req_json: [1048576] u8;
+  sib_raw: [1048576] u8;
+  part_b64_buf: [750000] u8;
+
+  // 3. Interactive BEP 52 16 KiB block-challenge proofs (`/api/block-challenge` -> `/api/block-proofs`):
+  proof_parts := 0;
+  challenged_blocks := 0;
+  proof_err_buf: [256] u8;
+  proof_err := "";
+
+  ch_url_buf: [512] u8;
+  ch_url := pf_http_cat(base_url, "/api/block-challenge", "", ch_url_buf[..]);
+  jo_ch: [1] Jo;
+  jo_start(jo_ch[..], req_json[..]);
+  jo_obj(jo_ch[..]);
+  jo_key(jo_ch[..], "torrent"); jo_str(jo_ch[..], torrent_b64);
+  jo_end(jo_ch[..]);
+
+  if !jo_ch[0].bad {
+    ch_body := jo_text(jo_ch[..]);
+    rch := http_do(hw[..], "POST", ch_url, pf_hdrs[..], ch_body, 30000, 0, resp_body[..]);
+    if rch.error == HTTP_OK && rch.code == 200 {
+      cj: [1] Jv;
+      if jv_parse(cj[..], cast(string) resp_body[0..<rch.n], jnodes[..]) && jv_kind(cj[0], 0) == JV_OBJECT {
+        cd := cj[0];
+        c_used := [1] int.[0];
+        cid_buf: [256] u8;
+        challenge_id := pf_read_str(cd, jv_get(cd, 0, "challengeId"), cid_buf[..], c_used[..]);
+        ch_plen := jv_int(cd, jv_get(cd, 0, "pieceLength"), plen);
+        blocks_arr := jv_get(cd, 0, "blocks");
+        if challenge_id.count > 0 && ch_plen >= 16384 && jv_kind(cd, blocks_arr) == JV_ARRAY {
+          nb := jv_len(cd, blocks_arr);
+          challenged_blocks = nb;
+          if nb > 0 {
+            per_piece := ch_plen / 16384;
+            sib_used := 0;
+            cached_fi := -1;
+            cached_base := -1;
+            cached_sub_leaves := 0;
+            proof_ok := true;
+
+            for bi: 0..<nb {
+              bnode := jv_at(cd, blocks_arr, bi);
+              if jv_kind(cd, bnode) != JV_OBJECT { proof_ok = false; break; }
+              bp_used := [1] int.[0];
+              bp_buf: [512] u8;
+              bpath := pf_read_str(cd, jv_get(cd, bnode, "path"), bp_buf[..], bp_used[..]);
+              blk := jv_int(cd, jv_get(cd, bnode, "block"), -1);
+
+              fi_match := -1;
+              for fi: 0..<summaries.count {
+                if summaries[fi].rel_path == bpath { fi_match = fi; break; }
+              }
+              if fi_match < 0 { proof_ok = false; break; }
+              f_len := summaries[fi_match].length;
+              f_blocks := bt_merkle_ceil_blocks(f_len);
+              if blk < 0 || blk >= f_blocks { proof_ok = false; break; }
+
+              base := 0;
+              width := 1;
+              if f_blocks > per_piece {
+                base = blk - (blk % per_piece);
+                width = per_piece;
+              } else {
+                width = bt_merkle_next_pow2(f_blocks);
+              }
+              sub_leaves := ifx f_len > ch_plen && f_blocks - base < width
+                then f_blocks - base
+                else (ifx f_blocks <= per_piece then f_blocks else width);
+
+              if fi_match != cached_fi || base != cached_base {
+                rfd := file_open_ro(summaries[fi_match].full_path);
+                if rfd < 0 { proof_ok = false; break; }
+                byte_off := base * 16384;
+                max_span := width * 16384;
+                span_bytes := ifx f_len - byte_off < max_span then f_len - byte_off else max_span;
+                got_b := 0;
+                leaf_at := 0;
+                while got_b < span_bytes {
+                  take := ifx span_bytes - got_b < 1048576 then span_bytes - got_b else 1048576;
+                  nr := file_pread(rfd, byte_off + got_b, chunk_1m[0..<take]);
+                  if nr != take { proof_ok = false; break; }
+                  nl := sha256_blocks_16k(chunk_1m[0..<nr], leaves_scratch[leaf_at * 32..<(leaf_at + 64) * 32]);
+                  if nl < 1 { proof_ok = false; break; }
+                  leaf_at += nl;
+                  got_b += nr;
+                }
+                _ = file_close(rfd);
+                if !proof_ok || leaf_at != sub_leaves { proof_ok = false; break; }
+                cached_fi = fi_match;
+                cached_base = base;
+                cached_sub_leaves = sub_leaves;
+              }
+
+              one_sib: [40 * 32] u8;
+              idx_in_tree := blk - base;
+              d_n := bt_merkle_siblings(
+                leaves_scratch[0..<cached_sub_leaves * 32],
+                cached_sub_leaves,
+                width,
+                idx_in_tree,
+                one_sib[..]
+              );
+              if d_n < 0 || sib_used + d_n * 32 > sib_raw.count {
+                proof_ok = false;
+                break;
+              }
+              exp_root32: [32] u8;
+              if summaries[fi_match].layer_len > 0 {
+                loff := summaries[fi_match].layer_off + (base / per_piece) * 32;
+                for k: 0..<32 { exp_root32[k] = submit_layers[loff + k]; }
+              } else {
+                exp_root32 = summaries[fi_match].pieces_root;
+              }
+              if !bt_merkle_verify_proof(
+                leaves_scratch[idx_in_tree * 32 ..< (idx_in_tree + 1) * 32],
+                idx_in_tree,
+                one_sib[0..<d_n * 32],
+                d_n,
+                exp_root32[..]
+              ) {
+                proof_ok = false;
+                break;
+              }
+              for b_i: 0..<d_n * 32 { sib_raw[sib_used + b_i] = one_sib[b_i]; }
+              sib_used += d_n * 32;
+            }
+
+            if proof_ok {
+              bp_url_buf: [512] u8;
+              bp_url := pf_http_cat(base_url, "/api/block-proofs", "", bp_url_buf[..]);
+              part_chunk := 524288; // 512 KiB raw (~699 KiB base64 JSON <= 1 MiB HTTP_BODY_MAX & <= 1 MiB PF limit)
+              p_off := 0;
+              p_idx := 0;
+              while p_off < sib_used || (sib_used == 0 && p_idx == 0) {
+                p_take := ifx sib_used - p_off < part_chunk then sib_used - p_off else part_chunk;
+                pb64 := oa_b64_encode(sib_raw[p_off..<p_off + p_take], part_b64_buf[..]);
+                jo_p: [1] Jo;
+                jo_start(jo_p[..], req_json[..]);
+                jo_obj(jo_p[..]);
+                jo_key(jo_p[..], "challengeId"); jo_str(jo_p[..], challenge_id);
+                jo_key(jo_p[..], "part"); jo_int(jo_p[..], p_idx);
+                jo_key(jo_p[..], "siblings"); jo_str(jo_p[..], pb64);
+                jo_end(jo_p[..]);
+                if jo_p[0].bad { proof_ok = false; break; }
+                rp := http_do(hw[..], "POST", bp_url, pf_hdrs[..], jo_text(jo_p[..]), 30000, 0, resp_body[..]);
+                if rp.error != HTTP_OK || rp.code != 200 {
+                  proof_ok = false;
+                  break;
+                }
+                p_off += p_take;
+                p_idx += 1;
+                if sib_used == 0 { break; }
+              }
+              if proof_ok {
+                proof_parts = p_idx;
+              } else {
+                proof_err = co_io_cat2("block-proofs upload failed", "", proof_err_buf[..]);
+              }
+            } else {
+              proof_err = co_io_cat2("block-proof computation failed", "", proof_err_buf[..]);
+            }
+          }
+        }
+      }
+    } else {
+      c_txt_b: [24] u8;
+      c_txt := oa_uint_dec(rch.code, c_txt_b[..]);
+      proof_err = co_io_cat2("block-challenge HTTP ", c_txt, proof_err_buf[..]);
+    }
+  }
+
+  // 4. Assemble & POST `/api/community-torrents` JSON payload:
+  mag_buf: [256] u8;
+  mp := bt_append_raw(mag_buf[..], 0, "magnet:?xt=urn:btih:");
+  mp = bt_append_raw(mag_buf[..], mp, btih_s);
+  mp = bt_append_raw(mag_buf[..], mp, "&xt=urn:btmh:1220");
+  mp = bt_append_raw(mag_buf[..], mp, btmh_s);
+  if mp <= 0 { return res; }
+  magnet := cast(string) mag_buf[0..<mp];
+
+  jo_sub: [1] Jo;
+  jo_start(jo_sub[..], req_json[..]);
+  jo_obj(jo_sub[..]);
+  jo_key(jo_sub[..], "repoId"); jo_str(jo_sub[..], repo);
+  jo_key(jo_sub[..], "revision"); jo_str(jo_sub[..], rev);
+  jo_key(jo_sub[..], "magnet"); jo_str(jo_sub[..], magnet);
+  jo_key(jo_sub[..], "license"); jo_str(jo_sub[..], lic);
+  jo_key(jo_sub[..], "evidence"); jo_str(jo_sub[..], evidence);
+  jo_key(jo_sub[..], "manifest"); jo_arr(jo_sub[..]);
+  for fi: 0..<summaries.count {
+    jo_obj(jo_sub[..]);
+    jo_key(jo_sub[..], "path"); jo_str(jo_sub[..], summaries[fi].rel_path);
+    jo_key(jo_sub[..], "sha256"); jo_str(jo_sub[..], cast(string) summaries[fi].sha256_hex[..]);
+    jo_end(jo_sub[..]);
+  }
+  jo_end(jo_sub[..]);
+  jo_key(jo_sub[..], "torrent"); jo_str(jo_sub[..], torrent_b64);
+  jo_key(jo_sub[..], "submissionTermsVersion"); jo_str(jo_sub[..], OA_PF_TERMS_VERSION);
+  jo_key(jo_sub[..], "redistributionConfirmed"); jo_bool(jo_sub[..], true);
+  jo_key(jo_sub[..], "accuracyConfirmed"); jo_bool(jo_sub[..], true);
+  jo_key(jo_sub[..], "reviewAcknowledged"); jo_bool(jo_sub[..], true);
+  jo_key(jo_sub[..], "privacyAcknowledged"); jo_bool(jo_sub[..], true);
+  jo_key(jo_sub[..], "termsAccepted"); jo_bool(jo_sub[..], true);
+  if proof_parts > 0 {
+    jo_key(jo_sub[..], "blockProofParts"); jo_int(jo_sub[..], proof_parts);
+  } else if proof_err.count > 0 {
+    jo_key(jo_sub[..], "blockProofsError"); jo_str(jo_sub[..], proof_err);
+  }
+  jo_end(jo_sub[..]);
+  if jo_sub[0].bad {
+    tool_errln("openagents-swarm submit: community-torrents JSON exceeded request buffer");
+    return res;
+  }
+
+  sub_url_buf: [512] u8;
+  sub_url := pf_http_cat(base_url, "/api/community-torrents", "", sub_url_buf[..]);
+  rsub := http_do(hw[..], "POST", sub_url, pf_hdrs[..], jo_text(jo_sub[..]), 120000, 0, resp_body[..]);
+  if rsub.error != HTTP_OK {
+    tool_err("openagents-swarm submit: community-torrents transport failed: ");
+    tool_errln(http_error_text(rsub.error));
+    return res;
+  }
+  res.http_code = rsub.code;
+  res.challenged_blocks = challenged_blocks;
+  res.proof_parts = proof_parts;
+  res.matched_lfs = matched_lfs;
+  res.total_lfs = total_lfs;
+  for k: 0..<rev.count { res.revision_buf[k] = rev[k]; }
+  res.revision_len = rev.count;
+  for k: 0..<lic.count { res.license_buf[k] = lic[k]; }
+  res.license_len = lic.count;
+
+  st_str := "";
+  err_msg := "";
+  sj: [1] Jv;
+  s_used := [1] int.[0];
+  if jv_parse(sj[..], cast(string) resp_body[0..<rsub.n], jnodes[..]) && jv_kind(sj[0], 0) == JV_OBJECT {
+    sd := sj[0];
+    st_str = pf_read_str(sd, jv_get(sd, 0, "status"), str_arena[..], s_used[..]);
+    err_msg = pf_read_str(sd, jv_get(sd, 0, "error"), str_arena[..], s_used[..]);
+  }
+
+  if rsub.code == 200 {
+    final_st := ifx st_str.count > 0 then st_str else "submitted";
+    n_st := ifx final_st.count < 64 then final_st.count else 64;
+    for k: 0..<n_st { res.status_buf[k] = final_st[k]; }
+    res.status_len = n_st;
+    res.ok = true;
+    res.exit_code = 0;
+    return res;
+  }
+  if rsub.code == 409 {
+    already := "already_listed";
+    for k: 0..<already.count { res.status_buf[k] = already[k]; }
+    res.status_len = already.count;
+    res.ok = true;
+    res.exit_code = 0;
+    return res;
+  }
+
+  hc_b: [24] u8;
+  tool_err("openagents-swarm submit: HTTP ");
+  tool_err(oa_uint_dec(rsub.code, hc_b[..]));
+  if err_msg.count > 0 {
+    tool_err(": ");
+    tool_errln(err_msg);
+  } else {
+    tool_errln(" from /api/community-torrents");
+  }
+  return res;
+}
+
 oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   repo := args_value(a, "--repo", "");
   quant := args_value(a, "--quant", "");
+  rev_arg := args_value(a, "--revision", "");
+  lic_arg := args_value(a, "--license", "");
+  direct := args_has(a, "--direct");
   dry_run := args_has(a, "--dry-run");
   emit_json := args_has(a, "--json");
 
@@ -492,13 +1056,13 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   i := 1;
   while i < args_count(a) {
     arg := args_at(a, i);
-    if arg == "--repo" || arg == "--quant" { i += 2; continue; }
+    if arg == "--repo" || arg == "--quant" || arg == "--revision" || arg == "--license" { i += 2; continue; }
     if arg.count > 0 && arg[0] == '-' { i += 1; continue; }
     target = arg;
     break;
   }
   if !pf_repo_id_ok(repo) || target == "" {
-    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--quant LABEL] [--dry-run] [--json]");
+    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--direct] [--dry-run] [--json]");
     return 2;
   }
 
@@ -506,7 +1070,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   arena: [16384] u8;
   aused := [1] int.[0];
   fcount_box := [1] int.[0];
-  oa_collect_seed_files(target, full_paths[..], arena[..], aused[..], fcount_box[..]);
+  oa_collect_seed_files(target, false, false, full_paths[..], arena[..], aused[..], fcount_box[..]);
   fcount := fcount_box[0];
   if fcount < 1 {
     tool_errln("openagents-swarm submit: no eligible model files found in target");
@@ -663,6 +1227,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   // Assemble canonical BEP 47 + BEP 52 hybrid v1+v2 `.torrent`:
   slug_buf: [256] u8;
   slug := oa_slugify_repo(repo, slug_buf[..]);
+  model_name := oa_repo_model_name(repo);
   trackers: [8] string;
   nt := pf_default_trackers(trackers[..]);
 
@@ -677,7 +1242,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   _ = bt_be_write_key(w[..], submit_torrent[..], "meta version");
   _ = bt_be_write_int(w[..], submit_torrent[..], 2);
   _ = bt_be_write_key(w[..], submit_torrent[..], "name");
-  _ = bt_be_write_bytes(w[..], submit_torrent[..], slug);
+  _ = bt_be_write_bytes(w[..], submit_torrent[..], model_name);
   _ = bt_be_write_key(w[..], submit_torrent[..], "piece length");
   _ = bt_be_write_int(w[..], submit_torrent[..], plen);
   _ = bt_be_write_key(w[..], submit_torrent[..], "pieces");
@@ -755,51 +1320,37 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   }
 
   submitted := false;
+  live_res: SubmitLiveResult;
   if !dry_run {
-    key_buf: [256] u8;
-    pf_key := proc_getenv("PIRATEFACE_KEY", key_buf[..]);
-    if !pf_key_allowed(pf_key) {
-      tool_errln("openagents-swarm submit: PIRATEFACE_KEY is missing or invalid (use --dry-run to build & verify locally)");
-      return 3;
-    }
-    pf_url_env: [256] u8;
-    pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
-    base_url := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
-    if !pf_base_origin_ok(base_url) {
-      tool_errln("openagents-swarm submit: PIRATEFACE_API_URL is not an allowed PirateFace origin");
-      return 4;
-    }
-    url_buf: [512] u8;
-    auth_buf: [512] u8;
-    f_arg_buf: [1400] u8;
-    r_arg_buf: [300] u8;
-    url := pf_http_cat(base_url, "/api/community-torrents", "", url_buf[..]);
-    auth := pf_http_cat("Authorization: Bearer ", pf_key, "", auth_buf[..]);
-    f_arg := pf_http_cat("torrent=@", tpath, "", f_arg_buf[..]);
-    r_arg := pf_http_cat("repo_id=", repo, "", r_arg_buf[..]);
-    out_b: [65536] u8;
-    err_b: [4096] u8;
-    if quant.count > 0 {
-      q_arg_buf: [200] u8;
-      q_arg := pf_http_cat("quant=", quant, "", q_arg_buf[..]);
-      argv15 := [15] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "-H", auth, "-F", r_arg, "-F", q_arg, "-F", f_arg, url];
-      got := proc_run(argv15[..], 35000, out_b[..], err_b[..]);
-      if got.started != 0 || got.status != 0 || got.timed_out {
-        if got.err_n > 0 { tool_err(cast(string) err_b[0..<got.err_n]); }
-        tool_errln("openagents-swarm submit: community-torrents upload failed");
-        return 1;
-      }
-    } else {
-      argv13 := [13] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "-H", auth, "-F", r_arg, "-F", f_arg, url];
-      got := proc_run(argv13[..], 35000, out_b[..], err_b[..]);
-      if got.started != 0 || got.status != 0 || got.timed_out {
-        if got.err_n > 0 { tool_err(cast(string) err_b[0..<got.err_n]); }
-        tool_errln("openagents-swarm submit: community-torrents upload failed");
-        return 1;
-      }
+    live_res = oa_submit_live(
+      repo,
+      rev_arg,
+      lic_arg,
+      direct,
+      btih_s,
+      btmh_s,
+      plen,
+      submit_torrent[0..<tlen],
+      summaries[0..<fcount],
+      submit_layers[0..<layer_used],
+      submit_chunk_1m[..],
+      submit_leaves[..]
+    );
+    if !live_res.ok {
+      return live_res.exit_code;
     }
     submitted = true;
   }
+
+  listing_status := ifx submitted
+    then cast(string) live_res.status_buf[0..<live_res.status_len]
+    else "dry_run";
+  rev_out := ifx submitted
+    then cast(string) live_res.revision_buf[0..<live_res.revision_len]
+    else rev_arg;
+  lic_out := ifx submitted
+    then cast(string) live_res.license_buf[0..<live_res.license_len]
+    else lic_arg;
 
   if emit_json {
     jbuf: [16384] u8;
@@ -809,7 +1360,15 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     jo_key(o[..], "ok"); jo_bool(o[..], true);
     jo_key(o[..], "dryRun"); jo_bool(o[..], dry_run);
     jo_key(o[..], "submitted"); jo_bool(o[..], submitted);
+    jo_key(o[..], "listingStatus"); jo_str(o[..], listing_status);
     jo_key(o[..], "repo"); jo_str(o[..], repo);
+    if rev_out.count > 0 { jo_key(o[..], "revision"); jo_str(o[..], rev_out); }
+    if lic_out.count > 0 { jo_key(o[..], "license"); jo_str(o[..], lic_out); }
+    if submitted {
+      jo_key(o[..], "httpStatus"); jo_int(o[..], live_res.http_code);
+      jo_key(o[..], "challengedBlocks"); jo_int(o[..], live_res.challenged_blocks);
+      jo_key(o[..], "blockProofParts"); jo_int(o[..], live_res.proof_parts);
+    }
     jo_key(o[..], "torrentPath"); jo_str(o[..], tpath);
     jo_key(o[..], "torrentBytes"); jo_int(o[..], tlen);
     jo_key(o[..], "totalBytes"); jo_int(o[..], total_bytes);
@@ -833,11 +1392,16 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
   } else {
     print("repo:         %\n", repo);
+    if rev_out.count > 0 { print("revision:     %\n", rev_out); }
+    if lic_out.count > 0 { print("license:      %\n", lic_out); }
     print("torrent:      % (% bytes)\n", tpath, tlen);
     print("btih (v1):    %\n", btih_s);
     print("btmh (v2):    %\n", btmh_s);
     print("piece_length: % bytes\n", plen);
-    print("status:       %\n", ifx submitted then "submitted" else "verified (dry-run)");
+    if submitted {
+      print("block_proofs: % blocks (% parts)\n", live_res.challenged_blocks, live_res.proof_parts);
+    }
+    print("status:       %\n", listing_status);
     for fi: 0..<fcount {
       print("  file %: % bytes, pieces_root=%, proof_depth=%, verified=%\n",
         summaries[fi].rel_path,

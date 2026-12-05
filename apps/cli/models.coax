@@ -403,7 +403,7 @@ models_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
     return models_forward_verb(a, r, "seed", seed_dir);
   }
   if verb == "submit" {
-    if args_value(a, "--repo", "") == "" { return fail(r, EXIT_USAGE, "models submit --repo ORG/MODEL PATH [--quant Q] [--dry-run] [--json]"); }
+    if args_value(a, "--repo", "") == "" { return fail(r, EXIT_USAGE, "models submit --repo ORG/MODEL PATH [--license ID] [--revision SHA] [--quant Q] [--direct] [--dry-run] [--json]"); }
     return models_forward_verb(a, r, "submit", "");
   }
   if verb == "index" { return models_forward_verb(a, r, "index", ""); }

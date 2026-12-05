@@ -32,7 +32,7 @@ OA_SWARM_BITFIELD_BYTES :: 1024; // 8192 / 8
 OA_SWARM_MAX_BLOCKS_PER_PIECE :: 4096; // 64 MiB / 16 KiB
 OA_SWARM_TORRENT_BUF_MAX :: 524288; // 512 KiB per cached .torrent
 OA_SWARM_LAYER_MAX :: 262144; // 8192 * 32 bytes
-OA_SWARM_SEED_SLOTS :: 24;
+OA_SWARM_SEED_SLOTS :: 48;
 OA_SWARM_SEED_CONNS :: 24;
 OA_SWARM_FETCH_CONNS :: 8;
 OA_SWARM_FETCH_ACTIVE :: 4;
@@ -101,6 +101,86 @@ oa_torrents_dir :: (sub: string, out: [] u8) -> string #effects(all) {
     return cast(string) out[0..<base.count];
   }
   return fs_join(base, sub, out);
+}
+
+oa_b64_encode :: (raw: [] const u8, out: [] u8) -> string #effects(all) {
+  tab := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  need := ((raw.count + 2) / 3) * 4;
+  if out.count < need { return ""; }
+  i := 0;
+  o := 0;
+  while i + 3 <= raw.count {
+    b0 := cast(int) raw[i];
+    b1 := cast(int) raw[i + 1];
+    b2 := cast(int) raw[i + 2];
+    v := (b0 << 16) | (b1 << 8) | b2;
+    out[o] = tab[(v >> 18) & 63];
+    out[o + 1] = tab[(v >> 12) & 63];
+    out[o + 2] = tab[(v >> 6) & 63];
+    out[o + 3] = tab[v & 63];
+    i += 3;
+    o += 4;
+  }
+  rem := raw.count - i;
+  if rem == 1 {
+    b0 := cast(int) raw[i];
+    out[o] = tab[(b0 >> 2) & 63];
+    out[o + 1] = tab[(b0 & 3) << 4];
+    out[o + 2] = '=';
+    out[o + 3] = '=';
+    o += 4;
+  } else if rem == 2 {
+    b0 := cast(int) raw[i];
+    b1 := cast(int) raw[i + 1];
+    v := (b0 << 8) | b1;
+    out[o] = tab[(v >> 10) & 63];
+    out[o + 1] = tab[(v >> 4) & 63];
+    out[o + 2] = tab[(v & 15) << 2];
+    out[o + 3] = '=';
+    o += 4;
+  }
+  return cast(string) out[0..<o];
+}
+
+oa_trim_ascii_secret :: (raw: string, out: [] u8) -> string #effects(all) {
+  a := 0;
+  b := raw.count;
+  while a < b && (raw[a] <= 32 || raw[a] >= 127) { a += 1; }
+  while b > a && (raw[b - 1] <= 32 || raw[b - 1] >= 127) { b -= 1; }
+  n := b - a;
+  if n <= 0 || n > out.count { return ""; }
+  for i: 0..<n { out[i] = raw[a + i]; }
+  s := cast(string) out[0..<n];
+  return ifx pf_key_allowed(s) then s else "";
+}
+
+// Loads PirateFace community key from $PIRATEFACE_KEY, else $XDG_CONFIG_HOME/pirateface/key,
+// else $APPDATA/pirateface/key, else ~/.config/pirateface/key. Never prints or logs the key.
+oa_load_pf_key :: (out: [] u8) -> string #effects(all) {
+  env_buf: [256] u8;
+  ev := proc_getenv("PIRATEFACE_KEY", env_buf[..]);
+  if ev.count > 0 {
+    trimmed := oa_trim_ascii_secret(ev, out);
+    if trimmed.count > 0 { return trimmed; }
+  }
+  cfg_buf: [1024] u8;
+  cfg := proc_getenv("XDG_CONFIG_HOME", cfg_buf[..]);
+  if cfg == "" { cfg = proc_getenv("APPDATA", cfg_buf[..]); }
+  if cfg == "" {
+    h_buf: [1024] u8;
+    h := oa_home_dir(h_buf[..]);
+    if h != "" { cfg = fs_join(h, ".config", cfg_buf[..]); }
+  }
+  if cfg == "" { return ""; }
+  pf_dir_buf: [1100] u8;
+  pf_dir := fs_join(cfg, "pirateface", pf_dir_buf[..]);
+  key_path_buf: [1150] u8;
+  key_path := fs_join(pf_dir, "key", key_path_buf[..]);
+  if key_path == "" || fs_kind(key_path) != FS_FILE { return ""; }
+  fbuf: [512] u8;
+  rn := fs_read(key_path, fbuf[..]);
+  if rn <= 0 { return ""; }
+  return oa_trim_ascii_secret(cast(string) fbuf[0..<rn], out);
 }
 
 oa_emit_json_line :: (s: string) #effects(all) {
@@ -377,6 +457,9 @@ SwarmSeedDaemon :: struct {
   lsd_cookie_len: int;
   last_lsd_ms: int;
   trackers_enabled: bool;
+  tracker_arena: [2048] u8;
+  tracker_urls: [8] string;
+  tracker_count: int;
   peer_id: [20] u8;
   paused: bool;
   configured_limit_bps: int;
@@ -494,15 +577,44 @@ oa_seed_flush_conn :: (d: [] SwarmSeedDaemon, cid: int) -> bool #effects(all) {
   return d[0].conns[cid].used;
 }
 
+oa_seed_init_trackers :: (d: [] SwarmSeedDaemon) #effects(all) {
+  d[0].tracker_count = 0;
+  if !d[0].trackers_enabled { return; }
+
+  pf_url_env: [256] u8;
+  pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+  pf_client: [1] PfHttpClient;
+  pf_client[0] = PfHttpClient.{
+    base_url = ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT
+  };
+  key_buf: [256] u8;
+  pf_key := oa_load_pf_key(key_buf[..]);
+  body_buf: [4096] u8;
+  tmp_urls: [8] string;
+  nt := pf_http_trackers(pf_client[..], d[0].http_work[..], pf_key, body_buf[..], tmp_urls[..]);
+  if nt <= 0 { nt = pf_default_trackers(tmp_urls[..]); }
+
+  aused := 0;
+  for i: 0..<nt {
+    u := tmp_urls[i];
+    if u.count == 0 || aused + u.count > d[0].tracker_arena.count || d[0].tracker_count >= 8 { continue; }
+    for k: 0..<u.count { d[0].tracker_arena[aused + k] = u[k]; }
+    d[0].tracker_urls[d[0].tracker_count] = cast(string) d[0].tracker_arena[aused..<aused + u.count];
+    aused += u.count;
+    d[0].tracker_count += 1;
+  }
+}
+
 oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, now_ms: int) #effects(all) {
   if !d[0].trackers_enabled || !d[0].entries[slot].used { return; }
-  trackers: [8] string;
-  nt := pf_default_trackers(trackers[..]);
+  fallback: [8] string;
+  nt := d[0].tracker_count;
+  if nt <= 0 { nt = pf_default_trackers(fallback[..]); }
   peers_sink: [16] UdpEndpoint;
   for h_i: 0..<d[0].entries[slot].announce_hash_count {
     ih := d[0].entries[slot].announce_hashes[h_i];
     for t_i: 0..<nt {
-      turl := trackers[t_i];
+      turl := ifx d[0].tracker_count > 0 then d[0].tracker_urls[t_i] else fallback[t_i];
       if turl.count > 6 && turl[0..<6] == "udp://" {
         req := BtUdpAnnounceReq.{
           info_hash = ih,
@@ -515,7 +627,7 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
           num_want = 10,
           port = d[0].listen_port
         };
-        _ = bt_udp_tracker_announce_live(turl, req, 1500, peers_sink[..]);
+        _ = bt_udp_tracker_announce_live(turl, req, 4000, peers_sink[..]);
       } else if turl.count > 7 && (turl[0..<7] == "http://" || turl[0..<8] == "https://") {
         hreq := BtHttpAnnounceReq.{
           info_hash = ih,
@@ -527,18 +639,199 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
           num_want = 10,
           event = event_code
         };
-        _ = bt_http_tracker_announce_live(d[0].http_work[..], turl, hreq, 1500, peers_sink[..]);
+        _ = bt_http_tracker_announce_live(d[0].http_work[..], turl, hreq, 4000, peers_sink[..]);
       }
     }
   }
   d[0].entries[slot].last_tracker_ms = now_ms;
 }
 
+oa_seed_has_infohashes :: (
+  d: [] SwarmSeedDaemon,
+  has_v1: bool,
+  ih1: [20] u8,
+  has_v2: bool,
+  ih2: [32] u8
+) -> bool {
+  for i: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[i].used { continue; }
+    if has_v1 && d[0].entries[i].has_v1 && bt_bytes_eq(d[0].entries[i].infohash_v1[..], ih1[..]) {
+      return true;
+    }
+    if has_v2 && d[0].entries[i].has_v2 && bt_bytes_eq(d[0].entries[i].infohash_v2[..], ih2[..]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Attaches PirateFace's canonical `/api/files/<pieces_root>.torrent` (cached in `<torrents_dir>/pf-files/`)
+// when its `info.name` / `infohashV2` differs from the local filename's pure-v2 `.torrent`, ensuring
+// OpenAgents seeders join the exact PirateFace per-file swarm (`GET /api/files/<pieces_root>`).
+oa_seed_attach_pf_file_torrent :: (
+  d: [] SwarmSeedDaemon,
+  path: string,
+  pieces_root: [32] u8,
+  file_length: int
+) #effects(all) {
+  if !d[0].trackers_enabled || file_length < 1048576 { return; }
+
+  pf_slot := -1;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[s].used { pf_slot = s; break; }
+  }
+  if pf_slot < 0 { return; }
+
+  rhex_buf: [64] u8;
+  rhex := oa_hex_encode(pieces_root[..], rhex_buf[..]);
+  pf_dir_buf: [1024] u8;
+  pf_dir := oa_torrents_dir("pf-files", pf_dir_buf[..]);
+  if pf_dir == "" || !fs_mkdir_all(pf_dir) { return; }
+
+  fname_buf: [96] u8;
+  fname := co_io_cat2(rhex, ".torrent", fname_buf[..]);
+  cpath_buf: [1200] u8;
+  cpath := fs_join(pf_dir, fname, cpath_buf[..]);
+
+  tn := 0;
+  if cpath != "" && fs_kind(cpath) == FS_FILE {
+    tn = fs_read(cpath, d[0].entries[pf_slot].torrent_raw[..]);
+  } else {
+    pf_url_env: [256] u8;
+    pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+    pf_client: [1] PfHttpClient;
+    pf_client[0] = PfHttpClient.{
+      base_url = ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT
+    };
+    body_buf: [65536] u8;
+    nodes: [1024] JvNode;
+    str_buf: [8192] u8;
+    ans := pf_http_file_swarm(pf_client[..], d[0].http_work[..], rhex, body_buf[..], nodes[..], str_buf[..]);
+    if ans.outcome == PfOutcome.ok && ans.torrent.count > 0 {
+      rel_t := ifx pf_starts(ans.torrent, pf_client[0].base_url)
+        then ans.torrent[pf_client[0].base_url.count..<ans.torrent.count]
+        else ans.torrent;
+      got_n := pf_http_torrent_bytes(pf_client[..], rel_t, d[0].entries[pf_slot].torrent_raw[..]);
+      if got_n > 0 {
+        tn = got_n;
+        if cpath != "" {
+          _ = fs_replace_durable(cpath, cast(string) d[0].entries[pf_slot].torrent_raw[0..<tn]);
+        }
+      }
+    }
+  }
+  if tn <= 0 { return; }
+
+  sfiles: [8] BtFileEntry;
+  sarena: [2048] u8;
+  smeta := bt_metainfo_parse_ex(d[0].entries[pf_slot].torrent_raw[0..<tn], sfiles[..], sarena[..], false);
+  if !smeta.ok || smeta.file_count != 1 || smeta.total_length != file_length { return; }
+  if !sfiles[0].has_pieces_root || !bt_bytes_eq(sfiles[0].pieces_root[..], pieces_root[..]) { return; }
+  if oa_seed_has_infohashes(d, smeta.has_v1, smeta.infohash_v1, smeta.has_v2, smeta.infohash_v2) { return; }
+
+  s_fd := file_open_ro(path);
+  if s_fd < 0 { return; }
+
+  d[0].entries[pf_slot].used = true;
+  for k: 0..<path.count { d[0].entries[pf_slot].path_buf[k] = path[k]; }
+  d[0].entries[pf_slot].path_len = path.count;
+  d[0].entries[pf_slot].ro_fd = s_fd;
+  d[0].entries[pf_slot].file_length = smeta.total_length;
+  d[0].entries[pf_slot].piece_length = smeta.piece_length;
+  d[0].entries[pf_slot].piece_count = (smeta.total_length - 1) / smeta.piece_length + 1;
+  d[0].entries[pf_slot].pieces_root = sfiles[0].pieces_root;
+  d[0].entries[pf_slot].has_v1 = smeta.has_v1;
+  d[0].entries[pf_slot].infohash_v1 = smeta.infohash_v1;
+  d[0].entries[pf_slot].has_v2 = smeta.has_v2;
+  d[0].entries[pf_slot].infohash_v2 = smeta.infohash_v2;
+  d[0].entries[pf_slot].info_start = smeta.info_start;
+  d[0].entries[pf_slot].info_end = smeta.info_end;
+  d[0].entries[pf_slot].torrent_len = tn;
+  d[0].entries[pf_slot].announce_hash_count = bt_announce_infohashes(
+    smeta.has_v1,
+    smeta.infohash_v1[..],
+    smeta.has_v2,
+    smeta.infohash_v2[..],
+    d[0].entries[pf_slot].announce_hashes[..]
+  );
+  d[0].entries[pf_slot].last_tracker_ms = 0;
+  oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+}
+
+// Attaches any 1-file hybrid repo `.torrent` in `<torrents_dir>/submissions` whose BEP 52
+// `pieces_root` and byte length match `path`, so a single `openagents models seed` process
+// simultaneously seeds both the per-file pure-v2 swarm and the repo hybrid v1+v2 swarm.
+oa_seed_attach_companion_submissions :: (
+  d: [] SwarmSeedDaemon,
+  path: string,
+  pieces_root: [32] u8,
+  file_length: int
+) #effects(all) {
+  sub_dir_buf: [1024] u8;
+  sub_dir := oa_torrents_dir("submissions", sub_dir_buf[..]);
+  if sub_dir == "" || fs_kind(sub_dir) != FS_DIR { return; }
+
+  l: [1] FsList;
+  nf := fs_list(sub_dir, l[..]);
+  for fi: 0..<nf {
+    ent := fs_entry(l[..], fi);
+    if ent.count <= 8 || ent[ent.count - 8..<ent.count] != ".torrent" { continue; }
+
+    sub_slot := -1;
+    for s: 0..<OA_SWARM_SEED_SLOTS {
+      if !d[0].entries[s].used { sub_slot = s; break; }
+    }
+    if sub_slot < 0 { return; }
+
+    tp_buf: [1400] u8;
+    tp := fs_join(sub_dir, ent, tp_buf[..]);
+    tn := fs_read(tp, d[0].entries[sub_slot].torrent_raw[..]);
+    if tn <= 0 { continue; }
+
+    sfiles: [8] BtFileEntry;
+    sarena: [2048] u8;
+    smeta := bt_metainfo_parse(d[0].entries[sub_slot].torrent_raw[0..<tn], sfiles[..], sarena[..]);
+    if !smeta.ok || smeta.file_count != 1 || smeta.total_length != file_length { continue; }
+    if !sfiles[0].has_pieces_root || !bt_bytes_eq(sfiles[0].pieces_root[..], pieces_root[..]) { continue; }
+    if oa_seed_has_infohashes(d, smeta.has_v1, smeta.infohash_v1, smeta.has_v2, smeta.infohash_v2) { continue; }
+
+    s_fd := file_open_ro(path);
+    if s_fd < 0 { continue; }
+
+    d[0].entries[sub_slot].used = true;
+    for k: 0..<path.count { d[0].entries[sub_slot].path_buf[k] = path[k]; }
+    d[0].entries[sub_slot].path_len = path.count;
+    d[0].entries[sub_slot].ro_fd = s_fd;
+    d[0].entries[sub_slot].file_length = smeta.total_length;
+    d[0].entries[sub_slot].piece_length = smeta.piece_length;
+    d[0].entries[sub_slot].piece_count = (smeta.total_length - 1) / smeta.piece_length + 1;
+    d[0].entries[sub_slot].pieces_root = sfiles[0].pieces_root;
+    d[0].entries[sub_slot].has_v1 = smeta.has_v1;
+    d[0].entries[sub_slot].infohash_v1 = smeta.infohash_v1;
+    d[0].entries[sub_slot].has_v2 = smeta.has_v2;
+    d[0].entries[sub_slot].infohash_v2 = smeta.infohash_v2;
+    d[0].entries[sub_slot].info_start = smeta.info_start;
+    d[0].entries[sub_slot].info_end = smeta.info_end;
+    d[0].entries[sub_slot].torrent_len = tn;
+    d[0].entries[sub_slot].announce_hash_count = bt_announce_infohashes(
+      smeta.has_v1,
+      smeta.infohash_v1[..],
+      smeta.has_v2,
+      smeta.infohash_v2[..],
+      d[0].entries[sub_slot].announce_hashes[..]
+    );
+    d[0].entries[sub_slot].last_tracker_ms = 0;
+    oa_seed_announce_entry(d, sub_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+  }
+}
+
 oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bool #effects(all) {
   if path.count < 1 || path.count > 1024 { return false; }
-  // Idempotent: if already seeded, return true!
+  // Idempotent: if already seeded, attach any newly generated companion submission .torrent and return true!
   for i: 0..<OA_SWARM_SEED_SLOTS {
     if d[0].entries[i].used && cast(string) d[0].entries[i].path_buf[0..<d[0].entries[i].path_len] == path {
+      oa_seed_attach_pf_file_torrent(d, path, d[0].entries[i].pieces_root, d[0].entries[i].file_length);
+      oa_seed_attach_companion_submissions(d, path, d[0].entries[i].pieces_root, d[0].entries[i].file_length);
       return true;
     }
   }
@@ -601,6 +894,8 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
   now := cxsock_now_ms();
   d[0].entries[slot].last_tracker_ms = 0;
   oa_seed_announce_entry(d, slot, BT_TRACKER_EVENT_STARTED, now);
+  oa_seed_attach_pf_file_torrent(d, path, files[0].pieces_root, meta.total_length);
+  oa_seed_attach_companion_submissions(d, path, files[0].pieces_root, meta.total_length);
 
   if emit_json {
     btmh_hex: [64] u8;
@@ -1005,14 +1300,23 @@ oa_seed_run :: (
   d[0].last_telemetry_ms = now0;
   d[0].last_lsd_ms = 0;
   oa_seed_apply_rate(d, now0);
+  oa_seed_init_trackers(d);
 
+  added_any := false;
   for p: initial_paths {
-    if !oa_seed_add_file(d, p, emit_json) {
+    if oa_seed_add_file(d, p, emit_json) {
+      added_any = true;
+    } else if initial_paths.count == 1 && !control_stdin {
       tool_err("openagents-swarm: cannot seed file: ");
       tool_errln(p);
       oa_seed_close_all(d);
       return 1;
     }
+  }
+  if !control_stdin && initial_paths.count > 0 && !added_any {
+    tool_errln("openagents-swarm: no eligible model files could be seeded");
+    oa_seed_close_all(d);
+    return 1;
   }
 
   if emit_json {
@@ -2039,11 +2343,11 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
     }
   }
 
-  // 3. Parse `.torrent` if obtained (gives exact piece_length, btmh/btih, and piece_layer!):
+  // 3. Parse `.torrent` if obtained (gives exact piece_length, btmh/btih, and optional piece_layer!):
   if s[0].torrent_len > 0 {
     files: [32] BtFileEntry;
     arena: [4096] u8;
-    meta := bt_metainfo_parse(s[0].torrent_raw[0..<s[0].torrent_len], files[..], arena[..]);
+    meta := bt_metainfo_parse_ex(s[0].torrent_raw[0..<s[0].torrent_len], files[..], arena[..], false);
     if meta.ok {
       s[0].piece_length = meta.piece_length;
       s[0].has_v1 = meta.has_v1;
