@@ -23,3 +23,11 @@ issues, still name the paths below.
 | `docs/psionic/deepseek.md` | [psionic/docs/targets/deepseek.md](../../psionic/docs/targets/deepseek.md) |
 | `docs/psionic/inference-engineering.md` | [psionic/docs/serving/inference-engineering.md](../../psionic/docs/serving/inference-engineering.md) |
 | `docs/psionic/mesh.md` | [psionic/docs/serving/mesh.md](../../psionic/docs/serving/mesh.md) |
+
+## OpenAgents Desktop & Local Model Integration Specs
+
+| Document | Purpose |
+| --- | --- |
+| [Electron Psionic Inkling 2 Mini spec](../desktop/2026-11-30-electron-psionic-inkling-2-mini-spec.md) | Local Inkling 2 Mini sidecar lifecycle, supervision, and Desktop integration. |
+| [Effect 3D Inference HUD spec](../desktop/2026-11-30-effect-3d-inference-hud-spec.md) | Live 3D inference telemetry visualization in OpenAgents Desktop & Web. |
+| [Qwen4-35B-A3B local acceleration spec](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md) | Approved 5-phase Qwen4-35B-A3B Desktop, `@openagentsinc/agent`, & Psionic acceleration architecture (`#14357`, `OpenAgentsInc/psionic#1178`, `OpenAgentsInc/coax#4`). |
