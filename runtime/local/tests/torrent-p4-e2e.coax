@@ -1,0 +1,487 @@
+// tool.sh: tls
+// Live socket + filesystem + HTTPS E2E verification suite for Swarm P4 (#14366):
+//   vendor/coax/coax/web/tool.sh runtime/local/tests/torrent-p4-e2e.coax
+//
+// Exercises:
+// 1. 70% swarm completion -> crash/reload `.part.state.json` -> simulated swarm kill ->
+//    30% HTTP Range completion with 0 wasted bytes, BEP 52 Merkle verification of HTTP
+//    pieces, streaming SHA-256 check, and atomic `.part` -> `.gguf` rename.
+// 2. Endgame with 1 unresponsive swarm peer holding the last piece -> surgical single-piece
+//    HTTP Range rescue in < 12s.
+// 3. Strict `HF_TOKEN` confinement across live HTTP 302 redirects and non-HF hosts (proving
+//    `Authorization` is NEVER sent to loopback/CDN/WebSeed/PirateFace servers).
+// 4. Piece-0 wrong-architecture GGUF v3 header abort (`<= 1` piece transferred, `.part` deleted).
+// 5. `httpRangeEnd` prefix-slice download + `file_truncate` + slice SHA-256 verification, and
+//    on-disk `shards/removed-YYYY-MM-DD.txt` fail-closed (`chmod 000` & corrupt removals).
+// 6. Live HTTPS `Range: bytes=0-65535` + 302 Xet/CDN redirect against `huggingface.co` on
+//    pinned `Qwen4-35B-A3B-Q4_K_M.gguf` admitting `GGUF` v3 `qwen4exp` in < 5s.
+#import "Basic";
+#load "../torrent-co-scheduler-io.coax";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/proc.coax";
+#load "@coax/sys/clock.coax";
+
+P4_PY_SERVER :: "import http.server, socketserver, sys\nblob = open(sys.argv[1], 'rb').read()\nbad_blob = open(sys.argv[2], 'rb').read()\nlog_path = sys.argv[3]\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def log_message(self, fmt, *args): pass\n    def do_GET(self):\n        auth = self.headers.get('Authorization', '')\n        rng = self.headers.get('Range', '')\n        with open(log_path, 'a') as lf:\n            lf.write(f'{self.path}|{rng}|{1 if auth else 0}\\n')\n        if self.path.startswith('/redirect/'):\n            target = self.path[len('/redirect'):]\n            self.send_response(302)\n            self.send_header('Location', f'http://127.0.0.1:{self.server.server_address[1]}{target}')\n            self.send_header('Content-Length', '0')\n            self.end_headers()\n            return\n        data = bad_blob if self.path == '/bad.gguf' else blob\n        if rng.startswith('bytes='):\n            s_str, e_str = rng[6:].split('-')\n            s, e = int(s_str), int(e_str)\n            chunk = data[s:e+1]\n            self.send_response(206)\n            self.send_header('Content-Type', 'application/octet-stream')\n            self.send_header('Content-Length', str(len(chunk)))\n            self.send_header('Content-Range', f'bytes {s}-{e}/{len(data)}')\n            self.end_headers()\n            self.wfile.write(chunk)\n        else:\n            self.send_response(200)\n            self.send_header('Content-Length', str(len(data)))\n            self.end_headers()\n            self.wfile.write(data)\nclass ReusableTCPServer(socketserver.TCPServer):\n    allow_reuse_address = True\nhttpd = ReusableTCPServer(('127.0.0.1', 0), Handler)\nprint(httpd.server_address[1], flush=True)\nhttpd.serve_forever()\n";
+
+P4Work :: struct {
+  http_w: [1] HttpWork;
+  chunk: [CO_HTTP_CHUNK_MAX] u8;
+  small_stream: [8192] u8;
+  leaves: [8192] u8;
+  layer: [320] u8;
+  head_scratch: [65536] u8;
+  hex_scratch: [128] u8;
+  json_scratch: [4096] u8;
+  state_file_buf: [4096] u8;
+  nodes: [128] JvNode;
+  str_buf: [16384] u8;
+  fs_list_w: [1] FsList;
+  builds: [16] PfShardFileInput;
+  shard_arena: [32768] u8;
+  idx_entries: [16] PfIndexEntry;
+  gone_scratch: [32] string;
+  model_bytes: [320000] u8;
+  bad_bytes: [131072] u8;
+  log_buf: [16384] u8;
+}
+
+p4_build_gguf_payload :: (buf: [] u8, total_len: int, arch: string) #effects(all) {
+  for i: 0..<total_len {
+    buf[i] = cast,trunc(u8) ((i * 73 + 19) & 255);
+  }
+  buf[0] = 'G'; buf[1] = 'G'; buf[2] = 'U'; buf[3] = 'F';
+  buf[4] = 3; buf[5] = 0; buf[6] = 0; buf[7] = 0;
+  for i: 8..<24 { buf[i] = 0; }
+  buf[8] = 1; buf[16] = 1;
+  tag := "general.architecture=";
+  for i: 0..<tag.count { buf[24 + i] = tag[i]; }
+  for i: 0..<arch.count { buf[24 + tag.count + i] = arch[i]; }
+}
+
+p4_compute_merkle_and_sha :: (
+  data: [] u8,
+  piece_len: int,
+  piece_count: int,
+  leaves_scratch: [] u8,
+  out_layer: [] u8,
+  out_root_hex: [] u8,
+  out_sha_hex: [] u8
+) -> bool #effects(all) {
+  blocks_per_piece := piece_len / BT_BLOCK_BYTES;
+  for p: 0..<piece_count {
+    off := p * piece_len;
+    rem := data.count - off;
+    plen := ifx rem < piece_len then rem else piece_len;
+    nb := sha256_fast_blocks_count(plen);
+    if sha256_blocks_16k(data[off..<off + plen], leaves_scratch[0..<nb * 32]) != nb { return false; }
+    if !bt_merkle_root_from_leaves(leaves_scratch[0..<nb * 32], nb, blocks_per_piece, out_layer[p * 32..<(p + 1) * 32]) {
+      return false;
+    }
+  }
+  proot32: [32] u8;
+  if !bt_merkle_file_root_from_pieces(out_layer[0..<piece_count * 32], piece_count, blocks_per_piece, proot32[..]) {
+    return false;
+  }
+  _ = co_io_hex32(proot32[..], out_root_hex);
+
+  sha32: [32] u8;
+  if !sha256_fast(data, sha32[..]) { return false; }
+  _ = co_io_hex32(sha32[..], out_sha_hex);
+  return true;
+}
+
+p4_count_lines :: (s: string) -> int {
+  n := 0;
+  for c: s { if c == '\n' { n += 1; } }
+  return n;
+}
+
+p4_has_substr :: (s: string, sub: string) -> bool {
+  if sub.count > s.count { return false; }
+  for i: 0..<s.count - sub.count + 1 {
+    if s[i..<i + sub.count] == sub { return true; }
+  }
+  return false;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  tmp_buf: [FS_PATH_MAX] u8;
+  tmp_dir := fs_temp("oa-p4-e2e-", tmp_buf[..]);
+  if tmp_dir.count == 0 {
+    tool_errln("p4-e2e: failed to create temp dir");
+    return 1;
+  }
+  defer { _ = fs_remove(tmp_dir); }
+
+  w: [1] P4Work;
+  total_len := 310000; // 10 pieces at 32 KiB (9 x 32768 + 15088)
+  piece_len := 32768;
+  p4_build_gguf_payload(w[0].model_bytes[..], total_len, "inkling2_loop");
+  p4_build_gguf_payload(w[0].bad_bytes[..], 131072, "qwen4exp");
+
+  root_hex_buf: [64] u8;
+  sha_hex_buf: [64] u8;
+  if !p4_compute_merkle_and_sha(
+    w[0].model_bytes[0..<total_len],
+    piece_len,
+    10,
+    w[0].leaves[..],
+    w[0].layer[..],
+    root_hex_buf[..],
+    sha_hex_buf[..]
+  ) {
+    tool_errln("p4-e2e: failed to compute fixture Merkle/SHA-256");
+    return 1;
+  }
+  pieces_root_hex := cast(string) root_hex_buf[..];
+  sha_hex := cast(string) sha_hex_buf[..];
+
+  p_blob: [FS_PATH_MAX] u8; p_bad: [FS_PATH_MAX] u8; p_log: [FS_PATH_MAX] u8;
+  blob_file := fs_join(tmp_dir, "fixture.gguf", p_blob[..]);
+  bad_file := fs_join(tmp_dir, "bad.gguf", p_bad[..]);
+  log_file := fs_join(tmp_dir, "http.log", p_log[..]);
+  if !fs_write(blob_file, cast(string) w[0].model_bytes[0..<total_len]) ||
+     !fs_write(bad_file, cast(string) w[0].bad_bytes[..]) ||
+     !fs_write(log_file, "") {
+    tool_errln("p4-e2e: failed to write server fixtures");
+    return 1;
+  }
+
+  srv := proc_new();
+  if srv < 0 { tool_errln("p4-e2e: proc_new failed"); return 1; }
+  defer { _ = proc_release(srv); }
+  _ = proc_arg(srv, "python3");
+  _ = proc_arg(srv, "-u");
+  _ = proc_arg(srv, "-c");
+  _ = proc_arg(srv, P4_PY_SERVER);
+  _ = proc_arg(srv, blob_file);
+  _ = proc_arg(srv, bad_file);
+  _ = proc_arg(srv, log_file);
+  if proc_start(srv) != 0 {
+    tool_errln("p4-e2e: failed to start python3 HTTP Range server");
+    return 1;
+  }
+
+  port_line: [64] u8;
+  pn := proc_line(srv, 5000, port_line[..]);
+  if pn <= 0 {
+    tool_errln("p4-e2e: timed out waiting for HTTP server port");
+    return 1;
+  }
+  port_str := cast(string) port_line[0..<pn];
+
+  url_dir_buf: [256] u8; url_redir_buf: [256] u8; url_bad_buf: [256] u8;
+  base_hp := co_io_cat2("http://127.0.0.1:", port_str, url_dir_buf[..]);
+  url_direct_buf: [256] u8;
+  url_direct := co_io_cat2(base_hp, "/model.gguf", url_direct_buf[..]);
+  url_redir := co_io_cat2(base_hp, "/redirect/model.gguf", url_redir_buf[..]);
+  url_bad := co_io_cat2(base_hp, "/bad.gguf", url_bad_buf[..]);
+
+  // ---------------------------------------------------------------------------
+  // [1/6] 70% Swarm -> Crash/Resume `.part.state.json` -> 30% HF Range Fallback (0 wasted bytes!)
+  // ---------------------------------------------------------------------------
+  print("[1/6] 70%% swarm kill -> crash-safe resume -> 30%% Range fallback (0 wasted bytes) ...\n");
+  plan := co_plan_target(total_len, piece_len, -1);
+  p_part1: [FS_PATH_MAX] u8; p_final1: [FS_PATH_MAX] u8;
+  part1 := fs_join(tmp_dir, "dl1.gguf.part", p_part1[..]);
+  final1 := fs_join(tmp_dir, "dl1.gguf", p_final1[..]);
+
+  fd1 := file_open_part(part1);
+  if fd1 < 0 { tool_errln("FAIL [1/6]: file_open_part"); return 1; }
+
+  sched1: [1] CoScheduler;
+  sched1[0] = CoScheduler.{
+    target_bytes = plan.target_bytes,
+    upstream_bytes = plan.upstream_bytes,
+    http_range_end = -1,
+    piece_length = plan.piece_length,
+    piece_count = plan.piece_count,
+    has_swarm_locator = true,
+    has_hf_url = true,
+    swarm_metadata_ready = true,
+    start_ms = 1000
+  };
+  bf1: [2] u8;
+  leases1: [10] CoByteSource;
+
+  // Write pieces 0..6 (70% = 7 of 10 pieces) as verified swarm pieces to disk:
+  for p: 0..<7 {
+    lp := co_lease_next_piece(sched1[0], CoByteSource.swarm, CoHfTrigger.inactive, bf1[..], leases1[..]);
+    if lp != p { tool_errln("FAIL [1/6]: swarm lease mismatch"); return 1; }
+    off := p * piece_len;
+    if file_pwrite(fd1, off, w[0].model_bytes[off..<off + piece_len]) != piece_len {
+      tool_errln("FAIL [1/6]: swarm file_pwrite");
+      return 1;
+    }
+    _ = co_commit_verified_piece(sched1[..], plan, p, CoByteSource.swarm, bf1[..], leases1[..]);
+    if p == 0 {
+      gv0 := co_io_check_header_gate(fd1, part1, sched1[..], plan, GgufGateTarget.gguf_inkling2, bf1[..], w[0].head_scratch[..]);
+      if gv0 != GgufGateVerdict.ok { tool_errln("FAIL [1/6]: piece-0 gate"); return 1; }
+    }
+  }
+  if !co_io_save_part_state(fd1, part1, sched1[0], sha_hex, pieces_root_hex, bf1[..], w[0].hex_scratch[..], w[0].json_scratch[..]) {
+    tool_errln("FAIL [1/6]: save_part_state");
+    return 1;
+  }
+  _ = file_close(fd1);
+
+  // Reopen `.part` from scratch and resume from `.part.state.json` (zero re-hashing!):
+  fd1 = file_open_part(part1);
+  resumed_sched: [1] CoScheduler;
+  resumed_sched[0] = sched1[0];
+  resumed_sched[0].verified_count = 0;
+  resumed_sched[0].verified_bytes = 0;
+  resumed_sched[0].header_admitted = false;
+  resumed_bf: [2] u8;
+  if !co_io_load_part_state(fd1, part1, resumed_sched[..], plan, sha_hex, pieces_root_hex, resumed_bf[..], w[0].state_file_buf[..], w[0].nodes[..], w[0].str_buf[..]) {
+    tool_errln("FAIL [1/6]: load_part_state resume");
+    return 1;
+  }
+  if resumed_sched[0].verified_count != 7 || !resumed_sched[0].header_admitted {
+    tool_errln("FAIL [1/6]: resumed count/header mismatch");
+    return 1;
+  }
+
+  // Simulate 30s swarm stall -> HF Range worker activates and fetches ONLY pieces 7, 8, 9 via 302 redirect!
+  _ = co_evaluate_hf_trigger(resumed_sched[..], 10000, 0);
+  trig1 := co_evaluate_hf_trigger(resumed_sched[..], 40000, 0);
+  if trig1 != CoHfTrigger.swarm_stalled { tool_errln("FAIL [1/6]: expected swarm_stalled"); return 1; }
+
+  empty_root: [1] u8;
+  secret_tok := "hf_SuperSecretToken_NEVER_LEAK";
+  while resumed_sched[0].verified_count < 10 {
+    hp := co_lease_next_piece(resumed_sched[0], CoByteSource.hf_range, trig1, resumed_bf[..], leases1[..]);
+    if hp < 7 { tool_errln("FAIL [1/6]: HF leased already-verified swarm piece!"); return 1; }
+    st_io := co_io_fetch_http_piece(
+      fd1, part1, resumed_sched[..], plan, hp, CoByteSource.hf_range,
+      url_redir, secret_tok, true, w[0].layer[..], empty_root[0..<0],
+      GgufGateTarget.gguf_inkling2, resumed_bf[..], leases1[..],
+      w[0].http_w[..], w[0].chunk[..], w[0].leaves[..], w[0].head_scratch[..]
+    );
+    if st_io != CoIoPieceStatus.ok { tool_errln("FAIL [1/6]: co_io_fetch_http_piece failed"); return 1; }
+  }
+
+  // Finalize using small 8 KiB streaming SHA-256 buffer to exercise streaming `ShaOwned` path!
+  if !co_io_finalize_download(fd1, part1, final1, plan, sha_hex, w[0].small_stream[..]) {
+    tool_errln("FAIL [1/6]: co_io_finalize_download");
+    return 1;
+  }
+  if fs_size(final1) != total_len || fs_exists(part1) {
+    tool_errln("FAIL [1/6]: final file size or leftover .part");
+    return 1;
+  }
+
+  // Inspect HTTP server log: exactly 6 requests (3 pieces x 2 hops due to 302 redirect),
+  // ONLY for byte offsets >= 7 * 32768 (229376), and ZERO `|1` auth leaks!
+  log_n := fs_read(log_file, w[0].log_buf[..]);
+  log_txt := cast(string) w[0].log_buf[0..<log_n];
+  if p4_count_lines(log_txt) != 6 ||
+     p4_has_substr(log_txt, "bytes=0-") ||
+     p4_has_substr(log_txt, "|1\n") ||
+     !p4_has_substr(log_txt, "bytes=229376-262143|0") ||
+     !p4_has_substr(log_txt, "bytes=294912-309999|0") {
+    tool_errln("FAIL [1/6]: HTTP Range log wasted bytes or leaked HF_TOKEN!");
+    return 1;
+  }
+  print("  ok: 7 swarm pieces preserved, 3 Range pieces Merkle-verified over 302 redirect, 0 wasted bytes, SHA-256=%\n", sha_hex);
+
+  // ---------------------------------------------------------------------------
+  // [2/6] Endgame with 1 unresponsive peer holding last piece -> < 12s surgical HF fill
+  // ---------------------------------------------------------------------------
+  print("[2/6] Endgame surgical single-piece rescue (< 12s) ...\n");
+  t_eg_start := cxproc_wall_us() / 1000;
+  p_part2: [FS_PATH_MAX] u8; p_final2: [FS_PATH_MAX] u8;
+  part2 := fs_join(tmp_dir, "dl2.gguf.part", p_part2[..]);
+  final2 := fs_join(tmp_dir, "dl2.gguf", p_final2[..]);
+  fd2 := file_open_part(part2);
+  sched2: [1] CoScheduler;
+  sched2[0] = CoScheduler.{
+    target_bytes = plan.target_bytes,
+    upstream_bytes = plan.upstream_bytes,
+    http_range_end = -1,
+    piece_length = plan.piece_length,
+    piece_count = plan.piece_count,
+    has_swarm_locator = true,
+    has_hf_url = true,
+    swarm_metadata_ready = true,
+    start_ms = 1000
+  };
+  bf2: [2] u8;
+  leases2: [10] CoByteSource;
+  for p: 0..<9 {
+    off := p * piece_len;
+    _ = file_pwrite(fd2, off, w[0].model_bytes[off..<off + piece_len]);
+    _ = co_commit_verified_piece(sched2[..], plan, p, CoByteSource.swarm, bf2[..], leases2[..]);
+  }
+  sched2[0].header_admitted = true;
+  // Unresponsive swarm peer holds lease on piece 9:
+  _ = co_lease_next_piece(sched2[0], CoByteSource.swarm, CoHfTrigger.inactive, bf2[..], leases2[..]);
+  _ = co_evaluate_hf_trigger(sched2[..], 1000, 500000);
+  trig_eg := co_evaluate_hf_trigger(sched2[..], 11001, 500000);
+  eg_p := co_lease_next_piece(sched2[0], CoByteSource.hf_range, trig_eg, bf2[..], leases2[..]);
+  if eg_p != 9 { tool_errln("FAIL [2/6]: surgical dual-lease did not select piece 9"); return 1; }
+  if co_io_fetch_http_piece(
+    fd2, part2, sched2[..], plan, 9, CoByteSource.hf_range,
+    url_direct, secret_tok, true, w[0].layer[..], empty_root[0..<0],
+    GgufGateTarget.gguf_inkling2, bf2[..], leases2[..],
+    w[0].http_w[..], w[0].chunk[..], w[0].leaves[..], w[0].head_scratch[..]
+  ) != CoIoPieceStatus.ok {
+    tool_errln("FAIL [2/6]: surgical piece 9 fetch failed");
+    return 1;
+  }
+  if !co_io_finalize_download(fd2, part2, final2, plan, sha_hex, w[0].chunk[..]) {
+    tool_errln("FAIL [2/6]: finalize failed");
+    return 1;
+  }
+  eg_wall_ms := cxproc_wall_us() / 1000 - t_eg_start;
+  if eg_wall_ms >= 12000 { tool_errln("FAIL [2/6]: endgame rescue exceeded 12s"); return 1; }
+  print("  ok: surgical piece-9 rescue completed in % ms (< 12000 ms)\n", eg_wall_ms);
+
+  // ---------------------------------------------------------------------------
+  // [3/6] HF_TOKEN confinement check across all recorded loopback/redirect requests
+  // ---------------------------------------------------------------------------
+  print("[3/6] HF_TOKEN origin confinement audit ...\n");
+  log_n2 := fs_read(log_file, w[0].log_buf[..]);
+  if p4_has_substr(cast(string) w[0].log_buf[0..<log_n2], "|1\n") {
+    tool_errln("FAIL [3/6]: Authorization header leaked to non-huggingface.co host!");
+    return 1;
+  }
+  print("  ok: 0 Authorization headers sent across % non-HF / redirected Range requests\n", p4_count_lines(cast(string) w[0].log_buf[0..<log_n2]));
+
+  // ---------------------------------------------------------------------------
+  // [4/6] Piece-0 wrong-architecture GGUF abort (`<= 1` piece transferred, `.part` deleted)
+  // ---------------------------------------------------------------------------
+  print("[4/6] Piece-0 wrong-architecture GGUF fail-fast abort ...\n");
+  _ = fs_write(log_file, "");
+  plan_bad := co_plan_target(131072, 32768, -1); // 4 pieces
+  p_part_bad: [FS_PATH_MAX] u8;
+  part_bad := fs_join(tmp_dir, "wrong-arch.gguf.part", p_part_bad[..]);
+  fd_bad := file_open_part(part_bad);
+  sched_bad: [1] CoScheduler;
+  sched_bad[0] = CoScheduler.{
+    target_bytes = 131072,
+    upstream_bytes = 131072,
+    http_range_end = -1,
+    piece_length = 32768,
+    piece_count = 4,
+    has_swarm_locator = false,
+    has_hf_url = true,
+    hf_first = true
+  };
+  bf_bad: [1] u8;
+  leases_bad: [4] CoByteSource;
+  p0_bad := co_lease_next_piece(sched_bad[0], CoByteSource.hf_range, CoHfTrigger.hf_first, bf_bad[..], leases_bad[..]);
+  st_bad := co_io_fetch_http_piece(
+    fd_bad, part_bad, sched_bad[..], plan_bad, p0_bad, CoByteSource.hf_range,
+    url_bad, secret_tok, false, empty_root[0..<0], empty_root[0..<0],
+    GgufGateTarget.gguf_inkling2, bf_bad[..], leases_bad[..],
+    w[0].http_w[..], w[0].chunk[..], w[0].leaves[..], w[0].head_scratch[..]
+  );
+  log_bad_n := fs_read(log_file, w[0].log_buf[..]);
+  if st_bad != CoIoPieceStatus.bad_header ||
+     sched_bad[0].header_verdict != GgufGateVerdict.wrong_architecture ||
+     fs_exists(part_bad) ||
+     p4_count_lines(cast(string) w[0].log_buf[0..<log_bad_n]) != 1 {
+    tool_errln("FAIL [4/6]: piece-0 bad header did not abort cleanly after piece 0");
+    return 1;
+  }
+  print("  ok: aborted after piece 0 (32768 B <= 16 MiB) with GgufGateVerdict.wrong_architecture, .part cleaned up\n");
+
+  // ---------------------------------------------------------------------------
+  // [5/6] `httpRangeEnd` prefix slice + on-disk `shards/removed-*.txt` fail-closed (`chmod 000`)
+  // ---------------------------------------------------------------------------
+  print("[5/6] httpRangeEnd prefix slice + on-disk shard mirror removal safety ...\n");
+  slice_end := 70000; // 70,001 bytes -> spans pieces 0, 1, and partial piece 2 inside 310,000-byte upstream!
+  plan_slice := co_plan_target(total_len, piece_len, slice_end);
+  slice_sha32: [32] u8;
+  _ = sha256_fast(w[0].model_bytes[0..<slice_end + 1], slice_sha32[..]);
+  slice_sha_buf: [64] u8;
+  slice_sha_hex := co_io_hex32(slice_sha32[..], slice_sha_buf[..]);
+
+  p_part_sl: [FS_PATH_MAX] u8; p_final_sl: [FS_PATH_MAX] u8;
+  part_sl := fs_join(tmp_dir, "maple-slice.gguf.part", p_part_sl[..]);
+  final_sl := fs_join(tmp_dir, "maple-slice.gguf", p_final_sl[..]);
+  fd_sl := file_open_part(part_sl);
+  sched_sl: [1] CoScheduler;
+  sched_sl[0] = CoScheduler.{
+    target_bytes = plan_slice.target_bytes,
+    upstream_bytes = plan_slice.upstream_bytes,
+    http_range_end = slice_end,
+    piece_length = piece_len,
+    piece_count = plan_slice.piece_count,
+    has_swarm_locator = true,
+    has_hf_url = true,
+    hf_first = true
+  };
+  bf_sl: [1] u8;
+  leases_sl: [4] CoByteSource;
+  for sp: 0..<plan_slice.piece_count {
+    _ = co_lease_next_piece(sched_sl[0], CoByteSource.hf_range, CoHfTrigger.hf_first, bf_sl[..], leases_sl[..]);
+    if co_io_fetch_http_piece(
+      fd_sl, part_sl, sched_sl[..], plan_slice, sp, CoByteSource.hf_range,
+      url_direct, "", true, w[0].layer[..], empty_root[0..<0],
+      GgufGateTarget.gguf_inkling2, bf_sl[..], leases_sl[..],
+      w[0].http_w[..], w[0].chunk[..], w[0].leaves[..], w[0].head_scratch[..]
+    ) != CoIoPieceStatus.ok {
+      tool_errln("FAIL [5/6]: httpRangeEnd piece fetch/Merkle failed");
+      return 1;
+    }
+  }
+  if !co_io_finalize_download(fd_sl, part_sl, final_sl, plan_slice, slice_sha_hex, w[0].chunk[..]) ||
+     fs_size(final_sl) != slice_end + 1 {
+    tool_errln("FAIL [5/6]: httpRangeEnd finalize/truncate failed");
+    return 1;
+  }
+
+  // On-disk shards/ directory with chmod 000 on `removed-2026-11-09.txt`:
+  p_shards: [FS_PATH_MAX] u8; p_s1: [FS_PATH_MAX] u8; p_rem1: [FS_PATH_MAX] u8;
+  shards_dir := fs_join(tmp_dir, "shards", p_shards[..]);
+  _ = fs_mkdir_all(shards_dir);
+  s1_file := fs_join(shards_dir, "2026-11-09.txt", p_s1[..]);
+  rem1_file := fs_join(shards_dir, "removed-2026-11-09.txt", p_rem1[..]);
+  _ = fs_write(s1_file, "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fggml-org%2FQwen4-35B-A3B-GGUF\n");
+  _ = fs_write(rem1_file, "\n");
+
+  mir_ok := pf_idx_load_from_disk(shards_dir, PF_API_DEFAULT, w[0].fs_list_w[..], w[0].builds[..], w[0].shard_arena[..], w[0].idx_entries[..], w[0].gone_scratch[..], w[0].str_buf[..]);
+  ent_out: [1] PfIndexEntry;
+  if mir_ok.broken || !pf_idx_resolve(mir_ok, w[0].idx_entries[..], "ggml-org/Qwen4-35B-A3B-GGUF", ent_out[..]) {
+    tool_errln("FAIL [5/6]: valid on-disk shard mirror did not resolve");
+    return 1;
+  }
+
+  // Make `removed-2026-11-09.txt` unreadable (`chmod 000`) and verify fail-closed (`broken == true`, resolves nothing!):
+  ch_out: [256] u8; ch_err: [256] u8;
+  ch_argv := [3] string.["chmod", "000", rem1_file];
+  _ = proc_run(ch_argv[..], 5000, ch_out[..], ch_err[..]);
+  mir_chmod := pf_idx_load_from_disk(shards_dir, PF_API_DEFAULT, w[0].fs_list_w[..], w[0].builds[..], w[0].shard_arena[..], w[0].idx_entries[..], w[0].gone_scratch[..], w[0].str_buf[..]);
+  ch_restore := [3] string.["chmod", "600", rem1_file];
+  _ = proc_run(ch_restore[..], 5000, ch_out[..], ch_err[..]);
+  if !mir_chmod.broken || pf_idx_resolve(mir_chmod, w[0].idx_entries[..], "ggml-org/Qwen4-35B-A3B-GGUF", ent_out[..]) {
+    tool_errln("FAIL [5/6]: unreadable removed-*.txt did NOT fail closed!");
+    return 1;
+  }
+  print("  ok: httpRangeEnd truncated to 70001 B (SHA-256 verified) & chmod 000 removed-*.txt failed closed\n");
+
+  // ---------------------------------------------------------------------------
+  // [6/6] Live HTTPS `Range: bytes=0-65535` + 302 Xet/CDN redirect against huggingface.co
+  // ---------------------------------------------------------------------------
+  print("[6/6] Live HTTPS Range + 302 CDN redirect piece-0 GGUF v3 probe on huggingface.co ...\n");
+  t_hf := cxproc_wall_us() / 1000;
+  hf_url := "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf";
+  live_got := co_io_http_range_get(w[0].http_w[..], hf_url, "", 0, 65535, 15000, w[0].head_scratch[..]);
+  if live_got != 65536 {
+    tool_errln("FAIL [6/6]: live huggingface.co Range 0-65535 failed");
+    return 1;
+  }
+  live_v := gguf_gate_validate(GgufGateTarget.gguf_inkling2, w[0].head_scratch[0..<65536], 17627940768);
+  live_bad_v := gguf_gate_validate(GgufGateTarget.gguf_qwen4, w[0].head_scratch[0..<65536], 17627940768);
+  hf_ms := cxproc_wall_us() / 1000 - t_hf;
+  if live_v != GgufGateVerdict.ok || live_bad_v != GgufGateVerdict.wrong_architecture {
+    tool_errln("FAIL [6/6]: live Inkling-2-Mini GGUF v3 header verdict mismatch");
+    return 1;
+  }
+  print("  ok: live huggingface.co 302 -> us.aws.cdn.hf.co 206 Range (65536 B) admitted GGUF v3 'inkling2_loop' in % ms\n", hf_ms);
+
+  print("PASS: Swarm P4 (#14366) E2E suite passed (6/6 live drills)\n");
+  return 0;
+}

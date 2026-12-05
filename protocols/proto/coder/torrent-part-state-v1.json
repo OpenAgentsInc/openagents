@@ -1,0 +1,14 @@
+{
+  "note": "Persistent crash-safe companion state (<weights>.part.state.json) for OpenAgents unified BEP 52 + Hugging Face Range piece co-scheduler (#14366), pinned for runtime/local/torrent-co-scheduler.coax.",
+  "state": {
+    "schema": "openagents.torrent.part-state.v1",
+    "target_bytes": 160000,
+    "http_range_end": -1,
+    "piece_length": 16384,
+    "piece_count": 10,
+    "header_admitted": true,
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "pieces_root": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "bitfield_hex": "8040"
+  }
+}

@@ -1,0 +1,401 @@
+// Disk & HTTP Range I/O runtime for P4 unified BEP 52 + Hugging Face co-scheduler
+// and offline sharded magnet index mirror (#14366).
+// Pure #authority policies live in torrent-co-scheduler.coax, torrent-gguf-gate.coax,
+// and torrent-index-mirror.coax.
+#load "torrent-co-scheduler.coax";
+#load "torrent-index-mirror.coax";
+#load "@coax/net/http.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/file_io.coax";
+#load "@coax/crypto/sha256_fast.coax";
+#load "@coax/crypto/sha256_workspace.coax";
+
+CO_IO_USER_AGENT :: "User-Agent: openagents/1.0";
+CO_IO_HTTP_TIMEOUT_MS :: 30000;
+CO_IO_MAX_REDIRECTS :: 5;
+
+CoIoPieceStatus :: enum u8 {
+  ok;
+  http_error;
+  merkle_failed;
+  disk_error;
+  bad_header;
+}
+
+co_io_cat2 :: (a: string, b: string, out: [] u8) -> string #effects(all) {
+  if a.count + b.count > out.count { return ""; }
+  for i: 0..<a.count { out[i] = a[i]; }
+  for i: 0..<b.count { out[a.count + i] = b[i]; }
+  return cast(string) out[0..<a.count + b.count];
+}
+
+co_io_state_path :: (part_path: string, out: [] u8) -> string #effects(all) {
+  return co_io_cat2(part_path, ".state.json", out);
+}
+
+// Atomically persists `<weights>.part.state.json` via `fs_replace_durable` after `file_fsync`ing `.part`.
+co_io_save_part_state :: (
+  part_fd: int,
+  part_path: string,
+  sched: CoScheduler,
+  sha256: string,
+  pieces_root: string,
+  bitfield: [] const u8,
+  hex_scratch: [] u8,
+  json_scratch: [] u8
+) -> bool #effects(all) {
+  if part_fd >= 0 && file_fsync(part_fd) != FIO_OK { return false; }
+  sp_buf: [FS_PATH_MAX] u8;
+  sp := co_io_state_path(part_path, sp_buf[..]);
+  if sp.count == 0 { return false; }
+
+  bf_hex := co_bitfield_encode_hex(bitfield, sched.piece_count, hex_scratch);
+  if bf_hex.count == 0 { return false; }
+  st := CoPartStateV1.{
+    ok = true,
+    target_bytes = sched.target_bytes,
+    http_range_end = sched.http_range_end,
+    piece_length = sched.piece_length,
+    piece_count = sched.piece_count,
+    header_admitted = sched.header_admitted,
+    sha256 = sha256,
+    pieces_root = pieces_root,
+    bitfield_hex = bf_hex
+  };
+  txt := co_write_part_state_v1(st, json_scratch);
+  if txt.count == 0 { return false; }
+  return fs_replace_durable(sp, txt);
+}
+
+// Loads and validates `<weights>.part.state.json` against `<weights>.part` size on disk.
+co_io_load_part_state :: (
+  part_fd: int,
+  part_path: string,
+  sched: [] CoScheduler,
+  plan: CoTargetPlan,
+  expected_sha256: string,
+  expected_pieces_root: string,
+  out_bitfield: [] u8,
+  file_buf: [] u8,
+  nodes: [] JvNode,
+  str_buf: [] u8
+) -> bool #effects(all) {
+  sp_buf: [FS_PATH_MAX] u8;
+  sp := co_io_state_path(part_path, sp_buf[..]);
+  if sp.count == 0 { return false; }
+  n := fs_read(sp, file_buf);
+  if n <= 0 { return false; }
+  disk_sz := file_size(part_fd);
+  if disk_sz < 0 { return false; }
+  saved := co_read_part_state_v1(cast(string) file_buf[0..<n], nodes, str_buf);
+  return co_resume_from_part_state(sched, plan, expected_sha256, expected_pieces_root, disk_sz, saved, out_bitfield);
+}
+
+// Performs a single HTTP `Range: bytes=<start>-<end>` request with manual hop-by-hop redirect
+// handling (`max_redirects = 0` per `http_do` call), enforcing `#authority` `co_should_send_hf_token`
+// on EVERY hop so `Authorization` is stripped immediately when leaving `https://huggingface.co`.
+co_io_http_range_get :: (
+  w: [] HttpWork,
+  initial_url: string,
+  hf_token: string,
+  start_byte: int,
+  end_inclusive: int,
+  timeout_ms: int,
+  out_body: [] u8
+) -> int #effects(all) {
+  range_buf: [64] u8;
+  range_hdr := co_format_range_header(start_byte, end_inclusive, range_buf[..]);
+  if range_hdr.count == 0 { return -1; }
+
+  cur_buf_a: [HTTP_URL_MAX] u8;
+  cur_buf_b: [HTTP_URL_MAX] u8;
+  if initial_url.count > HTTP_URL_MAX { return -1; }
+  for i: 0..<initial_url.count { cur_buf_a[i] = initial_url[i]; }
+  cur_url := cast(string) cur_buf_a[0..<initial_url.count];
+
+  auth_buf: [512] u8;
+  for hop: 0..<CO_IO_MAX_REDIRECTS + 1 {
+    r: HttpResult;
+    if co_should_send_hf_token(cur_url, hf_token) {
+      auth_hdr := co_io_cat2("Authorization: Bearer ", hf_token, auth_buf[..]);
+      if auth_hdr.count == 0 { return -1; }
+      hdrs := [3] string.[CO_IO_USER_AGENT, range_hdr, auth_hdr];
+      r = http_do(w, "GET", cur_url, hdrs[..], "", timeout_ms, 0, out_body);
+    } else {
+      hdrs := [2] string.[CO_IO_USER_AGENT, range_hdr];
+      r = http_do(w, "GET", cur_url, hdrs[..], "", timeout_ms, 0, out_body);
+    }
+    if r.error != HTTP_OK { return -1; }
+    if r.code == 206 || r.code == 200 {
+      want_len := end_inclusive - start_byte + 1;
+      return ifx r.n == want_len then r.n else -1;
+    }
+    if r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308 {
+      if hop == CO_IO_MAX_REDIRECTS { return -1; }
+      loc := http_header(cast(string) w[0].head[0..<w[0].head_n], "location");
+      dst_buf := ifx (hop & 1) == 0 then cur_buf_b[..] else cur_buf_a[..];
+      next_n := http_follow(cur_url, loc, dst_buf);
+      if next_n <= 0 { return -1; }
+      cur_url = cast(string) dst_buf[0..<next_n];
+    } else {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+// Evaluates piece-0 / leading header gate on `<weights>.part` once piece 0 is written & verified.
+co_io_check_header_gate :: (
+  part_fd: int,
+  part_path: string,
+  sched: [] CoScheduler,
+  plan: CoTargetPlan,
+  gate_target: GgufGateTarget,
+  bitfield: [] const u8,
+  head_scratch: [] u8
+) -> GgufGateVerdict #effects(all) {
+  if sched[0].header_admitted { return GgufGateVerdict.ok; }
+  // Measure contiguous verified prefix starting at piece 0:
+  contig_bytes := 0;
+  for p: 0..<plan.piece_count {
+    if !co_bit_get(bitfield, plan.piece_count, p) { break; }
+    contig_bytes += co_target_piece_bytes(plan, p);
+    if contig_bytes >= head_scratch.count {
+      contig_bytes = head_scratch.count;
+      break;
+    }
+  }
+  if contig_bytes == 0 { return GgufGateVerdict.need_more_header; }
+
+  got := file_pread(part_fd, 0, head_scratch[0..<contig_bytes]);
+  if got != contig_bytes { return GgufGateVerdict.bad_magic; }
+  v := co_apply_header_gate(sched, gate_target, head_scratch[0..<contig_bytes]);
+  if sched[0].aborted_bad_header {
+    _ = file_close(part_fd);
+    _ = fs_remove(part_path);
+    sp_buf: [FS_PATH_MAX] u8;
+    sp := co_io_state_path(part_path, sp_buf[..]);
+    if sp.count > 0 { _ = fs_remove(sp); }
+  }
+  return v;
+}
+
+// Fetches a single piece (`piece_index`) via HTTP `Range` (Hugging Face or PirateFace BEP 19 WebSeed)
+// in `<= 1 MiB` sub-chunks, computes hardware SHA-256 16 KiB leaf hashes, verifies BEP 52 Merkle
+// proof (when `verify_merkle == true`), writes target bytes to `<weights>.part`, and commits to the
+// shared bitfield so the piece immediately becomes seedable!
+co_io_fetch_http_piece :: (
+  part_fd: int,
+  part_path: string,
+  sched: [] CoScheduler,
+  plan: CoTargetPlan,
+  piece_index: int,
+  source: CoByteSource,
+  url: string,
+  hf_token: string,
+  verify_merkle: bool,
+  piece_layer: [] const u8,
+  single_piece_root32: [] const u8,
+  gate_target: GgufGateTarget,
+  bitfield: [] u8,
+  leases: [] CoByteSource,
+  w: [] HttpWork,
+  chunk_buf: [] u8,
+  block_hashes32: [] u8,
+  head_scratch: [] u8
+) -> CoIoPieceStatus #effects(all) {
+  fetch_bytes := ifx verify_merkle then co_upstream_piece_bytes(plan, piece_index) else co_target_piece_bytes(plan, piece_index);
+  persist_bytes := co_target_piece_bytes(plan, piece_index);
+  if fetch_bytes < 1 || persist_bytes < 1 || chunk_buf.count < CO_HTTP_CHUNK_MAX {
+    co_release_lease(leases, piece_index, source);
+    return CoIoPieceStatus.http_error;
+  }
+
+  piece_off := piece_index * plan.piece_length;
+  within := 0;
+  leaf_cursor := 0;
+
+  while within < fetch_bytes {
+    spec := co_plan_http_chunk(url, hf_token, piece_off, fetch_bytes, within);
+    if !spec.ok {
+      co_release_lease(leases, piece_index, source);
+      return CoIoPieceStatus.http_error;
+    }
+    got := co_io_http_range_get(w, url, hf_token, spec.file_offset, spec.range_end_inclusive, CO_IO_HTTP_TIMEOUT_MS, chunk_buf[0..<spec.byte_len]);
+    if got != spec.byte_len {
+      co_release_lease(leases, piece_index, source);
+      return CoIoPieceStatus.http_error;
+    }
+    if verify_merkle {
+      n_blocks := sha256_fast_blocks_count(got);
+      if (leaf_cursor + n_blocks) * 32 > block_hashes32.count {
+        co_release_lease(leases, piece_index, source);
+        return CoIoPieceStatus.merkle_failed;
+      }
+      if sha256_blocks_16k(chunk_buf[0..<got], block_hashes32[leaf_cursor * 32..<(leaf_cursor + n_blocks) * 32]) != n_blocks {
+        co_release_lease(leases, piece_index, source);
+        return CoIoPieceStatus.merkle_failed;
+      }
+      leaf_cursor += n_blocks;
+    }
+
+    // Write only bytes within `[0 ..< persist_bytes]` into `<weights>.part` (respects `httpRangeEnd`!):
+    if within < persist_bytes {
+      rem_persist := persist_bytes - within;
+      to_write := ifx got < rem_persist then got else rem_persist;
+      if file_pwrite(part_fd, piece_off + within, chunk_buf[0..<to_write]) != to_write {
+        co_release_lease(leases, piece_index, source);
+        return CoIoPieceStatus.disk_error;
+      }
+    }
+    within += got;
+  }
+
+  if verify_merkle {
+    if !co_verify_piece_merkle(plan, piece_index, block_hashes32[0..<leaf_cursor * 32], piece_layer, single_piece_root32) {
+      co_release_lease(leases, piece_index, source);
+      return CoIoPieceStatus.merkle_failed;
+    }
+  }
+
+  _ = co_commit_verified_piece(sched, plan, piece_index, source, bitfield, leases);
+  gv := co_io_check_header_gate(part_fd, part_path, sched, plan, gate_target, bitfield, head_scratch);
+  if sched[0].aborted_bad_header || (gv != GgufGateVerdict.ok && gv != GgufGateVerdict.need_more_header) {
+    return CoIoPieceStatus.bad_header;
+  }
+  return CoIoPieceStatus.ok;
+}
+
+co_io_hex32 :: (digest32: [] const u8, out64: [] u8) -> string #effects(all) {
+  hex := "0123456789abcdef";
+  for i: 0..<32 {
+    b := cast(int) digest32[i];
+    out64[i * 2] = hex[b >> 4];
+    out64[i * 2 + 1] = hex[b & 15];
+  }
+  return cast(string) out64[0..<64];
+}
+
+// Truncates `<weights>.part` to exact `plan.target_bytes`, streams SHA-256 verification
+// in bounded chunks (`chunk_buf`), closes `part_fd`, atomically renames `<weights>.part` ->
+// `final_path`, and deletes `<weights>.part.state.json`.
+co_io_finalize_download :: (
+  part_fd: int,
+  part_path: string,
+  final_path: string,
+  plan: CoTargetPlan,
+  expected_sha256: string,
+  chunk_buf: [] u8
+) -> bool #effects(all) {
+  if !plan.ok || chunk_buf.count < 4096 { return false; }
+  if file_truncate(part_fd, plan.target_bytes) != FIO_OK { return false; }
+  if file_fsync(part_fd) != FIO_OK { return false; }
+
+  if expected_sha256.count > 0 {
+    d32: [32] u8;
+    if chunk_buf.count >= plan.target_bytes {
+      got := file_pread(part_fd, 0, chunk_buf[0..<plan.target_bytes]);
+      if got != plan.target_bytes { return false; }
+      if !sha256_fast(chunk_buf[0..<plan.target_bytes], d32[..]) { return false; }
+    } else {
+      sha_w: [1] ShaOwned;
+      if !so_init(sha_w[..]) { return false; }
+      off := 0;
+      while off < plan.target_bytes {
+        rem := plan.target_bytes - off;
+        take := ifx rem < chunk_buf.count then rem else chunk_buf.count;
+        got := file_pread(part_fd, off, chunk_buf[0..<take]);
+        if got != take { return false; }
+        if !so_update(sha_w[..], chunk_buf[0..<got], false) { return false; }
+        off += got;
+      }
+      if !so_finish(sha_w[..], d32[..], false) { return false; }
+    }
+    h64: [64] u8;
+    if co_io_hex32(d32[..], h64[..]) != expected_sha256 { return false; }
+  }
+
+  if file_close(part_fd) != FIO_OK { return false; }
+  if !fs_rename(part_path, final_path) { return false; }
+  sp_buf: [FS_PATH_MAX] u8;
+  sp := co_io_state_path(part_path, sp_buf[..]);
+  if sp.count > 0 { _ = fs_remove(sp); }
+  return true;
+}
+
+// Loads cached `shards/YYYY-MM-DD.txt` and `shards/removed-YYYY-MM-DD.txt` from disk and runs
+// `#authority` `pf_idx_evaluate_builds`, failing closed if any `removed-*.txt` cannot be read!
+pf_idx_load_from_disk :: (
+  shards_dir: string,
+  base_url: string,
+  list_work: [] FsList,
+  builds: [] PfShardFileInput,
+  text_arena: [] u8,
+  out_entries: [] PfIndexEntry,
+  gone_scratch: [] string,
+  str_buf: [] u8
+) -> PfIndexMirrorResult #effects(all) {
+  if fs_kind(shards_dir) != FS_DIR {
+    return PfIndexMirrorResult.{broken = false, count = 0, latest_build = ""};
+  }
+  n_files := fs_list(shards_dir, list_work);
+  if n_files < 0 || list_work[0].full {
+    return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+  }
+
+  build_n := 0;
+  arena_used := 0;
+  date_box: [1] string;
+  pbuf: [FS_PATH_MAX] u8;
+
+  for i: 0..<n_files {
+    name := fs_entry(list_work, i);
+    kind := pf_idx_classify_name(name, date_box[..]);
+    if kind != PfShardNameKind.other {
+      d := date_box[0];
+      slot := -1;
+      for b: 0..<build_n {
+        if builds[b].date == d { slot = b; break; }
+      }
+      if slot == -1 {
+        if build_n >= builds.count {
+          return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+        }
+        slot = build_n;
+        builds[slot] = PfShardFileInput.{
+          date = d,
+          shard_status = PfShardFileStatus.absent,
+          shard_text = "",
+          removed_status = PfShardFileStatus.absent,
+          removed_text = ""
+        };
+        build_n += 1;
+      }
+
+      full_path := fs_join(shards_dir, name, pbuf[..]);
+      if full_path.count == 0 {
+        return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+      }
+      read_n := fs_read(full_path, text_arena[arena_used..<text_arena.count]);
+      if kind == PfShardNameKind.removed {
+        if read_n < 0 {
+          builds[slot].removed_status = PfShardFileStatus.unreadable;
+        } else {
+          builds[slot].removed_status = PfShardFileStatus.present;
+          builds[slot].removed_text = cast(string) text_arena[arena_used..<arena_used + read_n];
+          arena_used += read_n;
+        }
+      } else {
+        if read_n < 0 {
+          builds[slot].shard_status = PfShardFileStatus.unreadable;
+        } else {
+          builds[slot].shard_status = PfShardFileStatus.present;
+          builds[slot].shard_text = cast(string) text_arena[arena_used..<arena_used + read_n];
+          arena_used += read_n;
+        }
+      }
+    }
+  }
+
+  return pf_idx_evaluate_builds(builds, build_n, base_url, out_entries, gone_scratch, str_buf);
+}

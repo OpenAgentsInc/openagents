@@ -1,0 +1,152 @@
+// Piece-0 (< 1s) fail-fast GGUF v3 & Safetensors header admission gate (#14366).
+// Inspects verified piece 0 (and header prefix up to 16 MiB when needed) BEFORE
+// downloading multi-GB model weights, rejecting wrong magic, GGUF version != 3,
+// architecture mismatches (`qwen4exp` vs `inkling2_loop`), or `mmproj` vs chat
+// mismatches immediately.
+#load "tests/torrent-gguf-gate-checks.coax" #test;
+#authority;
+
+GGUF_GATE_MAX_HEADER_BYTES :: 16777216; // 16 MiB ceiling for multi-piece GGUF header prefix
+GGUF_GATE_MIN_GGUF_BYTES :: 24;
+GGUF_GATE_MAX_SAFETENSORS_JSON :: 67108864; // 64 MiB JSON header cap
+
+GgufGateTarget :: enum u8 {
+  raw_binary;
+  gguf_inkling2;
+  gguf_qwen4;
+  gguf_mmproj;
+  gguf_lora;
+  safetensors_checkpoint;
+  safetensors_maple_overlay;
+}
+
+GgufGateVerdict :: enum u8 {
+  ok;
+  need_more_header;
+  too_small;
+  bad_magic;
+  unsupported_version;
+  wrong_architecture;
+  wrong_artifact_kind;
+  bad_safetensors_header;
+}
+
+gguf_gate_contains :: (hay: [] const u8, needle: string) -> bool #effects(all) {
+  if needle.count == 0 { return true; }
+  if hay.count < needle.count { return false; }
+  limit := hay.count - needle.count + 1;
+  for i: 0..<limit {
+    matched := true;
+    for j: 0..<needle.count {
+      if hay[i + j] != needle[j] {
+        matched = false;
+        break;
+      }
+    }
+    if matched { return true; }
+  }
+  return false;
+}
+
+gguf_gate_u32_le :: (b: [] const u8, off: int) -> int #effects(all) {
+  return cast(int) b[off] |
+         (cast(int) b[off + 1] << 8) |
+         (cast(int) b[off + 2] << 16) |
+         (cast(int) b[off + 3] << 24);
+}
+
+gguf_gate_u64_le_bounded :: (b: [] const u8, off: int) -> int #effects(all) {
+  lo := gguf_gate_u32_le(b, off);
+  hi := gguf_gate_u32_le(b, off + 4);
+  if hi > 1048576 { return -1; }
+  return lo + (hi << 32);
+}
+
+// True once verified leading bytes cover either the entire file or the 16 MiB header cap.
+gguf_gate_header_exhausted :: (have_bytes: int, total_bytes: int) -> bool #effects(all) {
+  return have_bytes >= total_bytes || have_bytes >= GGUF_GATE_MAX_HEADER_BYTES;
+}
+
+// How many leading pieces (`0 ..< end_piece`) must be prioritized first so up to
+// `min(total_bytes, GGUF_GATE_MAX_HEADER_BYTES)` bytes are available if piece 0 alone
+// doesn't yet reach `general.architecture`.
+gguf_gate_header_piece_limit :: (piece_length: int, total_pieces: int) -> int #effects(all) {
+  if piece_length < 1 || total_pieces < 1 { return 0; }
+  need := (GGUF_GATE_MAX_HEADER_BYTES + piece_length - 1) / piece_length;
+  return ifx need < total_pieces then need else total_pieces; // mutant: equivalent // equal when need == total_pieces
+}
+
+// Evaluates `head` (verified leading bytes `[0 ..< head.count]` of a file of `total_bytes`).
+gguf_gate_validate :: (target: GgufGateTarget, head: [] const u8, total_bytes: int) -> GgufGateVerdict #effects(all) {
+  if target == GgufGateTarget.raw_binary {
+    return ifx head.count > 0 then GgufGateVerdict.ok else GgufGateVerdict.too_small;
+  }
+
+  eof_reached := head.count >= total_bytes;
+  exhausted := gguf_gate_header_exhausted(head.count, total_bytes);
+
+  if target == GgufGateTarget.safetensors_checkpoint || target == GgufGateTarget.safetensors_maple_overlay {
+    if head.count < 10 {
+      return ifx eof_reached then GgufGateVerdict.too_small else GgufGateVerdict.need_more_header;
+    }
+    hlen := gguf_gate_u64_le_bounded(head, 0);
+    if hlen < 2 || hlen > GGUF_GATE_MAX_SAFETENSORS_JSON || head[8] != '{' {
+      return GgufGateVerdict.bad_safetensors_header;
+    }
+    if target == GgufGateTarget.safetensors_checkpoint {
+      return GgufGateVerdict.ok;
+    }
+    if gguf_gate_contains(head[9..<head.count], "model.llm.layers.0.attn.wq_du.weight") {
+      return GgufGateVerdict.ok;
+    }
+    if !exhausted && head.count < 8 + hlen {
+      return GgufGateVerdict.need_more_header;
+    }
+    return GgufGateVerdict.wrong_artifact_kind;
+  }
+
+  if head.count < GGUF_GATE_MIN_GGUF_BYTES {
+    return ifx eof_reached then GgufGateVerdict.too_small else GgufGateVerdict.need_more_header;
+  }
+  if head[0] != 'G' || head[1] != 'G' || head[2] != 'U' || head[3] != 'F' {
+    return GgufGateVerdict.bad_magic;
+  }
+  version := gguf_gate_u32_le(head, 4);
+  if version != 3 {
+    return GgufGateVerdict.unsupported_version;
+  }
+
+  body := head[24..<head.count];
+  has_clip := gguf_gate_contains(body, "clip");
+  has_lora := gguf_gate_contains(body, "lora") || gguf_gate_contains(body, "adapter");
+  has_qwen4 := gguf_gate_contains(body, "qwen4exp");
+  has_inkling := gguf_gate_contains(body, "inkling2_loop");
+
+  if target == GgufGateTarget.gguf_lora {
+    if has_lora { return GgufGateVerdict.ok; }
+    if has_qwen4 || has_inkling || has_clip { return GgufGateVerdict.wrong_artifact_kind; }
+    return ifx exhausted then GgufGateVerdict.wrong_artifact_kind else GgufGateVerdict.need_more_header;
+  }
+
+  if has_lora {
+    return GgufGateVerdict.wrong_artifact_kind;
+  }
+
+  if target == GgufGateTarget.gguf_mmproj {
+    if has_qwen4 || has_inkling { return GgufGateVerdict.wrong_artifact_kind; }
+    if has_clip { return GgufGateVerdict.ok; }
+    return ifx exhausted then GgufGateVerdict.wrong_architecture else GgufGateVerdict.need_more_header;
+  }
+
+  if target == GgufGateTarget.gguf_qwen4 {
+    if has_qwen4 { return GgufGateVerdict.ok; }
+    if has_inkling { return GgufGateVerdict.wrong_architecture; }
+    if has_clip { return GgufGateVerdict.wrong_artifact_kind; }
+    return ifx exhausted then GgufGateVerdict.wrong_architecture else GgufGateVerdict.need_more_header;
+  }
+
+  if has_inkling { return GgufGateVerdict.ok; }
+  if has_qwen4 { return GgufGateVerdict.wrong_architecture; }
+  if has_clip { return GgufGateVerdict.wrong_artifact_kind; }
+  return ifx exhausted then GgufGateVerdict.wrong_architecture else GgufGateVerdict.need_more_header;
+}

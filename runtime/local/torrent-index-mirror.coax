@@ -1,0 +1,476 @@
+// PirateFace offline sharded magnet index mirror (#14366).
+// Mirrors weekly `shards/YYYY-MM-DD.txt` and `shards/removed-YYYY-MM-DD.txt`
+// builds in chronological order, applying each date's removals immediately
+// after its shard and refusing all lookups (`broken == true`) if any
+// `removed-*.txt` file is unreadable or malformed so withdrawn torrents can
+// never be resurrected.
+#load "pirateface.coax";
+#load "tests/torrent-index-mirror-checks.coax" #test;
+#authority;
+
+PF_INDEX_REPO :: "pirateface/index";
+PF_INDEX_BOOTSTRAP_MAGNET :: "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&xt=urn:btmh:12207d3e6dfe08b37a6ea047fb9f4541b183fa95e18cd5660eb007f8ea47e4b4d663&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce";
+
+PfShardFileStatus :: enum u8 {
+  absent;
+  present;
+  unreadable;
+}
+
+PfShardNameKind :: enum u8 {
+  other;
+  removed;
+  shard;
+}
+
+PfShardFileInput :: struct {
+  date: string;
+  shard_status: PfShardFileStatus;
+  shard_text: string;
+  removed_status: PfShardFileStatus;
+  removed_text: string;
+}
+
+PfIndexEntry :: struct {
+  repo_id: string;
+  magnet: string;
+  infohash_v1: string;
+  btmh_v2: string;
+  webseed: string;
+  commit: string;
+  build_date: string;
+}
+
+PfIndexMirrorResult :: struct {
+  broken: bool;
+  count: int;
+  latest_build: string;
+}
+
+PfSyncShardPlan :: struct {
+  date: string;
+  kind: PfShardNameKind;
+  rel_path: string;
+  size: int;
+}
+
+pf_idx_is_digit :: (c: u8) -> bool #effects(all) {
+  return c >= '0' && c <= '9';
+}
+
+pf_idx_2digits :: (s: string, off: int) -> int #effects(all) {
+  if !pf_idx_is_digit(s[off]) || !pf_idx_is_digit(s[off + 1]) { return -1; }
+  return cast(int) (s[off] - '0') * 10 + cast(int) (s[off + 1] - '0');
+}
+
+// Strict YYYY-MM-DD validator (10 bytes, valid calendar month 01..12 and day 01..31).
+pf_idx_date_ok :: (d: string) -> bool #effects(all) {
+  if d.count != 10 || d[4] != '-' || d[7] != '-' { return false; }
+  for i: 0..<4 {
+    if !pf_idx_is_digit(d[i]) { return false; }
+  }
+  mm := pf_idx_2digits(d, 5);
+  dd := pf_idx_2digits(d, 8);
+  if mm < 1 || mm > 12 || dd < 1 || dd > 31 { return false; }
+  return true;
+}
+
+// Classifies a shard basename (`YYYY-MM-DD.txt` or `removed-YYYY-MM-DD.txt`) and
+// returns its 10-byte date slice via `out_date[0]`.
+pf_idx_classify_name :: (name: string, out_date: [] string) -> PfShardNameKind #effects(all) {
+  if name.count == 14 && cast(string) name[10..<14] == ".txt" {
+    d := cast(string) name[0..<10];
+    if pf_idx_date_ok(d) {
+      out_date[0] = d;
+      return PfShardNameKind.shard;
+    }
+  }
+  if name.count == 22 && cast(string) name[0..<8] == "removed-" && cast(string) name[18..<22] == ".txt" {
+    d := cast(string) name[8..<18];
+    if pf_idx_date_ok(d) {
+      out_date[0] = d;
+      return PfShardNameKind.removed;
+    }
+  }
+  out_date[0] = "";
+  return PfShardNameKind.other;
+}
+
+// Classifies a torrent-relative path (`shards/YYYY-MM-DD.txt` or `shards/removed-YYYY-MM-DD.txt`).
+pf_idx_classify_rel_path :: (rel_path: string, out_date: [] string) -> PfShardNameKind #effects(all) {
+  if !pf_starts(rel_path, "shards/") {
+    out_date[0] = "";
+    return PfShardNameKind.other;
+  }
+  return pf_idx_classify_name(cast(string) rel_path[7..<rel_path.count], out_date);
+}
+
+pf_idx_str_lt :: (a: string, b: string) -> bool #effects(all) {
+  n := ifx a.count < b.count then a.count else b.count; // mutant: equivalent // equal when a.count == b.count
+  for i: 0..<n {
+    if a[i] != b[i] { return a[i] < b[i]; } // mutant: equivalent // a[i] != b[i] holds so '<' and '<=' agree
+  }
+  return a.count < b.count;
+}
+
+// Sync order invariant: older dates first; within the SAME date, `removed-YYYY-MM-DD.txt`
+// MUST be mirrored BEFORE `YYYY-MM-DD.txt` so an interrupted sync never leaves additions
+// on disk without that build's removals.
+pf_idx_plan_before :: (a: PfSyncShardPlan, b: PfSyncShardPlan) -> bool #effects(all) {
+  if a.date != b.date { return pf_idx_str_lt(a.date, b.date); }
+  if a.kind != b.kind { return a.kind == PfShardNameKind.removed; }
+  return pf_idx_str_lt(a.rel_path, b.rel_path);
+}
+
+pf_idx_sort_sync_plan :: (plans: [] PfSyncShardPlan, count: int) #effects(all) {
+  n := ifx count <= plans.count then count else plans.count; // mutant: equivalent
+  for i: 1..<n {
+    cur := plans[i];
+    j := i;
+    while j > 0 && pf_idx_plan_before(cur, plans[j - 1]) {
+      plans[j] = plans[j - 1];
+      j -= 1;
+    }
+    plans[j] = cur;
+  }
+}
+
+pf_idx_trim_ws :: (s: string) -> string #effects(all) {
+  a := 0;
+  b := s.count;
+  while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r') { a += 1; }
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+pf_idx_emit_lower_hex :: (src: string, out: [] u8, used: [] int) -> string #effects(all) {
+  start := used[0];
+  if start < 0 || start + src.count > out.count { return ""; }
+  hex := "0123456789abcdef";
+  for i: 0..<src.count {
+    v := pf_hex_val(src[i]);
+    if v < 0 { return ""; }
+    out[start + i] = hex[v];
+  }
+  used[0] = start + src.count;
+  return cast(string) out[start..<start + src.count];
+}
+
+pf_idx_b32_val :: (c: u8) -> int #effects(all) {
+  if c >= 'A' && c <= 'Z' { return cast(int) (c - 'A'); }
+  if c >= 'a' && c <= 'z' { return cast(int) (c - 'a'); }
+  if c >= '2' && c <= '7' { return cast(int) (c - '2') + 26; }
+  return -1;
+}
+
+// Decodes a 32-char RFC 4648 Base32 `btih` into 40-char lowercase hex.
+pf_idx_decode_btih_b32 :: (b32: string, out: [] u8, used: [] int) -> string #effects(all) {
+  start := used[0];
+  if b32.count != 32 || start < 0 || start + 40 > out.count { return ""; }
+  hex := "0123456789abcdef";
+  bit_buf := 0; // mutant: equivalent // first byte emits at bits==10 so initial bit 0 shifts to bit 8 and is masked by & 255
+  bits := 0;
+  written := 0;
+  for i: 0..<32 {
+    v := pf_idx_b32_val(b32[i]);
+    if v < 0 { return ""; }
+    bit_buf = (bit_buf << 5) | v;
+    bits += 5;
+    if bits >= 8 {
+      bits -= 8;
+      byte_val := (bit_buf >> bits) & 255;
+      out[start + written * 2] = hex[byte_val >> 4];
+      out[start + written * 2 + 1] = hex[byte_val & 15];
+      written += 1;
+    }
+  }
+  used[0] = start + 40;
+  return cast(string) out[start..<start + 40];
+}
+
+// Parses a `removed-YYYY-MM-DD.txt` file into `out_hashes` (40-char lowercase hex each).
+// Returns >= 0 count on success, or -1 if unreadable, truncated, or any non-blank line
+// is not strictly 40 hex characters.
+pf_idx_parse_removed :: (status: PfShardFileStatus, text: string, out_hashes: [] string, str_buf: [] u8, used: [] int) -> int #effects(all) {
+  if status == PfShardFileStatus.unreadable { return -1; }
+  if status == PfShardFileStatus.absent { return 0; }
+  count := 0;
+  from := 0;
+  for i: 0..<text.count + 1 {
+    if i == text.count || text[i] == '\n' {
+      line := pf_idx_trim_ws(cast(string) text[from..<i]);
+      from = i + 1;
+      if line.count > 0 {
+        if line.count != 40 || count >= out_hashes.count { return -1; }
+        norm := pf_idx_emit_lower_hex(line, str_buf, used);
+        if norm.count != 40 { return -1; }
+        out_hashes[count] = norm;
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+pf_idx_unreserved :: (c: u8) -> bool #effects(all) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+}
+
+pf_idx_append_raw :: (dst: [] u8, at: int, s: string) -> int #effects(all) {
+  if at < 0 || at + s.count > dst.count { return -1; }
+  for i: 0..<s.count { dst[at + i] = s[i]; }
+  return at + s.count;
+}
+
+pf_idx_append_pct :: (dst: [] u8, at: int, s: string) -> int #effects(all) {
+  if at < 0 { return -1; }
+  hex := "0123456789ABCDEF";
+  cur := at;
+  for i: 0..<s.count {
+    c := s[i];
+    if pf_idx_unreserved(c) {
+      if cur >= dst.count { return -1; }
+      dst[cur] = c;
+      cur += 1;
+    } else {
+      if cur + 3 > dst.count { return -1; }
+      dst[cur] = '%';
+      dst[cur + 1] = hex[cast(int) (c >> 4)];
+      dst[cur + 2] = hex[cast(int) (c & 15)];
+      cur += 3;
+    }
+  }
+  return cur;
+}
+
+pf_idx_find_slash :: (s: string, from: int) -> int #effects(all) {
+  for i: from..<s.count {
+    if s[i] == '/' { return i; }
+  }
+  return -1;
+}
+
+// Validates a decoded `ws=` URL against `pirateface.co` or `base_url` (`/api/ws/<owner>/<name>[/<commit>]`)
+// and extracts `(repo_id, commit)` sub-slices directly from `ws_url`.
+pf_idx_parse_webseed :: (ws_url: string, base_url: string, out_repo: [] string, out_commit: [] string) -> bool #effects(all) {
+  suffix := pf_webseed_suffix_after(ws_url, PF_API_DEFAULT);
+  if suffix.count == 0 {
+    if pf_starts(ws_url, "http://pirateface.co/api/ws/") {
+      suffix = cast(string) ws_url[28..<ws_url.count];
+    } else if pf_base_origin_ok(base_url) {
+      suffix = pf_webseed_suffix_after(ws_url, base_url);
+    }
+  }
+  if !pf_suffix_clean(suffix) { return false; }
+
+  s1 := pf_idx_find_slash(suffix, 0); // mutant: equivalent // pf_suffix_clean guarantees suffix[0] != '/'
+  if s1 == -1 { return false; } // mutant: equivalent // pf_suffix_clean guarantees s1 != 0
+  s2 := pf_idx_find_slash(suffix, s1 + 1); // mutant: equivalent // pf_suffix_clean guarantees suffix[s1 + 1] != '/'
+  repo_end := ifx s2 == -1 then suffix.count else s2;
+  repo_slice := cast(string) suffix[0..<repo_end];
+  if !pf_repo_id_ok(repo_slice) { return false; }
+  out_repo[0] = repo_slice;
+
+  out_commit[0] = "";
+  if s2 != -1 { // mutant: equivalent // s2 is -1 or >= s1 + 2 >= 3
+    s3 := pf_idx_find_slash(suffix, s2 + 1); // mutant: equivalent // pf_suffix_clean guarantees suffix[s2 + 1] != '/'
+    commit_end := ifx s3 == -1 then suffix.count else s3;
+    cand := cast(string) suffix[s2 + 1..<commit_end];
+    if pf_hex_lower(cand, 40) {
+      out_commit[0] = cand;
+    }
+  }
+  return true;
+}
+
+// Parses one shard magnet line, enforcing `ws=` count == 1, valid `btih`, optional `btmh:1220<64-hex>`,
+// and rebuilding a sanitized magnet pointing ONLY to validated hashes, the single trusted webseed,
+// and PirateFace's canonical trackers.
+pf_idx_parse_magnet_line :: (line: string, build_date: string, base_url: string, out_entry: [] PfIndexEntry, str_buf: [] u8, used: [] int) -> bool #effects(all) {
+  if !pf_starts(line, "magnet:?") { return false; }
+  saved := used[0];
+  q := cast(string) line[8..<line.count];
+
+  ih_v1 := "";
+  btmh_v2 := "";
+  ws_decoded := "";
+  has_ws := false;
+
+  from := 0;
+  for i: 0..<q.count + 1 {
+    if i == q.count || q[i] == '&' {
+      part := cast(string) q[from..<i];
+      from = i + 1;
+      if pf_starts(part, "xt=urn:btih:") && ih_v1.count == 0 {
+        raw_ih := cast(string) part[12..<part.count];
+        if raw_ih.count == 40 {
+          ih_v1 = pf_idx_emit_lower_hex(raw_ih, str_buf, used);
+        } else if raw_ih.count == 32 {
+          ih_v1 = pf_idx_decode_btih_b32(raw_ih, str_buf, used);
+        }
+      } else if pf_starts(part, "xt=urn:btmh:1220") && btmh_v2.count == 0 {
+        raw_mh := cast(string) part[16..<part.count];
+        if raw_mh.count == 64 {
+          btmh_v2 = pf_idx_emit_lower_hex(raw_mh, str_buf, used);
+        }
+      } else if pf_starts(part, "ws=") {
+        if has_ws {
+          used[0] = saved;
+          return false;
+        }
+        has_ws = true;
+        ws_decoded = pf_percent_decode(cast(string) part[3..<part.count], str_buf, used);
+      }
+    }
+  }
+
+  if ih_v1.count != 40 {
+    used[0] = saved;
+    return false;
+  }
+
+  repo_box: [1] string;
+  commit_box: [1] string;
+  if !pf_idx_parse_webseed(ws_decoded, base_url, repo_box[..], commit_box[..]) {
+    used[0] = saved;
+    return false;
+  }
+
+  mstart := used[0];
+  at := pf_idx_append_raw(str_buf, mstart, "magnet:?xt=urn:btih:");
+  at = pf_idx_append_raw(str_buf, at, ih_v1);
+  if btmh_v2.count != 0 {
+    at = pf_idx_append_raw(str_buf, at, "&xt=urn:btmh:1220");
+    at = pf_idx_append_raw(str_buf, at, btmh_v2);
+  }
+  at = pf_idx_append_raw(str_buf, at, "&ws=");
+  at = pf_idx_append_pct(str_buf, at, ws_decoded);
+  at = pf_idx_append_raw(str_buf, at, "&tr=");
+  at = pf_idx_append_pct(str_buf, at, PF_TRACKER_UDP);
+  at = pf_idx_append_raw(str_buf, at, "&tr=");
+  at = pf_idx_append_pct(str_buf, at, PF_TRACKER_HTTP);
+  mend := at;
+  at = pf_idx_append_raw(str_buf, mend, build_date);
+  if at == -1 {
+    used[0] = saved;
+    return false;
+  }
+  used[0] = at;
+
+  out_entry[0] = PfIndexEntry.{
+    repo_id = repo_box[0],
+    magnet = cast(string) str_buf[mstart..<mend],
+    infohash_v1 = ih_v1,
+    btmh_v2 = btmh_v2,
+    webseed = ws_decoded,
+    commit = commit_box[0],
+    build_date = cast(string) str_buf[mend..<at]
+  };
+  return true;
+}
+
+pf_idx_sort_builds :: (builds: [] PfShardFileInput, count: int) #effects(all) {
+  n := ifx count <= builds.count then count else builds.count; // mutant: equivalent
+  for i: 1..<n {
+    cur := builds[i];
+    j := i;
+    while j > 0 && pf_idx_str_lt(cur.date, builds[j - 1].date) {
+      builds[j] = builds[j - 1];
+      j -= 1;
+    }
+    builds[j] = cur;
+  }
+}
+
+pf_idx_hash_in :: (needle: string, gone: [] const string, gone_n: int) -> bool #effects(all) {
+  for i: 0..<gone_n {
+    if gone[i] == needle { return true; }
+  }
+  return false;
+}
+
+// Evaluates all cached shard builds in chronological order:
+// 1. Validates `removed-<date>.txt` first; if unreadable or malformed, marks `broken = true`
+//    and clears all entries (`count = 0`) so lookups fall through to Hugging Face.
+// 2. Applies valid lines from `<date>.txt` (skipping `<date>.txt` if unreadable).
+// 3. Deletes any active entry whose `infohash_v1` appears in `removed-<date>.txt` right after
+//    that date's shard, so later re-uploads on newer dates survive while withdrawn torrents stay dead.
+pf_idx_evaluate_builds :: (
+  builds: [] PfShardFileInput,
+  build_count: int,
+  base_url: string,
+  out_entries: [] PfIndexEntry,
+  gone_scratch: [] string,
+  str_buf: [] u8
+) -> PfIndexMirrorResult #effects(all) {
+  used: [1] int;
+  n_builds := ifx build_count <= builds.count then build_count else builds.count; // mutant: equivalent
+  pf_idx_sort_builds(builds, n_builds);
+
+  entry_count := 0;
+  latest := "";
+
+  for b: 0..<n_builds {
+    item := builds[b];
+    if !pf_idx_date_ok(item.date) {
+      return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+    }
+    latest = item.date;
+
+    gone_n := pf_idx_parse_removed(item.removed_status, item.removed_text, gone_scratch, str_buf, used[..]);
+    if gone_n < 0 {
+      return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+    }
+
+    if item.shard_status == PfShardFileStatus.present {
+      from := 0;
+      text := item.shard_text;
+      one: [1] PfIndexEntry;
+      for i: 0..<text.count + 1 {
+        if i == text.count || text[i] == '\n' {
+          line := pf_idx_trim_ws(cast(string) text[from..<i]);
+          from = i + 1;
+          if pf_idx_parse_magnet_line(line, item.date, base_url, one[..], str_buf, used[..]) {
+            replaced := false;
+            for e: 0..<entry_count {
+              if out_entries[e].repo_id == one[0].repo_id {
+                out_entries[e] = one[0];
+                replaced = true;
+              }
+            }
+            if !replaced {
+              if entry_count >= out_entries.count {
+                return PfIndexMirrorResult.{broken = true, count = 0, latest_build = ""};
+              }
+              out_entries[entry_count] = one[0];
+              entry_count += 1;
+            }
+          }
+        }
+      }
+    }
+
+    keep := 0;
+    for e: 0..<entry_count {
+      if !pf_idx_hash_in(out_entries[e].infohash_v1, gone_scratch, gone_n) {
+        out_entries[keep] = out_entries[e];
+        keep += 1;
+      }
+    }
+    entry_count = keep;
+  }
+
+  return PfIndexMirrorResult.{broken = false, count = entry_count, latest_build = latest};
+}
+
+pf_idx_resolve :: (mirror: PfIndexMirrorResult, entries: [] const PfIndexEntry, repo_id: string, out_entry: [] PfIndexEntry) -> bool #effects(all) {
+  if mirror.broken || !pf_repo_id_ok(repo_id) { return false; }
+  limit := ifx mirror.count <= entries.count then mirror.count else entries.count; // mutant: equivalent
+  for i: 0..<limit {
+    if entries[i].repo_id == repo_id {
+      out_entry[0] = entries[i];
+      return true;
+    }
+  }
+  return false;
+}

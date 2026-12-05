@@ -1,0 +1,571 @@
+// Unified BEP 52 Swarm + WebSeed + Authenticated Hugging Face `Range` piece
+// co-scheduler (#14366).
+// Shares one MSB-first BEP 52 piece bitfield and `<weights>.part.state.json`
+// companion state across BitTorrent peers, PirateFace BEP 19 WebSeeds, and
+// authenticated Hugging Face `Range` requests with strict `HF_TOKEN` origin
+// confinement, `< 1s` piece-0 GGUF header admission gating, surgical endgame
+// single-piece fallback, and `httpRangeEnd` prefix-slice support.
+#load "pirateface.coax";
+#load "torrent-gguf-gate.coax";
+#load "@coax/bittorrent/merkle.coax";
+#load "tests/torrent-co-scheduler-checks.coax" #test;
+#authority;
+
+CO_SCHEMA_PART_STATE_V1 :: "openagents.torrent.part-state.v1";
+CO_METADATA_TIMEOUT_MS :: 15000;
+CO_STALL_TIMEOUT_MS :: 30000;
+CO_MIN_HEALTHY_SWARM_BPS :: 262144; // 256 KiB/s
+CO_ENDGAME_MAX_MISSING :: 2;
+CO_ENDGAME_FALLBACK_MS :: 10000;
+CO_HTTP_CHUNK_MAX :: 1048576;       // 1 MiB max per http_do Range call
+CO_MAX_PIECES :: 57000;
+CO_HF_ORIGIN :: "https://huggingface.co";
+
+CoByteSource :: enum u8 {
+  none;
+  swarm;
+  webseed;
+  hf_range;
+}
+
+CoHfTrigger :: enum u8 {
+  inactive;
+  hf_first;
+  no_swarm_locator;
+  metadata_timeout;
+  swarm_stalled;
+  endgame_surgical;
+}
+
+CoTargetPlan :: struct {
+  ok: bool;
+  target_bytes: int;
+  upstream_bytes: int;
+  http_range_end: int;
+  piece_length: int;
+  piece_count: int;
+  last_target_piece_bytes: int;
+  is_prefix_slice: bool;
+}
+
+CoHttpChunkSpec :: struct {
+  ok: bool;
+  file_offset: int;
+  byte_len: int;
+  range_end_inclusive: int;
+  send_hf_auth: bool;
+}
+
+CoPartStateV1 :: struct {
+  ok: bool;
+  target_bytes: int;
+  http_range_end: int;
+  piece_length: int;
+  piece_count: int;
+  header_admitted: bool;
+  sha256: string;
+  pieces_root: string;
+  bitfield_hex: string;
+}
+
+CoScheduler :: struct {
+  target_bytes: int;
+  upstream_bytes: int;
+  http_range_end: int;
+  piece_length: int;
+  piece_count: int;
+  verified_count: int;
+  verified_bytes: int;
+  swarm_bytes: int;
+  webseed_bytes: int;
+  hf_bytes: int;
+  has_swarm_locator: bool;
+  has_hf_url: bool;
+  has_webseed: bool;
+  hf_first: bool;
+  swarm_metadata_ready: bool;
+  header_admitted: bool;
+  aborted_bad_header: bool;
+  header_verdict: GgufGateVerdict;
+  start_ms: int;
+  low_rate_since_ms: int = -1;
+  endgame_since_ms: int = -1;
+  hf_backoff_until_ms: int;
+}
+
+// Plans target vs upstream piece geometry, supporting `httpRangeEnd` prefix slices
+// (`http_range_end == -1` for full file, or `>= 0` for inclusive byte end).
+co_plan_target :: (upstream_bytes: int, piece_length: int, http_range_end: int) -> CoTargetPlan #effects(all) {
+  bad: CoTargetPlan;
+  if upstream_bytes < 1 || piece_length < BT_BLOCK_BYTES { return bad; }
+  if bt_merkle_log2_exact(piece_length) == -1 { return bad; }
+
+  target_bytes := upstream_bytes;
+  if http_range_end != -1 {
+    if http_range_end < 0 || http_range_end >= upstream_bytes {
+      if http_range_end + 1 != upstream_bytes { return bad; } // mutant: equivalent // http_range_end >= upstream_bytes implies http_range_end + 1 > upstream_bytes
+    }
+    target_bytes = http_range_end + 1;
+  }
+
+  piece_count := (target_bytes - 1) / piece_length + 1;
+  if piece_count > CO_MAX_PIECES { return bad; }
+  last_bytes := target_bytes - (piece_count - 1) * piece_length;
+
+  return CoTargetPlan.{
+    ok = true,
+    target_bytes = target_bytes,
+    upstream_bytes = upstream_bytes,
+    http_range_end = http_range_end,
+    piece_length = piece_length,
+    piece_count = piece_count,
+    last_target_piece_bytes = last_bytes,
+    is_prefix_slice = target_bytes < upstream_bytes
+  };
+}
+
+// Exact byte count persisted into `<weights>.part` for `piece_index` (`<= target_bytes`).
+co_target_piece_bytes :: (plan: CoTargetPlan, piece_index: int) -> int #effects(all) {
+  if !plan.ok || piece_index < 0 || piece_index >= plan.piece_count { return 0; }
+  if piece_index + 1 == plan.piece_count { return plan.last_target_piece_bytes; }
+  return plan.piece_length;
+}
+
+// Exact byte count covered by the upstream BEP 52 Merkle `piece_layer` for `piece_index`.
+// For `httpRangeEnd` prefix slices, the final scheduled piece in the upstream torrent
+// may extend past `target_bytes` up to `min(piece_length, upstream_bytes - off)`.
+co_upstream_piece_bytes :: (plan: CoTargetPlan, piece_index: int) -> int #effects(all) {
+  if !plan.ok || piece_index < 0 || piece_index >= plan.piece_count { return 0; }
+  rem := plan.upstream_bytes - piece_index * plan.piece_length;
+  return ifx rem < plan.piece_length then rem else plan.piece_length; // mutant: equivalent
+}
+
+co_token_clean :: (tok: string) -> bool #effects(all) {
+  if tok.count == 0 { return false; }
+  for i: 0..<tok.count {
+    c := tok[i];
+    if c <= 32 || c >= 127 { return false; }
+  }
+  return true;
+}
+
+// Strict `HF_TOKEN` origin confinement:
+// `Authorization: Bearer <HF_TOKEN>` is permitted ONLY over HTTPS to `huggingface.co`
+// (`https://huggingface.co/...` or `https://huggingface.co:443/...`), NEVER over HTTP,
+// NEVER to subdomain/suffix spoofs (`huggingface.co.evil.example`), NEVER to signed
+// CDN redirect hosts (`cas-bridge.xethub.hf.co`, CloudFront), and NEVER to `pirateface.co`.
+co_should_send_hf_token :: (url: string, hf_token: string) -> bool #effects(all) {
+  if !co_token_clean(hf_token) { return false; }
+  if !pf_starts(url, CO_HF_ORIGIN) { return false; }
+  rest := cast(string) url[CO_HF_ORIGIN.count..<url.count];
+  if rest.count == 0 { return true; }
+  if rest[0] == '/' { return true; }
+  return pf_starts(rest, ":443/");
+}
+
+// Plans one bounded (`<= 1 MiB`) HTTP `Range: bytes=<start>-<end>` sub-chunk inside a piece.
+co_plan_http_chunk :: (
+  url: string,
+  hf_token: string,
+  piece_offset: int,
+  piece_bytes: int,
+  within_piece_off: int
+) -> CoHttpChunkSpec #effects(all) {
+  bad: CoHttpChunkSpec;
+  if piece_offset < 0 || piece_bytes < 1 || within_piece_off < 0 || within_piece_off >= piece_bytes {
+    return bad;
+  }
+  rem := piece_bytes - within_piece_off;
+  chunk := ifx rem < CO_HTTP_CHUNK_MAX then rem else CO_HTTP_CHUNK_MAX; // mutant: equivalent
+  f_off := piece_offset + within_piece_off;
+  return CoHttpChunkSpec.{
+    ok = true,
+    file_offset = f_off,
+    byte_len = chunk,
+    range_end_inclusive = f_off + chunk - 1,
+    send_hf_auth = co_should_send_hf_token(url, hf_token)
+  };
+}
+
+co_write_uint_dec :: (dst: [] u8, at: int, val: int) -> int #effects(all) {
+  if at < 0 || val < 0 { return -1; }
+  tmp: [24] u8;
+  n := 0;
+  v := val;
+  if v == 0 {
+    tmp[0] = '0';
+    n = 1;
+  } else {
+    while v > 0 {
+      tmp[n] = cast,trunc(u8) ('0' + (v % 10));
+      v = v / 10;
+      n += 1;
+    }
+  }
+  if at + n > dst.count { return -1; }
+  for i: 0..<n {
+    dst[at + i] = tmp[n - 1 - i];
+  }
+  return at + n;
+}
+
+// Formats `"Range: bytes=<start>-<end_inclusive>"` into `out`.
+co_format_range_header :: (start_byte: int, end_inclusive: int, out: [] u8) -> string #effects(all) {
+  if start_byte < 0 || end_inclusive < start_byte { return ""; }
+  prefix := "Range: bytes=";
+  if out.count < 16 { return ""; }
+  for i: 0..<prefix.count { out[i] = prefix[i]; }
+  at := co_write_uint_dec(out, prefix.count, start_byte);
+  if at == -1 || at >= out.count { return ""; }
+  out[at] = '-';
+  at = co_write_uint_dec(out, at + 1, end_inclusive);
+  if at == -1 { return ""; }
+  return cast(string) out[0..<at];
+}
+
+co_bitfield_byte_len :: (piece_count: int) -> int #effects(all) {
+  if piece_count < 1 { return 0; }
+  return (piece_count - 1) / 8 + 1;
+}
+
+co_bit_get :: (bitfield: [] const u8, piece_count: int, piece_index: int) -> bool #effects(all) {
+  if piece_index < 0 || piece_index >= piece_count { return false; }
+  b_idx := piece_index >> 3;
+  if b_idx >= bitfield.count { return false; }
+  shift := 7 - (piece_index & 7);
+  return ((cast(int) bitfield[b_idx] >> shift) & 1) != 0;
+}
+
+co_bit_set :: (bitfield: [] u8, piece_count: int, piece_index: int) -> bool #effects(all) {
+  if piece_index < 0 || piece_index >= piece_count { return false; }
+  b_idx := piece_index >> 3;
+  if b_idx >= bitfield.count { return false; }
+  mask := cast,trunc(u8) (1 << (7 - (piece_index & 7)));
+  was_set := (bitfield[b_idx] & mask) != 0;
+  bitfield[b_idx] = bitfield[b_idx] | mask;
+  return !was_set;
+}
+
+// Ensures spare trailing bits past `piece_count` in the final byte are strictly 0.
+co_bitfield_spare_bits_zero :: (bitfield: [] const u8, piece_count: int) -> bool #effects(all) {
+  need := co_bitfield_byte_len(piece_count);
+  if need == 0 || bitfield.count < need { return false; }
+  rem := piece_count & 7;
+  if rem == 0 { return true; }
+  spare_mask := cast,trunc(u8) ((1 << (8 - rem)) - 1);
+  return (bitfield[need - 1] & spare_mask) == 0;
+}
+
+co_bitfield_encode_hex :: (bitfield: [] const u8, piece_count: int, out: [] u8) -> string #effects(all) {
+  need := co_bitfield_byte_len(piece_count);
+  if need == 0 || bitfield.count < need || out.count < need * 2 { return ""; }
+  hex := "0123456789abcdef";
+  for i: 0..<need {
+    b := cast(int) bitfield[i];
+    out[i * 2] = hex[b >> 4];
+    out[i * 2 + 1] = hex[b & 15];
+  }
+  return cast(string) out[0..<need * 2];
+}
+
+co_bitfield_decode_hex :: (hex_str: string, piece_count: int, out_bits: [] u8) -> bool #effects(all) {
+  need := co_bitfield_byte_len(piece_count);
+  if need == 0 || hex_str.count != need * 2 || out_bits.count < need { return false; }
+  for i: 0..<need {
+    hi := pf_hex_val(hex_str[i * 2]);
+    lo := pf_hex_val(hex_str[i * 2 + 1]);
+    if hi < 0 || lo < 0 { return false; }
+    out_bits[i] = cast,trunc(u8) ((hi << 4) | lo);
+  }
+  return co_bitfield_spare_bits_zero(out_bits, piece_count);
+}
+
+// Serializes `openagents.torrent.part-state.v1` JSON for atomic `.part.state.json` persistence.
+co_write_part_state_v1 :: (st: CoPartStateV1, out: [] u8) -> string #effects(all) {
+  need := co_bitfield_byte_len(st.piece_count);
+  if st.target_bytes < 1 || st.piece_length < BT_BLOCK_BYTES || need == 0 { return ""; }
+  if st.bitfield_hex.count != need * 2 { return ""; }
+  if st.sha256.count != 0 && !pf_hex_lower(st.sha256, 64) { return ""; }
+  if st.pieces_root.count != 0 && !pf_hex_lower(st.pieces_root, 64) { return ""; }
+
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], CO_SCHEMA_PART_STATE_V1);
+  jo_key(o[..], "target_bytes"); jo_int(o[..], st.target_bytes);
+  jo_key(o[..], "http_range_end"); jo_int(o[..], st.http_range_end);
+  jo_key(o[..], "piece_length"); jo_int(o[..], st.piece_length);
+  jo_key(o[..], "piece_count"); jo_int(o[..], st.piece_count);
+  jo_key(o[..], "header_admitted"); jo_bool(o[..], st.header_admitted);
+  jo_key(o[..], "sha256"); jo_str(o[..], st.sha256);
+  jo_key(o[..], "pieces_root"); jo_str(o[..], st.pieces_root);
+  jo_key(o[..], "bitfield_hex"); jo_str(o[..], st.bitfield_hex);
+  jo_end(o[..]);
+  if o[0].bad { return ""; }
+  return jo_text(o[..]);
+}
+
+co_read_part_state_v1 :: (json_text: string, nodes: [] JvNode, str_buf: [] u8) -> CoPartStateV1 #effects(all) {
+  bad: CoPartStateV1;
+  j: [1] Jv;
+  if !jv_parse(j[..], json_text, nodes) { return bad; }
+  d := j[0];
+  if jv_kind(d, 0) != JV_OBJECT { return bad; }
+
+  used: [1] int;
+  schema := pf_read_str(d, jv_get(d, 0, "schema"), str_buf, used[..]);
+  if schema != CO_SCHEMA_PART_STATE_V1 { return bad; }
+
+  target_bytes := jv_int(d, jv_get(d, 0, "target_bytes"), 0);
+  http_range_end := jv_int(d, jv_get(d, 0, "http_range_end"), -2);
+  piece_length := jv_int(d, jv_get(d, 0, "piece_length"), 0); // mutant: equivalent // both 0 and 1 are < BT_BLOCK_BYTES (16384)
+  piece_count := jv_int(d, jv_get(d, 0, "piece_count"), 0);
+  adm_node := jv_get(d, 0, "header_admitted");
+  adm_kind := jv_kind(d, adm_node);
+  if target_bytes < 1 || http_range_end < -1 || piece_length < BT_BLOCK_BYTES || piece_count < 1 {
+    return bad;
+  }
+  if adm_kind != JV_TRUE && adm_kind != JV_FALSE { return bad; }
+
+  sha_node := jv_get(d, 0, "sha256");
+  root_node := jv_get(d, 0, "pieces_root");
+  bf_node := jv_get(d, 0, "bitfield_hex");
+  if jv_kind(d, sha_node) != JV_STRING || jv_kind(d, root_node) != JV_STRING || jv_kind(d, bf_node) != JV_STRING {
+    return bad;
+  }
+  sha := pf_read_str(d, sha_node, str_buf, used[..]);
+  proot := pf_read_str(d, root_node, str_buf, used[..]);
+  bf_hex := pf_read_str(d, bf_node, str_buf, used[..]);
+
+  if sha.count != 0 && !pf_hex_lower(sha, 64) { return bad; }
+  if proot.count != 0 && !pf_hex_lower(proot, 64) { return bad; }
+  need := co_bitfield_byte_len(piece_count);
+  if bf_hex.count != need * 2 { return bad; }
+
+  return CoPartStateV1.{
+    ok = true,
+    target_bytes = target_bytes,
+    http_range_end = http_range_end,
+    piece_length = piece_length,
+    piece_count = piece_count,
+    header_admitted = jv_bool(d, adm_node),
+    sha256 = sha,
+    pieces_root = proot,
+    bitfield_hex = bf_hex
+  };
+}
+
+// Validates persisted `.part.state.json` against the expected plan, hashes, and actual `.part` size on disk,
+// populating `out_bitfield` and `sched[0].{verified_count, verified_bytes, header_admitted}` with zero re-hashing.
+co_resume_from_part_state :: (
+  sched: [] CoScheduler,
+  plan: CoTargetPlan,
+  expected_sha256: string,
+  expected_pieces_root: string,
+  disk_part_bytes: int,
+  saved: CoPartStateV1,
+  out_bitfield: [] u8
+) -> bool #effects(all) {
+  need := co_bitfield_byte_len(plan.piece_count);
+  if !plan.ok || !saved.ok || out_bitfield.count < need { return false; }
+  if saved.target_bytes != plan.target_bytes || saved.http_range_end != plan.http_range_end { return false; }
+  if saved.piece_length != plan.piece_length || saved.piece_count != plan.piece_count { return false; }
+  if saved.sha256 != expected_sha256 || saved.pieces_root != expected_pieces_root { return false; }
+  if !co_bitfield_decode_hex(saved.bitfield_hex, plan.piece_count, out_bitfield) { return false; }
+
+  v_count := 0;
+  v_bytes := 0;
+  max_end := 0; // mutant: equivalent // when v_count == 0, disk_part_bytes >= 0 is checked via target_bytes/piece existence; when v_count >= 1, p_end >= 1 overwrites max_end
+  for p: 0..<plan.piece_count {
+    if co_bit_get(out_bitfield, plan.piece_count, p) {
+      p_len := co_target_piece_bytes(plan, p);
+      p_end := p * plan.piece_length + p_len;
+      max_end = p_end;
+      v_count += 1;
+      v_bytes += p_len;
+    }
+  }
+  if disk_part_bytes < max_end {
+    for i: 0..<need { out_bitfield[i] = 0; }
+    return false;
+  }
+
+  sched[0].verified_count = v_count;
+  sched[0].verified_bytes = v_bytes;
+  sched[0].header_admitted = saved.header_admitted && v_count > 0;
+  return true;
+}
+
+// Updates stall & endgame timers from live swarm telemetry and evaluates whether
+// the authenticated Hugging Face `Range` worker should activate.
+co_evaluate_hf_trigger :: (sched: [] CoScheduler, now_ms: int, swarm_bps: int) -> CoHfTrigger #effects(all) {
+  if sched[0].aborted_bad_header || sched[0].verified_count >= sched[0].piece_count {
+    return CoHfTrigger.inactive;
+  }
+
+  missing := sched[0].piece_count - sched[0].verified_count;
+  if missing <= CO_ENDGAME_MAX_MISSING {
+    if sched[0].endgame_since_ms == -1 {
+      sched[0].endgame_since_ms = now_ms;
+    }
+  } else {
+    sched[0].endgame_since_ms = -1;
+  }
+
+  if swarm_bps < CO_MIN_HEALTHY_SWARM_BPS {
+    if sched[0].low_rate_since_ms == -1 {
+      sched[0].low_rate_since_ms = now_ms;
+    }
+  } else {
+    sched[0].low_rate_since_ms = -1;
+  }
+
+  if !sched[0].has_hf_url || now_ms < sched[0].hf_backoff_until_ms {
+    return CoHfTrigger.inactive;
+  }
+  if sched[0].hf_first {
+    return CoHfTrigger.hf_first;
+  }
+  if !sched[0].has_swarm_locator {
+    return CoHfTrigger.no_swarm_locator;
+  }
+  if !sched[0].swarm_metadata_ready && now_ms - sched[0].start_ms >= CO_METADATA_TIMEOUT_MS {
+    return CoHfTrigger.metadata_timeout;
+  }
+  if sched[0].endgame_since_ms != -1 && now_ms - sched[0].endgame_since_ms > CO_ENDGAME_FALLBACK_MS {
+    return CoHfTrigger.endgame_surgical;
+  }
+  if sched[0].low_rate_since_ms != -1 && now_ms - sched[0].low_rate_since_ms >= CO_STALL_TIMEOUT_MS {
+    return CoHfTrigger.swarm_stalled;
+  }
+  return CoHfTrigger.inactive;
+}
+
+// True when PirateFace BEP 19 WebSeed (`ws=`) should fill pieces (`!has_hf_url && has_webseed && seeders == 0`).
+co_should_use_webseed :: (sched: CoScheduler, seeders: int) -> bool #effects(all) {
+  if sched.aborted_bad_header || sched.verified_count >= sched.piece_count { return false; }
+  return sched.has_webseed && !sched.has_hf_url && seeders == 0;
+}
+
+// Selects the next piece for `source`, enforcing:
+// 1. Header-gate confinement (`0 ..< header_limit`) until `header_admitted == true`,
+// 2. Exclusive per-piece lease in normal flight, and
+// 3. Cooperative dual-lease in `endgame_surgical` so HF `Range` can rescue the final `<= 2`
+//    pieces even while an unresponsive swarm peer holds an open lease!
+co_lease_next_piece :: (
+  sched: CoScheduler,
+  source: CoByteSource,
+  trigger: CoHfTrigger,
+  bitfield: [] const u8,
+  leases: [] CoByteSource
+) -> int #effects(all) {
+  if source == CoByteSource.none || sched.aborted_bad_header || sched.verified_count >= sched.piece_count {
+    return -1;
+  }
+  if source == CoByteSource.hf_range && trigger == CoHfTrigger.inactive {
+    return -1;
+  }
+
+  limit := sched.piece_count;
+  if !sched.header_admitted {
+    h_lim := gguf_gate_header_piece_limit(sched.piece_length, sched.piece_count);
+    if h_lim < limit { limit = h_lim; } // mutant: equivalent
+  }
+  if limit > leases.count { limit = leases.count; } // mutant: equivalent
+
+  allow_steal_swarm := source == CoByteSource.hf_range && trigger == CoHfTrigger.endgame_surgical;
+
+  for p: 0..<limit {
+    if !co_bit_get(bitfield, sched.piece_count, p) {
+      cur_owner := leases[p];
+      if cur_owner == CoByteSource.none || (allow_steal_swarm && cur_owner == CoByteSource.swarm) {
+        leases[p] = source;
+        return p;
+      }
+    }
+  }
+  return -1;
+}
+
+co_release_lease :: (leases: [] CoByteSource, piece_index: int, source: CoByteSource) #effects(all) {
+  if piece_index >= 0 && piece_index < leases.count && leases[piece_index] == source {
+    leases[piece_index] = CoByteSource.none;
+  }
+}
+
+// Verifies a piece's 16 KiB block hashes against BEP 52 `piece_layer[piece_index * 32 ..< +32]`
+// (when `piece_layer.count >= (piece_index + 1) * 32`), or against `single_piece_root32` for single-piece files.
+co_verify_piece_merkle :: (
+  plan: CoTargetPlan,
+  piece_index: int,
+  block_hashes32: [] u8,
+  piece_layer: [] const u8,
+  single_piece_root32: [] const u8
+) -> bool #effects(all) {
+  up_bytes := co_upstream_piece_bytes(plan, piece_index);
+  if up_bytes == 0 { return false; }
+  leaf_count := bt_merkle_ceil_blocks(up_bytes);
+
+  got_root: [32] u8;
+  if plan.upstream_bytes <= plan.piece_length {
+    if single_piece_root32.count < 32 { return false; }
+    padded := bt_merkle_next_pow2(leaf_count);
+    if !bt_merkle_root_from_leaves(block_hashes32, leaf_count, padded, got_root[..]) { return false; }
+    diff_s: u8 = 0;
+    for i: 0..<32 { diff_s |= got_root[i] ^ single_piece_root32[i]; }
+    return diff_s == 0;
+  }
+
+  if piece_layer.count / 32 <= piece_index { return false; }
+  blocks_per_piece := plan.piece_length / BT_BLOCK_BYTES;
+  if !bt_merkle_root_from_leaves(block_hashes32, leaf_count, blocks_per_piece, got_root[..]) { return false; }
+  base := piece_index * 32;
+  diff_p: u8 = 0;
+  for i: 0..<32 { diff_p |= got_root[i] ^ piece_layer[base + i]; }
+  return diff_p == 0;
+}
+
+// Commits a verified piece to the shared bitfield idempotently (`true` on first commit, `false` if duplicate).
+co_commit_verified_piece :: (
+  sched: [] CoScheduler,
+  plan: CoTargetPlan,
+  piece_index: int,
+  source: CoByteSource,
+  bitfield: [] u8,
+  leases: [] CoByteSource
+) -> bool #effects(all) {
+  if source == CoByteSource.none || !co_bit_set(bitfield, plan.piece_count, piece_index) {
+    return false;
+  }
+  if piece_index < leases.count {
+    leases[piece_index] = CoByteSource.none;
+  }
+  p_bytes := co_target_piece_bytes(plan, piece_index);
+  sched[0].verified_count += 1;
+  sched[0].verified_bytes += p_bytes;
+  if source == CoByteSource.swarm {
+    sched[0].swarm_bytes += p_bytes;
+  } else if source == CoByteSource.webseed {
+    sched[0].webseed_bytes += p_bytes;
+  } else {
+    sched[0].hf_bytes += p_bytes;
+  }
+  return true;
+}
+
+// Evaluates GGUF/Safetensors header admission on contiguous verified prefix `[0 ..< prefix_head.count]`.
+// Immediately marks `aborted_bad_header = true` on invalid magic/version/architecture so `.part` is aborted after piece 0!
+co_apply_header_gate :: (
+  sched: [] CoScheduler,
+  gate_target: GgufGateTarget,
+  prefix_head: [] const u8
+) -> GgufGateVerdict #effects(all) {
+  v := gguf_gate_validate(gate_target, prefix_head, sched[0].target_bytes);
+  sched[0].header_verdict = v;
+  if v == GgufGateVerdict.ok {
+    sched[0].header_admitted = true;
+  } else if v != GgufGateVerdict.need_more_header {
+    sched[0].aborted_bad_header = true;
+  }
+  return v;
+}

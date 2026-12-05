@@ -1166,6 +1166,19 @@
       "note": "PirateFace's public BitTorrent v1+v2 (BEP 52) swarm discovery REST API (POST /api/files/by-sha256, GET /api/files/<root>, GET /api/torrents, GET /api/trackers; #14362). Anticorruption layer: runtime/local/pirateface.coax is the only Coax file that parses PirateFace JSON/tracker replies into typed OpenAgents records (PfShaRow, PfFileSwarm, PfRepoAnswer)."
     },
     {
+      "id": "openagents.torrent.part-state.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/torrent-part-state-v1.json",
+      "codec": "runtime/local/torrent-co-scheduler.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/torrent-co-scheduler.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/torrent-co-scheduler-io.coax"
+      ],
+      "note": "Crash-safe <weights>.part.state.json companion bitfield and target/slice pin state for the unified BEP 52 BitTorrent + Hugging Face Range piece co-scheduler (#14366)."
+    },
+    {
       "id": "google.decisions.v1beta",
       "kind": "external",
       "owner": "psionic",

@@ -1,0 +1,450 @@
+// Exhaustive unit, simulation, and mutation checks for runtime/local/torrent-co-scheduler.coax (#14366).
+
+#forall "co_token_clean accepts strictly visible non-space ASCII 33..=126" raw: 0..<256 {
+  b := [1] u8.[cast,trunc(u8) raw];
+  want := raw >= 33 && raw <= 126;
+  #assert co_token_clean(cast(string) b[..]) == want;
+}
+
+#test "target & httpRangeEnd prefix-slice planner and piece byte geometry" {
+  #assert !co_plan_target(0, 16384, -1).ok;
+  #assert co_plan_target(1, 16384, -1).ok && co_plan_target(1, 16384, -1).target_bytes == 1;
+  #assert !co_plan_target(1000, 8192, -1).ok;
+  #assert !co_plan_target(1000, 24576, -1).ok;
+  #assert !co_plan_target(1000, 16384, -2).ok;
+  #assert !co_plan_target(1000, 16384, 1000).ok;
+  #assert !co_plan_target(16384 * 57001, 16384, -1).ok;
+  #assert co_plan_target(16384 * 57000, 16384, -1).ok;
+
+  // Exact +1 byte over piece boundary (`16385` -> 2 pieces, last_target_piece_bytes == 1):
+  p_plus1 := co_plan_target(16385, 16384, -1);
+  #assert p_plus1.ok && p_plus1.piece_count == 2 && p_plus1.last_target_piece_bytes == 1;
+
+  full := co_plan_target(33768, 16384, -1);
+  #assert full.ok && !full.is_prefix_slice && full.target_bytes == 33768 && full.piece_count == 3 && full.last_target_piece_bytes == 1000;
+  #assert co_target_piece_bytes(full, -1) == 0 && co_target_piece_bytes(full, 3) == 0;
+  #assert co_target_piece_bytes(full, 0) == 16384 && co_target_piece_bytes(full, 1) == 16384 && co_target_piece_bytes(full, 2) == 1000;
+  #assert co_upstream_piece_bytes(full, -1) == 0 && co_upstream_piece_bytes(full, 3) == 0;
+  #assert co_upstream_piece_bytes(full, 0) == 16384 && co_upstream_piece_bytes(full, 2) == 1000;
+
+  maple := co_plan_target(2500000000, 2097152, 2287385183);
+  #assert maple.ok && maple.is_prefix_slice && maple.target_bytes == 2287385184 && maple.piece_count == 1091;
+  #assert co_target_piece_bytes(maple, 1090) == 2287385184 - 1090 * 2097152;
+  #assert co_upstream_piece_bytes(maple, 1090) == 2097152;
+
+  exact_end := co_plan_target(32768, 16384, 32767);
+  #assert exact_end.ok && !exact_end.is_prefix_slice && exact_end.target_bytes == 32768 && exact_end.piece_count == 2 && exact_end.last_target_piece_bytes == 16384;
+  one_b := co_plan_target(32768, 16384, 0);
+  #assert one_b.ok && one_b.is_prefix_slice && one_b.target_bytes == 1 && one_b.piece_count == 1 && one_b.last_target_piece_bytes == 1;
+
+  bad_plan: CoTargetPlan;
+  #assert co_target_piece_bytes(bad_plan, 0) == 0 && co_upstream_piece_bytes(bad_plan, 0) == 0;
+}
+
+#test "strict HF_TOKEN origin confinement, HTTP chunk planner, and Range formatter exact boundaries" {
+  tok := "hf_secretToken123";
+  #assert co_should_send_hf_token("https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/model.gguf", tok) == true;
+  #assert co_should_send_hf_token("https://huggingface.co:443/ggml-org/model.gguf", tok) == true;
+  #assert co_should_send_hf_token("https://huggingface.co", tok) == true;
+
+  #assert co_should_send_hf_token("http://huggingface.co/ggml-org/model.gguf", tok) == false;
+  #assert co_should_send_hf_token("https://huggingface.co:8443/ggml-org/model.gguf", tok) == false;
+  #assert co_should_send_hf_token("https://huggingface.co.evil.com/model.gguf", tok) == false;
+  #assert co_should_send_hf_token("https://cas-bridge.xethub.hf.co/xet-bridge-us/123", tok) == false;
+  #assert co_should_send_hf_token("https://cdn-lfs.huggingface.co/repos/123", tok) == false;
+  #assert co_should_send_hf_token("https://pirateface.co/api/ws/ggml-org/model", tok) == false;
+  #assert co_should_send_hf_token("https://pirateface.co/api/files/by-sha256", tok) == false;
+  #assert co_should_send_hf_token("http://tracker.pirateface.co:6969/announce", tok) == false;
+  #assert co_should_send_hf_token("http://127.0.0.1:8080/model.gguf", tok) == false;
+  #assert co_should_send_hf_token("https://huggingface.co/a", "") == false;
+  #assert co_should_send_hf_token("https://huggingface.co/a", "a b") == false;
+
+  #assert !co_plan_http_chunk("https://huggingface.co/a", tok, -1, 100, 0).ok;
+  #assert !co_plan_http_chunk("https://huggingface.co/a", tok, 0, 0, 0).ok;
+  #assert !co_plan_http_chunk("https://huggingface.co/a", tok, 0, 100, -1).ok;
+  #assert !co_plan_http_chunk("https://huggingface.co/a", tok, 0, 100, 100).ok;
+  c_min := co_plan_http_chunk("https://huggingface.co/a", tok, 0, 1, 0);
+  #assert c_min.ok && c_min.file_offset == 0 && c_min.byte_len == 1 && c_min.range_end_inclusive == 0 && c_min.send_hf_auth;
+
+  c1 := co_plan_http_chunk("https://huggingface.co/a", tok, 4194304, 2500000, 0);
+  #assert c1.ok && c1.file_offset == 4194304 && c1.byte_len == 1048576 && c1.range_end_inclusive == 5242879 && c1.send_hf_auth;
+  c2 := co_plan_http_chunk("https://cas-bridge.xethub.hf.co/signed", tok, 4194304, 2500000, 2097152);
+  #assert c2.ok && c2.file_offset == 6291456 && c2.byte_len == 402848 && c2.range_end_inclusive == 6694303 && !c2.send_hf_auth;
+
+  hdr_buf: [64] u8;
+  #assert co_write_uint_dec(hdr_buf[..], -1, 5) == -1;
+  #assert co_write_uint_dec(hdr_buf[..], 0, -1) == -1;
+  #assert co_write_uint_dec(hdr_buf[..], 0, 0) == 1 && hdr_buf[0] == '0';
+  #assert co_write_uint_dec(hdr_buf[..], 0, 1) == 1 && hdr_buf[0] == '1';
+  #assert co_write_uint_dec(hdr_buf[0..<1], 0, 12) == -1;
+
+  #assert co_format_range_header(-1, 10, hdr_buf[..]) == "";
+  #assert co_format_range_header(10, 9, hdr_buf[..]) == "";
+  #assert co_format_range_header(0, 0, hdr_buf[0..<15]) == ""; // < prefix.count + 3 (16)
+  #assert co_format_range_header(100, 200, hdr_buf[0..<16]) == ""; // fits >= 16, fails on start/dash/end!
+  #assert co_format_range_header(1000, 2000, hdr_buf[0..<16]) == ""; // start "1000" overflows 16 -> at == -1!
+  #assert co_format_range_header(100, 200, hdr_buf[0..<17]) == ""; // fits "Range: bytes=100-", fails on end!
+  #assert co_format_range_header(0, 0, hdr_buf[0..<16]) == "Range: bytes=0-0";
+  #assert co_format_range_header(4194304, 5242879, hdr_buf[..]) == "Range: bytes=4194304-5242879";
+}
+
+#test "bitfield MSB-first codec, spare-bit guard, .part.state.json roundtrip, and crash-safe resume validation" {
+  #assert co_bitfield_byte_len(0) == 0 && co_bitfield_byte_len(1) == 1 && co_bitfield_byte_len(8) == 1 && co_bitfield_byte_len(9) == 2;
+
+  bf: [2] u8;
+  bf_ones := [2] u8.[0xff, 0xff];
+  #assert !co_bit_get(bf_ones[..], 10, -1) && !co_bit_get(bf_ones[..], 10, 10) && !co_bit_get(bf_ones[0..<1], 10, 9);
+  #assert !co_bit_set(bf[..], 10, -1) && !co_bit_set(bf[..], 10, 10) && !co_bit_set(bf[0..<1], 10, 9);
+  #assert co_bit_set(bf[..], 10, 0) == true;
+  #assert co_bit_set(bf[..], 10, 0) == false;
+  #assert co_bit_set(bf[..], 10, 9) == true;
+  #assert bf[0] == 0x80 && bf[1] == 0x40;
+  #assert co_bit_get(bf[..], 10, 0) && !co_bit_get(bf[..], 10, 1) && co_bit_get(bf[..], 10, 9);
+  #assert co_bitfield_spare_bits_zero(bf[..], 10);
+
+  bf8 := [1] u8.[0xff];
+  #assert co_bitfield_spare_bits_zero(bf8[..], 8);
+  #assert !co_bitfield_spare_bits_zero(bf8[..], 0);
+  #assert !co_bitfield_spare_bits_zero(bf8[0..<0], 8);
+
+  // Test need == 1 (`1 * 2 == 2 != 1 + 2 == 3`) and `0xff` (`b & 15 == 15 -> 'f'`) and `0x0f` (`hi == 0`!):
+  hex_buf: [8] u8;
+  #assert co_bitfield_encode_hex(bf8[..], 0, hex_buf[..]) == "";
+  #assert co_bitfield_encode_hex(bf[0..<1], 10, hex_buf[..]) == "";
+  #assert co_bitfield_encode_hex(bf8[..], 8, hex_buf[0..<1]) == "";
+  #assert co_bitfield_encode_hex(bf8[..], 8, hex_buf[0..<2]) == "ff";
+  #assert co_bitfield_encode_hex(bf[..], 10, hex_buf[0..<4]) == "8040";
+
+  dec: [2] u8;
+  #assert co_bitfield_decode_hex("0f", 8, dec[..]) && dec[0] == 0x0f;
+  #assert !co_bitfield_decode_hex("0f00", 8, dec[..]); // wrong hex length for need == 1!
+  #assert co_bitfield_decode_hex("8040", 10, dec[..]) && dec[0] == 0x80 && dec[1] == 0x40;
+  #assert !co_bitfield_decode_hex("8060", 10, dec[..]); // spare bit 0x20 set
+  #assert !co_bitfield_decode_hex("8041", 10, dec[..]); // lowest spare bit 0x01 set!
+  #assert !co_bitfield_decode_hex("804", 10, dec[..]);
+  #assert !co_bitfield_decode_hex("804g", 10, dec[..]);
+  #assert !co_bitfield_decode_hex("g040", 10, dec[..]);
+  #assert !co_bitfield_decode_hex("8040", 0, dec[..]);
+  #assert !co_bitfield_decode_hex("8040", 10, dec[0..<1]);
+
+  sha := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  proot := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+  st_in := CoPartStateV1.{
+    ok = true,
+    target_bytes = 160000,
+    http_range_end = -1,
+    piece_length = 16384,
+    piece_count = 10,
+    header_admitted = true,
+    sha256 = sha,
+    pieces_root = proot,
+    bitfield_hex = "8040"
+  };
+  jbuf: [1024] u8;
+  json_txt := co_write_part_state_v1(st_in, jbuf[..]);
+  #assert json_txt.count > 0;
+  #assert co_write_part_state_v1(st_in, jbuf[0..<20]) == "";
+
+  // Test 1-byte / 1-piece / empty-hash valid state (`need == 1`, `target_bytes == 1`, `header_admitted == false`):
+  st_min := CoPartStateV1.{
+    ok = true,
+    target_bytes = 1,
+    http_range_end = 0,
+    piece_length = 16384,
+    piece_count = 1,
+    header_admitted = false,
+    sha256 = "",
+    pieces_root = "",
+    bitfield_hex = "00"
+  };
+  jbuf_min: [512] u8;
+  json_min := co_write_part_state_v1(st_min, jbuf_min[..]);
+  #assert json_min.count > 0;
+
+  bad_st := st_min; bad_st.target_bytes = 0; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+  bad_st = st_min; bad_st.piece_length = 8192; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+  bad_st = st_min; bad_st.piece_count = 0; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+  bad_st = st_min; bad_st.bitfield_hex = "000"; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+  bad_st = st_min; bad_st.sha256 = "x"; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+  bad_st = st_min; bad_st.pieces_root = "x"; #assert co_write_part_state_v1(bad_st, jbuf_min[..]) == "";
+
+  nodes: [64] JvNode;
+  sbuf: [1024] u8;
+  parsed := co_read_part_state_v1(json_txt, nodes[..], sbuf[..]);
+  #assert parsed.ok && parsed.target_bytes == 160000 && parsed.piece_count == 10 && parsed.header_admitted && parsed.bitfield_hex == "8040";
+
+  sbuf_min: [512] u8;
+  parsed_min := co_read_part_state_v1(json_min, nodes[..], sbuf_min[..]);
+  #assert parsed_min.ok && parsed_min.target_bytes == 1 && !parsed_min.header_admitted && parsed_min.sha256 == "" && parsed_min.pieces_root == "" && parsed_min.bitfield_hex == "00";
+
+  bad_sbuf: [512] u8;
+  #assert !co_read_part_state_v1("not json", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("[]", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"wrong\"}", nodes[..], bad_sbuf[..]).ok;
+  // Individual field rejections in co_read_part_state_v1:
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":0,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":0,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":1,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":1,\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":1,\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":1}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"x\",\"pieces_root\":\"\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"x\",\"bitfield_hex\":\"80\"}", nodes[..], bad_sbuf[..]).ok;
+  #assert !co_read_part_state_v1("{\"schema\":\"openagents.torrent.part-state.v1\",\"target_bytes\":1,\"http_range_end\":-1,\"piece_length\":16384,\"piece_count\":1,\"header_admitted\":true,\"sha256\":\"\",\"pieces_root\":\"\",\"bitfield_hex\":\"800\"}", nodes[..], bad_sbuf[..]).ok;
+
+  plan := co_plan_target(160000, 16384, -1);
+  sched: [1] CoScheduler;
+  res_bf: [2] u8;
+  #assert co_resume_from_part_state(sched[..], plan, sha, proot, 160000, parsed, res_bf[..]);
+  #assert sched[0].verified_count == 2 && sched[0].verified_bytes == 16384 + 12544 && sched[0].header_admitted;
+  #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 159999, parsed, res_bf[..]);
+  #assert res_bf[0] == 0 && res_bf[1] == 0;
+
+  // Individual mismatch branches in co_resume_from_part_state:
+  bad_plan := plan; bad_plan.ok = false;
+  bad_saved := parsed; bad_saved.ok = false;
+  #assert !co_resume_from_part_state(sched[..], bad_plan, sha, proot, 160000, parsed, res_bf[..]);
+  #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, bad_saved, res_bf[..]);
+  #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, parsed, res_bf[0..<1]);
+  m := parsed; m.target_bytes = 160001; #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, m, res_bf[..]);
+  m = parsed; m.http_range_end = 5; #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, m, res_bf[..]);
+  m = parsed; m.piece_length = 32768; #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, m, res_bf[..]);
+  m = parsed; m.piece_count = 9; #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, m, res_bf[..]);
+  #assert !co_resume_from_part_state(sched[..], plan, "", proot, 160000, parsed, res_bf[..]);
+  #assert !co_resume_from_part_state(sched[..], plan, sha, "", 160000, parsed, res_bf[..]);
+  m = parsed; m.bitfield_hex = "zzzz"; #assert !co_resume_from_part_state(sched[..], plan, sha, proot, 160000, m, res_bf[..]);
+
+  // header_admitted && v_count > 0 truth table:
+  m = parsed; m.bitfield_hex = "0000"; m.header_admitted = true;
+  #assert co_resume_from_part_state(sched[..], plan, sha, proot, 0, m, res_bf[..]);
+  #assert sched[0].verified_count == 0 && !sched[0].header_admitted;
+  m = parsed; m.bitfield_hex = "8000"; m.header_admitted = false;
+  #assert co_resume_from_part_state(sched[..], plan, sha, proot, 16384, m, res_bf[..]);
+  #assert sched[0].verified_count == 1 && !sched[0].header_admitted;
+  m.header_admitted = true;
+  #assert co_resume_from_part_state(sched[..], plan, sha, proot, 16384, m, res_bf[..]);
+  #assert sched[0].verified_count == 1 && sched[0].header_admitted;
+}
+
+#test "simulated 70% swarm kill -> 30% HF Range fallback with 0 wasted bytes, endgame < 12s rescue, and piece-0 bad header abort" {
+  plan := co_plan_target(160000, 16384, -1);
+  sched: [1] CoScheduler;
+  sched[0] = CoScheduler.{
+    target_bytes = plan.target_bytes,
+    upstream_bytes = plan.upstream_bytes,
+    http_range_end = -1,
+    piece_length = plan.piece_length,
+    piece_count = plan.piece_count,
+    has_swarm_locator = true,
+    has_hf_url = true,
+    has_webseed = true,
+    hf_first = false,
+    swarm_metadata_ready = false,
+    start_ms = 1000
+  };
+  bf: [2] u8;
+  leases: [10] CoByteSource;
+
+  #assert co_evaluate_hf_trigger(sched[..], 15999, 0) == CoHfTrigger.inactive;
+  #assert co_evaluate_hf_trigger(sched[..], 16000, 0) == CoHfTrigger.metadata_timeout;
+
+  // Exact healthy swarm threshold `262144` vs `262143`:
+  sched[0].swarm_metadata_ready = true;
+  #assert co_evaluate_hf_trigger(sched[..], 16500, 262144) == CoHfTrigger.inactive;
+  #assert sched[0].low_rate_since_ms == -1 && sched[0].endgame_since_ms == -1;
+  #assert co_lease_next_piece(sched[0], CoByteSource.hf_range, CoHfTrigger.inactive, bf[..], leases[..]) == -1;
+  #assert co_lease_next_piece(sched[0], CoByteSource.none, CoHfTrigger.hf_first, bf[..], leases[..]) == -1;
+
+  p0 := co_lease_next_piece(sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf[..], leases[..]);
+  #assert p0 == 0 && leases[0] == CoByteSource.swarm;
+  #assert co_commit_verified_piece(sched[..], plan, 0, CoByteSource.swarm, bf[..], leases[..]);
+  #assert leases[0] == CoByteSource.none;
+  head_qwen: [64] u8;
+  nq := gguf_gate_test_fixture(head_qwen[..], "GGUF", 3, "qwen4exp");
+  #assert co_apply_header_gate(sched[..], GgufGateTarget.gguf_qwen4, head_qwen[0..<nq]) == GgufGateVerdict.ok;
+  #assert sched[0].header_verdict == GgufGateVerdict.ok && sched[0].header_admitted && !sched[0].aborted_bad_header;
+
+  // Swarm completes 70% (pieces 0..6 = 7 of 10 pieces -> missing == 3, NOT endgame yet!):
+  for p: 1..<7 {
+    lp := co_lease_next_piece(sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf[..], leases[..]);
+    #assert lp == p;
+    #assert co_commit_verified_piece(sched[..], plan, p, CoByteSource.swarm, bf[..], leases[..]);
+  }
+  #assert sched[0].verified_count == 7 && sched[0].swarm_bytes == 7 * 16384 && sched[0].hf_bytes == 0;
+
+  // At t=20,000 ms, swarm drops to 262,143 B/s (1 byte below 256 KiB/s!):
+  #assert co_evaluate_hf_trigger(sched[..], 20000, 262143) == CoHfTrigger.inactive;
+  #assert sched[0].low_rate_since_ms == 20000 && sched[0].endgame_since_ms == -1;
+  #assert co_evaluate_hf_trigger(sched[..], 49999, 262143) == CoHfTrigger.inactive;
+  trig := co_evaluate_hf_trigger(sched[..], 50000, 262143);
+  #assert trig == CoHfTrigger.swarm_stalled;
+
+  // Outside endgame_surgical, hf_range MUST NOT steal an active swarm lease on piece 7:
+  leases[7] = CoByteSource.swarm;
+  #assert co_lease_next_piece(sched[0], CoByteSource.hf_range, trig, bf[..], leases[..]) == 8;
+  co_release_lease(leases[..], 8, CoByteSource.hf_range);
+  co_release_lease(leases[..], 7, CoByteSource.swarm);
+
+  hp7 := co_lease_next_piece(sched[0], CoByteSource.hf_range, trig, bf[..], leases[..]);
+  #assert hp7 == 7;
+  #assert co_commit_verified_piece(sched[..], plan, 7, CoByteSource.hf_range, bf[..], leases[..]);
+
+  // Now missing == 2 (pieces 8 and 9 -> enters endgame at t=51,000 ms, while swarm_bps == 262144 resets low_rate_since_ms!):
+  #assert co_evaluate_hf_trigger(sched[..], 51000, 262144) == CoHfTrigger.inactive;
+  #assert sched[0].endgame_since_ms == 51000 && sched[0].low_rate_since_ms == -1;
+  // Also verify if verified_count temporarily were 6 (`missing == 4`), endgame_since_ms resets to -1:
+  sched[0].verified_count = 6;
+  _ = co_evaluate_hf_trigger(sched[..], 51500, 262144);
+  #assert sched[0].endgame_since_ms == -1;
+  sched[0].verified_count = 8;
+  _ = co_evaluate_hf_trigger(sched[..], 52000, 262144);
+  #assert sched[0].endgame_since_ms == 52000;
+
+  #assert co_commit_verified_piece(sched[..], plan, 8, CoByteSource.swarm, bf[..], leases[..]);
+  #assert co_lease_next_piece(sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf[..], leases[..]) == 9;
+  #assert leases[9] == CoByteSource.swarm;
+
+  // At t=62,000 ms (exact 10,000 ms) -> inactive; at t=62,001 ms (< 12s!) -> `endgame_surgical`!
+  #assert co_evaluate_hf_trigger(sched[..], 62000, 262144) == CoHfTrigger.inactive;
+  trig_eg := co_evaluate_hf_trigger(sched[..], 62001, 262144);
+  #assert trig_eg == CoHfTrigger.endgame_surgical;
+
+  // Swarm itself MUST NOT steal its own lease even when trigger == endgame_surgical:
+  #assert co_lease_next_piece(sched[0], CoByteSource.swarm, trig_eg, bf[..], leases[..]) == -1;
+  // HF Range DOES dual-lease piece 9 in endgame_surgical!
+  #assert co_lease_next_piece(sched[0], CoByteSource.hf_range, trig_eg, bf[..], leases[..]) == 9;
+  #assert co_commit_verified_piece(sched[..], plan, 9, CoByteSource.hf_range, bf[..], leases[..]);
+  #assert !co_commit_verified_piece(sched[..], plan, 9, CoByteSource.swarm, bf[..], leases[..]);
+  #assert !co_commit_verified_piece(sched[..], plan, 9, CoByteSource.none, bf[..], leases[..]);
+
+  // All 10 pieces verified -> lease and trigger both stop:
+  #assert sched[0].verified_count == 10 && sched[0].verified_bytes == 160000;
+  #assert sched[0].swarm_bytes == 8 * 16384 && sched[0].hf_bytes == 16384 + 12544;
+  bf_empty: [2] u8;
+  #assert co_lease_next_piece(sched[0], CoByteSource.swarm, CoHfTrigger.hf_first, bf_empty[..], leases[..]) == -1;
+  #assert co_evaluate_hf_trigger(sched[..], 70000, 0) == CoHfTrigger.inactive;
+
+  // Test has_hf_url == false, hf_backoff_until_ms boundary, hf_first, and no_swarm_locator:
+  hf_mode: [1] CoScheduler;
+  hf_mode[0] = CoScheduler.{
+    target_bytes = 32768,
+    upstream_bytes = 32768,
+    http_range_end = -1,
+    piece_length = 16384,
+    piece_count = 2,
+    has_swarm_locator = true,
+    has_hf_url = false,
+    hf_first = true,
+    hf_backoff_until_ms = 5000
+  };
+  #assert co_evaluate_hf_trigger(hf_mode[..], 6000, 0) == CoHfTrigger.inactive; // has_hf_url == false!
+  hf_mode[0].has_hf_url = true;
+  #assert co_evaluate_hf_trigger(hf_mode[..], 4999, 0) == CoHfTrigger.inactive; // < backoff
+  #assert co_evaluate_hf_trigger(hf_mode[..], 5000, 0) == CoHfTrigger.hf_first; // == backoff -> active!
+  hf_mode[0].hf_first = false;
+  hf_mode[0].has_swarm_locator = false;
+  #assert co_evaluate_hf_trigger(hf_mode[..], 5000, 0) == CoHfTrigger.no_swarm_locator;
+
+  // Piece-0 bad GGUF header abort + release_lease edge cases:
+  bad_sched: [1] CoScheduler;
+  bad_sched[0] = CoScheduler.{
+    target_bytes = 67108864,
+    upstream_bytes = 67108864,
+    http_range_end = -1,
+    piece_length = 16777216,
+    piece_count = 4,
+    has_swarm_locator = true,
+    has_hf_url = true,
+    swarm_metadata_ready = true
+  };
+  bf_bad: [1] u8;
+  leases_bad: [4] CoByteSource;
+  #assert co_lease_next_piece(bad_sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf_bad[..], leases_bad[..]) == 0;
+  #assert co_lease_next_piece(bad_sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf_bad[..], leases_bad[..]) == -1;
+  // Wrong source release is ignored; out-of-range release is safe:
+  co_release_lease(leases_bad[..], -1, CoByteSource.swarm);
+  co_release_lease(leases_bad[..], 4, CoByteSource.swarm);
+  co_release_lease(leases_bad[..], 0, CoByteSource.hf_range);
+  #assert leases_bad[0] == CoByteSource.swarm;
+  co_release_lease(leases_bad[..], 0, CoByteSource.swarm);
+  #assert leases_bad[0] == CoByteSource.none;
+
+  #assert co_apply_header_gate(bad_sched[..], GgufGateTarget.gguf_inkling2, head_qwen[0..<nq]) == GgufGateVerdict.wrong_architecture;
+  #assert bad_sched[0].header_verdict == GgufGateVerdict.wrong_architecture && bad_sched[0].aborted_bad_header;
+  #assert co_lease_next_piece(bad_sched[0], CoByteSource.swarm, CoHfTrigger.inactive, bf_bad[..], leases_bad[..]) == -1;
+  #assert co_evaluate_hf_trigger(bad_sched[..], 50000, 0) == CoHfTrigger.inactive;
+
+  // WebSeed truth table:
+  ws_sched := bad_sched[0];
+  ws_sched.has_hf_url = false;
+  ws_sched.has_webseed = true;
+  #assert co_should_use_webseed(ws_sched, 0) == false; // aborted_bad_header == true!
+  ws_sched.aborted_bad_header = false;
+  #assert co_should_use_webseed(ws_sched, 0) == true;
+  #assert co_should_use_webseed(ws_sched, 1) == false;
+  ws_sched.has_webseed = false;
+  #assert co_should_use_webseed(ws_sched, 0) == false;
+  ws_sched.has_webseed = true;
+  ws_sched.has_hf_url = true;
+  #assert co_should_use_webseed(ws_sched, 0) == false;
+  ws_sched.has_hf_url = false;
+  ws_sched.verified_count = 4;
+  #assert co_should_use_webseed(ws_sched, 0) == false;
+
+  ws_sched.verified_count = 0;
+  ws_box := [1] CoScheduler.[ws_sched];
+  // Also test commit with shorter leases slice (`leases_bad[0..<0]`):
+  #assert co_commit_verified_piece(ws_box[..], co_plan_target(67108864, 16777216, -1), 0, CoByteSource.webseed, bf_bad[..], leases_bad[0..<0]);
+  #assert ws_box[0].webseed_bytes == 16777216;
+}
+
+#test "BEP 52 Merkle piece verification exact single-piece boundary, byte-0/byte-31 diffs, and short buffers" {
+  data: [65536] u8;
+  for i: 0..<65536 { data[i] = cast,trunc(u8) ((i * 31 + 7) & 255); }
+
+  leaves: [128] u8;
+  _ = bt_sha256_bytes(data[0..<16384], leaves[0..<32]);
+  _ = bt_sha256_bytes(data[16384..<32768], leaves[32..<64]);
+  root_exact1p: [32] u8;
+  #assert bt_merkle_root_from_leaves(leaves[0..<64], 2, 2, root_exact1p[..]);
+
+  // Exact `upstream_bytes == piece_length` (32,768 == 32,768) uses `single_piece_root32`!
+  plan_exact1p := co_plan_target(32768, 32768, -1);
+  empty_layer: [1] u8;
+  #assert co_verify_piece_merkle(plan_exact1p, 0, leaves[0..<64], empty_layer[0..<0], root_exact1p[..]);
+  // Flip ONLY byte 0 of expected root, then ONLY byte 31:
+  root_exact1p[0] ^= 1;
+  #assert !co_verify_piece_merkle(plan_exact1p, 0, leaves[0..<64], empty_layer[0..<0], root_exact1p[..]);
+  root_exact1p[0] ^= 1;
+  root_exact1p[31] ^= 1;
+  #assert !co_verify_piece_merkle(plan_exact1p, 0, leaves[0..<64], empty_layer[0..<0], root_exact1p[..]);
+  root_exact1p[31] ^= 1;
+  // Short `block_hashes32` on BOTH single-piece and multi-piece paths:
+  plan_1leaf := co_plan_target(1000, 16384, -1);
+  #assert !co_verify_piece_merkle(plan_1leaf, 0, leaves[0..<31], empty_layer[0..<0], root_exact1p[..]);
+
+  // Multi-piece (`upstream_bytes == 32769 > piece_length == 32768`) uses `piece_layer`:
+  _ = bt_sha256_bytes(data[32768..<32769], leaves[64..<96]);
+  layer: [64] u8;
+  #assert bt_merkle_root_from_leaves(leaves[0..<64], 2, 2, layer[0..<32]);
+  #assert bt_merkle_root_from_leaves(leaves[64..<96], 1, 2, layer[32..<64]);
+  plan_2p := co_plan_target(32769, 32768, -1);
+  #assert !co_verify_piece_merkle(plan_2p, 0, leaves[0..<32], layer[..], empty_layer[0..<0]); // 1 leaf given, 2 needed!
+  #assert co_verify_piece_merkle(plan_2p, 0, leaves[0..<64], layer[..], empty_layer[0..<0]);
+  #assert co_verify_piece_merkle(plan_2p, 1, leaves[64..<96], layer[..], empty_layer[0..<0]);
+  // Flip ONLY byte 0 of `layer`, then ONLY byte 31:
+  layer[0] ^= 1;
+  #assert !co_verify_piece_merkle(plan_2p, 0, leaves[0..<64], layer[..], empty_layer[0..<0]);
+  layer[0] ^= 1;
+  layer[31] ^= 1;
+  #assert !co_verify_piece_merkle(plan_2p, 0, leaves[0..<64], layer[..], empty_layer[0..<0]);
+  layer[31] ^= 1;
+
+  #assert !co_verify_piece_merkle(plan_2p, -1, leaves[0..<64], layer[..], empty_layer[0..<0]);
+  #assert !co_verify_piece_merkle(plan_2p, 1, leaves[64..<96], layer[0..<32], empty_layer[0..<0]);
+  #assert !co_verify_piece_merkle(plan_exact1p, 0, leaves[0..<64], empty_layer[0..<0], empty_layer[0..<0]);
+}

@@ -1,0 +1,279 @@
+// Exhaustive boundary & #forall mutation checks for runtime/local/torrent-index-mirror.coax (#14366).
+
+#forall "digit, Base32, and RFC 3986 unreserved byte classifiers match exact ASCII sets" raw: 0..<256 {
+  c := cast,trunc(u8) raw;
+  want_digit := c >= 48 && c <= 57;
+  #assert pf_idx_is_digit(c) == want_digit;
+
+  b32 := pf_idx_b32_val(c);
+  if c >= 65 && c <= 90 {
+    #assert b32 == cast(int) c - 65;
+  } else if c >= 97 && c <= 122 {
+    #assert b32 == cast(int) c - 97;
+  } else if c >= 50 && c <= 55 {
+    #assert b32 == cast(int) c - 50 + 26;
+  } else {
+    #assert b32 == -1;
+  }
+
+  want_unres := (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c == 46 || c == 126;
+  #assert pf_idx_unreserved(c) == want_unres;
+}
+
+#test "date parser, 2-digit parser, slash finder, string ordering, and filename/path classifiers cover exact boundaries" {
+  #assert pf_idx_2digits("09", 0) == 9;
+  #assert pf_idx_2digits("90", 0) == 90;
+  #assert pf_idx_2digits("x9", 0) == -1;
+  #assert pf_idx_2digits("9x", 0) == -1;
+
+  #assert pf_idx_find_slash("/ab/c", 0) == 0;
+  #assert pf_idx_find_slash("/ab/c", 1) == 3;
+  #assert pf_idx_find_slash("/ab/c", 4) == -1;
+
+  #assert pf_idx_date_ok("2026-01-01") == true;
+  #assert pf_idx_date_ok("0999-12-31") == true;
+  #assert pf_idx_date_ok("2026-00-01") == false;
+  #assert pf_idx_date_ok("2026-13-01") == false;
+  #assert pf_idx_date_ok("2026-01-00") == false;
+  #assert pf_idx_date_ok("2026-01-32") == false;
+  #assert pf_idx_date_ok("2026/01-01") == false;
+  #assert pf_idx_date_ok("2026-01/01") == false;
+  #assert pf_idx_date_ok("2026-01-1") == false;
+  #assert pf_idx_date_ok("2026-01-010") == false;
+  #assert pf_idx_date_ok("x026-01-01") == false;
+  #assert pf_idx_date_ok("2x26-01-01") == false;
+  #assert pf_idx_date_ok("20x6-01-01") == false;
+  #assert pf_idx_date_ok("202x-01-01") == false;
+  #assert pf_idx_date_ok("2026-x1-01") == false;
+  #assert pf_idx_date_ok("2026-0x-01") == false;
+  #assert pf_idx_date_ok("2026-01-x1") == false;
+  #assert pf_idx_date_ok("2026-01-0x") == false;
+
+  #assert pf_idx_str_lt("a", "b") == true;
+  #assert pf_idx_str_lt("b", "a") == false;
+  #assert pf_idx_str_lt("ab", "ab") == false;
+  #assert pf_idx_str_lt("ab", "abc") == true;
+  #assert pf_idx_str_lt("abc", "ab") == false;
+  #assert pf_idx_str_lt("ax", "ay") == true;
+
+  d := [1] string.["stale"];
+  #assert pf_idx_classify_name("2026-11-09.txt", d[..]) == PfShardNameKind.shard && d[0] == "2026-11-09";
+  d[0] = "stale";
+  #assert pf_idx_classify_name("removed-2026-11-09.txt", d[..]) == PfShardNameKind.removed && d[0] == "2026-11-09";
+  d[0] = "stale";
+  #assert pf_idx_classify_name("2026-11-09.bin", d[..]) == PfShardNameKind.other && d[0] == "";
+  #assert pf_idx_classify_name("removed-2026-11-09.bin", d[..]) == PfShardNameKind.other && d[0] == "";
+  #assert pf_idx_classify_name("discard-2026-11-09.txt", d[..]) == PfShardNameKind.other && d[0] == "";
+  d[0] = "stale";
+  #assert pf_idx_classify_rel_path("LICENSE", d[..]) == PfShardNameKind.other && d[0] == "";
+  #assert pf_idx_classify_rel_path("shards/2026-11-09.txt", d[..]) == PfShardNameKind.shard && d[0] == "2026-11-09";
+  d[0] = "stale";
+  #assert pf_idx_classify_rel_path("shards/removed-2026-11-09.txt", d[..]) == PfShardNameKind.removed && d[0] == "2026-11-09";
+
+  plans := [5] PfSyncShardPlan.[
+    PfSyncShardPlan.{date = "2026-11-16", kind = PfShardNameKind.shard, rel_path = "shards/2026-11-16.txt", size = 100},
+    PfSyncShardPlan.{date = "2026-11-09", kind = PfShardNameKind.shard, rel_path = "shards/2026-11-09.txt", size = 200},
+    PfSyncShardPlan.{date = "2026-11-16", kind = PfShardNameKind.removed, rel_path = "shards/removed-2026-11-16.txt", size = 41},
+    PfSyncShardPlan.{date = "2026-11-09", kind = PfShardNameKind.removed, rel_path = "shards/removed-2026-11-09b.txt", size = 41},
+    PfSyncShardPlan.{date = "2026-11-09", kind = PfShardNameKind.removed, rel_path = "shards/removed-2026-11-09a.txt", size = 41}
+  ];
+  pf_idx_sort_sync_plan(plans[..], 5);
+  #assert plans[0].rel_path == "shards/removed-2026-11-09a.txt";
+  #assert plans[1].rel_path == "shards/removed-2026-11-09b.txt";
+  #assert plans[2].rel_path == "shards/2026-11-09.txt";
+  #assert plans[3].rel_path == "shards/removed-2026-11-16.txt";
+  #assert plans[4].rel_path == "shards/2026-11-16.txt";
+}
+
+#test "trim, hex/Base32 decoders, percent/raw writers, and removed-file parser exact capacity & char boundaries" {
+  #assert pf_idx_trim_ws(" \t\rhello\r\t ") == "hello";
+  #assert pf_idx_trim_ws("  \t\r ") == "";
+  #assert pf_idx_trim_ws("abc") == "abc";
+
+  out: [64] u8;
+  used := [1] int.[-1];
+  #assert pf_idx_emit_lower_hex("0a", out[..], used[..]) == "";
+  used[0] = 63;
+  #assert pf_idx_emit_lower_hex("0a", out[..], used[..]) == "";
+  used[0] = 0;
+  #assert pf_idx_emit_lower_hex("0a", out[..], used[..]) == "0a" && used[0] == 2;
+  used[0] = 58;
+  #assert pf_idx_emit_lower_hex("09AFaf", out[..], used[..]) == "09afaf" && used[0] == 64;
+  used[0] = 0;
+  #assert pf_idx_emit_lower_hex("0g", out[..], used[..]) == "" && used[0] == 0;
+
+  // Base32 exact start == -1, 0, 24, 25 boundaries:
+  used[0] = -1;
+  #assert pf_idx_decode_btih_b32("L5D7LSHN2D754AKCEKN3D67BCHZT25Z7", out[..], used[..]) == "";
+  used[0] = 0;
+  #assert pf_idx_decode_btih_b32("L5D7LSHN2D754AKCEKN3D67BCHZT25Z7", out[..], used[..]) == "5f47f5c8edd0ffde0142229bb1fbe111f33d773f" && used[0] == 40;
+  used[0] = 25;
+  #assert pf_idx_decode_btih_b32("L5D7LSHN2D754AKCEKN3D67BCHZT25Z7", out[..], used[..]) == "";
+  used[0] = 24;
+  #assert pf_idx_decode_btih_b32("l5d7lshn2d754akcekn3d67bchzt25z7", out[..], used[..]) == "5f47f5c8edd0ffde0142229bb1fbe111f33d773f" && used[0] == 64;
+  used[0] = 0;
+  #assert pf_idx_decode_btih_b32("L5D7LSHN2D754AKCEKN3D67BCHZT25Z", out[..], used[..]) == "";
+  #assert pf_idx_decode_btih_b32("L5D7LSHN2D754AKCEKN3D67BCHZT25Z8", out[..], used[..]) == "";
+
+  // Raw and percent-encoding writers exact boundaries (including at == 0!):
+  wbuf: [8] u8;
+  #assert pf_idx_append_raw(wbuf[..], -1, "a") == -1;
+  #assert pf_idx_append_raw(wbuf[..], 0, "abc") == 3 && cast(string) wbuf[0..<3] == "abc";
+  #assert pf_idx_append_raw(wbuf[..], 6, "abc") == -1;
+  #assert pf_idx_append_raw(wbuf[..], 5, "abc") == 8 && cast(string) wbuf[5..<8] == "abc";
+
+  #assert pf_idx_append_pct(wbuf[..], -1, "a") == -1;
+  #assert pf_idx_append_pct(wbuf[..], 8, "a") == -1;
+  #assert pf_idx_append_pct(wbuf[..], 6, "/") == -1;
+  #assert pf_idx_append_pct(wbuf[..], 0, "A-:/") == 8 && cast(string) wbuf[0..<8] == "A-%3A%2F";
+
+  // Removed parser boundaries (including leading '\n' and 1-char bad line "x"):
+  hashes: [2] string;
+  rbuf: [256] u8;
+  used[0] = 0;
+  #assert pf_idx_parse_removed(PfShardFileStatus.unreadable, "", hashes[..], rbuf[..], used[..]) == -1;
+  #assert pf_idx_parse_removed(PfShardFileStatus.absent, "1111111111111111111111111111111111111111", hashes[..], rbuf[..], used[..]) == 0;
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "", hashes[..], rbuf[..], used[..]) == 0;
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "x", hashes[..], rbuf[..], used[..]) == -1;
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "\n1111111111111111111111111111111111111111\n2222222222222222222222222222222222222222", hashes[..], rbuf[..], used[..]) == 2;
+  #assert hashes[0] == "1111111111111111111111111111111111111111" && hashes[1] == "2222222222222222222222222222222222222222";
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "1111111111111111111111111111111111111111\n2222222222222222222222222222222222222222\n3333333333333333333333333333333333333333", hashes[..], rbuf[..], used[..]) == -1;
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", hashes[..], rbuf[..], used[..]) == -1;
+  tiny_str: [39] u8;
+  used[0] = 0;
+  #assert pf_idx_parse_removed(PfShardFileStatus.present, "1111111111111111111111111111111111111111", hashes[..], tiny_str[..], used[..]) == -1;
+}
+
+#test "webseed parser and magnet parser enforce origin, path slashes, ws count, rollback, and exact arena advance" {
+  repo: [1] string;
+  commit := [1] string.["stale"];
+
+  #assert pf_idx_parse_webseed("https://pirateface.co/api/ws/org/model", PF_API_DEFAULT, repo[..], commit[..]);
+  #assert repo[0] == "org/model" && commit[0] == "";
+  #assert pf_idx_parse_webseed("http://pirateface.co/api/ws/org/model/0123456789abcdef0123456789abcdef01234567/extra", PF_API_DEFAULT, repo[..], commit[..]);
+  #assert repo[0] == "org/model" && commit[0] == "0123456789abcdef0123456789abcdef01234567";
+  #assert pf_idx_parse_webseed("http://127.0.0.1:9999/api/ws/org/model/notacommit", "http://127.0.0.1:9999", repo[..], commit[..]);
+  #assert repo[0] == "org/model" && commit[0] == "";
+  #assert !pf_idx_parse_webseed("http://127.0.0.1:9999/api/ws/org/model", "bad://url", repo[..], commit[..]);
+  #assert !pf_idx_parse_webseed("https://pirateface.co/api/ws/onlyowner", PF_API_DEFAULT, repo[..], commit[..]);
+  #assert !pf_idx_parse_webseed("https://pirateface.co/api/ws/bad$owner/model", PF_API_DEFAULT, repo[..], commit[..]);
+
+  buf: [4096] u8;
+  used := [1] int.[10];
+  ent1: [1] PfIndexEntry;
+  ent2: [1] PfIndexEntry;
+
+  #assert !pf_idx_parse_magnet_line("http://pirateface.co", "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]) && used[0] == 10;
+
+  // Leading `&` after `magnet:?` + duplicate `xt=urn:btih` + uppercase hex + untrusted tracker stripped:
+  raw := "magnet:?&xt=urn:btih:5F47F5C8EDD0FFDE0142229BB1FBE111F33D773F&xt=urn:btih:0000000000000000000000000000000000000000&xt=urn:btmh:12207D3E6DFE08B37A6EA047FB9F4541B183FA95E18CD5660EB007F8EA47E4B4D663&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fggml-org%2FQwen4-35B-A3B-GGUF%2F0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Fevil.example%3A1337%2Fannounce";
+  #assert pf_idx_parse_magnet_line(raw, "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]);
+
+  // Second consecutive parse into the SAME `buf`/`used` proves `used[0]` advanced past `ent1[0].build_date` without overwriting it!
+  b32_ok := "magnet:?xt=urn:btih:L5D7LSHN2D754AKCEKN3D67BCHZT25Z7&ws=http%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Funsloth%2FQwen4-GGUF";
+  u_before_2 := used[0];
+  #assert pf_idx_parse_magnet_line(b32_ok, "2026-11-16", PF_API_DEFAULT, ent2[..], buf[..], used[..]);
+  u_after_2 := used[0];
+  // Verify ent1's slices (including build_date at the very end of ent1's arena!) were NOT overwritten by ent2!
+  #assert ent1[0].repo_id == "ggml-org/Qwen4-35B-A3B-GGUF";
+  #assert ent1[0].infohash_v1 == "5f47f5c8edd0ffde0142229bb1fbe111f33d773f";
+  #assert ent1[0].btmh_v2 == "7d3e6dfe08b37a6ea047fb9f4541b183fa95e18cd5660eb007f8ea47e4b4d663";
+  #assert ent1[0].commit == "0123456789abcdef0123456789abcdef01234567";
+  #assert ent1[0].build_date == "2026-11-09";
+  #assert ent1[0].webseed == "https://pirateface.co/api/ws/ggml-org/Qwen4-35B-A3B-GGUF/0123456789abcdef0123456789abcdef01234567";
+  #assert ent1[0].magnet == "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&xt=urn:btmh:12207d3e6dfe08b37a6ea047fb9f4541b183fa95e18cd5660eb007f8ea47e4b4d663&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fggml-org%2FQwen4-35B-A3B-GGUF%2F0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce";
+  #assert ent2[0].repo_id == "unsloth/Qwen4-GGUF" && ent2[0].build_date == "2026-11-16";
+  #assert ent2[0].magnet == "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&ws=http%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Funsloth%2FQwen4-GGUF&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce";
+
+  // Exact capacity fit vs 1-byte short on `b32_ok`:
+  exact_need := u_after_2 - u_before_2;
+  u_ex := [1] int.[0];
+  #assert pf_idx_parse_magnet_line(b32_ok, "2026-11-16", PF_API_DEFAULT, ent2[..], buf[0..<exact_need], u_ex[..]) && u_ex[0] == exact_need;
+  u_ex[0] = 0;
+  #assert !pf_idx_parse_magnet_line(b32_ok, "2026-11-16", PF_API_DEFAULT, ent2[..], buf[0..<exact_need - 1], u_ex[..]) && u_ex[0] == 0;
+
+  saved_u := used[0];
+  two_ws := "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fa%2Fb&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fc%2Fd";
+  #assert !pf_idx_parse_magnet_line(two_ws, "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]) && used[0] == saved_u;
+  empty_ws := "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&ws=";
+  #assert !pf_idx_parse_magnet_line(empty_ws, "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]) && used[0] == saved_u;
+  missing_ih := "magnet:?ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Fa%2Fb";
+  #assert !pf_idx_parse_magnet_line(missing_ih, "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]) && used[0] == saved_u;
+  bad_ws := "magnet:?xt=urn:btih:5f47f5c8edd0ffde0142229bb1fbe111f33d773f&ws=https%3A%2F%2Fevil.example%2Fapi%2Fws%2Fa%2Fb";
+  #assert !pf_idx_parse_magnet_line(bad_ws, "2026-11-09", PF_API_DEFAULT, ent1[..], buf[..], used[..]) && used[0] == saved_u;
+}
+
+#test "chronological builds, slot-0 update, slot-0 removal shift, sort preservation, and corrupt-removal fail-closed" {
+  entries: [6] PfIndexEntry;
+  gone: [16] string;
+  str_buf: [16384] u8;
+  got: [1] PfIndexEntry;
+
+  empty_in: [1] PfShardFileInput;
+  r0 := pf_idx_evaluate_builds(empty_in[..], 0, PF_API_DEFAULT, entries[..], gone[..], str_buf[..]);
+  #assert !r0.broken && r0.count == 0 && r0.latest_build == "";
+  #assert !pf_idx_resolve(r0, entries[..], "org/alpha", got[..]);
+  r_neg := pf_idx_evaluate_builds(empty_in[..], -1, PF_API_DEFAULT, entries[..], gone[..], str_buf[..]);
+  #assert !r_neg.broken && r_neg.count == 0;
+
+  empty_in[0] = PfShardFileInput.{
+    date = "bad-date",
+    shard_status = PfShardFileStatus.absent,
+    shard_text = "",
+    removed_status = PfShardFileStatus.absent,
+    removed_text = ""
+  };
+  r_baddate := pf_idx_evaluate_builds(empty_in[..], 1, PF_API_DEFAULT, entries[..], gone[..], str_buf[..]);
+  #assert r_baddate.broken && r_baddate.count == 0;
+
+  // Out-of-order builds exercising:
+  // - org/delta ONLY in 2026-11-02 (proves insertion sort does not clobber 2026-11-02!),
+  // - org/first at slot 0 removed on 2026-11-09 while org/delta at slot 1 shifts down to slot 0 (`out_entries[0] = out_entries[1]`!),
+  // - org/delta at slot 0 updated in-place on 2026-11-16 (`e == 0` replacement!),
+  // - org/first re-added on 2026-11-16 after its 2026-11-09 removal!
+  builds := [3] PfShardFileInput.[
+    PfShardFileInput.{
+      date = "2026-11-16",
+      shard_status = PfShardFileStatus.present,
+      shard_text = "\nmagnet:?xt=urn:btih:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fearly\nmagnet:?xt=urn:btih:dddddddddddddddddddddddddddddddddddddddd&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fdelta\nmagnet:?xt=urn:btih:ffffffffffffffffffffffffffffffffffffffff&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Ffirst\n",
+      removed_status = PfShardFileStatus.present,
+      removed_text = "0000000000000000000000000000000000000000\n3333333333333333333333333333333333333333\n"
+    },
+    PfShardFileInput.{
+      date = "2026-11-02",
+      shard_status = PfShardFileStatus.present,
+      shard_text = "magnet:?xt=urn:btih:5555555555555555555555555555555555555555&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fearly\nmagnet:?xt=urn:btih:7777777777777777777777777777777777777777&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fstay2\nmagnet:?xt=urn:btih:1111111111111111111111111111111111111111&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fgone0\nmagnet:?xt=urn:btih:2222222222222222222222222222222222222222&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fdelta\nmagnet:?xt=urn:btih:3333333333333333333333333333333333333333&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fkeepme\n",
+      removed_status = PfShardFileStatus.absent,
+      removed_text = ""
+    },
+    PfShardFileInput.{
+      date = "2026-11-09",
+      shard_status = PfShardFileStatus.unreadable,
+      shard_text = "magnet:?xt=urn:btih:4444444444444444444444444444444444444444&ws=https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2Forg%2Fignored\n",
+      removed_status = PfShardFileStatus.present,
+      removed_text = "  1111111111111111111111111111111111111111 \r\n"
+    }
+  ];
+
+  res := pf_idx_evaluate_builds(builds[..], 3, PF_API_DEFAULT, entries[..], gone[..], str_buf[..]);
+  #assert !res.broken && res.count == 4 && res.latest_build == "2026-11-16";
+  #assert !pf_idx_resolve(res, entries[..], "org/gone0", got[..]);
+  #assert pf_idx_resolve(res, entries[..], "org/delta", got[..]) && got[0].infohash_v1 == "dddddddddddddddddddddddddddddddddddddddd";
+  #assert !pf_idx_resolve(res, entries[..], "org/keepme", got[..]);
+  #assert pf_idx_resolve(res, entries[..], "org/early", got[..]) && got[0].infohash_v1 == "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  #assert pf_idx_resolve(res, entries[..], "org/stay2", got[..]) && got[0].infohash_v1 == "7777777777777777777777777777777777777777";
+  #assert pf_idx_resolve(res, entries[..], "org/first", got[..]) && got[0].infohash_v1 == "ffffffffffffffffffffffffffffffffffffffff";
+  #assert !pf_idx_resolve(res, entries[..], "org/ignored", got[..]);
+  #assert !pf_idx_resolve(res, entries[..], "../bad", got[..]);
+
+  fake_broken := PfIndexMirrorResult.{broken = true, count = 4, latest_build = "2026-11-16"};
+  #assert !pf_idx_resolve(fake_broken, entries[..], "org/early", got[..]);
+
+  one_slot: [1] PfIndexEntry;
+  res_cap := pf_idx_evaluate_builds(builds[..], 3, PF_API_DEFAULT, one_slot[..], gone[..], str_buf[..]);
+  #assert res_cap.broken && res_cap.count == 0;
+
+  builds[1].removed_status = PfShardFileStatus.unreadable;
+  res_unreadable := pf_idx_evaluate_builds(builds[..], 3, PF_API_DEFAULT, entries[..], gone[..], str_buf[..]);
+  #assert res_unreadable.broken && res_unreadable.count == 0;
+}

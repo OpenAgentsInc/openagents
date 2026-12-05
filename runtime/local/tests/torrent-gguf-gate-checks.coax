@@ -1,0 +1,171 @@
+// Exhaustive boundary & mutation checks for runtime/local/torrent-gguf-gate.coax (#14366).
+
+gguf_gate_test_fixture :: (out: [] u8, magic: string, ver: int, arch_tag: string) -> int #effects(all) {
+  for i: 0..<24 { out[i] = 0; }
+  for i: 0..<4 { out[i] = magic[i]; }
+  out[4] = cast,trunc(u8) (ver & 255);
+  out[5] = cast,trunc(u8) ((ver >> 8) & 255);
+  out[6] = cast,trunc(u8) ((ver >> 16) & 255);
+  out[7] = cast,trunc(u8) ((ver >> 24) & 255);
+  for i: 0..<arch_tag.count { out[24 + i] = arch_tag[i]; }
+  return 24 + arch_tag.count;
+}
+
+#test "gguf_gate_contains, LE readers, exhaustion, and header piece limit exact boundaries" {
+  s := "abcdef";
+  b: [6] u8;
+  for i: 0..<6 { b[i] = s[i]; }
+  #assert gguf_gate_contains(b[0..<0], "") == true;
+  #assert gguf_gate_contains(b[..], "") == true;
+  #assert gguf_gate_contains(b[0..<5], "abcdef") == false;
+  #assert gguf_gate_contains(b[..], "abcdef") == true;
+  #assert gguf_gate_contains(b[..], "abc") == true;
+  #assert gguf_gate_contains(b[..], "def") == true;
+  #assert gguf_gate_contains(b[..], "z") == false;
+  #assert gguf_gate_contains(b[..], "efx") == false;
+  #assert gguf_gate_contains(b[..], "abx") == false;
+  #assert gguf_gate_contains(b[..], "xbcd") == false;
+
+  le := [12] u8.[0x78, 0x56, 0x34, 0x12, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x10, 0x00];
+  #assert gguf_gate_u32_le(le[..], 0) == 0x12345678;
+  #assert gguf_gate_u32_le(le[..], 4) == 0x04030201;
+
+  u64_b := [8] u8.[5, 0, 0, 0, 0, 0, 0, 0];
+  #assert gguf_gate_u64_le_bounded(u64_b[..], 0) == 5;
+  u64_b[4] = 1;
+  #assert gguf_gate_u64_le_bounded(u64_b[..], 0) == 5 + (1 << 32);
+  u64_b[4] = 0; u64_b[6] = 0x10; // hi == 1048576
+  #assert gguf_gate_u64_le_bounded(u64_b[..], 0) == 5 + (1048576 << 32);
+  u64_b[4] = 1; // hi == 1048577 -> -1
+  #assert gguf_gate_u64_le_bounded(u64_b[..], 0) == -1;
+  u64_b[4] = 0; u64_b[6] = 0; u64_b[7] = 0x80; // hi == 2147483648 -> -1
+  #assert gguf_gate_u64_le_bounded(u64_b[..], 0) == -1;
+
+  // Exhaustion exact boundaries:
+  #assert gguf_gate_header_exhausted(99, 100) == false;
+  #assert gguf_gate_header_exhausted(100, 100) == true;
+  #assert gguf_gate_header_exhausted(101, 100) == true;
+  #assert gguf_gate_header_exhausted(GGUF_GATE_MAX_HEADER_BYTES - 1, GGUF_GATE_MAX_HEADER_BYTES * 2) == false;
+  #assert gguf_gate_header_exhausted(GGUF_GATE_MAX_HEADER_BYTES, GGUF_GATE_MAX_HEADER_BYTES * 2) == true;
+
+  // Exact piece-limit rounding boundaries around 16,777,216 (16 MiB):
+  #assert gguf_gate_header_piece_limit(-1, 10) == 0;
+  #assert gguf_gate_header_piece_limit(0, 10) == 0;
+  #assert gguf_gate_header_piece_limit(1, 0) == 0;
+  #assert gguf_gate_header_piece_limit(1, -1) == 0;
+  #assert gguf_gate_header_piece_limit(1, 20000000) == 16777216;
+  #assert gguf_gate_header_piece_limit(16777215, 10) == 2;
+  #assert gguf_gate_header_piece_limit(4194304, 10) == 4;
+  #assert gguf_gate_header_piece_limit(4194303, 10) == 5;
+  #assert gguf_gate_header_piece_limit(16777216, 1) == 1;
+  #assert gguf_gate_header_piece_limit(16777217, 10) == 1;
+  #assert gguf_gate_header_piece_limit(4194304, 3) == 3;
+}
+
+#test "GGUF v3 and Safetensors validation exact magic, version, offset-24, and EOF boundaries" {
+  buf: [256] u8;
+
+  // Exact 23 vs 24 byte minimum GGUF header boundary:
+  _ = gguf_gate_test_fixture(buf[..], "GGUF", 3, "");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<23], 24) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<23], 23) == GgufGateVerdict.too_small;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<24], 25) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<24], 24) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<24], 25) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<24], 24) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<24], 25) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<24], 24) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<24], 25) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<24], 24) == GgufGateVerdict.wrong_artifact_kind;
+
+  // Each of the 4 GGUF magic bytes individually mutated:
+  _ = gguf_gate_test_fixture(buf[..], "XGUF", 3, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.bad_magic;
+  _ = gguf_gate_test_fixture(buf[..], "GXUF", 3, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.bad_magic;
+  _ = gguf_gate_test_fixture(buf[..], "GGXF", 3, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.bad_magic;
+  _ = gguf_gate_test_fixture(buf[..], "GGUX", 3, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.bad_magic;
+
+  // Version checks across all 4 bytes of u32:
+  _ = gguf_gate_test_fixture(buf[..], "GGUF", 2, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.unsupported_version;
+  _ = gguf_gate_test_fixture(buf[..], "GGUF", 3 + (1 << 8), "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.unsupported_version;
+  _ = gguf_gate_test_fixture(buf[..], "GGUF", 3 + (1 << 16), "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.unsupported_version;
+  _ = gguf_gate_test_fixture(buf[..], "GGUF", 3 + (1 << 24), "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<32], 100) == GgufGateVerdict.unsupported_version;
+
+  // Exact offset-24 start of KV scan (also put decoy char at byte 23 to kill 24->23!):
+  n_q := gguf_gate_test_fixture(buf[..], "GGUF", 3, "qwen4exp");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<n_q], 1000) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<n_q], 1000) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<n_q], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<n_q], 1000) == GgufGateVerdict.wrong_artifact_kind;
+
+  n_i := gguf_gate_test_fixture(buf[..], "GGUF", 3, "inkling2_loop");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<n_i], 1000) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<n_i], 1000) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<n_i], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<n_i], 1000) == GgufGateVerdict.wrong_artifact_kind;
+
+  // Real-world regression: Inkling/Qwen4 headers containing `clip_qkv` tensor/KV metadata still admit cleanly!
+  n_ic := gguf_gate_test_fixture(buf[..], "GGUF", 3, "inkling2_loop clip_qkv");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<n_ic], 1000) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<n_ic], 1000) == GgufGateVerdict.wrong_architecture;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<n_ic], 1000) == GgufGateVerdict.wrong_artifact_kind;
+
+  n_c := gguf_gate_test_fixture(buf[..], "GGUF", 3, "clip");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<n_c], 1000) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<n_c], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_inkling2, buf[0..<n_c], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<n_c], 1000) == GgufGateVerdict.wrong_artifact_kind;
+
+  n_l1 := gguf_gate_test_fixture(buf[..], "GGUF", 3, "lora");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<n_l1], 1000) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_mmproj, buf[0..<n_l1], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.gguf_qwen4, buf[0..<n_l1], 1000) == GgufGateVerdict.wrong_artifact_kind;
+  n_l2 := gguf_gate_test_fixture(buf[..], "GGUF", 3, "adapter");
+  #assert gguf_gate_validate(GgufGateTarget.gguf_lora, buf[0..<n_l2], 1000) == GgufGateVerdict.ok;
+
+  // Safetensors exact boundaries: head.count == 9 vs 10, hlen == 1 vs 2 vs 67108864 vs 67108865, head[8], 8 + hlen:
+  st: [128] u8;
+  for i: 0..<8 { st[i] = 0; }
+  for i: 8..<128 { st[i] = ' '; }
+  st[0] = 2; st[8] = '{'; st[9] = '}';
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<9], 10) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<9], 9) == GgufGateVerdict.too_small;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<10], 100) == GgufGateVerdict.ok;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<9], 10) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<9], 9) == GgufGateVerdict.too_small;
+
+  st[0] = 1; // hlen == 1 -> bad
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<10], 100) == GgufGateVerdict.bad_safetensors_header;
+  st[0] = 0; st[3] = 4; // hlen == 67108864 -> ok!
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<10], 100) == GgufGateVerdict.ok;
+  st[0] = 1; st[3] = 4; // hlen == 67108865 -> bad!
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<10], 100) == GgufGateVerdict.bad_safetensors_header;
+  st[0] = 2; st[3] = 0; st[8] = '[';
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_checkpoint, st[0..<10], 100) == GgufGateVerdict.bad_safetensors_header;
+
+  // Maple overlay exact `8 + hlen` and needle right after `{`:
+  maple := "{model.llm.layers.0.attn.wq_du.weight}";
+  for i: 0..<8 { st[i] = 0; }
+  st[0] = cast,trunc(u8) maple.count;
+  for i: 0..<maple.count { st[8 + i] = maple[i]; }
+  // Also test needle starting at byte 8 (`model.llm...` wouldn't have `{` at 8, so `{` is at 8 and needle at 9; test `head[7] = 'm'` doesn't false-match if 8->9 mutates? Wait: if 8->9 in `head[8..<head.count]`, `head[9..]` STILL has `model...` because `head[8] == '{'`! Good catch: `head[9..<head.count]` is exact JSON body after `{`!).
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<8 + maple.count], 1000) == GgufGateVerdict.ok;
+
+  for i: 0..<8 { st[i] = 0; }
+  st[0] = 12; st[8] = '{';
+  for i: 9..<25 { st[i] = 'a'; }
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<19], 100) == GgufGateVerdict.need_more_header;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<20], 100) == GgufGateVerdict.wrong_artifact_kind;
+  #assert gguf_gate_validate(GgufGateTarget.safetensors_maple_overlay, st[0..<19], 19) == GgufGateVerdict.wrong_artifact_kind;
+
+  // Raw binary 0 vs 1 byte:
+  #assert gguf_gate_validate(GgufGateTarget.raw_binary, st[0..<0], 10) == GgufGateVerdict.too_small;
+  #assert gguf_gate_validate(GgufGateTarget.raw_binary, st[0..<1], 10) == GgufGateVerdict.ok;
+}
