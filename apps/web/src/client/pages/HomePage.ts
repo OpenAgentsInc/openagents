@@ -5,8 +5,8 @@ import { Button } from "@openagentsinc/ui/primitives"
 
 // Kept for backwards-compatible imports across tests and utilities.
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
-export const HOME_RELEASE_VERSION = "1.0.0-rc8"
-export const HOME_RELEASE_TAG = "v1.0.0-rc8"
+export const HOME_RELEASE_VERSION = "1.0.0-rc9"
+export const HOME_RELEASE_TAG = "v1.0.0-rc9"
 
 export interface CountdownParts {
   readonly days: string
@@ -138,7 +138,7 @@ const PLATFORM_CONFIGS: Record<HomePlatform, PlatformConfig> = {
     rows: [
       {
         label: "iOS",
-        detail: "TestFlight Beta (Build 1458) · iOS 18 or later",
+        detail: "TestFlight Beta (Build 1459) · iOS 18 or later",
         href: "https://testflight.openagents.com",
         external: true,
         kind: "external",
