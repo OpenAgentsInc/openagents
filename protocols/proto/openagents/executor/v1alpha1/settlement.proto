@@ -36,6 +36,25 @@ message VerifiedPayoutIntent {
   string verdict_digest = 9 [json_name = "verdict_digest", (openagents.options.v1alpha1.max_bytes) = 64];
 }
 
+// Post-quantum idempotent payout intent binding a 32-byte (64-hex) SHRINCS or
+// SLH-DSA-SHA2-128s payee public key and a PQ-verified verdict digest.
+message VerifiedPayoutIntentV2 {
+  option (openagents.options.v1alpha1.contract) = "openagents.executor.payout-intent.v2";
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_INTENT;
+  option (openagents.options.v1alpha1.max_message_bytes) = 4096;
+
+  uint64 amount_msat = 1 [json_name = "amount_msat", (openagents.options.v1alpha1.unit) = "msat"];
+  PayoutLeg leg = 2 [json_name = "leg"];
+  string network = 3 [json_name = "network", (openagents.options.v1alpha1.max_bytes) = 16];
+  string owner_policy_digest = 4 [json_name = "owner_policy_digest", (openagents.options.v1alpha1.max_bytes) = 64];
+  string payee_key_alg = 5 [json_name = "payee_key_alg", (openagents.options.v1alpha1.max_bytes) = 32];
+  string payee_pubkey = 6 [json_name = "payee_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
+  string period_id = 7 [json_name = "period_id", (openagents.options.v1alpha1.max_bytes) = 10];
+  string receipt_digest = 8 [json_name = "receipt_digest", (openagents.options.v1alpha1.max_bytes) = 64];
+  string schema = 9 [json_name = "schema", (openagents.options.v1alpha1.max_bytes) = 64];
+  string verdict_digest = 10 [json_name = "verdict_digest", (openagents.options.v1alpha1.max_bytes) = 64];
+}
+
 // Reconciled settlement receipt. real_bitcoin_moved MUST be true if and only
 // if settlement_commitment is a non-zero 64-hex digest and settled_at > 0.
 message SettlementReceipt {

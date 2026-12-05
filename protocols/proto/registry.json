@@ -43,6 +43,19 @@
       "note": "Outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope wrapping signed NIP-17 custody DMs for OpenAgents-to-OpenAgents delivery (#14312)."
     },
     {
+      "id": "openagents.sealed-file.v2",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/auth/sealed-file-pq-v2.json",
+      "codec": "runtime/local/vault-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/vault-wire.coax --library",
+      "step": "new",
+      "files": [
+        "apps/cli/vault.coax"
+      ],
+      "note": "Post-quantum CLI vault file header and chunk carriage using hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 pqc_envelope bound to file ID and chunk role AAD."
+    },
+    {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
       "owner": "coder",
@@ -2255,6 +2268,79 @@
         "protocols/proto/psionic/executor-v1alpha1.json"
       ],
       "note": "Signed shadow-to-promote executor release manifest with rollback target pin (#13914)."
+    },
+    {
+      "id": "openagents.executor.replay-verdict.v2",
+      "kind": "proto",
+      "owner": "psionic",
+      "schema": "protocols/proto/openagents/executor/v1alpha1/trace.proto#ReplayVerdictV2",
+      "codec": "vendor/psionic/psionic/lib/executor-wire.coax",
+      "check": "vendor/coax/coax/web/tool.sh vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+      "step": "new",
+      "tests": [
+        "vendor/psionic/psionic/lib/executor-wire-checks.coax",
+        "vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+        "protocols/proto/psionic/executor-v1alpha1.json"
+      ],
+      "note": "Post-quantum replay verdict with 32-byte SHRINCS / SLH-DSA-128s validator public key and widened signature bounds."
+    },
+    {
+      "id": "openagents.executor.training-verdict.v2",
+      "kind": "proto",
+      "owner": "psionic",
+      "schema": "protocols/proto/openagents/executor/v1alpha1/training.proto#TrainingWindowVerdictV2",
+      "codec": "vendor/psionic/psionic/lib/executor-wire.coax",
+      "check": "vendor/coax/coax/web/tool.sh vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+      "step": "new",
+      "tests": [
+        "vendor/psionic/psionic/lib/executor-wire-checks.coax",
+        "vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+        "protocols/proto/psionic/executor-v1alpha1.json"
+      ],
+      "note": "Post-quantum training window verdict with 32-byte SHRINCS / SLH-DSA-128s validator public key and widened signature bounds."
+    },
+    {
+      "id": "openagents.executor.payout-intent.v2",
+      "kind": "proto",
+      "owner": "psionic",
+      "schema": "protocols/proto/openagents/executor/v1alpha1/settlement.proto#VerifiedPayoutIntentV2",
+      "codec": "vendor/psionic/psionic/lib/executor-wire.coax",
+      "check": "vendor/coax/coax/web/tool.sh vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+      "step": "new",
+      "tests": [
+        "vendor/psionic/psionic/lib/executor-wire-checks.coax",
+        "vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+        "protocols/proto/psionic/executor-v1alpha1.json"
+      ],
+      "note": "Post-quantum payout intent keyed by (receipt_digest, leg) with 32-byte SHRINCS / SLH-DSA-128s payee public key."
+    },
+    {
+      "id": "openagents.executor-release.v2",
+      "kind": "proto",
+      "owner": "psionic",
+      "schema": "protocols/proto/openagents/executor/v1alpha1/release.proto#ExecutorReleaseManifestV2",
+      "codec": "vendor/psionic/psionic/lib/executor-wire.coax",
+      "check": "vendor/coax/coax/web/tool.sh vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+      "step": "new",
+      "tests": [
+        "vendor/psionic/psionic/lib/executor-wire-checks.coax",
+        "vendor/psionic/psionic/lib/executor-wire-goldens.coax",
+        "protocols/proto/psionic/executor-v1alpha1.json"
+      ],
+      "note": "Dual BIP-340 + SLH-DSA-SHA2-128s / ML-DSA-65 executor release manifest refusing v1 classical downgrade."
+    },
+    {
+      "id": "openagents.psionic.mesh-witness.v2",
+      "kind": "proto",
+      "owner": "psionic",
+      "schema": "protocols/proto/openagents/psionic/mesh/v1alpha1/witness.proto#PrivateReplayWitnessV2",
+      "codec": "vendor/psionic/psionic/lib/mesh/witness-encode.coax",
+      "check": "vendor/coax/coax/bin/coax test vendor/psionic/psionic/lib/mesh/witness.coax --library",
+      "step": "new",
+      "tests": [
+        "vendor/psionic/psionic/lib/mesh/witness.coax"
+      ],
+      "note": "Post-quantum private mesh replay witness sealing request/result message keys inside pqc_envelope (X25519 + ML-KEM-768 + XChaCha20-Poly1305)."
     },
     {
       "id": "executor-v1alpha1-goldens",

@@ -1,0 +1,441 @@
+// Chapter 125 / BIP-360 Explorer Extension: Quantum-Exposure UTXO Classifier (`quantum-exposure.coax`).
+//
+// Classifies unspent outputs and `addrindex` script histories into:
+//   - `QX_EXPOSED_PUBKEY` (`1`): `P2PK`, `P2TR` (`OP_1 <32B>`), or address-reused `P2PKH`/`P2SH`/`P2WPKH`/`P2WSH`
+//     where a confirmed spend (`AxiOutput.status == 1`) has already revealed the public key / script on-chain.
+//   - `QX_HASH_PROTECTED_LEGACY` (`2`): never-spent-from `P2PKH`, `P2SH`, `P2WPKH`, or `P2WSH` (hidden behind
+//     `HASH160` or `SHA-256` at rest; requires two-phase commit-reveal when sweeping).
+//   - `QX_PQ_NATIVE` (`3`): BIP-360 SegWit v2 `P2MR` (`OP_2 <32B>`, `bc1z` / `tb1z` / `bcrt1z`), zero `secp256k1`.
+//   - `QX_UNKNOWN` (`0`): non-standard, `OP_RETURN`, or unknown witness versions.
+//
+// Pure ECC-free `#authority` unit (`p2mr.coax` + `base58.coax` + `addrindex-store.coax`).
+#load "@coax/bitcoin/p2mr.coax";
+#load "@coax/bitcoin/base58.coax";
+#load "@coax/bitcoin/addrindex-store.coax";
+#authority;
+
+QX_UNKNOWN :: 0;
+QX_EXPOSED_PUBKEY :: 1;
+QX_HASH_PROTECTED_LEGACY :: 2;
+QX_PQ_NATIVE :: 3;
+
+QX_SCRIPT_UNKNOWN :: 0;
+QX_SCRIPT_P2PK :: 1;
+QX_SCRIPT_P2PKH :: 2;
+QX_SCRIPT_P2SH :: 3;
+QX_SCRIPT_P2WPKH :: 4;
+QX_SCRIPT_P2WSH :: 5;
+QX_SCRIPT_P2TR :: 6;
+QX_SCRIPT_P2MR :: 7;
+
+QX_MAX_MONEY :: 2100000000000000;
+
+QxScriptAudit :: struct {
+  code: int;
+  script_kind: int;
+  exposure: int;
+  balance_sats: int;
+  unspent_outputs: int;
+  spent_outputs: int;
+  has_spent_history: bool;
+}
+
+QxSummary :: struct {
+  exposed_sats: int;
+  hash_protected_sats: int;
+  pq_native_sats: int;
+  unknown_sats: int;
+  exposed_utxos: int;
+  hash_protected_utxos: int;
+  pq_native_utxos: int;
+  unknown_utxos: int;
+}
+
+qx_script_kind_vartime :: (spk: [] u8) -> int #export_c #effects(all) {
+  if p2mr_is_vartime(spk) { return QX_SCRIPT_P2MR; }
+  if spk.count == 34 && spk[0] == 0x51 && spk[1] == 32 { return QX_SCRIPT_P2TR; }
+  if spk.count == 34 && spk[0] == 0x00 && spk[1] == 32 { return QX_SCRIPT_P2WSH; }
+  if spk.count == 22 && spk[0] == 0x00 && spk[1] == 20 { return QX_SCRIPT_P2WPKH; }
+  if spk.count == 25 && spk[0] == 0x76 && spk[1] == 0xa9 && spk[2] == 20 && spk[23] == 0x88 && spk[24] == 0xac {
+    return QX_SCRIPT_P2PKH;
+  }
+  if spk.count == 23 && spk[0] == 0xa9 && spk[1] == 20 && spk[22] == 0x87 {
+    return QX_SCRIPT_P2SH;
+  }
+  if spk.count == 35 && spk[0] == 33 && (spk[1] == 0x02 || spk[1] == 0x03) && spk[34] == 0xac {
+    return QX_SCRIPT_P2PK;
+  }
+  if spk.count == 67 && spk[0] == 65 && spk[1] == 0x04 && spk[66] == 0xac {
+    return QX_SCRIPT_P2PK;
+  }
+  return QX_SCRIPT_UNKNOWN;
+}
+
+qx_classify_spk_vartime :: (spk: [] u8, has_spent_history: bool) -> int #export_c #effects(all) {
+  kind := qx_script_kind_vartime(spk);
+  if kind == QX_SCRIPT_UNKNOWN { return QX_UNKNOWN; }
+  if kind == QX_SCRIPT_P2MR { return QX_PQ_NATIVE; }
+  if kind == QX_SCRIPT_P2PK || kind == QX_SCRIPT_P2TR { return QX_EXPOSED_PUBKEY; }
+  return ifx has_spent_history then QX_EXPOSED_PUBKEY else QX_HASH_PROTECTED_LEGACY;
+}
+
+qx_address_to_spk_vartime :: (network: int, text: string, spk_out34: [] u8) -> int #export_c #effects(all) {
+  if network < SW_MAINNET || network > SW_REGTEST || spk_out34.count < 34 { return -1; }
+  prog: [40] u8;
+  sw := segwit_decode_vartime(text, prog[..]);
+  if sw.length >= 0 { // mutant: equivalent (segwit_decode_vartime returns < 0 or program length in 2..40, never 0)
+    if sw.network != network { return -1; }
+    if sw.version == 2 && sw.length == 32 {
+      return p2mr_script_vartime(prog[0..<32], spk_out34);
+    }
+    if sw.version == 1 && sw.length == 32 {
+      spk_out34[0] = 0x51;
+      spk_out34[1] = 32;
+      for i: 0..<32 { spk_out34[2 + i] = prog[i]; }
+      return 34;
+    }
+    if sw.version == 0 && (sw.length == 20 || sw.length == 32) {
+      spk_out34[0] = 0x00;
+      spk_out34[1] = cast(u8) sw.length;
+      for i: 0..<sw.length { spk_out34[2 + i] = prog[i]; }
+      return 2 + sw.length;
+    }
+    return -1;
+  }
+
+  h20: [20] u8;
+  b58 := base58_address_decode_vartime(text, h20[..]);
+  if b58 < 0 { return -1; } // mutant: equivalent (base58_address_decode_vartime returns negative B58_* or 1..4, never 0)
+  want_pkh := ifx network == SW_MAINNET then B58_MAIN_P2PKH else B58_TEST_P2PKH;
+  want_sh := ifx network == SW_MAINNET then B58_MAIN_P2SH else B58_TEST_P2SH;
+  if b58 == want_pkh {
+    spk_out34[0] = 0x76; spk_out34[1] = 0xa9; spk_out34[2] = 20;
+    for i: 0..<20 { spk_out34[3 + i] = h20[i]; }
+    spk_out34[23] = 0x88; spk_out34[24] = 0xac;
+    return 25;
+  }
+  if b58 == want_sh {
+    spk_out34[0] = 0xa9; spk_out34[1] = 20;
+    for i: 0..<20 { spk_out34[2 + i] = h20[i]; }
+    spk_out34[22] = 0x87;
+    return 23;
+  }
+  return -1;
+}
+
+qx_audit_script_vartime :: (
+  table: [] u8,
+  used: int,
+  spk: [] u8,
+  outs: [] AxiOutput,
+  txs: [] AxiTx
+) -> QxScriptAudit #export_c #effects(all) {
+  q := axi_query_vartime(table, used, spk, outs, txs);
+  if q.code != LC_OK { return QxScriptAudit.{ code = q.code }; }
+  unspent := 0;
+  spent := 0;
+  for i: 0..<q.outputs {
+    if outs[i].status == 0 { unspent += 1; }
+    else if outs[i].status == 1 { spent += 1; }
+  }
+  has_spent := spent > 0;
+  return QxScriptAudit.{
+    code = LC_OK,
+    script_kind = qx_script_kind_vartime(spk),
+    exposure = qx_classify_spk_vartime(spk, has_spent),
+    balance_sats = q.balance,
+    unspent_outputs = unspent,
+    spent_outputs = spent,
+    has_spent_history = has_spent,
+  };
+}
+
+qx_summary_add :: (sum: [] QxSummary, audit: QxScriptAudit) -> bool #export_c #effects(all) {
+  if sum.count != 1 || audit.code != LC_OK || audit.balance_sats < 0 || audit.unspent_outputs < 0 {
+    return false;
+  }
+  total_now := sum[0].exposed_sats + sum[0].hash_protected_sats + sum[0].pq_native_sats + sum[0].unknown_sats;
+  if total_now < 0 || total_now > QX_MAX_MONEY - audit.balance_sats { return false; }
+  if audit.exposure == QX_EXPOSED_PUBKEY {
+    sum[0].exposed_sats += audit.balance_sats;
+    sum[0].exposed_utxos += audit.unspent_outputs;
+    return true;
+  }
+  if audit.exposure == QX_HASH_PROTECTED_LEGACY {
+    sum[0].hash_protected_sats += audit.balance_sats;
+    sum[0].hash_protected_utxos += audit.unspent_outputs;
+    return true;
+  }
+  if audit.exposure == QX_PQ_NATIVE {
+    sum[0].pq_native_sats += audit.balance_sats;
+    sum[0].pq_native_utxos += audit.unspent_outputs;
+    return true;
+  }
+  if audit.exposure == QX_UNKNOWN {
+    sum[0].unknown_sats += audit.balance_sats;
+    sum[0].unknown_utxos += audit.unspent_outputs;
+    return true;
+  }
+  return false;
+}
+
+#test "quantum-exposure: script kinds, exposure classes, address decoding & boundary refusals" {
+  // 1. P2MR (OP_2 0x20 <32B>) -> PQ_NATIVE regardless of spend history
+  p2mr: [34] u8; p2mr[0] = 0x52; p2mr[1] = 32;
+  for i: 0..<32 { p2mr[2 + i] = cast(u8) (i + 1); }
+  #assert qx_script_kind_vartime(p2mr[..]) == QX_SCRIPT_P2MR;
+  #assert qx_classify_spk_vartime(p2mr[..], false) == QX_PQ_NATIVE;
+  #assert qx_classify_spk_vartime(p2mr[..], true) == QX_PQ_NATIVE;
+
+  // 2. P2TR (OP_1 0x20 <32B>) -> EXPOSED_PUBKEY even when never spent
+  p2tr := p2mr; p2tr[0] = 0x51;
+  #assert qx_script_kind_vartime(p2tr[..]) == QX_SCRIPT_P2TR;
+  #assert qx_classify_spk_vartime(p2tr[..], false) == QX_EXPOSED_PUBKEY;
+  #assert qx_classify_spk_vartime(p2tr[..], true) == QX_EXPOSED_PUBKEY;
+  bad_tr := p2tr; bad_tr[1] = 31;
+  #assert qx_script_kind_vartime(bad_tr[..]) == QX_SCRIPT_UNKNOWN;
+  #assert qx_script_kind_vartime(p2tr[0..<33]) == QX_SCRIPT_UNKNOWN;
+  op3 := p2tr; op3[0] = 0x53;
+  #assert qx_script_kind_vartime(op3[..]) == QX_SCRIPT_UNKNOWN;
+  #assert qx_classify_spk_vartime(op3[..], false) == QX_UNKNOWN;
+  #assert qx_classify_spk_vartime(op3[..], true) == QX_UNKNOWN;
+
+  // 3. P2WSH (OP_0 0x20 <32B>) -> HASH_PROTECTED_LEGACY unspent, EXPOSED_PUBKEY when reused
+  p2wsh := p2mr; p2wsh[0] = 0x00;
+  #assert qx_script_kind_vartime(p2wsh[..]) == QX_SCRIPT_P2WSH;
+  #assert qx_classify_spk_vartime(p2wsh[..], false) == QX_HASH_PROTECTED_LEGACY;
+  #assert qx_classify_spk_vartime(p2wsh[..], true) == QX_EXPOSED_PUBKEY;
+  bad_wsh := p2wsh; bad_wsh[1] = 31;
+  #assert qx_script_kind_vartime(bad_wsh[..]) == QX_SCRIPT_UNKNOWN;
+  #assert qx_script_kind_vartime(p2wsh[0..<33]) == QX_SCRIPT_UNKNOWN;
+
+  // 4. P2WPKH (OP_0 0x14 <20B>)
+  p2wpkh: [22] u8; p2wpkh[0] = 0x00; p2wpkh[1] = 20;
+  for i: 0..<20 { p2wpkh[2 + i] = cast(u8) (0x20 + i); }
+  #assert qx_script_kind_vartime(p2wpkh[..]) == QX_SCRIPT_P2WPKH;
+  #assert qx_classify_spk_vartime(p2wpkh[..], false) == QX_HASH_PROTECTED_LEGACY;
+  #assert qx_classify_spk_vartime(p2wpkh[..], true) == QX_EXPOSED_PUBKEY;
+  bad_wpkh := p2wpkh; bad_wpkh[0] = 0x51;
+  #assert qx_script_kind_vartime(bad_wpkh[..]) == QX_SCRIPT_UNKNOWN;
+  bad_wpkh = p2wpkh; bad_wpkh[1] = 19;
+  #assert qx_script_kind_vartime(bad_wpkh[..]) == QX_SCRIPT_UNKNOWN;
+  #assert qx_script_kind_vartime(p2wpkh[0..<21]) == QX_SCRIPT_UNKNOWN;
+
+  // 5. P2PKH (0x76 0xa9 0x14 <20B> 0x88 0xac)
+  p2pkh: [25] u8;
+  p2pkh[0] = 0x76; p2pkh[1] = 0xa9; p2pkh[2] = 20; p2pkh[23] = 0x88; p2pkh[24] = 0xac;
+  #assert qx_script_kind_vartime(p2pkh[..]) == QX_SCRIPT_P2PKH;
+  #assert qx_classify_spk_vartime(p2pkh[..], false) == QX_HASH_PROTECTED_LEGACY;
+  #assert qx_classify_spk_vartime(p2pkh[..], true) == QX_EXPOSED_PUBKEY;
+  #assert qx_script_kind_vartime(p2pkh[0..<24]) == QX_SCRIPT_UNKNOWN;
+  for pos: [5] int.[0, 1, 2, 23, 24] {
+    b := p2pkh; b[pos] ^= 1;
+    #assert qx_script_kind_vartime(b[..]) == QX_SCRIPT_UNKNOWN;
+  }
+
+  // 6. P2SH (0xa9 0x14 <20B> 0x87)
+  p2sh: [23] u8;
+  p2sh[0] = 0xa9; p2sh[1] = 20; p2sh[22] = 0x87;
+  #assert qx_script_kind_vartime(p2sh[..]) == QX_SCRIPT_P2SH;
+  #assert qx_classify_spk_vartime(p2sh[..], false) == QX_HASH_PROTECTED_LEGACY;
+  #assert qx_classify_spk_vartime(p2sh[..], true) == QX_EXPOSED_PUBKEY;
+  #assert qx_script_kind_vartime(p2sh[0..<22]) == QX_SCRIPT_UNKNOWN;
+  for pos: [3] int.[0, 1, 22] {
+    b := p2sh; b[pos] ^= 1;
+    #assert qx_script_kind_vartime(b[..]) == QX_SCRIPT_UNKNOWN;
+  }
+
+  // 7. Bare P2PK compressed (0x02 & 0x03) and uncompressed (0x04) -> EXPOSED_PUBKEY
+  p2pk_c2: [35] u8; p2pk_c2[0] = 33; p2pk_c2[1] = 0x02; p2pk_c2[34] = 0xac;
+  p2pk_c3 := p2pk_c2; p2pk_c3[1] = 0x03;
+  #assert qx_script_kind_vartime(p2pk_c2[..]) == QX_SCRIPT_P2PK;
+  #assert qx_script_kind_vartime(p2pk_c3[..]) == QX_SCRIPT_P2PK;
+  #assert qx_classify_spk_vartime(p2pk_c2[..], false) == QX_EXPOSED_PUBKEY;
+  #assert qx_script_kind_vartime(p2pk_c2[0..<34]) == QX_SCRIPT_UNKNOWN;
+  bad_pkc := p2pk_c2; bad_pkc[0] = 32; #assert qx_script_kind_vartime(bad_pkc[..]) == QX_SCRIPT_UNKNOWN;
+  bad_pkc = p2pk_c2; bad_pkc[1] = 0x01; #assert qx_script_kind_vartime(bad_pkc[..]) == QX_SCRIPT_UNKNOWN;
+  bad_pkc = p2pk_c2; bad_pkc[1] = 0x04; #assert qx_script_kind_vartime(bad_pkc[..]) == QX_SCRIPT_UNKNOWN;
+  bad_pkc = p2pk_c2; bad_pkc[34] = 0xad; #assert qx_script_kind_vartime(bad_pkc[..]) == QX_SCRIPT_UNKNOWN;
+
+  p2pk_u: [67] u8; p2pk_u[0] = 65; p2pk_u[1] = 0x04; p2pk_u[66] = 0xac;
+  #assert qx_script_kind_vartime(p2pk_u[..]) == QX_SCRIPT_P2PK;
+  #assert qx_classify_spk_vartime(p2pk_u[..], false) == QX_EXPOSED_PUBKEY;
+  #assert qx_script_kind_vartime(p2pk_u[0..<66]) == QX_SCRIPT_UNKNOWN;
+  bad_pku := p2pk_u; bad_pku[0] = 64; #assert qx_script_kind_vartime(bad_pku[..]) == QX_SCRIPT_UNKNOWN;
+  bad_pku = p2pk_u; bad_pku[1] = 0x03; #assert qx_script_kind_vartime(bad_pku[..]) == QX_SCRIPT_UNKNOWN;
+  bad_pku = p2pk_u; bad_pku[66] = 0xad; #assert qx_script_kind_vartime(bad_pku[..]) == QX_SCRIPT_UNKNOWN;
+
+  // 8. Address -> scriptPubKey round-trips & network refusals across SegWit v0/v1/v2 & Base58Check
+  abuf: [90] u8; spk_rt: [34] u8;
+  az_n := p2mr_address_encode_vartime(SW_MAINNET, p2mr[2..<34], abuf[..]);
+  az := cast(string) abuf[0..<az_n];
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_MAINNET, az, spk_rt[..]) == 34 && cb_ct_equal(spk_rt[..], p2mr[..]) == CB_MAX64;
+  #assert qx_address_to_spk_vartime(SW_TESTNET, az, spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_MAINNET - 1, az, spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_REGTEST + 1, az, spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_MAINNET, az, spk_rt[0..<33]) == -1;
+
+  ap_n := segwit_encode_vartime(SW_REGTEST, 1, p2tr[2..<34], abuf[..]);
+  ap := cast(string) abuf[0..<ap_n];
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_REGTEST, ap, spk_rt[..]) == 34 && cb_ct_equal(spk_rt[..], p2tr[..]) == CB_MAX64;
+
+  aw0_n := segwit_encode_vartime(SW_MAINNET, 0, p2wpkh[2..<22], abuf[..]);
+  aw0 := cast(string) abuf[0..<aw0_n];
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_MAINNET, aw0, spk_rt[..]) == 22 && cb_ct_equal(spk_rt[0..<22], p2wpkh[..]) == CB_MAX64;
+
+  aws_n := segwit_encode_vartime(SW_MAINNET, 0, p2wsh[2..<34], abuf[..]);
+  aws := cast(string) abuf[0..<aws_n];
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_MAINNET, aws, spk_rt[..]) == 34 && cb_ct_equal(spk_rt[..], p2wsh[..]) == CB_MAX64;
+
+  // Unsupported SegWit versions / program lengths refuse
+  av3_n := segwit_encode_vartime(SW_MAINNET, 3, p2mr[2..<34], abuf[..]);
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<av3_n], spk_rt[..]) == -1;
+  av1_bad := segwit_encode_vartime(SW_MAINNET, 1, p2wpkh[2..<22], abuf[..]);
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<av1_bad], spk_rt[..]) == -1;
+  av2_bad := segwit_encode_vartime(SW_MAINNET, 2, p2wpkh[2..<22], abuf[..]);
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<av2_bad], spk_rt[..]) == -1;
+
+  // Base58Check mainnet & testnet P2PKH / P2SH
+  h20: [20] u8;
+  for i: 0..<20 { h20[i] = cast(u8) (0x41 + i); p2pkh[3 + i] = h20[i]; p2sh[2 + i] = h20[i]; }
+  b_pkh_m := base58_address_encode_vartime(B58_MAIN_P2PKH, h20[..], abuf[..]);
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<b_pkh_m], spk_rt[..]) == 25 && cb_ct_equal(spk_rt[0..<25], p2pkh[..]) == CB_MAX64;
+  #assert qx_address_to_spk_vartime(SW_TESTNET, cast(string) abuf[0..<b_pkh_m], spk_rt[..]) == -1;
+
+  b_sh_m := base58_address_encode_vartime(B58_MAIN_P2SH, h20[..], abuf[..]);
+  for i: 0..<34 { spk_rt[i] = 0xff; }
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<b_sh_m], spk_rt[..]) == 23 && cb_ct_equal(spk_rt[0..<23], p2sh[..]) == CB_MAX64;
+  #assert qx_address_to_spk_vartime(SW_TESTNET, cast(string) abuf[0..<b_sh_m], spk_rt[..]) == -1;
+
+  b_pkh_t := base58_address_encode_vartime(B58_TEST_P2PKH, h20[..], abuf[..]);
+  #assert qx_address_to_spk_vartime(SW_TESTNET, cast(string) abuf[0..<b_pkh_t], spk_rt[..]) == 25;
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<b_pkh_t], spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_MAINNET - 1, cast(string) abuf[0..<b_pkh_t], spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_REGTEST + 1, cast(string) abuf[0..<b_pkh_t], spk_rt[..]) == -1;
+
+  b_sh_t := base58_address_encode_vartime(B58_TEST_P2SH, h20[..], abuf[..]);
+  #assert qx_address_to_spk_vartime(SW_REGTEST, cast(string) abuf[0..<b_sh_t], spk_rt[..]) == 23;
+  #assert qx_address_to_spk_vartime(SW_MAINNET, cast(string) abuf[0..<b_sh_t], spk_rt[..]) == -1;
+  #assert qx_address_to_spk_vartime(SW_MAINNET, "not-an-address!", spk_rt[..]) == -1;
+
+  // 9. Summary accumulator & overflow / bad-audit refusals
+  sum: [1] QxSummary;
+  two_sum: [2] QxSummary;
+  #assert !qx_summary_add(sum[0..<0], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 100, unspent_outputs = 1 });
+  #assert !qx_summary_add(two_sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 100, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_CONTEXT, exposure = QX_PQ_NATIVE, balance_sats = 100, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = -1, unspent_outputs = 1 });
+  neg_sum: [1] QxSummary; neg_sum[0].exposed_sats = -1;
+  #assert !qx_summary_add(neg_sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 100, unspent_outputs = 1 });
+  full_sum: [1] QxSummary;
+  #assert qx_summary_add(full_sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = QX_MAX_MONEY, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = QX_MAX_MONEY + 1, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 100, unspent_outputs = -1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = 4, balance_sats = 100, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = -1, balance_sats = 100, unspent_outputs = 1 });
+
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_EXPOSED_PUBKEY, balance_sats = 0, unspent_outputs = 0 });
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_EXPOSED_PUBKEY, balance_sats = 1000, unspent_outputs = 2 });
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_HASH_PROTECTED_LEGACY, balance_sats = 2500, unspent_outputs = 1 });
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 5000, unspent_outputs = 3 });
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_UNKNOWN, balance_sats = 500, unspent_outputs = 1 });
+  #assert sum[0].exposed_sats == 1000 && sum[0].exposed_utxos == 2;
+  #assert sum[0].hash_protected_sats == 2500 && sum[0].hash_protected_utxos == 1;
+  #assert sum[0].pq_native_sats == 5000 && sum[0].pq_native_utxos == 3;
+  #assert sum[0].unknown_sats == 500 && sum[0].unknown_utxos == 1;
+  #assert qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = QX_MAX_MONEY - 9000, unspent_outputs = 1 });
+  #assert !qx_summary_add(sum[..], QxScriptAudit.{ code = LC_OK, exposure = QX_PQ_NATIVE, balance_sats = 1, unspent_outputs = 1 });
+}
+
+#test "quantum-exposure: live addrindex address-reuse transition and reorg rollback" {
+  table: [16384] u8; stage: [16384] u8; batch: [16384] u8; g: [32] u8; g[0] = 1;
+  r := axi_init_vartime(5, g[..], table[..], 0, stage[..], batch[..]);
+  #assert r.code == LC_OK;
+  for k: 0..<r.used { table[k] = stage[k]; }
+  c := [1] LcCursor.[LcCursor.{ used = r.used, n = kv_batch_new(batch[..]) }];
+
+  outs: [4] AxiOutput; txs: [4] AxiTx;
+  wpkh: [22] u8; wpkh[0] = 0x00; wpkh[1] = 20;
+  for i: 0..<20 { wpkh[2 + i] = cast(u8) (0x10 + i); }
+  p2mr: [34] u8; p2mr[0] = 0x52; p2mr[1] = 32;
+  for i: 0..<32 { p2mr[2 + i] = cast(u8) (0x30 + i); }
+
+  // Bad context refuses cleanly
+  #assert qx_audit_script_vartime(table[..], 0, wpkh[..], outs[..], txs[..]).code == LC_CONTEXT;
+
+  // Register active block 1 (hash 0x11..) and block 2 (hash 0x22..)
+  hk: [33] u8; hv: [80] u8;
+  hk[0] = 'H'; hk[1] = 0x11; kv_put32(hv[..], 0, 1); kv_put32(hv[..], 4, 1);
+  #assert lc_put_vartime(table[..], c[..], batch[..], hk[..], hv[..]);
+  hk[1] = 0x22; kv_put32(hv[..], 4, 2);
+  #assert lc_put_vartime(table[..], c[..], batch[..], hk[..], hv[..]);
+
+  // Archive two P2WPKH outputs at block 1 (vout 0 = 30,000 sat, vout 1 = 70,000 sat) + active coin 'C' records
+  fk0: [101] u8; fk0[0] = 'F';
+  #assert sha256_hash_checked(wpkh[..], fk0[1..<33], false) == SHA_OK;
+  fk0[33] = 0xa1; kv_put32(fk0[..], 65, 0); fk0[69] = 0x11;
+  fv0: [38] u8; kv_put32(fv0[..], 0, 1); kv_put32(fv0[..], 4, 0); kv_put64(fv0[..], 8, 30000);
+  for i: 0..<22 { fv0[16 + i] = wpkh[i]; }
+  #assert axi_archive_vartime(table[..], c[..], batch[..], fk0[..], fv0[..]) == LC_OK;
+  ck0: [37] u8; ck0[0] = 'C'; for i: 0..<36 { ck0[1 + i] = fk0[33 + i]; }
+  cv0: [35] u8; kv_put64(cv0[..], 0, 30000); kv_put32(cv0[..], 8, 1);
+  for i: 0..<22 { cv0[13 + i] = wpkh[i]; }
+  #assert lc_put_vartime(table[..], c[..], batch[..], ck0[..], cv0[..]);
+
+  fk1 := fk0; fk1[33] = 0xa2; kv_put32(fk1[..], 65, 1);
+  fv1 := fv0; kv_put32(fv1[..], 4, 1); kv_put64(fv1[..], 8, 70000);
+  #assert axi_archive_vartime(table[..], c[..], batch[..], fk1[..], fv1[..]) == LC_OK;
+  ck1: [37] u8; ck1[0] = 'C'; for i: 0..<36 { ck1[1 + i] = fk1[33 + i]; }
+  cv1 := cv0; kv_put64(cv1[..], 0, 70000);
+  #assert lc_put_vartime(table[..], c[..], batch[..], ck1[..], cv1[..]);
+
+  // Before any spend: both outputs unspent (100,000 sat) -> HASH_PROTECTED_LEGACY!
+  a_fresh := qx_audit_script_vartime(table[..], c[0].used, wpkh[..], outs[..], txs[..]);
+  #assert a_fresh.code == LC_OK && a_fresh.script_kind == QX_SCRIPT_P2WPKH && a_fresh.exposure == QX_HASH_PROTECTED_LEGACY;
+  #assert a_fresh.balance_sats == 100000 && a_fresh.unspent_outputs == 2 && a_fresh.spent_outputs == 0 && !a_fresh.has_spent_history;
+
+  // Spend output 0 in block 2 (delete 'C' for outpoint 0, insert 'G' spend record keyed by funding height 1, spent in block 0x22 at height 2)
+  c[0].used = kv_delete_vartime(table[..], c[0].used, ck0[..]);
+  sk0: [73] u8; sk0[0] = 'G'; for i: 0..<36 { sk0[1 + i] = fk0[33 + i]; } kv_put32(sk0[..], 37, 1); sk0[41] = 0x22;
+  sv0: [44] u8; sv0[0] = 0xb1; kv_put32(sv0[..], 32, 0); kv_put32(sv0[..], 36, 2); kv_put32(sv0[..], 40, 0);
+  #assert lc_put_vartime(table[..], c[..], batch[..], sk0[..], sv0[..]);
+
+  // Address reuse! Output 1 (70,000 sat) is still unspent, but output 0 was spent -> EXPOSED_PUBKEY!
+  a_reused := qx_audit_script_vartime(table[..], c[0].used, wpkh[..], outs[..], txs[..]);
+  #assert a_reused.code == LC_OK && a_reused.exposure == QX_EXPOSED_PUBKEY;
+  #assert a_reused.balance_sats == 70000 && a_reused.unspent_outputs == 1 && a_reused.spent_outputs == 1 && a_reused.has_spent_history;
+
+  // Also test BIP-30 replaced output (active block 0x11, no 'C' coin, no 'G' spend -> status == 2): ignored by unspent & spent counts!
+  fk_rep := fk0; fk_rep[33] = 0xa3; kv_put32(fk_rep[..], 65, 2);
+  fv_rep := fv0; kv_put32(fv_rep[..], 4, 3);
+  #assert axi_archive_vartime(table[..], c[..], batch[..], fk_rep[..], fv_rep[..]) == LC_OK;
+  a_with_rep := qx_audit_script_vartime(table[..], c[0].used, wpkh[..], outs[..], txs[..]);
+  #assert a_with_rep.code == LC_OK && a_with_rep.unspent_outputs == 1 && a_with_rep.spent_outputs == 1 && a_with_rep.balance_sats == 70000;
+
+  // Reorg disconnect of block 2 (remove 'H' for block 0x22 and restore 'C' for ck0): spend disappears -> HASH_PROTECTED_LEGACY again!
+  hk2: [33] u8; hk2[0] = 'H'; hk2[1] = 0x22;
+  c[0].used = kv_delete_vartime(table[..], c[0].used, hk2[..]);
+  #assert lc_put_vartime(table[..], c[..], batch[..], ck0[..], cv0[..]);
+  a_reorg := qx_audit_script_vartime(table[..], c[0].used, wpkh[..], outs[..], txs[..]);
+  #assert a_reorg.code == LC_OK && a_reorg.exposure == QX_HASH_PROTECTED_LEGACY && a_reorg.balance_sats == 100000 && a_reorg.unspent_outputs == 2 && a_reorg.spent_outputs == 0;
+
+  // Archive a P2MR output at block 1 -> PQ_NATIVE even if another P2MR coin was spent
+  fm: [101] u8; fm[0] = 'F';
+  #assert sha256_hash_checked(p2mr[..], fm[1..<33], false) == SHA_OK;
+  fm[33] = 0xc1; kv_put32(fm[..], 65, 0); fm[69] = 0x11;
+  fvm: [50] u8; kv_put32(fvm[..], 0, 1); kv_put32(fvm[..], 4, 2); kv_put64(fvm[..], 8, 50000);
+  for i: 0..<34 { fvm[16 + i] = p2mr[i]; }
+  #assert axi_archive_vartime(table[..], c[..], batch[..], fm[..], fvm[..]) == LC_OK;
+  cm: [37] u8; cm[0] = 'C'; for i: 0..<36 { cm[1 + i] = fm[33 + i]; }
+  cvm: [47] u8; kv_put64(cvm[..], 0, 50000); kv_put32(cvm[..], 8, 1);
+  for i: 0..<34 { cvm[13 + i] = p2mr[i]; }
+  #assert lc_put_vartime(table[..], c[..], batch[..], cm[..], cvm[..]);
+
+  a_pq := qx_audit_script_vartime(table[..], c[0].used, p2mr[..], outs[..], txs[..]);
+  #assert a_pq.code == LC_OK && a_pq.script_kind == QX_SCRIPT_P2MR && a_pq.exposure == QX_PQ_NATIVE && a_pq.balance_sats == 50000 && a_pq.unspent_outputs == 1;
+}

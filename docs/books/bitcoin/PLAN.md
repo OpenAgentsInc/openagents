@@ -336,3 +336,13 @@ explorer light profile.
 | Chapter | Depends on | Done means | Spec |
 | --- | --- | --- | --- |
 | [125. Address history, balances and spends](ch125-address-history-balances-and-spends.md) — implemented | 29, 58, 60, 91 | Exact-script histories, confirmed balances and output spend links share the light chain's atomic batch. Native debug/release answers match independent transaction replay through both reorg directions; every crash cut exposes one whole snapshot. | Explorer address-index schema 1 |
+
+### Part XXI. Post-quantum Bitcoin
+
+| Chapter | Depends on | Done means | Spec |
+| --- | --- | --- | --- |
+| [126. Hash-based signatures: SLH-DSA and dual-mode SHRINCS](ch126-hash-based-signatures-slh-dsa-and-dual-mode-shrincs.md) — implemented | 5, 24 | Dual-mode `SHRINCS` (`659` B stateful XMSS + `4,321` B stateless `SLH-DSA` under one 32-byte `pk32`) enforces monotonic leaf advancement, fault self-checks, and restore tainting with zero surviving `#authority` mutants. | FIPS 205, SHRINCS |
+| [127. Pay-to-Merkle-Root (BIP-360) and post-quantum tapscript](ch127-pay-to-merkle-root-and-post-quantum-tapscript.md) — implemented | 32, 36, 42, 44, 126 | SegWit v2 `OP_2 <32B>` (`bc1z`) outputs and `0xc2` `OP_CHECKSIGPQ*` leaves verify `SHRINCS`, `SLH-DSA-SHA2-128s`, and `ML-DSA-44` witnesses via streaming BIP-342 `TapSighash` while refusing key-path witnesses. | BIP-350, BIP-360, FIPS 204/205 |
+| [128. Block weight, witness discounts and throughput](ch128-block-weight-witness-discounts-and-throughput.md) — implemented | 29, 52, 126, 127 | `#authority` weight, `mTPS`, and sigop-budget model across `scale = 4, 8, 16`, backed by native C11 `-O3` and Metal 4 / CUDA batch `SHA-256` verification benchmarks. | BIP-141, BIP-360 |
+| [129. One seed after elliptic curves](ch129-one-seed-after-elliptic-curves.md) — implemented | 31, 33, 121, 126, 127 | ECC-free hardened `m/360'` derivation restores deterministic `bc1z` keycards with tainted stateful counters, and v2 wallet backups refuse `secp256k1` `nostr` slots (`WB_PQ_FORBIDDEN_NOSTR`) in favor of `X25519 + ML-KEM-768`. | BIP-32, BIP-39, FIPS 203 |
+| [130. Commit-reveal migration and post-quantum agent treasuries](ch130-commit-reveal-migration-and-post-quantum-agent-treasuries.md) — implemented | 38, 94, 122, 127, 129 | Two-phase `"BIP360.migration.v1"` commit-reveal neutralizes mempool key-recovery sniping, and pure `P2MR` (`bc1z`) plus Hybrid `P2TR` (`bc1p`) 2-of-3 + `CSV` agent treasuries enforce `#authority` refill ceilings. | BIP-68, BIP-112, BIP-360 |

@@ -1,6 +1,6 @@
 # Invariants — runtime/pay/INVARIANTS.md
 
-> Scope: Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit & managed credit conservation (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit, managed credit conservation & post-quantum v2 backup/sweep custody (6 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Wallet seeds are read-only in Keychain; every balance observation and spend passes `#authority` Coax policy
 
@@ -143,3 +143,24 @@ Every managed USD credit balance change across OpenAgents Web & Cloud (`apps/web
   settle monotonically so retries never double-count or drop partial turn costs.
 
 Checks: `pnpm --dir apps/web exec vitest run src/tests/BillingConservation.test.ts src/tests/StarterCredits.test.ts src/tests/OpenCodeWorkerCli.test.ts`.
+
+## Post-quantum v2 wallet backups refuse classical Nostr slots and emergency Spark sweeps require `bc1z` P2MR
+
+`runtime/pay/wallet-vault.coax` (`#authority`, `45/45` changed mutants killed),
+`runtime/pay/wallet-vault-store.coax` (`#authority`, `4/4` changed mutants killed),
+and `runtime/pay/wallet-policy.coax` (`#authority`, `210/210` changed mutants killed)
+enforce post-quantum v2 wallet custody rules:
+
+- `metaverse_wallet_backup_slots_v2`, `wv_slots_v2`, `wv_object_v2`, and `wp_store`
+  (`WP_SLOTS_FORBIDDEN_NOSTR = 20` -> `WP_FORBIDDEN_NOSTR_SLOT = 18`, HTTP `400`)
+  unconditionally refuse any wallet seed backup carrying a classical `secp256k1`
+  NIP-44 `nostr` slot so Harvest-Now-Decrypt-Later recovery of a public `npub`
+  can never unwrap `VMK -> DEK -> BIP-39 entropy`.
+- `wp_p2mr_sweep` gates emergency Breez Spark unilateral/cooperative exits behind
+  a fresh L2 proof (`<= 300,000 ms`) on a non-email-limited session, admits only
+  mainnet BIP-360 `P2MR` (`bc1z...`, `p2mr_address_decode_vartime`) destinations
+  (`WP_SWEEP_NOT_P2MR`), enforces the `546`-sat post-fee dust floor (`WP_SWEEP_DUST`),
+  and bounds fees to `max_fee_bps` (`1..5000` bps, `WP_SWEEP_FEE_CAP`) with
+  overflow-safe integer arithmetic up to `WP_MAX_SAT`.
+
+Checks: `./vendor/coax/coax/bin/coax mutate runtime/pay/{wallet-policy,wallet-vault-store,wallet-vault}.coax --changed origin/main --native --library`.

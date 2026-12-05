@@ -31,6 +31,7 @@
 //   a backup that can't restore is stored    wp_store: WP_BAD_SLOTS, WP_NEEDS_RECOVERY, WP_NEEDS_PASSKEY, WP_BAD_OBJECT
 //   a stolen key or session spends credit    wp_credit: past the limit, WP_STEP_UP until a fresh L2 on the
 //                                            account (#13330); unlike a wallet payment, this one we stop
+#load "@coax/bitcoin/p2mr.coax";
 #authority;
 
 WP_MAX_SAT :: 2_100_000_000_000_000;      // all the bitcoin there will ever be
@@ -39,13 +40,16 @@ WP_NEW_DESTINATION :: 100000;             // a payment over this to somewhere ne
 WP_FRESH_MS :: 300000;                    // a fresh L2: proved in the last 5 minutes (auth-policy.coax's AP_FRESH_MS)
 WP_RAISE_WAIT_MS :: 86400000;             // a raise counts 24 hours after it was asked
 WP_DAY_MS :: 86400000;                    // the limit's window: the last 24 hours
+WP_SWEEP_DUST_MIN_SAT :: 546;             // minimum post-fee output sats for an emergency P2MR (`bc1z`) Spark exit sweep
+WP_SWEEP_MAX_FEE_BPS :: 5000;             // emergency exit fee cap ceiling (at most 50% of swept balance)
 
 // Verdicts.
 WP_OK :: 0; WP_STEP_UP :: 1; WP_LIMITED :: 2; WP_BAD_AMOUNT :: 3; WP_REPLAY :: 4; WP_BAD_LIMIT :: 5; WP_SAME :: 6;
 WP_LOWER_NOW :: 7; WP_RAISE_LATER :: 8; WP_NO_RAISE :: 9; WP_CONFLICT :: 10; WP_BAD_SLOTS :: 11; WP_NEEDS_RECOVERY :: 12;
 WP_NEEDS_PASSKEY :: 13; WP_BAD_OBJECT :: 14; WP_NOT_YOUR_PASSKEY :: 15; WP_NO_BACKUP :: 16; WP_NOT_YOURS :: 17;
-// What wallet-vault.coax says of a set of slots (coax/lib/nostr/vault-wallet.coax's WB_ codes).
-WP_SLOTS_OK :: 0; WP_SLOTS_NEED_RECOVERY :: 5; WP_SLOTS_NEED_PASSKEY :: 6;
+WP_FORBIDDEN_NOSTR_SLOT :: 18; WP_SWEEP_DUST :: 19; WP_SWEEP_FEE_CAP :: 20; WP_SWEEP_NOT_P2MR :: 21;
+// What wallet-vault.coax says of a set of slots (coax/lib/nostr/vault-wallet-pq.coax's WB_ codes).
+WP_SLOTS_OK :: 0; WP_SLOTS_NEED_RECOVERY :: 5; WP_SLOTS_NEED_PASSKEY :: 6; WP_SLOTS_FORBIDDEN_NOSTR :: 20;
 
 #test "the numbers people are shown" {
   #assert WP_DEFAULT_DAILY == 20000 && WP_NEW_DESTINATION == 100000 && WP_FRESH_MS == 5 * 60 * 1000;
@@ -167,7 +171,7 @@ WP_SLOTS_OK :: 0; WP_SLOTS_NEED_RECOVERY :: 5; WP_SLOTS_NEED_PASSKEY :: 6;
   #assert wp_status(WP_OK) == 200 && wp_status(WP_LOWER_NOW) == 200 && wp_status(WP_RAISE_LATER) == 200 && wp_status(WP_SAME) == 200;
   #assert wp_status(WP_STEP_UP) == 401 && wp_status(WP_LIMITED) == 401 && wp_status(WP_CONFLICT) == 409 && wp_status(WP_REPLAY) == 409;
   #assert wp_status(WP_NO_RAISE) == 404 && wp_status(WP_NO_BACKUP) == 404 && wp_status(WP_NOT_YOURS) == 403;
-  for v: [7] int.[WP_BAD_AMOUNT, WP_BAD_LIMIT, WP_BAD_SLOTS, WP_NEEDS_RECOVERY, WP_NEEDS_PASSKEY, WP_BAD_OBJECT, WP_NOT_YOUR_PASSKEY] { #assert wp_status(v) == 400; }
+  for v: [11] int.[WP_BAD_AMOUNT, WP_BAD_LIMIT, WP_BAD_SLOTS, WP_NEEDS_RECOVERY, WP_NEEDS_PASSKEY, WP_BAD_OBJECT, WP_NOT_YOUR_PASSKEY, WP_FORBIDDEN_NOSTR_SLOT, WP_SWEEP_DUST, WP_SWEEP_FEE_CAP, WP_SWEEP_NOT_P2MR] { #assert wp_status(v) == 400; }
   #assert wp_status(99) == 500 && wp_status(-1) == 500;
   #assert wp_words(WP_STEP_UP) == "Confirm it's you with your passkey or key to do this.";
   #assert wp_words(WP_LIMITED) == "This login came from email alone. Log in with your passkey or key to use your wallet.";
@@ -186,7 +190,64 @@ WP_SLOTS_OK :: 0; WP_SLOTS_NEED_RECOVERY :: 5; WP_SLOTS_NEED_PASSKEY :: 6;
   #assert wp_words(WP_NOT_YOUR_PASSKEY) == "That backup names a passkey this account doesn't have.";
   #assert wp_words(WP_NO_BACKUP) == "This account has no wallet backup.";
   #assert wp_words(WP_NOT_YOURS) == "That link isn't for a raise that is waiting.";
+  #assert wp_words(WP_FORBIDDEN_NOSTR_SLOT) == "A v2 wallet backup cannot wrap keys to a classical Nostr pubkey.";
+  #assert wp_words(WP_SWEEP_DUST) == "After fees, that sweep leaves less than the 546-sat dust floor.";
+  #assert wp_words(WP_SWEEP_FEE_CAP) == "That sweep fee exceeds the allowed emergency exit cap.";
+  #assert wp_words(WP_SWEEP_NOT_P2MR) == "An emergency post-quantum sweep requires a mainnet BIP-360 bc1z address.";
   #assert wp_words(WP_OK) == "" && wp_words(99) == "That didn't work. Try again.";
+}
+#test "v2 PQ backup store refusal & emergency BIP-360 bc1z P2MR Spark exit sweep policy" {
+  #assert wp_store(WP_SLOTS_FORBIDDEN_NOSTR, true, true, 0, 0, 0, false) == WP_FORBIDDEN_NOSTR_SLOT;
+  #assert wp_store(WP_SLOTS_FORBIDDEN_NOSTR, true, true, 0, 0, -1, false) == WP_STEP_UP;
+  #assert wp_store(WP_SLOTS_FORBIDDEN_NOSTR, true, true, 0, 0, 0, true) == WP_LIMITED;
+
+  root32: [32] u8; abuf: [90] u8;
+  for i: 0..<32 { root32[i] = cast(u8) (i + 1); }
+  zn := p2mr_address_encode_vartime(SW_MAINNET, root32[..], abuf[..]);
+  bc1z := cast(string) abuf[0..<zn];
+
+  tbuf: [90] u8;
+  tn := p2mr_address_encode_vartime(SW_TESTNET, root32[..], tbuf[..]);
+  tb1z := cast(string) tbuf[0..<tn];
+
+  pbuf: [90] u8;
+  pn := segwit_encode_vartime(SW_MAINNET, 1, root32[..], pbuf[..]);
+  bc1p := cast(string) pbuf[0..<pn];
+
+  // Valid mainnet bc1z sweep with fresh L2, non-dust remainder, and fee <= max_fee_bps
+  #assert wp_p2mr_sweep(10000, 500, 500, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(10000, 500, 500, bc1z, 300000, false) == WP_OK;
+  // Exact dust boundary: 546 + 100 = 646 passes; 645 refuses WP_SWEEP_DUST
+  #assert wp_p2mr_sweep(646, 100, 5000, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(645, 100, 5000, bc1z, 0, false) == WP_SWEEP_DUST;
+  // Exact fee cap boundary (including sub-10000 sat remainder math and WP_MAX_SAT overflow safety)
+  #assert wp_p2mr_sweep(10000, 501, 500, bc1z, 0, false) == WP_SWEEP_FEE_CAP;
+  #assert wp_p2mr_sweep(2000, 100, 500, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(2000, 101, 500, bc1z, 0, false) == WP_SWEEP_FEE_CAP;
+  #assert wp_p2mr_sweep(10000, 1, 1, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(9999, 499, 500, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(9999, 500, 500, bc1z, 0, false) == WP_SWEEP_FEE_CAP;
+  #assert wp_p2mr_sweep(WP_MAX_SAT, WP_MAX_SAT / 2, 5000, bc1z, 0, false) == WP_OK;
+  #assert wp_p2mr_sweep(WP_MAX_SAT, WP_MAX_SAT / 2 + 1, 5000, bc1z, 0, false) == WP_SWEEP_FEE_CAP;
+  // Bad amounts / fee bounds
+  #assert wp_p2mr_sweep(0, 1, 500, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(-1, 1, 500, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(1, 1, 1, bc1z, -1, false) == WP_STEP_UP;
+  #assert wp_p2mr_sweep(WP_MAX_SAT + 1, 100, 500, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(10000, 0, 500, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(10000, -1, 500, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(10000, 10000, 500, bc1z, 0, false) == WP_SWEEP_DUST;
+  #assert wp_p2mr_sweep(10000, 100, 0, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(10000, 100, -1, bc1z, 0, false) == WP_BAD_AMOUNT;
+  #assert wp_p2mr_sweep(10000, 100, 5001, bc1z, 0, false) == WP_BAD_AMOUNT;
+  // Limited email login and stale L2 refused before address/dust checks
+  #assert wp_p2mr_sweep(10000, 100, 500, bc1z, 0, true) == WP_LIMITED;
+  #assert wp_p2mr_sweep(10000, 100, 500, bc1z, 300001, false) == WP_STEP_UP;
+  #assert wp_p2mr_sweep(10000, 100, 500, bc1z, -1, false) == WP_STEP_UP;
+  // Classical Taproot bc1p, testnet tb1z, and malformed addresses refused with WP_SWEEP_NOT_P2MR
+  #assert wp_p2mr_sweep(10000, 100, 500, bc1p, 0, false) == WP_SWEEP_NOT_P2MR;
+  #assert wp_p2mr_sweep(10000, 100, 500, tb1z, 0, false) == WP_SWEEP_NOT_P2MR;
+  #assert wp_p2mr_sweep(10000, 100, 500, "not-an-address", 0, false) == WP_SWEEP_NOT_P2MR;
 }
 
 wp_default_daily :: () -> int #export_c #effects(all) { return WP_DEFAULT_DAILY; }
@@ -251,6 +312,7 @@ wp_cancel :: (has_raise: bool, mine: bool, by_link: bool) -> int #export_c #effe
 wp_store :: (slots: int, object: bool, mine: bool, after: int, epoch: int, l2_age_ms: int, limited: bool) -> int #export_c #effects(all) {
   if limited { return WP_LIMITED; }
   if !wp_fresh(l2_age_ms) { return WP_STEP_UP; }
+  if slots == WP_SLOTS_FORBIDDEN_NOSTR { return WP_FORBIDDEN_NOSTR_SLOT; }
   if slots == WP_SLOTS_NEED_RECOVERY { return WP_NEEDS_RECOVERY; }
   if slots == WP_SLOTS_NEED_PASSKEY { return WP_NEEDS_PASSKEY; }
   if slots != WP_SLOTS_OK { return WP_BAD_SLOTS; }
@@ -295,6 +357,34 @@ wp_credit :: (held: bool, spent: int, limit: int, l2_age_ms: int) -> int #export
   return WP_OK;
 }
 
+// Emergency post-quantum on-chain sweep policy for Breez Spark unilateral/cooperative exits:
+// admits ONLY a mainnet BIP-360 `P2MR` (`bc1z...`) destination, requires a fresh L2 proof on a
+// non-email-limited session, enforces the 546-sat dust floor after fees, and bounds `fee_sat`
+// to `max_fee_bps` (`1..5000` bps) without 64-bit integer overflow at `WP_MAX_SAT`.
+wp_p2mr_sweep :: (
+  balance_sat: int,
+  fee_sat: int,
+  max_fee_bps: int,
+  dest_address: string,
+  l2_age_ms: int,
+  limited: bool
+) -> int #export_c #effects(all) {
+  if balance_sat <= 0 || balance_sat > WP_MAX_SAT || fee_sat <= 0 ||
+     max_fee_bps <= 0 || max_fee_bps > WP_SWEEP_MAX_FEE_BPS {
+    return WP_BAD_AMOUNT;
+  }
+  if limited { return WP_LIMITED; }
+  if !wp_fresh(l2_age_ms) { return WP_STEP_UP; }
+  root: [32] u8;
+  if p2mr_address_decode_vartime(SW_MAINNET, dest_address, root[..]) != P2MR_PROGRAM_BYTES {
+    return WP_SWEEP_NOT_P2MR;
+  }
+  if balance_sat - fee_sat < WP_SWEEP_DUST_MIN_SAT { return WP_SWEEP_DUST; }
+  max_fee := (balance_sat / 10000) * max_fee_bps + ((balance_sat % 10000) * max_fee_bps) / 10000;
+  if fee_sat > max_fee { return WP_SWEEP_FEE_CAP; }
+  return WP_OK;
+}
+
 wp_status :: (verdict: int) -> int #export_c #effects(all) {
   if verdict == WP_OK || verdict == WP_LOWER_NOW || verdict == WP_RAISE_LATER || verdict == WP_SAME { return 200; }
   if verdict == WP_STEP_UP || verdict == WP_LIMITED { return 401; }
@@ -302,7 +392,8 @@ wp_status :: (verdict: int) -> int #export_c #effects(all) {
   if verdict == WP_NO_RAISE || verdict == WP_NO_BACKUP { return 404; }
   if verdict == WP_NOT_YOURS { return 403; }
   if verdict == WP_BAD_AMOUNT || verdict == WP_BAD_LIMIT || verdict == WP_BAD_SLOTS || verdict == WP_NEEDS_RECOVERY || verdict == WP_NEEDS_PASSKEY
-     || verdict == WP_BAD_OBJECT || verdict == WP_NOT_YOUR_PASSKEY { return 400; }
+     || verdict == WP_BAD_OBJECT || verdict == WP_NOT_YOUR_PASSKEY || verdict == WP_FORBIDDEN_NOSTR_SLOT
+     || verdict == WP_SWEEP_DUST || verdict == WP_SWEEP_FEE_CAP || verdict == WP_SWEEP_NOT_P2MR { return 400; }
   return 500;
 }
 wp_words :: (verdict: int) -> string #export_c #effects(all) {
@@ -324,5 +415,9 @@ wp_words :: (verdict: int) -> string #export_c #effects(all) {
   if verdict == WP_NOT_YOUR_PASSKEY { return "That backup names a passkey this account doesn't have."; }
   if verdict == WP_NO_BACKUP { return "This account has no wallet backup."; }
   if verdict == WP_NOT_YOURS { return "That link isn't for a raise that is waiting."; }
+  if verdict == WP_FORBIDDEN_NOSTR_SLOT { return "A v2 wallet backup cannot wrap keys to a classical Nostr pubkey."; }
+  if verdict == WP_SWEEP_DUST { return "After fees, that sweep leaves less than the 546-sat dust floor."; }
+  if verdict == WP_SWEEP_FEE_CAP { return "That sweep fee exceeds the allowed emergency exit cap."; }
+  if verdict == WP_SWEEP_NOT_P2MR { return "An emergency post-quantum sweep requires a mainnet BIP-360 bc1z address."; }
   return "That didn't work. Try again.";
 }

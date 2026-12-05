@@ -1,0 +1,5 @@
+pk32_prefix=e3eaf1f8 pk_bytes=32 sk_bytes=80
+stateful_leaf0: mode=1 bytes=659 next_leaf=1 verify=true
+stateful_leaf15: leaf=15 exhausted_next=16 leaf16_refused=true
+restored_tainted=true stateless_mode=2 bytes=4321 verify=true
+tampered_stateful_verify=false

@@ -48,3 +48,30 @@ message ExecutorReleaseManifest {
   string signer_pubkey = 12 [json_name = "signer_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
   RolloutStage stage = 13 [json_name = "stage"];
 }
+
+// Post-quantum hybrid distribution manifest requiring dual BIP-340 Schnorr +
+// NIST FIPS 205 SLH-DSA-SHA2-128s (or FIPS 204 ML-DSA-65) signatures over the
+// canonical JCS release payload so an elliptic-curve break cannot promote
+// malicious executor weights.
+message ExecutorReleaseManifestV2 {
+  option (openagents.options.v1alpha1.contract) = "openagents.executor-release.v2";
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_RELEASE;
+  option (openagents.options.v1alpha1.max_message_bytes) = 32768;
+
+  repeated ReleaseArtifact artifacts = 1 [json_name = "artifacts", (openagents.options.v1alpha1.max_count) = 16];
+  string channel = 2 [json_name = "channel", (openagents.options.v1alpha1.max_bytes) = 32];
+  string checkpoint_sha256 = 3 [json_name = "checkpoint_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  string lineage_sha256 = 4 [json_name = "lineage_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  uint32 max_shadow_disagree_ppm = 5 [json_name = "max_shadow_disagree_ppm"];
+  string min_client_version = 6 [json_name = "min_client_version", (openagents.options.v1alpha1.max_bytes) = 32];
+  string pq_alg = 7 [json_name = "pq_alg", (openagents.options.v1alpha1.max_bytes) = 32];
+  string pq_signature = 8 [json_name = "pq_signature", (openagents.options.v1alpha1.max_bytes) = 15712];
+  string pq_signer_pubkey = 9 [json_name = "pq_signer_pubkey", (openagents.options.v1alpha1.max_bytes) = 3904];
+  int64 published_at = 10 [json_name = "published_at", (openagents.options.v1alpha1.unit) = "ms"];
+  string release_id = 11 [json_name = "release_id", (openagents.options.v1alpha1.max_bytes) = 64];
+  string rollback_target_sha256 = 12 [json_name = "rollback_target_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  string schema = 13 [json_name = "schema", (openagents.options.v1alpha1.max_bytes) = 64];
+  string signature = 14 [json_name = "signature", (openagents.options.v1alpha1.max_bytes) = 128];
+  string signer_pubkey = 15 [json_name = "signer_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
+  RolloutStage stage = 16 [json_name = "stage"];
+}

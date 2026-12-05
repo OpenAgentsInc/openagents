@@ -1,0 +1,4 @@
+p2mr_address=bc1zat3rht3chey6pxpdj34lat6njn4r4cnmxnqjj93dkwc88kl3pqsqfpp2rd spk_op=0x52 len=34
+hybrid_leaf_bytes=1352 control_bytes=1 witness_bytes=4443 tx_bytes=4582
+verify_hybrid_p2mr=0 (PQS_ERR_OK=0)
+refuse_keypath_witness=40 (WITNESS_PROGRAM_MISMATCH=40)

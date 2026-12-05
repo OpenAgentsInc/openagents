@@ -2756,6 +2756,123 @@
         "cpu"
       ],
       "adopted_by": []
+    },
+    {
+      "number": 126,
+      "title": "Hash-based signatures: SLH-DSA and dual-mode SHRINCS",
+      "file": "ch126-hash-based-signatures-slh-dsa-and-dual-mode-shrincs.md",
+      "status": "implemented",
+      "profile": "native C",
+      "depends_on": [
+        5,
+        24
+      ],
+      "source": [
+        "vendor/coax/coax/lib/crypto/shrincs.coax",
+        "vendor/coax/coax/lib/crypto/slh_dsa.coax",
+        "protocols/bitcoin/examples/shrincs-dual-mode.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": [
+        "vendor/psionic/psionic/lib/peer/executor-settlement.coax"
+      ]
+    },
+    {
+      "number": 127,
+      "title": "Pay-to-Merkle-Root (BIP-360) and post-quantum tapscript",
+      "file": "ch127-pay-to-merkle-root-and-post-quantum-tapscript.md",
+      "status": "implemented",
+      "profile": "native C",
+      "depends_on": [
+        32,
+        36,
+        42,
+        44,
+        126
+      ],
+      "source": [
+        "vendor/coax/coax/lib/bitcoin/p2mr.coax",
+        "vendor/coax/coax/lib/bitcoin/pq_sighash.coax",
+        "vendor/coax/coax/lib/bitcoin/pq_tapscript.coax",
+        "vendor/coax/coax/lib/bitcoin/pq_script.coax",
+        "protocols/bitcoin/examples/post-quantum-p2mr.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
+    },
+    {
+      "number": 128,
+      "title": "Block weight, witness discounts and throughput",
+      "file": "ch128-block-weight-witness-discounts-and-throughput.md",
+      "status": "implemented",
+      "profile": "native C",
+      "depends_on": [
+        29,
+        52,
+        126,
+        127
+      ],
+      "source": [
+        "vendor/coax/coax/lib/bitcoin/pq_policy.coax",
+        "vendor/psionic/psionic/lib/device/pq-sha256-kernels.coax",
+        "protocols/bitcoin/examples/pq-throughput.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": [
+        "vendor/psionic/psionic/lib/device/pq-sha256-plan.coax"
+      ]
+    },
+    {
+      "number": 129,
+      "title": "One seed after elliptic curves",
+      "file": "ch129-one-seed-after-elliptic-curves.md",
+      "status": "implemented",
+      "profile": "native C",
+      "depends_on": [
+        31,
+        33,
+        121,
+        126,
+        127
+      ],
+      "source": [
+        "vendor/coax/coax/lib/bitcoin/pq_wallet.coax",
+        "vendor/coax/coax/lib/nostr/vault-wallet-pq.coax",
+        "protocols/bitcoin/examples/pq-one-seed.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
+    },
+    {
+      "number": 130,
+      "title": "Commit-reveal migration and post-quantum agent treasuries",
+      "file": "ch130-commit-reveal-migration-and-post-quantum-agent-treasuries.md",
+      "status": "implemented",
+      "profile": "native C",
+      "depends_on": [
+        38,
+        94,
+        122,
+        127,
+        129
+      ],
+      "source": [
+        "vendor/coax/coax/lib/bitcoin/pq_policy.coax",
+        "vendor/coax/coax/lib/bitcoin/pq_bridge.coax",
+        "protocols/bitcoin/examples/pq-migration-treasury.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
     }
   ]
 }

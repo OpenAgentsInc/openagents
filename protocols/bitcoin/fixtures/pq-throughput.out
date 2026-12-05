@@ -1,0 +1,5 @@
+bip340_keypath: wit=66B wu(s=4)=606 mtps(s=4)=11000
+shrincs_stateful: wit=701B wu(s=4)=1241 wu(s=8)=891 wu(s=16)=716 mtps(s=4)=5371 mtps(s=16)=9310 sigop_budget=2
+mldsa44_fips204: wit=3746B wu(s=4)=4286 wu(s=8)=2413 wu(s=16)=1477 mtps(s=4)=1555 mtps(s=16)=4513 sigop_budget=12
+shrincs_stateless: wit=4363B wu(s=4)=4903 wu(s=8)=2722 wu(s=16)=1631 mtps(s=4)=1358 mtps(s=16)=4086 sigop_budget=14
+slh_dsa_sha2_128s: wit=7898B wu(s=4)=8438 wu(s=8)=4489 wu(s=16)=2515 mtps(s=4)=790 mtps(s=16)=2650 sigop_budget=26

@@ -1,6 +1,6 @@
 # Invariants — protocols/bitcoin/INVARIANTS.md
 
-> Scope: Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT, post-quantum P2MR & SHRINCS (13 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
+> Scope: Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT, post-quantum P2MR & SHRINCS (14 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
 
 ## Unconfirmed observations preserve confirmed state and their validation label
 
@@ -280,5 +280,20 @@ when `shrincs_state_mark_restored` taints a seed-recovered wallet. `vault-wallet
 refuses classical `secp256k1` NIP-44 `nostr` seed-backup slots (`WB_PQ_FORBIDDEN_NOSTR`)
 and wraps 32-byte VMKs in `X25519 + ML-KEM-768`. OpenAgents v1.0 product UI remains
 USD credits only (`AGENTS.md`). Evidence: `vendor/coax/coax/tests/bitcoin/pq_bitcoin.sh`
-(C11 ASan/UBSan, `-O3` benchmark, `wasm32` WASI) and `protocols/bitcoin/tests/pq-bitcoin-smoke.coax`.
+(C11 ASan/UBSan, `-O3` benchmark, `wasm32` WASI), `protocols/bitcoin/tests/pq-bitcoin-smoke.coax`,
+and *Bitcoin From Scratch* Part XXI (`docs/books/bitcoin/ch126..ch130`, `protocols/bitcoin/examples/{shrincs-dual-mode,post-quantum-p2mr,pq-throughput,pq-one-seed,pq-migration-treasury}.coax`).
+
+## Explorer quantum-exposure classification tracks active `addrindex` spends and reorgs without `secp256k1`
+
+`protocols/bitcoin/explorer/quantum-exposure.coax` (`#authority`, `338` mutants,
+`0` survivors) classifies `scriptPubKey`s, Bech32/Bech32m/Base58Check addresses,
+and live Chapter 125 `addrindex` script histories (`qx_audit_script_vartime`)
+into `QX_EXPOSED_PUBKEY` (`P2PK`, `P2TR` `OP_1 <32B>`, and reused `P2PKH`/`P2SH`/`P2WPKH`/`P2WSH`
+scripts with at least one active confirmed spend `AxiOutput.status == 1`),
+`QX_HASH_PROTECTED_LEGACY` (never-spent `P2PKH`/`P2SH`/`P2WPKH`/`P2WSH`),
+`QX_PQ_NATIVE` (BIP-360 SegWit v2 `P2MR` `OP_2 <32B>`, `bc1z`/`tb1z`/`bcrt1z`),
+and `QX_UNKNOWN`. Disconnected reorg outputs and historical BIP-30 replacements
+(`AxiOutput.status == 2`) never taint an otherwise unspent script, and `qx_summary_add`
+enforces `21,000,000` BTC supply bounds (`QX_MAX_MONEY`) without overflow.
+Evidence: `./vendor/coax/coax/bin/coax mutate protocols/bitcoin/explorer/quantum-exposure.coax --root-only --native --library`.
 

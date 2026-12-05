@@ -137,6 +137,25 @@ message TrainingWindowVerdict {
   WindowVerdictState verdict = 8 [json_name = "verdict"];
 }
 
+// Post-quantum validator verdict recording all six tier outcomes (0..5) and
+// outlier metrics under a 32-byte SHRINCS (1,318 / 8,642 hex chars) or
+// SLH-DSA-SHA2-128s (15,712 hex chars) validator key.
+message TrainingWindowVerdictV2 {
+  option (openagents.options.v1alpha1.contract) = "openagents.executor.training-verdict.v2";
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_EVIDENCE;
+  option (openagents.options.v1alpha1.max_message_bytes) = 32768;
+
+  string claim_digest = 1 [json_name = "claim_digest", (openagents.options.v1alpha1.max_bytes) = 64];
+  OutlierMetrics outlier_metrics = 2 [json_name = "outlier_metrics"];
+  string schema = 3 [json_name = "schema", (openagents.options.v1alpha1.max_bytes) = 64];
+  string sig_alg = 4 [json_name = "sig_alg", (openagents.options.v1alpha1.max_bytes) = 32];
+  string signature = 5 [json_name = "signature", (openagents.options.v1alpha1.max_bytes) = 15712];
+  repeated TierResult tier_results = 6 [json_name = "tier_results", (openagents.options.v1alpha1.max_count) = 6];
+  string validator_device_ref = 7 [json_name = "validator_device_ref", (openagents.options.v1alpha1.max_bytes) = 64];
+  string validator_pubkey = 8 [json_name = "validator_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
+  WindowVerdictState verdict = 9 [json_name = "verdict"];
+}
+
 // Immutable lineage record connecting canonical -> quarantine -> promoted
 // checkpoints (and atomic rollbacks) to included windows, shards, and eval suites.
 message CheckpointLineageRecord {

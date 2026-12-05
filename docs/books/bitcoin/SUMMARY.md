@@ -166,3 +166,11 @@ The contents list the chapters written so far. The [plan](PLAN.md) lists all
 **XX. Explorer extensions**
 
 - [125. Address history, balances and spends](ch125-address-history-balances-and-spends.md) — implemented
+
+**XXI. Post-quantum Bitcoin**
+
+- [126. Hash-based signatures: SLH-DSA and dual-mode SHRINCS](ch126-hash-based-signatures-slh-dsa-and-dual-mode-shrincs.md) — implemented
+- [127. Pay-to-Merkle-Root (BIP-360) and post-quantum tapscript](ch127-pay-to-merkle-root-and-post-quantum-tapscript.md) — implemented
+- [128. Block weight, witness discounts and throughput](ch128-block-weight-witness-discounts-and-throughput.md) — implemented
+- [129. One seed after elliptic curves](ch129-one-seed-after-elliptic-curves.md) — implemented
+- [130. Commit-reveal migration and post-quantum agent treasuries](ch130-commit-reveal-migration-and-post-quantum-agent-treasuries.md) — implemented

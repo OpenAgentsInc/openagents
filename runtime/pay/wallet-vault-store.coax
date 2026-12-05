@@ -12,13 +12,27 @@
 //                  for matching a passkey slot to the account's passkeys
 //   wv_b64, wv_unb64                   the object's bytes as the JSON carries them
 #run_steps 250000000;
-#load "@coax/nostr/vault-wallet.coax";
+#load "@coax/nostr/vault-wallet-pq.coax";
 #authority;
 
 WV_PRF :: 1; WV_RECOVERY :: 2; WV_NOSTR :: 3;
 WvSlot :: struct {from:int = -1;to:int = -1;method:int;created_at:int;label_from:int;label_to:int;}
 
 wvt_join :: (out:[]u8,a:string,b:string,c:string)->[]u8 #effects(all) {s:=wbt_join(out,a,b,c);return out[0..<s.count];}
+
+#test "v2 PQ wallet backup store refuses classical secp256k1 nostr slots before admitting objects" {
+  j:[WB_SLOTS_TEXT_MAX]u8;
+  clean:=wvt_join(j[..],WBT_SLOT_PRF,WBT_SLOT_RECOVERY,"");
+  j3:[WB_SLOTS_TEXT_MAX]u8;
+  nostr_s:=wvt_join(j3[..],WBT_SLOT_PRF,WBT_SLOT_RECOVERY,WBT_SLOT_NOSTR);
+  #assert wv_slots_v2(clean)==WB_OK && wv_slots_v2(nostr_s)==WB_PQ_FORBIDDEN_NOSTR;
+  #assert wv_slots_v2(wvt_join(j[..],WBT_SLOT_PRF,"",""))==WB_NEEDS_RECOVERY;
+  clean2:=wvt_join(j[..],WBT_SLOT_PRF,WBT_SLOT_RECOVERY,"");
+  ob:[WB_OBJECT_MAX]u8;object:=vt_u8(vt_blob_test(WBT_OBJECT_1,ob[..]),ob[..]);
+  #assert wv_object_v2(object,clean2);
+  #assert !wv_object_v2(object,nostr_s);
+  #assert !wv_object_v2(object[0..<40],clean2);
+}
 
 #test "the set of slots: the library's answer, unchanged" #steps 900000000 {
   j:[WB_SLOTS_TEXT_MAX]u8;
@@ -131,4 +145,11 @@ wv_b64 :: (b:[]u8,out:[]u8)->int #export_c #effects(all) {return vt_put_b64(out,
 wv_unb64 :: (text:[]u8,out:[]u8)->int #export_c #effects(all) {
   n:=base64_decode_size(cast(string)text);if n<0 || n>out.count {return -1;}
   return base64_decode_checked(cast(string)text,out[0..<n],false).written;
+}
+
+// v2 PQ wallet backup slot & object checks: unconditionally refuse classical secp256k1 NIP-44 `nostr` slots (`WB_PQ_FORBIDDEN_NOSTR`).
+wv_slots_v2 :: (slots:[]u8)->int #export_c #effects(all) {return wb_pq_slots_check(cast(string)slots);}
+wv_object_v2 :: (object:[]u8,slots:[]u8)->bool #export_c #effects(all) {
+  if wb_pq_slots_check(cast(string)slots)!=WB_OK {return false;}
+  return wv_object(object,slots);
 }

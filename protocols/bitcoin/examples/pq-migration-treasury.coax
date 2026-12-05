@@ -1,0 +1,96 @@
+// Chapter 130 runnable example: commit-reveal migration, pure P2MR treasury, and Hybrid P2TR bridge.
+#run_steps 250000000;
+#load "@coax/bitcoin/pq_bridge.coax";
+#load "@coax/bitcoin/pq_tx_helper.coax";
+#import "Basic";
+
+// book:begin pq_migration_and_treasury
+run_migration_and_treasuries :: () {
+  ps_mini := SlhParams.{
+    ok = true, is_shake = false, n = 16, h = 2, d = 2, hp = 1, a = 2, k = 2,
+    wots_len = 35, m = 3, md_bytes = 1, tree_bytes = 1, leaf_bytes = 1,
+    pk_bytes = 32, sk_bytes = 64, sig_bytes = 1264
+  };
+  slh_ws: [1] SlhDsaWork; ml_ws: [1] MlDsaWork; sw: [1] ScriptWork;
+  s_a: [48] u8; s_o: [48] u8; s_r: [48] u8;
+  for i: 0..<48 {
+    s_a[i] = cast,trunc(u8) (i * 3 + 1);
+    s_o[i] = cast,trunc(u8) (i * 5 + 2);
+    s_r[i] = cast,trunc(u8) (i * 7 + 4);
+  }
+  pk_a: [33] u8; sk_a: [80] u8; st_a: [1] ShrincsState;
+  pk_o: [33] u8; sk_o: [80] u8; st_o: [1] ShrincsState;
+  pk_r: [33] u8; sk_r: [80] u8; st_r: [1] ShrincsState;
+  pk_a[0] = PQ_KEY_SHRINCS; pk_o[0] = PQ_KEY_SHRINCS; pk_r[0] = PQ_KEY_SHRINCS;
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_a[..], pk_a[1..<33], sk_a[..]);
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_o[..], pk_o[1..<33], sk_o[..]);
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_r[..], pk_r[1..<33], sk_r[..]);
+  #assert shrincs_state_init_fresh(st_a[..]) && shrincs_state_init_fresh(st_o[..]) && shrincs_state_init_fresh(st_r[..]);
+
+  // 1. Pure BIP-360 P2MR (bc1z) 2-of-3 + CSV(4320) Agent Treasury
+  tr_pq: [1] PqTreasuryP2mr;
+  #assert pq_treasury_p2mr_vartime(pk_a[..], pk_o[..], pk_r[..], 4320, tr_pq[..]) == PQW_OK;
+  z_buf: [90] u8;
+  zn := p2mr_address_encode_vartime(SW_MAINNET, tr_pq[0].tree[0].root[..], z_buf[..]);
+
+  // 2. Two-phase Commit-Reveal migration from an exposed legacy UTXO into the P2MR treasury
+  outpoint36: [36] u8; salt32: [32] u8; commit32: [32] u8;
+  for i: 0..<32 { outpoint36[i] = 0x55; salt32[i] = cast(u8) (0x90 + i); }
+  #assert pq_migration_commit_hash_vartime(outpoint36[..], tr_pq[0].spk[..], salt32[..], commit32[..]);
+  early_ok := pq_migration_verify_reveal_vartime(commit32[..], 5, 6, outpoint36[..], tr_pq[0].spk[..], salt32[..]);
+  mature_ok := pq_migration_verify_reveal_vartime(commit32[..], 6, 6, outpoint36[..], tr_pq[0].spk[..], salt32[..]);
+
+  // 3. Treasury -> Hot wallet refill admission & consensus verification
+  hot_spk: [34] u8;
+  #assert p2mr_script_vartime(pk_a[1..<33], hot_spk[..]) == 34;
+  cb0: [33] u8;
+  #assert p2mr_control_block_vartime(tr_pq[0].tree[..], 0, PQ_LEAF_TAPSCRIPT, cb0[..]) == 33;
+
+  empty := s_a[0..<0]; dummy_wit := [2] u8.[1, 0];
+  utx: [256] u8; uins: [2] TxIn; uouts: [2] TxOut; uitems: [4] TxItem;
+  un := pq_build_1in_tx(dummy_wit[..], 25000, hot_spk[..], 74500, tr_pq[0].spk[..], 0xffffffff, utx[..]);
+  ut := tx_read_vartime(utx[0..<un], true, uins[..], uouts[..], uitems[..]);
+  spent := [1] ScriptSpent.[ScriptSpent.{ amount = 100000, spk = tr_pq[0].spk[..] }];
+  usp := ScriptSpend.{ b = utx[0..<un], t = ut, ins = uins[..], outs = uouts[..], items = uitems[..], index = 0, amount = 100000, spk = tr_pq[0].spk[..], spent = spent[..] };
+
+  sh0: [32] u8; sig_a: [659] u8; sig_o: [659] u8;
+  leaf0 := tr_pq[0].multi[0..<tr_pq[0].multi_n];
+  #assert pq_sighash_tapscript_vartime(usp, PQ_LEAF_TAPSCRIPT, leaf0, empty, PQS_NO_CODESEP, BT_DEFAULT, sh0[..]);
+  #assert pq_sign_shrincs(slh_ws[..], st_a[..], sk_a[..], sh0[..], BT_DEFAULT, sig_a[..]) == 659;
+  #assert pq_sign_shrincs(slh_ws[..], st_o[..], sk_o[..], sh0[..], BT_DEFAULT, sig_o[..]) == 659;
+
+  stk0 := [3] [] u8.[empty, sig_o[..], sig_a[..]];
+  wit0: [2048] u8; tx0: [2400] u8; ins0: [2] TxIn; outs0: [2] TxOut; items0: [8] TxItem;
+  wn0 := p2mr_witness_vartime(stk0[..], leaf0, cb0[..], empty, wit0[..]);
+  tn0 := pq_build_1in_tx(wit0[0..<wn0], 25000, hot_spk[..], 74500, tr_pq[0].spk[..], 0xffffffff, tx0[..]);
+
+  admit_ok := pq_treasury_refill_admit_vartime(tx0[0..<tn0], spent[..], tr_pq[0].spk[..], hot_spk[..], 5000, 30000, 1000);
+  admit_ceil := pq_treasury_refill_admit_vartime(tx0[0..<tn0], spent[..], tr_pq[0].spk[..], hot_spk[..], 10000, 30000, 1000);
+
+  t0 := tx_read_vartime(tx0[0..<tn0], true, ins0[..], outs0[..], items0[..]);
+  sp0 := ScriptSpend.{ b = tx0[0..<tn0], t = t0, ins = ins0[..], outs = outs0[..], items = items0[..], index = 0, amount = 100000, spk = tr_pq[0].spk[..], spent = spent[..] };
+  flags := SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_CLEANSTACK | SCRIPT_VERIFY_TAPROOT |
+           SCRIPT_VERIFY_MINIMALDATA | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQ_TAPSCRIPT;
+  spend_err := pq_verify_spend_vartime(sp0, flags, sw[..], slh_ws[..], ml_ws[..]);
+
+  // 4. Corallo-style Hybrid P2TR (bc1p) treasury committing both 0xc0 and 0xc2 leaves
+  sk_ec_a: [32] u8; sk_ec_o: [32] u8; sk_ec_r: [32] u8;
+  pk_ec_a: [33] u8; pk_ec_o: [33] u8; pk_ec_r: [33] u8;
+  sk_ec_a[31] = 1; sk_ec_o[31] = 2; sk_ec_r[31] = 3;
+  #assert bip32_public(sk_ec_a[..], pk_ec_a[..]) && bip32_public(sk_ec_o[..], pk_ec_o[..]) && bip32_public(sk_ec_r[..], pk_ec_r[..]);
+  hyb: [1] PqTreasuryHybridTr;
+  #assert pq_treasury_hybrid_tr_vartime(pk_ec_a[..], pk_ec_o[..], pk_ec_r[..], pk_a[..], pk_o[..], pk_r[..], 4320, hyb[..]) == PQW_OK;
+  p_buf: [90] u8;
+  pn := segwit_encode_vartime(SW_MAINNET, 1, hyb[0].output[..], p_buf[..]);
+
+  print("p2mr_treasury=%\n", cast(string) z_buf[0..<zn]);
+  print("hybrid_p2tr_treasury=%\n", cast(string) p_buf[0..<pn]);
+  print("migration_reveal_5confs=% migration_reveal_6confs=%\n", early_ok, mature_ok);
+  print("refill_admit_within_ceiling=% over_ceiling=% (OVER_CEILING=%)\n", admit_ok, admit_ceil, PQW_OVER_CEILING);
+  print("p2mr_2of3_spend_verify=%\n", spend_err);
+}
+// book:end pq_migration_and_treasury
+
+main :: () {
+  run_migration_and_treasuries();
+}

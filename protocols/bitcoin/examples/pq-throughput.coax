@@ -1,0 +1,39 @@
+// Chapter 128 runnable example: PQ witness bytes, block weight discounts, and TPS trade-offs.
+#load "@coax/bitcoin/pq_policy.coax";
+#import "Basic";
+
+// book:begin pq_throughput_table
+print_scheme_row :: (name: string, pk_bytes: int, sig_bytes: int) {
+  // 1-in, 2-out P2MR spend: 135 B non-witness; witness = count(1) + sig + script(<pk> OP_CHECKSIGPQ) + ctrl(0xc2)
+  non_wit := 135;
+  script_bytes := (ifx pk_bytes <= 75 then 1 else 3) + pk_bytes + 1;
+  sig_varint := ifx sig_bytes < 253 then 1 else 3;
+  scr_varint := ifx script_bytes < 253 then 1 else 3;
+  wit_bytes := 1 + sig_varint + sig_bytes + scr_varint + script_bytes + 2;
+
+  wu4 := pq_spend_weight_vartime(non_wit, wit_bytes, 4);
+  wu8 := pq_spend_weight_vartime(non_wit, wit_bytes, 8);
+  wu16 := pq_spend_weight_vartime(non_wit, wit_bytes, 16);
+
+  mtps4 := pq_block_mtps_vartime(wu4);
+  mtps16 := pq_block_mtps_vartime(wu16);
+  val_budget := wit_bytes + 50;
+
+  print("%: wit=%B wu(s=4)=% wu(s=8)=% wu(s=16)=% mtps(s=4)=% mtps(s=16)=% sigop_budget=%\n",
+        name, wit_bytes, wu4, wu8, wu16, mtps4, mtps16, val_budget / PQ_WEIGHT_PER_SIGOP);
+}
+
+run_throughput_model :: () {
+  // Classical BIP-340 Taproot key-path baseline: 135 B non-witness, 66 B witness
+  tr_wu := pq_spend_weight_vartime(135, 66, 4);
+  print("bip340_keypath: wit=66B wu(s=4)=% mtps(s=4)=%\n", tr_wu, pq_block_mtps_vartime(tr_wu));
+  print_scheme_row("shrincs_stateful", PQ_SHRINCS_PK_LEN, PQ_SHRINCS_SF_SIG_RAW);
+  print_scheme_row("mldsa44_fips204", PQ_MLDSA44_PK_LEN, PQ_MLDSA44_SIG_RAW);
+  print_scheme_row("shrincs_stateless", PQ_SHRINCS_PK_LEN, PQ_SHRINCS_SL_SIG_RAW);
+  print_scheme_row("slh_dsa_sha2_128s", PQ_SLH128S_PK_LEN, PQ_SLH128S_SIG_RAW);
+}
+// book:end pq_throughput_table
+
+main :: () {
+  run_throughput_model();
+}

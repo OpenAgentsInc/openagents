@@ -1,0 +1,104 @@
+// Chapter 127 runnable example: BIP-360 Pay-to-Merkle-Root (bc1z) & 0xc2 PQ Tapscript.
+#load "@coax/bitcoin/pq_script.coax";
+#load "@coax/bitcoin/pq_tx_helper.coax";
+#import "Basic";
+
+// book:begin p2mr_hybrid_leaf
+build_hash_plus_lattice_leaf :: (mldsa_pk1313: [] u8, shrincs_pk33: [] u8, out: [] u8) -> int {
+  // <1313-byte ML-DSA-44 key> OP_CHECKSIGPQVERIFY <33-byte SHRINCS key> OP_CHECKSIGPQ
+  out[0] = 0x4d; // OP_PUSHDATA2
+  out[1] = cast,trunc(u8) PQ_MLDSA44_PK_LEN;
+  out[2] = cast,trunc(u8) (PQ_MLDSA44_PK_LEN >> 8);
+  for i: 0..<PQ_MLDSA44_PK_LEN { out[3 + i] = mldsa_pk1313[i]; }
+  at := 3 + PQ_MLDSA44_PK_LEN;
+  out[at] = OP_CHECKSIGPQVERIFY;
+  out[at + 1] = 33;
+  for i: 0..<33 { out[at + 2 + i] = shrincs_pk33[i]; }
+  out[at + 35] = OP_CHECKSIGPQ;
+  return at + 36;
+}
+
+run_p2mr_spend :: () {
+  slh_ws: [1] SlhDsaWork;
+  ml_ws: [1] MlDsaWork;
+  pw: [1] PqScriptWork;
+
+  // Fast mini SLH fallback parameter for keygen; stateful path signs a real 659 B XMSS witness.
+  ps_mini := SlhParams.{
+    ok = true, is_shake = false, n = 16, h = 2, d = 2, hp = 1, a = 2, k = 2,
+    wots_len = 35, m = 3, md_bytes = 1, tree_bytes = 1, leaf_bytes = 1,
+    pk_bytes = 32, sk_bytes = 64, sig_bytes = 1264
+  };
+  s48: [48] u8; ml_seed: [32] u8;
+  for i: 0..<48 { s48[i] = cast,trunc(u8) (i * 5 + 9); }
+  for i: 0..<32 { ml_seed[i] = cast,trunc(u8) (i * 11 + 3); }
+
+  sh_pk33: [33] u8; sh_sk80: [80] u8; sh_st: [1] ShrincsState;
+  sh_pk33[0] = PQ_KEY_SHRINCS;
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s48[..], sh_pk33[1..<33], sh_sk80[..]);
+  #assert shrincs_state_init_fresh(sh_st[..]);
+
+  ml_pk1313: [1313] u8; ml_sk2560: [2560] u8;
+  ml_pk1313[0] = PQ_KEY_MLDSA_44;
+  #assert mldsa44_keygen(ml_ws[..], ml_seed[..], ml_pk1313[1..<1313], ml_sk2560[..]);
+
+  leaf_buf: [1400] u8;
+  leaf_n := build_hash_plus_lattice_leaf(ml_pk1313[..], sh_pk33[..], leaf_buf[..]);
+  leaf := leaf_buf[0..<leaf_n];
+
+  leaves: [1][32] u8;
+  depths := [1] int.[0];
+  tree: [1] P2mrTree;
+  #assert p2mr_leaf_hash_vartime(PQ_LEAF_TAPSCRIPT, leaf, leaves[0][..]) == P2MR_OK;
+  #assert p2mr_tree_vartime(depths[..], leaves[..], tree[..]) == P2MR_OK;
+
+  spk: [34] u8; addr_buf: [90] u8; cb: [1] u8;
+  #assert p2mr_script_vartime(tree[0].root[..], spk[..]) == 34;
+  addr_n := p2mr_address_encode_vartime(SW_MAINNET, tree[0].root[..], addr_buf[..]);
+  #assert p2mr_control_block_vartime(tree[..], 0, PQ_LEAF_TAPSCRIPT, cb[..]) == 1;
+
+  // Build unsigned 1-in, 2-out spend and compute streaming BIP-342 TapSighash.
+  empty := s48[0..<0];
+  dummy_wit := [2] u8.[1, 0];
+  utx: [256] u8; uins: [2] TxIn; uouts: [2] TxOut; uitems: [4] TxItem;
+  un := pq_build_1in_tx(dummy_wit[..], 90000, spk[..], 9500, spk[..], 0xffffffff, utx[..]);
+  ut := tx_read_vartime(utx[0..<un], true, uins[..], uouts[..], uitems[..]);
+  spent := [1] PqSpentCoin.[PqSpentCoin.{ amount = 100000, spk = spk[..] }];
+  usc := PqSpendCtx.{ tx_bytes = utx[0..<un], t = ut, ins = uins[..], outs = uouts[..], items = uitems[..], index = 0, spent = spent[..] };
+
+  sighash: [32] u8;
+  #assert pq_tapscript_sighash_vartime(usc, PQ_LEAF_TAPSCRIPT, leaf, empty, PQS_NO_CODESEP, PQS_HT_DEFAULT, sighash[..]);
+
+  sig_sh: [659] u8; sig_ml: [2420] u8;
+  #assert pq_sign_shrincs(slh_ws[..], sh_st[..], sh_sk80[..], sighash[..], PQS_HT_DEFAULT, sig_sh[..]) == 659;
+  #assert pq_sign_mldsa44(ml_ws[..], ml_sk2560[..], sighash[..], PQS_HT_DEFAULT, sig_ml[..]) == 2420;
+
+  // Stack bottom-to-top: [sig_shrincs, sig_mldsa44] so OP_CHECKSIGPQVERIFY pops ML-DSA-44 first.
+  stk := [2] [] u8.[sig_sh[..], sig_ml[..]];
+  wit: [5000] u8; tx: [5400] u8; ins: [2] TxIn; outs: [2] TxOut; items: [8] TxItem;
+  wn := p2mr_witness_vartime(stk[..], leaf, cb[..], empty, wit[..]);
+  tn := pq_build_1in_tx(wit[0..<wn], 90000, spk[..], 9500, spk[..], 0xffffffff, tx[..]);
+  t := tx_read_vartime(tx[0..<tn], true, ins[..], outs[..], items[..]);
+  sc := PqSpendCtx.{ tx_bytes = tx[0..<tn], t = t, ins = ins[..], outs = outs[..], items = items[..], index = 0, spent = spent[..] };
+
+  flags := PQS_VERIFY_MINIMALDATA | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQ_TAPSCRIPT;
+  err_ok := pq_verify_p2mr_spend_vartime(sc, flags, pw[..], slh_ws[..], ml_ws[..]);
+
+  // Refusal 1: P2MR has no key path (1-item Schnorr-style witness fails).
+  kp_wit := [3] u8.[1, 1, 0xaa];
+  ktx: [256] u8; kins: [2] TxIn; kouts: [2] TxOut; kitems: [4] TxItem;
+  kn := pq_build_1in_tx(kp_wit[..], 90000, spk[..], 9500, spk[..], 0xffffffff, ktx[..]);
+  kt := tx_read_vartime(ktx[0..<kn], true, kins[..], kouts[..], kitems[..]);
+  ksc := PqSpendCtx.{ tx_bytes = ktx[0..<kn], t = kt, ins = kins[..], outs = kouts[..], items = kitems[..], index = 0, spent = spent[..] };
+  err_kp := pq_verify_p2mr_spend_vartime(ksc, flags, pw[..], slh_ws[..], ml_ws[..]);
+
+  print("p2mr_address=% spk_op=0x52 len=%\n", cast(string) addr_buf[0..<addr_n], spk.count);
+  print("hybrid_leaf_bytes=% control_bytes=% witness_bytes=% tx_bytes=%\n", leaf_n, cb.count, wn, tn);
+  print("verify_hybrid_p2mr=% (PQS_ERR_OK=0)\n", err_ok);
+  print("refuse_keypath_witness=% (WITNESS_PROGRAM_MISMATCH=%)\n", err_kp, PQS_ERR_WITNESS_PROGRAM_MISMATCH);
+}
+// book:end p2mr_hybrid_leaf
+
+main :: () {
+  run_p2mr_spend();
+}

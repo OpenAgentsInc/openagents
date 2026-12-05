@@ -1,41 +1,32 @@
-// The vault domain: files encrypted on this computer to your own Nostr key
-// (NIP-44 v2, the conversation key of your secret and your own public key,
-// as NIP-51 private items are), and stored as ciphertext in a private Google
-// Cloud Storage bucket. Only someone with this profile's secret key can open
-// them. Nothing but ciphertext leaves this computer.
+// The vault domain: files encrypted on this computer using post-quantum
+// `pqc_envelope` (`hybrid-x25519-mlkem768-xchacha20poly1305`), bound to each
+// file's ID and chunk index via AEAD associated data, and stored as ciphertext
+// in a private Google Cloud Storage bucket under `/v2/<pq_id>/ID` (where `pq_id`
+// is `SHA256("openagents.vault.pq-id.v2:" || pq_pub1216)` — zero `secp256k1`
+// public key appears in the bucket path or file header).
 //
-//   vault put FILE... [--name NAME]   encrypt and upload; prints each file's id
-//   vault list                         your files: id, size, name
-//   vault get ID [--out PATH] [--force]   download and decrypt (mode 0600)
-//   vault rm ID --yes                  delete the stored ciphertext
+//   vault put FILE... [--name NAME]                 encrypt (pqc_envelope v2) and upload
+//   vault list [--allow-v1-legacy]                  your files: id, size, name
+//   vault get ID [--out PATH] [--force] [--allow-v1-legacy]   download and decrypt (mode 0600)
+//   vault rm ID --yes                               delete the stored ciphertext
 //
-// The stored object, gs://BUCKET/v1/PUBKEY/ID, is text, one item a line:
-//   openagents.sealed-file.v1 PUBKEY
-//   NIP-44(header)   "id ID\nbytes N\nsha256 HEX\nchunks C\nname NAME"
-//   NIP-44(chunk 0) ... NIP-44(chunk C-1), each at most 65,535 bytes
-// and gs://BUCKET/v1/PUBKEY/ID.head holds its first two lines, so `list` is
+// The stored object, gs://BUCKET/v2/PQ_ID/ID, is text, one item a line:
+//   openagents.sealed-file.v2 PQ_ID
+//   base64(pqc_envelope_seal(aad="openagents.sealed-file.v2:ID:head", header))
+//   base64(pqc_envelope_seal(aad="openagents.sealed-file.v2:ID:chunk:0", chunk 0)) ...
+// and gs://BUCKET/v2/PQ_ID/ID.head holds its first two lines, so `list` is
 // one download however big the files are.
-// The header is authenticated by NIP-44's MAC, so a reader that checks its
-// id, its byte count and the SHA-256 of what the chunks decrypt to refuses
-// any swapped, reordered, truncated or extended object.
-//
-// The bucket is OPENAGENTS_VAULT_BUCKET, else openagentsgemini-openagents-vault;
-// gcloud runs on CLOUDSDK_CONFIG, else ~/work/.secrets/gcloud-sa-config.
-// Not built: sharing with other keys, and a server API (this needs gcloud).
+// Classical `openagents.sealed-file.v1` NIP-44 objects are refused by default
+// against downgrade attacks unless `--allow-v1-legacy` is explicitly passed.
+#load "../../runtime/local/vault-wire.coax";
 #load "@coax/nostr/nip44-key.coax";
 #load "@coax/nostr/nip44.coax";
 
-VT_FORMAT :: "openagents.sealed-file.v1";
 VT_BUCKET :: "openagentsgemini-openagents-vault";
-VT_CHUNK :: 65535;          // NIP44_COMPAT's largest plaintext
-VT_LINE :: 87480;           // a NIP-44 payload of VT_CHUNK bytes is 87,472 characters
-VT_WORK :: 131200;          // NIP-44 work for VT_CHUNK bytes (encrypt and decrypt)
-VT_HEADER :: 1024;
-VT_NAME_MAX :: 255;
 
 vault_usage :: () {
-  print("%\n", "Vault (files encrypted to your Nostr key, NIP-44; ciphertext in our private bucket):");
-  print("%\n", "  vault put FILE... [--name NAME]          encrypt here, upload the ciphertext; prints each id");
+  print("%\n", "Vault (files encrypted locally with hybrid X25519+ML-KEM-768 pqc_envelope; ciphertext in private bucket):");
+  print("%\n", "  vault put FILE... [--name NAME]          encrypt here (v2 PQ), upload ciphertext; prints each id");
   print("%\n", "  vault list                               your files: id, size, name");
   print("%\n", "  vault get ID [--out PATH] [--force]      download and decrypt to PATH (default ./NAME), mode 0600");
   print("%\n", "  vault rm ID --yes                        delete a stored file");
@@ -47,38 +38,104 @@ vault_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   k: [1] Key;
   if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`"); }
   me: [1] VtMe;
-  if !vt_me(k[0].secret[..], me[..]) { wipe(k[0].secret[..]); return fail(r, EXIT_FAIL, "vault: this key can't make a NIP-44 key"); }
+  if !vt_me(k[0].secret[..], me[..]) { wipe(k[0].secret[..]); return fail(r, EXIT_FAIL, "vault: this key can't derive a PQ vault key"); }
   wipe(k[0].secret[..]);
   code := EXIT_OK;
   if verb == "put" { code = vault_put(a, r, me[..]); }
-  if verb == "list" { code = vault_list(r, me[..]); }
+  if verb == "list" { code = vault_list(a, r, me[..]); }
   if verb == "get" { code = vault_get(a, r, me[..]); }
   if verb == "rm" { code = vault_rm(a, r, me[..]); }
-  wipe(me[0].ck[..]);
+  vt_wipe_me(me[..]);
   return code;
 }
 
-// ---- keys -------------------------------------------------------------------
+// ---- keys & pqc_envelope carriage ---------------------------------------------------
 
-VtMe :: struct { ck: [32] u8; pub: [64] u8; }
+VtMe :: struct {
+  ck: [VT_PQ_SEED_BYTES] u8;
+  pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  pq_id: [64] u8;
+  ck_v1: [32] u8;
+  pub_v1: [64] u8;
+  has_v1: bool;
+}
+
+vt_wipe_me :: (me: [] VtMe) {
+  wipe(me[0].ck[..]);
+  wipe(me[0].ck_v1[..]);
+}
+
+vt_me_from_pq_seed :: (pq_seed96: [] u8, me: [] VtMe) -> bool {
+  if pq_seed96.count != VT_PQ_SEED_BYTES || me.count < 1 { return false; }
+  dk: [PQC_KEM768_DK_BYTES] u8;
+  if !pqc_kem768_keygen(pq_seed96, me[0].pq_pub[..], dk[..]) { wipe(dk[..]); return false; }
+  wipe(dk[..]);
+  for i: 0..<VT_PQ_SEED_BYTES { me[0].ck[i] = pq_seed96[i]; }
+  return vt_pq_id_from_pub(me[0].pq_pub[..], me[0].pq_id[..]);
+}
+
+vt_me_secret :: (secret: [] u8, pq_env_hex: string, me: [] VtMe) -> bool {
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  ok_pq := false;
+  if pq_env_hex.count > 0 {
+    ok_pq = pq_env_hex.count == 192 && cli_unhex(pq_env_hex, seed96[..]);
+  } else {
+    ok_pq = vt_derive_pq_seed_from_secret(secret, seed96[..]);
+  }
+  if !ok_pq || !vt_me_from_pq_seed(seed96[..], me) {
+    wipe(seed96[..]);
+    return false;
+  }
+  wipe(seed96[..]);
+  pub33: [33] u8; x: [32] u8; work: [1] EcdhScratch;
+  if bip32_public(secret, pub33[..]) {
+    for i: 0..<32 { x[i] = pub33[i + 1]; }
+    if nip44_conversation_key_from_keys_checked(secret, x[..], work[..], me[0].ck_v1[..], false) == NIP44_OK &&
+       cli_hex(x[..], me[0].pub_v1[..]) {
+      me[0].has_v1 = true;
+    }
+  }
+  return true;
+}
 
 vt_me :: (secret: [] u8, me: [] VtMe) -> bool {
-  pub33: [33] u8; x: [32] u8; work: [1] EcdhScratch;
-  if !bip32_public(secret, pub33[..]) { return false; }
-  for i: 0..<32 { x[i] = pub33[i + 1]; }
-  if nip44_conversation_key_from_keys_checked(secret, x[..], work[..], me[0].ck[..], false) != NIP44_OK { return false; }
-  return cli_hex(x[..], me[0].pub[..]);
+  ebuf: [256] u8;
+  pq_env := proc_getenv("OPENAGENTS_VAULT_PQ_SEED", ebuf[..]);
+  ok := vt_me_secret(secret, pq_env, me);
+  wipe(ebuf[..]);
+  return ok;
 }
-vt_pub :: (me: [] VtMe) -> string { return cast(string) me[0].pub[..]; }
 
-// One NIP-44 payload of plain, into out; its length or -1.
-vt_seal :: (ck: [] u8, plain: [] u8, work: [] u8, out: [] u8) -> int {
-  nonce: [32] u8;
-  if cxrand_draw(nonce[..], 32) != 0 { return -1; }
-  s := nip44_encrypt_checked(NIP44_COMPAT, ck, nonce[..], plain, work, out, false);
-  return ifx s.error == NIP44_OK then s.written else -1;
+vt_pub :: (me: [] VtMe) -> string { return cast(string) me[0].pq_id[..]; }
+vt_pub_v1 :: (me: [] VtMe) -> string { return cast(string) me[0].pub_v1[..]; }
+
+vt_chunk_role :: (c: int, l: [] Ln) -> string {
+  ln_s(l, "chunk:"); ln_i(l, c);
+  return ln_text(l);
 }
-vt_open :: (ck: [] u8, payload: string, work: [] u8, out: [] u8) -> int {
+
+vt_seal_pq_det :: (me: [] VtMe, id: string, role: string, plain: [] u8, rand88: [] u8, work: [] u8, out: [] u8) -> int {
+  return vt_seal_box_det(me[0].pq_pub[..], id, role, plain, rand88, work, out);
+}
+
+vt_seal_pq :: (me: [] VtMe, id: string, role: string, plain: [] u8, work: [] u8, out: [] u8) -> int {
+  rand88: [PQC_SEAL768_RAND_BYTES] u8;
+  if cxrand_draw(rand88[0..<32], 32) != 0 ||
+     cxrand_draw(rand88[32..<64], 32) != 0 ||
+     cxrand_draw(rand88[64..<88], 24) != 0 {
+    wipe(rand88[..]);
+    return -1;
+  }
+  n := vt_seal_pq_det(me, id, role, plain, rand88[..], work, out);
+  wipe(rand88[..]);
+  return n;
+}
+
+vt_open_pq :: (me: [] VtMe, id: string, role: string, payload: string, work: [] u8, out: [] u8) -> int {
+  return vt_open_box_seed(me[0].ck[..], id, role, payload, work, out);
+}
+
+vt_open_v1 :: (ck: [] u8, payload: string, work: [] u8, out: [] u8) -> int {
   s := nip44_decrypt_checked(NIP44_COMPAT, ck, payload, work, out, false);
   wipe(work);
   return ifx s.error == NIP44_OK then s.written else -1;
@@ -86,55 +143,18 @@ vt_open :: (ck: [] u8, payload: string, work: [] u8, out: [] u8) -> int {
 
 // ---- the header ------------------------------------------------------------------
 
-VtHead :: struct { ok: bool; id: string; bytes: int; sha: string; chunks: int; name: string; }
-
 vt_head_text :: (id: string, bytes: int, sha: string, chunks: int, name: string, l: [] Ln) {
   ln_s(l, "id "); ln_s(l, id); ln_s(l, "\nbytes "); ln_i(l, bytes);
   ln_s(l, "\nsha256 "); ln_s(l, sha); ln_s(l, "\nchunks "); ln_i(l, chunks);
   ln_s(l, "\nname "); ln_s(l, name);
 }
-// A whole decimal that fits in an int, or -1.
-vt_int :: (s: string) -> int {
-  if s.count < 1 || s.count > 15 { return -1; }
-  v := 0;
-  for c: s { if c < '0' || c > '9' { return -1; } v = v * 10 + cast(int) (c - '0'); }
-  return v;
-}
-vt_head_read :: (text: string) -> VtHead {
-  h: VtHead; i := 0; field := 0;
-  keys := [5] string.["id ", "bytes ", "sha256 ", "chunks ", "name "];
-  while i <= text.count && field < 5 {
-    e := i; while e < text.count && text[e] != 10 { e += 1; }
-    line := text[i..<e]; key := keys[field];
-    if line.count < key.count || line[0..<key.count] != key { return VtHead.{}; }
-    v := line[key.count..<line.count];
-    if field == 0 { h.id = v; }
-    if field == 1 { h.bytes = vt_int(v); }
-    if field == 2 { h.sha = v; }
-    if field == 3 { h.chunks = vt_int(v); }
-    if field == 4 { h.name = v; if e != text.count { return VtHead.{}; } }
-    field += 1; i = e + 1;
-  }
-  h.ok = field == 5 && vt_id_ok(h.id) && h.bytes >= 0 && h.sha.count == 64 && h.chunks >= 0 && vt_name_ok(h.name)
-    && h.chunks == (h.bytes + VT_CHUNK - 1) / VT_CHUNK;
-  return h;
-}
-vt_id_ok :: (s: string) -> bool {
-  if s.count != 32 { return false; }
-  for c: s { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; } }
-  return true;
-}
-vt_name_ok :: (s: string) -> bool {
-  if s.count < 1 || s.count > VT_NAME_MAX || s == "." || s == ".." { return false; }
-  for c: s { if c < 32 || c == '/' || c == 127 { return false; } }
-  return true;
-}
 #test "vault headers read back exactly, and refuse anything else" {
   l: [1] Ln;
-  vt_head_text("0123456789abcdef0123456789abcdef", 65536, "aa00000000000000000000000000000000000000000000000000000000000000", 2, "tax return.pdf", l[..]);
+  vt_head_text("0123456789abcdef0123456789abcdef", 4097, "aa00000000000000000000000000000000000000000000000000000000000000", 2, "tax return.pdf", l[..]);
   h := vt_head_read(ln_text(l[..]));
-  #assert h.ok && h.id == "0123456789abcdef0123456789abcdef" && h.bytes == 65536 && h.chunks == 2 && h.name == "tax return.pdf";
-  #assert !vt_head_read("id 0123456789abcdef0123456789abcdef\nbytes 65536\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 1\nname a").ok;
+  #assert h.ok && h.id == "0123456789abcdef0123456789abcdef" && h.bytes == 4097 && h.chunks == 2 && h.name == "tax return.pdf";
+  #assert !vt_head_read("id 0123456789abcdef0123456789abcdef\nbytes 4097\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 1\nname a").ok;
+  #assert vt_head_read_chunk("id 0123456789abcdef0123456789abcdef\nbytes 65536\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 2\nname legacy.pdf", VT_CHUNK_V1).ok;
   #assert vt_head_read("id 0123456789abcdef0123456789abcdef\nbytes 0\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 0\nname a").ok;
   #assert !vt_head_read("id 0123456789abcdef0123456789abcdef\nbytes 0\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 0\nname ../a").ok;
   #assert !vt_head_read("id 0123456789abcdef0123456789abcdef\nbytes 0\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 0\nname a\nextra").ok;
@@ -148,10 +168,15 @@ vt_bucket :: (out: [] u8) -> string {
   b := proc_getenv("OPENAGENTS_VAULT_BUCKET", out);
   return ifx b.count > 0 then b else VT_BUCKET;
 }
-// gs://BUCKET/v1/PUBKEY/ID (ID "" for the folder, with its slash).
+// gs://BUCKET/v2/PQ_ID/ID (ID "" for the folder, with its slash).
 vt_url :: (me: [] VtMe, id: string, l: [] Ln) -> string {
   bb: [256] u8;
-  ln_s(l, "gs://"); ln_s(l, vt_bucket(bb[..])); ln_s(l, "/v1/"); ln_s(l, vt_pub(me)); ln_s(l, "/"); ln_s(l, id);
+  ln_s(l, "gs://"); ln_s(l, vt_bucket(bb[..])); ln_s(l, "/v2/"); ln_s(l, vt_pub(me)); ln_s(l, "/"); ln_s(l, id);
+  return ln_text(l);
+}
+vt_url_v1 :: (me: [] VtMe, id: string, l: [] Ln) -> string {
+  bb: [256] u8;
+  ln_s(l, "gs://"); ln_s(l, vt_bucket(bb[..])); ln_s(l, "/v1/"); ln_s(l, vt_pub_v1(me)); ln_s(l, "/"); ln_s(l, id);
   return ln_text(l);
 }
 // gcloud with args; its stdout into out. The exit status, or -1 when it couldn't start.
@@ -227,7 +252,7 @@ vt_clear :: (dir: string) {
   gone := fs_remove(dir);
 }
 
-VtBuf :: struct { plain: [VT_CHUNK] u8; work: [VT_WORK] u8; line: [VT_LINE + 1] u8; }
+VtBuf :: struct { plain: [VT_CHUNK_V1] u8; work: [VT_WORK] u8; line: [VT_LINE + 1] u8; }
 
 vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, idl: [] Ln) -> int {
   if fs_kind(path) != FS_FILE { return fail(r, EXIT_USAGE, "vault put: not a file"); }
@@ -253,9 +278,12 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
   chunks := (size + VT_CHUNK - 1) / VT_CHUNK;
   // Pass 2: the sealed object.
   tp: [2100] u8; sealed := fs_join(dir, id, tp[..]);
-  top: [1] Ln; ln_s(top[..], VT_FORMAT); ln_s(top[..], " "); ln_s(top[..], vt_pub(me)); ln_s(top[..], "\n");
+  fl: [128] u8;
+  fl_n := vt_format_line_write(vt_pub(me), fl[..]);
+  if fl_n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
+  top: [1] Ln; ln_s(top[..], cast(string) fl[0..<fl_n]);
   hl: [1] Ln; vt_head_text(id, size, cast(string) sha[..], chunks, name, hl[..]);
-  n := vt_seal(me[0].ck[..], hl[0].b[0..<hl[0].n], b[0].work[..], b[0].line[..]);
+  n := vt_seal_pq(me, id, "head", hl[0].b[0..<hl[0].n], b[0].work[..], b[0].line[..]);
   if n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
   b[0].line[n] = 10;
   ln_s(top[..], cast(string) b[0].line[0..<n + 1]);
@@ -266,7 +294,8 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
     want := ifx size - off < VT_CHUNK then size - off else VT_CHUNK;
     got := fs_read_at(path, off, b[0].plain[0..<want]);
     if got != want { wipe(b[0].plain[..]); return fail(r, EXIT_FAIL, "vault put: the file changed while it was read"); }
-    n = vt_seal(me[0].ck[..], b[0].plain[0..<got], b[0].work[..], b[0].line[..]);
+    rl: [1] Ln;
+    n = vt_seal_pq(me, id, vt_chunk_role(c, rl[..]), b[0].plain[0..<got], b[0].work[..], b[0].line[..]);
     wipe(b[0].plain[..]); wipe(b[0].work[..]);
     if n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
     b[0].line[n] = 10;
@@ -281,11 +310,13 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
 
 VT_LS :: 262144;
 
-vault_list :: (r: [] Rep, me: [] VtMe) -> int {
+vault_list :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
+  allow_v1 := args_has(a, "--allow-v1-legacy");
   tb: [2048] u8;
   dir := fs_temp("openagents-vault", tb[..]);
   if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a temporary folder"); }
-  ul: [1] Ln; heads := vt_url(me, "*.head", ul[..]);
+  ul: [1] Ln;
+  heads := ifx allow_v1 then vt_url_v1(me, "*.head", ul[..]) else vt_url(me, "*.head", ul[..]);
   args := [5] string.["storage", "cp", "--quiet", heads, dir];
   o: [4096] u8; on: [1] int;
   status := vt_gcloud(args[..], o[..], on[..], true);   // no files is a failed cp too
@@ -300,7 +331,7 @@ vault_list :: (r: [] Rep, me: [] VtMe) -> int {
     if !vt_id_ok(id) { continue; }
     h: [1] VtHeadBuf; pb: [2400] u8;
     got := fs_read(fs_join(dir, file, pb[..]), h[0].top[..]);
-    head := ifx got > 0 then vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..]) else VtHead.{};
+    head := ifx got > 0 then vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..], allow_v1) else VtHead.{};
     if count > 0 { ln_s(j[..], ","); }
     ln_s(j[..], "{\"id\":\""); ln_s(j[..], id); ln_s(j[..], "\"");
     ln_s(shown[..], id); ln_s(shown[..], " ");
@@ -318,18 +349,29 @@ vault_list :: (r: [] Rep, me: [] VtMe) -> int {
   return rep_done(r, EXIT_OK);
 }
 
-VtHeadBuf :: struct { top: [4096] u8; work: [8192] u8; plain: [VT_HEADER] u8; }
+VtHeadBuf :: struct { top: [8192] u8; work: [8192] u8; plain: [VT_HEADER] u8; is_v1: bool; }
 
 // The first two lines of a stored object: the format line, and the header for this key.
-vt_head_lines :: (me: [] VtMe, id: string, text: string, h: [] VtHeadBuf) -> VtHead {
+// Refuses classical `openagents.sealed-file.v1` unless `allow_v1` is explicitly true.
+vt_head_lines :: (me: [] VtMe, id: string, text: string, h: [] VtHeadBuf, allow_v1: bool) -> VtHead {
+  h[0].is_v1 = false;
   e := 0; while e < text.count && text[e] != 10 { e += 1; }
-  want: [1] Ln; ln_s(want[..], VT_FORMAT); ln_s(want[..], " "); ln_s(want[..], vt_pub(me));
-  if text[0..<e] != ln_text(want[..]) { return VtHead.{}; }
   s := e + 1; f := s; while f < text.count && text[f] != 10 { f += 1; }
   if f >= text.count { return VtHead.{}; }
-  n := vt_open(me[0].ck[..], text[s..<f], h[0].work[..], h[0].plain[..]);
+
+  kind := vt_format_line_classify(text[0..<e], vt_pub(me), vt_pub_v1(me), me[0].has_v1, allow_v1);
+  n := -1;
+  if kind == VT_WIRE_V2_PQ {
+    n = vt_open_pq(me, id, "head", text[s..<f], h[0].work[..], h[0].plain[..]);
+  } else if kind == VT_WIRE_V1_LEGACY {
+    h[0].is_v1 = true;
+    n = vt_open_v1(me[0].ck_v1[..], text[s..<f], h[0].work[..], h[0].plain[..]);
+  } else {
+    return VtHead.{};
+  }
   if n < 0 { return VtHead.{}; }
-  head := vt_head_read(cast(string) h[0].plain[0..<n]);
+  chunk_max := ifx h[0].is_v1 then VT_CHUNK_V1 else VT_CHUNK;
+  head := vt_head_read_chunk(cast(string) h[0].plain[0..<n], chunk_max);
   if !head.ok || head.id != id { return VtHead.{}; }
   return head;
 }
@@ -347,14 +389,19 @@ vault_get :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   return code;
 }
 vt_get_from :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string) -> int {
-  ul: [1] Ln; url := vt_url(me, id, ul[..]);
+  allow_v1 := args_has(a, "--allow-v1-legacy");
+  ul: [1] Ln;
+  url := ifx allow_v1 then vt_url_v1(me, id, ul[..]) else vt_url(me, id, ul[..]);
   args := [4] string.["storage", "cp", url, sealed];
   o: [4096] u8; on: [1] int;
   if vt_gcloud(args[..], o[..], on[..], false) != 0 { return fail(r, EXIT_NOT_FOUND, "vault get: no such file (gcloud storage cp)"); }
+  return vt_open_sealed_file(a, r, me, id, sealed, allow_v1);
+}
+vt_open_sealed_file :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string, allow_v1: bool) -> int {
   b: [1] VtBuf; h: [1] VtHeadBuf;
   got := fs_read_at(sealed, 0, h[0].top[..]);
   if got <= 0 { return fail(r, EXIT_FAIL, "vault get: the download is empty"); }
-  head := vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..]);
+  head := vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..], allow_v1);
   if !head.ok { return fail(r, EXIT_FAIL, "vault get: this file doesn't open with this key"); }
   // Where the plaintext goes.
   cw: [2048] u8; ob: [2400] u8;
@@ -375,8 +422,12 @@ vt_get_from :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string) 
     n := fs_read_at(sealed, off, b[0].line[..]);
     e := 0; while e < n && b[0].line[e] != 10 { e += 1; }
     if n <= 0 || e >= n { ok = false; break; }
-    m := vt_open(me[0].ck[..], cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
-    if m <= 0 || (c < head.chunks - 1 && m != VT_CHUNK) { ok = false; break; }
+    rl: [1] Ln;
+    chunk_max := ifx h[0].is_v1 then VT_CHUNK_V1 else VT_CHUNK;
+    m := ifx h[0].is_v1
+      then vt_open_v1(me[0].ck_v1[..], cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..])
+      else vt_open_pq(me, id, vt_chunk_role(c, rl[..]), cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
+    if m <= 0 || (c < head.chunks - 1 && m != chunk_max) { ok = false; break; }
     ok = sha256_update_checked(st[..], b[0].plain[0..<m], false) == 0 && fs_append(partial, cast(string) b[0].plain[0..<m]);
     wipe(b[0].plain[..]);
     total += m; off += e + 1;
@@ -402,4 +453,53 @@ vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   if vt_gcloud(args[..], o[..], on[..], false) != 0 { return fail(r, EXIT_NOT_FOUND, "vault rm: no such file"); }
   rep_str(r, "deleted", id);
   return rep_done(r, EXIT_OK);
+}
+
+#test "vault v2 pqc_envelope seals/opens headers and chunks, binds chunk AAD, and refuses v1 NIP-44 downgrades" #steps 500000000 {
+  sk: [32] u8;
+  for i: 0..<32 { sk[i] = cast(u8) (i + 11); }
+  me: [1] VtMe;
+  #assert vt_me_secret(sk[..], "", me[..]);
+  // PQ vault ID is SHA-256(pq_pub1216), distinct from secp256k1 x-only pubkey!
+  #assert vt_pub(me[..]) != vt_pub_v1(me[..]);
+
+  id := "0123456789abcdef0123456789abcdef";
+  hl: [1] Ln;
+  vt_head_text(id, 5, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", 1, "hello.txt", hl[..]);
+
+  rand88: [PQC_SEAL768_RAND_BYTES] u8;
+  for i: 0..<PQC_SEAL768_RAND_BYTES { rand88[i] = cast,trunc(u8) (i * 7 + 3); }
+  work: [8192] u8; line_head: [4096] u8; line_c0: [4096] u8; plain_rt: [64] u8;
+
+  hn := vt_seal_pq_det(me[..], id, "head", hl[0].b[0..<hl[0].n], rand88[..], work[..], line_head[..]);
+  #assert hn > 0;
+  msg := [5] u8.['h', 'e', 'l', 'l', 'o'];
+  cn := vt_seal_pq_det(me[..], id, "chunk:0", msg[..], rand88[..], work[..], line_c0[..]);
+  #assert cn > 0;
+
+  // Valid v2 header + chunk:0 round-trip
+  top: [1] Ln;
+  ln_s(top[..], VT_FORMAT); ln_s(top[..], " "); ln_s(top[..], vt_pub(me[..])); ln_s(top[..], "\n");
+  ln_s(top[..], cast(string) line_head[0..<hn]); ln_s(top[..], "\n");
+  hbuf: [1] VtHeadBuf;
+  parsed := vt_head_lines(me[..], id, ln_text(top[..]), hbuf[..], false);
+  #assert parsed.ok && !hbuf[0].is_v1 && parsed.name == "hello.txt" && parsed.bytes == 5;
+  m_rt := vt_open_pq(me[..], id, "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]);
+  #assert m_rt == 5 && cast(string) plain_rt[0..<5] == "hello";
+
+  // Swapped chunk index ("chunk:1" vs "chunk:0") or wrong file ID fails XChaCha20-Poly1305 AAD check!
+  #assert vt_open_pq(me[..], id, "chunk:1", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
+  #assert vt_open_pq(me[..], "fedcba9876543210fedcba9876543210", "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
+
+  // Classical v1 NIP-44 object is refused by default (`allow_v1 = false`) and accepted only under explicit legacy flag!
+  nonce32: [32] u8;
+  for i: 0..<32 { nonce32[i] = cast(u8) (i + 1); }
+  v1_enc := nip44_encrypt_checked(NIP44_COMPAT, me[0].ck_v1[..], nonce32[..], hl[0].b[0..<hl[0].n], work[..], line_head[..], false);
+  #assert v1_enc.error == NIP44_OK;
+  v1_top: [1] Ln;
+  ln_s(v1_top[..], VT_FORMAT_V1); ln_s(v1_top[..], " "); ln_s(v1_top[..], vt_pub_v1(me[..])); ln_s(v1_top[..], "\n");
+  ln_s(v1_top[..], cast(string) line_head[0..<v1_enc.written]); ln_s(v1_top[..], "\n");
+  #assert !vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], false).ok;
+  #assert vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], true).ok && hbuf[0].is_v1;
+  vt_wipe_me(me[..]);
 }

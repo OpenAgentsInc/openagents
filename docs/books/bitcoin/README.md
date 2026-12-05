@@ -399,3 +399,13 @@ Where OpenAgents uses the stack: our node on Pylons and Metaverse OS, one seed, 
 | Chapter | Status | Result |
 | --- | --- | --- |
 | [125. Address history, balances and spends](ch125-address-history-balances-and-spends.md) | Runnable: native C | Exact-script histories and balances, output spend links and reorg-aware active membership share the indexed light chain’s atomic batch and cursor. Independent raw-block replay qualifies native results and crash recovery. |
+
+### Part XXI. Post-quantum Bitcoin (chapters 126–130)
+
+| Chapter | Status | Result |
+| --- | --- | --- |
+| [126. Hash-based signatures: SLH-DSA and dual-mode SHRINCS](ch126-hash-based-signatures-slh-dsa-and-dual-mode-shrincs.md) | Runnable: native C | `#authority` dual-mode `SHRINCS` (`shrincs.coax`, 429/429 mutants killed) unifies a `659`-byte 16-leaf stateful XMSS tree and a `4,321`-byte stateless `SLH-DSA` hypertree under one 32-byte `pk32`, enforcing monotonic leaf advancement, fault self-checks, and automatic stateless fallback on tainted seed restores. |
+| [127. Pay-to-Merkle-Root (BIP-360) and post-quantum tapscript](ch127-pay-to-merkle-root-and-post-quantum-tapscript.md) | Runnable: native C | ECC-free SegWit v2 `OP_2 <32B>` (`bc1z`) outputs (`p2mr.coax`), streaming BIP-342 `TapSighash` (`pq_sighash.coax`), and `0xc2` `OP_CHECKSIGPQ*` tapscript (`pq_tapscript.coax`, `pq_script.coax`) verify hash+lattice (`SHRINCS` + `ML-DSA-44`) spends and refuse key-path witnesses. |
+| [128. Block weight, witness discounts and throughput](ch128-block-weight-witness-discounts-and-throughput.md) | Runnable: native C | `#authority` transaction weight, `mTPS`, and sigop-budget model (`pq_policy.coax`) across `witness_scale` `4`, `8`, and `16`, paired with empirical native `-O3` (`45.73` µs stateful `SHRINCS`) and Metal 4 GPU `ConnectBlock` batch (`11.8` µs/sig) measurements. |
+| [129. One seed after elliptic curves](ch129-one-seed-after-elliptic-curves.md) | Runnable: native C | ECC-free constant-time hardened `m/360'` derivation (`pq_wallet.coax`) produces deterministic `bc1z` keycards from BIP-39 seeds, taints restored `ShrincsState`, and enforces `vault-wallet-pq.coax` v2 backup rules (`WB_PQ_FORBIDDEN_NOSTR` + `X25519 + ML-KEM-768` VMK wrapping). |
+| [130. Commit-reveal migration and post-quantum agent treasuries](ch130-commit-reveal-migration-and-post-quantum-agent-treasuries.md) | Runnable: native C | Anti-sniping `"BIP360.migration.v1"` commit-reveal confirmation gating (`pq_policy.coax`), pure `P2MR` (`bc1z`) 2-of-3 + `CSV(4320)` agent treasury refills with ceiling/fee admission, and Corallo-style Hybrid `P2TR` (`bc1p`) `0xc0 + 0xc2` treasuries (`pq_bridge.coax`). |

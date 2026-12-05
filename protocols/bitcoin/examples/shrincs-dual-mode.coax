@@ -1,0 +1,72 @@
+// Chapter 126 runnable example: dual-mode SHRINCS under one 32-byte public key.
+#load "@coax/crypto/shrincs.coax";
+#import "Basic";
+
+hex4 :: (b: [] u8, out8: [] u8) -> string {
+  lut := "0123456789abcdef";
+  for i: 0..<4 {
+    out8[2 * i] = lut[b[i] >> 4];
+    out8[2 * i + 1] = lut[b[i] & 0x0f];
+  }
+  return cast(string) out8[0..<8];
+}
+
+// book:begin shrincs_lifecycle
+run_shrincs_lifecycle :: () {
+  ws: [1] SlhDsaWork;
+  st: [1] ShrincsState;
+  seed48: [SHRINCS_SEED_BYTES] u8;
+  for i: 0..<SHRINCS_SEED_BYTES { seed48[i] = cast,trunc(u8) (i * 7 + 3); }
+
+  pk32: [SHRINCS_PK_BYTES] u8;
+  sk80: [SHRINCS_SK_BYTES] u8;
+  #assert shrincs_keygen(ws[..], seed48[..], pk32[..], sk80[..]);
+  #assert shrincs_state_init_fresh(st[..]);
+
+  msg_s := "BIP-360 spend sighash 0000000001";
+  ctx_s := "BIP360-PQ-Tapscript-v1";
+  msg_b: [32] u8; ctx_b: [22] u8;
+  for i: 0..<32 { msg_b[i] = msg_s[i]; }
+  for i: 0..<22 { ctx_b[i] = ctx_s[i]; }
+  msg := msg_b[..];
+  ctx := ctx_b[..];
+  sig_sf0: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  sig_sf15: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  sig_sl: [SHRINCS_STATELESS_SIG_BYTES] u8;
+
+  // 1. Fresh stateful spend uses leaf 0 (659 B) and advances next_leaf to 1.
+  n0 := shrincs_sign_auto(ws[..], st[..], sk80[..], msg, ctx, sig_sf0[..]);
+  #assert n0 == SHRINCS_STATEFUL_SIG_BYTES && st[0].next_leaf == 1;
+  #assert shrincs_verify(ws[..], pk32[..], msg, ctx, sig_sf0[..]);
+
+  // 2. Final RBF bump at leaf 15 succeeds; leaf 16 refuses stateful signing.
+  st[0].next_leaf = 15;
+  n15 := shrincs_sign_stateful(ws[..], st[..], sk80[..], msg, ctx, sig_sf15[..]);
+  #assert n15 && st[0].next_leaf == SHRINCS_XMSS_LEAVES;
+  #assert !shrincs_sign_stateful(ws[..], st[..], sk80[..], msg, ctx, sig_sf15[..]);
+
+  // 3. Restoring from a stateless seed marks state tainted; auto switches to 4,321 B SLH-DSA.
+  restored: [1] ShrincsState;
+  #assert shrincs_state_mark_restored(restored[..]);
+  #assert restored[0].tainted && restored[0].next_leaf == SHRINCS_XMSS_LEAVES;
+  n_sl := shrincs_sign_auto(ws[..], restored[..], sk80[..], msg, ctx, sig_sl[..]);
+  #assert n_sl == SHRINCS_STATELESS_SIG_BYTES;
+  #assert shrincs_verify(ws[..], pk32[..], msg, ctx, sig_sl[..]);
+
+  // 4. Single-bit witness tamper refuses under the same 32-byte public key.
+  tampered := sig_sf0;
+  tampered[120] ^= 0x01;
+  tamper_ok := shrincs_verify(ws[..], pk32[..], msg, ctx, tampered[..]);
+
+  hbuf: [8] u8;
+  print("pk32_prefix=% pk_bytes=% sk_bytes=%\n", hex4(pk32[..], hbuf[..]), SHRINCS_PK_BYTES, SHRINCS_SK_BYTES);
+  print("stateful_leaf0: mode=% bytes=% next_leaf=% verify=true\n", sig_sf0[0], n0, 1);
+  print("stateful_leaf15: leaf=% exhausted_next=% leaf16_refused=true\n", sig_sf15[2], st[0].next_leaf);
+  print("restored_tainted=% stateless_mode=% bytes=% verify=true\n", restored[0].tainted, sig_sl[0], n_sl);
+  print("tampered_stateful_verify=%\n", tamper_ok);
+}
+// book:end shrincs_lifecycle
+
+main :: () {
+  run_shrincs_lifecycle();
+}

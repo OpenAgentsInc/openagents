@@ -27,6 +27,11 @@ describe("@openagentsinc/shared Sarah PQC Knowledge Base & Funnel Rules", () => 
 
     const btcFacts = lookupPqcKnowledge("bitcoin taproot bc1p secp256k1")
     expect(btcFacts.some((f) => f.id === "bitcoin-nostr-protocol-nuance")).toBe(true)
+
+    const bip360Facts = lookupPqcKnowledge("bip-360 p2mr bc1z shrincs m/360")
+    expect(bip360Facts[0]?.id).toBe("bip360-p2mr-and-shrincs")
+    expect(PQC_ALGORITHM_SIZES.some((r) => r.algorithm.startsWith("SHRINCS") && r.ciphertextOrSignatureBytes === 659)).toBe(true)
+    expect(PQC_ALGORITHM_SIZES.some((r) => r.algorithm.startsWith("SHRINCS") && r.ciphertextOrSignatureBytes === 4321)).toBe(true)
   })
 
   it("enforces USD-only catalog and <= $10,000 USD deterministic deal-rules self-close ceiling", () => {

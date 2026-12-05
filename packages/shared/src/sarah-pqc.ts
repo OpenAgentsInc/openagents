@@ -14,7 +14,8 @@ export const PqcKnowledgeTopicId = Schema.Literals([
   "symmetric-and-hashes-safe",
   "six-production-breakage-traps",
   "vetted-production-libraries",
-  "bitcoin-nostr-protocol-nuance"
+  "bitcoin-nostr-protocol-nuance",
+  "bip360-p2mr-and-shrincs"
 ])
 export type PqcKnowledgeTopicId = typeof PqcKnowledgeTopicId.Type
 
@@ -116,6 +117,16 @@ export const PQC_ALGORITHM_SIZES: ReadonlyArray<PqcAlgorithmSizeRow> = [
     notes: "Compact classical signature; assumptions break if discrete-log / ECC falls."
   },
   {
+    algorithm: "ML-DSA-44",
+    standard: "NIST FIPS 204",
+    role: "signature",
+    publicKeyBytes: 1312,
+    secretKeyBytes: 2560,
+    secretSeedBytes: 32,
+    ciphertextOrSignatureBytes: 2420,
+    notes: "NIST Level 2 compact lattice signature; fits 0xc2 PQ tapscript hash+lattice hybrid leaves."
+  },
+  {
     algorithm: "ML-DSA-65",
     standard: "NIST FIPS 204",
     role: "signature",
@@ -134,6 +145,26 @@ export const PQC_ALGORITHM_SIZES: ReadonlyArray<PqcAlgorithmSizeRow> = [
     secretSeedBytes: 32,
     ciphertextOrSignatureBytes: 4627,
     notes: "NIST Level 5 lattice signature for CNSA 2.0 and high-assurance signing."
+  },
+  {
+    algorithm: "SHRINCS (stateful 0x01)",
+    standard: "SHA-256 XMSS + SLH-DSA Dual-Root",
+    role: "signature",
+    publicKeyBytes: 32,
+    secretKeyBytes: 80,
+    secretSeedBytes: 48,
+    ciphertextOrSignatureBytes: 659,
+    notes: "Compact 16-leaf stateful WOTS+ path (spend + 15 RBF bumps) under a dual-mode 32-byte public key."
+  },
+  {
+    algorithm: "SHRINCS (stateless 0x02)",
+    standard: "SHA-256 XMSS + SLH-DSA Dual-Root",
+    role: "signature",
+    publicKeyBytes: 32,
+    secretKeyBytes: 80,
+    secretSeedBytes: 48,
+    ciphertextOrSignatureBytes: 4321,
+    notes: "Stateless SLH-DSA fallback under the same 32-byte public key; enforced automatically after seed restore."
   },
   {
     algorithm: "SLH-DSA-128s",
@@ -340,13 +371,32 @@ export const PQC_KNOWLEDGE_FACTS: ReadonlyArray<PqcKnowledgeFact> = [
     keyPoints: [
       "Proof-of-Work (SHA-256d), Merkle trees, and unspent HASH160 commitments remain safe against algebraic ECC attacks.",
       "Tier 1 (exposed at rest if secp256k1 breaks): early P2PK coinbases (~1.7–2M BTC), Taproot P2TR (bc1p... puts a 32-byte tweaked pubkey directly on-chain), and any reused address spent from at least once.",
-      "Tier 2 (protected at rest, exposed only in mempool during spend): fresh single-use P2WPKH (bc1q...) / P2WSH / P2PKH outputs.",
-      "Actionable hardening today for crypto/custody stacks: eliminate address reuse, wrap off-chain custody/MPC/API/Nostr NIP-17/NIP-59/BIP-324 transport channels in outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelopes, and explicitly document protocol-pinned L1 secp256k1 boundaries in your CycloneDX CBOM."
+      "Tier 2 (protected at rest, exposed only in mempool during spend): fresh single-use P2WPKH (bc1q...) / P2WSH / P2PKH outputs (HASH_PROTECTED_LEGACY).",
+      "Tier 3 (PQ_NATIVE): BIP-360 Pay-to-Merkle-Root (P2MR, SegWit v2, bc1z...) removes Taproot's secp256k1 internal key and key-path spend completely.",
+      "Actionable hardening today for crypto/custody stacks: eliminate address reuse, refuse classical secp256k1 NIP-44 seed-backup slots (WB_PQ_FORBIDDEN_NOSTR), wrap off-chain custody/MPC/API/Nostr NIP-17/NIP-59/BIP-324 transport channels in outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelopes, and explicitly document protocol-pinned L1 secp256k1 boundaries in your CycloneDX CBOM."
     ],
     citations: [
       { label: "OpenAgents NIST PQC Migration Tracking", url: "https://github.com/OpenAgentsInc/pqc/issues/2" }
     ],
     keywords: ["bitcoin", "btc", "taproot", "bc1p", "bc1q", "secp256k1", "utxo", "nostr", "nip-44", "lightning", "wallet", "custody", "crypto"]
+  },
+  {
+    id: "bip360-p2mr-and-shrincs",
+    title: "BIP-360 Pay-to-Merkle-Root (bc1z), Dual-Mode SHRINCS & Dec 2026 Bitcoin PQ Roadmap",
+    summary:
+      "BIP-360 P2MR (SegWit v2, bc1z) eliminates Taproot's exposed secp256k1 key path, while dual-mode SHRINCS unifies compact 659-byte stateful XMSS spends and 4,321-byte stateless SLH-DSA recovery under one 32-byte SHA-256 public key.",
+    keyPoints: [
+      "BIP-360 Pay-to-Merkle-Root (OP_2 <32-byte merkle_root>, Bech32m bc1z...) drops Taproot's 32-byte internal secp256k1 key so no elliptic-curve point ever appears on-chain and control blocks shrink to 1 + 32*m bytes.",
+      "Post-quantum tapscript leaf version 0xc2 adds OP_CHECKSIGPQ (0xbb), OP_CHECKSIGPQVERIFY (0xbc), and OP_CHECKSIGPQADD (0xbd) over streaming BIP-342 TapSighash with domain-tagged SHRINCS (0x01, 33 B), SLH-DSA-SHA2-128s (0x02, 33 B), and ML-DSA-44 (0x03, 1,313 B) keys.",
+      "Dual-mode SHRINCS binds a 16-leaf stateful XMSS tree (659 B witness, 1,241 WU, ~5.37 TPS at scale=4, 45.7 us CPU / 11.8 us GPU batch verify) and a stateless SLH-DSA hypertree (4,321 B witness) into one 32-byte public key — tainting stateful leaves automatically on stateless BIP-39 seed restore so one-time WOTS+ chains never repeat.",
+      "Post-quantum HD derivation (m/360'/coin'/account'/branch'/index') is 100% hardened (unhardened xpub homomorphisms do not exist for hash/lattice keys), watch-only wallets export indexed bc1z keycards, and two-phase commit-reveal ('BIP360.migration.v1') prevents mempool key-recovery fee-sniping when sweeping legacy UTXOs."
+    ],
+    citations: [
+      { label: "BIP-360: Pay to Merkle Root (P2MR)", url: "https://bips.dev/360/" },
+      { label: "NIST FIPS 205 (SLH-DSA)", url: "https://csrc.nist.gov/pubs/fips/205/final" },
+      { label: "OpenAgents Post-Quantum Bitcoin Specification (Dec 2026)", url: "https://github.com/OpenAgentsInc/openagents" }
+    ],
+    keywords: ["bip-360", "bip360", "p2mr", "bc1z", "shrincs", "xmss", "wots", "op_checksigpq", "tapscript", "m/360", "xpub", "commit-reveal", "bitcoin core"]
   }
 ]
 

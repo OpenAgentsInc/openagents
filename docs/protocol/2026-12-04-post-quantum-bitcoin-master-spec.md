@@ -1,7 +1,7 @@
 # Post-Quantum Bitcoin: Definitive Cross-Repository Specification
 
 **Date:** 2026-12-04  
-**Status:** Phase 1 Implemented & Qualified (`OpenAgentsInc/coax`); Phases 2–3 Specified  
+**Status:** Phases 1–3 Implemented & Qualified (`OpenAgentsInc/coax`, `OpenAgentsInc/psionic`, `OpenAgentsInc/openagents`)  
 **Repositories:**
 - [`OpenAgentsInc/coax`](https://github.com/OpenAgentsInc/coax) (`coax/lib/crypto/`, `coax/lib/bitcoin/`, `coax/lib/nostr/`, `coax/tests/bitcoin/`)
 - [`OpenAgentsInc/psionic`](https://github.com/OpenAgentsInc/psionic) (`proto/openagents/executor/`, `psionic/lib/peer/`, `psionic/platform/`)
@@ -119,29 +119,24 @@ Measured on Apple Silicon (`clang -std=c11 -O3`, 200-iteration verification mean
 - [x] `coax/lib/bitcoin/{pq_policy,pq_wallet,pq_bridge}.coax` (`#authority`, `605` mutants, `0` survived): ECC-free hardened `m/360'` single-seed derivation, pure `P2MR` & hybrid `P2TR` agent treasuries + refill admission, commit-reveal migration, weight/TPS calculator, hybrid BIP-324 v2 P2P key derivation, and classical `ScriptSpend` bridge.
 - [x] `coax/tests/bitcoin/pq_bitcoin.sh` & `protocols/bitcoin/tests/pq-bitcoin-smoke.coax`: Native C11 ASan/UBSan qualification, `-O3` latency benchmark, `wasm32-wasip1` WASI reactor E2E qualification, and `openagents` workspace smoke test.
 
-### Phase 2: `OpenAgentsInc/psionic` — PQ-Signed Releases, Bitcoin Payout Verdicts & GPU Batch Hashing
+### Phase 2: `OpenAgentsInc/psionic` (`2173c0bc`) — PQ-Signed Releases, Bitcoin Payout Verdicts & GPU Batch Hashing (`2,957` Mutants, `0` Survivors — SHIPPED)
 
-1. **Submodule Bump:** Advance `vendor/coax` in `OpenAgentsInc/psionic` to the Phase 1 `OpenAgentsInc/coax` `main` commit.
-2. **Hybrid Release Manifest Signing (`openagents.executor-release.v2`):**
-   - `proto/openagents/executor/v1alpha1/release.proto` currently caps `signature` at `max_bytes = 128` (64 B BIP-340 hex). Add `openagents.executor-release.v2` requiring dual `BIP-340 + SLH-DSA-SHA2-128s` (or `ML-DSA-65`, matching `apps/daemon/host-update.coax`) in `psionic/lib/peer/executor-release-sign.coax` and `#authority` `executor-release.coax` so an ECC break cannot promote malicious executor weights.
-3. **Post-Quantum Replay/Training Verdicts & Payout Intents:**
-   - Version `trace.proto` (`ReplayVerdict`), `training.proto` (`TrainingWindowVerdict`), and `settlement.proto` (`VerifiedPayoutIntent`): retain 64-hex `payee_pubkey` / `validator_pubkey` compatibility via 32-byte `SHRINCS` / `SLH-DSA-128s` public keys, widen verdict `signature` bounds for `SHRINCS` (`1,318` / `8,642` hex chars), and wrap `PrivateReplayWitness` (`witness.proto`) message keys in `pqc_envelope`.
-4. **Metal 4 & CUDA `u32` Batch `SHA-256` / WOTS+ / FORS Kernels (`psionic/platform/`):**
-   - Implement data-parallel `u32` `SHA-256` subtree kernels accelerating (a) `SLH-DSA-128s` signing (14 independent FORS trees + 7×512 WOTS+ leaves, reducing 359 ms CPU signing to <5 ms on Apple Silicon / CUDA) and (b) block-wide batch PQ witness verification during `ConnectBlock`, differential-checked against `slh_dsa-kernel.coax` and `shrincs.coax`.
+- [x] **Submodule Bump:** Advanced `vendor/coax` in `OpenAgentsInc/psionic` past `168fcf1` (`7f26dc4`).
+- [x] **Hybrid Release Manifest Signing (`openagents.executor-release.v2`):** Added dual `BIP-340 + SLH-DSA-SHA2-128s / ML-DSA-65` manifest signing, `#authority` verification, store promotion, and `ER_POLICY_REQUIRE_HYBRID_V2` v1 downgrade refusal (`release.proto`, `executor-wire.coax`, `executor-release{,-verify,-sign,-store}.coax`, `executor-release-e2e.coax`).
+- [x] **Post-Quantum Replay/Training Verdicts, Payout Intents & `pqc_envelope` Witnesses:** Versioned `ReplayVerdictV2`, `TrainingWindowVerdictV2`, `VerifiedPayoutIntentV2`, and `PrivateReplayWitnessV2` (`trace.proto`, `training.proto`, `settlement.proto`, `witness.proto`, `#authority` `executor-settlement.coax`, `#authority` `psionic/lib/mesh/witness{,-encode}.coax`).
+- [x] **Metal 4 & CUDA `u32` Batch `SHA-256` / WOTS+ / FORS Kernels:** Shipped `#authority` `psionic/lib/device/pq-sha256-{kernels,plan}.coax` and `psionic/platform/pq-hash-{metal,cuda}.{h,c}`, verified bit-exact on Apple M5 Max Metal 4 (`SLH-DSA-128s` `1.82–2.36 ms` kernel vs `367.4 ms` CPU; `ConnectBlock` 64-witness stateful `SHRINCS` batch `0.28 ms` kernel / `11.8 µs/sig`) with clean `PC_ABSENT` / `PM_ABSENT` refusal and `PK.root` fault zeroization.
 
-### Phase 3: `OpenAgentsInc/openagents` — Book Part XXI, UTXO Exposure Scanner, CLI Vault & Custody
+### Phase 3: `OpenAgentsInc/openagents` — Book Part XXI, UTXO Exposure Scanner, CLI Vault & Custody (`597` Mutants, `0` Survivors — SHIPPED)
 
-1. **Submodule Sync & Runnable Qualification (`protocols/bitcoin/`):**
-   - Advance `vendor/coax` (and `vendor/psionic` after Phase 2) and qualify `protocols/bitcoin/examples/post-quantum-p2mr.coax` + expected `.out` fixture.
-2. ***Bitcoin From Scratch* Part XXI (`docs/books/bitcoin/ch126..ch130`):**
-   - **Ch. 126:** *Hash-Based Signatures: SLH-DSA and Dual-Mode SHRINCS* (`shrincs.coax`, stateful counter tainting vs. stateless fallback).
-   - **Ch. 127:** *Pay-to-Merkle-Root (BIP-360) and Post-Quantum Tapscript* (`p2mr.coax`, `pq_script.coax`, `bc1z` addresses, `0xc2` opcodes).
-   - **Ch. 128:** *Block Weight, Witness Discounts, and Throughput* (`pq_wallet.coax` empirical latency & TPS trade-offs).
-   - **Ch. 129:** *One Seed After Elliptic Curves* (`m/360'` hardened derivation, why `xpub` watch-only descriptors break, indexed keycards, and `vault-wallet-pq.coax` v2 seed backups).
-   - **Ch. 130:** *Commit-Reveal Migration and Post-Quantum Agent Treasuries* (anti-sniping sweeps, hybrid `P2TR` vs. pure `P2MR` treasuries).
-3. **Quantum-Exposed UTXO Classifier (`protocols/bitcoin/explorer/`):**
-   - Extend `addrindex` (Chapter 125) to classify UTXOs into `EXPOSED_PUBKEY` (`P2PK`, `P2TR`, spent-from `P2PKH`/`P2WPKH` address reuse), `HASH_PROTECTED_LEGACY` (never-spent `P2PKH`/`P2WPKH`/`P2WSH`), and `PQ_NATIVE` (`P2MR` `bc1z`).
-4. **Product Custody, CLI Vault & `/sarah` Updates:**
-   - Upgrade `apps/cli/vault.coax` from bare `secp256k1` NIP-44 (`vt_me`) to `pqc_envelope` (`hybrid-x25519-mlkem768-xchacha20poly1305`, matching `protocols/proto/auth/nostr-custody-pq-v2.json`).
-   - Enforce `wb_pq_slots_check` (`WB_PQ_FORBIDDEN_NOSTR`) in `runtime/pay/wallet-vault.coax` and `runtime/pay/wallet-vault-store.coax` for v2 wallet backups, and prepare an emergency `bc1z` `P2MR` on-chain sweep policy in `runtime/pay/wallet-policy.coax` for Breez Spark exits.
-   - Add BIP-360 / SHRINCS / December 2026 Core PQ roadmap facts to `packages/shared/src/sarah/sarah-pqc.ts` (preserving the v1.0 USD-credits-only UI boundary).
+- [x] **Submodule Sync & Runnable Qualification (`protocols/bitcoin/`):** Advanced `vendor/coax` (`eb63bf06d4`) and `vendor/psionic` (`2173c0bc`), synced mirrored v2 executor/mesh protobuf descriptors & `protocols/proto/registry.json`, and qualified all 5 Part XXI runnable examples + `.out` fixtures in debug and release modes.
+- [x] ***Bitcoin From Scratch* Part XXI (`docs/books/bitcoin/ch126..ch130`):**
+  - **Ch. 126:** *Hash-based signatures: SLH-DSA and dual-mode SHRINCS* (`shrincs-dual-mode.coax`).
+  - **Ch. 127:** *Pay-to-Merkle-Root (BIP-360) and post-quantum tapscript* (`post-quantum-p2mr.coax`).
+  - **Ch. 128:** *Block weight, witness discounts and throughput* (`pq-throughput.coax`).
+  - **Ch. 129:** *One seed after elliptic curves* (`pq-one-seed.coax`).
+  - **Ch. 130:** *Commit-reveal migration and post-quantum agent treasuries* (`pq-migration-treasury.coax`).
+- [x] **Quantum-Exposed UTXO Classifier (`protocols/bitcoin/explorer/quantum-exposure.coax`):** `#authority` (`338` mutants, `0` survived) script/address/`addrindex` classifier categorizing UTXOs into `QX_EXPOSED_PUBKEY` (`P2PK`, `P2TR`, spent-from address reuse), `QX_HASH_PROTECTED_LEGACY` (never-spent `P2PKH`/`P2SH`/`P2WPKH`/`P2WSH`), and `QX_PQ_NATIVE` (`P2MR` `bc1z`), with reorg rollback fidelity.
+- [x] **Product Custody, CLI Vault & `/sarah` Updates:**
+  - Upgraded `apps/cli/vault.coax` to `openagents.sealed-file.v2` (`pqc_envelope` `hybrid-x25519-mlkem768-xchacha20poly1305` with chunk-index AAD binding and `SHA-256(pq_pub)` bucket routing, refusing classical v1 NIP-44 downgrades by default).
+  - Enforced `wb_pq_slots_check` (`WB_PQ_FORBIDDEN_NOSTR`) across `#authority` `runtime/pay/wallet-vault.coax` (`45` mutants, `0` survived), `runtime/pay/wallet-vault-store.coax` (`4` mutants, `0` survived), and `runtime/pay/wallet-policy.coax` (`210` mutants, `0` survived), plus `#authority` `wp_p2mr_sweep` mainnet `bc1z` emergency Spark exit sweep policy.
+  - Added BIP-360 (`P2MR` `bc1z`), dual-mode `SHRINCS` (`659 B` / `4,321 B`), `ML-DSA-44`, `m/360'` single-seed custody, and December 2026 Bitcoin PQ roadmap facts to `packages/shared/src/sarah-pqc.ts` (preserving the v1.0 USD-credits-only product UI invariant).

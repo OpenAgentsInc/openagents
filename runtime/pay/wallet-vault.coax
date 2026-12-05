@@ -13,7 +13,7 @@
 //   coax/bin/coax test runtime/pay/wallet-vault.coax
 //   coax/bin/coax mutate runtime/pay/wallet-vault.coax --root-only
 #run_steps 250000000;
-#load "@coax/nostr/vault-wallet.coax";
+#load "@coax/nostr/vault-wallet-pq.coax";
 #load "@coax/bitcoin/oneseed.coax";
 #load "@coax/nostr/nip98_sign.coax";
 #authority;
@@ -22,11 +22,20 @@
 VbKey :: struct { phrase: [BIP39_MAX_TEXT] u8; work: [OS_WORK_BYTES] u8; seed: [64] u8; key: [32] u8; }
 
 
-#test "the numbers Swift sizes its buffers with" {
-  want := [9] int.[235, 24576, 4096, 17, 2, 3, BIP39_WORK_BYTES, 215, 5500];
-  for i: 0..<9 { #assert metaverse_backup_number(i) == want[i]; }
-  #assert metaverse_backup_number(9) == -1 && metaverse_backup_number(-1) == -1;
+#test "PQ v2 wallet backup slot policy refuses classical nostr slots and exposes PQ constants" {
+  want := [11] int.[235, 24576, 4096, 17, 2, 3, BIP39_WORK_BYTES, 215, 5500, 20, 1203];
+  for i: 0..<11 { #assert metaverse_backup_number(i) == want[i]; }
+  #assert metaverse_backup_number(11) == -1 && metaverse_backup_number(-1) == -1;
   #assert WB_FRESH == 235 && WB_SLOTS_TEXT_MAX == 24576 && WB_OBJECT_MAX == 4096 && WB_LOG_N == 17 && VT_M_PRF == 2 && VT_M_RECOVERY == 3;
+  #assert WB_PQ_FORBIDDEN_NOSTR == 20 && WB_PQ_KEM_VMK_BOX_BYTES == 1203;
+
+  j: [WB_SLOTS_TEXT_MAX] u8;
+  clean := wbt_join(j[..], WBT_SLOT_PRF, WBT_SLOT_RECOVERY, "");
+  #assert metaverse_wallet_backup_slots_v2(j[0..<clean.count]) == WB_OK;
+  j3: [WB_SLOTS_TEXT_MAX] u8;
+  with_nostr := wbt_join(j3[..], WBT_SLOT_PRF, WBT_SLOT_RECOVERY, WBT_SLOT_NOSTR);
+  #assert metaverse_wallet_backup_slots_v2(j3[0..<with_nostr.count]) == WB_PQ_FORBIDDEN_NOSTR;
+  #assert metaverse_wallet_backup_slots_v2(j[0..<0]) == WB_TOO_MANY;
 }
 #test "the wallet words' key signs the link challenge: a NIP-98 event over the URL, by NIP-06's key, with no body" #steps 8000000000 {
   v: [16] u8; work: [BIP39_WORK_BYTES] u8;
@@ -90,7 +99,14 @@ metaverse_backup_number :: (which: int) -> int #export_c #effects(all) {
   if which == 6 { return BIP39_WORK_BYTES; }
   if which == 7 { return BIP39_MAX_TEXT; }
   if which == 8 { return N98S_HEADER; }
+  if which == 9 { return WB_PQ_FORBIDDEN_NOSTR; }
+  if which == 10 { return WB_PQ_KEM_VMK_BOX_BYTES; }
   return -1;
+}
+
+// Post-quantum v2 wallet backup slot policy: refuses classical secp256k1 NIP-44 `nostr` slots (`WB_PQ_FORBIDDEN_NOSTR`).
+metaverse_wallet_backup_slots_v2 :: (slots: [] u8) -> int #export_c #effects(all) {
+  return wb_pq_slots_check(cast(string) slots);
 }
 
 // The proof the API takes to link the wallet words' Nostr key to the account (POST

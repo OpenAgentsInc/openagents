@@ -1176,6 +1176,57 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "protocols/bitcoin/examples/shrincs-dual-mode.coax",
+      "chapter": "docs/books/bitcoin/ch126-hash-based-signatures-slh-dsa-and-dual-mode-shrincs.md",
+      "stdout": "protocols/bitcoin/fixtures/shrincs-dual-mode.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "protocols/bitcoin/examples/post-quantum-p2mr.coax",
+      "chapter": "docs/books/bitcoin/ch127-pay-to-merkle-root-and-post-quantum-tapscript.md",
+      "stdout": "protocols/bitcoin/fixtures/post-quantum-p2mr.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "protocols/bitcoin/examples/pq-throughput.coax",
+      "chapter": "docs/books/bitcoin/ch128-block-weight-witness-discounts-and-throughput.md",
+      "stdout": "protocols/bitcoin/fixtures/pq-throughput.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "protocols/bitcoin/examples/pq-one-seed.coax",
+      "chapter": "docs/books/bitcoin/ch129-one-seed-after-elliptic-curves.md",
+      "stdout": "protocols/bitcoin/fixtures/pq-one-seed.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "protocols/bitcoin/examples/pq-migration-treasury.coax",
+      "chapter": "docs/books/bitcoin/ch130-commit-reveal-migration-and-post-quantum-agent-treasuries.md",
+      "stdout": "protocols/bitcoin/fixtures/pq-migration-treasury.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000
     }
   ]
 }

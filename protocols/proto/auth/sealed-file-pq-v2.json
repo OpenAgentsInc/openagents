@@ -1,0 +1,12 @@
+{
+  "schema": "openagents.sealed-file.v2",
+  "alg": "hybrid-x25519-mlkem768-xchacha20poly1305",
+  "note": "Post-quantum CLI vault file header and chunk carriage using hybrid X25519 + ML-KEM-768 (FIPS 203) + XChaCha20-Poly1305 pqc_envelope bound to file ID and chunk role AAD, with SHA-256 PQ key fingerprint bucket routing (zero on-wire secp256k1 pubkey).",
+  "fields": {
+    "alg": "hybrid-x25519-mlkem768-xchacha20poly1305",
+    "format": "openagents.sealed-file.v2 <sha256_pq_pubkey_hex64>",
+    "header_aad": "openagents.sealed-file.v2:<id_hex32>:head",
+    "chunk_aad": "openagents.sealed-file.v2:<id_hex32>:chunk:<index>",
+    "kid": 1
+  }
+}

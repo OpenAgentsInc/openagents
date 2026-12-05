@@ -1,0 +1,5 @@
+p2mr_treasury=bc1zryjx58qkx9ujpkanw0nurlls9urvsnchc6edqakn2yw58ujjlccqvvzz8p
+hybrid_p2tr_treasury=bc1punyn080fq09jmxkp4h00wjj5k0djfmym967l734hf4yqhgf88khskg0y9e
+migration_reveal_5confs=false migration_reveal_6confs=true
+refill_admit_within_ceiling=0 over_ceiling=-9 (OVER_CEILING=-9)
+p2mr_2of3_spend_verify=0
