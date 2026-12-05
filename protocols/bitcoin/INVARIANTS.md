@@ -1,6 +1,6 @@
 # Invariants — protocols/bitcoin/INVARIANTS.md
 
-> Scope: Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT (12 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
+> Scope: Bitcoin protocol, explorer, mempool, P2P, chainstate, script, PSBT, post-quantum P2MR & SHRINCS (13 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
 
 ## Unconfirmed observations preserve confirmed state and their validation label
 
@@ -263,4 +263,22 @@ constructs undo and commits it with coins and tip; this framing layer grants
 none of that validity itself. Evidence:
 chapter 61, its mutation checks and `vendor/coax/coax/tests/bitcoin/blockfiles.py` against
 Python, captured Core records and real files under ASan/UBSan.
+
+## Post-Quantum Bitcoin Consensus, Custody & Seed-Backup Authorities Stay ECC-Free
+
+`vendor/coax/coax/lib/crypto/shrincs.coax`, `vendor/coax/coax/lib/bitcoin/{p2mr,pq_policy,pq_wallet,pq_sighash,pq_tapscript,pq_script}.coax`,
+and `vendor/coax/coax/lib/nostr/vault-wallet-pq.coax` own Phase 1 of
+[2026-12-04-post-quantum-bitcoin-master-spec.md](../../docs/protocol/2026-12-04-post-quantum-bitcoin-master-spec.md):
+all 8 `#authority` kernels (`2,788` mutants, `0` survivors) compile and verify
+with zero `secp256k1` dependencies, while `pq_bridge.coax` composes BIP-360 `P2MR`
+(`OP_2 <32B>`, `bc1z`), Corallo-style Hybrid `P2TR` (`bc1p` `0xc2` leaves), and
+classical scripts strictly under `SCRIPT_VERIFY_P2MR` (`1 << 21`) and
+`SCRIPT_VERIFY_PQ_TAPSCRIPT` (`1 << 22`) with zero change to Bitcoin Core's 21
+standard verification flags (`bits 0..20`). `shrincs_sign_stateful` atomically
+advances `next_leaf` before deriving secret chains and forces stateless fallback
+when `shrincs_state_mark_restored` taints a seed-recovered wallet. `vault-wallet-pq.coax`
+refuses classical `secp256k1` NIP-44 `nostr` seed-backup slots (`WB_PQ_FORBIDDEN_NOSTR`)
+and wraps 32-byte VMKs in `X25519 + ML-KEM-768`. OpenAgents v1.0 product UI remains
+USD credits only (`AGENTS.md`). Evidence: `vendor/coax/coax/tests/bitcoin/pq_bitcoin.sh`
+(C11 ASan/UBSan, `-O3` benchmark, `wasm32` WASI) and `protocols/bitcoin/tests/pq-bitcoin-smoke.coax`.
 

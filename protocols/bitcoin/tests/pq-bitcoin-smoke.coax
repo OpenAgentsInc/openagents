@@ -1,0 +1,111 @@
+// Post-Quantum Bitcoin Phase 1 End-to-End Smoke Qualification (`protocols/bitcoin/tests/pq-bitcoin-smoke.coax`).
+//
+// Exercises `@coax/bitcoin/pq_bridge.coax` and `@coax/nostr/vault-wallet-pq.coax` inside
+// `OpenAgentsInc/openagents`:
+//   1. `vault-wallet-pq.coax` v2 seed-backup policy (`WB_PQ_FORBIDDEN_NOSTR`) + `ML-KEM-768` VMK seal/open.
+//   2. Hardened single-seed derivation (`m/360'/0'/0'/0'/i'`) from a BIP-39 phrase.
+//   3. BIP-360 `P2MR` (`bc1z...`) 2-of-3 `SHRINCS` Agent Treasury spend + `#authority` refill admission.
+//   4. Corallo-style Hybrid `P2TR` (`bc1p...`) spending its `0xc2` PQ recovery leaf.
+//   5. Commit-reveal anti-sniping migration & block-weight / TPS accounting.
+#run_steps 250000000;
+#load "@coax/bitcoin/pq_bridge.coax";
+#load "@coax/bitcoin/oneseed.coax";
+#load "@coax/bitcoin/pq_tx_helper.coax";
+#load "@coax/nostr/vault-wallet-pq.coax";
+#import "Basic";
+
+main :: () {
+  // 1. Verify v2 seed-backup HNDL closure (`WB_PQ_FORBIDDEN_NOSTR` + `X25519 + ML-KEM-768` VMK slot)
+  j_slots: [WB_SLOTS_TEXT_MAX] u8;
+  bad_slots := wbt_join(j_slots[..], WBT_SLOT_PRF, WBT_SLOT_RECOVERY, WBT_SLOT_NOSTR);
+  #assert wb_pq_slots_check(bad_slots) == WB_PQ_FORBIDDEN_NOSTR;
+  good_slots := wbt_join(j_slots[..], WBT_SLOT_PRF, WBT_SLOT_RECOVERY, "");
+  #assert wb_pq_slots_check(good_slots) == WB_OK;
+
+  kem_seed96: [96] u8; rand88: [88] u8; vmk: [32] u8; vmk_open: [32] u8;
+  for i: 0..<96 { kem_seed96[i] = cast,trunc(u8) (i * 7 + 3); }
+  for i: 0..<88 { rand88[i] = cast,trunc(u8) (i * 11 + 5); }
+  for i: 0..<32 { vmk[i] = cast,trunc(u8) (i * 13 + 1); }
+  v_pub: [PQC_KEM768_PUB_BYTES] u8; v_dk: [PQC_KEM768_DK_BYTES] u8;
+  v_box: [WB_PQ_KEM_VMK_BOX_BYTES] u8;
+  acct_id := "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+  vault_id := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert pqc_kem768_keygen(kem_seed96[..], v_pub[..], v_dk[..]);
+  #assert wb_pq_kem_slot_seal_det(v_pub[..], 1, acct_id, vault_id, vmk[..], rand88[..], v_box[..]);
+  #assert wb_pq_kem_slot_open_seed(kem_seed96[..], 1, acct_id, vault_id, v_box[..], vmk_open[..]);
+  #assert cb_ct_equal(vmk[..], vmk_open[..]) == CB_MAX64;
+
+  // 2. Single-seed derivation (`m/360'/0'/0'/0'/i'`) using fast `ps_mini` for interpreter smoke speed
+  work: [OS_WORK_BYTES] u8; seed64: [64] u8;
+  phrase := "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  #assert oneseed_seed_ct(phrase, "TREZOR", work[..], seed64[..]) == 64;
+
+  s_a: [48] u8; s_o: [48] u8; s_r: [48] u8;
+  #assert pq_derive_shrincs_seed_ct(seed64[..], SW_MAINNET, 0, 0, 0, s_a[..]) == 48;
+  #assert pq_derive_shrincs_seed_ct(seed64[..], SW_MAINNET, 0, 0, 1, s_o[..]) == 48;
+  #assert pq_derive_shrincs_seed_ct(seed64[..], SW_MAINNET, 0, 0, 2, s_r[..]) == 48;
+
+  ps_mini := SlhParams.{
+    ok = true, is_shake = false, n = 16, h = 2, d = 2, hp = 1, a = 2, k = 2,
+    wots_len = 35, m = 3, md_bytes = 1, tree_bytes = 1, leaf_bytes = 1,
+    pk_bytes = 32, sk_bytes = 64, sig_bytes = 1264
+  };
+  slh_ws: [1] SlhDsaWork; ml_ws: [1] MlDsaWork; sw: [1] ScriptWork;
+  pk_a: [33] u8; sk_a: [80] u8; st_a: [1] ShrincsState;
+  pk_o: [33] u8; sk_o: [80] u8; st_o: [1] ShrincsState;
+  pk_r: [33] u8; sk_r: [80] u8; st_r: [1] ShrincsState;
+  pk_a[0] = PQ_KEY_SHRINCS; pk_o[0] = PQ_KEY_SHRINCS; pk_r[0] = PQ_KEY_SHRINCS;
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_a[..], pk_a[1..<33], sk_a[..]);
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_o[..], pk_o[1..<33], sk_o[..]);
+  #assert shrincs_keygen_p(ps_mini, slh_ws[..], s_r[..], pk_r[1..<33], sk_r[..]);
+  #assert shrincs_state_init_fresh(st_a[..]) && shrincs_state_init_fresh(st_o[..]) && shrincs_state_init_fresh(st_r[..]);
+
+  // 3. BIP-360 P2MR (`bc1z...`) 2-of-3 PQ Agent Treasury + refill admission
+  tr_pq: [1] PqTreasuryP2mr;
+  #assert pq_treasury_p2mr_vartime(pk_a[..], pk_o[..], pk_r[..], 144, tr_pq[..]) == PQW_OK;
+  addr_z: [90] u8;
+  az_n := p2mr_address_encode_vartime(SW_MAINNET, tr_pq[0].tree[0].root[..], addr_z[..]);
+  #assert az_n == 62 && cast(string) addr_z[0..<4] == "bc1z";
+
+  hot_spk: [34] u8;
+  #assert p2mr_script_vartime(pk_a[1..<33], hot_spk[..]) == 34;
+  cb0: [33] u8;
+  #assert p2mr_control_block_vartime(tr_pq[0].tree[..], 0, PQ_LEAF_TAPSCRIPT, cb0[..]) == 33;
+
+  empty := s_a[0..<0]; dummy_wit := [2] u8.[1, 0];
+  utx: [256] u8; uins: [2] TxIn; uouts: [2] TxOut; uitems: [4] TxItem;
+  un := pq_build_1in_tx(dummy_wit[..], 20000, hot_spk[..], 79500, tr_pq[0].spk[..], 0xffffffff, utx[..]);
+  ut := tx_read_vartime(utx[0..<un], true, uins[..], uouts[..], uitems[..]);
+  sp_coins := [1] ScriptSpent.[ScriptSpent.{ amount = 100000, spk = tr_pq[0].spk[..] }];
+  usp := ScriptSpend.{ b = utx[0..<un], t = ut, ins = uins[..], outs = uouts[..], items = uitems[..], index = 0, amount = 100000, spk = tr_pq[0].spk[..], spent = sp_coins[..] };
+
+  sh0: [32] u8;
+  leaf0 := tr_pq[0].multi[0..<tr_pq[0].multi_n];
+  #assert pq_sighash_tapscript_vartime(usp, PQ_LEAF_TAPSCRIPT, leaf0, empty, PQS_NO_CODESEP, BT_DEFAULT, sh0[..]);
+  sig_a: [659] u8; sig_o: [659] u8;
+  #assert pq_sign_shrincs(slh_ws[..], st_a[..], sk_a[..], sh0[..], BT_DEFAULT, sig_a[..]) == 659;
+  #assert pq_sign_shrincs(slh_ws[..], st_o[..], sk_o[..], sh0[..], BT_DEFAULT, sig_o[..]) == 659;
+
+  stk0 := [3] [] u8.[empty, sig_o[..], sig_a[..]];
+  wit0: [2048] u8; tx0: [2400] u8; ins0: [2] TxIn; outs0: [2] TxOut; items0: [8] TxItem;
+  wn0 := p2mr_witness_vartime(stk0[..], leaf0, cb0[..], empty, wit0[..]);
+  tn0 := pq_build_1in_tx(wit0[0..<wn0], 20000, hot_spk[..], 79500, tr_pq[0].spk[..], 0xffffffff, tx0[..]);
+  #assert pq_treasury_refill_admit_vartime(tx0[0..<tn0], sp_coins[..], tr_pq[0].spk[..], hot_spk[..], 5000, 30000, 1000) == PQW_OK;
+
+  t0 := tx_read_vartime(tx0[0..<tn0], true, ins0[..], outs0[..], items0[..]);
+  sp0 := ScriptSpend.{ b = tx0[0..<tn0], t = t0, ins = ins0[..], outs = outs0[..], items = items0[..], index = 0, amount = 100000, spk = tr_pq[0].spk[..], spent = sp_coins[..] };
+  flags := SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_CLEANSTACK | SCRIPT_VERIFY_TAPROOT |
+           SCRIPT_VERIFY_MINIMALDATA | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_PQ_TAPSCRIPT;
+  #assert pq_verify_spend_vartime(sp0, flags, sw[..], slh_ws[..], ml_ws[..]) == SCRIPT_ERR_OK;
+
+  // 4. Commit-reveal migration & weight check
+  outpoint: [36] u8; salt32: [32] u8; commit32: [32] u8;
+  for i: 0..<32 { outpoint[i] = 0x44; salt32[i] = cast(u8) (i + 1); }
+  #assert pq_migration_commit_hash_vartime(outpoint[..], tr_pq[0].spk[..], salt32[..], commit32[..]);
+  #assert pq_migration_verify_reveal_vartime(commit32[..], 6, 6, outpoint[..], tr_pq[0].spk[..], salt32[..]);
+  wu_sf := pq_spend_weight_vartime(135, 734, 4);
+  mtps_sf := pq_block_mtps_vartime(wu_sf);
+  #assert wu_sf == 1274 && mtps_sf == 5231;
+
+  print("PASS openagents pq-bitcoin-smoke (P2MR=%, stateful_wu=%, mtps=%)\n", cast(string) addr_z[0..<az_n], wu_sf, mtps_sf);
+}
