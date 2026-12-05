@@ -11,6 +11,7 @@
 - [Inkling 2 Mini Metal Engineering Report](../../psionic/docs/targets/inkling-metal-report.md)
 - [Inkling 2 Mini on CUDA](../../psionic/docs/inkling-cuda.md)
 - [Inky: Native Agent Harness for Inkling 2.0](../coder/inky-spec.md)
+- [PirateFace Swarm Distribution Audit & Pure Coax BitTorrent v2 Roadmap (`#14370`)](../research/2026-12-04-pirateface-model-distribution-audit.md)
 
 ---
 
