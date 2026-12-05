@@ -2711,6 +2711,108 @@
       "tests": [
         "apps/ios/Tests/IdentityTests.swift"
       ]
+    },
+    {
+      "id": "openagents.os.host.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-os-v1.json",
+      "codec": "runtime/local/openagents-os-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/openagents-os-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/os/openagentsOsBridge.ts",
+        "apps/desktop/src/main/ipc/openagentsOsIpc.ts",
+        "apps/cli/os-rules.coax",
+        "apps/cli/os.coax"
+      ],
+      "tests": [
+        "runtime/local/openagents-os-wire.coax",
+        "apps/cli/os-rules.coax",
+        "packages/agent/tests/openagents-os-bridge.test.ts",
+        "apps/desktop/src/main/openagentsOsIpc.test.ts"
+      ],
+      "note": "OpenAgents OS host capability grant materialized at /etc/openagents-os/host.json (OpenAgentsInc/openagents-os#15)."
+    },
+    {
+      "id": "openagents.os.power.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-os-v1.json",
+      "codec": "runtime/local/openagents-os-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/openagents-os-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/os/openagentsOsBridge.ts",
+        "apps/cli/os-rules.coax",
+        "apps/cli/os.coax"
+      ],
+      "tests": [
+        "runtime/local/openagents-os-wire.coax",
+        "apps/cli/os-rules.coax",
+        "packages/agent/tests/openagents-os-bridge.test.ts"
+      ],
+      "note": "OpenAgents OS power ceiling grant materialized at /etc/openagents-os/power.json (OpenAgentsInc/openagents-os#15)."
+    },
+    {
+      "id": "openagents.os.isolation.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-os-v1.json",
+      "codec": "runtime/local/openagents-os-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/openagents-os-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/os/openagentsOsBridge.ts",
+        "apps/cli/os-rules.coax",
+        "apps/cli/os.coax"
+      ],
+      "tests": [
+        "runtime/local/openagents-os-wire.coax",
+        "apps/cli/os-rules.coax",
+        "packages/agent/tests/openagents-os-bridge.test.ts"
+      ],
+      "note": "OpenAgents OS microVM isolation grant materialized at /etc/openagents-os/isolation.json (OpenAgentsInc/openagents-os#15)."
+    },
+    {
+      "id": "openagents.os.screens.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-os-v1.json",
+      "codec": "runtime/local/openagents-os-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/openagents-os-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/os/openagentsOsBridge.ts",
+        "apps/cli/os-rules.coax",
+        "apps/cli/os.coax"
+      ],
+      "tests": [
+        "runtime/local/openagents-os-wire.coax",
+        "apps/cli/os-rules.coax",
+        "packages/agent/tests/openagents-os-bridge.test.ts"
+      ],
+      "note": "OpenAgents OS multi-card screen topology grant materialized at /etc/openagents-os/screens.json (OpenAgentsInc/openagents-os#15)."
+    },
+    {
+      "id": "openagents.os.updates.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-os-v1.json",
+      "codec": "runtime/local/openagents-os-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/openagents-os-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/os/openagentsOsBridge.ts",
+        "apps/cli/os-rules.coax",
+        "apps/cli/os.coax"
+      ],
+      "tests": [
+        "runtime/local/openagents-os-wire.coax",
+        "apps/cli/os-rules.coax",
+        "packages/agent/tests/openagents-os-bridge.test.ts"
+      ],
+      "note": "OpenAgents OS update policy grant materialized at /etc/openagents-os/updates.json (OpenAgentsInc/openagents-os#15)."
     }
   ]
 }

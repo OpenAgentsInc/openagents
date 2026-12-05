@@ -481,6 +481,17 @@ export type DesktopLocalModelIdeMethod =
   | "localModelSwarmAddTransfer"
   | "localModelSwarmSubmit"
 
+export type DesktopOpenAgentsOsIdeMethod =
+  | "openagents-os:status"
+  | "openagents-os:signer-pubkey"
+  | "openagents-os:signer-mint-session"
+  | "openagents-os:compositor-info"
+  | "openagents-os:compositor-list"
+  | "openagents-os:vmm-list-runs"
+  | "openagents-os:vmm-order-run"
+  | "openagents-os:vmm-read-run-events"
+  | "openagents-os:vmm-stop-run"
+
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
   | DesktopGitIdeMethod
@@ -489,6 +500,7 @@ export type DesktopIdeInvokeMethod =
   | DesktopSessionIdeMethod
   | DesktopAuthIdeMethod
   | DesktopLocalModelIdeMethod
+  | DesktopOpenAgentsOsIdeMethod
 
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
 export type LocalModelEntryReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh"

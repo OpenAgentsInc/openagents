@@ -1,0 +1,51 @@
+// Canonical wire-shape codec & validator for OpenAgents OS host capability
+// grants (`/etc/openagents-os/{host,power,isolation,screens,updates}.json`,
+// OpenAgentsInc/openagents-os#15).
+#load "@coax/json/json.coax";
+
+OAOS_SCHEMA_HOST :: "openagents.os.host.v1";
+OAOS_SCHEMA_POWER :: "openagents.os.power.v1";
+OAOS_SCHEMA_ISOLATION :: "openagents.os.isolation.v1";
+OAOS_SCHEMA_SCREENS :: "openagents.os.screens.v1";
+OAOS_SCHEMA_UPDATES :: "openagents.os.updates.v1";
+
+oaos_wire_cstr :: (b: [] u8) -> string {
+  n := 0;
+  while n < b.count && b[n] != 0 { n += 1; }
+  return cast(string) b[0..<n];
+}
+
+oaos_wire_has_schema :: (json_text: string, expected: string) -> bool {
+  nodes: [256] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) || jv_kind(doc[0], 0) != JV_OBJECT { return false; }
+  buf: [64] u8;
+  n := jv_str(doc[0], jv_get(doc[0], 0, "schema"), buf[..]);
+  if n <= 0 { return false; }
+  return cast(string) buf[0..<n] == expected;
+}
+
+oaos_wire_valid_grant_schema :: (schema: string) -> bool {
+  return schema == OAOS_SCHEMA_HOST
+    || schema == OAOS_SCHEMA_POWER
+    || schema == OAOS_SCHEMA_ISOLATION
+    || schema == OAOS_SCHEMA_SCREENS
+    || schema == OAOS_SCHEMA_UPDATES;
+}
+
+#test "openagents-os wire schemas validate canonical grants and reject unknowns" {
+  #assert oaos_wire_valid_grant_schema(OAOS_SCHEMA_HOST);
+  #assert oaos_wire_valid_grant_schema(OAOS_SCHEMA_POWER);
+  #assert oaos_wire_valid_grant_schema(OAOS_SCHEMA_ISOLATION);
+  #assert oaos_wire_valid_grant_schema(OAOS_SCHEMA_SCREENS);
+  #assert oaos_wire_valid_grant_schema(OAOS_SCHEMA_UPDATES);
+  #assert !oaos_wire_valid_grant_schema("openagents.os.unknown.v1");
+
+  #assert oaos_wire_has_schema("{\"schema\":\"openagents.os.host.v1\",\"profile\":\"workstation\"}", OAOS_SCHEMA_HOST);
+  #assert oaos_wire_has_schema("{\"schema\":\"openagents.os.power.v1\",\"cpu_rapl_watts\":125}", OAOS_SCHEMA_POWER);
+  #assert oaos_wire_has_schema("{\"schema\":\"openagents.os.isolation.v1\",\"max_vms\":16}", OAOS_SCHEMA_ISOLATION);
+  #assert oaos_wire_has_schema("{\"schema\":\"openagents.os.screens.v1\",\"screens\":[]}", OAOS_SCHEMA_SCREENS);
+  #assert oaos_wire_has_schema("{\"schema\":\"openagents.os.updates.v1\",\"channel\":\"stable\"}", OAOS_SCHEMA_UPDATES);
+  #assert !oaos_wire_has_schema("{\"schema\":\"other\"}", OAOS_SCHEMA_HOST);
+  #assert !oaos_wire_has_schema("not-json", OAOS_SCHEMA_HOST);
+}

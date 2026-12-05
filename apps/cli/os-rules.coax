@@ -1,0 +1,250 @@
+// Pure OpenAgents OS CLI wire protocol rules, socket path resolution,
+// JSON encoders/decoders, and subcommand mapping (standalone testable with
+// `vendor/coax/coax/bin/coax test apps/cli/os-rules.coax`).
+#load "@coax/sys/fs.coax";
+#load "@coax/json/json.coax";
+#load "rules.coax";
+
+OS_ETC_DIR :: "/etc/openagents-os";
+OS_DEFAULT_SIGNER_SOCK :: "/run/openagents-os/signer.sock";
+OS_DEFAULT_DESK_SOCK_NAME :: "oa-desk-control.sock";
+OS_DEFAULT_UPDATE_DIR :: "/var/lib/openagents-os/update";
+
+os_copy_bytes :: (s: string, out: [] u8) -> int {
+  if s.count > out.count { return -1; }
+  for i: 0..<s.count { out[i] = s[i]; }
+  return s.count;
+}
+
+os_cstr_slice :: (buf: [] u8) -> string {
+  n := 0;
+  while n < buf.count && buf[n] != 0 { n += 1; }
+  return cast(string) buf[0..<n];
+}
+
+os_trim_ws :: (s: string) -> string {
+  a := 0; e := s.count;
+  while a < e && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+  while e > a && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n') { e -= 1; }
+  return s[a..<e];
+}
+
+os_signer_domain_ok :: (s: string) -> bool {
+  return s == "host_session" || s == "agent_vm" || s == "pylon_vm" || s == "untrusted_app";
+}
+
+os_vmm_subcommand_of :: (verb: string) -> string {
+  if verb == "list" || verb == "list-runs" { return "list-runs"; }
+  if verb == "order" || verb == "order-run" { return "order-run"; }
+  if verb == "events" || verb == "read-run-events" { return "read-run-events"; }
+  if verb == "stop" || verb == "stop-run" { return "stop-run"; }
+  if verb == "admit" || verb == "admit-check" { return "admit-check"; }
+  return "";
+}
+
+os_resolve_signer_sock :: (flag_val: string, env_val: string, out: [] u8) -> string {
+  src := ifx flag_val.count > 0 then flag_val else ifx env_val.count > 0 then env_val else OS_DEFAULT_SIGNER_SOCK;
+  n := os_copy_bytes(src, out);
+  return ifx n > 0 then cast(string) out[0..<n] else "";
+}
+
+os_resolve_desk_sock :: (flag_val: string, env_desk: string, env_xdg: string, out: [] u8) -> string {
+  if flag_val.count > 0 {
+    n := os_copy_bytes(flag_val, out);
+    return ifx n > 0 then cast(string) out[0..<n] else "";
+  }
+  if env_desk.count > 0 {
+    n := os_copy_bytes(env_desk, out);
+    return ifx n > 0 then cast(string) out[0..<n] else "";
+  }
+  if env_xdg.count > 0 {
+    return fs_join(env_xdg, OS_DEFAULT_DESK_SOCK_NAME, out);
+  }
+  return "";
+}
+
+os_build_signer_status_req :: (out: [] u8) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]); jo_key(o[..], "op"); jo_str(o[..], "status"); jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_build_signer_pubkey_req :: (out: [] u8) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]); jo_key(o[..], "op"); jo_str(o[..], "pubkey"); jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_build_signer_sign_nostr_req :: (
+  domain: string,
+  kind: int,
+  content: string,
+  tags: string,
+  epoch: int,
+  created_at: int,
+  out: [] u8
+) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "op"); jo_str(o[..], "sign_nostr");
+  jo_key(o[..], "domain"); jo_str(o[..], domain);
+  jo_key(o[..], "kind"); jo_int(o[..], kind);
+  jo_key(o[..], "content"); jo_str(o[..], content);
+  jo_key(o[..], "tags"); jo_str(o[..], ifx tags.count > 0 then tags else "[]");
+  jo_key(o[..], "grant_epoch"); jo_int(o[..], epoch);
+  jo_key(o[..], "created_at"); jo_int(o[..], created_at);
+  jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_build_signer_mint_req :: (
+  domain: string,
+  scope: string,
+  ttl_s: int,
+  epoch: int,
+  out: [] u8
+) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "op"); jo_str(o[..], "mint_token");
+  jo_key(o[..], "domain"); jo_str(o[..], domain);
+  jo_key(o[..], "scope"); jo_str(o[..], ifx scope.count > 0 then scope else "default");
+  jo_key(o[..], "ttl_s"); jo_int(o[..], ttl_s);
+  jo_key(o[..], "grant_epoch"); jo_int(o[..], epoch);
+  jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_build_signer_spend_req :: (
+  domain: string,
+  amount_cents: int,
+  epoch: int,
+  memo: string,
+  out: [] u8
+) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "op"); jo_str(o[..], "spend");
+  jo_key(o[..], "domain"); jo_str(o[..], domain);
+  jo_key(o[..], "amount_cents"); jo_int(o[..], amount_cents);
+  jo_key(o[..], "grant_epoch"); jo_int(o[..], epoch);
+  if memo.count > 0 { jo_key(o[..], "memo"); jo_str(o[..], memo); }
+  jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_build_compositor_req :: (kind: string, out: [] u8) -> string {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "generation"); jo_int(o[..], 2);
+  jo_key(o[..], "type"); jo_str(o[..], kind);
+  jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
+os_parse_signer_pubkey_reply :: (reply_json: string, pubkey_out: [] u8, epoch_out: [] int) -> bool {
+  nodes: [128] JvNode; doc: [1] Jv;
+  if !jv_parse(doc[..], reply_json, nodes[..]) || jv_kind(doc[0], 0) != JV_OBJECT { return false; }
+  v := doc[0];
+  if !jv_bool(v, jv_get(v, 0, "ok")) { return false; }
+  pk_n := jv_str(v, jv_get(v, 0, "pubkey"), pubkey_out);
+  if pk_n != 64 || !cli_hex64(cast(string) pubkey_out[0..<64]) { return false; }
+  if epoch_out.count > 0 {
+    ep := jv_int(v, jv_get(v, 0, "current_epoch"), 1);
+    epoch_out[0] = ifx ep >= 1 then ep else 1;
+  }
+  return true;
+}
+
+os_parse_signer_event_reply :: (reply_json: string, event_out: [] u8, reason_out: [] u8) -> int {
+  for i: 0..<reason_out.count { reason_out[i] = 0; }
+  nodes: [512] JvNode; doc: [1] Jv;
+  if !jv_parse(doc[..], reply_json, nodes[..]) || jv_kind(doc[0], 0) != JV_OBJECT {
+    _ = os_copy_bytes("invalid JSON from oa-signer", reason_out);
+    return -1;
+  }
+  v := doc[0];
+  if !jv_bool(v, jv_get(v, 0, "ok")) {
+    rn := jv_str(v, jv_get(v, 0, "reason"), reason_out);
+    if rn <= 0 { _ = os_copy_bytes("oa-signer refused request", reason_out); }
+    return -1;
+  }
+  ev := jv_get(v, 0, "event");
+  if jv_kind(v, ev) != JV_OBJECT {
+    _ = os_copy_bytes("oa-signer reply missing event object", reason_out);
+    return -1;
+  }
+  raw := jv_raw(v, ev);
+  if raw.count <= 0 || raw.count > event_out.count {
+    _ = os_copy_bytes("signed event exceeds buffer", reason_out);
+    return -1;
+  }
+  return os_copy_bytes(raw, event_out);
+}
+
+os_json_is_ok :: (reply_json: string) -> bool {
+  nodes: [512] JvNode; doc: [1] Jv;
+  if !jv_parse(doc[..], reply_json, nodes[..]) || jv_kind(doc[0], 0) != JV_OBJECT { return false; }
+  return jv_bool(doc[0], jv_get(doc[0], 0, "ok"));
+}
+
+#test "os bridge socket path resolution prefers CLI flag then env then default" {
+  out: [256] u8;
+  #assert os_resolve_signer_sock("/tmp/a.sock", "/tmp/b.sock", out[..]) == "/tmp/a.sock";
+  #assert os_resolve_signer_sock("", "/tmp/b.sock", out[..]) == "/tmp/b.sock";
+  #assert os_resolve_signer_sock("", "", out[..]) == "/run/openagents-os/signer.sock";
+
+  #assert os_resolve_desk_sock("/tmp/d1.sock", "/tmp/d2.sock", "/run/user/1000", out[..]) == "/tmp/d1.sock";
+  #assert os_resolve_desk_sock("", "/tmp/d2.sock", "/run/user/1000", out[..]) == "/tmp/d2.sock";
+  #assert os_resolve_desk_sock("", "", "/run/user/1000", out[..]) == "/run/user/1000/oa-desk-control.sock";
+  #assert os_resolve_desk_sock("", "", "", out[..]) == "";
+}
+
+#test "os bridge signer and compositor JSON wire encoders match OpenAgents OS protocols" {
+  buf: [512] u8;
+  #assert os_build_signer_status_req(buf[..]) == "{\"op\":\"status\"}";
+  #assert os_build_signer_pubkey_req(buf[..]) == "{\"op\":\"pubkey\"}";
+  #assert os_build_compositor_req("info", buf[..]) == "{\"generation\":2,\"type\":\"info\"}";
+  #assert os_build_compositor_req("list", buf[..]) == "{\"generation\":2,\"type\":\"list\"}";
+
+  sign_req := os_build_signer_sign_nostr_req("host_session", 1, "hello", "[]", 3, 1700000000, buf[..]);
+  #assert sign_req == "{\"op\":\"sign_nostr\",\"domain\":\"host_session\",\"kind\":1,\"content\":\"hello\",\"tags\":\"[]\",\"grant_epoch\":3,\"created_at\":1700000000}";
+
+  mint_req := os_build_signer_mint_req("agent_vm", "api:read", 300, 2, buf[..]);
+  #assert mint_req == "{\"op\":\"mint_token\",\"domain\":\"agent_vm\",\"scope\":\"api:read\",\"ttl_s\":300,\"grant_epoch\":2}";
+
+  spend_req := os_build_signer_spend_req("agent_vm", 250, 2, "run", buf[..]);
+  #assert spend_req == "{\"op\":\"spend\",\"domain\":\"agent_vm\",\"amount_cents\":250,\"grant_epoch\":2,\"memo\":\"run\"}";
+}
+
+#test "os bridge signer reply parsers validate pubkey hex, epoch, signed event, and refusal reason" {
+  pk: [64] u8; ep: [1] int;
+  good_pk := "{\"ok\":true,\"verdict\":\"allow\",\"pubkey\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"current_epoch\":7}";
+  #assert os_parse_signer_pubkey_reply(good_pk, pk[..], ep[..]);
+  #assert cast(string) pk[..] == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert ep[0] == 7;
+  #assert !os_parse_signer_pubkey_reply("{\"ok\":false,\"verdict\":\"deny\"}", pk[..], ep[..]);
+  #assert !os_parse_signer_pubkey_reply("{\"ok\":true,\"pubkey\":\"short\",\"current_epoch\":1}", pk[..], ep[..]);
+
+  ev_out: [512] u8; reason_out: [128] u8;
+  good_ev := "{\"ok\":true,\"verdict\":\"allow\",\"current_epoch\":7,\"event\":{\"id\":\"aa\",\"kind\":1,\"content\":\"hi\"}}";
+  en := os_parse_signer_event_reply(good_ev, ev_out[..], reason_out[..]);
+  #assert en > 0 && cast(string) ev_out[0..<en] == "{\"id\":\"aa\",\"kind\":1,\"content\":\"hi\"}";
+  #assert os_json_is_ok(good_ev);
+
+  bad_ev := "{\"ok\":false,\"verdict\":\"deny\",\"reason\":\"stale_epoch\"}";
+  #assert os_parse_signer_event_reply(bad_ev, ev_out[..], reason_out[..]) == -1;
+  #assert os_cstr_slice(reason_out[..]) == "stale_epoch";
+  #assert !os_json_is_ok(bad_ev);
+}
+
+#test "os bridge domain validation and vmm subcommand mapping" {
+  #assert os_signer_domain_ok("host_session") && os_signer_domain_ok("agent_vm");
+  #assert os_signer_domain_ok("pylon_vm") && os_signer_domain_ok("untrusted_app");
+  #assert !os_signer_domain_ok("root") && !os_signer_domain_ok("");
+
+  #assert os_vmm_subcommand_of("list") == "list-runs" && os_vmm_subcommand_of("list-runs") == "list-runs";
+  #assert os_vmm_subcommand_of("order") == "order-run" && os_vmm_subcommand_of("events") == "read-run-events";
+  #assert os_vmm_subcommand_of("stop") == "stop-run" && os_vmm_subcommand_of("admit") == "admit-check";
+  #assert os_vmm_subcommand_of("bogus") == "";
+}

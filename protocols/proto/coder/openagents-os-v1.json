@@ -1,0 +1,70 @@
+{
+  "note": "OpenAgents OS capability grant wire shapes read by @openagentsinc/agent, OpenAgents Desktop, and OpenAgents CLI (OpenAgentsInc/openagents-os#15): openagents.os.host.v1, openagents.os.power.v1, openagents.os.isolation.v1, openagents.os.screens.v1, and openagents.os.updates.v1.",
+  "host": {
+    "schema": "openagents.os.host.v1",
+    "hostname": "workstation-example",
+    "profile": "workstation",
+    "primary_user": "pilot",
+    "state_version": "26.05",
+    "security": {
+      "wheel_needs_password": true,
+      "git_safe_wildcard": false,
+      "control_port": 18420,
+      "control_bind": "127.0.0.1",
+      "unprivileged_userns_clone": false,
+      "dmesg_console_off": true,
+      "allowed_tcp_ports": [22]
+    }
+  },
+  "power": {
+    "schema": "openagents.os.power.v1",
+    "hostname": "workstation-example",
+    "cpu_rapl_watts": 125,
+    "cpu_max_perf_pct": 88,
+    "gpu_serving_pct": 70,
+    "pylon_enabled": false,
+    "pylon_idle_s": 600,
+    "pylon_rest_s": 300
+  },
+  "isolation": {
+    "schema": "openagents.os.isolation.v1",
+    "hostname": "workstation-example",
+    "disk_floor_gb": 40,
+    "vm_ram_gb": 4,
+    "vm_cpus": 2,
+    "max_vms": 16,
+    "tasks_max": 8192,
+    "memory_max_gb": 64,
+    "vsock_rpc_port": 10420,
+    "vsock_egress_port": 10421
+  },
+  "screens": {
+    "schema": "openagents.os.screens.v1",
+    "hostname": "workstation-example",
+    "profile": "workstation",
+    "screens": [
+      {
+        "name": "HDMI-A-2",
+        "width": 1920,
+        "height": 1080,
+        "refresh_hz": 60,
+        "rotation": 90
+      },
+      {
+        "name": "HDMI-A-3",
+        "width": 2560,
+        "height": 1440,
+        "refresh_hz": 60,
+        "rotation": 0
+      }
+    ]
+  },
+  "updates": {
+    "schema": "openagents.os.updates.v1",
+    "hostname": "workstation-example",
+    "channel": "stable",
+    "boot_tries": 3,
+    "auto_reboot": false,
+    "dual_boot_specialisation": false
+  }
+}

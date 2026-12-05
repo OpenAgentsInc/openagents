@@ -5,13 +5,16 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
-import type {
-  AntigravityDelegateManager,
-  ClaudeDelegateManager,
-  HostControlMcpBackend,
-  HostControlSessionSummary,
-  HostControlWorkspaceSummary,
-  OpenAgentsEngine
+import {
+  OpenAgentsOsVmmClient,
+  queryOpenAgentsOsStatus,
+  type AntigravityDelegateManager,
+  type ClaudeDelegateManager,
+  type HostControlMcpBackend,
+  type HostControlSessionSummary,
+  type HostControlWorkspaceSummary,
+  type OpenAgentsEngine,
+  type OpenAgentsOsBridgeOptions
 } from "@openagentsinc/agent"
 import type { DesktopAuthManager } from "../auth.ts"
 import { createGitWorktree, getGitFileDiff, getGitReviewSnapshot, listGitWorktreesAndBranches } from "../ide/git.ts"
@@ -38,6 +41,7 @@ export interface DesktopHostControlBackendDeps {
     readonly cwd: string
     readonly reason?: string | undefined
   }) => Promise<boolean>) | undefined
+  readonly openAgentsOsOptions?: OpenAgentsOsBridgeOptions | undefined
 }
 
 interface InMemoryWorkspaceState {
@@ -597,6 +601,58 @@ export function createDesktopHostControlBackend(
           output: [e.stdout ?? "", e.stderr ?? "", e.message ?? ""].filter(Boolean).join("\n")
         }
       }
+    },
+
+    async getOpenAgentsOsStatus() {
+      return await queryOpenAgentsOsStatus(deps.openAgentsOsOptions)
+    },
+
+    async openAgentsOsVmmControl(input) {
+      const stateDir = input.stateDir ?? deps.openAgentsOsOptions?.vmmStateDir
+      const client = new OpenAgentsOsVmmClient({
+        binaryPath: deps.openAgentsOsOptions?.paths?.vmmBinaryPath,
+        stateDir,
+        timeoutMs: deps.openAgentsOsOptions?.vmmTimeoutMs,
+        env: deps.openAgentsOsOptions?.env
+      })
+      if (input.action === "list_runs") {
+        return await client.listRuns({ ...(stateDir ? { stateDir } : {}) })
+      }
+      if (!input.runId) {
+        return { ok: false, error: `Action "${input.action}" requires runId.` }
+      }
+      if (input.action === "read_run_events") {
+        return await client.readRunEvents({
+          runId: input.runId,
+          ...(stateDir ? { stateDir } : {})
+        })
+      }
+      if (input.action === "stop_run") {
+        return await client.stopRun({
+          runId: input.runId,
+          ...(stateDir ? { stateDir } : {})
+        })
+      }
+      if (!input.tool) {
+        return { ok: false, error: 'Action "order_run" requires tool.' }
+      }
+      return await client.orderRun({
+        runId: input.runId,
+        tool: input.tool,
+        ...(stateDir ? { stateDir } : {}),
+        ...(input.vmId ? { vmId: input.vmId } : {}),
+        ...(input.cid !== undefined ? { cid: input.cid } : {}),
+        ...(input.unixSock ? { unixSock: input.unixSock } : {}),
+        ...(input.cmd !== undefined ? { cmd: input.cmd } : {}),
+        ...(input.path !== undefined ? { path: input.path } : {}),
+        ...(input.content !== undefined ? { content: input.content } : {}),
+        ...(input.host ? { host: input.host } : {}),
+        ...(input.port !== undefined ? { port: input.port } : {}),
+        ...(input.message !== undefined ? { message: input.message } : {}),
+        ...(input.idempotent !== undefined ? { idempotent: input.idempotent } : {}),
+        ...(input.vmRamGb !== undefined ? { vmRamGb: input.vmRamGb } : {}),
+        ...(input.vmCpus !== undefined ? { vmCpus: input.vmCpus } : {})
+      })
     }
   }
 }

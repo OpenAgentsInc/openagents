@@ -6,10 +6,10 @@ nostr_usage :: () {
   print("%\n", "Identity (Nostr, NIP-06):");
   print("%\n", "  nostr new [--force]              make a key from 12 new words; the words are shown once");
   print("%\n", "  nostr import --words | --nsec    read 12 words or an nsec/hex secret from stdin");
-  print("%\n", "  nostr show                       your npub and public key (openagents whoami asks the server too)");
+  print("%\n", "  nostr show [--os-signer]         your npub and public key (delegates to oa-signer when available)");
   print("%\n", "  nostr forget --yes               delete this profile's stored key");
-  print("%\n", "  nostr sign --content TEXT [--kind N] [--tags JSON]   print a signed event");
-  print("%\n", "  nostr auth URL [--method M] [--body FILE]            print a NIP-98 Authorization header");
+  print("%\n", "  nostr sign --content TEXT [--kind N] [--tags JSON] [--os-signer]   print a signed event");
+  print("%\n", "  nostr auth URL [--method M] [--body FILE] [--os-signer]            print a NIP-98 Authorization header");
   print("%\n", "  nostr publish --content TEXT [--kind N] [--tags JSON] [--relay URL]   sign, publish, wait for OK");
   print("%\n", "  nostr req FILTER-JSON [--relay URL] [--limit N] [--timeout S]        verified events to EOSE");
   print("%\n", "");
@@ -158,9 +158,35 @@ read_secret :: (r: [] Rep, words: bool, key: [] u8) -> int {
   return -1;
 }
 
-nostr_show :: (r: [] Rep, profile: string) -> int {
+report_os_signer_identity :: (a: [] Args, r: [] Rep, profile: string) -> bool {
+  pk_hex: [64] u8; ep: [1] int;
+  if !os_signer_fetch_pubkey(a, pk_hex[..], ep[..]) { return false; }
+  pub32: [32] u8;
+  if !cli_unhex(cast(string) pk_hex[..], pub32[..]) { return false; }
+  np: [80] u8;
+  enc := nip19_encode_checked(N19_NPUB, cast(string) pub32[..], np[..], false);
+  if enc.error == NC_OK && enc.written > 0 { rep_str(r, "npub", cast(string) np[0..<enc.written]); }
+  rep_str(r, "pubkey", cast(string) pk_hex[..]);
+  rep_str(r, "profile", profile);
+  rep_str(r, "store", "oa-signer");
+  rep_int(r, "epoch", ep[0]);
+  return true;
+}
+
+nostr_show :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  if args_has(a, "--os-signer") {
+    if !report_os_signer_identity(a, r, profile) {
+      return fail(r, EXIT_AUTH, "could not query pubkey from oa-signer socket");
+    }
+    return rep_done(r, EXIT_OK);
+  }
   k: [1] Key;
-  if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`"); }
+  if !load_key(profile, k[..]) {
+    if os_signer_available(a) && report_os_signer_identity(a, r, profile) {
+      return rep_done(r, EXIT_OK);
+    }
+    return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`");
+  }
   report_identity(r, profile, k[0].secret[..], k[0].from);
   wipe(k[0].secret[..]);
   return rep_done(r, EXIT_OK);
@@ -185,17 +211,43 @@ sign_event :: (secret: [] u8, kind: int, tags: string, content: string, out: [] 
 }
 
 nostr_sign :: (a: [] Args, r: [] Rep, profile: string) -> int {
-  if !args_has(a, "--content") { return fail(r, EXIT_USAGE, "nostr sign --content TEXT [--kind N] [--tags JSON]"); }
+  if !args_has(a, "--content") { return fail(r, EXIT_USAGE, "nostr sign --content TEXT [--kind N] [--tags JSON] [--os-signer]"); }
   kind := text_int(args_value(a, "--kind", "1"));
   if kind < 0 || kind > 65535 { return fail(r, EXIT_USAGE, "--kind is 0 to 65535"); }
-  k: [1] Key;
-  if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new`"); }
+  tags := args_value(a, "--tags", "[]");
+  content := args_value(a, "--content", "");
   ev: [70000] u8;
-  n := sign_event(k[0].secret[..], kind, args_value(a, "--tags", "[]"), args_value(a, "--content", ""), ev[..]);
-  wipe(k[0].secret[..]);
-  if n <= 0 { return fail(r, EXIT_USAGE, "could not sign: --tags must be a JSON array of string arrays, and the event at most 64 KB"); }
+  n := -1;
+  used_os_signer := false;
+  if args_has(a, "--os-signer") {
+    err_b: [256] u8;
+    n = os_signer_sign_event(a, kind, tags, content, cxcli_now_s(), ev[..], err_b[..]);
+    if n <= 0 {
+      msg := os_cstr_slice(err_b[..]);
+      return fail(r, EXIT_AUTH, ifx msg.count > 0 then msg else "oa-signer refused to sign event");
+    }
+    used_os_signer = true;
+  } else {
+    k: [1] Key;
+    if load_key(profile, k[..]) {
+      n = sign_event(k[0].secret[..], kind, tags, content, ev[..]);
+      wipe(k[0].secret[..]);
+      if n <= 0 { return fail(r, EXIT_USAGE, "could not sign: --tags must be a JSON array of string arrays, and the event at most 64 KB"); }
+    } else if os_signer_available(a) {
+      err_b: [256] u8;
+      n = os_signer_sign_event(a, kind, tags, content, cxcli_now_s(), ev[..], err_b[..]);
+      if n <= 0 {
+        msg := os_cstr_slice(err_b[..]);
+        return fail(r, EXIT_AUTH, ifx msg.count > 0 then msg else "oa-signer refused to sign event");
+      }
+      used_os_signer = true;
+    } else {
+      return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new`");
+    }
+  }
   if !r[0].json { print("%\n", cast(string) ev[0..<n]); return EXIT_OK; }
   rep_raw(r, "event", cast(string) ev[0..<n]);
+  if used_os_signer { rep_str(r, "signer", "oa-signer"); }
   return rep_done(r, EXIT_OK);
 }
 
@@ -219,12 +271,32 @@ nostr_auth :: (a: [] Args, r: [] Rep, profile: string) -> int {
     t += copy(",[\"payload\",\"", tags[t..<tags.count]); t += copy(cast(string) hx[..], tags[t..<tags.count]); t += copy("\"]", tags[t..<tags.count]);
   }
   t += copy("]", tags[t..<tags.count]);
-  k: [1] Key;
-  if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new`"); }
   ev: [8192] u8;
-  n := sign_event(k[0].secret[..], 27235, cast(string) tags[0..<t], "", ev[..]);
-  wipe(k[0].secret[..]);
-  if n <= 0 { return fail(r, EXIT_FAIL, "could not sign"); }
+  n := -1;
+  if args_has(a, "--os-signer") {
+    err_b: [256] u8;
+    n = os_signer_sign_event(a, 27235, cast(string) tags[0..<t], "", cxcli_now_s(), ev[..], err_b[..]);
+    if n <= 0 {
+      msg := os_cstr_slice(err_b[..]);
+      return fail(r, EXIT_AUTH, ifx msg.count > 0 then msg else "oa-signer refused NIP-98 auth signing");
+    }
+  } else {
+    k: [1] Key;
+    if load_key(profile, k[..]) {
+      n = sign_event(k[0].secret[..], 27235, cast(string) tags[0..<t], "", ev[..]);
+      wipe(k[0].secret[..]);
+      if n <= 0 { return fail(r, EXIT_FAIL, "could not sign"); }
+    } else if os_signer_available(a) {
+      err_b: [256] u8;
+      n = os_signer_sign_event(a, 27235, cast(string) tags[0..<t], "", cxcli_now_s(), ev[..], err_b[..]);
+      if n <= 0 {
+        msg := os_cstr_slice(err_b[..]);
+        return fail(r, EXIT_AUTH, ifx msg.count > 0 then msg else "oa-signer refused NIP-98 auth signing");
+      }
+    } else {
+      return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new`");
+    }
+  }
   header: [12000] u8;
   h := copy("Nostr ", header[..]);
   e := base64_encode_checked(cast(string) ev[0..<n], header[h..<header.count], false);
@@ -239,7 +311,7 @@ nostr_auth :: (a: [] Args, r: [] Rep, profile: string) -> int {
 nostr_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "new" { return nostr_new(a, r, profile); }
   if verb == "import" { return nostr_import(a, r, profile); }
-  if verb == "show" { return nostr_show(r, profile); }
+  if verb == "show" { return nostr_show(a, r, profile); }
   if verb == "forget" { return nostr_forget(a, r, profile); }
   if verb == "sign" { return nostr_sign(a, r, profile); }
   if verb == "auth" { return nostr_auth(a, r, profile); }

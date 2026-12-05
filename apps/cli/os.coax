@@ -1,0 +1,445 @@
+// The os domain: bridge OpenAgents CLI to OpenAgents OS host services
+// (`/etc/openagents-os/*.json` grants, `oa-signer` over AF_UNIX,
+// `oa-compositor` `desk-control-v2` over AF_UNIX, `oa-vmm`, and `oa-update`).
+#load "os-rules.coax";
+
+OS_SOCKET_TIMEOUT_MS :: 3000;
+OS_VMM_TIMEOUT_MS :: 30000;
+
+os_usage :: () {
+  print("%\n", "OpenAgents OS (host grants, hardware signer, compositor, KVM microVM workrooms):");
+  print("%\n", "  os status                                            detect OpenAgents OS grants, signer, compositor, vmm");
+  print("%\n", "  os signer status | pubkey [--socket PATH]            query oa-signer hardware custody daemon");
+  print("%\n", "  os signer sign-nostr --content TEXT [--kind N] [--tags JSON] [--domain D] [--epoch E]");
+  print("%\n", "  os signer mint-session [--scope S] [--ttl SEC] [--domain D] [--epoch E]");
+  print("%\n", "  os signer spend --amount-cents N [--domain D] [--epoch E] [--memo TEXT]");
+  print("%\n", "  os compositor info | list [--socket PATH]            query oa-compositor desk-control-v2");
+  print("%\n", "  os vmm list | order | events | stop | admit [FLAGS]  delegate to oa-vmm microVM orchestrator");
+  print("%\n", "");
+}
+
+// ---- AF_UNIX JSONL exchange (reusing socket-native.c) -----------------------
+
+os_unix_exchange :: (sock_path: string, req_json: string, out: [] u8, timeout_ms: int) -> int {
+  if sock_path.count <= 0 || sock_path.count >= CXSOCK_MAX_HOST || !fs_exists(sock_path) {
+    return -1;
+  }
+  for c: sock_path {
+    if cxsock_host_push(cast(int) c) != 0 { return -1; }
+  }
+  h := cxsock_connect_unix(timeout_ms);
+  if h < 0 { return -1; }
+  for i: 0..<req_json.count {
+    if cxsock_write(h, cast(int) req_json[i]) != 0 {
+      _ = cxsock_close(h);
+      return -1;
+    }
+  }
+  if cxsock_write(h, 10) != 0 || cxsock_flush(h, timeout_ms) < 0 {
+    _ = cxsock_close(h);
+    return -1;
+  }
+
+  deadline := cxsock_now_ms() + timeout_ms;
+  rn := 0;
+  done := false;
+  while !done {
+    left := deadline - cxsock_now_ms();
+    if left <= 0 { break; }
+    got := cxsock_read(h, left);
+    if got <= 0 { break; }
+    for i: 0..<got {
+      b := cxsock_byte(h, i);
+      if b == 10 {
+        done = true;
+        break;
+      }
+      if b == 13 { continue; }
+      if rn < out.count {
+        out[rn] = cast,trunc(u8) b;
+        rn += 1;
+      } else {
+        _ = cxsock_close(h);
+        return -1;
+      }
+    }
+  }
+  _ = cxsock_close(h);
+  return ifx rn > 0 then rn else -1;
+}
+
+// ---- Shared helpers called by apps/cli/nostr.coax ---------------------------
+
+os_signer_socket_path :: (a: [] Args, out: [] u8) -> string {
+  eb: [512] u8;
+  env_sock := proc_getenv("OA_SIGNER_SOCKET", eb[..]);
+  flag_sock := args_value(a, "--socket", "");
+  return os_resolve_signer_sock(flag_sock, env_sock, out);
+}
+
+os_desk_socket_path :: (a: [] Args, out: [] u8) -> string {
+  eb1: [512] u8; eb2: [512] u8;
+  env_desk := proc_getenv("OA_DESK_SOCKET", eb1[..]);
+  env_xdg := proc_getenv("XDG_RUNTIME_DIR", eb2[..]);
+  flag_sock := args_value(a, "--socket", "");
+  return os_resolve_desk_sock(flag_sock, env_desk, env_xdg, out);
+}
+
+os_signer_available :: (a: [] Args) -> bool {
+  sb: [512] u8;
+  sock := os_signer_socket_path(a, sb[..]);
+  return sock.count > 0 && fs_exists(sock);
+}
+
+os_signer_fetch_pubkey :: (a: [] Args, pubkey_hex_out: [] u8, epoch_out: [] int) -> bool {
+  sb: [512] u8;
+  sock := os_signer_socket_path(a, sb[..]);
+  req_b: [128] u8;
+  req := os_build_signer_pubkey_req(req_b[..]);
+  rep_b: [4096] u8;
+  rn := os_unix_exchange(sock, req, rep_b[..], OS_SOCKET_TIMEOUT_MS);
+  if rn <= 0 { return false; }
+  return os_parse_signer_pubkey_reply(cast(string) rep_b[0..<rn], pubkey_hex_out, epoch_out);
+}
+
+os_signer_sign_event :: (
+  a: [] Args,
+  kind: int,
+  tags: string,
+  content: string,
+  created_at: int,
+  ev_out: [] u8,
+  err_out: [] u8
+) -> int {
+  for i: 0..<err_out.count { err_out[i] = 0; }
+  dom := args_value(a, "--domain", "host_session");
+  if !os_signer_domain_ok(dom) {
+    _ = os_copy_bytes("--domain must be host_session, agent_vm, pylon_vm, or untrusted_app", err_out);
+    return -1;
+  }
+  epoch := 0;
+  ep_flag := args_value(a, "--epoch", "");
+  if ep_flag.count > 0 {
+    epoch = text_int(ep_flag);
+    if epoch < 1 {
+      _ = os_copy_bytes("--epoch must be a positive integer", err_out);
+      return -1;
+    }
+  } else {
+    pk_b: [64] u8; ep_a: [1] int;
+    if !os_signer_fetch_pubkey(a, pk_b[..], ep_a[..]) {
+      _ = os_copy_bytes("could not query current epoch from oa-signer", err_out);
+      return -1;
+    }
+    epoch = ep_a[0];
+  }
+
+  sb: [512] u8;
+  sock := os_signer_socket_path(a, sb[..]);
+  req_b: [16384] u8;
+  req := os_build_signer_sign_nostr_req(dom, kind, content, tags, epoch, created_at, req_b[..]);
+  if req.count == 0 {
+    _ = os_copy_bytes("sign_nostr request exceeded buffer", err_out);
+    return -1;
+  }
+  rep_b: [65536] u8;
+  rn := os_unix_exchange(sock, req, rep_b[..], OS_SOCKET_TIMEOUT_MS);
+  if rn <= 0 {
+    _ = os_copy_bytes("could not reach oa-signer socket", err_out);
+    return -1;
+  }
+  return os_parse_signer_event_reply(cast(string) rep_b[0..<rn], ev_out, err_out);
+}
+
+// ---- Binary discovery for oa-vmm / oa-update --------------------------------
+
+os_find_binary :: (name: string, env_override: string, out: [] u8) -> string {
+  eb: [1024] u8;
+  over := ifx env_override.count > 0 then proc_getenv(env_override, eb[..]) else "";
+  if over.count > 0 && fs_kind(over) == FS_FILE {
+    n := os_copy_bytes(over, out);
+    return ifx n > 0 then cast(string) out[0..<n] else "";
+  }
+  nix_p: [1024] u8;
+  nix_cand := fs_join("/run/current-system/sw/bin", name, nix_p[..]);
+  if nix_cand.count > 0 && fs_kind(nix_cand) == FS_FILE {
+    n := os_copy_bytes(nix_cand, out);
+    return ifx n > 0 then cast(string) out[0..<n] else "";
+  }
+  pb: [8192] u8;
+  path_env := proc_getenv("PATH", pb[..]);
+  i := 0;
+  while i < path_env.count {
+    j := i;
+    while j < path_env.count && path_env[j] != ':' { j += 1; }
+    if j > i {
+      cand := fs_join(path_env[i..<j], name, out);
+      if cand.count > 0 && fs_kind(cand) == FS_FILE { return cand; }
+    }
+    i = j + 1;
+  }
+  return "";
+}
+
+// ---- `openagents os status` -------------------------------------------------
+
+os_read_grant :: (filename: string, out: [] u8) -> string {
+  pb: [512] u8;
+  full := fs_join(OS_ETC_DIR, filename, pb[..]);
+  if full.count == 0 || fs_kind(full) != FS_FILE { return ""; }
+  n := fs_read(full, out);
+  if n <= 0 { return ""; }
+  return os_trim_ws(cast(string) out[0..<n]);
+}
+
+os_status :: (a: [] Args, r: [] Rep) -> int {
+  host_b: [8192] u8; host_j := os_read_grant("host.json", host_b[..]);
+  power_b: [4096] u8; power_j := os_read_grant("power.json", power_b[..]);
+  iso_b: [4096] u8; iso_j := os_read_grant("isolation.json", iso_b[..]);
+  scr_b: [8192] u8; scr_j := os_read_grant("screens.json", scr_b[..]);
+  upd_b: [4096] u8; upd_j := os_read_grant("updates.json", upd_b[..]);
+
+  signer_sb: [512] u8; signer_sock := os_signer_socket_path(a, signer_sb[..]);
+  signer_exists := signer_sock.count > 0 && fs_exists(signer_sock);
+  signer_rep_b: [8192] u8; signer_rep := "";
+  if signer_exists {
+    req_b: [128] u8;
+    rn := os_unix_exchange(signer_sock, os_build_signer_status_req(req_b[..]), signer_rep_b[..], OS_SOCKET_TIMEOUT_MS);
+    if rn > 0 { signer_rep = os_trim_ws(cast(string) signer_rep_b[0..<rn]); }
+  }
+
+  desk_sb: [512] u8; desk_sock := os_desk_socket_path(a, desk_sb[..]);
+  desk_exists := desk_sock.count > 0 && fs_exists(desk_sock);
+  desk_rep_b: [16384] u8; desk_rep := "";
+  if desk_exists {
+    req_b: [128] u8;
+    rn := os_unix_exchange(desk_sock, os_build_compositor_req("info", req_b[..]), desk_rep_b[..], OS_SOCKET_TIMEOUT_MS);
+    if rn > 0 { desk_rep = os_trim_ws(cast(string) desk_rep_b[0..<rn]); }
+  }
+
+  vmm_pb: [1024] u8; vmm_bin := os_find_binary("oa-vmm", "OA_VMM_BIN", vmm_pb[..]);
+  vmm_rep_b: [16384] u8; vmm_err_b: [1024] u8; vmm_rep := "";
+  if vmm_bin.count > 0 {
+    sd := args_value(a, "--state-dir", "");
+    if sd.count > 0 {
+      argv := [4] string.[vmm_bin, "list-runs", "--state-dir", sd];
+      pr := proc_run(argv[..], OS_VMM_TIMEOUT_MS, vmm_rep_b[..], vmm_err_b[..]);
+      if pr.started == 0 && pr.out_n > 0 { vmm_rep = os_trim_ws(cast(string) vmm_rep_b[0..<pr.out_n]); }
+    } else {
+      argv := [2] string.[vmm_bin, "list-runs"];
+      pr := proc_run(argv[..], OS_VMM_TIMEOUT_MS, vmm_rep_b[..], vmm_err_b[..]);
+      if pr.started == 0 && pr.out_n > 0 { vmm_rep = os_trim_ws(cast(string) vmm_rep_b[0..<pr.out_n]); }
+    }
+  }
+
+  upd_pb: [1024] u8; upd_bin := os_find_binary("oa-update", "OA_UPDATE_BIN", upd_pb[..]);
+  detected := host_j.count > 0 || power_j.count > 0 || iso_j.count > 0 || scr_j.count > 0 || upd_j.count > 0 || signer_exists || desk_exists;
+
+  rep_bool(r, "detected", detected);
+  if host_j.count > 0 { rep_raw(r, "host", host_j); }
+  if power_j.count > 0 { rep_raw(r, "power", power_j); }
+  if iso_j.count > 0 { rep_raw(r, "isolation", iso_j); }
+  if scr_j.count > 0 { rep_raw(r, "screens", scr_j); }
+  if upd_j.count > 0 { rep_raw(r, "updates", upd_j); }
+  rep_str(r, "signer_socket", signer_sock);
+  rep_bool(r, "signer_reachable", signer_rep.count > 0);
+  if signer_rep.count > 0 { rep_raw(r, "signer", signer_rep); }
+  rep_str(r, "compositor_socket", desk_sock);
+  rep_bool(r, "compositor_reachable", desk_rep.count > 0);
+  if desk_rep.count > 0 { rep_raw(r, "compositor", desk_rep); }
+  rep_bool(r, "vmm_available", vmm_bin.count > 0);
+  if vmm_bin.count > 0 { rep_str(r, "vmm_binary", vmm_bin); }
+  if vmm_rep.count > 0 { rep_raw(r, "vmm", vmm_rep); }
+  rep_bool(r, "update_available", upd_bin.count > 0);
+  return rep_done(r, EXIT_OK);
+}
+
+// ---- `openagents os signer ...` ---------------------------------------------
+
+os_signer_cmd :: (a: [] Args, r: [] Rep) -> int {
+  sub := positional(a, 2);
+  if sub.count == 0 {
+    return fail(r, EXIT_USAGE, "os signer <status|pubkey|sign-nostr|mint-session|spend> [FLAGS]");
+  }
+  sb: [512] u8;
+  sock := os_signer_socket_path(a, sb[..]);
+  req_b: [16384] u8;
+  req := "";
+
+  if sub == "status" {
+    req = os_build_signer_status_req(req_b[..]);
+  } else if sub == "pubkey" {
+    req = os_build_signer_pubkey_req(req_b[..]);
+  } else if sub == "sign-nostr" {
+    if !args_has(a, "--content") { return fail(r, EXIT_USAGE, "os signer sign-nostr --content TEXT [--kind N] [--tags JSON] [--domain D] [--epoch E]"); }
+    dom := args_value(a, "--domain", "host_session");
+    if !os_signer_domain_ok(dom) { return fail(r, EXIT_USAGE, "--domain must be host_session, agent_vm, pylon_vm, or untrusted_app"); }
+    kind := text_int(args_value(a, "--kind", "1"));
+    if kind < 0 || kind > 65535 { return fail(r, EXIT_USAGE, "--kind must be 0..65535"); }
+    epoch := 0;
+    ep_flag := args_value(a, "--epoch", "");
+    if ep_flag.count > 0 {
+      epoch = text_int(ep_flag);
+      if epoch < 1 { return fail(r, EXIT_USAGE, "--epoch must be >= 1"); }
+    } else {
+      pk_b: [64] u8; ep_a: [1] int;
+      if !os_signer_fetch_pubkey(a, pk_b[..], ep_a[..]) {
+        return fail(r, EXIT_FAIL, "could not reach oa-signer socket to read current epoch");
+      }
+      epoch = ep_a[0];
+    }
+    ts := text_int(args_value(a, "--created-at", "0"));
+    if ts < 0 { return fail(r, EXIT_USAGE, "--created-at must be non-negative"); }
+    req = os_build_signer_sign_nostr_req(dom, kind, args_value(a, "--content", ""), args_value(a, "--tags", "[]"), epoch, ts, req_b[..]);
+  } else if sub == "mint-session" || sub == "mint-token" {
+    dom := args_value(a, "--domain", "host_session");
+    if !os_signer_domain_ok(dom) { return fail(r, EXIT_USAGE, "--domain must be host_session, agent_vm, pylon_vm, or untrusted_app"); }
+    scope := args_value(a, "--scope", "default");
+    ttl := text_int(args_value(a, "--ttl", "300"));
+    if ttl < 1 { return fail(r, EXIT_USAGE, "--ttl must be >= 1"); }
+    epoch := 0;
+    ep_flag := args_value(a, "--epoch", "");
+    if ep_flag.count > 0 {
+      epoch = text_int(ep_flag);
+      if epoch < 1 { return fail(r, EXIT_USAGE, "--epoch must be >= 1"); }
+    } else {
+      pk_b: [64] u8; ep_a: [1] int;
+      if !os_signer_fetch_pubkey(a, pk_b[..], ep_a[..]) {
+        return fail(r, EXIT_FAIL, "could not reach oa-signer socket to read current epoch");
+      }
+      epoch = ep_a[0];
+    }
+    req = os_build_signer_mint_req(dom, scope, ttl, epoch, req_b[..]);
+  } else if sub == "spend" {
+    dom := args_value(a, "--domain", "agent_vm");
+    if !os_signer_domain_ok(dom) { return fail(r, EXIT_USAGE, "--domain must be host_session, agent_vm, pylon_vm, or untrusted_app"); }
+    amt := text_int(args_value(a, "--amount-cents", ""));
+    if amt < 1 { return fail(r, EXIT_USAGE, "os signer spend requires positive --amount-cents N"); }
+    epoch := 0;
+    ep_flag := args_value(a, "--epoch", "");
+    if ep_flag.count > 0 {
+      epoch = text_int(ep_flag);
+      if epoch < 1 { return fail(r, EXIT_USAGE, "--epoch must be >= 1"); }
+    } else {
+      pk_b: [64] u8; ep_a: [1] int;
+      if !os_signer_fetch_pubkey(a, pk_b[..], ep_a[..]) {
+        return fail(r, EXIT_FAIL, "could not reach oa-signer socket to read current epoch");
+      }
+      epoch = ep_a[0];
+    }
+    req = os_build_signer_spend_req(dom, amt, epoch, args_value(a, "--memo", ""), req_b[..]);
+  } else {
+    return fail(r, EXIT_USAGE, "os signer: status, pubkey, sign-nostr, mint-session, or spend");
+  }
+
+  if req.count == 0 { return fail(r, EXIT_FAIL, "request JSON exceeded buffer"); }
+  rep_b: [65536] u8;
+  rn := os_unix_exchange(sock, req, rep_b[..], OS_SOCKET_TIMEOUT_MS);
+  if rn <= 0 {
+    return fail(r, EXIT_FAIL, "failed to communicate with oa-signer daemon");
+  }
+  reply := cast(string) rep_b[0..<rn];
+  print("%\n", reply);
+  return ifx os_json_is_ok(reply) then EXIT_OK else EXIT_FORBIDDEN;
+}
+
+// ---- `openagents os compositor ...` -----------------------------------------
+
+os_compositor_cmd :: (a: [] Args, r: [] Rep) -> int {
+  sub := positional(a, 2);
+  if sub != "info" && sub != "list" {
+    return fail(r, EXIT_USAGE, "os compositor <info|list> [--socket PATH]");
+  }
+  sb: [512] u8;
+  sock := os_desk_socket_path(a, sb[..]);
+  if sock.count == 0 {
+    return fail(r, EXIT_NOT_FOUND, "compositor socket not configured (set OA_DESK_SOCKET or XDG_RUNTIME_DIR)");
+  }
+  req_b: [128] u8;
+  req := os_build_compositor_req(sub, req_b[..]);
+  rep_b: [32768] u8;
+  rn := os_unix_exchange(sock, req, rep_b[..], OS_SOCKET_TIMEOUT_MS);
+  if rn <= 0 {
+    return fail(r, EXIT_FAIL, "failed to communicate with oa-compositor desk-control-v2 socket");
+  }
+  print("%\n", cast(string) rep_b[0..<rn]);
+  return EXIT_OK;
+}
+
+// ---- `openagents os vmm ...` ------------------------------------------------
+
+os_vmm_cmd :: (a: [] Args, r: [] Rep) -> int {
+  sub := os_vmm_subcommand_of(positional(a, 2));
+  if sub.count == 0 {
+    return fail(r, EXIT_USAGE, "os vmm <list|order|events|stop|admit> [FLAGS]");
+  }
+  pb: [1024] u8;
+  vmm_bin := os_find_binary("oa-vmm", "OA_VMM_BIN", pb[..]);
+  if vmm_bin.count == 0 {
+    return fail(r, EXIT_MISSING, "oa-vmm binary not found (install OpenAgents OS or set OA_VMM_BIN)");
+  }
+
+  argv: [48] string;
+  ac := 0;
+  argv[ac] = vmm_bin; ac += 1;
+  argv[ac] = sub; ac += 1;
+
+  sd := args_value(a, "--state-dir", "");
+  if sd.count > 0 && ac + 2 <= argv.count { argv[ac] = "--state-dir"; ac += 1; argv[ac] = sd; ac += 1; }
+  rid := args_value(a, "--run-id", "");
+  if rid.count == 0 { rid = positional(a, 3); }
+  if rid.count > 0 && (sub == "order-run" || sub == "read-run-events" || sub == "stop-run") && ac + 2 <= argv.count {
+    argv[ac] = "--run-id"; ac += 1; argv[ac] = rid; ac += 1;
+  }
+
+  if sub == "order-run" {
+    vm_id := args_value(a, "--vm-id", "");
+    if vm_id.count > 0 && ac + 2 <= argv.count { argv[ac] = "--vm-id"; ac += 1; argv[ac] = vm_id; ac += 1; }
+    cid := args_value(a, "--cid", "");
+    if cid.count > 0 && ac + 2 <= argv.count { argv[ac] = "--cid"; ac += 1; argv[ac] = cid; ac += 1; }
+    us := args_value(a, "--unix-sock", "");
+    if us.count > 0 && ac + 2 <= argv.count { argv[ac] = "--unix-sock"; ac += 1; argv[ac] = us; ac += 1; }
+    tl := args_value(a, "--tool", "");
+    if tl.count > 0 && ac + 2 <= argv.count { argv[ac] = "--tool"; ac += 1; argv[ac] = tl; ac += 1; }
+    cm := args_value(a, "--cmd", "");
+    if cm.count > 0 && ac + 2 <= argv.count { argv[ac] = "--cmd"; ac += 1; argv[ac] = cm; ac += 1; }
+    pt := args_value(a, "--path", "");
+    if pt.count > 0 && ac + 2 <= argv.count { argv[ac] = "--path"; ac += 1; argv[ac] = pt; ac += 1; }
+    ct := args_value(a, "--content", "");
+    if ct.count > 0 && ac + 2 <= argv.count { argv[ac] = "--content"; ac += 1; argv[ac] = ct; ac += 1; }
+    hs := args_value(a, "--host", "");
+    if hs.count > 0 && ac + 2 <= argv.count { argv[ac] = "--host"; ac += 1; argv[ac] = hs; ac += 1; }
+    pr := args_value(a, "--port", "");
+    if pr.count > 0 && ac + 2 <= argv.count { argv[ac] = "--port"; ac += 1; argv[ac] = pr; ac += 1; }
+    mg := args_value(a, "--message", "");
+    if mg.count > 0 && ac + 2 <= argv.count { argv[ac] = "--message"; ac += 1; argv[ac] = mg; ac += 1; }
+    if args_has(a, "--idempotent") && ac + 1 <= argv.count { argv[ac] = "--idempotent"; ac += 1; }
+  }
+
+  out_b: [65536] u8; err_b: [4096] u8;
+  res := proc_run(argv[0..<ac], OS_VMM_TIMEOUT_MS, out_b[..], err_b[..]);
+  if res.started != 0 {
+    return fail(r, EXIT_MISSING, "failed to launch oa-vmm");
+  }
+  if res.timed_out {
+    return fail(r, EXIT_FAIL, "oa-vmm timed out");
+  }
+  if res.out_n > 0 {
+    print("%\n", os_trim_ws(cast(string) out_b[0..<res.out_n]));
+  } else if res.err_n > 0 {
+    tool_errln(cast(string) err_b[0..<res.err_n]);
+  }
+  return ifx res.status == 0 then EXIT_OK else EXIT_FAIL;
+}
+
+os_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
+  if verb == "" || verb == "help" || verb == "-h" || verb == "--help" {
+    os_usage();
+    return ifx verb == "" then EXIT_USAGE else EXIT_OK;
+  }
+  if verb == "status" { return os_status(a, r); }
+  if verb == "signer" { return os_signer_cmd(a, r); }
+  if verb == "compositor" { return os_compositor_cmd(a, r); }
+  if verb == "vmm" { return os_vmm_cmd(a, r); }
+  return fail(r, EXIT_USAGE, "os: status, signer, compositor, or vmm (openagents help)");
+}

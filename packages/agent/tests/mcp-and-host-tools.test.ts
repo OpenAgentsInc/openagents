@@ -171,8 +171,8 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     }
   })
 
-  it("serves all 21 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
-    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 21)
+  it("serves all 23 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
+    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 23)
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mcp-host-"))
     const comments: Array<DiffCommentRecord> = []
@@ -346,6 +346,20 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
       assert.equal(parsedCmd.truncated, true)
       assert.ok(parsedCmd.spilledPath.includes(".context/openagents/run-local-command-output-"))
       assert.equal(fs.readFileSync(parsedCmd.spilledPath, "utf8").length, hugeOut.length)
+
+      // GetOpenAgentsOsStatus round-trip over loopback SessionMcpHost
+      const osRes = await fetch(`${baseUrl}/mcp/openagents`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: { name: "GetOpenAgentsOsStatus", arguments: {} }
+        })
+      }).then((r) => r.json() as Promise<{ result: { content: Array<{ text: string }> } }>)
+      const parsedOs = JSON.parse(osRes.result.content[0]!.text) as { detected: boolean }
+      assert.equal(typeof parsedOs.detected, "boolean")
 
       // Symlink escape on .context/openagents is rejected by lstat verification
       const escapeDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-escape-"))

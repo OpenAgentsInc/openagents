@@ -10,6 +10,7 @@ import {
   DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
   DEFAULT_CLAUDE_DELEGATE_CONFIG,
   DetachedAgentRunnerClient,
+  detectOpenAgentsOs,
   ErgoLocalSupervisor,
   formatAntigravityDelegateHandoffNote,
   formatClaudeDelegateHandoffNote,
@@ -479,13 +480,14 @@ export async function exportDesktopRuntimeDiagnostics(
   rt: DesktopRuntime,
   params?: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  const [git, psionicDiag] = await Promise.all([
+  const [git, psionicDiag, openAgentsOs] = await Promise.all([
     rt.lastGitSnapshot
       ? Promise.resolve(rt.lastGitSnapshot)
       : getGitReviewSnapshot(rt.activeCwd).catch(() => null),
     rt.localModels.getDiagnostics().catch((err: unknown) => ({
       error: err instanceof Error ? err.message : String(err)
-    }))
+    })),
+    detectOpenAgentsOs().catch(() => null)
   ])
   const outputPath =
     typeof params?.["outputPath"] === "string" && params["outputPath"].trim().length > 0
@@ -503,6 +505,7 @@ export async function exportDesktopRuntimeDiagnostics(
       prefs: rt.prefs,
       engine: rt.engine.getDiagnostics(),
       psionic: psionicDiag,
+      openAgentsOs,
       updater: getUpdateSnapshot(),
       terminalTabs: rt.terminalManager.listTabs().map((t) => ({
         id: t.id,

@@ -7,6 +7,7 @@ import { handleAuthIdeInvoke, isAuthIdeMethod } from "./auth.ts"
 import { handleFilesIdeInvoke, isFilesIdeMethod } from "./files.ts"
 import { handleGitIdeInvoke, isGitIdeMethod } from "./git.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
+import { handleOpenAgentsOsIdeInvoke, isOpenAgentsOsIdeMethod } from "./openagentsOsIpc.ts"
 import { handleProviderIdeInvoke, isProviderIdeMethod } from "./providers.ts"
 import { handleQwen4VizIdeInvoke, isQwen4VizIdeMethod } from "./qwen4VizIpc.ts"
 import { handleSessionIdeInvoke, isSessionIdeMethod } from "./session.ts"
@@ -38,6 +39,9 @@ export async function handleIdeInvokeWithContext(
     return localResult
   }
 
+  if (isOpenAgentsOsIdeMethod(method)) {
+    return await handleOpenAgentsOsIdeInvoke(method, params)
+  }
   if (isQwen4VizIdeMethod(method)) {
     return await handleQwen4VizIdeInvoke(ctx, method, params)
   }

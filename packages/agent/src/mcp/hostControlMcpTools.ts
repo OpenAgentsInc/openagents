@@ -4,6 +4,30 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import path from "node:path"
 import type { DiffCommentRecord } from "./mcpTypes.ts"
+import {
+  OpenAgentsOsVmmClient,
+  queryOpenAgentsOsStatus,
+  type OpenAgentsOsStatusSnapshot
+} from "../os/openagentsOsBridge.ts"
+
+export interface OpenAgentsOsVmmControlInput {
+  readonly action: "list_runs" | "order_run" | "read_run_events" | "stop_run"
+  readonly stateDir?: string | undefined
+  readonly runId?: string | undefined
+  readonly vmId?: string | undefined
+  readonly cid?: number | undefined
+  readonly unixSock?: string | undefined
+  readonly tool?: string | undefined
+  readonly cmd?: string | undefined
+  readonly path?: string | undefined
+  readonly content?: string | undefined
+  readonly host?: string | undefined
+  readonly port?: number | undefined
+  readonly message?: string | undefined
+  readonly idempotent?: boolean | undefined
+  readonly vmRamGb?: number | undefined
+  readonly vmCpus?: number | undefined
+}
 
 export const RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT = 32_000
 export const MAX_WAIT_FOR_SESSIONS_TIMEOUT_MS = 50_000
@@ -166,6 +190,8 @@ export interface HostControlMcpBackend {
     readonly timedOut: boolean
     readonly output: string
   }>) | undefined
+  readonly getOpenAgentsOsStatus?: (() => Promise<OpenAgentsOsStatusSnapshot>) | undefined
+  readonly openAgentsOsVmmControl?: ((input: OpenAgentsOsVmmControlInput) => Promise<unknown>) | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> =>
@@ -489,6 +515,43 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
       required: ["command"],
       additionalProperties: false
     }
+  },
+  {
+    name: "GetOpenAgentsOsStatus",
+    description:
+      "Inspects OpenAgents OS host capability grants, hardware signer status/pubkey, compositor display heads & windows, KVM microVM workroom runs, and transactional update state.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  },
+  {
+    name: "OpenAgentsOsVmmControl",
+    description:
+      "Lists, dispatches, inspects events for, or stops isolated KVM microVM workroom runs managed by oa-vmm on OpenAgents OS.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list_runs", "order_run", "read_run_events", "stop_run"]
+        },
+        stateDir: { type: "string" },
+        runId: { type: "string" },
+        vmId: { type: "string" },
+        cid: { type: "number" },
+        unixSock: { type: "string" },
+        tool: { type: "string" },
+        cmd: { type: "string" },
+        path: { type: "string" },
+        content: { type: "string" },
+        host: { type: "string" },
+        port: { type: "number" },
+        message: { type: "string" },
+        idempotent: { type: "boolean" },
+        vmRamGb: { type: "number" },
+        vmCpus: { type: "number" }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
   }
 ]
 
@@ -657,6 +720,93 @@ export async function dispatchHostControlMcpTool(
         output: spilled.text,
         ...(spilled.spilledPath ? { spilledPath: spilled.spilledPath } : {})
       }
+    }
+    case "GetOpenAgentsOsStatus":
+      return backend.getOpenAgentsOsStatus
+        ? await backend.getOpenAgentsOsStatus()
+        : await queryOpenAgentsOsStatus()
+    case "OpenAgentsOsVmmControl": {
+      const actionRaw = asStr(args["action"]).trim()
+      if (
+        actionRaw !== "list_runs" &&
+        actionRaw !== "order_run" &&
+        actionRaw !== "read_run_events" &&
+        actionRaw !== "stop_run"
+      ) {
+        throw new Error(
+          "OpenAgentsOsVmmControl requires action in {list_runs, order_run, read_run_events, stop_run}"
+        )
+      }
+      const input: OpenAgentsOsVmmControlInput = {
+        action: actionRaw,
+        ...(asStr(args["stateDir"]).trim() ? { stateDir: asStr(args["stateDir"]).trim() } : {}),
+        ...(asStr(args["runId"]).trim() ? { runId: asStr(args["runId"]).trim() } : {}),
+        ...(asStr(args["vmId"]).trim() ? { vmId: asStr(args["vmId"]).trim() } : {}),
+        ...(typeof args["cid"] === "number" && Number.isFinite(args["cid"])
+          ? { cid: Math.trunc(args["cid"]) }
+          : {}),
+        ...(asStr(args["unixSock"]).trim() ? { unixSock: asStr(args["unixSock"]).trim() } : {}),
+        ...(asStr(args["tool"]).trim() ? { tool: asStr(args["tool"]).trim() } : {}),
+        ...(typeof args["cmd"] === "string" ? { cmd: args["cmd"] } : {}),
+        ...(typeof args["path"] === "string" ? { path: args["path"] } : {}),
+        ...(typeof args["content"] === "string" ? { content: args["content"] } : {}),
+        ...(asStr(args["host"]).trim() ? { host: asStr(args["host"]).trim() } : {}),
+        ...(typeof args["port"] === "number" && Number.isFinite(args["port"])
+          ? { port: Math.trunc(args["port"]) }
+          : {}),
+        ...(typeof args["message"] === "string" ? { message: args["message"] } : {}),
+        ...(args["idempotent"] === true ? { idempotent: true } : {}),
+        ...(typeof args["vmRamGb"] === "number" && Number.isFinite(args["vmRamGb"])
+          ? { vmRamGb: Math.trunc(args["vmRamGb"]) }
+          : {}),
+        ...(typeof args["vmCpus"] === "number" && Number.isFinite(args["vmCpus"])
+          ? { vmCpus: Math.trunc(args["vmCpus"]) }
+          : {})
+      }
+      if (backend.openAgentsOsVmmControl) {
+        return await backend.openAgentsOsVmmControl(input)
+      }
+      const client = new OpenAgentsOsVmmClient({
+        ...(input.stateDir ? { stateDir: input.stateDir } : {})
+      })
+      if (input.action === "list_runs") {
+        return await client.listRuns({ ...(input.stateDir ? { stateDir: input.stateDir } : {}) })
+      }
+      if (!input.runId) {
+        throw new Error(`OpenAgentsOsVmmControl action "${input.action}" requires runId`)
+      }
+      if (input.action === "read_run_events") {
+        return await client.readRunEvents({
+          runId: input.runId,
+          ...(input.stateDir ? { stateDir: input.stateDir } : {})
+        })
+      }
+      if (input.action === "stop_run") {
+        return await client.stopRun({
+          runId: input.runId,
+          ...(input.stateDir ? { stateDir: input.stateDir } : {})
+        })
+      }
+      if (!input.tool) {
+        throw new Error('OpenAgentsOsVmmControl action "order_run" requires tool')
+      }
+      return await client.orderRun({
+        runId: input.runId,
+        tool: input.tool,
+        ...(input.stateDir ? { stateDir: input.stateDir } : {}),
+        ...(input.vmId ? { vmId: input.vmId } : {}),
+        ...(input.cid !== undefined ? { cid: input.cid } : {}),
+        ...(input.unixSock ? { unixSock: input.unixSock } : {}),
+        ...(input.cmd !== undefined ? { cmd: input.cmd } : {}),
+        ...(input.path !== undefined ? { path: input.path } : {}),
+        ...(input.content !== undefined ? { content: input.content } : {}),
+        ...(input.host ? { host: input.host } : {}),
+        ...(input.port !== undefined ? { port: input.port } : {}),
+        ...(input.message !== undefined ? { message: input.message } : {}),
+        ...(input.idempotent !== undefined ? { idempotent: input.idempotent } : {}),
+        ...(input.vmRamGb !== undefined ? { vmRamGb: input.vmRamGb } : {}),
+        ...(input.vmCpus !== undefined ? { vmCpus: input.vmCpus } : {})
+      })
     }
     default:
       throw new Error(`Unknown OpenAgents host control MCP tool: ${toolName}`)

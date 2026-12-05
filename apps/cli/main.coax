@@ -27,6 +27,7 @@
 #load "rules.coax";
 #load "out.coax";
 #load "../../runtime/agent/relay-client.coax";
+#load "os.coax";
 #load "nostr.coax";
 #load "pylon.coax";
 #load "account.coax";
@@ -92,6 +93,7 @@ usage :: () {
   transcribe_usage();
   dictate_usage();
   desktop_usage();
+  os_usage();
   browser_usage();
   contribute_usage();
   module_usage();
@@ -156,6 +158,7 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "transcribe" { return transcribe_main(a, r, verb); }
   if domain == "dictate" { return dictate_launch(a, r); }
   if domain == "desktop" { return desktop_main(a, r); }
+  if domain == "os" { return os_main(a, r, verb); }
   if domain == "browser" { return browser_main(a, r, profile, verb); }
   if domain == "contribute" { return contribute_main(a, r); }
   if domain == "module" { return module_main(a, r, profile, verb); }
