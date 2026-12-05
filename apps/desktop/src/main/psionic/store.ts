@@ -182,6 +182,45 @@ export class PsionicModelStore extends EventEmitter {
     return path.join(this.variantDir(variant), "manifest.json");
   }
 
+  psionicCacheDir(): string {
+    const explicit =
+      this.env["QWEN4_REPACK_CACHE_DIR"]?.trim() ||
+      this.env["QWEN4_PREFIX_CACHE_DIR"]?.trim() ||
+      this.env["QWEN4_CACHE_DIR"]?.trim();
+    return explicit || path.join(this.homeDir, ".openagents", "cache", "psionic");
+  }
+
+  findQwen4RepackCacheFiles(variant: PsionicModelVariant | string): string[] {
+    const v = typeof variant === "string" ? this.getVariant(variant) : variant;
+    if (resolveVariantModelFamily(v) !== "qwen4-35b-a3b") return [];
+    const prefixes = [v.sha256, this.readVerifiedManifest(v)?.sha256]
+      .filter((s): s is string => typeof s === "string" && s.length >= 12)
+      .flatMap((s) => [s.toLowerCase(), s.toLowerCase().slice(0, 16)]);
+    if (prefixes.length === 0) return [];
+    const cacheDir = this.psionicCacheDir();
+    try {
+      return fs
+        .readdirSync(cacheDir)
+        .filter((entry) => {
+          const lower = entry.toLowerCase();
+          return (
+            lower.startsWith("repack-") &&
+            lower.endsWith(".bin") &&
+            prefixes.some((p) => lower.startsWith(`repack-${p}`))
+          );
+        })
+        .map((entry) => path.join(cacheDir, entry))
+        .filter((full) => fs.statSync(full).size > 0)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  hasQwen4RepackCache(variant: PsionicModelVariant | string): boolean {
+    return this.findQwen4RepackCacheFiles(variant).length > 0;
+  }
+
   private companionDir(companion: PsionicCompanionFile): string {
     if (companion.installDirName) {
       return path.join(this.rootDir, companion.installDirName);
@@ -558,23 +597,14 @@ export class PsionicModelStore extends EventEmitter {
         verified_at: verifiedAt,
         shards: manifestShards,
       };
-      const sortedJson = `${JSON.stringify({
-        bytes: manifest.bytes,
-        loops: manifest.loops,
-        model_id: manifest.model_id,
-        mtime: manifest.mtime,
-        sha256: manifest.sha256,
-        shards: manifest.shards,
-        verified: manifest.verified,
-        verified_at: manifest.verified_at,
-        weights: manifest.weights,
-      })}\n`;
-      await writeAtomicFile(this.manifestPath(variant), sortedJson);
+      await writeAtomicFile(
+        this.manifestPath(variant),
+        `${JSON.stringify({ bytes: manifest.bytes, loops: manifest.loops, model_id: manifest.model_id, mtime: manifest.mtime, sha256: manifest.sha256, shards: manifest.shards, verified: manifest.verified, verified_at: manifest.verified_at, weights: manifest.weights })}\n`,
+      );
       return manifest;
     }
 
-    const wPath = this.weightsPath(variant);
-    const stat = await fsp.stat(wPath);
+    const stat = await fsp.stat(this.weightsPath(variant));
     const manifest: PsionicManifest = {
       model_id: variant.id,
       weights: variant.fileName,
@@ -585,17 +615,10 @@ export class PsionicModelStore extends EventEmitter {
       loops,
       verified_at: verifiedAt,
     };
-    const sortedJson = `${JSON.stringify({
-      bytes: manifest.bytes,
-      loops: manifest.loops,
-      model_id: manifest.model_id,
-      mtime: manifest.mtime,
-      sha256: manifest.sha256,
-      verified: manifest.verified,
-      verified_at: manifest.verified_at,
-      weights: manifest.weights,
-    })}\n`;
-    await writeAtomicFile(this.manifestPath(variant), sortedJson);
+    await writeAtomicFile(
+      this.manifestPath(variant),
+      `${JSON.stringify({ bytes: manifest.bytes, loops: manifest.loops, model_id: manifest.model_id, mtime: manifest.mtime, sha256: manifest.sha256, verified: manifest.verified, verified_at: manifest.verified_at, weights: manifest.weights })}\n`,
+    );
     return manifest;
   }
 
@@ -1451,13 +1474,15 @@ export class PsionicModelStore extends EventEmitter {
       await opts.stopServer();
     }
 
-    for (const wPath of this.allWeightsPaths(v)) {
-      await fsp.rm(wPath, { force: true });
+    const repackCacheFiles = this.findQwen4RepackCacheFiles(v);
+    for (const targetPath of [
+      ...this.allWeightsPaths(v),
+      ...this.allPartPaths(v),
+      ...repackCacheFiles,
+      this.manifestPath(v),
+    ]) {
+      await fsp.rm(targetPath, { force: true }).catch(() => {});
     }
-    for (const pPath of this.allPartPaths(v)) {
-      await fsp.rm(pPath, { force: true });
-    }
-    await fsp.rm(this.manifestPath(v), { force: true });
     await fsp.rmdir(this.variantDir(v)).catch(() => {});
 
     this.pausedVariants.delete(v.id);

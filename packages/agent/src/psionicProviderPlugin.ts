@@ -35,6 +35,17 @@ import {
   type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
 import {
+  buildPsionicQwen4WorkspaceContextPayload,
+  createQwen4WorkspaceContextTracker,
+  deriveLocalPsionicSessionTitle,
+  extractQwen4ToolWorkspaceSnippet,
+  forwardPsionicQwen4WorkspaceContext,
+  MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4WorkspaceContextUrl,
+  type Qwen4WorkspaceContextSnippet
+} from "./providers/qwen4WorkspaceContext.ts"
+import {
   coerceQwen4XmlParameterValue,
   extractQwen4ToolParamTypes,
   normalizePsionicQwen4ChatCompletionPayload,
@@ -47,15 +58,23 @@ import {
 } from "./providers/qwen4XmlToolCalls.ts"
 
 export {
+  buildPsionicQwen4WorkspaceContextPayload,
   coerceQwen4XmlParameterValue,
+  deriveLocalPsionicSessionTitle,
   extractQwen4ToolParamTypes,
+  extractQwen4ToolWorkspaceSnippet,
+  forwardPsionicQwen4WorkspaceContext,
+  MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4XmlToolCalls,
+  resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4WorkspaceContextUrl,
   wrapPsionicQwen4ResponseForToolCalls,
   type ParsedQwen4XmlToolCall,
   type ParseQwen4XmlToolCallsResult,
   type Qwen4ParamPrimitiveType,
-  type Qwen4ToolParamSchemaMap
+  type Qwen4ToolParamSchemaMap,
+  type Qwen4WorkspaceContextSnippet
 }
 
 export const PSIONIC_PROVIDER_ID = "psionic"
@@ -73,9 +92,11 @@ export const DEFAULT_QWEN4_CONTEXT_TOKENS = 262_144
 export const MAX_QWEN4_CONTEXT_TOKENS = 1_048_576
 export const DEFAULT_QWEN4_OUTPUT_TOKENS = 16_384
 export const DEFAULT_QWEN4_BASE_URL = "http://127.0.0.1:8093/v1"
-export const DEFAULT_QWEN4_TEMPERATURE = 1.0
+export const DEFAULT_QWEN4_TEMPERATURE = 0.0
+export const DEFAULT_QWEN4_REPEAT_PENALTY = 1.0
 export const DEFAULT_QWEN4_TOP_P = 0.95
-export const DEFAULT_QWEN4_TOP_K = 20
+export const DEFAULT_QWEN4_TOP_K = 40
+export const MAX_QWEN4_GPU_TOP_K = 64
 
 export type PsionicReasoningEffortInput = "off" | "low" | "medium" | "high" | "xhigh"
 export type PsionicQwen4ReasoningEffort = "off" | "low" | "high" | "xhigh"
@@ -191,6 +212,10 @@ export interface PsionicProviderPluginOptions {
     | undefined
   readonly isQwen4MtpActive?: (() => boolean) | undefined
   readonly isQwen4VisionReady?: (() => boolean) | undefined
+  /** Invoked synchronously before a primary Qwen4 user request so any idle prewarm aborts immediately (`#14357`). */
+  readonly onBeforeQwen4Request?: (() => void) | undefined
+  /** Optional fetch override for non-blocking Qwen4 workspace-context requests (`#14357`). */
+  readonly workspaceContextFetchImpl?: typeof fetch | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onQwen4StreamProgress?: ((progress: PsionicStreamProgress) => void) | undefined
   readonly onTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
@@ -253,45 +278,6 @@ export const resolvePsionicErgoChatCompletionsUrl = (rawBaseUrl: string): string
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(
       `Psionic Ergo server URL must use http:// or https:// (got ${parsed.protocol}).`
-    )
-  }
-  const pathClean = parsed.pathname.replace(/\/+$/, "")
-  if (pathClean.endsWith("/chat/completions")) {
-    return `${parsed.origin}${pathClean}`
-  }
-  if (pathClean.endsWith("/v1")) {
-    return `${parsed.origin}${pathClean}/chat/completions`
-  }
-  if (pathClean.length === 0) {
-    return `${parsed.origin}/v1/chat/completions`
-  }
-  return `${parsed.origin}${pathClean}/chat/completions`
-}
-
-/**
- * Validates that a resolved Psionic Qwen4 server URL targets loopback (`127.0.0.1` or `localhost`)
- * over plain HTTP and normalizes it into `/v1/chat/completions`.
- */
-export const resolvePsionicQwen4ChatCompletionsUrl = (rawBaseUrl: string): string => {
-  const trimmed = rawBaseUrl.trim().replace(/\/+$/, "")
-  if (trimmed.length === 0) {
-    throw new Error("Psionic Qwen4 provider requires a non-empty loopback base URL.")
-  }
-  let parsed: URL
-  try {
-    parsed = new URL(trimmed)
-  } catch {
-    throw new Error(`Invalid Psionic Qwen4 loopback base URL: ${rawBaseUrl}`)
-  }
-  if (parsed.protocol !== "http:") {
-    throw new Error(
-      `Psionic Qwen4 provider only allows http:// loopback URLs (got ${parsed.protocol}).`
-    )
-  }
-  const hostname = parsed.hostname.toLowerCase()
-  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
-    throw new Error(
-      `Psionic Qwen4 provider only allows loopback hosts (127.0.0.1 or localhost), got "${parsed.hostname}".`
     )
   }
   const pathClean = parsed.pathname.replace(/\/+$/, "")
@@ -580,12 +566,16 @@ const isUnsupportedMediaPart = (part: unknown, allowImages = false): boolean => 
 }
 
 /**
- * Normalizes an OpenAI-compatible `/v1/chat/completions` JSON payload for local Qwen4-35B-A3B:
+ * Normalizes an OpenAI-compatible `/v1/chat/completions` JSON payload for local Qwen4-35B-A3B (`#14338`, `#14357`):
  * - Normalizes `model` to `"qwen4-35b-a3b"` and injects `stream_options.include_usage = true`.
  * - Maps `reasoning_effort` (`"low"`, `"high"` for medium/high, `"xhigh"` when explicitly set, `"off"` when disabled)
  *   and sets `preserve_thinking: true` across tool turns.
- * - Injects Qwen4 official sampling defaults (`temperature: 1.0`, `top_p: 0.95`, `top_k: 20`)
- *   when not deterministic and caller did not override temperature, while preserving `#14226` repeat-loop bumps.
+ * - Defaults local Qwen4 coding/agentic turns to greedy `temperature: 0.0`, `repeat_penalty: 1.0`,
+ *   `presence_penalty: 0`, `frequency_penalty: 0` so Psionic's `40.9K` `dvocab` draft head and lossless Top-2
+ *   tree verification run 100% on GPU without `248K` CPU scans/`qsort`s.
+ * - Escalates sampling/penalties ONLY on severe degeneration loop level `>= 2` (`#14226`), and whenever
+ *   `temperature > 0` (explicit creative request or severe loop bump), caps `top_k` to `<= 40` (`<= 64` GPU fast-path)
+ *   so Psionic's 2-stage GPU `top_k` + sparse penalty-mask kernel keeps `dvocab` active.
  * - Conditionally passes `"image_url"` / `"input_image"` / `"image"` content parts straight through when
  *   `visionReady === true`, or replaces unsupported media with the Qwen4 Vision companion prompt when `false`.
  */
@@ -605,17 +595,7 @@ export const normalizePsionicQwen4RequestBody = (
   const deterministic = options?.deterministic === true
   const rawTemp = next["temperature"]
   const hasExplicitPositiveTemp =
-    typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0
-
-  if (!deterministic && !hasExplicitPositiveTemp) {
-    next["temperature"] = DEFAULT_QWEN4_TEMPERATURE
-    if (next["top_p"] === undefined) {
-      next["top_p"] = DEFAULT_QWEN4_TOP_P
-    }
-    if (next["top_k"] === undefined) {
-      next["top_k"] = DEFAULT_QWEN4_TOP_K
-    }
-  }
+    !deterministic && typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0
 
   const signalLevel: 0 | 1 | 2 =
     options?.repeatSamplingBump === true
@@ -634,34 +614,62 @@ export const normalizePsionicQwen4RequestBody = (
       : signalLevel >= 1 || reasoningSeverity >= 1
         ? 1
         : 0
-  if (!deterministic && repeatLevel > 0) {
-    const targetTemp =
-      repeatLevel >= 2 ? PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE : PSIONIC_REPEAT_BUMP_TEMPERATURE
-    const targetPres =
-      repeatLevel >= 2
-        ? PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY
-        : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
-    const targetFreq =
-      repeatLevel >= 2
-        ? PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
-        : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
+
+  if (deterministic) {
+    next["temperature"] = 0
+    next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
+    next["presence_penalty"] = 0
+    next["frequency_penalty"] = 0
+  } else if (repeatLevel >= 2) {
     const curTemp =
       typeof next["temperature"] === "number" && Number.isFinite(next["temperature"])
         ? next["temperature"]
         : 0
-    next["temperature"] = Math.max(curTemp, targetTemp)
+    next["temperature"] = Math.max(curTemp, PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE)
     const curPres =
       typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
         ? next["presence_penalty"]
         : 0
-    next["presence_penalty"] = Math.max(curPres, targetPres)
+    next["presence_penalty"] = Math.max(curPres, PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY)
     const curFreq =
       typeof next["frequency_penalty"] === "number" && Number.isFinite(next["frequency_penalty"])
         ? next["frequency_penalty"]
         : 0
-    next["frequency_penalty"] = Math.max(curFreq, targetFreq)
-    if (next["top_p"] === undefined) next["top_p"] = DEFAULT_QWEN4_TOP_P
-    if (next["top_k"] === undefined) next["top_k"] = DEFAULT_QWEN4_TOP_K
+    next["frequency_penalty"] = Math.max(curFreq, PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY)
+    if (next["repeat_penalty"] === undefined) {
+      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
+    }
+  } else if (!hasExplicitPositiveTemp) {
+    next["temperature"] = DEFAULT_QWEN4_TEMPERATURE
+    if (next["repeat_penalty"] === undefined) {
+      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
+    }
+    if (next["presence_penalty"] === undefined) {
+      next["presence_penalty"] = 0
+    }
+    if (next["frequency_penalty"] === undefined) {
+      next["frequency_penalty"] = 0
+    }
+  } else {
+    if (next["repeat_penalty"] === undefined) {
+      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
+    }
+    if (next["presence_penalty"] === undefined) {
+      next["presence_penalty"] = 0
+    }
+    if (next["frequency_penalty"] === undefined) {
+      next["frequency_penalty"] = 0
+    }
+  }
+
+  if (next["top_p"] === undefined) {
+    next["top_p"] = DEFAULT_QWEN4_TOP_P
+  }
+  const rawTopK = next["top_k"]
+  if (typeof rawTopK === "number" && Number.isFinite(rawTopK) && rawTopK >= 1) {
+    next["top_k"] = Math.min(DEFAULT_QWEN4_TOP_K, Math.min(MAX_QWEN4_GPU_TOP_K, Math.floor(rawTopK)))
+  } else {
+    next["top_k"] = DEFAULT_QWEN4_TOP_K
   }
 
   const reasoningObj =
@@ -825,61 +833,6 @@ const toInklingReasoningEffort = (
   return "medium"
 }
 
-const extractRawSessionMessageText = (msg: unknown): string => {
-  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return ""
-  const rec = msg as Record<string, unknown>
-  if (typeof rec["text"] === "string") return rec["text"]
-  const content = rec["content"]
-  if (typeof content === "string") return content
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === "string") return part
-        if (typeof part === "object" && part !== null && !Array.isArray(part)) {
-          const p = part as Record<string, unknown>
-          return typeof p["text"] === "string" ? p["text"] : ""
-        }
-        return ""
-      })
-      .join("\n")
-  }
-  return ""
-}
-
-/**
- * Synthesizes a deterministic, instant session title for local Psionic sessions (`providerID === "psionic"`).
- *
- * Why this matters on single-GPU local inference (`psionic-inkling-serve`, `psionic-ergo-metal`,
- * `psionic-qwen4-serve`):
- * 1. OpenCode's `SessionContext.selectTitle` otherwise calls `model.small("psionic")`, picking
- *    `inkling-2-mini` even when the user's session is running `qwen4-35b-a3b` or `ergo-e32-maya-s`,
- *    which triggers desktop sidecar mutual exclusion to kill the active Qwen4/Ergo sidecar mid-turn!
- * 2. Even within a single model family, local sidecars hold a single-slot KV prefix cache
- *    (`qwen4_prefix_restore`), so firing a parallel auxiliary title prompt evicts the 3K+ system/tool
- *    prefix cache before Turn 2 and overwrites `localTelemetry`.
- */
-export const deriveLocalPsionicSessionTitle = (messages: ReadonlyArray<unknown>): string => {
-  const combined = messages.map(extractRawSessionMessageText).filter(Boolean).join("\n").trim()
-  if (combined.length === 0) return "Local Chat"
-  if (/\bCurrent title:\s*\S/i.test(combined)) {
-    return ""
-  }
-  const msgMatch = /<message>\s*([\s\S]*?)\s*<\/message>/i.exec(combined)
-  const origMatch = /Original request:\s*([\s\S]*?)(?:\n\s*\nRecent conversation:|$)/i.exec(combined)
-  const rawPrompt = (msgMatch?.[1] ?? origMatch?.[1] ?? combined)
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " ")
-    .replace(/<context_delta[\s\S]*?<\/context_delta>/gi, " ")
-    .trim()
-  const firstLine =
-    rawPrompt
-      .split(/\r?\n/)
-      .map((line) => line.replace(/^[#>*\-\s`]+/, "").replace(/\s+/g, " ").trim())
-      .find((line) => line.length > 0) ?? ""
-  if (firstLine.length === 0) return "Local Chat"
-  if (firstLine.length <= 60) return firstLine
-  return `${firstLine.slice(0, 57).trimEnd()}...`
-}
-
 export const createPsionicProviderPlugin = (
   options: PsionicProviderPluginOptions
 ): Plugin.Plugin =>
@@ -898,6 +851,9 @@ export const createPsionicProviderPlugin = (
           string,
           "qwen4" | "ergo_local" | "ergo" | "inkling"
         >()
+        const workspaceTracker = createQwen4WorkspaceContextTracker({
+          fetchImpl: options.workspaceContextFetchImpl
+        })
         let lastGlobalRequestKind: "qwen4" | "ergo_local" | "ergo" | "inkling" = "inkling"
         let lastAttemptedQwen4BaseUrl = ""
         let pendingRestartedQwen4BaseUrl: string | null = null
@@ -993,6 +949,21 @@ export const createPsionicProviderPlugin = (
           { providerID: PSIONIC_PROVIDER_ID }
         )
 
+        yield* ctx.tool.hook("execute.after", (event) =>
+          Effect.sync(() => {
+            if (event.status !== "completed" || !event.sessionID) return
+            const sid = String(event.sessionID)
+            if (!workspaceTracker.recordToolCompletion(sid, event)) return
+            if (
+              (primaryKindBySession.get(sid) === "qwen4" ||
+                lastRequestWasQwen4BySession.get(sid) === true) &&
+              lastAttemptedQwen4BaseUrl.length > 0
+            ) {
+              workspaceTracker.schedulePush(lastAttemptedQwen4BaseUrl, sid)
+            }
+          })
+        )
+
         yield* ctx.session.hook(
           "http.request",
           (event) =>
@@ -1069,15 +1040,42 @@ export const createPsionicProviderPlugin = (
               }
 
               if (isQwen4) {
-                const startup = options.getQwen4StartupStatus?.()
-                if (startup) {
-                  emitStatus(startup.phase, startup.detail)
-                } else {
-                  emitStatus("Preparing Qwen4 35B-A3B…", "Checking local Metal 4 server")
+                if (!isAuxiliaryKind) {
+                  try {
+                    options.onBeforeQwen4Request?.()
+                  } catch {
+                    // Ignore prewarm cancellation hook errors.
+                  }
                 }
-                const resolvedFromCallback = options.ensureQwen4ServerBaseUrl
-                  ? yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
-                  : (process.env["OA_PSIONIC_QWEN4_URL"] ?? DEFAULT_QWEN4_BASE_URL)
+                let lastStartupSig = ""
+                const emitStartupIfChanged = () => {
+                  const startup = options.getQwen4StartupStatus?.()
+                  if (!startup) return false
+                  const sig = `${startup.phase}::${startup.detail ?? ""}`
+                  if (sig !== lastStartupSig) {
+                    lastStartupSig = sig
+                    emitStatus(startup.phase, startup.detail)
+                  }
+                  return true
+                }
+                if (!emitStartupIfChanged()) {
+                  emitStatus("Preparing Qwen4 35B-A3B…", "Checking local Psionic server")
+                }
+                const startupPoll = options.getQwen4StartupStatus
+                  ? setInterval(() => {
+                      emitStartupIfChanged()
+                    }, 120)
+                  : null
+                let resolvedFromCallback: string
+                try {
+                  resolvedFromCallback = options.ensureQwen4ServerBaseUrl
+                    ? yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
+                    : (process.env["OA_PSIONIC_QWEN4_URL"] ?? DEFAULT_QWEN4_BASE_URL)
+                } finally {
+                  if (startupPoll !== null) {
+                    clearInterval(startupPoll)
+                  }
+                }
                 let rawQwen4Base = resolvedFromCallback
                 if (
                   pendingRestartedQwen4BaseUrl !== null &&
@@ -1088,6 +1086,9 @@ export const createPsionicProviderPlugin = (
                 pendingRestartedQwen4BaseUrl = null
                 lastAttemptedQwen4BaseUrl = rawQwen4Base
                 targetUrl = resolvePsionicQwen4ChatCompletionsUrl(rawQwen4Base)
+                if (!isAuxiliaryKind && event.sessionID) {
+                  workspaceTracker.schedulePush(rawQwen4Base, event.sessionID)
+                }
                 if (parsedBody !== null) {
                   toolParamTypes = extractQwen4ToolParamTypes(parsedBody["tools"])
                   const rawBump = options.shouldBumpSampling?.(event.sessionID)
@@ -1103,7 +1104,7 @@ export const createPsionicProviderPlugin = (
                   )
                 }
                 const approxKb = Math.max(1, Math.round((bodyText?.length ?? 0) / 1024))
-                emitStatus("Sending prompt…", `Qwen4 35B-A3B · Metal 4 (~${approxKb} KB)`)
+                emitStatus("Sending prompt…", `Qwen4 35B-A3B · Local (~${approxKb} KB)`)
               } else if (isErgoLocal) {
                 emitStatus("Starting Ergo 1.1T…", "Local Metal 4 runtime")
                 const rawErgoLocalBase = options.ensureErgoLocalServerBaseUrl

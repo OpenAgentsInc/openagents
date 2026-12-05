@@ -508,6 +508,7 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
       fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
 
       const qwenArgsLog = path.join(tmp, "qwen-args.jsonl")
+      const qwenEnvLog = path.join(tmp, "qwen-env.jsonl")
       const mockSidecarScript = path.join(tmp, "mock-sidecar.mjs")
       fs.writeFileSync(
         mockSidecarScript,
@@ -520,6 +521,9 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           'const kind = process.env.SIDECAR_KIND || "qwen4";',
           "if (process.env.ARGS_LOG_OUT) {",
           '  fs.appendFileSync(process.env.ARGS_LOG_OUT, JSON.stringify(args) + "\\n");',
+          "}",
+          "if (process.env.ENV_LOG_OUT) {",
+          '  fs.appendFileSync(process.env.ENV_LOG_OUT, JSON.stringify({ QWEN4_PREFIX_CACHE_DIR: process.env.QWEN4_PREFIX_CACHE_DIR || null, QWEN4_REPACK_CACHE_DIR: process.env.QWEN4_REPACK_CACHE_DIR || null }) + "\\n");',
           "}",
           "const server = http.createServer((req, res) => {",
           '  if (req.url === "/health") {',
@@ -587,7 +591,8 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           OA_PSIONIC_QWEN4_BIN: qwenBinPath,
           OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath,
           SIDECAR_KIND: "qwen4",
-          ARGS_LOG_OUT: qwenArgsLog
+          ARGS_LOG_OUT: qwenArgsLog,
+          ENV_LOG_OUT: qwenEnvLog
         },
         spawnCommand: { command: process.execPath, prefixArgs: [mockSidecarScript] }
       })
@@ -658,6 +663,14 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           "--mmproj",
           qwenMmprojPath
         ])
+        const expectedCacheDir = path.join(homeDir, ".openagents", "cache", "psionic")
+        const spawnedEnv = JSON.parse(fs.readFileSync(qwenEnvLog, "utf8").trim().split("\n")[0]!) as {
+          QWEN4_PREFIX_CACHE_DIR: string | null
+          QWEN4_REPACK_CACHE_DIR: string | null
+        }
+        expect(spawnedEnv.QWEN4_PREFIX_CACHE_DIR).toBe(expectedCacheDir)
+        expect(spawnedEnv.QWEN4_REPACK_CACHE_DIR).toBe(expectedCacheDir)
+        expect(fs.existsSync(expectedCacheDir)).toBe(true)
 
         // 3. Start Ergo -> stops Qwen4, boots Ergo
         const ergoUrl = await mutex.ensureErgoLocalServerBaseUrl()
@@ -906,7 +919,7 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
     expect(fakeEnv["PATH"]).toBe("/usr/bin")
   })
 
-  it("parses [psionic-qwen4-status] stderr lines and streams startupPhase/startupDetail live during Qwen4 boot", async () => {
+  it("parses [psionic-qwen4-status] stderr lines (including 16 GB trunk repack progress) and streams startupPhase/startupDetail live during Qwen4 boot", async () => {
     const { parseQwen4StartupStatusLine } = await import("./qwen4-local.ts")
     expect(
       parseQwen4StartupStatusLine(
@@ -915,6 +928,14 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
     ).toEqual({
       phase: "Compiling Metal 4 shaders…",
       detail: "Loading qwen4-kernels pipelines"
+    })
+    expect(
+      parseQwen4StartupStatusLine(
+        '[psionic-qwen4-status] {"phase":"Repacking 16 GB Q4 trunk…","repack_done_mb":1024,"repack_total_mb":2048}'
+      )
+    ).toEqual({
+      phase: "Repacking 16 GB Q4 trunk…",
+      detail: "50% (1024 / 2048 MiB · cached in ~/.openagents/cache/psionic)"
     })
     expect(parseQwen4StartupStatusLine("unrelated log line")).toBeNull()
 
@@ -983,6 +1004,138 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
         expect(observed.some((s) => s.includes("Loading Qwen4 weights…|Apple M5 Max"))).toBe(true)
         expect(observed.some((s) => s.includes("Preparing GPU weights…|Packing Q8S HC"))).toBe(true)
         expect(qwenSup.getServerSnapshot().startupPhase).toBeNull()
+      } finally {
+        await qwenSup.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("runs background prefix prewarm (/v1/prefix/prewarm -> 404 fallback), aborts prewarm on ensureServerBaseUrl(), and forwards <= 64 KB workspace context (#14357)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-prewarm-sup-test-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const qwenModelPath = path.join(qwenModelDir, "Qwen4-35B-A3B-Q4_K_M.gguf")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels.metal")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenModelPath, "GGUF")
+      fs.writeFileSync(qwenKernelsPath, "// kernels\n")
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const seenRequestsPath = path.join(tmp, "seen-requests.jsonl")
+      const stallPrewarmFlag = path.join(tmp, "stall-prewarm.flag")
+      const abortedFlagPath = path.join(tmp, "prewarm-aborted.flag")
+      const mockPrewarmSidecar = path.join(tmp, "mock-prewarm-sidecar.mjs")
+      fs.writeFileSync(
+        mockPrewarmSidecar,
+        [
+          'import fs from "node:fs";',
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          'const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : ""; };',
+          'const port = Number(getFlag("--port"));',
+          "const server = http.createServer(async (req, res) => {",
+          '  if (req.url === "/health") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ status: "ok", backend: "psionic-metal", max_ctx: 262144, model: "qwen4-35b-a3b" }));',
+          "    return;",
+          "  }",
+          "  const chunks = [];",
+          "  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));",
+          '  const bodyStr = Buffer.concat(chunks).toString("utf8");',
+          '  fs.appendFileSync(process.env.SEEN_REQ_FILE, JSON.stringify({ url: req.url, bytes: Buffer.byteLength(bodyStr, "utf8") }) + "\\n");',
+          '  if (req.url === "/v1/prefix/prewarm") {',
+          "    if (fs.existsSync(process.env.STALL_PREWARM_FLAG)) {",
+          '      res.on("close", () => fs.writeFileSync(process.env.ABORTED_FLAG_FILE, "1", "utf8"));',
+          "      return;",
+          "    }",
+          "    res.writeHead(404); res.end();",
+          "    return;",
+          "  }",
+          '  if (req.url === "/v1/chat/completions") {',
+          '    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });',
+          '    res.write(\'data: {"id":"w1","object":"chat.completion.chunk","created":1,"model":"qwen4-35b-a3b","choices":[{"index":0,"delta":{"content":"."},"finish_reason":"length"}]}\\n\\n\');',
+          '    res.write("data: [DONE]\\n\\n");',
+          "    res.end();",
+          "    return;",
+          "  }",
+          '  if (req.url === "/v1/workspace-context") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ ok: true }));',
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      const qwenPort = await findFreeLocalPort()
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "darwin",
+        arch: "arm64",
+        defaultPort: qwenPort,
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath,
+          SEEN_REQ_FILE: seenRequestsPath,
+          STALL_PREWARM_FLAG: stallPrewarmFlag,
+          ABORTED_FLAG_FILE: abortedFlagPath
+        },
+        spawnCommand: { command: process.execPath, prefixArgs: [mockPrewarmSidecar] }
+      })
+
+      try {
+        // 1. prewarm() boots sidecar and falls back cleanly from 404 /v1/prefix/prewarm to max_tokens=1 /v1/chat/completions
+        const warmUrl = await qwenSup.prewarm()
+        expect(warmUrl).toBe(`http://127.0.0.1:${qwenPort}/v1`)
+        await qwenSup.waitForPrewarmIdle()
+        const seen1 = fs
+          .readFileSync(seenRequestsPath, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as { url: string; bytes: number })
+        expect(seen1.map((s) => s.url)).toEqual(["/v1/prefix/prewarm", "/v1/chat/completions"])
+
+        // 2. pushWorkspaceContext forwards bounded <= 64 KB payload
+        const pushed = await qwenSup.pushWorkspaceContext([
+          {
+            path: "src/engine.ts",
+            action: "edit",
+            content: `export const DATA = "${"a".repeat(80_000)}"`
+          }
+        ])
+        expect(pushed).toBe(true)
+        const seen2 = fs
+          .readFileSync(seenRequestsPath, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as { url: string; bytes: number })
+        const wsReq = seen2.find((s) => s.url === "/v1/workspace-context")
+        expect(wsReq).toBeDefined()
+        expect(wsReq!.bytes).toBeLessThanOrEqual(64 * 1024)
+
+        // 3. Stalled prewarm is immediately aborted when ensureServerBaseUrl() is called for a real user turn!
+        fs.writeFileSync(stallPrewarmFlag, "1", "utf8")
+        const stalledPromise = qwenSup.prewarmPrefixSnapshot({ timeoutMs: 10_000 })
+        await new Promise((r) => setTimeout(r, 60))
+        await qwenSup.ensureServerBaseUrl()
+        expect(await stalledPromise).toBe(false)
+        for (let i = 0; i < 20 && !fs.existsSync(abortedFlagPath); i++) {
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        expect(fs.existsSync(abortedFlagPath)).toBe(true)
       } finally {
         await qwenSup.dispose()
       }

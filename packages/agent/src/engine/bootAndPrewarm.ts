@@ -9,7 +9,14 @@ import {
   resolveInferenceEndpointUrl
 } from "../neonProviderPlugin.ts"
 import {
+  buildCompactLocalCodingSystemPrompt,
+  resolveHarnessModelIdentity
+} from "../oaHarnessCore.ts"
+import {
+  isPsionicQwen4ModelId,
   PSIONIC_PROVIDER_ID,
+  PSIONIC_QWEN4_MODEL_ID,
+  resolvePsionicQwen4ChatCompletionsUrl,
   type PsionicProviderPluginOptions
 } from "../psionicProviderPlugin.ts"
 import {
@@ -24,6 +31,190 @@ import {
 import { handleOpenCodeEvent } from "./eventProjector.ts"
 import { makeOpenAgentsOpenCodeLayer } from "./openCodeLayer.ts"
 
+const activeQwen4PrewarmByCtx = new WeakMap<OpenAgentsEngineContext, AbortController>()
+
+function abortActiveQwen4Prewarm(ctx: OpenAgentsEngineContext): void {
+  const controller = activeQwen4PrewarmByCtx.get(ctx)
+  if (controller) {
+    activeQwen4PrewarmByCtx.delete(ctx)
+    controller.abort(new Error("qwen4_prewarm_preempted_by_user_turn"))
+  }
+}
+
+async function prewarmLocalQwen4Prefix(
+  ctx: OpenAgentsEngineContext,
+  contextTokens: number,
+  opts?: {
+    readonly force?: boolean | undefined
+    readonly timeoutMs?: number | undefined
+  }
+): Promise<InferencePrewarmResult> {
+  if (ctx.activeSessions.size > 0) {
+    return { warmed: false, skippedReason: "in_flight", elapsedMs: 0 }
+  }
+  const ensureBase = ctx.options.psionic?.ensureQwen4ServerBaseUrl
+  if (!ensureBase) {
+    return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
+  }
+
+  const t0 = performance.now()
+  let rawBaseUrl: string
+  try {
+    rawBaseUrl = await ensureBase()
+  } catch {
+    const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+    return { warmed: false, skippedReason: "offline", elapsedMs }
+  }
+
+  if (ctx.closed) {
+    const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+    return { warmed: false, skippedReason: "closed", elapsedMs }
+  }
+  if (ctx.activeSessions.size > 0) {
+    const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+    return { warmed: false, skippedReason: "in_flight", elapsedMs }
+  }
+
+  let chatUrl: string
+  try {
+    chatUrl = resolvePsionicQwen4ChatCompletionsUrl(rawBaseUrl)
+  } catch {
+    const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+    return { warmed: false, skippedReason: "offline", elapsedMs }
+  }
+  const parsed = new URL(chatUrl)
+  const stripped = parsed.pathname
+    .replace(/\/v1\/chat\/completions$/, "")
+    .replace(/\/chat\/completions$/, "")
+    .replace(/\/+$/, "")
+  const prewarmUrl = `${parsed.origin}${stripped}/v1/prefix/prewarm`
+
+  const inFlight = ctx.inFlightPrewarmByEndpoint.get(prewarmUrl)
+  if (inFlight) {
+    return inFlight
+  }
+
+  const cooldownMs = Math.max(
+    0,
+    Math.floor(ctx.options.prewarmCooldownMs ?? DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS)
+  )
+  const now = Date.now()
+  const lastAt = ctx.lastPrewarmAtByEndpoint.get(prewarmUrl)
+  if (!opts?.force && lastAt !== undefined && now - lastAt < cooldownMs) {
+    return { warmed: false, skippedReason: "cooldown", elapsedMs: 0 }
+  }
+
+  const fetchFn = ctx.options.prewarmFetchImpl ?? globalThis.fetch
+  const timeoutMs = Math.max(250, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 8_000)))
+  const prewarmController = new AbortController()
+  activeQwen4PrewarmByCtx.set(ctx, prewarmController)
+
+  const systemPrompt = buildCompactLocalCodingSystemPrompt({
+    cwd: ctx.cwd,
+    modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
+    contextTokens
+  })
+
+  const run = (async (): Promise<InferencePrewarmResult> => {
+    try {
+      const signal = AbortSignal.any([prewarmController.signal, AbortSignal.timeout(timeoutMs)])
+      const resp = await fetchFn(prewarmUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-openagents-client": "opencode-v2-effect",
+          "x-openagents-prewarm": "1"
+        },
+        body: JSON.stringify({
+          model: PSIONIC_QWEN4_MODEL_ID,
+          messages: [{ role: "system", content: systemPrompt }]
+        }),
+        signal
+      })
+      await resp.body?.cancel().catch(() => undefined)
+
+      if (resp.ok) {
+        const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+        ctx.lastPrewarmAtByEndpoint.set(prewarmUrl, Date.now())
+        return { warmed: true, status: resp.status, elapsedMs }
+      }
+
+      if (
+        (resp.status === 404 || resp.status === 405 || resp.status === 501) &&
+        !prewarmController.signal.aborted &&
+        !ctx.closed &&
+        ctx.activeSessions.size === 0
+      ) {
+        const fallbackSignal = AbortSignal.any([
+          prewarmController.signal,
+          AbortSignal.timeout(timeoutMs)
+        ])
+        const fallbackResp = await fetchFn(chatUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-openagents-client": "opencode-v2-effect",
+            "x-openagents-prewarm": "1"
+          },
+          body: JSON.stringify({
+            model: PSIONIC_QWEN4_MODEL_ID,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: "Ready." }
+            ],
+            max_tokens: 1,
+            temperature: 0,
+            repeat_penalty: 1.0,
+            presence_penalty: 0,
+            frequency_penalty: 0,
+            reasoning_effort: "off",
+            stream: true
+          }),
+          signal: fallbackSignal
+        })
+        if (fallbackResp.body) {
+          const reader = fallbackResp.body.getReader()
+          try {
+            await reader.read()
+          } finally {
+            await reader.cancel().catch(() => undefined)
+          }
+        }
+        const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+        if (prewarmController.signal.aborted || ctx.activeSessions.size > 0) {
+          return { warmed: false, skippedReason: "in_flight", elapsedMs }
+        }
+        if (fallbackResp.ok) {
+          ctx.lastPrewarmAtByEndpoint.set(prewarmUrl, Date.now())
+          return { warmed: true, status: fallbackResp.status, elapsedMs }
+        }
+        return { warmed: false, status: fallbackResp.status, skippedReason: "offline", elapsedMs }
+      }
+
+      const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+      return { warmed: false, status: resp.status, skippedReason: "offline", elapsedMs }
+    } catch {
+      const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+      if (prewarmController.signal.aborted) {
+        return {
+          warmed: false,
+          skippedReason: ctx.closed ? "closed" : "in_flight",
+          elapsedMs
+        }
+      }
+      return { warmed: false, skippedReason: "offline", elapsedMs }
+    } finally {
+      if (activeQwen4PrewarmByCtx.get(ctx) === prewarmController) {
+        activeQwen4PrewarmByCtx.delete(ctx)
+      }
+      ctx.inFlightPrewarmByEndpoint.delete(prewarmUrl)
+    }
+  })()
+
+  ctx.inFlightPrewarmByEndpoint.set(prewarmUrl, run)
+  return run
+}
+
 export async function prewarmInferenceConnection(
   ctx: OpenAgentsEngineContext,
   opts?: {
@@ -37,6 +228,14 @@ export async function prewarmInferenceConnection(
   }
   const active = ctx.resolveActiveProviderAndContext(ctx.activeSessionId ?? undefined)
   if (active.providerID !== OPENAGENTS_PROVIDER_ID) {
+    const candidateModel = opts?.model ?? ctx.selectedModel
+    if (
+      active.providerID === PSIONIC_PROVIDER_ID &&
+      isPsionicQwen4ModelId(candidateModel) &&
+      typeof ctx.options.psionic?.ensureQwen4ServerBaseUrl === "function"
+    ) {
+      return prewarmLocalQwen4Prefix(ctx, active.contextTokens, opts)
+    }
     return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
   }
   let authHeader = ctx.authHeader?.trim() ?? ""
@@ -119,6 +318,10 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
     const psionicOptions: PsionicProviderPluginOptions | undefined = ctx.options.psionic
       ? {
           ...ctx.options.psionic,
+          onBeforeQwen4Request: () => {
+            abortActiveQwen4Prewarm(ctx)
+            ctx.options.psionic?.onBeforeQwen4Request?.()
+          },
           shouldBumpSampling: (sessionID) => {
             const harnessLevel = sessionID ? (ctx.samplingRepeatBumpLevelBySession.get(sessionID) ?? 0) : 0
             const ext = ctx.options.psionic?.shouldBumpSampling?.(sessionID)

@@ -3,7 +3,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HttpSidecarSupervisor, isProcessAlive } from "@openagentsinc/agent";
+import {
+  HttpSidecarSupervisor,
+  PSIONIC_PROVIDER_ID,
+  PSIONIC_QWEN4_MODEL_ID,
+  buildCompactLocalCodingSystemPrompt,
+  isProcessAlive,
+  resolveHarnessModelIdentity,
+} from "@openagentsinc/agent";
+import {
+  forwardPsionicQwen4WorkspaceContext,
+  type Qwen4WorkspaceContextSnippet,
+} from "@openagentsinc/agent/psionicProviderPlugin.ts";
 import {
   QWEN4_35B_A3B_CUSTOM,
   QWEN4_35B_A3B_IQ2XS,
@@ -29,6 +40,7 @@ export interface Qwen4LocalResolvedPaths {
   readonly mtpPath: string | null;
   readonly mmprojPresent: boolean;
   readonly mmprojPath: string | null;
+  readonly prefixCacheDir: string | null;
 }
 
 export interface Qwen4LocalPathOptions {
@@ -58,6 +70,12 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly getPreferredVariantId?: (() => string | null | undefined) | undefined;
   readonly getMtpEnabled?: (() => boolean) | undefined;
   readonly getMmprojEnabled?: (() => boolean) | undefined;
+  /** Optional predicate returning true while an active user turn is running so idle prewarm skips/aborts. */
+  readonly isTurnActive?: (() => boolean) | undefined;
+  /** Optional Working Directory resolver used to render the static Qwen4 system prompt during idle prewarm. */
+  readonly getPrewarmCwd?: (() => string) | undefined;
+  /** Whether `prewarm()` should background-warm the Qwen4 system prefix after `/health` passes (default `true`). */
+  readonly autoPrewarmPrefix?: boolean | undefined;
   readonly totalMemBytes?: number | undefined;
   readonly gpuVramTotalGB?: number | undefined;
   readonly spawnCommand?:
@@ -97,6 +115,17 @@ export interface Qwen4LocalServerSnapshot {
 
 const QWEN4_STATUS_LOG_PREFIX = "[psionic-qwen4-status] ";
 
+export function resolveQwen4PrefixCacheDir(
+  homeDir: string = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const explicit = env["QWEN4_PREFIX_CACHE_DIR"]?.trim();
+  if (explicit && explicit.length > 0) {
+    return explicit;
+  }
+  return path.join(homeDir, ".openagents", "cache", "psionic");
+}
+
 export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | null {
   const idx = line.indexOf(QWEN4_STATUS_LOG_PREFIX);
   if (idx === -1) return null;
@@ -108,10 +137,30 @@ export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | 
     const rec = raw as Record<string, unknown>;
     const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : "";
     if (phase.length === 0) return null;
-    const detail =
+    let detail =
       typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
         ? rec["detail"].trim()
         : undefined;
+    if (detail === undefined) {
+      const repackPct =
+        typeof rec["repack_pct"] === "number" && Number.isFinite(rec["repack_pct"])
+          ? Math.max(0, Math.min(100, Math.round(rec["repack_pct"])))
+          : undefined;
+      const repackDoneMb =
+        typeof rec["repack_done_mb"] === "number" && Number.isFinite(rec["repack_done_mb"])
+          ? Math.round(rec["repack_done_mb"])
+          : undefined;
+      const repackTotalMb =
+        typeof rec["repack_total_mb"] === "number" && Number.isFinite(rec["repack_total_mb"])
+          ? Math.round(rec["repack_total_mb"])
+          : undefined;
+      if (repackDoneMb !== undefined && repackTotalMb !== undefined && repackTotalMb > 0) {
+        const pct = repackPct ?? Math.min(100, Math.round((repackDoneMb / repackTotalMb) * 100));
+        detail = `${pct}% (${repackDoneMb} / ${repackTotalMb} MiB · cached in ~/.openagents/cache/psionic)`;
+      } else if (repackPct !== undefined) {
+        detail = `${repackPct}% · caching Q4 trunk repack`;
+      }
+    }
     return {
       phase,
       ...(detail !== undefined ? { detail } : {}),
@@ -242,6 +291,7 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
       mtpPath: null,
       mmprojPresent: false,
       mmprojPath: null,
+      prefixCacheDir: null,
     };
   }
 
@@ -509,6 +559,7 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
     mtpPath,
     mmprojPresent: mmprojPath !== null,
     mmprojPath,
+    prefixCacheDir: resolveQwen4PrefixCacheDir(homeDir, env),
   };
 }
 
@@ -563,6 +614,8 @@ export class Qwen4LocalSupervisor {
   private lastSpawnedModelFile: string | null = null;
   private lastSpawnedWithMtp = false;
   private lastSpawnedWithMmproj = false;
+  private activePrewarmController: AbortController | null = null;
+  private activePrewarmPromise: Promise<boolean> | null = null;
   private readonly defaultPort: number;
   private readonly opts: Qwen4LocalSupervisorOptions;
   private readonly httpSupervisor: HttpSidecarSupervisor<Qwen4HealthPayload>;
@@ -681,17 +734,181 @@ export class Qwen4LocalSupervisor {
     }
   }
 
+  getPrefixCacheDir(): string {
+    const homeDir = this.opts.homeDir ?? os.homedir();
+    const env = this.opts.env ?? process.env;
+    return resolveQwen4PrefixCacheDir(homeDir, env);
+  }
+
+  abortActivePrewarm(): void {
+    const ctrl = this.activePrewarmController;
+    if (ctrl) {
+      this.activePrewarmController = null;
+      ctrl.abort(new Error("qwen4_prewarm_aborted"));
+    }
+  }
+
+  async waitForPrewarmIdle(): Promise<void> {
+    if (this.activePrewarmPromise) {
+      await this.activePrewarmPromise.catch(() => false);
+    }
+  }
+
+  async prewarmPrefixSnapshot(opts?: {
+    readonly systemPrompt?: string | undefined;
+    readonly tools?: readonly unknown[] | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly timeoutMs?: number | undefined;
+  }): Promise<boolean> {
+    if (this.opts.isTurnActive?.() === true) {
+      return false;
+    }
+    const baseUrl = this.activeBaseUrl;
+    if (!baseUrl) {
+      return false;
+    }
+    if (opts?.signal?.aborted) {
+      return false;
+    }
+
+    this.abortActivePrewarm();
+    const controller = new AbortController();
+    this.activePrewarmController = controller;
+    const onExternalAbort = () => controller.abort(opts?.signal?.reason);
+    opts?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    const fetchFn = this.opts.fetchFn ?? globalThis.fetch;
+    const timeoutMs = Math.max(200, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 6_000)));
+    const rootUrl = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+    const prewarmUrl = `${rootUrl}/v1/prefix/prewarm`;
+    const chatUrl = `${rootUrl}/v1/chat/completions`;
+    const systemPrompt =
+      opts?.systemPrompt ??
+      buildCompactLocalCodingSystemPrompt({
+        cwd: this.opts.getPrewarmCwd?.() ?? process.cwd(),
+        modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
+        contextTokens: this.getEffectiveContextTokens(),
+      });
+
+    let task: Promise<boolean> | null = null;
+    task = (async (): Promise<boolean> => {
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+        const resp = await fetchFn(prewarmUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-openagents-prewarm": "1",
+          },
+          body: JSON.stringify({
+            model: PSIONIC_QWEN4_MODEL_ID,
+            messages: [{ role: "system", content: systemPrompt }],
+            ...(opts?.tools ? { tools: opts.tools } : {}),
+          }),
+          signal,
+        });
+        await resp.body?.cancel().catch(() => undefined);
+        if (resp.ok) {
+          return true;
+        }
+        if (
+          (resp.status === 404 || resp.status === 405 || resp.status === 501) &&
+          !controller.signal.aborted &&
+          this.opts.isTurnActive?.() !== true &&
+          this.activeBaseUrl !== null
+        ) {
+          const fallbackSignal = AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(timeoutMs),
+          ]);
+          const fallbackResp = await fetchFn(chatUrl, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-openagents-prewarm": "1",
+            },
+            body: JSON.stringify({
+              model: PSIONIC_QWEN4_MODEL_ID,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: "Ready." },
+              ],
+              ...(opts?.tools ? { tools: opts.tools } : {}),
+              max_tokens: 1,
+              temperature: 0,
+              repeat_penalty: 1.0,
+              presence_penalty: 0,
+              frequency_penalty: 0,
+              reasoning_effort: "off",
+              stream: true,
+            }),
+            signal: fallbackSignal,
+          });
+          if (fallbackResp.body) {
+            const reader = fallbackResp.body.getReader();
+            try {
+              await reader.read();
+            } finally {
+              await reader.cancel().catch(() => undefined);
+            }
+          }
+          if (controller.signal.aborted) {
+            return false;
+          }
+          return fallbackResp.ok;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        opts?.signal?.removeEventListener("abort", onExternalAbort);
+        if (this.activePrewarmController === controller) {
+          this.activePrewarmController = null;
+        }
+        if (this.activePrewarmPromise === task) {
+          this.activePrewarmPromise = null;
+        }
+      }
+    })();
+
+    this.activePrewarmPromise = task;
+    return task;
+  }
+
+  async pushWorkspaceContext(
+    snippetsOrPayload: ReadonlyArray<Qwen4WorkspaceContextSnippet> | string,
+    opts?: { readonly timeoutMs?: number | undefined },
+  ): Promise<boolean> {
+    const envUrl = (this.opts.env ?? process.env)["OA_PSIONIC_QWEN4_URL"]?.trim();
+    const baseUrl = envUrl || this.activeBaseUrl;
+    if (!baseUrl) {
+      return false;
+    }
+    const res = await forwardPsionicQwen4WorkspaceContext(baseUrl, snippetsOrPayload, {
+      fetchImpl: this.opts.fetchFn,
+      timeoutMs: opts?.timeoutMs,
+    });
+    return res.sent;
+  }
+
   prewarm(): Promise<string | null> {
     const resolved = this.resolvePaths();
     if (!this.opts.spawnCommand && !resolved.installed) {
       return Promise.resolve(null);
     }
-    return this.ensureServerBaseUrl().catch((err: unknown) => {
-      this.opts.logWarn?.(
-        `Qwen4 local prewarm failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return null;
-    });
+    return this.ensureServerBaseUrl({ preservePrewarm: true })
+      .then((baseUrl) => {
+        if (this.opts.autoPrewarmPrefix !== false && this.opts.isTurnActive?.() !== true) {
+          void this.prewarmPrefixSnapshot().catch(() => false);
+        }
+        return baseUrl;
+      })
+      .catch((err: unknown) => {
+        this.opts.logWarn?.(
+          `Qwen4 local prewarm failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+      });
   }
 
   getServerSnapshot(): Qwen4LocalServerSnapshot {
@@ -730,7 +947,11 @@ export class Qwen4LocalSupervisor {
     };
   }
 
-  async ensureServerBaseUrl(): Promise<string> {
+  async ensureServerBaseUrl(internalOpts?: { readonly preservePrewarm?: boolean }): Promise<string> {
+    if (!internalOpts?.preservePrewarm) {
+      // Immediately cancel any idle background prefix prewarm when a real user turn starts!
+      this.abortActivePrewarm();
+    }
     const envUrl = (this.opts.env ?? process.env)["OA_PSIONIC_QWEN4_URL"]?.trim();
     if (envUrl) {
       return envUrl.endsWith("/v1") ? envUrl : `${envUrl.replace(/\/+$/, "")}/v1`;
@@ -816,6 +1037,18 @@ export class Qwen4LocalSupervisor {
     const useMmproj = mmprojEnabled && resolved.mmprojPresent && Boolean(resolved.mmprojPath);
 
     const env = this.opts.env ?? process.env;
+    const prefixCacheDir = resolveQwen4PrefixCacheDir(homeDir, env);
+    try {
+      fs.mkdirSync(prefixCacheDir, { recursive: true });
+    } catch {
+      // Best-effort cache directory creation; never block sidecar spawn on read-only test roots.
+    }
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...env,
+      QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
+      ...(env["QWEN4_CACHE_DIR"]?.trim() ? {} : { QWEN4_CACHE_DIR: prefixCacheDir }),
+      ...(env["QWEN4_REPACK_CACHE_DIR"]?.trim() ? {} : { QWEN4_REPACK_CACHE_DIR: prefixCacheDir }),
+    };
     const rawDraftK =
       this.opts.draftK ??
       (env["OA_PSIONIC_QWEN4_DRAFT_K"]?.trim()
@@ -863,7 +1096,7 @@ export class Qwen4LocalSupervisor {
         port,
         logFilePath,
         ...(this.httpSupervisor.pidFilePath ? { runDir } : {}),
-        ...(this.opts.env ? { env: this.opts.env } : {}),
+        env: spawnEnv,
         logTailLines: 5,
         onSpawned: (proc) => {
           this.opts.logInfo?.(`Spawned psionic-qwen4-serve on ${baseUrl} (pid=${proc.pid ?? -1})`);
@@ -908,6 +1141,7 @@ export class Qwen4LocalSupervisor {
 
   async dispose(): Promise<void> {
     this.lifecycleGen += 1;
+    this.abortActivePrewarm();
     this.activeBaseUrl = null;
     this.lastHealth = null;
     this.lastError = null;

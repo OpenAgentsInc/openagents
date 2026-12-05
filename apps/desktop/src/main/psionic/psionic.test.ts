@@ -25,16 +25,22 @@ import {
   QWEN4_35B_A3B_IQ2XS,
   QWEN4_35B_A3B_Q4KM,
   QWEN4_35B_A3B_Q8_0,
+  QWEN4_GDN_STATE_BYTES,
   QWEN4_MMPROJ_BF16_COMPANION,
+  QWEN4_MMPROJ_STEADY_VRAM_BYTES,
   QWEN4_MODEL_CATALOG,
   QWEN4_MTP_Q4KM_COMPANION,
+  QWEN4_PLE_VRAM_BYTES,
+  estimateQwen4SteadyGpuBytes,
   evaluateHardwarePolicy,
   getBaseVariant,
   getFreeDiskBytes,
   getVariantById,
+  maxAllowedQwen4ContextTokens,
   probeHardware,
   recommendQwen4ContextTokens,
   resolvePsionicBinary,
+  resolveQwen4KvCacheMode,
   selectDefaultQwen4Variant,
   selectDefaultVariant,
   validateGGUFHeader,
@@ -249,6 +255,9 @@ describe("catalog", () => {
     );
     expect(QWEN4_35B_A3B_IQ2XS.gpuResidentBytes).toBe(12_943_101_440);
     expect(QWEN4_35B_A3B_IQ2XS.pleMmapBytes).toBe(11_520_258_048);
+    expect(QWEN4_35B_A3B_IQ2XS.repackPreset).toBe(true);
+    expect(QWEN4_35B_A3B_IQ2XS.activeStepBytes).toBe(1_580_000_000);
+    expect(QWEN4_35B_A3B_IQ2XS.kvCacheTierSummary).toContain("Hadamard q4_0");
 
     expect(QWEN4_35B_A3B_Q8_0.expectedBytes).toBe(59_402_710_432);
     expect(QWEN4_35B_A3B_Q8_0.sha256).toBe(
@@ -1305,7 +1314,43 @@ describe("PsionicLocalModelManager facade", () => {
 });
 
 describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp GGUF check & companions (#14337)", () => {
-  it("admits Qwen4 variants using gpuResidentBytes rather than disk expectedBytes and scales QSA context up to 262144", () => {
+  it("admits Qwen4 variants using kv_q8/q4_0, 0 MiB PLE VRAM, 30 MiB BF16 GDN state, and unlocks 256K across 16 GB CUDA, 24 GB CUDA, and 36 GB Mac (#14337, #14357)", () => {
+    expect(QWEN4_PLE_VRAM_BYTES).toBe(0);
+    expect(QWEN4_MMPROJ_STEADY_VRAM_BYTES).toBe(0);
+    expect(QWEN4_GDN_STATE_BYTES).toBe(30 * 1024 * 1024);
+    expect(resolveQwen4KvCacheMode("cuda", 16, 262_144)).toBe("kv_q4");
+    expect(resolveQwen4KvCacheMode("cuda", 24, 262_144)).toBe("kv_q8");
+    expect(resolveQwen4KvCacheMode("metal", 0, 262_144)).toBe("kv_q8");
+
+    const estCuda16 = estimateQwen4SteadyGpuBytes({
+      variant: QWEN4_35B_A3B_IQ2XS,
+      backend: "cuda",
+      gpuVramTotalGB: 16,
+      ctxTokens: 262_144,
+    });
+    expect(estCuda16.kvMode).toBe("kv_q4");
+    expect(estCuda16.pleVramBytes).toBe(0);
+    expect(estCuda16.mmprojSteadyVramBytes).toBe(0);
+    expect(estCuda16.totalGpuGiB).toBeCloseTo(15.1, 1);
+
+    const estCuda24 = estimateQwen4SteadyGpuBytes({
+      variant: QWEN4_35B_A3B_Q4KM,
+      backend: "cuda",
+      gpuVramTotalGB: 24,
+      ctxTokens: 262_144,
+    });
+    expect(estCuda24.kvMode).toBe("kv_q8");
+    expect(estCuda24.totalGpuGiB).toBeCloseTo(22.4, 1);
+
+    const estMac36 = estimateQwen4SteadyGpuBytes({
+      variant: QWEN4_35B_A3B_Q4KM,
+      backend: "metal",
+      gpuVramTotalGB: 0,
+      ctxTokens: 262_144,
+    });
+    expect(estMac36.kvMode).toBe("kv_q8");
+    expect(estMac36.totalGpuGiB).toBeCloseTo(21.1, 1);
+
     const baseMacReport = {
       ok: true,
       platform: "darwin" as const,
@@ -1330,14 +1375,15 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
       probeError: null,
     };
 
-    // 32 GB Mac: IQ2_XS (12.05 GiB GPU) is supported at 32768 ctx; Q4_K_M (minRamGB=36) is rejected
+    // 32 GB Mac: IQ2_XS (12.05 GiB GPU) is supported at 131072 ctx (up to 262144 max); Q4_K_M (minRamGB=36) is rejected
     const mac32Iq2 = evaluateHardwarePolicy(
       { ...baseMacReport, systemRamMB: 32_768, systemRamGB: 32, workingSetMB: 24_576 },
       QWEN4_35B_A3B_IQ2XS,
     );
     expect(mac32Iq2.verdict).toBe("LM_HW_OK");
     expect(mac32Iq2.supported).toBe(true);
-    expect(mac32Iq2.recommendedCtx).toBe(32768);
+    expect(mac32Iq2.recommendedCtx).toBe(131072);
+    expect(maxAllowedQwen4ContextTokens("metal", 24, 0, true)).toBe(262_144);
 
     const mac32Q4 = evaluateHardwarePolicy(
       { ...baseMacReport, systemRamMB: 32_768, systemRamGB: 32, workingSetMB: 24_576 },
@@ -1346,23 +1392,24 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
     expect(mac32Q4.verdict).toBe("LM_HW_LOW_RAM_MAC");
     expect(mac32Q4.supported).toBe(false);
 
-    // 36 GB Mac with 27 GiB Metal working set: Q4_K_M is 33.5 GiB on disk (>27 GiB) but 23.06 GiB GPU-resident (<=27 GiB) -> OK!
+    // 36 GB Mac with 27 GiB Metal working set: Q4_K_M fits at ~21.1 GiB wired with 256K kv_q8 -> 262144 ctx!
     const mac36Q4 = evaluateHardwarePolicy(
       { ...baseMacReport, systemRamMB: 36_864, systemRamGB: 36, workingSetMB: 27_648 },
       QWEN4_35B_A3B_Q4KM,
     );
     expect(mac36Q4.verdict).toBe("LM_HW_OK");
     expect(mac36Q4.supported).toBe(true);
-    expect(mac36Q4.recommendedCtx).toBe(32768);
+    expect(mac36Q4.recommendedCtx).toBe(262144);
+    expect(mac36Q4.kvCacheMode).toBe("kv_q8");
 
-    // 48 GB Mac -> 65536 ctx; 64 GB Mac -> 131072 ctx; 128 GB Mac -> 262144 ctx; Inkling stays 32768
-    expect(evaluateHardwarePolicy(baseMacReport, QWEN4_35B_A3B_Q4KM).recommendedCtx).toBe(65536);
+    // 48 GB / 64 GB / 128 GB Mac -> 262144 ctx; Inkling stays 32768
+    expect(evaluateHardwarePolicy(baseMacReport, QWEN4_35B_A3B_Q4KM).recommendedCtx).toBe(262144);
     expect(
       evaluateHardwarePolicy(
         { ...baseMacReport, systemRamMB: 65_536, systemRamGB: 64, workingSetMB: 49_152 },
         QWEN4_35B_A3B_Q4KM,
       ).recommendedCtx,
-    ).toBe(131072);
+    ).toBe(262144);
     const mac128Q4 = evaluateHardwarePolicy(
       { ...baseMacReport, systemRamMB: 131_072, systemRamGB: 128, workingSetMB: 98_304 },
       QWEN4_35B_A3B_Q4KM,
@@ -1376,7 +1423,7 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
       ).recommendedCtx,
     ).toBe(32768);
 
-    // 16 GB CUDA: IQ2_XS (24.47 GB disk, 12.05 GiB GPU-resident) -> OK; Q4_K_M -> LOW_VRAM_CUDA
+    // 16 GB CUDA: IQ2_XS fast-repacked 16G preset + Hadamard q4_0 KV -> OK at 262144 ctx (~15.1 GiB); Q4_K_M -> LOW_VRAM_CUDA
     const baseCudaReport = {
       ...baseMacReport,
       platform: "linux" as const,
@@ -1391,12 +1438,16 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
       gpuVramTotalGB: 16,
       gpuVramFreeMB: 15_500,
     };
-    expect(evaluateHardwarePolicy(baseCudaReport, QWEN4_35B_A3B_IQ2XS).verdict).toBe("LM_HW_OK");
+    const cuda16Policy = evaluateHardwarePolicy(baseCudaReport, QWEN4_35B_A3B_IQ2XS);
+    expect(cuda16Policy.verdict).toBe("LM_HW_OK");
+    expect(cuda16Policy.recommendedCtx).toBe(262144);
+    expect(cuda16Policy.kvCacheMode).toBe("kv_q4");
+    expect(maxAllowedQwen4ContextTokens("cuda", 64, 16, true)).toBe(262_144);
     expect(evaluateHardwarePolicy(baseCudaReport, QWEN4_35B_A3B_Q4KM).verdict).toBe(
       "LM_HW_LOW_VRAM_CUDA",
     );
 
-    // 24 GB CUDA: Q4_K_M (36.01 GB disk, 23.06 GiB GPU-resident + 13.11 GiB host PLE mmap) -> OK!
+    // 24 GB CUDA: Q4_K_M (~22.4 GiB VRAM @ 256K kv_q8 + 13.1 GiB host PLE mmap) -> OK at 262144 ctx!
     const cuda24 = {
       ...baseCudaReport,
       deviceName: "NVIDIA RTX 4090",
@@ -1407,8 +1458,9 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
     const cuda24Policy = evaluateHardwarePolicy(cuda24, QWEN4_35B_A3B_Q4KM);
     expect(cuda24Policy.verdict).toBe("LM_HW_OK");
     expect(cuda24Policy.supported).toBe(true);
-    expect(cuda24Policy.recommendedCtx).toBe(32768);
-    expect(recommendQwen4ContextTokens("cuda", 64, 48)).toBe(131072);
+    expect(cuda24Policy.recommendedCtx).toBe(262144);
+    expect(cuda24Policy.kvCacheMode).toBe("kv_q8");
+    expect(recommendQwen4ContextTokens("cuda", 64, 48)).toBe(262144);
   });
 
   it("downloads and atomically SHA-256 verifies 2-shard Qwen4 GGUFs, validates qwen4exp headers, recognizes pre-existing files without manifest, and manages MTP/mmproj companions", async () => {
@@ -1494,6 +1546,7 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
     };
 
     const store = new PsionicModelStore({
+      homeDir: tmp,
       rootDir: path.join(tmp, "models"),
       catalog: [multiShardVariant, q4kmPreexisting, QWEN4_35B_A3B_CUSTOM, INKLING_2_MINI_IQ4_NL],
       companions: [DSPARK_MTP_COMPANION, mtpComp, mmprojComp],
@@ -1552,5 +1605,15 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
     const customManifest = await store.importCustomModel(qwen4File, QWEN4_35B_A3B_CUSTOM.id);
     expect(customManifest.model_id).toBe(QWEN4_35B_A3B_CUSTOM.id);
     expect(store.isInstalled(QWEN4_35B_A3B_CUSTOM.id)).toBe(true);
+
+    // 6. Repack cache (`~/.openagents/cache/psionic/repack-<sha256>.bin`) is detected and cleaned on deleteVariant()
+    const repackDir = store.psionicCacheDir();
+    await fsp.mkdir(repackDir, { recursive: true });
+    const repackFile = path.join(repackDir, `repack-${sha256Hex(shard1)}.bin`);
+    await fsp.writeFile(repackFile, Buffer.alloc(2048, 0xaa));
+    expect(store.hasQwen4RepackCache(multiShardVariant.id)).toBe(true);
+    await store.deleteVariant(multiShardVariant.id);
+    expect(store.hasQwen4RepackCache(multiShardVariant.id)).toBe(false);
+    expect(fs.existsSync(repackFile)).toBe(false);
   });
 });

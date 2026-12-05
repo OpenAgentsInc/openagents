@@ -12,6 +12,14 @@ import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  buildPsionicQwen4WorkspaceContextPayload,
+  DEFAULT_QWEN4_REPEAT_PENALTY,
+  forwardPsionicQwen4WorkspaceContext,
+  MAX_QWEN4_GPU_TOP_K,
+  MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  resolvePsionicQwen4WorkspaceContextUrl
+} from "../src/psionicProviderPlugin.ts"
+import {
   buildPsionicQwen4ModelCapabilities,
   DEFAULT_QWEN4_BASE_URL,
   DEFAULT_QWEN4_CONTEXT_TOKENS,
@@ -362,9 +370,14 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       }
     )
     expect(withoutVision["model"]).toBe(PSIONIC_QWEN4_MODEL_ID)
+    expect(withoutVision["temperature"]).toBe(0)
     expect(withoutVision["temperature"]).toBe(DEFAULT_QWEN4_TEMPERATURE)
+    expect(withoutVision["repeat_penalty"]).toBe(DEFAULT_QWEN4_REPEAT_PENALTY)
+    expect(withoutVision["presence_penalty"]).toBe(0)
+    expect(withoutVision["frequency_penalty"]).toBe(0)
     expect(withoutVision["top_p"]).toBe(DEFAULT_QWEN4_TOP_P)
     expect(withoutVision["top_k"]).toBe(DEFAULT_QWEN4_TOP_K)
+    expect(withoutVision["top_k"]).toBeLessThanOrEqual(MAX_QWEN4_GPU_TOP_K)
     expect(withoutVision["reasoning_effort"]).toBe("high")
     expect(withoutVision["preserve_thinking"]).toBe(true)
     expect(withoutVision["stream_options"]).toEqual({ include_usage: true })
@@ -411,11 +424,42 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
     expect(visionParts[4]?.["type"]).toBe("text")
     expect(String(visionParts[4]?.["text"])).toContain("does not support audio/video")
 
-    // 3. Disabled thinking (`enable_thinking: false`) + repeatSamplingBump (#14226)
+    // 3. Mild repeat signal (`repeatSamplingBump: 1`) keeps greedy `temperature: 0` & zero penalties so `dvocab` stays active!
+    const mildRepeat = normalizePsionicQwen4RequestBody(
+      {
+        model: PSIONIC_QWEN4_MODEL_ID,
+        messages: [{ role: "user", content: "continue coding" }]
+      },
+      {
+        reasoningEffort: "medium",
+        repeatSamplingBump: 1
+      }
+    )
+    expect(mildRepeat["temperature"]).toBe(0)
+    expect(mildRepeat["repeat_penalty"]).toBe(1.0)
+    expect(mildRepeat["presence_penalty"]).toBe(0)
+    expect(mildRepeat["frequency_penalty"]).toBe(0)
+
+    // 4. Explicit creative turn (`temperature > 0`) caps `top_k` to <= 40 (<= 64 GPU fast-path)!
+    const explicitCreative = normalizePsionicQwen4RequestBody({
+      model: PSIONIC_QWEN4_MODEL_ID,
+      temperature: 0.7,
+      top_k: 250,
+      messages: [{ role: "user", content: "brainstorm names" }]
+    })
+    expect(explicitCreative["temperature"]).toBe(0.7)
+    expect(explicitCreative["top_k"]).toBe(40)
+    expect(Number(explicitCreative["top_k"])).toBeLessThanOrEqual(MAX_QWEN4_GPU_TOP_K)
+    expect(explicitCreative["repeat_penalty"]).toBe(1.0)
+    expect(explicitCreative["presence_penalty"]).toBe(0)
+    expect(explicitCreative["frequency_penalty"]).toBe(0)
+
+    // 5. Disabled thinking (`enable_thinking: false`) + severe degeneration loop (`repeatSamplingBump: 2`)
     const disabledThinkingBumped = normalizePsionicQwen4RequestBody(
       {
         model: PSIONIC_QWEN4_MODEL_ID,
         enable_thinking: false,
+        top_k: 128,
         messages: [{ role: "user", content: "hi" }]
       },
       {
@@ -425,7 +469,9 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
     )
     expect(disabledThinkingBumped["reasoning_effort"]).toBe("off")
     expect(disabledThinkingBumped["temperature"]).toBe(1.0)
-    expect(disabledThinkingBumped["top_k"]).toBe(20)
+    expect(disabledThinkingBumped["top_k"]).toBe(40)
+    expect(Number(disabledThinkingBumped["top_k"])).toBeLessThanOrEqual(MAX_QWEN4_GPU_TOP_K)
+    expect(disabledThinkingBumped["repeat_penalty"]).toBe(1.0)
     expect(disabledThinkingBumped["presence_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY)
     expect(disabledThinkingBumped["frequency_penalty"]).toBe(
       PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
@@ -620,10 +666,18 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
     fs.writeFileSync(secretFile, "qwen4-loopback-verified-99\n", "utf8")
 
     const receivedBodies: Array<Record<string, unknown>> = []
+    const receivedWorkspaceContexts: Array<Record<string, unknown>> = []
     const telemetryEvents: Array<PsionicTurnTelemetry> = []
     let turnStep = 0
 
     const mock = await startMockQwen4Server(async (req, res) => {
+      if (req.url === "/v1/workspace-context") {
+        const ctxBody = await readJsonBody(req)
+        receivedWorkspaceContexts.push(ctxBody)
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+        return
+      }
       expect(req.url).toBe("/v1/chat/completions")
       const body = await readJsonBody(req)
       const tools = Array.isArray(body["tools"]) ? body["tools"] : []
@@ -794,9 +848,12 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
 
       const step1Body = receivedBodies[0]!
       expect(step1Body["model"]).toBe(PSIONIC_QWEN4_MODEL_ID)
-      expect(step1Body["temperature"]).toBe(1.0)
+      expect(step1Body["temperature"]).toBe(0)
+      expect(step1Body["repeat_penalty"]).toBe(1.0)
+      expect(step1Body["presence_penalty"]).toBe(0)
+      expect(step1Body["frequency_penalty"]).toBe(0)
       expect(step1Body["top_p"]).toBe(0.95)
-      expect(step1Body["top_k"]).toBe(20)
+      expect(step1Body["top_k"]).toBe(40)
       expect(step1Body["reasoning_effort"]).toBe("high")
       expect(step1Body["preserve_thinking"]).toBe(true)
       const step1Json = JSON.stringify(step1Body["messages"] ?? [])
@@ -809,6 +866,13 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
       const step2Json = JSON.stringify(step2Body["messages"] ?? [])
       expect(step2Json).toContain("qwen4-loopback-verified-99")
       expect(step2Json).toContain("Vision is off; let me read qwen4-note.txt using a tool call.")
+
+      // Wait briefly if async fire-and-forget workspace-context POST is settling
+      for (let i = 0; i < 10 && receivedWorkspaceContexts.length === 0; i++) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      expect(receivedWorkspaceContexts.length).toBeGreaterThanOrEqual(1)
+      expect(JSON.stringify(receivedWorkspaceContexts[0])).toContain("qwen4-loopback-verified-99")
 
       // Turn 2: visionReady === true -> image_url data URI passes straight through!
       await engineVisionOn.sendPrompt("Now inspect this screenshot with vision enabled", {
@@ -1252,6 +1316,196 @@ describe("Psionic Qwen4-35B-A3B Provider Plugin & OpenAgentsEngine E2E (#14338)"
     } finally {
       await engine.close()
       await mock.close()
+    }
+  }, 30_000)
+
+  it("bounds active workspace file context payloads to <= 64 KB, strips read line-number gutters, and silently ignores 404/timeouts on older binaries (#14357)", async () => {
+    expect(resolvePsionicQwen4WorkspaceContextUrl("http://127.0.0.1:8093/v1")).toBe(
+      "http://127.0.0.1:8093/v1/workspace-context"
+    )
+    expect(() => resolvePsionicQwen4WorkspaceContextUrl("https://example.com/v1")).toThrow()
+
+    const numberedRead = [
+      "   1|\texport function computeAlpha(input: number): number {",
+      "   2|\t  return input * 42",
+      "   3|\t}",
+      "[Psionic Read Window: Call read({ path: \"a.ts\", offset: 4, limit: 120 }) for next lines.]"
+    ].join("\n")
+
+    const oversized = `export const HUGE = "${"x".repeat(90_000)}"\n`
+    const payload = buildPsionicQwen4WorkspaceContextPayload([
+      { path: "src/alpha.ts", action: "read", content: numberedRead, updatedAtMs: 200 },
+      { path: "src/huge.ts", action: "edit", content: oversized, updatedAtMs: 100 }
+    ])
+    expect(payload).not.toBeNull()
+    expect(Buffer.byteLength(payload!, "utf8")).toBeLessThanOrEqual(
+      MAX_QWEN4_WORKSPACE_CONTEXT_BYTES
+    )
+    const parsed = JSON.parse(payload!) as {
+      files: Array<{ path: string; action: string; content: string }>
+    }
+    expect(parsed.files[0]?.path).toBe("src/alpha.ts")
+    expect(parsed.files[0]?.content).toContain("export function computeAlpha")
+    expect(parsed.files[0]?.content).not.toContain("1|")
+    expect(parsed.files[0]?.content).not.toContain("Psionic Read Window")
+
+    // Older binary returning 404 is ignored cleanly without throwing
+    const legacy404 = await startMockQwen4Server((_req, res) => {
+      res.writeHead(404)
+      res.end("Not Found")
+    })
+    const res404 = await forwardPsionicQwen4WorkspaceContext(legacy404.baseUrl, payload!)
+    expect(res404).toEqual({ sent: false, status: 404 })
+
+    // Timeout on unresponsive endpoint resolves { sent: false } without throwing
+    const stalled = await startMockQwen4Server(() => {
+      // Intentionally never respond
+    })
+    const resTimeout = await forwardPsionicQwen4WorkspaceContext(stalled.baseUrl, payload!, {
+      timeoutMs: 80
+    })
+    expect(resTimeout).toEqual({ sent: false })
+  })
+
+  it("prewarms local Qwen4 prefix via /v1/prefix/prewarm with 404 fallback to max_tokens=1 and aborts immediately when a real user turn starts (#14357)", async () => {
+    const workspace = makeTempDir("oa-qwen4-prewarm-ws-")
+    const cfg1 = makeTempDir("oa-qwen4-prewarm-cfg1-")
+    const cfg2 = makeTempDir("oa-qwen4-prewarm-cfg2-")
+
+    // 1. Direct /v1/prefix/prewarm 200 OK + 404 fallback to max_tokens=1 /v1/chat/completions
+    let supportPrefixEndpoint = true
+    const seenUrls: Array<string> = []
+    const seenChatBodies: Array<Record<string, unknown>> = []
+    const mockFallback = await startMockQwen4Server(async (req, res) => {
+      seenUrls.push(req.url ?? "")
+      const body = await readJsonBody(req)
+      if (req.url === "/v1/prefix/prewarm") {
+        if (supportPrefixEndpoint) {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ ok: true, cached_tokens: 1024 }))
+          return
+        }
+        res.writeHead(404)
+        res.end("Not Found")
+        return
+      }
+      if (req.url === "/v1/chat/completions") {
+        seenChatBodies.push(body)
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        writeQwen4SseFrame(res, "q4-warm-1", { role: "assistant", content: "ok" }, "length")
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const engine1 = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfg1,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => "http://127.0.0.1:18794/v1",
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mockFallback.baseUrl
+      },
+      harness: { gitSnapshot: false }
+    })
+
+    try {
+      engine1.setModel("psionic/qwen4-35b-a3b")
+      const directWarm = await engine1.prewarmInferenceConnection()
+      expect(directWarm.warmed).toBe(true)
+      expect(directWarm.status).toBe(200)
+      expect(seenUrls).toEqual(["/v1/prefix/prewarm"])
+
+      // Force a second prewarm with /v1/prefix/prewarm returning 404 -> falls back to max_tokens=1 chat completion!
+      supportPrefixEndpoint = false
+      const fallbackWarm = await engine1.prewarmInferenceConnection({ force: true })
+      expect(fallbackWarm.warmed).toBe(true)
+      expect(seenUrls).toEqual([
+        "/v1/prefix/prewarm",
+        "/v1/prefix/prewarm",
+        "/v1/chat/completions"
+      ])
+      expect(seenChatBodies[0]?.["max_tokens"]).toBe(1)
+      expect(seenChatBodies[0]?.["temperature"]).toBe(0)
+      expect(seenChatBodies[0]?.["repeat_penalty"]).toBe(1.0)
+    } finally {
+      await engine1.close()
+      await mockFallback.close()
+    }
+
+    // 2. Slow in-flight prewarm aborts immediately when a real user turn starts!
+    let prewarmSocketClosed = false
+    let releasePrewarmEntered!: () => void
+    const prewarmEntered = new Promise<void>((r) => {
+      releasePrewarmEntered = r
+    })
+
+    const mockAbort = await startMockQwen4Server(async (req, res) => {
+      await readJsonBody(req)
+      if (req.url === "/v1/prefix/prewarm") {
+        res.on("close", () => {
+          prewarmSocketClosed = true
+        })
+        releasePrewarmEntered()
+        // Hold prewarm open until client aborts
+        return
+      }
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeQwen4SseFrame(res, "q4-real-turn", {
+        role: "assistant",
+        content: "User turn preempted idle prewarm cleanly."
+      })
+      writeQwen4SseFrame(res, "q4-real-turn", {}, "stop", {
+        usage: { prompt_tokens: 80, completion_tokens: 8 }
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events2: Array<OpenAgentsEngineEvent> = []
+    const engine2 = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfg2,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => "http://127.0.0.1:18794/v1",
+        getContextLimit: () => 32_768,
+        ensureQwen4ServerBaseUrl: async () => mockAbort.baseUrl
+      },
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => events2.push(ev)
+    })
+
+    try {
+      await engine2.start()
+      engine2.setModel("psionic/qwen4-35b-a3b")
+      const inFlightWarm = engine2.prewarmInferenceConnection({ force: true, timeoutMs: 10_000 })
+      await prewarmEntered
+
+      await engine2.sendPrompt("Real user turn now", {
+        conversationId: "conv-qwen4-preempt-warm",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      await engine2.waitForIdle()
+      const warmOutcome = await inFlightWarm
+      expect(warmOutcome.warmed).toBe(false)
+      expect(warmOutcome.skippedReason).toBe("in_flight")
+      expect(prewarmSocketClosed).toBe(true)
+
+      const reply = events2
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(reply).toContain("User turn preempted idle prewarm cleanly.")
+    } finally {
+      await engine2.close()
+      await mockAbort.close()
     }
   }, 30_000)
 })

@@ -76,6 +76,12 @@ export interface PsionicModelVariant {
   readonly gpuResidentBytes?: number;
   /** CPU mmap'd Per-Layer Embedding (PLE) bytes excluded from GPU VRAM pressure. */
   readonly pleMmapBytes?: number;
+  /** Whether Psionic performs/uses a disk-cached Q4 trunk repack (`repack-<sha256>.bin`) on load (`#14357`). */
+  readonly repackPreset?: boolean;
+  /** Active per-token weight traffic bytes (`B_step`) after Q4 trunk repacking (`#14357`). */
+  readonly activeStepBytes?: number;
+  /** Honest memory & KV-cache context tier summary surfaced in Desktop settings/diagnostics (`#14357`). */
+  readonly kvCacheTierSummary?: string;
   /** Multi-shard split GGUF artifacts downloaded and SHA-256 verified atomically. */
   readonly shards?: readonly PsionicModelShard[];
 }
@@ -103,7 +109,7 @@ export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
 export const QWEN4_35B_A3B_Q4KM: PsionicModelVariant = {
   id: "qwen4-35b-a3b-q4km",
   name: "Qwen4 35B-A3B (Q4_K_M)",
-  shortLabel: "Q4_K_M (36 GB+ Mac / 24 GB CUDA)",
+  shortLabel: "Q4_K_M · 256K kv_q8 (36 GB+ Mac / 24 GB CUDA)",
   architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
   quantization: "Q4_K_M",
   fileName: "Qwen4-35B-A3B-Q4_K_M.gguf",
@@ -124,6 +130,9 @@ export const QWEN4_35B_A3B_Q4KM: PsionicModelVariant = {
   installDirName: QWEN4_MODEL_DIR_NAME,
   gpuResidentBytes: 24_764_705_216,
   pleMmapBytes: 14_080_315_392,
+  activeStepBytes: 2_410_000_000,
+  kvCacheTierSummary:
+    "256K kv_q8 default (~3.17 GiB KV · ~22.4 GiB on 24 GB CUDA / ~21.1 GiB wired on 36 GB+ Mac; up to 1M on 64 GB+ Mac / 48 GB+ CUDA)",
 };
 
 export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
@@ -145,8 +154,8 @@ export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
 
 export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
   id: "qwen4-35b-a3b-iq2xs",
-  name: "Qwen4 35B-A3B (UD-IQ2_XS, 2 Shards)",
-  shortLabel: "UD-IQ2_XS (24 GB Mac / 16 GB CUDA)",
+  name: "Qwen4 35B-A3B (16 GB Fast Trunk-Repack · UD-IQ2_XS, 2 Shards)",
+  shortLabel: "16 GB Fast Preset · UD-IQ2_XS + Q4 Trunk Repack (256K ctx, 24 GB Mac / 16 GB CUDA)",
   architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
   quantization: "UD-IQ2_XS",
   fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
@@ -166,13 +175,17 @@ export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
   installDirName: QWEN4_MODEL_DIR_NAME,
   gpuResidentBytes: 12_943_101_440,
   pleMmapBytes: 11_520_258_048,
+  repackPreset: true,
+  activeStepBytes: 1_580_000_000,
+  kvCacheTierSummary:
+    "256K auto Hadamard q4_0 KV (~1.76 GiB KV · ~15.1 GiB VRAM on 16 GB CUDA) & kv_q8 on 24 GB+ Mac; disk-caches Q4 trunk repack",
   shards: QWEN4_35B_A3B_IQ2XS_SHARDS,
 };
 
 export const QWEN4_35B_A3B_Q8_0: PsionicModelVariant = {
   id: "qwen4-35b-a3b-q8_0",
   name: "Qwen4 35B-A3B (Q8_0)",
-  shortLabel: "Q8_0 (64 GB Mac / 48 GB CUDA)",
+  shortLabel: "Q8_0 · 256K–1M kv_q8 (64 GB+ Mac / 48 GB CUDA)",
   architecture: "Qwen4 35B-A3B MoE + QSA + PLE (qwen4exp)",
   quantization: "Q8_0",
   fileName: "Qwen4-35B-A3B-Q8_0.gguf",
@@ -193,6 +206,7 @@ export const QWEN4_35B_A3B_Q8_0: PsionicModelVariant = {
   installDirName: QWEN4_MODEL_DIR_NAME,
   gpuResidentBytes: 41_104_179_200,
   pleMmapBytes: 18_298_531_232,
+  kvCacheTierSummary: "256K–1M kv_q8 (64 GB+ Mac / 48 GB+ CUDA)",
 };
 
 export const QWEN4_35B_A3B_CUSTOM: PsionicModelVariant = {
@@ -276,7 +290,8 @@ export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
   expectedBytes: 902_822_368,
   sha256: "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
-  description: "Optional Qwen4 BF16 multimodal vision projector for image attachments (+0.84 GiB)",
+  description:
+    "Optional Qwen4 BF16 multimodal vision projector for image attachments (0.84 GiB on-demand, 0 MiB steady VRAM)",
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: QWEN4_MODEL_DIR_NAME,
