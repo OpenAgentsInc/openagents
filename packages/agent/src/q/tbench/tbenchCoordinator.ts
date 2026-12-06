@@ -9,7 +9,9 @@ import type { OpenAgentsEngineEvent } from "../../engine/engineTypes.ts"
 import type { OpenAgentsEngine } from "../../OpenAgentsEngine.ts"
 import {
   discoverTBenchCatalog,
+  ensureTBenchCatalogSynced,
   filterTBenchTasks,
+  resolveManagedTBenchRepoDir,
   resolveTBenchTask
 } from "./tbenchCatalog.ts"
 import {
@@ -32,6 +34,7 @@ export interface TBenchCoordinatorOptions {
   readonly engine: OpenAgentsEngine
   readonly emitEvent: (event: OpenAgentsEngineEvent) => void
   readonly onEnsureAgentQSelected?: ((conversationId: string) => void) | undefined
+  readonly onCatalogUpdated?: ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void) | undefined
   readonly catalogOptions?: TBenchCatalogOptions | undefined
   readonly trialsRootDir?: string | undefined
 }
@@ -85,6 +88,7 @@ export const formatTBenchHelpMarkdown = (): string =>
     "- `/tbench load <task>` (or `--load-only`) — Boot & attach the task container without auto-submitting the prompt",
     "- `/tbench <task> --no-verify` — Run Agent Q without auto-running the verifier at turn end",
     "- `/tbench <task> --rebuild` — Force rebuild of `environment/Dockerfile`",
+    "- `/tbench sync` — Download or update Terminal-Bench (`TB 4.1` + `TB 2.0`) inside `~/.openagents/tbench/terminal-bench`",
     "- `/tbench verify` — Run the official Terminal-Bench verifier (`tests/test.sh`) on a clean snapshot of the active container",
     "- `/tbench status` — Inspect active container, image, resources, and latest reward",
     "- `/tbench reset` — Reset the active task to a fresh `/app` container",
@@ -158,6 +162,9 @@ export class TBenchPracticeCoordinator {
   private readonly engine: OpenAgentsEngine
   private readonly emitEvent: (event: OpenAgentsEngineEvent) => void
   private readonly onEnsureAgentQSelected: ((conversationId: string) => void) | undefined
+  private readonly onCatalogUpdated:
+    | ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void)
+    | undefined
   private readonly catalogOptions: TBenchCatalogOptions | undefined
   private readonly trialsRootDir: string | undefined
   private readonly sessionsByConv = new Map<string, TBenchActiveContainerSession>()
@@ -170,6 +177,7 @@ export class TBenchPracticeCoordinator {
     this.engine = options.engine
     this.emitEvent = options.emitEvent
     this.onEnsureAgentQSelected = options.onEnsureAgentQSelected
+    this.onCatalogUpdated = options.onCatalogUpdated
     this.catalogOptions = options.catalogOptions
     this.trialsRootDir = options.trialsRootDir
   }
@@ -215,6 +223,22 @@ export class TBenchPracticeCoordinator {
       ...(t.description.length > 0 ? { description: t.description } : {}),
       hasPrebuiltImage: Boolean(t.dockerImage)
     }))
+  }
+
+  async ensureCatalogReady(options?: {
+    readonly forceUpdate?: boolean | undefined
+    readonly progress?: TBenchProgressCallbacks | undefined
+  }): Promise<ReadonlyArray<TBenchTaskDescriptor>> {
+    const syncRes = await ensureTBenchCatalogSynced({
+      catalogOptions: this.catalogOptions,
+      forceUpdate: options?.forceUpdate,
+      progress: options?.progress
+    })
+    this.cachedCatalog = { atMs: Date.now(), tasks: syncRes.tasks }
+    if (syncRes.tasks.length > 0) {
+      this.onCatalogUpdated?.(this.listAutocompleteTasks())
+    }
+    return syncRes.tasks
   }
 
   async stopConversationContainer(conversationId?: string): Promise<boolean> {
@@ -313,10 +337,29 @@ export class TBenchPracticeCoordinator {
         return { ok: true, subcommand: "help", conversationId: rawConvId }
       }
 
+      if (parsed.subcommand === "sync") {
+        const synced = await this.ensureCatalogReady({ forceUpdate: true, progress })
+        const tb4Count = synced.filter((t) => t.suite === "tb4").length
+        const tb2Count = synced.filter((t) => t.suite === "tb2").length
+        const repoDir = resolveManagedTBenchRepoDir(this.catalogOptions)
+        const syncMd = [
+          `### Synced Terminal-Bench Catalog (\`${synced.length}\` tasks)`,
+          `- **Location:** \`${repoDir}\``,
+          `- **Suites:** TB 4.1 (\`${tb4Count}\`) · TB 2.0 (\`${tb2Count}\`)`,
+          "- Composer `/tbench ` run-name autocomplete has been refreshed."
+        ].join("\n")
+        this.emitEvent({ kind: "reply", text: syncMd, ...convField })
+        this.emitEvent({ kind: "ended", ending: "finished", text: "", ...convField })
+        return { ok: synced.length > 0, subcommand: "sync", conversationId: rawConvId }
+      }
+
       if (parsed.subcommand === "list") {
+        let all = discoverTBenchCatalog(this.catalogOptions)
+        if (all.length === 0) {
+          all = await this.ensureCatalogReady({ progress })
+        }
         const stepId = "tbench-list"
         progress.onStepStart?.(stepId, "[tbench] Scan Terminal-Bench task directories")
-        const all = discoverTBenchCatalog(this.catalogOptions)
         const filtered = filterTBenchTasks(all, {
           suite: parsed.suite,
           filter: parsed.filter
@@ -459,6 +502,11 @@ export class TBenchPracticeCoordinator {
         const err = "No active Terminal-Bench task to reset. Run `/tbench <task>` first."
         this.emitEvent({ kind: "ended", ending: "error", text: err, ...convField })
         return { ok: false, subcommand: "reset", conversationId: rawConvId, error: err }
+      }
+
+      // Auto-bootstrap `~/.openagents/tbench/terminal-bench` on first run if no tasks are cached yet!
+      if (discoverTBenchCatalog(this.catalogOptions).length === 0) {
+        await this.ensureCatalogReady({ progress })
       }
 
       // Phase 1: Resolve task

@@ -27,6 +27,7 @@ import {
   appendExperimentLedgerEntry,
   canonicalizeNipOptSigningDigest,
   computeExpectedTotalCostLossUnits,
+  discoverDockerSocketCandidates,
   harvestDecontaminatedAtifTraces,
   runNativeCoaxPqcAndPylonRollout,
   verifyNipOptRecord
@@ -36,7 +37,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..", "..")
 const QWEN4_BASE_URL = process.env["QWEN4_BASE_URL"] ?? "http://127.0.0.1:8093/v1"
 const DOCKER_SOCK =
-  process.env["DOCKER_HOST"] ?? `unix://${path.join(os.homedir(), ".colima", "oa-agent0", "docker.sock")}`
+  process.env["DOCKER_HOST"] ??
+  discoverDockerSocketCandidates().find(
+    (c) => c.host?.startsWith("unix://") && fs.existsSync(c.host.slice("unix://".length))
+  )?.host ??
+  "unix:///var/run/docker.sock"
 const DOCKER_IMAGE = process.env["Q6_DOCKER_IMAGE"] ?? "python:3.13-slim-bookworm"
 const STATE_FILE = process.env["Q6_AB_STATE_FILE"] ?? "/tmp/oa-q6-docker-ab-state.json"
 // Use `~/.openagents/tbench/q6-ab-scratch` so Colima VirtioFS ($HOME) mounts `/workspace` and `/oracle` directly!

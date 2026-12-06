@@ -224,6 +224,11 @@ export const formatInitialTBenchStatus = (
         statusPhase: "Scanning Terminal-Bench catalog…",
         statusDetail: parsed.filter ? `Filter: ${parsed.filter}` : "TB 4.1 & TB 2.0 tasks"
       }
+    case "sync":
+      return {
+        statusPhase: "Syncing Terminal-Bench catalog…",
+        statusDetail: "~/.openagents/tbench/terminal-bench"
+      }
     case "help":
       return {
         statusPhase: "Loading /tbench reference…",

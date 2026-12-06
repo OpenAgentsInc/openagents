@@ -146,10 +146,11 @@ External coding harnesses (Google Antigravity, Claude Code, Cursor) connected to
 
 ## 4. `/tbench` — Live Terminal-Bench Container Practice in Desktop & CLI
 
-OpenAgents Desktop includes a built-in `/tbench` (`/tb`, `/terminal-bench`) slash command that boots isolated Terminal-Bench (`TB 4.1` and `TB 2.0`) containers, streams live container startup progress into the chat transcript, routes all Agent Q tools (`shell`, `read`, `write`, `edit`, `glob`, `grep`) inside the container, and runs the official Terminal-Bench verifier (`tests/test.sh` or separate `tests/Dockerfile`) against a clean snapshot so `/tests` and `/solution` never contaminate Agent Q's workspace:
+OpenAgents Desktop includes a built-in `/tbench` (`/tb`, `/terminal-bench`) slash command that automatically syncs the upstream Harbor Terminal-Bench catalog (`TB 4.1` and `TB 2.0` from `https://github.com/harbor-framework/terminal-bench.git`) into `~/.openagents/tbench/terminal-bench` on first use (or via `/tbench sync`), discovers any local Docker-compatible runtime (Docker Desktop, OrbStack, Rancher Desktop, `/var/run/docker.sock`, or any Colima/Lima profile), streams live container startup progress into the chat transcript, routes all Agent Q tools (`shell`, `read`, `write`, `edit`, `glob`, `grep`) inside the container, and runs the official Terminal-Bench verifier (`tests/test.sh` or separate `tests/Dockerfile`) against a clean snapshot so `/tests` and `/solution` never contaminate Agent Q's workspace:
 
 ```text
-/tbench                              # List local TB 4.1 & TB 2.0 tasks
+/tbench                              # List TB 4.1 & TB 2.0 tasks (auto-syncs ~/.openagents/tbench on first run)
+/tbench sync                         # Sync or update ~/.openagents/tbench/terminal-bench & refresh autocomplete
 /tbench fix-git                      # Load container + run Agent Q + run official verifier
 /tbench random tb2                   # Pick a random TB 2.0 task and start a practice run
 /tbench load db-wal-recovery         # Boot & bind container without auto-submitting prompt
@@ -158,6 +159,8 @@ OpenAgents Desktop includes a built-in `/tbench` (`/tb`, `/terminal-bench`) slas
 /tbench reset                        # Reset active task to a fresh /app container
 /tbench stop                         # Stop and remove active Terminal-Bench container
 ```
+
+Custom tasks placed under `~/.openagents/tbench/tasks/<my-task>/` (`task.toml` + `instruction.md`) or pointed to via `$TBENCH_DIR` / `$TB41_TASKS_DIR` / `$TB2_TASKS_DIR` are discovered automatically alongside the managed catalog.
 
 Programmatic CLI & HTTP equivalents:
 

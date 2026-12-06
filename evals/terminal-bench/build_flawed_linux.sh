@@ -7,7 +7,18 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_DIR="${FLAWED_LINUX_OUT_DIR:-$HOME/.openagents/tbench/flawed-linux-build}"
 mkdir -p "$OUT_DIR"
 
-export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.colima/oa-agent0/docker.sock}"
+if [ -z "${DOCKER_HOST:-}" ]; then
+  for sock in \
+    "$HOME/.docker/run/docker.sock" \
+    "$HOME/.orbstack/run/docker.sock" \
+    "/var/run/docker.sock" \
+    "$HOME"/.colima/*/docker.sock; do
+    if [ -S "$sock" ]; then
+      export DOCKER_HOST="unix://$sock"
+      break
+    fi
+  done
+fi
 
 echo "[build_flawed_linux] Emitting Coax C..."
 "$REPO/vendor/coax/coax/bin/coax" c "$REPO/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$OUT_DIR/entropy-policy.h" > "$OUT_DIR/entropy.c"

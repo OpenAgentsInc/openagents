@@ -14,15 +14,32 @@ if [ "${#TASKS[@]}" -eq 0 ]; then
 fi
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-TB_TASKS_DIR="${TB41_TASKS_DIR:-$HOME/work/projects/repos/terminal-bench/tasks}"
-JOBS_DIR="${TB41_JOBS_DIR:-$HOME/.openagents/tbench/jobs}"
+OPENAGENTS_HOME="${OPENAGENTS_HOME:-$HOME/.openagents}"
+DEFAULT_TB_REPO="$OPENAGENTS_HOME/tbench/terminal-bench"
+if [ -z "${TB41_TASKS_DIR:-}" ] && [ ! -d "$DEFAULT_TB_REPO/tasks" ]; then
+  mkdir -p "$OPENAGENTS_HOME/tbench"
+  git clone --depth 1 https://github.com/harbor-framework/terminal-bench.git "$DEFAULT_TB_REPO"
+fi
+TB_TASKS_DIR="${TB41_TASKS_DIR:-$DEFAULT_TB_REPO/tasks}"
+JOBS_DIR="${TB41_JOBS_DIR:-$OPENAGENTS_HOME/tbench/jobs}"
 mkdir -p "$JOBS_DIR"
 
-export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.colima/oa-agent0/docker.sock}"
+if [ -z "${DOCKER_HOST:-}" ]; then
+  for sock in \
+    "$HOME/.docker/run/docker.sock" \
+    "$HOME/.orbstack/run/docker.sock" \
+    "/var/run/docker.sock" \
+    "$HOME"/.colima/*/docker.sock; do
+    if [ -S "$sock" ]; then
+      export DOCKER_HOST="unix://$sock"
+      break
+    fi
+  done
+fi
 export PYTHONPATH="$REPO/evals/terminal-bench/harbor_adapter${PYTHONPATH:+:$PYTHONPATH}"
 
-if [ -z "${GEMINI_API_KEY:-}" ] && [ -f "$HOME/work/.secrets/openagents-gemini-provider.env" ]; then
-  GEMINI_API_KEY="$(grep '^GEMINI_API_KEY=' "$HOME/work/.secrets/openagents-gemini-provider.env" | head -n1 | cut -d= -f2- | tr -d '\"'\'' ')"
+if [ -z "${GEMINI_API_KEY:-}" ] && [ -f "$OPENAGENTS_HOME/secrets/gemini.env" ]; then
+  GEMINI_API_KEY="$(grep '^GEMINI_API_KEY=' "$OPENAGENTS_HOME/secrets/gemini.env" | head -n1 | cut -d= -f2- | tr -d '\"'\'' ')"
   export GEMINI_API_KEY
 fi
 if [ -z "${GEMINI_API_KEY:-}" ]; then

@@ -80,7 +80,8 @@ def _load_gemini_key_from_secrets() -> str:
         val = (os.environ.get(env_name) or "").strip()
         if val:
             return val
-    sec = Path.home() / "work" / ".secrets" / "openagents-gemini-provider.env"
+    oa_home = Path(os.environ.get("OPENAGENTS_HOME", str(Path.home() / ".openagents")))
+    sec = oa_home / "secrets" / "gemini.env"
     if sec.is_file():
         for raw in sec.read_text(encoding="utf-8", errors="replace").splitlines():
             ln = raw.strip()
@@ -176,7 +177,7 @@ class FlawedAgent(BaseInstalledAgent):
         api_key = _load_gemini_key_from_secrets()
         if not api_key:
             raise ValueError(
-                "FlawedAgent requires GEMINI_API_KEY (or ~/work/.secrets/openagents-gemini-provider.env)."
+                "FlawedAgent requires GEMINI_API_KEY (or ~/.openagents/secrets/gemini.env)."
             )
 
         raw_model = self.model_name or "google/gemini-4-neon"

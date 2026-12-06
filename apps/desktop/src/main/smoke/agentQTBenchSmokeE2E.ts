@@ -664,7 +664,7 @@ export async function runAgentQTBenchPackagedE2E(
           return { ok: false, err: "timed_out_waiting_for_turn", bodyText: document.body?.innerText || "" };
         };
 
-        const mainRun = await typeAndSubmit(fullCmd, fullCmd, 240000, 85);
+        const mainRun = await typeAndSubmit(fullCmd, fullCmd, 360000, 85);
         if (!mainRun.ok) {
           return {
             ok: false,

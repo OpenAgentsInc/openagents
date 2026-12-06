@@ -4,6 +4,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
 import type {
   TBenchActiveContainerSession,
   TBenchProgressCallbacks,
@@ -161,27 +162,126 @@ export const runStreamingCommand = (options: {
     })
   })
 
-const findExecutable = (candidates: ReadonlyArray<string>): string | null => {
-  for (const c of candidates) {
-    try {
-      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c
-    } catch {
-      // continue
-    }
-  }
-  return null
-}
-
-export const resolveDockerBinary = (): string | null =>
-  findExecutable([
-    "/opt/homebrew/bin/docker",
-    "/usr/local/bin/docker",
-    "/usr/bin/docker",
-    "/Applications/Docker.app/Contents/Resources/bin/docker"
+export const resolveDockerBinary = (env: NodeJS.ProcessEnv = process.env): string | null =>
+  resolveExecutableOnSystem("docker", env, [
+    "/Applications/Docker.app/Contents/Resources/bin",
+    path.join(os.homedir(), ".rd", "bin")
   ])
 
-const resolveColimaBinary = (): string | null =>
-  findExecutable(["/opt/homebrew/bin/colima", "/usr/local/bin/colima", "/usr/bin/colima"])
+const resolveColimaBinary = (env: NodeJS.ProcessEnv = process.env): string | null =>
+  resolveExecutableOnSystem("colima", env)
+
+export interface DockerSocketCandidate {
+  readonly host: string | null
+  readonly label: string
+}
+
+/**
+ * Dynamically discovers candidate Docker-compatible Unix sockets across macOS and Linux
+ * without any user-specific hardcoded profile names:
+ * - `$DOCKER_HOST` override
+ * - Docker Desktop (`~/.docker/run/docker.sock`)
+ * - OrbStack (`~/.orbstack/run/docker.sock`)
+ * - Rancher Desktop (`~/.rd/docker.sock`)
+ * - Rootless Docker / Podman (`$XDG_RUNTIME_DIR/docker.sock`, `$XDG_RUNTIME_DIR/podman/podman.sock`)
+ * - Standard system socket (`/var/run/docker.sock`)
+ * - Any Colima profile under `~/.colima/<profile>/docker.sock` (`default` & `openagents` first)
+ * - Any Lima instance under `~/.lima/<instance>/sock/docker.sock`
+ * - Default `docker` CLI context (`host: null`)
+ */
+export const discoverDockerSocketCandidates = (
+  homeDir = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env
+): ReadonlyArray<DockerSocketCandidate> => {
+  const candidates: Array<DockerSocketCandidate> = []
+  const seenHosts = new Set<string>()
+
+  const pushHost = (host: string | null, label: string): void => {
+    const key = host ?? "__default_context__"
+    if (seenHosts.has(key)) return
+    seenHosts.add(key)
+    candidates.push({ host, label })
+  }
+
+  const explicitHost = env["DOCKER_HOST"]?.trim()
+  if (explicitHost) {
+    pushHost(explicitHost, `env DOCKER_HOST (${explicitHost})`)
+  }
+
+  pushHost(`unix://${path.join(homeDir, ".docker", "run", "docker.sock")}`, "Docker Desktop")
+  pushHost(`unix://${path.join(homeDir, ".orbstack", "run", "docker.sock")}`, "OrbStack")
+  pushHost(`unix://${path.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
+
+  const xdgRuntime = env["XDG_RUNTIME_DIR"]?.trim()
+  if (xdgRuntime) {
+    pushHost(`unix://${path.join(xdgRuntime, "docker.sock")}`, "Rootless Docker")
+    pushHost(`unix://${path.join(xdgRuntime, "podman", "podman.sock")}`, "Podman")
+  }
+  pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
+
+  const colimaRoot = path.join(homeDir, ".colima")
+  try {
+    if (fs.existsSync(colimaRoot) && fs.statSync(colimaRoot).isDirectory()) {
+      const entries = fs
+        .readdirSync(colimaRoot, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
+        .map((e) => e.name)
+      const rankProfile = (name: string): number =>
+        name === "default" ? 0 : name === "openagents" ? 1 : 2
+      entries.sort((a, b) => rankProfile(a) - rankProfile(b) || a.localeCompare(b))
+      for (const profile of entries) {
+        const sockPath = path.join(colimaRoot, profile, "docker.sock")
+        pushHost(`unix://${sockPath}`, `Colima (${profile})`)
+      }
+    }
+  } catch {
+    // ignore unreadable ~/.colima
+  }
+
+  const limaRoot = path.join(homeDir, ".lima")
+  try {
+    if (fs.existsSync(limaRoot) && fs.statSync(limaRoot).isDirectory()) {
+      const entries = fs
+        .readdirSync(limaRoot, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b))
+      for (const inst of entries) {
+        const sockPath = path.join(limaRoot, inst, "sock", "docker.sock")
+        pushHost(`unix://${sockPath}`, `Lima (${inst})`)
+      }
+    }
+  } catch {
+    // ignore unreadable ~/.lima
+  }
+
+  pushHost(null, "default docker context")
+  return candidates
+}
+
+export const discoverColimaBootProfile = (homeDir = os.homedir()): string => {
+  const colimaRoot = path.join(homeDir, ".colima")
+  try {
+    if (fs.existsSync(colimaRoot) && fs.statSync(colimaRoot).isDirectory()) {
+      const profiles = fs
+        .readdirSync(colimaRoot, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
+        .map((e) => e.name)
+        .filter(
+          (name) =>
+            fs.existsSync(path.join(colimaRoot, name, "colima.yaml")) ||
+            fs.existsSync(path.join(colimaRoot, name, "docker.sock"))
+        )
+      if (profiles.includes("default")) return "default"
+      if (profiles.includes("openagents")) return "openagents"
+      profiles.sort((a, b) => a.localeCompare(b))
+      if (profiles.length > 0) return profiles[0]!
+    }
+  } catch {
+    // ignore
+  }
+  return "default"
+}
 
 const probeDockerDaemon = async (
   dockerBin: string,
@@ -211,21 +311,23 @@ const probeDockerDaemon = async (
 
 /**
  * Resolves a live Docker-compatible container runtime on macOS/Linux.
- * Automatically probes `$DOCKER_HOST`, Docker Desktop, OrbStack, and Colima sockets
- * (`oa-agent0`, `fire`, `default`), and boots Colima automatically when stopped.
+ * Automatically probes `$DOCKER_HOST`, Docker Desktop, OrbStack, Rancher Desktop,
+ * `/var/run/docker.sock`, and any discovered Colima/Lima profile sockets, and boots
+ * Colima automatically when stopped.
  */
 export const ensureTBenchContainerRuntime = async (
   progress?: TBenchProgressCallbacks,
-  homeDir = os.homedir()
+  homeDir = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<TBenchRuntimeInfo> => {
   const stepId = "tbench-runtime"
-  progress?.onStatus?.("Checking container runtime…", "Probing Docker / Colima / OrbStack sockets")
+  progress?.onStatus?.("Checking container runtime…", "Probing Docker / OrbStack / Colima sockets")
   progress?.onStepStart?.(stepId, "[tbench 2/5] Verify container runtime")
 
-  const dockerBin = resolveDockerBinary()
+  const dockerBin = resolveDockerBinary(env)
   if (!dockerBin) {
     const errText =
-      "Docker CLI not found in /opt/homebrew/bin, /usr/local/bin, or /usr/bin. Install Docker, OrbStack, or Colima (`brew install docker colima`) to run Terminal-Bench containers."
+      "Docker CLI not found on PATH. Install Docker Desktop, OrbStack, or Colima (`brew install docker colima` on macOS, or `docker.io` on Linux) to run Terminal-Bench containers."
     progress?.onStepFinish?.(stepId, {
       commandLabel: "[tbench 2/5] Verify container runtime",
       exitCode: 1,
@@ -234,39 +336,7 @@ export const ensureTBenchContainerRuntime = async (
     throw new Error(errText)
   }
 
-  const socketCandidates: Array<{ readonly host: string | null; readonly label: string }> = []
-  if (process.env["DOCKER_HOST"]?.trim()) {
-    socketCandidates.push({
-      host: process.env["DOCKER_HOST"]!.trim(),
-      label: `env DOCKER_HOST (${process.env["DOCKER_HOST"]!.trim()})`
-    })
-  }
-  socketCandidates.push(
-    {
-      host: `unix://${path.join(homeDir, ".colima", "oa-agent0", "docker.sock")}`,
-      label: "colima (oa-agent0)"
-    },
-    {
-      host: `unix://${path.join(homeDir, ".orbstack", "run", "docker.sock")}`,
-      label: "OrbStack"
-    },
-    {
-      host: `unix://${path.join(homeDir, ".docker", "run", "docker.sock")}`,
-      label: "Docker Desktop"
-    },
-    {
-      host: `unix://${path.join(homeDir, ".colima", "default", "docker.sock")}`,
-      label: "colima (default)"
-    },
-    {
-      host: `unix://${path.join(homeDir, ".colima", "fire", "docker.sock")}`,
-      label: "colima (fire)"
-    },
-    {
-      host: null,
-      label: "default docker context"
-    }
-  )
+  const socketCandidates = discoverDockerSocketCandidates(homeDir, env)
 
   for (const cand of socketCandidates) {
     if (cand.host?.startsWith("unix://")) {
@@ -286,18 +356,16 @@ export const ensureTBenchContainerRuntime = async (
   }
 
   // No running daemon found — check if Colima can be auto-started!
-  const colimaBin = resolveColimaBinary()
+  const colimaBin = resolveColimaBinary(env)
   if (colimaBin) {
-    const colimaProfiles = ["oa-agent0", "default", "fire"]
-    const chosenProfile =
-      colimaProfiles.find((p) => fs.existsSync(path.join(homeDir, ".colima", p))) ?? "default"
+    const chosenProfile = discoverColimaBootProfile(homeDir)
     progress?.onStatus?.(
       `Starting Colima (${chosenProfile})…`,
       "Booting Linux container VM for Terminal-Bench"
     )
     const bootRes = await runStreamingCommand({
       bin: colimaBin,
-      args: ["start", chosenProfile],
+      args: chosenProfile === "default" ? ["start"] : ["start", chosenProfile],
       env: buildDockerEnv(null),
       timeoutMs: 120_000,
       onLine: (line) => {
@@ -308,7 +376,7 @@ export const ensureTBenchContainerRuntime = async (
     const sockPath = path.join(homeDir, ".colima", chosenProfile, "docker.sock")
     const colimaHost = `unix://${sockPath}`
     if (bootRes.exitCode === 0 && fs.existsSync(sockPath)) {
-      const live = await probeDockerDaemon(dockerBin, colimaHost, `colima (${chosenProfile})`)
+      const live = await probeDockerDaemon(dockerBin, colimaHost, `Colima (${chosenProfile})`)
       if (live) {
         const booted: TBenchRuntimeInfo = {
           ...live,
@@ -323,7 +391,7 @@ export const ensureTBenchContainerRuntime = async (
         return booted
       }
     }
-    const failMsg = `Failed to start container runtime via \`colima start ${chosenProfile}\` (exit ${bootRes.exitCode}):\n${bootRes.combined.trim().slice(-1200)}`
+    const failMsg = `Failed to start container runtime via \`colima start${chosenProfile === "default" ? "" : ` ${chosenProfile}`}\` (exit ${bootRes.exitCode}):\n${bootRes.combined.trim().slice(-1200)}`
     progress?.onStepFinish?.(stepId, {
       commandLabel: `[tbench 2/5] Start Colima (${chosenProfile})`,
       exitCode: bootRes.exitCode || 1,
@@ -541,7 +609,8 @@ export const startTBenchTaskContainer = async (options: {
   const containerName = `oa-tb-${convShort}-${slugShort}-${trialId.slice(-6)}`
 
   const trialsRoot =
-    options.trialsRootDir ?? path.join(os.homedir(), ".openagents", "tbench", "trials")
+    options.trialsRootDir ??
+    path.join(resolveOpenAgentsHomeDir(), "tbench", "trials")
   const trialDir = path.join(trialsRoot, `${slugShort}-${trialId}`)
   const hostMirrorDir = path.join(trialDir, "workspace")
   const launcherDir = path.join(trialDir, "bin")

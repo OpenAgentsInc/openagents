@@ -17,7 +17,10 @@ import fs from "node:fs"
 import type http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { parseTBenchSlashCommand } from "@openagentsinc/shared/composer.ts"
+import {
+  parseTBenchSlashCommand,
+  type ComposerTBenchTaskOption
+} from "@openagentsinc/shared/composer.ts"
 import {
   AGENT_Q_CONTEXT_TOKENS,
   AGENT_Q_DISPLAY_NAME,
@@ -242,6 +245,9 @@ export class AgentQControlCoordinator {
     readonly uiBridge?: AgentQDesktopUiBridge | null | undefined
     readonly tbenchCoordinator?: TBenchPracticeCoordinator | undefined
     readonly tbenchCatalogOptions?: TBenchCatalogOptions | undefined
+    readonly onTBenchCatalogUpdated?:
+      | ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void)
+      | undefined
   }) {
     this.engine = opts.engine
     this.uiBridge = opts.uiBridge ?? null
@@ -257,6 +263,7 @@ export class AgentQControlCoordinator {
             this.engine.setModel(AGENT_Q_MODEL_OPTION_ID)
           }
         },
+        onCatalogUpdated: opts.onTBenchCatalogUpdated,
         catalogOptions: opts.tbenchCatalogOptions
       })
     this.unsubscribeEngine = this.engine.addEventListener((event) => {

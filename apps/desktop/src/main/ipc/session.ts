@@ -142,6 +142,10 @@ export async function handleSessionIdeInvoke(
       rt.fireworksStatus = fireworksStatus
       rt.claudeDelegateStatus = claudeDelegateStatus
       rt.antigravityDelegateStatus = antigravityDelegateStatus
+      const initialTBenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks() ?? []
+      if (initialTBenchTasks.length === 0 && rt.agentQControl?.tbench) {
+        void rt.agentQControl.tbench.ensureCatalogReady().catch(() => undefined)
+      }
       return {
         platform: "electron",
         cwd: rt.activeCwd,
@@ -152,7 +156,7 @@ export async function handleSessionIdeInvoke(
         fireworksStatus,
         claudeDelegateStatus,
         antigravityDelegateStatus,
-        tbenchTasks: rt.agentQControl?.tbench.listAutocompleteTasks() ?? [],
+        tbenchTasks: initialTBenchTasks,
         mcpState: buildMcpStateSnapshot(ctx, rt.activeCwd),
         diffComments: rt.mcpStore.listDiffComments({ repoRoot: rt.activeCwd }),
         models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
@@ -393,7 +397,11 @@ export async function handleSessionIdeInvoke(
 
     case "tbenchListTasks": {
       const forceRefresh = params["forceRefresh"] === true
-      const tbenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks(forceRefresh) ?? []
+      let tbenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks(forceRefresh) ?? []
+      if (tbenchTasks.length === 0 && rt.agentQControl?.tbench) {
+        await rt.agentQControl.tbench.ensureCatalogReady().catch(() => undefined)
+        tbenchTasks = rt.agentQControl.tbench.listAutocompleteTasks(true)
+      }
       return {
         ok: true,
         tbenchTasks

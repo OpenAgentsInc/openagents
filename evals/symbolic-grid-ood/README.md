@@ -8,7 +8,7 @@ Reproducible zero-contamination evaluation suite for [`docs/agent-q/symbolic-rea
    - Emits [`docs/agent-q/baselines/q6-axis6-ood-symbolic-receipt.md`](../../docs/agent-q/baselines/q6-axis6-ood-symbolic-receipt.md).
 
 2. **`run-q6-docker-ab.mjs` (25-Task Ch 247-Clean Docker Container Coding Paired A/B):**
-   - Runs `Q1 Baseline Loop` vs. `Full Q6.1–Q6.5 Symbolic Control Loop` across 25 Ch 247-decontaminated isolated Docker container coding tasks (`DOCKER_HOST=unix://$HOME/.colima/oa-agent0/docker.sock`) on live local `psionic-qwen4-serve` (`$0.00`).
+   - Runs `Q1 Baseline Loop` vs. `Full Q6.1–Q6.5 Symbolic Control Loop` across 25 Ch 247-decontaminated isolated Docker container coding tasks (auto-discovering Docker Desktop, OrbStack, `/var/run/docker.sock`, or any Colima/Lima profile) on live local `psionic-qwen4-serve` (`$0.00`).
    - Reports all 7 unblended Contract 8 columns (`Pass@1`, `Turns`, `Prompt / Decode Tokens`, `T_agent (s)`, `T_setup (s)`, `Prediction Calibration (%)`, `Compute Cost ($ USD)`), $\mathcal{L}(\pi)$, **Ch 274 4-Gate Quarantine** verdict, and a hybrid PQ-signed `openagents.agent-q.nip-opt.v1` record under [`docs/agent-q/baselines/q6-docker-25task-ab-receipt.md`](../../docs/agent-q/baselines/q6-docker-25task-ab-receipt.md).
 
 ## Usage

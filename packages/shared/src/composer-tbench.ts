@@ -6,6 +6,7 @@ export type TBenchSlashSubcommand =
   | "load"
   | "random"
   | "list"
+  | "sync"
   | "verify"
   | "status"
   | "reset"
@@ -148,6 +149,20 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     return {
       rawCommand: trimmed,
       subcommand: "help",
+      taskQuery: "",
+      filter: "",
+      suite,
+      loadOnly,
+      noVerify,
+      rebuild,
+      pullImage,
+      extraPrompt: trailingLines
+    }
+  }
+  if (head === "sync" || head === "update" || head === "refresh") {
+    return {
+      rawCommand: trimmed,
+      subcommand: "sync",
       taskQuery: "",
       filter: "",
       suite,
@@ -367,6 +382,11 @@ export const BUILTIN_TBENCH_SUBCOMMAND_OPTIONS: ReadonlyArray<TBenchSubcommandAu
     subcommand: "list",
     label: "list",
     detail: "Print available Terminal-Bench tasks in the chat transcript"
+  },
+  {
+    subcommand: "sync",
+    label: "sync",
+    detail: "Sync or update Terminal-Bench tasks in ~/.openagents/tbench"
   }
 ]
 

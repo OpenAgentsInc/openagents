@@ -294,6 +294,9 @@ function ensureRuntime(): DesktopRuntime {
         mcpPort: c.sessionMcpHost.getPort(),
         activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
       })
+    },
+    onTBenchCatalogUpdated: (tbenchTasks) => {
+      windowBus.pushIdeEventToWeb({ kind: "tbench_catalog", tbenchTasks })
     }
   })
 
