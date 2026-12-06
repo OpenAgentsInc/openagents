@@ -5,8 +5,8 @@ import { Button } from "@openagentsinc/ui/primitives"
 
 // Kept for backwards-compatible imports across tests and utilities.
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
-export const HOME_RELEASE_VERSION = "1.0.0-rc10"
-export const HOME_RELEASE_TAG = "v1.0.0-rc10"
+export const HOME_RELEASE_VERSION = "1.0.0-rc11"
+export const HOME_RELEASE_TAG = "v1.0.0-rc11"
 
 export interface CountdownParts {
   readonly days: string
