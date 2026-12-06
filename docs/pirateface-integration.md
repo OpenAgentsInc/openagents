@@ -18,6 +18,14 @@ Local open-weight models (such as 20–60 GB GGUF and Safetensors checkpoints) h
 2. **Preserve strict cryptographic verification** — every 16 KiB block is verified against its BEP 52 SHA-256 Merkle root (`urn:btmh:1220...`) during transfer, Piece 0 is validated by a fail-fast GGUF/Safetensors header gate before gigabytes move, and full-file SHA-256 admission runs before promotion into `~/.openagents/models/`.
 3. **Zero external runtime dependencies & zero degraded UX** — instead of shelling out to Python or bundling C++ `libtorrent`, we built a native, pure-Coax `#authority`-verified BitTorrent v1+v2 engine (`openagents-swarm`) that fuses PirateFace swarm peers and Hugging Face HTTP `Range` into a single piece co-scheduler so downloads are fast even on brand-new or sparsely seeded quants.
 
+### The Bigger Picture: One Shared Global Model Mesh
+
+Our broader conviction is simple: **ideally, every local AI app that downloads open-weight models should pull from one shared P2P mesh** — not isolated per-app HTTPS downloads.
+
+When desktop agents, local chat apps, inference servers, and CLIs all speak the same content-addressed BEP 52 swarms, every user who downloads or runs a model automatically contributes to a **global shared network effect**: faster pulls for the next person, less fragile single-origin bottlenecks, and permanent community-seeded availability for open weights.
+
+To get OpenAgents users contributing to that shared PirateFace mesh immediately, we built our own native client against PirateFace's open REST, tracker, and BEP 52 wire surface. Looking ahead, we don't think every app should have to roll its own engine from scratch — **ideally this converges into a clean, easy-to-consume embeddable SDK and documented wire protocol** (drop-in library / thin sidecar with content-addressed hash lookup, BEP 52 verification, hybrid HTTP `Range` fallback, and background seeding) that any local AI app can adopt in an afternoon. We're eager to collaborate with PirateFace and other local-AI builders toward making that shared mesh the default layer for open-weight distribution.
+
 ---
 
 ## 2. How the Integration Works
