@@ -3,6 +3,7 @@
 - **Date:** 2026-12-06
 - **Status:** Specification & Confect Schema Foundation
 - **Scope:** `docs/pro`, `apps/web/confect`, `apps/web/convex`, `packages/shared`, `packages/ui`, `packages/agent`, `packages/effect-acp`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`
+- **Companion Specifications:** [`SLACK_AGENT_SPEC.md`](SLACK_AGENT_SPEC.md) (*OpenAgents in Slack (`@OpenAgents`) — Multiplayer Team Agent, Zero-Secret Agent Proxy & `$0.00` Self-Hosted Agent Q Fleet*) · [`../agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md)
 
 ---
 
@@ -54,6 +55,7 @@ flowchart TD
   end
 
   subgraph AppLayer["Pure Application Compositions (Zero Bespoke Backend Silos)"]
+    SlackAgent["OpenAgents in Slack (@OpenAgents Multiplayer Team Agent)"]
     AskSkill["/email & /slack Digest Skills + Webhook Signal Resume"]
     Canvas["Shared Live Decision Surfaces (io.modelcontextprotocol/ui)"]
     PeerACP["Peer Agent Consultation (@effect-acp + DisclosurePolicy)"]
@@ -74,6 +76,7 @@ flowchart TD
 
 | User / Team Workflow | Core Primitives Used | Application-Layer Composition (No Custom Backend Silo) |
 | :--- | :--- | :--- |
+| **Multiplayer Slack team agent (`@OpenAgents`, [`SLACK_AGENT_SPEC.md`](SLACK_AGENT_SPEC.md))** | `ManagedSession` (`sesn_` / `sthr_`) + `Agent` (`agent_`) + `Vault` (`vlt_`) + `CapabilityGrant` (`grnt_`) + `Interaction` (`ixn_`) + `MemoryStore` (`memstore_`) + `Deployment` (`depl_`) + `Environment` (`env_`) | Shared channel & thread sessions with `< 5 ms` zero-mention multiplayer steering, `$0.00` `Olmicro` / `System One` ambient channel triage, department service-account personas + Zero-Secret `#authority` Agent Proxy, notification-aware `Interaction` approvals, durable `/v1/files` + `MCP App` surfaces, USD spend caps, and dual execution across ephemeral Cloud Sandboxes or `$0.00` Self-Hosted Enrolled **Agent Q** hardware. |
 | **Outbound `/email` & `/slack` decision digests + auto-resume** | `Interaction` (`ixn_`) + `Project` webhook/connector signal + `ActivitySummary` | A `Skill` (`openagents.skill.v1`) extracts open `Interaction` choices + recommendations, renders a mobile-first `[ASK]` HTML digest or interactive chat blocks via a scoped `ConnectorMount`, records `externalBindings`, and resolves `ixn_` when the inbound webhook/connector reply lands—waking the paused thread or workflow automatically (`resumeMode: "auto" \| "confirm"`). |
 | **Incoming ask inbox, session picker & persistent routing rules** | `Interaction` + `Projection` (`attention = input \| approval`) + `Workflow` (`effect/workflow`) + `DecisionFunction` (`gemini-decision-1`) | Cross-project inbox reads `Projection`; persistent routing rules are declarative Project `Workflows` or `ProjectCoordinator` `DecisionFunction` rules (`route_followup \| spawn_threads`) triggered on incoming `Interaction` or webhook events. |
 | **"Remember moving forward" across all repos + org semantic RAG** | Hash-chained `memoryFacts`/`memoryEvents` (`scope: "user" \| "project" \| "team"`), `/v1/memory_stores` (`memstore_`), and `contextChunks` (`searchIndex` + `vectorIndex`) | `scope: "user"` memories auto-hydrate into every session regardless of `cwd`/repo; `context.select` runs ACL-filtered hybrid lexical + vector retrieval across `memory`, `projectLibraryItems`, repo docs, and `ConnectorMount` shared cloud folders, surfacing `EvidenceGraph` `contradicts \| supersedes` edges. |
