@@ -1,18 +1,22 @@
 # Agent Q (`docs/agent-q/`)
 
-**Agent Q** (`Q`) is OpenAgents' flagship **local-first, full-stack co-designed coding agent** built around local **Qwen4** inference on **Psionic**, **Tassadar / Percepta** compiled exact-computation weight cores, a **plugin-first harness** ("everything is a plugin"), **post-quantum cryptographic hardening**, and **relentless empirical hill-climbing**.
+**Agent Q** (`Q`) is OpenAgents' flagship **local-first, full-stack co-designed coding agent** built around local **Qwen4** inference on **Psionic**, **Tassadar / Percepta** compiled exact-computation weight cores, a **spatiotemporal "everything is a plugin" harness** synthesized from DeepSeek Harness (`Cordis`) onto **Effect v4 `Layer`/`Scope` + `#authority` Coax**, **post-quantum cryptographic hardening**, and **relentless empirical hill-climbing**.
 
 ## Documents
 
 | Document | Description |
 | :--- | :--- |
-| [`MASTER_SPEC.md`](MASTER_SPEC.md) | Master architectural specification, existing-agent lineage audit, full-stack co-design layers, plugin harness contract, local-first + cloud-delegation model, post-quantum security, benchmark/quarantine gates, and Q0–Q5 roadmap. |
+| [`MASTER_SPEC.md`](MASTER_SPEC.md) | Master architectural specification: identity & full-stack thesis, internal lineage & 7-harness external research synthesis (`DeepSeek Harness`, `Claude Code`, `Cursor`, `Claude Desktop`, `Conductor`, `T3Code`, `Pine`), post-`FireLoop` failure taxonomy, 5-layer co-design physics, spatiotemporal plugin & capability-seam contract, **Effect v4 vs. Coax language boundary**, local-first + cloud-delegation control plane, post-quantum & taint security, benchmark/quarantine gates, Q0–Q5 roadmap, and 10 open research theses. |
 
-## Related Canonical Specifications
+## Related Canonical Specifications & Research
 
 - **Psionic Qwen4 Acceleration:** [`docs/desktop/2026-12-04-qwen4-psionic-acceleration-spec.md`](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md)
-- **Executor Network & Tassadar / Percepta Master Spec:** [`psionic/docs/executor-network-master-spec.md`](../../psionic/docs/executor-network-master-spec.md)
+- **Executor Network & Tassadar / Percepta Master Spec:** [`vendor/psionic/psionic/docs/executor-network-master-spec.md`](../../vendor/psionic/psionic/docs/executor-network-master-spec.md)
+- **Compiled Exact Computation (`exec-vm-v1` / `module-v2`):** [`vendor/psionic/psionic/docs/exact-computation.md`](../../vendor/psionic/psionic/docs/exact-computation.md)
 - **Agent Core, Tooling & Loop Strategy Audit:** [`docs/audits/2026-12-02-agent-core-tools-and-loop-strategy-audit.md`](../audits/2026-12-02-agent-core-tools-and-loop-strategy-audit.md)
+- **Small-Model Control Planes & Harness Co-Design:** [`docs/research/2026-12-01-small-model-harness-control-and-coding-agent-architecture.md`](../research/2026-12-01-small-model-harness-control-and-coding-agent-architecture.md)
+- **Effect v4 + Coax Control Plane Architecture:** [`docs/effect/full-architecture.md`](../effect/full-architecture.md)
+- **Reverse Engineering Claude Code Book:** [`docs/books/claude-code/README.md`](../books/claude-code/README.md) & [`Appendix C`](../books/claude-code/appendix-c-mini-harness-blueprint.md)
+- **Competitor Harness Deep Dives:** [`Cursor 3.31`](../research/cursor/06-openagents-takeaways.md) · [`Wave 2 Ablations`](../research/cursor/07-wave2-adaptations-and-ablation-learnings.md) · [`Claude Desktop`](../research/claude-desktop/07-full-recreation-blueprint-and-openagents-roadmap.md) · [`Conductor`](../research/conductor/08-openagents-takeaways-and-agy-roadmap.md) · [`T3Code`](../research/t3code/07-openagents-path.md) · [`Pine`](../research/pine/10-openagents-takeaways-and-adaptation-roadmap.md)
 - **Post-Quantum Bitcoin & Release Hardening Spec:** [`docs/protocol/2026-12-04-post-quantum-bitcoin-master-spec.md`](../protocol/2026-12-04-post-quantum-bitcoin-master-spec.md)
 - **External Agent Delegation (Antigravity / Claude / ACP):** [`docs/apps/2026-12-03-antigravity-integration-spec.md`](../apps/2026-12-03-antigravity-integration-spec.md)
-- **Empirical Microcoder vs. Antigravity Terminal-Bench Thesis:** [`docs/verification/2026-11-21-microcoder-vs-antigravity-tbench-thesis.md`](../verification/2026-11-21-microcoder-vs-antigravity-tbench-thesis.md)
