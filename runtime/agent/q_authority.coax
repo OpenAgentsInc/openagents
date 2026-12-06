@@ -1,0 +1,236 @@
+// #authority Agent Q Policy Wall: Dynamic Taint Narrowing, Four-Kind Step
+// Algebra, Two-Gate Sovereign Cloud Escalation, Expected-Total-Cost Routing,
+// and Ch 247 Held-Out Decontamination (`docs/agent-q/MASTER_SPEC.md` §5.2, §7, Q4).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/q_authority.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_authority.coax --changed origin/main
+#authority;
+
+// Capability classes (`MASTER_SPEC.md` §7.3)
+QA_CAP_READ     :: 0;
+QA_CAP_WRITE    :: 1;
+QA_CAP_CRITICAL :: 2;
+QA_CAP_SEND     :: 3;
+
+// Policy decisions (`deny > ask > allow`)
+QA_DECISION_ALLOW :: 0;
+QA_DECISION_ASK   :: 1;
+QA_DECISION_DENY  :: 2;
+
+// Four-Kind Step Algebra roles (`symbolic-reasoning-lessons.md` Contract 2)
+QA_ROLE_OPERATION  :: 0;
+QA_ROLE_JUDGMENT   :: 1;
+QA_ROLE_SESSION    :: 2;
+QA_ROLE_CONTROLLER :: 3;
+
+// Two-Gate Sovereign Cloud Escalation verdicts (`MASTER_SPEC.md` Q4)
+QA_ESC_STAY_LOCAL :: 0;
+QA_ESC_ALLOW      :: 1;
+QA_ESC_ASK_TAINT  :: 2;
+
+QA_INITIAL_TOKEN_ESC_THRESHOLD :: 200000;
+QA_STALL_THINK_CAPS_MIN        :: 2;
+QA_STALL_FAIL_CYCLES_MIN       :: 3;
+QA_BPS_MAX                     :: 10000;
+
+// 1. Dynamic session taint narrowing (`clean` vs `tainted`):
+//    - Invalid capability or decision fails closed to `QA_DECISION_DENY`.
+//    - `QA_DECISION_DENY` and `QA_DECISION_ASK` never widen.
+//    - When `tainted` is true, `QA_DECISION_ALLOW` ("Always Allow") on
+//      `QA_CAP_CRITICAL` or `QA_CAP_SEND` narrows back to `QA_DECISION_ASK`.
+q_auth_taint_gate :: (configured_decision: int, capability: int, tainted: bool, inside_workspace: bool) -> int #effects(all) {
+  if configured_decision < QA_DECISION_ALLOW || configured_decision > QA_DECISION_DENY { // mutant: equivalent — configured_decision == QA_DECISION_DENY returns QA_DECISION_DENY in both branches
+    return QA_DECISION_DENY;
+  }
+  if capability < QA_CAP_READ || capability > QA_CAP_SEND {
+    return QA_DECISION_DENY;
+  }
+  if !inside_workspace {
+    return QA_DECISION_DENY;
+  }
+  if configured_decision != QA_DECISION_ALLOW {
+    return configured_decision;
+  }
+  if tainted && (capability == QA_CAP_CRITICAL || capability == QA_CAP_SEND) {
+    return QA_DECISION_ASK;
+  }
+  return QA_DECISION_ALLOW;
+}
+
+// 2. Four-Kind Step Algebra admission (`Operation | Judgment | Session | Controller`):
+//    - `Judgment` outputs may NEVER execute external effects or authorize policy.
+//    - Only `Controller` may authorize policy transitions.
+q_auth_step_role_admit :: (role: int, wants_effects: bool, wants_policy_auth: bool) -> bool #effects(all) {
+  if role < QA_ROLE_OPERATION || role > QA_ROLE_CONTROLLER {
+    return false;
+  }
+  if role == QA_ROLE_JUDGMENT && (wants_effects || wants_policy_auth) {
+    return false;
+  }
+  if role != QA_ROLE_CONTROLLER && wants_policy_auth {
+    return false;
+  }
+  return true;
+}
+
+// 3. Two-Gate Sovereign Cloud Escalation (`MASTER_SPEC.md` Q4):
+//    - Requires `delegate_connected == true`.
+//    - Gate A (Pre-Turn): `explicit_user_tag` OR `initial_tokens > 200,000`.
+//    - Gate B (Progress Stall): (`consecutive_think_caps >= 2` && `!made_edit`)
+//      OR (`unchanged_fail_cycles >= 3`).
+//    - When triggered, returns `QA_ESC_ALLOW` if `clean` (`!tainted`), else
+//      `QA_ESC_ASK_TAINT` so tainted data never silently leaves the machine.
+q_auth_two_gate_escalation :: (
+  delegate_connected: bool,
+  explicit_user_tag: bool,
+  initial_tokens: int,
+  consecutive_think_caps: int,
+  made_edit: bool,
+  unchanged_fail_cycles: int,
+  tainted: bool
+) -> int #effects(all) {
+  if !delegate_connected {
+    return QA_ESC_STAY_LOCAL;
+  }
+  pre_turn := explicit_user_tag || initial_tokens > QA_INITIAL_TOKEN_ESC_THRESHOLD;
+  think_stall := consecutive_think_caps >= QA_STALL_THINK_CAPS_MIN && !made_edit;
+  test_stall := unchanged_fail_cycles >= QA_STALL_FAIL_CYCLES_MIN;
+  if !pre_turn && !think_stall && !test_stall {
+    return QA_ESC_STAY_LOCAL;
+  }
+  return ifx tainted then QA_ESC_ASK_TAINT else QA_ESC_ALLOW;
+}
+
+// 4. Expected-total-cost routing objective L(pi) in basis-point-cents (`symbolic-reasoning-lessons.md` Contract 8):
+//    L(pi) = compute_cents * 10000 + lambda_time_bps * t_agent_sec + (10000 - pass_bps) * fallback_cents
+//    Returns -1 on out-of-range inputs so callers fail closed.
+q_auth_expected_loss_units :: (
+  compute_cents: int,
+  lambda_time_bps: int,
+  t_agent_sec: int,
+  pass_bps: int,
+  fallback_cents: int
+) -> int #effects(all) {
+  if compute_cents < 0 || lambda_time_bps < 0 || t_agent_sec < 0 || fallback_cents < 0 {
+    return -1;
+  }
+  if pass_bps < 0 || pass_bps > QA_BPS_MAX {
+    return -1;
+  }
+  fail_bps := QA_BPS_MAX - pass_bps;
+  return compute_cents * QA_BPS_MAX + lambda_time_bps * t_agent_sec + fail_bps * fallback_cents;
+}
+
+// 5. Ch 247 Held-Out Exposure Decontamination Guard:
+//    Refuses (`false`) empty/non-positive task hashes or any candidate training trace
+//    whose `trace_task_hash` collides with `heldout_hashes`.
+q_auth_admit_training_trace :: (trace_task_hash: int, heldout_hashes: [] int, redacted_clean: bool) -> bool #effects(all) {
+  if !redacted_clean || trace_task_hash <= 0 {
+    return false;
+  }
+  for h: heldout_hashes {
+    if h == trace_task_hash {
+      return false;
+    }
+  }
+  return true;
+}
+
+#test "q_authority: dynamic taint narrowing, workspace confinement, and invalid-enum fail-closed" {
+  // Invalid decision & capability bounds
+  #assert q_auth_taint_gate(-1, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_taint_gate(3, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_taint_gate(0, QA_CAP_READ, false, true) == QA_DECISION_ALLOW;
+  #assert q_auth_taint_gate(2, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, -1, false, true) == QA_DECISION_DENY;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, 4, false, true) == QA_DECISION_DENY;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_ALLOW;
+
+  // Outside workspace always denies
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_READ, false, false) == QA_DECISION_DENY;
+
+  // Ask and Deny stay unchanged regardless of taint
+  #assert q_auth_taint_gate(QA_DECISION_ASK, QA_CAP_READ, false, true) == QA_DECISION_ASK;
+  #assert q_auth_taint_gate(QA_DECISION_ASK, QA_CAP_CRITICAL, true, true) == QA_DECISION_ASK;
+  #assert q_auth_taint_gate(QA_DECISION_DENY, QA_CAP_CRITICAL, false, true) == QA_DECISION_DENY;
+
+  // Clean session keeps allow across all 4 capabilities
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_CRITICAL, false, true) == QA_DECISION_ALLOW;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_ALLOW;
+
+  // Tainted session narrows ONLY critical & send allow -> ask, keeping read & write allow
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_READ, true, true) == QA_DECISION_ALLOW;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_WRITE, true, true) == QA_DECISION_ALLOW;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_CRITICAL, true, true) == QA_DECISION_ASK;
+  #assert q_auth_taint_gate(QA_DECISION_ALLOW, QA_CAP_SEND, true, true) == QA_DECISION_ASK;
+}
+
+#test "q_authority: Four-Kind Step Algebra role boundaries" {
+  #assert !q_auth_step_role_admit(-1, false, false);
+  #assert !q_auth_step_role_admit(4, false, false);
+
+  // Operation & Session may execute effects, never authorize policy
+  #assert q_auth_step_role_admit(QA_ROLE_OPERATION, true, false);
+  #assert !q_auth_step_role_admit(QA_ROLE_OPERATION, false, true);
+  #assert q_auth_step_role_admit(QA_ROLE_SESSION, true, false);
+  #assert !q_auth_step_role_admit(QA_ROLE_SESSION, false, true);
+
+  // Judgment may do neither effects nor policy auth
+  #assert q_auth_step_role_admit(QA_ROLE_JUDGMENT, false, false);
+  #assert !q_auth_step_role_admit(QA_ROLE_JUDGMENT, true, false);
+  #assert !q_auth_step_role_admit(QA_ROLE_JUDGMENT, false, true);
+
+  // Controller may authorize policy and run deterministic controller transitions
+  #assert q_auth_step_role_admit(QA_ROLE_CONTROLLER, false, true);
+  #assert q_auth_step_role_admit(QA_ROLE_CONTROLLER, true, true);
+}
+
+#test "q_authority: Two-Gate sovereign cloud escalation exact thresholds & taint guard" {
+  // Disconnected delegate never escalates even when every trigger fires
+  #assert q_auth_two_gate_escalation(false, true, 300000, 5, false, 5, false) == QA_ESC_STAY_LOCAL;
+
+  // Connected, below all thresholds -> stay local ($0.00)
+  #assert q_auth_two_gate_escalation(true, false, 200000, 1, false, 2, false) == QA_ESC_STAY_LOCAL;
+  // Think caps >= 2 WITH an edit is making progress -> stay local!
+  #assert q_auth_two_gate_escalation(true, false, 10000, 2, true, 0, false) == QA_ESC_STAY_LOCAL;
+
+  // Exact boundary triggers (clean -> ALLOW, tainted -> ASK_TAINT)
+  #assert q_auth_two_gate_escalation(true, true, 1000, 0, false, 0, false) == QA_ESC_ALLOW;
+  #assert q_auth_two_gate_escalation(true, true, 1000, 0, false, 0, true) == QA_ESC_ASK_TAINT;
+  #assert q_auth_two_gate_escalation(true, false, 200001, 0, false, 0, false) == QA_ESC_ALLOW;
+  #assert q_auth_two_gate_escalation(true, false, 1000, 2, false, 0, false) == QA_ESC_ALLOW;
+  #assert q_auth_two_gate_escalation(true, false, 1000, 2, false, 0, true) == QA_ESC_ASK_TAINT;
+  #assert q_auth_two_gate_escalation(true, false, 1000, 0, true, 3, false) == QA_ESC_ALLOW;
+  #assert q_auth_two_gate_escalation(true, false, 1000, 0, true, 3, true) == QA_ESC_ASK_TAINT;
+}
+
+#test "q_authority: expected-total-cost routing objective and Ch 247 decontamination" {
+  // Out-of-range inputs return -1
+  #assert q_auth_expected_loss_units(-1, 10, 5, 8000, 100) == -1;
+  #assert q_auth_expected_loss_units(0, -1, 5, 8000, 100) == -1;
+  #assert q_auth_expected_loss_units(0, 10, -1, 8000, 100) == -1;
+  #assert q_auth_expected_loss_units(0, 10, 5, -1, 100) == -1;
+  #assert q_auth_expected_loss_units(0, 10, 5, 10001, 100) == -1;
+  #assert q_auth_expected_loss_units(0, 10, 5, 8000, -1) == -1;
+
+  // Boundary values: 0 compute, 0 time, 100% pass (10000 bps) -> 0 loss; fallback_cents == 0 valid
+  #assert q_auth_expected_loss_units(0, 0, 0, 10000, 50) == 0;
+  #assert q_auth_expected_loss_units(2, 10, 5, 5000, 0) == 20050;
+  // 0% pass (0 bps), 2 cents compute, lambda=100, t=30, fallback=50 -> 20000 + 3000 + 500000 = 523000
+  #assert q_auth_expected_loss_units(2, 100, 30, 0, 50) == 523000;
+  // Local Q ($0.00 compute, 80% pass = 8000 bps, t=20s, lambda=50, fallback=100 cents):
+  // 0 + 1000 + 2000 * 100 = 201000
+  #assert q_auth_expected_loss_units(0, 50, 20, 8000, 100) == 201000;
+
+  // Ch 247 decontamination
+  heldout := [3] int.[101, 202, 303];
+  #assert !q_auth_admit_training_trace(0, heldout[..], true);
+  #assert !q_auth_admit_training_trace(-5, heldout[..], true);
+  #assert !q_auth_admit_training_trace(404, heldout[..], false);
+  #assert !q_auth_admit_training_trace(101, heldout[..], true);
+  #assert !q_auth_admit_training_trace(202, heldout[..], true);
+  #assert !q_auth_admit_training_trace(303, heldout[..], true);
+  #assert q_auth_admit_training_trace(1, heldout[..], true);
+  #assert q_auth_admit_training_trace(404, heldout[..], true);
+}

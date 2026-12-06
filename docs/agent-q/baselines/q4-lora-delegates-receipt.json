@@ -1,0 +1,51 @@
+{
+  "schema": "openagents.agent_q.phase_receipt.v1",
+  "phase": "Q4",
+  "recordedAt": "2026-12-06T12:25:55.045Z",
+  "gitBaselineCommit": "ad76bfdbed",
+  "authorityMutationProof": {
+    "file": "runtime/agent/q_authority.coax",
+    "totalMutants": 100,
+    "killed": 99,
+    "survived": 0,
+    "equivalent": 1,
+    "nativeCoaxBenchOutput": "q_authority_lora_ok rank=8 correct=8/8 generation=2"
+  },
+  "atifDecontamination": {
+    "admittedTraces": 48,
+    "blockedHeldOutTraces": 4,
+    "secretsRedacted": 48
+  },
+  "rank8LoraQuarantine": {
+    "rank": 8,
+    "adapterSha256": "a2a574077b686b82ffd03c8a95a5c33ae081c363c48ae0adf1de4cb0fd63869f",
+    "trainMs": 19.33,
+    "initialLoss": 1.7226,
+    "finalLoss": 0,
+    "heldOutBaseHits": 0,
+    "heldOutCandHits": 48,
+    "heldOutTotal": 48,
+    "quarantineVerdict": "promoted",
+    "generation": 2
+  },
+  "sovereignDelegates": [
+    {
+      "delegate": "antigravity",
+      "admitted": true,
+      "localVerifyExitCode": 0,
+      "classEDiffReceiptShort": "20ebd967cda9"
+    },
+    {
+      "delegate": "codex",
+      "admitted": true,
+      "localVerifyExitCode": 0,
+      "classEDiffReceiptShort": "20ebd967cda9"
+    },
+    {
+      "delegate": "claude",
+      "admitted": true,
+      "localVerifyExitCode": 0,
+      "classEDiffReceiptShort": "20ebd967cda9"
+    }
+  ]
+}

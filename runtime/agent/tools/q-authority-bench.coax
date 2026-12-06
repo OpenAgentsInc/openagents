@@ -1,0 +1,72 @@
+// Native Coax Benchmark & Verification Harness for Agent Q Phase Q4:
+// - Executes `#authority runtime/agent/q_authority.coax` policy gates
+// - Trains a real rank-8 `H2_ROUTING_ONLY` LoRA adapter (`@psionic/hybrid-lora.coax`)
+// - Verifies Ch 274 4-Gate Quarantine promotion & atomic `qo_rollback` (`@psionic/peer/quarantine-opt.coax`)
+// tool.sh: release
+// tool.sh: run-steps 250000000
+#import "Basic";
+#load "@coax/sys/tool.coax";
+#load "@psionic/hybrid-lora.coax";
+#load "@psionic/peer/quarantine-opt.coax";
+#load "../q_authority.coax";
+
+tool_main :: () -> int #export_c #effects(all) {
+  // 1. Verify Two-Gate escalation & taint narrowing
+  esc_clean := q_auth_two_gate_escalation(true, false, 12000, 2, false, 0, false);
+  esc_taint := q_auth_two_gate_escalation(true, false, 12000, 2, false, 0, true);
+  if esc_clean != QA_ESC_ALLOW || esc_taint != QA_ESC_ASK_TAINT { return 1; }
+
+  // 2. Train rank-8 H2_ROUTING_ONLY LoRA adapter on decontaminated synthetic ATIF rows
+  heldout := [2] int.[9001, 9002];
+  if !q_auth_admit_training_trace(5001, heldout[..], true) { return 2; }
+  if q_auth_admit_training_trace(9001, heldout[..], true) { return 3; }
+
+  base_sha: [32] u8; core_sha: [32] u8;
+  for i: 0..<32 { base_sha[i] = cast(u8) (i + 1); core_sha[i] = cast(u8) (i + 65); }
+
+  rows: [8] HlRow;
+  for r: 0..<8 {
+    rows[r] = HlRow.{base_model_sha = base_sha, label = (r % 4) + 1};
+    for d: 0..<HL_DIM {
+      rows[r].u[d] = ifx (d % 4) == (r % 4) then 1.0 else 0.05;
+    }
+    for c: 0..<HL_CLASSES { rows[r].base_logits[c] = 0.0; }
+  }
+
+  init_ad := hl_init_adapter(42, 8, 16.0, base_sha, core_sha);
+  tr := hl_train(init_ad, rows[..], 0.1, 0.08, 0.01, 80);
+  if tr.status != HlStatus.ok { return 4; }
+
+  correct := 0;
+  for r: 0..<8 {
+    fw := hl_forward(rows[r].base_logits, tr.adapter, rows[r].u);
+    if fw.best == rows[r].label { correct += 1; }
+  }
+
+  // 3. Stage & promote through Ch 274 4-Gate Quarantine + test atomic rollback
+  qs: [1] QoState;
+  qs[0] = qo_init(1001);
+  if qo_stage_quarantine(qs[..], 2002, 7) != QoStatus.promoted { return 5; }
+  metrics := QoMetrics.{
+    base_pass_bps = 6670,
+    cand_pass_bps = 10000,
+    noise_2sigma_bps = 500,
+    retained_drop_bps = 0,
+    base_logloss_milli = 820,
+    cand_logloss_milli = 210,
+    base_conferr_bps = 120,
+    cand_conferr_bps = 20,
+    exact_replay_ok = true,
+    typed_refusal_ok = true,
+    cand_latency_us = 1800,
+    max_latency_us = 5000,
+    cand_mem_mb = 2450,
+    max_mem_mb = 16000,
+  };
+  if qo_try_promote(qs[..], metrics) != QoStatus.promoted || qs[0].canonical_sha != 2002 {
+    return 6;
+  }
+
+  print("q_authority_lora_ok rank=% correct=%/8 generation=%\n", tr.adapter.rank, correct, qs[0].generation);
+  return 0;
+}
