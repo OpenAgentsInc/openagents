@@ -570,6 +570,7 @@ export const renderDomainWorkspaceScreen = (
         pendingInvitations: [...ctx.pendingInvitations],
         environments: [...ctx.allEnvironments],
         currentAccountEmail: ctx.authStatus?.email ?? null,
+        isDesktop: ctx.isDesktop,
         ...(ctx.teamsLoading !== undefined ? { loading: ctx.teamsLoading } : {}),
         cloudState: ctx.teamsCloud.state,
         cloudError: ctx.teamsCloud.error

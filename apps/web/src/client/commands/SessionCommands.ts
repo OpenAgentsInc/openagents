@@ -1215,7 +1215,12 @@ export const SaveTeamAck = UiSchema.TaggedEnum({
 export type SaveTeamAck = typeof SaveTeamAck.Type
 
 export const InviteTeamMemberAck = UiSchema.TaggedEnum({
-  Done: { kind: Schema.Literals(["added", "invited"]), email: Schema.String },
+  Done: {
+    kind: Schema.Literals(["added", "invited"]),
+    email: Schema.String,
+    emailDelivered: Schema.optional(Schema.Boolean),
+    emailError: Schema.optional(Schema.NullOr(Schema.String))
+  },
   Failed: { message: Schema.String }
 })
 export type InviteTeamMemberAck = typeof InviteTeamMemberAck.Type
@@ -1447,7 +1452,9 @@ export class InviteTeamMemberCommand extends Command.Service<InviteTeamMemberCom
         const data = await decodeResponseJson(res, InviteTeamMemberEnvelopeSchema)
         return InviteTeamMemberAck.Done({
           kind: data.kind === "added" ? "added" : "invited",
-          email: email.trim().toLowerCase()
+          email: email.trim().toLowerCase(),
+          ...(data.emailDelivered !== undefined ? { emailDelivered: data.emailDelivered } : {}),
+          ...(data.emailError !== undefined ? { emailError: data.emailError } : {})
         })
       } catch (err) {
         return InviteTeamMemberAck.Failed({
@@ -1457,7 +1464,7 @@ export class InviteTeamMemberCommand extends Command.Service<InviteTeamMemberCom
     })
   )
   static readonly layerNoop = this.toLayer(({ email }) =>
-    Effect.succeed(InviteTeamMemberAck.Done({ kind: "invited", email }))
+    Effect.succeed(InviteTeamMemberAck.Done({ kind: "invited", email, emailDelivered: true }))
   )
 }
 

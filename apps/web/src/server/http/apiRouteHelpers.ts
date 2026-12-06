@@ -51,6 +51,7 @@ import { SessionHub, SessionHubError } from "../SessionHub.ts"
 import { SideEffectBlockedError } from "../SideEffectOutbox.ts"
 import { SourceControlRegistry } from "../sourceControl/index.ts"
 import { SyncTokenError, SyncTokenService } from "../SyncTokenService.ts"
+import { TeamEmailService } from "../TeamEmailService.ts"
 import { TeamProjectStore, TeamProjectStoreError } from "../TeamProjectStore.ts"
 import { ConversationImportError } from "../ConversationImportService.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../TraceArchiveStore.ts"
@@ -718,6 +719,7 @@ export interface ApiRouteSharedContextShape {
   readonly hub: Context.Service.Shape<typeof SessionHub>
   readonly envStore: Context.Service.Shape<typeof EnvironmentStore>
   readonly teamProjectStore: Context.Service.Shape<typeof TeamProjectStore>
+  readonly teamEmail: Context.Service.Shape<typeof TeamEmailService>
   readonly projectWorkspaceStore: Context.Service.Shape<typeof ProjectWorkspaceStore>
   readonly ghStore: Context.Service.Shape<typeof GitHubConnectionStore>
   readonly creditLedger: Context.Service.Shape<typeof CreditLedgerService>
@@ -773,6 +775,9 @@ export const ApiRouteSharedContextLive = Layer.effect(
     const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
     const teamProjectStore =
       teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : TeamProjectStore.makeMemory()
+    const teamEmailOpt = yield* Effect.serviceOption(TeamEmailService)
+    const teamEmail =
+      teamEmailOpt._tag === "Some" ? teamEmailOpt.value : TeamEmailService.makeFromEnv()
     const projectWorkspaceStoreOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
     const projectWorkspaceStore =
       projectWorkspaceStoreOpt._tag === "Some"
@@ -1014,6 +1019,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       hub,
       envStore,
       teamProjectStore,
+      teamEmail,
       projectWorkspaceStore,
       ghStore,
       creditLedger,

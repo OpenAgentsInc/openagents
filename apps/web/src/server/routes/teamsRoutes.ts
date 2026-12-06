@@ -16,7 +16,8 @@ import {
   jsonError,
   jsonResponse,
   mapAnyError,
-  readSessionId
+  readSessionId,
+  resolveRequestOrigin
 } from "../http/apiRouteHelpers.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
@@ -99,6 +100,7 @@ export const TeamsRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const {
       teamProjectStore,
+      teamEmail,
       workos,
       authenticate
     } = yield* ApiRouteSharedContext
@@ -182,7 +184,48 @@ export const TeamsRoutes = HttpRouter.addAll(
               payload,
               resolvedTarget
             )
-            return yield* jsonResponse(outcome, 201)
+            const fallbackTeamDetails =
+              outcome.invitation?.teamName && outcome.invitation.teamName.trim().length > 0
+                ? null
+                : yield* teamProjectStore
+                    .getTeam(principal.accountId, id)
+                    .pipe(Effect.orElseSucceed(() => null))
+            const teamName =
+              outcome.invitation?.teamName?.trim() ||
+              fallbackTeamDetails?.team.name ||
+              "OpenAgents Team"
+            const recipientEmail =
+              outcome.kind === "added"
+                ? (outcome.member?.email ?? payload.email.trim().toLowerCase())
+                : (outcome.invitation?.email ?? payload.email.trim().toLowerCase())
+            const recipientRole =
+              outcome.kind === "added"
+                ? (outcome.member?.role ?? payload.role ?? "member")
+                : (outcome.invitation?.role ?? payload.role ?? "member")
+            const emailResult = yield* teamEmail.sendMembershipEmail({
+              kind: outcome.kind,
+              recipientEmail,
+              recipientName:
+                outcome.kind === "added"
+                  ? (outcome.member?.displayName ?? resolvedTarget?.displayName ?? null)
+                  : null,
+              teamId: id,
+              teamName,
+              role: recipientRole,
+              inviterLabel: principal.label,
+              inviterEmail: principal.email ?? null,
+              inviteId: outcome.invitation?.id ?? null,
+              expiresAtMs: outcome.invitation?.expiresAtMs ?? null,
+              origin: resolveRequestOrigin(req)
+            })
+            return yield* jsonResponse(
+              {
+                ...outcome,
+                emailDelivered: emailResult.delivered,
+                ...(emailResult.error !== null ? { emailError: emailResult.error } : {})
+              },
+              201
+            )
           }).pipe(Effect.catch(mapAnyError))
       ),
 

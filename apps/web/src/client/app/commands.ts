@@ -777,9 +777,36 @@ export const runAppTeamMutationCmd = Command.make(
         })
       }
       const createdTeam = parseAppTeamItem(res.data?.["team"])
+      const inviteKind = res.data?.["kind"]
+      const emailDelivered =
+        typeof res.data?.["emailDelivered"] === "boolean" ? res.data["emailDelivered"] : undefined
+      const emailError =
+        typeof res.data?.["emailError"] === "string" && res.data["emailError"].trim().length > 0
+          ? res.data["emailError"].trim()
+          : null
+      const rawBodyEmail =
+        body && typeof body["email"] === "string" ? body["email"].trim().toLowerCase() : ""
+      let resolvedNotice = successNotice
+      if (inviteKind === "added" && rawBodyEmail.length > 0) {
+        resolvedNotice =
+          emailDelivered === true
+            ? `Added ${rawBodyEmail} to the team and sent a notification email.`
+            : emailDelivered === false && emailError
+              ? `Added ${rawBodyEmail} directly to the team (email notification failed: ${emailError}).`
+              : `Added ${rawBodyEmail} directly to the team.`
+      } else if (inviteKind === "invited" && rawBodyEmail.length > 0) {
+        resolvedNotice =
+          emailDelivered === true
+            ? `Sent invitation email to ${rawBodyEmail} (valid 7 days).`
+            : emailDelivered === false && emailError
+              ? `Created pending invitation for ${rawBodyEmail} (valid 7 days), but email delivery failed (${emailError}).`
+              : emailDelivered === false
+                ? `Created pending invitation for ${rawBodyEmail} (valid 7 days). Share /teams?tab=invitations so they can sign in and accept.`
+                : `Sent invitation to ${rawBodyEmail} (valid 7 days).`
+      }
       return AppMsg.TpTeamMutationSettled({
         ok: true,
-        notice: successNotice,
+        notice: resolvedNotice,
         error: null,
         ...(selectCreatedTeam && createdTeam ? { selectTeamId: createdTeam.id } : {}),
         ...(reloadTeamId ? { reloadTeamId } : {})

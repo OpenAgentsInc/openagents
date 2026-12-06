@@ -143,6 +143,7 @@ import {
   SourceControlRegistry
 } from "./sourceControl/index.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
+import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { TerminalService } from "./TerminalService.ts"
 import { TestTimeCapabilityService } from "./TestTimeCapabilityService.ts"
@@ -155,6 +156,7 @@ import { WorkspaceService } from "./WorkspaceService.ts"
 
 export interface OpenAgentsServerOverrides {
   readonly workosLayer?: Layer.Layer<WorkOSService> | undefined
+  readonly teamEmailLayer?: Layer.Layer<TeamEmailService> | undefined
   readonly authProviderLayer?: Layer.Layer<AuthProviderService> | undefined
   readonly sandboxProvisionerLayer?: Layer.Layer<SandboxProvisionerService> | undefined
   readonly quotaPolicyLayer?: Layer.Layer<HostedQuotaAndAbusePolicy> | undefined
@@ -174,6 +176,7 @@ export interface OpenAgentsServerOverrides {
  */
 export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides = {}) => {
   const workosLayer = overrides.workosLayer ?? WorkOSService.layerDisabled
+  const teamEmailLayer = overrides.teamEmailLayer ?? TeamEmailService.layerFromEnv
   const authProviderLayer =
     overrides.authProviderLayer ?? AuthProviderService.layerFromWorkOS.pipe(Layer.provide(workosLayer))
   const sandboxProvisionerLayer =
@@ -199,6 +202,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MemoryLedgerStore.layerFromEnv,
     TraceArchiveStore.layerFromEnv,
     workosLayer,
+    teamEmailLayer,
     authProviderLayer,
     sandboxProvisionerLayer,
     quotaPolicyLayer,

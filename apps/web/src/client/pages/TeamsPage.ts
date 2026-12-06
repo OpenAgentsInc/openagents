@@ -1,6 +1,6 @@
-import { Command, UiSchema } from "effect/ui"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Schema } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import {
   filterEnvironmentsForContext,
@@ -43,6 +43,7 @@ import {
   CreateTeamCommand,
   InviteTeamMemberAck,
   InviteTeamMemberCommand,
+  NavigateLocationCommand,
   RemoveTeamMemberCommand,
   RevokeTeamInvitationCommand,
   SaveTeamAck,
@@ -57,6 +58,7 @@ export const TeamsPageProps = Schema.Struct({
   pendingInvitations: Schema.Array(TeamInvitationSummary),
   environments: Schema.optional(Schema.Array(SandboxEnvironment)),
   currentAccountEmail: Schema.optional(Schema.NullOr(Schema.String)),
+  isDesktop: Schema.optional(Schema.Boolean),
   loading: Schema.optional(Schema.Boolean),
   cloudState: Schema.optional(CloudAccessState),
   cloudError: Schema.optional(Schema.NullOr(Schema.String))
@@ -67,6 +69,8 @@ const TeamsPageTab = Schema.Literals(["teams", "members", "connectors", "invitat
 
 export const TeamsPageModel = Schema.Struct({
   tab: TeamsPageTab,
+  userPickedTab: Schema.Boolean,
+  returnPath: Schema.String,
   inspectedTeamId: Schema.NullOr(Schema.String),
   creating: Schema.Boolean,
   editingTeamId: Schema.NullOr(Schema.String),
@@ -86,6 +90,11 @@ export const TeamsPageModel = Schema.Struct({
 export type TeamsPageModel = typeof TeamsPageModel.Type
 
 export const TeamsPageMessage = UiSchema.TaggedEnum({
+  InitializedLocation: {
+    tab: Schema.NullOr(TeamsPageTab),
+    teamId: Schema.NullOr(Schema.String),
+    returnPath: Schema.String
+  },
   SelectedTab: { tab: Schema.String },
   PickedActiveTeam: { teamId: Schema.NullOr(Schema.String) },
   InspectedTeam: { teamId: Schema.String },
@@ -175,6 +184,37 @@ const resolveInspectedTeamId = (props: TeamsPageProps, model: TeamsPageModel): s
   return props.teams[0]?.id ?? null
 }
 
+const teamsLocationQuerySubscription = Subscription.make(
+  "openagents/TeamsPageLocationQuery",
+  Stream.callback<typeof TeamsPageMessage.Type>((queue) =>
+    Effect.sync(() => {
+      if (typeof window === "undefined") return
+      const search = window.location.search || ""
+      const params = new URLSearchParams(search)
+      const rawTab = (params.get("tab") ?? "").trim()
+      const inviteId = (params.get("invite") ?? "").trim()
+      const teamId = (params.get("team") ?? "").trim()
+      const tab: typeof TeamsPageTab.Type | null =
+        inviteId.length > 0 || rawTab === "invitations"
+          ? "invitations"
+          : teamId.length > 0
+            ? "members"
+            : rawTab === "teams" || rawTab === "members" || rawTab === "connectors"
+              ? rawTab
+              : null
+      const returnPath = `/teams${search}`
+      Queue.offerUnsafe(
+        queue,
+        TeamsPageMessage.InitializedLocation({
+          tab,
+          teamId: teamId.length > 0 ? teamId : null,
+          returnPath
+        })
+      )
+    })
+  )
+)
+
 export const TeamsPage = Html.component({
   name: "TeamsPage",
   props: TeamsPageProps,
@@ -193,6 +233,8 @@ export const TeamsPage = Html.component({
 }).make({
   init: () => ({
     tab: "teams" as const,
+    userPickedTab: false,
+    returnPath: "/teams",
     inspectedTeamId: null,
     creating: false,
     editingTeamId: null,
@@ -209,13 +251,31 @@ export const TeamsPage = Html.component({
     error: null,
     notice: null
   }),
+  subscriptions: () => [teamsLocationQuerySubscription],
   update: {
+    InitializedLocation: ($, { returnPath, tab, teamId }) =>
+      $.evolve({
+        returnPath,
+        ...(tab !== null ? { tab, userPickedTab: true } : {}),
+        ...(teamId !== null ? { inspectedTeamId: teamId } : {})
+      }),
+
     SelectedTab: ($, { tab }) =>
       tab === "teams" || tab === "members" || tab === "connectors" || tab === "invitations"
-        ? $.evolve({ tab, error: null, notice: null })
+        ? $.evolve({ tab, userPickedTab: true, error: null, notice: null })
         : $.model,
 
-    ClickedSignIn: ($) => $.emit(TeamsPageEmit.RequestedSignIn()),
+    ClickedSignIn: ($) =>
+      $.props.isDesktop === true
+        ? $.emit(TeamsPageEmit.RequestedSignIn())
+        : $.run(
+            Command.map(
+              NavigateLocationCommand.make({
+                href: `/login?next=${encodeURIComponent($.model.returnPath || "/teams")}`
+              }),
+              () => Component.noop
+            )
+          ),
 
     ClickedRetry: ($) =>
       $.evolve({ detailsRefresh: $.model.detailsRefresh + 1, error: null }).emit(
@@ -399,15 +459,26 @@ export const TeamsPage = Html.component({
       if (result._tag === "Failed") {
         return $.evolve({ busy: false, error: result.message })
       }
+      const notice =
+        result.kind === "added"
+          ? result.emailDelivered === true
+            ? `Added ${result.email} to the team and sent a notification email.`
+            : result.emailDelivered === false && result.emailError
+              ? `Added ${result.email} directly to the team (email notification failed: ${result.emailError}).`
+              : `Added ${result.email} directly to the team.`
+          : result.emailDelivered === true
+            ? `Sent invitation email to ${result.email} (valid 7 days).`
+            : result.emailDelivered === false && result.emailError
+              ? `Created pending invitation for ${result.email} (valid 7 days), but email delivery failed (${result.emailError}). They can accept at /teams?tab=invitations.`
+              : result.emailDelivered === false
+                ? `Created pending invitation for ${result.email} (valid 7 days). Share /teams?tab=invitations so they can sign in and accept.`
+                : `Sent invitation to ${result.email} (valid 7 days).`
       return $.evolve({
         busy: false,
         inviteEmail: "",
         detailsRefresh: $.model.detailsRefresh + 1,
         error: null,
-        notice:
-          result.kind === "added"
-            ? `Added ${result.email} directly to the team.`
-            : `Sent invitation to ${result.email} (valid 7 days).`
+        notice
       }).emit(TeamsPageEmit.ChangedTeams({}))
     },
 
@@ -1168,10 +1239,15 @@ export const TeamsPage = Html.component({
 
           showSignInState
             ? EmptyMessage(h, {
-              icon: "users",
-              title: "Sign in to manage Teams",
+              icon: model.tab === "invitations" ? "inbox" : "users",
+              title:
+                model.tab === "invitations"
+                  ? "Sign in to accept your team invitation"
+                  : "Sign in to manage Teams",
               description:
-                "Sign in to OpenAgents Cloud to create shared teams, invite collaborators, and sync team projects. Local chat stays available offline.",
+                model.tab === "invitations"
+                  ? "Sign in or create an OpenAgents account with the invited email address to accept your team invitation and collaborate on shared projects."
+                  : "Sign in to OpenAgents Cloud to create shared teams, invite collaborators, and sync team projects. Local chat stays available offline.",
               actions: Button(h, {
                 color: "primary",
                 variant: "solid",
@@ -1184,7 +1260,13 @@ export const TeamsPage = Html.component({
             })
             : Tabs(h, {
               key: "teams-page-tabs",
-              value: model.tab,
+              value:
+                !model.userPickedTab &&
+                model.tab === "teams" &&
+                props.teams.length === 0 &&
+                props.pendingInvitations.length > 0
+                  ? "invitations"
+                  : model.tab,
               onSelect: (tab) => TeamsPageMessage.SelectedTab({ tab }),
               tabs: [
                 {

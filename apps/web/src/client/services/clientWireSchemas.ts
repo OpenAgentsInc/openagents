@@ -278,7 +278,9 @@ export const TeamEnvelopeSchema = Schema.Struct({
 })
 
 export const InviteTeamMemberEnvelopeSchema = Schema.Struct({
-  kind: Schema.optional(Schema.Literals(["added", "invited"]))
+  kind: Schema.optional(Schema.Literals(["added", "invited"])),
+  emailDelivered: Schema.optional(Schema.Boolean),
+  emailError: Schema.optional(Schema.NullOr(Schema.String))
 })
 
 export const ProjectEnvelopeSchema = Schema.Struct({

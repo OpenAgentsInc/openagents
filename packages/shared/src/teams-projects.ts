@@ -458,7 +458,9 @@ export type InviteTeamMemberRequest = typeof InviteTeamMemberRequest.Type
 export const InviteTeamMemberResponse = Schema.Struct({
   kind: Schema.Literals(["added", "invited"]),
   member: Schema.NullOr(TeamMemberSummary),
-  invitation: Schema.NullOr(TeamInvitationSummary)
+  invitation: Schema.NullOr(TeamInvitationSummary),
+  emailDelivered: Schema.optional(Schema.Boolean),
+  emailError: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type InviteTeamMemberResponse = typeof InviteTeamMemberResponse.Type
 

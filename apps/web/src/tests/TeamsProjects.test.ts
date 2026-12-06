@@ -19,6 +19,7 @@ import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
+import { renderTeamMembershipEmail, TeamEmailService } from "../server/TeamEmailService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
@@ -1007,6 +1008,184 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       expect(zombieConv?.activeTurnId).toBeUndefined()
       expect(zombieConv?.updatedAtMs).toBe(fourHoursAgo)
       expect(liveConv?.activeTurnId).toBe("trn_live_now")
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("delivers Resend transactional emails for both pending team invitations and direct WorkOS member additions, and reports failures honestly", async () => {
+    const resendPayloads: Array<Record<string, unknown>> = []
+    let simulateProviderFailure = false
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      expect(url).toBe("https://api.resend.com/emails")
+      const headers = new Headers(init?.headers)
+      expect(headers.get("authorization")).toBe("Bearer re_test_key_123")
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      resendPayloads.push(parsed)
+      if (simulateProviderFailure) {
+        return new Response(JSON.stringify({ message: "Rate limit exceeded" }), {
+          status: 429,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      return new Response(JSON.stringify({ id: `email_${resendPayloads.length}` }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const emailLayer = Layer.succeed(
+      TeamEmailService,
+      TeamEmailService.makeFromEnv(
+        {
+          RESEND_API_KEY: "re_test_key_123",
+          OA_PUBLIC_ORIGIN: "https://openagents.com"
+        },
+        mockFetch
+      )
+    )
+
+    const workosWithExistingUser = Layer.succeed(
+      WorkOSService,
+      WorkOSService.of({
+        ...WorkOSService.makeDisabled(),
+        enabled: true,
+        clientId: "client_test",
+        findUserByEmail: (email) =>
+          email.trim().toLowerCase() === "chris@openagents.com"
+            ? Effect.succeed({
+                id: "user_existing_chris",
+                email: "chris@openagents.com",
+                firstName: "Christopher",
+                lastName: "David",
+                profilePictureUrl: null,
+                organizationId: null
+              })
+            : Effect.succeed(null)
+      })
+    )
+
+    const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())
+    const serverLayer = Layer.mergeAll(
+      SessionHub.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Auth.layerDev(),
+            SessionEventStore.layerMemory,
+            EnvironmentStore.layerMemory,
+            TeamProjectStore.layerMemory,
+            GitHubConnectionStore.layerMemory,
+            emailLayer,
+            workosWithExistingUser,
+            WorkerBackend.layerUnattached()
+          )
+        )
+      ),
+      DesktopHostHub.layerMemory.pipe(Layer.provideMerge(syncLayer)),
+      WorkspaceService.layerFromEnv,
+      HttpServer.layerServices
+    )
+
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      ApiRoutes.pipe(Layer.provide(serverLayer))
+    )
+
+    try {
+      const createRes = await handler(
+        new Request("https://openagents.com/api/teams", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "Arena Hall", plan: "free" })
+        })
+      )
+      expect(createRes.status).toBe(201)
+      const { team } = (await createRes.json()) as { team: TeamSummary }
+
+      // 1. Inviting a new/unregistered email sends an invitation email with deep link to /teams?tab=invitations&invite=<id>
+      const inviteNewRes = await handler(
+        new Request(`https://openagents.com/api/teams/${team.id}/members`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "newperson@arenahall.com", role: "admin" })
+        })
+      )
+      expect(inviteNewRes.status).toBe(201)
+      const inviteNewBody = (await inviteNewRes.json()) as {
+        kind: string
+        emailDelivered?: boolean
+        invitation: { id: string } | null
+      }
+      expect(inviteNewBody.kind).toBe("invited")
+      expect(inviteNewBody.emailDelivered).toBe(true)
+      expect(resendPayloads).toHaveLength(1)
+      expect(resendPayloads[0]!["from"]).toBe("OpenAgents <no-reply@openagents.com>")
+      expect(resendPayloads[0]!["to"]).toEqual(["newperson@arenahall.com"])
+      expect(String(resendPayloads[0]!["subject"])).toContain("Arena Hall")
+      expect(String(resendPayloads[0]!["html"])).toContain(
+        `https://openagents.com/teams?tab=invitations&amp;invite=${encodeURIComponent(inviteNewBody.invitation!.id)}`
+      )
+
+      // 2. Inviting an existing WorkOS/OpenAgents account adds them AND sends a membership notification email
+      const addExistingRes = await handler(
+        new Request(`https://openagents.com/api/teams/${team.id}/members`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "chris@openagents.com", role: "member" })
+        })
+      )
+      expect(addExistingRes.status).toBe(201)
+      const addExistingBody = (await addExistingRes.json()) as {
+        kind: string
+        emailDelivered?: boolean
+        member: { accountId: string; email: string | null } | null
+      }
+      expect(addExistingBody.kind).toBe("added")
+      expect(addExistingBody.emailDelivered).toBe(true)
+      expect(addExistingBody.member?.accountId).toBe("wos_user_existing_chris")
+      expect(resendPayloads).toHaveLength(2)
+      expect(resendPayloads[1]!["to"]).toEqual(["chris@openagents.com"])
+      expect(String(resendPayloads[1]!["subject"])).toContain("added you to Arena Hall")
+      expect(String(resendPayloads[1]!["html"])).toContain(
+        `https://openagents.com/teams?team=${encodeURIComponent(team.id)}`
+      )
+
+      // 3. Provider failure keeps invitation persisted (201) while reporting emailDelivered=false + emailError honestly
+      simulateProviderFailure = true
+      const failEmailRes = await handler(
+        new Request(`https://openagents.com/api/teams/${team.id}/members`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "second@arenahall.com", role: "member" })
+        })
+      )
+      expect(failEmailRes.status).toBe(201)
+      const failEmailBody = (await failEmailRes.json()) as {
+        kind: string
+        emailDelivered?: boolean
+        emailError?: string
+      }
+      expect(failEmailBody.kind).toBe("invited")
+      expect(failEmailBody.emailDelivered).toBe(false)
+      expect(failEmailBody.emailError).toContain("Rate limit exceeded")
+
+      // 4. HTML & CR/LF sanitization check
+      const escaped = renderTeamMembershipEmail({
+        kind: "invited",
+        recipientEmail: "bob@example.com",
+        teamId: "team_1",
+        teamName: "Evil\r\n<script>alert(1)</script>",
+        role: "member",
+        inviterLabel: "Alice\n<b>Admin</b>",
+        inviterEmail: "alice@example.com",
+        inviteId: "inv_123",
+        origin: "https://openagents.com"
+      })
+      expect(escaped.subject).not.toContain("\r")
+      expect(escaped.subject).not.toContain("\n")
+      expect(escaped.html).not.toContain("<script>")
+      expect(escaped.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
     } finally {
       await dispose()
     }
