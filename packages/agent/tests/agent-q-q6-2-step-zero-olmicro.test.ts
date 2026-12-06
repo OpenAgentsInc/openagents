@@ -182,8 +182,8 @@ describe("Phase Q6.2 (#14377) — Live Step-0 Probe Battery & Co-Resident Olmicr
             ensureQwen4ServerBaseUrl: async () => "http://127.0.0.1:8093/v1"
           },
           onEvent: (ev) => {
-            if (ev.kind === "view" || ev.kind === "command" || ev.kind === "edit") {
-              stepEvents.push(`${ev.kind}:${(ev as unknown as Record<string, unknown>)["tool"] ?? ""}:${(ev as unknown as Record<string, unknown>)["title"] ?? ""}`)
+            if (ev.kind === "view" || ev.kind === "command") {
+              stepEvents.push(`${ev.kind}:${(ev as unknown as Record<string, unknown>)["tool"] ?? ""}`)
             }
             if (ev.kind === "view" || ev.kind === "command") {
               totalViewOrCommandCalls += 1

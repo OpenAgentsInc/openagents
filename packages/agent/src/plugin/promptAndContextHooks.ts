@@ -61,6 +61,7 @@ import {
   formatQBudgetModeDeltaBlock,
   prependStepZeroBriefingToFirstMessage,
   pruneOpenCodeMessagesToolResults,
+  Q_LEDGER_TOOL_NAME,
   resolveQBudgetModeFromPrompt,
   syncSymbolicLedgerFromSession
 } from "../q/liveSymbolicHarness.ts"
@@ -712,6 +713,7 @@ export const registerHarnessPromptAndContextHooks = (
                   if (usePatchTool && (name === "edit" || name === "write")) continue
                   if (!usePatchTool && name === "patch") continue
                   if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
+                  if (!isAgentQ && name === Q_LEDGER_TOOL_NAME) continue
                   if (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
                     name === GET_DYNAMIC_TOOLS_NAME ||
@@ -755,6 +757,7 @@ export const registerHarnessPromptAndContextHooks = (
                   if (!usePatchTool && name === "patch") continue
                   if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                   if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
+                  if (name === Q_LEDGER_TOOL_NAME) continue
                   if (cfg.dynamicTools) {
                     if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
                   } else if (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME) {

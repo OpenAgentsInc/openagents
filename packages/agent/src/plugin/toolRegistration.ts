@@ -12,6 +12,12 @@ import {
   PROGRAMMATIC_BATCH_TOOL_NAME
 } from "../dynamicTools.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
+import {
+  createLiveSymbolicSessionRuntime,
+  Q_LEDGER_TOOL_NAME,
+  syncSymbolicLedgerFromSession
+} from "../q/liveSymbolicHarness.ts"
+import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
 import { buildExecuteBatchTool } from "../tools/executeBatch.ts"
 import { buildReadPdfTool, READ_PDF_TOOL_NAME } from "../tools/readPdf.ts"
 import {
@@ -303,6 +309,143 @@ export const registerHarnessToolsAndAgents = (
         }
 
 
+        const qLedgerTool: Tool.Info<any, any> = {
+          name: Q_LEDGER_TOOL_NAME,
+          options: { codemode: false },
+          description:
+            "Manage Agent Q symbolic hypotheses, Predict-Before-Verify expectations, monotonic subgoal landmarks, and one-shot tainted-session approvals.",
+          input: Schema.Struct({
+            action: Schema.Literals([
+              "propose_hypothesis",
+              "declare_prediction",
+              "register_subgoal",
+              "approve_tainted_once",
+              "status"
+            ] as const),
+            id: Schema.optionalKey(Schema.String),
+            claim: Schema.optionalKey(Schema.String),
+            distinguishingProbe: Schema.optionalKey(Schema.String),
+            commandOrSignature: Schema.optionalKey(Schema.String),
+            expectedExit: Schema.optionalKey(Schema.Number),
+            expectedSignalSubstring: Schema.optionalKey(Schema.String),
+            testsHypothesisId: Schema.optionalKey(Schema.String),
+            title: Schema.optionalKey(Schema.String),
+            verifyCommand: Schema.optionalKey(Schema.String),
+            affectedPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+            taintedActionSignature: Schema.optionalKey(Schema.String)
+          }),
+          execute: (
+            input: {
+              readonly action:
+                | "propose_hypothesis"
+                | "declare_prediction"
+                | "register_subgoal"
+                | "approve_tainted_once"
+                | "status"
+              readonly id?: string | undefined
+              readonly claim?: string | undefined
+              readonly distinguishingProbe?: string | undefined
+              readonly commandOrSignature?: string | undefined
+              readonly expectedExit?: number | undefined
+              readonly expectedSignalSubstring?: string | undefined
+              readonly testsHypothesisId?: string | undefined
+              readonly title?: string | undefined
+              readonly verifyCommand?: string | undefined
+              readonly affectedPaths?: ReadonlyArray<string> | undefined
+              readonly taintedActionSignature?: string | undefined
+            },
+            toolCtx
+          ) =>
+            Effect.sync(() => {
+              const sid = String(toolCtx.sessionID)
+              const st = getSessionState(toolCtx.sessionID)
+              const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+              if (st.qSymbolic === null) {
+                st.qSymbolic = createLiveSymbolicSessionRuntime({
+                  sessionsRoot,
+                  sessionID: sid,
+                  cwd: st.cwd,
+                  initialPromptText: st.originalUserGoal || st.latestUserTurnText,
+                  userSecurityConstraints: st.userSecurityConstraints
+                })
+              }
+              const qSym = st.qSymbolic
+
+              if (input.action === "propose_hypothesis") {
+                const hypId = (input.id ?? `hyp_${Date.now()}`).trim()
+                const claim = (input.claim ?? "").trim()
+                if (!claim) {
+                  return {
+                    content: [{ type: "text" as const, text: "Error: `claim` is required for `propose_hypothesis`." }]
+                  }
+                }
+                qSym.hypothesisTracker.addHypothesis(hypId, claim, input.distinguishingProbe?.trim() || undefined)
+                if (qSym.hypothesisTracker.getActiveHypothesisCount() >= 2) {
+                  qSym.ranDistinguishingProbeSinceHypotheses = false
+                }
+              } else if (input.action === "declare_prediction") {
+                qSym.stagedPrediction = {
+                  ...(input.commandOrSignature ? { commandOrSignature: input.commandOrSignature.trim() } : {}),
+                  expectedExit: typeof input.expectedExit === "number" ? Math.trunc(input.expectedExit) : 0,
+                  ...(input.expectedSignalSubstring
+                    ? { expectedSignalSubstring: input.expectedSignalSubstring }
+                    : {}),
+                  testsHypothesisId: (input.testsHypothesisId ?? "default").trim()
+                }
+              } else if (input.action === "register_subgoal") {
+                const sgId = (input.id ?? `sg_${Date.now()}`).trim()
+                const title = (input.title ?? sgId).trim()
+                const verifyCmd = (input.verifyCommand ?? "").trim()
+                if (verifyCmd) {
+                  qSym.landmarkGuard.registerSubgoal(sgId, title, verifyCmd)
+                  if (input.affectedPaths && input.affectedPaths.length > 0) {
+                    qSym.subgoalAffectedPaths.set(
+                      sgId,
+                      input.affectedPaths.map((p) => p.trim()).filter(Boolean)
+                    )
+                  }
+                }
+              } else if (input.action === "approve_tainted_once") {
+                const sig = (input.taintedActionSignature ?? "*").trim() || "*"
+                qSym.oneShotTaintApprovals.add(sig)
+              }
+
+              const synced = syncSymbolicLedgerFromSession({
+                runtime: qSym,
+                cwd: st.cwd,
+                sessionsRoot,
+                sessionID: sid,
+                originalUserGoal: st.originalUserGoal,
+                latestUserTurnText: st.latestUserTurnText,
+                userSecurityConstraints: st.userSecurityConstraints,
+                trackedFiles: [...st.trackedFiles.values()],
+                trackedCmds: st.trackedCmds,
+                seq: st.seq
+              })
+              const counts = qSym.hypothesisTracker.getPredictionCounts()
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify(
+                      {
+                        action: input.action,
+                        activeHypotheses: synced.activeHypotheses.length,
+                        falsifiedDeadEnds: synced.falsifiedDeadEnds.length,
+                        subgoals: synced.subgoals,
+                        sessionTainted: qSym.sessionTainted,
+                        predictionCalibrationPct: qSym.hypothesisTracker.getPredictionCalibrationPct(),
+                        predictionChecks: counts
+                      },
+                      null,
+                      2
+                    )
+                  }
+                ]
+              }
+            })
+        }
+
         const readPdfTool: Tool.Info<any, any> = buildReadPdfTool({
           resolveSessionCwd,
           getSessionProviderId: (sid) =>
@@ -380,6 +523,9 @@ export const registerHarnessToolsAndAgents = (
           }
           if (!editor.get(readPdfTool.name)) {
             editor.add(readPdfTool)
+          }
+          if (!editor.get(qLedgerTool.name)) {
+            editor.add(qLedgerTool)
           }
           if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
             editor.add(executeBatchTool)

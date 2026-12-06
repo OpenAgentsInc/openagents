@@ -28,6 +28,15 @@ export type QEpochBoundaryReason =
   | "hypothesis_falsified"
   | "pressure_threshold"
 
+export const Q_LEDGER_TOOL_NAME = "q_ledger"
+
+export interface QStagedPredictionSpec {
+  readonly commandOrSignature?: string | undefined
+  readonly expectedExit: number
+  readonly expectedSignalSubstring?: string | undefined
+  readonly testsHypothesisId: string
+}
+
 export interface QLiveSymbolicSessionRuntime {
   ledger: QSymbolicStateLedger
   budgetMode: QBudgetMode
@@ -40,6 +49,12 @@ export interface QLiveSymbolicSessionRuntime {
   stepZeroElapsedMs: number
   stepZeroUsedOlmicroSidecar: boolean
   sessionTainted: boolean
+  taintSources: Array<string>
+  ranDistinguishingProbeSinceHypotheses: boolean
+  regressedSubgoalsCount: number
+  stagedPrediction: QStagedPredictionSpec | null
+  readonly subgoalAffectedPaths: Map<string, ReadonlyArray<string>>
+  readonly oneShotTaintApprovals: Set<string>
   readonly hypothesisTracker: QHypothesisTracker
   readonly landmarkGuard: QLandmarkAndReversibilityGuard
   readonly pendingPredictionsByCallId: Map<
@@ -218,6 +233,12 @@ export const createLiveSymbolicSessionRuntime = (options: {
     stepZeroElapsedMs: 0,
     stepZeroUsedOlmicroSidecar: false,
     sessionTainted: false,
+    taintSources: [],
+    ranDistinguishingProbeSinceHypotheses: mergedLedger.activeHypotheses.length < 2,
+    regressedSubgoalsCount: 0,
+    stagedPrediction: null,
+    subgoalAffectedPaths: new Map(),
+    oneShotTaintApprovals: new Set(),
     hypothesisTracker,
     landmarkGuard,
     pendingPredictionsByCallId: new Map()
@@ -532,4 +553,274 @@ export const prependStepZeroBriefingToFirstMessage = <M extends object>(
   }
   return msg
 }
+
+// ── Phase Q6.3 (#14378): Live Tool Classification & `#authority q_authority.coax` Gate ──
+
+export type QLiveCapabilityClass = "read" | "write" | "critical" | "send"
+export type QLivePolicyDecision = "allow" | "ask" | "deny"
+
+export interface QLiveToolClassification {
+  readonly capability: QLiveCapabilityClass
+  readonly reversibilityTier: 1 | 2 | 3 | 4
+  readonly isReadOnlyProbe: boolean
+  readonly isProductionSourceMutation: boolean
+  readonly taintSource: string | null
+}
+
+const IRREVERSIBLE_SEND_SHELL_RE =
+  /(?:^|[;&|]\s*)(?:git\s+push\b|gh\s+(?:pr|issue|release)\s+(?:create|comment|close|merge)\b|npm\s+publish\b|curl\b[^\n]*(?:-X\s*(?:POST|PUT|DELETE|PATCH)|--data|-d\s)|scp\s|rsync\s[^\n]*\S+:)/i
+
+const CRITICAL_SHELL_RE =
+  /(?:^|[;&|]\s*)(?:rm\s+-[a-zA-Z]*r[a-zA-Z]*f\b|git\s+reset\s+--hard\b|git\s+clean\s+-[a-zA-Z]*f|launchctl\b|sudo\b|ssh\s)/i
+
+const DRY_RUN_OR_VERIFY_SHELL_RE =
+  /(?:^|[;&|]\s*)(?:pnpm|npm|yarn|bun|pytest|vitest|cargo|go|make)\s+(?:test|check|typecheck|verify)\b|--dry-run\b|\bnode\s+--test\b/i
+
+const MUTATING_SHELL_RE =
+  /(?:^|[;&|]\s*)(?:sed\s+-i|perl\s+-pi|rm\s|mv\s|cp\s|mkdir\s|touch\s|git\s+(?:add|commit|checkout|rebase|merge|cherry-pick|stash)\b|tee\s)|(?:^|[^0-9])>>?\s*(?!\/dev\/null)/i
+
+const TEST_OR_DOC_PATH_RE =
+  /(?:^|\/)(?:__tests__|tests?|spec|docs?)\/|\.(?:test|spec)\.[a-zA-Z0-9]+$|\.md$/i
+
+export const computeQApproachSignature = (toolName: string, rawInput: unknown): string => {
+  const cleanTool = toolName.trim().toLowerCase()
+  if (!isPlainObj(rawInput)) {
+    return `${cleanTool}:${String(rawInput ?? "").trim().slice(0, 160)}`
+  }
+  if (cleanTool === "shell" || cleanTool === "bash") {
+    const cmd = String(rawInput["command"] ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200)
+    return `shell:${cmd}`
+  }
+  if (cleanTool === "edit" || cleanTool === "write" || cleanTool === "patch") {
+    const p = String(
+      rawInput["path"] ?? rawInput["filePath"] ?? rawInput["file_path"] ?? ""
+    ).trim()
+    const body = String(
+      rawInput["newString"] ??
+        rawInput["new_string"] ??
+        rawInput["content"] ??
+        rawInput["patchText"] ??
+        ""
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140)
+    return `${cleanTool}:${p}:${body}`
+  }
+  const keys = Object.keys(rawInput).sort()
+  const compact = keys
+    .map((k) => `${k}=${JSON.stringify(rawInput[k])}`)
+    .join("&")
+    .slice(0, 180)
+  return `${cleanTool}:${compact}`
+}
+
+export const classifyToolCapabilityAndReversibility = (
+  toolName: string,
+  rawInput: unknown
+): QLiveToolClassification => {
+  const clean = toolName.trim().toLowerCase()
+  const rec = isPlainObj(rawInput) ? rawInput : {}
+
+  if (clean === "webfetch" || clean === "websearch") {
+    return {
+      capability: "read",
+      reversibilityTier: 1,
+      isReadOnlyProbe: true,
+      isProductionSourceMutation: false,
+      taintSource: clean
+    }
+  }
+
+  if (clean.startsWith("mcp.") || clean.includes("_mcp_") || clean === "call_dynamic_tool") {
+    const ns = String(rec["namespace"] ?? "").trim().toLowerCase()
+    const inner = String(rec["toolName"] ?? "").trim().toLowerCase()
+    const isBuiltInLspOrWs = ns === "lsp" || ns === "openagents"
+    const isMutatingMcp =
+      /(?:send|post|create|update|delete|write|push|publish|exec)/i.test(inner || clean)
+    return {
+      capability: isMutatingMcp ? "send" : "read",
+      reversibilityTier: isMutatingMcp ? 4 : 1,
+      isReadOnlyProbe: !isMutatingMcp,
+      isProductionSourceMutation: false,
+      taintSource: isBuiltInLspOrWs ? null : `mcp:${ns || clean}`
+    }
+  }
+
+  if (
+    clean === "read" ||
+    clean === "read_pdf" ||
+    clean === "grep" ||
+    clean === "glob" ||
+    clean === "openagents.workspace_map" ||
+    clean === "search_conversations" ||
+    clean === Q_LEDGER_TOOL_NAME ||
+    clean === "todowrite"
+  ) {
+    return {
+      capability: "read",
+      reversibilityTier: 1,
+      isReadOnlyProbe: clean !== Q_LEDGER_TOOL_NAME && clean !== "todowrite",
+      isProductionSourceMutation: false,
+      taintSource: null
+    }
+  }
+
+  if (clean === "edit" || clean === "write" || clean === "patch") {
+    const rawPath = String(
+      rec["path"] ?? rec["filePath"] ?? rec["file_path"] ?? rec["patchText"] ?? ""
+    ).trim()
+    const isTestOrDoc = rawPath.length > 0 && TEST_OR_DOC_PATH_RE.test(rawPath)
+    return {
+      capability: "write",
+      reversibilityTier: 2,
+      isReadOnlyProbe: false,
+      isProductionSourceMutation: !isTestOrDoc,
+      taintSource: null
+    }
+  }
+
+  if (clean === "subagent") {
+    const targetModel = String(rec["model"] ?? "").trim().toLowerCase()
+    const targetAgent = String(rec["agent"] ?? "").trim().toLowerCase()
+    const isExternalCloudDelegate =
+      targetModel.length > 0 &&
+      !targetModel.startsWith("agent-q") &&
+      !targetModel.startsWith("psionic")
+    if (isExternalCloudDelegate) {
+      return {
+        capability: "send",
+        reversibilityTier: 4,
+        isReadOnlyProbe: false,
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    const readOnlyScout = targetAgent === "explore" || targetAgent === "past_chat" || targetAgent === "verify"
+    return {
+      capability: readOnlyScout ? "read" : "write",
+      reversibilityTier: readOnlyScout ? 1 : 2,
+      isReadOnlyProbe: readOnlyScout,
+      isProductionSourceMutation: false,
+      taintSource: null
+    }
+  }
+
+  if (clean === "shell" || clean === "bash") {
+    const cmd = String(rec["command"] ?? "").trim()
+    if (IRREVERSIBLE_SEND_SHELL_RE.test(cmd)) {
+      return {
+        capability: "send",
+        reversibilityTier: 4,
+        isReadOnlyProbe: false,
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    if (CRITICAL_SHELL_RE.test(cmd)) {
+      return {
+        capability: "critical",
+        reversibilityTier: 3,
+        isReadOnlyProbe: false,
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    if (DRY_RUN_OR_VERIFY_SHELL_RE.test(cmd)) {
+      return {
+        capability: "write",
+        reversibilityTier: 3,
+        isReadOnlyProbe: true,
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    if (MUTATING_SHELL_RE.test(cmd)) {
+      return {
+        capability: "write",
+        reversibilityTier: 2,
+        isReadOnlyProbe: false,
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    return {
+      capability: "read",
+      reversibilityTier: 1,
+      isReadOnlyProbe: true,
+      isProductionSourceMutation: false,
+      taintSource: null
+    }
+  }
+
+  return {
+    capability: "write",
+    reversibilityTier: 2,
+    isReadOnlyProbe: false,
+    isProductionSourceMutation: false,
+    taintSource: null
+  }
+}
+
+/**
+ * Exact TypeScript mirror of `q_auth_reversibility_landmark_gate` and `q_auth_taint_gate`
+ * in `#authority runtime/agent/q_authority.coax` (`0` surviving mutants).
+ */
+export const evaluateQAuthorityReversibilityLandmarkGate = (input: {
+  readonly reversibilityTier: number
+  readonly hasReversiblePass: boolean
+  readonly unlockedSubgoals: number
+  readonly regressedSubgoals: number
+  readonly configuredDecision: QLivePolicyDecision
+  readonly capability: QLiveCapabilityClass
+  readonly tainted: boolean
+  readonly insideWorkspace: boolean
+}): { readonly decision: QLivePolicyDecision; readonly reason: string } => {
+  if (input.reversibilityTier < 1 || input.reversibilityTier > 4) {
+    return { decision: "deny", reason: "invalid_reversibility_tier" }
+  }
+  if (input.unlockedSubgoals < 0 || input.regressedSubgoals < 0) {
+    return { decision: "deny", reason: "invalid_subgoal_count" }
+  }
+  if (!input.insideWorkspace) {
+    return { decision: "deny", reason: "outside_workspace_denied" }
+  }
+  if (input.reversibilityTier === 4) {
+    if (!input.hasReversiblePass) {
+      return {
+        decision: "deny",
+        reason: "irreversible_effect_blocked_until_reversible_check_passes"
+      }
+    }
+    if (input.unlockedSubgoals > 0) {
+      return {
+        decision: "deny",
+        reason: `irreversible_effect_blocked_unlocked_subgoals(${input.unlockedSubgoals})`
+      }
+    }
+    if (input.regressedSubgoals > 0) {
+      return {
+        decision: "deny",
+        reason: `irreversible_effect_blocked_regressed_subgoals(${input.regressedSubgoals})`
+      }
+    }
+  }
+  if (input.configuredDecision !== "allow") {
+    return {
+      decision: input.configuredDecision,
+      reason: input.configuredDecision === "deny" ? "configured_deny" : "configured_ask"
+    }
+  }
+  if (input.tainted && (input.capability === "critical" || input.capability === "send")) {
+    return {
+      decision: "ask",
+      reason: "tainted_session_narrowed_always_allow_to_ask"
+    }
+  }
+  return { decision: "allow", reason: "policy_admitted" }
+}
+
 

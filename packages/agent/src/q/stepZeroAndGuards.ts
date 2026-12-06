@@ -532,6 +532,24 @@ export class QLandmarkAndReversibilityGuard {
     return { allowed: true }
   }
 
+  getLandmarkCounts(): {
+    readonly hasReversiblePass: boolean
+    readonly totalSubgoals: number
+    readonly lockedSubgoals: number
+    readonly unlockedSubgoals: number
+  } {
+    let locked = 0
+    for (const sg of this.subgoals.values()) {
+      if (sg.locked) locked += 1
+    }
+    return {
+      hasReversiblePass: this.hasReversibleVerification,
+      totalSubgoals: this.subgoals.size,
+      lockedSubgoals: locked,
+      unlockedSubgoals: this.subgoals.size - locked
+    }
+  }
+
   exportSubgoals(): ReadonlyArray<{
     readonly id: string
     readonly title: string

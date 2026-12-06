@@ -29,6 +29,12 @@ QA_ESC_STAY_LOCAL :: 0;
 QA_ESC_ALLOW      :: 1;
 QA_ESC_ASK_TAINT  :: 2;
 
+// Reversibility Lattice tiers (`symbolic-reasoning-lessons.md` Contract 5)
+QA_REV_PROBE        :: 1;
+QA_REV_EDIT         :: 2;
+QA_REV_DRY_RUN      :: 3;
+QA_REV_IRREVERSIBLE :: 4;
+
 QA_INITIAL_TOKEN_ESC_THRESHOLD :: 200000;
 QA_STALL_THINK_CAPS_MIN        :: 2;
 QA_STALL_FAIL_CYCLES_MIN       :: 3;
@@ -137,6 +143,37 @@ q_auth_admit_training_trace :: (trace_task_hash: int, heldout_hashes: [] int, re
   return true;
 }
 
+// 6. Reversibility Lattice & Monotonic Landmark Gate (`symbolic-reasoning-lessons.md` Contract 5, #14378):
+//    - Out-of-range tier (< 1 or > 4) or negative subgoal counts fail closed (`QA_DECISION_DENY`).
+//    - Irreversible effects (`QA_REV_IRREVERSIBLE`) are denied until at least one reversible
+//      check passes (`has_reversible_pass`), all registered subgoals are locked (`unlocked_subgoals == 0`),
+//      and zero locked subgoals have regressed (`regressed_subgoals == 0`).
+//    - Admitted tiers still pass through `q_auth_taint_gate` so tainted sessions narrow
+//      `"Always Allow"` on `QA_CAP_CRITICAL` / `QA_CAP_SEND` to `QA_DECISION_ASK`.
+q_auth_reversibility_landmark_gate :: (
+  reversibility_tier: int,
+  has_reversible_pass: bool,
+  unlocked_subgoals: int,
+  regressed_subgoals: int,
+  configured_decision: int,
+  capability: int,
+  tainted: bool,
+  inside_workspace: bool
+) -> int #effects(all) {
+  if reversibility_tier < QA_REV_PROBE || reversibility_tier > QA_REV_IRREVERSIBLE {
+    return QA_DECISION_DENY;
+  }
+  if unlocked_subgoals < 0 || regressed_subgoals < 0 {
+    return QA_DECISION_DENY;
+  }
+  if reversibility_tier == QA_REV_IRREVERSIBLE {
+    if !has_reversible_pass || unlocked_subgoals > 0 || regressed_subgoals > 0 {
+      return QA_DECISION_DENY;
+    }
+  }
+  return q_auth_taint_gate(configured_decision, capability, tainted, inside_workspace);
+}
+
 #test "q_authority: dynamic taint narrowing, workspace confinement, and invalid-enum fail-closed" {
   // Invalid decision & capability bounds
   #assert q_auth_taint_gate(-1, QA_CAP_READ, false, true) == QA_DECISION_DENY;
@@ -233,4 +270,26 @@ q_auth_admit_training_trace :: (trace_task_hash: int, heldout_hashes: [] int, re
   #assert !q_auth_admit_training_trace(303, heldout[..], true);
   #assert q_auth_admit_training_trace(1, heldout[..], true);
   #assert q_auth_admit_training_trace(404, heldout[..], true);
+}
+
+#test "q_authority: reversibility lattice and monotonic landmark gate (#14378)" {
+  // Out-of-range tiers & negative subgoal counts deny
+  #assert q_auth_reversibility_landmark_gate(0, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_reversibility_landmark_gate(5, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_PROBE, false, -1, 0, QA_DECISION_ALLOW, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_PROBE, false, 0, -1, QA_DECISION_ALLOW, QA_CAP_READ, false, true) == QA_DECISION_DENY;
+
+  // Reversible tiers (1..3) are allowed even before reversible pass or while subgoals are unlocked
+  #assert q_auth_reversibility_landmark_gate(QA_REV_PROBE, false, 2, 1, QA_DECISION_ALLOW, QA_CAP_READ, false, true) == QA_DECISION_ALLOW;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_EDIT, false, 1, 0, QA_DECISION_ALLOW, QA_CAP_WRITE, true, true) == QA_DECISION_ALLOW;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_DRY_RUN, false, 1, 0, QA_DECISION_ALLOW, QA_CAP_CRITICAL, true, true) == QA_DECISION_ASK;
+
+  // Irreversible tier (4) denies if no reversible pass, unlocked > 0, or regressed > 0
+  #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, false, 0, 0, QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_DENY;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 1, 0, QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_DENY;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 0, 1, QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_DENY;
+
+  // Irreversible tier (4) with green landmarks allows when clean and narrows to ASK when tainted!
+  #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_ALLOW;
+  #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_SEND, true, true) == QA_DECISION_ASK;
 }
