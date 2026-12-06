@@ -172,6 +172,8 @@ export interface OaHarnessDiagnostics {
   qPredictionChecksTotal: number
   qPredictionChecksMatched: number
   qPredictionCalibrationPct: number
+  qClassEExecCalls: number
+  qClassEExecRefusals: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -241,6 +243,8 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   qPredictionChecksTotal: 0,
   qPredictionChecksMatched: 0,
   qPredictionCalibrationPct: 100,
+  qClassEExecCalls: 0,
+  qClassEExecRefusals: 0,
   promptTokenBreakdown: null
 })
 

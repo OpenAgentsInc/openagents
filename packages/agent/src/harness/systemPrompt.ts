@@ -804,6 +804,11 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
+          ...(modelIdentity.toLowerCase().includes("agent-q")
+            ? [
+                "- For bounded exact arithmetic/schema/diff/lint/anchor checks (`<= 4 KiB`), you may emit `<exec_call module=\"oa-exec-conf-lint\">[openB,closeB,openK,closeK,quoteP,missSemi]</exec_call>` (or `oa-exec-regex-nfa` / `oa-exec-edit-anchor`) for zero-turn SHA-256 verified evaluation."
+              ]
+            : []),
           "- Keep final replies concise and grounded strictly in observed tool output. Never guess paths, symbols, or command results."
         ].join("\n")
 

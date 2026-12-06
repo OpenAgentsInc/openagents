@@ -10,6 +10,7 @@
  * - Intercepts `<exec_call module="NAME">[...]</exec_call>` spans into `<exec_return ...>` or
  *   `<exec_refuse .../>` with Ch 234 LE32 SHA-256 replay receipts (`0` external round-trips).
  */
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -136,6 +137,40 @@ export const evaluateNativeCpuClassEReference = (
         fl
       ])
     }
+    case "oa-exec-schema-diff-linked": {
+      if (inp.length !== 10) return null
+      const [hp, pl, mp, os1, oc, ns1, nc, fl, mc, ec] = inp as [
+        number, number, number, number, number, number, number, number, number, number
+      ]
+      const schemaOk = hp === 1 && pl >= 1 && pl <= mp
+      const gatedOs1 = schemaOk ? os1 : 0
+      return evaluateNativeCpuClassEReference("oa-exec-diff-verify", [
+        gatedOs1,
+        oc,
+        ns1,
+        nc,
+        fl,
+        mc,
+        ec
+      ])
+    }
+    case "oa-exec-wire-patch-linked": {
+      if (inp.length !== 10) return null
+      const [tag, maxTag, payB, s1, o1, n1, s2, o2, n2, fl] = inp as [
+        number, number, number, number, number, number, number, number, number, number
+      ]
+      const wireOk = tag >= 1 && tag <= maxTag && payB >= 0 && payB <= 65_536
+      const gatedS1 = wireOk ? s1 : 0
+      return evaluateNativeCpuClassEReference("oa-exec-patch-rebase", [
+        gatedS1,
+        o1,
+        n1,
+        s2,
+        o2,
+        n2,
+        fl
+      ])
+    }
     default:
       return null
   }
@@ -143,6 +178,7 @@ export const evaluateNativeCpuClassEReference = (
 
 export class QClassEModuleRegistry implements QClassEExecutorApi {
   private readonly byName = new Map<string, LoadedClassEModule>()
+  private readonly weightsPathByName = new Map<string, string>()
   readonly modulesRootDir: string
 
   constructor(modulesRootDir = DEFAULT_OPENAGENTS_MODULES_DIR) {
@@ -152,6 +188,7 @@ export class QClassEModuleRegistry implements QClassEExecutorApi {
 
   reloadFromDisk(): number {
     this.byName.clear()
+    this.weightsPathByName.clear()
     if (!fs.existsSync(this.modulesRootDir)) return 0
     for (const entry of fs.readdirSync(this.modulesRootDir)) {
       const subDir = path.join(this.modulesRootDir, entry)
@@ -159,6 +196,7 @@ export class QClassEModuleRegistry implements QClassEExecutorApi {
       if (!fs.existsSync(mfPath)) continue
       const loaded = loadClassEModuleFromDir(subDir)
       this.byName.set(loaded.name, loaded)
+      this.weightsPathByName.set(loaded.name, path.join(subDir, "weights.safetensors"))
     }
     return this.byName.size
   }
@@ -210,6 +248,38 @@ export class QClassEModuleRegistry implements QClassEExecutorApi {
 
     const loaded = this.byName.get(cleanName)
     if (loaded) {
+      const wtPath = this.weightsPathByName.get(cleanName)
+      if (wtPath) {
+        try {
+          const diskSha = crypto
+            .createHash("sha256")
+            .update(fs.readFileSync(wtPath))
+            .digest("hex")
+          if (diskSha !== loaded.weightDigest.toLowerCase()) {
+            const zeroOut = Array.from({ length: loaded.nOutputs }, () => 0)
+            return {
+              ok: false,
+              moduleId: cleanName,
+              code: "weight_digest_mismatch",
+              outputs: zeroOut,
+              sha256Receipt: computeCh234TraceDigest(numId, inputs, zeroOut),
+              weightEvalMicros: 0,
+              nativeCpuMicros
+            }
+          }
+        } catch {
+          const zeroOut = Array.from({ length: loaded.nOutputs }, () => 0)
+          return {
+            ok: false,
+            moduleId: cleanName,
+            code: "weight_digest_mismatch",
+            outputs: zeroOut,
+            sha256Receipt: computeCh234TraceDigest(numId, inputs, zeroOut),
+            weightEvalMicros: 0,
+            nativeCpuMicros
+          }
+        }
+      }
       const weightRes = evaluateClassEModuleWeights(loaded, inputs)
       if (!weightRes.ok) {
         return {
@@ -326,7 +396,13 @@ export const interceptAndExecuteClassECalls = async (
     } else {
       const receipt = await executor.invoke(moduleName, parsedArgs)
       invocations.push(receipt)
-      if (receipt.code === "arg_out_of_range" || receipt.code === "arity_mismatch" || receipt.code === "unknown_module" || receipt.code === "numeric_overflow") {
+      if (
+        receipt.code === "arg_out_of_range" ||
+        receipt.code === "arity_mismatch" ||
+        receipt.code === "unknown_module" ||
+        receipt.code === "numeric_overflow" ||
+        receipt.code === "weight_digest_mismatch"
+      ) {
         out += `<exec_refuse module="${moduleName}" code="${receipt.code}" receipt="sha256:${receipt.sha256Receipt.slice(0, 16)}"/>`
       } else {
         out += `<exec_return module="${moduleName}" ok="${receipt.ok}" receipt="sha256:${receipt.sha256Receipt.slice(0, 16)}">${JSON.stringify(receipt.outputs)}</exec_return>`
@@ -337,4 +413,279 @@ export const interceptAndExecuteClassECalls = async (
 
   out += rawText.slice(lastIdx)
   return { transformedText: out, invocations }
+}
+
+const MAX_IN_STREAM_EXEC_SPAN_BYTES = 4_096
+
+const parseAlreadyInjectedSeam2Receipts = (text: string): ReadonlyArray<QClassEExecReceipt> => {
+  const receipts: Array<QClassEExecReceipt> = []
+  const retRe = /<exec_return\s+module="([^"]+)"\s+ok="(true|false)"\s+receipt="sha256:([0-9a-fA-F]+)">([\s\S]*?)<\/exec_return>/g
+  let m: RegExpExecArray | null
+  while ((m = retRe.exec(text)) !== null) {
+    let outputs: Array<number> = []
+    try {
+      const parsed = JSON.parse((m[4] ?? "").trim()) as unknown
+      if (Array.isArray(parsed)) outputs = parsed.filter((n): n is number => typeof n === "number")
+    } catch {
+      outputs = []
+    }
+    receipts.push({
+      ok: m[2] === "true",
+      moduleId: m[1] ?? "",
+      code: m[2] === "true" ? "ok" : "constraint_refused",
+      outputs,
+      sha256Receipt: m[3] ?? "",
+      weightEvalMicros: 1,
+      nativeCpuMicros: 1
+    })
+  }
+  const refRe = /<exec_refuse\s+module="([^"]+)"\s+code="([^"]+)"\s+receipt="sha256:([0-9a-fA-F]+)"\s*\/>/g
+  while ((m = refRe.exec(text)) !== null) {
+    receipts.push({
+      ok: false,
+      moduleId: m[1] ?? "",
+      code: m[2] ?? "refused",
+      outputs: [],
+      sha256Receipt: m[3] ?? "",
+      weightEvalMicros: 0,
+      nativeCpuMicros: 0
+    })
+  }
+  return receipts
+}
+
+/**
+ * Wraps an OpenAI-compatible JSON or SSE `Response` from `psionic-qwen4-serve` so bounded
+ * (`<= 4 KiB`) `<exec_call module="NAME">[...]</exec_call>` spans across arbitrary chunk
+ * boundaries are evaluated against `QClassEModuleRegistry` (`0` OpenCode tool turns), while
+ * remaining 100% idempotent when Stage-2 `psionic-qwen4-serve` already injected `<exec_return>`
+ * or `<exec_refuse>` in-slot (#14379).
+ */
+export const wrapResponseWithClassEStreamInterception = (
+  response: Response,
+  executor: QClassEExecutorApi,
+  options?: {
+    readonly onReceipt?: ((receipt: QClassEExecReceipt) => void) | undefined
+  }
+): Response => {
+  if (!response.ok || !response.body) return response
+  const ct = (response.headers.get("content-type") ?? "").toLowerCase()
+
+  if (!ct.includes("text/event-stream")) {
+    const transformedBody = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          const rawText = await response.text()
+          let outText = rawText
+          try {
+            const parsed = JSON.parse(rawText) as Record<string, unknown>
+            const choices = parsed["choices"]
+            if (Array.isArray(choices) && choices.length > 0) {
+              const first = choices[0] as Record<string, unknown>
+              const msg = first["message"] as Record<string, unknown> | undefined
+              const content = typeof msg?.["content"] === "string" ? msg["content"] : ""
+              if (content.includes("<exec_call")) {
+                if (content.includes("<exec_return") || content.includes("<exec_refuse")) {
+                  for (const r of parseAlreadyInjectedSeam2Receipts(content)) {
+                    options?.onReceipt?.(r)
+                  }
+                } else {
+                  const res = await interceptAndExecuteClassECalls(content, executor)
+                  for (const r of res.invocations) options?.onReceipt?.(r)
+                  msg!["content"] = res.transformedText
+                  outText = JSON.stringify(parsed)
+                }
+              }
+            }
+          } catch {
+            // Leave non-JSON bodies untouched
+          }
+          controller.enqueue(new TextEncoder().encode(outText))
+          controller.close()
+        } catch (err) {
+          controller.error(err)
+        }
+      }
+    })
+    return new Response(transformedBody, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers
+    })
+  }
+
+  const upstreamReader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
+  let sseBuffer = ""
+  let pendingSpan = ""
+  let latestChunkTemplate: Record<string, unknown> | null = null
+
+  const processContentPiece = async (piece: string): Promise<string> => {
+    const combined = pendingSpan + piece
+    pendingSpan = ""
+    if (!combined.includes("<exec_call")) {
+      // Check partial `<` prefix at the very tail (up to `<exec_call`.length - 1 = 9 chars)
+      const lastLt = combined.lastIndexOf("<")
+      if (lastLt >= 0 && combined.length - lastLt < 10 && "<exec_call".startsWith(combined.slice(lastLt))) {
+        pendingSpan = combined.slice(lastLt)
+        return combined.slice(0, lastLt)
+      }
+      if (combined.includes("<exec_return") || combined.includes("<exec_refuse")) {
+        for (const r of parseAlreadyInjectedSeam2Receipts(combined)) {
+          options?.onReceipt?.(r)
+        }
+      }
+      return combined
+    }
+
+    let out = ""
+    let cursor = 0
+    while (cursor < combined.length) {
+      const openIdx = combined.indexOf("<exec_call", cursor)
+      if (openIdx < 0) {
+        const rem = combined.slice(cursor)
+        const lastLt = rem.lastIndexOf("<")
+        if (lastLt >= 0 && rem.length - lastLt < 10 && "<exec_call".startsWith(rem.slice(lastLt))) {
+          out += rem.slice(0, lastLt)
+          pendingSpan = rem.slice(lastLt)
+        } else {
+          out += rem
+        }
+        break
+      }
+      out += combined.slice(cursor, openIdx)
+      const closeIdx = combined.indexOf("</exec_call>", openIdx)
+      if (closeIdx < 0) {
+        const unclosed = combined.slice(openIdx)
+        if (Buffer.byteLength(unclosed, "utf8") > MAX_IN_STREAM_EXEC_SPAN_BYTES) {
+          const oversizeReceipt: QClassEExecReceipt = {
+            ok: false,
+            moduleId: "unknown",
+            code: "span_exceeds_4kib",
+            outputs: [],
+            sha256Receipt: computeCh234TraceDigest(0, [], []),
+            weightEvalMicros: 0,
+            nativeCpuMicros: 0
+          }
+          options?.onReceipt?.(oversizeReceipt)
+          out += `<exec_refuse module="unknown" code="span_exceeds_4kib" receipt="sha256:${oversizeReceipt.sha256Receipt.slice(0, 16)}"/>`
+        } else {
+          pendingSpan = unclosed
+        }
+        break
+      }
+      const spanEnd = closeIdx + "</exec_call>".length
+      const fullSpan = combined.slice(openIdx, spanEnd)
+      const afterSlice = combined.slice(spanEnd)
+      if (/^\s*<(?:exec_return|exec_refuse)\b/.test(afterSlice)) {
+        // Stage-2 `psionic-qwen4-serve` already injected receipt inline: keep untouched & emit telemetry once closing tag arrives
+        out += fullSpan
+      } else if (Buffer.byteLength(fullSpan, "utf8") > MAX_IN_STREAM_EXEC_SPAN_BYTES) {
+        const oversizeReceipt: QClassEExecReceipt = {
+          ok: false,
+          moduleId: "unknown",
+          code: "span_exceeds_4kib",
+          outputs: [],
+          sha256Receipt: computeCh234TraceDigest(0, [], []),
+          weightEvalMicros: 0,
+          nativeCpuMicros: 0
+        }
+        options?.onReceipt?.(oversizeReceipt)
+        out += `<exec_refuse module="unknown" code="span_exceeds_4kib" receipt="sha256:${oversizeReceipt.sha256Receipt.slice(0, 16)}"/>`
+      } else {
+        const evaluated = await interceptAndExecuteClassECalls(fullSpan, executor)
+        for (const r of evaluated.invocations) {
+          options?.onReceipt?.(r)
+        }
+        out += evaluated.transformedText
+      }
+      cursor = spanEnd
+    }
+
+    if (out.includes("<exec_return") || out.includes("<exec_refuse")) {
+      // Only emit Stage-2 receipts that weren't already emitted by `interceptAndExecuteClassECalls`
+      if (!combined.includes("</exec_call>") || /\s*<(?:exec_return|exec_refuse)\b/.test(combined)) {
+        for (const r of parseAlreadyInjectedSeam2Receipts(out)) {
+          options?.onReceipt?.(r)
+        }
+      }
+    }
+    return out
+  }
+
+  const processSseFrame = async (frame: string): Promise<string> => {
+    if (!frame.startsWith("data:")) return frame
+    const payload = frame.slice(5).trim()
+    if (!payload || payload === "[DONE]") return frame
+    try {
+      const parsed = JSON.parse(payload) as Record<string, unknown>
+      const choices = parsed["choices"]
+      if (!Array.isArray(choices) || choices.length === 0) return frame
+      const c0 = choices[0] as Record<string, unknown>
+      const delta = c0["delta"] as Record<string, unknown> | undefined
+      if (!delta || typeof delta["content"] !== "string") return frame
+      latestChunkTemplate = parsed
+      const transformed = await processContentPiece(delta["content"])
+      delta["content"] = transformed
+      return `data: ${JSON.stringify(parsed)}`
+    } catch {
+      return frame
+    }
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await upstreamReader.read()
+        if (done) {
+          sseBuffer += decoder.decode()
+          let outFrames = ""
+          if (sseBuffer.trim().length > 0) {
+            const parts = sseBuffer.split(/\r?\n\r?\n/)
+            sseBuffer = ""
+            for (const part of parts) {
+              if (!part.trim()) continue
+              outFrames += `${await processSseFrame(part)}\n\n`
+            }
+          }
+          if (pendingSpan.length > 0 && latestChunkTemplate !== null) {
+            const flushTemplate = structuredClone(latestChunkTemplate)
+            const ch = (flushTemplate["choices"] as Array<Record<string, unknown>>)[0]!
+            ch["delta"] = { content: pendingSpan }
+            ch["finish_reason"] = null
+            pendingSpan = ""
+            outFrames = `data: ${JSON.stringify(flushTemplate)}\n\n${outFrames}`
+          }
+          if (outFrames.length > 0) {
+            controller.enqueue(encoder.encode(outFrames))
+          }
+          controller.close()
+          return
+        }
+        sseBuffer += decoder.decode(value, { stream: true })
+        const frames = sseBuffer.split(/\r?\n\r?\n/)
+        sseBuffer = frames.pop() ?? ""
+        let batchOut = ""
+        for (const f of frames) {
+          if (f.length === 0) continue
+          batchOut += `${await processSseFrame(f)}\n\n`
+        }
+        if (batchOut.length > 0) {
+          controller.enqueue(encoder.encode(batchOut))
+        }
+      } catch (err) {
+        controller.error(err)
+      }
+    },
+    cancel(reason) {
+      return upstreamReader.cancel(reason)
+    }
+  })
+
+  return new Response(stream, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  })
 }

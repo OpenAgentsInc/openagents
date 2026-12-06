@@ -40,7 +40,13 @@ import {
   type Qwen4ToolParamSchemaMap
 } from "./providers/qwen4XmlToolCalls.ts"
 import { PSIONIC_QWEN4_MODEL_ID, type PsionicTurnStatusUpdate } from "./psionicProviderPlugin.ts"
+import {
+  DEFAULT_OPENAGENTS_MODULES_DIR,
+  QClassEModuleRegistry,
+  wrapResponseWithClassEStreamInterception
+} from "./q/classE/classERouter.ts"
 import { Qwen4XmlToolDfa } from "./q/grammar/qwen4ToolDfa.ts"
+import type { QClassEExecReceipt } from "./q/seams.ts"
 import {
   DEFAULT_Q_THINKING_CAP_POLICY,
   resolveThinkingBudgetForAttempt,
@@ -71,6 +77,9 @@ export interface AgentQProviderPluginOptions {
   readonly fallbackToScaffoldOnUnavailable?: boolean | undefined
   readonly enablePrefixPrewarm?: boolean | undefined
   readonly thinkingCap?: Partial<QThinkingCapPolicy> | false | undefined
+  readonly modulesRootDir?: string | undefined
+  readonly enableClassEStream?: boolean | undefined
+  readonly onClassEExecReceipt?: ((receipt: QClassEExecReceipt) => void) | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
   readonly onStreamProgress?: ((progress: ProviderStreamProgress) => void) | undefined
@@ -379,6 +388,10 @@ export const createAgentQProviderPlugin = (
         const workspaceTracker = createQwen4WorkspaceContextTracker({
           fetchImpl: options.fetchImpl
         })
+        const classERegistry =
+          options.enableClassEStream === false
+            ? null
+            : new QClassEModuleRegistry(options.modulesRootDir ?? DEFAULT_OPENAGENTS_MODULES_DIR)
         let lastQwen4BaseUrl = ""
         let prewarmedSignature = ""
 
@@ -730,7 +743,14 @@ export const createAgentQProviderPlugin = (
                 cappedAttemptBySession.delete(sid)
               }
 
-              event.response = telemetryTracker.wrapResponse(event.request, capWrapped, {
+              const classEWrapped =
+                classERegistry !== null && !suppressAuxiliary
+                  ? wrapResponseWithClassEStreamInterception(capWrapped, classERegistry, {
+                      onReceipt: options.onClassEExecReceipt
+                    })
+                  : capWrapped
+
+              event.response = telemetryTracker.wrapResponse(event.request, classEWrapped, {
                 onTelemetry: suppressAuxiliary ? undefined : options.onTelemetry,
                 onStreamProgress: suppressAuxiliary ? undefined : options.onStreamProgress,
                 isDsparkActive: () => options.isMtpActive?.() === true,

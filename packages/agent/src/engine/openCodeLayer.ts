@@ -437,7 +437,19 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.registerActiveStreamCanceller
       ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
       : {}),
-    ...options.agentQ
+    ...options.agentQ,
+    onClassEExecReceipt: (receipt) => {
+      if (options.harnessDiagnostics) {
+        options.harnessDiagnostics.qClassEExecCalls += 1
+        if (
+          !receipt.ok &&
+          receipt.code !== "constraint_refused"
+        ) {
+          options.harnessDiagnostics.qClassEExecRefusals += 1
+        }
+      }
+      options.agentQ?.onClassEExecReceipt?.(receipt)
+    }
   })
 
   const psionicPlugins = options.psionic
