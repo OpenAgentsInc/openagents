@@ -61,6 +61,7 @@ import {
   doesToolStepMatchUserGoal,
   evaluateTrajectorySupervisorStep
 } from "../sidecars/olmicroLayer2Sidecars.ts"
+import { extractBackgroundOutputPathFromText } from "../engine/engineHelpers.ts"
 import { replaceOversizedToolResult, stampToolResultTruncatedMeta } from "./contextAndSpillHelpers.ts"
 import {
   appendNoticeToToolResult,
@@ -733,6 +734,7 @@ export const registerHarnessToolHooks = (
                     ? {
                         sessionId: event.sessionID,
                         callId: String(event.id),
+                        toolName,
                         sessionsRoot,
                         maxQuotaBytes: options.toolOutputQuotaBytes,
                         diagnostics: diag
@@ -894,10 +896,9 @@ export const registerHarnessToolHooks = (
                 }
               }
               if (isCompleted) {
-                const outFileMeta = typeof meta["file"] === "string" ? meta["file"].trim() : ""
+                const outFileMeta = strField(meta, "file", "outputPath")
                 const obsTxt = readToolResultText(event.result)
-                const streamMatch = /Output is streaming to:\s*(\S+)/i.exec(obsTxt)
-                const watchedOutFile = outFileMeta || (streamMatch?.[1]?.trim() ?? "")
+                const watchedOutFile = outFileMeta || extractBackgroundOutputPathFromText(obsTxt)
                 const watchedPid =
                   typeof meta["pid"] === "number" && Number.isFinite(meta["pid"])
                     ? meta["pid"]

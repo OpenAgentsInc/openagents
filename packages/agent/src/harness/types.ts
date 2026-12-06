@@ -56,7 +56,7 @@ export interface OaWorkerHarnessConfig {
   readonly prefixFreeze: boolean
   /** Expose static `ack_notification` tool for quiet autonomous `<background-result>` wakeup turns (#14251, default: true). */
   readonly ackNotification: boolean
-  /** Spill oversized tool outputs (`> thresholdChars`) to session files (`tool-outputs/<callId>.txt`) instead of dropping the middle inline (#14255, default: true). */
+  /** Spill oversized tool outputs (`> thresholdChars`) to short sequential session files (`tool-outputs/out-NNNN[-<tool>].txt`) instead of dropping the middle inline (#14255, #14375, default: true). */
   readonly diskToolSpill: boolean
   /** Mount quota-enforced persistent session & personal file stores (#14256, default: true). */
   readonly persistentStores: boolean

@@ -524,6 +524,7 @@ export {
   formatTerminalMirrorContent,
   projectMcpCatalogToDisk,
   removeTerminalMirror,
+  resetSpillSequenceCacheForTests,
   resolveOpenAgentsSessionsRoot,
   resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionArtifactsDir,
@@ -531,6 +532,7 @@ export {
   resolveSessionTerminalsDir,
   resolveSessionToolOutputsDir,
   sanitizeArtifactSegment,
+  sanitizeSpillToolSlug,
   spillOversizedToolOutput,
   writeTerminalMirror,
   type ProjectedMcpNamespaceDescriptor,
@@ -578,6 +580,7 @@ export {
   type WorkspaceLandmark,
   type WorkspaceLandmarkCategory
 } from "./workspaceIndex.ts"
+export { extractBackgroundOutputPathFromText } from "./engine/engineHelpers.ts"
 export {
   DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
   makeOpenAgentsOpenCodeLayer,

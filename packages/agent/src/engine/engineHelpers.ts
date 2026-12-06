@@ -124,8 +124,12 @@ export const extractJobTailPreviewLine = (raw: string): string => {
 }
 
 export const extractBackgroundOutputPathFromText = (raw: string): string => {
-  const match = raw.match(/Output is streaming to:\s*(\S+)/)
-  return match?.[1]?.trim() ?? ""
+  const streamMatch = /Output is streaming to:[ \t]*([^\r\n;\]]+)/i.exec(raw)
+  if (streamMatch?.[1]) {
+    return streamMatch[1].trim()
+  }
+  const spillMatch = /full output(?: \([^)]*\))? saved to[ \t]+([^\r\n;\]]+)/i.exec(raw)
+  return spillMatch?.[1]?.trim() ?? ""
 }
 
 export const readBoundedTailFromFile = (

@@ -3037,15 +3037,11 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     const rawPayload = lines.join("\n")
 
     const spilled = spillOversizedToolOutput({
-      sessionId: "sess-alpha",
-      callId: "call_01/unsafe:id",
-      rawText: rawPayload,
-      targetChars: 8_000,
-      sessionsRoot
+      sessionId: "sess-alpha", callId: "call_10390297284950717341/unsafe:id", rawText: rawPayload, targetChars: 8_000, sessionsRoot
     })
-
     expect(fs.existsSync(spilled.spillPath)).toBe(true)
-    expect(spilled.spillPath).toContain(path.join("sess-alpha", "tool-outputs", "call_01_unsafe_id.txt"))
+    expect(spilled.spillPath).toContain(path.join("sess-alpha", "tool-outputs", "out-0001.txt"))
+    expect(spilled.spillPath).not.toContain("10390297284950717341")
     if (process.platform !== "win32") {
       expect(fs.statSync(spilled.spillPath).mode & 0o777).toBe(0o600)
     }
@@ -3154,7 +3150,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
                   tool_calls: [
                     {
                       index: 0,
-                      id: "call_big_out",
+                      id: "call_10390297284950717341",
                       type: "function",
                       function: {
                         name: "shell",
@@ -3319,6 +3315,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
 
       expect(capturedBodies.length).toBe(3)
       expect(discoveredSpillPath.length).toBeGreaterThan(0)
+      expect(path.basename(discoveredSpillPath)).toBe("out-0001-shell.txt")
       expect(fs.existsSync(discoveredSpillPath)).toBe(true)
       expect(discoveredTerminalsDir).toBe(
         resolveSessionTerminalsDir(

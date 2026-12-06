@@ -13,6 +13,68 @@ export const DEFAULT_TERMINAL_MIRROR_MAX_SCROLLBACK_CHARS = 32_000
 
 let monotonicSpillClockMs = 0
 let atomicTmpCounter = 0
+const MAX_SPILL_SEQ_CACHE_DIRS = 1_024
+const lastSpillSeqByDir = new Map<string, number>()
+
+export const resetSpillSequenceCacheForTests = (): void => {
+  lastSpillSeqByDir.clear()
+}
+
+export const sanitizeSpillToolSlug = (toolName?: string): string => {
+  if (!toolName) return ""
+  const trimmed = toolName.trim()
+  if (trimmed.length === 0) return ""
+  const leaf = trimmed.includes(".") ? (trimmed.split(".").pop() ?? trimmed) : trimmed
+  return leaf
+    .toLowerCase()
+    .replace(/\d{5,}/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 20)
+    .replace(/-+$/g, "")
+}
+
+const allocateNextSpillFilename = (toolOutputsDir: string, toolName?: string): string => {
+  const dirKey = path.resolve(toolOutputsDir)
+  let dirExists = false
+  let maxDiskSeq = 0
+  try {
+    const entries = fs.readdirSync(toolOutputsDir)
+    dirExists = true
+    for (const name of entries) {
+      if (name.includes(".tmp.")) continue
+      const match = /^out-(\d+)(?:-[a-z0-9-]+)?\.txt$/i.exec(name)
+      if (!match?.[1]) continue
+      const parsed = Number.parseInt(match[1], 10)
+      if (Number.isSafeInteger(parsed) && parsed > maxDiskSeq) {
+        maxDiskSeq = parsed
+      }
+    }
+  } catch {
+    dirExists = false
+  }
+
+  const inMemorySeq = dirExists ? (lastSpillSeqByDir.get(dirKey) ?? 0) : 0
+  let nextSeq = Math.max(maxDiskSeq, inMemorySeq) + 1
+  const slug = sanitizeSpillToolSlug(toolName)
+  const formatName = (seq: number): string => {
+    const padded = String(seq).padStart(4, "0")
+    return slug.length > 0 ? `out-${padded}-${slug}.txt` : `out-${padded}.txt`
+  }
+
+  while (dirExists && fs.existsSync(path.join(toolOutputsDir, formatName(nextSeq)))) {
+    nextSeq += 1
+  }
+
+  lastSpillSeqByDir.delete(dirKey)
+  lastSpillSeqByDir.set(dirKey, nextSeq)
+  if (lastSpillSeqByDir.size > MAX_SPILL_SEQ_CACHE_DIRS) {
+    const oldest = lastSpillSeqByDir.keys().next().value
+    if (oldest !== undefined) lastSpillSeqByDir.delete(oldest)
+  }
+
+  return formatName(nextSeq)
+}
 
 export const resolveOpenAgentsSessionsRoot = (overrideDir?: string): string => {
   const explicit = overrideDir?.trim() || process.env["OA_SESSIONS_DIR"]?.trim()
@@ -153,7 +215,8 @@ const sliceUtf8ToMaxBytes = (text: string, maxBytes: number): string => {
 
 export interface SpillOversizedToolOutputInput {
   readonly sessionId: string
-  readonly callId: string
+  readonly callId?: string | undefined
+  readonly toolName?: string | undefined
   readonly rawText: string
   readonly targetChars: number
   readonly targetLines?: number | undefined
@@ -175,8 +238,8 @@ export interface SpillOversizedToolOutputResult {
 }
 
 /**
- * Atomically writes complete oversized tool/MCP output (`0600`) to
- * `<sessionsRoot>/<sessionId>/tool-outputs/<sanitizedCallId>.txt`, enforces the
+ * Atomically writes complete oversized tool/MCP output (`0600`) to a short sequential
+ * file in `<sessionsRoot>/<sessionId>/tool-outputs/out-NNNN[-<tool>].txt` (#14375), enforces the
  * `50 MiB` LRU quota across `<sessionsRoot>/*\/tool-outputs/`, and returns a
  * head+tail preview embedding the exact spill path, byte count, and line count.
  */
@@ -191,8 +254,8 @@ export const spillOversizedToolOutput = (
   )
 
   const toolOutputsDir = resolveSessionToolOutputsDir(input.sessionId, root)
-  const safeCallId = sanitizeArtifactSegment(input.callId, "call")
-  const spillPath = path.join(toolOutputsDir, `${safeCallId}.txt`)
+  const spillFilename = allocateNextSpillFilename(toolOutputsDir, input.toolName)
+  const spillPath = path.join(toolOutputsDir, spillFilename)
 
   const totalBytes = Buffer.byteLength(input.rawText, "utf8")
   const totalLines = countTextLines(input.rawText)

@@ -118,6 +118,7 @@ export const findLastContextTailMessageIndex = (messages: ReadonlyArray<unknown>
 export interface ReplaceOversizedSpillContext {
   readonly sessionId: string
   readonly callId: string
+  readonly toolName?: string | undefined
   readonly sessionsRoot: string
   readonly maxQuotaBytes?: number | undefined
   readonly diagnostics?: OaHarnessDiagnostics | undefined
@@ -165,6 +166,7 @@ export const spillAndTruncateChunk = (
     const spilled = spillOversizedToolOutput({
       sessionId: spillCtx.sessionId,
       callId: partSuffix ? `${spillCtx.callId}_${partSuffix}` : spillCtx.callId,
+      toolName: spillCtx.toolName,
       rawText,
       targetChars,
       targetLines,
