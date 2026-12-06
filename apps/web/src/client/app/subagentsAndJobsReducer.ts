@@ -560,7 +560,6 @@ export type AppTurnWorkerEvent = Extract<
       | "view"
       | "reply"
       | "subagent_spawned"
-      | "fire_loop_halted"
       | "ended"
   }
 >
@@ -806,10 +805,6 @@ export const applyBackgroundWorkerEvent = (
       closeRunningThoughts(activity, at)
       replyRawText += event.text
       replyText = replyRawText
-      break
-    }
-    case "fire_loop_halted": {
-      closeRunningThoughts(activity, at)
       break
     }
     case "ended": {

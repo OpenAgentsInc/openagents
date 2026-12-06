@@ -50,8 +50,6 @@ import {
   type WorkflowWebhookDeliveryView
 } from "@openagentsinc/shared/workflows.ts"
 import { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
-import { FireLoopMonitor, type FireLoopMonitorApi } from "../FireLoopMonitor.ts"
-import { MobilePushService, type MobilePushServiceApi } from "../MobilePushService.ts"
 import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { RemoteRuntimeAdapter } from "../runtimes/RemoteRuntimeAdapter.ts"
 import { SessionHub } from "../SessionHub.ts"
@@ -405,8 +403,6 @@ export interface WorkflowServiceApi {
 export const makeWorkflowService = (deps: {
   readonly persistence: WorkflowPersistenceApi
   readonly agentRunner: WorkflowAgentRunnerApi
-  readonly fireLoopMonitor?: FireLoopMonitorApi | undefined
-  readonly mobilePush?: MobilePushServiceApi | undefined
 }): Effect.Effect<WorkflowServiceApi, never, Scope.Scope> =>
   Effect.gen(function*() {
     const serviceScope = yield* Scope.Scope
@@ -414,7 +410,6 @@ export const makeWorkflowService = (deps: {
       deps.persistence
     )
     const poolManager = new ConcurrencyPoolManager()
-    const fireLoopMonitor = deps.fireLoopMonitor ?? FireLoopMonitor.make()
 
     // In-process handle registry keyed by workflowId and by `${projectId}:${tag}`
     const handlesById = new Map<string, RegisteredWorkflowHandle>()
@@ -560,25 +555,6 @@ export const makeWorkflowService = (deps: {
               usedNames: new Set(),
               activePools: new Set(),
               isResuming,
-              fireLoopMonitor,
-              onFireLoopHalt: (verdict, stepName) =>
-                deps.mobilePush !== undefined
-                  ? deps.mobilePush
-                      .notifyStateTransition({
-                        accountId: storedRun.accountId,
-                        conversationId: executionId,
-                        projectId: storedRun.projectId,
-                        turnId: stepName,
-                        threadTitle: storedRun.title || handle.name,
-                        triggerKind: "turn_failed",
-                        detail: `Fire Loop halted workflow "${handle.name}" at ${stepName}: ${verdict.rootCause}`.slice(
-                          0,
-                          240
-                        ),
-                        discriminator: `fire_loop_workflow:${executionId}:${stepName}`
-                      })
-                      .pipe(Effect.asVoid, Effect.ignore)
-                  : Effect.void,
               invokeChild: (childHandle, childPayload, childOpts) =>
                 Effect.gen(function*() {
                   const childWfId =
@@ -665,7 +641,6 @@ export const makeWorkflowService = (deps: {
                 updatedAtMs: nowMs
               }))
               yield* poolManager.releaseAllForRun(executionId)
-              fireLoopMonitor.resetRunSync(`workflow:${executionId}`)
               yield* runOnEnd("completed")
               return exit.value
             }
@@ -1747,16 +1722,12 @@ export class WorkflowService extends Context.Service<
   static readonly layerScoped = (deps?: {
     readonly persistence?: WorkflowPersistenceApi | undefined
     readonly agentRunner?: WorkflowAgentRunnerApi | undefined
-    readonly fireLoopMonitor?: FireLoopMonitorApi | undefined
-    readonly mobilePush?: MobilePushServiceApi | undefined
   }): Layer.Layer<WorkflowService> =>
     Layer.effect(
       WorkflowService,
       makeWorkflowService({
         persistence: deps?.persistence ?? WorkflowPersistence.makeMemory(),
-        agentRunner: deps?.agentRunner ?? WorkflowAgentRunner.makeStub(),
-        fireLoopMonitor: deps?.fireLoopMonitor,
-        mobilePush: deps?.mobilePush
+        agentRunner: deps?.agentRunner ?? WorkflowAgentRunner.makeStub()
       }).pipe(Effect.map((api) => WorkflowService.of(api)))
     )
 
@@ -1772,8 +1743,6 @@ export class WorkflowService extends Context.Service<
       const hub = yield* SessionHub
       const runtimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
       const remoteRuntimeAdapterOpt = yield* Effect.serviceOption(RemoteRuntimeAdapter)
-      const fireLoopMonitorOpt = yield* Effect.serviceOption(FireLoopMonitor)
-      const mobilePushOpt = yield* Effect.serviceOption(MobilePushService)
       const agentRunner = WorkflowAgentRunner.makeControlPlane({
         workspaceStore,
         hub,
@@ -1784,9 +1753,7 @@ export class WorkflowService extends Context.Service<
       })
       const service = yield* makeWorkflowService({
         persistence,
-        agentRunner,
-        fireLoopMonitor: Option.getOrUndefined(fireLoopMonitorOpt),
-        mobilePush: Option.getOrUndefined(mobilePushOpt)
+        agentRunner
       })
       return WorkflowService.of(service)
     })

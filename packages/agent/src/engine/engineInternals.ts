@@ -3,7 +3,6 @@ import type { OpenCode } from "@opencode/sdk/effect"
 import type { Session } from "@opencode/schema"
 import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
 import { DynamicToolRegistry } from "../dynamicTools.ts"
-import { makeFireLoopMonitor, type FireLoopMonitorApi } from "../FireLoopMonitor.ts"
 import { LspWorkspaceManager } from "../lspNamespace.ts"
 import { DEFAULT_NEON_MODEL_ID } from "../neonProviderPlugin.ts"
 import {
@@ -93,25 +92,6 @@ export interface OpenAgentsEngineCallbacks {
   resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext
   resolveConversationForSession(sessionID: string): string
   getTrackedTools(sessionID: string): Map<string, TrackedToolCall>
-  emitFireLoopSummaryReplyOnce(
-    sessionID: string,
-    convField: { readonly conversationId?: string }
-  ): void
-  triggerFireLoopHalt(
-    sessionID: string,
-    triggerKind: string,
-    reason: string,
-    summary: string
-  ): void
-  evaluateEngineFireLoopToolOutcome(
-    sessionID: string,
-    toolName: string,
-    toolArgs: string,
-    output: string,
-    failed: boolean,
-    exitCode: number,
-    nowMs: number
-  ): void
   beginActiveTurn(sessionId: string, autonomous?: boolean): void
   recordHttpTurnTelemetry(telemetry: ProviderTurnTelemetry): void
   recordTurnDeltaTiming(sessionId: string): void
@@ -185,12 +165,6 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly ownsSidecarCoordinator: boolean
   readonly manualCompactionSessions: Set<string>
   readonly manualCompactionWaiters: Map<string, () => void>
-  readonly fireLoopMonitor: FireLoopMonitorApi
-  readonly fireLoopHaltedSessions: Set<string>
-  readonly fireLoopHaltReasonBySession: Map<string, string>
-  readonly fireLoopHaltSummaryBySession: Map<string, string>
-  readonly fireLoopReplyEmittedSessions: Set<string>
-  readonly emptyOutputStreakBySession: Map<string, { sig: string; count: number }>
   readonly samplingRepeatBumpLevelBySession: Map<string, 1 | 2>
   readonly activeStreamPhaseBySession: Map<
     string,
@@ -201,7 +175,6 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly authLostSessions: Set<string>
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
-  harnessTurnHaltResetter: ((sessionID: string) => void) | null
   localTelemetry: ProviderTurnTelemetry | null
   readonly lastPrewarmAtByEndpoint: Map<string, number>
   readonly inFlightPrewarmByEndpoint: Map<string, Promise<InferencePrewarmResult>>
@@ -234,7 +207,6 @@ export const createOpenAgentsEngineContext = (
       : undefined)
   const requireAuth = options.requireAuth !== false
   const authHeader = options.initialAuthHeader?.trim() || null
-  const fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
   const ownsSidecarCoordinator = options.sidecarCoordinator === undefined
   const sidecarCoordinator =
     options.sidecarCoordinator ??
@@ -296,12 +268,6 @@ export const createOpenAgentsEngineContext = (
     ownsSidecarCoordinator,
     manualCompactionSessions: new Set<string>(),
     manualCompactionWaiters: new Map<string, () => void>(),
-    fireLoopMonitor,
-    fireLoopHaltedSessions: new Set<string>(),
-    fireLoopHaltReasonBySession: new Map<string, string>(),
-    fireLoopHaltSummaryBySession: new Map<string, string>(),
-    fireLoopReplyEmittedSessions: new Set<string>(),
-    emptyOutputStreakBySession: new Map<string, { sig: string; count: number }>(),
     samplingRepeatBumpLevelBySession: new Map<string, 1 | 2>(),
     activeStreamPhaseBySession: new Map(),
     activeStreamCancellerBySession: new Map<string, () => void>(),
@@ -309,7 +275,6 @@ export const createOpenAgentsEngineContext = (
     authLostSessions: new Set<string>(),
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
-    harnessTurnHaltResetter: null,
     localTelemetry: null,
     lastPrewarmAtByEndpoint: new Map<string, number>(),
     inFlightPrewarmByEndpoint: new Map<string, Promise<InferencePrewarmResult>>(),

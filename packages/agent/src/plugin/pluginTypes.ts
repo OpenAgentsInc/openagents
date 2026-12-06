@@ -34,16 +34,6 @@ export interface ActiveProviderAndContext {
   readonly contextTokens: number
 }
 
-export interface FireLoopHaltEvent {
-  readonly sessionId: string
-  readonly triggerKind: "duplicate_hard_block" | "circular_actions" | "step_cap"
-  readonly reason: string
-  readonly summary: string
-  readonly editedFiles: ReadonlyArray<string>
-  readonly viewedFiles: ReadonlyArray<string>
-  readonly toolSteps: number
-}
-
 export interface OaWorkerHarnessPluginOptions {
   /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
   readonly getCwd: (sessionID?: string) => string
@@ -65,12 +55,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
   /** Optional reactive callback invoked when `session.hook("compaction")` completes for `sessionID`. */
   readonly onCompactionCompleted?: ((sessionID: string) => void) | undefined
-  /** Optional circuit-breaker callback invoked when the sliding-window loop breaker or step cap trips `FireLoop` (#14225). */
-  readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
   /** Optional callback notifying the Psionic provider when repeat/reasoning duplication warrants bumping sampling (`#14226`). */
   readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
-  /** Optional registration callback receiving a per-session turn-halt resetter invoked by the engine when a turn terminates. */
-  readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
   /** Optional predicate reporting whether the active turn for `sessionID` is an autonomous background wakeup (#14251). */
   readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
   /** Optional callback invoked when `ack_notification` quietly acknowledges an autonomous wakeup turn (#14251). */
@@ -150,7 +136,6 @@ export interface SessionHarnessState {
   readonly pendingLoopWarnByCallId: Map<string, string>
   readonly pendingShellSnapshots: Map<string, ShellMutationSnapshot>
   readonly lastToolOutputBySig: Map<string, string>
-  consecutiveHardBlocks: number
   turnStepCount: number
   readonly seenTurnStepKeys: Set<string>
   consecutiveReadOnlySteps: number
@@ -158,9 +143,7 @@ export interface SessionHarnessState {
   readOnlySpinCueSent: boolean
   stepWrapUpCueSent: boolean
   isGoalModeTurn: boolean
-  fireLoopHaltedReason: string | null
   samplingRepeatBumpLevel: 0 | 1 | 2
-  carryOverRepeatBumpAfterHalt: boolean
   // ToolPulse Failure Inertia state
   lastErrorSig: string
   errorInertiaCount: number
@@ -247,7 +230,6 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   pendingLoopWarnByCallId: new Map(),
   pendingShellSnapshots: new Map(),
   lastToolOutputBySig: new Map(),
-  consecutiveHardBlocks: 0,
   turnStepCount: 0,
   seenTurnStepKeys: new Set(),
   consecutiveReadOnlySteps: 0,
@@ -255,9 +237,7 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   readOnlySpinCueSent: false,
   stepWrapUpCueSent: false,
   isGoalModeTurn: false,
-  fireLoopHaltedReason: null,
   samplingRepeatBumpLevel: 0,
-  carryOverRepeatBumpAfterHalt: false,
   lastErrorSig: "",
   errorInertiaCount: 0,
   failStreak: 0,
@@ -489,16 +469,10 @@ export interface HarnessPluginRuntime {
     agentLower: string,
     title: string
   ) => BoundChildSubagentSpec | undefined
-  readonly clearHaltedTurnState: (st: SessionHarnessState) => void
+  readonly resetTurnStepState: (st: SessionHarnessState) => void
   readonly setRepeatBumpLevel: (
     sessionID: string,
     st: SessionHarnessState,
     level: 0 | 1 | 2
   ) => void
-  readonly tripFireLoop: (
-    sessionID: string,
-    st: SessionHarnessState,
-    triggerKind: FireLoopHaltEvent["triggerKind"],
-    reason: string
-  ) => string
 }

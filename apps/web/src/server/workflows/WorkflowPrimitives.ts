@@ -31,7 +31,6 @@ import {
 } from "effect"
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
-import type { FireLoopVerdict } from "@openagentsinc/shared/hybrid-offload.ts"
 import type {
   WorkflowAskChoice,
   WorkflowAskLink,
@@ -44,7 +43,6 @@ import type {
   WorkflowTriggerConfig,
   WorkflowWorktreeSpec
 } from "@openagentsinc/shared/workflows.ts"
-import type { FireLoopMonitorApi } from "../FireLoopMonitor.ts"
 import {
   inferProviderFromModel,
   type WorkflowAgentRunnerApi
@@ -373,8 +371,6 @@ export interface WorkflowRunContextApi {
   readonly usedNames: Set<string>
   readonly activePools: Set<string>
   readonly isResuming: boolean
-  readonly fireLoopMonitor?: FireLoopMonitorApi | undefined
-  readonly onFireLoopHalt?: ((verdict: FireLoopVerdict, stepName: string) => Effect.Effect<void>) | undefined
 }
 
 export class WorkflowRunContext extends Context.Service<
@@ -621,10 +617,7 @@ const stepTrySchema = <A, I>(returns: Schema.Codec<A, I>) =>
   ])
 
 const stepOutcomeSchema = <A, I>(returns: Schema.Codec<A, I>) =>
-  Schema.Union([
-    Schema.Struct({ _tag: Schema.Literal("ok"), value: returns }),
-    Schema.Struct({ _tag: Schema.Literal("fire_loop_halt"), reason: Schema.String })
-  ])
+  Schema.Struct({ _tag: Schema.Literal("ok"), value: returns })
 
 const runStepImpl = <A, I, E>(
   name: string,
@@ -635,15 +628,12 @@ const runStepImpl = <A, I, E>(
     const ctx = yield* claimStepName(name)
     const codec = Schema.toCodecJson(options.returns)
     const encodeResult = Schema.encodeEffect(codec)
-    const fireLoopRunKey = `workflow:${ctx.runId}`
 
     const activity = Activity.make({
       name: `step/${name}`,
       success: stepOutcomeSchema(options.returns),
       error: StepFailed,
       execute: Effect.gen(function*() {
-        let fireLoopHalt: FireLoopVerdict | null = null
-
         const runAttempt = Effect.gen(function*() {
           yield* upsertRunStep(
             ctx.persistence,
@@ -663,32 +653,7 @@ const runStepImpl = <A, I, E>(
             () => ({ status: "running", detail: `step ${name}` })
           )
           const stepCtx = makeStepContextForRun(ctx, name)
-          return yield* Effect.provideService(code, StepContext, stepCtx).pipe(
-            Effect.catchCause((cause) => {
-              if (Cause.hasInterruptsOnly(cause)) {
-                return Effect.failCause(cause)
-              }
-              if (ctx.fireLoopMonitor !== undefined) {
-                const reason = errorToLine(Cause.squash(cause))
-                const verdict = ctx.fireLoopMonitor.recordEventSync(
-                  fireLoopRunKey,
-                  {
-                    kind: "step_failed",
-                    toolName: name,
-                    toolArgs: name,
-                    output: reason,
-                    failed: true,
-                    createdAtMs: Date.now()
-                  },
-                  { accountId: ctx.accountId }
-                )
-                if (verdict.shouldHalt) {
-                  fireLoopHalt = verdict
-                }
-              }
-              return Effect.failCause(cause)
-            })
-          )
+          return yield* Effect.provideService(code, StepContext, stepCtx)
         })
 
         const retryTimes = options.retry?.times ?? 0
@@ -696,92 +661,44 @@ const runStepImpl = <A, I, E>(
           retryTimes > 0
             ? Effect.retry(runAttempt, {
                 times: retryTimes,
-                while: () => fireLoopHalt === null,
                 ...(options.retry?.schedule !== undefined
                   ? { schedule: options.retry.schedule }
                   : {})
               })
             : runAttempt
 
-        const stepOutcome = yield* tried.pipe(
-          Effect.map((value) => ({ _tag: "ok" as const, value })),
-          Effect.catchCause(
-            (cause): Effect.Effect<{ readonly _tag: "fire_loop_halt"; readonly reason: string }, StepFailed> => {
-              if (Cause.hasInterruptsOnly(cause)) {
-                return Effect.failCause(cause as Cause.Cause<never>)
-              }
-              if (fireLoopHalt !== null) {
-                const verdict: FireLoopVerdict = fireLoopHalt
-                const haltReason = `Fire Loop halted workflow at step "${name}": ${verdict.rootCause}`
-                return upsertRunStep(ctx.persistence, ctx.runId, name, (prev, nowMs) => ({
-                  name,
-                  kind: "step",
-                  status: "failed",
-                  attempts: prev?.attempts ?? 1,
-                  startedAtMs: prev?.startedAtMs ?? nowMs,
-                  endedAtMs: nowMs,
-                  detail: `[fire_loop_halt] ${verdict.rootCause}`,
-                  resultJson: prev?.resultJson ?? null,
-                  said: prev?.said ?? null
-                })).pipe(
-                  Effect.andThen(ctx.poolManager.releaseAllForRun(ctx.runId)),
-                  Effect.andThen(
-                    ctx.onFireLoopHalt !== undefined
-                      ? ctx.onFireLoopHalt(verdict, name).pipe(Effect.ignore)
-                      : Effect.void
-                  ),
-                  Effect.as({ _tag: "fire_loop_halt" as const, reason: haltReason })
-                )
-              }
-              const reason = errorToLine(Cause.squash(cause))
-              return upsertRunStep(
-                ctx.persistence,
-                ctx.runId,
-                name,
-                (prev, nowMs) => ({
-                  name,
-                  kind: "step",
-                  status: "failed",
-                  attempts: prev?.attempts ?? 1,
-                  startedAtMs: prev?.startedAtMs ?? nowMs,
-                  endedAtMs: nowMs,
-                  detail: reason,
-                  resultJson: prev?.resultJson ?? null,
-                  said: prev?.said ?? null
-                }),
-                () => ({
-                  status: "paused",
-                  detail: `${name}: ${reason}`,
-                  incrementPauses: true
-                })
-              ).pipe(
-                Effect.andThen(ctx.poolManager.releaseAllForRun(ctx.runId)),
-                Effect.andThen(Effect.fail(new StepFailed({ step: name, reason })))
-              )
+        const value = yield* tried.pipe(
+          Effect.catchCause((cause): Effect.Effect<never, StepFailed> => {
+            if (Cause.hasInterruptsOnly(cause)) {
+              return Effect.failCause(cause as Cause.Cause<never>)
             }
-          )
+            const reason = errorToLine(Cause.squash(cause))
+            return upsertRunStep(
+              ctx.persistence,
+              ctx.runId,
+              name,
+              (prev, nowMs) => ({
+                name,
+                kind: "step",
+                status: "failed",
+                attempts: prev?.attempts ?? 1,
+                startedAtMs: prev?.startedAtMs ?? nowMs,
+                endedAtMs: nowMs,
+                detail: reason,
+                resultJson: prev?.resultJson ?? null,
+                said: prev?.said ?? null
+              }),
+              () => ({
+                status: "paused",
+                detail: `${name}: ${reason}`,
+                incrementPauses: true
+              })
+            ).pipe(
+              Effect.andThen(ctx.poolManager.releaseAllForRun(ctx.runId)),
+              Effect.andThen(Effect.fail(new StepFailed({ step: name, reason })))
+            )
+          })
         )
-
-        if (stepOutcome._tag === "fire_loop_halt") {
-          return stepOutcome
-        }
-
-        const value = stepOutcome.value
-
-        if (ctx.fireLoopMonitor !== undefined) {
-          ctx.fireLoopMonitor.recordEventSync(
-            fireLoopRunKey,
-            {
-              kind: "step_completed",
-              toolName: name,
-              toolArgs: name,
-              failed: false,
-              progressMade: true,
-              createdAtMs: Date.now()
-            },
-            { accountId: ctx.accountId }
-          )
-        }
 
         const encoded = yield* encodeResult(value).pipe(
           Effect.mapError(
@@ -809,9 +726,6 @@ const runStepImpl = <A, I, E>(
     })
 
     const resolved = yield* activity
-    if (resolved._tag === "fire_loop_halt") {
-      return yield* Effect.fail(new WorkflowStop({ reason: resolved.reason, skipped: false }))
-    }
     return resolved.value
   })
 
@@ -929,7 +843,6 @@ const runAgentImpl = <A = string, I = unknown>(
 ): Effect.Effect<WorkflowAgentTryOutcome<A>, StepFailed | WorkflowStop, InWorkflowBody> =>
   Effect.gen(function*() {
     const ctx = yield* claimStepName(name)
-    const fireLoopRunKey = `workflow:${ctx.runId}`
     const valueSchema = (options.returns ?? Schema.String) as Schema.Codec<A, I>
     const resultStruct = agentResultSchema(valueSchema)
     const outcomeSchema = Schema.Union([
@@ -941,10 +854,6 @@ const runAgentImpl = <A = string, I = unknown>(
         outcome: Schema.Literal("failed"),
         reason: Schema.String,
         thread: Schema.optional(Schema.Struct({ threadId: Schema.String }))
-      }),
-      Schema.Struct({
-        outcome: Schema.Literal("fire_loop_halt"),
-        reason: Schema.String
       })
     ])
     const decodeReturns =
@@ -964,24 +873,6 @@ const runAgentImpl = <A = string, I = unknown>(
         let activeThreadId = options.thread?.threadId
         let lastError = "Agent step did not complete."
         let currentBrief = options.brief
-        let fireLoopHalt: FireLoopVerdict | null = null
-
-        const recordAgentFailure = (reason: string): FireLoopVerdict | null => {
-          if (ctx.fireLoopMonitor === undefined) return null
-          const verdict = ctx.fireLoopMonitor.recordEventSync(
-            fireLoopRunKey,
-            {
-              kind: "step_failed",
-              toolName: `agent:${name}`,
-              toolArgs: options.brief.slice(0, 160),
-              output: reason,
-              failed: true,
-              createdAtMs: Date.now()
-            },
-            { accountId: ctx.accountId }
-          )
-          return verdict.shouldHalt ? verdict : null
-        }
 
         yield* upsertRunStep(
           ctx.persistence,
@@ -1044,7 +935,6 @@ const runAgentImpl = <A = string, I = unknown>(
 
           if (Result.isFailure(turnRes)) {
             lastError = errorToLine(turnRes.failure)
-            fireLoopHalt = recordAgentFailure(lastError)
             break
           }
 
@@ -1054,7 +944,6 @@ const runAgentImpl = <A = string, I = unknown>(
           if (turn.ending !== "completed") {
             lastError =
               turn.detail ?? `Agent turn ended with status "${turn.ending}".`
-            fireLoopHalt = recordAgentFailure(lastError)
             break
           }
 
@@ -1182,45 +1071,9 @@ const runAgentImpl = <A = string, I = unknown>(
             lastError = "Agent did not submit structured output matching the required schema."
           }
 
-          const correctionHalt = recordAgentFailure(lastError)
-          if (correctionHalt !== null) {
-            fireLoopHalt = correctionHalt
-            break
-          }
-
           if (correction < maxCorrections) {
             currentBrief = `${lastError}\nDo not redo the work. Return only valid structured output matching the required schema.`
           }
-        }
-
-        if (fireLoopHalt !== null) {
-          const haltReason = `Fire Loop halted workflow at agent step "${name}": ${fireLoopHalt.rootCause}`
-          yield* upsertRunStep(ctx.persistence, ctx.runId, name, (prev, nowMs) => ({
-            name,
-            kind: "agent",
-            status: "failed",
-            attempts: prev?.attempts ?? 1,
-            startedAtMs: prev?.startedAtMs ?? nowMs,
-            endedAtMs: nowMs,
-            detail: `[fire_loop_halt] ${fireLoopHalt!.rootCause}`,
-            resultJson: null,
-            said: null,
-            provider: providerHint,
-            ...(options.providerAccountId !== undefined
-              ? { providerAccountId: options.providerAccountId }
-              : {}),
-            ...(options.runtimeId !== undefined ? { runtimeId: options.runtimeId } : {}),
-            ...(options.runtimeKind !== undefined ? { runtimeKind: options.runtimeKind } : {}),
-            ...(options.runtimeLabel !== undefined ? { runtimeLabel: options.runtimeLabel } : {}),
-            ...(options.model !== undefined ? { model: options.model } : {}),
-            executionTarget: targetHint,
-            ...(activeThreadId !== undefined ? { threadId: activeThreadId } : {})
-          }))
-          yield* ctx.poolManager.releaseAllForRun(ctx.runId)
-          if (ctx.onFireLoopHalt !== undefined) {
-            yield* ctx.onFireLoopHalt(fireLoopHalt, name).pipe(Effect.ignore)
-          }
-          return { outcome: "fire_loop_halt" as const, reason: haltReason }
         }
 
         if (mode === "return") {
@@ -1289,9 +1142,6 @@ const runAgentImpl = <A = string, I = unknown>(
     })
 
     const resolved = yield* activity
-    if (resolved.outcome === "fire_loop_halt") {
-      return yield* Effect.fail(new WorkflowStop({ reason: resolved.reason, skipped: false }))
-    }
     return resolved as WorkflowAgentTryOutcome<A>
   })
 

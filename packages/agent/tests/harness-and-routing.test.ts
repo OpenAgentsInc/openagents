@@ -190,7 +190,7 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     ).toMatch(/escapes confined workspace/)
   })
 
-  it("normalizes shell loop signatures and escalates allow -> warn -> hard_block -> fire_loop", () => {
+  it("normalizes shell loop signatures and escalates allow -> warn -> hard_block", () => {
     const sigA = computeToolCallSig("bash", { command: "git status -sb | head -n 20 2>&1" })
     const sigB = computeToolCallSig("shell", { command: "git   status -sb" })
     expect(sigA).toBe(sigB)
@@ -204,13 +204,13 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     })
 
     const candidate = makeEntry(sigA, 0)
-    expect(evaluateToolCallLoopWindow([], candidate, 0).action).toBe("allow")
-    expect(evaluateToolCallLoopWindow([candidate], candidate, 0).action).toBe("warn")
-    expect(evaluateToolCallLoopWindow([candidate, candidate], candidate, 0).action).toBe("hard_block")
-    expect(evaluateToolCallLoopWindow([candidate, candidate], candidate, 1).action).toBe("fire_loop")
+    expect(evaluateToolCallLoopWindow([], candidate).action).toBe("allow")
+    expect(evaluateToolCallLoopWindow([candidate], candidate).action).toBe("warn")
+    expect(evaluateToolCallLoopWindow([candidate, candidate], candidate).action).toBe("hard_block")
+    expect(evaluateToolCallLoopWindow([candidate, candidate, candidate], candidate).action).toBe("hard_block")
 
     // Edit epoch bump resets duplicate loop counter
-    expect(evaluateToolCallLoopWindow([candidate, candidate], makeEntry(sigA, 1), 0).action).toBe("allow")
+    expect(evaluateToolCallLoopWindow([candidate, candidate], makeEntry(sigA, 1)).action).toBe("allow")
   })
 
   it("validates execute_batch timeout bounds, markdown fences, and forbidden host globals", () => {

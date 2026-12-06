@@ -1,10 +1,8 @@
 import { Schema } from "effect"
-import type { CloudChatEvent, CloudSyncEventInput } from "./cloud-wire.ts"
 
 /**
  * Shared wire & domain contracts for ADE-6 (#54):
  *  - Hybrid Frontier + Local Open-Weight System-One Offloading (`Neon + Inkling` / Ollama / Pylon)
- *  - `Fire Loop` Early Unproductive-Run Stopping & Root-Cause Evidence Receipts
  *
  * Strictly zero X402 / micropayment concepts. Browser + Node safe.
  */
@@ -130,85 +128,6 @@ export const OffloadSavingsSummary = Schema.Struct({
 })
 export type OffloadSavingsSummary = typeof OffloadSavingsSummary.Type
 
-// ---- Fire Loop Early Failure Stopping Contracts ----
-
-export const FIRE_LOOP_TRIGGER_KINDS = [
-  "repeated_tool_failure",
-  "circular_actions",
-  "zero_progress",
-  "token_burn_spike"
-] as const
-
-export const FireLoopTriggerKind = Schema.Literals([...FIRE_LOOP_TRIGGER_KINDS])
-export type FireLoopTriggerKind = typeof FireLoopTriggerKind.Type
-
-export const FireLoopConfig = Schema.Struct({
-  enabled: Schema.Boolean,
-  maxRepeatedToolFailures: Schema.Number,
-  maxCircularActionCycles: Schema.Number,
-  maxZeroProgressTurns: Schema.Number,
-  maxTokenVelocityPerMin: Schema.Number,
-  tokenCostPer1kMicros: Schema.optional(Schema.Number)
-})
-export type FireLoopConfig = typeof FireLoopConfig.Type
-
-export const DEFAULT_FIRE_LOOP_CONFIG: FireLoopConfig = {
-  enabled: true,
-  maxRepeatedToolFailures: 3,
-  maxCircularActionCycles: 3,
-  maxZeroProgressTurns: 4,
-  maxTokenVelocityPerMin: 24_000,
-  tokenCostPer1kMicros: 15_000
-}
-
-export const FireLoopVerdict = Schema.Struct({
-  shouldHalt: Schema.Boolean,
-  triggerKind: Schema.NullOr(FireLoopTriggerKind),
-  summary: Schema.String,
-  rootCause: Schema.String,
-  suggestedNextStep: Schema.String,
-  evidence: Schema.Array(Schema.String),
-  tokensBurned: Schema.Number,
-  estimatedCostUsdMicros: Schema.Number,
-  estimatedSavedUsdMicros: Schema.optional(Schema.Number)
-})
-export type FireLoopVerdict = typeof FireLoopVerdict.Type
-
-// ---- Canonical Event Wire Helpers (`fire_loop_halt`) ----
-
-export const FIRE_LOOP_HALT_EVENT_TYPE = "fire_loop_halt"
-
-export const encodeFireLoopHaltCloudEvent = (
-  verdict: FireLoopVerdict,
-  opts?: { readonly createdAtMs?: number | undefined }
-): CloudSyncEventInput => ({
-  kind: "unknown",
-  toolName: FIRE_LOOP_HALT_EVENT_TYPE,
-  toolArgs: JSON.stringify(verdict),
-  text: verdict.summary,
-  failed: true,
-  stopReason: FIRE_LOOP_HALT_EVENT_TYPE,
-  createdAtMs: opts?.createdAtMs ?? Date.now()
-})
-
-export const decodeFireLoopHaltCloudEvent = (
-  ev: Pick<CloudChatEvent, "kind" | "toolName" | "toolArgs" | "stopReason">
-): FireLoopVerdict | null => {
-  if (
-    ev.stopReason !== FIRE_LOOP_HALT_EVENT_TYPE &&
-    ev.toolName !== FIRE_LOOP_HALT_EVENT_TYPE
-  ) {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(ev.toolArgs)
-    const decoded = Schema.decodeUnknownSync(FireLoopVerdict)(parsed)
-    return decoded
-  } catch {
-    return null
-  }
-}
-
 // ---- Normalization, Cost Math, and Desktop Capability Codec Helpers ----
 
 const clampInt = (
@@ -277,43 +196,6 @@ export const normalizeOffloadPolicy = (
   }
 }
 
-export const normalizeFireLoopConfig = (
-  base: FireLoopConfig = DEFAULT_FIRE_LOOP_CONFIG,
-  patch?: Partial<FireLoopConfig> | undefined
-): FireLoopConfig => ({
-  enabled: patch?.enabled ?? base.enabled,
-  maxRepeatedToolFailures: clampInt(
-    patch?.maxRepeatedToolFailures,
-    base.maxRepeatedToolFailures,
-    2,
-    25
-  ),
-  maxCircularActionCycles: clampInt(
-    patch?.maxCircularActionCycles,
-    base.maxCircularActionCycles,
-    2,
-    20
-  ),
-  maxZeroProgressTurns: clampInt(
-    patch?.maxZeroProgressTurns,
-    base.maxZeroProgressTurns,
-    2,
-    25
-  ),
-  maxTokenVelocityPerMin: clampInt(
-    patch?.maxTokenVelocityPerMin,
-    base.maxTokenVelocityPerMin,
-    1_000,
-    1_000_000
-  ),
-  tokenCostPer1kMicros: clampInt(
-    patch?.tokenCostPer1kMicros,
-    base.tokenCostPer1kMicros ?? DEFAULT_FIRE_LOOP_CONFIG.tokenCostPer1kMicros ?? 15_000,
-    0,
-    10_000_000
-  )
-})
-
 export const computeEstimatedSavedUsdMicros = (input: {
   readonly estimatedTokens: number
   readonly frontierBaselineCostPer1kMicros: number
@@ -342,21 +224,6 @@ export const formatCompactTokens = (tokens: number): string => {
   if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(1)}M tok`
   if (safe >= 1_000) return `${(safe / 1_000).toFixed(1)}k tok`
   return `${safe} tok`
-}
-
-export const fireLoopTriggerLabel = (triggerKind: FireLoopTriggerKind | null): string => {
-  switch (triggerKind) {
-    case "repeated_tool_failure":
-      return "Repeated tool failure"
-    case "circular_actions":
-      return "Circular action cycle"
-    case "zero_progress":
-      return "Zero-progress loop"
-    case "token_burn_spike":
-      return "Token burn spike"
-    case null:
-      return "Run guard"
-  }
 }
 
 export const LOCAL_LLM_CAPABILITY_PREFIX = "local_llm:v1:"

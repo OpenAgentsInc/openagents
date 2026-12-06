@@ -920,11 +920,6 @@ export const applyWorkerEvent = (
       shouldScroll = true
       break
     }
-    case "fire_loop_halted": {
-      closeRunningThoughts(activity, at)
-      shouldScroll = true
-      break
-    }
     case "ended": {
       clearAppStreamDeltaBuffer(model.conversationId)
       closeRunningThoughts(activity, at)

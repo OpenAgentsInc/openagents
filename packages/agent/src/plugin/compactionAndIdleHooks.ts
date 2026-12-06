@@ -45,8 +45,7 @@ export const registerHarnessCompactionAndIdleHooks = (
     isProviderAllowed,
     resolveSessionProviderAndContext,
     ensureInitialDirtyPaths,
-    getSessionState,
-    clearHaltedTurnState
+    getSessionState
   } = rt
 
         yield* ctx.session.hook(
@@ -170,14 +169,11 @@ export const registerHarnessCompactionAndIdleHooks = (
           providerHookFilter
         )
 
-        // 7. Idle hook: Clear stale FireLoop halt latches + FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
+        // 7. Idle hook: FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
         //    + Atomic sanitized `.jsonl` transcript mirror & SQLite FTS5 incremental indexing (`#14256`)
         yield* ctx.session.hook("experimental.idle", (event) =>
           Effect.gen(function* () {
             const st = getSessionState(event.sessionID)
-            if (st.fireLoopHaltedReason !== null) {
-              clearHaltedTurnState(st)
-            }
             if (st.turnAcknowledgedQuietly) {
               st.turnAcknowledgedQuietly = false
               return

@@ -4299,7 +4299,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
-    "surfaces FireLoop halt replies after failed tool calls and preserves interrupted ending notices",
+    "surfaces assistant replies after failed tool calls and preserves interrupted ending notices",
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
@@ -4314,40 +4314,33 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
 
-          const haltSummary =
-            "[FireLoop] Stopped this turn automatically at the per-turn step cap.\n- Reason: Per-turn LLM step cap reached (80 steps without completing turn)."
+          const stepCapNotice =
+            "Per-turn step cap reached (80 steps executed in this turn). Summarize your progress and reply concisely to the user, or ask to continue."
           dispatchAppWorkerEvent({
             kind: "ask",
             command: "write docs/projects/spec.md",
             ticket: 1
           })
           dispatchAppWorkerEvent({
-            kind: "fire_loop_halted",
-            sessionId: "ses_test_cap",
-            triggerKind: "step_cap",
-            reason: "Per-turn LLM step cap reached (80 steps without completing turn).",
-            summary: haltSummary
-          })
-          dispatchAppWorkerEvent({
             kind: "command",
             command: "write docs/projects/spec.md",
             exit: 1,
             timed_out: false,
-            output: haltSummary
+            output: stepCapNotice
           })
           dispatchAppWorkerEvent({
             kind: "reply",
-            text: haltSummary
+            text: stepCapNotice
           })
           dispatchAppWorkerEvent({
             kind: "ended",
             ending: "interrupted",
-            text: haltSummary
+            text: stepCapNotice
           })
           yield* TestHost.settle
 
           yield* play.expect(Locator.testId("app-reply")).toExist()
-          yield* play.expect(Locator.text("per-turn step cap")).toExist()
+          yield* play.expect(Locator.text("Per-turn step cap reached")).toExist()
           yield* play.expect(Locator.testId("app-error")).toBeAbsent()
 
           // Fallback: if an interrupted turn arrives with ended.text and no reply event,

@@ -1,11 +1,9 @@
 import { Effect, Scope } from "effect"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
-import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   computeInferenceCostMicros,
   isManagedProviderAccountId
 } from "@openagentsinc/shared/credits.ts"
-import { encodeFireLoopHaltCloudEvent } from "@openagentsinc/shared/hybrid-offload.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
@@ -14,7 +12,6 @@ import {
   TURN_STATE_RUNNING
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { captureGitCheckpointAtRoot } from "../../sandbox/workspace.ts"
-import { workerEventToFireLoopEvent } from "../FireLoopMonitor.ts"
 import { notifyRuntimeSupervisionEvent } from "../MobilePushService.ts"
 import type { AttachedWorkerSession, SandboxBridgeError } from "../SandboxBridge.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
@@ -40,7 +37,6 @@ export const createSessionWorkerSupervisor = (
     providerAccountServiceOpt,
     mobilePushOpt,
     creditLedgerOpt,
-    fireLoopMonitor,
     sessions,
     pendingAttach
   } = deps
@@ -115,109 +111,6 @@ export const createSessionWorkerSupervisor = (
                 managed.worker?.bridgePersists !== true
               ) {
                 stateMgr.persistWorkerEvent(managed, ev)
-              }
-              const activeFireLoopTurnId = managed.currentTurnId || prevTurnId || "default"
-              const fireLoopRunKey = `session:${managed.accountId}:${managed.sessionId}:${activeFireLoopTurnId}`
-              if (ev.kind === "turn") {
-                managed.fireLoopHaltedTurnId = null
-                managed.lastFireLoopVerdict = null
-                fireLoopMonitor.resetRunSync(fireLoopRunKey)
-              } else if (ev.kind === "ended") {
-                fireLoopMonitor.resetRunSync(fireLoopRunKey)
-              } else if (managed.fireLoopHaltedTurnId !== activeFireLoopTurnId) {
-                const flEv = workerEventToFireLoopEvent(ev, managed.lastEventAtMs)
-                if (flEv !== null) {
-                  const verdict = fireLoopMonitor.recordEventSync(fireLoopRunKey, flEv, {
-                    accountId: managed.accountId
-                  })
-                  if (verdict.shouldHalt) {
-                    managed.fireLoopHaltedTurnId = activeFireLoopTurnId
-                    managed.lastFireLoopVerdict = verdict
-                    const haltNowMs = Date.now()
-                    const haltTurnId = managed.currentTurnId || prevTurnId || makeTurnId()
-                    const compute =
-                      managed.worker?.mode === "local_worker" ? "local" : "sandbox"
-                    const haltedMessages = managed.snapshot.messages.map((m) =>
-                      m.streaming
-                        ? settleMessageActivity(m, {
-                            ending: "fire_loop_halt",
-                            nowMs: haltNowMs,
-                            markUnfinishedInterrupted: false
-                          })
-                        : m
-                    )
-                    stateMgr.publish(managed, {
-                      ...managed.snapshot,
-                      seq: managed.snapshot.seq + 1,
-                      status: "ready",
-                      messages: haltedMessages,
-                      pendingPermit: null,
-                      lastError: verdict.summary,
-                      phase: null,
-                      phaseDetail: null
-                    })
-                    if (managed.worker) {
-                      void Effect.runPromise(
-                        managed.worker.sendStop({ interrupt: true }).pipe(Effect.ignore)
-                      )
-                    }
-                    const acctId = managed.accountId
-                    const sid = managed.sessionId
-                    const modelName = managed.snapshot.model
-                    const cwdVal = managed.snapshot.cwd
-                    managed.persistChain = managed.persistChain.then(() =>
-                      Effect.runPromise(
-                        Effect.gen(function*() {
-                          yield* store
-                            .markTurnStopRequested(acctId, sid, haltTurnId)
-                            .pipe(Effect.ignore)
-                          yield* store
-                            .appendEvent(acctId, {
-                              conversation: sid,
-                              turn: haltTurnId,
-                              event: encodeFireLoopHaltCloudEvent(verdict, {
-                                createdAtMs: haltNowMs
-                              }),
-                              compute,
-                              model: modelName,
-                              costMsat: 0,
-                              sourceDevice: "control_plane",
-                              workspace: cwdVal
-                            })
-                            .pipe(Effect.ignore)
-                          yield* store
-                            .updateTurnState(acctId, haltTurnId, {
-                              state: TURN_STATE_CANCELLED,
-                              stopReason: "fire_loop_halt",
-                              updatedAtMs: haltNowMs
-                            })
-                            .pipe(Effect.ignore)
-                        })
-                      )
-                    )
-                    if (mobilePushOpt._tag === "Some") {
-                      void Effect.runPromise(
-                        mobilePushOpt.value
-                          .notifyStateTransition({
-                            accountId: acctId,
-                            conversationId: sid,
-                            ...(managed.snapshot.projectId
-                              ? { projectId: managed.snapshot.projectId }
-                              : {}),
-                            turnId: haltTurnId,
-                            threadTitle: managed.snapshot.title || sid,
-                            triggerKind: "turn_failed",
-                            detail: `Fire Loop halted run: ${verdict.rootCause} · ${verdict.suggestedNextStep}`.slice(
-                              0,
-                              240
-                            ),
-                            discriminator: `fire_loop_halt:${haltTurnId}:${verdict.triggerKind ?? "halt"}`
-                          })
-                          .pipe(Effect.ignore)
-                      )
-                    }
-                  }
-                }
               }
               if (
                 ev.kind === "ended" &&

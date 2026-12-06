@@ -62,7 +62,6 @@ import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { DocumentText } from "./DocumentText.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
-import { FireLoopMonitor } from "./FireLoopMonitor.ts"
 import { GitHubConnectionStore } from "./GitHubConnectionStore.ts"
 import { GitHubPrService } from "./GitHubPrService.ts"
 import { GitHubWebhookStateStore } from "./GitHubWebhookService.ts"
@@ -252,7 +251,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const AtifPrivacyServiceLive = AtifPrivacyService.layerLive.pipe(
     Layer.provide(Layer.mergeAll(CoreStoresWithGitHub, NostrIdentityServiceLive))
   )
-  const FireLoopMonitorLive = FireLoopMonitor.layerLive
   const SecretProviderRegistryLive = SecretProviderRegistryLiveFromEnv()
   const RemoteRuntimeAdapterLive = RemoteRuntimeAdapter.layerLive.pipe(
     Layer.provide(
@@ -265,7 +263,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       Layer.mergeAll(
         CoreStoresWithGitHub,
         AgentRuntimeStoreLive,
-        FireLoopMonitorLive,
         ScopedConnectorServiceLive,
         WorkspaceService.layerFromEnv
       )
@@ -299,7 +296,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     HybridOffloadRouterLive,
     NostrIdentityServiceLive,
     AtifPrivacyServiceLive,
-    FireLoopMonitorLive,
     RemoteRuntimeAdapterLive,
     GitPushHookGuard.layer,
     SecretProviderRegistryLive,

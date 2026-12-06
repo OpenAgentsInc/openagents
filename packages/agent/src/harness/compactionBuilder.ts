@@ -72,8 +72,7 @@ const isSyntheticHarnessPromptText = (text: string): boolean => {
     trimmed.startsWith("<system-reminder>") ||
     trimmed.startsWith("<background-result") ||
     trimmed.startsWith("[ToolPulse:") ||
-    trimmed.startsWith("[PMCoder") ||
-    trimmed.startsWith("[FireLoop")
+    trimmed.startsWith("[PMCoder")
   )
 }
 

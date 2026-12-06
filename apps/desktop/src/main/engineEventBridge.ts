@@ -112,9 +112,6 @@ export function createDesktopEngineEventHandler(
       windowBus.pushIdeEventToWeb({ kind: "usage", usage: event })
       return
     }
-    if (event.kind === "fire_loop_halted") {
-      logger.warn("engine", `FireLoop halted (${event.triggerKind}): ${event.reason}`)
-    }
     if (event.kind === "auth_lost") {
       logger.warn(
         "auth",

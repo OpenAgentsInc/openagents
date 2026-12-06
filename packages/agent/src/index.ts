@@ -231,7 +231,6 @@ export {
   FORK_CHILD_LINEAGE_TAG,
   FORK_PLACEHOLDER_TOOL_RESULT,
   formatDuplicateToolHardBlockMessage,
-  formatFireLoopStatusSummary,
   formatLongReasoningReminderBlock,
   formatMcpTwoStepEscalationReminder,
   formatStreamTruncationRecoveryReminder,
@@ -346,7 +345,6 @@ export {
 export {
   createOaWorkerHarnessPlugin,
   type ActiveProviderAndContext,
-  type FireLoopHaltEvent,
   type OaWorkerHarnessPluginOptions
 } from "./oaWorkerHarnessPlugin.ts"
 export {

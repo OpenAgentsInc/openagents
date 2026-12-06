@@ -268,7 +268,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
     )
   })
 
-  it("sliding-window loop breaker catches A-A-A, periodic A-B-A-B cycles, shell head/tail normalization, editEpoch resets, and FireLoop trips (#14225)", () => {
+  it("sliding-window loop breaker catches A-A-A, periodic A-B-A-B cycles, shell head/tail normalization, and editEpoch resets (#14225)", () => {
     // Whitespace & head/tail wrapper normalization on shell commands
     const s1 = computeToolCallSig("shell", { command: "git diff web/src/client/OpenAgentsApp.ts | grep tok" })
     const s2 = computeToolCallSig("shell", {
@@ -279,7 +279,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
       "sed -n '1,50p' a.ts"
     )
 
-    // 1. Consecutive A -> A -> A -> A: allow -> warn -> hard_block -> fire_loop (2 consecutive hard blocks)
+    // 1. Consecutive A -> A -> A -> A: allow -> warn -> hard_block -> hard_block
     const entryA = (editEpoch = 0): ToolCallWindowEntry => ({
       sig: s1,
       tool: "shell",
@@ -287,27 +287,27 @@ describe("oa-worker hillclimbed core algorithms", () => {
       editEpoch
     })
     const w1: Array<ToolCallWindowEntry> = []
-    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("allow")
+    expect(evaluateToolCallLoopWindow(w1, entryA(0)).action).toBe("allow")
     w1.push(entryA(0))
-    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("warn")
+    expect(evaluateToolCallLoopWindow(w1, entryA(0)).action).toBe("warn")
     w1.push(entryA(0))
-    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("hard_block")
+    expect(evaluateToolCallLoopWindow(w1, entryA(0)).action).toBe("hard_block")
     w1.push(entryA(0))
-    expect(evaluateToolCallLoopWindow(w1, entryA(0), 1).action).toBe("fire_loop")
+    expect(evaluateToolCallLoopWindow(w1, entryA(0)).action).toBe("hard_block")
 
     // Edit increments editEpoch -> identical command is allowed again!
-    expect(evaluateToolCallLoopWindow(w1, entryA(1), 0).action).toBe("allow")
+    expect(evaluateToolCallLoopWindow(w1, entryA(1)).action).toBe("allow")
 
-    // 2. Periodic cycle A, B, A, B, A, B (unchanged editEpoch) -> hard_block on 3rd A, fire_loop on 3rd B
+    // 2. Periodic cycle A, B, A, B, A, B (unchanged editEpoch) -> hard_block on 3rd A and 3rd B
     const sB = computeToolCallSig("read", { path: "AppConvexSync.ts" })
     const entryB: ToolCallWindowEntry = { sig: sB, tool: "read", summary: "read(AppConvexSync.ts)", editEpoch: 0 }
     const w2: Array<ToolCallWindowEntry> = [entryA(0), entryB, entryA(0), entryB]
-    const thirdA = evaluateToolCallLoopWindow(w2, entryA(0), 0)
+    const thirdA = evaluateToolCallLoopWindow(w2, entryA(0))
     expect(thirdA.action).toBe("hard_block")
     expect(thirdA.isPeriodicCycle).toBe(true)
     w2.push(entryA(0))
-    const thirdB = evaluateToolCallLoopWindow(w2, entryB, 1)
-    expect(thirdB.action).toBe("fire_loop")
+    const thirdB = evaluateToolCallLoopWindow(w2, entryB)
+    expect(thirdB.action).toBe("hard_block")
     expect(thirdB.isPeriodicCycle).toBe(true)
 
     expect(isGoalModePrompt("/goal finish all issues")).toBe(true)
@@ -1085,7 +1085,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     }
   }, 30_000)
 
-  it("hard-blocks periodic A-B-A-B-A cycles in execute.before, trips FireLoop on consecutive hard blocks, and enforces read-only spin + step cap (#14225)", async () => {
+  it("hard-blocks periodic A-B-A-B-A cycles in execute.before and enforces read-only spin + step cap (#14225)", async () => {
     const ws = makeTempDir("oa-loop-breaker-ws-")
     const cfgDir1 = makeTempDir("oa-loop-breaker-cfg1-")
     const cfgDir2 = makeTempDir("oa-loop-breaker-cfg2-")
@@ -1094,7 +1094,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     fs.writeFileSync(path.join(ws, "b.txt"), "beta\n", "utf8")
     const counterPath = path.join(ws, "exec_count.txt")
 
-    // Part A: Periodic cycle A, B, A, B, A (hard-blocked: zero shell execution!), B (2nd hard-block -> FireLoop halt!)
+    // Part A: Periodic cycle A, B, A, B, A (hard-blocked: zero shell execution!), B (2nd hard-block!)
     const bodiesCycle: Array<Record<string, unknown>> = []
     const eventsCycle: Array<OpenAgentsEngineEvent> = []
     let cycleStep = 0
@@ -1121,7 +1121,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       }
       cycleStep += 1
       bodiesCycle.push(body)
-      if (cycleStep <= 10) {
+      if (cycleStep <= 6) {
         const isA = cycleStep % 2 === 1
         res.write(
           frame({
@@ -1145,7 +1145,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
         )
         res.write(frame({}, "tool_calls"))
       } else {
-        res.write(frame({ role: "assistant", content: "Should never reach step 11." }))
+        res.write(frame({ role: "assistant", content: "Completed inspection after duplicate hard blocks." }))
         res.write(frame({}, "stop"))
       }
       res.write("data: [DONE]\n\n")
@@ -1171,15 +1171,11 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
 
       const diag = engineCycle.getHarnessDiagnostics()
       expect(diag.loopHardBlocks).toBeGreaterThanOrEqual(2)
-      expect(diag.fireLoopHalts).toBeGreaterThanOrEqual(1)
       // Command A ran ONLY twice (#1 and #3); #5 was hard-blocked BEFORE shell execution!
       expect(fs.readFileSync(counterPath, "utf8")).toBe("xx")
       // Model received the exact hard-block message on step 6 after step 5 was blocked
       expect(JSON.stringify(bodiesCycle)).toContain(DUPLICATE_TOOL_HARD_BLOCK_MESSAGE)
-      // FireLoop surfaced a direct status reply and halted the turn well before step 10
-      expect(cycleStep).toBeLessThanOrEqual(7)
-      expect(eventsCycle.some((e) => e.kind === "fire_loop_halted")).toBe(true)
-      expect(eventsCycle.some((e) => e.kind === "reply" && e.text.includes("[FireLoop]"))).toBe(true)
+      expect(eventsCycle.some((e) => e.kind === "ended" && e.ending === "finished")).toBe(true)
     } finally {
       await engineCycle.close()
       serverCycle.close()
@@ -1212,7 +1208,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       }
       spinStep += 1
       bodiesSpin.push(body)
-      if (spinStep <= 24) {
+      if (spinStep <= 21) {
         res.write(
           frame({
             role: "assistant",
@@ -1263,10 +1259,9 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       // Wrap-up cue at step 10 (maxTurnSteps - 10) AND Read-Only Spin Budget cue at step 18
       expect(allSpinJson).toContain("[Harness: Step Budget] 10/20")
       expect(allSpinJson).toContain("[Harness: Read-Only Spin Budget]")
-      // Hard step cap tripped at step 21 before step 24!
-      expect(spinStep).toBeLessThanOrEqual(22)
-      expect(engineSpin.getHarnessDiagnostics().fireLoopHalts).toBeGreaterThanOrEqual(1)
-      expect(eventsSpin.some((e) => e.kind === "fire_loop_halted" && e.triggerKind === "step_cap")).toBe(true)
+      // Step 21 tool execution refused at hard step cap (`Per-turn step cap reached`)
+      expect(allSpinJson).toContain("Per-turn step cap reached")
+      expect(eventsSpin.some((e) => e.kind === "ended" && e.ending === "finished")).toBe(true)
     } finally {
       await engineSpin.close()
       serverSpin.close()
@@ -1341,7 +1336,6 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await engineGoal.sendPrompt("/goal run 4 distinct steps cleanly")
       await engineGoal.waitForIdle()
       expect(goalStep).toBe(5)
-      expect(engineGoal.getHarnessDiagnostics().fireLoopHalts).toBe(0)
     } finally {
       await engineGoal.close()
       serverGoal.close()
@@ -1485,7 +1479,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     }
   }, 30_000)
 
-  it("counts parallel tool batches as 1 LLM step, preserves real step-cap reason on failed write, and emits FireLoop reply after command failure", async () => {
+  it("counts parallel tool batches as 1 LLM step and refuses step-cap-exceeding writes with explicit step-cap reason", async () => {
     const ws = makeTempDir("oa-parallel-stepcap-ws-")
     const cfgDir1 = makeTempDir("oa-parallel-stepcap-cfg1-")
     const cfgDir2 = makeTempDir("oa-parallel-stepcap-cfg2-")
@@ -1582,17 +1576,14 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await engineBatch.waitForIdle()
 
       expect(fs.readFileSync(path.join(ws, "spec.md"), "utf8")).toBe("# Parallel batch spec\n")
-      expect(engineBatch.getHarnessDiagnostics().fireLoopHalts).toBe(0)
-      expect(eventsBatch.some((e) => e.kind === "fire_loop_halted")).toBe(false)
       expect(eventsBatch.some((e) => e.kind === "ended" && e.ending === "finished")).toBe(true)
     } finally {
       await engineBatch.close()
       serverBatch.close()
     }
 
-    // Part B: When step_cap legitimately fires on LLM step 3 (`maxTurnSteps: 2`), the failed
-    // command must NOT show cryptic "Tool execution interrupted", and the [FireLoop] reply must
-    // arrive AFTER the failed command and BEFORE ended("interrupted").
+    // Part B: When step_cap fires on LLM step 3 (`maxTurnSteps: 2`), `write` is refused in execute.before
+    // with the explicit step-cap reason, and the model replies cleanly without interrupting the session.
     let capStep = 0
     const eventsCap: Array<OpenAgentsEngineEvent> = []
     const serverCap = http.createServer(async (req, res) => {
@@ -1632,7 +1623,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
           })
         )
         res.write(frame({}, "tool_calls"))
-      } else {
+      } else if (capStep === 3) {
         res.write(
           frame({
             role: "assistant",
@@ -1650,6 +1641,9 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
           })
         )
         res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Reached step cap, summarizing progress." }))
+        res.write(frame({}, "stop"))
       }
       res.write("data: [DONE]\n\n")
       res.end()
@@ -1676,24 +1670,20 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await engineCap.waitForIdle()
 
       expect(fs.existsSync(path.join(ws, "blocked.md"))).toBe(false)
-      const haltIdx = eventsCap.findIndex(
-        (e) => e.kind === "fire_loop_halted" && e.triggerKind === "step_cap"
-      )
       const failedCmdIdx = eventsCap.findIndex((e) => e.kind === "command" && e.exit !== 0)
       const replyIdx = eventsCap.findIndex(
-        (e) => e.kind === "reply" && e.text.includes("[FireLoop]")
+        (e) => e.kind === "reply" && e.text.includes("Reached step cap")
       )
       const endedIdx = eventsCap.findIndex(
-        (e) => e.kind === "ended" && e.ending === "interrupted"
+        (e) => e.kind === "ended" && e.ending === "finished"
       )
-      expect(haltIdx).toBeGreaterThanOrEqual(0)
       expect(failedCmdIdx).toBeGreaterThanOrEqual(0)
       expect(replyIdx).toBeGreaterThan(failedCmdIdx)
       expect(endedIdx).toBeGreaterThan(replyIdx)
       const failedCmd = eventsCap[failedCmdIdx]
       if (failedCmd && failedCmd.kind === "command") {
         expect(failedCmd.output).not.toMatch(/tool execution interrupted/i)
-        expect(failedCmd.output).toMatch(/step cap|FireLoop/i)
+        expect(failedCmd.output).toMatch(/step cap/i)
       }
     } finally {
       await engineCap.close()
@@ -1701,7 +1691,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     }
   }, 30_000)
 
-  it("preserves recent tail plans in compaction, avoids false MemTrace invalidation on read-only views/gcloud, includes prior output on duplicate hard-blocks, and clears FireLoop halt latch on turn end", async () => {
+  it("preserves recent tail plans in compaction, avoids false MemTrace invalidation on read-only views/gcloud, includes prior output on duplicate hard-blocks, and resets per-turn loop window on next turn", async () => {
     const ws = makeTempDir("oa-ergo-regressions-")
     const cfgDir = makeTempDir("oa-ergo-regressions-cfg-")
     const cuFile = path.join(ws, "ergo-tp8pp2.cu")
@@ -1799,7 +1789,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     expect(compacted.summary).toContain("sh_snap_99")
 
     // 3. Live OpenAgentsEngine check: duplicate hard-block surfaces prior observed output inline,
-    //    AND after a FireLoop halt ends, a subsequent turn's fresh valid command is NOT killed by a stale halt latch.
+    //    AND on the next turn, per-turn loop window resets so fresh commands execute cleanly.
     let turn = 0
     let stepInTurn = 0
     const receivedToolMessages: Array<string> = []
@@ -1832,8 +1822,8 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
         return
       }
       stepInTurn += 1
-      if (turn === 1) {
-        // Repeat identical shell command 4x to trigger warn -> hard_block (with inline output!) -> FireLoop halt
+      if (turn === 1 && stepInTurn <= 3) {
+        // Repeat identical shell command 3x to trigger allow -> warn -> hard_block (with inline prior output!)
         res.write(
           frame(`r1-${stepInTurn}`, {
             role: "assistant",
@@ -1851,19 +1841,22 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
           })
         )
         res.write(frame(`r1-${stepInTurn}`, {}, "tool_calls"))
+      } else if (turn === 1) {
+        res.write(frame("r1-done", { role: "assistant", content: "Stopped repeating command." }))
+        res.write(frame("r1-done", {}, "stop"))
       } else if (turn === 2 && stepInTurn === 1) {
-        // Fresh valid command on next turn after FireLoop halt — must execute cleanly, NOT hit "Turn already halted"
+        // Same command on next user turn executes cleanly because per-turn loop window was reset
         res.write(
           frame("r2-1", {
             role: "assistant",
             tool_calls: [
               {
                 index: 0,
-                id: "call_fresh_after_halt",
+                id: "call_fresh_next_turn",
                 type: "function",
                 function: {
                   name: "shell",
-                  arguments: JSON.stringify({ command: "echo FRESH_AFTER_HALT_OK" })
+                  arguments: JSON.stringify({ command: "echo DISK_URL_US_CENTRAL1_F" })
                 }
               }
             ]
@@ -1871,7 +1864,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
         )
         res.write(frame("r2-1", {}, "tool_calls"))
       } else {
-        res.write(frame("r2-2", { role: "assistant", content: "Recovered cleanly after halt." }))
+        res.write(frame("r2-2", { role: "assistant", content: "Completed fresh step on next turn." }))
         res.write(frame("r2-2", {}, "stop"))
       }
       res.write("data: [DONE]\n\n")
@@ -1901,26 +1894,25 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       expect(joinedTools).toContain(DUPLICATE_TOOL_HARD_BLOCK_MESSAGE)
       expect(joinedTools).toContain("Prior observed output from this exact call:")
       expect(joinedTools).toContain("DISK_URL_US_CENTRAL1_F")
-      expect(events.some((e) => e.kind === "fire_loop_halted")).toBe(true)
 
-      // Turn 2 (simulating wakeup/next turn): fresh command must execute cleanly with zero stale halt error
+      // Turn 2: per-turn loop window reset allows the command to execute cleanly with exit 0
+      events.length = 0
       turn = 2
       stepInTurn = 0
       await engine.sendPrompt("Continue with fresh step")
       await engine.waitForIdle()
 
       const freshCmd = events.find(
-        (e) => e.kind === "command" && e.command.includes("FRESH_AFTER_HALT_OK")
+        (e) => e.kind === "command" && e.command.includes("DISK_URL_US_CENTRAL1_F")
       )
       expect(freshCmd).toBeDefined()
       if (freshCmd && freshCmd.kind === "command") {
         expect(freshCmd.exit).toBe(0)
-        expect(freshCmd.output).toContain("FRESH_AFTER_HALT_OK")
-        expect(freshCmd.output).not.toContain("Turn already halted")
+        expect(freshCmd.output).toContain("DISK_URL_US_CENTRAL1_F")
       }
-      expect(events.some((e) => e.kind === "reply" && e.text.includes("Recovered cleanly after halt."))).toBe(
-        true
-      )
+      expect(
+        events.some((e) => e.kind === "reply" && e.text.includes("Completed fresh step on next turn."))
+      ).toBe(true)
     } finally {
       await engine.close()
       server.close()

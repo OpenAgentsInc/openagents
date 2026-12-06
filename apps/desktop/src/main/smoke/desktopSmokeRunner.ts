@@ -857,11 +857,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       Boolean(
         domCheck.ergoLocalInModels &&
           ergoTurn1Reply.length > 0 &&
-          !ergoTurn1Reply.includes("[FireLoop]") &&
           ergoTurn1Reply.includes("0.2") &&
           !ergoTurn1?.["err"] &&
           ergoTurn2Reply.length > 0 &&
-          !ergoTurn2Reply.includes("[FireLoop]") &&
           ergoTurn2Reply.includes("0.85") &&
           !ergoTurn2?.["err"]
       )

@@ -104,7 +104,7 @@ export interface ToolCallWindowEntry {
   readonly editEpoch: number
 }
 
-export type LoopBreakerAction = "allow" | "warn" | "hard_block" | "fire_loop"
+export type LoopBreakerAction = "allow" | "warn" | "hard_block"
 
 export interface LoopBreakerEvaluation {
   readonly occurrenceNumber: number
@@ -119,13 +119,11 @@ export interface LoopBreakerEvaluation {
  *   - Catches both strict consecutive repeats (`A, A, A`) and periodic cycles (`A, B, A, B`
  *     or `>= 3` identical calls within the last 12 calls with `editEpoch` unchanged).
  *   - 2nd occurrence -> `"warn"` (append concise cue in `execute.after`)
- *   - 3rd–4th occurrence -> `"hard_block"` (refuse execution in `execute.before`)
- *   - 5th+ occurrence OR 2 consecutive hard blocks -> `"fire_loop"` (halt turn cleanly)
+ *   - 3rd+ occurrence -> `"hard_block"` (refuse execution in `execute.before`)
  */
 export const evaluateToolCallLoopWindow = (
   window: ReadonlyArray<ToolCallWindowEntry>,
-  candidate: ToolCallWindowEntry,
-  consecutiveHardBlocks: number
+  candidate: ToolCallWindowEntry
 ): LoopBreakerEvaluation => {
   const lookback = window.slice(-LOOP_CYCLE_LOOKBACK)
   let priorMatches = 0
@@ -170,26 +168,7 @@ export const evaluateToolCallLoopWindow = (
     }
   }
 
-  if (occurrenceNumber >= 5) {
-    return {
-      occurrenceNumber,
-      isPeriodicCycle,
-      action: "fire_loop",
-      reason: `Tool call "${candidate.summary}" repeated ${occurrenceNumber}× within the last ${LOOP_CYCLE_LOOKBACK} calls without any code edit.`
-    }
-  }
-
   if (occurrenceNumber >= 3) {
-    if (consecutiveHardBlocks >= 1) {
-      return {
-        occurrenceNumber,
-        isPeriodicCycle,
-        action: "fire_loop",
-        reason: isPeriodicCycle
-          ? `Periodic tool-call cycle involving "${candidate.summary}" triggered ${consecutiveHardBlocks + 1} consecutive duplicate hard blocks without progress.`
-          : `Repeated tool call "${candidate.summary}" triggered ${consecutiveHardBlocks + 1} consecutive duplicate hard blocks without progress.`
-      }
-    }
     return {
       occurrenceNumber,
       isPeriodicCycle,
@@ -449,38 +428,6 @@ export const isGoalModePrompt = (promptText: string): boolean => {
   const trimmed = promptText.trim()
   if (!trimmed) return false
   return /^\/goal\b/i.test(trimmed) || trimmed.includes("[GOAL_COMPLETE]")
-}
-
-export const formatFireLoopStatusSummary = (opts: {
-  readonly triggerKind?: string | undefined
-  readonly reason: string
-  readonly editedFiles: ReadonlyArray<string>
-  readonly viewedFiles: ReadonlyArray<string>
-  readonly toolSteps: number
-}): string => {
-  const headline =
-    opts.triggerKind === "step_cap"
-      ? `[FireLoop] Stopped this turn automatically at the per-turn step cap.`
-      : `[FireLoop] Stopped this turn automatically to prevent a tool-call loop.`
-  const lines: Array<string> = [
-    headline,
-    `- Reason: ${opts.reason}`,
-    `- Steps executed this turn: ${opts.toolSteps}`
-  ]
-  if (opts.editedFiles.length > 0) {
-    lines.push(`- Files edited: ${opts.editedFiles.slice(0, 10).join(", ")}`)
-  } else {
-    lines.push(`- Files edited: (none)`)
-  }
-  if (opts.viewedFiles.length > 0) {
-    lines.push(`- Files inspected: ${opts.viewedFiles.slice(0, 10).join(", ")}`)
-  }
-  lines.push(
-    opts.triggerKind === "step_cap"
-      ? `How would you like to proceed? Reply "continue" to pick up where it left off, or start with /goal for unbounded runs.`
-      : `How would you like to proceed? You can narrow the target file/change or supply additional guidance.`
-  )
-  return lines.join("\n")
 }
 
 /**

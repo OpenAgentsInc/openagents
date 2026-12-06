@@ -60,8 +60,7 @@ import {
 } from "../oaHarnessCore.ts"
 import {
   createOaWorkerHarnessPlugin,
-  type ActiveProviderAndContext,
-  type FireLoopHaltEvent
+  type ActiveProviderAndContext
 } from "../oaWorkerHarnessPlugin.ts"
 import {
   type OlmicroShadowSidecarCoordinator
@@ -246,9 +245,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
     readonly onCompactionCompleted?: ((sessionID: string) => void) | undefined
-    readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
     readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
-    readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
     readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
     readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
     readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
@@ -358,12 +355,8 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.onCompactionCompleted !== undefined
       ? { onCompactionCompleted: options.onCompactionCompleted }
       : {}),
-    ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {}),
     ...(options.onSamplingRepeatBumpChange !== undefined
       ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange }
-      : {}),
-    ...(options.registerTurnHaltReset !== undefined
-      ? { registerTurnHaltReset: options.registerTurnHaltReset }
       : {}),
     ...(options.isAutonomousTurn !== undefined ? { isAutonomousTurn: options.isAutonomousTurn } : {}),
     ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {}),

@@ -772,7 +772,6 @@ export async function runQwen4PackagedLiveE2E(
       !r1.err &&
         r1.reply &&
         r1.reply.includes("391") &&
-        !r1.reply.includes("[FireLoop]") &&
         thinkingStreamed &&
         mtpActive &&
         avgAccept > 1.0 &&

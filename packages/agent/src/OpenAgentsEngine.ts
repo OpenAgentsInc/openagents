@@ -131,28 +131,6 @@ export class OpenAgentsEngine {
       resolveConversationForSession: (sessionID) =>
         this.resolveConversationForSession(sessionID),
       getTrackedTools: (sessionID) => this.getTrackedTools(sessionID),
-      emitFireLoopSummaryReplyOnce: (sessionID, convField) =>
-        this.emitFireLoopSummaryReplyOnce(sessionID, convField),
-      triggerFireLoopHalt: (sessionID, triggerKind, reason, summary) =>
-        this.triggerFireLoopHalt(sessionID, triggerKind, reason, summary),
-      evaluateEngineFireLoopToolOutcome: (
-        sessionID,
-        toolName,
-        toolArgs,
-        output,
-        failed,
-        exitCode,
-        nowMs
-      ) =>
-        this.evaluateEngineFireLoopToolOutcome(
-          sessionID,
-          toolName,
-          toolArgs,
-          output,
-          failed,
-          exitCode,
-          nowMs
-        ),
       beginActiveTurn: (sessionId, autonomous) => this.beginActiveTurn(sessionId, autonomous),
       recordHttpTurnTelemetry: (telemetry) => this.recordHttpTurnTelemetry(telemetry),
       recordTurnDeltaTiming: (sessionId) => this.recordTurnDeltaTiming(sessionId),
@@ -435,123 +413,6 @@ export class OpenAgentsEngine {
     return map
   }
 
-  private emitFireLoopSummaryReplyOnce(
-    sessionID: string,
-    convField: { readonly conversationId?: string }
-  ): void {
-    const cleanSid = sessionID.trim()
-    if (!cleanSid || !this.ctx.fireLoopHaltedSessions.has(cleanSid)) return
-    if (this.ctx.fireLoopReplyEmittedSessions.has(cleanSid)) return
-    const summary = this.ctx.fireLoopHaltSummaryBySession.get(cleanSid) ?? ""
-    if (summary.length === 0) return
-    this.ctx.fireLoopReplyEmittedSessions.add(cleanSid)
-    this.emit({
-      kind: "reply",
-      text: summary,
-      ...convField
-    })
-  }
-
-  private triggerFireLoopHalt(
-    sessionID: string,
-    triggerKind: string,
-    reason: string,
-    summary: string
-  ): void {
-    const cleanSid = sessionID.trim()
-    if (!cleanSid || this.ctx.fireLoopHaltedSessions.has(cleanSid)) return
-    this.ctx.fireLoopHaltedSessions.add(cleanSid)
-    this.ctx.fireLoopHaltReasonBySession.set(cleanSid, reason)
-    this.ctx.fireLoopHaltSummaryBySession.set(cleanSid, summary)
-    const convId = this.resolveConversationForSession(cleanSid)
-    const convField = convId ? { conversationId: convId } : {}
-    this.emit({
-      kind: "fire_loop_halted",
-      sessionId: cleanSid,
-      triggerKind,
-      reason,
-      summary,
-      ...convField
-    })
-    if (this.ctx.opencode) {
-      const oc = this.ctx.opencode
-      const runInterrupt = () => {
-        this.ctx.runFork(
-          oc.sessions.interrupt({ sessionID: Session.ID.make(cleanSid), resume: false }).pipe(Effect.ignore)
-        )
-      }
-      if (typeof setImmediate === "function") {
-        setImmediate(runInterrupt)
-      } else {
-        queueMicrotask(runInterrupt)
-      }
-    } else {
-      this.emitFireLoopSummaryReplyOnce(cleanSid, convField)
-    }
-  }
-
-  private evaluateEngineFireLoopToolOutcome(
-    sessionID: string,
-    toolName: string,
-    toolArgs: string,
-    output: string,
-    failed: boolean,
-    exitCode: number,
-    nowMs: number
-  ): void {
-    if (!sessionID || this.ctx.fireLoopHaltedSessions.has(sessionID)) return
-    if (this.ctx.options.fireLoop?.enabled === false) return
-
-    const cleanOut = output.trim()
-    const isEmptyShell =
-      !failed &&
-      (toolName === "shell" || toolName === "bash") &&
-      (cleanOut === "" || cleanOut === "(no output)")
-    if (isEmptyShell) {
-      const sig = `${toolName}::${toolArgs.replace(/\s+/g, " ").trim()}`
-      const prev = this.ctx.emptyOutputStreakBySession.get(sessionID)
-      const count = prev && prev.sig === sig ? prev.count + 1 : 1
-      this.ctx.emptyOutputStreakBySession.set(sessionID, { sig, count })
-      if (count >= 4) {
-        this.ctx.harnessDiagnostics.fireLoopHalts += 1
-        this.triggerFireLoopHalt(
-          sessionID,
-          "empty_output_loop",
-          `Shell command "${toolArgs.slice(0, 80)}" returned empty output ${count} consecutive times.`,
-          `[FireLoop] Stopped this turn automatically after "${toolArgs.slice(0, 80)}" returned empty output ${count} consecutive times without progress. How would you like to proceed?`
-        )
-        return
-      }
-    } else {
-      this.ctx.emptyOutputStreakBySession.delete(sessionID)
-    }
-
-    const verdict = this.ctx.fireLoopMonitor.recordEventSync(sessionID, {
-      kind: "tool_result",
-      toolName,
-      toolArgs,
-      output,
-      failed,
-      exitCode,
-      createdAtMs: nowMs
-    })
-    if (verdict.shouldHalt) {
-      this.ctx.harnessDiagnostics.fireLoopHalts += 1
-      const summary = [
-        `[FireLoop] Stopped this turn automatically (${verdict.triggerKind ?? "loop"}).`,
-        `- ${verdict.summary}`,
-        ...(verdict.rootCause ? [`- Root cause: ${verdict.rootCause}`] : []),
-        ...(verdict.suggestedNextStep ? [`- Next step: ${verdict.suggestedNextStep}`] : [])
-      ].join("\n")
-      this.triggerFireLoopHalt(
-        sessionID,
-        verdict.triggerKind ?? "fire_loop",
-        verdict.rootCause || verdict.summary,
-        summary
-      )
-    }
-  }
-
   private beginActiveTurn(sessionId: string, autonomous = false): void {
     this.ctx.managedSessions.add(sessionId)
     this.ctx.activeSessions.add(sessionId)
@@ -586,12 +447,6 @@ export class OpenAgentsEngine {
       usagePromptTokens: 0,
       usageCachedTokens: 0
     })
-    this.ctx.fireLoopMonitor.resetRunSync(sessionId)
-    this.ctx.fireLoopHaltedSessions.delete(sessionId)
-    this.ctx.fireLoopHaltReasonBySession.delete(sessionId)
-    this.ctx.fireLoopHaltSummaryBySession.delete(sessionId)
-    this.ctx.fireLoopReplyEmittedSessions.delete(sessionId)
-    this.ctx.emptyOutputStreakBySession.delete(sessionId)
     const prev = this.ctx.activeTurnDoneBySession.get(sessionId)
     if (prev) {
       prev.resolve()
@@ -747,12 +602,6 @@ export class OpenAgentsEngine {
       this.ctx.autonomousSessions.delete(sessionId)
       this.ctx.acknowledgedSessions.delete(sessionId)
       this.ctx.trackedToolsBySession.delete(sessionId)
-      this.ctx.fireLoopHaltedSessions.delete(sessionId)
-      this.ctx.fireLoopHaltReasonBySession.delete(sessionId)
-      this.ctx.fireLoopHaltSummaryBySession.delete(sessionId)
-      this.ctx.fireLoopReplyEmittedSessions.delete(sessionId)
-      this.ctx.emptyOutputStreakBySession.delete(sessionId)
-      this.ctx.harnessTurnHaltResetter?.(sessionId)
     }
   }
 

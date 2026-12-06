@@ -26,7 +26,6 @@ import {
   createEmptyHarnessDiagnostics,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   FileOperationLockManager,
-  formatFireLoopStatusSummary,
   hashFileOnDisk,
   isAllowedExtraPrefix,
   resolveOaWorkerHarnessConfig,
@@ -49,10 +48,7 @@ import {
   wrapShellCreateBeforeInvocation
 } from "./sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "./sandbox/shellOutputWatchdog.ts"
-import {
-  buildDistilledFrontierRescueBrief,
-  OlmicroShadowSidecarCoordinator
-} from "./sidecars/olmicroLayer2Sidecars.ts"
+import { OlmicroShadowSidecarCoordinator } from "./sidecars/olmicroLayer2Sidecars.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 import { registerHarnessCompactionAndIdleHooks } from "./plugin/compactionAndIdleHooks.ts"
 import {
@@ -60,7 +56,6 @@ import {
   asRecord,
   type BoundChildSubagentSpec,
   createSessionState,
-  type FireLoopHaltEvent,
   type HarnessPluginRuntime,
   type InFlightShellCallSpec,
   type OaWorkerHarnessPluginOptions,
@@ -76,7 +71,6 @@ import { registerHarnessToolsAndAgents } from "./plugin/toolRegistration.ts"
 export {
   type ActiveProviderAndContext,
   asRecord,
-  type FireLoopHaltEvent,
   type OaWorkerHarnessPluginOptions
 }
 
@@ -415,9 +409,7 @@ export const createOaWorkerHarnessPlugin = (
           )
         })
 
-        const clearHaltedTurnState = (st: SessionHarnessState): void => {
-          st.fireLoopHaltedReason = null
-          st.consecutiveHardBlocks = 0
+        const resetTurnStepState = (st: SessionHarnessState): void => {
           st.turnStepCount = 0
           st.seenTurnStepKeys.clear()
           st.pendingLoopWarnByCallId.clear()
@@ -435,83 +427,6 @@ export const createOaWorkerHarnessPlugin = (
         ): void => {
           st.samplingRepeatBumpLevel = level
           options.onSamplingRepeatBumpChange?.(sessionID, level > 0, level)
-        }
-
-        options.registerTurnHaltReset?.((sessionID) => {
-          const st = sessions.get(sessionID)
-          if (st && st.fireLoopHaltedReason !== null) {
-            clearHaltedTurnState(st)
-          }
-        })
-
-        const tripFireLoop = (
-          sessionID: string,
-          st: SessionHarnessState,
-          triggerKind: FireLoopHaltEvent["triggerKind"],
-          reason: string
-        ): string => {
-          const editedFiles = [...st.trackedFiles.values()].filter((f) => f.edited).map((f) => f.relPath)
-          const viewedFiles = [...st.trackedFiles.values()].map((f) => f.relPath)
-          const summary = formatFireLoopStatusSummary({
-            triggerKind,
-            reason,
-            editedFiles,
-            viewedFiles,
-            toolSteps: st.turnStepCount
-          })
-          if (triggerKind !== "step_cap") {
-            st.carryOverRepeatBumpAfterHalt = true
-            setRepeatBumpLevel(sessionID, st, 2)
-          }
-          if (!st.fireLoopHaltedReason) {
-            st.fireLoopHaltedReason = reason
-            diag.fireLoopHalts += 1
-            if (sidecarCoordinator.getMode() !== "off") {
-              const rescueMode = sidecarCoordinator.getRoleEffectiveMode("router_rescue")
-              const memCitations = [...st.trackedFiles.values()]
-                .filter((f) => f.existsAtLastTouch && f.diskHash.length > 0)
-                .slice(0, 12)
-                .map((f) => ({ relPath: f.relPath, diskHash: f.diskHash }))
-              const rescue = buildDistilledFrontierRescueBrief({
-                immutableUserGoal: st.latestUserTurnText || st.originalUserGoal || "",
-                verifiedMemTraceCitations: memCitations,
-                gitDiffStat:
-                  editedFiles.length > 0
-                    ? `${editedFiles.length} edited file(s): ${editedFiles.slice(0, 8).join(", ")}`
-                    : "(clean working tree)",
-                blockerSummary: `FireLoop (${triggerKind}): ${reason}`
-              })
-              diag.sidecarShadowEvaluations += 1
-              sidecarCoordinator.recordObservation({
-                sessionId: sessionID,
-                role: "router_rescue",
-                mode: rescueMode,
-                stepOrTurn: st.turnStepCount,
-                summary: `fire_loop_rescue (${triggerKind}, estTokens=${rescue.estimatedTokens})`,
-                prediction: {
-                  trigger: "fire_loop_halt",
-                  triggerKind,
-                  estimatedTokens: rescue.estimatedTokens,
-                  citationCount: memCitations.length
-                }
-              })
-              sidecarCoordinator.joinSessionOutcome(sessionID, "aborted_or_looped")
-            }
-            try {
-              options.onFireLoopHalt?.({
-                sessionId: sessionID,
-                triggerKind,
-                reason,
-                summary,
-                editedFiles,
-                viewedFiles,
-                toolSteps: st.turnStepCount
-              })
-            } catch {
-              // Circuit breaker callback errors must never crash tool hooks.
-            }
-          }
-          return summary
         }
 
         // 1b. Permission hook: auto-allow read-only access to the active session's `tool-outputs/`,
@@ -749,9 +664,8 @@ export const createOaWorkerHarnessPlugin = (
           prepareIsolatedWorkerWorktree,
           applyBoundChildSubagent,
           tryBindPendingChildByMeta,
-          clearHaltedTurnState,
-          setRepeatBumpLevel,
-          tripFireLoop
+          resetTurnStepState,
+          setRepeatBumpLevel
         }
 
         yield* registerHarnessToolsAndAgents(rt, ctx)

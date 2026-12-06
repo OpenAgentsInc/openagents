@@ -111,7 +111,6 @@ export interface OaHarnessDiagnostics {
   depSyncHints: number
   toolPulseCues: number
   loopHardBlocks: number
-  fireLoopHalts: number
   pmCoderBacktracks: number
   faithCheckRetries: number
   memTraceDrifts: number
@@ -171,7 +170,6 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   depSyncHints: 0,
   toolPulseCues: 0,
   loopHardBlocks: 0,
-  fireLoopHalts: 0,
   pmCoderBacktracks: 0,
   faithCheckRetries: 0,
   memTraceDrifts: 0,

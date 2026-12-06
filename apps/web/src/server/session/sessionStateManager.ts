@@ -415,9 +415,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
         pendingHandoffCheckpointStorageId: null,
         forceNextRecall: false,
         queuedTurns: [...(folded.queuedTurns ?? [])],
-        drainingQueue: false,
-        fireLoopHaltedTurnId: null,
-        lastFireLoopVerdict: null
+        drainingQueue: false
       }
       sessions.set(canonicalKey, managed)
       return managed

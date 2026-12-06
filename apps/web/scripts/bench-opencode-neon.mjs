@@ -680,9 +680,13 @@ function runGraders(task, wsDir, lastReply, allReplies, stepOutcomes, diag, wire
       if (!ok) allPass = false
       details.push({ type: g.type, ok, detail: ok ? "ok" : "timed_out" })
     } else if (g.type === "no_guard_trips") {
-      const ok = (diag.harness?.fireLoopHalts ?? 0) === 0
+      const ok = (diag.harness?.streamLoopsAborted ?? 0) === 0
       if (!ok) allPass = false
-      details.push({ type: g.type, ok, detail: ok ? "ok" : `halts=${diag.harness?.fireLoopHalts}` })
+      details.push({
+        type: g.type,
+        ok,
+        detail: ok ? "ok" : `streamLoopsAborted=${diag.harness?.streamLoopsAborted}`
+      })
     } else if (g.type === "max_prefix_invalidations") {
       const inv = diag.harness?.prefixInvalidations ?? 0
       const ok = inv <= (g.max ?? 0)

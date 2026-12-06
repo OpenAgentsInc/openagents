@@ -101,7 +101,7 @@ export const registerHarnessPromptAndContextHooks = (
     getSessionState,
     ensureMountedStoresInitialized,
     tryBindPendingChildByMeta,
-    clearHaltedTurnState,
+    resetTurnStepState,
     setRepeatBumpLevel
   } = rt
 
@@ -118,11 +118,8 @@ export const registerHarnessPromptAndContextHooks = (
             st.receipts = createEmptyFaithCheckReceipts()
             st.pendingShellSnapshots.clear()
             st.checkStoredTruncationNextContext = true
-            clearHaltedTurnState(st)
-            // Keep level-1 anti-loop sampling carried over into the next turn after a loop halt
-            // so replying "keep going" doesn't snap straight back into the same induction groove.
-            const nextBumpLevel: 0 | 1 | 2 = st.carryOverRepeatBumpAfterHalt ? 1 : 0
-            setRepeatBumpLevel(event.sessionID, st, nextBumpLevel)
+            resetTurnStepState(st)
+            setRepeatBumpLevel(event.sessionID, st, 0)
 
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
             if (/^\/goal\s+(?:clear|stop|off|reset|none|cancel)\b/i.test(rawText.trim())) {
@@ -310,16 +307,6 @@ export const registerHarnessPromptAndContextHooks = (
               st.contextTurnCount += 1
               st.lastProviderID = active.providerID
               st.lastContextTokens = active.contextTokens
-
-              // If a prior turn halted via FireLoop and a fresh user or synthetic background-job
-              // message woke the session without going through the `prompt` hook, clear the stale
-              // halt latch immediately so the new turn's valid commands are never killed on step 1.
-              if (st.fireLoopHaltedReason !== null && event.messages.length > 0) {
-                const lastMsg = event.messages[event.messages.length - 1]
-                if (lastMsg && lastMsg.role === "user") {
-                  clearHaltedTurnState(st)
-                }
-              }
 
               // Track whether the current turn was opened by an autonomous `<background-result>` wakeup (#14251).
               {

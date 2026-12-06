@@ -452,9 +452,6 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
           waiter()
         }
       },
-      onFireLoopHalt: (halt) => {
-        ctx.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
-      },
       onSamplingRepeatBumpChange: (sessionID, active, level) => {
         if (!sessionID) return
         if (active) {
@@ -462,9 +459,6 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
         } else {
           ctx.samplingRepeatBumpLevelBySession.delete(sessionID)
         }
-      },
-      registerTurnHaltReset: (resetFn) => {
-        ctx.harnessTurnHaltResetter = resetFn
       },
       isAutonomousTurn: (sessionID) => !!sessionID && ctx.autonomousSessions.has(sessionID),
       hasPendingSessionApproval: (sessionID) =>

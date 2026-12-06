@@ -22,9 +22,6 @@ import type {
   SpeculativeCompactionConfig
 } from "../speculativeCompaction.ts"
 import type {
-  FireLoopConfig
-} from "@openagentsinc/shared/hybrid-offload.ts"
-import type {
   OlmicroShadowSidecarCoordinator
 } from "../sidecars/olmicroLayer2Sidecars.ts"
 
@@ -321,14 +318,6 @@ export type OpenAgentsEngineEvent =
     }
   | ({ readonly kind: "usage"; readonly conversationId?: string | undefined } & EngineUsageSnapshot)
   | {
-      readonly kind: "fire_loop_halted"
-      readonly sessionId: string
-      readonly triggerKind: string
-      readonly reason: string
-      readonly summary: string
-      readonly conversationId?: string | undefined
-    }
-  | {
       readonly kind: "auth_lost"
       readonly status: number
       readonly reason: string
@@ -433,8 +422,6 @@ export interface OpenAgentsEngineOptions {
   readonly fireworks?: FireworksProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
-  /** Optional FireLoop circuit-breaker configuration (`FireLoopMonitor`, enabled by default, `#14225`). */
-  readonly fireLoop?: Partial<FireLoopConfig> | undefined
   /** Optional two-threshold speculative compaction configuration (`false` disables speculative compaction, #14254). */
   readonly speculativeCompaction?: SpeculativeCompactionConfig | false | undefined
   /** Optional base directory for session `tool-outputs/` spills and `terminals/` YAML mirrors (default: `~/.openagents/sessions`, #14255). */

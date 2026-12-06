@@ -370,18 +370,12 @@ export function handleOpenCodeEvent(
           const innerFormatted = formatToolCommandLabel(dynToolName, dynArgs)
           tracked.command = dynNs ? `${dynNs}.${innerFormatted.command}` : innerFormatted.command
           tracked.filePath = innerFormatted.filePath
-          const argJson = Object.keys(dynArgs).length > 0 ? JSON.stringify(dynArgs).slice(0, 200) : ""
-          tracked.fireLoopArgs = argJson ? `${tracked.command} ${argJson}` : tracked.command
         }
       }
       if (tracked.name !== CALL_DYNAMIC_TOOL_NAME) {
         const formatted = formatToolCommandLabel(tracked.name, input)
         tracked.command = formatted.command
         tracked.filePath = formatted.filePath
-        if (tracked.name !== "shell" && tracked.name !== "bash") {
-          const argJson = Object.keys(input).length > 0 ? JSON.stringify(input).slice(0, 200) : ""
-          tracked.fireLoopArgs = argJson ? `${tracked.command} ${argJson}` : tracked.command
-        }
       }
       if (tracked.name === "subagent") {
         const agent = typeof input["agent"] === "string" ? input["agent"].trim() : "general"
@@ -579,23 +573,6 @@ export function handleOpenCodeEvent(
           ...convField
         })
       }
-      {
-        const meta =
-          typeof data["metadata"] === "object" && data["metadata"] !== null
-            ? (data["metadata"] as Record<string, unknown>)
-            : null
-        const exitCode = typeof meta?.["exit"] === "number" ? meta["exit"] : 0
-        const timedOut = meta?.["timeout"] === true
-        ctx.evaluateEngineFireLoopToolOutcome(
-          sessionID,
-          name,
-          tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
-          output,
-          exitCode !== 0 || timedOut,
-          timedOut ? -1 : exitCode,
-          now
-        )
-      }
       break
     }
 
@@ -608,16 +585,7 @@ export function handleOpenCodeEvent(
         typeof data["error"] === "object" && data["error"] !== null
           ? (data["error"] as Record<string, unknown>)
           : null
-      const rawErrMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
-      const isGenericInterrupt =
-        errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
-      const fireLoopErr =
-        ctx.fireLoopHaltedSessions.has(sessionID) && isGenericInterrupt
-          ? ctx.fireLoopHaltSummaryBySession.get(sessionID) ||
-            ctx.fireLoopHaltReasonBySession.get(sessionID) ||
-            ""
-          : ""
-      const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
+      const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
       const contentOut = extractToolContentText(data["content"])
       const now = Date.now()
       ctx.recentTools.unshift({
@@ -655,15 +623,6 @@ export function handleOpenCodeEvent(
           ...convField
         })
       }
-      ctx.evaluateEngineFireLoopToolOutcome(
-        sessionID,
-        name,
-        tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
-        contentOut || errMsg,
-        true,
-        1,
-        now
-      )
       break
     }
 
@@ -772,7 +731,6 @@ export function handleOpenCodeEvent(
 
     case "session.execution.succeeded": {
       ctx.authLostSessions.delete(sessionID)
-      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
       const wasQuietAck = ctx.acknowledgedSessions.has(sessionID)
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
@@ -797,14 +755,12 @@ export function handleOpenCodeEvent(
         break
       }
       const wasAuthLost = ctx.authLostSessions.delete(sessionID)
-      const haltSummary = ctx.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
-      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
       ctx.emit({
         kind: "ended",
         ending: wasAuthLost ? "auth_required" : "interrupted",
-        text: wasAuthLost ? SESSION_EXPIRED_ERROR_MESSAGE : haltSummary,
+        text: wasAuthLost ? SESSION_EXPIRED_ERROR_MESSAGE : "",
         ...(stats !== undefined ? { stats } : {}),
         ...convField
       })
@@ -853,7 +809,6 @@ export function handleOpenCodeEvent(
         : typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
           ? errObj["message"].trim()
           : `${providerLabel} request failed.`
-      ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
       ctx.emit({

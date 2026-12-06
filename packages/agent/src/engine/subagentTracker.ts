@@ -420,16 +420,7 @@ export function handleSubagentEvent(
         typeof data["error"] === "object" && data["error"] !== null
           ? (data["error"] as Record<string, unknown>)
           : null
-      const rawErrMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
-      const isGenericInterrupt =
-        errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
-      const fireLoopErr =
-        ctx.fireLoopHaltedSessions.has(sub.id) && isGenericInterrupt
-          ? ctx.fireLoopHaltSummaryBySession.get(sub.id) ||
-            ctx.fireLoopHaltReasonBySession.get(sub.id) ||
-            ""
-          : ""
-      const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
+      const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
       const contentOut = extractToolContentText(data["content"])
       closeSubagentRunningThoughts(ctx, sub, now)
 

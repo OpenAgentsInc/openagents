@@ -557,14 +557,6 @@ export const AppWorkerEvent = Schema.Union([
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
-    kind: Schema.Literal("fire_loop_halted"),
-    sessionId: Schema.String,
-    triggerKind: Schema.String,
-    reason: Schema.String,
-    summary: Schema.String,
-    conversationId: Schema.optional(Schema.String)
-  }),
-  Schema.Struct({
     kind: Schema.Literal("subagent_spawned"),
     ticket: Schema.Number,
     id: Schema.String,
@@ -703,15 +695,6 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
         ...convField
       }
     }
-    case "fire_loop_halted":
-      return {
-        kind: "fire_loop_halted",
-        sessionId: asString(obj["sessionId"]),
-        triggerKind: asString(obj["triggerKind"]),
-        reason: asString(obj["reason"]),
-        summary: asString(obj["summary"]),
-        ...convField
-      }
     case "subagent_spawned":
       return {
         kind: "subagent_spawned",

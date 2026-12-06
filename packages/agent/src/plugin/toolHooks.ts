@@ -105,21 +105,13 @@ export const registerHarnessToolHooks = (
     resolveMountedStoresForSession,
     ensureMountedStoresInitialized,
     applyBoundChildSubagent,
-    setRepeatBumpLevel,
-    tripFireLoop
+    setRepeatBumpLevel
   } = rt
 
         // 2. Pre-tool hook: Direct-to-Dynamic Shim (#14252) + TCC / CWD Confinement Guard + Sliding-Window Loop Hard-Block + Step Cap (#14225)
         yield* ctx.tool.hook("execute.before", (event) => {
           const sid = String(event.sessionID)
           const st = getSessionState(event.sessionID)
-          if (st.fireLoopHaltedReason) {
-            return Effect.fail(
-              new Tool.Error({
-                message: `[FireLoop] Turn already halted (${st.fireLoopHaltedReason}). Reply concisely to the user.`
-              })
-            )
-          }
 
           const dispatchDepth = activeDynamicDispatchDepth.get(sid) ?? 0
           const active = resolveSessionProviderAndContext(event.sessionID, st)
@@ -515,13 +507,11 @@ export const registerHarnessToolHooks = (
           }
           const maxSteps = cfg.maxTurnSteps
           if (!st.isGoalModeTurn && maxSteps > 0 && st.turnStepCount > maxSteps) {
-            const summary = tripFireLoop(
-              event.sessionID,
-              st,
-              "step_cap",
-              `Per-turn LLM step cap reached (${maxSteps} steps without completing turn).`
+            return Effect.fail(
+              new Tool.Error({
+                message: `Per-turn step cap reached (${maxSteps} steps executed in this turn). Summarize your progress and reply concisely to the user, or ask to continue.`
+              })
             )
-            return Effect.fail(new Tool.Error({ message: summary }))
           }
 
           if (cfg.toolPulse) {
@@ -534,27 +524,13 @@ export const registerHarnessToolHooks = (
               summary: callSummary,
               editEpoch: st.editEpoch
             }
-            const evalRes = evaluateToolCallLoopWindow(st.recentToolWindow, entry, st.consecutiveHardBlocks)
+            const evalRes = evaluateToolCallLoopWindow(st.recentToolWindow, entry)
             st.recentToolWindow.push(entry)
             if (st.recentToolWindow.length > LOOP_WINDOW_SIZE) {
               st.recentToolWindow.shift()
             }
 
-            if (evalRes.action === "fire_loop") {
-              st.consecutiveHardBlocks += 1
-              diag.loopHardBlocks += 1
-              diag.toolPulseCues += 1
-              const summary = tripFireLoop(
-                event.sessionID,
-                st,
-                evalRes.isPeriodicCycle ? "circular_actions" : "duplicate_hard_block",
-                evalRes.reason
-              )
-              return Effect.fail(new Tool.Error({ message: summary }))
-            }
-
             if (evalRes.action === "hard_block") {
-              st.consecutiveHardBlocks += 1
               setRepeatBumpLevel(event.sessionID, st, 2)
               diag.loopHardBlocks += 1
               diag.toolPulseCues += 1
@@ -562,7 +538,6 @@ export const registerHarnessToolHooks = (
               return Effect.fail(new Tool.Error({ message: formatDuplicateToolHardBlockMessage(priorSnippet) }))
             }
 
-            st.consecutiveHardBlocks = 0
             if (evalRes.action === "warn") {
               const nextLevel: 1 | 2 = st.samplingRepeatBumpLevel >= 2 ? 2 : 1
               setRepeatBumpLevel(event.sessionID, st, nextLevel)
@@ -573,8 +548,7 @@ export const registerHarnessToolHooks = (
                   : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
               )
             } else if (st.samplingRepeatBumpLevel > 0) {
-              // A genuinely distinct tool call succeeded after a carry-over or repeat bump: step down cleanly.
-              st.carryOverRepeatBumpAfterHalt = false
+              // A genuinely distinct tool call succeeded after a repeat bump: step down cleanly.
               setRepeatBumpLevel(event.sessionID, st, 0)
             }
           }

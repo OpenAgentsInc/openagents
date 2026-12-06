@@ -20,7 +20,6 @@ import type {
   GitHandoffSnapshot
 } from "@openagentsinc/shared/git-handoff.ts"
 import type { GoalLifecycleState } from "@openagentsinc/shared/goal-verification.ts"
-import type { FireLoopVerdict } from "@openagentsinc/shared/hybrid-offload.ts"
 import type { ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
 import type { TurnExecutionRoute } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import type { WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
@@ -35,7 +34,6 @@ import type { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import type { CreditLedgerService } from "../CreditLedgerService.ts"
 import type { DesktopHostHub } from "../DesktopHostHub.ts"
 import type { EnvironmentStore } from "../EnvironmentStore.ts"
-import type { FireLoopMonitor } from "../FireLoopMonitor.ts"
 import type { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import type { GitHubPrService } from "../GitHubPrService.ts"
 import type { GoalVerifier } from "../GoalVerifier.ts"
@@ -199,8 +197,6 @@ export interface ManagedSession {
   forceNextRecall: boolean
   queuedTurns: Array<QueuedTurnItem>
   drainingQueue: boolean
-  fireLoopHaltedTurnId: string | null
-  lastFireLoopVerdict: FireLoopVerdict | null
 }
 
 export interface SessionHubCallbacks {
@@ -255,7 +251,6 @@ export interface SessionHubDeps {
   readonly workspaceServiceOpt: Option.Option<Context.Service.Shape<typeof WorkspaceService>>
   readonly mobilePushOpt: Option.Option<Context.Service.Shape<typeof MobilePushService>>
   readonly creditLedgerOpt: Option.Option<Context.Service.Shape<typeof CreditLedgerService>>
-  readonly fireLoopMonitor: Context.Service.Shape<typeof FireLoopMonitor>
   readonly uploadStoreOpt: Option.Option<Context.Service.Shape<typeof SessionUploadStore>>
   readonly goalVerifier: Context.Service.Shape<typeof GoalVerifier>
   readonly sessions: Map<string, ManagedSession>

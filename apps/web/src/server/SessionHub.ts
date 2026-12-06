@@ -31,7 +31,6 @@ import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
-import { FireLoopMonitor } from "./FireLoopMonitor.ts"
 import { GitHubConnectionStore } from "./GitHubConnectionStore.ts"
 import { GitHubPrService } from "./GitHubPrService.ts"
 import { GoalVerifier } from "./GoalVerifier.ts"
@@ -281,9 +280,6 @@ export class SessionHub extends Context.Service<
       const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService)
       const mobilePushOpt = yield* Effect.serviceOption(MobilePushService)
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
-      const fireLoopMonitorOpt = yield* Effect.serviceOption(FireLoopMonitor)
-      const fireLoopMonitor =
-        fireLoopMonitorOpt._tag === "Some" ? fireLoopMonitorOpt.value : FireLoopMonitor.make()
       const uploadStoreOpt = yield* Effect.serviceOption(SessionUploadStore)
       const goalVerifierOpt = yield* Effect.serviceOption(GoalVerifier)
       const goalVerifier =
@@ -317,7 +313,6 @@ export class SessionHub extends Context.Service<
         workspaceServiceOpt,
         mobilePushOpt,
         creditLedgerOpt,
-        fireLoopMonitor,
         uploadStoreOpt,
         goalVerifier,
         sessions,
