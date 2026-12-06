@@ -342,6 +342,48 @@ export class QHypothesisTracker {
     if (this.totalPredictions === 0) return 100
     return Math.round((this.matchedPredictions / this.totalPredictions) * 1000) / 10
   }
+
+  getPredictionCounts(): { readonly total: number; readonly matched: number } {
+    return { total: this.totalPredictions, matched: this.matchedPredictions }
+  }
+
+  getActiveHypothesisCount(): number {
+    return this.active.size
+  }
+
+  seedFalsifiedDeadEnd(
+    approachSignature: string,
+    counterexampleSummary: string,
+    witnessSeq: number
+  ): void {
+    this.falsified.set(approachSignature, { counterexampleSummary, witnessSeq })
+  }
+
+  exportSnapshot(): {
+    readonly activeHypotheses: ReadonlyArray<{
+      readonly id: string
+      readonly claim: string
+      readonly distinguishingProbe?: string
+    }>
+    readonly falsifiedDeadEnds: ReadonlyArray<{
+      readonly approachSignature: string
+      readonly counterexampleSummary: string
+      readonly witnessSeq: number
+    }>
+  } {
+    return {
+      activeHypotheses: [...this.active.entries()].map(([id, v]) => ({
+        id,
+        claim: v.claim,
+        ...(v.distinguishingProbe ? { distinguishingProbe: v.distinguishingProbe } : {})
+      })),
+      falsifiedDeadEnds: [...this.falsified.entries()].map(([approachSignature, v]) => ({
+        approachSignature,
+        counterexampleSummary: v.counterexampleSummary,
+        witnessSeq: v.witnessSeq
+      }))
+    }
+  }
 }
 
 export type QReversibilityTier =
@@ -438,5 +480,21 @@ export class QLandmarkAndReversibilityGuard {
       }
     }
     return { allowed: true }
+  }
+
+  exportSubgoals(): ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly verifyCommand: string
+    readonly status: "pending" | "in_progress" | "verified_locked"
+    readonly lockedAtSeq?: number
+  }> {
+    return [...this.subgoals.entries()].map(([id, sg]) => ({
+      id,
+      title: sg.title,
+      verifyCommand: sg.verifyCommand,
+      status: sg.locked ? ("verified_locked" as const) : ("pending" as const),
+      ...(sg.lockedAtSeq !== undefined ? { lockedAtSeq: sg.lockedAtSeq } : {})
+    }))
   }
 }

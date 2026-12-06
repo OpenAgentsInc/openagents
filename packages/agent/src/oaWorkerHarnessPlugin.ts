@@ -31,6 +31,7 @@ import {
   resolveOaWorkerHarnessConfig,
   type ParentForkSnapshot
 } from "./oaHarnessCore.ts"
+import { AGENT_Q_CONTEXT_TOKENS, AGENT_Q_PROVIDER_ID } from "./agentQProviderPlugin.ts"
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
 import {
@@ -98,9 +99,11 @@ export const createOaWorkerHarnessPlugin = (
       st.lastProviderID ||
       OPENAGENTS_PROVIDER_ID
     const defaultCtx =
-      providerID === PSIONIC_PROVIDER_ID
-        ? (options.config?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
-        : cfg.contextWindowTokens
+      providerID === AGENT_Q_PROVIDER_ID
+        ? (options.config?.contextWindowTokens ?? AGENT_Q_CONTEXT_TOKENS)
+        : providerID === PSIONIC_PROVIDER_ID
+          ? (options.config?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
+          : cfg.contextWindowTokens
     let contextTokens = defaultCtx
     if (
       dynamic &&

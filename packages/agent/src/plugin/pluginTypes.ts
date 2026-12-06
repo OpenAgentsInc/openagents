@@ -27,6 +27,7 @@ import {
   type OlmicroShadowSidecarCoordinator,
   type TrajectoryToolStepInput
 } from "../sidecars/olmicroLayer2Sidecars.ts"
+import type { QLiveSymbolicSessionRuntime } from "../q/liveSymbolicHarness.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -204,6 +205,8 @@ export interface SessionHarnessState {
   // Truncated write/edit SSE stream recovery tracking (#14374)
   checkStoredTruncationNextContext: boolean
   readonly emittedTruncationRecoveryKeys: Set<string>
+  // Agent Q Phase Q6 live Symbolic State Ledger & Epoch-Compiled Context runtime (#14376)
+  qSymbolic: QLiveSymbolicSessionRuntime | null
 }
 
 export const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -271,7 +274,8 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   sidecarSemanticFaithRetries: 0,
   sidecarLastAsyncCompactorEpoch: -1,
   checkStoredTruncationNextContext: true,
-  emittedTruncationRecoveryKeys: new Set()
+  emittedTruncationRecoveryKeys: new Set(),
+  qSymbolic: null
 })
 
 export const asRecord = (val: unknown): Record<string, unknown> =>

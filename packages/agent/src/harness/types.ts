@@ -92,6 +92,10 @@ export interface OaWorkerHarnessConfig {
   readonly maxShellOutputBytes: number
   /** Execution mode for Psionic Olmicro Layer-2 semantic sidecars (#14272, env OA_OLMICRO_SIDECAR_MODE, default: "shadow" — zero control interventions or mid-prefix mutations until 4-gate Quarantine promotion). */
   readonly olmicroSidecarMode: "off" | "shadow"
+  /** Context pressure ratio `[0.05..0.95]` triggering Agent Q Epoch-Compiled Context recompile (#14376, default: 0.75). */
+  readonly qEpochPressureRatio: number
+  /** Enable Agent Q Turn-1 `q.probe.step-zero` deterministic briefing (#14377, env OA_Q_STEP_ZERO, default: true). */
+  readonly qStepZeroProbes: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -158,6 +162,15 @@ export interface OaHarnessDiagnostics {
   shellOutputWatchdogKills: number
   sidecarShadowEvaluations: number
   sidecarQuarantineBlocks: number
+  qEpochRecompiles: number
+  qZeroLlmToolPrunes: number
+  qStepZeroBriefings: number
+  qCounterexampleBlocks: number
+  qDistinguishingProbeBlocks: number
+  qLandmarkRegressions: number
+  qTaintNarrowingAsks: number
+  qPredictionChecksTotal: number
+  qPredictionChecksMatched: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -217,6 +230,15 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   shellOutputWatchdogKills: 0,
   sidecarShadowEvaluations: 0,
   sidecarQuarantineBlocks: 0,
+  qEpochRecompiles: 0,
+  qZeroLlmToolPrunes: 0,
+  qStepZeroBriefings: 0,
+  qCounterexampleBlocks: 0,
+  qDistinguishingProbeBlocks: 0,
+  qLandmarkRegressions: 0,
+  qTaintNarrowingAsks: 0,
+  qPredictionChecksTotal: 0,
+  qPredictionChecksMatched: 0,
   promptTokenBreakdown: null
 })
 
@@ -303,7 +325,15 @@ export const resolveOaWorkerHarnessConfig = (
       envInt(env, "OA_MAX_SHELL_OUTPUT_BYTES", DEFAULT_MAX_SHELL_OUTPUT_BYTES),
     olmicroSidecarMode:
       override?.olmicroSidecarMode ??
-      ((env["OA_OLMICRO_SIDECAR_MODE"] ?? "").trim().toLowerCase() === "off" ? "off" : "shadow")
+      ((env["OA_OLMICRO_SIDECAR_MODE"] ?? "").trim().toLowerCase() === "off" ? "off" : "shadow"),
+    qEpochPressureRatio:
+      override?.qEpochPressureRatio !== undefined &&
+      Number.isFinite(override.qEpochPressureRatio) &&
+      override.qEpochPressureRatio >= 0.05 &&
+      override.qEpochPressureRatio <= 0.95
+        ? override.qEpochPressureRatio
+        : 0.75,
+    qStepZeroProbes: override?.qStepZeroProbes ?? envBool(env, "OA_Q_STEP_ZERO", true)
   }
 }
 

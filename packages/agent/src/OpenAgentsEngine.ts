@@ -392,9 +392,16 @@ export class OpenAgentsEngine {
       }
     }
     if (ref.providerID === AGENT_Q_PROVIDER_ID) {
+      const overrideLimit =
+        this.ctx.options.harness?.contextWindowTokens ??
+        this.ctx.options.agentQ?.getContextLimit?.() ??
+        this.ctx.options.psionic?.getQwen4ContextLimit?.()
       return {
         providerID: AGENT_Q_PROVIDER_ID,
-        contextTokens: AGENT_Q_CONTEXT_TOKENS
+        contextTokens:
+          typeof overrideLimit === "number" && Number.isFinite(overrideLimit) && overrideLimit > 0
+            ? Math.max(1024, Math.floor(overrideLimit))
+            : AGENT_Q_CONTEXT_TOKENS
       }
     }
     return {

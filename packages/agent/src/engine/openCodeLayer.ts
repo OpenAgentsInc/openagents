@@ -470,11 +470,11 @@ export const makeOpenAgentsOpenCodeLayer = (
       claude: false,
       content: JSON.stringify({
         model: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`,
-        ...(options.psionic !== undefined
+        ...(options.psionic !== undefined || options.agentQ !== undefined
           ? {
               // Use percentage buffer (10% of active context window) + bounded recent tail (`keep.tokens: 2048`
-              // instead of OpenCode's 15,000-token default) so 32K/16K/8K local Inkling frees >= 50% of the
-              // context window on compaction (landing <= 12K tokens) and never double-compacts 1–2 turns later (#14223).
+              // instead of OpenCode's 15,000-token default) so 32K/16K/8K local Inkling and 256K Agent Q free >= 50% of the
+              // context window on compaction and never double-compact 1–2 turns later (#14223, #14376).
               compaction: {
                 buffer: "10%",
                 background: false,

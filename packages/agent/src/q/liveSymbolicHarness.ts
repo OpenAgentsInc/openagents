@@ -1,0 +1,504 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q Phase Q6.1–Q6.3 live symbolic harness state, Epoch-Compiled Context, and persistence)
+/**
+ * Live `OpenAgentsEngine` / `oaWorkerHarnessPlugin` Integration for Agent Q's
+ * Symbolic State Ledger, Epoch-Compiled Context, Budget Mode Deltas, Step-0
+ * Briefing, and Hypothesis/Landmark Guards (`packages/agent/src/q/liveSymbolicHarness.ts`).
+ *
+ * Implements `docs/agent-q/symbolic-reasoning-lessons.md` §2 & Contracts 1–5, 8.1.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { Schema } from "effect"
+import type { TrackedWorkspaceCmd, TrackedWorkspaceFile } from "../oaHarnessCore.ts"
+import {
+  QHypothesisTracker,
+  QLandmarkAndReversibilityGuard
+} from "./stepZeroAndGuards.ts"
+import {
+  QSymbolicStateLedgerSchema,
+  createInitialSymbolicStateLedger,
+  renderEpochCompiledLedgerPrompt,
+  type QSymbolicStateLedger
+} from "./symbolicLedger.ts"
+
+export type QBudgetMode = "thorough" | "fast" | "minimal-actions"
+
+export type QEpochBoundaryReason =
+  | "subgoal_locked"
+  | "hypothesis_falsified"
+  | "pressure_threshold"
+
+export interface QLiveSymbolicSessionRuntime {
+  ledger: QSymbolicStateLedger
+  budgetMode: QBudgetMode
+  lastEmittedBudgetMode: QBudgetMode | null
+  pendingEpochBoundaryReason: QEpochBoundaryReason | null
+  epochRecompiles: number
+  zeroLlmToolPrunes: number
+  stage1PrunedRawCount: number
+  stepZeroBriefing: string | null
+  stepZeroElapsedMs: number
+  stepZeroUsedOlmicroSidecar: boolean
+  sessionTainted: boolean
+  readonly hypothesisTracker: QHypothesisTracker
+  readonly landmarkGuard: QLandmarkAndReversibilityGuard
+  readonly pendingPredictionsByCallId: Map<
+    string,
+    {
+      readonly expectedExit: number
+      readonly expectedSignalSubstring?: string | undefined
+      readonly testsHypothesisId?: string | undefined
+      readonly approachSignature: string
+    }
+  >
+}
+
+export const DEFAULT_Q_EPOCH_PRESSURE_RATIO = 0.75
+export const DEFAULT_Q_POST_PRUNE_RELIEF_RATIO = 0.65
+
+export const resolveQBudgetModeFromPrompt = (
+  promptText: string,
+  currentMode: QBudgetMode = "thorough"
+): QBudgetMode => {
+  const clean = promptText.trim()
+  if (/^(?:\/goal\b|\[Objective Verification)/i.test(clean) || /\bthorough\s+mode\b/i.test(clean)) {
+    return "thorough"
+  }
+  if (/^\/fast\b/i.test(clean) || /\bfast\s+mode\b/i.test(clean)) {
+    return "fast"
+  }
+  if (/^\/minimal(?:-actions)?\b/i.test(clean) || /\bminimal[- ]actions\s+mode\b/i.test(clean)) {
+    return "minimal-actions"
+  }
+  return currentMode
+}
+
+export const formatQBudgetModeDeltaBlock = (mode: QBudgetMode): string => {
+  const guidance =
+    mode === "fast"
+      ? "minimize wall-clock latency (`T_agent`); prefer single-pass targeted edits and scoped unit checks."
+      : mode === "minimal-actions"
+        ? "minimize total tool actions (`Turns`); batch reads/checks and verify hypotheses with the fewest probes."
+        : "prioritize `Pass@1` accuracy and full end-to-end verification (`$0.00` local compute)."
+  return [
+    "<context_delta>",
+    `[Agent Q Budget Objective: ${mode}] ${guidance}`,
+    "</context_delta>"
+  ].join("\n")
+}
+
+export const resolveSessionSymbolicLedgerPath = (
+  sessionsRoot: string,
+  sessionID: string
+): string => {
+  const safeSid = String(sessionID).replace(/[^A-Za-z0-9_.-]/g, "_") || "default"
+  return path.join(sessionsRoot, safeSid, "q-symbolic-ledger.json")
+}
+
+export const loadPersistedSymbolicLedger = (
+  ledgerPath: string
+): QSymbolicStateLedger | null => {
+  try {
+    if (!fs.existsSync(ledgerPath)) return null
+    const raw = JSON.parse(fs.readFileSync(ledgerPath, "utf8")) as unknown
+    return Schema.decodeUnknownSync(QSymbolicStateLedgerSchema)(raw)
+  } catch {
+    return null
+  }
+}
+
+export const persistSessionSymbolicLedger = (
+  ledgerPath: string,
+  ledger: QSymbolicStateLedger
+): void => {
+  try {
+    const valid = Schema.decodeUnknownSync(QSymbolicStateLedgerSchema)(ledger)
+    const dir = path.dirname(ledgerPath)
+    fs.mkdirSync(dir, { recursive: true })
+    const tmpPath = `${ledgerPath}.tmp.${process.pid}.${Date.now()}`
+    fs.writeFileSync(tmpPath, `${JSON.stringify(valid, null, 2)}\n`, "utf8")
+    fs.renameSync(tmpPath, ledgerPath)
+  } catch {
+    // Best-effort persistence: never crash an active turn on disk permission errors.
+  }
+}
+
+/**
+ * Extracts bounded compaction-immune rules from `INVARIANTS.md` (if present in `cwd`)
+ * plus explicit user security/boundary constraints so epoch recompiles never lose gotchas.
+ */
+export const extractWorkspaceCompactionImmuneConstraints = (
+  cwd: string,
+  userSecurityConstraints: ReadonlyArray<string>
+): ReadonlyArray<{ readonly scopePath: string; readonly rule: string }> => {
+  const out: Array<{ readonly scopePath: string; readonly rule: string }> = []
+  const seen = new Set<string>()
+
+  const pushRule = (scopePath: string, rawRule: string): void => {
+    const rule = rawRule.replace(/\s+/g, " ").trim().slice(0, 220)
+    if (!rule) return
+    const key = `${scopePath}::${rule}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ scopePath, rule })
+  }
+
+  for (const constraint of userSecurityConstraints) {
+    pushRule("user-prompt", constraint)
+  }
+
+  const invariantsPath = path.join(cwd, "INVARIANTS.md")
+  try {
+    if (fs.existsSync(invariantsPath) && fs.statSync(invariantsPath).isFile()) {
+      const text = fs.readFileSync(invariantsPath, "utf8")
+      const bullets = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("- ") || l.startsWith("* "))
+        .slice(0, 6)
+      for (const b of bullets) {
+        pushRule("INVARIANTS.md", b.slice(2))
+      }
+    }
+  } catch {
+    // optional workspace file
+  }
+
+  return out.slice(0, 12)
+}
+
+export const createLiveSymbolicSessionRuntime = (options: {
+  readonly sessionsRoot: string
+  readonly sessionID: string
+  readonly cwd: string
+  readonly initialPromptText: string
+  readonly userSecurityConstraints: ReadonlyArray<string>
+}): QLiveSymbolicSessionRuntime => {
+  const ledgerPath = resolveSessionSymbolicLedgerPath(options.sessionsRoot, options.sessionID)
+  const persisted = loadPersistedSymbolicLedger(ledgerPath)
+  const baseLedger =
+    persisted ??
+    createInitialSymbolicStateLedger(
+      options.initialPromptText.trim() || "(interactive coding session)"
+    )
+  const immune = extractWorkspaceCompactionImmuneConstraints(
+    options.cwd,
+    options.userSecurityConstraints
+  )
+  const mergedLedger: QSymbolicStateLedger = {
+    ...baseLedger,
+    compactionImmuneConstraints:
+      immune.length > 0 ? [...immune] : [...baseLedger.compactionImmuneConstraints]
+  }
+
+  const hypothesisTracker = new QHypothesisTracker()
+  for (const h of mergedLedger.activeHypotheses) {
+    hypothesisTracker.addHypothesis(h.id, h.claim, h.distinguishingProbe)
+  }
+  for (const d of mergedLedger.falsifiedDeadEnds) {
+    hypothesisTracker.seedFalsifiedDeadEnd(d.approachSignature, d.counterexampleSummary, d.witnessSeq)
+  }
+  const landmarkGuard = new QLandmarkAndReversibilityGuard(6)
+  for (const sg of mergedLedger.subgoals) {
+    landmarkGuard.registerSubgoal(sg.id, sg.title, sg.verifyCommand)
+    if (sg.status === "verified_locked") {
+      landmarkGuard.recordStepCheck(sg.id, 0, sg.lockedAtSeq ?? 1)
+    }
+  }
+
+  const runtime: QLiveSymbolicSessionRuntime = {
+    ledger: mergedLedger,
+    budgetMode: resolveQBudgetModeFromPrompt(options.initialPromptText, "thorough"),
+    lastEmittedBudgetMode: null,
+    pendingEpochBoundaryReason: null,
+    epochRecompiles: 0,
+    zeroLlmToolPrunes: 0,
+    stage1PrunedRawCount: 0,
+    stepZeroBriefing: null,
+    stepZeroElapsedMs: 0,
+    stepZeroUsedOlmicroSidecar: false,
+    sessionTainted: false,
+    hypothesisTracker,
+    landmarkGuard,
+    pendingPredictionsByCallId: new Map()
+  }
+  if (options.initialPromptText.trim().length > 0 && !persisted) {
+    persistSessionSymbolicLedger(ledgerPath, runtime.ledger)
+  }
+  return runtime
+}
+
+export const syncSymbolicLedgerFromSession = (options: {
+  readonly runtime: QLiveSymbolicSessionRuntime
+  readonly cwd: string
+  readonly sessionsRoot: string
+  readonly sessionID: string
+  readonly originalUserGoal: string
+  readonly latestUserTurnText: string
+  readonly userSecurityConstraints: ReadonlyArray<string>
+  readonly trackedFiles: ReadonlyArray<TrackedWorkspaceFile>
+  readonly trackedCmds: ReadonlyArray<TrackedWorkspaceCmd>
+  readonly seq: number
+}): QSymbolicStateLedger => {
+  const { runtime } = options
+  const prev = runtime.ledger
+
+  const verbatimGoal =
+    prev.goalContract.verbatimPrompt &&
+    prev.goalContract.verbatimPrompt !== "(interactive coding session)"
+      ? prev.goalContract.verbatimPrompt
+      : options.originalUserGoal.trim() ||
+        options.latestUserTurnText.trim() ||
+        prev.goalContract.verbatimPrompt
+
+  const immune = extractWorkspaceCompactionImmuneConstraints(
+    options.cwd,
+    options.userSecurityConstraints
+  )
+  const mergedImmuneMap = new Map<string, { readonly scopePath: string; readonly rule: string }>()
+  for (const c of prev.compactionImmuneConstraints) {
+    mergedImmuneMap.set(`${c.scopePath}::${c.rule}`, c)
+  }
+  for (const c of immune) {
+    mergedImmuneMap.set(`${c.scopePath}::${c.rule}`, c)
+  }
+
+  const invMap = new Map<
+    string,
+    { readonly id: string; readonly fact: string; readonly witnessSeq: number }
+  >()
+  for (const inv of prev.confirmedInvariants) {
+    invMap.set(inv.id, inv)
+  }
+  for (const f of options.trackedFiles.slice(-8)) {
+    if (f.existsAtLastTouch && f.diskHash) {
+      const id = `file:${f.relPath}`
+      invMap.set(id, {
+        id,
+        fact: `${f.edited ? "edited" : "verified"} ${f.relPath} (sha256=${f.diskHash.slice(0, 12)})`,
+        witnessSeq: f.recencySeq || options.seq
+      })
+    }
+  }
+  for (let i = Math.max(0, options.trackedCmds.length - 4); i < options.trackedCmds.length; i++) {
+    const cmd = options.trackedCmds[i]!
+    if (cmd.exitOk) {
+      const id = `cmd_ok:${cmd.editEpoch}:${cmd.command.slice(0, 40)}`
+      invMap.set(id, {
+        id,
+        fact: `exit=0 \`${cmd.command.slice(0, 96)}\` @ editEpoch=${cmd.editEpoch}`,
+        witnessSeq: options.seq
+      })
+    }
+  }
+
+  const trackerSnapshot = runtime.hypothesisTracker.exportSnapshot()
+  const activeHypotheses = trackerSnapshot.activeHypotheses.map((h) => ({
+    id: h.id,
+    claim: h.claim,
+    ...(h.distinguishingProbe ? { distinguishingProbe: h.distinguishingProbe } : {})
+  }))
+
+  const deadEndMap = new Map<
+    string,
+    {
+      readonly approachSignature: string
+      readonly counterexampleSummary: string
+      readonly witnessSeq: number
+    }
+  >()
+  for (const d of prev.falsifiedDeadEnds) {
+    deadEndMap.set(d.approachSignature, d)
+  }
+  for (const d of trackerSnapshot.falsifiedDeadEnds) {
+    deadEndMap.set(d.approachSignature, d)
+  }
+
+  const subgoals = runtime.landmarkGuard.exportSubgoals().map((sg) => ({
+    id: sg.id,
+    title: sg.title,
+    verifyCommand: sg.verifyCommand,
+    status: sg.status,
+    ...(sg.lockedAtSeq !== undefined ? { lockedAtSeq: sg.lockedAtSeq } : {})
+  }))
+
+  const nextLedger: QSymbolicStateLedger = Schema.decodeUnknownSync(QSymbolicStateLedgerSchema)({
+    goalContract: {
+      verbatimPrompt: verbatimGoal,
+      acceptanceChecks: [...prev.goalContract.acceptanceChecks]
+    },
+    compactionImmuneConstraints: [...mergedImmuneMap.values()].slice(0, 16),
+    confirmedInvariants: [...invMap.values()].slice(-16),
+    activeHypotheses,
+    falsifiedDeadEnds: [...deadEndMap.values()].slice(-16),
+    subgoals: subgoals.length > 0 ? subgoals : [...prev.subgoals]
+  })
+
+  runtime.ledger = nextLedger
+  const ledgerPath = resolveSessionSymbolicLedgerPath(options.sessionsRoot, options.sessionID)
+  persistSessionSymbolicLedger(ledgerPath, nextLedger)
+  return nextLedger
+}
+
+// ── Live OpenCode `event.messages` Zero-LLM `toolResultPruner` & Epoch Recompiler ──
+
+const isPlainObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+
+const pruneSingleToolPart = (
+  part: Record<string, unknown>,
+  msgIdx: number,
+  minChars: number
+): { readonly nextPart: Record<string, unknown>; readonly pruned: boolean } => {
+  if (part["type"] !== "tool-result") {
+    return { nextPart: part, pruned: false }
+  }
+  const resVal = part["result"]
+  if (typeof resVal === "string") {
+    if (resVal.length < minChars || resVal.startsWith("[toolResultPruner:")) {
+      return { nextPart: part, pruned: false }
+    }
+    const preview = (resVal.split(/\r?\n/, 1)[0] ?? "").slice(0, 120)
+    return {
+      nextPart: {
+        ...part,
+        result: `[toolResultPruner: ${resVal.length} chars pruned @ msg ${msgIdx} · preview: "${preview}"]`
+      },
+      pruned: true
+    }
+  }
+  if (isPlainObj(resVal) && resVal["type"] === "text" && typeof resVal["value"] === "string") {
+    const txt = resVal["value"]
+    if (txt.length < minChars || txt.startsWith("[toolResultPruner:")) {
+      return { nextPart: part, pruned: false }
+    }
+    const preview = (txt.split(/\r?\n/, 1)[0] ?? "").slice(0, 120)
+    return {
+      nextPart: {
+        ...part,
+        result: {
+          ...resVal,
+          value: `[toolResultPruner: ${txt.length} chars pruned @ msg ${msgIdx} · preview: "${preview}"]`
+        }
+      },
+      pruned: true
+    }
+  }
+  return { nextPart: part, pruned: false }
+}
+
+/**
+ * Model-free `< 5 ms` Stage-1 `toolResultPruner` over OpenCode `event.messages`.
+ * Keeps the most recent `keepRecentToolMessages` intact and preserves 100% of `toolCallId` pairings.
+ */
+export const pruneOpenCodeMessagesToolResults = <M>(
+  messages: ReadonlyArray<M>,
+  options?: {
+    readonly keepRecentToolMessages?: number | undefined
+    readonly minPruneChars?: number | undefined
+  }
+): { readonly messages: Array<M>; readonly prunedPartsCount: number } => {
+  const keepRecent = Math.max(1, options?.keepRecentToolMessages ?? 3)
+  const minChars = Math.max(160, options?.minPruneChars ?? 400)
+
+  const toolMsgIndices: Array<number> = []
+  for (let i = 0; i < messages.length; i++) {
+    const rec = messages[i]
+    if (isPlainObj(rec) && rec["role"] === "tool") {
+      toolMsgIndices.push(i)
+    }
+  }
+  const cutoff = Math.max(0, toolMsgIndices.length - keepRecent)
+  const prunableIndices = new Set(toolMsgIndices.slice(0, cutoff))
+  if (prunableIndices.size === 0) {
+    return { messages: [...messages], prunedPartsCount: 0 }
+  }
+
+  let prunedPartsCount = 0
+  const nextMessages = messages.map((msg, idx) => {
+    if (!prunableIndices.has(idx) || !isPlainObj(msg)) return msg
+    const content = msg["content"]
+    if (typeof content === "string") {
+      if (content.length < minChars || content.startsWith("[toolResultPruner:")) return msg
+      const preview = (content.split(/\r?\n/, 1)[0] ?? "").slice(0, 120)
+      prunedPartsCount += 1
+      return {
+        ...msg,
+        content: `[toolResultPruner: ${content.length} chars pruned @ msg ${idx} · preview: "${preview}"]`
+      } as unknown as M
+    }
+    if (Array.isArray(content)) {
+      let msgChanged = false
+      const nextParts = content.map((p) => {
+        if (!isPlainObj(p)) return p
+        const res = pruneSingleToolPart(p, idx, minChars)
+        if (res.pruned) {
+          msgChanged = true
+          prunedPartsCount += 1
+        }
+        return res.nextPart
+      })
+      if (msgChanged) {
+        return { ...msg, content: nextParts } as unknown as M
+      }
+    }
+    return msg
+  })
+
+  return { messages: nextMessages, prunedPartsCount }
+}
+
+const hasAssistantToolCallPart = (msg: unknown): boolean => {
+  if (!isPlainObj(msg) || msg["role"] !== "assistant") return false
+  if (Array.isArray(msg["tool_calls"]) && msg["tool_calls"].length > 0) return true
+  if (Array.isArray(msg["content"])) {
+    return msg["content"].some(
+      (p) => isPlainObj(p) && (p["type"] === "tool-call" || p["type"] === "tool_use")
+    )
+  }
+  return false
+}
+
+/**
+ * Finds a clean Epoch cutover index keeping at most `keepTailMessages` recent messages
+ * while NEVER splitting an assistant `tool-call` message from its subsequent `tool` result!
+ */
+export const findBalancedEpochCutoverIndex = (
+  messages: ReadonlyArray<unknown>,
+  keepTailMessages = 4
+): number => {
+  if (messages.length <= 2) return 0
+  let cutIdx = Math.max(1, messages.length - Math.max(1, keepTailMessages))
+  // Walk backward if `messages[cutIdx]` is a `tool` result (which requires its preceding assistant `tool-call`)
+  while (cutIdx > 0) {
+    const cur = messages[cutIdx]
+    const prev = messages[cutIdx - 1]
+    if (isPlainObj(cur) && cur["role"] === "tool") {
+      cutIdx -= 1
+      continue
+    }
+    if (hasAssistantToolCallPart(prev) && isPlainObj(cur) && cur["role"] !== "user") {
+      cutIdx -= 1
+      continue
+    }
+    break
+  }
+  return cutIdx
+}
+
+export const formatEpochCompiledCheckpointText = (
+  ledger: QSymbolicStateLedger,
+  workingSetSummary: string,
+  reason: QEpochBoundaryReason,
+  epochNumber: number
+): string => {
+  const ledgerBlock = renderEpochCompiledLedgerPrompt(ledger)
+  return [
+    "<conversation-checkpoint>",
+    `[Agent Q Epoch ${epochNumber} Recompile — trigger=${reason}]`,
+    ledgerBlock,
+    workingSetSummary.trim()
+  ]
+    .filter((s) => s.length > 0)
+    .join("\n\n") + "\n</conversation-checkpoint>"
+}
