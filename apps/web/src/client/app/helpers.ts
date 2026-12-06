@@ -500,6 +500,10 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
 
   return source.map((m): ModelPickerOption => {
     if (isAgentQModel(m.id)) {
+      const q4 = lm?.qwen4 ?? null
+      const q4Installed = Boolean(q4?.installed)
+      const q4Running = q4?.server.state === "ready"
+      const visionReady = Boolean(q4Installed && q4?.server.visionReady)
       return {
         id: m.id,
         name: "Agent Q",
@@ -511,13 +515,25 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         ready: true,
         supported: true,
         costBadge: "$0",
-        statusBadge: "Scaffold",
+        statusBadge: q4Running ? "Local Qwen4" : q4Installed ? "Ready" : "Scaffold",
         statusTone: "success",
-        detailNote: "Local-first coding agent · Offline scaffold ($0.00)",
-        supportsImages: false,
-        supportsTools: false,
-        supportsReasoning: false,
-        searchTokens: ["agent-q", "agent q", "q", "qwen", "local", "offline", "openagents", "ping"]
+        detailNote: q4Installed
+          ? "Local-first coding agent · Psionic Qwen4-35B-A3B ($0.00)"
+          : "Local-first coding agent · Offline scaffold ($0.00)",
+        supportsImages: visionReady,
+        supportsTools: q4Installed,
+        supportsReasoning: q4Installed,
+        searchTokens: [
+          "agent-q",
+          "agent q",
+          "q",
+          "qwen",
+          "qwen4",
+          "local",
+          "offline",
+          "openagents",
+          "ping"
+        ]
       }
     }
     if (isPsionicQwen4Model(m.id)) {

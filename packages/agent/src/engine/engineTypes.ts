@@ -5,6 +5,9 @@ import {
   type ConvexTurnProjection
 } from "../convexSyncPlugin.ts"
 import {
+  type AgentQProviderPluginOptions
+} from "../agentQProviderPlugin.ts"
+import {
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
 } from "../psionicProviderPlugin.ts"
@@ -416,6 +419,8 @@ export interface OpenAgentsEngineOptions {
   readonly externalSubagentAdapters?: ReadonlyArray<ExternalSubagentAdapter> | undefined
   /** Optional local Psionic inference provider plugin configuration (opt-in). */
   readonly psionic?: PsionicProviderPluginOptions | undefined
+  /** Optional Agent Q provider configuration (auto-wires to local Psionic Qwen4 when available). */
+  readonly agentQ?: AgentQProviderPluginOptions | undefined
   /** Optional SubQ Savant BYOK provider plugin configuration (opt-in). */
   readonly subq?: SubqProviderPluginOptions | undefined
   /** Optional Fireworks AI BYOK provider plugin configuration (opt-in). */

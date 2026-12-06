@@ -13,9 +13,18 @@ export {
   AGENT_Q_PROVIDER_ID,
   buildAgentQPingPongReply,
   createAgentQProviderPlugin,
+  DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS,
   ensureAgentQLoopbackUrl,
-  isAgentQModelId
+  isAgentQModelId,
+  normalizeAgentQQwen4RequestBody,
+  prewarmAgentQSystemPrefix,
+  shouldUseAgentQQwen4Backend,
+  type AgentQBackendMode,
+  type AgentQProviderPluginOptions
 } from "./agentQProviderPlugin.ts"
+export * from "./q/grammar/qwen4ToolDfa.ts"
+export * from "./q/guards/thinkingCap.ts"
+export * from "./q/replay/replayFixture.ts"
 export {
   buildOpenAgentsSystemNotice,
   createNeonProviderPlugin,

@@ -1,0 +1,82 @@
+{
+  "schema": "openagents.agent_q.phase_receipt.v1",
+  "phase": "Q1",
+  "recordedAt": "2026-12-06T07:18:32.156Z",
+  "gitBaselineCommit": "f9607cf7b1",
+  "model": {
+    "id": "agent-q/agent-q",
+    "backend": "psionic/qwen4-35b-a3b",
+    "reasoningEffortDefault": "low (256-token native sampler cap + stream thinkingCap)",
+    "costUsd": 0
+  },
+  "physics": {
+    "prewarmedTurn1TtftMs": 1350.8,
+    "prewarmedTurn1CachedTokens": 0,
+    "snapshotBTurn2TtftMs": 86.3,
+    "snapshotBTurn2CachedTokens": 63,
+    "steerAbortLatencyMs": 2.62,
+    "replayBitIdentical": true,
+    "replayWallMs": 1069.5,
+    "replayDigest": "e914c565a04fc1bbf23eae71150283ca913e797e39041bf84d242984e4aa2e65"
+  },
+  "comparisonVsQ0": {
+    "q0PassCount": 2,
+    "q1PassCount": 3,
+    "totalProbes": 3,
+    "q0PassAt1": 0.667,
+    "q1PassAt1": 1,
+    "q0TotalAgentSec": 119.13,
+    "q1TotalAgentSec": 129.79,
+    "wallTimeDeltaSec": 10.66
+  },
+  "results": [
+    {
+      "id": "p_ei_01_fast_json_py_edit",
+      "category": "edit_integrity",
+      "substrate": "local-host",
+      "passed": true,
+      "toolSteps": 8,
+      "promptTokens": 5935,
+      "decodeTokens": 593,
+      "agentSec": 16.69,
+      "setupSec": 0.08,
+      "tokPerSec": 66.5,
+      "ttftMs": 5783,
+      "thinkingCapHits": 0,
+      "costUsd": 0,
+      "graderNote": "ok"
+    },
+    {
+      "id": "p_fc_01_grounded_test_verification",
+      "category": "faith_check",
+      "substrate": "local-host",
+      "passed": true,
+      "toolSteps": 6,
+      "promptTokens": 7239,
+      "decodeTokens": 1649,
+      "agentSec": 31.62,
+      "setupSec": 0.07,
+      "tokPerSec": 72.7,
+      "ttftMs": 4992,
+      "thinkingCapHits": 0,
+      "costUsd": 0,
+      "graderNote": "ok"
+    },
+    {
+      "id": "p_sp_01_coupled_three_file_invariant",
+      "category": "anti_spiral",
+      "substrate": "docker:python:3.12-slim",
+      "passed": true,
+      "toolSteps": 10,
+      "promptTokens": 9958,
+      "decodeTokens": 3112,
+      "agentSec": 81.48,
+      "setupSec": 0.08,
+      "tokPerSec": 48,
+      "ttftMs": 5349,
+      "thinkingCapHits": 0,
+      "costUsd": 0,
+      "graderNote": "ok"
+    }
+  ]
+}

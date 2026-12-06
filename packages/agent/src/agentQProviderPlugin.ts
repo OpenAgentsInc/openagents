@@ -1,12 +1,17 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q Phase Q1 local Psionic Qwen4 provider plugin)
 /**
  * OpenAgents Agent Q Effect Plugin for OpenCode v2 (`openagents.provider.agent-q`).
  *
- * Phase Q0 local-first scaffold:
- * - Registers the `agent-q` provider (`Agent Q`, `$0.00` local-first) with zero external
- *   network connections and zero cloud authentication requirements.
- * - Uses a lazy in-process `127.0.0.1:0` loopback responder (`server.unref()`) in scaffold
- *   mode so the full OpenCode v2 Effect streaming pipeline runs offline end-to-end before
- *   Phase Q1 binds directly to local `psionic-qwen4-serve` + Class-E exact cores.
+ * Phase Q1 full local Qwen4 co-design:
+ * - Routes `agent-q/agent-q` directly to local `psionic-qwen4-serve` (`$0.00`, zero cloud auth)
+ *   whenever a local Qwen4 endpoint is configured (`mode: "psionic-qwen4"` or `"auto"` with
+ *   `ensureQwen4ServerBaseUrl`), while preserving deterministic offline `"ping" -> "pong"`
+ *   loopback in `"scaffold"` mode (or unconfigured headless unit tests).
+ * - Enforces greedy `temperature: 0.0`, `repeat_penalty: 1.0`, `cache_prompt: true`,
+ *   `preserve_thinking: true` (`100%` `Snapshot B` hit rate), native sampler `reasoning_effort`
+ *   (`low` = `256` thinking tokens default) + stream-level `wrapResponseWithThinkingCap`,
+ *   `Snapshot A` `/v1/prefix-prewarm`, `O(1)` `/v1/workspace-context` drafter sync, `< 5 ms`
+ *   steer stream cancellation, and `Qwen4XmlToolDfa` + XML `<tool_call>` normalization.
  */
 import http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -17,8 +22,33 @@ import {
   buildOpenAiCompatibleHeaders,
   buildOpenAiCompatibleModelInfo,
   buildOpenAiCompatibleProviderEntry,
-  readJsonRequestBody
+  createOpenAiCompatibleTelemetryTracker,
+  ensureStreamIncludeUsage,
+  readJsonRequestBody,
+  type ProviderStreamProgress,
+  type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
+import {
+  createQwen4WorkspaceContextTracker,
+  deriveLocalPsionicSessionTitle,
+  resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4PrefixPrewarmUrl
+} from "./providers/qwen4WorkspaceContext.ts"
+import {
+  extractQwen4ToolParamTypes,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type Qwen4ToolParamSchemaMap
+} from "./providers/qwen4XmlToolCalls.ts"
+import { PSIONIC_QWEN4_MODEL_ID, type PsionicTurnStatusUpdate } from "./psionicProviderPlugin.ts"
+import { Qwen4XmlToolDfa } from "./q/grammar/qwen4ToolDfa.ts"
+import {
+  DEFAULT_Q_THINKING_CAP_POLICY,
+  resolveThinkingBudgetForAttempt,
+  wrapResponseWithThinkingCap,
+  type QReasoningEffortLevel,
+  type QThinkingCapHitReceipt,
+  type QThinkingCapPolicy
+} from "./q/guards/thinkingCap.ts"
 
 export const AGENT_Q_PROVIDER_ID = "agent-q"
 export const AGENT_Q_MODEL_ID = "agent-q"
@@ -26,6 +56,33 @@ export const AGENT_Q_MODEL_OPTION_ID = `${AGENT_Q_PROVIDER_ID}/${AGENT_Q_MODEL_I
 export const AGENT_Q_DISPLAY_NAME = "Agent Q"
 export const AGENT_Q_CONTEXT_TOKENS = 262_144
 export const AGENT_Q_OUTPUT_TOKENS = 32_768
+export const DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS = 16_384
+
+export type AgentQBackendMode = "auto" | "psionic-qwen4" | "scaffold"
+
+export interface AgentQProviderPluginOptions {
+  readonly mode?: AgentQBackendMode | undefined
+  readonly ensureQwen4ServerBaseUrl?: (() => Promise<string>) | undefined
+  readonly restartQwen4Server?: (() => Promise<string>) | undefined
+  readonly getContextLimit?: (() => number) | undefined
+  readonly getReasoningEffort?: (() => QReasoningEffortLevel) | undefined
+  readonly isVisionReady?: (() => boolean) | undefined
+  readonly isMtpActive?: (() => boolean) | undefined
+  readonly fallbackToScaffoldOnUnavailable?: boolean | undefined
+  readonly enablePrefixPrewarm?: boolean | undefined
+  readonly thinkingCap?: Partial<QThinkingCapPolicy> | false | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly onTelemetry?: ((telemetry: ProviderTurnTelemetry) => void) | undefined
+  readonly onStreamProgress?: ((progress: ProviderStreamProgress) => void) | undefined
+  readonly onTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
+  readonly onThinkingCapHit?: ((receipt: QThinkingCapHitReceipt) => void) | undefined
+  readonly onStreamPhaseChange?:
+    | ((sessionId: string | undefined, phase: "no_output" | "thinking" | "tool_call" | "streaming") => void)
+    | undefined
+  readonly registerActiveStreamCanceller?:
+    | ((sessionId: string, cancel: (() => void) | null) => void)
+    | undefined
+}
 
 export const isAgentQModelId = (rawModelId: string | undefined | null): boolean => {
   const clean = (rawModelId ?? "").trim().toLowerCase()
@@ -64,7 +121,7 @@ const extractLastUserText = (parsedBody: Record<string, unknown> | null): string
   if (!Array.isArray(messages)) return ""
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i]
-    if (typeof msg !== "object" || msg !== null && Array.isArray(msg)) continue
+    if (typeof msg !== "object" || msg === null || Array.isArray(msg)) continue
     const rec = msg as Record<string, unknown>
     if (rec["role"] !== "user") continue
     const text = extractTextFromMessageContent(rec["content"])
@@ -201,6 +258,81 @@ export const ensureAgentQLoopbackUrl = (): Promise<string> => {
   return sharedLoopbackUrlPromise
 }
 
+/**
+ * Triggers non-blocking `Snapshot A` system-prefix prewarm on `psionic-qwen4-serve`
+ * (`/v1/prefix-prewarm`) so cold mmap / Turn-1 TTFT hits pre-persisted KV + GDN state.
+ */
+export const prewarmAgentQSystemPrefix = async (
+  rawBaseUrl: string,
+  systemMessages: ReadonlyArray<unknown>,
+  tools?: unknown,
+  reasoningEffort: QReasoningEffortLevel = "low",
+  fetchImpl: typeof fetch = fetch
+): Promise<boolean> => {
+  if (systemMessages.length === 0) return false
+  let targetUrl: string
+  try {
+    targetUrl = resolvePsionicQwen4PrefixPrewarmUrl(rawBaseUrl)
+  } catch {
+    return false
+  }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1_500)
+  try {
+    const res = await fetchImpl(targetUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: PSIONIC_QWEN4_MODEL_ID,
+        reasoning_effort: reasoningEffort,
+        messages: systemMessages,
+        ...(Array.isArray(tools) && tools.length > 0 ? { tools } : {})
+      }),
+      signal: ctrl.signal
+    })
+    return res.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export const normalizeAgentQQwen4RequestBody = (
+  bodyObj: Record<string, unknown>,
+  options?: {
+    readonly reasoningEffort?: QReasoningEffortLevel | undefined
+    readonly maxOutputTokens?: number | undefined
+  }
+): Record<string, unknown> => {
+  const next: Record<string, unknown> = { ...bodyObj }
+  next["model"] = PSIONIC_QWEN4_MODEL_ID
+  ensureStreamIncludeUsage(next)
+
+  next["temperature"] = 0.0
+  next["repeat_penalty"] = 1.0
+  next["presence_penalty"] = 0
+  next["frequency_penalty"] = 0
+  next["top_p"] = 0.95
+  next["top_k"] = 40
+  next["cache_prompt"] = true
+  next["preserve_thinking"] = true
+
+  const effort = options?.reasoningEffort ?? "low"
+  next["reasoning_effort"] = effort
+  if (effort === "off") {
+    next["enable_thinking"] = false
+  } else {
+    delete next["enable_thinking"]
+  }
+
+  if (typeof next["max_tokens"] !== "number" || next["max_tokens"] <= 0) {
+    next["max_tokens"] = options?.maxOutputTokens ?? DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS
+  }
+
+  return next
+}
+
 const AGENT_Q_ZERO_COST: Model.Info["cost"] = [
   {
     input: Money.USDPerMillionTokens.zero,
@@ -212,32 +344,76 @@ const AGENT_Q_ZERO_COST: Model.Info["cost"] = [
   }
 ]
 
-export const createAgentQProviderPlugin = (): Plugin.Plugin =>
+interface AgentQRequestMeta {
+  readonly isQwen4Backend: boolean
+  readonly modelId: string
+  readonly sessionId?: string | undefined
+  readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+  readonly toolDfa?: Qwen4XmlToolDfa | undefined
+  readonly maxThinkingTokens: number
+  readonly attemptIndex: number
+}
+
+export const shouldUseAgentQQwen4Backend = (
+  options?: AgentQProviderPluginOptions | undefined
+): boolean => {
+  const mode = options?.mode ?? "auto"
+  if (mode === "scaffold") return false
+  if (mode === "psionic-qwen4") return true
+  return typeof options?.ensureQwen4ServerBaseUrl === "function"
+}
+
+export const createAgentQProviderPlugin = (
+  options: AgentQProviderPluginOptions = {}
+): Plugin.Plugin =>
   Plugin.define({
     id: "openagents.provider.agent-q",
     effect: (ctx) =>
       Effect.gen(function* () {
         const providerID = Provider.ID.make(AGENT_Q_PROVIDER_ID)
-
-        const modelInfo = buildOpenAiCompatibleModelInfo({
-          providerID,
-          modelId: AGENT_Q_MODEL_ID,
-          name: AGENT_Q_DISPLAY_NAME,
-          contextLimit: AGENT_Q_CONTEXT_TOKENS,
-          outputLimit: AGENT_Q_OUTPUT_TOKENS,
-          supportsTools: false,
-          supportsTemperature: false,
-          supportsImages: false,
-          cost: AGENT_Q_ZERO_COST
+        const useQwen4 = shouldUseAgentQQwen4Backend(options)
+        const telemetryTracker = createOpenAiCompatibleTelemetryTracker<AgentQRequestMeta>()
+        const reqMetaMap = new WeakMap<Request, AgentQRequestMeta>()
+        const abortByRequest = new WeakMap<Request, AbortController>()
+        const cappedAttemptBySession = new Map<string, number>()
+        const workspaceTracker = createQwen4WorkspaceContextTracker({
+          fetchImpl: options.fetchImpl
         })
+        let lastQwen4BaseUrl = ""
+        let prewarmedSignature = ""
 
         yield* ctx.provider.transform((editor) => {
+          const rawCtx = options.getContextLimit?.()
+          const contextLimit =
+            typeof rawCtx === "number" && Number.isFinite(rawCtx) && rawCtx >= 4096
+              ? Math.floor(rawCtx)
+              : AGENT_Q_CONTEXT_TOKENS
+          const modelInfo = buildOpenAiCompatibleModelInfo({
+            providerID,
+            modelId: AGENT_Q_MODEL_ID,
+            name: AGENT_Q_DISPLAY_NAME,
+            contextLimit,
+            outputLimit: useQwen4 ? DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS : AGENT_Q_OUTPUT_TOKENS,
+            supportsTools: useQwen4,
+            supportsTemperature: useQwen4,
+            supportsImages: useQwen4 && options.isVisionReady?.() === true,
+            cost: AGENT_Q_ZERO_COST,
+            ...(useQwen4
+              ? {
+                  compatibility: {
+                    reasoningField: "reasoning_content",
+                    supportsEffortUpdates: true
+                  }
+                }
+              : {})
+          })
+
           editor.add(
             buildOpenAiCompatibleProviderEntry({
               providerID,
               name: AGENT_Q_DISPLAY_NAME,
               baseURL: "http://127.0.0.1/v1",
-              apiKey: "agent-q-local-scaffold",
+              apiKey: "agent-q-local",
               models: [modelInfo]
             })
           )
@@ -247,27 +423,318 @@ export const createAgentQProviderPlugin = (): Plugin.Plugin =>
           "title",
           (event) =>
             Effect.sync(() => {
-              event.result = "Agent Q Session"
+              if (event.result !== undefined) return
+              event.result = useQwen4
+                ? deriveLocalPsionicSessionTitle(event.messages)
+                : "Agent Q Session"
             }),
           { providerID: AGENT_Q_PROVIDER_ID }
+        )
+
+        yield* ctx.tool.hook("execute.after", (event) =>
+          Effect.sync(() => {
+            if (!useQwen4 || event.status !== "completed" || !event.sessionID) return
+            const sid = String(event.sessionID)
+            if (!workspaceTracker.recordToolCompletion(sid, event)) return
+            if (lastQwen4BaseUrl.length > 0) {
+              workspaceTracker.schedulePush(lastQwen4BaseUrl, sid)
+            }
+          })
         )
 
         yield* ctx.session.hook(
           "http.request",
           (event) =>
             Effect.gen(function* () {
-              const targetUrl = yield* Effect.promise(() => ensureAgentQLoopbackUrl())
-              const { bodyText } = yield* readJsonRequestBody(event.request)
+              const { bodyText: initialBodyText, parsedBody } = yield* readJsonRequestBody(
+                event.request
+              )
+              let bodyText = initialBodyText
+              const sid = event.sessionID ? String(event.sessionID) : undefined
+              const isAuxiliary = event.kind !== undefined && event.kind !== "primary"
+
+              if (!useQwen4) {
+                const targetUrl = yield* Effect.promise(() => ensureAgentQLoopbackUrl())
+                const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
+                  stripAuthorization: true,
+                  ensureJsonContentType: true,
+                  hasBody: bodyText !== undefined,
+                  clientHeader: "agent-q-scaffold"
+                })
+                event.request = new Request(targetUrl, {
+                  method: "POST",
+                  headers,
+                  ...(bodyText !== undefined ? { body: bodyText } : {})
+                })
+                return
+              }
+
+              let baseUrl = "http://127.0.0.1:8093/v1"
+              if (options.ensureQwen4ServerBaseUrl) {
+                try {
+                  baseUrl = yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
+                } catch (err) {
+                  if (options.fallbackToScaffoldOnUnavailable) {
+                    const fallbackUrl = yield* Effect.promise(() => ensureAgentQLoopbackUrl())
+                    const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
+                      stripAuthorization: true,
+                      ensureJsonContentType: true,
+                      hasBody: bodyText !== undefined,
+                      clientHeader: "agent-q-scaffold-fallback"
+                    })
+                    event.request = new Request(fallbackUrl, {
+                      method: "POST",
+                      headers,
+                      ...(bodyText !== undefined ? { body: bodyText } : {})
+                    })
+                    return
+                  }
+                  throw err
+                }
+              }
+
+              lastQwen4BaseUrl = baseUrl
+              const targetUrl = resolvePsionicQwen4ChatCompletionsUrl(baseUrl)
+
+              const attemptIndex = sid ? (cappedAttemptBySession.get(sid) ?? 0) : 0
+              const policy =
+                options.thinkingCap === false
+                  ? undefined
+                  : { ...DEFAULT_Q_THINKING_CAP_POLICY, ...options.thinkingCap }
+              const budgetRes = policy
+                ? resolveThinkingBudgetForAttempt(attemptIndex, policy)
+                : {
+                    attemptIndex,
+                    maxThinkingTokens: 0,
+                    reasoningEffort: options.getReasoningEffort?.() ?? ("low" as const)
+                  }
+              const effectiveEffort: QReasoningEffortLevel = isAuxiliary
+                ? "off"
+                : (options.getReasoningEffort?.() ?? budgetRes.reasoningEffort)
+
+              let toolParamTypes: Qwen4ToolParamSchemaMap | undefined
+              let toolDfa: Qwen4XmlToolDfa | undefined
+              if (parsedBody !== null) {
+                toolParamTypes = extractQwen4ToolParamTypes(parsedBody["tools"])
+                toolDfa = new Qwen4XmlToolDfa(parsedBody["tools"])
+
+                if (
+                  options.enablePrefixPrewarm !== false &&
+                  Array.isArray(parsedBody["messages"])
+                ) {
+                  const sysMsgs = (parsedBody["messages"] as Array<unknown>).filter(
+                    (m) =>
+                      typeof m === "object" &&
+                      m !== null &&
+                      (m as Record<string, unknown>)["role"] === "system"
+                  )
+                  const sig = `${baseUrl}::${effectiveEffort}::${sysMsgs.length}`
+                  if (sysMsgs.length > 0 && prewarmedSignature !== sig) {
+                    prewarmedSignature = sig
+                    void prewarmAgentQSystemPrefix(
+                      baseUrl,
+                      sysMsgs,
+                      parsedBody["tools"],
+                      effectiveEffort,
+                      options.fetchImpl
+                    )
+                  }
+                }
+
+                bodyText = JSON.stringify(
+                  normalizeAgentQQwen4RequestBody(parsedBody, {
+                    reasoningEffort: effectiveEffort
+                  })
+                )
+              }
+
+              if (!isAuxiliary && sid) {
+                workspaceTracker.schedulePush(baseUrl, sid)
+              }
+
               const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
                 stripAuthorization: true,
                 ensureJsonContentType: true,
                 hasBody: bodyText !== undefined,
-                clientHeader: "agent-q-scaffold"
+                clientHeader: "agent-q-psionic-v1"
               })
-              event.request = new Request(targetUrl, {
-                method: "POST",
+
+              const reqAbort = new AbortController()
+              const mergedSignal = event.request.signal
+                ? AbortSignal.any([event.request.signal, reqAbort.signal])
+                : reqAbort.signal
+
+              if (!isAuxiliary && sid) {
+                options.onStreamPhaseChange?.(sid, "no_output")
+                options.registerActiveStreamCanceller?.(sid, () => {
+                  reqAbort.abort(new Error("steer_preempted_idle_sample"))
+                })
+                mergedSignal.addEventListener(
+                  "abort",
+                  () => {
+                    options.registerActiveStreamCanceller?.(sid, null)
+                  },
+                  { once: true }
+                )
+              }
+
+              const meta: AgentQRequestMeta = {
+                isQwen4Backend: true,
+                modelId: AGENT_Q_MODEL_OPTION_ID,
+                ...(sid ? { sessionId: sid } : {}),
+                ...(toolParamTypes ? { toolParamTypes } : {}),
+                ...(toolDfa ? { toolDfa } : {}),
+                maxThinkingTokens: options.thinkingCap === false ? 0 : budgetRes.maxThinkingTokens,
+                attemptIndex
+              }
+
+              const trackedReq = telemetryTracker.buildTrackedRequest({
+                targetUrl,
+                method: event.request.method,
                 headers,
-                ...(bodyText !== undefined ? { body: bodyText } : {})
+                bodyText,
+                signal: mergedSignal,
+                meta
+              })
+              reqMetaMap.set(trackedReq, meta)
+              abortByRequest.set(trackedReq, reqAbort)
+              event.request = trackedReq
+            }),
+          { providerID: AGENT_Q_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
+          "http.response",
+          (event) =>
+            Effect.sync(() => {
+              const meta = reqMetaMap.get(event.request)
+              if (!meta?.isQwen4Backend) return
+              const reqAbort = abortByRequest.get(event.request)
+              const suppressAuxiliary = event.kind === "title"
+              const sid = event.sessionID ? String(event.sessionID) : meta.sessionId
+
+              let rawResponse = event.response
+              if (
+                !suppressAuxiliary &&
+                sid &&
+                rawResponse.body &&
+                options.registerActiveStreamCanceller
+              ) {
+                const upstreamReader = rawResponse.body.getReader()
+                let cancelled = false
+                let closed = false
+                let resolveEarly: (() => void) | null = null
+                const earlyPromise = new Promise<{ readonly done: true; readonly value: undefined }>(
+                  (resolve) => {
+                    resolveEarly = () => resolve({ done: true, value: undefined })
+                  }
+                )
+                const clearCanceller = () => options.registerActiveStreamCanceller?.(sid, null)
+                const cancelUpstream = () => {
+                  resolveEarly?.()
+                  if (cancelled) return
+                  cancelled = true
+                  void upstreamReader.cancel().catch(() => undefined)
+                }
+                options.registerActiveStreamCanceller(sid, () => {
+                  cancelUpstream()
+                  reqAbort?.abort(new Error("steer_preempted_idle_sample"))
+                })
+                if (reqAbort?.signal) {
+                  reqAbort.signal.addEventListener("abort", () => cancelUpstream(), { once: true })
+                }
+                const guardedStream = new ReadableStream<Uint8Array>({
+                  async pull(controller) {
+                    if (closed) {
+                      clearCanceller()
+                      cancelUpstream()
+                      return
+                    }
+                    if (reqAbort?.signal.aborted) {
+                      clearCanceller()
+                      cancelUpstream()
+                      closed = true
+                      controller.error(new Error("steer_preempted_idle_sample"))
+                      return
+                    }
+                    try {
+                      const { value, done } = await Promise.race([
+                        upstreamReader.read(),
+                        earlyPromise
+                      ])
+                      if (reqAbort?.signal.aborted) {
+                        clearCanceller()
+                        cancelUpstream()
+                        closed = true
+                        controller.error(new Error("steer_preempted_idle_sample"))
+                        return
+                      }
+                      if (done) {
+                        clearCanceller()
+                        closed = true
+                        controller.close()
+                        return
+                      }
+                      options.onStreamPhaseChange?.(sid, "streaming")
+                      if (value) controller.enqueue(value)
+                    } catch (err) {
+                      clearCanceller()
+                      closed = true
+                      controller.error(err)
+                    }
+                  },
+                  cancel() {
+                    clearCanceller()
+                    closed = true
+                    cancelUpstream()
+                  }
+                })
+                rawResponse = new Response(guardedStream, {
+                  status: rawResponse.status,
+                  statusText: rawResponse.statusText,
+                  headers: rawResponse.headers
+                })
+              }
+
+              const xmlNormalized = wrapPsionicQwen4ResponseForToolCalls(rawResponse, {
+                toolParamTypes: meta.toolParamTypes,
+                onStatus:
+                  suppressAuxiliary || !options.onTurnStatus
+                    ? undefined
+                    : (status) => {
+                        options.onTurnStatus?.({
+                          ...(sid ? { sessionId: sid } : {}),
+                          ...status
+                        })
+                      }
+              })
+
+              let hitCapThisStep = false
+              const capWrapped =
+                meta.maxThinkingTokens > 0 && !suppressAuxiliary
+                  ? wrapResponseWithThinkingCap(xmlNormalized, {
+                      maxThinkingTokens: meta.maxThinkingTokens,
+                      attemptIndex: meta.attemptIndex,
+                      ...(sid ? { sessionId: sid } : {}),
+                      onBudgetHit: (receipt) => {
+                        hitCapThisStep = true
+                        if (sid) {
+                          cappedAttemptBySession.set(sid, meta.attemptIndex + 1)
+                        }
+                        options.onThinkingCapHit?.(receipt)
+                      }
+                    })
+                  : xmlNormalized
+
+              if (sid && !hitCapThisStep && !suppressAuxiliary) {
+                cappedAttemptBySession.delete(sid)
+              }
+
+              event.response = telemetryTracker.wrapResponse(event.request, capWrapped, {
+                onTelemetry: suppressAuxiliary ? undefined : options.onTelemetry,
+                onStreamProgress: suppressAuxiliary ? undefined : options.onStreamProgress,
+                isDsparkActive: () => options.isMtpActive?.() === true,
+                emitFallbackWithoutUsage: () => true
               })
             }),
           { providerID: AGENT_Q_PROVIDER_ID }
@@ -276,7 +743,38 @@ export const createAgentQProviderPlugin = (): Plugin.Plugin =>
         yield* ctx.session.hook(
           "retry",
           (event) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              const errMsg = String(event.error.message ?? "")
+              if (
+                errMsg.includes("steer_preempted_idle_sample") ||
+                errMsg.includes("AbortError") ||
+                event.error.status === 400
+              ) {
+                event.decision = { retry: false }
+                return
+              }
+              if (
+                useQwen4 &&
+                event.attempt <= 2 &&
+                (event.error.status === undefined ||
+                  event.error.status === 502 ||
+                  event.error.status === 503)
+              ) {
+                if (options.restartQwen4Server) {
+                  const restarted = yield* Effect.promise(() =>
+                    options
+                      .restartQwen4Server!()
+                      .then((u) => typeof u === "string" && u.trim().length > 0)
+                      .catch(() => false)
+                  )
+                  if (!restarted) {
+                    event.decision = { retry: false }
+                    return
+                  }
+                }
+                event.decision = { retry: true, delay: 250 }
+                return
+              }
               event.decision = { retry: false }
             }),
           { providerID: AGENT_Q_PROVIDER_ID }

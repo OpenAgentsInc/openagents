@@ -412,7 +412,33 @@ export const makeOpenAgentsOpenCodeLayer = (
 
   const webSearchPlugin = createWebSearchPlugin()
 
-  const agentQPlugin = createAgentQProviderPlugin()
+  const agentQPlugin = createAgentQProviderPlugin({
+    ...(options.psionic?.ensureQwen4ServerBaseUrl
+      ? { ensureQwen4ServerBaseUrl: options.psionic.ensureQwen4ServerBaseUrl }
+      : {}),
+    ...(options.psionic?.restartQwen4Server
+      ? { restartQwen4Server: options.psionic.restartQwen4Server }
+      : {}),
+    ...(options.psionic?.getQwen4ContextLimit
+      ? { getContextLimit: options.psionic.getQwen4ContextLimit }
+      : {}),
+    ...(options.psionic?.isQwen4VisionReady
+      ? { isVisionReady: options.psionic.isQwen4VisionReady }
+      : {}),
+    ...(options.psionic?.isQwen4MtpActive
+      ? { isMtpActive: options.psionic.isQwen4MtpActive }
+      : {}),
+    ...(options.psionic?.onTelemetry ? { onTelemetry: options.psionic.onTelemetry } : {}),
+    ...(options.psionic?.onQwen4StreamProgress
+      ? { onStreamProgress: options.psionic.onQwen4StreamProgress }
+      : {}),
+    ...(options.psionic?.onTurnStatus ? { onTurnStatus: options.psionic.onTurnStatus } : {}),
+    ...(options.onStreamPhaseChange ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
+    ...(options.registerActiveStreamCanceller
+      ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
+      : {}),
+    ...options.agentQ
+  })
 
   const psionicPlugins = options.psionic
     ? [
