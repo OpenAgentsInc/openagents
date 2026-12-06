@@ -31,11 +31,13 @@ oa_lstat_regular_owned :: (path: string) -> int #effects(all) {
 
 OA_SWARM_MAX_PIECES :: 8192;
 OA_SWARM_BITFIELD_BYTES :: 1024; // 8192 / 8
+OA_SWARM_SEED_BITFIELD_BYTES :: 8192; // up to 65536 wire pieces for multi-file hybrid PirateFace repos
+OA_SWARM_REPO_MAX_LOCAL_FILES :: 8;
 OA_SWARM_MAX_BLOCKS_PER_PIECE :: 4096; // 64 MiB / 16 KiB
 OA_SWARM_TORRENT_BUF_MAX :: 524288; // 512 KiB per cached .torrent
 OA_SWARM_LAYER_MAX :: 262144; // 8192 * 32 bytes
 OA_SWARM_SEED_SLOTS :: 96;
-OA_SWARM_SEED_CONNS :: 24;
+OA_SWARM_SEED_CONNS :: 64;
 OA_SWARM_FETCH_CONNS :: 8;
 OA_SWARM_FETCH_ACTIVE :: 4;
 OA_SWARM_KNOWN_PEERS :: 64;
@@ -454,6 +456,13 @@ SwarmTrackerSlot :: struct {
   next_announce_ms: int;
 }
 
+SwarmSeedFileRange :: struct {
+  ro_fd: int;
+  file_length: int;
+  wire_piece_offset: int;
+  piece_count: int;
+}
+
 SwarmSeedEntry :: struct {
   used: bool;
   path_buf: [1024] u8;
@@ -468,6 +477,10 @@ SwarmSeedEntry :: struct {
   file_length: int;
   piece_length: int;
   piece_count: int;
+  wire_piece_offset: int;
+  wire_piece_count: int;
+  extra_files: [OA_SWARM_REPO_MAX_LOCAL_FILES] SwarmSeedFileRange;
+  extra_file_count: int;
   pieces_root: [32] u8;
   infohash_v1: [20] u8;
   has_v1: bool;
@@ -488,12 +501,17 @@ SwarmSeedEntry :: struct {
   torrent_raw: [OA_SWARM_TORRENT_BUF_MAX] u8;
   torrent_len: int;
   last_tracker_ms: int;
+  tracker_interval_ms: int;
 }
 
 SwarmSeedConn :: struct {
   used: bool;
   sock_h: int;
   slot: int;
+  connecting: bool;
+  is_outbound: bool;
+  connected_at_ms: int;
+  remote_ep: UdpEndpoint;
   got_handshake: bool;
   sent_handshake: bool;
   supports_fast: bool;
@@ -1157,13 +1175,84 @@ oa_seed_init_trackers :: (d: [] SwarmSeedDaemon) #effects(all) {
   }
 }
 
+oa_seed_format_ip_only :: (ep: UdpEndpoint, out: [] u8) -> int {
+  if ep.family != CXSOCK_IPV4 || out.count < 16 { return 0; }
+  at := 0;
+  at = oa_format_u8_dec(ep.addr[0], out, at);
+  out[at] = '.'; at += 1;
+  at = oa_format_u8_dec(ep.addr[1], out, at);
+  out[at] = '.'; at += 1;
+  at = oa_format_u8_dec(ep.addr[2], out, at);
+  out[at] = '.'; at += 1;
+  at = oa_format_u8_dec(ep.addr[3], out, at);
+  return at;
+}
+
+oa_seed_dial_peer :: (d: [] SwarmSeedDaemon, slot: int, ep: UdpEndpoint, from_lsd: bool, now_ms: int) -> bool #effects(all) {
+  if d[0].paused || slot < 0 || !d[0].entries[slot].used || d[0].entries[slot].paused { return false; }
+  if ep.port < 1 || ep.port > 65535 { return false; }
+  if ep.family == CXSOCK_IPV4 {
+    if ep.addr[0] == 0 && ep.addr[1] == 0 && ep.addr[2] == 0 && ep.addr[3] == 0 { return false; }
+    if ep.addr[0] == 127 && ep.port == d[0].listen_port { return false; }
+  }
+
+  slot_conns := 0;
+  total_used := 0;
+  free_cid := -1;
+  for c: 0..<OA_SWARM_SEED_CONNS {
+    if d[0].conns[c].used {
+      total_used += 1;
+      if d[0].conns[c].slot == slot {
+        slot_conns += 1;
+        if bt_endpoint_same(d[0].conns[c].remote_ep, ep) { return false; }
+      }
+    } else if free_cid < 0 {
+      free_cid = c;
+    }
+  }
+  // Cap outbound connections per slot and reserve at least 8 slots for inbound accepts:
+  if free_cid < 0 || slot_conns >= 24 || total_used >= OA_SWARM_SEED_CONNS - 8 { return false; }
+
+  addr := ep.addr;
+  h := sock_connect_async(ep.family, addr[..], ep.port);
+  if h < 0 { return false; }
+
+  d[0].conns[free_cid] = SwarmSeedConn.{
+    used = true,
+    sock_h = h,
+    slot = slot,
+    connecting = true,
+    is_outbound = true,
+    connected_at_ms = now_ms,
+    remote_ep = ep,
+    am_choking = true,
+    peer_choking = true,
+    is_lan = oa_is_lan_ep(ep),
+    from_lsd = from_lsd,
+    remote_port = ep.port
+  };
+  d[0].conns[free_cid].remote_ip_len = oa_seed_format_ip_only(ep, d[0].conns[free_cid].remote_ip_buf[..]);
+  return true;
+}
+
+oa_seed_dial_peers_list :: (d: [] SwarmSeedDaemon, slot: int, peers: [] const UdpEndpoint, from_lsd: bool, now_ms: int) #effects(all) {
+  dialed := 0;
+  for i: 0..<peers.count {
+    if dialed >= 20 { break; }
+    if oa_seed_dial_peer(d, slot, peers[i], from_lsd, now_ms) {
+      dialed += 1;
+    }
+  }
+}
+
 oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, now_ms: int) #effects(all) {
   if !d[0].trackers_enabled || !d[0].entries[slot].used { return; }
   fallback: [8] string;
   nt := d[0].tracker_count;
   if nt <= 0 { nt = pf_default_trackers(fallback[..]); }
-  peers_sink: [16] UdpEndpoint;
+  peers_sink: [64] UdpEndpoint;
   wall_ms := pf_http_now_ms();
+  best_iv_s := 900;
 
   for h_i: 0..<d[0].entries[slot].announce_hash_count {
     ih := d[0].entries[slot].announce_hashes[h_i];
@@ -1179,21 +1268,26 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
           uploaded = d[0].entries[slot].uploaded_bytes,
           event = event_code,
           key = 0x4F415357,
-          num_want = 10,
+          num_want = 50,
           port = d[0].listen_port
         };
         ar := bt_udp_tracker_announce_live(turl, req, 1500, peers_sink[..]);
         if ar.ok && !ar.is_error {
           if ar.seeders > d[0].entries[slot].seeders { d[0].entries[slot].seeders = ar.seeders; }
           if ar.leechers > d[0].entries[slot].leechers { d[0].entries[slot].leechers = ar.leechers; }
+          iv := ifx ar.interval_s > 0 then ar.interval_s else 900;
+          if iv < best_iv_s { best_iv_s = iv; }
           if t_i < d[0].tracker_count {
-            iv := ifx ar.interval_s > 0 then ar.interval_s else 900;
             d[0].tracker_slots[t_i].status_code = 1;
             d[0].tracker_slots[t_i].interval_s = iv;
             if ar.seeders > d[0].tracker_slots[t_i].seeders { d[0].tracker_slots[t_i].seeders = ar.seeders; }
             if ar.leechers > d[0].tracker_slots[t_i].leechers { d[0].tracker_slots[t_i].leechers = ar.leechers; }
             d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
             d[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
+          }
+          if ar.peer_count > 0 && !d[0].paused && !d[0].entries[slot].paused {
+            pn := ifx ar.peer_count <= 64 then ar.peer_count else 64;
+            oa_seed_dial_peers_list(d, slot, peers_sink[0..<pn], false, now_ms);
           }
         } else if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code != 1 {
           d[0].tracker_slots[t_i].status_code = 3;
@@ -1208,21 +1302,26 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
           uploaded = d[0].entries[slot].uploaded_bytes,
           downloaded = d[0].entries[slot].file_length,
           left = 0,
-          num_want = 10,
+          num_want = 50,
           event = event_code
         };
         hr := bt_http_tracker_announce_live(d[0].http_work[..], turl, hreq, 1500, peers_sink[..]);
         if hr.ok && !hr.has_failure {
           if hr.complete > d[0].entries[slot].seeders { d[0].entries[slot].seeders = hr.complete; }
           if hr.incomplete > d[0].entries[slot].leechers { d[0].entries[slot].leechers = hr.incomplete; }
+          iv := ifx hr.interval_s > 0 then hr.interval_s else 900;
+          if iv < best_iv_s { best_iv_s = iv; }
           if t_i < d[0].tracker_count {
-            iv := ifx hr.interval_s > 0 then hr.interval_s else 900;
             d[0].tracker_slots[t_i].status_code = 1;
             d[0].tracker_slots[t_i].interval_s = iv;
             if hr.complete > d[0].tracker_slots[t_i].seeders { d[0].tracker_slots[t_i].seeders = hr.complete; }
             if hr.incomplete > d[0].tracker_slots[t_i].leechers { d[0].tracker_slots[t_i].leechers = hr.incomplete; }
             d[0].tracker_slots[t_i].last_announce_ms = wall_ms;
             d[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
+          }
+          if hr.peer_count > 0 && !d[0].paused && !d[0].entries[slot].paused {
+            pn := ifx hr.peer_count <= 64 then hr.peer_count else 64;
+            oa_seed_dial_peers_list(d, slot, peers_sink[0..<pn], false, now_ms);
           }
         } else if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code != 1 {
           d[0].tracker_slots[t_i].status_code = 3;
@@ -1233,6 +1332,34 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
     }
   }
   d[0].entries[slot].last_tracker_ms = now_ms;
+  eff_iv_ms := best_iv_s * 1000;
+  if d[0].entries[slot].leechers > 0 {
+    if eff_iv_ms < 60000 { eff_iv_ms = 60000; }
+    if eff_iv_ms > 180000 { eff_iv_ms = 180000; }
+  } else {
+    if eff_iv_ms < 120000 { eff_iv_ms = 120000; }
+    if eff_iv_ms > 900000 { eff_iv_ms = 900000; }
+  }
+  d[0].entries[slot].tracker_interval_ms = eff_iv_ms;
+}
+
+oa_seed_find_infohashes_slot :: (
+  d: [] SwarmSeedDaemon,
+  has_v1: bool,
+  ih1: [20] u8,
+  has_v2: bool,
+  ih2: [32] u8
+) -> int {
+  for i: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[i].used { continue; }
+    if has_v1 && d[0].entries[i].has_v1 && bt_bytes_eq(d[0].entries[i].infohash_v1[..], ih1[..]) {
+      return i;
+    }
+    if has_v2 && d[0].entries[i].has_v2 && bt_bytes_eq(d[0].entries[i].infohash_v2[..], ih2[..]) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 oa_seed_has_infohashes :: (
@@ -1294,8 +1421,163 @@ oa_seed_fill_entry_labels :: (
 
   d[0].entries[slot].has_sha256 = oa_lookup_sibling_sha256(path, d[0].entries[slot].sha256_hex[..]);
 }
-// when its `info.name` / `infohashV2` differs from the local filename's pure-v2 `.torrent`, ensuring
-// OpenAgents seeders join the exact PirateFace per-file swarm (`GET /api/files/<pieces_root>`).
+oa_seed_sanitize_repo_fname :: (repo_id: string, out: [] u8) -> string {
+  if repo_id.count < 1 || repo_id.count + 8 > out.count { return ""; }
+  at := 0;
+  for i: 0..<repo_id.count {
+    c := repo_id[i];
+    out[at] = ifx c == '/' then cast(u8) '_' else c;
+    at += 1;
+  }
+  suf := ".torrent";
+  for i: 0..<suf.count { out[at + i] = suf[i]; }
+  return cast(string) out[0..<at + suf.count];
+}
+
+// Attaches the parent multi-file hybrid v1+v2 PirateFace repo `.torrent` (e.g. `unsloth/Qwen4-35B-A3B-GGUF`)
+// when a local model file matches one of its BEP 52 file entries by `pieces_root` and byte length,
+// enabling partial-file seeding on active multi-file PirateFace repo swarms with real WAN leechers.
+oa_seed_attach_pf_repo_torrent :: (
+  d: [] SwarmSeedDaemon,
+  pf_client: [] PfHttpClient,
+  repo_id: string,
+  path: string,
+  pieces_root: [32] u8,
+  file_length: int
+) #effects(all) {
+  if !d[0].trackers_enabled || repo_id.count < 3 || file_length < 1048576 { return; }
+
+  pf_slot := -1;
+  for s: 0..<OA_SWARM_SEED_SLOTS {
+    if !d[0].entries[s].used { pf_slot = s; break; }
+  }
+  if pf_slot < 0 { return; }
+
+  repo_dir_buf: [1024] u8;
+  repo_dir := oa_torrents_dir("pf-repos", repo_dir_buf[..]);
+  if repo_dir == "" || !fs_mkdir_all(repo_dir) { return; }
+
+  fname_buf: [320] u8;
+  fname := oa_seed_sanitize_repo_fname(repo_id, fname_buf[..]);
+  if fname == "" { return; }
+  cpath_buf: [1400] u8;
+  cpath := fs_join(repo_dir, fname, cpath_buf[..]);
+
+  tn := 0;
+  if cpath != "" && fs_kind(cpath) == FS_FILE {
+    tn = fs_read(cpath, d[0].entries[pf_slot].torrent_raw[..]);
+  } else {
+    body_buf: [65536] u8;
+    nodes: [2048] JvNode;
+    str_buf: [16384] u8;
+    ra := pf_http_repo_lookup(pf_client, d[0].http_work[..], repo_id, "", body_buf[..], nodes[..], str_buf[..]);
+    if ra.status == PfRepoStatus.found && ra.torrent.count > 0 {
+      rel_t := ifx pf_starts(ra.torrent, pf_client[0].base_url)
+        then ra.torrent[pf_client[0].base_url.count..<ra.torrent.count]
+        else ra.torrent;
+      got_n := pf_http_torrent_bytes(pf_client, d[0].http_work[..], rel_t, d[0].entries[pf_slot].torrent_raw[..]);
+      if got_n > 0 {
+        tn = got_n;
+        if cpath != "" {
+          _ = fs_replace_durable(cpath, cast(string) d[0].entries[pf_slot].torrent_raw[0..<tn]);
+        }
+      }
+    }
+  }
+  if tn <= 0 { return; }
+
+  sfiles: [256] BtFileEntry;
+  sarena: [32768] u8;
+  smeta := bt_metainfo_parse_ex(d[0].entries[pf_slot].torrent_raw[0..<tn], sfiles[..], sarena[..], false);
+  if !smeta.ok || smeta.file_count < 1 || smeta.piece_length <= 0 { return; }
+
+  match_fi := -1;
+  for fi: 0..<smeta.file_count {
+    if sfiles[fi].length == file_length && sfiles[fi].has_pieces_root && bt_bytes_eq(sfiles[fi].pieces_root[..], pieces_root[..]) {
+      match_fi = fi;
+      break;
+    }
+  }
+  if match_fi < 0 { return; }
+
+  w_off := 0;
+  for fi: 0..<match_fi {
+    if sfiles[fi].length > 0 {
+      w_off += (sfiles[fi].length - 1) / smeta.piece_length + 1;
+    }
+  }
+  w_tot := 0;
+  if smeta.has_v1 && smeta.pieces_v1_end > smeta.pieces_v1_start {
+    w_tot = (smeta.pieces_v1_end - smeta.pieces_v1_start) / 20;
+  } else {
+    for fi: 0..<smeta.file_count {
+      if sfiles[fi].length > 0 {
+        w_tot += (sfiles[fi].length - 1) / smeta.piece_length + 1;
+      }
+    }
+  }
+  if w_tot <= 0 || bt_bitfield_bytes(w_tot) > OA_SWARM_SEED_BITFIELD_BYTES { return; }
+  local_pc := (file_length - 1) / smeta.piece_length + 1;
+
+  existing := oa_seed_find_infohashes_slot(d, smeta.has_v1, smeta.infohash_v1, smeta.has_v2, smeta.infohash_v2);
+  if existing >= 0 {
+    // Already seeding this multi-file repo swarm — append this additional local shard range if not already attached:
+    if d[0].entries[existing].wire_piece_offset == w_off && d[0].entries[existing].piece_count == local_pc { return; }
+    for ef: 0..<d[0].entries[existing].extra_file_count {
+      if d[0].entries[existing].extra_files[ef].wire_piece_offset == w_off { return; }
+    }
+    if d[0].entries[existing].extra_file_count >= OA_SWARM_REPO_MAX_LOCAL_FILES { return; }
+    ex_fd := file_open_ro(path);
+    if ex_fd < 0 { return; }
+    idx := d[0].entries[existing].extra_file_count;
+    d[0].entries[existing].extra_files[idx] = SwarmSeedFileRange.{
+      ro_fd = ex_fd,
+      file_length = file_length,
+      wire_piece_offset = w_off,
+      piece_count = local_pc
+    };
+    d[0].entries[existing].extra_file_count += 1;
+    return;
+  }
+
+  s_fd := file_open_ro(path);
+  if s_fd < 0 { return; }
+
+  d[0].entries[pf_slot].used = true;
+  for k: 0..<path.count { d[0].entries[pf_slot].path_buf[k] = path[k]; }
+  d[0].entries[pf_slot].path_len = path.count;
+  d[0].entries[pf_slot].ro_fd = s_fd;
+  d[0].entries[pf_slot].file_length = file_length;
+  d[0].entries[pf_slot].piece_length = smeta.piece_length;
+  d[0].entries[pf_slot].piece_count = local_pc;
+  d[0].entries[pf_slot].wire_piece_offset = w_off;
+  d[0].entries[pf_slot].wire_piece_count = w_tot;
+  d[0].entries[pf_slot].extra_file_count = 0;
+  d[0].entries[pf_slot].pieces_root = pieces_root;
+  d[0].entries[pf_slot].has_v1 = smeta.has_v1;
+  d[0].entries[pf_slot].infohash_v1 = smeta.infohash_v1;
+  d[0].entries[pf_slot].has_v2 = smeta.has_v2;
+  d[0].entries[pf_slot].infohash_v2 = smeta.infohash_v2;
+  d[0].entries[pf_slot].info_start = smeta.info_start;
+  d[0].entries[pf_slot].info_end = smeta.info_end;
+  d[0].entries[pf_slot].torrent_len = tn;
+  d[0].entries[pf_slot].announce_hash_count = bt_announce_infohashes(
+    smeta.has_v1,
+    smeta.infohash_v1[..],
+    smeta.has_v2,
+    smeta.infohash_v2[..],
+    d[0].entries[pf_slot].announce_hashes[..]
+  );
+  oa_seed_fill_entry_labels(d, pf_slot, path, smeta, sfiles[match_fi], sarena[..]);
+  d[0].entries[pf_slot].last_tracker_ms = 0;
+  d[0].entries[pf_slot].tracker_interval_ms = 900000;
+  if !d[0].control_stdin_mode && !d[0].paused {
+    oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+  }
+}
+
+// Attaches the PirateFace per-file swarm `.torrent` and parent multi-file hybrid repo `.torrent`
+// when available, ensuring OpenAgents seeders join both the per-file and active repo swarms.
 oa_seed_attach_pf_file_torrent :: (
   d: [] SwarmSeedDaemon,
   path: string,
@@ -1320,72 +1602,121 @@ oa_seed_attach_pf_file_torrent :: (
   fname := co_io_cat2(rhex, ".torrent", fname_buf[..]);
   cpath_buf: [1200] u8;
   cpath := fs_join(pf_dir, fname, cpath_buf[..]);
+  rfname_buf: [96] u8;
+  rfname := co_io_cat2(rhex, ".repo", rfname_buf[..]);
+  rpath_buf: [1200] u8;
+  rpath := fs_join(pf_dir, rfname, rpath_buf[..]);
+
+  pf_url_env: [256] u8;
+  pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
+  pf_client: [1] PfHttpClient;
+  pf_client[0] = PfHttpClient.{
+    base_url = ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT
+  };
+  repo_id_buf: [256] u8;
+  found_repo_id := "";
+  has_repo_cache := false;
+  if rpath != "" && fs_kind(rpath) == FS_FILE {
+    rn := fs_read(rpath, repo_id_buf[..]);
+    has_repo_cache = true;
+    if rn > 0 {
+      while rn > 0 && (repo_id_buf[rn - 1] == '\n' || repo_id_buf[rn - 1] == '\r' || repo_id_buf[rn - 1] == ' ') {
+        rn -= 1;
+      }
+      trimmed := cast(string) repo_id_buf[0..<rn];
+      if pf_repo_id_ok(trimmed) { found_repo_id = trimmed; }
+    }
+  }
 
   tn := 0;
-  if cpath != "" && fs_kind(cpath) == FS_FILE {
+  has_file_cache := cpath != "" && fs_kind(cpath) == FS_FILE;
+  if has_file_cache {
     tn = fs_read(cpath, d[0].entries[pf_slot].torrent_raw[..]);
-  } else {
-    pf_url_env: [256] u8;
-    pf_base := proc_getenv("PIRATEFACE_API_URL", pf_url_env[..]);
-    pf_client: [1] PfHttpClient;
-    pf_client[0] = PfHttpClient.{
-      base_url = ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT
-    };
+  }
+  if !has_file_cache || !has_repo_cache {
     body_buf: [65536] u8;
     nodes: [1024] JvNode;
     str_buf: [8192] u8;
     ans := pf_http_file_swarm(pf_client[..], d[0].http_work[..], rhex, body_buf[..], nodes[..], str_buf[..]);
-    if ans.outcome == PfOutcome.ok && ans.torrent.count > 0 {
-      rel_t := ifx pf_starts(ans.torrent, pf_client[0].base_url)
-        then ans.torrent[pf_client[0].base_url.count..<ans.torrent.count]
-        else ans.torrent;
-      got_n := pf_http_torrent_bytes(pf_client[..], rel_t, d[0].entries[pf_slot].torrent_raw[..]);
-      if got_n > 0 {
-        tn = got_n;
-        if cpath != "" {
-          _ = fs_replace_durable(cpath, cast(string) d[0].entries[pf_slot].torrent_raw[0..<tn]);
+    if ans.outcome == PfOutcome.ok {
+      if ans.webseed.count > 0 {
+        found_repo_id = oa_extract_pf_repo_from_webseed(ans.webseed, pf_client[0].base_url, repo_id_buf[..]);
+      }
+      if rpath != "" {
+        _ = fs_replace_durable(rpath, found_repo_id);
+      }
+      if tn <= 0 && ans.torrent.count > 0 {
+        rel_t := ifx pf_starts(ans.torrent, pf_client[0].base_url)
+          then ans.torrent[pf_client[0].base_url.count..<ans.torrent.count]
+          else ans.torrent;
+        got_n := pf_http_torrent_bytes(pf_client[..], d[0].http_work[..], rel_t, d[0].entries[pf_slot].torrent_raw[..]);
+        if got_n > 0 {
+          tn = got_n;
+          if cpath != "" {
+            _ = fs_replace_durable(cpath, cast(string) d[0].entries[pf_slot].torrent_raw[0..<tn]);
+          }
         }
       }
     }
   }
-  if tn <= 0 { return; }
+  if tn <= 0 {
+    if found_repo_id.count > 0 {
+      oa_seed_attach_pf_repo_torrent(d, pf_client[..], found_repo_id, path, pieces_root, file_length);
+    }
+    return;
+  }
 
   sfiles: [8] BtFileEntry;
   sarena: [2048] u8;
   smeta := bt_metainfo_parse_ex(d[0].entries[pf_slot].torrent_raw[0..<tn], sfiles[..], sarena[..], false);
-  if !smeta.ok || smeta.file_count != 1 || smeta.total_length != file_length { return; }
-  if !sfiles[0].has_pieces_root || !bt_bytes_eq(sfiles[0].pieces_root[..], pieces_root[..]) { return; }
-  if oa_seed_has_infohashes(d, smeta.has_v1, smeta.infohash_v1, smeta.has_v2, smeta.infohash_v2) { return; }
+  if found_repo_id.count == 0 && smeta.ok && smeta.webseed_count > 0 {
+    ws0 := smeta.webseeds[0];
+    cand_ws := cast(string) d[0].entries[pf_slot].torrent_raw[ws0.start..<ws0.end];
+    found_repo_id = oa_extract_pf_repo_from_webseed(cand_ws, pf_client[0].base_url, repo_id_buf[..]);
+  }
 
-  s_fd := file_open_ro(path);
-  if s_fd < 0 { return; }
+  if smeta.ok && smeta.file_count == 1 && smeta.total_length == file_length
+  && sfiles[0].has_pieces_root && bt_bytes_eq(sfiles[0].pieces_root[..], pieces_root[..])
+  && !oa_seed_has_infohashes(d, smeta.has_v1, smeta.infohash_v1, smeta.has_v2, smeta.infohash_v2) {
+    s_fd := file_open_ro(path);
+    if s_fd >= 0 {
+      pc := (smeta.total_length - 1) / smeta.piece_length + 1;
+      d[0].entries[pf_slot].used = true;
+      for k: 0..<path.count { d[0].entries[pf_slot].path_buf[k] = path[k]; }
+      d[0].entries[pf_slot].path_len = path.count;
+      d[0].entries[pf_slot].ro_fd = s_fd;
+      d[0].entries[pf_slot].file_length = smeta.total_length;
+      d[0].entries[pf_slot].piece_length = smeta.piece_length;
+      d[0].entries[pf_slot].piece_count = pc;
+      d[0].entries[pf_slot].wire_piece_offset = 0;
+      d[0].entries[pf_slot].wire_piece_count = pc;
+      d[0].entries[pf_slot].extra_file_count = 0;
+      d[0].entries[pf_slot].pieces_root = sfiles[0].pieces_root;
+      d[0].entries[pf_slot].has_v1 = smeta.has_v1;
+      d[0].entries[pf_slot].infohash_v1 = smeta.infohash_v1;
+      d[0].entries[pf_slot].has_v2 = smeta.has_v2;
+      d[0].entries[pf_slot].infohash_v2 = smeta.infohash_v2;
+      d[0].entries[pf_slot].info_start = smeta.info_start;
+      d[0].entries[pf_slot].info_end = smeta.info_end;
+      d[0].entries[pf_slot].torrent_len = tn;
+      d[0].entries[pf_slot].announce_hash_count = bt_announce_infohashes(
+        smeta.has_v1,
+        smeta.infohash_v1[..],
+        smeta.has_v2,
+        smeta.infohash_v2[..],
+        d[0].entries[pf_slot].announce_hashes[..]
+      );
+      oa_seed_fill_entry_labels(d, pf_slot, path, smeta, sfiles[0], sarena[..]);
+      d[0].entries[pf_slot].last_tracker_ms = 0;
+      d[0].entries[pf_slot].tracker_interval_ms = 900000;
+      if !d[0].control_stdin_mode && !d[0].paused {
+        oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+      }
+    }
+  }
 
-  d[0].entries[pf_slot].used = true;
-  for k: 0..<path.count { d[0].entries[pf_slot].path_buf[k] = path[k]; }
-  d[0].entries[pf_slot].path_len = path.count;
-  d[0].entries[pf_slot].ro_fd = s_fd;
-  d[0].entries[pf_slot].file_length = smeta.total_length;
-  d[0].entries[pf_slot].piece_length = smeta.piece_length;
-  d[0].entries[pf_slot].piece_count = (smeta.total_length - 1) / smeta.piece_length + 1;
-  d[0].entries[pf_slot].pieces_root = sfiles[0].pieces_root;
-  d[0].entries[pf_slot].has_v1 = smeta.has_v1;
-  d[0].entries[pf_slot].infohash_v1 = smeta.infohash_v1;
-  d[0].entries[pf_slot].has_v2 = smeta.has_v2;
-  d[0].entries[pf_slot].infohash_v2 = smeta.infohash_v2;
-  d[0].entries[pf_slot].info_start = smeta.info_start;
-  d[0].entries[pf_slot].info_end = smeta.info_end;
-  d[0].entries[pf_slot].torrent_len = tn;
-  d[0].entries[pf_slot].announce_hash_count = bt_announce_infohashes(
-    smeta.has_v1,
-    smeta.infohash_v1[..],
-    smeta.has_v2,
-    smeta.infohash_v2[..],
-    d[0].entries[pf_slot].announce_hashes[..]
-  );
-  oa_seed_fill_entry_labels(d, pf_slot, path, smeta, sfiles[0], sarena[..]);
-  d[0].entries[pf_slot].last_tracker_ms = 0;
-  if !d[0].control_stdin_mode && !d[0].paused {
-    oa_seed_announce_entry(d, pf_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
+  if found_repo_id.count > 0 {
+    oa_seed_attach_pf_repo_torrent(d, pf_client[..], found_repo_id, path, pieces_root, file_length);
   }
 }
 
@@ -1433,9 +1764,13 @@ oa_seed_attach_companion_submissions :: (
     for k: 0..<path.count { d[0].entries[sub_slot].path_buf[k] = path[k]; }
     d[0].entries[sub_slot].path_len = path.count;
     d[0].entries[sub_slot].ro_fd = s_fd;
+    pc_sub := (smeta.total_length - 1) / smeta.piece_length + 1;
     d[0].entries[sub_slot].file_length = smeta.total_length;
     d[0].entries[sub_slot].piece_length = smeta.piece_length;
-    d[0].entries[sub_slot].piece_count = (smeta.total_length - 1) / smeta.piece_length + 1;
+    d[0].entries[sub_slot].piece_count = pc_sub;
+    d[0].entries[sub_slot].wire_piece_offset = 0;
+    d[0].entries[sub_slot].wire_piece_count = pc_sub;
+    d[0].entries[sub_slot].extra_file_count = 0;
     d[0].entries[sub_slot].pieces_root = sfiles[0].pieces_root;
     d[0].entries[sub_slot].has_v1 = smeta.has_v1;
     d[0].entries[sub_slot].infohash_v1 = smeta.infohash_v1;
@@ -1453,6 +1788,7 @@ oa_seed_attach_companion_submissions :: (
     );
     oa_seed_fill_entry_labels(d, sub_slot, path, smeta, sfiles[0], sarena[..]);
     d[0].entries[sub_slot].last_tracker_ms = 0;
+    d[0].entries[sub_slot].tracker_interval_ms = 900000;
     if !d[0].control_stdin_mode && !d[0].paused {
       oa_seed_announce_entry(d, sub_slot, BT_TRACKER_EVENT_STARTED, cxsock_now_ms());
     }
@@ -1507,9 +1843,13 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
   for i: 0..<path.count { d[0].entries[slot].path_buf[i] = path[i]; }
   d[0].entries[slot].path_len = path.count;
   d[0].entries[slot].ro_fd = ro_fd;
+  pc_main := (meta.total_length - 1) / meta.piece_length + 1;
   d[0].entries[slot].file_length = meta.total_length;
   d[0].entries[slot].piece_length = meta.piece_length;
-  d[0].entries[slot].piece_count = (meta.total_length - 1) / meta.piece_length + 1;
+  d[0].entries[slot].piece_count = pc_main;
+  d[0].entries[slot].wire_piece_offset = 0;
+  d[0].entries[slot].wire_piece_count = pc_main;
+  d[0].entries[slot].extra_file_count = 0;
   d[0].entries[slot].pieces_root = files[0].pieces_root;
   d[0].entries[slot].has_v1 = meta.has_v1;
   d[0].entries[slot].infohash_v1 = meta.infohash_v1;
@@ -1528,6 +1868,7 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
   oa_seed_fill_entry_labels(d, slot, path, meta, files[0], arena[..]);
   now := cxsock_now_ms();
   d[0].entries[slot].last_tracker_ms = 0;
+  d[0].entries[slot].tracker_interval_ms = 900000;
   if !d[0].control_stdin_mode && !d[0].paused {
     oa_seed_announce_entry(d, slot, BT_TRACKER_EVENT_STARTED, now);
   }
@@ -1570,6 +1911,13 @@ oa_seed_detach_path :: (d: [] SwarmSeedDaemon, target: string, emit_json: bool) 
       _ = file_close(d[0].entries[s].ro_fd);
       d[0].entries[s].ro_fd = -1;
     }
+    for ef: 0..<d[0].entries[s].extra_file_count {
+      if d[0].entries[s].extra_files[ef].ro_fd >= 0 {
+        _ = file_close(d[0].entries[s].extra_files[ef].ro_fd);
+        d[0].entries[s].extra_files[ef].ro_fd = -1;
+      }
+    }
+    d[0].entries[s].extra_file_count = 0;
     d[0].entries[s].used = false;
     detached = true;
   }
@@ -1740,6 +2088,13 @@ oa_seed_close_all :: (d: [] SwarmSeedDaemon) #effects(all) {
         _ = file_close(d[0].entries[s].ro_fd);
         d[0].entries[s].ro_fd = -1;
       }
+      for ef: 0..<d[0].entries[s].extra_file_count {
+        if d[0].entries[s].extra_files[ef].ro_fd >= 0 {
+          _ = file_close(d[0].entries[s].extra_files[ef].ro_fd);
+          d[0].entries[s].extra_files[ef].ro_fd = -1;
+        }
+      }
+      d[0].entries[s].extra_file_count = 0;
       d[0].entries[s].used = false;
     }
   }
@@ -1779,9 +2134,32 @@ oa_seed_serve_conn :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(al
     d[0].conns[cid].req_head = (head + 1) % OA_SWARM_REQ_CAP;
     d[0].conns[cid].req_count -= 1;
 
-    foff := qr.index * d[0].entries[slot].piece_length + qr.begin;
-    if qr.index < 0 || qr.index >= d[0].entries[slot].piece_count
-    || qr.begin < 0 || foff + qr.length > d[0].entries[slot].file_length {
+    use_fd := -1;
+    foff := -1;
+    pl := d[0].entries[slot].piece_length;
+    loc0 := qr.index - d[0].entries[slot].wire_piece_offset;
+    if loc0 >= 0 && loc0 < d[0].entries[slot].piece_count && qr.begin >= 0 {
+      cand := loc0 * pl + qr.begin;
+      if cand + qr.length <= d[0].entries[slot].file_length {
+        use_fd = d[0].entries[slot].ro_fd;
+        foff = cand;
+      }
+    }
+    if use_fd < 0 {
+      for ef: 0..<d[0].entries[slot].extra_file_count {
+        er := d[0].entries[slot].extra_files[ef];
+        loc_e := qr.index - er.wire_piece_offset;
+        if loc_e >= 0 && loc_e < er.piece_count && qr.begin >= 0 {
+          cand_e := loc_e * pl + qr.begin;
+          if cand_e + qr.length <= er.file_length {
+            use_fd = er.ro_fd;
+            foff = cand_e;
+            break;
+          }
+        }
+      }
+    }
+    if use_fd < 0 || foff < 0 {
       if d[0].conns[cid].supports_fast {
         rej: [17] u8;
         _ = bt_wire_encode_triple(BT_MSG_REJECT_REQUEST, qr.index, qr.begin, qr.length, rej[..]);
@@ -1792,7 +2170,7 @@ oa_seed_serve_conn :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(al
 
     at := d[0].conns[cid].tx_used;
     _ = bt_wire_encode_piece_header(qr.index, qr.begin, qr.length, d[0].conns[cid].tx_buf[at..<at + 13]);
-    got := file_pread(d[0].entries[slot].ro_fd, foff, d[0].conns[cid].tx_buf[at + 13..<at + frame_bytes]);
+    got := file_pread(use_fd, foff, d[0].conns[cid].tx_buf[at + 13..<at + frame_bytes]);
     if got != qr.length { continue; }
     d[0].conns[cid].tx_used += frame_bytes;
     d[0].uploaded_total += qr.length;
@@ -1831,17 +2209,32 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
         }
         matched_slot := -1;
         reply_ih: [20] u8;
-        for s: 0..<OA_SWARM_SEED_SLOTS {
-          if !d[0].entries[s].used { continue; }
-          m := bt_handshake_match_swarm(
-            hs,
-            d[0].entries[s].has_v1,
-            d[0].entries[s].infohash_v1[..],
-            d[0].entries[s].has_v2,
-            d[0].entries[s].infohash_v2[..],
-            reply_ih[..]
-          );
-          if m != BT_MATCH_NONE { matched_slot = s; break; }
+        if d[0].conns[cid].is_outbound {
+          s_out := d[0].conns[cid].slot;
+          if s_out >= 0 && d[0].entries[s_out].used {
+            m := bt_handshake_match_swarm(
+              hs,
+              d[0].entries[s_out].has_v1,
+              d[0].entries[s_out].infohash_v1[..],
+              d[0].entries[s_out].has_v2,
+              d[0].entries[s_out].infohash_v2[..],
+              reply_ih[..]
+            );
+            if m != BT_MATCH_NONE { matched_slot = s_out; }
+          }
+        } else {
+          for s: 0..<OA_SWARM_SEED_SLOTS {
+            if !d[0].entries[s].used { continue; }
+            m := bt_handshake_match_swarm(
+              hs,
+              d[0].entries[s].has_v1,
+              d[0].entries[s].infohash_v1[..],
+              d[0].entries[s].has_v2,
+              d[0].entries[s].infohash_v2[..],
+              reply_ih[..]
+            );
+            if m != BT_MATCH_NONE { matched_slot = s; break; }
+          }
         }
         if matched_slot < 0 {
           oa_seed_drop_conn(d, cid);
@@ -1849,17 +2242,20 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
         }
         d[0].conns[cid].got_handshake = true;
         d[0].conns[cid].slot = matched_slot;
+        d[0].conns[cid].connected_at_ms = now_ms;
         d[0].conns[cid].remote_peer_id = hs.peer_id;
         d[0].conns[cid].supports_fast = hs.supports_fast;
         d[0].conns[cid].supports_extended = hs.supports_extended;
         d[0].conns[cid].supports_v2 = hs.supports_v2;
         d[0].conns[cid].rx_pos += BT_HANDSHAKE_BYTES;
 
-        // Queue handshake + extended handshake + bitfield/have_all + unchoke (if not paused):
-        hs_wire: [BT_HANDSHAKE_BYTES] u8;
-        _ = bt_handshake_encode(reply_ih[..], d[0].peer_id[..], true, hs_wire[..]);
-        _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], hs_wire[..]);
-        d[0].conns[cid].sent_handshake = true;
+        // Queue handshake (for inbound only; outbound already sent it on connect) + extended handshake + bitfield/have_all + unchoke:
+        if !d[0].conns[cid].sent_handshake {
+          hs_wire: [BT_HANDSHAKE_BYTES] u8;
+          _ = bt_handshake_encode(reply_ih[..], d[0].peer_id[..], true, hs_wire[..]);
+          _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], hs_wire[..]);
+          d[0].conns[cid].sent_handshake = true;
+        }
 
         if hs.supports_extended {
           ext_wire: [512] u8;
@@ -1868,19 +2264,34 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
           if en > 0 { _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], ext_wire[0..<en]); }
         }
 
-        if hs.supports_fast {
+        w_pc := ifx d[0].entries[matched_slot].wire_piece_count > 0
+          then d[0].entries[matched_slot].wire_piece_count
+          else d[0].entries[matched_slot].piece_count;
+        is_full_seed := d[0].entries[matched_slot].wire_piece_offset == 0
+          && d[0].entries[matched_slot].piece_count == w_pc;
+        if is_full_seed && hs.supports_fast {
           ha: [5] u8;
           _ = bt_wire_encode_simple(BT_MSG_HAVE_ALL, ha[..]);
           _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], ha[..]);
         } else {
-          tp := d[0].entries[matched_slot].piece_count;
-          bf_bytes := bt_bitfield_bytes(tp);
-          bf_raw: [OA_SWARM_BITFIELD_BYTES] u8;
-          for b_i: 0..<bf_bytes { bf_raw[b_i] = 0; }
-          for p_i: 0..<tp { _ = bt_bitfield_set(bf_raw[0..<bf_bytes], tp, p_i); }
-          bf_wire: [OA_SWARM_BITFIELD_BYTES + 5] u8;
-          bn := bt_wire_encode_bitfield(bf_raw[0..<bf_bytes], bf_wire[..]);
-          if bn > 0 { _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], bf_wire[0..<bn]); }
+          bf_bytes := bt_bitfield_bytes(w_pc);
+          if bf_bytes > 0 && bf_bytes <= OA_SWARM_SEED_BITFIELD_BYTES {
+            bf_raw: [OA_SWARM_SEED_BITFIELD_BYTES] u8;
+            for b_i: 0..<bf_bytes { bf_raw[b_i] = 0; }
+            p0_off := d[0].entries[matched_slot].wire_piece_offset;
+            for p_i: 0..<d[0].entries[matched_slot].piece_count {
+              _ = bt_bitfield_set(bf_raw[0..<bf_bytes], w_pc, p0_off + p_i);
+            }
+            for ef: 0..<d[0].entries[matched_slot].extra_file_count {
+              er := d[0].entries[matched_slot].extra_files[ef];
+              for p_i: 0..<er.piece_count {
+                _ = bt_bitfield_set(bf_raw[0..<bf_bytes], w_pc, er.wire_piece_offset + p_i);
+              }
+            }
+            bf_wire: [OA_SWARM_SEED_BITFIELD_BYTES + 5] u8;
+            bn := bt_wire_encode_bitfield(bf_raw[0..<bf_bytes], bf_wire[..]);
+            if bn > 0 { _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], bf_wire[0..<bn]); }
+          }
         }
 
         if !d[0].paused && !d[0].entries[matched_slot].paused {
@@ -1904,7 +2315,12 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
       if f.status == BT_FRAME_BAD { oa_seed_drop_conn(d, cid); return; }
       d[0].conns[cid].rx_pos += f.consumed;
 
-      if f.msg_id == BT_MSG_CHOKE {
+      if f.msg_id == BT_MSG_HAVE_ALL {
+        if d[0].conns[cid].is_outbound {
+          oa_seed_drop_conn(d, cid);
+          return;
+        }
+      } else if f.msg_id == BT_MSG_CHOKE {
         d[0].conns[cid].peer_choking = true;
       } else if f.msg_id == BT_MSG_UNCHOKE {
         d[0].conns[cid].peer_choking = false;
@@ -2239,6 +2655,7 @@ oa_seed_run :: (
             }
             if hit {
               d[0].lsd_peer_hits += 1;
+              _ = oa_seed_dial_peer(d, s_l, parsed_lsd.peer, true, now);
               break;
             }
           }
@@ -2246,10 +2663,12 @@ oa_seed_run :: (
       }
     }
 
-    // Periodic tracker re-announces (every 15 minutes; at most 1 slot per loop tick so stdin & peer wire stay <1.5s responsive):
+    // Periodic tracker re-announces (honoring tracker interval / 60-180s when leechers > 0; at most 1 slot per tick):
     if d[0].trackers_enabled && !d[0].paused {
       for s: 0..<OA_SWARM_SEED_SLOTS {
-        if d[0].entries[s].used && !d[0].entries[s].paused && (d[0].entries[s].last_tracker_ms == 0 || now - d[0].entries[s].last_tracker_ms >= 900000) {
+        if !d[0].entries[s].used || d[0].entries[s].paused { continue; }
+        iv_ms := ifx d[0].entries[s].tracker_interval_ms > 0 then d[0].entries[s].tracker_interval_ms else 900000;
+        if d[0].entries[s].last_tracker_ms == 0 || now - d[0].entries[s].last_tracker_ms >= iv_ms {
           ev_code := ifx d[0].entries[s].last_tracker_ms == 0 then BT_TRACKER_EVENT_STARTED else BT_TRACKER_EVENT_NONE;
           oa_seed_announce_entry(d, s, ev_code, now);
           if emit_json { oa_seed_emit_telemetry(d, cxsock_now_ms()); }
@@ -2275,7 +2694,8 @@ oa_seed_run :: (
     for c: 0..<OA_SWARM_SEED_CONNS {
       if d[0].conns[c].used && d[0].conns[c].sock_h >= 0 {
         want := CXNET_READ;
-        if d[0].conns[c].tx_pos < d[0].conns[c].tx_used
+        if d[0].conns[c].connecting
+        || d[0].conns[c].tx_pos < d[0].conns[c].tx_used
         || (d[0].conns[c].req_count > 0 && !d[0].conns[c].am_choking && !d[0].paused) {
           want |= CXNET_WRITE;
         }
@@ -2332,6 +2752,41 @@ oa_seed_run :: (
       up_before := d[0].uploaded_total;
       for c: 0..<OA_SWARM_SEED_CONNS {
         if !d[0].conns[c].used { continue; }
+        if d[0].conns[c].connecting {
+          fin := cxsock_connect_finish(d[0].conns[c].sock_h);
+          if fin == 0 {
+            d[0].conns[c].connecting = false;
+            d[0].conns[c].connected_at_ms = now2;
+            cslot := d[0].conns[c].slot;
+            if cslot >= 0 && d[0].entries[cslot].used {
+              use_v1 := d[0].entries[cslot].has_v1;
+              ih_init := ifx use_v1 then d[0].entries[cslot].infohash_v1[..] else d[0].entries[cslot].infohash_v2[0..<20];
+              hs_init: [BT_HANDSHAKE_BYTES] u8;
+              _ = bt_handshake_encode(ih_init, d[0].peer_id[..], true, hs_init[..]);
+              _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], hs_init[..]);
+              d[0].conns[c].sent_handshake = true;
+              _ = oa_seed_flush_conn(d, c);
+            } else {
+              oa_seed_drop_conn(d, c);
+              continue;
+            }
+          } else if fin != CXSOCK_TIMEOUT || now2 - d[0].conns[c].connected_at_ms >= 5000 {
+            oa_seed_drop_conn(d, c);
+            continue;
+          }
+          continue;
+        }
+        if d[0].conns[c].is_outbound {
+          age_ms := now2 - d[0].conns[c].connected_at_ms;
+          if !d[0].conns[c].got_handshake && age_ms >= 6000 {
+            oa_seed_drop_conn(d, c);
+            continue;
+          }
+          if d[0].conns[c].got_handshake && !d[0].conns[c].peer_interested && d[0].conns[c].uploaded_bytes == 0 && age_ms >= 12000 {
+            oa_seed_drop_conn(d, c);
+            continue;
+          }
+        }
         oa_seed_drain_rx(d, c, now2);
         if d[0].conns[c].used {
           oa_seed_serve_conn(d, c, now2);
@@ -3420,7 +3875,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
           then repo_ans.torrent[pf_client[0].base_url.count..<repo_ans.torrent.count]
           else repo_ans.torrent;
         if rel_rt.count > 1 && rel_rt[0] == '/' {
-          tn_r := pf_http_torrent_bytes(pf_client[..], rel_rt, s[0].torrent_raw[..]);
+          tn_r := pf_http_torrent_bytes(pf_client[..], s[0].http_work[..], rel_rt, s[0].torrent_raw[..]);
           if tn_r > 0 { s[0].torrent_len = tn_r; }
         }
       }
@@ -3463,7 +3918,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
           then f_ans.torrent[pf_client[0].base_url.count..<f_ans.torrent.count]
           else f_ans.torrent;
         if rel_f.count > 1 && rel_f[0] == '/' {
-          tn := pf_http_torrent_bytes(pf_client[..], rel_f, s[0].torrent_raw[..]);
+          tn := pf_http_torrent_bytes(pf_client[..], s[0].http_work[..], rel_f, s[0].torrent_raw[..]);
           if tn > 0 { s[0].torrent_len = tn; }
         }
       }

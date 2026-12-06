@@ -138,26 +138,26 @@ pf_http_trackers :: (client: [] PfHttpClient, w: [] HttpWork, pf_key: string, bo
 }
 
 // Fetches a same-origin .torrent up to PF_MAX_TORRENT_BYTES (4 MB) with zero redirects.
-pf_http_torrent_bytes :: (client: [] PfHttpClient, torrent_path: string, out: [] u8) -> int #effects(all) {
+// Uses pure-Coax http_do so raw binary SHA-1/SHA-256 hashes containing 0x0d 0x0a are never mangled.
+pf_http_torrent_bytes :: (client: [] PfHttpClient, w: [] HttpWork, torrent_path: string, out: [] u8) -> int #effects(all) {
   if !pf_base_origin_ok(client[0].base_url) || torrent_path.count < 2 || torrent_path[0] != '/' || torrent_path[1] == '/' { return -1; }
   if !pf_safe_rel_path(cast(string) torrent_path[1..<torrent_path.count]) || out.count < 2 { return -1; }
   if pf_latch_open(pf_http_now_ms(), client[0].down_until_ms) { return -2; }
-  url_buf: [1024] u8; err_buf: [1024] u8;
+  url_buf: [1024] u8;
   url := pf_http_cat(client[0].base_url, torrent_path, "", url_buf[..]);
   if url.count == 0 { return -1; }
   cap := ifx out.count <= PF_MAX_TORRENT_BYTES then out else out[0..<PF_MAX_TORRENT_BYTES];
-  // Zero redirects (no -L), strict 4,000,000 byte ceiling (--max-filesize), and 30s hard timeout.
-  argv := [9] string.["curl", "--silent", "--show-error", "--fail", "--max-time", "30", "--max-filesize", "4000000", url];
-  got := proc_run(argv[..], PF_TORRENT_TIMEOUT_MS + 2000, cap, err_buf[..]);
-  if got.timed_out || got.started != 0 {
+  hdr := [1] string.[client[0].user_agent];
+  r := http_do(w, "GET", url, hdr[..], "", PF_TORRENT_TIMEOUT_MS, 0, cap);
+  if r.error != HTTP_OK {
     client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
     return -2;
   }
-  if got.cut || got.status != 0 { return -1; }
-  verdict := pf_admit_torrent_bytes(200, cap[0..<got.out_n]);
+  if r.code != 200 || r.n <= 0 { return -1; }
+  verdict := pf_admit_torrent_bytes(r.code, cap[0..<r.n]);
   if verdict == PfOutcome.unreachable {
     client[0].down_until_ms = pf_latch_trip(pf_http_now_ms());
     return -2;
   }
-  return ifx verdict == PfOutcome.ok then got.out_n else -1;
+  return ifx verdict == PfOutcome.ok then r.n else -1;
 }
