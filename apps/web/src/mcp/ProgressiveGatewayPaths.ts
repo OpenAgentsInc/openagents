@@ -125,7 +125,12 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   drive_create_or_update_file: "openagents.drive.create_or_update_file",
   drive_create_folder: "openagents.drive.create_folder",
   drive_trash_file: "openagents.drive.trash_file",
-  drive_sync_now: "openagents.drive.sync_now"
+  drive_sync_now: "openagents.drive.sync_now",
+  // Project-Scoped Closed-Loop Interactions & Attention Inbox
+  list_project_interactions: "openagents.interactions.list_project",
+  create_project_interaction: "openagents.interactions.create",
+  resolve_project_interaction: "openagents.interactions.resolve",
+  list_attention_inbox: "openagents.interactions.attention_inbox"
 }
 
 export const OPENAGENTS_NAMESPACES = [
@@ -149,5 +154,6 @@ export const OPENAGENTS_NAMESPACES = [
   "openagents.calendar",
   "openagents.notes",
   "openagents.briefings",
-  "openagents.drive"
+  "openagents.drive",
+  "openagents.interactions"
 ] as const

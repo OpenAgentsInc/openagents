@@ -75,6 +75,7 @@ import {
   SarahHostedBroker
 } from "./hosted/HostedSeams.ts"
 import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
+import { InteractionService } from "./InteractionService.ts"
 import {
   IssueThreadLinkStore,
   IssueTrackerRegistry,
@@ -106,6 +107,7 @@ import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
+import { InteractionsRoutes } from "./routes/interactionsRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
@@ -279,6 +281,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
 
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
+    InteractionService.layerFromEnv.pipe(Layer.provideMerge(CoreControlPlane)),
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
       Layer.provideMerge(CoreControlPlane),
@@ -512,6 +515,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SessionControlRoutes,
     TeamsRoutes,
     ProjectsRoutes,
+    InteractionsRoutes,
     ProjectAutomationRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,

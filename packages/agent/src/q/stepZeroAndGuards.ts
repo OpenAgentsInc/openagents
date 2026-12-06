@@ -342,6 +342,10 @@ export class QHypothesisTracker {
     })
   }
 
+  removeHypothesis(id: string): boolean {
+    return this.active.delete(id)
+  }
+
   recordPredictionOutcome(
     expectation: QVerificationExpectation,
     obs: QVerificationObservation

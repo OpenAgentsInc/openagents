@@ -25,6 +25,10 @@ import {
   resolveSessionSymbolicLedgerPath
 } from "./q/liveSymbolicHarness.ts"
 import {
+  applyInteractionResolutionToPersistedSession,
+  type ApplyAgentQInteractionResolutionResult
+} from "./q/symbolicInteractions.ts"
+import {
   renderEpochCompiledLedgerPrompt,
   type QSymbolicStateLedger
 } from "./q/symbolicLedger.ts"
@@ -256,6 +260,54 @@ export class OpenAgentsEngine {
       ledgerPath,
       ledger,
       epochLedgerXml: ledger ? renderEpochCompiledLedgerPrompt(ledger) : null
+    }
+  }
+
+  /**
+   * Resolves an OpenAgents Protocol `Interaction` (`ixn_`) into the session's
+   * persisted `QSymbolicStateLedger` (`compactionImmuneConstraints` + hypothesis pruning)
+   * and queues a context note for the next turn boundary.
+   */
+  resolveAgentQSymbolicInteraction(input: {
+    readonly conversationOrSessionId?: string | undefined
+    readonly interaction: {
+      readonly interactionId: string
+      readonly title: string
+      readonly prompt: string
+      readonly choices: ReadonlyArray<{
+        readonly id: string
+        readonly label: string
+        readonly description?: string | undefined
+        readonly recommended?: boolean | undefined
+        readonly requireReason?: boolean | undefined
+      }>
+    }
+    readonly resolution: {
+      readonly channel: "in_app" | "email" | "slack" | "sms" | "mcp_push"
+      readonly respondentLabel: string
+      readonly choiceId?: string | undefined
+      readonly choiceLabel?: string | undefined
+      readonly freeformText?: string | undefined
+    }
+  }): ApplyAgentQInteractionResolutionResult & {
+    readonly sessionId: string
+    readonly conversationId: string
+  } {
+    const convKey =
+      input.conversationOrSessionId?.trim() || this.ctx.activeConversationId || "__default__"
+    const resolvedSessionId = this.resolveSessionIdForConversation(convKey) ?? convKey
+    const sessionsRoot = resolveOpenAgentsSessionsRoot(this.ctx.effectiveSessionsDir)
+    const applied = applyInteractionResolutionToPersistedSession({
+      sessionsRoot,
+      sessionId: resolvedSessionId,
+      interaction: input.interaction,
+      resolution: input.resolution
+    })
+    this.queueConversationContextNote(convKey, applied.resumePrompt)
+    return {
+      ...applied,
+      sessionId: resolvedSessionId,
+      conversationId: convKey
     }
   }
 

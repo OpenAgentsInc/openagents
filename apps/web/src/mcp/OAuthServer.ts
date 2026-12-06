@@ -345,6 +345,11 @@ export const BRIEFINGS_MCP_WRITE_TOOLS = new Set<string>([
   "briefings_mark_read"
 ])
 
+export const INTERACTIONS_MCP_WRITE_TOOLS = new Set<string>([
+  "create_project_interaction",
+  "resolve_project_interaction"
+])
+
 /**
  * Determines minimum required OAuth scopes for an MCP JSON-RPC method + target name.
  */
@@ -369,7 +374,8 @@ export const requiredScopesForMcpCall = (
       CAPABILITIES_MCP_WRITE_TOOLS.has(target) ||
       BROWSER_MCP_WRITE_TOOLS.has(target) ||
       PERSONAL_CONNECTORS_MCP_WRITE_TOOLS.has(target) ||
-      BRIEFINGS_MCP_WRITE_TOOLS.has(target)
+      BRIEFINGS_MCP_WRITE_TOOLS.has(target) ||
+      INTERACTIONS_MCP_WRITE_TOOLS.has(target)
     ) {
       return ["mcp:write"]
     }

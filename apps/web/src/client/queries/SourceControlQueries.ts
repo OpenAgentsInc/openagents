@@ -241,13 +241,19 @@ export class InboxIssuesQuery extends Query.Service<InboxIssuesQuery>()(
   )
 }
 
+import {
+  InteractionQueriesBrowser,
+  InteractionQueriesSsr
+} from "./InteractionQueries.ts"
+
 export const SourceControlQueriesBrowser = Layer.mergeAll(
   ProjectPrDetailQuery.layerBrowser,
   ProjectPrReviewGuideQuery.layerBrowser,
   ProjectIssuesQuery.layerBrowser,
   ProjectIssueDetailQuery.layerBrowser,
   InboxPullRequestsQuery.layerBrowser,
-  InboxIssuesQuery.layerBrowser
+  InboxIssuesQuery.layerBrowser,
+  InteractionQueriesBrowser
 )
 
 export const SourceControlQueriesSsr = Layer.mergeAll(
@@ -256,5 +262,6 @@ export const SourceControlQueriesSsr = Layer.mergeAll(
   ProjectIssuesQuery.layerSsr,
   ProjectIssueDetailQuery.layerSsr,
   InboxPullRequestsQuery.layerSsr,
-  InboxIssuesQuery.layerSsr
+  InboxIssuesQuery.layerSsr,
+  InteractionQueriesSsr
 )

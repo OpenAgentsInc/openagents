@@ -544,6 +544,11 @@ export class LinkIssueThreadCommand extends Command.Service<LinkIssueThreadComma
   )
 }
 
+import {
+  InteractionCommandsBrowser,
+  InteractionCommandsNoop
+} from "../queries/InteractionQueries.ts"
+
 export const SourceControlCommandsBrowser = Layer.mergeAll(
   SubmitPrReviewCommand.layerBrowser,
   AddPrCommentCommand.layerBrowser,
@@ -557,7 +562,8 @@ export const SourceControlCommandsBrowser = Layer.mergeAll(
   CommentIssueCommand.layerBrowser,
   TransitionIssueCommand.layerBrowser,
   WorkOnIssueCommand.layerBrowser,
-  LinkIssueThreadCommand.layerBrowser
+  LinkIssueThreadCommand.layerBrowser,
+  InteractionCommandsBrowser
 )
 
 export const SourceControlCommandsNoop = Layer.mergeAll(
@@ -573,5 +579,6 @@ export const SourceControlCommandsNoop = Layer.mergeAll(
   CommentIssueCommand.layerNoop,
   TransitionIssueCommand.layerNoop,
   WorkOnIssueCommand.layerNoop,
-  LinkIssueThreadCommand.layerNoop
+  LinkIssueThreadCommand.layerNoop,
+  InteractionCommandsNoop
 )

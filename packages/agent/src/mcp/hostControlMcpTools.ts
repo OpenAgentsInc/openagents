@@ -196,6 +196,25 @@ export interface HostControlMcpBackend {
   readonly getAgentQLedger?: ((input: {
     readonly sessionId?: string | undefined
   }) => Promise<unknown>) | undefined
+  readonly synthesizeSessionInteraction?: ((input: {
+    readonly sessionId?: string | undefined
+    readonly guidance?: string | undefined
+    readonly channel?: "in_app" | "email" | "slack" | "sms" | "mcp_push" | undefined
+    readonly sessionTainted?: boolean | undefined
+    readonly confirmTaintedSend?: boolean | undefined
+  }) => Promise<unknown>) | undefined
+  readonly resolveSessionInteraction?: ((input: {
+    readonly sessionId: string
+    readonly interactionId: string
+    readonly title: string
+    readonly prompt: string
+    readonly channel: "in_app" | "email" | "slack" | "sms" | "mcp_push"
+    readonly respondentLabel: string
+    readonly choiceId?: string | undefined
+    readonly choiceLabel?: string | undefined
+    readonly freeformText?: string | undefined
+    readonly resumeNow?: boolean | undefined
+  }) => Promise<unknown>) | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> =>
@@ -569,6 +588,50 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: "SynthesizeSessionInteraction",
+    description:
+      "Synthesizes a pointed multiple-choice Interaction ([ASK] digest draft) and secret-redacted supporting context from a session's QSymbolicStateLedger, enforcing #authority taint safety.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        guidance: { type: "string" },
+        channel: {
+          type: "string",
+          enum: ["in_app", "email", "slack", "sms", "mcp_push"]
+        },
+        sessionTainted: { type: "boolean" },
+        confirmTaintedSend: { type: "boolean" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ResolveSessionInteraction",
+    description:
+      "Folds a resolved stakeholder Interaction into Agent Q's compactionImmuneConstraints at an Epoch boundary and optionally resumes the session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        interactionId: { type: "string" },
+        title: { type: "string" },
+        prompt: { type: "string" },
+        channel: {
+          type: "string",
+          enum: ["in_app", "email", "slack", "sms", "mcp_push"]
+        },
+        respondentLabel: { type: "string" },
+        choiceId: { type: "string" },
+        choiceLabel: { type: "string" },
+        freeformText: { type: "string" },
+        resumeNow: { type: "boolean" }
+      },
+      required: ["sessionId", "interactionId", "title", "prompt"],
+      additionalProperties: false
+    }
   }
 ]
 
@@ -838,6 +901,71 @@ export async function dispatchHostControlMcpTool(
       const sid = asStr(args["sessionId"]).trim()
       return await backend.getAgentQLedger({
         ...(sid ? { sessionId: sid } : {})
+      })
+    }
+    case "SynthesizeSessionInteraction": {
+      if (!backend.synthesizeSessionInteraction) {
+        return { ok: false, error: "SynthesizeSessionInteraction is not configured on this host." }
+      }
+      const sid = asStr(args["sessionId"]).trim()
+      const guidance = asStr(args["guidance"]).trim()
+      const rawCh = asStr(args["channel"]).trim()
+      const channel =
+        rawCh === "in_app" ||
+        rawCh === "email" ||
+        rawCh === "slack" ||
+        rawCh === "sms" ||
+        rawCh === "mcp_push"
+          ? rawCh
+          : undefined
+      return await backend.synthesizeSessionInteraction({
+        ...(sid ? { sessionId: sid } : {}),
+        ...(guidance ? { guidance } : {}),
+        ...(channel ? { channel } : {}),
+        ...(typeof args["sessionTainted"] === "boolean"
+          ? { sessionTainted: args["sessionTainted"] }
+          : {}),
+        ...(typeof args["confirmTaintedSend"] === "boolean"
+          ? { confirmTaintedSend: args["confirmTaintedSend"] }
+          : {})
+      })
+    }
+    case "ResolveSessionInteraction": {
+      if (!backend.resolveSessionInteraction) {
+        return { ok: false, error: "ResolveSessionInteraction is not configured on this host." }
+      }
+      const sessionId = asStr(args["sessionId"]).trim()
+      const interactionId = asStr(args["interactionId"]).trim()
+      const title = asStr(args["title"]).trim()
+      const prompt = asStr(args["prompt"]).trim()
+      if (!sessionId || !interactionId || !title || !prompt) {
+        throw new Error(
+          "ResolveSessionInteraction requires sessionId, interactionId, title, and prompt"
+        )
+      }
+      const rawCh = asStr(args["channel"]).trim()
+      const channel =
+        rawCh === "email" ||
+        rawCh === "slack" ||
+        rawCh === "sms" ||
+        rawCh === "mcp_push"
+          ? rawCh
+          : "in_app"
+      const respondentLabel = asStr(args["respondentLabel"]).trim() || "Stakeholder"
+      const choiceId = asStr(args["choiceId"]).trim()
+      const choiceLabel = asStr(args["choiceLabel"]).trim()
+      const freeformText = asStr(args["freeformText"]).trim()
+      return await backend.resolveSessionInteraction({
+        sessionId,
+        interactionId,
+        title,
+        prompt,
+        channel,
+        respondentLabel,
+        ...(choiceId ? { choiceId } : {}),
+        ...(choiceLabel ? { choiceLabel } : {}),
+        ...(freeformText ? { freeformText } : {}),
+        ...(typeof args["resumeNow"] === "boolean" ? { resumeNow: args["resumeNow"] } : {})
       })
     }
     default:

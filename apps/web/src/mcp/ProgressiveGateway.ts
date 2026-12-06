@@ -5,6 +5,10 @@ import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
 import { BriefingService } from "../server/BriefingService.ts"
+import {
+  InteractionService,
+  makeInteractionServiceImpl
+} from "../server/InteractionService.ts"
 import { BrowserSessionVault } from "../server/BrowserSessionVault.ts"
 import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
 import { ConsumerOAuthService } from "../server/ConsumerOAuthService.ts"
@@ -29,6 +33,10 @@ import {
   BriefingsMcpToolkit,
   makeBriefingsToolkitHandlers
 } from "./BriefingsControlPlane.ts"
+import {
+  InteractionsMcpToolkit,
+  makeInteractionsToolkitHandlers
+} from "./InteractionsControlPlane.ts"
 import {
   BrowserMcpToolkit,
   makeBrowserToolkitHandlers
@@ -709,7 +717,8 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
     ...Object.values(WebMcpToolkit.tools),
     ...Object.values(PersonalConnectorsMcpToolkit.tools),
     ...Object.values(ScopedConnectorsMcpToolkit.tools),
-    ...Object.values(BriefingsMcpToolkit.tools)
+    ...Object.values(BriefingsMcpToolkit.tools),
+    ...Object.values(InteractionsMcpToolkit.tools)
   ]
   return allTools.map((tool) => {
     const flatName = tool.name
@@ -901,6 +910,22 @@ export class ProgressiveGateway extends Context.Service<
               memoryLedger: Option.getOrUndefined(memoryLedgerOpt),
               mobilePush: Option.getOrUndefined(mobilePushOpt)
             })
+      const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
+      const fallbackWorkspaceStore =
+        workspaceStoreOpt._tag === "Some"
+          ? workspaceStoreOpt.value
+          : yield* Effect.provide(
+              ProjectWorkspaceStore,
+              ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(TeamProjectStore.layerMemory))
+            )
+      const interactionService =
+        interactionServiceOpt._tag === "Some"
+          ? interactionServiceOpt.value
+          : makeInteractionServiceImpl({
+              workspaceStore: fallbackWorkspaceStore,
+              eventStore: store,
+              hub
+            })
 
       const coreHandlersLayer = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
       const projectsHandlersLayer = makeProjectsToolkitHandlers({
@@ -945,6 +970,9 @@ export class ProgressiveGateway extends Context.Service<
       const briefingsHandlersLayer = makeBriefingsToolkitHandlers({
         briefings: briefingService
       })
+      const interactionsHandlersLayer = makeInteractionsToolkitHandlers({
+        interactions: interactionService
+      })
 
       const coreWithHandler = yield* OpenAgentsMcpToolkit.pipe(Effect.provide(coreHandlersLayer))
       const projectsWithHandler = yield* ProjectsMcpToolkit.pipe(
@@ -971,6 +999,9 @@ export class ProgressiveGateway extends Context.Service<
       )
       const briefingsWithHandler = yield* BriefingsMcpToolkit.pipe(
         Effect.provide(briefingsHandlersLayer)
+      )
+      const interactionsWithHandler = yield* InteractionsMcpToolkit.pipe(
+        Effect.provide(interactionsHandlersLayer)
       )
 
       const loadDynamicCatalog = (
@@ -1134,6 +1165,10 @@ export class ProgressiveGateway extends Context.Service<
               BriefingsMcpToolkit.tools,
               found.flatName
             )
+            const isInteractions = Object.prototype.hasOwnProperty.call(
+              InteractionsMcpToolkit.tools,
+              found.flatName
+            )
             const execEffect = isCore
               ? (coreWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                   found.flatName,
@@ -1176,6 +1211,11 @@ export class ProgressiveGateway extends Context.Service<
                               )
                             : isBriefings
                             ? (briefingsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
+                                found.flatName,
+                                argsObj
+                              )
+                            : isInteractions
+                            ? (interactionsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                                 found.flatName,
                                 argsObj
                               )

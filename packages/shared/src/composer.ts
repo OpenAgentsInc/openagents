@@ -132,6 +132,9 @@ export const ComposerSlashCommandName = Schema.Literals([
   "clear",
   "model",
   "tbench",
+  "ask",
+  "email",
+  "slack",
   "claude",
   "agy",
   "antigravity",
@@ -188,6 +191,24 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     label: "/tbench",
     description: "Load a Terminal-Bench container task for Agent Q practice with live status & verifier",
     usage: "/tbench [task | random | list | verify | status | reset | stop]"
+  },
+  {
+    command: "ask",
+    label: "/ask",
+    description: "Create a structured decision card from session context to unblock this thread",
+    usage: "/ask [@teammate] [question]"
+  },
+  {
+    command: "email",
+    label: "/email",
+    description: "Send an [ASK] decision digest email with 1-click choices linked to this session",
+    usage: "/email <recipient@domain> [question]"
+  },
+  {
+    command: "slack",
+    label: "/slack",
+    description: "Post an [ASK] decision card to Slack and route replies back to this session",
+    usage: "/slack <#channel|@handle> [question]"
   }
 ]
 

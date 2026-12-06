@@ -12,6 +12,7 @@ import {
   MAX_LIBRARY_UPLOAD_BYTES
 } from "@openagentsinc/shared/project-library-files.ts"
 import { DocumentText } from "../DocumentText.ts"
+import { InteractionService } from "../InteractionService.ts"
 import {
   AddLibraryCommentRequest,
   CoordinatorMessageRequest,
@@ -235,6 +236,7 @@ export const ProjectsRoutes = HttpRouter.addAll(
       projectCoordinator,
       authenticate
     } = yield* ApiRouteSharedContext
+    const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
 
     return [
       declareRoute(
@@ -323,19 +325,35 @@ export const ProjectsRoutes = HttpRouter.addAll(
             const id = yield* readSessionId
             const payload = yield* decodeJsonBody(CoordinatorMessageRequest, req)
             const callbackUrl = resolveSandboxCallbackUrl(req)
+            const sessionCtx = {
+              accountId: principal.accountId,
+              accountKind: principal.kind,
+              workosUserId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              label: principal.label,
+              email: principal.email,
+              callbackUrl
+            }
+            if (interactionServiceOpt._tag === "Some") {
+              const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
+              const proto = (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
+                (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
+              const reqOrigin = host ? `${proto}://${host}` : "https://openagents.com"
+              const slashHandled = yield* interactionServiceOpt.value.tryHandleCoordinatorSlashCommand(
+                principal.accountId,
+                id,
+                payload.text,
+                { origin: reqOrigin, ctx: sessionCtx }
+              )
+              if (slashHandled) {
+                return yield* jsonResponse(slashHandled, 200, { "cache-control": "no-store" })
+              }
+            }
             const result = yield* projectCoordinator.handleMessage(
               principal.accountId,
               id,
               payload,
-              {
-                accountId: principal.accountId,
-                accountKind: principal.kind,
-                workosUserId: principal.workosUserId,
-                organizationId: principal.organizationId,
-                label: principal.label,
-                email: principal.email,
-                callbackUrl
-              }
+              sessionCtx
             )
             return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapAnyError))

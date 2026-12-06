@@ -744,6 +744,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "sessionControlRoutes",
   "teamsRoutes",
   "projectsRoutes",
+  "interactionsRoutes",
   "projectAutomationRoutes",
   "desktopHostRoutes",
   "memoryChatInternalRoutes",

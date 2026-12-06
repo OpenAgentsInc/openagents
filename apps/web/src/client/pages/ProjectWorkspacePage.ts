@@ -12,21 +12,11 @@ import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
-import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriageCard, PullRequestReviewPane, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
+import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriageCard, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
-  AddPrCommentCommand,
-  CommentIssueCommand,
-  CreateIssueCommand,
-  GeneratePrReviewGuideCommand,
-  LinkIssueThreadCommand,
-  ReplyPrReviewThreadCommand,
-  ResolvePrReviewThreadCommand,
-  SubmitPrReviewCommand,
-  TransitionIssueCommand,
-  UpdatePrLabelsCommand,
-  UpdatePrReviewersCommand,
-  WorkOnIssueCommand,
-  WorkOnPrCommand
+  AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
+  LinkIssueThreadCommand, ReplyPrReviewThreadCommand, ResolvePrReviewThreadCommand, SubmitPrReviewCommand,
+  TransitionIssueCommand, UpdatePrLabelsCommand, UpdatePrReviewersCommand, WorkOnIssueCommand, WorkOnPrCommand
 } from "../commands/SourceControlCommands.ts"
 import {
   AddLibraryCommentCommand,
@@ -75,6 +65,7 @@ import {
   ProjectWorkspaceQuery
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
+import { ProjectInteractionsHost } from "../components/ProjectInteractionsHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
@@ -238,6 +229,7 @@ export const ProjectWorkspacePage = Html.component({
     refreshNonce: 0,
     mcpRefreshNonce: 0,
     workflowRefreshNonce: 0,
+    interactionsRefreshNonce: 0,
     busyWorkflowRunId: null,
     busyWorkflowQuestionKey: null,
     mcpForceRefreshTools: false,
@@ -581,6 +573,7 @@ export const ProjectWorkspacePage = Html.component({
       return $.evolve({
         sendingCoordinator: false,
         refreshNonce: $.model.refreshNonce + 1,
+        interactionsRefreshNonce: $.model.interactionsRefreshNonce + 1,
         overviewTab: nextTab,
         proposedPlan: resp.proposedPlan ?? null,
         coordinatorNotice: nextNotice,
@@ -1310,6 +1303,15 @@ export const ProjectWorkspacePage = Html.component({
             workflowRefreshNonce: $.model.workflowRefreshNonce + 1,
             error: null
           }),
+    NotifiedInteractionsChanged: ($, { notice }) =>
+      $.evolve({
+        refreshNonce: $.model.refreshNonce + 1,
+        interactionsRefreshNonce: $.model.interactionsRefreshNonce + 1,
+        coordinatorNotice: notice,
+        error: null
+      }),
+    NotifiedInteractionsError: ($, { message }) =>
+      $.evolve({ error: message }),
     ClickedViewWorkflowsTab: ($) =>
       $.evolve({
         overviewTab: "routines" as const,
@@ -2842,6 +2844,22 @@ export const ProjectWorkspacePage = Html.component({
                                 )
                               )
                               : null,
+                            ProjectInteractionsHost(h, {
+                              key: `project-interactions-host-${project.id}`,
+                              props: {
+                                projectId: project.id,
+                                refresh: model.interactionsRefreshNonce,
+                                defaultTargetConversationId: coordSessionId
+                              },
+                              onEmit: {
+                                RequestedOpenSession: ({ conversationId }) =>
+                                  ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
+                                ChangedInteractions: ({ notice }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
+                                InteractionError: ({ message }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
+                              }
+                            }),
                             workspace.threads.length === 0 && openWorkflowQuestions.length === 0
                               ? EmptyMessage(h, {
                                 icon: "git-branch",
@@ -2850,77 +2868,17 @@ export const ProjectWorkspacePage = Html.component({
                                   "Send tasks to the coordinator on the left or click New Thread to spin up isolated branch work."
                               })
                               : h.div.class("flex flex-col gap-4").children(
-                                openWorkflowQuestions.length > 0
-                                  ? h.div
-                                    .attrs({ "data-testid": "waiting-workflow-approvals" })
-                                    .class("flex flex-col gap-2")
-                                    .children(
-                                      h.div.class("flex items-center justify-between gap-2 px-0.5").children(
-                                        h.span.class("text-[11px] font-semibold uppercase tracking-wide text-tertiary").children(
-                                          "Waiting on you · Workflows"
-                                        ),
-                                        Badge(h, {
-                                          color: "info",
-                                          variant: "soft",
-                                          size: "sm",
-                                          pill: true,
-                                          children: String(openWorkflowQuestions.length)
-                                        })
-                                      ),
-                                      ...openWorkflowQuestions.map((q) => {
-                                        const qKey = `${q.runId}:${q.stepName}`
-                                        const busy = model.busyWorkflowQuestionKey === qKey
-                                        return h.div
-                                          .key(`waiting-wf-q-${qKey}`)
-                                          .attrs({
-                                            "data-testid": `waiting-workflow-question-${q.runId}-${q.stepName}`
-                                          })
-                                          .class("flex flex-col gap-2 rounded-xl border border-strong bg-surface p-3")
-                                          .children(
-                                            h.div.class("flex items-center justify-between gap-2").children(
-                                              h.span.class("truncate text-[11px] font-medium text-secondary").children(
-                                                q.workflowName
-                                              ),
-                                              Button(h, {
-                                                color: "secondary",
-                                                variant: "ghost",
-                                                size: "3xs",
-                                                attrs: { "data-testid": `waiting-wf-inspect-${q.stepName}` },
-                                                onClick: ProjectWorkspacePageMessage.ClickedViewWorkflowsTab(),
-                                                children: "Inspect run"
-                                              })
-                                            ),
-                                            h.span.class("text-xs font-semibold text-primary").children(q.title),
-                                            q.body
-                                              ? h.p.class("line-clamp-2 text-xs text-secondary").children(q.body)
-                                              : null,
-                                            h.div.class("flex flex-wrap gap-1.5").children(
-                                              ...q.choices.map((choice, idx) =>
-                                                Button(h, {
-                                                  key: `${qKey}-${choice.value}`,
-                                                  color: idx === 0 ? "primary" : "secondary",
-                                                  variant: idx === 0 ? "solid" : "outline",
-                                                  size: "2xs",
-                                                  disabled: busy,
-                                                  loading: busy,
-                                                  attrs: {
-                                                    "data-testid": `waiting-wf-choice-${q.stepName}-${choice.value}`
-                                                  },
-                                                  onClick: choice.requireReason
-                                                    ? ProjectWorkspacePageMessage.ClickedViewWorkflowsTab()
-                                                    : ProjectWorkspacePageMessage.AnsweredWorkflowQuestion({
-                                                        runId: q.runId,
-                                                        stepName: q.stepName,
-                                                        choice: choice.value
-                                                      }),
-                                                  children: choice.value
-                                                })
-                                              )
-                                            )
-                                          )
-                                      })
-                                    )
-                                  : null,
+                                renderWaitingWorkflowQuestionsSection(h, {
+                                  questions: openWorkflowQuestions,
+                                  busyQuestionKey: model.busyWorkflowQuestionKey,
+                                  onInspectTab: ProjectWorkspacePageMessage.ClickedViewWorkflowsTab(),
+                                  onAnswerChoice: ({ runId, stepName, choice }) =>
+                                    ProjectWorkspacePageMessage.AnsweredWorkflowQuestion({
+                                      runId,
+                                      stepName,
+                                      choice
+                                    })
+                                }),
                                 renderTriageSection("Waiting on you", "info", waitingThreads),
                                 renderTriageSection("Ready for review", "success", reviewThreads),
                                 renderTriageSection("Working", "warning", workingThreads),

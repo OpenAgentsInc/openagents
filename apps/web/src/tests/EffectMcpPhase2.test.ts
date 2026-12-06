@@ -409,7 +409,7 @@ describe("Phase 2: Effect MCP OAuth 2.1 Client, Encrypted Vault, Subscriptions &
             projectId: "proj_mcp",
             publicOrigin
           })
-          assert.strictEqual(firstList.tools.length, 95)
+          assert.strictEqual(firstList.tools.length, 99)
           assert.isFalse(firstList.fromCache)
 
           const cachedList = yield* gateway.listProjectTools({

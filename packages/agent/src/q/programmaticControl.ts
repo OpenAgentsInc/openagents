@@ -21,6 +21,10 @@ import {
   parseTBenchSlashCommand,
   type ComposerTBenchTaskOption
 } from "@openagentsinc/shared/composer.ts"
+import type {
+  InteractionChoice,
+  InteractionDeliveryChannel
+} from "@openagentsinc/shared/interactions.ts"
 import {
   AGENT_Q_CONTEXT_TOKENS,
   AGENT_Q_DISPLAY_NAME,
@@ -33,6 +37,10 @@ import type {
 } from "../engine/engineTypes.ts"
 import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
 import { dispatchProgrammaticHttpRequest } from "./programmaticHttpRouter.ts"
+import {
+  synthesizeAgentQSessionInteraction,
+  type SynthesizedAgentQInteractionResult
+} from "./symbolicInteractions.ts"
 import {
   TBenchPracticeCoordinator,
   type TBenchCatalogOptions
@@ -548,6 +556,96 @@ export class AgentQControlCoordinator {
       Array.from(this.sessions.keys()).pop() ||
       ""
     return this.engine.getAgentQSymbolicLedger(target || undefined)
+  }
+
+  synthesizeInteraction(input: {
+    readonly conversationOrSessionId?: string | undefined
+    readonly guidance?: string | undefined
+    readonly channel?: InteractionDeliveryChannel | undefined
+    readonly sessionTainted?: boolean | undefined
+    readonly confirmTaintedSend?: boolean | undefined
+  }): SynthesizedAgentQInteractionResult & {
+    readonly sessionId: string | null
+    readonly conversationId: string | null
+  } {
+    const detail = input.conversationOrSessionId
+      ? this.getSession(input.conversationOrSessionId)
+      : null
+    const ledgerSnap = this.getLedger(input.conversationOrSessionId)
+    const lastAssistantMsg = detail
+      ? [...detail.messages].reverse().find((m) => m.role === "assistant" && m.text.trim().length > 0)
+      : undefined
+    const synthesized = synthesizeAgentQSessionInteraction({
+      ledger: ledgerSnap.ledger,
+      ...(detail?.title ? { sessionTitle: detail.title } : {}),
+      ...(input.guidance !== undefined ? { guidance: input.guidance } : {}),
+      ...(lastAssistantMsg?.text ? { recentQuestionText: lastAssistantMsg.text } : {}),
+      ...(input.channel !== undefined ? { channel: input.channel } : {}),
+      ...(input.sessionTainted !== undefined ? { sessionTainted: input.sessionTainted } : {}),
+      ...(input.confirmTaintedSend !== undefined
+        ? { confirmTaintedSend: input.confirmTaintedSend }
+        : {})
+    })
+    return {
+      ...synthesized,
+      sessionId: ledgerSnap.sessionId,
+      conversationId: detail?.id ?? ledgerSnap.conversationId
+    }
+  }
+
+  async resolveInteraction(input: {
+    readonly conversationOrSessionId: string
+    readonly interaction: {
+      readonly interactionId: string
+      readonly title: string
+      readonly prompt: string
+      readonly choices: ReadonlyArray<InteractionChoice>
+    }
+    readonly resolution: {
+      readonly channel: InteractionDeliveryChannel
+      readonly respondentLabel: string
+      readonly choiceId?: string | undefined
+      readonly choiceLabel?: string | undefined
+      readonly freeformText?: string | undefined
+    }
+    readonly resumeNow?: boolean | undefined
+    readonly syncUi?: boolean | undefined
+  }) {
+    const detail = this.getSession(input.conversationOrSessionId)
+    const convId = detail?.id ?? input.conversationOrSessionId.trim()
+    const applied = this.engine.resolveAgentQSymbolicInteraction({
+      conversationOrSessionId: convId,
+      interaction: input.interaction,
+      resolution: input.resolution
+    })
+
+    let resumed = false
+    let turnResult: AgentQTurnResult | null = null
+    if (input.resumeNow === true) {
+      const rec = this.sessions.get(convId)
+      if (rec?.status === "running") {
+        const steered = await this.steer({
+          conversationId: convId,
+          message: applied.resumePrompt,
+          ...(input.syncUi !== undefined ? { syncUi: input.syncUi } : {})
+        })
+        resumed = steered.ok
+      } else {
+        turnResult = await this.runTurn({
+          conversationId: convId,
+          prompt: applied.resumePrompt,
+          ...(input.syncUi !== undefined ? { syncUi: input.syncUi } : {})
+        })
+        resumed = turnResult.ok
+      }
+    }
+
+    return {
+      ok: true as const,
+      ...applied,
+      resumed,
+      ...(turnResult ? { turn: turnResult } : {})
+    }
   }
 
   private toSummary(rec: MutableSessionRecord): AgentQSessionSummary {

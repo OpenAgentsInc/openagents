@@ -66,6 +66,37 @@ export interface ProgrammaticControlHttpSurface {
     answer: Record<string, string | number | boolean | ReadonlyArray<string>>,
     sessionId?: string
   ) => Promise<boolean>
+  readonly synthesizeInteraction?: (input: {
+    readonly conversationOrSessionId?: string | undefined
+    readonly guidance?: string | undefined
+    readonly channel?: "in_app" | "email" | "slack" | "sms" | "mcp_push" | undefined
+    readonly sessionTainted?: boolean | undefined
+    readonly confirmTaintedSend?: boolean | undefined
+  }) => unknown
+  readonly resolveInteraction?: (input: {
+    readonly conversationOrSessionId: string
+    readonly interaction: {
+      readonly interactionId: string
+      readonly title: string
+      readonly prompt: string
+      readonly choices: ReadonlyArray<{
+        readonly id: string
+        readonly label: string
+        readonly description?: string | undefined
+        readonly recommended?: boolean | undefined
+        readonly requireReason?: boolean | undefined
+      }>
+    }
+    readonly resolution: {
+      readonly channel: "in_app" | "email" | "slack" | "sms" | "mcp_push"
+      readonly respondentLabel: string
+      readonly choiceId?: string | undefined
+      readonly choiceLabel?: string | undefined
+      readonly freeformText?: string | undefined
+    }
+    readonly resumeNow?: boolean | undefined
+    readonly syncUi?: boolean | undefined
+  }) => Promise<unknown>
   readonly tbench?: {
     readonly listTasks: (opts?: {
       readonly suite?: "auto" | "tb4" | "tb2" | undefined
@@ -228,6 +259,98 @@ export async function dispatchProgrammaticHttpRequest(
       const sessionId = parsedUrl.searchParams.get("sessionId") ?? undefined
       sendJson(200, { ok: true, ...surface.getLedger(sessionId) })
       return true
+    }
+
+    const interactionMatch =
+      /^\/v1\/agent-q\/sessions\/([^/]+)\/interactions\/(synthesize|resolve)$/.exec(pathname)
+    if (interactionMatch && req.method === "POST") {
+      const targetSessionId = decodeURIComponent(interactionMatch[1]!)
+      const action = interactionMatch[2]!
+      const body = await readJsonBody()
+
+      if (action === "synthesize") {
+        if (!surface.synthesizeInteraction) {
+          sendJson(501, { ok: false, error: "Interaction synthesis is not supported on this surface." })
+          return true
+        }
+        const channelRaw = typeof body["channel"] === "string" ? body["channel"] : undefined
+        const channel =
+          channelRaw === "in_app" ||
+          channelRaw === "email" ||
+          channelRaw === "slack" ||
+          channelRaw === "sms" ||
+          channelRaw === "mcp_push"
+            ? channelRaw
+            : undefined
+        const out = surface.synthesizeInteraction({
+          conversationOrSessionId: targetSessionId,
+          ...(typeof body["guidance"] === "string" ? { guidance: body["guidance"] } : {}),
+          ...(channel ? { channel } : {}),
+          ...(typeof body["sessionTainted"] === "boolean"
+            ? { sessionTainted: body["sessionTainted"] }
+            : {}),
+          ...(typeof body["confirmTaintedSend"] === "boolean"
+            ? { confirmTaintedSend: body["confirmTaintedSend"] }
+            : {})
+        })
+        sendJson(200, { ok: true, ...(asObj(out) ?? { result: out }) })
+        return true
+      }
+
+      if (action === "resolve") {
+        if (!surface.resolveInteraction) {
+          sendJson(501, { ok: false, error: "Interaction resolution is not supported on this surface." })
+          return true
+        }
+        const interactionObj = asObj(body["interaction"]) ?? {}
+        const resolutionObj = asObj(body["resolution"]) ?? {}
+        const rawChoices = Array.isArray(interactionObj["choices"]) ? interactionObj["choices"] : []
+        const choices = rawChoices
+          .map((c) => asObj(c))
+          .filter((c): c is Record<string, unknown> => c !== null && typeof c["id"] === "string" && typeof c["label"] === "string")
+          .map((c) => ({
+            id: String(c["id"]),
+            label: String(c["label"]),
+            ...(typeof c["description"] === "string" ? { description: c["description"] } : {}),
+            ...(typeof c["recommended"] === "boolean" ? { recommended: c["recommended"] } : {}),
+            ...(typeof c["requireReason"] === "boolean" ? { requireReason: c["requireReason"] } : {})
+          }))
+        const rawChannel = typeof resolutionObj["channel"] === "string" ? resolutionObj["channel"] : "in_app"
+        const channel =
+          rawChannel === "email" ||
+          rawChannel === "slack" ||
+          rawChannel === "sms" ||
+          rawChannel === "mcp_push"
+            ? rawChannel
+            : "in_app"
+
+        const out = await surface.resolveInteraction({
+          conversationOrSessionId: targetSessionId,
+          interaction: {
+            interactionId: String(interactionObj["interactionId"] ?? `ixn_${randomUUID().slice(0, 10)}`),
+            title: String(interactionObj["title"] ?? "Decision"),
+            prompt: String(interactionObj["prompt"] ?? ""),
+            choices
+          },
+          resolution: {
+            channel,
+            respondentLabel: String(resolutionObj["respondentLabel"] ?? "Stakeholder"),
+            ...(typeof resolutionObj["choiceId"] === "string"
+              ? { choiceId: resolutionObj["choiceId"] }
+              : {}),
+            ...(typeof resolutionObj["choiceLabel"] === "string"
+              ? { choiceLabel: resolutionObj["choiceLabel"] }
+              : {}),
+            ...(typeof resolutionObj["freeformText"] === "string"
+              ? { freeformText: resolutionObj["freeformText"] }
+              : {})
+          },
+          ...(typeof body["resumeNow"] === "boolean" ? { resumeNow: body["resumeNow"] } : {}),
+          ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {})
+        })
+        sendJson(200, out)
+        return true
+      }
     }
 
     const sessionMatch = /^\/v1\/agent-q\/sessions\/([^/]+)(?:\/(ledger|events|turns|steer|interrupt))?$/.exec(

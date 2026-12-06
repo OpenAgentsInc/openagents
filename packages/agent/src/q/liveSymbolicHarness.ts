@@ -272,6 +272,9 @@ export const syncSymbolicLedgerFromSession = (options: {
         options.latestUserTurnText.trim() ||
         prev.goalContract.verbatimPrompt
 
+  const diskLedgerPath = resolveSessionSymbolicLedgerPath(options.sessionsRoot, options.sessionID)
+  const diskLedger = loadPersistedSymbolicLedger(diskLedgerPath)
+
   const immune = extractWorkspaceCompactionImmuneConstraints(
     options.cwd,
     options.userSecurityConstraints
@@ -282,6 +285,23 @@ export const syncSymbolicLedgerFromSession = (options: {
   }
   for (const c of immune) {
     mergedImmuneMap.set(`${c.scopePath}::${c.rule}`, c)
+  }
+  if (diskLedger) {
+    for (const c of diskLedger.compactionImmuneConstraints) {
+      if (c.scopePath.startsWith("interaction:")) {
+        const key = `${c.scopePath}::${c.rule}`
+        if (!mergedImmuneMap.has(key)) {
+          mergedImmuneMap.set(key, c)
+          runtime.pendingEpochBoundaryReason = runtime.pendingEpochBoundaryReason ?? "subgoal_locked"
+        }
+      }
+    }
+    const diskHypothesisIds = new Set(diskLedger.activeHypotheses.map((h) => h.id))
+    for (const prevHyp of prev.activeHypotheses) {
+      if (!diskHypothesisIds.has(prevHyp.id)) {
+        runtime.hypothesisTracker.removeHypothesis(prevHyp.id)
+      }
+    }
   }
 
   const invMap = new Map<

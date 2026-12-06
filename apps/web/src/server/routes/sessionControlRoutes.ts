@@ -23,6 +23,7 @@ import {
   isNonEmptyConversation
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
+import { InteractionService } from "../InteractionService.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -142,6 +143,7 @@ export const SessionControlRoutes = HttpRouter.addAll(
       creditLedger,
       authenticate
     } = yield* ApiRouteSharedContext
+    const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
 
     return [
       declareRoute(
@@ -523,6 +525,33 @@ export const SessionControlRoutes = HttpRouter.addAll(
               }
             }
             const payload = yield* decodeJsonBody(StartTurnRequest, req)
+            if (interactionServiceOpt._tag === "Some") {
+              const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
+              const proto = (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
+                (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
+              const reqOrigin = host ? `${proto}://${host}` : "https://openagents.com"
+              const slashSnap = yield* interactionServiceOpt.value.tryHandleSessionSlashCommand(
+                principal.accountId,
+                id,
+                payload,
+                {
+                  origin: reqOrigin,
+                  ctx: {
+                    accountId: principal.accountId,
+                    accountKind: principal.kind,
+                    workosUserId: principal.workosUserId,
+                    organizationId: principal.organizationId,
+                    label: principal.label,
+                    email: principal.email,
+                    callbackUrl: resolveSandboxCallbackUrl(req)
+                  }
+                }
+              )
+              if (slashSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, slashSnap)
+                return yield* jsonResponse(slashSnap, 202)
+              }
+            }
             const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)
             if (
               creditLedger.enforceBalance &&
