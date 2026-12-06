@@ -683,30 +683,86 @@ export const applyGoalVerificationReport = (
   }
 }
 
+const redactReopenPromptSecrets = (raw: string, maxChars = 600): string => {
+  const redacted = raw
+    .replace(/\b(?:sk-[a-zA-Z0-9_-]{16,})\b/g, "[REDACTED_KEY]")
+    .replace(/\b(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[a-zA-Z0-9_]{12,}\b/g, "[REDACTED_GH_TOKEN]")
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{20,})\b/g, "[REDACTED_API_KEY]")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED_TOKEN]")
+  if (redacted.length <= maxChars) return redacted
+  return `…${redacted.slice(redacted.length - maxChars)}`
+}
+
+/**
+ * Builds the worker continuation prompt when `/goal` verification rejects completion.
+ *
+ * Enforces the Judge Channel-Break Law (`MASTER_SPEC.md` §8.2, #14380):
+ * - NEVER injects verbatim `report.stageB.summary` subjective LLM-judge rubric commentary
+ *   into the agent's continuation prompt (`0` substring leakage), preventing rubric-gaming.
+ * - Surfaces strictly deterministic Stage-A oracle failures (with `exitCode` + secret-redacted
+ *   `outputTail`) and objective acceptance criteria / checklist items, while keeping full
+ *   `report.stageB` intact on `GoalVerificationReport` for the human `(i)` UI receipt.
+ */
 export const buildGoalReopenPrompt = (
   spec: GoalSpec,
   report: GoalVerificationReport
 ): string => {
+  const stageBSummaryTrimmed = report.stageB?.summary?.trim() ?? ""
+  const safeChecklist = report.failureChecklist
+    .map((item) => item.trim())
+    .filter(
+      (item) =>
+        item.length > 0 &&
+        (stageBSummaryTrimmed.length === 0 || item !== stageBSummaryTrimmed)
+    )
+    .map((item) => redactReopenPromptSecrets(item, 400))
+
   const lines: Array<string> = [
     `[Independent Verification Rejected Completion — Iteration ${report.iteration}/${report.maxIterations}]`,
     "",
-    `Goal: ${spec.objective}`,
-    "",
-    "Do NOT claim completion until every blocking verification check below passes:",
-    ...report.failureChecklist.map((item, idx) => `${idx + 1}. ${item}`)
+    `Goal: ${redactReopenPromptSecrets(spec.objective, 600)}`,
+    ""
   ]
+
+  if (safeChecklist.length > 0) {
+    lines.push(
+      "Do NOT claim completion until every blocking verification check below passes:",
+      ...safeChecklist.map((item, idx) => `${idx + 1}. ${item}`)
+    )
+  } else {
+    lines.push(
+      "Do NOT claim completion until all objective acceptance criteria and deterministic checks pass."
+    )
+  }
+
+  if (spec.acceptanceCriteria && spec.acceptanceCriteria.length > 0 && report.stageA.passed) {
+    lines.push("", "Objective acceptance criteria to verify with concrete tests/commands:")
+    for (const ac of spec.acceptanceCriteria) {
+      lines.push(`- ${redactReopenPromptSecrets(ac, 300)}`)
+    }
+  }
 
   const failedStageA = report.stageA.checks.filter((c) => !c.passed)
   if (failedStageA.length > 0) {
     lines.push("", "Failed deterministic oracles (Stage A):")
     for (const check of failedStageA) {
-      lines.push(`- [${check.receiptId}] ${check.label}: ${check.summary}`)
+      const exitPart =
+        typeof check.exitCode === "number" ? ` (exit=${check.exitCode})` : ""
+      lines.push(
+        `- [${check.receiptId}] ${check.label}${exitPart}: ${redactReopenPromptSecrets(check.summary, 400)}`
+      )
+      if (check.outputTail && check.outputTail.trim().length > 0) {
+        lines.push(`  output: ${redactReopenPromptSecrets(check.outputTail.trim(), 600)}`)
+      }
     }
-  }
-
-  if (report.stageB && report.stageB.verdict === "rejected") {
-    lines.push("", `Independent verifier finding (Stage B — ${report.stageB.receiptId}):`)
-    lines.push(report.stageB.summary)
+  } else if (report.stageB && report.stageB.verdict === "rejected") {
+    const cited =
+      report.stageB.validCitedReceipts && report.stageB.validCitedReceipts.length > 0
+        ? report.stageB.validCitedReceipts
+        : report.stageB.citedReceipts
+    if (cited.length > 0) {
+      lines.push("", `Cited verification receipt IDs: ${cited.join(", ")}`)
+    }
   }
 
   lines.push(
@@ -1271,7 +1327,7 @@ export const parseStageBVerdictResponse = (params: {
   const effectiveChecklist =
     failureChecklist.length > 0
       ? failureChecklist
-      : [summary || "Independent verifier rejected completion."]
+      : ["Independent verification did not approve completion; re-verify all objective acceptance criteria."]
 
   return {
     ...baseMeta,

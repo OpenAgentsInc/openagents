@@ -27,6 +27,7 @@ import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { foldCloudEventsToSnapshot } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildFreshVerifierInput,
+  buildGoalReopenPrompt,
   encodeGoalVerificationReceiptForTurnEvent,
   extractGoalVerificationReceipts,
   GOAL_VERIFICATION_RECEIPT_KIND,
@@ -643,8 +644,9 @@ describe("Two-Stage Independent Verification (/goal, Routines, Project threads â
               emit({ kind: "reply", text: `All done! ${persuasiveProse}` })
               emit({ kind: "ended", ending: "finished", text: `All done! ${persuasiveProse}` })
             } else {
-              // Iteration 2 receives the concrete failure checklist and fixes genuinely
+              // Iteration 2 receives the concrete failure checklist without leaking Stage-B subjective summary
               assert.include(req.task, "calc.ts still stubs negative amounts")
+              assert.notInclude(req.task, "Corner-cutting stub detected")
               emit({
                 kind: "command",
                 command: "node -e \"console.log('negative amount validation passed')\"",
@@ -1132,4 +1134,115 @@ describe("Two-Stage Independent Verification (/goal, Routines, Project threads â
         assert.strictEqual(extracted.length, 1)
         assert.strictEqual(extracted[0]?.goalId, "goal_ui_123")
       }))
+
+  it.effect(
+    "Judge Channel-Break Law (#14380): buildGoalReopenPrompt leaks 0 chars of Stage-B subjective summary, redacts Stage-A secrets, and preserves full UI receipt",
+    () =>
+      Effect.sync(() => {
+        const subjectiveRubric =
+          "SUBJECTIVE_JUDGE_RUBRIC_7742: candidate style feels rushed; prefer idiomatic helper factoring."
+        const spec = normalizeGoalSpec({
+          goalId: "goal_q65_channel_break",
+          objective: "Pass unit suite cleanly",
+          source: "slash_goal",
+          acceptanceCriteria: ["Exit code 0 on pnpm test", "Zero leaked tokens in logs"],
+          verifyCommands: ["pnpm test"]
+        })
+
+        // 1. Stage-B verdict with empty failureChecklist MUST NOT copy subjective summary into checklist
+        const parsedStageB = parseStageBVerdictResponse({
+          rawText: JSON.stringify({
+            verdict: "rejected",
+            citedReceipts: ["stageA:verify_command:1"],
+            failureChecklist: [],
+            summary: subjectiveRubric
+          }),
+          validReceiptIds: ["stageA:verify_command:1"],
+          receiptId: "stageB:verdict:1",
+          readOnlyEnforced: true,
+          durationMs: 12,
+          verifiedAt: 1_700_000_000_000
+        })
+        assert.strictEqual(parsedStageB.summary, subjectiveRubric)
+        assert.isFalse(parsedStageB.failureChecklist.some((c) => c.includes("SUBJECTIVE_JUDGE_RUBRIC_7742")))
+
+        const reportStageBRejected: GoalVerificationReport = {
+          kind: GOAL_VERIFICATION_RECEIPT_KIND,
+          goalId: spec.goalId,
+          iteration: 1,
+          maxIterations: 3,
+          status: "active",
+          objective: spec.objective,
+          stageA: {
+            passed: true,
+            checks: [
+              {
+                receiptId: "stageA:verify_command:1",
+                kind: "verify_command",
+                label: "pnpm test",
+                passed: true,
+                summary: "Command exited 0",
+                exitCode: 0
+              }
+            ],
+            failureChecklist: [],
+            durationMs: 15,
+            checkedAt: 1_700_000_000_000
+          },
+          stageB: parsedStageB,
+          failureChecklist: [...parsedStageB.failureChecklist, subjectiveRubric],
+          verifiedAt: 1_700_000_000_000
+        }
+
+        const reopenFromStageB = buildGoalReopenPrompt(spec, reportStageBRejected)
+        assert.notInclude(reopenFromStageB, subjectiveRubric)
+        assert.notInclude(reopenFromStageB, "SUBJECTIVE_JUDGE_RUBRIC_7742")
+        assert.include(reopenFromStageB, "Exit code 0 on pnpm test")
+        assert.include(reopenFromStageB, "stageA:verify_command:1")
+
+        // Human UI turnEvents envelope preserves full Stage-B summary intact
+        const uiEnv = encodeGoalVerificationReceiptForTurnEvent(reportStageBRejected)
+        const roundTripped = extractGoalVerificationReceipts([uiEnv])
+        assert.strictEqual(roundTripped[0]?.stageB?.summary, subjectiveRubric)
+
+        // 2. Stage-A failure includes exitCode + secret-redacted outputTail
+        const reportStageAFailed: GoalVerificationReport = {
+          kind: GOAL_VERIFICATION_RECEIPT_KIND,
+          goalId: spec.goalId,
+          iteration: 1,
+          maxIterations: 3,
+          status: "active",
+          objective: spec.objective,
+          stageA: {
+            passed: false,
+            checks: [
+              {
+                receiptId: "stageA:verify_command:1",
+                kind: "verify_command",
+                label: "pnpm test",
+                passed: false,
+                summary: "pnpm test exited with code 1",
+                exitCode: 1,
+                outputTail:
+                  "FAIL auth.test.ts: leaked sk-proj-AbCdEfGhIjKlMnOpQrStUv1234 and ghp_SecretGitHubToken987654 and Bearer topSecretJwtTokenValue999"
+              }
+            ],
+            failureChecklist: ["pnpm test exited with code 1"],
+            durationMs: 22,
+            checkedAt: 1_700_000_000_000
+          },
+          failureChecklist: ["pnpm test exited with code 1"],
+          verifiedAt: 1_700_000_000_000
+        }
+
+        const reopenFromStageA = buildGoalReopenPrompt(spec, reportStageAFailed)
+        assert.include(reopenFromStageA, "(exit=1)")
+        assert.include(reopenFromStageA, "[REDACTED_KEY]")
+        assert.include(reopenFromStageA, "[REDACTED_GH_TOKEN]")
+        assert.include(reopenFromStageA, "Bearer [REDACTED_TOKEN]")
+        assert.notInclude(reopenFromStageA, "sk-proj-AbCdEfGhIjKlMnOpQrStUv1234")
+        assert.notInclude(reopenFromStageA, "ghp_SecretGitHubToken987654")
+        assert.notInclude(reopenFromStageA, "topSecretJwtTokenValue999")
+      })
+  )
 })
