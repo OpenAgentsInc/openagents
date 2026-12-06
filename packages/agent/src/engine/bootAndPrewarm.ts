@@ -495,7 +495,13 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
       },
       dynamicToolRegistry: ctx.dynamicToolRegistry,
       lspWorkspaceManager: ctx.lspWorkspaceManager,
-      sidecarCoordinator: ctx.sidecarCoordinator
+      sidecarCoordinator: ctx.sidecarCoordinator,
+      getSessionContainer: (sessionID) => {
+        if (!sessionID) return null
+        const convId = ctx.sessionToConv.get(sessionID) ?? (sessionID === ctx.activeSessionId ? ctx.activeConversationId : "")
+        if (!convId) return ctx.containerByConv.get("__default__") ?? null
+        return ctx.containerByConv.get(convId) ?? null
+      }
     })
 
     const services = yield* Layer.buildWithScope(layer, scope).pipe(

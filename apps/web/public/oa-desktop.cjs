@@ -554,7 +554,7 @@ async function callControlJson(endpoint, method, route, body, timeoutMs = 18e4, 
 		body: isRecord(parsed) ? parsed : { raw }
 	};
 }
-var agentQCliUsageText = () => "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q interrupt [--session ID] [--json]\n  oa-desktop agent-q ledger [--session ID] [--json]\n  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|new-chat|focus> [VALUE] [--json]\n";
+var agentQCliUsageText = () => "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q interrupt [--session ID] [--json]\n  oa-desktop agent-q ledger [--session ID] [--json]\n  oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|new-chat|focus> [VALUE] [--json]\n";
 async function runAgentQSubcommand(argv, deps) {
 	const writeOut = deps?.stdout ?? ((s) => process.stdout.write(s));
 	const writeErr = deps?.stderr ?? ((s) => process.stderr.write(s));
@@ -687,8 +687,9 @@ async function runAgentQSubcommand(argv, deps) {
 		writeOut(xml ? `${xml}\n` : `${JSON.stringify(res.body, null, 2)}\n`);
 		return 0;
 	}
-	if (action === "run") {
-		const prompt = positionals.join(" ").trim();
+	if (action === "run" || action === "tbench") {
+		const rawPrompt = positionals.join(" ").trim();
+		const prompt = action === "tbench" ? rawPrompt.length > 0 ? `/tbench ${rawPrompt}` : "/tbench list" : rawPrompt;
 		if (!prompt) {
 			writeErr("oa-desktop agent-q run requires a prompt.\n");
 			return 2;

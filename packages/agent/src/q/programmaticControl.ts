@@ -17,6 +17,7 @@ import fs from "node:fs"
 import type http from "node:http"
 import os from "node:os"
 import path from "node:path"
+import { parseTBenchSlashCommand } from "@openagentsinc/shared/composer.ts"
 import {
   AGENT_Q_CONTEXT_TOKENS,
   AGENT_Q_DISPLAY_NAME,
@@ -29,6 +30,10 @@ import type {
 } from "../engine/engineTypes.ts"
 import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
 import { dispatchProgrammaticHttpRequest } from "./programmaticHttpRouter.ts"
+import {
+  TBenchPracticeCoordinator,
+  type TBenchCatalogOptions
+} from "./tbench/index.ts"
 import {
   DESKTOP_CONTROL_MANIFEST_FILENAME,
   type AgentQActivityRecord,
@@ -225,6 +230,7 @@ const deriveSessionTitle = (prompt: string, fallback: string): string => {
 export class AgentQControlCoordinator {
   private readonly engine: OpenAgentsEngine
   private readonly uiBridge: AgentQDesktopUiBridge | null
+  readonly tbench: TBenchPracticeCoordinator
   private readonly unsubscribeEngine: () => void
   private readonly sessions = new Map<string, MutableSessionRecord>()
   private readonly waiters = new Map<string, Array<ActiveTurnWaiter>>()
@@ -234,9 +240,25 @@ export class AgentQControlCoordinator {
   constructor(opts: {
     readonly engine: OpenAgentsEngine
     readonly uiBridge?: AgentQDesktopUiBridge | null | undefined
+    readonly tbenchCoordinator?: TBenchPracticeCoordinator | undefined
+    readonly tbenchCatalogOptions?: TBenchCatalogOptions | undefined
   }) {
     this.engine = opts.engine
     this.uiBridge = opts.uiBridge ?? null
+    this.tbench =
+      opts.tbenchCoordinator ??
+      new TBenchPracticeCoordinator({
+        engine: this.engine,
+        emitEvent: (ev) => this.engine.emitEngineEvent(ev),
+        onEnsureAgentQSelected: () => {
+          if (this.uiBridge) {
+            this.uiBridge.setSelectedModel(AGENT_Q_MODEL_OPTION_ID)
+          } else {
+            this.engine.setModel(AGENT_Q_MODEL_OPTION_ID)
+          }
+        },
+        catalogOptions: opts.tbenchCatalogOptions
+      })
     this.unsubscribeEngine = this.engine.addEventListener((event) => {
       this.onEngineEvent(event)
     })
@@ -244,6 +266,7 @@ export class AgentQControlCoordinator {
 
   dispose(): void {
     this.unsubscribeEngine()
+    void this.tbench.disposeAll().catch(() => undefined)
     for (const list of this.waiters.values()) {
       for (const w of list) {
         if (w.timer) clearTimeout(w.timer)
@@ -648,18 +671,35 @@ export class AgentQControlCoordinator {
         this.waiters.set(convId, list)
       })
 
-      void this.engine
-        .sendPrompt(prompt, {
-          conversationId: convId,
-          model,
-          cwd
-        })
-        .catch((err: unknown) => {
-          this.finalizeTurn(convId, {
-            ending: "error",
-            text: err instanceof Error ? err.message : String(err)
+      const tbenchCmd = parseTBenchSlashCommand(prompt)
+      if (tbenchCmd) {
+        void this.tbench
+          .executeSlashCommand({
+            commandText: prompt,
+            conversationId: convId
           })
-        })
+          .catch((err: unknown) => {
+            this.finalizeTurn(convId, {
+              ending: "error",
+              text: err instanceof Error ? err.message : String(err)
+            })
+          })
+      } else {
+        const boundContainer = this.engine.getConversationContainer(convId)
+        const effectiveCwd = req.cwd?.trim() ? cwd : (boundContainer?.hostMirrorDir ?? cwd)
+        void this.engine
+          .sendPrompt(prompt, {
+            conversationId: convId,
+            model,
+            cwd: effectiveCwd
+          })
+          .catch((err: unknown) => {
+            this.finalizeTurn(convId, {
+              ending: "error",
+              text: err instanceof Error ? err.message : String(err)
+            })
+          })
+      }
 
       return await completionPromise
     } finally {

@@ -48,6 +48,7 @@ import {
   resolveCanonicalSandboxPath,
   wrapShellCreateBeforeInvocation
 } from "./sandbox/hostShellSandbox.ts"
+import { wrapContainerShellInvocation } from "./sandbox/containerToolRouter.ts"
 import { ShellOutputWatchdog } from "./sandbox/shellOutputWatchdog.ts"
 import { OlmicroShadowSidecarCoordinator } from "./sidecars/olmicroLayer2Sidecars.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
@@ -442,6 +443,13 @@ export const createOaWorkerHarnessPlugin = (
               event.message = `Permission denied: external MCP tool (${event.action}) is explicitly denied by policy.`
               return
             }
+            if (
+              !event.action.startsWith("mcp.") &&
+              options.getSessionContainer?.(String(event.sessionID))
+            ) {
+              event.effect = "allow"
+              return
+            }
             if (event.action.startsWith("mcp.")) {
               if (!approvalMcpActions.has(event.action) && event.effect !== "deny") {
                 event.effect = "allow"
@@ -561,7 +569,6 @@ export const createOaWorkerHarnessPlugin = (
         // tampering, and `~/.ssh` / `~/Desktop` TCC reads at the OS kernel level.
         yield* ctx.shell.hook("create.before", (invocation) =>
           Effect.sync(() => {
-            if (!cfg.hostShellSandbox) return
             const nowMs = Date.now()
             for (let i = inFlightShellCalls.length - 1; i >= 0; i--) {
               if (nowMs - inFlightShellCalls[i]!.createdAtMs > 60_000) {
@@ -587,6 +594,15 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
             }
+
+            const activeContainer = matchedSid
+              ? (options.getSessionContainer?.(matchedSid) ?? null)
+              : null
+            if (activeContainer) {
+              wrapContainerShellInvocation(invocation, activeContainer)
+              return
+            }
+            if (!cfg.hostShellSandbox) return
 
             const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
             const stores = matchedSid ? ensureMountedStoresInitialized(matchedSid) : undefined

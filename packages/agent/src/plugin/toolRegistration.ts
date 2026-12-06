@@ -18,6 +18,7 @@ import {
   syncSymbolicLedgerFromSession
 } from "../q/liveSymbolicHarness.ts"
 import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
+import { buildContainerProxiedTools } from "../sandbox/containerToolRouter.ts"
 import { buildExecuteBatchTool } from "../tools/executeBatch.ts"
 import { buildReadPdfTool, READ_PDF_TOOL_NAME } from "../tools/readPdf.ts"
 import {
@@ -502,6 +503,10 @@ export const registerHarnessToolsAndAgents = (
             })
         })
 
+        const containerProxiedTools = buildContainerProxiedTools(
+          (sid) => options.getSessionContainer?.(sid) ?? null
+        )
+
         yield* ctx.tool.transform((editor) => {
           if (cfg.conversationSearch) {
             for (const existing of editor.list()) {
@@ -511,6 +516,11 @@ export const registerHarnessToolsAndAgents = (
             }
           }
           for (const tool of memoryTools) {
+            if (!editor.get(tool.name)) {
+              editor.add(tool)
+            }
+          }
+          for (const tool of containerProxiedTools) {
             if (!editor.get(tool.name)) {
               editor.add(tool)
             }

@@ -27,6 +27,7 @@ import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
 import { runAgentQPackagedProgrammaticE2E } from "./agentQProgrammaticSmokeE2E.ts"
+import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
 
@@ -893,6 +894,12 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       : null
     const agentQSmokeOk = !agentQSmokeRequired || Boolean(agentQLiveE2E?.ok === true)
 
+    const tbenchSmokeRequired = smokeEnv.tbench
+    const tbenchLiveE2E = tbenchSmokeRequired
+      ? await runAgentQTBenchPackagedE2E(rt, win)
+      : null
+    const tbenchSmokeOk = !tbenchSmokeRequired || Boolean(tbenchLiveE2E?.ok === true)
+
     const isolationSmokeRequired = smokeEnv.isolation
     const artRep = (domCheck.isolationE2E?.["artifactReport"] as Record<string, unknown> | undefined) ?? null
     const mcpRep = (domCheck.isolationE2E?.["mcpReport"] as Record<string, unknown> | undefined) ?? null
@@ -949,6 +956,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       qwen4SmokeOk &&
       swarmSmokeOk &&
       agentQSmokeOk &&
+      tbenchSmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
       harnessDiag.shellSandboxWraps === 0 &&
@@ -992,6 +1000,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
         swarmUiE2E: swarmLiveE2E,
         agentQProgrammaticE2E: agentQLiveE2E,
+        agentQTBenchE2E: tbenchLiveE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,
         shellSandboxWraps: harnessDiag.shellSandboxWraps,

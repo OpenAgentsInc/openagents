@@ -269,6 +269,7 @@ export class DynamicToolRegistry {
     this.openCodeEntries.clear()
     for (const tool of tools) {
       const rawName = tool.name
+      if (rawName.startsWith("__oa_container_")) continue
       const explicitNs = tool.options?.namespace?.trim() ?? ""
       if (rawName === "execute") {
         if (

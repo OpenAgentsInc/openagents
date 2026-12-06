@@ -29,6 +29,7 @@ import {
   type QSymbolicStateLedger
 } from "./q/symbolicLedger.ts"
 import { resolveOpenAgentsSessionsRoot } from "./sessionArtifacts.ts"
+import type { SessionContainerBinding } from "./sandbox/containerToolRouter.ts"
 import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
@@ -178,6 +179,10 @@ export class OpenAgentsEngine {
     this.emit(event)
   }
 
+  emitEngineEvent(event: OpenAgentsEngineEvent): void {
+    this.emit(event)
+  }
+
   nextExternalTicket(): number {
     return this.ctx.nextTicket++
   }
@@ -256,6 +261,37 @@ export class OpenAgentsEngine {
 
   queueConversationContextNote(conversationId: string, note: string): void {
     queueConversationContextNoteFn(this.ctx, conversationId, note)
+  }
+
+  bindConversationContainer(conversationId: string, binding: SessionContainerBinding): void {
+    const key = conversationId.trim() || "__default__"
+    this.ctx.containerByConv.set(key, binding)
+    const sid = this.ctx.convToSession.get(key)
+    if (sid) {
+      this.ctx.sessionCwd.set(sid, binding.hostMirrorDir)
+    }
+  }
+
+  unbindConversationContainer(conversationId: string): void {
+    const key = conversationId.trim() || "__default__"
+    this.ctx.containerByConv.delete(key)
+  }
+
+  getConversationContainer(conversationId?: string): SessionContainerBinding | null {
+    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
+    return this.ctx.containerByConv.get(key) ?? null
+  }
+
+  consumeHeldEndedEvent(
+    conversationOrSessionId?: string
+  ): Extract<OpenAgentsEngineEvent, { readonly kind: "ended" }> | null {
+    const sid = this.resolveSessionIdForConversation(conversationOrSessionId)
+    if (!sid) return null
+    const held = this.ctx.heldEndedBySession.get(sid) ?? null
+    if (held) {
+      this.ctx.heldEndedBySession.delete(sid)
+    }
+    return held
   }
 
   getCwd(): string {
@@ -856,6 +892,7 @@ export class OpenAgentsEngine {
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
+      readonly suppressEndedEvent?: boolean | undefined
     }
   ): Effect.Effect<void> {
     const self = this
@@ -918,6 +955,10 @@ export class OpenAgentsEngine {
       }
 
       self.beginActiveTurn(sessionID)
+      if (opts?.suppressEndedEvent === true) {
+        ctx.suppressEndedSessions.add(sessionID)
+        ctx.heldEndedBySession.delete(sessionID)
+      }
       yield* oc.sessions.prompt({
         sessionID,
         text: effectivePrompt,
@@ -928,14 +969,20 @@ export class OpenAgentsEngine {
       Effect.catch((err) =>
         Effect.sync(() => {
           if (boundSessionId) {
+            ctx.suppressEndedSessions.delete(boundSessionId)
             self.markTurnInactive(boundSessionId)
           }
-          self.emit({
-            kind: "ended",
-            ending: "error",
+          const errEnded = {
+            kind: "ended" as const,
+            ending: "error" as const,
             text: err instanceof Error ? err.message : String(err),
             ...convField
-          })
+          }
+          if (opts?.suppressEndedEvent === true && boundSessionId) {
+            ctx.heldEndedBySession.set(boundSessionId, errEnded)
+          } else {
+            self.emit(errEnded)
+          }
           if (boundSessionId) {
             self.resolveTurnDone(boundSessionId)
           }
@@ -954,6 +1001,7 @@ export class OpenAgentsEngine {
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
+      readonly suppressEndedEvent?: boolean | undefined
     }
   ): Promise<void> {
     await this.ctx.runPromise(this.sendPromptEffect(prompt, opts))

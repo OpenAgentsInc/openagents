@@ -1,0 +1,980 @@
+// Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — Terminal-Bench Docker/Colima container lifecycle, Step-0 workspace sync & clean snapshot verifier).
+import { spawn } from "node:child_process"
+import crypto from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import type {
+  TBenchActiveContainerSession,
+  TBenchProgressCallbacks,
+  TBenchRuntimeInfo,
+  TBenchTaskDescriptor,
+  TBenchTestCriterionResult,
+  TBenchVerificationResult
+} from "./tbenchTypes.ts"
+
+export interface SpawnCommandResult {
+  readonly exitCode: number
+  readonly timedOut: boolean
+  readonly stdout: string
+  readonly stderr: string
+  readonly combined: string
+}
+
+const buildDockerEnv = (
+  dockerHost: string | null,
+  extraEnv?: Record<string, string>
+): NodeJS.ProcessEnv => {
+  const base: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: [
+      process.env["PATH"] ?? "",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      path.join(os.homedir(), ".local", "bin")
+    ]
+      .filter(Boolean)
+      .join(":"),
+    ...extraEnv
+  }
+  if (dockerHost && dockerHost.trim().length > 0) {
+    base["DOCKER_HOST"] = dockerHost.trim()
+    base["DOCKER_CONTEXT"] = "default"
+  }
+  return base
+}
+
+export const runStreamingCommand = (options: {
+  readonly bin: string
+  readonly args: ReadonlyArray<string>
+  readonly cwd?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly stdinText?: string | undefined
+  readonly timeoutMs: number
+  readonly maxOutputChars?: number | undefined
+  readonly onLine?: ((line: string) => void) | undefined
+}): Promise<SpawnCommandResult> =>
+  new Promise((resolve) => {
+    const maxChars = options.maxOutputChars ?? 32_000
+    let stdout = ""
+    let stderr = ""
+    let combined = ""
+    let lineBuf = ""
+    let timedOut = false
+    let settled = false
+
+    const appendBounded = (prev: string, chunk: string): string => {
+      const next = prev + chunk
+      return next.length > maxChars ? next.slice(next.length - maxChars) : next
+    }
+
+    const flushLines = (chunk: string): void => {
+      if (!options.onLine) return
+      lineBuf += chunk
+      const parts = lineBuf.split(/\r?\n|\r/)
+      lineBuf = parts.pop() ?? ""
+      for (const p of parts) {
+        const clean = p.trim()
+        if (clean.length > 0) options.onLine(clean)
+      }
+    }
+
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(options.bin, [...options.args], {
+        cwd: options.cwd,
+        env: options.env ?? process.env,
+        stdio: ["pipe", "pipe", "pipe"]
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      resolve({
+        exitCode: 127,
+        timedOut: false,
+        stdout: "",
+        stderr: msg,
+        combined: msg
+      })
+      return
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        // ignore
+      }
+      setTimeout(() => {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+      }, 1_500).unref()
+    }, Math.max(1_000, options.timeoutMs))
+    timer.unref?.()
+
+    child.stdout?.on("data", (buf: Buffer) => {
+      const text = buf.toString("utf8")
+      stdout = appendBounded(stdout, text)
+      combined = appendBounded(combined, text)
+      flushLines(text)
+    })
+    child.stderr?.on("data", (buf: Buffer) => {
+      const text = buf.toString("utf8")
+      stderr = appendBounded(stderr, text)
+      combined = appendBounded(combined, text)
+      flushLines(text)
+    })
+
+    if (options.stdinText !== undefined) {
+      child.stdin?.write(options.stdinText)
+    }
+    child.stdin?.end()
+
+    const finish = (code: number): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (lineBuf.trim().length > 0) {
+        options.onLine?.(lineBuf.trim())
+      }
+      resolve({
+        exitCode: code,
+        timedOut,
+        stdout,
+        stderr,
+        combined
+      })
+    }
+
+    child.on("error", (err) => {
+      stderr = appendBounded(stderr, `\n${err.message}`)
+      combined = appendBounded(combined, `\n${err.message}`)
+      finish(127)
+    })
+    child.on("close", (code) => {
+      finish(typeof code === "number" ? code : timedOut ? 124 : 1)
+    })
+  })
+
+const findExecutable = (candidates: ReadonlyArray<string>): string | null => {
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c
+    } catch {
+      // continue
+    }
+  }
+  return null
+}
+
+export const resolveDockerBinary = (): string | null =>
+  findExecutable([
+    "/opt/homebrew/bin/docker",
+    "/usr/local/bin/docker",
+    "/usr/bin/docker",
+    "/Applications/Docker.app/Contents/Resources/bin/docker"
+  ])
+
+const resolveColimaBinary = (): string | null =>
+  findExecutable(["/opt/homebrew/bin/colima", "/usr/local/bin/colima", "/usr/bin/colima"])
+
+const probeDockerDaemon = async (
+  dockerBin: string,
+  dockerHost: string | null,
+  endpointLabel: string
+): Promise<TBenchRuntimeInfo | null> => {
+  const res = await runStreamingCommand({
+    bin: dockerBin,
+    args: ["version", "--format", "{{.Server.Version}}|{{.Server.Os}}/{{.Server.Arch}}"],
+    env: buildDockerEnv(dockerHost),
+    timeoutMs: 6_000
+  })
+  if (res.exitCode !== 0) return null
+  const firstLine = res.stdout.trim().split(/\r?\n/)[0]?.trim() ?? ""
+  if (firstLine.length === 0) return null
+  const [serverVersion = "unknown", osArch = "linux"] = firstLine.split("|")
+  if (!serverVersion || serverVersion.trim().length === 0) return null
+  return {
+    dockerBin,
+    dockerHost,
+    endpointLabel,
+    serverVersion: serverVersion.trim(),
+    osArch: osArch.trim(),
+    startedColimaProfile: null
+  }
+}
+
+/**
+ * Resolves a live Docker-compatible container runtime on macOS/Linux.
+ * Automatically probes `$DOCKER_HOST`, Docker Desktop, OrbStack, and Colima sockets
+ * (`oa-agent0`, `fire`, `default`), and boots Colima automatically when stopped.
+ */
+export const ensureTBenchContainerRuntime = async (
+  progress?: TBenchProgressCallbacks,
+  homeDir = os.homedir()
+): Promise<TBenchRuntimeInfo> => {
+  const stepId = "tbench-runtime"
+  progress?.onStatus?.("Checking container runtime…", "Probing Docker / Colima / OrbStack sockets")
+  progress?.onStepStart?.(stepId, "[tbench 2/5] Verify container runtime")
+
+  const dockerBin = resolveDockerBinary()
+  if (!dockerBin) {
+    const errText =
+      "Docker CLI not found in /opt/homebrew/bin, /usr/local/bin, or /usr/bin. Install Docker, OrbStack, or Colima (`brew install docker colima`) to run Terminal-Bench containers."
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: "[tbench 2/5] Verify container runtime",
+      exitCode: 1,
+      output: errText
+    })
+    throw new Error(errText)
+  }
+
+  const socketCandidates: Array<{ readonly host: string | null; readonly label: string }> = []
+  if (process.env["DOCKER_HOST"]?.trim()) {
+    socketCandidates.push({
+      host: process.env["DOCKER_HOST"]!.trim(),
+      label: `env DOCKER_HOST (${process.env["DOCKER_HOST"]!.trim()})`
+    })
+  }
+  socketCandidates.push(
+    {
+      host: `unix://${path.join(homeDir, ".colima", "oa-agent0", "docker.sock")}`,
+      label: "colima (oa-agent0)"
+    },
+    {
+      host: `unix://${path.join(homeDir, ".orbstack", "run", "docker.sock")}`,
+      label: "OrbStack"
+    },
+    {
+      host: `unix://${path.join(homeDir, ".docker", "run", "docker.sock")}`,
+      label: "Docker Desktop"
+    },
+    {
+      host: `unix://${path.join(homeDir, ".colima", "default", "docker.sock")}`,
+      label: "colima (default)"
+    },
+    {
+      host: `unix://${path.join(homeDir, ".colima", "fire", "docker.sock")}`,
+      label: "colima (fire)"
+    },
+    {
+      host: null,
+      label: "default docker context"
+    }
+  )
+
+  for (const cand of socketCandidates) {
+    if (cand.host?.startsWith("unix://")) {
+      const sockPath = cand.host.slice("unix://".length)
+      if (!fs.existsSync(sockPath)) continue
+    }
+    const live = await probeDockerDaemon(dockerBin, cand.host, cand.label)
+    if (live) {
+      const summary = `Runtime ready: ${live.endpointLabel} · Docker ${live.serverVersion} (${live.osArch})`
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: "[tbench 2/5] Verify container runtime",
+        exitCode: 0,
+        output: summary
+      })
+      return live
+    }
+  }
+
+  // No running daemon found — check if Colima can be auto-started!
+  const colimaBin = resolveColimaBinary()
+  if (colimaBin) {
+    const colimaProfiles = ["oa-agent0", "default", "fire"]
+    const chosenProfile =
+      colimaProfiles.find((p) => fs.existsSync(path.join(homeDir, ".colima", p))) ?? "default"
+    progress?.onStatus?.(
+      `Starting Colima (${chosenProfile})…`,
+      "Booting Linux container VM for Terminal-Bench"
+    )
+    const bootRes = await runStreamingCommand({
+      bin: colimaBin,
+      args: ["start", chosenProfile],
+      env: buildDockerEnv(null),
+      timeoutMs: 120_000,
+      onLine: (line) => {
+        progress?.onStepOutput?.(stepId, line)
+        progress?.onStatus?.(`Starting Colima (${chosenProfile})…`, line.slice(0, 110))
+      }
+    })
+    const sockPath = path.join(homeDir, ".colima", chosenProfile, "docker.sock")
+    const colimaHost = `unix://${sockPath}`
+    if (bootRes.exitCode === 0 && fs.existsSync(sockPath)) {
+      const live = await probeDockerDaemon(dockerBin, colimaHost, `colima (${chosenProfile})`)
+      if (live) {
+        const booted: TBenchRuntimeInfo = {
+          ...live,
+          startedColimaProfile: chosenProfile
+        }
+        const summary = `Auto-started Colima (${chosenProfile}) · Docker ${booted.serverVersion} (${booted.osArch})\n${bootRes.combined.trim().slice(-900)}`
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: `[tbench 2/5] Start Colima (${chosenProfile})`,
+          exitCode: 0,
+          output: summary
+        })
+        return booted
+      }
+    }
+    const failMsg = `Failed to start container runtime via \`colima start ${chosenProfile}\` (exit ${bootRes.exitCode}):\n${bootRes.combined.trim().slice(-1200)}`
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: `[tbench 2/5] Start Colima (${chosenProfile})`,
+      exitCode: bootRes.exitCode || 1,
+      timedOut: bootRes.timedOut,
+      output: failMsg
+    })
+    throw new Error(failMsg)
+  }
+
+  const noDaemonMsg =
+    "No running Docker daemon found (checked Docker Desktop, OrbStack, and Colima). Start Docker Desktop / OrbStack / Colima and re-run `/tbench`."
+  progress?.onStepFinish?.(stepId, {
+    commandLabel: "[tbench 2/5] Verify container runtime",
+    exitCode: 1,
+    output: noDaemonMsg
+  })
+  throw new Error(noDaemonMsg)
+}
+
+const computeDirectoryHash12 = (dirPath: string): string => {
+  const hash = crypto.createHash("sha256")
+  const walk = (cur: string): void => {
+    const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )
+    for (const e of entries) {
+      const full = path.join(cur, e.name)
+      const rel = path.relative(dirPath, full)
+      hash.update(rel)
+      if (e.isDirectory()) {
+        walk(full)
+      } else if (e.isFile()) {
+        hash.update(fs.readFileSync(full))
+      }
+    }
+  }
+  walk(dirPath)
+  return hash.digest("hex").slice(0, 12)
+}
+
+const imageExistsLocally = async (
+  runtime: TBenchRuntimeInfo,
+  imageTag: string
+): Promise<string | null> => {
+  const res = await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: ["image", "inspect", "--format", "{{.Id}} ({{.Architecture}})", imageTag],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 8_000
+  })
+  return res.exitCode === 0 ? res.stdout.trim() : null
+}
+
+export const ensureTBenchTaskImage = async (options: {
+  readonly task: TBenchTaskDescriptor
+  readonly runtime: TBenchRuntimeInfo
+  readonly rebuild?: boolean | undefined
+  readonly pullImage?: boolean | undefined
+  readonly progress?: TBenchProgressCallbacks | undefined
+}): Promise<{ readonly imageTag: string; readonly source: "cached" | "pulled" | "built" }> => {
+  const { task, runtime, progress } = options
+  const stepId = "tbench-image"
+  const envDir = path.join(task.taskDir, "environment")
+  const localHash = task.hasEnvironmentDockerfile ? computeDirectoryHash12(envDir) : "prebuilt"
+  const builtTag = `oa-tbench/${task.slug}:${localHash}`
+
+  // 1. Check cached prebuilt image or cached local build first (unless `--rebuild` was passed).
+  if (!options.rebuild) {
+    if (task.dockerImage) {
+      const cachedPrebuilt = await imageExistsLocally(runtime, task.dockerImage)
+      if (cachedPrebuilt) {
+        progress?.onStepStart?.(stepId, `[tbench 3/5] Inspect cached image ${task.dockerImage}`)
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: `[tbench 3/5] Cached image ${task.dockerImage}`,
+          exitCode: 0,
+          output: `Using warm cached image ${task.dockerImage}\nDigest: ${cachedPrebuilt}`
+        })
+        return { imageTag: task.dockerImage, source: "cached" }
+      }
+    }
+    const cachedBuilt = await imageExistsLocally(runtime, builtTag)
+    if (cachedBuilt) {
+      progress?.onStepStart?.(stepId, `[tbench 3/5] Inspect cached image ${builtTag}`)
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: `[tbench 3/5] Cached image ${builtTag}`,
+        exitCode: 0,
+        output: `Using warm cached image ${builtTag}\nDigest: ${cachedBuilt}`
+      })
+      return { imageTag: builtTag, source: "cached" }
+    }
+  }
+
+  // 2. Match upstream Harbor behavior: when `task.toml` declares `docker_image` (and `--rebuild` was NOT passed),
+  //    prefer pulling `docker_image` (or reusing a locally cached sibling tag of the same repository) before
+  //    attempting a cold `Dockerfile` build.
+  if (task.dockerImage && !options.rebuild) {
+    const repoPrefix = task.dockerImage.split(":")[0] ?? ""
+    if (repoPrefix.length > 0 && !options.pullImage) {
+      const siblingRes = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["images", "--format", "{{.Repository}}:{{.Tag}}", repoPrefix],
+        env: buildDockerEnv(runtime.dockerHost),
+        timeoutMs: 6_000
+      })
+      const siblingTag = siblingRes.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find((s) => s.length > 0 && !s.endsWith(":<none>"))
+      if (siblingTag) {
+        progress?.onStepStart?.(stepId, `[tbench 3/5] Cached image ${siblingTag}`)
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: `[tbench 3/5] Cached image ${siblingTag}`,
+          exitCode: 0,
+          output: `Using warm cached Terminal-Bench image ${siblingTag} (requested ${task.dockerImage})`
+        })
+        return { imageTag: siblingTag, source: "cached" }
+      }
+    }
+
+    const label = `[tbench 3/5] docker pull ${task.dockerImage}`
+    progress?.onStatus?.(`Pulling task image ${task.dockerImage}…`, task.suiteLabel)
+    progress?.onStepStart?.(stepId, label)
+    const pullRes = await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["pull", task.dockerImage],
+      env: buildDockerEnv(runtime.dockerHost),
+      timeoutMs: task.buildTimeoutSec * 1000,
+      onLine: (line) => {
+        progress?.onStepOutput?.(stepId, line)
+        progress?.onStatus?.(`Pulling ${task.dockerImage}…`, line.slice(0, 110))
+      }
+    })
+    if (pullRes.exitCode === 0) {
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: label,
+        exitCode: 0,
+        output: pullRes.combined.trim().slice(-2000) || `Pulled ${task.dockerImage}`
+      })
+      return { imageTag: task.dockerImage, source: "pulled" }
+    }
+    if (!task.hasEnvironmentDockerfile) {
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: label,
+        exitCode: pullRes.exitCode || 1,
+        timedOut: pullRes.timedOut,
+        output: pullRes.combined.trim().slice(-2000)
+      })
+      throw new Error(`Failed to pull image ${task.dockerImage}: ${pullRes.combined.trim().slice(-600)}`)
+    }
+  }
+
+  if (!task.hasEnvironmentDockerfile) {
+    throw new Error(`Task ${task.slug} has neither a local environment/Dockerfile nor a pullable docker_image.`)
+  }
+
+  const buildLabel = `[tbench 3/5] docker build -t ${builtTag} environment/`
+  progress?.onStatus?.(`Building task container ${builtTag}…`, `${task.suiteLabel} · ${task.category}`)
+  progress?.onStepStart?.(stepId, buildLabel)
+  const buildRes = await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: ["build", "-t", builtTag, envDir],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: task.buildTimeoutSec * 1000,
+    onLine: (line) => {
+      progress?.onStepOutput?.(stepId, line)
+      progress?.onStatus?.(`Building ${task.slug} container…`, line.slice(0, 110))
+    }
+  })
+  progress?.onStepFinish?.(stepId, {
+    commandLabel: buildLabel,
+    exitCode: buildRes.exitCode,
+    timedOut: buildRes.timedOut,
+    output: buildRes.combined.trim().slice(-2500)
+  })
+  if (buildRes.exitCode !== 0) {
+    throw new Error(
+      `Container image build failed for ${task.slug} (exit ${buildRes.exitCode}):\n${buildRes.combined.trim().slice(-900)}`
+    )
+  }
+  return { imageTag: builtTag, source: "built" }
+}
+
+const sanitizeDockerToken = (raw: string): string =>
+  raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28) || "default"
+
+export const stopTBenchContainerSession = async (
+  session: Pick<TBenchActiveContainerSession, "containerName" | "runtime">
+): Promise<void> => {
+  await runStreamingCommand({
+    bin: session.runtime.dockerBin,
+    args: ["rm", "-f", session.containerName],
+    env: buildDockerEnv(session.runtime.dockerHost),
+    timeoutMs: 12_000
+  }).catch(() => undefined)
+}
+
+export const startTBenchTaskContainer = async (options: {
+  readonly conversationId: string
+  readonly task: TBenchTaskDescriptor
+  readonly runtime: TBenchRuntimeInfo
+  readonly imageTag: string
+  readonly imageSource: "cached" | "pulled" | "built"
+  readonly trialsRootDir?: string | undefined
+  readonly progress?: TBenchProgressCallbacks | undefined
+}): Promise<TBenchActiveContainerSession> => {
+  const { task, runtime, imageTag, imageSource, progress } = options
+  const stepId = "tbench-boot"
+  const trialId = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`
+  const convShort = sanitizeDockerToken(options.conversationId.slice(0, 12) || "ui")
+  const slugShort = sanitizeDockerToken(task.slug)
+  const containerName = `oa-tb-${convShort}-${slugShort}-${trialId.slice(-6)}`
+
+  const trialsRoot =
+    options.trialsRootDir ?? path.join(os.homedir(), ".openagents", "tbench", "trials")
+  const trialDir = path.join(trialsRoot, `${slugShort}-${trialId}`)
+  const hostMirrorDir = path.join(trialDir, "workspace")
+  const launcherDir = path.join(trialDir, "bin")
+  fs.mkdirSync(hostMirrorDir, { recursive: true })
+  fs.mkdirSync(launcherDir, { recursive: true })
+
+  progress?.onStatus?.(`Starting container ${containerName}…`, `${task.cpus} CPU · ${task.memoryMb} MB RAM`)
+  progress?.onStepStart?.(stepId, `[tbench 4/5] Start isolated container ${containerName}`)
+
+  // Inspect image WORKDIR so `/app` (or task-specific WORKDIR) is preserved accurately.
+  const inspectWd = await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: ["image", "inspect", "--format", "{{.Config.WorkingDir}}", imageTag],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 6_000
+  })
+  const rawWorkdir = inspectWd.exitCode === 0 ? inspectWd.stdout.trim() : ""
+  const containerWorkdir = rawWorkdir.length > 0 ? rawWorkdir : "/app"
+
+  const runArgs = [
+    "run",
+    "-d",
+    "--name",
+    containerName,
+    "--label",
+    "openagents.tbench=1",
+    "--label",
+    `openagents.task=${task.slug}`,
+    "--label",
+    `openagents.conversation=${options.conversationId || "default"}`,
+    "--cpus",
+    String(task.cpus),
+    "--memory",
+    `${task.memoryMb}m`,
+    "-w",
+    containerWorkdir,
+    imageTag,
+    "sleep",
+    "infinity"
+  ]
+
+  const runRes = await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: runArgs,
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 30_000
+  })
+  if (runRes.exitCode !== 0) {
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: `[tbench 4/5] Start isolated container ${containerName}`,
+      exitCode: runRes.exitCode || 1,
+      timedOut: runRes.timedOut,
+      output: runRes.combined.trim()
+    })
+    throw new Error(`Failed to start container ${containerName}: ${runRes.combined.trim()}`)
+  }
+  const containerId = runRes.stdout.trim().slice(0, 12)
+
+  // Ensure workdir exists inside container, remove any stray `/tests` or `/solution` if an upstream image bundled them,
+  // and list initial files in `containerWorkdir`.
+  const probeRes = await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: [
+      "exec",
+      containerName,
+      "/bin/sh",
+      "-c",
+      `mkdir -p "${containerWorkdir}" && rm -rf /tests /solution && cd "${containerWorkdir}" && ls -la`
+    ],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 10_000
+  })
+
+  // Copy initial `containerWorkdir` snapshot to `hostMirrorDir` so Agent Q's Step-0 workspace index sees initial `/app` files.
+  await runStreamingCommand({
+    bin: runtime.dockerBin,
+    args: ["cp", `${containerName}:${containerWorkdir}/.`, hostMirrorDir],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 15_000
+  }).catch(() => undefined)
+
+  let initialFiles: Array<string> = []
+  try {
+    initialFiles = fs
+      .readdirSync(hostMirrorDir)
+      .filter((n) => n !== "." && n !== "..")
+      .sort()
+  } catch {
+    initialFiles = []
+  }
+
+  const bootSummary = [
+    `Container: ${containerName} (${containerId})`,
+    `Image: ${imageTag} (${imageSource})`,
+    `Workdir: ${containerWorkdir} · Limits: ${task.cpus} CPU / ${task.memoryMb} MB`,
+    `Agent Q Tools: shell, read, write, edit, glob, grep -> routed inside ${containerName}`,
+    probeRes.stdout.trim().length > 0 ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}` : ""
+  ]
+    .filter(Boolean)
+    .join("\n")
+
+  progress?.onStepFinish?.(stepId, {
+    commandLabel: `[tbench 4/5] Start isolated container ${containerName}`,
+    exitCode: 0,
+    output: bootSummary
+  })
+
+  return {
+    trialId,
+    conversationId: options.conversationId,
+    task,
+    runtime,
+    imageTag,
+    imageSource,
+    containerName,
+    containerId,
+    containerWorkdir,
+    hostMirrorDir,
+    launcherDir,
+    initialFiles,
+    startedAtMs: Date.now(),
+    lastVerification: null
+  }
+}
+
+const parseCtrfCriteria = (rawJson: string): {
+  readonly passed: number
+  readonly total: number
+  readonly criteria: ReadonlyArray<TBenchTestCriterionResult>
+} => {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    const results = (parsed["results"] as Record<string, unknown> | undefined) ?? parsed
+    const rawTests = Array.isArray(results["tests"]) ? results["tests"] : []
+    const criteria: Array<TBenchTestCriterionResult> = []
+    let passedCount = 0
+    for (const item of rawTests) {
+      if (typeof item !== "object" || item === null) continue
+      const rec = item as Record<string, unknown>
+      const name = typeof rec["name"] === "string" ? rec["name"] : "criterion"
+      const rawStatus = typeof rec["status"] === "string" ? rec["status"].toLowerCase() : "other"
+      const status: "passed" | "failed" | "other" =
+        rawStatus === "passed" ? "passed" : rawStatus === "failed" ? "failed" : "other"
+      if (status === "passed") passedCount += 1
+      const message =
+        typeof rec["message"] === "string"
+          ? rec["message"].trim().slice(0, 260)
+          : typeof rec["trace"] === "string"
+            ? rec["trace"].trim().slice(0, 260)
+            : ""
+      criteria.push({ name, status, message })
+    }
+    return {
+      passed: passedCount,
+      total: criteria.length,
+      criteria
+    }
+  } catch {
+    return { passed: 0, total: 0, criteria: [] }
+  }
+}
+
+/**
+ * Runs the official Terminal-Bench verifier (`tests/test.sh` or separate `tests/Dockerfile`)
+ * against an ephemeral committed snapshot of Agent Q's live practice container so `/tests`
+ * NEVER leaks into Agent Q's active `/app` container across multi-turn practice!
+ */
+export const verifyTBenchContainerSession = async (
+  session: TBenchActiveContainerSession,
+  progress?: TBenchProgressCallbacks
+): Promise<TBenchVerificationResult> => {
+  const { task, runtime } = session
+  const stepId = `tbench-verify-${Date.now()}`
+  const startedMs = Date.now()
+  const verifyTag = `${session.containerName}-verify-${crypto.randomBytes(2).toString("hex")}`
+  const snapshotImage = `oa-tbench-snap/${sanitizeDockerToken(task.slug)}:${crypto.randomBytes(3).toString("hex")}`
+  const testsDir = path.join(task.taskDir, "tests")
+
+  if (!task.hasVerifyScript || !fs.existsSync(path.join(testsDir, "test.sh"))) {
+    throw new Error(`Task ${task.slug} does not have a tests/test.sh verifier script.`)
+  }
+
+  const label = `[tbench verify] Official Terminal-Bench verifier (${task.verifierEnvironmentMode} sandbox)`
+  progress?.onStatus?.(`Running Terminal-Bench verifier (${task.slug})…`, `${task.verifierEnvironmentMode} sandbox`)
+  progress?.onStepStart?.(stepId, label)
+
+  const env = buildDockerEnv(runtime.dockerHost)
+  let stageArtifactsDir: string | null = null
+  let createdSnapshotImage = false
+
+  try {
+    let verifierImage = ""
+    let verifierWorkdir = session.containerWorkdir
+
+    if (task.verifierEnvironmentMode === "separate" && task.hasSeparateVerifierDockerfile) {
+      const verHash = computeDirectoryHash12(testsDir)
+      verifierImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
+      const cachedVer = await imageExistsLocally(runtime, verifierImage)
+      if (!cachedVer) {
+        progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
+        const buildVer = await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["build", "-t", verifierImage, testsDir],
+          env,
+          timeoutMs: task.buildTimeoutSec * 1000,
+          onLine: (line) => {
+            progress?.onStepOutput?.(stepId, `[verifier-build] ${line}`)
+            progress?.onStatus?.(`Building verifier image (${task.slug})…`, line.slice(0, 100))
+          }
+        })
+        if (buildVer.exitCode !== 0) {
+          throw new Error(
+            `Failed to build separate verifier image for ${task.slug}: ${buildVer.combined.trim().slice(-800)}`
+          )
+        }
+      }
+      verifierWorkdir = "/tests"
+
+      const bootVer = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["run", "-d", "--name", verifyTag, verifierImage, "sleep", "infinity"],
+        env,
+        timeoutMs: 25_000
+      })
+      if (bootVer.exitCode !== 0) {
+        throw new Error(`Failed to boot separate verifier container: ${bootVer.combined.trim()}`)
+      }
+
+      // Stage declared artifacts (or `/app/.` fallback) from live container into separate verifier container.
+      stageArtifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-tb-artifacts-"))
+      const artifactPaths =
+        task.artifacts.length > 0 ? task.artifacts : [`${session.containerWorkdir}/.`]
+      for (let idx = 0; idx < artifactPaths.length; idx += 1) {
+        const art = artifactPaths[idx]!
+        const localSlot = path.join(stageArtifactsDir, `art-${idx}`)
+        fs.mkdirSync(localSlot, { recursive: true })
+        const cpOut = await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["cp", `${session.containerName}:${art}`, localSlot],
+          env,
+          timeoutMs: 20_000
+        })
+        if (cpOut.exitCode === 0) {
+          const parentInContainer = art.endsWith("/.")
+            ? art.slice(0, -2)
+            : art.endsWith("/")
+              ? art.replace(/\/+$/, "")
+              : path.posix.dirname(art)
+          await runStreamingCommand({
+            bin: runtime.dockerBin,
+            args: ["exec", verifyTag, "mkdir", "-p", parentInContainer],
+            env,
+            timeoutMs: 8_000
+          })
+          const copiedEntries = fs.readdirSync(localSlot)
+          for (const entryName of copiedEntries) {
+            const srcEntry = path.join(localSlot, entryName)
+            const dstTarget = art.endsWith("/") ? `${parentInContainer}/` : parentInContainer
+            await runStreamingCommand({
+              bin: runtime.dockerBin,
+              args: ["cp", srcEntry, `${verifyTag}:${dstTarget}`],
+              env,
+              timeoutMs: 20_000
+            })
+          }
+        }
+      }
+    } else {
+      // `same` mode: commit live container into an ephemeral snapshot image so `/tests` never touches Agent Q's container.
+      const commitRes = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["commit", session.containerName, snapshotImage],
+        env,
+        timeoutMs: 30_000
+      })
+      if (commitRes.exitCode !== 0) {
+        throw new Error(`Failed to snapshot container ${session.containerName}: ${commitRes.combined.trim()}`)
+      }
+      createdSnapshotImage = true
+
+      const bootVer = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: [
+          "run",
+          "-d",
+          "--name",
+          verifyTag,
+          "-w",
+          verifierWorkdir,
+          snapshotImage,
+          "sleep",
+          "infinity"
+        ],
+        env,
+        timeoutMs: 25_000
+      })
+      if (bootVer.exitCode !== 0) {
+        throw new Error(`Failed to start snapshot verifier container: ${bootVer.combined.trim()}`)
+      }
+
+      await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["exec", verifyTag, "mkdir", "-p", "/tests", "/logs/verifier"],
+        env,
+        timeoutMs: 8_000
+      })
+      const cpTests = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["cp", `${testsDir}/.`, `${verifyTag}:/tests/`],
+        env,
+        timeoutMs: 15_000
+      })
+      if (cpTests.exitCode !== 0) {
+        throw new Error(`Failed to stage /tests into verifier container: ${cpTests.combined.trim()}`)
+      }
+    }
+
+    const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 360) * 1000
+    const execVer = await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: [
+        "exec",
+        "-w",
+        verifierWorkdir,
+        verifyTag,
+        "/bin/bash",
+        "/tests/test.sh"
+      ],
+      env,
+      timeoutMs,
+      onLine: (line) => {
+        progress?.onStepOutput?.(stepId, line)
+        progress?.onStatus?.(`Verifying ${task.slug}…`, line.slice(0, 110))
+      }
+    })
+
+    const rewardProbe = await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: [
+        "exec",
+        verifyTag,
+        "/bin/sh",
+        "-c",
+        "if [ -f /logs/verifier/reward.txt ]; then cat /logs/verifier/reward.txt; elif [ -f /logs/verifier/reward.json ]; then cat /logs/verifier/reward.json; fi"
+      ],
+      env,
+      timeoutMs: 8_000
+    })
+    const ctrfProbe = await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: [
+        "exec",
+        verifyTag,
+        "/bin/sh",
+        "-c",
+        "if [ -f /logs/verifier/ctrf.json ]; then cat /logs/verifier/ctrf.json; fi"
+      ],
+      env,
+      timeoutMs: 8_000
+    })
+
+    let reward = 0
+    const rawReward = rewardProbe.stdout.trim()
+    if (rawReward.startsWith("{")) {
+      try {
+        const rj = JSON.parse(rawReward) as Record<string, unknown>
+        if (typeof rj["reward"] === "number" && Number.isFinite(rj["reward"])) {
+          reward = rj["reward"]
+        }
+      } catch {
+        reward = 0
+      }
+    } else if (rawReward.length > 0) {
+      const parsedNum = Number(rawReward.split(/\s+/)[0])
+      if (Number.isFinite(parsedNum)) reward = parsedNum
+    } else if (execVer.exitCode === 0 && !execVer.timedOut) {
+      reward = 1
+    }
+
+    const ctrf = parseCtrfCriteria(ctrfProbe.stdout.trim())
+    const passed = reward >= 1 || (reward >= 0.999 && !execVer.timedOut)
+    const durationMs = Math.max(1, Date.now() - startedMs)
+    const outputTail = [
+      `Verdict: ${passed ? "PASS" : "FAIL"} · reward = ${reward} · duration = ${(durationMs / 1000).toFixed(1)}s`,
+      ctrf.total > 0 ? `Criteria: ${ctrf.passed}/${ctrf.total} passed` : "",
+      execVer.combined.trim().slice(-2400)
+    ]
+      .filter(Boolean)
+      .join("\n")
+
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: `${label} -> ${passed ? "PASS" : "FAIL"} (reward=${reward})`,
+      exitCode: passed ? 0 : execVer.exitCode || 1,
+      timedOut: execVer.timedOut,
+      output: outputTail
+    })
+
+    const verification: TBenchVerificationResult = {
+      passed,
+      reward,
+      exitCode: execVer.exitCode,
+      timedOut: execVer.timedOut,
+      durationMs,
+      mode: task.verifierEnvironmentMode,
+      testsPassed: ctrf.passed,
+      testsTotal: ctrf.total,
+      criteria: ctrf.criteria,
+      outputTail,
+      verifiedAtMs: Date.now()
+    }
+    session.lastVerification = verification
+    return verification
+  } finally {
+    await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["rm", "-f", verifyTag],
+      env,
+      timeoutMs: 12_000
+    }).catch(() => undefined)
+    if (createdSnapshotImage) {
+      await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["rmi", "-f", snapshotImage],
+        env,
+        timeoutMs: 12_000
+      }).catch(() => undefined)
+    }
+    if (stageArtifactsDir) {
+      try {
+        fs.rmSync(stageArtifactsDir, { recursive: true, force: true })
+      } catch {
+        // ignore
+      }
+    }
+  }
+}

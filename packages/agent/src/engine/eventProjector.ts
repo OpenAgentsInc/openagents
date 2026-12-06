@@ -5,6 +5,7 @@ import {
   SESSION_EXPIRED_ERROR_MESSAGE
 } from "../neonProviderPlugin.ts"
 import { removeTerminalMirror } from "../sessionArtifacts.ts"
+import { unwrapContainerDisplayToolName } from "../sandbox/containerToolRouter.ts"
 import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
 import {
   emitBackgroundJobUpdate,
@@ -325,7 +326,8 @@ export function handleOpenCodeEvent(
 
     case "session.tool.input.started": {
       const id = typeof data["id"] === "string" ? data["id"] : ""
-      const name = typeof data["name"] === "string" ? data["name"] : "tool"
+      const rawName = typeof data["name"] === "string" ? data["name"] : "tool"
+      const name = unwrapContainerDisplayToolName(rawName)
       if (id.length > 0) {
         trackedTools.set(id, {
           id,
@@ -739,13 +741,18 @@ export function handleOpenCodeEvent(
           persistSessionTranscriptMirrorEffect(ctx, ctx.opencode, Session.ID.make(sessionID))
         )
       }
-      ctx.emit({
-        kind: "ended",
-        ending: wasQuietAck ? "acknowledged" : "finished",
+      const endedEvent = {
+        kind: "ended" as const,
+        ending: wasQuietAck ? ("acknowledged" as const) : ("finished" as const),
         text: "",
         ...(stats !== undefined ? { stats } : {}),
         ...convField
-      })
+      }
+      if (ctx.suppressEndedSessions.delete(sessionID)) {
+        ctx.heldEndedBySession.set(sessionID, endedEvent)
+      } else {
+        ctx.emit(endedEvent)
+      }
       ctx.resolveTurnDone(sessionID)
       break
     }
@@ -757,13 +764,18 @@ export function handleOpenCodeEvent(
       const wasAuthLost = ctx.authLostSessions.delete(sessionID)
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
-      ctx.emit({
-        kind: "ended",
-        ending: wasAuthLost ? "auth_required" : "interrupted",
+      const endedEvent = {
+        kind: "ended" as const,
+        ending: wasAuthLost ? ("auth_required" as const) : ("interrupted" as const),
         text: wasAuthLost ? SESSION_EXPIRED_ERROR_MESSAGE : "",
         ...(stats !== undefined ? { stats } : {}),
         ...convField
-      })
+      }
+      if (ctx.suppressEndedSessions.delete(sessionID)) {
+        ctx.heldEndedBySession.set(sessionID, endedEvent)
+      } else {
+        ctx.emit(endedEvent)
+      }
       ctx.resolveTurnDone(sessionID)
       break
     }
@@ -811,13 +823,18 @@ export function handleOpenCodeEvent(
           : `${providerLabel} request failed.`
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
-      ctx.emit({
-        kind: "ended",
-        ending: isCloudAuthFailure ? "auth_required" : "error",
+      const endedEvent = {
+        kind: "ended" as const,
+        ending: isCloudAuthFailure ? ("auth_required" as const) : ("error" as const),
         text: message,
         ...(stats !== undefined ? { stats } : {}),
         ...convField
-      })
+      }
+      if (ctx.suppressEndedSessions.delete(sessionID)) {
+        ctx.heldEndedBySession.set(sessionID, endedEvent)
+      } else {
+        ctx.emit(endedEvent)
+      }
       ctx.resolveTurnDone(sessionID)
       break
     }

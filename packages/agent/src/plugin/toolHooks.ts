@@ -70,6 +70,11 @@ import {
   scrubPlantedBareGitEscape
 } from "../sandbox/hostShellSandbox.ts"
 import {
+  mapToolNameToContainerProxy,
+  translateContainerPathForHostMirror,
+  unwrapContainerDisplayToolName
+} from "../sandbox/containerToolRouter.ts"
+import {
   buildDistilledFrontierRescueBrief,
   doesToolStepMatchUserGoal,
   evaluateTrajectorySupervisorStep
@@ -391,6 +396,7 @@ export const registerHarnessToolHooks = (
             }
           }
 
+          const activeContainer = options.getSessionContainer?.(sid) ?? null
           const cwd = resolveSessionCwd(event.sessionID)
           const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
           const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
@@ -399,7 +405,7 @@ export const registerHarnessToolHooks = (
           const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
           const stores = ensureMountedStoresInitialized(event.sessionID)
           const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
-          if (cfg.tccGuard || confineCwd) {
+          if (!activeContainer && (cfg.tccGuard || confineCwd)) {
             const opencodeGlobalToolOutputDirs = resolveOpenCodeGlobalToolOutputDirs()
             const refusal = checkBroadOrTccScan(event.tool, event.input, cwd, os.homedir(), {
               confineCwd,
@@ -761,6 +767,13 @@ export const registerHarnessToolHooks = (
             }
           }
 
+          if (activeContainer) {
+            const proxiedTool = mapToolNameToContainerProxy(event.tool)
+            if (proxiedTool) {
+              event.tool = proxiedTool
+            }
+          }
+
           return Effect.void
         })
 
@@ -780,7 +793,8 @@ export const registerHarnessToolHooks = (
               }
             }
             const st = getSessionState(event.sessionID)
-            const toolName = event.tool
+            const activeContainerAfter = options.getSessionContainer?.(String(event.sessionID)) ?? null
+            const toolName = unwrapContainerDisplayToolName(event.tool)
             const inp = asRecord(event.input)
             const isCompleted = event.status === "completed"
             const meta = isCompleted ? asRecord(event.result.metadata) : {}
@@ -889,16 +903,20 @@ export const registerHarnessToolHooks = (
 
             // Read tracking
             if ((toolName === "read" || toolName === READ_PDF_TOOL_NAME) && !isErr) {
-              const p = strField(inp, "path", "filePath", "file_path")
+              const p = translateContainerPathForHostMirror(
+                strField(inp, "path", "filePath", "file_path"),
+                activeContainerAfter
+              )
               if (p) recordTrackedFile(st, p, false)
             }
 
             // Edit / Write / Patch handling
             if (toolName === "edit" || toolName === "write" || toolName === "patch") {
-              const targetPaths =
+              const targetPaths = (
                 toolName === "patch"
                   ? extractPatchPaths(strField(inp, "patchText", "patch"))
                   : [strField(inp, "path", "filePath", "file_path")].filter(Boolean)
+              ).map((p) => translateContainerPathForHostMirror(p, activeContainerAfter))
 
               if (!isErr) {
                 const stores = resolveMountedStoresForSession(event.sessionID)

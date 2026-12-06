@@ -18,6 +18,18 @@ export {
   type ParsedComposerDelegateCommand
 }
 import {
+  parseTBenchSlashCommand,
+  type ParsedTBenchSlashCommand,
+  type TBenchSlashSubcommand,
+  type TBenchSuiteFilter
+} from "./composer-tbench.ts"
+export {
+  parseTBenchSlashCommand,
+  type ParsedTBenchSlashCommand,
+  type TBenchSlashSubcommand,
+  type TBenchSuiteFilter
+}
+import {
   AttachmentCategory,
   ContextChipKind,
   ContextChipRecord,
@@ -103,6 +115,7 @@ export const ComposerSlashCommandName = Schema.Literals([
   "btw",
   "clear",
   "model",
+  "tbench",
   "claude",
   "agy",
   "antigravity",
@@ -153,6 +166,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     label: "/model",
     description: "Switch the active model or pick a model for the next turn",
     usage: "/model [name]"
+  },
+  {
+    command: "tbench",
+    label: "/tbench",
+    description: "Load a Terminal-Bench container task for Agent Q practice with live status & verifier",
+    usage: "/tbench [task | random | list | verify | status | reset | stop]"
   }
 ]
 
@@ -663,6 +682,7 @@ export const buildMentionPopoverItems = (input: {
             c.command !== "side" &&
             c.command !== "btw" &&
             c.command !== "clear" &&
+            c.command !== "tbench" &&
             c.command !== "claude" &&
             c.command !== "agy" &&
             c.command !== "antigravity" &&

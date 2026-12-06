@@ -1269,8 +1269,16 @@ export const OAComposer = Html.component({
         })
       }
 
-      if (picked.kind === "slash" && (picked.command === "claude" || picked.command === "delegate")) {
-        const insertPrefix = picked.command === "delegate" ? "/delegate claude " : "/claude "
+      if (
+        picked.kind === "slash" &&
+        (picked.command === "claude" || picked.command === "delegate" || picked.command === "tbench")
+      ) {
+        const insertPrefix =
+          picked.command === "delegate"
+            ? "/delegate claude "
+            : picked.command === "tbench"
+              ? "/tbench "
+              : "/claude "
         const replacedCmd = replaceTriggerRange(
           $.model.prompt,
           trigger.rangeStart,

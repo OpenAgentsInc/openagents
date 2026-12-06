@@ -144,6 +144,31 @@ External coding harnesses (Google Antigravity, Claude Code, Cursor) connected to
 
 ---
 
-## 4. Verification & Live Benchmark Receipts
+## 4. `/tbench` — Live Terminal-Bench Container Practice in Desktop & CLI
 
-See [`baselines/q7-programmatic-control-receipt.md`](baselines/q7-programmatic-control-receipt.md) (`evals/symbolic-grid-ood/bench-agent-q-programmatic.mjs`) and the packaged Electron E2E suite (`apps/desktop/src/main/smoke/agentQProgrammaticSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_AGENT_Q=1`).
+OpenAgents Desktop includes a built-in `/tbench` (`/tb`, `/terminal-bench`) slash command that boots isolated Terminal-Bench (`TB 4.1` and `TB 2.0`) containers, streams live container startup progress into the chat transcript, routes all Agent Q tools (`shell`, `read`, `write`, `edit`, `glob`, `grep`) inside the container, and runs the official Terminal-Bench verifier (`tests/test.sh` or separate `tests/Dockerfile`) against a clean snapshot so `/tests` and `/solution` never contaminate Agent Q's workspace:
+
+```text
+/tbench                              # List local TB 4.1 & TB 2.0 tasks
+/tbench fix-git                      # Load container + run Agent Q + run official verifier
+/tbench random tb2                   # Pick a random TB 2.0 task and start a practice run
+/tbench load db-wal-recovery         # Boot & bind container without auto-submitting prompt
+/tbench verify                       # Re-run official verifier against a clean snapshot
+/tbench status                       # Inspect active container, image, uptime, and last reward
+/tbench reset                        # Reset active task to a fresh /app container
+/tbench stop                         # Stop and remove active Terminal-Bench container
+```
+
+Programmatic CLI & HTTP equivalents:
+
+```bash
+node apps/web/public/oa-desktop.cjs agent-q tbench fix-git --stream --sync-ui
+curl -H "Authorization: Bearer $TOK" "$BASE_URL/v1/agent-q/tbench/tasks?suite=tb2"
+curl -H "Authorization: Bearer $TOK" "$BASE_URL/v1/agent-q/tbench/sessions"
+```
+
+---
+
+## 5. Verification & Live Benchmark Receipts
+
+See [`baselines/q7-programmatic-control-receipt.md`](baselines/q7-programmatic-control-receipt.md) (`evals/symbolic-grid-ood/bench-agent-q-programmatic.mjs`) and the packaged Electron E2E suites (`apps/desktop/src/main/smoke/agentQProgrammaticSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_AGENT_Q=1`, and `apps/desktop/src/main/smoke/agentQTBenchSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_TBENCH=1`).

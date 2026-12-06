@@ -1,5 +1,8 @@
 import { Command, type Component } from "effect/ui"
-import { parseComposerDelegateCommand } from "@openagentsinc/shared/composer.ts"
+import {
+  parseComposerDelegateCommand,
+  parseTBenchSlashCommand
+} from "@openagentsinc/shared/composer.ts"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../bridge.ts"
@@ -47,11 +50,13 @@ import {
   extractKnownSubagentIdsFromMessages,
   fetchAppTeamsProjectsCmd,
   fetchLocalModelStateCmd,
+  formatInitialTBenchStatus,
   HydrateAppConvex,
   InterruptAppTurn,
   LoadAppConversation,
   mergeAppMessageClientMetadata,
   ProcessAppImages,
+  runTBenchSlashCmd,
   SaveAppUserMessage,
   SetAppConversation,
   StartAppMagicAuth,
@@ -283,8 +288,18 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     })
     return cmds.length > 0 ? tr.run(...cmds) : tr
   }
+  const tbenchParsed =
+    stagedAttachments.length === 0 ? parseTBenchSlashCommand(trimmed) : null
+  if (tbenchParsed !== null && !isElectronLocalModelHost()) {
+    return $.evolve({
+      attachmentError:
+        "Terminal-Bench container practice (/tbench) is only available in OpenAgents Desktop."
+    })
+  }
   const delegateParsed =
-    stagedAttachments.length === 0 ? parseComposerDelegateCommand(trimmed) : null
+    stagedAttachments.length === 0 && tbenchParsed === null
+      ? parseComposerDelegateCommand(trimmed)
+      : null
   if (delegateParsed?.kind === "direct" || delegateParsed?.kind === "direct_missing_task") {
     const isAgy = delegateParsed.delegateId === "antigravity"
     if (!isElectronLocalModelHost()) {
@@ -339,12 +354,15 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
   // Direct local `/claude` and `/agy` delegation bypasses OpenAgents cloud auth cleanly.
   if (
+    tbenchParsed === null &&
     delegateParsed?.kind !== "direct" &&
     $.model.authState === "local_only" &&
     !isCloudAuthBypassModel($.model.selectedModel)
   ) {
     return $.model
   }
+  const effectiveSelectedModel =
+    tbenchParsed !== null ? "agent-q/agent-q" : $.model.selectedModel
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =
@@ -403,11 +421,14 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       errorText: "",
       startedAtMs: 0,
       durationMs: null,
-      model: $.model.selectedModel,
+      model: effectiveSelectedModel,
       ...(() => {
+        if (tbenchParsed !== null) {
+          return formatInitialTBenchStatus(tbenchParsed)
+        }
         const selectedLabel =
-          $.model.availableModels.find((m) => m.id === $.model.selectedModel)?.name ??
-          $.model.selectedModel
+          $.model.availableModels.find((m) => m.id === effectiveSelectedModel)?.name ??
+          effectiveSelectedModel
         const q4Srv = $.model.localModel?.qwen4?.server
         if ($.model.selectedModel === "psionic/qwen4-35b-a3b") {
           const hwBackend = $.model.localModel?.hardware?.backend
@@ -449,28 +470,34 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     focusAppInput(true)
   })
   const submitCmd =
-    delegateParsed?.kind === "direct"
-      ? delegateDirectClaudeCmd.make({
-          delegateId: delegateParsed.delegateId,
+    tbenchParsed !== null
+      ? runTBenchSlashCmd.make({
           conversationId,
-          description: delegateParsed.description,
-          task: delegateParsed.task,
-          ...(delegateParsed.worktree !== undefined ? { worktree: delegateParsed.worktree } : {}),
-          ...(delegateParsed.model ? { model: delegateParsed.model } : {}),
-          ...(delegateParsed.effort ? { effort: delegateParsed.effort } : {}),
-          ...(delegateParsed.permissionMode
-            ? { permissionMode: delegateParsed.permissionMode }
-            : {})
+          commandText: trimmed
         })
-      : SubmitAppPrompt.make({
-          conversationId,
-          text: workerPrompt,
-          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
-          ...(input.fileAttachments && input.fileAttachments.length > 0
-            ? { fileAttachments: [...input.fileAttachments] }
-            : {})
-        })
+      : delegateParsed?.kind === "direct"
+        ? delegateDirectClaudeCmd.make({
+            delegateId: delegateParsed.delegateId,
+            conversationId,
+            description: delegateParsed.description,
+            task: delegateParsed.task,
+            ...(delegateParsed.worktree !== undefined ? { worktree: delegateParsed.worktree } : {}),
+            ...(delegateParsed.model ? { model: delegateParsed.model } : {}),
+            ...(delegateParsed.effort ? { effort: delegateParsed.effort } : {}),
+            ...(delegateParsed.permissionMode
+              ? { permissionMode: delegateParsed.permissionMode }
+              : {})
+          })
+        : SubmitAppPrompt.make({
+            conversationId,
+            text: workerPrompt,
+            ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+            ...(input.fileAttachments && input.fileAttachments.length > 0
+              ? { fileAttachments: [...input.fileAttachments] }
+              : {})
+          })
   const nextTransition = $.evolve({
+    selectedModel: effectiveSelectedModel,
     conversationId,
     conversations: nextConversations,
     activeTurnId: turnId,

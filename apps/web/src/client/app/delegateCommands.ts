@@ -1,4 +1,5 @@
 // Firm reason: 6 (Focused @effect/ui external delegate commands extracted from commands.ts #14344).
+import { type ParsedTBenchSlashCommand } from "@openagentsinc/shared/composer.ts"
 import { Effect, Schema } from "effect"
 import { Command } from "effect/ui"
 import {
@@ -205,6 +206,89 @@ export const delegateDirectClaudeCmd = Command.make(
             ...(args.model ? { model: args.model } : {}),
             ...(args.effort ? { effort: args.effort } : {}),
             ...(args.permissionMode ? { permissionMode: args.permissionMode } : {})
+          }
+          if (!postNativeMessage(payload)) {
+            pendingAcks.delete(id)
+            resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
+          }
+        })
+    )
+)
+
+export const formatInitialTBenchStatus = (
+  parsed: ParsedTBenchSlashCommand
+): { readonly statusPhase: string; readonly statusDetail: string } => {
+  switch (parsed.subcommand) {
+    case "list":
+      return {
+        statusPhase: "Scanning Terminal-Bench catalog…",
+        statusDetail: parsed.filter ? `Filter: ${parsed.filter}` : "TB 4.1 & TB 2.0 tasks"
+      }
+    case "help":
+      return {
+        statusPhase: "Loading /tbench reference…",
+        statusDetail: "Agent Q · Terminal-Bench"
+      }
+    case "status":
+      return {
+        statusPhase: "Inspecting active Terminal-Bench container…",
+        statusDetail: "Agent Q · Container Status"
+      }
+    case "stop":
+      return {
+        statusPhase: "Stopping Terminal-Bench container…",
+        statusDetail: "Agent Q · Container Cleanup"
+      }
+    case "verify":
+      return {
+        statusPhase: "Running official Terminal-Bench verifier…",
+        statusDetail: "Clean snapshot verification"
+      }
+    case "reset":
+      return {
+        statusPhase: "Resetting Terminal-Bench container…",
+        statusDetail: parsed.taskQuery || "Fresh /app environment"
+      }
+    case "load":
+      return {
+        statusPhase: "Loading Terminal-Bench container…",
+        statusDetail: parsed.taskQuery || "Container-only mode"
+      }
+    case "random":
+      return {
+        statusPhase: "Selecting & loading Terminal-Bench task…",
+        statusDetail: parsed.filter ? `Random (${parsed.filter})` : "Agent Q · Practice Run"
+      }
+    case "run":
+      return {
+        statusPhase: "Loading Terminal-Bench container…",
+        statusDetail: parsed.taskQuery || "Agent Q · Practice Run"
+      }
+  }
+}
+
+export const runTBenchSlashCmd = Command.make(
+  "openagents/RunTBenchSlash",
+  {
+    args: {
+      conversationId: Schema.optional(Schema.String),
+      commandText: Schema.String
+    }
+  },
+  (args) =>
+    Effect.promise<AppMsg>(
+      () =>
+        new Promise((resolve) => {
+          const convId = args.conversationId?.trim() ?? ""
+          const ackConv = convId.length > 0 ? { conversationId: convId } : {}
+          ensureNativeDispatchers()
+          const id = nextAppRequestId("tbench")
+          pendingAcks.set(id, (accepted) => resolve(AppMsg.SubmitAck({ accepted, ...ackConv })))
+          const payload: Record<string, unknown> = {
+            id,
+            method: "tbenchCommand",
+            ...(convId.length > 0 ? { conversationId: convId } : {}),
+            commandText: args.commandText
           }
           if (!postNativeMessage(payload)) {
             pendingAcks.delete(id)

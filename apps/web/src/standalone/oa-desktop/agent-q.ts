@@ -121,6 +121,7 @@ export const agentQCliUsageText = (): string =>
   "  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n" +
   "  oa-desktop agent-q interrupt [--session ID] [--json]\n" +
   "  oa-desktop agent-q ledger [--session ID] [--json]\n" +
+  "  oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]\n" +
   "  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|new-chat|focus> [VALUE] [--json]\n"
 
 export interface RunAgentQCliDeps {
@@ -291,8 +292,14 @@ export async function runAgentQSubcommand(
     return 0
   }
 
-  if (action === "run") {
-    const prompt = positionals.join(" ").trim()
+  if (action === "run" || action === "tbench") {
+    const rawPrompt = positionals.join(" ").trim()
+    const prompt =
+      action === "tbench"
+        ? rawPrompt.length > 0
+          ? `/tbench ${rawPrompt}`
+          : "/tbench list"
+        : rawPrompt
     if (!prompt) {
       writeErr("oa-desktop agent-q run requires a prompt.\n")
       return 2

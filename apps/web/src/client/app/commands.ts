@@ -441,6 +441,8 @@ export const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworks
 export {
   clearClaudeDelegateApiKeyCmd,
   delegateDirectClaudeCmd,
+  formatInitialTBenchStatus,
+  runTBenchSlashCmd,
   saveClaudeDelegateApiKeyCmd,
   saveClaudeDelegateConfigCmd,
   testClaudeDelegateCmd

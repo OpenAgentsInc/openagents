@@ -16,6 +16,7 @@ export const ComposerExternalDelegate = Schema.Struct({
     "btw",
     "clear",
     "model",
+    "tbench",
     "claude",
     "agy",
     "antigravity",

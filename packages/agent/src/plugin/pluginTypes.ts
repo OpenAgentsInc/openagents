@@ -102,6 +102,10 @@ export interface OaWorkerHarnessPluginOptions {
   } | undefined
   /** Optional shared `OlmicroShadowSidecarCoordinator` for Layer-2 shadow telemetry & Quarantine gating (#14272). */
   readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
+  /** Optional resolver returning an active Docker container binding for `sessionID` (Terminal-Bench practice). */
+  readonly getSessionContainer?:
+    | ((sessionID: string) => import("../sandbox/containerToolRouter.ts").SessionContainerBinding | null)
+    | undefined
 }
 
 export interface InFlightShellCallSpec {

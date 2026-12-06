@@ -66,6 +66,28 @@ export interface ProgrammaticControlHttpSurface {
     answer: Record<string, string | number | boolean | ReadonlyArray<string>>,
     sessionId?: string
   ) => Promise<boolean>
+  readonly tbench?: {
+    readonly listTasks: (opts?: {
+      readonly suite?: "auto" | "tb4" | "tb2" | undefined
+      readonly filter?: string | undefined
+    }) => ReadonlyArray<unknown>
+    readonly listActiveSessions: () => ReadonlyArray<{
+      readonly trialId: string
+      readonly conversationId: string
+      readonly containerName: string
+      readonly imageTag: string
+      readonly containerWorkdir: string
+      readonly startedAtMs: number
+      readonly task: {
+        readonly id: string
+        readonly slug: string
+        readonly suiteLabel: string
+        readonly category: string
+        readonly difficulty: string
+      }
+      readonly lastVerification: unknown
+    }>
+  } | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> | null =>
@@ -519,6 +541,30 @@ export async function dispatchProgrammaticHttpRequest(
           durationMs: result.durationMs
         }
       })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/tbench/tasks") {
+      const rawSuite = parsedUrl.searchParams.get("suite") ?? "auto"
+      const suite = rawSuite === "tb4" || rawSuite === "tb2" ? rawSuite : "auto"
+      const filter = parsedUrl.searchParams.get("filter") ?? ""
+      const tasks = surface.tbench?.listTasks({ suite, filter }) ?? []
+      sendJson(200, { ok: true, count: tasks.length, tasks })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/tbench/sessions") {
+      const sessions = (surface.tbench?.listActiveSessions() ?? []).map((s) => ({
+        trialId: s.trialId,
+        conversationId: s.conversationId,
+        containerName: s.containerName,
+        imageTag: s.imageTag,
+        containerWorkdir: s.containerWorkdir,
+        startedAtMs: s.startedAtMs,
+        task: s.task,
+        lastVerification: s.lastVerification
+      }))
+      sendJson(200, { ok: true, sessions })
       return true
     }
 

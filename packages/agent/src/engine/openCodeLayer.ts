@@ -290,6 +290,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
     readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
     readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
+    readonly getSessionContainer?:
+      | ((sessionID: string) => import("../sandbox/containerToolRouter.ts").SessionContainerBinding | null)
+      | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -400,6 +403,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.sidecarCoordinator !== undefined
       ? { sidecarCoordinator: options.sidecarCoordinator }
+      : {}),
+    ...(options.getSessionContainer !== undefined
+      ? { getSessionContainer: options.getSessionContainer }
       : {}),
     resolveConversationId: options.resolveConversationId
   })

@@ -709,6 +709,7 @@ export const registerHarnessPromptAndContextHooks = (
                 const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
                 const filteredTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
+                  if (name.startsWith("__oa_container_")) continue
                   if (name === "bash" && hasShellInTools) continue
                   if (usePatchTool && (name === "edit" || name === "write")) continue
                   if (!usePatchTool && name === "patch") continue
@@ -752,6 +753,7 @@ export const registerHarnessPromptAndContextHooks = (
                 // <= 5,000 tokens when dynamic tool partitioning is enabled (#14252, #14261).
                 const sortedTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
+                  if (name.startsWith("__oa_container_")) continue
                   if (name === "bash" && hasShellInTools) continue
                   if (usePatchTool && (name === "edit" || name === "write")) continue
                   if (!usePatchTool && name === "patch") continue

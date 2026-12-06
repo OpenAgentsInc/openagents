@@ -1048,3 +1048,7 @@ export {
   type OpenAgentsOsVmmRunSummary,
   type OpenAgentsOsVmmStopRunReply
 } from "./os/openagentsOsBridge.ts"
+export * from "./q/tbench/index.ts"
+export {
+  type SessionContainerBinding
+} from "./sandbox/containerToolRouter.ts"

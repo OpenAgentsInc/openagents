@@ -12,6 +12,7 @@ import {
 } from "../oaHarnessCore.ts"
 import type { ActiveProviderAndContext } from "../oaWorkerHarnessPlugin.ts"
 import type { ProviderTurnTelemetry } from "../providers/openAiCompatiblePlugin.ts"
+import type { SessionContainerBinding } from "../sandbox/containerToolRouter.ts"
 import { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type {
   TrackedBackgroundJobState,
@@ -175,6 +176,12 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly authLostSessions: Set<string>
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
+  readonly containerByConv: Map<string, SessionContainerBinding>
+  readonly suppressEndedSessions: Set<string>
+  readonly heldEndedBySession: Map<
+    string,
+    Extract<OpenAgentsEngineEvent, { readonly kind: "ended" }>
+  >
   readonly eventListeners: Set<(event: OpenAgentsEngineEvent) => void>
   localTelemetry: ProviderTurnTelemetry | null
   readonly lastPrewarmAtByEndpoint: Map<string, number>
@@ -276,6 +283,9 @@ export const createOpenAgentsEngineContext = (
     authLostSessions: new Set<string>(),
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
+    containerByConv: new Map<string, SessionContainerBinding>(),
+    suppressEndedSessions: new Set<string>(),
+    heldEndedBySession: new Map(),
     eventListeners: new Set<(event: OpenAgentsEngineEvent) => void>(),
     localTelemetry: null,
     lastPrewarmAtByEndpoint: new Map<string, number>(),

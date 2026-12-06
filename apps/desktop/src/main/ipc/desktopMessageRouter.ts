@@ -1,6 +1,9 @@
 // Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
 import { inspectPdfBuffer } from "@openagentsinc/agent"
-import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
+import {
+  buildTaskWithComposerContext,
+  parseTBenchSlashCommand
+} from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import {
@@ -301,9 +304,50 @@ export function handleDesktopMessageWithContext(
         mode: "steer"
       })
       replyAck(id, true)
+      const boundSteerContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
       void rt.engine.steer(candidateText, {
         ...(conversationId.length > 0 ? { conversationId } : {}),
+        ...(boundSteerContainer ? { cwd: boundSteerContainer.hostMirrorDir } : {}),
         model: rt.prefs.selectedModel
+      })
+      return
+    }
+
+    case "tbenchCommand": {
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+      const commandText =
+        typeof body["commandText"] === "string" ? body["commandText"].trim() : ""
+      if (commandText.length === 0) {
+        replyAck(id, false)
+        return
+      }
+      if (!rt.authVerified && !rt.localOnlyMode) {
+        rt.localOnlyMode = true
+      }
+      if (!isAgentQModelSelection(rt.prefs.selectedModel)) {
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+        ctx.pushEventToWeb({
+          kind: "programmatic_ui_sync",
+          selectedModel: rt.prefs.selectedModel
+        })
+      }
+      rt.replyPreviewByConv.delete(conversationId || "__default__")
+      rt.agentQControl?.recordUiSubmission({
+        conversationId,
+        text: commandText,
+        model: "agent-q/agent-q",
+        mode: "submit"
+      })
+      replyAck(id, true)
+      void rt.agentQControl.tbench.executeSlashCommand({
+        commandText,
+        ...(conversationId.length > 0 ? { conversationId } : {})
       })
       return
     }
@@ -348,6 +392,29 @@ export function handleDesktopMessageWithContext(
         replyAck(id, false)
         return
       }
+      if (rawFileAttachments.length === 0 && parseTBenchSlashCommand(candidateText) !== null) {
+        if (!isAgentQModelSelection(rt.prefs.selectedModel)) {
+          const prevPrefs = rt.prefs
+          rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+          rt.engine.setModel(rt.prefs.selectedModel)
+          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+          rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+          ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+        }
+        rt.replyPreviewByConv.delete(conversationId || "__default__")
+        rt.agentQControl?.recordUiSubmission({
+          conversationId,
+          text: candidateText,
+          model: "agent-q/agent-q",
+          mode: "submit"
+        })
+        replyAck(id, true)
+        void rt.agentQControl.tbench.executeSlashCommand({
+          commandText: candidateText,
+          ...(conversationId.length > 0 ? { conversationId } : {})
+        })
+        return
+      }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
       rt.agentQControl?.recordUiSubmission({
         conversationId,
@@ -356,9 +423,11 @@ export function handleDesktopMessageWithContext(
         mode: "submit"
       })
       replyAck(id, true)
+      const boundSubmitContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
       if (rawFileAttachments.length === 0) {
         void rt.engine.sendPrompt(candidateText, {
           ...(conversationId.length > 0 ? { conversationId } : {}),
+          ...(boundSubmitContainer ? { cwd: boundSubmitContainer.hostMirrorDir } : {}),
           attachments,
           model: rt.prefs.selectedModel
         })

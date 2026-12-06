@@ -291,7 +291,8 @@ function ensureRuntime(): DesktopRuntime {
         localOnlyMode: rt?.localOnlyMode ?? false,
         authVerified: rt?.authVerified ?? false,
         qwen4Server: qwen4Local.getServerSnapshot(),
-        mcpPort: c.sessionMcpHost.getPort()
+        mcpPort: c.sessionMcpHost.getPort(),
+        activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
       })
     }
   })
@@ -656,6 +657,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.qwen4Local.dispose(),
       Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
       rt.coworkVmManager?.disposeAll(),
+      rt.agentQControl.tbench.disposeAll(),
       rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
       rt.claudeDelegate.close(),
       rt.antigravityDelegate.close(),
