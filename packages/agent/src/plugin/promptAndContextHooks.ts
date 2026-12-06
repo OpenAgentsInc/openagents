@@ -19,6 +19,7 @@ import {
   buildVerifySubagentSystemPrompt,
   COMPACTION_32K_POST_TARGET_TOKENS,
   type ContextDeltaSnapshot,
+  detectLatestTruncatedWriteToolFailure,
   detectReasoningRepeatSeverity,
   isSpecialistAgentRole,
   buildCompactLocalCodingSystemPrompt,
@@ -36,9 +37,11 @@ import {
   extractSessionDateFromTexts,
   extractUserSecurityConstraints,
   formatLongReasoningReminderBlock,
+  formatStreamTruncationRecoveryReminder,
   isForkChildSession,
   isGoalModePrompt,
   isPatchEditingModel,
+  isTruncatedStreamError,
   resolveAgentCapabilityProfile,
   resolveHarnessModelIdentity,
   resolveSessionTieredModelRoute,
@@ -114,6 +117,7 @@ export const registerHarnessPromptAndContextHooks = (
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
             st.pendingShellSnapshots.clear()
+            st.checkStoredTruncationNextContext = true
             clearHaltedTurnState(st)
             // Keep level-1 anti-loop sampling carried over into the next turn after a loop halt
             // so replying "keep going" doesn't snap straight back into the same induction groove.
@@ -211,6 +215,20 @@ export const registerHarnessPromptAndContextHooks = (
             ? { providerID: [...allowedProviders][0]! }
             : undefined
 
+        // 4a. Observe mid-stream truncation retries (`stream_interrupted` / `ended without finish_reason`)
+        // so the subsequent retry `context` hook inspects `ctx.session.context` even when OpenCode's
+        // `toLLMMessages` drops unexecuted failed assistant tool parts (#14374).
+        yield* ctx.session.hook(
+          "retry",
+          (retryEv) =>
+            Effect.sync(() => {
+              if (isTruncatedStreamError(retryEv.error)) {
+                getSessionState(retryEv.sessionID).checkStoredTruncationNextContext = true
+              }
+            }),
+          providerHookFilter
+        )
+
         // 4b. Tiered model resolution: route auxiliary `title` requests and default read-only
         // `explore` / `past_chat` subagents to the provider's fast tier before context assembly (#14263).
         yield* ctx.session.hook(
@@ -273,6 +291,13 @@ export const registerHarnessPromptAndContextHooks = (
                   allowProgrammaticBatchTool: cfg.programmaticBatchTool
                 })
               }
+              const preSt = getSessionState(event.sessionID)
+              const storedSessionItems: ReadonlyArray<unknown> =
+                preSt.checkStoredTruncationNextContext && typeof ctx.session?.context === "function"
+                  ? yield* ctx.session
+                      .context({ sessionID: event.sessionID })
+                      .pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<unknown>)))
+                  : []
               yield* Effect.sync(() => {
               const st = getSessionState(event.sessionID)
               const active = resolveSessionProviderAndContext(
@@ -725,8 +750,40 @@ export const registerHarnessPromptAndContextHooks = (
                     if (prevCatalog !== currentDynamicCatalog.trim()) {
                       diag.dynamicCatalogUpdatesEmitted += 1
                     }
-                    st.lastEmittedContextState = currentSnapshot
-                    diag.contextDeltasEmitted += 1
+                     st.lastEmittedContextState = currentSnapshot
+                     diag.contextDeltasEmitted += 1
+                   }
+                 }
+               }
+
+              // Inject explicit steering cue when the previous `write`/`edit`/`patch` tool call truncated
+              // mid-SSE stream before `finish_reason` (#14374), preventing 5x monolithic retry loops.
+              st.checkStoredTruncationNextContext = false
+              let emittedTruncationRecoveryThisStep = false
+              if (!isScoutRole) {
+                const truncatedWriteFailure =
+                  detectLatestTruncatedWriteToolFailure(event.messages) ??
+                  (storedSessionItems.length > 0
+                    ? detectLatestTruncatedWriteToolFailure(storedSessionItems)
+                    : null)
+                if (
+                  truncatedWriteFailure &&
+                  !st.emittedTruncationRecoveryKeys.has(truncatedWriteFailure.failureKey)
+                ) {
+                  const targetIdx = findLastContextTailMessageIndex(event.messages)
+                  if (targetIdx >= 0) {
+                    st.emittedTruncationRecoveryKeys.add(truncatedWriteFailure.failureKey)
+                    const existingTailJson = JSON.stringify(event.messages[targetIdx] ?? "")
+                    if (!existingTailJson.includes("[Stream Truncation Recovery]")) {
+                      const recoveryBlock = formatStreamTruncationRecoveryReminder()
+                      event.messages[targetIdx] = appendDeltaToContextMessage(
+                        event.messages[targetIdx]!,
+                        recoveryBlock
+                      )
+                      st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: recoveryBlock })
+                      emittedTruncationRecoveryThisStep = true
+                      diag.toolPulseCues += 1
+                    }
                   }
                 }
               }
@@ -869,7 +926,16 @@ export const registerHarnessPromptAndContextHooks = (
                   prefixDiff.causes[0] === "message_rewritten"
                 const isExplicitModelSwitchOnly =
                   prefixDiff.causes.length === 1 && prefixDiff.causes[0] === "model_switch"
-                if (prefixDiff.invalidated && !isIntentionalObsMaskOnly && !isExplicitModelSwitchOnly) {
+                const isIntentionalTruncationRecoveryOnly =
+                  emittedTruncationRecoveryThisStep &&
+                  prefixDiff.causes.length === 1 &&
+                  prefixDiff.causes[0] === "message_rewritten"
+                if (
+                  prefixDiff.invalidated &&
+                  !isIntentionalObsMaskOnly &&
+                  !isExplicitModelSwitchOnly &&
+                  !isIntentionalTruncationRecoveryOnly
+                ) {
                   diag.prefixInvalidations += 1
                   diag.lastPrefixInvalidationCauses = prefixDiff.causes
                 }

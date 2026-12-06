@@ -1,7 +1,7 @@
 import crypto from "node:crypto"
 import { Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import {
   isPrincipalAuthorizedForInference,
@@ -38,6 +38,7 @@ const makeTestHandler = (opts: {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly fetchImpl: typeof fetch
   readonly authMode?: "required" | "dev"
+  readonly sseKeepaliveIntervalMs?: number
 }) => {
   const authLayer = Layer.succeed(
     Auth,
@@ -49,7 +50,13 @@ const makeTestHandler = (opts: {
     })
   )
   const router = Layer.mergeAll(
-    makeInferenceRoutes({ env: opts.env ?? {}, fetchImpl: opts.fetchImpl }),
+    makeInferenceRoutes({
+      env: opts.env ?? {},
+      fetchImpl: opts.fetchImpl,
+      ...(opts.sseKeepaliveIntervalMs !== undefined
+        ? { sseKeepaliveIntervalMs: opts.sseKeepaliveIntervalMs }
+        : {})
+    }),
     HttpServer.layerServices
   ).pipe(Layer.provide(authLayer))
   return HttpRouter.toWebHandler(router)
@@ -482,6 +489,264 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
         role: "assistant"
       })
     } finally {
+      await dispose()
+    }
+  })
+
+  it("emits stream_interrupted SSE error event when upstream stream closes prematurely without finish_reason or [DONE]", async () => {
+    const fetchMock: typeof fetch = async () => {
+      const enc = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_write_1","type":"function","function":{"name":"write","arguments":"{\\"path\\":\\"spec.md\\",\\"content\\":\\"# Heading"}}]},"finish_reason":null}]}\n\n'
+            )
+          )
+          // Simulate Cloud Run / proxy 300s deadline closing stream without finish_reason or [DONE]
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "vx_tok_premature_eof",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: fetchMock
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-carbon",
+            stream: true,
+            messages: [{ role: "user", content: "write full spec" }]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      const dataLines = text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("data:") && line !== "data: [DONE]")
+        .map((line) => JSON.parse(line.slice(5).trim()) as Record<string, unknown>)
+
+      expect(dataLines).toHaveLength(2)
+      const errEvent = dataLines[1]?.["error"] as Record<string, unknown> | undefined
+      expect(errEvent).toBeDefined()
+      expect(errEvent?.["code"]).toBe("stream_interrupted")
+      expect(errEvent?.["type"]).toBe("server_error")
+      expect(String(errEvent?.["message"] ?? "")).toContain(
+        "Upstream inference stream interrupted before completion"
+      )
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("emits stream_interrupted SSE error event when upstream reader.read() rejects mid-stream without leaking half-JSON lines", async () => {
+    const fetchMock: typeof fetch = async () => {
+      const enc = new TextEncoder()
+      let step = 0
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          step += 1
+          if (step === 1) {
+            controller.enqueue(
+              enc.encode(
+                'data: {"choices":[{"index":0,"delta":{"content":"Partial "},"finish_reason":null}]}\n'
+              )
+            )
+            // Enqueue a half-truncated JSON line with no newline right before connection reset
+            controller.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{"content":"unterminated'))
+            return
+          }
+          controller.error(new Error("ECONNRESET: socket hang up"))
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "vx_tok_mid_reset",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: fetchMock
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-carbon",
+            stream: true,
+            messages: [{ role: "user", content: "stream something" }]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      // Every data: line must remain valid JSON so @opencode/ai SSE JSON decoding never crashes
+      const dataPayloads = text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("data:") && line !== "data: [DONE]")
+        .map((line) => JSON.parse(line.slice(5).trim()) as Record<string, unknown>)
+
+      expect(dataPayloads).toHaveLength(2)
+      expect((dataPayloads[1]?.["error"] as Record<string, unknown> | undefined)?.["code"]).toBe(
+        "stream_interrupted"
+      )
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("does not emit stream_interrupted when upstream stream completes with finish_reason: stop (with or without [DONE])", async () => {
+    const fetchMock: typeof fetch = async () => {
+      const enc = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"index":0,"delta":{"content":"Complete answer."},"finish_reason":"stop"}]}\n\n'
+            )
+          )
+          controller.enqueue(
+            enc.encode('data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4}}\n\n')
+          )
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "vx_tok_finish_stop",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: fetchMock
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            stream: true,
+            messages: [{ role: "user", content: "complete cleanly" }]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      expect(text).toContain('"finish_reason":"stop"')
+      expect(text).not.toContain("stream_interrupted")
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("emits periodic ': keepalive' SSE comments during quiet upstream reasoning pauses and cleans up the timer on completion", async () => {
+    const activeTimers = new Set<unknown>()
+    const origSetInterval = globalThis.setInterval
+    const origClearInterval = globalThis.clearInterval
+    const setSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((
+      fn: (...args: Array<unknown>) => void,
+      ms?: number,
+      ...args: Array<unknown>
+    ) => {
+      const id = origSetInterval(fn, ms, ...args)
+      activeTimers.add(id)
+      return id
+    }) as typeof setInterval)
+    const clearSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((id?: unknown) => {
+      activeTimers.delete(id)
+      return origClearInterval(id as Parameters<typeof clearInterval>[0])
+    }) as typeof clearInterval)
+
+    const fetchMock: typeof fetch = async () => {
+      const enc = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 55))
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"index":0,"delta":{"content":"Done thinking"},"finish_reason":"stop"}]}\n\n'
+            )
+          )
+          controller.enqueue(enc.encode("data: [DONE]\n\n"))
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "vx_tok_keepalive",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: fetchMock,
+      sseKeepaliveIntervalMs: 18
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-carbon",
+            stream: true,
+            messages: [{ role: "user", content: "think deeply" }]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      expect(text).toContain(": keepalive\n\n")
+      expect(text).toContain('"content":"Done thinking"')
+      expect(text).not.toContain("stream_interrupted")
+      expect(setSpy).toHaveBeenCalled()
+      expect(clearSpy).toHaveBeenCalled()
+      expect(activeTimers.size).toBe(0)
+    } finally {
+      setSpy.mockRestore()
+      clearSpy.mockRestore()
       await dispose()
     }
   })

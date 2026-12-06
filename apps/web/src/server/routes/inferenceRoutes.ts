@@ -508,10 +508,16 @@ export {
   type SupportedInferenceContentEncoding
 }
 
+export const DEFAULT_INFERENCE_SSE_KEEPALIVE_MS = 15_000
+export const STREAM_INTERRUPTED_ERROR_CODE = "stream_interrupted"
+export const STREAM_INTERRUPTED_ERROR_MESSAGE =
+  "Upstream inference stream interrupted before completion (timeout or connection reset). If generating a large file write or edit, split it into smaller incremental steps."
+
 export interface InferenceRoutesOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly maxDecodedBytes?: number | undefined
+  readonly sseKeepaliveIntervalMs?: number | undefined
 }
 
 interface ParsedInferenceUsage {
@@ -558,6 +564,47 @@ const extractUsageFromJsonBody = (bodyText: string): ParsedInferenceUsage | null
   }
 }
 
+const isTerminalSseDataPayload = (payload: string): boolean => {
+  if (payload === "[DONE]") return true
+  if (!payload.startsWith("{")) return false
+  if (!payload.includes("finish_reason") && !payload.includes('"error"')) return false
+  try {
+    const parsed = JSON.parse(payload) as Record<string, unknown>
+    if (typeof parsed["error"] === "object" && parsed["error"] !== null) {
+      return true
+    }
+    const choices = parsed["choices"]
+    if (Array.isArray(choices)) {
+      for (const choice of choices) {
+        if (typeof choice === "object" && choice !== null) {
+          const reason = (choice as Record<string, unknown>)["finish_reason"]
+          if (typeof reason === "string" && reason.trim().length > 0) {
+            return true
+          }
+        }
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+const isFlushableTrailingSseLine = (rawLine: string): boolean => {
+  const trimmed = rawLine.trim()
+  if (trimmed.length === 0 || trimmed.startsWith(":")) return true
+  if (!trimmed.startsWith("data:")) return false
+  const payload = trimmed.slice(5).trim()
+  if (payload === "[DONE]") return true
+  if (!payload.startsWith("{")) return false
+  try {
+    JSON.parse(payload)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
   HttpRouter.addAll(
     Effect.gen(function*() {
@@ -567,6 +614,13 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const env = options?.env ?? process.env
       const fetchImpl = options?.fetchImpl ?? globalThis.fetch
       const maxDecodedBytes = options?.maxDecodedBytes ?? MAX_INFERENCE_DECODED_BYTES
+      const rawKeepaliveEnv = Number(env["OA_INFERENCE_SSE_KEEPALIVE_MS"])
+      const sseKeepaliveIntervalMs =
+        options?.sseKeepaliveIntervalMs !== undefined
+          ? options.sseKeepaliveIntervalMs
+          : Number.isFinite(rawKeepaliveEnv) && rawKeepaliveEnv > 0
+            ? Math.trunc(rawKeepaliveEnv)
+            : DEFAULT_INFERENCE_SSE_KEEPALIVE_MS
 
       return [
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, () =>
@@ -781,9 +835,33 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 Effect.acquireRelease(
                   Effect.sync(() => {
                     let active = true
+                    let queueClosed = false
+                    let waitingForUpstream = false
+                    let sawTerminalChunk = false
                     let sseCarry = ""
                     let latestUsage: ParsedInferenceUsage | null = null
                     let deducted = false
+                    const keepaliveBytes = encoder.encode(": keepalive\n\n")
+                    let keepaliveTimer: ReturnType<typeof setInterval> | null =
+                      sseKeepaliveIntervalMs > 0
+                        ? setInterval(() => {
+                            if (!active || queueClosed || !waitingForUpstream) return
+                            Queue.offerUnsafe(queue, keepaliveBytes)
+                          }, sseKeepaliveIntervalMs)
+                        : null
+                    if (
+                      keepaliveTimer !== null &&
+                      typeof keepaliveTimer === "object" &&
+                      "unref" in keepaliveTimer
+                    ) {
+                      keepaliveTimer.unref()
+                    }
+                    const clearKeepalive = () => {
+                      if (keepaliveTimer !== null) {
+                        clearInterval(keepaliveTimer)
+                        keepaliveTimer = null
+                      }
+                    }
                     const flushDeduction = () => {
                       if (deducted) return
                       deducted = true
@@ -796,14 +874,20 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       let out = ""
                       for (let i = 0; i < lines.length; i++) {
                         const rawLine = lines[i]!
-                        if (meterCredits) {
-                          const trimmed = rawLine.trim()
-                          if (trimmed.startsWith("data:")) {
-                            const payload = trimmed.slice(5).trim()
-                            if (payload && payload !== "[DONE]" && payload.includes("usage")) {
-                              const found = extractUsageFromJsonBody(payload)
-                              if (found) latestUsage = found
-                            }
+                        const trimmed = rawLine.trim()
+                        if (trimmed.startsWith("data:")) {
+                          const payload = trimmed.slice(5).trim()
+                          if (!sawTerminalChunk && isTerminalSseDataPayload(payload)) {
+                            sawTerminalChunk = true
+                          }
+                          if (
+                            meterCredits &&
+                            payload &&
+                            payload !== "[DONE]" &&
+                            payload.includes("usage")
+                          ) {
+                            const found = extractUsageFromJsonBody(payload)
+                            if (found) latestUsage = found
                           }
                         }
                         const rewritten = rewriteVertexThoughtSseLine(rawLine, {
@@ -817,8 +901,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     const pump = async () => {
                       try {
                         while (active) {
+                          waitingForUpstream = true
                           const { done, value } = await reader.read()
-                          if (done) break
+                          waitingForUpstream = false
+                          if (!active || done) break
                           if (value && value.byteLength > 0) {
                             const decoded = decoder.decode(value, { stream: true })
                             const rewrittenText = processSseChunk(decoded, false)
@@ -827,16 +913,41 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                             }
                           }
                         }
-                        const finalTail = decoder.decode()
-                        if (finalTail.length > 0 || sseCarry.length > 0) {
-                          const flushedText = processSseChunk(finalTail, true)
-                          if (flushedText.length > 0) {
-                            Queue.offerUnsafe(queue, encoder.encode(flushedText))
+                        if (active) {
+                          const finalTail = decoder.decode()
+                          if (finalTail.length > 0) {
+                            const completeText = processSseChunk(finalTail, false)
+                            if (completeText.length > 0) {
+                              Queue.offerUnsafe(queue, encoder.encode(completeText))
+                            }
+                          }
+                          if (sseCarry.length > 0) {
+                            if (isFlushableTrailingSseLine(sseCarry)) {
+                              const flushedText = processSseChunk("", true)
+                              if (flushedText.length > 0) {
+                                Queue.offerUnsafe(queue, encoder.encode(`${flushedText}\n\n`))
+                              }
+                            } else {
+                              sseCarry = ""
+                            }
                           }
                         }
                       } catch {
-                        // upstream or client closed stream
+                        // upstream or client closed stream; surfaced via stream_interrupted below if incomplete
                       } finally {
+                        waitingForUpstream = false
+                        clearKeepalive()
+                        if (active && !controller.signal.aborted && !sawTerminalChunk && !queueClosed) {
+                          const errFrame = `\ndata: ${JSON.stringify({
+                            error: {
+                              message: STREAM_INTERRUPTED_ERROR_MESSAGE,
+                              type: "server_error",
+                              code: STREAM_INTERRUPTED_ERROR_CODE
+                            }
+                          })}\n\n`
+                          Queue.offerUnsafe(queue, encoder.encode(errFrame))
+                        }
+                        queueClosed = true
                         flushDeduction()
                         Queue.endUnsafe(queue)
                       }
@@ -844,6 +955,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     void pump()
                     return () => {
                       active = false
+                      queueClosed = true
+                      waitingForUpstream = false
+                      clearKeepalive()
                       flushDeduction()
                       controller.abort()
                       void reader.cancel().catch(() => undefined)

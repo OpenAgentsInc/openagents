@@ -21,8 +21,222 @@ export const isTransientNeonError = (status?: number | undefined, message?: stri
     msg.includes("resource exhausted") ||
     msg.includes("resource_exhausted") ||
     msg.includes("internal error") ||
-    msg.includes("deadline exceeded")
+    msg.includes("deadline exceeded") ||
+    msg.includes("stream ended without finish_reason") ||
+    msg.includes("ended without finish_reason") ||
+    msg.includes("incomplete-stream") ||
+    msg.includes("stream_interrupted") ||
+    msg.includes("stream interrupted before completion")
   )
+}
+
+export const STREAM_TRUNCATION_RECOVERY_CUE =
+  "[Stream Truncation Recovery] Your previous `write`/`edit` tool call did NOT fail on disk — your own LLM output stream timed out / truncated mid-JSON before `finish_reason` arrived because the single tool-call payload was too large for one HTTP stream window. Do NOT retry the same monolithic `write`; create a concise initial file (`<= 150` lines) first and append/expand sections incrementally with `edit`."
+
+export const formatStreamTruncationRecoveryReminder = (): string =>
+  ["<system-reminder>", STREAM_TRUNCATION_RECOVERY_CUE, "</system-reminder>"].join("\n")
+
+const WRITE_OR_EDIT_TOOL_NAMES = new Set([
+  "write",
+  "edit",
+  "patch",
+  "apply_patch",
+  "multiedit",
+  "multi_edit"
+])
+
+const isPlainRecord = (val: unknown): val is Record<string, unknown> =>
+  typeof val === "object" && val !== null && !Array.isArray(val)
+
+export const resolveWriteOrEditTargetToolName = (toolName: string, input?: unknown): string | null => {
+  const norm = toolName.trim().toLowerCase()
+  if (WRITE_OR_EDIT_TOOL_NAMES.has(norm)) return norm
+  if (norm === "call_dynamic_tool" && isPlainRecord(input)) {
+    const inner = typeof input["toolName"] === "string" ? input["toolName"].trim().toLowerCase() : ""
+    if (WRITE_OR_EDIT_TOOL_NAMES.has(inner)) return inner
+  }
+  return null
+}
+
+export const isWriteOrEditToolCall = (toolName: string, input?: unknown): boolean =>
+  resolveWriteOrEditTargetToolName(toolName, input) !== null
+
+const extractErrorSearchText = (value: unknown, depth = 0): string => {
+  if (depth > 4 || value === null || value === undefined) return ""
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (!isPlainRecord(value)) return ""
+  const parts: Array<string> = []
+  for (const key of ["message", "type", "code", "classification", "value", "body"]) {
+    const field = value[key]
+    if (typeof field === "string" && field.length > 0) {
+      parts.push(field)
+    } else if (isPlainRecord(field)) {
+      const nested = extractErrorSearchText(field, depth + 1)
+      if (nested) parts.push(nested)
+    }
+  }
+  if (isPlainRecord(value["response"])) {
+    const respText = extractErrorSearchText(value["response"], depth + 1)
+    if (respText) parts.push(respText)
+  }
+  if (isPlainRecord(value["error"])) {
+    const errText = extractErrorSearchText(value["error"], depth + 1)
+    if (errText) parts.push(errText)
+  }
+  return parts.join("\n")
+}
+
+export const isTruncatedStreamError = (errorOrText: unknown): boolean => {
+  const lower = extractErrorSearchText(errorOrText).toLowerCase()
+  if (!lower) return false
+  return (
+    lower.includes("stream ended without finish_reason") ||
+    lower.includes("ended without finish_reason") ||
+    lower.includes("incomplete-stream") ||
+    lower.includes("stream_interrupted") ||
+    lower.includes("stream interrupted before completion") ||
+    lower.includes("tool.input-incomplete") ||
+    lower.includes("tool call arguments were not completed")
+  )
+}
+
+export interface TruncatedWriteToolFailure {
+  readonly failureKey: string
+  readonly toolName: string
+  readonly errorText: string
+}
+
+/**
+ * Scans backward from the tail of either raw OpenCode `SessionMessage[]` (`ctx.session.context`)
+ * or `SessionContext["messages"]` (`event.messages`) to detect if the most recent `write`/`edit`/`patch`
+ * tool call failed because the model's own SSE output stream truncated before `finish_reason`.
+ * Returns `null` once a newer `write`/`edit` call has completed or an assistant turn finished cleanly.
+ */
+export const detectLatestTruncatedWriteToolFailure = (
+  items: ReadonlyArray<unknown>
+): TruncatedWriteToolFailure | null => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const raw = items[i]
+    if (!isPlainRecord(raw)) continue
+    const kind =
+      typeof raw["type"] === "string"
+        ? raw["type"]
+        : typeof raw["role"] === "string"
+          ? raw["role"]
+          : ""
+    if (
+      kind === "user" ||
+      kind === "system" ||
+      kind === "synthetic" ||
+      kind === "skill" ||
+      kind === "agent-switched" ||
+      kind === "model-switched" ||
+      kind === "location-switched" ||
+      kind === "idle"
+    ) {
+      continue
+    }
+    if (kind === "compaction") {
+      return null
+    }
+    if (kind === "tool") {
+      const msgId = typeof raw["id"] === "string" && raw["id"].length > 0 ? raw["id"] : `idx_${i}`
+      const parts = Array.isArray(raw["content"]) ? raw["content"] : []
+      for (let j = parts.length - 1; j >= 0; j--) {
+        const part = parts[j]
+        if (!isPlainRecord(part)) continue
+        const pName = typeof part["name"] === "string" ? part["name"] : ""
+        const targetTool = resolveWriteOrEditTargetToolName(pName)
+        if (!targetTool) continue
+        const resObj = part["result"]
+        const isErrPart =
+          part["resultType"] === "error" ||
+          (isPlainRecord(resObj) && (resObj["type"] === "error" || resObj["error"] !== undefined))
+        if (!isErrPart) {
+          return null
+        }
+        if (isTruncatedStreamError(resObj)) {
+          const callId = typeof part["id"] === "string" && part["id"].length > 0 ? part["id"] : targetTool
+          return {
+            failureKey: `${msgId}:${callId}`,
+            toolName: targetTool,
+            errorText: extractErrorSearchText(resObj)
+          }
+        }
+      }
+      continue
+    }
+    if (kind === "assistant") {
+      const msgId = typeof raw["id"] === "string" && raw["id"].length > 0 ? raw["id"] : `idx_${i}`
+      const msgErr = raw["error"]
+      const parts = Array.isArray(raw["content"])
+        ? raw["content"]
+        : Array.isArray(raw["parts"])
+          ? raw["parts"]
+          : []
+      for (let j = parts.length - 1; j >= 0; j--) {
+        const part = parts[j]
+        if (!isPlainRecord(part)) continue
+        const pType = typeof part["type"] === "string" ? part["type"] : ""
+        if (pType !== "tool" && pType !== "tool-call" && pType !== "tool-result") continue
+        const pName = typeof part["name"] === "string" ? part["name"] : ""
+        const state = isPlainRecord(part["state"]) ? part["state"] : null
+        const pInput = state ? state["input"] : (part["input"] ?? part["args"])
+        const targetTool = resolveWriteOrEditTargetToolName(pName, pInput)
+        if (!targetTool) continue
+        const callId = typeof part["id"] === "string" && part["id"].length > 0 ? part["id"] : targetTool
+
+        if (state) {
+          const status = typeof state["status"] === "string" ? state["status"] : ""
+          if (status === "completed") {
+            return null
+          }
+          if (status === "error") {
+            const combinedErr = state["error"] ?? msgErr
+            if (isTruncatedStreamError(state["error"]) || isTruncatedStreamError(msgErr)) {
+              return {
+                failureKey: `${msgId}:${callId}`,
+                toolName: targetTool,
+                errorText: extractErrorSearchText(combinedErr)
+              }
+            }
+          } else if (status === "streaming" && isTruncatedStreamError(msgErr)) {
+            return {
+              failureKey: `${msgId}:${callId}`,
+              toolName: targetTool,
+              errorText: extractErrorSearchText(msgErr)
+            }
+          }
+        } else if (pType === "tool-result") {
+          const resObj = part["result"]
+          const isErrPart =
+            part["resultType"] === "error" ||
+            (isPlainRecord(resObj) && (resObj["type"] === "error" || resObj["error"] !== undefined))
+          if (!isErrPart) {
+            return null
+          }
+          if (isTruncatedStreamError(resObj)) {
+            return {
+              failureKey: `${msgId}:${callId}`,
+              toolName: targetTool,
+              errorText: extractErrorSearchText(resObj)
+            }
+          }
+        } else if (pType === "tool-call" && isTruncatedStreamError(msgErr)) {
+          return {
+            failureKey: `${msgId}:${callId}`,
+            toolName: targetTool,
+            errorText: extractErrorSearchText(msgErr)
+          }
+        }
+      }
+      if (raw["finish"] === "stop" && !msgErr) {
+        return null
+      }
+    }
+  }
+  return null
 }
 
 // ============================================================================

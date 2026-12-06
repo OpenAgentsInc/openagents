@@ -5,6 +5,8 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/node/inference-compression.ts"
+import { Effect } from "effect"
+import { Tool } from "@opencode/plugin/effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   canonicalizeToolCallInput,
@@ -13,6 +15,9 @@ import {
   classifyDescriptorHttpError,
   computeSimHash256FromDigests,
   computeToolCallSig,
+  createNeonProviderPlugin,
+  createOaWorkerHarnessPlugin,
+  detectLatestTruncatedWriteToolFailure,
   detectSecretInMemoryText,
   encodeOutboundInferencePayload,
   evaluateToolCallLoopWindow,
@@ -24,6 +29,8 @@ import {
   isFastTierModelId,
   isPsionicErgoModelId,
   isSubqModelId,
+  isTransientNeonError,
+  isTruncatedStreamError,
   normalizeDescriptorBaseUrl,
   OPENAGENTS_PROVIDER_ID,
   parseGitignoreContent,
@@ -31,6 +38,7 @@ import {
   PSIONIC_ERGO_MODEL_ID,
   resolveInferenceEndpointUrl,
   resolveSessionTieredModelRoute,
+  STREAM_TRUNCATION_RECOVERY_CUE,
   SUBQ_PROVIDER_ID,
   SUBQ_SAVANT_14_MODEL_ID,
   validateExecuteBatchCode,
@@ -276,5 +284,230 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     const simB = computeSimHash256FromDigests([digest("alpha"), digest("beta"), digest("delta")]).toString("hex")
     expect(hammingDistance256(simA, simA)).toBe(0)
     expect(hammingDistance256(simA, simB)).toBeGreaterThan(0)
+  })
+
+  it("classifies truncated SSE stream errors in isTransientNeonError and injects Stream Truncation Recovery cues on aborted write/edit tool calls", async () => {
+    expect(isTransientNeonError(undefined, "OpenAI Chat stream ended without finish_reason")).toBe(true)
+    expect(isTransientNeonError(undefined, "provider.invalid-output: incomplete-stream")).toBe(true)
+    expect(isTransientNeonError(undefined, '{"error":{"code":"stream_interrupted"}}')).toBe(true)
+    expect(
+      isTransientNeonError(
+        undefined,
+        "Upstream inference stream interrupted before completion (timeout or connection reset)."
+      )
+    ).toBe(true)
+    expect(isTransientNeonError(401, "Unauthorized")).toBe(false)
+    expect(isTransientNeonError(400, "Invalid argument")).toBe(false)
+
+    expect(isTruncatedStreamError("OpenAI Chat stream ended without finish_reason")).toBe(true)
+    expect(isTruncatedStreamError({ type: "provider.invalid-output", classification: "incomplete-stream" })).toBe(true)
+    expect(isTruncatedStreamError({ message: "Upstream error", response: { body: '{"code":"stream_interrupted"}' } })).toBe(true)
+    expect(isTruncatedStreamError("ENOENT: no such file or directory")).toBe(false)
+
+    // 1. Verify Neon retry hook retries stream_interrupted / ended without finish_reason
+    let neonRetryHook: ((event: Record<string, unknown>) => Effect.Effect<void>) | null = null
+    const neonPlugin = createNeonProviderPlugin({
+      getApiOrigin: () => "https://openagents.com",
+      getAuthHeader: () => "Bearer test",
+      requireAuth: false
+    })
+    await Effect.runPromise(
+      Effect.scoped(
+        neonPlugin.effect({
+          provider: { transform: () => Effect.void },
+          model: { transform: () => Effect.void },
+          session: {
+            hook: (name: string, fn: (event: Record<string, unknown>) => Effect.Effect<void>) =>
+              Effect.sync(() => {
+                if (name === "retry") neonRetryHook = fn
+              })
+          },
+          http: { hook: () => Effect.void }
+        } as never)
+      )
+    )
+    expect(neonRetryHook).not.toBeNull()
+    const retryEvent: Record<string, unknown> = {
+      sessionID: "ses_trunc_1",
+      attempt: 1,
+      error: {
+        type: "provider.invalid-output",
+        message: "OpenAI Chat stream ended without finish_reason"
+      },
+      decision: { retry: false }
+    }
+    await Effect.runPromise(neonRetryHook!(retryEvent))
+    expect(retryEvent["decision"]).toEqual({ retry: true, delay: 500 })
+
+    // 2. Verify detectLatestTruncatedWriteToolFailure detects raw OpenCode SessionMessage failed write (executed: false)
+    const storedOpenCodeItems = [
+      { id: "msg_u1", type: "user", text: "Write the full 900-line specification to docs/spec.md" },
+      {
+        id: "msg_a1",
+        type: "assistant",
+        finish: "error",
+        error: {
+          type: "provider.invalid-output",
+          message: "OpenAI Chat stream ended without finish_reason"
+        },
+        content: [
+          { type: "reasoning", text: "Drafting full spec..." },
+          {
+            type: "tool",
+            id: "call_w1",
+            name: "write",
+            executed: false,
+            state: {
+              status: "error",
+              input: {},
+              error: {
+                type: "provider.invalid-output",
+                message: "OpenAI Chat stream ended without finish_reason"
+              }
+            }
+          }
+        ]
+      }
+    ]
+    const detected = detectLatestTruncatedWriteToolFailure(storedOpenCodeItems)
+    expect(detected).not.toBeNull()
+    expect(detected?.toolName).toBe("write")
+
+    // Once a subsequent concise write succeeds, no stale recovery cue should trigger
+    const recoveredItems = [
+      ...storedOpenCodeItems,
+      {
+        id: "msg_a2",
+        type: "assistant",
+        finish: "tool-calls",
+        content: [
+          {
+            type: "tool",
+            id: "call_w2",
+            name: "write",
+            executed: false,
+            state: {
+              status: "completed",
+              input: { path: "docs/spec.md", content: "# Concise outline" },
+              content: [{ type: "text", text: "Wrote docs/spec.md" }]
+            }
+          }
+        ]
+      }
+    ]
+    expect(detectLatestTruncatedWriteToolFailure(recoveredItems)).toBeNull()
+
+    // 3. End-to-end plugin test: when OpenCode's toLLMMessages2 strips the failed assistant message
+    //    on Outcome.Retry(freshAssistant: true), oaWorkerHarnessPlugin reads ctx.session.context()
+    //    after retry and injects STREAM_TRUNCATION_RECOVERY_CUE into the next LLM request tail!
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-trunc-recovery-"))
+    tempDirs.push(tmpDir)
+    const sessionHooks = new Map<string, (event: any) => Effect.Effect<void>>()
+    const toolHooks = new Map<string, (event: any) => Effect.Effect<void>>()
+
+    const harnessPlugin = createOaWorkerHarnessPlugin({
+      getCwd: () => tmpDir,
+      sessionsDir: path.join(tmpDir, "sessions"),
+      storesDir: path.join(tmpDir, "stores"),
+      projectsDir: path.join(tmpDir, "projects"),
+      indexDir: path.join(tmpDir, "index"),
+      searchDbPath: path.join(tmpDir, "search.db"),
+      speculativeCompaction: false,
+      config: {
+        lspTools: false,
+        dynamicTools: false,
+        workspaceIndex: false,
+        multiRepoDiscovery: false,
+        gitSnapshot: false
+      }
+    })
+
+    await Effect.runPromise(
+      Effect.scoped(
+        harnessPlugin.effect({
+          permission: { hook: () => Effect.void },
+          shell: { hook: () => Effect.void },
+          agent: { transform: () => Effect.void },
+          tool: {
+            transform: () => Effect.void,
+            reload: () => Effect.void,
+            list: () => Effect.succeed([]),
+            hook: (name: string, fn: (event: any) => Effect.Effect<void>) =>
+              Effect.sync(() => {
+                toolHooks.set(name, fn)
+              })
+          },
+          session: {
+            get: () => Effect.succeed({ id: "ses_trunc_1" }),
+            context: () => Effect.succeed(storedOpenCodeItems),
+            synthetic: () => Effect.void,
+            hook: (name: string, fn: (event: any) => Effect.Effect<void>) =>
+              Effect.sync(() => {
+                sessionHooks.set(name, fn)
+              })
+          }
+        } as never)
+      )
+    )
+
+    const harnessRetry = sessionHooks.get("retry")
+    const harnessContext = sessionHooks.get("context")
+    const toolAfter = toolHooks.get("execute.after")
+    expect(harnessContext).toBeDefined()
+    expect(toolAfter).toBeDefined()
+
+    if (harnessRetry) {
+      await Effect.runPromise(
+        harnessRetry({
+          sessionID: "ses_trunc_1",
+          agent: "build",
+          model: { providerID: OPENAGENTS_PROVIDER_ID, id: "google/gemini-4-carbon" },
+          error: {
+            type: "provider.internal",
+            message:
+              "Upstream inference stream interrupted before completion (timeout or connection reset).",
+            response: { body: '{"error":{"code":"stream_interrupted"}}' }
+          },
+          attempt: 1,
+          decision: { retry: true, delay: 500 }
+        })
+      )
+    }
+
+    const contextEvent = {
+      sessionID: "ses_trunc_1",
+      agent: "build",
+      model: { providerID: OPENAGENTS_PROVIDER_ID, id: "google/gemini-4-carbon" },
+      system: [{ type: "text" as const, text: "Today's date: Sat Dec 05 2026" }],
+      tools: {},
+      options: {},
+      // Note: OpenCode's toLLMMessages2 stripped msg_a1 because executed === false, leaving only msg_u1!
+      messages: [
+        {
+          id: "msg_u1",
+          role: "user" as const,
+          content: [{ type: "text" as const, text: "Write the full 900-line specification to docs/spec.md" }]
+        }
+      ]
+    }
+    await Effect.runPromise(harnessContext!(contextEvent))
+    const serializedTail = JSON.stringify(contextEvent.messages[0])
+    expect(serializedTail).toContain(STREAM_TRUNCATION_RECOVERY_CUE)
+    expect(serializedTail).toContain("<= 150")
+
+    // 4. Also verify tool.hook("execute.after") attaches the recovery cue when status === "error"
+    const afterErrEvent = {
+      id: "call_w_err",
+      sessionID: "ses_trunc_1",
+      agent: "build",
+      messageID: "msg_a3",
+      tool: "write",
+      codemode: false,
+      input: { path: "docs/spec.md" },
+      status: "error" as const,
+      error: new Tool.Error({ message: "OpenAI Chat stream ended without finish_reason" })
+    }
+    await Effect.runPromise(toolAfter!(afterErrEvent))
+    expect(afterErrEvent.error.message).toContain(STREAM_TRUNCATION_RECOVERY_CUE)
   })
 })

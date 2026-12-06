@@ -37,9 +37,12 @@ import {
   isPotentiallyMutatingShellCommand,
   isSpecialistAgentRole,
   isToolAllowedForSpecialistRole,
+  isTruncatedStreamError,
+  isWriteOrEditToolCall,
   LOOP_WINDOW_SIZE,
   resolveAgentCapabilityProfile,
   resolveToolSpillBudget,
+  STREAM_TRUNCATION_RECOVERY_CUE,
   type ParentForkSnapshot,
   type ToolCallWindowEntry,
   type ToolSpillBudget,
@@ -1113,6 +1116,15 @@ export const registerHarnessToolHooks = (
               )
             }
 
+            // Truncated SSE output stream recovery on write/edit/patch tool calls (#14374)
+            if (isErr && isWriteOrEditToolCall(toolName, inp)) {
+              const errSource = isCompleted ? readToolResultText(event.result) : event.error
+              if (isTruncatedStreamError(errSource)) {
+                diag.toolPulseCues += 1
+                cues.push(STREAM_TRUNCATION_RECOVERY_CUE)
+              }
+            }
+
             // ToolPulse Failure Inertia Detection (`2611.19275` Eq. 8-9)
             if (cfg.toolPulse && isErr) {
               const errText = isCompleted ? readToolResultText(event.result) : event.error.message
@@ -1143,8 +1155,16 @@ export const registerHarnessToolHooks = (
               )
             }
 
-            if (isCompleted && cues.length > 0) {
-              event.result = appendNoticeToToolResult(event.result, cues.join("\n"))
+            if (cues.length > 0) {
+              const joinedCues = cues.join("\n")
+              if (isCompleted) {
+                event.result = appendNoticeToToolResult(event.result, joinedCues)
+              } else if (!event.error.message.includes(joinedCues)) {
+                event.error = new Tool.Error({
+                  message: `${event.error.message}\n${joinedCues}`,
+                  ...(event.error.metadata !== undefined ? { metadata: event.error.metadata } : {})
+                })
+              }
             }
 
             // Enrich native multimodal PDF `read` results with structured metadata + Unicode text excerpt (#14336)

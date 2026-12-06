@@ -992,6 +992,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             Effect.sync(() => {
               const status = event.error.status
               const errMsg = "message" in event.error && typeof event.error.message === "string" ? event.error.message : ""
+              const errRespBody =
+                "response" in event.error &&
+                typeof event.error.response === "object" &&
+                event.error.response !== null &&
+                typeof (event.error.response as Record<string, unknown>)["body"] === "string"
+                  ? ((event.error.response as Record<string, unknown>)["body"] as string)
+                  : ""
+              const combinedErrText = errRespBody ? `${errMsg}\n${errRespBody}` : errMsg
               if (errMsg.includes("steer_preempted_idle_sample") || errMsg.includes("AbortError")) {
                 event.decision = { retry: false }
                 return
@@ -1005,7 +1013,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 event.decision = { retry: false }
                 return
               }
-              if (isTransientNeonError(status, errMsg)) {
+              if (isTransientNeonError(status, combinedErrText)) {
                 const backoffMs = Math.min(8000, 500 * Math.pow(2, Math.max(0, event.attempt - 1)))
                 event.decision = { retry: true, delay: backoffMs }
               }
