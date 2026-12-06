@@ -52,12 +52,14 @@ import {
 import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { OPENAGENTS_PROVIDER_ID } from "../neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
+import { executeOlmicroStepZeroJudgment } from "../q/classE/olmicroCurator.ts"
 import {
   DEFAULT_Q_POST_PRUNE_RELIEF_RATIO,
   createLiveSymbolicSessionRuntime,
   findBalancedEpochCutoverIndex,
   formatEpochCompiledCheckpointText,
   formatQBudgetModeDeltaBlock,
+  prependStepZeroBriefingToFirstMessage,
   pruneOpenCodeMessagesToolResults,
   resolveQBudgetModeFromPrompt,
   syncSymbolicLedgerFromSession
@@ -304,6 +306,73 @@ export const registerHarnessPromptAndContextHooks = (
                 })
               }
               const preSt = getSessionState(event.sessionID)
+              const preActive = resolveSessionProviderAndContext(
+                event.sessionID,
+                preSt,
+                String(event.model.providerID)
+              )
+              const preRoleLower = String(event.agent ?? "build").trim().toLowerCase()
+              const preIsScout =
+                preRoleLower === "explore" ||
+                preRoleLower === "past_chat" ||
+                preRoleLower === "title" ||
+                preRoleLower === "compaction" ||
+                preRoleLower === "summary"
+
+              // Agent Q Phase Q6.2 (#14377): Run `< 250 ms` Step-0 deterministic probe battery +
+              // hardware-aware `Olmicro` `Judgment` curation ONCE before Token 1 on new sessions.
+              if (
+                cfg.qStepZeroProbes &&
+                preActive.providerID === AGENT_Q_PROVIDER_ID &&
+                isProviderAllowed(preActive.providerID) &&
+                !preIsScout
+              ) {
+                const sessionsRootPre = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+                if (preSt.qSymbolic === null) {
+                  preSt.qSymbolic = createLiveSymbolicSessionRuntime({
+                    sessionsRoot: sessionsRootPre,
+                    sessionID: String(event.sessionID),
+                    cwd: preSt.cwd,
+                    initialPromptText: preSt.originalUserGoal || preSt.latestUserTurnText,
+                    userSecurityConstraints: preSt.userSecurityConstraints
+                  })
+                }
+                if (preSt.qSymbolic.stepZeroBriefing === null) {
+                  const firstPromptText =
+                    preSt.originalUserGoal ||
+                    preSt.latestUserTurnText ||
+                    (event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : "")
+                  if (firstPromptText.trim().length > 0) {
+                    const judgmentReceipt = yield* Effect.promise(() =>
+                      Promise.race([
+                        executeOlmicroStepZeroJudgment({
+                          rootCwd: preSt.cwd,
+                          prompt: firstPromptText
+                        }),
+                        new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))
+                      ]).catch(() => null)
+                    )
+                    if (judgmentReceipt) {
+                      preSt.qSymbolic.stepZeroBriefing =
+                        judgmentReceipt.briefing.renderedEpochZeroBriefing
+                      preSt.qSymbolic.stepZeroElapsedMs = judgmentReceipt.briefing.elapsedMs
+                      preSt.qSymbolic.stepZeroUsedOlmicroSidecar =
+                        judgmentReceipt.usedOlmicroCheckpointVocab ||
+                        judgmentReceipt.usedLiveSidecarEndpoint
+                      for (const fullAbs of judgmentReceipt.briefing.resolvedFullTargetPaths) {
+                        preSt.viewedAbsPaths.add(fullAbs)
+                        rt.recordTrackedFile(preSt, fullAbs, false)
+                      }
+                      if (judgmentReceipt.briefing.renderedEpochZeroBriefing.length > 0) {
+                        diag.qStepZeroBriefings += 1
+                      }
+                    } else {
+                      preSt.qSymbolic.stepZeroBriefing = ""
+                    }
+                  }
+                }
+              }
+
               const storedSessionItems: ReadonlyArray<unknown> =
                 preSt.checkStoredTruncationNextContext && typeof ctx.session?.context === "function"
                   ? yield* ctx.session
@@ -370,11 +439,17 @@ export const registerHarnessPromptAndContextHooks = (
                 forkChildSessions.add(sidStr)
               }
               const boundChild = boundChildSubagents.get(sidStr)
-              const isScoutRole = roleLower === "explore" || roleLower === "past_chat"
+              const isScoutRole =
+                roleLower === "explore" ||
+                roleLower === "past_chat" ||
+                roleLower === "title" ||
+                roleLower === "compaction" ||
+                roleLower === "summary"
               const isSpecialist = isSpecialistAgentRole(roleLower)
 
               const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
               const isAgentQ = active.providerID === AGENT_Q_PROVIDER_ID
+              const isLocalQwen = isPsionic || isAgentQ
               const sessionsRootForQ = resolveOpenAgentsSessionsRoot(options.sessionsDir)
               if (isAgentQ && !isScoutRole) {
                 if (st.qSymbolic === null) {
@@ -404,7 +479,7 @@ export const registerHarnessPromptAndContextHooks = (
                   seq: st.seq
                 })
               }
-              const includeWorkspaceDumps = !isScoutRole && (!isPsionic || active.contextTokens > 16_384)
+              const includeWorkspaceDumps = !isScoutRole && (!isLocalQwen || active.contextTokens > 16_384)
 
               // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable
               // (omitted on `explore` / `past_chat` scouts to keep scout prompts strictly < 800 tokens, #14266).
@@ -414,7 +489,7 @@ export const registerHarnessPromptAndContextHooks = (
               if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
-              if (!isScoutRole && !isPsionic && cfg.workspaceIndex && st.staticLandmarkSection === null) {
+              if (!isScoutRole && !isLocalQwen && cfg.workspaceIndex && st.staticLandmarkSection === null) {
                 st.staticLandmarkSection = captureCacheStableWorkspaceLandmarks(
                   st.cwd,
                   options.indexDir ? { indexRootDir: options.indexDir } : undefined
@@ -431,10 +506,10 @@ export const registerHarnessPromptAndContextHooks = (
               const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const currentDynamicCatalog =
-                !isScoutRole && !isPsionic && cfg.dynamicTools
+                !isScoutRole && !isLocalQwen && cfg.dynamicTools
                   ? dynamicRegistry.buildCatalogSection({ omitOnDemandBatchFromSystem: true })
                   : ""
-              if (!isPsionic && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
+              if (!isLocalQwen && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
                 st.lastProjectedMcpDigest = currentDynamicCatalog
                 const projectedNs = dynamicRegistry.exportProjectedNamespaces()
                 if (projectedNs.length > 0) {
@@ -470,7 +545,7 @@ export const registerHarnessPromptAndContextHooks = (
               }
               stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
 
-              const contextTier = isPsionic
+              const contextTier = isLocalQwen
                 ? active.contextTokens <= 8_192
                   ? "psionic:8k"
                   : active.contextTokens <= 16_384
@@ -489,7 +564,7 @@ export const registerHarnessPromptAndContextHooks = (
                 const mountedStores = cfg.persistentStores
                   ? ensureMountedStoresInitialized(event.sessionID)
                   : null
-                const baseSysPrompt = isPsionic
+                const baseSysPrompt = isLocalQwen
                   ? buildCompactLocalCodingSystemPrompt({
                       cwd: st.cwd,
                       modelIdentity,
@@ -612,7 +687,7 @@ export const registerHarnessPromptAndContextHooks = (
                   specialistTools[name] = event.tools[name]!
                 }
                 event.tools = specialistTools
-              } else if (!appliedSameModelCacheExactFork && isPsionic) {
+              } else if (!appliedSameModelCacheExactFork && isLocalQwen) {
                 const reasoningSeverity = detectReasoningRepeatSeverity(event.messages)
                 const effectiveLevel: 0 | 1 | 2 =
                   st.samplingRepeatBumpLevel >= 2 || reasoningSeverity >= 2
@@ -720,6 +795,22 @@ export const registerHarnessPromptAndContextHooks = (
                   st.compactionEpoch += 1
                   st.lastPrefixFingerprint = null
                 }
+              }
+
+              // Freeze Epoch-0 `<step_zero_briefing>` onto `event.messages[0]` across every step
+              // prior to the first Epoch Recompile (`prefixInvalidations === 0`, #14377).
+              if (
+                isAgentQ &&
+                !isScoutRole &&
+                st.activeSpeculativeCutover === null &&
+                st.qSymbolic !== null &&
+                st.qSymbolic.stepZeroBriefing &&
+                event.messages.length > 0
+              ) {
+                event.messages[0] = prependStepZeroBriefingToFirstMessage(
+                  event.messages[0]!,
+                  st.qSymbolic.stepZeroBriefing
+                )
               }
 
               // Re-apply sticky Stage-1 zero-LLM `toolResultPruner` slice on Agent Q (#14376)
@@ -862,7 +953,7 @@ export const registerHarnessPromptAndContextHooks = (
               }
 
               // Delayed coalesced long-reasoning reminder: zero mutation of `event.system` (tail delta only)
-              if (!isPsionic && cfg.longReasoningThresholdTokens > 0) {
+              if (!isLocalQwen && cfg.longReasoningThresholdTokens > 0) {
                 const latestStepReasoning = options.consumeLatestStepReasoningTokens?.(event.sessionID)
                 if (latestStepReasoning !== undefined || st.longReasoningState !== null) {
                   const lrStep = advanceLongReasoningReminder(

@@ -111,6 +111,7 @@ export interface QStepZeroBriefingResult {
     readonly scopePath: string
     readonly rule: string
   }>
+  readonly resolvedFullTargetPaths: ReadonlyArray<string>
   readonly renderedEpochZeroBriefing: string
 }
 
@@ -174,16 +175,55 @@ export const runStepZeroProbeBattery = async (
 
   const targetFilesTask = Promise.all(
     candidatePaths.map(async (relPath) => {
+      let resolvedRel = relPath
+      let full: string | null = null
       try {
-        const full = resolveConfinedWorkspacePath(absRoot, relPath)
+        const direct = resolveConfinedWorkspacePath(absRoot, relPath)
+        await fs.access(direct)
+        full = direct
+      } catch {
+        // Fast < 2ms bounded directory walk fallback when prompt names a basename (e.g. `calc.js` -> `src/calc.js`)
+        if (!relPath.includes("/")) {
+          const queue: Array<string> = [""]
+          let visitedDirs = 0
+          while (queue.length > 0 && visitedDirs < 64 && full === null) {
+            const curRel = queue.shift()!
+            visitedDirs += 1
+            try {
+              const entries = await fs.readdir(
+                curRel ? path.join(absRoot, curRel) : absRoot,
+                { withFileTypes: true }
+              )
+              for (const ent of entries) {
+                if (ent.name.startsWith(".") || ent.name === "node_modules" || ent.name === "dist" || ent.name === "vendor") {
+                  continue
+                }
+                const nextRel = curRel ? `${curRel}/${ent.name}` : ent.name
+                if (ent.isFile() && ent.name === relPath) {
+                  resolvedRel = nextRel
+                  full = resolveConfinedWorkspacePath(absRoot, nextRel)
+                  break
+                }
+                if (ent.isDirectory() && queue.length < 64) {
+                  queue.push(nextRel)
+                }
+              }
+            } catch {
+              // ignore unreadable dir
+            }
+          }
+        }
+      }
+      if (!full) return null
+      try {
         const content = await fs.readFile(full, "utf8")
         const lineCount = content.split(/\r?\n/).length
         const outline = extractTopSymbolOutline(content)
-        const summary =
-          lineCount <= 80
-            ? `File ${relPath} (${lineCount} lines):\n${content}`
-            : `File ${relPath} (${lineCount} lines) symbol outline:\n${outline || content.slice(0, 800)}`
-        return { relPath, summary }
+        const isFullFile = lineCount <= 80
+        const summary = isFullFile
+          ? `File ${resolvedRel} (${lineCount} lines, exact content):\n${content}`
+          : `File ${resolvedRel} (${lineCount} lines) symbol outline:\n${outline || content.slice(0, 800)}`
+        return { relPath: resolvedRel, absPath: full, isFullFile, summary }
       } catch {
         return null
       }
@@ -221,8 +261,12 @@ export const runStepZeroProbeBattery = async (
       rawText: invOut.text
     })
   }
+  const fullTargetMap = new Map<string, string>()
   for (const tf of targetFiles) {
     if (tf) {
+      if (tf.isFullFile) {
+        fullTargetMap.set(`target_${tf.relPath}`, tf.absPath)
+      }
       rawItems.push({
         id: `target_${tf.relPath}`,
         kind: "target_file",
@@ -233,6 +277,7 @@ export const runStepZeroProbeBattery = async (
   }
 
   const chunks: Array<QStepZeroProbeChunk> = []
+  const resolvedFullTargetPaths: Array<string> = []
   for (const item of rawItems) {
     const fidelity = scorer({
       kind: item.kind,
@@ -243,6 +288,9 @@ export const runStepZeroProbeBattery = async (
     const renderedText = renderWithFidelity(item.rawText, fidelity)
     if (fidelity !== "omit" && renderedText.length > 0) {
       chunks.push({ ...item, fidelity, renderedText })
+      if (fidelity === "full" && fullTargetMap.has(item.id)) {
+        resolvedFullTargetPaths.push(fullTargetMap.get(item.id)!)
+      }
     }
   }
 
@@ -251,6 +299,7 @@ export const runStepZeroProbeBattery = async (
       ? ""
       : [
           "<step_zero_briefing>",
+          "Note: Any file marked [TARGET_FILE · ... · full] below is already read in full; edit it directly without calling glob, grep, or read first.",
           ...chunks.map((c) => `[${c.kind.toUpperCase()} · ${c.pathOrLabel} · ${c.fidelity}]\n${c.renderedText}`),
           "</step_zero_briefing>"
         ].join("\n\n")
@@ -259,6 +308,7 @@ export const runStepZeroProbeBattery = async (
     elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
     chunks,
     compactionImmuneConstraints: invOut.rules,
+    resolvedFullTargetPaths,
     renderedEpochZeroBriefing
   }
 }

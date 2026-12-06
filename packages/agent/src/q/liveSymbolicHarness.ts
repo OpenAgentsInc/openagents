@@ -502,3 +502,34 @@ export const formatEpochCompiledCheckpointText = (
     .filter((s) => s.length > 0)
     .join("\n\n") + "\n</conversation-checkpoint>"
 }
+
+/**
+ * Deterministically prepends the frozen `Epoch 0` `<step_zero_briefing>` onto the first
+ * user message (`event.messages[0]`), keeping `event.messages[0]` 100% byte-identical
+ * across every subsequent step in Epoch 0 (`prefixInvalidations === 0`).
+ */
+export const prependStepZeroBriefingToFirstMessage = <M extends object>(
+  msg: M,
+  briefingText: string
+): M => {
+  if (!briefingText.trim()) return msg
+  const rec = msg as unknown as Record<string, unknown>
+  if (rec["role"] !== "user") return msg
+  const content = rec["content"]
+  if (typeof content === "string") {
+    if (content.includes("<step_zero_briefing>")) return msg
+    return { ...msg, content: `${briefingText}\n\n${content}` } as M
+  }
+  if (Array.isArray(content)) {
+    const alreadyHas = content.some(
+      (p) => isPlainObj(p) && typeof p["text"] === "string" && p["text"].includes("<step_zero_briefing>")
+    )
+    if (alreadyHas) return msg
+    return {
+      ...msg,
+      content: [{ type: "text", text: `${briefingText}\n\n` }, ...content]
+    } as M
+  }
+  return msg
+}
+

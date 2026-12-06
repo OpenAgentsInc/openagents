@@ -789,7 +789,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "How to work:",
           "- Answer plain questions directly without tools.",
           "- Use `read`, `grep`, and `edit` instead of `shell` `sed`/`python3` edits; use `shell` for builds, tests, and git.",
-          "- Read target lines before `edit` (`<= 8` slices before editing); use `write` for new files and do not re-read unchanged ranges.",
+          "- Read target lines before `edit` unless exact lines are already provided in `<step_zero_briefing>`; use `write` for new files and do not re-read unchanged ranges.",
           "- Run targeted verification once via `shell` after edits; stay inside the workspace (no `find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Never run `git commit` or `git push` unless explicitly asked. Ground replies strictly in observed tool output."
         ].join("\n")
@@ -800,7 +800,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- For plain questions or conversation, answer directly without calling tools.",
           "- Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts. Reserve `shell` for builds, tests, and git.",
           "- Do not inspect more than ~8–10 slices before starting edits; keep changes scoped to the user's request.",
-          "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
+          "- Read relevant lines with `read` before modifying any file unless exact lines are already provided in `<step_zero_briefing>`. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
