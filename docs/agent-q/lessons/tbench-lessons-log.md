@@ -1,0 +1,91 @@
+# Agent Q Terminal-Bench Empirical Lessons & Falsified Hypotheses Log
+
+**Companion Spec:** [`../TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../TERMINAL_BENCH_HILLCLIMBING_SPEC.md)  
+**Experiment Ledger:** [`../baselines/experiment_ledger.jsonl`](../baselines/experiment_ledger.jsonl)  
+**Rule:** Every `promoted` Rung 3 experiment adds or refines a **`LAW-TB-XXX`** entry; every `rolled_back` experiment adds a **`DEAD-TB-XXX`** entry so parallel and future agents never repeat falsified dead ends.
+
+---
+
+## 1. Confirmed Generalizable Laws (`LAW-TB-*`)
+
+### `LAW-TB-001` — Deterministic Step-0 Environment & Repo Briefing Beats Exploratory Shell Turns
+- **Layer:** `L3` (`q.probe.step-zero` + `olmicroCurator.ts`)
+- **Evidence:** Coder One TB dev study (`9d7f081dc0`, `24/24` pass, `-61%` cost, `-37%` `T_agent`), Frozen `#10356` unseen TB validation (`0.58×` cost, 95% CI `0.48–0.66`, `18/18` parity), and Agent Q Phase Q6.6 25-task Docker paired A/B (`ff532cac13`, `25/25` pass, mean turns **`6.16 -> 2.08`**, `-48.0%` decode tokens).
+- **Mechanism:** Running bounded `< 250 ms` parallel read-only probes before Token 1 and curating chunks deterministically in `Operation` + `Judgment` code eliminates blind Turn 1–3 exploratory shell round-trips while freezing a clean `Epoch 0` prefix.
+- **Boundary Condition:** On tiny files (`<= 40` lines) or trivial 1-turn prompts, Step-0 must not duplicate full file contents already in prompt context (`6ca3541d03`, Q3 calibrated `Olmicro` scorer: `14.09 s -> 13.29 s`).
+
+### `LAW-TB-002` — Bounded Thinking Cap + Constrained XML `<tool_call>` DFA Eliminates Reasoning Timeouts
+- **Layer:** `L1` (`thinkingCap.ts` + `qwen4ToolDfa.ts` + `agentQProviderPlugin.ts`)
+- **Evidence:** Phase Q1 receipt (`37816b0f1c`, `Pass@1` `2/3 -> 3/3`, solving `p_sp_01` in `81.48 s` vs `90.22 s` Q0 timeout; `0` malformed tool calls).
+- **Mechanism:** Uncapped `<think>` generation on `35B` MoE models frequently burns `3,000–8,000` tokens restating stack traces before emitting a single probe. Sampler-enforced thinking budgets (`512 -> 256 -> 128` phase cap) paired with Ch 53 XML `<tool_call>` GBNF/DFA force early empirical contact with the container while guaranteeing `100%` parseable tool invocations.
+- **Boundary Condition:** Never set thinking budget to `0` (`ac3ee05901` zero-reasoning postmortem: `0/24` TB4 held-out when reasoning tokens were accidentally suppressed completely).
+
+### `LAW-TB-003` — Preserve Intra-Epoch `Snapshot B` Prefix Immutability; Recompile Only at Epoch Checkpoints
+- **Layer:** `L1 + L3` (`symbolicLedger.ts` + `psionic-qwen4-serve` `GDN + QSA` cache)
+- **Evidence:** Phase Q1/Q6/Q7 receipts (`86.3 ms` Turn-2 `Snapshot B` TTFT, `12.4×` warm SSE speedup, `0` intra-epoch invalidations; Axis 6 OOD `60% -> 100%` `+40.0 pp` stateful `QSymbolicStateLedger`).
+- **Mechanism:** On `Qwen4-35B-A3B` (`GDN` recurrent state + `QSA` KV pages), mutating any mid-prefix token forces an $O(N_{\text{tail}} - i)$ re-prefill. Keep prefixes `100%` append-only inside an epoch, and pay one amortized `pp4096` re-prefill *only* at landmark lock, hypothesis falsification, or `0.75` context pressure—rebuilding from typed `QSymbolicStateLedger` rather than lossy prose summaries.
+
+### `LAW-TB-004` — Offload Exact Arithmetic, Offset & Config Invariants to `binary64` Class-E / Native Tools
+- **Layer:** `L2` (`runtime/agent/q_exec_wave3.coax`, `qwen4-serve.c` `9b990411` Seam-2 `<exec_call>`)
+- **Evidence:** W3.1/W3.2 Exactness Laws (`0.0%` neural weight simulation vs `100.0%` `48/48` hybrid Class-E routing) and Phase Q3/Q6.4 (`13/13` `exec-vm-v1` `safetensors` cores, `100%` Ch 234 bit-exact replay).
+- **Mechanism:** Neural weights cannot reliably simulate exact multi-step symbolic execution, regex NFA edge cases, or hunk line-offset arithmetic. Routing exact checks to Seam-2 `<exec_call>` or deterministic Coax `Operation` tools eliminates off-by-one verifier failures with zero KV invalidation.
+
+### `LAW-TB-005` — Predict-Before-Verify + Normalized Dead-End Blocking Stops Thrash Loops Without `FireLoop`
+- **Layer:** `L3 + L5` (`stepZeroAndGuards.ts` + `q_authority.coax` `q_auth_reversibility_landmark_gate`)
+- **Evidence:** `#14373` (`FireLoop` removal) + `#14378` / `#14381` (`6.16 -> 2.08` mean turns, `100%` calibration).
+- **Mechanism:** Requiring an explicit `expectedExit` / `expectedSignalSubstring` on verification commands converts every failed test run into a structured counterexample in `falsifiedDeadEnds`, allowing deterministic `Controller` code to block repeated falsified command/patch signatures and require a distinguishing read-only probe when $\ge 2$ hypotheses remain live.
+
+### `LAW-TB-006` — Wire-Level Request Auditing & Pre-Warmed Container Images Are Mandatory Before Any Sweep
+- **Layer:** Measurement Physics (`§3.1–3.3`)
+- **Evidence:** Era 2 `#6310` (`57/89` serving fallback outage), Era 4 `ac3ee05901` (strict schema suppressing reasoning tokens), and Episode 287 (`273 s` `T_setup` vs `52 s` `T_agent`).
+- **Mechanism:** Always verify `request-dump-sample.json` on Turn 1–2, pre-build task Docker images on CPU slots prior to acquiring the GPU lock, and separate `Infra Faults` / `skipped_gpu_required` from `agent_failure`.
+
+### `LAW-TB-007` — Truncated Tool-Call Recovery & Sequential Spill Paths Prevent Long-Output Mid-Run Crashes
+- **Layer:** `L1 + L3` (`c281756a5b`, `50a51ed2e7` `#14375`, `ff532cac13` `#14380`)
+- **Evidence:** Shipped pre-Q1/Q6 reliability fixes (`v1.0.0-rc11`).
+- **Mechanism:** Surfacing mid-stream SSE cutoffs explicitly, recovering truncated `write` tool payloads, spilling oversized tool outputs to short sequential filenames, and enforcing Judge Channel-Break in `GoalVerifier` prevent silent corruption on multi-file synthesis tasks.
+
+---
+
+## 2. Falsified Hypotheses & Anti-Patterns (`DEAD-TB-*` — Do Not Repeat!)
+
+### `DEAD-TB-001` — Heavy Multi-Turn Heuristic Controller / Self-Check Wrappers Around the Executor
+- **Tested In:** Era 4 Matched Controller Study (`#9567`, `110486d1e6`, 10 TB4 tasks × 3 paired trials) & Effort/Escalation (`#9569`, `#9571`, `afff2317d2`, `c7d6c8ef52`).
+- **Measured Outcome:** `18/30` (`60%`) vs plain baseline `15/30` (`50%`) — **statistically indistinguishable (`McNemar p = 0.51`)**, while costing **`+68%` more (`p < 0.0001`)** and running **`2.2×` slower (`14.6 min` vs `6.6 min`)**. Blind cloud escalation (`v9-escalate`) fired `12` times, spent `$20.40`, and rescued **`0/12`** tasks because heuristic self-checks failed to separate true passes from failures (`19/38` true pass rate when all heuristic checks passed).
+- **Do Instead:** Keep loop overhead near zero; put intelligence into `< 250 ms` Step-0 evidence curation, typed `QSymbolicStateLedger` invariants, and exact `Predict-Before-Verify` command checks.
+
+### `DEAD-TB-002` — Injecting Unstructured "Lessons Learned" Prose / Cross-Task KB Text Into Prompts on TB 4.x
+- **Tested In:** Era 4 Microcoder TB 4.0 Out-of-Sample Knowledge Transfer Rounds 1–4 (`#9683`, `3399cf3941`, `e134a6ca00`, `5642dbfd4c`, up to `154` KB entries) & `#9776` Frozen Delegate Repro (`c545e0fd3a`).
+- **Measured Outcome:** **`0/24` held-out TB 4.0 passes** across R2, R3, and R4 (even after fixing reasoning effort to `xhigh`). In `#9776`, `4/4` wins occurred *only* when the KB contained notes written from that *exact same task* (`in-sample` leakage); `0/4` transferred to unseen tasks, while extra prompt prose diluted attention and ate turn budgets.
+- **Do Instead:** Encode cross-task lessons as **deterministic code** (`Step-0` probes, `containerToolRouter` ergonomics, Class-E modules, `#authority` guards) or Ch 247-decontaminated `H2_ROUTING_ONLY` rank-8 LoRA weights—never dump giant text KBs into Agent Q's system prompt.
+
+### `DEAD-TB-003` — `FireLoop` / Crude Repetition-Counter Halts (`FireLoopMonitor`)
+- **Tested In:** Pre-Q0 agent runtime; deleted permanently in `c40598a123` (`#14373`).
+- **Measured Outcome:** Crude tool-name or empty-output loop counters falsely killed legitimate multi-file compilation/test-fix cycles while failing to stop semantic thrashing where command strings varied slightly.
+- **Do Instead:** Never re-introduce `FireLoop`. Use `QSymbolicStateLedger` `falsifiedDeadEnds` normalized counterexample signatures + monotonic subgoal landmark progress (`q.guard.landmarks`).
+
+### `DEAD-TB-004` — Passing Advisory Sidecar Critique Prose Into the Main Model Prompt
+- **Tested In:** Episode 287 / Coder One ablation studies (`docs/agent-q/symbolic-reasoning-lessons.md` §1.3).
+- **Measured Outcome:** Injecting small-model (`Olmicro`) commentary as advisory text hints into the main model's prompt yielded near-zero `Pass@1` lift while polluting KV cache.
+- **Do Instead:** Use `Olmicro` strictly in its `Judgment` algebraic role (`State -> TypedScore` enum/float) so deterministic `Operation` code selects *which* file spans and probe outputs enter the prompt.
+
+### `DEAD-TB-005` — Step-by-Step External RPC Wrapper Loops Over Native CLI/Engine Loops
+- **Tested In:** Frozen `#10356` Validation (`65175b1e6c`, `060ce8911e`, 72 runs across 6 unseen TB tasks).
+- **Measured Outcome:** Wrapping an external model in a chatty step-by-step outer RPC orchestrator ran **`2.29×` slower (95% CI `1.89–2.55×`)** with slightly lower reliability (`17/18` vs `18/18`) due to per-step serialization and prefix-cache churn.
+- **Do Instead:** Keep Agent Q inside the native `OpenAgentsEngine` + warm `Snapshot B` `psionic-qwen4-serve` loop with direct `containerToolRouter` execution.
+
+---
+
+## 3. Entry Template for Future Hillclimbing Agents
+
+Append new entries in chronological order using this exact structure:
+
+```markdown
+### `LAW-TB-XXX` | `DEAD-TB-XXX` — <Concise Causal Title>
+- **Date & Commit:** `YYYY-MM-DD` (`<commit_sha>`, `<expId>`)
+- **Layer & Surface:** `L1 | L2 | L3 | L4 | L5` (`<files touched>`)
+- **Split & Paired Scorecard:** `tb41_confirm` (`15 x 3`): `Pass@1` `<base>% -> <cand>%` (`rescues=<n01>, regressions=<n10>, McNemar p=<p>`), `Turns` `<b_turns> -> <c_turns>`, `T_agent` `<b_sec>s -> <c_sec>s`, `L(pi)` `<b_loss> -> <c_loss>` (`hardwareTier=<tier>`)
+- **Leave-One-Out Ablation (`LAW` only):** `--disable-plugin <id>` delta
+- **Causal Mechanism / Why It Succeeded or Failed:** <2–4 crisp falsifiable sentences citing `first_bad_seq` / `F1`–`F10`>
+- **Rule for Subsequent Agents:** <1–2 actionable sentences>
+```
