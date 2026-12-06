@@ -8,6 +8,7 @@
 | :--- | :--- |
 | [`MASTER_SPEC.md`](MASTER_SPEC.md) | Master architectural specification: identity & full-stack thesis, internal lineage & 7-harness external research synthesis (`DeepSeek Harness`, `Claude Code`, `Cursor`, `Claude Desktop`, `Conductor`, `T3Code`, `Pine`), post-`FireLoop` failure taxonomy, 5-layer co-design physics, spatiotemporal plugin & capability-seam contract, **Effect v4 vs. Coax language boundary**, local-first + cloud-delegation control plane, post-quantum & taint security, benchmark/quarantine gates, Q0–Q5 roadmap, and 10 open research theses. |
 | [`symbolic-reasoning-lessons.md`](symbolic-reasoning-lessons.md) | Architectural synthesis from interactive novelty benchmarks (ARC-AGI-3), zero-LLM causal solvers, and Coder One (`Episodes 286–287`): Epoch-Compiled Context physics, `QSymbolicStateLedger` compaction schemas, the 4-kind step algebra (`Code Owns Control`), Step-0 probe curation, counterexample distinguishing probes, `< 60 s` replay loops, decoupled expected-cost scoring, and `NIP-OPT` network effects. |
+| [`baselines/q0-baseline-ledger.md`](baselines/q0-baseline-ledger.md) | Phase Q0 empirical baseline ledger (`q0-baseline-ledger.json` + Markdown): live `psionic-qwen4-serve` (`Qwen4-35B-A3B-Q4_K_M`, `262K` ctx, `$0.00`) serving physics on Apple M5 Max (`128 GB`) and orthogonal `evals/paper-lab` + Docker container verification receipts. |
 
 ## Related Canonical Specifications & Research
 

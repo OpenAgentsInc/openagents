@@ -20,6 +20,12 @@ import {
   createWebSearchPlugin
 } from "../webSearchPlugin.ts"
 import {
+  AGENT_Q_MODEL_ID,
+  AGENT_Q_PROVIDER_ID,
+  createAgentQProviderPlugin,
+  isAgentQModelId
+} from "../agentQProviderPlugin.ts"
+import {
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
   OPENAGENTS_PROVIDER_ID
@@ -77,6 +83,12 @@ export const parseModelRef = (
 ): Model.Ref => {
   const clean = rawModel?.trim() ?? ""
   const lower = clean.toLowerCase()
+  if (isAgentQModelId(lower)) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(AGENT_Q_PROVIDER_ID),
+      id: Model.ID.make(AGENT_Q_MODEL_ID)
+    })
+  }
   if (isSubqModelId(lower)) {
     return Model.Ref.make({
       providerID: Provider.ID.make(SUBQ_PROVIDER_ID),
@@ -206,6 +218,7 @@ export const resolveProviderDisplayLabel = (activeRef: {
   readonly providerID: string
   readonly id: string
 }): string => {
+  if (activeRef.providerID === AGENT_Q_PROVIDER_ID) return "Agent Q"
   if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"
   if (activeRef.providerID === PSIONIC_PROVIDER_ID) {
@@ -399,6 +412,8 @@ export const makeOpenAgentsOpenCodeLayer = (
 
   const webSearchPlugin = createWebSearchPlugin()
 
+  const agentQPlugin = createAgentQProviderPlugin()
+
   const psionicPlugins = options.psionic
     ? [
         createPsionicProviderPlugin({
@@ -446,6 +461,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     instructions: { claude: false },
     fs: { filewatcher: false, fff: false },
     plugins: [
+      agentQPlugin,
       neonPlugin,
       ...psionicPlugins,
       ...subqPlugins,

@@ -38,6 +38,7 @@ import {
   formatLocalEta,
   formatLocalSpeed,
   formatServerEngineLabel,
+  isAgentQModel,
   isAppModelTextOnly,
   isFireworksModel,
   isLocalPsionicModel,
@@ -99,6 +100,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     }
 
     const isLocalOnly = model.authState === "local_only"
+    const activeModelIsAgentQ = isAgentQModel(model.selectedModel)
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
     const activeModelIsQwen4 = isPsionicQwen4Model(model.selectedModel)
     const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
@@ -109,7 +111,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
     const activeModelTextOnly = isAppModelTextOnly(model.selectedModel, model.localModel)
     const activeModelBypassesCloudCredits =
-      activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
+      activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const shouldShowClaimGate =
       !isLocalOnly &&
       (model.creditsClaimModalOpen ||
@@ -127,22 +129,26 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       ? "Local Mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = isLocalOnly
-      ? activeModelIsSubq
-        ? "SubQ Savant · 4M Context (BYOK)"
-        : activeModelIsFireworks
-          ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
-          : activeModelIsQwen4
-            ? "Offline · Qwen4 35B-A3B ($0.00)"
-            : activeModelIsErgoLocal
-              ? "Offline · Ergo E32 Maya-S ($0.00)"
-              : activeModelIsErgo
-                ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-                : "Offline · Inkling 2 Mini ($0.00)"
+      ? activeModelIsAgentQ
+        ? "Offline · Agent Q ($0.00)"
+        : activeModelIsSubq
+          ? "SubQ Savant · 4M Context (BYOK)"
+          : activeModelIsFireworks
+            ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
+            : activeModelIsQwen4
+              ? "Offline · Qwen4 35B-A3B ($0.00)"
+              : activeModelIsErgoLocal
+                ? "Offline · Ergo E32 Maya-S ($0.00)"
+                : activeModelIsErgo
+                  ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+                  : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
     const sidebarCreditsBadge =
-      activeModelIsSubq
-        ? "BYOK (SubQ)"
+      activeModelIsAgentQ
+        ? "$0.00 (Agent Q)"
+        : activeModelIsSubq
+          ? "BYOK (SubQ)"
         : activeModelIsFireworks
           ? "BYOK (Fireworks)"
           : activeModelIsErgo || activeModelIsErgoLocal
@@ -1061,7 +1067,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             id: opt.id,
                             label: opt.name,
                             provider: opt.providerName ?? opt.providerId ?? "OpenAgents",
-                            providerIcon: opt.local ? ("terminal" as const) : ("sparkles" as const),
+                            providerIcon:
+                              opt.providerId === "agent-q" || opt.id.toLowerCase().startsWith("agent-q")
+                                ? ("openagents" as const)
+                                : opt.local
+                                  ? ("terminal" as const)
+                                  : ("sparkles" as const),
                             ...(badge !== undefined ? { badge } : {}),
                             supportsEffort: !opt.local
                           }

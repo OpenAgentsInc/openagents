@@ -105,6 +105,13 @@ export const inferModelProvider = (
 ): { readonly id: string; readonly name: string; readonly chipLabel: string } => {
   const rawId = option.id.trim()
   const lower = rawId.toLowerCase()
+  if (lower === "agent-q" || lower.startsWith("agent-q/") || option.providerId === "agent-q") {
+    return {
+      id: "agent-q",
+      name: option.providerName ?? "OpenAgents",
+      chipLabel: "Agent Q"
+    }
+  }
   const isLocal = option.local === true || lower.startsWith("psionic/")
   if (isLocal) {
     return {
@@ -253,6 +260,7 @@ export const formatContextCompact = (contextLimit: number | undefined): string =
 }
 
 const providerRank = (providerId: string): number => {
+  if (providerId === "agent-q") return -1
   if (providerId === "google" || providerId === "openagents") return 0
   if (providerId === "fireworks") return 1
   if (providerId === "psionic") return 2
@@ -486,6 +494,7 @@ const badgeColorForTone = (
 
 const providerIconName = (option: ModelPickerOption): IconName => {
   const provider = inferModelProvider(option)
+  if (provider.id === "agent-q") return "openagents"
   return option.local === true || provider.id === "psionic" ? "laptop" : "sparkles"
 }
 

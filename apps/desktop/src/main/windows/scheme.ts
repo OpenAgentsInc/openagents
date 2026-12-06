@@ -104,6 +104,20 @@ export function resolveInitialRendererUrl(html = "index.html"): string {
   const query = qIdx >= 0 ? html.slice(qIdx) : ""
   const devUrl = getDevRendererUrl()
   if (devUrl) {
+    try {
+      const parsed = new URL(devUrl)
+      if (parsed.pathname && parsed.pathname !== "/") {
+        if (query) {
+          const extra = new URLSearchParams(query)
+          for (const [k, v] of extra.entries()) {
+            parsed.searchParams.set(k, v)
+          }
+        }
+        return parsed.toString()
+      }
+    } catch {
+      // Fall back to standard relative URL resolution below.
+    }
     return new URL(html, devUrl).toString()
   }
   const liveUrl = getLiveWebAppUrl()

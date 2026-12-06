@@ -116,7 +116,8 @@ export const IconName = Schema.Literals([
   "keyboard",
   "undo-2",
   "bell-off",
-  "box"
+  "box",
+  "openagents"
 ])
 export type IconName = typeof IconName.Type
 
@@ -602,6 +603,10 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z",
     "M3.27 6.96L12 12.01l8.73-5.05",
     "M12 22.08V12"
+  ],
+  openagents: [
+    "M12 2.5L21.5 12L12 21.5L2.5 12Z",
+    "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3"
   ]
 }
 

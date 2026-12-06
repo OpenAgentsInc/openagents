@@ -199,6 +199,9 @@ export const renderModelEffortPopover = <Msg>(
                                       .children(
                                         isSelected ? Icon(h, { name: "check", size: 12 }) : null
                                       ),
+                                    option.providerIcon === "openagents"
+                                      ? Icon(h, { name: "openagents", size: 13, className: "shrink-0 opacity-90" })
+                                      : null,
                                     h.span.class("truncate font-medium").children(option.label)
                                   ),
                                   h.span.class("inline-flex shrink-0 items-center gap-1.5").children(

@@ -1,0 +1,79 @@
+{
+  "schema": "openagents.agent_q.baseline_ledger.v1",
+  "phase": "Q0",
+  "recordedAt": "2026-12-06T06:53:49.713Z",
+  "gitBaselineCommit": "c40598a123",
+  "model": {
+    "id": "psionic/qwen4-35b-a3b",
+    "weightsFile": "Qwen4-35B-A3B-Q4_K_M.gguf",
+    "maxContextTokens": 262144,
+    "costUsd": 0
+  },
+  "hardware": {
+    "host": "Apple M5 Max",
+    "unifiedMemoryGb": 128,
+    "psionicServePid": 76104,
+    "psionicServePeakRssMb": 2422.8,
+    "rtx4080ReferenceStatus": "unmeasured_on_this_host (Apple M5 Max 128 GB measured live; CUDA 16 GB tier gated via CI/remote host)"
+  },
+  "servingPhysics": {
+    "turn1TtftMs": 1346,
+    "turn1DecodeTokPerSec": 70,
+    "turn1OutputTokens": 96,
+    "turn2ContinuationTtftMs": 274.7,
+    "turn2DecodeTokPerSec": 70,
+    "turn2OutputTokens": 64
+  },
+  "codingProbes": {
+    "passCount": 2,
+    "totalCount": 3,
+    "passAt1": 0.667,
+    "results": [
+      {
+        "id": "p_ei_01_fast_json_py_edit",
+        "category": "edit_integrity",
+        "substrate": "local-host",
+        "passed": true,
+        "toolSteps": 6,
+        "promptTokens": 3592,
+        "decodeTokens": 444,
+        "agentSec": 10.35,
+        "setupSec": 0.08,
+        "tokPerSec": 64.8,
+        "ttftMs": 2143,
+        "costUsd": 0,
+        "graderNote": "ok"
+      },
+      {
+        "id": "p_fc_01_grounded_test_verification",
+        "category": "faith_check",
+        "substrate": "local-host",
+        "passed": true,
+        "toolSteps": 5,
+        "promptTokens": 4457,
+        "decodeTokens": 951,
+        "agentSec": 18.56,
+        "setupSec": 0.08,
+        "tokPerSec": 67.4,
+        "ttftMs": 2133,
+        "costUsd": 0,
+        "graderNote": "ok"
+      },
+      {
+        "id": "p_sp_01_coupled_three_file_invariant",
+        "category": "anti_spiral",
+        "substrate": "docker:python:3.12-slim",
+        "passed": false,
+        "toolSteps": 5,
+        "promptTokens": 0,
+        "decodeTokens": 0,
+        "agentSec": 90.22,
+        "setupSec": 0.07,
+        "tokPerSec": 0,
+        "ttftMs": 0,
+        "costUsd": 0,
+        "graderNote": "Command failed: docker run --rm -v /var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-q0-p_sp_01_coupled_three_file_invariant-aK5n0S:/workspace:ro -w /workspace python:3.12-slim sh -lc python3 -m unittest -q"
+      }
+    ]
+  }
+}

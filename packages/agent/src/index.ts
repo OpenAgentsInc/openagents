@@ -5,6 +5,18 @@ export {
   type GoalContinuationSnapshot
 } from "@openagentsinc/shared/goal-verification.ts"
 export {
+  AGENT_Q_CONTEXT_TOKENS,
+  AGENT_Q_DISPLAY_NAME,
+  AGENT_Q_MODEL_ID,
+  AGENT_Q_MODEL_OPTION_ID,
+  AGENT_Q_OUTPUT_TOKENS,
+  AGENT_Q_PROVIDER_ID,
+  buildAgentQPingPongReply,
+  createAgentQProviderPlugin,
+  ensureAgentQLoopbackUrl,
+  isAgentQModelId
+} from "./agentQProviderPlugin.ts"
+export {
   buildOpenAgentsSystemNotice,
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
@@ -711,6 +723,7 @@ export {
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
   FIREWORKS_MODEL_OPTION_ID,
+  isAgentQModelSelection,
   isErgoLocalModelSelection,
   isErgoModelSelection,
   isFireworksModelSelection,

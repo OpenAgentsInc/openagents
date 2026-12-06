@@ -105,6 +105,20 @@ export const isPsionicQwen4Model = (modelId: string): boolean => {
   )
 }
 
+export const AGENT_Q_MODEL_ID = "agent-q/agent-q"
+
+export const isAgentQModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "q" ||
+    lower === "oa:q" ||
+    lower === "agent-q" ||
+    lower === "agent q" ||
+    lower === AGENT_Q_MODEL_ID ||
+    lower.startsWith("agent-q/")
+  )
+}
+
 export const isLocalPsionicModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
   if (
@@ -166,11 +180,12 @@ export const psionicTextOnlyTooltip = (modelId: string): string =>
         : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
 
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
-  isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
+  isAgentQModel(modelId) || isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
 
 export const formatAppModelDisplayName = (rawModel: string | undefined): string | undefined => {
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
+  if (isAgentQModel(clean)) return "Agent Q"
   if (isSubqModel(clean)) return "SubQ Savant"
   if (isFireworksModel(clean)) {
     const lowerFw = clean.toLowerCase()
@@ -484,6 +499,27 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
     : null
 
   return source.map((m): ModelPickerOption => {
+    if (isAgentQModel(m.id)) {
+      return {
+        id: m.id,
+        name: "Agent Q",
+        providerId: "agent-q",
+        providerName: "OpenAgents",
+        contextLimit: m.contextLimit ?? 262_144,
+        outputLimit: m.outputLimit ?? 32_768,
+        local: true,
+        ready: true,
+        supported: true,
+        costBadge: "$0",
+        statusBadge: "Scaffold",
+        statusTone: "success",
+        detailNote: "Local-first coding agent · Offline scaffold ($0.00)",
+        supportsImages: false,
+        supportsTools: false,
+        supportsReasoning: false,
+        searchTokens: ["agent-q", "agent q", "q", "qwen", "local", "offline", "openagents", "ping"]
+      }
+    }
     if (isPsionicQwen4Model(m.id)) {
       const q4 = lm?.qwen4 ?? null
       const activeQ4Variant = q4 && lm

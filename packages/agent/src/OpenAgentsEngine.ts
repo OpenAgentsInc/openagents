@@ -17,6 +17,10 @@ import {
   type DynamicToolRegistry
 } from "./dynamicTools.ts"
 import {
+  AGENT_Q_CONTEXT_TOKENS,
+  AGENT_Q_PROVIDER_ID
+} from "./agentQProviderPlugin.ts"
+import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
@@ -385,6 +389,12 @@ export class OpenAgentsEngine {
       return {
         providerID: SUBQ_PROVIDER_ID,
         contextTokens: SUBQ_CONTEXT_TOKENS
+      }
+    }
+    if (ref.providerID === AGENT_Q_PROVIDER_ID) {
+      return {
+        providerID: AGENT_Q_PROVIDER_ID,
+        contextTokens: AGENT_Q_CONTEXT_TOKENS
       }
     }
     return {
@@ -768,6 +778,7 @@ export class OpenAgentsEngine {
       if (
         ctx.requireAuth &&
         !ctx.authHeader &&
+        targetRef.providerID !== AGENT_Q_PROVIDER_ID &&
         targetRef.providerID !== PSIONIC_PROVIDER_ID &&
         targetRef.providerID !== SUBQ_PROVIDER_ID &&
         targetRef.providerID !== FIREWORKS_PROVIDER_ID

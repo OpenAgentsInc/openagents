@@ -14,6 +14,14 @@ import type {
   LocalModelSnapshot,
   SubqEndpointStatus
 } from "@openagentsinc/shared/electron-bridge.ts"
+import {
+  AGENT_Q_CONTEXT_TOKENS,
+  AGENT_Q_DISPLAY_NAME,
+  AGENT_Q_MODEL_OPTION_ID,
+  AGENT_Q_OUTPUT_TOKENS,
+  AGENT_Q_PROVIDER_ID,
+  isAgentQModelId
+} from "../agentQProviderPlugin.ts"
 import type { EngineImageAttachment } from "../engine/engineTypes.ts"
 import { parseModelRef } from "../engine/openCodeLayer.ts"
 import {
@@ -55,6 +63,7 @@ import {
 } from "../subqProviderPlugin.ts"
 import { readOpenCodeFireworksApiKey } from "./openCodeAuth.ts"
 
+export { AGENT_Q_MODEL_OPTION_ID }
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
 export const ERGO_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
@@ -121,6 +130,11 @@ export function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImag
   return out
 }
 
+export function isAgentQModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === AGENT_Q_PROVIDER_ID || isAgentQModelId(modelId)
+}
+
 export function isSubqModelSelection(modelId: string): boolean {
   const ref = parseModelRef(modelId)
   return ref.providerID === SUBQ_PROVIDER_ID || isSubqModelId(modelId)
@@ -172,6 +186,7 @@ export function isTextOnlyModelSelection(
 
 export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
   return (
+    isAgentQModelSelection(selectedModel) ||
     isLocalModelSelection(selectedModel) ||
     isErgoModelSelection(selectedModel) ||
     isErgoLocalModelSelection(selectedModel) ||
@@ -337,6 +352,7 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
   if (!input.offline) return false
   return (
     input.hasInstalledLocalWeights ||
+    isAgentQModelSelection(input.selectedModel) ||
     isLocalModelSelection(input.selectedModel) ||
     isErgoModelSelection(input.selectedModel) ||
     isErgoLocalModelSelection(input.selectedModel) ||
@@ -586,6 +602,7 @@ export async function probeSubqEndpoint(
 }
 
 const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
+  "google/gemini-4-neon",
   "google/gemini-4-argon",
   "google/gemini-3.8-flash"
 ])
@@ -598,14 +615,24 @@ export function buildDesktopModelsList(
   ergoLocalReady?: boolean
 ): ReadonlyArray<DesktopModelOption> {
   const proc = process as NodeJS.Process & { defaultApp?: boolean; resourcesPath?: string }
-  const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.filter(
-    (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
-  ).map((m) => ({
-    id: m.id,
-    name: m.name,
-    contextLimit: m.contextLimit,
-    outputLimit: m.outputLimit
-  }))
+  const cloud: Array<DesktopModelOption> = [
+    {
+      id: AGENT_Q_MODEL_OPTION_ID,
+      name: AGENT_Q_DISPLAY_NAME,
+      contextLimit: AGENT_Q_CONTEXT_TOKENS,
+      outputLimit: AGENT_Q_OUTPUT_TOKENS,
+      local: true,
+      ready: true
+    },
+    ...OPENAGENTS_NEON_MODELS.filter(
+      (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
+    ).map((m) => ({
+      id: m.id,
+      name: m.name,
+      contextLimit: m.contextLimit,
+      outputLimit: m.outputLimit
+    }))
+  ]
   const fwCtx =
     fireworksStatus?.maxCtx && fireworksStatus.maxCtx >= 4096
       ? fireworksStatus.maxCtx

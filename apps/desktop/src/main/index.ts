@@ -40,12 +40,20 @@ const initialSmokeEnv = consumeDesktopSmokeEnv(process.env)
 
 app.setName("OpenAgents")
 
-if (initialSmokeEnv.exit) {
+const customUserDataDir = process.env["OA_USER_DATA_DIR"]?.trim()
+if (customUserDataDir) {
+  app.setPath("userData", customUserDataDir)
+}
+
+if (
+  initialSmokeEnv.exit ||
+  (!app.isPackaged && process.env["OA_DEV_USE_REAL_KEYCHAIN"] !== "1")
+) {
   app.commandLine.appendSwitch("use-mock-keychain")
   app.commandLine.appendSwitch("password-store", "basic")
-  if (process.platform === "darwin") {
-    app.dock?.hide()
-  }
+}
+if (initialSmokeEnv.exit && process.platform === "darwin") {
+  app.dock?.hide()
 }
 
 if (process.defaultApp && process.argv.length >= 2) {
