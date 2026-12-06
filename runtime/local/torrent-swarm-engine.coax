@@ -1258,7 +1258,7 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
     ih := d[0].entries[slot].announce_hashes[h_i];
     for t_i: 0..<nt {
       turl := ifx d[0].tracker_count > 0 then d[0].tracker_urls[t_i] else fallback[t_i];
-      if t_i < d[0].tracker_count { d[0].tracker_slots[t_i].status_code = 2; }
+      if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code == 0 { d[0].tracker_slots[t_i].status_code = 2; }
       if turl.count > 6 && turl[0..<6] == "udp://" {
         req := BtUdpAnnounceReq.{
           info_hash = ih,
@@ -1537,6 +1537,14 @@ oa_seed_attach_pf_repo_torrent :: (
       piece_count = local_pc
     };
     d[0].entries[existing].extra_file_count += 1;
+    // Refresh idle outbound peers on this repo slot so newly attached local shards
+    // are advertised in the combined BITFIELD instead of stale single-shard bitfields.
+    for c: 0..<OA_SWARM_SEED_CONNS {
+      if d[0].conns[c].used && d[0].conns[c].slot == existing && d[0].conns[c].is_outbound && d[0].conns[c].uploaded_bytes == 0 {
+        oa_seed_drop_conn(d, c);
+      }
+    }
+    d[0].entries[existing].last_tracker_ms = 0;
     return;
   }
 
@@ -1642,7 +1650,7 @@ oa_seed_attach_pf_file_torrent :: (
       if ans.webseed.count > 0 {
         found_repo_id = oa_extract_pf_repo_from_webseed(ans.webseed, pf_client[0].base_url, repo_id_buf[..]);
       }
-      if rpath != "" {
+      if rpath != "" && found_repo_id.count > 0 {
         _ = fs_replace_durable(rpath, found_repo_id);
       }
       if tn <= 0 && ans.torrent.count > 0 {
@@ -1673,6 +1681,9 @@ oa_seed_attach_pf_file_torrent :: (
     ws0 := smeta.webseeds[0];
     cand_ws := cast(string) d[0].entries[pf_slot].torrent_raw[ws0.start..<ws0.end];
     found_repo_id = oa_extract_pf_repo_from_webseed(cand_ws, pf_client[0].base_url, repo_id_buf[..]);
+    if rpath != "" && found_repo_id.count > 0 {
+      _ = fs_replace_durable(rpath, found_repo_id);
+    }
   }
 
   if smeta.ok && smeta.file_count == 1 && smeta.total_length == file_length
