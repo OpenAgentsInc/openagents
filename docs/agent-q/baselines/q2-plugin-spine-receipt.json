@@ -1,0 +1,77 @@
+{
+  "schema": "openagents.agent_q.phase_receipt.v1",
+  "phase": "Q2",
+  "recordedAt": "2026-12-06T07:32:42.345Z",
+  "gitBaselineCommit": "37816b0f1c",
+  "profilesVerified": [
+    {
+      "profileId": "q-desktop",
+      "pluginCount": 23,
+      "tier1Tokens": 3265,
+      "offeredToolsCount": 18,
+      "unknownToolsCount": 0
+    },
+    {
+      "profileId": "q-web",
+      "pluginCount": 22,
+      "tier1Tokens": 3265,
+      "offeredToolsCount": 18,
+      "unknownToolsCount": 0
+    },
+    {
+      "profileId": "q-cli",
+      "pluginCount": 21,
+      "tier1Tokens": 3265,
+      "offeredToolsCount": 18,
+      "unknownToolsCount": 0
+    },
+    {
+      "profileId": "q-headless-eval",
+      "pluginCount": 21,
+      "tier1Tokens": 3265,
+      "offeredToolsCount": 18,
+      "unknownToolsCount": 0
+    },
+    {
+      "profileId": "q-sdk-minimal",
+      "pluginCount": 10,
+      "tier1Tokens": 2410,
+      "offeredToolsCount": 6,
+      "unknownToolsCount": 0
+    },
+    {
+      "profileId": "q-acp-server",
+      "pluginCount": 21,
+      "tier1Tokens": 3265,
+      "offeredToolsCount": 18,
+      "unknownToolsCount": 0
+    }
+  ],
+  "leaveOneOutCount": 22,
+  "allLeaveOneOutZeroUnknownTools": true,
+  "repoStepZeroProbeMs": 147.86,
+  "liveStepZeroAblation": {
+    "withS0": {
+      "arm": "q-headless-eval (Step-0 ON)",
+      "passed": true,
+      "stepZeroMs": 13.9,
+      "exploratoryReads": 2,
+      "toolSteps": 6,
+      "promptTokens": 0,
+      "decodeTokens": 17,
+      "agentSec": 14.09,
+      "costUsd": 0
+    },
+    "withoutS0": {
+      "arm": "no_q.probe.step-zero",
+      "passed": true,
+      "stepZeroMs": 0,
+      "exploratoryReads": 2,
+      "toolSteps": 6,
+      "promptTokens": 0,
+      "decodeTokens": 15,
+      "agentSec": 10.98,
+      "costUsd": 0
+    }
+  }
+}

@@ -22,9 +22,7 @@ export {
   type AgentQBackendMode,
   type AgentQProviderPluginOptions
 } from "./agentQProviderPlugin.ts"
-export * from "./q/grammar/qwen4ToolDfa.ts"
-export * from "./q/guards/thinkingCap.ts"
-export * from "./q/replay/replayFixture.ts"
+export * from "./q/index.ts"
 export {
   buildOpenAgentsSystemNotice,
   createNeonProviderPlugin,

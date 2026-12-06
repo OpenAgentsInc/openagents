@@ -1,0 +1,10 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q barrel exports)
+export * from "./grammar/qwen4ToolDfa.ts"
+export * from "./guards/thinkingCap.ts"
+export * from "./replay/replayFixture.ts"
+export * from "./schema.ts"
+export * from "./seams.ts"
+export * from "./events.ts"
+export * from "./symbolicLedger.ts"
+export * from "./stepZeroAndGuards.ts"
+export * from "./spine.ts"
