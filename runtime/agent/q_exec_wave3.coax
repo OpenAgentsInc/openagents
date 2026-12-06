@@ -1,0 +1,318 @@
+// Agent Q Phase Q3 — Wave 3 Class-E Coding-Agent Compiled Weight Modules on
+// exec-vm-v1 / module-v2 (`docs/agent-q/MASTER_SPEC.md` §3.2 & §9 Q3).
+//
+// Compiles 3 new deterministic coding-agent verification cores into dense F64
+// safetensors weights with exact Ch 234 LE32 SHA-256 replay receipts:
+//   9.  oa-exec-regex-nfa    (bounded NFA pattern bounds, prefix/suffix & forbidden-token check)
+//   10. oa-exec-conf-lint    (Nginx/JSON/YAML/TOML brace/bracket/quote/semicolon balance validator)
+//   11. oa-exec-edit-anchor  (zero-recompilation linked anchor-uniqueness -> patch-rebase composite)
+#load "@psionic/module-v2-wave2.coax";
+
+Q_EXEC_MOD_REGEX_NFA   :: 9;
+Q_EXEC_MOD_CONF_LINT   :: 10;
+Q_EXEC_MOD_EDIT_ANCHOR :: 11;
+
+// Ch 234 LE32 SHA-256 trace digest (wire-identical to mc_exec_trace_digest / replay.coax rx_word).
+q_exec_sha_word :: (sha: [] u8, v: int) #effects(all) {
+  b: [4] u8;
+  w := cast(u32) (v & 0xffffffff);
+  for i: 0..<4 { b[i] = cast(u8) ((w >> cast(u32) (i * 8)) & 0xff); }
+  #assert sha256_update_checked(sha, b[..], false) == SHA_OK;
+}
+
+q_exec_trace_digest :: (module_id: int, inp: [] int, out: [] int) -> [32] u8 #effects(all) {
+  sha: [112] u8;
+  d: [32] u8;
+  #assert sha256_init(sha[..]) == SHA_OK;
+  q_exec_sha_word(sha[..], module_id);
+  q_exec_sha_word(sha[..], inp.count);
+  for i: 0..<inp.count { q_exec_sha_word(sha[..], inp[i]); }
+  q_exec_sha_word(sha[..], out.count);
+  for i: 0..<out.count { q_exec_sha_word(sha[..], out[i]); }
+  #assert sha256_final_checked(sha[..], d[..], false) == SHA_OK;
+  return d;
+}
+
+// ============================================================================
+// Module 9: oa-exec-regex-nfa (Class E)
+// Inputs (6): [str_len, min_len, max_len, prefix_ok, suffix_ok, forbidden_hits]
+// Outputs (3): [matched (0/1), slack_chars, bounds_valid (0/1)]
+// ============================================================================
+q_ref_regex_nfa :: (inp: [] int, out: [] int) {
+  sl := inp[0]; mn := inp[1]; mx := inp[2];
+  po := inp[3]; so := inp[4]; fh := inp[5];
+  bounds_ok := sl >= 0 && mn >= 0 && mx >= mn && fh >= 0;
+  matched := bounds_ok && sl >= mn && sl <= mx && po == 1 && so == 1 && fh == 0;
+  out[0] = ifx matched then 1 else 0;
+  out[1] = ifx matched then (mx - sl) else 0;
+  out[2] = ifx bounds_ok then 1 else 0;
+}
+
+q_compile_regex_nfa :: (layers: [] EvLayerDesc, heads: [] EvHeadDesc, weights: [] f64) -> EvModel {
+  nodes: [MV_MAX_NODES] EvNode;
+  n := 0;
+  sl := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 0});
+  mn := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 1});
+  mx := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 2});
+  po := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 3});
+  so := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 4});
+  fh := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 5});
+  c1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 1});
+  c4 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 4});
+  c6 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 6});
+
+  sl1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = sl, b = c1});
+  b1  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = sl1});       // sl >= 0
+  mn1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = mn, b = c1});
+  b2  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = mn1});       // mn >= 0
+  span := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = mx, b = mn});
+  span1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = span, b = c1});
+  b3  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = span1});     // mx >= mn
+  fh1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = fh, b = c1});
+  b4  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = fh1});       // fh >= 0
+
+  bs12 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = b1, b = b2});
+  bs34 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = b3, b = b4});
+  bsum := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = bs12, b = bs34});
+  bd4  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = bsum, b = c4});
+  bounds_ok := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = bd4});
+
+  ge_mn := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = sl, b = mn});
+  ge_mn1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ge_mn, b = c1});
+  m1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = ge_mn1});     // sl >= mn
+
+  slack_raw := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = mx, b = sl});
+  le_mx1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = slack_raw, b = c1});
+  m2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = le_mx1});     // sl <= mx
+
+  po_d := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = po, b = c1});
+  m3 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = po_d});        // po == 1
+  so_d := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = so, b = c1});
+  m4 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = so_d});        // so == 1
+  m5 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = fh});          // fh == 0
+
+  ms12 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = bounds_ok, b = m1});
+  ms34 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = m2, b = m3});
+  ms56 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = m4, b = m5});
+  ms14 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ms12, b = ms34});
+  mtot := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ms14, b = ms56});
+  md6  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = mtot, b = c6});
+  matched := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = md6});
+
+  slack := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.mask, a = slack_raw, b = matched});
+  outs := [3] int.[matched, slack, bounds_ok];
+  return mv_compile_graph(nodes[..], n, outs[..], layers, heads, weights);
+}
+
+// ============================================================================
+// Module 10: oa-exec-conf-lint (Class E)
+// Inputs (6): [open_braces, close_braces, open_brackets, close_brackets, quote_parity, missing_semicolons]
+// Outputs (3): [valid (0/1), brace_delta, bracket_delta]
+// ============================================================================
+q_ref_conf_lint :: (inp: [] int, out: [] int) {
+  ob := inp[0]; cb := inp[1]; ok := inp[2]; ck := inp[3]; qp := inp[4]; ms := inp[5];
+  nonneg := ob >= 0 && cb >= 0 && ok >= 0 && ck >= 0 && qp >= 0 && ms >= 0;
+  bd := ob - cb;
+  kd := ok - ck;
+  valid := nonneg && bd == 0 && kd == 0 && qp == 0 && ms == 0;
+  out[0] = ifx valid then 1 else 0;
+  out[1] = bd;
+  out[2] = kd;
+}
+
+q_compile_conf_lint :: (layers: [] EvLayerDesc, heads: [] EvHeadDesc, weights: [] f64) -> EvModel {
+  nodes: [MV_MAX_NODES] EvNode;
+  n := 0;
+  ob := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 0});
+  cb := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 1});
+  ok := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 2});
+  ck := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 3});
+  qp := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 4});
+  ms := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 5});
+  c1  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 1});
+  c10 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 10});
+
+  ob1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ob, b = c1});
+  g1  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = ob1});
+  cb1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = cb, b = c1});
+  g2  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = cb1});
+  ok1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ok, b = c1});
+  g3  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = ok1});
+  ck1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ck, b = c1});
+  g4  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = ck1});
+  qp1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = qp, b = c1});
+  g5  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = qp1});
+  ms1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = ms, b = c1});
+  g6  := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.step, a = ms1});
+
+  bd := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = ob, b = cb});
+  g7 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = bd});
+  kd := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = ok, b = ck});
+  g8 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = kd});
+  g9 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = qp});
+  g10 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = ms});
+
+  s12 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = g1, b = g2});
+  s34 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = g3, b = g4});
+  s56 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = g5, b = g6});
+  s78 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = g7, b = g8});
+  s90 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = g9, b = g10});
+  s14 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = s12, b = s34});
+  s58 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = s56, b = s78});
+  s18 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = s14, b = s58});
+  tot := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = s18, b = s90});
+  d10 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = tot, b = c10});
+  valid := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = d10});
+
+  outs := [3] int.[valid, bd, kd];
+  return mv_compile_graph(nodes[..], n, outs[..], layers, heads, weights);
+}
+
+// ============================================================================
+// Module 11: oa-exec-edit-anchor (Class E — Zero-Recompilation Linked Composite)
+// Gate stage (9 inputs): [anchor1_matches, anchor2_matches, h1_start, h1_old, h1_new, h2_start, h2_old, h2_new, file_lines]
+// Verifies unique anchor matches (`anchor1_matches == 1 && anchor2_matches == 1`),
+// then wires into `mv_compile_patch_rebase` via `mv_link_models`!
+// Outputs (3): [valid (0/1), rebased_h2_start, final_file_lines]
+// ============================================================================
+q_ref_edit_anchor :: (inp: [] int, out: [] int) {
+  a1 := inp[0]; a2 := inp[1];
+  s1 := inp[2]; o1 := inp[3]; n1 := inp[4];
+  s2 := inp[5]; o2 := inp[6]; n2 := inp[7]; fl := inp[8];
+  anchors_unique := a1 == 1 && a2 == 1;
+  gated_s1 := ifx anchors_unique then s1 else 0;
+  pr_in := [7] int.[gated_s1, o1, n1, s2, o2, n2, fl];
+  mv_ref_patch_rebase(pr_in[..], out);
+}
+
+q_compile_anchor_gate :: (layers: [] EvLayerDesc, heads: [] EvHeadDesc, weights: [] f64) -> EvModel {
+  nodes: [MV_MAX_NODES] EvNode;
+  n := 0;
+  a1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 0});
+  a2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 1});
+  s1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 2});
+  o1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 3});
+  n1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 4});
+  s2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 5});
+  o2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 6});
+  n2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 7});
+  fl := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.input, k = 8});
+  c1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 1});
+  c2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.constant, k = 2});
+
+  d1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = a1, b = c1});
+  u1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = d1});
+  d2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = a2, b = c1});
+  u2 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = d2});
+  us := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.add, a = u1, b = u2});
+  ud := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.sub, a = us, b = c2});
+  uniq := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.eq0, a = ud});
+
+  gated_s1 := n; n = mv_put(nodes[..], n, EvNode.{op = EvOp.mask, a = s1, b = uniq});
+  outs := [7] int.[gated_s1, o1, n1, s2, o2, n2, fl];
+  return mv_compile_graph(nodes[..], n, outs[..], layers, heads, weights);
+}
+
+q_compile_edit_anchor :: (layers: [] EvLayerDesc, heads: [] EvHeadDesc, weights: [] f64) -> EvModel {
+  la: [MV_MAX_LAYERS] EvLayerDesc; ha: [MV_MAX_HEADS] EvHeadDesc; wa: [32768] f64;
+  lb: [MV_MAX_LAYERS] EvLayerDesc; hb: [MV_MAX_HEADS] EvHeadDesc; wb: [32768] f64;
+  m_gate := q_compile_anchor_gate(la[..], ha[..], wa[..]);
+  m_pr   := mv_compile_patch_rebase(lb[..], hb[..], wb[..]);
+  wire   := [7] int.[0, 1, 2, 3, 4, 5, 6];
+  return mv_link_models(m_gate, m_pr, wire[..], layers, heads, weights);
+}
+
+#test "q_exec_wave3: compile & conformance-verify 3 Wave 3 Class-E cores + safetensors tamper guard + Ch 234 replay" #steps 200000000 {
+  la: [MV_MAX_LAYERS] EvLayerDesc; ha: [MV_MAX_HEADS] EvHeadDesc; wa: [65536] f64;
+  lb: [MV_MAX_LAYERS] EvLayerDesc; hb: [MV_MAX_HEADS] EvHeadDesc; wb: [65536] f64;
+  lc: [MV_MAX_LAYERS] EvLayerDesc; hc: [MV_MAX_HEADS] EvHeadDesc; wc: [131072] f64;
+
+  // 9. oa-exec-regex-nfa (8 conformance vectors)
+  m_rx := q_compile_regex_nfa(la[..], ha[..], wa[..]);
+  #assert m_rx.status == EvStatus.ok && m_rx.n_weights > 0;
+  rx_cases := [8] [6] int.[
+    [6] int.[12, 4, 20, 1, 1, 0],  // match: slack=8, bounds=1
+    [6] int.[4,  4, 4,  1, 1, 0],  // exact min==max: slack=0, bounds=1
+    [6] int.[3,  4, 20, 1, 1, 0],  // too short -> refuse
+    [6] int.[21, 4, 20, 1, 1, 0],  // too long -> refuse
+    [6] int.[12, 4, 20, 0, 1, 0],  // prefix fail -> refuse
+    [6] int.[12, 4, 20, 1, 0, 0],  // suffix fail -> refuse
+    [6] int.[12, 4, 20, 1, 1, 2],  // forbidden hits > 0 -> refuse
+    [6] int.[12, 10, 5, 1, 1, 0],  // invalid bounds (max < min) -> bounds=0
+  ];
+  for i: 0..<8 {
+    got: [3] int; want: [3] int;
+    #assert mv_eval_model(m_rx, rx_cases[i][..], got[..]) == EvStatus.ok;
+    q_ref_regex_nfa(rx_cases[i][..], want[..]);
+    #assert got[0] == want[0] && got[1] == want[1] && got[2] == want[2];
+    d1 := q_exec_trace_digest(Q_EXEC_MOD_REGEX_NFA, rx_cases[i][..], got[..]);
+    d2 := q_exec_trace_digest(Q_EXEC_MOD_REGEX_NFA, rx_cases[i][..], want[..]);
+    for b: 0..<32 { #assert d1[b] == d2[b]; }
+  }
+
+  // 10. oa-exec-conf-lint (8 conformance vectors)
+  m_cf := q_compile_conf_lint(lb[..], hb[..], wb[..]);
+  #assert m_cf.status == EvStatus.ok && m_cf.n_weights > 0;
+  cf_cases := [8] [6] int.[
+    [6] int.[14, 14, 6, 6, 0, 0],  // balanced -> valid=1, 0, 0
+    [6] int.[0,  0,  0, 0, 0, 0],  // empty -> valid=1
+    [6] int.[15, 14, 6, 6, 0, 0],  // unclosed brace -> valid=0, +1, 0
+    [6] int.[14, 16, 6, 6, 0, 0],  // extra close brace -> valid=0, -2, 0
+    [6] int.[14, 14, 7, 5, 0, 0],  // unclosed bracket -> valid=0, 0, +2
+    [6] int.[14, 14, 6, 6, 1, 0],  // odd quote parity -> valid=0
+    [6] int.[14, 14, 6, 6, 0, 3],  // missing semicolons -> valid=0
+    [6] int.[-1, 0,  0, 0, 0, 0],  // negative count -> valid=0
+  ];
+  for i: 0..<8 {
+    got: [3] int; want: [3] int;
+    #assert mv_eval_model(m_cf, cf_cases[i][..], got[..]) == EvStatus.ok;
+    q_ref_conf_lint(cf_cases[i][..], want[..]);
+    #assert got[0] == want[0] && got[1] == want[1] && got[2] == want[2];
+  }
+
+  // 11. oa-exec-edit-anchor (8 conformance vectors + safetensors round-trip & tamper refusal)
+  m_ea := q_compile_edit_anchor(lc[..], hc[..], wc[..]);
+  #assert m_ea.status == EvStatus.ok && m_ea.n_weights > 0;
+  ea_cases := [8] [9] int.[
+    [9] int.[1, 1, 10, 4, 7, 25, 3, 2, 100],  // unique anchors + valid hunks -> (1, 28, 102)
+    [9] int.[0, 1, 10, 4, 7, 25, 3, 2, 100],  // missing anchor 1 -> refuse (0, 0, 100)
+    [9] int.[2, 1, 10, 4, 7, 25, 3, 2, 100],  // ambiguous anchor 1 (2 matches) -> refuse (0, 0, 100)
+    [9] int.[1, 0, 10, 4, 7, 25, 3, 2, 100],  // missing anchor 2 -> refuse
+    [9] int.[1, 3, 10, 4, 7, 25, 3, 2, 100],  // ambiguous anchor 2 -> refuse
+    [9] int.[1, 1, 10, 16, 16, 25, 3, 3, 100],// overlapping hunks -> refuse
+    [9] int.[1, 1, 10, 4, 4, 98, 5, 5, 100],  // hunk 2 past EOF -> refuse
+    [9] int.[1, 1, 1,  5, 2, 6,  5, 8, 10],   // exact touching + exact EOF -> (1, 3, 10)
+  ];
+  for i: 0..<8 {
+    got: [3] int; want: [3] int;
+    #assert mv_eval_model(m_ea, ea_cases[i][..], got[..]) == EvStatus.ok;
+    q_ref_edit_anchor(ea_cases[i][..], want[..]);
+    #assert got[0] == want[0] && got[1] == want[1] && got[2] == want[2];
+  }
+
+  st_buf: [131072] u8;
+  ser := ev_serialize(m_ea, st_buf[..]);
+  #assert ser.status == EvStatus.ok && ser.written > 0;
+  lr: [MV_MAX_LAYERS] EvLayerDesc; hr: [MV_MAX_HEADS] EvHeadDesc; wr: [131072] f64;
+  reloaded := ev_deserialize(st_buf[0..<ser.written], ser.digest, true, lr[..], hr[..], wr[..]);
+  #assert reloaded.model.status == EvStatus.ok;
+  ro: [3] int;
+  #assert mv_eval_model(reloaded.model, ea_cases[0][..], ro[..]) == EvStatus.ok;
+  #assert ro[0] == 1 && ro[1] == 28 && ro[2] == 102;
+  st_buf[ser.written - 1] ^= 1;
+  tampered := ev_deserialize(st_buf[0..<ser.written], ser.digest, true, lr[..], hr[..], wr[..]);
+  #assert tampered.model.status == EvStatus.digest;
+}
+
+#forall "q_exec_wave3: oa-exec-conf-lint compiled weights match reference across brace/bracket sweeps" k: 0..<64 {
+  ob := k % 8;
+  cb := (k / 8) % 8;
+  qp := k % 2;
+  inp := [6] int.[ob, cb, 3, 3, qp, 0];
+  la: [MV_MAX_LAYERS] EvLayerDesc; ha: [MV_MAX_HEADS] EvHeadDesc; wa: [32768] f64;
+  m := q_compile_conf_lint(la[..], ha[..], wa[..]);
+  got: [3] int; want: [3] int;
+  #assert mv_eval_model(m, inp[..], got[..]) == EvStatus.ok;
+  q_ref_conf_lint(inp[..], want[..]);
+  #assert got[0] == want[0] && got[1] == want[1] && got[2] == want[2];
+}

@@ -11,6 +11,7 @@
 | [`baselines/q0-baseline-ledger.md`](baselines/q0-baseline-ledger.md) | Phase Q0 empirical baseline ledger (`q0-baseline-ledger.json` + Markdown): live `psionic-qwen4-serve` (`Qwen4-35B-A3B-Q4_K_M`, `262K` ctx, `$0.00`) serving physics on Apple M5 Max (`128 GB`) and orthogonal `evals/paper-lab` + Docker container verification receipts (`2/3` `Pass@1`). |
 | [`baselines/q1-engine-loop-receipt.md`](baselines/q1-engine-loop-receipt.md) | Phase Q1 co-designed Qwen4 engine & core loop receipt: `agent-q/agent-q` routed to `psionic-qwen4-serve` with `256`-token thinking cap, XML `<tool_call>` DFA, `86.3 ms` `Snapshot B` TTFT, `2.62 ms` steer abort, `1.07 s` bit-exact `ATIF-v1.8` replay, and **`3/3` (`100%`)** paired coding + Docker `Pass@1`. |
 | [`baselines/q2-plugin-spine-receipt.md`](baselines/q2-plugin-spine-receipt.md) | Phase Q2 spatiotemporal plugin spine, seams & symbolic ledger receipt: `6/6` profiles (`3,265 / 5,000` Tier-1 tokens, `0` `UNKNOWN_TOOL`), `22/22` leave-one-out plugin ablations, `147.86 ms` monorepo `q.probe.step-zero`, and `@effect/ui` `QSlotRegistry`. |
+| [`baselines/q3-classe-sidecars-receipt.md`](baselines/q3-classe-sidecars-receipt.md) | Phase Q3 Tassadar Class-E native modules & `Olmicro` sidecar receipt: all `13/13` `exec-vm-v1` `binary64` `weights.safetensors` modules (`10` W2.2 + `3` Wave 3: `regex-nfa`, `conf-lint`, `edit-anchor`) verified with `100%` Ch 234 exact replay (`2.64–10.36 µs` weight vs `0.05 µs` CPU) and live Qwen4 verification. |
 
 ## Related Canonical Specifications & Research
 

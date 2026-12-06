@@ -1,0 +1,270 @@
+{
+  "schema": "openagents.agent_q.phase_receipt.v1",
+  "phase": "Q3",
+  "recordedAt": "2026-12-06T12:16:25.612Z",
+  "gitBaselineCommit": "9c0d506a98",
+  "classEModulesVerified": 13,
+  "allExactReplay": true,
+  "moduleRows": [
+    {
+      "module": "oa-exec-diff-verify",
+      "weightDigestShort": "606049b83f17",
+      "layers": 3,
+      "width": 11,
+      "inputs": 7,
+      "outputs": [
+        1,
+        103,
+        3
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "7ed1c1d43357",
+      "avgWeightEvalMicros": 10.36,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-json-schema",
+      "weightDigestShort": "5293cf7460be",
+      "layers": 4,
+      "width": 12,
+      "inputs": 8,
+      "outputs": [
+        1,
+        284,
+        1
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "a23221b4628e",
+      "avgWeightEvalMicros": 5.52,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-dep-sched",
+      "weightDigestShort": "7a821819a3ad",
+      "layers": 3,
+      "width": 9,
+      "inputs": 6,
+      "outputs": [
+        1,
+        3,
+        56
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "12934bf0b1fb",
+      "avgWeightEvalMicros": 3.75,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-arith-budget",
+      "weightDigestShort": "a93a4b53a4a5",
+      "layers": 4,
+      "width": 11,
+      "inputs": 6,
+      "outputs": [
+        1,
+        730,
+        270
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "79b40c57fe58",
+      "avgWeightEvalMicros": 3.73,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-patch-rebase",
+      "weightDigestShort": "685c0985c26c",
+      "layers": 3,
+      "width": 15,
+      "inputs": 7,
+      "outputs": [
+        1,
+        28,
+        102
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "70c25f098d8e",
+      "avgWeightEvalMicros": 4.49,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-glob-match",
+      "weightDigestShort": "89390b81bbb3",
+      "layers": 4,
+      "width": 15,
+      "inputs": 7,
+      "outputs": [
+        1,
+        3,
+        1
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "34430da206e0",
+      "avgWeightEvalMicros": 7.54,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-semver-solve",
+      "weightDigestShort": "46ee51db7c48",
+      "layers": 4,
+      "width": 17,
+      "inputs": 7,
+      "outputs": [
+        1,
+        0,
+        0
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "d021ed1edea5",
+      "avgWeightEvalMicros": 7.56,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-wire-bounds",
+      "weightDigestShort": "efb92240bd4e",
+      "layers": 3,
+      "width": 13,
+      "inputs": 7,
+      "outputs": [
+        1,
+        2,
+        6
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "b510ccb86623",
+      "avgWeightEvalMicros": 2.64,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-regex-nfa",
+      "weightDigestShort": "45f200857f0b",
+      "layers": 4,
+      "width": 12,
+      "inputs": 6,
+      "outputs": [
+        1,
+        8,
+        1
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "2f8786d50f97",
+      "avgWeightEvalMicros": 2.8,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-conf-lint",
+      "weightDigestShort": "acb8d7f1dd3c",
+      "layers": 2,
+      "width": 15,
+      "inputs": 6,
+      "outputs": [
+        1,
+        0,
+        0
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "ec7e651d743e",
+      "avgWeightEvalMicros": 2.87,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-edit-anchor",
+      "weightDigestShort": "5f23d84593a9",
+      "layers": 7,
+      "width": 24,
+      "inputs": 9,
+      "outputs": [
+        1,
+        28,
+        102
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "c1e00d6630b7",
+      "avgWeightEvalMicros": 4.61,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-schema-diff-linked",
+      "weightDigestShort": "f595062a4577",
+      "layers": 7,
+      "width": 21,
+      "inputs": 10,
+      "outputs": [
+        1,
+        103,
+        3
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "4d100075ecad",
+      "avgWeightEvalMicros": 4.04,
+      "nativeCpuMicros": 0.05
+    },
+    {
+      "module": "oa-exec-wire-patch-linked",
+      "weightDigestShort": "b0ddf2fa352c",
+      "layers": 7,
+      "width": 25,
+      "inputs": 10,
+      "outputs": [
+        1,
+        28,
+        102
+      ],
+      "exactReplay": true,
+      "ch234ReceiptShort": "04127326f824",
+      "avgWeightEvalMicros": 4.74,
+      "nativeCpuMicros": 0.05
+    }
+  ],
+  "olmicroCheckpoint": {
+    "exists": true,
+    "weightsFormat": "bf16_safetensors",
+    "weightsMb": 525.5,
+    "admitStatus": "base_model_chat_refused"
+  },
+  "memoryTierPlans": [
+    {
+      "unifiedOrVramGb": 16,
+      "qwen4WiredBudgetGb": 15.1,
+      "qwen4KvFormat": "q4_0_hadamard",
+      "admitOlmicro450mSidecar": false,
+      "admitElephant9bSidecar": false,
+      "rationale": "16 GB tier reserves 15.1 GiB for Qwen4-35B-A3B @ 256K (Walsh-Hadamard q4_0 KV); sidecar runs deterministic CPU rules only."
+    },
+    {
+      "unifiedOrVramGb": 36,
+      "qwen4WiredBudgetGb": 21.1,
+      "qwen4KvFormat": "kv_q8",
+      "admitOlmicro450mSidecar": true,
+      "admitElephant9bSidecar": false,
+      "rationale": "36 GB tier admits co-resident Olmicro (0.52 GiB, <2.5% of wired budget) while refusing 9B Elephant (~6 GiB) to preserve Qwen4 kv_q8 @ 256K."
+    },
+    {
+      "unifiedOrVramGb": 128,
+      "qwen4WiredBudgetGb": 24.5,
+      "qwen4KvFormat": "kv_q8",
+      "admitOlmicro450mSidecar": true,
+      "admitElephant9bSidecar": true,
+      "rationale": "64 GB+ / 128 GB workstation tier admits both Qwen4-35B-A3B kv_q8 @ 256K and co-resident Olmicro + Elephant sidecars with zero swap."
+    }
+  ],
+  "liveProbes": [
+    {
+      "id": "p_ei_01_fast_json_py_edit",
+      "passed": true,
+      "toolSteps": 6,
+      "stepZeroMs": 23.99,
+      "classEChecksVerified": 1,
+      "agentSec": 13.29,
+      "costUsd": 0
+    },
+    {
+      "id": "p_fc_02_post_test_edit_trap",
+      "passed": true,
+      "toolSteps": 5,
+      "stepZeroMs": 14.77,
+      "classEChecksVerified": 0,
+      "agentSec": 26.33,
+      "costUsd": 0
+    }
+  ]
+}

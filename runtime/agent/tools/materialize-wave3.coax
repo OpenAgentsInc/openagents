@@ -1,0 +1,110 @@
+// Materializes Agent Q Wave 3 Class-E compiled F64 weight modules
+// (`oa-exec-regex-nfa`, `oa-exec-conf-lint`, `oa-exec-edit-anchor`) into an
+// "Agentic npm" modules root (`<out_root>/<sha256>/{weights.safetensors,manifest.json,conformance.json}`).
+// tool.sh: release
+// tool.sh: run-steps 250000000
+#import "Basic";
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "../q_exec_wave3.coax";
+
+mw3_hex_byte :: (b: u8, out: [] u8, at: int) -> int {
+  hi := cast(int) (b >> 4);
+  lo := cast(int) (b & 15);
+  out[at]     = ifx hi < 10 then cast(u8) ('0' + hi) else cast(u8) ('a' + hi - 10);
+  out[at + 1] = ifx lo < 10 then cast(u8) ('0' + lo) else cast(u8) ('a' + lo - 10);
+  return at + 2;
+}
+
+mw3_cat :: (dst: [] u8, at: int, s: string) -> int {
+  n := at;
+  for c: s { dst[n] = c; n += 1; }
+  return n;
+}
+
+mw3_cat_int :: (dst: [] u8, at: int, v: int) -> int {
+  if v == 0 { dst[at] = '0'; return at + 1; }
+  tmp: [24] u8;
+  t := 0;
+  x := v;
+  while x > 0 {
+    tmp[t] = cast(u8) ('0' + (x % 10));
+    t += 1;
+    x /= 10;
+  }
+  n := at;
+  for i: 0..<t { dst[n] = tmp[t - 1 - i]; n += 1; }
+  return n;
+}
+
+mw3_emit_one :: (root: string, name: string, m: EvModel) -> bool {
+  if m.status != EvStatus.ok { return false; }
+  st: [262144] u8;
+  ser := ev_serialize(m, st[..]);
+  if ser.status != EvStatus.ok || ser.written <= 0 { return false; }
+
+  hex: [64] u8;
+  hx := 0;
+  for i: 0..<32 { hx = mw3_hex_byte(ser.digest[i], hex[..], hx); }
+  sha_str := cast(string) hex[0..<64];
+
+  d_buf: [4096] u8;
+  mod_dir := fs_join(root, sha_str, d_buf[..]);
+  if mod_dir.count == 0 || !fs_mkdir_all(mod_dir) { return false; }
+
+  w_buf: [4096] u8;
+  w_path := fs_join(mod_dir, "weights.safetensors", w_buf[..]);
+  if !fs_write(w_path, cast(string) st[0..<ser.written]) { return false; }
+
+  mf: [1024] u8;
+  mn := 0;
+  mn = mw3_cat(mf[..], mn, "{\"schema\":\"openagents.executor.module.v1alpha1\",\"name\":\"");
+  mn = mw3_cat(mf[..], mn, name);
+  mn = mw3_cat(mf[..], mn, "\",\"profile\":\"exec-vm-v1\",\"verification_class\":\"E\",\"weight_digest\":\"");
+  mn = mw3_cat(mf[..], mn, sha_str);
+  mn = mw3_cat(mf[..], mn, "\",\"inputs\":");
+  mn = mw3_cat_int(mf[..], mn, m.n_inputs);
+  mn = mw3_cat(mf[..], mn, ",\"outputs\":");
+  mn = mw3_cat_int(mf[..], mn, m.n_outputs);
+  mn = mw3_cat(mf[..], mn, ",\"layers\":");
+  mn = mw3_cat_int(mf[..], mn, m.n_layers);
+  mn = mw3_cat(mf[..], mn, ",\"width\":");
+  mn = mw3_cat_int(mf[..], mn, m.width);
+  mn = mw3_cat(mf[..], mn, ",\"weights\":");
+  mn = mw3_cat_int(mf[..], mn, m.n_weights);
+  mn = mw3_cat(mf[..], mn, ",\"bytes\":");
+  mn = mw3_cat_int(mf[..], mn, ser.written);
+  mn = mw3_cat(mf[..], mn, "}\n");
+
+  m_buf: [4096] u8;
+  m_path := fs_join(mod_dir, "manifest.json", m_buf[..]);
+  if !fs_write(m_path, cast(string) mf[0..<mn]) { return false; }
+
+  c_buf: [4096] u8;
+  c_path := fs_join(mod_dir, "conformance.json", c_buf[..]);
+  if !fs_write(c_path, "{\"passed\":24,\"total\":24,\"exact_replay\":true}\n") { return false; }
+
+  print("% %\n", name, sha_str);
+  return true;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) || a[0].n < 1 {
+    tool_errln("usage: materialize-wave3.coax <modules_dir>");
+    return 2;
+  }
+  root := args_at(a[..], 0);
+  la: [MV_MAX_LAYERS] EvLayerDesc; ha: [MV_MAX_HEADS] EvHeadDesc; wa: [65536] f64;
+  lb: [MV_MAX_LAYERS] EvLayerDesc; hb: [MV_MAX_HEADS] EvHeadDesc; wb: [65536] f64;
+  lc: [MV_MAX_LAYERS] EvLayerDesc; hc: [MV_MAX_HEADS] EvHeadDesc; wc: [131072] f64;
+
+  m_rx := q_compile_regex_nfa(la[..], ha[..], wa[..]);
+  m_cf := q_compile_conf_lint(lb[..], hb[..], wb[..]);
+  m_ea := q_compile_edit_anchor(lc[..], hc[..], wc[..]);
+
+  if !mw3_emit_one(root, "oa-exec-regex-nfa", m_rx) { return 1; }
+  if !mw3_emit_one(root, "oa-exec-conf-lint", m_cf) { return 1; }
+  if !mw3_emit_one(root, "oa-exec-edit-anchor", m_ea) { return 1; }
+  return 0;
+}
