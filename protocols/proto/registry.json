@@ -56,6 +56,19 @@
       "note": "Post-quantum CLI vault file header and chunk carriage using hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 pqc_envelope bound to file ID and chunk role AAD."
     },
     {
+      "id": "openagents.agent-q.nip-opt.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/agent-q-nip-opt-v1.json",
+      "codec": "runtime/agent/q_pqc_evolution.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_pqc_evolution.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/q/evolution/pqcPylonAndNipOpt.ts"
+      ],
+      "note": "Post-quantum signed NIP-OPT optimization record carrying Ch 274 4-Gate Quarantine receipt, workload fingerprint, and Episode 287 expected-total-cost routing delta for Agent Q."
+    },
+    {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
       "owner": "coder",

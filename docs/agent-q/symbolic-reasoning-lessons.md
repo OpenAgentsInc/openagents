@@ -229,7 +229,7 @@ Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Ag
 
 ---
 
-## 5. Direct Integration Map into Agent Q (`Q1` → `Q4`)
+## 5. Direct Integration Map into Agent Q (`Q1` → `Q5`)
 
 | Contract | Target Agent Q Module / Seam | Phase | Falsifiable Verification Gate |
 | :--- | :--- | :---: | :--- |
@@ -239,5 +239,5 @@ Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Ag
 | **Predict-Before-Verify & Distinguishing Probes** | `QHypothesisTracker` (`packages/agent/src/q/stepZeroAndGuards.ts`) | **Q2** *(Shipped)* | Verified in `tests/agent-q-q2-spine.test.ts`: `0` blind retries after counterexamples; distinguishing probe required when `activeHypotheses >= 2` |
 | **Monotonic Subgoal Landmarks & Reversibility Lattice** | `QLandmarkAndReversibilityGuard` (`packages/agent/src/q/stepZeroAndGuards.ts`) | **Q2** *(Shipped)* | Verified in `tests/agent-q-q2-spine.test.ts`: strict `probe < edit < dry_run < irreversible` lattice; irreversible effects blocked until subgoals lock |
 | **`< 45 s` Bit-Exact Replay Loop & Experiment Ledger** | `q.inference.replay-fixture` (`packages/agent/src/q/replay/replayFixture.ts`) | **Q1** *(Shipped)* | Verified in `tests/agent-q-q1.test.ts` & [`q1-engine-loop-receipt.md`](baselines/q1-engine-loop-receipt.md): `2×` `ATIF-v1.8` replay completes in **`1.07 s`** with bit-identical SHA-256 (`e914c565a04f…`); `experiment_ledger.jsonl` active |
-| **Expected-Total-Cost Objective $\mathcal{L}(\pi)$ & `NIP-OPT` Records** | `#authority runtime/agent/q_authority.coax` + `sovereignDelegates.ts` + `protocols/nostr/` | **Q4–Q5** *(Cost & Quarantine Shipped in Q4)* | $\mathcal{L}(\pi)$ (`0` surviving mutants) + Ch 274 4-Gate Quarantine verified in [`q4-lora-delegates-receipt.md`](baselines/q4-lora-delegates-receipt.md); `NIP-OPT` PQ signing next in Q5 |
+| **Expected-Total-Cost Objective $\mathcal{L}(\pi)$ & `NIP-OPT` Records** | `#authority runtime/agent/{q_authority,q_pqc_evolution}.coax` + `pqcPylonAndNipOpt.ts` + `protocols/proto/coder/agent-q-nip-opt-v1.json` | **Q4–Q5** *(Shipped)* | $\mathcal{L}(\pi)$ (`100/100` mutants) + `openagents.agent-q.nip-opt.v1` (`86/86` mutants, `wire-check` clean, Ch 274 4-Gate + hybrid `SLH-DSA-128s` / `ML-DSA-65` verified in [`q5-pqc-mesh-desktop-receipt.md`](baselines/q5-pqc-mesh-desktop-receipt.md)) |
 | **Out-of-Distribution Symbolic Memory Stress Test *(Optional Axis 6)*** | `evals/` headless `q-sdk-minimal` runner | **Q3+** | Run Agent Q (`Qwen4-35B-A3B` + `QSymbolicStateLedger`) on public interactive grid-world benchmarks (Standard vs. Stateful harness) as a zero-contamination test of pure discovery and cross-turn state retention |

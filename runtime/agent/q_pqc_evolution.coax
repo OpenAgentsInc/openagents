@@ -1,0 +1,267 @@
+// #authority Agent Q Phase Q5 Evolution & Post-Quantum Policy Gates:
+// - Hybrid PQ `executor-release.v2` downgrade & dual-signature gate (`MASTER_SPEC.md` §7.1)
+// - HNDL-resistant `sealed-file.v2` chunk-AAD archive gate (`MASTER_SPEC.md` §7.2)
+// - P2P Desktop<->Mobile pairing & PQ root trust capability attestation (`MASTER_SPEC.md` §10 Q10)
+// - `/goal` Judge Channel-Break Law (`MASTER_SPEC.md` §8.2)
+// - Signed `NIP-OPT` optimization record admission (`openagents.agent-q.nip-opt.v1`)
+//
+// Wire shapes owned by this file (registered in protocols/proto/registry.json):
+//   - openagents.agent-q.nip-opt.v1 (protocols/proto/coder/agent-q-nip-opt-v1.json)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/q_pqc_evolution.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_pqc_evolution.coax --changed origin/main --library
+#authority;
+
+Q_NIP_OPT_SCHEMA :: "openagents.agent-q.nip-opt.v1";
+
+// Post-quantum release verification verdicts
+QPQC_OK                :: 0;
+QPQC_DOWNGRADE_REFUSED :: 1;
+QPQC_BAD_SIGNATURE     :: 2;
+QPQC_BAD_PAYLOAD       :: 3;
+
+// Supported NIST post-quantum signature algorithms alongside BIP-340 Schnorr
+QPQC_ALG_SLH128S :: 1;
+QPQC_ALG_MLDSA65 :: 2;
+
+// Sealed archive wire classifications (`vault-wire.coax` parity)
+QVT_WIRE_V2_PQ     :: 1;
+QVT_WIRE_V1_LEGACY :: 2;
+
+// P2P Desktop<->Mobile pairing capability decisions (`deny > ask > allow`)
+QPAIR_ALLOW :: 0;
+QPAIR_ASK   :: 1;
+QPAIR_DENY  :: 2;
+
+QCAP_READ     :: 0;
+QCAP_WRITE    :: 1;
+QCAP_CRITICAL :: 2;
+QCAP_SEND     :: 3;
+
+// `/goal` Judge Channel-Break destinations & sources (`MASTER_SPEC.md` §8.2)
+QJUDGE_CHAN_AGENT_PROMPT :: 0;
+QJUDGE_CHAN_HUMAN_LEDGER :: 1;
+
+QJUDGE_SRC_STAGE_A_ORACLE :: 0;
+QJUDGE_SRC_STAGE_B_RUBRIC :: 1;
+
+// 1. Hybrid PQ release & bundle admission (`ER_POLICY_REQUIRE_HYBRID_V2`):
+//    Refuses classical v1 manifests (`QPQC_DOWNGRADE_REFUSED`), requires BOTH
+//    classical BIP-340 Schnorr AND NIST PQ (`SLH-DSA-SHA2-128s` or `ML-DSA-65`),
+//    and verifies payload SHA-256 digest match.
+q_pqc_admit_artifact :: (
+  wire_version: int,
+  schnorr_ok: bool,
+  pq_sig_ok: bool,
+  pq_alg: int,
+  payload_sha_ok: bool
+) -> int #effects(all) {
+  if wire_version == 1 {
+    return QPQC_DOWNGRADE_REFUSED;
+  }
+  if wire_version != 2 {
+    return QPQC_BAD_SIGNATURE;
+  }
+  if !schnorr_ok || !pq_sig_ok {
+    return QPQC_BAD_SIGNATURE;
+  }
+  if pq_alg != QPQC_ALG_SLH128S && pq_alg != QPQC_ALG_MLDSA65 {
+    return QPQC_BAD_SIGNATURE;
+  }
+  if !payload_sha_ok {
+    return QPQC_BAD_PAYLOAD;
+  }
+  return QPQC_OK;
+}
+
+// 2. Harvest-Now-Decrypt-Later (`sealed-file.v2`) memory archive admission:
+//    Requires valid chunk index bounds and chunk-role AEAD AAD binding.
+//    Classical `v1` NIP-44 objects are refused for all writes and refused for
+//    reads unless `allow_v1_read_migration` is explicitly enabled.
+q_pqc_admit_sealed_archive :: (
+  wire_class: int,
+  is_write: bool,
+  allow_v1_read_migration: bool,
+  aad_chunk_bound: bool,
+  chunk_idx: int,
+  total_chunks: int
+) -> bool #effects(all) {
+  if total_chunks < 1 || chunk_idx < 0 || chunk_idx >= total_chunks {
+    return false;
+  }
+  if wire_class == QVT_WIRE_V2_PQ {
+    return aad_chunk_bound;
+  }
+  if wire_class == QVT_WIRE_V1_LEGACY {
+    return !is_write && allow_v1_read_migration && aad_chunk_bound;
+  }
+  return false;
+}
+
+// 3. P2P Desktop<->Mobile pairing & PQ root trust capability gate (`MASTER_SPEC.md` §10 Q10):
+//    - Requires active non-expired pairing + valid interactive Schnorr transport signature.
+//    - Root trust mutations (promoting weights, plugins, or rotating keys) require hybrid PQ
+//      device attestation (`pq_device_attest_ok == true`).
+//    - Tainted sessions narrow `critical` and `send` capabilities from `allow` to `ask`.
+q_pqc_pair_capability_gate :: (
+  paired: bool,
+  now_s: int,
+  expires_s: int,
+  transport_schnorr_ok: bool,
+  capability: int,
+  tainted: bool,
+  is_root_trust_mutation: bool,
+  pq_device_attest_ok: bool
+) -> int #effects(all) {
+  if !paired || !transport_schnorr_ok || now_s > expires_s {
+    return QPAIR_DENY;
+  }
+  if capability < QCAP_READ || capability > QCAP_SEND {
+    return QPAIR_DENY;
+  }
+  if is_root_trust_mutation && !pq_device_attest_ok {
+    return QPAIR_DENY;
+  }
+  if tainted && capability >= QCAP_CRITICAL {
+    return QPAIR_ASK;
+  }
+  return QPAIR_ALLOW;
+}
+
+// 4. `/goal` Judge Channel-Break Law (`MASTER_SPEC.md` §8.2):
+//    - `QJUDGE_CHAN_AGENT_PROMPT` admits ONLY deterministic Stage-A oracle outputs
+//      carrying an objective command/check exit result; Stage-B subjective LLM rubric
+//      commentary is NEVER injected into Agent Q's continuation prompt.
+//    - `QJUDGE_CHAN_HUMAN_LEDGER` admits both Stage-A receipts and Stage-B commentary.
+q_pqc_judge_channel_admit :: (
+  channel: int,
+  source_kind: int,
+  has_objective_exit: bool
+) -> bool #effects(all) {
+  if channel == QJUDGE_CHAN_AGENT_PROMPT {
+    return source_kind == QJUDGE_SRC_STAGE_A_ORACLE && has_objective_exit;
+  }
+  if channel == QJUDGE_CHAN_HUMAN_LEDGER {
+    return source_kind == QJUDGE_SRC_STAGE_A_ORACLE || source_kind == QJUDGE_SRC_STAGE_B_RUBRIC;
+  }
+  return false;
+}
+
+// 5. `openagents.agent-q.nip-opt.v1` cross-lab optimization record admission:
+//    Requires Ch 274 4-Gate Quarantine pass, verified dual PQ signature, zero Ch 247
+//    held-out exposure contamination, non-negative candidate loss, and strict reduction
+//    in Episode 287 expected-total-cost loss (`cand_loss_units < base_loss_units`).
+q_pqc_admit_nip_opt :: (
+  quarantine_all_4_ok: bool,
+  hybrid_pq_sig_ok: bool,
+  exposure_contaminated: bool,
+  base_loss_units: int,
+  cand_loss_units: int
+) -> bool #effects(all) {
+  if !quarantine_all_4_ok || !hybrid_pq_sig_ok || exposure_contaminated {
+    return false;
+  }
+  if cand_loss_units < 0 || base_loss_units <= cand_loss_units {
+    return false;
+  }
+  return true;
+}
+
+#test "q_pqc_evolution: hybrid PQ artifact downgrade refusal and dual-signature verification" {
+  #assert Q_NIP_OPT_SCHEMA == "openagents.agent-q.nip-opt.v1";
+
+  // Classical v1 downgrade refused
+  #assert q_pqc_admit_artifact(1, true, true, QPQC_ALG_SLH128S, true) == QPQC_DOWNGRADE_REFUSED;
+  // Unknown wire versions refused
+  #assert q_pqc_admit_artifact(0, true, true, QPQC_ALG_SLH128S, true) == QPQC_BAD_SIGNATURE;
+  #assert q_pqc_admit_artifact(3, true, true, QPQC_ALG_SLH128S, true) == QPQC_BAD_SIGNATURE;
+
+  // Missing classical or PQ signature refused
+  #assert q_pqc_admit_artifact(2, false, true, QPQC_ALG_SLH128S, true) == QPQC_BAD_SIGNATURE;
+  #assert q_pqc_admit_artifact(2, true, false, QPQC_ALG_SLH128S, true) == QPQC_BAD_SIGNATURE;
+
+  // Unknown PQ algorithm refused
+  #assert q_pqc_admit_artifact(2, true, true, 0, true) == QPQC_BAD_SIGNATURE;
+  #assert q_pqc_admit_artifact(2, true, true, 3, true) == QPQC_BAD_SIGNATURE;
+
+  // Payload SHA-256 mismatch refused
+  #assert q_pqc_admit_artifact(2, true, true, QPQC_ALG_SLH128S, false) == QPQC_BAD_PAYLOAD;
+
+  // Valid dual BIP-340 + SLH-DSA-128s and BIP-340 + ML-DSA-65 admitted
+  #assert q_pqc_admit_artifact(2, true, true, QPQC_ALG_SLH128S, true) == QPQC_OK;
+  #assert q_pqc_admit_artifact(2, true, true, QPQC_ALG_MLDSA65, true) == QPQC_OK;
+}
+
+#test "q_pqc_evolution: sealed-file.v2 HNDL archive bounds, AAD binding, and v1 refusal" {
+  // Invalid chunk counts or out-of-range chunk indices fail closed
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, true, false, true, 0, 0);
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, true, false, true, -1, 1);
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, true, false, true, 1, 1);
+
+  // v2 PQ archive requires AAD chunk binding on both read and write
+  #assert q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, true, false, true, 0, 1);
+  #assert q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, false, false, true, 2, 3);
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, false, false, false, 0, 1);
+
+  // v1 legacy NIP-44 refused on write ALWAYS, and refused on read unless migration explicitly enabled
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V1_LEGACY, true, true, true, 0, 1);
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V1_LEGACY, false, false, true, 0, 1);
+  #assert !q_pqc_admit_sealed_archive(QVT_WIRE_V1_LEGACY, false, true, false, 0, 1);
+  #assert q_pqc_admit_sealed_archive(QVT_WIRE_V1_LEGACY, false, true, true, 0, 1);
+
+  // Unknown wire class fails closed
+  #assert !q_pqc_admit_sealed_archive(0, false, true, true, 0, 1);
+  #assert !q_pqc_admit_sealed_archive(3, false, true, true, 0, 1);
+}
+
+#test "q_pqc_evolution: P2P Desktop<->Mobile pairing, taint narrowing, and PQ root trust gate" {
+  // Unpaired, bad transport sig, or expired grant -> DENY (exact expiry boundary tested)
+  #assert q_pqc_pair_capability_gate(false, 100, 100, true, QCAP_READ, false, false, true) == QPAIR_DENY;
+  #assert q_pqc_pair_capability_gate(true, 100, 100, false, QCAP_READ, false, false, true) == QPAIR_DENY;
+  #assert q_pqc_pair_capability_gate(true, 101, 100, true, QCAP_READ, false, false, true) == QPAIR_DENY;
+  #assert q_pqc_pair_capability_gate(true, 100, 100, true, QCAP_READ, false, false, false) == QPAIR_ALLOW;
+
+  // Invalid capability enum -> DENY
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, -1, false, false, true) == QPAIR_DENY;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, 4, false, false, true) == QPAIR_DENY;
+
+  // Root trust mutation requires PQ device attestation
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_CRITICAL, false, true, false) == QPAIR_DENY;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_CRITICAL, false, true, true) == QPAIR_ALLOW;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_SEND, false, false, false) == QPAIR_ALLOW;
+
+  // Tainted session narrows CRITICAL and SEND to ASK while keeping READ and WRITE ALLOW
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_READ, true, false, false) == QPAIR_ALLOW;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_WRITE, true, false, false) == QPAIR_ALLOW;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_CRITICAL, true, false, false) == QPAIR_ASK;
+  #assert q_pqc_pair_capability_gate(true, 50, 100, true, QCAP_SEND, true, false, false) == QPAIR_ASK;
+}
+
+#test "q_pqc_evolution: Judge Channel-Break Law and NIP-OPT admission" {
+  // Agent prompt channel admits ONLY Stage-A deterministic oracle with objective exit
+  #assert q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_A_ORACLE, true);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_A_ORACLE, false);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_B_RUBRIC, true);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_B_RUBRIC, false);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, -1, true);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, 2, true);
+
+  // Human ledger channel admits Stage-A and Stage-B, rejects invalid source or channel
+  #assert q_pqc_judge_channel_admit(QJUDGE_CHAN_HUMAN_LEDGER, QJUDGE_SRC_STAGE_A_ORACLE, false);
+  #assert q_pqc_judge_channel_admit(QJUDGE_CHAN_HUMAN_LEDGER, QJUDGE_SRC_STAGE_B_RUBRIC, false);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_HUMAN_LEDGER, -1, true);
+  #assert !q_pqc_judge_channel_admit(QJUDGE_CHAN_HUMAN_LEDGER, 2, true);
+  #assert !q_pqc_judge_channel_admit(-1, QJUDGE_SRC_STAGE_A_ORACLE, true);
+  #assert !q_pqc_judge_channel_admit(2, QJUDGE_SRC_STAGE_A_ORACLE, true);
+
+  // NIP-OPT admission checks
+  #assert q_pqc_admit_nip_opt(true, true, false, 250000, 12000);
+  #assert q_pqc_admit_nip_opt(true, true, false, 1, 0);
+  #assert !q_pqc_admit_nip_opt(false, true, false, 250000, 12000);
+  #assert !q_pqc_admit_nip_opt(true, false, false, 250000, 12000);
+  #assert !q_pqc_admit_nip_opt(true, true, true, 250000, 12000);
+  #assert !q_pqc_admit_nip_opt(true, true, false, 250000, -1);
+  #assert !q_pqc_admit_nip_opt(true, true, false, 250000, 250000);
+  #assert !q_pqc_admit_nip_opt(true, true, false, 250000, 250001);
+}

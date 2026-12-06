@@ -1,0 +1,251 @@
+// Native Coax End-to-End Verifier for Agent Q Phase Q5:
+// - Multi-device Pylon W5 DiLoCo TrainingWindow + 6-Tier Byzantine Verification (`training-window.coax`, `train-verify.coax`)
+// - Dual BIP-340 + SLH-DSA-SHA2-128s & BIP-340 + ML-DSA-65 `executor-release.v2` Shadow-to-Promote + v1 Downgrade Refusal
+// - HNDL-closed `sealed-file.v2` (`X25519 + ML-KEM-768 + XChaCha20-Poly1305`) Chunk-AAD Memory Archive Seal/Open
+// - `#authority` Judge Channel-Break, P2P Pairing Attestation & `NIP-OPT` Admission (`q_pqc_evolution.coax`)
+// tool.sh: release
+// tool.sh: run-steps 250000000
+#import "Basic";
+#load "@coax/sys/tool.coax";
+#load "@psionic/peer/training-window.coax";
+#load "@psionic/peer/train-verify.coax";
+#load "@psionic/peer/executor-release-sign.coax";
+#load "@psionic/peer/executor-release-store.coax";
+#load "../../local/vault-wire.coax";
+#load "../q_pqc_evolution.coax";
+
+q5_write_rel_v1 :: (r: [] ExwRelease, path: string) -> bool {
+  buf: [8192] u8;
+  wo := exw_release_write(r, buf[..]);
+  if wo.err != ExwErr.ok { return false; }
+  return fs_replace_durable(path, cast(string) buf[0..<wo.len]);
+}
+
+q5_write_rel_v2 :: (r: [] ExwReleaseV2, path: string) -> bool {
+  buf: [32768] u8;
+  wo := exw_release_v2_write(r, buf[..]);
+  if wo.err != ExwErr.ok { return false; }
+  return fs_replace_durable(path, cast(string) buf[0..<wo.len]);
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  // 1. Multi-device Pylon W5 DiLoCo window admission + Byzantine outlier rejection
+  if tw_admit_shard(128, 32, 0, true, 0) != TwStatus.ok { return 10; }
+  pool: [1] TwPool;
+  for w: 0..<4 {
+    st := tw_issue_lease(pool[..], 100 + w, 500 + w, 7001, 8001, 250, 4194304, 1796540000, 1800);
+    if st != TwStatus.ok { return 11; }
+  }
+  for w: 0..<4 {
+    if tw_complete_lease(pool[..], 100 + w, 500 + w, 262144, 1796540120) != TwStatus.ok { return 12; }
+  }
+
+  cohort_ref := [4] f64.[0.80, 1.20, -0.60, 0.40];
+  honest_w1  := [4] f64.[0.82, 1.18, -0.58, 0.42];
+  poison_byz := [4] f64.[-0.80, -1.20, 0.60, -0.40];
+  claim_ok := TvClaim.{
+    sig_ok = true, now_s = 1796540120, lease_expires_s = 1796541800,
+    parent_sha = 7001, expect_parent_sha = 7001,
+    shard_sha = 8001, expect_shard_sha = 8001,
+    config_sha = 9001, expect_config_sha = 9001,
+    worker_key = 500, worker_device = 1000, val_key = 900, val_device = 9000,
+    spot_dist = 0.01, max_spot_dist = 0.05,
+    min_l2_sq = 0.05, max_l2_sq = 25.0,
+    canary_exact_ok = true, canary_refusal_ok = true,
+  };
+  if tv_verify_claim(claim_ok, honest_w1[..], cohort_ref[..]) != TvStatus.accepted { return 13; }
+  if tv_verify_claim(claim_ok, poison_byz[..], cohort_ref[..]) != TvStatus.sign_poison { return 14; }
+
+  coord0 := [5] f64.[0.82, 0.79, 0.81, -50.0, 50.0];
+  agg0 := tv_trimmed_mean(coord0[..], 1);
+  if agg0 < 0.79 || agg0 > 0.82 { return 15; }
+
+  // 2. Post-Quantum Hybrid `executor-release.v2` shadow-to-promote & downgrade/tamper refusal
+  tb: [512] u8;
+  home := fs_temp("oa-q5-pqc-rollout-", tb[..]);
+  if home.count == 0 { return 20; }
+
+  sec_ok: [32] u8; sec_ok[31] = 11;
+  aux: [32] u8; aux[0] = 0x5a;
+  pub_ok_b: [64] u8;
+  if !ersign_pubkey(sec_ok[..], pub_ok_b[..]) { _ = fs_remove(home); return 21; }
+  pub_ok := cast(string) pub_ok_b[..];
+  trusted_v1 := [1] string.[pub_ok];
+
+  base_str := "agent-q-q4-canonical-rank8-routing-lora-v1";
+  base_bytes: [42] u8; for i: 0..<42 { base_bytes[i] = base_str[i]; }
+  base_sha_b: [64] u8;
+  if !ers_init_active(home, base_bytes[..], base_sha_b[..]) { _ = fs_remove(home); return 22; }
+  base_sha := cast(string) base_sha_b[..];
+
+  // Attempt classical-only v1 release under ER_POLICY_REQUIRE_HYBRID_V2 -> MUST refuse downgrade
+  v1_rel: [1] ExwRelease; v1_pub_b: [64] u8; v1_sig_b: [128] u8;
+  cand_slh_str := "agent-q-q5-pylon-diloco-rank8-lora-slh128s-v2";
+  cand_slh_b: [45] u8; for i: 0..<45 { cand_slh_b[i] = cand_slh_str[i]; }
+  cand_slh_sha_b: [64] u8;
+  cand_slh_sha := ers_hex32(er_sha256(cand_slh_b[..]), cand_slh_sha_b[..]);
+  p_slh_bin: [600] u8; slh_bin_path := ers_path2(home, "/q5-slh.lora.bin", p_slh_bin[..]);
+  if !fs_replace_durable(slh_bin_path, cand_slh_str) { _ = fs_remove(home); return 23; }
+
+  v1_rel[0] = ExwRelease.{
+    n_artifacts = 1, channel = "shadow", checkpoint_sha256 = cand_slh_sha, lineage_sha256 = cand_slh_sha,
+    max_shadow_disagree_ppm = 250000, min_client_version = "1.0.0", published_at = 1796540200,
+    release_id = "q5-legacy-v1-attempt", rollback_target_sha256 = base_sha, stage = ExwRolloutStage.shadow,
+  };
+  v1_rel[0].artifacts[0] = ExwArtifact.{ artifact_id = "q5-lora", byte_count = 45, sha256 = cand_slh_sha, target_platform = "macos-arm64" };
+  if !ersign_release(v1_rel[..], sec_ok[..], aux[..], v1_pub_b[..], v1_sig_b[..]) { _ = fs_remove(home); return 24; }
+  p_v1m: [600] u8; v1m_path := ers_path2(home, "/q5-v1.manifest.json", p_v1m[..]);
+  if !q5_write_rel_v1(v1_rel[..], v1m_path) { _ = fs_remove(home); return 25; }
+
+  out_v1: [1] ExwRelease; arena1: [4096] u8; err_b: [256] u8;
+  if ers_stage_signed_policy(ER_POLICY_REQUIRE_HYBRID_V2, home, v1m_path, slh_bin_path, trusted_v1[..], out_v1[..], arena1[..], err_b[..]) != ErStatus.downgrade_refused {
+    _ = fs_remove(home);
+    return 26;
+  }
+  if q_pqc_admit_artifact(1, true, true, QPQC_ALG_SLH128S, true) != QPQC_DOWNGRADE_REFUSED {
+    _ = fs_remove(home);
+    return 27;
+  }
+
+  // Generate real SLH-DSA-SHA2-128s & ML-DSA-65 keypairs
+  slh_ws: [1] SlhDsaWork;
+  slh_seed: [48] u8; for i: 0..<48 { slh_seed[i] = cast,trunc(u8) (0x21 + i * 7); }
+  slh_pk: [32] u8; slh_sk: [64] u8;
+  if !slh_keygen(SLH_ALG_SHA2_128S, slh_ws[..], slh_seed[..], slh_pk[..], slh_sk[..]) { _ = fs_remove(home); return 28; }
+
+  ml_ws: [1] MlDsaWork;
+  ml_seed: [32] u8; for i: 0..<32 { ml_seed[i] = cast,trunc(u8) (0x44 + i * 5); }
+  ml_pk: [MLDSA65_PK_BYTES] u8; ml_sk: [MLDSA65_SK_BYTES] u8;
+  if !mldsa65_keygen(ml_ws[..], ml_seed[..], ml_pk[..], ml_sk[..]) { _ = fs_remove(home); return 29; }
+
+  rel_slh: [1] ExwReleaseV2;
+  rel_slh[0] = ExwReleaseV2.{
+    n_artifacts = 1, channel = "shadow", checkpoint_sha256 = cand_slh_sha, lineage_sha256 = cand_slh_sha,
+    max_shadow_disagree_ppm = 250000, min_client_version = "2.0.0", published_at = 1796540300,
+    release_id = "q5-lora-pq-slh128s", rollback_target_sha256 = base_sha, stage = ExwRolloutStage.shadow,
+  };
+  rel_slh[0].artifacts[0] = ExwArtifact.{ artifact_id = "q5-lora-slh", byte_count = 45, sha256 = cand_slh_sha, target_platform = "macos-arm64" };
+  sp_slh: [64] u8; ss_slh: [128] u8; pqp_slh: [64] u8; pqs_slh: [EXW_SLH128S_SIG_HEX] u8;
+  if !ersign_release_v2_slh128s(rel_slh[..], sec_ok[..], aux[..], slh_pk[..], slh_sk[..], sp_slh[..], ss_slh[..], pqp_slh[..], pqs_slh[..]) {
+    _ = fs_remove(home);
+    return 30;
+  }
+  p_mslh: [600] u8; mslh_path := ers_path2(home, "/q5-slh.manifest.json", p_mslh[..]);
+  if !q5_write_rel_v2(rel_slh[..], mslh_path) { _ = fs_remove(home); return 31; }
+
+  ml_pk_hex: [EXW_MLDSA65_PK_HEX] u8;
+  if !ersign_hex(ml_pk[..], ml_pk_hex[..]) { _ = fs_remove(home); return 32; }
+  trusted_v2 := [2] ErTrustedSignerV2.[
+    ErTrustedSignerV2.{ schnorr_pubkey = pub_ok, pq_alg = EXW_PQ_ALG_SLH128S, pq_pubkey = cast(string) pqp_slh[..] },
+    ErTrustedSignerV2.{ schnorr_pubkey = pub_ok, pq_alg = EXW_PQ_ALG_MLDSA65, pq_pubkey = cast(string) ml_pk_hex[..] },
+  ];
+  out_v2: [1] ExwReleaseV2; arena2: [32768] u8;
+
+  // Verify 1-bit PQ tamper refusal on SLH-DSA-128s
+  rel_slh_tam := rel_slh;
+  pqs_flip: [EXW_SLH128S_SIG_HEX] u8;
+  for i: 0..<EXW_SLH128S_SIG_HEX { pqs_flip[i] = pqs_slh[i]; }
+  pqs_flip[0] = ifx pqs_flip[0] == '0' then cast(u8) '1' else cast(u8) '0';
+  rel_slh_tam[0].pq_signature = cast(string) pqs_flip[..];
+  p_mslh_tam: [600] u8; mslh_tam_path := ers_path2(home, "/q5-slh-tamper.manifest.json", p_mslh_tam[..]);
+  if !q5_write_rel_v2(rel_slh_tam[..], mslh_tam_path) { _ = fs_remove(home); return 33; }
+  if ers_stage_signed_v2(home, mslh_tam_path, slh_bin_path, trusted_v2[..], out_v2[..], arena2[..], err_b[..]) != ErStatus.bad_signature {
+    _ = fs_remove(home);
+    return 34;
+  }
+
+  // Stage + Ch 224 shadow promote SLH-DSA-128s release
+  clean_recs: [24] ErShadowRecord;
+  for i: 0..<24 { clean_recs[i] = ErShadowRecord.{request = i, active = 1, candidate = 1, outcome = 1}; }
+  clean_recs[2] = ErShadowRecord.{request = 2, active = 0, candidate = 1, outcome = 1};
+  clean_recs[11] = ErShadowRecord.{request = 11, active = 0, candidate = 1, outcome = 1};
+  qual_ok := RpQual.{
+    sig_ok = true, digest_ok = true,
+    base_pass_bps = 6670, cand_pass_bps = 10000, min_lift_bps = 500,
+    exact_replay_bps = 10000, crash_rate_bps = 0, max_crash_bps = 10,
+  };
+  sres: [1] ErShadowResult;
+  if ers_stage_signed_v2(home, mslh_path, slh_bin_path, trusted_v2[..], out_v2[..], arena2[..], err_b[..]) != ErStatus.ok {
+    _ = fs_remove(home);
+    return 35;
+  }
+  if ers_shadow_evaluate_v2(home, trusted_v2[..], clean_recs[..], qual_ok, 16, 0.10, 100, 0, 10, true, sres[..], err_b[..]) != ErStatus.ok {
+    _ = fs_remove(home);
+    return 36;
+  }
+
+  // Stage + Ch 224 shadow promote ML-DSA-65 release
+  cand_ml_str := "agent-q-q5-pylon-diloco-rank8-lora-mldsa65-v2";
+  cand_ml_b: [45] u8; for i: 0..<45 { cand_ml_b[i] = cand_ml_str[i]; }
+  cand_ml_sha_b: [64] u8;
+  cand_ml_sha := ers_hex32(er_sha256(cand_ml_b[..]), cand_ml_sha_b[..]);
+  p_ml_bin: [600] u8; ml_bin_path := ers_path2(home, "/q5-mldsa.lora.bin", p_ml_bin[..]);
+  if !fs_replace_durable(ml_bin_path, cand_ml_str) { _ = fs_remove(home); return 37; }
+
+  rel_ml: [1] ExwReleaseV2;
+  rel_ml[0] = ExwReleaseV2.{
+    n_artifacts = 1, channel = "shadow", checkpoint_sha256 = cand_ml_sha, lineage_sha256 = cand_ml_sha,
+    max_shadow_disagree_ppm = 250000, min_client_version = "2.0.0", published_at = 1796540400,
+    release_id = "q5-lora-pq-mldsa65", rollback_target_sha256 = cand_slh_sha, stage = ExwRolloutStage.shadow,
+  };
+  rel_ml[0].artifacts[0] = ExwArtifact.{ artifact_id = "q5-lora-mldsa", byte_count = 45, sha256 = cand_ml_sha, target_platform = "macos-arm64" };
+  sp_ml: [64] u8; ss_ml: [128] u8; pqp_ml: [EXW_MLDSA65_PK_HEX] u8; pqs_ml: [EXW_MLDSA65_SIG_HEX] u8;
+  if !ersign_release_v2_mldsa65(rel_ml[..], sec_ok[..], aux[..], ml_pk[..], ml_sk[..], sp_ml[..], ss_ml[..], pqp_ml[..], pqs_ml[..]) {
+    _ = fs_remove(home);
+    return 38;
+  }
+  p_mml: [600] u8; mml_path := ers_path2(home, "/q5-mldsa.manifest.json", p_mml[..]);
+  if !q5_write_rel_v2(rel_ml[..], mml_path) { _ = fs_remove(home); return 39; }
+  if ers_stage_signed_v2(home, mml_path, ml_bin_path, trusted_v2[..], out_v2[..], arena2[..], err_b[..]) != ErStatus.ok {
+    _ = fs_remove(home);
+    return 40;
+  }
+  if ers_shadow_evaluate_v2(home, trusted_v2[..], clean_recs[..], qual_ok, 16, 0.10, 100, 0, 10, true, sres[..], err_b[..]) != ErStatus.ok {
+    _ = fs_remove(home);
+    return 41;
+  }
+  st_chk: [1] ErsState;
+  if !ers_load_state(home, st_chk[..]) || cast(string) st_chk[0].active_sha[0..<st_chk[0].active_sha_n] != cand_ml_sha {
+    _ = fs_remove(home);
+    return 42;
+  }
+  _ = fs_remove(home);
+
+  // 3. HNDL-Closed `sealed-file.v2` (`X25519 + ML-KEM-768 + XChaCha20-Poly1305`) chunk-AAD seal/open
+  vault_sk: [32] u8; for i: 0..<32 { vault_sk[i] = cast(u8) (i + 33); }
+  pq_seed96: [VT_PQ_SEED_BYTES] u8;
+  if !vt_derive_pq_seed_from_secret(vault_sk[..], pq_seed96[..]) { return 50; }
+  pq_pub1216: [PQC_KEM768_PUB_BYTES] u8;
+  pq_dk: [PQC_KEM768_DK_BYTES] u8;
+  if !pqc_kem768_keygen(pq_seed96[..], pq_pub1216[..], pq_dk[..]) { return 51; }
+  pq_id64: [64] u8;
+  if !vt_pq_id_from_pub(pq_pub1216[..], pq_id64[..]) { return 52; }
+
+  archive_id := "a1b2c3d4e5f60123456789abcdef0123";
+  ledger_plain_s := "{\"goalContract\":\"Ship Phase Q5\",\"taint\":\"clean\"}";
+  ledger_plain: [48] u8; for i: 0..<48 { ledger_plain[i] = ledger_plain_s[i]; }
+  rand88: [PQC_SEAL768_RAND_BYTES] u8;
+  for i: 0..<PQC_SEAL768_RAND_BYTES { rand88[i] = cast,trunc(u8) (i * 3 + 19); }
+  vt_work: [8192] u8; vt_b64: [4096] u8; vt_out: [128] u8;
+  sealed_n := vt_seal_box_det(pq_pub1216[..], archive_id, "chunk:0", ledger_plain[..], rand88[..], vt_work[..], vt_b64[..]);
+  if sealed_n <= 0 { return 53; }
+  opened_n := vt_open_box_seed(pq_seed96[..], archive_id, "chunk:0", cast(string) vt_b64[0..<sealed_n], vt_work[..], vt_out[..]);
+  if opened_n != 48 || cast(string) vt_out[0..<48] != ledger_plain_s { return 54; }
+  // Wrong chunk role AAD (`chunk:1`) MUST fail decryption
+  if vt_open_box_seed(pq_seed96[..], archive_id, "chunk:1", cast(string) vt_b64[0..<sealed_n], vt_work[..], vt_out[..]) != -1 {
+    return 55;
+  }
+
+  // 4. Verify `#authority` Judge Channel-Break, Pairing & NIP-OPT gates
+  if !q_pqc_admit_sealed_archive(QVT_WIRE_V2_PQ, true, false, true, 0, 1) { return 60; }
+  if q_pqc_admit_sealed_archive(QVT_WIRE_V1_LEGACY, false, false, true, 0, 1) { return 61; }
+  if !q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_A_ORACLE, true) { return 62; }
+  if q_pqc_judge_channel_admit(QJUDGE_CHAN_AGENT_PROMPT, QJUDGE_SRC_STAGE_B_RUBRIC, true) { return 63; }
+  if q_pqc_pair_capability_gate(true, 100, 200, true, QCAP_CRITICAL, false, true, false) != QPAIR_DENY { return 64; }
+  if q_pqc_pair_capability_gate(true, 100, 200, true, QCAP_CRITICAL, false, true, true) != QPAIR_ALLOW { return 65; }
+  if !q_pqc_admit_nip_opt(true, true, false, 333000, 1350) { return 66; }
+
+  print("{\"ok\":true,\"pylonWindowLeases\":4,\"byzantinePoisonerRejected\":true,\"v1DowngradeRefused\":true,\"slh128sPromotedSha\":\"%\",\"mldsa65PromotedSha\":\"%\",\"schnorrPubkey\":\"%\",\"slhPubkey\":\"%\",\"sealedFileV2Bytes\":%,\"pqBucketId\":\"%\",\"judgeChannelBreakEnforced\":true,\"nipOptAdmitted\":true}\n",
+        cand_slh_sha, cand_ml_sha, pub_ok, cast(string) pqp_slh[..], sealed_n, cast(string) pq_id64[..]);
+  return 0;
+}

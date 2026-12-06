@@ -1,0 +1,77 @@
+{
+  "phase": "Q5",
+  "gitCommit": "4c47b4784c",
+  "recordedAt": "2026-12-06T12:59:23.501Z",
+  "totalWallMs": 6873,
+  "authorityMutationGate": {
+    "file": "runtime/agent/q_pqc_evolution.coax",
+    "summary": "mutation scope: changed since origin/main (5 of 5 procedures; every check retained) | 86 mutants, 86 killed, 0 survived",
+    "survivingMutants": 0
+  },
+  "nativeCoaxPqcRollout": {
+    "ok": true,
+    "pylonWindowLeases": 4,
+    "byzantinePoisonerRejected": true,
+    "v1DowngradeRefused": true,
+    "slh128sPromotedSha": "5a0eb609c196449bd76d0a443ae0cb43890fabda854c5584f48015ad62412072",
+    "mldsa65PromotedSha": "a658dbb39170a126cc86da202a2ca23ed249285d36d14754b374d51b265a271e",
+    "schnorrPubkey": "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+    "slhPubkey": "01080f161d242b323940474e555c636a34e19a58487690a897f970cc9ef32eb8",
+    "sealedFileV2Bytes": 1628,
+    "pqBucketId": "bb746092ce9e2e0b0d7ec6ad38ad9eddda3eb7474a6bd877ef5566b42163c66e",
+    "judgeChannelBreakEnforced": true,
+    "nipOptAdmitted": true
+  },
+  "pylonW5DiLoCoWindow": {
+    "acceptedWorkers": [
+      "pylon_m5max_1",
+      "pylon_m4pro_2",
+      "pylon_rtx4080_3"
+    ],
+    "rejectedWorkers": [
+      {
+        "workerKey": "pylon_byzantine_4",
+        "reason": "sign_poison"
+      }
+    ],
+    "heldOutBaselineHits": "0/32",
+    "heldOutPromotedHits": "32/32",
+    "quarantineVerdict": "promoted"
+  },
+  "bep52SwarmDelivery": {
+    "delivered": true,
+    "usedNativeSwarmBinary": true,
+    "swarmBinaryPath": "/Users/christopherdavid/.openagents/bin/openagents-swarm",
+    "sha256": "88709e467cd1ca8e9849d2450ace95841cf86b36d2124dd50aca86b1e07da579",
+    "piecesRoot": "88709e467cd1ca8e9849d2450ace95841cf86b36d2124dd50aca86b1e07da579",
+    "btmh": "7e3a5921dcf85ebc51d60eea2b1ea0dd29e247592daf9c142543fa4e6a0907a5",
+    "bytesDelivered": 4416,
+    "swarmPeerBytes": 4416,
+    "durationMs": 27
+  },
+  "nipOptRecord": {
+    "schema": "openagents.agent-q.nip-opt.v1",
+    "admitted": true,
+    "digestHex": "41e1b1e302506a0a6e5caf33f16550d598fb6eedd1a03cf0287e4a0b0dad0acb"
+  },
+  "hardwareIsolationAndChannelBreak": {
+    "macosMicroVm": {
+      "bootedLiveLinuxGuest": true,
+      "bootMs": 557,
+      "guestUname": "Linux aarch64",
+      "secretsMaskedInsideGuest": true,
+      "guestCheckPassed": true
+    },
+    "judgeChannelBreakZeroLeakage": true,
+    "rootTrustWithoutPqDenied": true
+  },
+  "desktopAndLiveQwen4Verify": {
+    "desktopBundlesBuilt": true,
+    "agentQFirstRanked": true,
+    "usdZeroBadgePresent": true,
+    "forbiddenCryptoUiLeak": false,
+    "liveQwen4Ms": 4961,
+    "liveQwen4Reply": "AGENT_Q_Q5_LIVE_OK",
+    "costUsd": 0
+  }
+}
