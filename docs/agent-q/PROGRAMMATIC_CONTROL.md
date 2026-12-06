@@ -171,4 +171,4 @@ curl -H "Authorization: Bearer $TOK" "$BASE_URL/v1/agent-q/tbench/sessions"
 
 ## 5. Verification & Live Benchmark Receipts
 
-See [`baselines/q7-programmatic-control-receipt.md`](baselines/q7-programmatic-control-receipt.md) (`evals/symbolic-grid-ood/bench-agent-q-programmatic.mjs`) and the packaged Electron E2E suites (`apps/desktop/src/main/smoke/agentQProgrammaticSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_AGENT_Q=1`, and `apps/desktop/src/main/smoke/agentQTBenchSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_TBENCH=1`).
+See [`baselines/q7-programmatic-control-receipt.md`](baselines/q7-programmatic-control-receipt.md) (`evals/symbolic-grid-ood/bench-agent-q-programmatic.mjs`) and the packaged Electron E2E suites (`apps/desktop/src/main/smoke/agentQProgrammaticSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_AGENT_Q=1`, and `apps/desktop/src/main/smoke/agentQTBenchSmokeE2E.ts`, `OA_SMOKE_EXIT=1 OA_SMOKE_TBENCH=1`, with optional full-UI MP4 video capture via `OA_SMOKE_TBENCH_VIDEO_PATH=/path/to/run.mp4` and `OA_SMOKE_TBENCH_TASK=<slug>`).

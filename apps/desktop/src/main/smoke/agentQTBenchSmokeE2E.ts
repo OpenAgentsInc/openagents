@@ -1,9 +1,27 @@
-// Firm reason: 6 (Packaged Electron live E2E smoke test exercising /tbench slash autocomplete, real Docker container boot, live chat transcript status updates, Agent Q practice inside container, and official Terminal-Bench verifier).
+// Firm reason: 6 (Packaged Electron live E2E smoke test & offscreen BrowserWindow MP4 video recorder for /tbench Terminal-Bench container practice).
+import { execFile } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { promisify } from "node:util"
 import { BrowserWindow } from "electron"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
+import { getDesktopSmokeEnv } from "./smokeEnv.ts"
+
+const execFileAsync = promisify(execFile)
+
+export interface RecordedVideoReceipt {
+  readonly outputPath: string
+  readonly frameCount: number
+  readonly durationSec: number
+  readonly bytes: number
+  readonly keyframesDir: string
+  readonly keyframes: ReadonlyArray<string>
+}
 
 export interface AgentQTBenchPackagedE2EResult {
   readonly ok: boolean
+  readonly taskSlug: string
   readonly slashPopoverFoundTBench: boolean
   readonly selectedModelSwitchedToAgentQ: boolean
   readonly containerStagesRenderedInTranscript: {
@@ -19,19 +37,231 @@ export interface AgentQTBenchPackagedE2EResult {
   readonly statusCommandOk: boolean
   readonly stopCommandCleanedUpContainer: boolean
   readonly activeContainersAfterStop: number
+  readonly video?: RecordedVideoReceipt | null | undefined
   readonly transcriptPreview: string
   readonly error?: string | undefined
+}
+
+const resolveFfmpegBinary = (): string | null => {
+  for (const candidate of [
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg"
+  ]) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null
+}
+
+interface WindowVideoRecorder {
+  readonly captureKeyframe: (label: string) => Promise<void>
+  readonly finalize: () => Promise<RecordedVideoReceipt | null>
+}
+
+function startOffscreenWindowVideoRecorder(
+  win: BrowserWindow,
+  outputMp4Path: string
+): WindowVideoRecorder {
+  const resolvedOut = path.resolve(outputMp4Path)
+  fs.mkdirSync(path.dirname(resolvedOut), { recursive: true })
+  const keyframesDir = path.join(
+    path.dirname(resolvedOut),
+    `${path.basename(resolvedOut, path.extname(resolvedOut))}-keyframes`
+  )
+  fs.mkdirSync(keyframesDir, { recursive: true })
+
+  const framesTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-tbench-video-frames-"))
+  const frames: Array<{ readonly filePath: string; readonly atPerfMs: number }> = []
+  const keyframes: Array<string> = []
+  let frameSeq = 0
+  let keyframeSeq = 0
+  let stopped = false
+  let inFlightCapture = false
+
+  try {
+    win.setContentSize(1440, 900)
+    win.webContents.setBackgroundThrottling(false)
+  } catch {
+    // ignore if window resize unsupported
+  }
+
+  const grabFrameOnce = async (): Promise<void> => {
+    if (stopped || inFlightCapture || win.isDestroyed()) return
+    inFlightCapture = true
+    try {
+      const img = await win.webContents.capturePage()
+      if (!img.isEmpty()) {
+        const jpg = img.toJPEG(92)
+        if (jpg.byteLength > 0) {
+          frameSeq += 1
+          const filePath = path.join(
+            framesTmpDir,
+            `frame-${String(frameSeq).padStart(6, "0")}.jpg`
+          )
+          fs.writeFileSync(filePath, jpg)
+          frames.push({ filePath, atPerfMs: performance.now() })
+        }
+      }
+    } catch {
+      // ignore transient paint miss
+    } finally {
+      inFlightCapture = false
+    }
+  }
+
+  const timer = setInterval(() => {
+    void grabFrameOnce()
+  }, 80)
+  timer.unref?.()
+
+  const captureKeyframe = async (label: string): Promise<void> => {
+    if (win.isDestroyed()) return
+    try {
+      const img = await win.webContents.capturePage()
+      if (!img.isEmpty()) {
+        keyframeSeq += 1
+        const safe = label.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")
+        const kfPath = path.join(
+          keyframesDir,
+          `${String(keyframeSeq).padStart(2, "0")}-${safe}.png`
+        )
+        fs.writeFileSync(kfPath, img.toPNG())
+        keyframes.push(kfPath)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const finalize = async (): Promise<RecordedVideoReceipt | null> => {
+    stopped = true
+    clearInterval(timer)
+    while (inFlightCapture) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    // Capture one final crisp resting frame
+    if (!win.isDestroyed()) {
+      try {
+        const lastImg = await win.webContents.capturePage()
+        if (!lastImg.isEmpty()) {
+          frameSeq += 1
+          const filePath = path.join(
+            framesTmpDir,
+            `frame-${String(frameSeq).padStart(6, "0")}.jpg`
+          )
+          fs.writeFileSync(filePath, lastImg.toJPEG(94))
+          frames.push({ filePath, atPerfMs: performance.now() })
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const ffmpegBin = resolveFfmpegBinary()
+    if (!ffmpegBin || frames.length < 2) {
+      fs.rmSync(framesTmpDir, { recursive: true, force: true })
+      return null
+    }
+
+    try {
+      const concatLines: Array<string> = ["ffconcat version 1.0"]
+      let totalDurationSec = 0
+      for (let i = 0; i < frames.length; i += 1) {
+        const cur = frames[i]!
+        const next = frames[i + 1]
+        const rawDeltaSec = next ? (next.atPerfMs - cur.atPerfMs) / 1000 : 1.5
+        const durSec = Math.max(0.04, Math.min(2.5, rawDeltaSec))
+        totalDurationSec += durSec
+        const escaped = cur.filePath.replace(/'/g, "'\\''")
+        concatLines.push(`file '${escaped}'`)
+        concatLines.push(`duration ${durSec.toFixed(4)}`)
+      }
+      // ffconcat requires repeating the final file directive after the last duration
+      const finalEscaped = frames[frames.length - 1]!.filePath.replace(/'/g, "'\\''")
+      concatLines.push(`file '${finalEscaped}'`)
+
+      const concatPath = path.join(framesTmpDir, "frames.ffconcat")
+      fs.writeFileSync(concatPath, `${concatLines.join("\n")}\n`, "utf8")
+
+      await execFileAsync(
+        ffmpegBin,
+        [
+          "-y",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          concatPath,
+          "-vf",
+          "fps=15,scale=1920:-2:flags=lanczos:in_range=full:out_range=tv,format=yuv420p",
+          "-color_range",
+          "tv",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "fast",
+          "-crf",
+          "18",
+          "-pix_fmt",
+          "yuv420p",
+          "-movflags",
+          "+faststart",
+          resolvedOut
+        ],
+        { timeout: 120_000 }
+      )
+
+      const stat = fs.statSync(resolvedOut)
+      return {
+        outputPath: resolvedOut,
+        frameCount: frames.length,
+        durationSec: Math.round(totalDurationSec * 100) / 100,
+        bytes: stat.size,
+        keyframesDir,
+        keyframes
+      }
+    } finally {
+      try {
+        fs.rmSync(framesTmpDir, { recursive: true, force: true })
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return { captureKeyframe, finalize }
 }
 
 export async function runAgentQTBenchPackagedE2E(
   rt: DesktopRuntime,
   win: BrowserWindow
 ): Promise<AgentQTBenchPackagedE2EResult> {
+  const smokeEnv = getDesktopSmokeEnv()
+  const videoPath = smokeEnv.tbenchVideoPath
+  const taskSlug = smokeEnv.tbenchTask || "fix-git"
+  const isVideoMode = Boolean(videoPath)
+  const recorder = videoPath ? startOffscreenWindowVideoRecorder(win, videoPath) : null
+
   try {
-    // 1. Unlock Local Mode if signed out, verify `/tb` opens the `/` slash popover with `/tbench`,
-    //    and submit `/tbench fix-git` directly through the real Electron composer DOM!
-    const runOutcome = (await win.webContents.executeJavaScript(
+    // Allow 400ms after resize for crisp initial layout before typing
+    if (recorder) {
+      await new Promise((r) => setTimeout(r, 450))
+      await recorder.captureKeyframe("initial-shell")
+    }
+
+    // 1. Unlock Local Mode if signed out, type `/tbench` naturally to showcase the `/` slash popover,
+    //    then type the task name and submit `/tbench <taskSlug>`!
+    const slashStep = (await win.webContents.executeJavaScript(
       `(async () => {
+        const isVideo = ${JSON.stringify(isVideoMode)};
+        const taskName = ${JSON.stringify(taskSlug)};
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const waitFor = async (pred, timeoutMs) => {
           const until = Date.now() + timeoutMs;
@@ -43,7 +273,7 @@ export async function runAgentQTBenchPackagedE2E(
           return null;
         };
 
-        const setComposerText = (el, text) => {
+        const setFullText = (el, text) => {
           if (typeof el.focus === "function") el.focus();
           if (el.getAttribute("data-oa-editor") === "prosemirror") {
             el.textContent = "";
@@ -67,13 +297,200 @@ export async function runAgentQTBenchPackagedE2E(
           }
         };
 
-        const submitComposerCommand = async (cmdText, timeoutMs) => {
+        const typeHumanText = async (el, targetText, startFrom, delayMs) => {
+          if (!isVideo) {
+            setFullText(el, targetText);
+            return;
+          }
+          if (typeof el.focus === "function") el.focus();
+          if (startFrom.length === 0) {
+            setFullText(el, "");
+            await sleep(80);
+          }
+          for (let i = startFrom.length; i < targetText.length; i += 1) {
+            const ch = targetText[i];
+            const nextStr = targetText.slice(0, i + 1);
+            if (el.getAttribute("data-oa-editor") === "prosemirror") {
+              el.dispatchEvent(
+                new InputEvent("beforeinput", {
+                  inputType: "insertText",
+                  data: ch,
+                  bubbles: true,
+                  cancelable: true
+                })
+              );
+              if (!el.textContent || !el.textContent.startsWith(nextStr)) {
+                el.textContent = nextStr;
+                el.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+            } else {
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+              if (el instanceof window.HTMLTextAreaElement && setter) setter.call(el, nextStr);
+              else el.value = nextStr;
+              if (typeof el.setSelectionRange === "function") {
+                try { el.setSelectionRange(nextStr.length, nextStr.length); } catch {}
+              }
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            await sleep(delayMs);
+          }
+        };
+
+        let input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 3500);
+        if (!input) {
+          if (isVideo) await sleep(500);
+          const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
+          if (localBtn) localBtn.click();
+          input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 5000);
+        }
+        if (!input) {
+          return { ok: false, err: "missing composer input after login check" };
+        }
+        if (isVideo) await sleep(800);
+
+        await typeHumanText(input, "/tbench", "", 105);
+        await sleep(isVideo ? 1100 : 300);
+        const popoverText = document.body?.innerText || "";
+        const slashPopoverFoundTBench = popoverText.includes("/tbench");
+
+        return { ok: true, slashPopoverFoundTBench };
+      })()`,
+      true
+    )) as Record<string, unknown>
+
+    if (recorder) {
+      await recorder.captureKeyframe("tbench-slash-popover")
+    }
+
+    if (slashStep["ok"] !== true) {
+      const videoReceipt = recorder ? await recorder.finalize() : null
+      return {
+        ok: false,
+        taskSlug,
+        slashPopoverFoundTBench: false,
+        selectedModelSwitchedToAgentQ: false,
+        containerStagesRenderedInTranscript: {
+          resolveStage: false,
+          runtimeStage: false,
+          imageStage: false,
+          bootStage: false,
+          verifyStage: false
+        },
+        agentQExecutedToolsInContainer: false,
+        verifierReward: null,
+        verifierPassed: false,
+        statusCommandOk: false,
+        stopCommandCleanedUpContainer: false,
+        activeContainersAfterStop: 0,
+        video: videoReceipt,
+        transcriptPreview: "",
+        error: String(slashStep["err"] ?? "slash_step_failed")
+      }
+    }
+
+    // 2. Complete typing `/tbench <taskSlug>`, submit, stream container boot + Agent Q practice + verifier,
+    //    inspect expanded commands, and run `/tbench status` & `/tbench stop`!
+    let capturedMidRunKeyframe = false
+    const midRunSampler = recorder
+      ? setInterval(() => {
+          if (!capturedMidRunKeyframe && rt.agentQControl.tbench.listActiveSessions().length > 0) {
+            capturedMidRunKeyframe = true
+            void recorder.captureKeyframe("agent-q-practicing-in-container")
+          }
+        }, 1200)
+      : null
+    midRunSampler?.unref?.()
+
+    const runOutcome = (await win.webContents.executeJavaScript(
+      `(async () => {
+        const isVideo = ${JSON.stringify(isVideoMode)};
+        const fullCmd = ${JSON.stringify(`/tbench ${taskSlug}`)};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (pred, timeoutMs) => {
+          const until = Date.now() + timeoutMs;
+          while (Date.now() < until) {
+            const v = pred();
+            if (v) return v;
+            await sleep(80);
+          }
+          return null;
+        };
+
+        const scrollThreadBottom = () => {
+          const candidates = Array.from(document.querySelectorAll('[data-testid="app-thread"], main, [class*="thread"], [class*="messages"], [class*="scroll"]'));
+          for (const el of candidates) {
+            if (el && el.scrollHeight > el.clientHeight + 20) {
+              el.scrollTop = el.scrollHeight;
+            }
+          }
+        };
+
+        const setFullText = (el, text) => {
+          if (typeof el.focus === "function") el.focus();
+          if (el.getAttribute("data-oa-editor") === "prosemirror") {
+            el.textContent = "";
+            el.dispatchEvent(
+              new InputEvent("beforeinput", {
+                inputType: "insertText",
+                data: text,
+                bubbles: true,
+                cancelable: true
+              })
+            );
+            if (!el.textContent || el.textContent.trim() !== text.trim()) {
+              el.textContent = text;
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          } else {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+            if (el instanceof window.HTMLTextAreaElement && setter) setter.call(el, text);
+            else el.value = text;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        };
+
+        const typeAndSubmit = async (cmdText, preExistingPrefix, timeoutMs, charDelayMs) => {
           const prevReplies = document.querySelectorAll('[data-testid="app-reply"]').length;
           const prevErrors = document.querySelectorAll('[data-testid="app-error"]').length;
           const input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 5000);
           if (!input) return { ok: false, err: "missing app-input" };
-          setComposerText(input, cmdText);
-          await sleep(220);
+          if (typeof input.focus === "function") input.focus();
+
+          if (isVideo) {
+            if (preExistingPrefix.length === 0) {
+              setFullText(input, "");
+              await sleep(80);
+            }
+            for (let i = preExistingPrefix.length; i < cmdText.length; i += 1) {
+              const ch = cmdText[i];
+              const nextStr = cmdText.slice(0, i + 1);
+              if (input.getAttribute("data-oa-editor") === "prosemirror") {
+                input.dispatchEvent(
+                  new InputEvent("beforeinput", {
+                    inputType: "insertText",
+                    data: ch,
+                    bubbles: true,
+                    cancelable: true
+                  })
+                );
+                if (!input.textContent || !input.textContent.startsWith(nextStr)) {
+                  input.textContent = nextStr;
+                  input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+              } else {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+                if (input instanceof window.HTMLTextAreaElement && setter) setter.call(input, nextStr);
+                else input.value = nextStr;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+              await sleep(charDelayMs);
+            }
+            await sleep(550);
+          } else {
+            setFullText(input, cmdText);
+            await sleep(220);
+          }
+
           const submitBtn = document.querySelector('[data-testid="app-submit"]:not([disabled])');
           if (submitBtn) {
             submitBtn.click();
@@ -83,54 +500,52 @@ export async function runAgentQTBenchPackagedE2E(
             );
           }
           await sleep(350);
+
           const until = Date.now() + timeoutMs;
           while (Date.now() < until) {
+            scrollThreadBottom();
             const busy = Boolean(document.querySelector('[data-testid="app-stop"]'));
             const curReplies = document.querySelectorAll('[data-testid="app-reply"]').length;
             const curErrors = document.querySelectorAll('[data-testid="app-error"]').length;
             if (!busy && (curReplies > prevReplies || curErrors > prevErrors)) {
-              await sleep(250);
-              // Expand any collapsed activity summaries so command labels are visible in DOM innerText too
-              const toggles = Array.from(document.querySelectorAll('summary, [data-testid="activity-group-toggle"], button'));
-              for (const t of toggles) {
-                const txt = (t.textContent || "").trim();
-                if (/^Worked for /i.test(txt) || /ran \\d+ commands?/i.test(txt)) {
-                  try { t.click(); } catch {}
-                }
-              }
-              await sleep(150);
-              return { ok: curErrors === prevErrors, err: curErrors > prevErrors ? "turn_error_rendered" : undefined, bodyText: document.body?.innerText || "" };
+              await sleep(300);
+              scrollThreadBottom();
+              return {
+                ok: curErrors === prevErrors,
+                err: curErrors > prevErrors ? "turn_error_rendered" : undefined,
+                bodyText: document.body?.innerText || ""
+              };
             }
-            await sleep(250);
+            await sleep(220);
           }
           return { ok: false, err: "timed_out_waiting_for_turn", bodyText: document.body?.innerText || "" };
         };
 
-        let input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 4000);
-        if (!input) {
-          const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
-          if (localBtn) localBtn.click();
-          input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 5000);
-        }
-        if (!input) {
-          return { ok: false, err: "missing composer input after login check" };
-        }
-
-        // Type "/tb" and verify the slash popover lists "/tbench"
-        setComposerText(input, "/tb");
-        await sleep(300);
-        const popoverText = document.body?.innerText || "";
-        const slashPopoverFoundTBench = popoverText.includes("/tbench");
-
-        // Now submit the real Terminal-Bench run: /tbench fix-git
-        const mainRun = await submitComposerCommand("/tbench fix-git", 240000);
+        const mainRun = await typeAndSubmit(fullCmd, "/tbench", 240000, 85);
         if (!mainRun.ok) {
           return {
             ok: false,
-            slashPopoverFoundTBench,
             err: mainRun.err,
             bodyText: mainRun.bodyText || ""
           };
+        }
+
+        if (isVideo) {
+          await sleep(1400);
+        }
+
+        // Expand the completed activity log so the viewer can see all container & git commands too
+        const toggles = Array.from(document.querySelectorAll('summary, [data-testid="activity-group-toggle"], button'));
+        for (const t of toggles) {
+          const txt = (t.textContent || "").trim();
+          if (/^Worked for /i.test(txt)) {
+            try { t.click(); } catch {}
+          }
+        }
+        await sleep(isVideo ? 1400 : 200);
+        scrollThreadBottom();
+        if (isVideo) {
+          await sleep(1200);
         }
 
         const modelLabel =
@@ -139,13 +554,14 @@ export async function runAgentQTBenchPackagedE2E(
             ?.textContent?.trim() || "";
         const transcriptAfterRun = document.body?.innerText || "";
 
-        // Run /tbench status and /tbench stop through the composer as well
-        const statusRun = await submitComposerCommand("/tbench status", 25000);
-        const stopRun = await submitComposerCommand("/tbench stop", 25000);
+        const statusRun = await typeAndSubmit("/tbench status", "", 25000, 65);
+        if (isVideo) await sleep(1400);
+
+        const stopRun = await typeAndSubmit("/tbench stop", "", 25000, 65);
+        if (isVideo) await sleep(1600);
 
         return {
           ok: true,
-          slashPopoverFoundTBench,
           modelLabel,
           transcriptAfterRun,
           statusText: statusRun.bodyText || "",
@@ -155,10 +571,19 @@ export async function runAgentQTBenchPackagedE2E(
       true
     )) as Record<string, unknown>
 
+    if (midRunSampler) clearInterval(midRunSampler)
+    if (recorder) {
+      await recorder.captureKeyframe("final-verifier-and-stop")
+    }
+    const videoReceipt = recorder ? await recorder.finalize() : null
+
+    const slashPopoverFoundTBench = Boolean(slashStep["slashPopoverFoundTBench"])
+
     if (runOutcome["ok"] !== true) {
       return {
         ok: false,
-        slashPopoverFoundTBench: Boolean(runOutcome["slashPopoverFoundTBench"]),
+        taskSlug,
+        slashPopoverFoundTBench,
         selectedModelSwitchedToAgentQ: false,
         containerStagesRenderedInTranscript: {
           resolveStage: false,
@@ -173,6 +598,7 @@ export async function runAgentQTBenchPackagedE2E(
         statusCommandOk: false,
         stopCommandCleanedUpContainer: false,
         activeContainersAfterStop: rt.agentQControl.tbench.listActiveSessions().length,
+        video: videoReceipt,
         transcriptPreview: String(runOutcome["bodyText"] ?? "").slice(-1200),
         error: String(runOutcome["err"] ?? "tbench_e2e_failed")
       }
@@ -219,9 +645,10 @@ export async function runAgentQTBenchPackagedE2E(
     const statusCommandOk = statusText.includes("Active Terminal-Bench Session")
     const stopCommandCleanedUpContainer =
       stopText.includes("Stopped Terminal-Bench container") && activeContainersAfterStop === 0
+    const videoOk = !isVideoMode || Boolean(videoReceipt && videoReceipt.bytes > 20_000)
 
     const allOk =
-      Boolean(runOutcome["slashPopoverFoundTBench"]) &&
+      slashPopoverFoundTBench &&
       selectedModelSwitchedToAgentQ &&
       resolveStage &&
       runtimeStage &&
@@ -231,11 +658,13 @@ export async function runAgentQTBenchPackagedE2E(
       agentQExecutedToolsInContainer &&
       verifierPassed &&
       statusCommandOk &&
-      stopCommandCleanedUpContainer
+      stopCommandCleanedUpContainer &&
+      videoOk
 
     return {
       ok: allOk,
-      slashPopoverFoundTBench: Boolean(runOutcome["slashPopoverFoundTBench"]),
+      taskSlug,
+      slashPopoverFoundTBench,
       selectedModelSwitchedToAgentQ,
       containerStagesRenderedInTranscript: {
         resolveStage,
@@ -250,6 +679,7 @@ export async function runAgentQTBenchPackagedE2E(
       statusCommandOk,
       stopCommandCleanedUpContainer,
       activeContainersAfterStop,
+      video: videoReceipt,
       transcriptPreview: transcript.slice(-1400)
     }
   } finally {
