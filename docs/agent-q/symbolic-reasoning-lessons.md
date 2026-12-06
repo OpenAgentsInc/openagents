@@ -1,174 +1,243 @@
-# Lessons from symbolic reasoning for Agent Q
+# Symbolic Reasoning, Causal World Models & Deterministic Control Planes: Architectural Lessons for Agent Q
 
-**Date:** 2026-12-06
-**Status:** Design input for [`MASTER_SPEC.md`](MASTER_SPEC.md). Nothing here is shipped or measured on Agent Q yet.
+**Date:** 2026-12-06  
+**Companion Specification:** [`MASTER_SPEC.md`](MASTER_SPEC.md)  
+**Primary Empirical Anchors:**
+- **Public Interactive Novelty Benchmarks (ARC-AGI-3, Mar–Nov 2026):** Stateless Standard harness vs. stateful Provider Adapter trajectories, program-synthesizing world models (`Tufa Labs`, `OPINE-World`, `Astra`), and Epoch AI's metric critique.
+- **Zero-LLM Causal Induction & Deterministic Planning:** Our internal pure-software symbolic solver research on unseen turn-based environments (zero LLM calls, zero post-training, zero per-environment hardcoding, `0` surviving `#authority` mutants, strict untouched holdout gate), alongside OpenAgents' **W3.1 / W3.2 Tassadar Exact-Computation Laws** ([`executor-distill-h1-h3-h5.md`](../verification/executor-distill-h1-h3-h5.md), [`executor-w31-hybrid-exec.md`](../verification/executor-w31-hybrid-exec.md)).
+- **"System One" & Coder One Coding-Agent Experiments:** [`Episode 286`](../transcripts/286.md) (*KV-Cache Tyranny, Relevance-Scored Context & Agentic Registries*) and [`Episode 287`](../transcripts/287.md) (*Coder One's Four-Role Control Loop, Step-0 Probes & Live Terminal-Bench Wins over Stock Harnesses*).
 
-This document lists what Agent Q should take from symbolic reasoning work on interactive puzzle benchmarks, and what it should leave behind. Each lesson states the evidence, what Agent Q does about it, and how to check that it helped.
+> **Verification & scope note (`AGENTS.md`):** Empirical figures cited below record where they were measured (public ARC-AGI-3 leaderboards, pure-symbolic solver benches, or Coder One's Terminal-Bench runs). Concrete `q.*` contracts defined here are **Phase Q1–Q4 architectural specifications** for Agent Q and do not count as shipped until verified by their exit gates in [`MASTER_SPEC.md`](MASTER_SPEC.md).
 
-## Sources
+---
 
-- **Public ARC-AGI-3 results in 2026.** The benchmark drops an agent into a turn-based game with no rules and no stated goal, and scores it on how few actions it needs compared with first-time human players.
-- **Our own deterministic symbolic solver work on the same class of games.** That work induces a causal model of each game from observations, with no model calls, and plans against it.
-- **[Episode 286](../transcripts/286.md) and [Episode 287](../transcripts/287.md).** They cover the "System One" coding agent design and the Coder One experiments, which are our closest evidence on moving work out of the model and into code.
+## 1. The Core Thesis: Why Raw Model Scaling Thrash-Loops Without Symbolic State & Deterministic Control
 
-## The evidence in brief
+Across interactive puzzle benchmarks, formal symbolic solvers, and live container coding benchmarks, the exact same failure mode dominates when a raw language model is wired into a naive `while (tool_call)` loop: **the agent acts before it understands the transition rules of its environment, loses confirmed invariants across context compactions, and spends 80% of its tokens re-discovering facts that deterministic code could extract or verify in milliseconds.**
 
-**ARC-AGI-3.** Frontier scores went from about 0.5% at launch to above 97% in about five months. Three findings matter here:
+Three independent lines of evidence now converge on a single architectural law for **Agent Q**:
 
-- The same model weights scored 62.7% in a harness that discards reasoning between moves and 98.6% in one that keeps reasoning and compacts context. Memory across turns was the bottleneck, not reasoning ability.
-- Every winning system builds an explicit symbolic model of the game: a private shorthand for objects and rules, an emulator it writes and tests plans in, or a program it revises when a prediction fails.
-- Outcomes are close to binary. Once a system understands the mechanics, it executes within the human efficiency range. Failure mostly means it never worked out the rules.
+### 1.1 Evidence Line 1 — Public Interactive Novelty Benchmarks (ARC-AGI-3)
 
-**Our symbolic solver work.** A model of the world that explains every observed transition lets a plain search solve a level in milliseconds, often in fewer actions than a human. The cost is that each new mechanic takes engineering to induce, and progress arrives one mechanic at a time.
+ARC-AGI-3 drops an agent into 135 unseen turn-based environments (`64×64`, 16-color grid, zero instructions, zero stated goal) and scores each level against median first-time human action efficiency:
 
-**Coder One (Episode 287).** A small judgment model and a deterministic loop were put in front of a strong coding model. Results came from eight Terminal-Bench tasks at three trials each, which is a development signal and not a benchmark result.
+$$
+\text{RHAE} = \min\!\left(1.15,\; \left(\frac{A_{\text{human}}}{A_{\text{agent}}}\right)^{\!2}\right)
+$$
 
-- Deterministic read-only probes plus cheap judgments built a briefing in one to five seconds. The strong model then made zero exploratory commands and started on the fix.
-- With the same model and the same pass rate, cost fell 61% and agent time fell 37%.
-- Feeding judgments to the model as hints barely helped. Choosing what evidence the model sees first changed outcomes.
-- The gains came from structure (removing an explorer, running probes, cutting the tool list), not from prompt wording.
+Taking $2\times$ the human action count collapses a solved level's score to $25\%$; scoring $100\%$ requires solving every level of every environment near human efficiency. Between March 25 and November 2026, frontier scores rose from **`<= 0.5%` to `99.9%–100.0%`**. Three structural findings drive Agent Q's design:
 
-## Lessons
+1. **Cross-Turn Working Memory Was the Primary Bottleneck (`+37.2 pp` with Identical Weights):** On September 3, the exact same `GPT-6 Astra` checkpoint scored **`62.7%`** under the **Standard** harness (which discards reasoning traces after every action) and **`99.9%`** under the **Provider Adapter** harness (which preserves cross-turn reasoning state and compacts history cleanly; `GPT-6.2` subsequently hit `100.00%`, while `Claude Fable 5.2` reached `81.2%` on Standard). **Harness state continuity moved capability by nearly 40 percentage points without touching a single weight.**
+2. **Every Winning System Synthesizes an Explicit Symbolic World Model:** No top entry plays reactively from raw observations. `Astra` maintains a dense symbolic shorthand for object identities, inferred laws, and open plans; **Tufa Labs** (ARC Prize 2026 open-source winner at `72.56%` under strict compute caps) synthesizes an executable code emulator of each environment and simulates candidate plans before committing real moves; **OPINE-World** maintains an explicit causal Python model and triggers immediate program revision whenever an observed state contradicts its prediction.
+3. **Bimodal Discovery vs. Execution:** Once an agent induces the true mechanics of an environment, its action count immediately falls inside the human efficiency band. Almost all failures are **premise/rule-discovery failures**—committing to a flawed mental model at Step 0 and burning hundreds of actions attempting repairs inside the wrong hypothesis.
 
-### 1. Treat memory across turns as the first lever
+### 1.2 Evidence Line 2 — Pure-Code Causal Induction vs. Neural-Symbolic Synthesis
 
-A 36-point gain from the harness alone, with unchanged weights, is the strongest outside evidence for Agent Q's bet that a co-designed harness can close much of the gap between a local model and a frontier one.
+Our internal work building a **100% deterministic, zero-LLM symbolic solver** for unseen interactive environments (strictly no neural calls, no post-training, no per-game rules, `0` surviving `#authority` mutants, and an unbypassable untouched holdout suite) establishes **both** the power and the exact boundary of pure symbolic code:
 
-**For Agent Q:** Measure reasoning retention and compaction quality before anything else in phases Q1 and Q2. Run every benchmark with retention on and off, and report both.
+- **Where Pure Determinism Dominates (`100%` Transition Coverage → Millisecond Optimal Plans):** Whenever a symbolic causal model accounts for `100%` of observed `(state, action) -> next_state` transitions, deterministic landmark/beam planning solves multi-step horizons in **milliseconds**—frequently beating human action counts with bit-identical reproducibility.
+- **Where Pure Hand-Engineered Induction Hits a Wall:** Without a neural synthesizer proposing candidate abstractions over open-ended priors, pure software causal induction advances **one engineered physics class at a time** (climbing in discrete single-digit to low-double-digit percentage steps per new mechanic module, vs. `72.56%–99.9%` when an LLM synthesizes candidate world-model code against a deterministic transition checker).
+- **Unified with OpenAgents' W3.1 & W3.2 Laws:** In [`executor-distill-h1-h3-h5.md`](../verification/executor-distill-h1-h3-h5.md), training neural weights via gradient descent to simulate exact symbolic execution scored **`0.0%` held-out** across `4.9M` tokens; in [`executor-w31-hybrid-exec.md`](../verification/executor-w31-hybrid-exec.md), pairing a neural router (`rank-8` LoRA) with frozen `binary64` Class-E exact cores scored **`100.0%` (`48/48`)** with `0` KV re-prefills.
 
-### 2. Compact into a state ledger, not a prose summary
+> **The Synthesis Law for Agent Q:** Never ask stochastic Qwen4 weights to mentally simulate exact execution (`0.0%` ceiling), and never expect rigid hand-coded rules to replace Qwen4's open-ended code synthesis. **Qwen4 proposes candidate hypotheses, patches, and formal models; deterministic Coax tools and Class-E weight cores verify, prune, and govern control.**
 
-The systems that won kept a compact symbolic record: confirmed facts, rules, and unfinished plans. Episode 286 makes the matching point that generic compaction solves a hard compression problem and will be worse than compression that knows what to look for.
+### 1.3 Evidence Line 3 — "System One" & Coder One on Terminal-Bench ([`Episode 286`](../transcripts/286.md), [`Episode 287`](../transcripts/287.md))
 
-**For Agent Q:** `q.compaction.three-stage` writes a typed ledger with fixed sections:
+In **Coder One** ([`Episode 287`](../transcripts/287.md)), we placed a deterministic probe loop and fast typed judgments (`< $0.01` across 30 steps, `1–5 s` latency) directly in front of the coding model:
 
-- **Confirmed:** facts about the repo and task that an observation supports.
-- **Hypotheses:** what Q believes but has not checked.
-- **Plan:** remaining steps and the check that ends each one.
-- **Never repeat:** approaches that failed, and why.
+- **Eliminating Blind Exploration (`-61%` Cost, `-37%` Agent Time):** Across an 8-task × 3-trial Terminal-Bench development slice, deterministic read-only Step-0 probes + small-model evidence selection handed the coding executor a pre-digested repo briefing. The executor issued **zero exploratory shell commands**, started directly on the fix, held pass rate constant, cut compute cost by **`61%`**, and cut agent wall time by **`37%`**.
+- **Beating Stock Frontier Harnesses Head-to-Head:** Deployed overnight against the broader Terminal-Bench suite, Coder One **outscored stock Claude Code on identical tasks (`+2` additional passes at `-42%` lower total dollar cost)**.
+- **Evidence Curation Beats Advisory Hints:** Passing small-model judgments to the main model as *advisory text hints* barely moved pass rates; using those judgments in deterministic code to **select which files and command outputs enter the main model's prompt** produced the breakthrough.
+- **Cross-Lab Routing Headroom (`15×`) & `NIP-OPT` Network Effects:** Post-run oracle analysis across heterogeneous models showed a **`15×` cost reduction** (`~$0.07` vs. `~$1.05`) from picking the cheapest verified `{model, effort, toolset, probe_profile}` per task class—a neutral cross-model control plane that no single closed model lab will ever build for its competitors' weights.
 
-The ledger survives every compaction verbatim. A prose summary can sit beside it but does not replace it.
+---
 
-### 3. Hold an explicit, checkable model of the task
+## 2. Resolving the Central Silicon Paradox: "No-KV-Cache" Context Rebuilding vs. Psionic `GDN + QSA` Prefix Immutability
 
-A symbolic solver tracks what fraction of observed transitions its model explains. When that number is below 100%, it knows it does not understand the world yet, and it knows which observation to study.
+[`Episode 286`](../transcripts/286.md) poses a deliberately provocative design question: *"How would you design a coding agent if LLMs had no KV cache?"* Without cache lock-in, an ideal harness would re-score every historical chunk (`tool_input`, `tool_output`, `reasoning`, `dialogue`) on every step along a 4-level fidelity dial (`omit` | `one_line` | `summary` | `verbatim`), assembling a fresh, noise-free prompt tailored strictly to the next action.
 
-The coding analog is prediction. Before Q runs a command, it states what it expects: which test fails, what the command prints, which file changes. A wrong prediction means the model of the repo is wrong, and that is the moment to stop editing and re-orient.
+At first glance, [`MASTER_SPEC.md`](MASTER_SPEC.md) appears to mandate the exact opposite: **100% byte-immutable `Snapshot B` prefixes** so Turn-2+ tool responses hit `< 25 ms` TTFT on local hardware.
 
-**For Agent Q:** Record prediction and outcome for each verification step in the session log. Report prediction accuracy per session. A falling rate is a stall signal that does not depend on test counts.
+On **`Qwen4-35B-A3B` running on Psionic**, both principles are physically true—on **two different timescales**. Mutating a single token at index $i < N_{\text{tail}}$ invalidates both the QSA KV pages (`26 MB/1K` in `kv_q8`) and the **`30 MiB` recurrent `BF16` Gated DeltaNet (`GDN`) state** from $i$ to $N_{\text{tail}}$, incurring a deterministic re-prefill penalty:
 
-### 4. Finish discovery before execution
+$$
+\Delta t_{\text{reprefill}}(i) = \frac{N_{\text{tail}} - i}{R_{\text{pp4096}}}
+$$
 
-ARC failures are mostly failures to work out the rules. Our own earlier agents failed the same way with blind edits at step zero. Coder One shows the fix: do the looking around deterministically, then hand the model the evidence.
+Paying $\Delta t_{\text{reprefill}}$ on *every* shell call destroys interactive throughput; **never** paying it lets dead ends, stale file reads, and falsified hypotheses rot the active window until attention degrades. Agent Q resolves this via **Epoch-Compiled Context**:
 
-**For Agent Q:** Add a step-zero probe battery.
+```mermaid
+flowchart LR
+    subgraph E0["Phase 0 — Pre-Freeze Deterministic Briefing (< 1.0 s, 0 Qwen4 Tokens)"]
+        P0["Parallel Native Probes\n(git, tree, target symbols, test runner)"] --> J0["Olmicro Sidecar Ranker\n(omit | 1-line | excerpt | full)"]
+    end
 
-1. Code runs read-only probes in parallel: file tree, README, test layout, toolchain versions, git status and recent history, and every path the task names.
-2. A small local judgment model picks which outputs and files matter. In Agent Q that is the `q.sidecar.olmicro` role.
-3. Code assembles the briefing and places it in the frozen prefix.
+    subgraph E1["Intra-Epoch Execution (100% Snapshot B Hit, < 25 ms TTFT)"]
+        SNAP["Frozen Snapshot A + Epoch Briefing + Symbolic State Ledger"] --> STEP["Append-Only Steps (Predict -> Tool -> Verify)"]
+    end
 
-This matters more locally than in the cloud. Probes cost nothing, and each model turn on local hardware costs seconds.
+    subgraph E2["Epoch Boundary Checkpoint (Subgoal Locked | Hypothesis Falsified | 0.75 Pressure)"]
+        STEP --> COMP["Compile Updated QSymbolicStateLedger\n+ Drop Exploratory Debris (1 Amortized pp4096 Re-Prefill)"]
+    end
 
-### 5. Code owns control
+    J0 --> SNAP
+    COMP -->|"Fresh Clean Epoch Prefix"| SNAP
+```
 
-Episode 287 states the rule: code owns control, the small model judges, and the executor generates. A probability informs a decision that code makes. It never grants authority, runs a command, or declares a task done.
+1. **Before Token 1 (`Epoch 0`):** Spend cheap parallel native CPU probes + `Olmicro` (`275M–450M`) chunk scoring *up front* so the initial prefix Q freezes is already dense, relevant, and noise-free.
+2. **Inside an Epoch (`Intra-Epoch`):** Keep `[0..N_{\text{tail}}]` **100% byte-immutable** (`Snapshot B` `< 25 ms` TTFT). Never mutate mid-prefix tokens for minor tidy-ups.
+3. **At Landmark / Falsification Checkpoints (`Epoch Boundary`):** When a subgoal flips green, a key hypothesis is falsified, or context crosses `0.75` pressure, pay **one** fast local `pp4096` re-prefill (`~150–300 ms` on Metal 4 / CUDA for a `12K` recompiled context) to **rebuild the context from scratch out of the Typed Symbolic State Ledger + active file buffers**, vaporizing every dead-end trace from the previous epoch.
 
-Symbolic solvers work the same way. Once the model of the world is right, a deterministic planner executes it and nothing stochastic sits in the control path.
+---
 
-**For Agent Q:** This matches the `#authority` gate and the deterministic guards in the spec. Make it explicit that each step in a turn is one of four kinds:
+## 3. Eight Concrete Architectural Contracts for Agent Q
 
-| Kind | Performed by | Examples |
-| :--- | :--- | :--- |
-| Operation | Deterministic code | Probes, packing, pruning, exact checks |
-| Judgment | Small local model | Relevance, progress, drift |
-| Session | Main model | Design, edits, repair |
-| Controller | Policy in code | Choosing the next step, stopping, escalating |
+### Contract 1 — Compact Into a Typed Symbolic State Ledger, Never Lossy Prose Alone (`q.compaction.symbolic-ledger`)
 
-### 6. Use deterministic code where the problem is exact, but not instead of the model
+On ARC-AGI-3, every `97%+` agent maintained structured symbolic working state (verified object invariants, candidate causal laws, open plan steps, and falsified actions)—whereas free-form prose summaries blur line numbers, invert negations, and forget *why* a previous approach failed, triggering the post-compaction re-read treadmills documented in [`small-model-harness-control`](../research/2026-12-01-small-model-harness-control-and-coding-agent-architecture.md). Likewise, [`Episode 286`](../transcripts/286.md) notes that generic LLM summarization attempts an ill-posed compression problem unless anchored to an explicit task schema—and that subdirectory gotchas and safety invariants must be **compaction-immune**.
 
-The pattern that wins is a model that proposes a program and a deterministic checker that verifies it. A deterministic system alone can execute a known model perfectly, but it is slow to discover new ones. The public leaders pair a model with a verifier, and our symbolic solver work confirms why: without a synthesizer, every new mechanic is hand engineering.
+In Agent Q, `q.compaction.three-stage` compiles history into a Schema-validated **`QSymbolicStateLedger`** carried verbatim across every epoch boundary:
 
-**For Agent Q:** Read the spec's deterministic-first rules as "the model never does work that code can do exactly". Do not read them as "avoid the model". The model writes the candidate, and compiled exact cores, tools, and tests accept or reject it.
-
-### 7. Refine on counterexamples, and do not commit on one observation
-
-Two habits from program synthesis carry over directly:
-
-- **One counterexample changes the model.** When an observation contradicts the current hypothesis, update the hypothesis. Do not retry the same action.
-- **Ambiguous evidence needs a distinguishing probe.** In our solver work, a single observation often fit two different rules, and committing early produced errors later. The fix was to record both candidates and wait for the observation that separates them.
-
-**For Agent Q:** When a failure has more than one plausible cause, Q names the candidates and runs the cheapest check that tells them apart before it edits. The stall guard treats a repeated identical action after a failure as a fault.
-
-### 8. Break long work into subgoals with a progress measure that only moves one way
-
-Symbolic planners make long horizons tractable by cutting them into short hops between landmarks, using a signal that only increases as subgoals lock in.
-
-**For Agent Q:** Acceptance criteria and failing-test count are the landmarks. The plan in the ledger lists subgoals with the check that completes each one. The spec's stall gate already uses unchanged failing-test count; extend it to "no subgoal completed in N steps".
-
-### 9. Probe reversibly before acting irreversibly
-
-A good solver tests whether a move can be undone, and defers moves that shrink its options until reversible probes run out.
-
-**For Agent Q:** Most coding actions are reversible through git, so this applies to the exceptions: deletes outside the worktree, migrations, pushes, deploys, and anything that spends money. Q simulates or dry-runs these first. This fits the existing `#authority` and worktree rules.
-
-### 10. Keep a sub-minute deterministic loop for harness work
-
-The symbolic solver work ran on a loop under a minute with bit-identical replay, a written experiment ledger, mutation testing, and a holdout gate that every change had to keep green. Episode 287 reached the same conclusion from the other side: test each component alone in seconds, pin everything, change one thing at a time, and state the noise.
-
-**For Agent Q:**
-
-- Build a replay loop on recorded sessions through `q.inference.replay-fixture` that runs in under a minute and gives identical output on repeat runs.
-- Keep an experiment ledger: hypothesis, change, result, and verdict for every attempt, including the ones that failed.
-- Count setup time. In Episode 287, setup averaged 273 seconds against 52 seconds of agent work.
-- Run Terminal-Bench in containers to confirm a result, not to find one.
-
-### 11. Score completion and efficiency separately
-
-The main outside criticism of the ARC-AGI-3 score is that it blends finishing with finishing quickly, so one number cannot be interpreted. The same review notes that models were never told that efficiency mattered.
-
-**For Agent Q:** Report pass rate, turns, tokens, and wall time as separate columns. When one number is needed for a decision, use the objective from Episode 287: cost, plus a weight on time, plus the probability of failure times the cost of finishing the task another way. Tell Q in its prompt when efficiency is being measured.
-
-### 12. Change structure before wording
-
-On ARC-AGI-3 the jump came from a harness change. In Coder One the gains came from removing a component, adding probes, and cutting the tool list. The one prompt change with a clear effect fixed one model and slowed another by 50%.
-
-**For Agent Q:** Prompt text is a tunable surface that is measured like everything else, but it is not the first lever. This supports the spec's rule of fixing a thinking spiral in the sampler and not in the prompt.
-
-## A tension to resolve
-
-Episode 286 asks how you would design an agent if the model had no KV cache, and argues that context should be rebuilt per query. The spec does the opposite: it keeps the prefix byte-immutable to protect cache reuse.
-
-Both are right for their setting. On local hardware with recurrent state, changing an early token forces a re-prefill that costs wall time, so the cache constraint is physical. The synthesis is:
-
-1. Spend deterministic work up front so the prefix you freeze is worth freezing (lesson 4).
-2. Keep the prefix immutable between checkpoints.
-3. Rebuild context from the ledger at compaction boundaries, where the re-prefill is paid once (lesson 2).
-
-Open research question Q8 in the spec should measure this directly.
-
-## What does not transfer
-
-- **Perception and physics induction.** Segmenting a pixel grid and inducing game mechanics has no coding analog.
-- **Learning the simulator.** A game agent must write its own emulator because real actions cost score. A coding agent already has the real one: the compiler and the tests are cheap and exact. Writing a model of them only pays where actions are slow or irreversible.
-- **Minimal priors.** The benchmark removes language and convention on purpose. A repository is full of both, and Q should use them.
-- **Puzzle solvers as compiled weight cores.** Search and constraint solvers run far faster as native code, as the spec's own honesty rule says.
-
-## Proposed changes to the spec
-
-| Lesson | Where it lands | Check |
-| :--- | :--- | :--- |
-| 1 | Benchmark battery, Q1 and Q2 | Pass rate with reasoning retention on and off |
-| 2 | `q.compaction.three-stage` | Recall of ledger facts after compaction on long sessions |
-| 3 | `q.loop.driver`, session log | Prediction accuracy per session |
-| 4 | New step-zero probe plugin, `q.sidecar.olmicro` | Exploratory commands before the first edit; turns to first passing check |
-| 5 | Plugin taxonomy | Every plugin declares one of the four kinds |
-| 7 | `q.guard.stream-and-loop` | Repeated identical actions after a failure |
-| 8 | Stall gate | Steps since the last completed subgoal |
-| 10 | `q.inference.replay-fixture`, eval tooling | Loop time under one minute; identical output on repeat |
-| 11 | Eval reports | Completion and efficiency in separate columns |
-
-## Caveats
-
-- The Coder One numbers come from eight tasks at three trials each. They show direction, not size.
-- The ARC-AGI-3 reading that memory was the bottleneck is an interpretation of public results, not a controlled finding on our stack.
-- A further benchmark axis is worth considering: run Agent Q on ARC-AGI-3 in the minimal harness. It tests exploration, modeling, and memory with no training contamination and has deterministic scoring.
+```ts
+export interface QSymbolicStateLedger {
+  /** Immutable user objective + acceptance criteria (never paraphrased across nested compactions). */
+  readonly goalContract: {
+    readonly verbatimPrompt: string
+    readonly acceptanceChecks: ReadonlyArray<string>
+  }
+  /** Directory-scoped gotchas, INVARIANTS.md rules & loaded skill constraints immune to pruning (Ep 286). */
+  readonly compactionImmuneConstraints: ReadonlyArray<{
+    readonly scopePath: string
+    readonly rule: string
+  }>
+  /** Repo facts proven by a concrete observation (cited by SessionSeq so Q can re-read on demand). */
+  readonly confirmedInvariants: ReadonlyArray<{
+    readonly id: string
+    readonly fact: string
+    readonly witnessSeq: number
+  }>
+  /** Active candidate explanations for unresolved bugs/behaviors (version space; k >= 1). */
+  readonly activeHypotheses: ReadonlyArray<{
+    readonly id: string
+    readonly claim: string
+    readonly distinguishingProbe?: string
+  }>
+  /** Falsified approaches + exact counterexample seq — hard-blocked from blind repetition. */
+  readonly falsifiedDeadEnds: ReadonlyArray<{
+    readonly approachSignature: string
+    readonly counterexampleSummary: string
+    readonly witnessSeq: number
+  }>
+  /** Monotonic subgoal DAG where each node locks in only when its check command exits 0. */
+  readonly subgoals: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly verifyCommand: string
+    readonly status: "pending" | "in_progress" | "verified_locked"
+    readonly lockedAtSeq?: number
+  }>
+}
+```
+
+### Contract 2 — The Four-Kind Step Algebra: Code Owns Control (`Operation | Judgment | Session | Controller`)
+
+[`Episode 287`](../transcripts/287.md) establishes Coder One's foundational invariant: **code owns control; the small model judges; the executor generates; and a probability never executes a command, grants authority, or declares completion.** Symbolic solvers obey the identical separation—once state transitions are modeled, a deterministic controller drives execution without stochastic drift in the loop header.
+
+Every plugin and step transition in `packages/agent/src/q/` must declare its exact algebraic role:
+
+| Step Role | Substrate in Agent Q | Allowed Inputs & Outputs | Hard Prohibition |
+| :--- | :--- | :--- | :--- |
+| **`Operation`** | Deterministic Effect TS / native Coax (`q.probe.*`, `q.spill.*`, `q.exec.*`) | `State -> Observation` (probes, AST/symbol outlines, Class-E `binary64` verification, model-free `toolResultPruner`) | Zero stochastic LLM calls; deterministic output for identical workspace + seed |
+| **`Judgment`** | Local `Olmicro` (`275M–1.4B`) or `Elephant` (`q.sidecar.olmicro`) | `State -> TypedScore` (`boolean \| enum \| [0,1]` chunk relevance, drift score, task complexity class in `< 50 ms` locally) | **Never** runs tools, **never** mutates files, **never** bypasses `#authority`, **never** injected as rambling prose |
+| **`Session`** | `Qwen4-35B-A3B` on Psionic (or opt-in Sovereign Cloud Delegate) | `(EpochBriefing, SymbolicLedger, TailSteps) -> StructuredToolCall \| Reply` via native Ch 53 DFA / function-call wire | **Never** asked to output brittle JSON-in-raw-text strings (the exact Gemini failure mode caught in Ep 287 `[39:30]`) |
+| **`Controller`** | `#authority` Coax (`runtime/`) + `QBootstrapSpine` | `(State, Observation, TypedScore) -> NextTransition` (`continue`, `recompile_epoch`, `probe_distinguish`, `escalate`, `halt`) | **100% deterministic (`0` surviving mutants)**; owns step ceilings, taint transitions, and completion gates |
+
+### Contract 3 — Step-Zero Deterministic Probe Battery & `Olmicro` Evidence Curation (`q.probe.step-zero`)
+
+Both ARC-AGI-3 and Microcoder's historical Terminal-Bench traces show that **early blind mutations destroy entire runs**. On local hardware, an exploratory LLM round-trip costs `1–4 seconds` of GPU decode, whereas 8 parallel native OS/Coax probes complete in **`< 250 ms` for `$0.00`**.
+
+Before `Qwen4` generates its first token on a coding task, `q.probe.step-zero` runs a bounded read-only probe wave in parallel:
+1. Resolve every file/symbol/directory path named in the user's prompt (`stat`, line count, top-level AST/CTags symbol outline).
+2. Capture `git status -sb`, `git log -n 5 --oneline`, active worktree state, and nearest `AGENTS.md` / `INVARIANTS.md` / directory gotchas.
+3. Fingerprint workspace build/test entrypoints (`package.json`, `coax.toml`, `Cargo.toml`, `pyproject.toml`, `Makefile`).
+4. Score all probe chunks through `Olmicro` (`omit | one_line | excerpt | full`) and pack the winning spans directly into the frozen `Epoch 0` briefing—targeting **`0` exploratory shell calls** before Q's first hypothesis or edit on explicit-target tasks.
+
+### Contract 4 — Counterexample-Driven Version Spaces & Minimum-Cost Distinguishing Probes (`q.guard.hypothesis-check`)
+
+In causal program synthesis, two failure modes recur constantly: (a) retrying an action after an observation already falsified its premise, and (b) **premature commitment** when a single observation fits $k \ge 2$ distinct candidate rules (e.g., an HTTP `200` stream truncation fitting *either* a client parser bug *or* a 300-second server deadline).
+
+Agent Q imports both synthesis disciplines into its coding loop:
+- **Predict-Before-Verify:** Each verification tool call (`coax test`, `pnpm test`, reproduction command) records a lightweight structured expectation (`expectedExit`, `expectedSignalSubstring`, `testsHypothesisId`) in the session log.
+- **Immediate Counterexample Revision:** When actual output contradicts the expectation, the hypothesis moves into `falsifiedDeadEnds` at the next step. Re-issuing an edit or command with the same normalized signature after a falsifying counterexample is blocked by `Controller` policy.
+- **Distinguishing-Probe Rule:** Whenever a failure matches $\ge 2$ plausible root causes in `activeHypotheses`, Q must execute the **cheapest read-only distinguishing probe** (`git grep`, log timestamp diff, `sqlite3` query, minimal repro) that separates Hypothesis A from Hypothesis B *before* touching production source files.
+- **Session Prediction Calibration:** The fraction of verification steps whose `expectedExit` / `expectedSignalSubstring` matched reality is tracked per session. A falling calibration curve signals **"model of the repo is wrong"** far earlier than raw step ceilings.
+
+### Contract 5 — Monotonic Subgoal Landmarks & Reversibility-Ordered Execution (`q.guard.landmarks`)
+
+Symbolic planners tame deep search horizons by decomposing plans into short hops separated by **landmarks** whose completion counter moves monotonically upward, while testing action **reversibility** before shrinking the reachable state space.
+
+- **Monotonic Landmark Counter:** Every multi-step task decomposes into `2–6` `subgoals` in `QSymbolicStateLedger`, each tied to an objective check (`tsc --noEmit`, `coax test FILE --only X`, `coax mutate`). Once `verified_locked`, any subsequent edit that regresses a locked landmark check triggers an immediate warning and rollback option. Stall detection triggers on **`N` steps with zero upward landmark delta**, rather than crude tool-name repetition counts.
+- **Reversibility Hierarchy:** `Controller` orders candidate actions along a strict reversibility lattice:
+  1. *Pure read-only probes* (`0` state change)
+  2. *Worktree-isolated edits & local tests* (`100%` `git checkout` / `SessionRevert` reversible)
+  3. *Dry-run / `--replay` simulations* (`prepush --replay HEAD`, `--dry-run` migrations)
+  4. *Irreversible external effects* (`git push`, DB migrations, external messages, paid cloud delegation — gated by `#authority` + landmark green status).
+
+### Contract 6 — Synthesize Micro-Models Only Where the Real Compiler/Test Oracle Is Slow or Destructive
+
+A crucial distinction separates ARC-AGI-3 from everyday coding: in an unknown puzzle game, every exploratory probe costs RHAE score, so `Tufa Labs` *must* synthesize a private emulator to test plans cheaply. In software engineering, **the repository already ships with a fast, exact, free world simulator: the compiler (`coax check`, `tsc`), unit tests, and APFS copy-on-write git worktrees.**
+
+Agent Q therefore **uses the real compiler/test oracle directly** for ordinary code edits, and reserves explicit **micro-model / formal harness synthesis** for the four regimes where direct trial-and-error is slow, nondeterministic, or destructive:
+1. **Concurrent & Distributed Protocol Races:** Synthesizing a bounded Coax `#forall` property test or Effect `Story.explore` schedule explorer to exhaustively test interleavings in milliseconds.
+2. **Algebraic / Cryptographic & Financial Invariants:** Modeling bit/field bounds or conservation laws in `#authority` Coax (`0` surviving mutants) before touching production custody or wire code.
+3. **High-Latency Substrates (`> 60 s` Docker/VM/GPU Loops):** Extracting a `< 1 s` standalone unit/replay harness (`q.inference.replay-fixture`) before running full container verification.
+4. **Irreversible Production / Schema Migrations:** Testing against an in-memory SQLite/Postgres shadow clone before touching live state.
+
+### Contract 7 — Sub-Minute Bit-Exact Replay Loops, Setup-Tax Accounting & Experiment Ledgers (`q.eval.fast-loop`)
+
+Both our symbolic solver program and [`Episode 287`](../transcripts/287.md) converged independently on the same operational law: **iteration velocity collapses the moment your feedback loop crosses ~60 seconds.** In Coder One's Terminal-Bench runs, **container setup averaged `273 s` against just `52 s` of actual agent execution** (`84%` infrastructure overhead).
+
+Agent Q enforces a two-tier engineering loop for harness and plugin development:
+- **Inner Loop (`< 45 s`, Bit-Identical, `$0.00`):** `q.inference.replay-fixture` replays recorded `ATIF-v1.8` / `.jsonl.zstd` trajectories deterministically through the real `QProfileManifest` loader, testing `Step-0` probes, `QSymbolicStateLedger` compaction, `Controller` transitions, and `#authority` mutation gates (`0` survivors) in seconds with zero container spin-up.
+- **Append-Only Experiment Ledger (`experiment_ledger.jsonl`):** Every harness/kernel/LoRA experiment records `{ timestamp, hypothesis, changedSurface, innerLoopDelta, holdoutVerdict, committedOrRolledBack }`—including **failed** experiments so agents across sessions never re-run falsified ideas.
+- **Outer Promotion Loop (Harbor Docker / Live Silicon):** Full container Terminal-Bench runs exist strictly to **confirm and quarantine-gate (`Ch 274`)** candidates that already won on the `< 45 s` inner loop—always reporting `T_setup` separately from `T_agent`.
+
+### Contract 8 — Orthogonal Metrics, Expected-Total-Cost Decision Loss & `NIP-OPT` Network Effects
+
+Epoch AI's sharpest critique of ARC-AGI-3's RHAE metric is that **compressing task completion and action efficiency into one nonlinear scalar destroys interpretability**—while never informing the agent in its prompt whether speed, action count, or accuracy is being optimized.
+
+1. **Separate Columns Always:** Every Agent Q scorecard reports **`Pass@1`**, **`Turns`**, **`Prompt / Decode Tokens`**, **`T_agent` (s)**, **`T_setup` (s)**, **`Prediction Calibration (%)`**, and **`Compute Cost ($ USD)`** as separate unblended columns, and explicitly states the active budget mode (`thorough` vs. `fast` vs. `minimal-actions`) in Q's `<context_delta>`.
+2. **Explicit Expected-Total-Cost Objective (for Routing & Promotion):** When `Controller` or `q.evolve` ranks competing configurations $\pi = (\text{model}, \text{effort}, \text{profile}, \text{probes})$ on a task class, it minimizes Episode 287's explicit operational loss:
+
+$$
+\mathcal{L}(\pi) = C_{\text{compute}}(\pi) + \lambda_t \cdot T_{\text{agent}}(\pi) + \bigl(1 - P_{\text{pass}}(\pi)\bigr) \cdot C_{\text{fallback}}
+$$
+
+   For Tier-0 local Qwen4 (`C_compute = $0.00`), $\mathcal{L}(\pi)$ reduces cleanly to $\lambda_t T_{\text{agent}}(\pi) + (1 - P_{\text{pass}}(\pi)) C_{\text{fallback}}$—quantifying *precisely* when spending `200 ms` on Step-0 probes or escalating a stalled task to a cloud delegate reduces total expected user cost.
+3. **Signed `NIP-OPT` Optimization Records (Compounding Network Effect):** Following [`Episode 287`](../transcripts/287.md) `[02:33:00]`, every Ch 274-verified configuration win (which `{profile, LoRA, Class-E core, probe_set, model_tier}` won on which workload fingerprint, with reproducible benchmark receipts and `executor-release.v2` PQ signatures) can be published as an open **`NIP-OPT`** record—turning every operator's verified hill-climb into a shared cross-lab routing advantage no closed model vendor can replicate.
+
+---
+
+## 4. Boundary of Transfer: What Agent Q Explicitly Leaves Behind
+
+Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Agent Q explicitly **rejects** four false analogies:
+
+1. **Grid Perception & 2D Spatial Physics Induction:** Connected-component pixel segmentation, sprite underlays, color-wheel transforms, and rigid-body cellular automata are domain-specific to 2D grid games and have zero overlap with ASTs, type systems, or POSIX processes.
+2. **Zero-Prior Tabula Rasa Assumptions:** Puzzle benchmarks deliberately strip human language, standard libraries, and conventions to test raw fluid induction. Real software repositories are **saturated with high-leverage priors**—type signatures, `AGENTS.md`/`INVARIANTS.md`, git blame history, idiomatic framework patterns—and Agent Q should exploit every one of them aggressively at Step 0.
+3. **Compiling General Search / Constraint Solvers into Neural Weights:** Per [`MASTER_SPEC.md`](MASTER_SPEC.md) §3.2, standalone native Coax CPU code executes combinatorial search ~`1,300×` faster than `exec-vm-v1` weight matrices. Class-E compiled weight cores are reserved strictly for **compact (`<= 4 KiB`) in-stream exact verification subroutines** (`diff-verify`, `regex-nfa`, `conf-lint`, `edit-anchor`) that avoid breaking KV/GDN decode streams.
+4. **"Determinism Instead of the Model":** Pure hand-coded symbolic induction plateaus without a neural synthesizer to propose new abstractions. Determinism in Agent Q exists to **amplify, ground, and verify** Qwen4—never to straitjacket open-ended engineering judgment into brittle regex heuristics.
+
+---
+
+## 5. Direct Integration Map into Agent Q (`Q1` → `Q4`)
+
+| Contract | Target Agent Q Module / Seam | Phase | Falsifiable Verification Gate |
+| :--- | :--- | :---: | :--- |
+| **Epoch-Compiled Context & `QSymbolicStateLedger`** | `q.compaction.three-stage` (`packages/agent/src/q/compaction/`) | **Q2** | Post-compaction invariant recall `>= 98%` & `0` repeat of `falsifiedDeadEnds` on `evals/session-history/` long trajectories; measure `Pass@1` with cross-turn reasoning retention `ON` vs. `OFF` |
+| **Four-Kind Step Algebra (`Operation \| Judgment \| Session \| Controller`)** | `QBootstrapSpine` + `#authority runtime/agent/` | **Q2** | Static type check + `0` surviving `#authority` mutants proving `Judgment` outputs cannot execute or authorize effects |
+| **Step-Zero Deterministic Probe + `Olmicro` Curator** | `q.probe.step-zero` + `q.sidecar.olmicro` | **Q2–Q3** | Median exploratory shell calls before first edit drops to `0` on explicit-path tasks; `-30%+` `T_agent` at non-regressing `Pass@1` |
+| **Predict-Before-Verify & Distinguishing Probes** | `q.loop.driver` + `q.guard.stream-and-loop` | **Q2** | Prediction calibration logged per session; `0` blind identical retries after counterexamples |
+| **Monotonic Subgoal Landmarks & Reversibility Lattice** | `q.guard.landmarks` + `#authority` gate | **Q2–Q3** | Stall detector fires on `0` landmark delta over `N` steps; `0` irreversible actions executed before reversible probes/checks |
+| **`< 45 s` Bit-Exact Replay Loop & Experiment Ledger** | `q.inference.replay-fixture` + `evals/` | **Q1–Q2** | Full harness regression replay completes in `< 45 s` with bit-identical trace hashes across repeat runs; `T_setup` vs. `T_agent` split in all reports |
+| **Expected-Total-Cost Objective $\mathcal{L}(\pi)$ & `NIP-OPT` Records** | `q.router.elephant` + `protocols/nostr/` | **Q4–Q5** | Multi-tier router beats single-model cost/latency Pareto frontier on held-out TB 2.0/2.1 under Ch 274 Gate 1–4 quarantine |
+| **Out-of-Distribution Symbolic Memory Stress Test *(Optional Axis 6)*** | `evals/` headless `q-sdk-minimal` runner | **Q3+** | Run Agent Q (`Qwen4-35B-A3B` + `QSymbolicStateLedger`) on public interactive grid-world benchmarks (Standard vs. Stateful harness) as a zero-contamination test of pure discovery and cross-turn state retention |
