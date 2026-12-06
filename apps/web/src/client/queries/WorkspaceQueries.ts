@@ -918,7 +918,7 @@ const mapConvexDesktopHosts = (
       readonly grantId: string
       readonly accountId: string
       readonly hostId: string
-      readonly rights: ReadonlyArray<"observe" | "operate" | "terminal">
+      readonly rights: ReadonlyArray<"observe" | "consult_read" | "operate" | "terminal">
       readonly workspaceRoots: ReadonlyArray<string>
       readonly epoch: number
       readonly issuedMs: number

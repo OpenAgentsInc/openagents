@@ -1,5 +1,6 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
+import { ResourceVisibilitySchema } from "../shared/protocolPrimitives";
 import {
   LibraryCommentSchema,
   LibraryItemKindSchema,
@@ -16,6 +17,13 @@ export default Table.make(() =>
     content: Schema.String,
     summary: Schema.String,
     sourceConversationId: Schema.optional(Schema.String),
+    sourceTurnId: Schema.optional(Schema.String),
+    sourceWorkflowRunId: Schema.optional(Schema.String),
+    revision: Schema.optional(Schema.Number),
+    mcpAppMetaJson: Schema.optional(Schema.String),
+    linkedInteractionIds: Schema.optional(Schema.Array(Schema.String)),
+    linkedWorkItemIds: Schema.optional(Schema.Array(Schema.String)),
+    visibility: Schema.optional(ResourceVisibilitySchema),
     storageId: Schema.optional(Schema.String),
     byteLength: Schema.optional(Schema.Number),
     fileName: Schema.optional(Schema.String),

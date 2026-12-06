@@ -1,0 +1,11 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/projectPrimitives";
+
+export const appendLibraryRevisionInternal = registeredFunctions.appendLibraryRevisionInternal;
+export const getInteractionByReplyTokenInternal = registeredFunctions.getInteractionByReplyTokenInternal;
+export const listAttentionInbox = registeredFunctions.listAttentionInbox;
+export const listLibraryRevisions = registeredFunctions.listLibraryRevisions;
+export const listProjectInteractions = registeredFunctions.listProjectInteractions;
+export const listProjectWorkItems = registeredFunctions.listProjectWorkItems;
+export const resolveInteractionInternal = registeredFunctions.resolveInteractionInternal;
+export const upsertInteractionInternal = registeredFunctions.upsertInteractionInternal;
+export const upsertWorkItemInternal = registeredFunctions.upsertWorkItemInternal;

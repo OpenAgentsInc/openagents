@@ -1,0 +1,21 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/platformApi";
+
+export const createInferenceBatchInternal = registeredFunctions.createInferenceBatchInternal;
+export const deleteWorkspaceFileInternal = registeredFunctions.deleteWorkspaceFileInternal;
+export const getInferenceBatchInternal = registeredFunctions.getInferenceBatchInternal;
+export const getUserProfileInternal = registeredFunctions.getUserProfileInternal;
+export const getWebhookEndpointSecretInternal = registeredFunctions.getWebhookEndpointSecretInternal;
+export const getWorkspaceFileInternal = registeredFunctions.getWorkspaceFileInternal;
+export const listDeploymentRunsInternal = registeredFunctions.listDeploymentRunsInternal;
+export const listInferenceBatchItemsInternal = registeredFunctions.listInferenceBatchItemsInternal;
+export const listSkillVersionsInternal = registeredFunctions.listSkillVersionsInternal;
+export const listSkillsByOwnerInternal = registeredFunctions.listSkillsByOwnerInternal;
+export const listWebhookEndpointsMetadataInternal = registeredFunctions.listWebhookEndpointsMetadataInternal;
+export const listWorkspaceFilesInternal = registeredFunctions.listWorkspaceFilesInternal;
+export const recordDeploymentRunInternal = registeredFunctions.recordDeploymentRunInternal;
+export const settleInferenceBatchItemInternal = registeredFunctions.settleInferenceBatchItemInternal;
+export const upsertDeploymentInternal = registeredFunctions.upsertDeploymentInternal;
+export const upsertSkillWithVersionInternal = registeredFunctions.upsertSkillWithVersionInternal;
+export const upsertUserProfileInternal = registeredFunctions.upsertUserProfileInternal;
+export const upsertWebhookEndpointInternal = registeredFunctions.upsertWebhookEndpointInternal;
+export const upsertWorkspaceFileInternal = registeredFunctions.upsertWorkspaceFileInternal;

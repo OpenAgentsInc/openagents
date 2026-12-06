@@ -5,15 +5,20 @@ import analytics from "../analytics.spec";
 import authRateLimits from "../authRateLimits.spec";
 import briefings from "../briefings.spec";
 import browserSessions from "../browserSessions.spec";
+import capabilitiesAndVaults from "../capabilitiesAndVaults.spec";
+import contextStores from "../contextStores.spec";
 import conversations from "../conversations.spec";
 import desktop from "../desktop.spec";
 import environments from "../environments.spec";
 import events from "../events.spec";
 import github from "../github.spec";
 import maintenance from "../maintenance.spec";
+import managedAgents from "../managedAgents.spec";
 import mcpCredentials from "../mcpCredentials.spec";
 import memory from "../memory.spec";
 import notifications from "../notifications.spec";
+import platformApi from "../platformApi.spec";
+import projectPrimitives from "../projectPrimitives.spec";
 import projectWorkspace from "../projectWorkspace.spec";
 import projects from "../projects.spec";
 import providerAccounts from "../providerAccounts.spec";
@@ -33,15 +38,20 @@ const spec: Spec.Spec<{
   readonly authRateLimits: GroupSpec.NamedAt<typeof authRateLimits, "authRateLimits">;
   readonly briefings: GroupSpec.NamedAt<typeof briefings, "briefings">;
   readonly browserSessions: GroupSpec.NamedAt<typeof browserSessions, "browserSessions">;
+  readonly capabilitiesAndVaults: GroupSpec.NamedAt<typeof capabilitiesAndVaults, "capabilitiesAndVaults">;
+  readonly contextStores: GroupSpec.NamedAt<typeof contextStores, "contextStores">;
   readonly conversations: GroupSpec.NamedAt<typeof conversations, "conversations">;
   readonly desktop: GroupSpec.NamedAt<typeof desktop, "desktop">;
   readonly environments: GroupSpec.NamedAt<typeof environments, "environments">;
   readonly events: GroupSpec.NamedAt<typeof events, "events">;
   readonly github: GroupSpec.NamedAt<typeof github, "github">;
   readonly maintenance: GroupSpec.NamedAt<typeof maintenance, "maintenance">;
+  readonly managedAgents: GroupSpec.NamedAt<typeof managedAgents, "managedAgents">;
   readonly mcpCredentials: GroupSpec.NamedAt<typeof mcpCredentials, "mcpCredentials">;
   readonly memory: GroupSpec.NamedAt<typeof memory, "memory">;
   readonly notifications: GroupSpec.NamedAt<typeof notifications, "notifications">;
+  readonly platformApi: GroupSpec.NamedAt<typeof platformApi, "platformApi">;
+  readonly projectPrimitives: GroupSpec.NamedAt<typeof projectPrimitives, "projectPrimitives">;
   readonly projectWorkspace: GroupSpec.NamedAt<typeof projectWorkspace, "projectWorkspace">;
   readonly projects: GroupSpec.NamedAt<typeof projects, "projects">;
   readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
@@ -60,15 +70,20 @@ const spec: Spec.Spec<{
   ["authRateLimits"]: authRateLimits,
   ["briefings"]: briefings,
   ["browserSessions"]: browserSessions,
+  ["capabilitiesAndVaults"]: capabilitiesAndVaults,
+  ["contextStores"]: contextStores,
   ["conversations"]: conversations,
   ["desktop"]: desktop,
   ["environments"]: environments,
   ["events"]: events,
   ["github"]: github,
   ["maintenance"]: maintenance,
+  ["managedAgents"]: managedAgents,
   ["mcpCredentials"]: mcpCredentials,
   ["memory"]: memory,
   ["notifications"]: notifications,
+  ["platformApi"]: platformApi,
+  ["projectPrimitives"]: projectPrimitives,
   ["projectWorkspace"]: projectWorkspace,
   ["projects"]: projects,
   ["providerAccounts"]: providerAccounts,

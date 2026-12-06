@@ -276,6 +276,7 @@ export type EnvironmentRepo = typeof EnvironmentRepoSchema.Type;
 
 export const DesktopHostRightSchema = Schema.Literals([
   "observe",
+  "consult_read",
   "operate",
   "terminal",
 ]);

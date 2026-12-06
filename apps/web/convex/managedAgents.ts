@@ -1,0 +1,13 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/managedAgents";
+
+export const appendManagedSessionEventsInternal = registeredFunctions.appendManagedSessionEventsInternal;
+export const archiveAgentInternal = registeredFunctions.archiveAgentInternal;
+export const createManagedSessionInternal = registeredFunctions.createManagedSessionInternal;
+export const getAgentInternal = registeredFunctions.getAgentInternal;
+export const listAgentVersionsInternal = registeredFunctions.listAgentVersionsInternal;
+export const listAgentsByOwnerInternal = registeredFunctions.listAgentsByOwnerInternal;
+export const listManagedSessionEventsInternal = registeredFunctions.listManagedSessionEventsInternal;
+export const listManagedSessionResourcesInternal = registeredFunctions.listManagedSessionResourcesInternal;
+export const upsertAgentInternal = registeredFunctions.upsertAgentInternal;
+export const upsertManagedSessionResourceInternal = registeredFunctions.upsertManagedSessionResourceInternal;
+export const upsertManagedSessionThreadInternal = registeredFunctions.upsertManagedSessionThreadInternal;

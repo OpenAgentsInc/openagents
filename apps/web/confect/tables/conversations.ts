@@ -49,6 +49,8 @@ export default Table.make(() =>
     workspace: Schema.String,
     lastEventSeq: Schema.Number,
     activeTurnId: Schema.optional(Schema.String),
+    openInteractionCount: Schema.optional(Schema.Number),
+    activeInteractionIds: Schema.optional(Schema.Array(Schema.String)),
     deleting: Schema.optional(Schema.Boolean),
     createdMs: Schema.Number,
     updatedMs: Schema.Number,

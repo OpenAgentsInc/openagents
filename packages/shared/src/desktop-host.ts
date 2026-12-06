@@ -13,7 +13,7 @@ export const NIP_TERM_DEFAULT_TIMEOUT_MS = 60_000
 export const NIP_TERM_MAX_TIMEOUT_MS = 180_000
 export const NIP_TERM_MAX_OUTPUT_BYTES = 262_144
 
-export const DesktopHostRight = Schema.Literals(["observe", "operate", "terminal"])
+export const DesktopHostRight = Schema.Literals(["observe", "consult_read", "operate", "terminal"])
 export type DesktopHostRight = typeof DesktopHostRight.Type
 
 export const DesktopRefusalCode = Schema.Literals([

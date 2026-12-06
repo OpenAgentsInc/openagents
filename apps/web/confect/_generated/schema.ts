@@ -3,6 +3,8 @@ import { DatabaseSchema as $DatabaseSchema } from "@confect/server";
 import accountBalances from "./tables/accountBalances";
 import accounts from "./tables/accounts";
 import agentRuntimes from "./tables/agentRuntimes";
+import agentVersions from "./tables/agentVersions";
+import agents from "./tables/agents";
 import atifTraceUploadChunks from "./tables/atifTraceUploadChunks";
 import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
@@ -10,11 +12,16 @@ import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
+import capabilities from "./tables/capabilities";
+import capabilityGrants from "./tables/capabilityGrants";
 import connectorMounts from "./tables/connectorMounts";
 import connectorSyncedFiles from "./tables/connectorSyncedFiles";
+import contextChunks from "./tables/contextChunks";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
 import creditLedger from "./tables/creditLedger";
+import deploymentRuns from "./tables/deploymentRuns";
+import deployments from "./tables/deployments";
 import desktopAudit from "./tables/desktopAudit";
 import desktopControlCommands from "./tables/desktopControlCommands";
 import desktopExecOps from "./tables/desktopExecOps";
@@ -22,12 +29,23 @@ import desktopExecs from "./tables/desktopExecs";
 import desktopGrants from "./tables/desktopGrants";
 import desktopHosts from "./tables/desktopHosts";
 import devices from "./tables/devices";
+import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
 import githubStatus from "./tables/githubStatus";
 import githubTokens from "./tables/githubTokens";
+import inferenceBatchItems from "./tables/inferenceBatchItems";
+import inferenceBatches from "./tables/inferenceBatches";
+import interactions from "./tables/interactions";
+import managedSessionEvents from "./tables/managedSessionEvents";
+import managedSessionResources from "./tables/managedSessionResources";
+import managedSessionThreads from "./tables/managedSessionThreads";
+import managedSessions from "./tables/managedSessions";
 import mcpCredentials from "./tables/mcpCredentials";
 import memoryEvents from "./tables/memoryEvents";
 import memoryFacts from "./tables/memoryFacts";
+import memoryStoreEntries from "./tables/memoryStoreEntries";
+import memoryStoreVersions from "./tables/memoryStoreVersions";
+import memoryStores from "./tables/memoryStores";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
@@ -37,6 +55,7 @@ import projectActivity from "./tables/projectActivity";
 import projectConnectorOverrides from "./tables/projectConnectorOverrides";
 import projectConnectors from "./tables/projectConnectors";
 import projectLibraryItems from "./tables/projectLibraryItems";
+import projectLibraryRevisions from "./tables/projectLibraryRevisions";
 import projectPullRequests from "./tables/projectPullRequests";
 import projectRoutines from "./tables/projectRoutines";
 import projectWorkflows from "./tables/projectWorkflows";
@@ -46,6 +65,8 @@ import providerAccounts from "./tables/providerAccounts";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
+import skillVersions from "./tables/skillVersions";
+import skills from "./tables/skills";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
 import teamInvitations from "./tables/teamInvitations";
@@ -53,15 +74,23 @@ import teamMembers from "./tables/teamMembers";
 import teams from "./tables/teams";
 import turnEvents from "./tables/turnEvents";
 import turns from "./tables/turns";
+import userProfiles from "./tables/userProfiles";
+import vaultCredentials from "./tables/vaultCredentials";
+import vaults from "./tables/vaults";
 import webhookDeliveries from "./tables/webhookDeliveries";
+import webhookEndpoints from "./tables/webhookEndpoints";
+import workItems from "./tables/workItems";
 import workflowKv from "./tables/workflowKv";
 import workflowRuns from "./tables/workflowRuns";
 import workflowSignals from "./tables/workflowSignals";
+import workspaceFiles from "./tables/workspaceFiles";
 
 const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly accountBalances: typeof accountBalances;
   readonly accounts: typeof accounts;
   readonly agentRuntimes: typeof agentRuntimes;
+  readonly agentVersions: typeof agentVersions;
+  readonly agents: typeof agents;
   readonly atifTraceUploadChunks: typeof atifTraceUploadChunks;
   readonly atifTraceUploads: typeof atifTraceUploads;
   readonly atifTraces: typeof atifTraces;
@@ -69,11 +98,16 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly briefingItems: typeof briefingItems;
   readonly briefingSubscriptions: typeof briefingSubscriptions;
   readonly browserSessions: typeof browserSessions;
+  readonly capabilities: typeof capabilities;
+  readonly capabilityGrants: typeof capabilityGrants;
   readonly connectorMounts: typeof connectorMounts;
   readonly connectorSyncedFiles: typeof connectorSyncedFiles;
+  readonly contextChunks: typeof contextChunks;
   readonly conversations: typeof conversations;
   readonly creditGrants: typeof creditGrants;
   readonly creditLedger: typeof creditLedger;
+  readonly deploymentRuns: typeof deploymentRuns;
+  readonly deployments: typeof deployments;
   readonly desktopAudit: typeof desktopAudit;
   readonly desktopControlCommands: typeof desktopControlCommands;
   readonly desktopExecOps: typeof desktopExecOps;
@@ -81,12 +115,23 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly desktopGrants: typeof desktopGrants;
   readonly desktopHosts: typeof desktopHosts;
   readonly devices: typeof devices;
+  readonly disclosurePolicies: typeof disclosurePolicies;
   readonly environments: typeof environments;
   readonly githubStatus: typeof githubStatus;
   readonly githubTokens: typeof githubTokens;
+  readonly inferenceBatchItems: typeof inferenceBatchItems;
+  readonly inferenceBatches: typeof inferenceBatches;
+  readonly interactions: typeof interactions;
+  readonly managedSessionEvents: typeof managedSessionEvents;
+  readonly managedSessionResources: typeof managedSessionResources;
+  readonly managedSessionThreads: typeof managedSessionThreads;
+  readonly managedSessions: typeof managedSessions;
   readonly mcpCredentials: typeof mcpCredentials;
   readonly memoryEvents: typeof memoryEvents;
   readonly memoryFacts: typeof memoryFacts;
+  readonly memoryStoreEntries: typeof memoryStoreEntries;
+  readonly memoryStoreVersions: typeof memoryStoreVersions;
+  readonly memoryStores: typeof memoryStores;
   readonly mobilePushDevices: typeof mobilePushDevices;
   readonly mobileThreadActivities: typeof mobileThreadActivities;
   readonly notificationDispatches: typeof notificationDispatches;
@@ -96,6 +141,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly projectConnectorOverrides: typeof projectConnectorOverrides;
   readonly projectConnectors: typeof projectConnectors;
   readonly projectLibraryItems: typeof projectLibraryItems;
+  readonly projectLibraryRevisions: typeof projectLibraryRevisions;
   readonly projectPullRequests: typeof projectPullRequests;
   readonly projectRoutines: typeof projectRoutines;
   readonly projectWorkflows: typeof projectWorkflows;
@@ -105,6 +151,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly referralStats: typeof referralStats;
   readonly revokedSessions: typeof revokedSessions;
   readonly routineRuns: typeof routineRuns;
+  readonly skillVersions: typeof skillVersions;
+  readonly skills: typeof skills;
   readonly streamDeltas: typeof streamDeltas;
   readonly syncOperations: typeof syncOperations;
   readonly teamInvitations: typeof teamInvitations;
@@ -112,14 +160,22 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly teams: typeof teams;
   readonly turnEvents: typeof turnEvents;
   readonly turns: typeof turns;
+  readonly userProfiles: typeof userProfiles;
+  readonly vaultCredentials: typeof vaultCredentials;
+  readonly vaults: typeof vaults;
   readonly webhookDeliveries: typeof webhookDeliveries;
+  readonly webhookEndpoints: typeof webhookEndpoints;
+  readonly workItems: typeof workItems;
   readonly workflowKv: typeof workflowKv;
   readonly workflowRuns: typeof workflowRuns;
   readonly workflowSignals: typeof workflowSignals;
+  readonly workspaceFiles: typeof workspaceFiles;
 }> = $DatabaseSchema.make({
   accountBalances,
   accounts,
   agentRuntimes,
+  agentVersions,
+  agents,
   atifTraceUploadChunks,
   atifTraceUploads,
   atifTraces,
@@ -127,11 +183,16 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   briefingItems,
   briefingSubscriptions,
   browserSessions,
+  capabilities,
+  capabilityGrants,
   connectorMounts,
   connectorSyncedFiles,
+  contextChunks,
   conversations,
   creditGrants,
   creditLedger,
+  deploymentRuns,
+  deployments,
   desktopAudit,
   desktopControlCommands,
   desktopExecOps,
@@ -139,12 +200,23 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   desktopGrants,
   desktopHosts,
   devices,
+  disclosurePolicies,
   environments,
   githubStatus,
   githubTokens,
+  inferenceBatchItems,
+  inferenceBatches,
+  interactions,
+  managedSessionEvents,
+  managedSessionResources,
+  managedSessionThreads,
+  managedSessions,
   mcpCredentials,
   memoryEvents,
   memoryFacts,
+  memoryStoreEntries,
+  memoryStoreVersions,
+  memoryStores,
   mobilePushDevices,
   mobileThreadActivities,
   notificationDispatches,
@@ -154,6 +226,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   projectConnectorOverrides,
   projectConnectors,
   projectLibraryItems,
+  projectLibraryRevisions,
   projectPullRequests,
   projectRoutines,
   projectWorkflows,
@@ -163,6 +236,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   referralStats,
   revokedSessions,
   routineRuns,
+  skillVersions,
+  skills,
   streamDeltas,
   syncOperations,
   teamInvitations,
@@ -170,10 +245,16 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   teams,
   turnEvents,
   turns,
+  userProfiles,
+  vaultCredentials,
+  vaults,
   webhookDeliveries,
+  webhookEndpoints,
+  workItems,
   workflowKv,
   workflowRuns,
   workflowSignals,
+  workspaceFiles,
 });
 
 export default databaseSchema;

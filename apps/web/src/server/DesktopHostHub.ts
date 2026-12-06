@@ -1069,7 +1069,7 @@ const canonicalizeRights = (
   raw: ReadonlyArray<DesktopHostRight> | undefined
 ): ReadonlyArray<DesktopHostRight> => {
   const input = raw && raw.length > 0 ? raw : (["terminal"] as const)
-  const order: ReadonlyArray<DesktopHostRight> = ["observe", "operate", "terminal"]
+  const order: ReadonlyArray<DesktopHostRight> = ["observe", "consult_read", "operate", "terminal"]
   const set = new Set<DesktopHostRight>(input)
   return order.filter((r) => set.has(r))
 }

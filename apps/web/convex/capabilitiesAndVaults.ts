@@ -1,0 +1,16 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/capabilitiesAndVaults";
+
+export const archiveVaultCredentialInternal = registeredFunctions.archiveVaultCredentialInternal;
+export const archiveVaultInternal = registeredFunctions.archiveVaultInternal;
+export const getDisclosurePolicyInternal = registeredFunctions.getDisclosurePolicyInternal;
+export const getVaultCredentialSecretInternal = registeredFunctions.getVaultCredentialSecretInternal;
+export const issueCapabilityGrantInternal = registeredFunctions.issueCapabilityGrantInternal;
+export const listCapabilitiesByOwnerInternal = registeredFunctions.listCapabilitiesByOwnerInternal;
+export const listGrantsByScopePrincipalInternal = registeredFunctions.listGrantsByScopePrincipalInternal;
+export const listVaultCredentialsMetadataInternal = registeredFunctions.listVaultCredentialsMetadataInternal;
+export const listVaultsByOwnerInternal = registeredFunctions.listVaultsByOwnerInternal;
+export const revokeCapabilityGrantInternal = registeredFunctions.revokeCapabilityGrantInternal;
+export const upsertCapabilityInternal = registeredFunctions.upsertCapabilityInternal;
+export const upsertDisclosurePolicyInternal = registeredFunctions.upsertDisclosurePolicyInternal;
+export const upsertVaultCredentialInternal = registeredFunctions.upsertVaultCredentialInternal;
+export const upsertVaultInternal = registeredFunctions.upsertVaultInternal;
