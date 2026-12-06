@@ -7,6 +7,7 @@
 | Document | Description |
 | :--- | :--- |
 | [`MASTER_SPEC.md`](MASTER_SPEC.md) | Master architectural specification: identity & full-stack thesis, internal lineage & 7-harness external research synthesis (`DeepSeek Harness`, `Claude Code`, `Cursor`, `Claude Desktop`, `Conductor`, `T3Code`, `Pine`), post-`FireLoop` failure taxonomy, 5-layer co-design physics, spatiotemporal plugin & capability-seam contract, **Effect v4 vs. Coax language boundary**, local-first + cloud-delegation control plane, post-quantum & taint security, benchmark/quarantine gates, Q0–Q5 roadmap, and 10 open research theses. |
+| [`symbolic-reasoning-lessons.md`](symbolic-reasoning-lessons.md) | Lessons for Agent Q from symbolic reasoning on interactive puzzle benchmarks and from the System One coding agent experiments (Episodes 286 and 287): memory, state-ledger compaction, step-zero probes, code-owned control, tight deterministic loops, and what does not transfer. |
 
 ## Related Canonical Specifications & Research
 
