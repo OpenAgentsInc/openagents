@@ -128,6 +128,9 @@ export interface SessionMcpHostOptions {
     readonly inputSchema: Record<string, unknown>
     readonly execute: (args: Record<string, unknown>) => Promise<unknown>
   }> | undefined
+  readonly httpControlHandler?:
+    | ((req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>)
+    | undefined
   readonly homeDir?: string | undefined
 }
 
@@ -284,6 +287,10 @@ export class SessionMcpHost {
       res.writeHead(401, { "content-type": "application/json" })
       res.end(JSON.stringify({ error: "Unauthorized" }))
       return
+    }
+    if (this.opts.httpControlHandler && (req.url ?? "").startsWith("/v1")) {
+      const handled = await this.opts.httpControlHandler(req, res)
+      if (handled) return
     }
     if (req.method === "DELETE") {
       res.writeHead(204)

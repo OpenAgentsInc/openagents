@@ -21,6 +21,15 @@ import {
   AGENT_Q_PROVIDER_ID
 } from "./agentQProviderPlugin.ts"
 import {
+  loadPersistedSymbolicLedger,
+  resolveSessionSymbolicLedgerPath
+} from "./q/liveSymbolicHarness.ts"
+import {
+  renderEpochCompiledLedgerPrompt,
+  type QSymbolicStateLedger
+} from "./q/symbolicLedger.ts"
+import { resolveOpenAgentsSessionsRoot } from "./sessionArtifacts.ts"
+import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
@@ -179,6 +188,70 @@ export class OpenAgentsEngine {
 
   getActiveSessionId(): string | null {
     return this.ctx.activeSessionId
+  }
+
+  /**
+   * Subscribes an additional observer to live `OpenAgentsEngineEvent` emissions
+   * (used by programmatic control servers, SSE stream taps, and evaluation harnesses
+   * without displacing the primary Desktop `onEvent` callback).
+   */
+  addEventListener(listener: (event: OpenAgentsEngineEvent) => void): () => void {
+    this.ctx.eventListeners.add(listener)
+    return () => {
+      this.ctx.eventListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Resolves the OpenCode `Session.ID` associated with a `conversationId` or raw `sessionId`.
+   */
+  resolveSessionIdForConversation(conversationOrSessionId?: string): string | null {
+    const clean = conversationOrSessionId?.trim() ?? ""
+    if (clean.length === 0) {
+      return this.ctx.activeSessionId ? String(this.ctx.activeSessionId) : null
+    }
+    const mapped = this.ctx.convToSession.get(clean)
+    if (mapped) return String(mapped)
+    if (this.ctx.managedSessions.has(clean) || this.ctx.sessionToConv.has(clean)) {
+      return clean
+    }
+    return null
+  }
+
+  /**
+   * Reads the persisted `QSymbolicStateLedger` and compiled `<epoch_ledger>` XML
+   * for an Agent Q conversation or OpenCode session ID.
+   */
+  getAgentQSymbolicLedger(conversationOrSessionId?: string): {
+    readonly sessionId: string | null
+    readonly conversationId: string | null
+    readonly ledgerPath: string | null
+    readonly ledger: QSymbolicStateLedger | null
+    readonly epochLedgerXml: string | null
+  } {
+    const sessionId = this.resolveSessionIdForConversation(conversationOrSessionId)
+    if (!sessionId) {
+      return {
+        sessionId: null,
+        conversationId: conversationOrSessionId?.trim() || null,
+        ledgerPath: null,
+        ledger: null,
+        epochLedgerXml: null
+      }
+    }
+    const sessionsRoot = resolveOpenAgentsSessionsRoot(this.ctx.effectiveSessionsDir)
+    const ledgerPath = resolveSessionSymbolicLedgerPath(sessionsRoot, sessionId)
+    const ledger = loadPersistedSymbolicLedger(ledgerPath)
+    const conversationId =
+      this.ctx.sessionToConv.get(sessionId) ??
+      (conversationOrSessionId?.trim() || this.ctx.activeConversationId || null)
+    return {
+      sessionId,
+      conversationId,
+      ledgerPath,
+      ledger,
+      epochLedgerXml: ledger ? renderEpochCompiledLedgerPrompt(ledger) : null
+    }
   }
 
   queueConversationContextNote(conversationId: string, note: string): void {
@@ -345,6 +418,13 @@ export class OpenAgentsEngine {
       if (sid) this.ctx.pendingApprovalSessions.delete(String(sid))
     }
     this.ctx.options.onEvent?.(event)
+    for (const listener of this.ctx.eventListeners) {
+      try {
+        listener(event)
+      } catch {
+        // Never allow an external listener error to disrupt engine turn execution.
+      }
+    }
   }
 
   async start(): Promise<OpenCode.Interface> {
@@ -653,6 +733,7 @@ export class OpenAgentsEngine {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
       readonly agent?: string | undefined
+      readonly cwd?: string | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
     }
   ): Effect.Effect<Session.ID, unknown> {
@@ -660,6 +741,8 @@ export class OpenAgentsEngine {
     return Effect.gen(function* () {
       const explicitConvId = opts?.conversationId?.trim() ?? ""
       const convId = explicitConvId.length > 0 ? explicitConvId : ctx.activeConversationId
+      const targetCwd =
+        opts?.cwd && opts.cwd.trim().length > 0 ? canonicalDir(opts.cwd) : ctx.cwd
 
       let sessionId: Session.ID | null =
         convId.length > 0
@@ -670,7 +753,7 @@ export class OpenAgentsEngine {
 
       if (!sessionId && convId.length > 0) {
         const listed = yield* oc.sessions
-          .list({ directory: AbsolutePath.make(ctx.cwd), limit: 50 })
+          .list({ directory: AbsolutePath.make(targetCwd), limit: 50 })
           .pipe(Effect.catch(() => Effect.succeed(null)))
         const sessions = listed && Array.isArray(listed.data) ? listed.data : []
         const matched = sessions.find((item) => {
@@ -691,7 +774,7 @@ export class OpenAgentsEngine {
       if (!sessionId) {
         const autoTitle = ctx.options.autoTitle === true
         const created = yield* oc.sessions.create({
-          location: Location.Ref.make({ directory: AbsolutePath.make(ctx.cwd) }),
+          location: Location.Ref.make({ directory: AbsolutePath.make(targetCwd) }),
           ...(!autoTitle
             ? { title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents" }
             : {}),
@@ -707,7 +790,7 @@ export class OpenAgentsEngine {
       }
 
       ctx.managedSessions.add(sessionId)
-      ctx.sessionCwd.set(sessionId, ctx.cwd)
+      ctx.sessionCwd.set(sessionId, targetCwd)
       ctx.sessionModel.set(sessionId, requestedModel)
       if (ctx.activeConversationId === "" || ctx.activeConversationId === convId) {
         if (convId.length > 0) {
@@ -769,6 +852,7 @@ export class OpenAgentsEngine {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
       readonly agent?: string | undefined
+      readonly cwd?: string | undefined
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
@@ -805,6 +889,7 @@ export class OpenAgentsEngine {
         conversationId: targetConvId || undefined,
         model: opts?.model,
         agent: opts?.agent,
+        cwd: opts?.cwd,
         recall: opts?.recall
       })
       boundSessionId = sessionID
@@ -865,6 +950,7 @@ export class OpenAgentsEngine {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
       readonly agent?: string | undefined
+      readonly cwd?: string | undefined
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined

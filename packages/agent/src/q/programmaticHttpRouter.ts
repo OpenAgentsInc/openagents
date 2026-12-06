@@ -1,0 +1,538 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q loopback /v1/* HTTP, SSE, and OpenAI-compatible router)
+/**
+ * Loopback `/v1/*` HTTP, SSE & OpenAI-Compatible Router for Agent Q
+ * (`packages/agent/src/q/programmaticHttpRouter.ts`).
+ */
+import { randomUUID } from "node:crypto"
+import type http from "node:http"
+import {
+  AGENT_Q_MODEL_ID,
+  AGENT_Q_MODEL_OPTION_ID
+} from "../agentQProviderPlugin.ts"
+import type {
+  AgentQControlStatus,
+  AgentQSessionDetail,
+  AgentQSessionSummary,
+  AgentQStreamEvent,
+  AgentQTurnRequest,
+  AgentQTurnResult,
+  AgentQUiControlCommand
+} from "./programmaticTypes.ts"
+import type { QSymbolicStateLedger } from "./symbolicLedger.ts"
+
+export interface ProgrammaticControlHttpSurface {
+  readonly getStatus: () => AgentQControlStatus
+  readonly listModels: () => Promise<ReadonlyArray<Record<string, unknown>>>
+  readonly uiControl: (cmd: AgentQUiControlCommand) => Promise<Record<string, unknown>>
+  readonly listSessions: () => ReadonlyArray<AgentQSessionSummary>
+  readonly createSession: (opts?: {
+    readonly id?: string | undefined
+    readonly model?: string | undefined
+    readonly cwd?: string | undefined
+    readonly title?: string | undefined
+    readonly syncUi?: boolean | undefined
+  }) => AgentQSessionSummary
+  readonly getSession: (conversationOrSessionId: string) => AgentQSessionDetail | null
+  readonly getLedger: (conversationOrSessionId?: string) => {
+    readonly sessionId: string | null
+    readonly conversationId: string | null
+    readonly ledgerPath: string | null
+    readonly ledger: QSymbolicStateLedger | null
+    readonly epochLedgerXml: string | null
+  }
+  readonly subscribeSessionEvents: (
+    conversationId: string,
+    listener: (ev: AgentQStreamEvent) => void
+  ) => () => void
+  readonly runTurn: (req: AgentQTurnRequest) => Promise<AgentQTurnResult>
+  readonly steer: (input: {
+    readonly conversationId?: string | undefined
+    readonly message: string
+    readonly model?: string | undefined
+    readonly syncUi?: boolean | undefined
+  }) => Promise<{ readonly ok: boolean; readonly conversationId: string }>
+  readonly interrupt: (conversationId?: string) => Promise<{
+    readonly ok: true
+    readonly conversationId: string
+  }>
+  readonly replyPermission: (
+    requestId: string,
+    decision: "once" | "always" | "reject",
+    sessionId?: string,
+    message?: string
+  ) => Promise<boolean>
+  readonly replyQuestion: (
+    formId: string,
+    answer: Record<string, string | number | boolean | ReadonlyArray<string>>,
+    sessionId?: string
+  ) => Promise<boolean>
+}
+
+const asObj = (val: unknown): Record<string, unknown> | null =>
+  typeof val === "object" && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null
+
+export async function dispatchProgrammaticHttpRequest(
+  surface: ProgrammaticControlHttpSurface,
+  req: http.IncomingMessage,
+  res: http.ServerResponse
+): Promise<boolean> {
+  const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1")
+  const pathname = parsedUrl.pathname
+  if (!pathname.startsWith("/v1/") && pathname !== "/v1") {
+    return false
+  }
+
+  const sendJson = (status: number, body: unknown): void => {
+    res.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store"
+    })
+    res.end(`${JSON.stringify(body)}\n`)
+  }
+
+  const readJsonBody = async (): Promise<Record<string, unknown>> => {
+    const chunks: Array<Buffer> = []
+    let total = 0
+    for await (const chunk of req) {
+      const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += b.byteLength
+      if (total > 8 * 1024 * 1024) {
+        throw new Error("Payload Too Large")
+      }
+      chunks.push(b)
+    }
+    if (total === 0) return {}
+    const raw = Buffer.concat(chunks).toString("utf8").trim()
+    if (!raw) return {}
+    return asObj(JSON.parse(raw)) ?? {}
+  }
+
+  try {
+    if (req.method === "GET" && pathname === "/v1/status") {
+      sendJson(200, surface.getStatus())
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/models") {
+      const models = await surface.listModels()
+      sendJson(200, {
+        object: "list",
+        data: models.map((m) => ({
+          id: String(m["id"] ?? AGENT_Q_MODEL_OPTION_ID),
+          object: "model",
+          owned_by: "openagents",
+          ...m
+        })),
+        models
+      })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/ui/control") {
+      const body = await readJsonBody()
+      const action = typeof body["action"] === "string" ? body["action"] : ""
+      if (action === "select_model") {
+        sendJson(
+          200,
+          await surface.uiControl({
+            action: "select_model",
+            model: typeof body["model"] === "string" ? body["model"] : AGENT_Q_MODEL_OPTION_ID
+          })
+        )
+        return true
+      }
+      if (action === "select_conversation") {
+        sendJson(
+          200,
+          await surface.uiControl({
+            action: "select_conversation",
+            conversationId: typeof body["conversationId"] === "string" ? body["conversationId"] : ""
+          })
+        )
+        return true
+      }
+      if (action === "set_cwd") {
+        sendJson(
+          200,
+          await surface.uiControl({
+            action: "set_cwd",
+            cwd: typeof body["cwd"] === "string" ? body["cwd"] : ""
+          })
+        )
+        return true
+      }
+      if (action === "new_chat" || action === "focus_window") {
+        sendJson(200, await surface.uiControl({ action }))
+        return true
+      }
+      sendJson(400, { ok: false, error: `Unsupported ui control action: ${action}` })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/sessions") {
+      sendJson(200, { ok: true, sessions: surface.listSessions() })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/sessions") {
+      const body = await readJsonBody()
+      const session = surface.createSession({
+        ...(typeof body["id"] === "string" ? { id: body["id"] } : {}),
+        ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+        ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+        ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
+        ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {})
+      })
+      if (typeof body["prompt"] === "string" && body["prompt"].trim().length > 0) {
+        const result = await surface.runTurn({
+          conversationId: session.id,
+          prompt: body["prompt"],
+          ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+          ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+          ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
+          ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {}),
+          ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {})
+        })
+        sendJson(200, { ok: result.ok, session: surface.getSession(session.id), turn: result })
+        return true
+      }
+      sendJson(200, { ok: true, session })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/ledger") {
+      const sessionId = parsedUrl.searchParams.get("sessionId") ?? undefined
+      sendJson(200, { ok: true, ...surface.getLedger(sessionId) })
+      return true
+    }
+
+    const sessionMatch = /^\/v1\/agent-q\/sessions\/([^/]+)(?:\/(ledger|events|turns|steer|interrupt))?$/.exec(
+      pathname
+    )
+    if (sessionMatch) {
+      const sessionId = decodeURIComponent(sessionMatch[1]!)
+      const sub = sessionMatch[2] ?? ""
+
+      if (req.method === "GET" && sub === "") {
+        const detail = surface.getSession(sessionId)
+        if (!detail) {
+          sendJson(404, { ok: false, error: `Session not found: ${sessionId}` })
+          return true
+        }
+        sendJson(200, { ok: true, session: detail })
+        return true
+      }
+
+      if (req.method === "GET" && sub === "ledger") {
+        sendJson(200, { ok: true, ...surface.getLedger(sessionId) })
+        return true
+      }
+
+      if (req.method === "GET" && sub === "events") {
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive"
+        })
+        res.write(`data: ${JSON.stringify({ type: "connected", conversationId: sessionId, atMs: Date.now() })}\n\n`)
+        const unsub = surface.subscribeSessionEvents(sessionId, (ev) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(ev)}\n\n`)
+          }
+        })
+        req.on("close", () => {
+          unsub()
+        })
+        return true
+      }
+
+      if (req.method === "POST" && sub === "turns") {
+        const body = await readJsonBody()
+        const prompt = typeof body["prompt"] === "string" ? body["prompt"] : ""
+        const acceptHeader = String(req.headers["accept"] ?? "")
+        const wantsStream = body["stream"] === true || acceptHeader.includes("text/event-stream")
+
+        if (wantsStream) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-cache",
+            connection: "keep-alive"
+          })
+          const result = await surface.runTurn({
+            conversationId: sessionId,
+            prompt,
+            ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+            ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+            ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
+            ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {}),
+            ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {}),
+            onEvent: (ev) => {
+              if (!res.writableEnded) {
+                res.write(`data: ${JSON.stringify(ev)}\n\n`)
+              }
+            }
+          })
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: "turn_completed", conversationId: sessionId, result, atMs: Date.now() })}\n\n`)
+            res.write("data: [DONE]\n\n")
+            res.end()
+          }
+          return true
+        }
+
+        const result = await surface.runTurn({
+          conversationId: sessionId,
+          prompt,
+          ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+          ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+          ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
+          ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {}),
+          ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {})
+        })
+        sendJson(200, result)
+        return true
+      }
+
+      if (req.method === "POST" && sub === "steer") {
+        const body = await readJsonBody()
+        const out = await surface.steer({
+          conversationId: sessionId,
+          message: typeof body["message"] === "string" ? body["message"] : String(body["text"] ?? ""),
+          ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+          ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {})
+        })
+        sendJson(200, out)
+        return true
+      }
+
+      if (req.method === "POST" && sub === "interrupt") {
+        sendJson(200, await surface.interrupt(sessionId))
+        return true
+      }
+    }
+
+    const permMatch = /^\/v1\/agent-q\/permissions\/([^/]+)$/.exec(pathname)
+    if (req.method === "POST" && permMatch) {
+      const requestId = decodeURIComponent(permMatch[1]!)
+      const body = await readJsonBody()
+      const rawDecision = body["decision"]
+      const decision: "once" | "always" | "reject" =
+        rawDecision === "once" || rawDecision === "always" ? rawDecision : "reject"
+      const ok = await surface.replyPermission(
+        requestId,
+        decision,
+        typeof body["sessionId"] === "string" ? body["sessionId"] : undefined,
+        typeof body["message"] === "string" ? body["message"] : undefined
+      )
+      sendJson(200, { ok })
+      return true
+    }
+
+    const questionMatch = /^\/v1\/agent-q\/questions\/([^/]+)$/.exec(pathname)
+    if (req.method === "POST" && questionMatch) {
+      const formId = decodeURIComponent(questionMatch[1]!)
+      const body = await readJsonBody()
+      const answer = (asObj(body["answer"]) ?? {}) as Record<
+        string,
+        string | number | boolean | ReadonlyArray<string>
+      >
+      const ok = await surface.replyQuestion(
+        formId,
+        answer,
+        typeof body["sessionId"] === "string" ? body["sessionId"] : undefined
+      )
+      sendJson(200, { ok })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/chat/completions") {
+      const body = await readJsonBody()
+      const messages = Array.isArray(body["messages"]) ? body["messages"] : []
+      let prompt = ""
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const item = asObj(messages[i])
+        if (!item || item["role"] !== "user") continue
+        if (typeof item["content"] === "string" && item["content"].trim().length > 0) {
+          prompt = item["content"].trim()
+          break
+        }
+        if (Array.isArray(item["content"])) {
+          const parts = item["content"]
+            .map((p) => {
+              const rec = asObj(p)
+              return rec && rec["type"] === "text" && typeof rec["text"] === "string"
+                ? rec["text"]
+                : ""
+            })
+            .filter(Boolean)
+            .join("\n")
+            .trim()
+          if (parts.length > 0) {
+            prompt = parts
+            break
+          }
+        }
+      }
+      const model =
+        typeof body["model"] === "string" && body["model"].trim().length > 0
+          ? body["model"].trim()
+          : AGENT_Q_MODEL_OPTION_ID
+      const conversationId =
+        typeof body["conversation_id"] === "string"
+          ? body["conversation_id"]
+          : typeof body["user"] === "string" && body["user"].startsWith("qconv_")
+            ? body["user"]
+            : undefined
+      const syncUi = typeof body["sync_ui"] === "boolean" ? body["sync_ui"] : false
+      const cwd = typeof body["cwd"] === "string" ? body["cwd"] : undefined
+      const stream = body["stream"] === true
+      const completionId = `chatcmpl-agent-q-${randomUUID().slice(0, 12)}`
+      const created = Math.floor(Date.now() / 1000)
+
+      if (stream) {
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive"
+        })
+        res.write(
+          `data: ${JSON.stringify({
+            id: completionId,
+            object: "chat.completion.chunk",
+            created,
+            model: AGENT_Q_MODEL_ID,
+            choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }]
+          })}\n\n`
+        )
+        const result = await surface.runTurn({
+          ...(conversationId ? { conversationId } : {}),
+          prompt,
+          model,
+          ...(cwd ? { cwd } : {}),
+          syncUi,
+          onEvent: (ev) => {
+            if (res.writableEnded || ev.type !== "engine_event") return
+            if (ev.event.kind === "reply" && ev.event.text.length > 0) {
+              res.write(
+                `data: ${JSON.stringify({
+                  id: completionId,
+                  object: "chat.completion.chunk",
+                  created,
+                  model: AGENT_Q_MODEL_ID,
+                  choices: [
+                    { index: 0, delta: { content: ev.event.text }, finish_reason: null }
+                  ]
+                })}\n\n`
+              )
+            } else if (ev.event.kind === "thought" && ev.event.text.length > 0) {
+              res.write(
+                `data: ${JSON.stringify({
+                  id: completionId,
+                  object: "chat.completion.chunk",
+                  created,
+                  model: AGENT_Q_MODEL_ID,
+                  choices: [
+                    {
+                      index: 0,
+                      delta: { reasoning_content: ev.event.text },
+                      finish_reason: null
+                    }
+                  ]
+                })}\n\n`
+              )
+            }
+          }
+        })
+        if (!res.writableEnded) {
+          const promptTokens = result.stats?.promptTokens ?? Math.max(1, Math.ceil(prompt.length / 4))
+          const completionTokens =
+            result.stats?.outputTokens ?? Math.max(1, Math.ceil(result.reply.length / 4))
+          res.write(
+            `data: ${JSON.stringify({
+              id: completionId,
+              object: "chat.completion.chunk",
+              created,
+              model: AGENT_Q_MODEL_ID,
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: {
+                prompt_tokens: promptTokens,
+                completion_tokens: completionTokens,
+                total_tokens: promptTokens + completionTokens
+              },
+              x_openagents_q: {
+                conversationId: result.conversationId,
+                sessionId: result.sessionId,
+                activities: result.activities,
+                ledgerEpochs: result.diagnostics.qEpochRecompiles,
+                confirmedInvariantsCount: result.ledger?.confirmedInvariants.length ?? 0,
+                durationMs: result.durationMs
+              }
+            })}\n\n`
+          )
+          res.write("data: [DONE]\n\n")
+          res.end()
+        }
+        return true
+      }
+
+      const result = await surface.runTurn({
+        ...(conversationId ? { conversationId } : {}),
+        prompt,
+        model,
+        ...(cwd ? { cwd } : {}),
+        syncUi
+      })
+      const promptTokens = result.stats?.promptTokens ?? Math.max(1, Math.ceil(prompt.length / 4))
+      const completionTokens =
+        result.stats?.outputTokens ?? Math.max(1, Math.ceil(result.reply.length / 4))
+      sendJson(result.ok ? 200 : 500, {
+        id: completionId,
+        object: "chat.completion",
+        created,
+        model: AGENT_Q_MODEL_ID,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: result.reply || result.errorText,
+              ...(result.thought ? { reasoning_content: result.thought } : {})
+            },
+            finish_reason: result.ok ? "stop" : "error"
+          }
+        ],
+        usage: {
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
+          total_tokens: promptTokens + completionTokens
+        },
+        x_openagents_q: {
+          conversationId: result.conversationId,
+          sessionId: result.sessionId,
+          ok: result.ok,
+          ending: result.ending,
+          activities: result.activities,
+          ledger: result.ledger,
+          diagnostics: result.diagnostics,
+          durationMs: result.durationMs
+        }
+      })
+      return true
+    }
+
+    sendJson(404, { ok: false, error: `Unknown control endpoint: ${req.method} ${pathname}` })
+    return true
+  } catch (err) {
+    if (!res.headersSent) {
+      sendJson(400, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    } else if (!res.writableEnded) {
+      res.end()
+    }
+    return true
+  }
+}

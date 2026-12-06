@@ -430,13 +430,19 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       windowBus,
       getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
       getEngine: opts.getEngine,
+      getAgentQControl: () => opts.getRuntime()?.agentQControl ?? null,
       antigravityDelegate,
       claudeDelegate
     }),
     getWorkspaceDir: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getManagedServers: () => mcpStore.listServers(),
     getExcludedServerIdsForRepo: (repo) => mcpStore.getExcludedServerIdsForRepo(repo),
-    getAccessTokenForServer: (serverId) => store.getSecret(mcpTokenSecretKey(serverId), safeStorage)
+    getAccessTokenForServer: (serverId) => store.getSecret(mcpTokenSecretKey(serverId), safeStorage),
+    httpControlHandler: async (req, res) => {
+      const ctrl = opts.getRuntime()?.agentQControl
+      if (!ctrl) return false
+      return await ctrl.handleHttpRequest(req, res)
+    }
   })
   sessionMcpHostRef = sessionMcpHost
 

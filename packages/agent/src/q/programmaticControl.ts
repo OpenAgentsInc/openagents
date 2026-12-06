@@ -1,0 +1,958 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q programmatic control coordinator, discovery manifest, and loopback HTTP/SSE/OpenAI server)
+/**
+ * Unified Programmatic Control Plane for Agent Q (`packages/agent/src/q/programmaticControl.ts`).
+ *
+ * Powers both:
+ * 1. **Live OpenAgents Desktop Loopback Control (`127.0.0.1:<port>`)** — discovered via an
+ *    atomic `0600` manifest (`~/.openagents/desktop-control.json` / `<userData>/desktop-control.json`),
+ *    allowing external scripts, CLIs (`oa-desktop agent-q`), OpenAI SDKs (`/v1/chat/completions`),
+ *    and MCP clients (`/mcp/openagents`) to inspect, drive, stream, and steer Agent Q with
+ *    optional real-time two-way synchronization into the live Electron Desktop UI (`syncUi`).
+ * 2. **Headless Embedded Programmatic Sessions (`createProgrammaticAgentQ`)** — running the
+ *    exact same `OpenAgentsEngine` + `QSymbolicStateLedger` + Step-0 + Class-E `<exec_call>`
+ *    stack in Node/CI/Docker without Electron.
+ */
+import { randomUUID } from "node:crypto"
+import fs from "node:fs"
+import type http from "node:http"
+import os from "node:os"
+import path from "node:path"
+import {
+  AGENT_Q_CONTEXT_TOKENS,
+  AGENT_Q_DISPLAY_NAME,
+  AGENT_Q_MODEL_OPTION_ID,
+  AGENT_Q_OUTPUT_TOKENS
+} from "../agentQProviderPlugin.ts"
+import type {
+  EngineTurnStats,
+  OpenAgentsEngineEvent
+} from "../engine/engineTypes.ts"
+import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
+import { dispatchProgrammaticHttpRequest } from "./programmaticHttpRouter.ts"
+import {
+  DESKTOP_CONTROL_MANIFEST_FILENAME,
+  type AgentQActivityRecord,
+  type AgentQControlStatus,
+  type AgentQDesktopUiBridge,
+  type AgentQSessionDetail,
+  type AgentQSessionMessage,
+  type AgentQSessionSummary,
+  type AgentQStreamEvent,
+  type AgentQTurnRequest,
+  type AgentQTurnResult,
+  type AgentQUiControlCommand,
+  type DesktopControlDiscoveryManifest
+} from "./programmaticTypes.ts"
+
+export * from "./programmaticTypes.ts"
+
+export function isProcessPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err: unknown) {
+    return (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: unknown }).code === "EPERM"
+    )
+  }
+}
+
+export function resolveDesktopControlManifestTargets(opts?: {
+  readonly explicitPath?: string | undefined
+  readonly userDataDir?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly includeHomeDefault?: boolean | undefined
+}): ReadonlyArray<string> {
+  const out: Array<string> = []
+  const seen = new Set<string>()
+  const push = (candidate: string | undefined) => {
+    const clean = candidate?.trim()
+    if (!clean) return
+    const abs = path.resolve(clean)
+    if (seen.has(abs)) return
+    seen.add(abs)
+    out.push(abs)
+  }
+
+  push(opts?.explicitPath ?? process.env["OPENAGENTS_DESKTOP_CONTROL_FILE"])
+  if (opts?.userDataDir) {
+    push(path.join(opts.userDataDir, DESKTOP_CONTROL_MANIFEST_FILENAME))
+  } else if (process.env["OA_USER_DATA_DIR"]?.trim()) {
+    push(path.join(process.env["OA_USER_DATA_DIR"]!.trim(), DESKTOP_CONTROL_MANIFEST_FILENAME))
+  }
+  if (opts?.includeHomeDefault !== false) {
+    const home = opts?.homeDir ?? process.env["HOME"] ?? os.homedir()
+    if (home) {
+      push(path.join(home, ".openagents", DESKTOP_CONTROL_MANIFEST_FILENAME))
+    }
+  }
+  return out
+}
+
+export function writeDesktopControlManifest(
+  manifest: DesktopControlDiscoveryManifest,
+  opts?: {
+    readonly explicitPath?: string | undefined
+    readonly userDataDir?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly includeHomeDefault?: boolean | undefined
+  }
+): ReadonlyArray<string> {
+  const targets = resolveDesktopControlManifestTargets(opts)
+  const written: Array<string> = []
+  const serialized = `${JSON.stringify(manifest, null, 2)}\n`
+  for (const target of targets) {
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+      const tmp = `${target}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
+      fs.writeFileSync(tmp, serialized, { mode: 0o600 })
+      fs.renameSync(tmp, target)
+      written.push(target)
+    } catch {
+      // Best-effort discovery write on read-only test mounts.
+    }
+  }
+  return written
+}
+
+export function removeDesktopControlManifest(
+  paths: ReadonlyArray<string>,
+  expectedPid = process.pid
+): void {
+  for (const filePath of paths) {
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>
+      if (typeof parsed["pid"] === "number" && parsed["pid"] !== expectedPid) {
+        continue
+      }
+      fs.unlinkSync(filePath)
+    } catch {
+      // Ignore cleanup race.
+    }
+  }
+}
+
+export function discoverDesktopControlManifest(opts?: {
+  readonly explicitPath?: string | undefined
+  readonly userDataDir?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly skipPidCheck?: boolean | undefined
+}): { readonly manifest: DesktopControlDiscoveryManifest; readonly sourcePath: string } | null {
+  const candidates = resolveDesktopControlManifestTargets({
+    ...opts,
+    includeHomeDefault: true
+  })
+  for (const filePath of candidates) {
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>
+      const pid = typeof raw["pid"] === "number" ? raw["pid"] : 0
+      const baseUrl = typeof raw["baseUrl"] === "string" ? raw["baseUrl"].trim() : ""
+      const bearerToken = typeof raw["bearerToken"] === "string" ? raw["bearerToken"].trim() : ""
+      if (!baseUrl || !bearerToken || pid <= 0) continue
+      if (!opts?.skipPidCheck && !isProcessPidAlive(pid)) continue
+      const manifest: DesktopControlDiscoveryManifest = {
+        version: 1,
+        pid,
+        baseUrl,
+        mcpUrl:
+          typeof raw["mcpUrl"] === "string" && raw["mcpUrl"].trim().length > 0
+            ? raw["mcpUrl"].trim()
+            : `${baseUrl}/mcp/openagents`,
+        openAiBaseUrl:
+          typeof raw["openAiBaseUrl"] === "string" && raw["openAiBaseUrl"].trim().length > 0
+            ? raw["openAiBaseUrl"].trim()
+            : `${baseUrl}/v1`,
+        bearerToken,
+        startedAtMs: typeof raw["startedAtMs"] === "number" ? raw["startedAtMs"] : 0,
+        activeCwd: typeof raw["activeCwd"] === "string" ? raw["activeCwd"] : process.cwd(),
+        selectedModel:
+          typeof raw["selectedModel"] === "string" ? raw["selectedModel"] : AGENT_Q_MODEL_OPTION_ID,
+        ...(typeof raw["appVersion"] === "string" ? { appVersion: raw["appVersion"] } : {})
+      }
+      return { manifest, sourcePath: filePath }
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
+interface MutableSessionRecord {
+  readonly id: string
+  sessionId: string | null
+  readonly origin: "ui" | "programmatic"
+  model: string
+  cwd: string
+  title: string
+  status: "idle" | "running" | "completed" | "failed" | "stopped"
+  readonly createdAtMs: number
+  updatedAtMs: number
+  readonly messages: Array<AgentQSessionMessage>
+  readonly pendingPermissions: Map<
+    string,
+    Extract<OpenAgentsEngineEvent, { readonly kind: "permission_asked" }>
+  >
+  readonly pendingQuestions: Map<
+    string,
+    Extract<OpenAgentsEngineEvent, { readonly kind: "question_asked" }>
+  >
+  activeAssistantDraft: {
+    startedAtMs: number
+    reply: string
+    thought: string
+    activities: Array<AgentQActivityRecord>
+  } | null
+}
+
+interface ActiveTurnWaiter {
+  readonly conversationId: string
+  readonly startedAtMs: number
+  readonly resolve: (result: AgentQTurnResult) => void
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+const deriveSessionTitle = (prompt: string, fallback: string): string => {
+  const firstLine = prompt.replace(/\s+/g, " ").trim()
+  if (!firstLine) return fallback
+  return firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine
+}
+
+export class AgentQControlCoordinator {
+  private readonly engine: OpenAgentsEngine
+  private readonly uiBridge: AgentQDesktopUiBridge | null
+  private readonly unsubscribeEngine: () => void
+  private readonly sessions = new Map<string, MutableSessionRecord>()
+  private readonly waiters = new Map<string, Array<ActiveTurnWaiter>>()
+  private readonly sessionSubscribers = new Map<string, Set<(ev: AgentQStreamEvent) => void>>()
+  private readonly globalSubscribers = new Set<(ev: AgentQStreamEvent) => void>()
+
+  constructor(opts: {
+    readonly engine: OpenAgentsEngine
+    readonly uiBridge?: AgentQDesktopUiBridge | null | undefined
+  }) {
+    this.engine = opts.engine
+    this.uiBridge = opts.uiBridge ?? null
+    this.unsubscribeEngine = this.engine.addEventListener((event) => {
+      this.onEngineEvent(event)
+    })
+  }
+
+  dispose(): void {
+    this.unsubscribeEngine()
+    for (const list of this.waiters.values()) {
+      for (const w of list) {
+        if (w.timer) clearTimeout(w.timer)
+      }
+    }
+    this.waiters.clear()
+    this.sessionSubscribers.clear()
+    this.globalSubscribers.clear()
+  }
+
+  subscribeSessionEvents(
+    conversationId: string,
+    listener: (ev: AgentQStreamEvent) => void
+  ): () => void {
+    const id = conversationId.trim()
+    let set = this.sessionSubscribers.get(id)
+    if (!set) {
+      set = new Set()
+      this.sessionSubscribers.set(id, set)
+    }
+    set.add(listener)
+    return () => {
+      set?.delete(listener)
+      if (set && set.size === 0) {
+        this.sessionSubscribers.delete(id)
+      }
+    }
+  }
+
+  subscribeAllEvents(listener: (ev: AgentQStreamEvent) => void): () => void {
+    this.globalSubscribers.add(listener)
+    return () => {
+      this.globalSubscribers.delete(listener)
+    }
+  }
+
+  private emitStreamEvent(ev: AgentQStreamEvent): void {
+    const subs = this.sessionSubscribers.get(ev.conversationId)
+    if (subs) {
+      for (const fn of subs) {
+        try {
+          fn(ev)
+        } catch {
+          // ignore subscriber error
+        }
+      }
+    }
+    for (const fn of this.globalSubscribers) {
+      try {
+        fn(ev)
+      } catch {
+        // ignore subscriber error
+      }
+    }
+  }
+
+  private ensureSessionRecord(input: {
+    readonly id: string
+    readonly origin: "ui" | "programmatic"
+    readonly model?: string | undefined
+    readonly cwd?: string | undefined
+    readonly title?: string | undefined
+  }): MutableSessionRecord {
+    const cleanId = input.id.trim() || `qconv_${randomUUID().slice(0, 12)}`
+    let rec = this.sessions.get(cleanId)
+    const now = Date.now()
+    if (!rec) {
+      rec = {
+        id: cleanId,
+        sessionId: this.engine.resolveSessionIdForConversation(cleanId),
+        origin: input.origin,
+        model: input.model?.trim() || this.getSelectedModel(),
+        cwd: input.cwd?.trim() || this.getActiveCwd(),
+        title: input.title?.trim() || `Agent Q ${cleanId.slice(0, 8)}`,
+        status: "idle",
+        createdAtMs: now,
+        updatedAtMs: now,
+        messages: [],
+        pendingPermissions: new Map(),
+        pendingQuestions: new Map(),
+        activeAssistantDraft: null
+      }
+      this.sessions.set(cleanId, rec)
+    } else {
+      if (input.model?.trim()) rec.model = input.model.trim()
+      if (input.cwd?.trim()) rec.cwd = input.cwd.trim()
+      if (input.title?.trim()) rec.title = input.title.trim()
+      const resolvedSid = this.engine.resolveSessionIdForConversation(cleanId)
+      if (resolvedSid) rec.sessionId = resolvedSid
+    }
+    return rec
+  }
+
+  /**
+   * Called by Desktop's IPC message router when a user submits or steers a turn in the UI,
+   * making UI-initiated Agent Q sessions 100% visible, streamable, and steerable programmatically.
+   */
+  recordUiSubmission(input: {
+    readonly conversationId: string
+    readonly text: string
+    readonly model?: string | undefined
+    readonly mode?: "submit" | "steer" | undefined
+  }): void {
+    const convId =
+      input.conversationId.trim() ||
+      this.engine.getActiveConversationId() ||
+      "__desktop_default__"
+    const rec = this.ensureSessionRecord({
+      id: convId,
+      origin: "ui",
+      model: input.model ?? this.getSelectedModel(),
+      cwd: this.getActiveCwd(),
+      title: deriveSessionTitle(input.text, `Chat ${convId.slice(0, 8)}`)
+    })
+    const now = Date.now()
+    rec.messages.push({
+      index: rec.messages.length,
+      role: "user",
+      text: input.text,
+      activities: [],
+      createdAtMs: now,
+      source: input.mode === "steer" ? "steer" : "ui"
+    })
+    rec.status = "running"
+    rec.updatedAtMs = now
+    this.emitStreamEvent({
+      type: "user_message",
+      conversationId: rec.id,
+      text: input.text,
+      source: input.mode === "steer" ? "steer" : "ui",
+      atMs: now
+    })
+  }
+
+  private getSelectedModel(): string {
+    return this.uiBridge?.getSelectedModel() ?? this.engine.getModel()
+  }
+
+  private getActiveCwd(): string {
+    return this.uiBridge?.getActiveCwd() ?? this.engine.getCwd()
+  }
+
+  getStatus(): AgentQControlStatus {
+    const diag = this.engine.getDiagnostics()
+    return {
+      ok: true,
+      pid: process.pid,
+      hostMode: this.uiBridge ? "desktop" : "headless",
+      activeCwd: this.getActiveCwd(),
+      selectedModel: this.getSelectedModel(),
+      activeConversationId: diag.activeConversationId,
+      activeSessionId: diag.activeSessionId ? String(diag.activeSessionId) : null,
+      turnActive: diag.turnActive,
+      sessionCount: this.sessions.size,
+      engineDiagnostics: diag,
+      harness: this.engine.getHarnessDiagnostics(),
+      ...(this.uiBridge?.getExtraStatus ? { extra: this.uiBridge.getExtraStatus() } : {})
+    }
+  }
+
+  async listModels(): Promise<ReadonlyArray<Record<string, unknown>>> {
+    if (this.uiBridge?.listModels) {
+      return await this.uiBridge.listModels()
+    }
+    return [
+      {
+        id: AGENT_Q_MODEL_OPTION_ID,
+        object: "model",
+        name: AGENT_Q_DISPLAY_NAME,
+        providerId: "agent-q",
+        contextLimit: AGENT_Q_CONTEXT_TOKENS,
+        outputLimit: AGENT_Q_OUTPUT_TOKENS,
+        local: true,
+        ready: true,
+        costUsd: 0
+      }
+    ]
+  }
+
+  async uiControl(cmd: AgentQUiControlCommand): Promise<Record<string, unknown>> {
+    switch (cmd.action) {
+      case "select_model": {
+        const model = cmd.model.trim() || AGENT_Q_MODEL_OPTION_ID
+        if (this.uiBridge) {
+          this.uiBridge.setSelectedModel(model)
+        } else {
+          this.engine.setModel(model)
+        }
+        return { ok: true, selectedModel: this.getSelectedModel() }
+      }
+      case "select_conversation": {
+        const conversationId = cmd.conversationId.trim()
+        this.engine.setConversation(conversationId)
+        this.uiBridge?.selectConversationInUi(conversationId)
+        return { ok: true, activeConversationId: conversationId }
+      }
+      case "set_cwd": {
+        const nextCwd = cmd.cwd.trim()
+        const applied = this.uiBridge
+          ? await this.uiBridge.setActiveCwd(nextCwd)
+          : this.engine.setCwd(nextCwd)
+        return { ok: Boolean(applied), activeCwd: this.getActiveCwd() }
+      }
+      case "new_chat": {
+        this.engine.setConversation("")
+        this.uiBridge?.startNewChatInUi?.()
+        return { ok: true }
+      }
+      case "focus_window": {
+        this.uiBridge?.focusWindow?.()
+        return { ok: true }
+      }
+    }
+  }
+
+  createSession(opts?: {
+    readonly id?: string | undefined
+    readonly model?: string | undefined
+    readonly cwd?: string | undefined
+    readonly title?: string | undefined
+    readonly syncUi?: boolean | undefined
+  }): AgentQSessionSummary {
+    const id = opts?.id?.trim() || `qconv_${randomUUID().slice(0, 12)}`
+    const rec = this.ensureSessionRecord({
+      id,
+      origin: "programmatic",
+      model: opts?.model || AGENT_Q_MODEL_OPTION_ID,
+      cwd: opts?.cwd || this.getActiveCwd(),
+      title: opts?.title || `Agent Q ${id.slice(0, 8)}`
+    })
+    if (opts?.syncUi === true && this.uiBridge) {
+      this.uiBridge.setSelectedModel(rec.model)
+      this.uiBridge.selectConversationInUi(rec.id)
+    }
+    return this.toSummary(rec)
+  }
+
+  listSessions(): ReadonlyArray<AgentQSessionSummary> {
+    return Array.from(this.sessions.values())
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .map((r) => this.toSummary(r))
+  }
+
+  getSession(conversationOrSessionId: string): AgentQSessionDetail | null {
+    const clean = conversationOrSessionId.trim()
+    let rec = this.sessions.get(clean)
+    if (!rec) {
+      for (const candidate of this.sessions.values()) {
+        if (candidate.sessionId === clean) {
+          rec = candidate
+          break
+        }
+      }
+    }
+    if (!rec) return null
+    const ledgerSnap = this.engine.getAgentQSymbolicLedger(rec.id)
+    if (ledgerSnap.sessionId) rec.sessionId = ledgerSnap.sessionId
+    return {
+      ...this.toSummary(rec),
+      messages: [...rec.messages],
+      pendingPermissions: Array.from(rec.pendingPermissions.values()),
+      pendingQuestions: Array.from(rec.pendingQuestions.values()),
+      ledger: ledgerSnap.ledger,
+      epochLedgerXml: ledgerSnap.epochLedgerXml
+    }
+  }
+
+  getLedger(conversationOrSessionId?: string) {
+    const target =
+      conversationOrSessionId?.trim() ||
+      this.engine.getActiveConversationId() ||
+      Array.from(this.sessions.keys()).pop() ||
+      ""
+    return this.engine.getAgentQSymbolicLedger(target || undefined)
+  }
+
+  private toSummary(rec: MutableSessionRecord): AgentQSessionSummary {
+    const resolvedSid = this.engine.resolveSessionIdForConversation(rec.id)
+    if (resolvedSid) rec.sessionId = resolvedSid
+    return {
+      id: rec.id,
+      sessionId: rec.sessionId,
+      origin: rec.origin,
+      model: rec.model,
+      cwd: rec.cwd,
+      title: rec.title,
+      status: rec.status,
+      messageCount: rec.messages.length,
+      createdAtMs: rec.createdAtMs,
+      updatedAtMs: rec.updatedAtMs
+    }
+  }
+
+  async runTurn(req: AgentQTurnRequest): Promise<AgentQTurnResult> {
+    const prompt = req.prompt.trim()
+    if (prompt.length === 0) {
+      throw new Error("Agent Q prompt must be non-empty.")
+    }
+    const model = req.model?.trim() || AGENT_Q_MODEL_OPTION_ID
+    const convId = req.conversationId?.trim() || `qconv_${randomUUID().slice(0, 12)}`
+    const cwd = req.cwd?.trim() ? path.resolve(req.cwd.trim()) : this.getActiveCwd()
+    const syncUi = req.syncUi ?? Boolean(this.uiBridge)
+    const rec = this.ensureSessionRecord({
+      id: convId,
+      origin: "programmatic",
+      model,
+      cwd,
+      title: req.title?.trim() || deriveSessionTitle(prompt, `Agent Q ${convId.slice(0, 8)}`)
+    })
+
+    const startedAtMs = Date.now()
+    rec.messages.push({
+      index: rec.messages.length,
+      role: "user",
+      text: prompt,
+      activities: [],
+      createdAtMs: startedAtMs,
+      source: "programmatic"
+    })
+    rec.status = "running"
+    rec.updatedAtMs = startedAtMs
+    rec.activeAssistantDraft = {
+      startedAtMs,
+      reply: "",
+      thought: "",
+      activities: []
+    }
+
+    const unsub = req.onEvent ? this.subscribeSessionEvents(convId, req.onEvent) : null
+
+    try {
+      if (this.uiBridge) {
+        if (syncUi) {
+          this.uiBridge.setSelectedModel(model)
+          if (cwd !== this.uiBridge.getActiveCwd()) {
+            await this.uiBridge.setActiveCwd(cwd)
+          }
+        }
+        this.uiBridge.notifyProgrammaticPromptToUi({
+          conversationId: convId,
+          text: prompt,
+          model,
+          title: rec.title,
+          focusConversation: syncUi
+        })
+      }
+
+      this.emitStreamEvent({
+        type: "session_bound",
+        conversationId: convId,
+        sessionId: rec.sessionId,
+        model,
+        cwd,
+        syncUi,
+        atMs: startedAtMs
+      })
+      this.emitStreamEvent({
+        type: "user_message",
+        conversationId: convId,
+        text: prompt,
+        source: "programmatic",
+        atMs: startedAtMs
+      })
+
+      const completionPromise = new Promise<AgentQTurnResult>((resolve) => {
+        const waiter: ActiveTurnWaiter = {
+          conversationId: convId,
+          startedAtMs,
+          resolve,
+          timer: null
+        }
+        if (req.timeoutMs && req.timeoutMs > 0) {
+          waiter.timer = setTimeout(() => {
+            this.removeWaiter(convId, waiter)
+            void this.engine.interrupt(convId).catch(() => undefined)
+            const ledgerSnap = this.engine.getAgentQSymbolicLedger(convId)
+            const draft = rec.activeAssistantDraft
+            rec.activeAssistantDraft = null
+            rec.status = "stopped"
+            rec.updatedAtMs = Date.now()
+            resolve({
+              ok: false,
+              ending: "timed_out",
+              conversationId: convId,
+              sessionId: ledgerSnap.sessionId ?? rec.sessionId,
+              model,
+              cwd,
+              reply: draft?.reply ?? "",
+              thought: draft?.thought ?? "",
+              activities: draft ? [...draft.activities] : [],
+              errorText: `Turn timed out after ${req.timeoutMs}ms`,
+              ledger: ledgerSnap.ledger,
+              epochLedgerXml: ledgerSnap.epochLedgerXml,
+              diagnostics: this.engine.getHarnessDiagnostics(),
+              durationMs: Math.max(1, Date.now() - startedAtMs)
+            })
+          }, req.timeoutMs)
+          waiter.timer.unref?.()
+        }
+        const list = this.waiters.get(convId) ?? []
+        list.push(waiter)
+        this.waiters.set(convId, list)
+      })
+
+      void this.engine
+        .sendPrompt(prompt, {
+          conversationId: convId,
+          model,
+          cwd
+        })
+        .catch((err: unknown) => {
+          this.finalizeTurn(convId, {
+            ending: "error",
+            text: err instanceof Error ? err.message : String(err)
+          })
+        })
+
+      return await completionPromise
+    } finally {
+      unsub?.()
+    }
+  }
+
+  async steer(input: {
+    readonly conversationId?: string | undefined
+    readonly message: string
+    readonly model?: string | undefined
+    readonly syncUi?: boolean | undefined
+  }): Promise<{ readonly ok: boolean; readonly conversationId: string }> {
+    const text = input.message.trim()
+    if (!text) return { ok: false, conversationId: "" }
+    const convId =
+      input.conversationId?.trim() ||
+      this.engine.getActiveConversationId() ||
+      Array.from(this.sessions.keys()).pop() ||
+      `qconv_${randomUUID().slice(0, 12)}`
+    const model = input.model?.trim() || AGENT_Q_MODEL_OPTION_ID
+    const rec = this.ensureSessionRecord({
+      id: convId,
+      origin: "programmatic",
+      model
+    })
+    const now = Date.now()
+    rec.messages.push({
+      index: rec.messages.length,
+      role: "user",
+      text,
+      activities: [],
+      createdAtMs: now,
+      source: "steer"
+    })
+    rec.status = "running"
+    rec.updatedAtMs = now
+    if (input.syncUi !== false && this.uiBridge) {
+      this.uiBridge.notifyProgrammaticPromptToUi({
+        conversationId: convId,
+        text,
+        model,
+        title: rec.title,
+        focusConversation: true
+      })
+    }
+    this.emitStreamEvent({
+      type: "user_message",
+      conversationId: convId,
+      text,
+      source: "steer",
+      atMs: now
+    })
+    await this.engine.steer(text, { conversationId: convId, model })
+    return { ok: true, conversationId: convId }
+  }
+
+  async interrupt(conversationId?: string): Promise<{ readonly ok: true; readonly conversationId: string }> {
+    const convId = conversationId?.trim() || this.engine.getActiveConversationId()
+    await this.engine.interrupt(convId || undefined)
+    if (convId) {
+      const rec = this.sessions.get(convId)
+      if (rec && rec.status === "running") {
+        rec.status = "stopped"
+        rec.updatedAtMs = Date.now()
+      }
+    }
+    return { ok: true, conversationId: convId }
+  }
+
+  async replyPermission(
+    requestId: string,
+    decision: "once" | "always" | "reject",
+    sessionId?: string,
+    message?: string
+  ): Promise<boolean> {
+    return await this.engine.replyPermission(requestId, decision, sessionId, message)
+  }
+
+  async replyQuestion(
+    formId: string,
+    answer: Record<string, string | number | boolean | ReadonlyArray<string>>,
+    sessionId?: string
+  ): Promise<boolean> {
+    return await this.engine.replyQuestion(formId, answer, sessionId)
+  }
+
+  private removeWaiter(conversationId: string, waiter: ActiveTurnWaiter): void {
+    const list = this.waiters.get(conversationId)
+    if (!list) return
+    const idx = list.indexOf(waiter)
+    if (idx >= 0) list.splice(idx, 1)
+    if (list.length === 0) this.waiters.delete(conversationId)
+  }
+
+  private resolveConversationKeyForEvent(event: OpenAgentsEngineEvent): string {
+    if ("conversationId" in event && typeof event.conversationId === "string" && event.conversationId.trim()) {
+      return event.conversationId.trim()
+    }
+    if ("sessionId" in event && typeof event.sessionId === "string" && event.sessionId.trim()) {
+      for (const rec of this.sessions.values()) {
+        if (rec.sessionId === event.sessionId.trim()) return rec.id
+      }
+    }
+    return this.engine.getActiveConversationId() || "__desktop_default__"
+  }
+
+  private onEngineEvent(event: OpenAgentsEngineEvent): void {
+    if (event.kind === "ready") return
+    const convId = this.resolveConversationKeyForEvent(event)
+    const now = Date.now()
+    const rec = this.ensureSessionRecord({
+      id: convId,
+      origin: "ui"
+    })
+    rec.updatedAtMs = now
+    if ("sessionId" in event && typeof event.sessionId === "string" && event.sessionId.trim()) {
+      rec.sessionId = event.sessionId.trim()
+    }
+
+    if (event.kind === "turn_started") {
+      rec.status = "running"
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = {
+          startedAtMs: now,
+          reply: "",
+          thought: "",
+          activities: []
+        }
+      }
+    } else if (event.kind === "thought") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.thought += event.text
+    } else if (event.kind === "reply") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.reply += event.text
+    } else if (event.kind === "view") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.activities.push({
+        kind: "view",
+        summary: `Read ${event.path}`,
+        path: event.path,
+        atMs: now
+      })
+    } else if (event.kind === "command") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.activities.push({
+        kind: "command",
+        summary: event.command,
+        command: event.command,
+        exit: event.exit,
+        output: event.output.slice(0, 2000),
+        atMs: now
+      })
+    } else if (event.kind === "ask") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.activities.push({
+        kind: "ask",
+        summary: event.command,
+        command: event.command,
+        atMs: now
+      })
+    } else if (event.kind === "subagent_spawned") {
+      if (!rec.activeAssistantDraft) {
+        rec.activeAssistantDraft = { startedAtMs: now, reply: "", thought: "", activities: [] }
+      }
+      rec.activeAssistantDraft.activities.push({
+        kind: "subagent",
+        summary: `${event.agent}: ${event.description}`,
+        atMs: now
+      })
+    } else if (event.kind === "permission_asked") {
+      rec.pendingPermissions.set(event.id, event)
+    } else if (event.kind === "permission_replied") {
+      rec.pendingPermissions.delete(event.id)
+    } else if (event.kind === "question_asked") {
+      rec.pendingQuestions.set(event.id, event)
+    } else if (event.kind === "question_resolved") {
+      rec.pendingQuestions.delete(event.id)
+    }
+
+    this.emitStreamEvent({
+      type: "engine_event",
+      conversationId: convId,
+      event,
+      atMs: now
+    })
+
+    if (event.kind === "ended") {
+      this.finalizeTurn(convId, {
+        ending: event.ending,
+        text: event.text,
+        stats: event.stats
+      })
+    }
+  }
+
+  private finalizeTurn(
+    convId: string,
+    ended: {
+      readonly ending: string
+      readonly text: string
+      readonly stats?: EngineTurnStats | undefined
+    }
+  ): void {
+    const rec = this.ensureSessionRecord({ id: convId, origin: "programmatic" })
+    const now = Date.now()
+    const draft = rec.activeAssistantDraft
+    rec.activeAssistantDraft = null
+    rec.pendingPermissions.clear()
+    rec.pendingQuestions.clear()
+
+    const isError =
+      ended.ending === "error" ||
+      ended.ending === "failed" ||
+      ended.ending === "auth_required" ||
+      ended.ending === "usage_limit"
+    const isStopped = ended.ending === "interrupted" || ended.ending === "cancelled"
+    rec.status = isError ? "failed" : isStopped ? "stopped" : "completed"
+    rec.updatedAtMs = now
+
+    const reply = (draft?.reply && draft.reply.length > 0 ? draft.reply : isError ? "" : ended.text).trim()
+    const errorText = isError ? ended.text : ""
+    const durationMs = Math.max(1, now - (draft?.startedAtMs ?? now))
+    const activities = draft ? [...draft.activities] : []
+    const thought = draft?.thought ?? ""
+
+    rec.messages.push({
+      index: rec.messages.length,
+      role: "assistant",
+      text: reply,
+      ...(thought.length > 0 ? { thought } : {}),
+      activities,
+      ...(errorText.length > 0 ? { errorText } : {}),
+      ending: ended.ending,
+      ...(ended.stats ? { stats: ended.stats } : {}),
+      createdAtMs: now,
+      durationMs,
+      source: rec.origin
+    })
+
+    const ledgerSnap = this.engine.getAgentQSymbolicLedger(convId)
+    if (ledgerSnap.sessionId) rec.sessionId = ledgerSnap.sessionId
+
+    const result: AgentQTurnResult = {
+      ok: !isError && !isStopped,
+      ending: ended.ending,
+      conversationId: convId,
+      sessionId: ledgerSnap.sessionId ?? rec.sessionId,
+      model: rec.model,
+      cwd: rec.cwd,
+      reply,
+      thought,
+      activities,
+      errorText,
+      ...(ended.stats ? { stats: ended.stats } : {}),
+      ledger: ledgerSnap.ledger,
+      epochLedgerXml: ledgerSnap.epochLedgerXml,
+      diagnostics: this.engine.getHarnessDiagnostics(),
+      durationMs
+    }
+
+    this.emitStreamEvent({
+      type: "turn_completed",
+      conversationId: convId,
+      result,
+      atMs: now
+    })
+
+    const list = this.waiters.get(convId)
+    if (list && list.length > 0) {
+      const waiter = list.shift()!
+      if (list.length === 0) this.waiters.delete(convId)
+      if (waiter.timer) clearTimeout(waiter.timer)
+      waiter.resolve(result)
+    }
+  }
+
+  /**
+   * Handles authenticated `/v1/*` programmatic HTTP, SSE, and OpenAI-compatible requests.
+   * Returns `true` if the route matched `/v1/*` and a response was written.
+   */
+  async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+    return await dispatchProgrammaticHttpRequest(this, req, res)
+  }
+}

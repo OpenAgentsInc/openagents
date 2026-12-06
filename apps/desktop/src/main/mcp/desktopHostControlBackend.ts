@@ -6,8 +6,10 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import {
+  AGENT_Q_MODEL_OPTION_ID,
   OpenAgentsOsVmmClient,
   queryOpenAgentsOsStatus,
+  type AgentQControlCoordinator,
   type AntigravityDelegateManager,
   type ClaudeDelegateManager,
   type HostControlMcpBackend,
@@ -34,6 +36,7 @@ export interface DesktopHostControlBackendDeps {
   readonly windowBus: DesktopWindowBus
   readonly getNotificationsEnabled: () => boolean
   readonly getEngine: () => OpenAgentsEngine | null
+  readonly getAgentQControl?: (() => AgentQControlCoordinator | null) | undefined
   readonly antigravityDelegate: AntigravityDelegateManager
   readonly claudeDelegate: ClaudeDelegateManager
   readonly confirmLocalCommand?: ((input: {
@@ -51,8 +54,9 @@ interface InMemoryWorkspaceState {
 
 interface TrackedHostSession {
   readonly id: string
-  readonly harness: "openagents" | "antigravity" | "claude"
+  readonly harness: "agent-q" | "openagents" | "antigravity" | "claude"
   readonly workspacePath: string
+  model?: string | undefined
   title: string
   status: "idle" | "running" | "completed" | "failed" | "stopped"
   updatedAtMs: number
@@ -159,6 +163,7 @@ export function createDesktopHostControlBackend(
         harness: "antigravity"
       }))
       return [
+        { id: AGENT_Q_MODEL_OPTION_ID, label: "Agent Q", harness: "agent-q" },
         { id: "google/gemini-4-neon", label: "Gemini 4 Neon", harness: "openagents" },
         ...agyModels,
         { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", harness: "claude" }
@@ -266,10 +271,14 @@ export function createDesktopHostControlBackend(
       const id = `hses_${randomUUID().slice(0, 12)}`
       const wsPath = path.resolve(input.workspacePath || deps.getActiveCwd())
       const now = Date.now()
+      const effectiveModel =
+        input.model?.trim() ||
+        (input.harness === "agent-q" ? AGENT_Q_MODEL_OPTION_ID : undefined)
       const tracked: TrackedHostSession = {
         id,
         harness: input.harness,
         workspacePath: wsPath,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
         title: input.title?.trim() || `${input.harness} session`,
         status: input.prompt?.trim() ? "running" : "idle",
         updatedAtMs: now,
@@ -344,10 +353,49 @@ export function createDesktopHostControlBackend(
               })
             })
         } else {
+          const qCtrl = deps.getAgentQControl?.() ?? null
           const eng = deps.getEngine()
-          if (eng) {
+          if (qCtrl) {
+            void qCtrl
+              .runTurn({
+                conversationId: id,
+                prompt: promptText,
+                cwd: wsPath,
+                title: tracked.title,
+                ...(effectiveModel ? { model: effectiveModel } : {}),
+                syncUi: input.syncUi ?? false
+              })
+              .then((res) => {
+                tracked.status = res.ok
+                  ? "completed"
+                  : res.ending === "interrupted" || res.ending === "cancelled"
+                    ? "stopped"
+                    : "failed"
+                tracked.updatedAtMs = Date.now()
+                tracked.messages.push({
+                  index: tracked.messages.length,
+                  role: "assistant",
+                  text: res.reply || res.errorText || "",
+                  createdAtMs: tracked.updatedAtMs
+                })
+              })
+              .catch((err: unknown) => {
+                tracked.status = "failed"
+                tracked.updatedAtMs = Date.now()
+                tracked.messages.push({
+                  index: tracked.messages.length,
+                  role: "assistant",
+                  text: err instanceof Error ? err.message : String(err),
+                  createdAtMs: tracked.updatedAtMs
+                })
+              })
+          } else if (eng) {
             void eng
-              .sendPrompt(promptText, { conversationId: id })
+              .sendPrompt(promptText, {
+                conversationId: id,
+                cwd: wsPath,
+                ...(effectiveModel ? { model: effectiveModel } : {})
+              })
               .then(() => {
                 tracked.status = "completed"
                 tracked.updatedAtMs = Date.now()
@@ -392,6 +440,50 @@ export function createDesktopHostControlBackend(
         if (tracked.harness === "claude") {
           const res = await deps.claudeDelegate.sendMessage(tracked.subagentId, input.message)
           return { ok: res.ok, mode: input.mode }
+        }
+      }
+      if (tracked.harness === "agent-q" || tracked.harness === "openagents") {
+        const qCtrl = deps.getAgentQControl?.() ?? null
+        if (qCtrl) {
+          if (input.mode === "steer" && tracked.status === "running") {
+            const steered = await qCtrl.steer({
+              conversationId: tracked.id,
+              message: input.message,
+              ...(tracked.model ? { model: tracked.model } : {}),
+              syncUi: false
+            })
+            return { ok: steered.ok, mode: input.mode }
+          }
+          tracked.status = "running"
+          void qCtrl
+            .runTurn({
+              conversationId: tracked.id,
+              prompt: input.message,
+              cwd: tracked.workspacePath,
+              ...(tracked.model ? { model: tracked.model } : {}),
+              syncUi: false
+            })
+            .then((res) => {
+              tracked.status = res.ok ? "completed" : "failed"
+              tracked.updatedAtMs = Date.now()
+              tracked.messages.push({
+                index: tracked.messages.length,
+                role: "assistant",
+                text: res.reply || res.errorText || "",
+                createdAtMs: tracked.updatedAtMs
+              })
+            })
+            .catch((err: unknown) => {
+              tracked.status = "failed"
+              tracked.updatedAtMs = Date.now()
+              tracked.messages.push({
+                index: tracked.messages.length,
+                role: "assistant",
+                text: err instanceof Error ? err.message : String(err),
+                createdAtMs: tracked.updatedAtMs
+              })
+            })
+          return { ok: true, mode: input.mode }
         }
       }
       return { ok: true, mode: input.mode }
@@ -449,6 +541,13 @@ export function createDesktopHostControlBackend(
             await deps.antigravityDelegate.stop(tracked.subagentId).catch(() => undefined)
           } else if (tracked.harness === "claude") {
             await deps.claudeDelegate.stop(tracked.subagentId).catch(() => undefined)
+          }
+        } else if (tracked.harness === "agent-q" || tracked.harness === "openagents") {
+          const qCtrl = deps.getAgentQControl?.() ?? null
+          if (qCtrl) {
+            await qCtrl.interrupt(tracked.id).catch(() => undefined)
+          } else {
+            await deps.getEngine()?.interrupt(tracked.id).catch(() => undefined)
           }
         }
         tracked.status = "stopped"
@@ -653,6 +752,18 @@ export function createDesktopHostControlBackend(
         ...(input.vmRamGb !== undefined ? { vmRamGb: input.vmRamGb } : {}),
         ...(input.vmCpus !== undefined ? { vmCpus: input.vmCpus } : {})
       })
+    },
+
+    async getAgentQLedger(input) {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (qCtrl) {
+        return { ok: true, ...qCtrl.getLedger(input.sessionId) }
+      }
+      const eng = deps.getEngine()
+      if (eng) {
+        return { ok: true, ...eng.getAgentQSymbolicLedger(input.sessionId) }
+      }
+      return { ok: false, error: "Engine not initialized." }
     }
   }
 }

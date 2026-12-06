@@ -619,6 +619,19 @@ export const AppWorkerEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("creditsRefresh"),
     autoClaim: Schema.Boolean
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("programmatic_prompt"),
+    conversationId: Schema.String,
+    text: Schema.String,
+    model: Schema.String,
+    title: Schema.String,
+    focusConversation: Schema.Boolean
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("programmatic_ui_sync"),
+    selectedModel: Schema.optional(Schema.String),
+    conversationId: Schema.optional(Schema.String)
   })
 ])
 export type AppWorkerEvent = typeof AppWorkerEvent.Type
@@ -835,6 +848,26 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
         kind: "creditsRefresh",
         autoClaim: asBool(obj["autoClaim"])
       }
+    case "programmatic_prompt": {
+      const text = asString(obj["text"]).trim()
+      if (convId.length === 0 || text.length === 0) return null
+      return {
+        kind: "programmatic_prompt",
+        conversationId: convId,
+        text,
+        model: asString(obj["model"], "agent-q/agent-q"),
+        title: asString(obj["title"], text.slice(0, 60)),
+        focusConversation: asBool(obj["focusConversation"])
+      }
+    }
+    case "programmatic_ui_sync": {
+      const selectedModel = asString(obj["selectedModel"]).trim()
+      return {
+        kind: "programmatic_ui_sync",
+        ...(selectedModel.length > 0 ? { selectedModel } : {}),
+        ...convField
+      }
+    }
     default:
       return null
   }

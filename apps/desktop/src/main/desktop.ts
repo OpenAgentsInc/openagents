@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron main desktop controller delegating to DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325).
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
+  AgentQControlCoordinator,
   createAntigravityDelegatePlugin,
   createClaudeDelegatePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
@@ -8,16 +9,19 @@ import {
   DEFAULT_SUBQ_BASE_URL,
   ERGO_API_KEY_SECRET_NAME,
   FIREWORKS_DEFAULT_BASE_URL,
+  isAgentQModelSelection,
   makeDefaultErgoEndpointStatus,
   makeDefaultFireworksEndpointStatus,
   makeDefaultSubqEndpointStatus,
   OpenAgentsEngine,
+  removeDesktopControlManifest,
   resolveEffectiveErgoEndpointUrl,
   resolveFireworksApiKey,
   resolveLoginShellEnv,
   shouldBypassCloudAuthForSubmit,
   SUBQ_API_KEY_SECRET_NAME,
-  syncExternalAgentDelegatesNamespace
+  syncExternalAgentDelegatesNamespace,
+  writeDesktopControlManifest
 } from "@openagentsinc/agent"
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import {
@@ -40,6 +44,7 @@ import {
   type LocalModelControllerDeps
 } from "./psionic/localModelController.ts"
 import { createDesktopCollaborators, exportDesktopRuntimeDiagnostics } from "./runtimeFactory.ts"
+import { buildDesktopModelsList } from "./providers/byokDesktopHelpers.ts"
 import {
   evaluatePackagedPsionicSmoke,
   runPackagedSmokeCheck,
@@ -215,7 +220,8 @@ function ensureRuntime(): DesktopRuntime {
     if (!status) return
     const diag = engine.getDiagnostics()
     if (!diag.turnActive) return
-    if (c.getCurrentPrefs().selectedModel !== "psionic/qwen4-35b-a3b") return
+    const selected = c.getCurrentPrefs().selectedModel
+    if (selected !== "psionic/qwen4-35b-a3b" && !isAgentQModelSelection(selected)) return
     windowBus.pushEventToWeb({
       kind: "turn_status",
       phase: status.phase,
@@ -226,6 +232,68 @@ function ensureRuntime(): DesktopRuntime {
   })
   authManager.onSessionChange((session) => {
     engine.setAccessToken(session?.accessToken ?? null)
+  })
+
+  const agentQControl = new AgentQControlCoordinator({
+    engine,
+    uiBridge: {
+      getSelectedModel: () => rt?.prefs.selectedModel ?? c.initialPrefs.selectedModel,
+      setSelectedModel: (model) => {
+        if (!rt) return
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: model })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+        windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+        windowBus.pushEventToWeb({
+          kind: "programmatic_ui_sync",
+          selectedModel: rt.prefs.selectedModel
+        })
+      },
+      getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
+      setActiveCwd: (cwd) => applyWorkingDirectory(cwd),
+      selectConversationInUi: (conversationId) => {
+        engine.setConversation(conversationId)
+        windowBus.pushEventToWeb({
+          kind: "programmatic_ui_sync",
+          conversationId
+        })
+      },
+      startNewChatInUi: () => {
+        windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "new-chat")
+      },
+      focusWindow: () => {
+        const w = windowBus.primaryWindow()
+        if (w && !w.isDestroyed()) {
+          if (w.isMinimized()) w.restore()
+          w.show()
+          w.focus()
+        }
+      },
+      notifyProgrammaticPromptToUi: (payload) => {
+        windowBus.pushEventToWeb({
+          kind: "programmatic_prompt",
+          ...payload
+        })
+      },
+      listModels: async () => {
+        const localSnap = await localModels.getSnapshotAsync().catch(() => null)
+        return buildDesktopModelsList(
+          localSnap,
+          rt?.ergoStatus ?? null,
+          rt?.subqStatus ?? null,
+          rt?.fireworksStatus ?? null
+        ) as unknown as ReadonlyArray<Record<string, unknown>>
+      },
+      getExtraStatus: () => ({
+        appVersion: getDisplayAppVersion(),
+        localOnlyMode: rt?.localOnlyMode ?? false,
+        authVerified: rt?.authVerified ?? false,
+        qwen4Server: qwen4Local.getServerSnapshot(),
+        mcpPort: c.sessionMcpHost.getPort()
+      })
+    }
   })
 
   const fwResolved = resolveFireworksApiKey(store, safeStorage)
@@ -245,6 +313,8 @@ function ensureRuntime(): DesktopRuntime {
     localModels,
     desktopHostSwarmSync: c.desktopHostSwarmSync,
     engine,
+    agentQControl,
+    desktopControlManifestPaths: [],
     claudeDelegate,
     antigravityDelegate,
     mcpStore: c.mcpStore,
@@ -287,7 +357,36 @@ function ensureRuntime(): DesktopRuntime {
     claude: claudeDelegate,
     antigravity: antigravityDelegate
   }).catch(() => undefined)
-  void c.sessionMcpHost.start().catch(() => undefined)
+  void c.sessionMcpHost
+    .start()
+    .then(({ baseUrl }) => {
+      if (!rt) return
+      let userDataDir: string | undefined
+      try {
+        userDataDir = app.getPath("userData")
+      } catch {
+        userDataDir = undefined
+      }
+      rt.desktopControlManifestPaths = writeDesktopControlManifest(
+        {
+          version: 1,
+          pid: process.pid,
+          baseUrl,
+          mcpUrl: `${baseUrl}/mcp/openagents`,
+          openAiBaseUrl: `${baseUrl}/v1`,
+          bearerToken: c.sessionMcpHost.getBearerSecret(),
+          startedAtMs: Date.now(),
+          activeCwd: rt.activeCwd,
+          selectedModel: rt.prefs.selectedModel,
+          appVersion: getDisplayAppVersion()
+        },
+        {
+          userDataDir,
+          includeHomeDefault: !isSmokeExitEnabled()
+        }
+      )
+    })
+    .catch(() => undefined)
   runtime = rt
   return rt
 }
@@ -548,6 +647,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     quitCleanupInFlight = true
     releaseSleepBlocker()
     setDesktopBadgeCount(0)
+    removeDesktopControlManifest(rt.desktopControlManifestPaths)
+    rt.agentQControl.dispose()
     void Promise.allSettled([
       rt.terminalManager.kill(),
       rt.localModels.dispose(),

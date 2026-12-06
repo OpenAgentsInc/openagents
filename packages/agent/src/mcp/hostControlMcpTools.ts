@@ -40,7 +40,7 @@ export interface HostControlMcpToolSpec {
 
 export interface HostControlSessionSummary {
   readonly id: string
-  readonly harness: "openagents" | "antigravity" | "claude" | string
+  readonly harness: "agent-q" | "openagents" | "antigravity" | "claude" | string
   readonly title: string
   readonly status: "idle" | "running" | "completed" | "failed" | "stopped"
   readonly workspacePath: string
@@ -90,7 +90,7 @@ export interface HostControlMcpBackend {
     readonly branch?: string | undefined
     readonly setupScript?: string | undefined
     readonly initialPrompt?: string | undefined
-    readonly harness?: "openagents" | "antigravity" | "claude" | undefined
+    readonly harness?: "agent-q" | "openagents" | "antigravity" | "claude" | undefined
   }) => Promise<{
     readonly workspace: HostControlWorkspaceSummary
     readonly sessionId?: string | undefined
@@ -104,10 +104,11 @@ export interface HostControlMcpBackend {
   readonly getSessions: (ids: ReadonlyArray<string>) => Promise<ReadonlyArray<HostControlSessionSummary>>
   readonly createSession: (input: {
     readonly workspacePath?: string | undefined
-    readonly harness: "openagents" | "antigravity" | "claude"
+    readonly harness: "agent-q" | "openagents" | "antigravity" | "claude"
     readonly title?: string | undefined
     readonly prompt?: string | undefined
     readonly model?: string | undefined
+    readonly syncUi?: boolean | undefined
   }) => Promise<HostControlSessionSummary>
   readonly sendSessionMessage: (input: {
     readonly sessionId: string
@@ -192,6 +193,9 @@ export interface HostControlMcpBackend {
   }>) | undefined
   readonly getOpenAgentsOsStatus?: (() => Promise<OpenAgentsOsStatusSnapshot>) | undefined
   readonly openAgentsOsVmmControl?: ((input: OpenAgentsOsVmmControlInput) => Promise<unknown>) | undefined
+  readonly getAgentQLedger?: ((input: {
+    readonly sessionId?: string | undefined
+  }) => Promise<unknown>) | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> =>
@@ -317,7 +321,7 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
         branch: { type: "string" },
         setupScript: { type: "string" },
         initialPrompt: { type: "string" },
-        harness: { type: "string", enum: ["openagents", "antigravity", "claude"] }
+        harness: { type: "string", enum: ["agent-q", "openagents", "antigravity", "claude"] }
       },
       required: ["repoRoot", "name"],
       additionalProperties: false
@@ -354,15 +358,16 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
   },
   {
     name: "CreateSession",
-    description: "Creates a new OpenAgents, Google Antigravity, or Claude session in the target workspace.",
+    description: "Creates a new Agent Q, OpenAgents, Google Antigravity, or Claude session in the target workspace.",
     inputSchema: {
       type: "object",
       properties: {
         workspacePath: { type: "string" },
-        harness: { type: "string", enum: ["openagents", "antigravity", "claude"] },
+        harness: { type: "string", enum: ["agent-q", "openagents", "antigravity", "claude"] },
         title: { type: "string" },
         prompt: { type: "string" },
-        model: { type: "string" }
+        model: { type: "string" },
+        syncUi: { type: "boolean" }
       },
       required: ["harness"],
       additionalProperties: false
@@ -552,6 +557,18 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
       required: ["action"],
       additionalProperties: false
     }
+  },
+  {
+    name: "GetAgentQLedger",
+    description:
+      "Reads Agent Q's live QSymbolicStateLedger (epochIndex, verifiedFacts, falsifiedDeadEnds, activeHypotheses, subgoals, predictionCalibration) and <epoch_ledger> XML for a session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }
+      },
+      additionalProperties: false
+    }
   }
 ]
 
@@ -588,7 +605,10 @@ export async function dispatchHostControlMcpTool(
         ...(asStr(args["branch"]).trim() ? { branch: asStr(args["branch"]).trim() } : {}),
         ...(asStr(args["setupScript"]).trim() ? { setupScript: asStr(args["setupScript"]).trim() } : {}),
         ...(asStr(args["initialPrompt"]).trim() ? { initialPrompt: asStr(args["initialPrompt"]).trim() } : {}),
-        ...(harnessRaw === "openagents" || harnessRaw === "antigravity" || harnessRaw === "claude"
+        ...(harnessRaw === "agent-q" ||
+        harnessRaw === "openagents" ||
+        harnessRaw === "antigravity" ||
+        harnessRaw === "claude"
           ? { harness: harnessRaw }
           : {})
       })
@@ -605,14 +625,17 @@ export async function dispatchHostControlMcpTool(
       return { sessions: await backend.getSessions(asStrArray(args["ids"])) }
     case "CreateSession": {
       const harnessRaw = asStr(args["harness"]).trim()
-      const harness: "openagents" | "antigravity" | "claude" =
-        harnessRaw === "antigravity" || harnessRaw === "claude" ? harnessRaw : "openagents"
+      const harness: "agent-q" | "openagents" | "antigravity" | "claude" =
+        harnessRaw === "agent-q" || harnessRaw === "antigravity" || harnessRaw === "claude"
+          ? harnessRaw
+          : "openagents"
       return await backend.createSession({
         harness,
         ...(asStr(args["workspacePath"]).trim() ? { workspacePath: asStr(args["workspacePath"]).trim() } : {}),
         ...(asStr(args["title"]).trim() ? { title: asStr(args["title"]).trim() } : {}),
         ...(asStr(args["prompt"]).trim() ? { prompt: asStr(args["prompt"]).trim() } : {}),
-        ...(asStr(args["model"]).trim() ? { model: asStr(args["model"]).trim() } : {})
+        ...(asStr(args["model"]).trim() ? { model: asStr(args["model"]).trim() } : {}),
+        ...(typeof args["syncUi"] === "boolean" ? { syncUi: args["syncUi"] } : {})
       })
     }
     case "SendSessionMessage": {
@@ -806,6 +829,15 @@ export async function dispatchHostControlMcpTool(
         ...(input.idempotent !== undefined ? { idempotent: input.idempotent } : {}),
         ...(input.vmRamGb !== undefined ? { vmRamGb: input.vmRamGb } : {}),
         ...(input.vmCpus !== undefined ? { vmCpus: input.vmCpus } : {})
+      })
+    }
+    case "GetAgentQLedger": {
+      if (!backend.getAgentQLedger) {
+        return { ok: false, error: "GetAgentQLedger is not configured on this host." }
+      }
+      const sid = asStr(args["sessionId"]).trim()
+      return await backend.getAgentQLedger({
+        ...(sid ? { sessionId: sid } : {})
       })
     }
     default:

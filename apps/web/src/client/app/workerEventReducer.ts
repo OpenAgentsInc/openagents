@@ -13,11 +13,13 @@ import {
   type AppMessage,
   type AppModel,
   type AppSubagentState,
+  type AppThreadSnapshot,
   type AppWorkerEvent,
   EMPTY_APP_CREDITS,
   isAppInteractiveAuth
 } from "./schemas.ts"
 import {
+  isCloudAuthBypassModel,
   isLocalPsionicModel,
   upsertConversationChronological,
   writeCachedAppMsgStats
@@ -203,6 +205,158 @@ export const applyWorkerEvent = (
   if (event.kind === "creditsRefresh") {
     return { model, commands: [] }
   }
+  if (event.kind === "programmatic_ui_sync") {
+    const nextSelectedModel = event.selectedModel?.trim() || model.selectedModel
+    const unlockLocalOnly =
+      model.authState === "signed_out" && isCloudAuthBypassModel(nextSelectedModel)
+    const targetConvId = event.conversationId?.trim() ?? ""
+    if (targetConvId.length > 0 && targetConvId !== model.conversationId) {
+      const nextBackground: Record<string, AppThreadSnapshot> = { ...model.backgroundThreads }
+      if (model.conversationId.length > 0 && model.messages.length > 0) {
+        nextBackground[model.conversationId] = {
+          conversationId: model.conversationId,
+          activeTurnId: model.activeTurnId,
+          submitting: model.submitting,
+          streaming: model.streaming,
+          cwd: model.cwd,
+          lastSyncedSeq: model.lastSyncedSeq,
+          messages: [...model.messages]
+        }
+      }
+      const restored = nextBackground[targetConvId]
+      delete nextBackground[targetConvId]
+      return {
+        model: {
+          ...model,
+          ...(unlockLocalOnly ? { authState: "local_only" as const, authLabel: "Local Mode" } : {}),
+          selectedModel: nextSelectedModel,
+          conversationId: targetConvId,
+          activeTurnId: restored?.activeTurnId ?? "",
+          submitting: restored?.submitting ?? false,
+          streaming: restored?.streaming ?? false,
+          lastSyncedSeq: restored?.lastSyncedSeq ?? 0,
+          messages: restored ? [...restored.messages] : [],
+          backgroundThreads: nextBackground
+        },
+        commands: []
+      }
+    }
+    return {
+      model: {
+        ...model,
+        ...(unlockLocalOnly ? { authState: "local_only" as const, authLabel: "Local Mode" } : {}),
+        selectedModel: nextSelectedModel
+      },
+      commands: []
+    }
+  }
+  if (event.kind === "programmatic_prompt") {
+    const nowMs = at > 0 ? at : Date.now()
+    const userSeq = model.nextSeq + 1
+    const assistantSeq = model.nextSeq + 2
+    const turnId = generateAppUuid()
+    const nextConversations = upsertConversationChronological(model.conversations, {
+      id: event.conversationId,
+      title: event.title,
+      workspace: model.cwd,
+      sourceDevice: "programmatic",
+      updatedMs: nowMs
+    })
+    const userMsg: AppMessage = {
+      id: `msg-${userSeq}`,
+      role: "user",
+      text: event.text,
+      rawText: event.text,
+      activity: [],
+      errorText: "",
+      startedAtMs: 0,
+      durationMs: null,
+      streaming: false,
+      fadeActive: false
+    }
+    const assistantMsg: AppMessage = {
+      id: `msg-${assistantSeq}`,
+      role: "assistant",
+      text: "",
+      rawText: "",
+      activity: [],
+      errorText: "",
+      startedAtMs: nowMs,
+      durationMs: null,
+      model: event.model,
+      statusPhase: "Running programmatic turn…",
+      statusDetail: event.model,
+      streaming: true,
+      fadeActive: event.focusConversation
+    }
+
+    if (!event.focusConversation) {
+      const existingBg = model.backgroundThreads[event.conversationId]
+      const nextBg: AppThreadSnapshot = {
+        conversationId: event.conversationId,
+        activeTurnId: turnId,
+        submitting: false,
+        streaming: true,
+        cwd: existingBg?.cwd ?? model.cwd,
+        lastSyncedSeq: existingBg?.lastSyncedSeq ?? 0,
+        messages: [...(existingBg?.messages ?? []), userMsg, assistantMsg]
+      }
+      return {
+        model: {
+          ...model,
+          conversations: nextConversations,
+          nextSeq: assistantSeq,
+          backgroundThreads: {
+            ...model.backgroundThreads,
+            [event.conversationId]: nextBg
+          }
+        },
+        commands: []
+      }
+    }
+
+    const unlockLocalOnly =
+      model.authState === "signed_out" && isCloudAuthBypassModel(event.model)
+    const nextBackground: Record<string, AppThreadSnapshot> = { ...model.backgroundThreads }
+    let baseMessages: ReadonlyArray<AppMessage> = model.messages
+    if (model.conversationId !== event.conversationId) {
+      if (model.conversationId.length > 0 && model.messages.length > 0) {
+        nextBackground[model.conversationId] = {
+          conversationId: model.conversationId,
+          activeTurnId: model.activeTurnId,
+          submitting: model.submitting,
+          streaming: model.streaming,
+          cwd: model.cwd,
+          lastSyncedSeq: model.lastSyncedSeq,
+          messages: [...model.messages]
+        }
+      }
+      const restored = nextBackground[event.conversationId]
+      delete nextBackground[event.conversationId]
+      baseMessages = restored ? [...restored.messages] : []
+    }
+    scrollThreadToBottom(false, true)
+    return {
+      model: {
+        ...model,
+        ...(unlockLocalOnly ? { authState: "local_only" as const, authLabel: "Local Mode" } : {}),
+        selectedModel: event.model,
+        conversationId: event.conversationId,
+        conversations: nextConversations,
+        activeTurnId: turnId,
+        submitting: false,
+        streaming: true,
+        nextSeq: assistantSeq,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: model.flushGen + 1,
+        messages: [...baseMessages, userMsg, assistantMsg],
+        backgroundThreads: nextBackground
+      },
+      commands: []
+    }
+  }
   if (event.kind === "auth") {
     if (event.state === "signed_in") {
       const changedAccount =
@@ -237,7 +391,7 @@ export const applyWorkerEvent = (
       if (!isElectronLocalModelHost()) {
         return { model, commands: [] }
       }
-      const nextSelected = isLocalPsionicModel(model.selectedModel)
+      const nextSelected = isCloudAuthBypassModel(model.selectedModel)
         ? model.selectedModel
         : "psionic/inkling-2-mini"
       const hasLocalOption = model.availableModels.some((m) => isLocalPsionicModel(m.id))

@@ -26,6 +26,7 @@ import {
 import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
+import { runAgentQPackagedProgrammaticE2E } from "./agentQProgrammaticSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
 
@@ -884,6 +885,14 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       : null
     const swarmSmokeOk = !swarmSmokeRequired || Boolean(swarmLiveE2E?.ok === true)
 
+    const agentQSmokeRequired = smokeEnv.agentQ
+    const agentQLiveE2E = agentQSmokeRequired
+      ? await runAgentQPackagedProgrammaticE2E(rt, win, {
+          repoRoot: resolveDevRepoRoot()
+        })
+      : null
+    const agentQSmokeOk = !agentQSmokeRequired || Boolean(agentQLiveE2E?.ok === true)
+
     const isolationSmokeRequired = smokeEnv.isolation
     const artRep = (domCheck.isolationE2E?.["artifactReport"] as Record<string, unknown> | undefined) ?? null
     const mcpRep = (domCheck.isolationE2E?.["mcpReport"] as Record<string, unknown> | undefined) ?? null
@@ -939,6 +948,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       ergoSmokeOk &&
       qwen4SmokeOk &&
       swarmSmokeOk &&
+      agentQSmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
       harnessDiag.shellSandboxWraps === 0 &&
@@ -981,6 +991,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4Installed: qwen4ResolvedPaths.installed,
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
         swarmUiE2E: swarmLiveE2E,
+        agentQProgrammaticE2E: agentQLiveE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,
         shellSandboxWraps: harnessDiag.shellSandboxWraps,
@@ -1020,6 +1031,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.qwen4Local.dispose().catch(() => undefined)
+    await rt.sessionMcpHost.close().catch(() => undefined)
     await rt.engine.close()
     rt.store.close()
     app.exit(ok ? 0 : 1)
@@ -1029,6 +1041,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.qwen4Local.dispose().catch(() => undefined)
+    await rt.sessionMcpHost.close().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)
     rt.store.close()
     app.exit(1)

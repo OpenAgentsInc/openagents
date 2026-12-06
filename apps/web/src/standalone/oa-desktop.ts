@@ -22,6 +22,11 @@ import {
   watchExecReactive
 } from "./oa-desktop/convex.ts"
 import {
+  agentQCliUsageText,
+  resolveLocalDesktopControlEndpoint,
+  runAgentQSubcommand
+} from "./oa-desktop/agent-q.ts"
+import {
   DESKTOP_CHATS_CAPABILITY,
   DESKTOP_CHATS_COMMAND_PREFIX,
   DESKTOP_WORKTREE_CAPABILITY,
@@ -59,7 +64,9 @@ export {
   formatWorktreeOutput,
   watchExecReactive,
   listHostsConvex,
-  execConvex
+  execConvex,
+  resolveLocalDesktopControlEndpoint,
+  runAgentQSubcommand
 }
 
 const usageText = (): string =>
@@ -72,7 +79,8 @@ const usageText = (): string =>
   "  oa-desktop worktree ensure --repo OWNER/REPO --branch BRANCH --thread ID [--base-ref REF] [--host LABEL_OR_ID] [--json] [--http-only]\n" +
   "  oa-desktop worktree list [--thread ID] [--host LABEL_OR_ID] [--json] [--http-only]\n" +
   "  oa-desktop worktree status --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n" +
-  "  oa-desktop worktree remove --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n"
+  "  oa-desktop worktree remove --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n" +
+  agentQCliUsageText()
 
 const bodyErrorText = (body: Record<string, unknown>): string =>
   typeof body["error"] === "string" && body["error"].length > 0
@@ -84,6 +92,10 @@ export const runCli = async (argv: ReadonlyArray<string>): Promise<number> => {
   if (!sub || sub === "-h" || sub === "--help") {
     process.stderr.write(usageText())
     return 0
+  }
+
+  if (sub === "agent-q") {
+    return await runAgentQSubcommand(argv.slice(1))
   }
 
   const httpOnly = argv.includes("--http-only")

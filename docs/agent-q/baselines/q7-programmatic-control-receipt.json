@@ -1,0 +1,111 @@
+{
+  "phase": "Q7",
+  "receiptType": "programmatic-control-benchmark",
+  "recordedAt": "2026-12-06T17:19:35.347Z",
+  "costUsd": 0,
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v24.13.1",
+    "qwen4Endpoint": "http://127.0.0.1:8093",
+    "qwen4Model": "qwen4-35b-a3b"
+  },
+  "controlPlaneOverheadN50": {
+    "manifestDiscovery": {
+      "count": 50,
+      "minMs": 0.034084000000802916,
+      "p50Ms": 0.05,
+      "p95Ms": 0.1,
+      "maxMs": 0.3098340000005919,
+      "meanMs": 0.06
+    },
+    "httpStatusGet": {
+      "count": 50,
+      "minMs": 0.303250000000844,
+      "p50Ms": 0.45,
+      "p95Ms": 3.12,
+      "maxMs": 15.03320900000017,
+      "meanMs": 1.09
+    },
+    "httpUiControlPost": {
+      "count": 50,
+      "minMs": 0.3907500000004802,
+      "p50Ms": 0.56,
+      "p95Ms": 2.12,
+      "maxMs": 16.813790999999583,
+      "meanMs": 1.01
+    },
+    "httpLedgerGet": {
+      "count": 50,
+      "minMs": 0.18095800000446616,
+      "p50Ms": 0.24,
+      "p95Ms": 0.6,
+      "maxMs": 0.9065409999966505,
+      "meanMs": 0.3
+    }
+  },
+  "surfaces": {
+    "directCoordinatorCodingFix": {
+      "ok": true,
+      "discountBugFixedOnDisk": true,
+      "wallMs": 19596.65,
+      "toolActivities": 4,
+      "ttftMs": 19195,
+      "tokPerSec": 8.6,
+      "promptTokens": null,
+      "outputTokens": 4,
+      "replyPreview": "FIXED_850"
+    },
+    "loopbackSseStreamTurnMultiTurn": {
+      "turn1Cold": {
+        "ok": true,
+        "wallMs": 13153.73,
+        "firstSseFrameMs": 6.12,
+        "sseEventsCount": 17,
+        "promptTokens": null,
+        "cachedTokens": 0,
+        "tokPerSec": 9.1,
+        "reply": "SERVICE_PORT=9418"
+      },
+      "turn2WarmSnapshotB": {
+        "ok": true,
+        "wallMs": 1063.99,
+        "promptTokens": null,
+        "cachedTokens": 0,
+        "tokPerSec": 9.4,
+        "reply": "BUILD_TAG=aurora-q7"
+      },
+      "uiSyncedPromptsCount": 3
+    },
+    "openAiChatCompletionsStream": {
+      "ok": true,
+      "wallMs": 11882,
+      "sseChunks": 7,
+      "content": "703"
+    },
+    "mcpHostControlLoopback": {
+      "ok": true,
+      "wallMs": 11646.4,
+      "messageCount": 2,
+      "ledgerOk": true
+    },
+    "standaloneOaDesktopCli": {
+      "statusSubprocessMs": 41.37,
+      "statusOk": true,
+      "runSubprocessWallMs": 11748.64,
+      "runOk": true,
+      "reply": "CLI_BENCH_OK"
+    },
+    "midTurnSteerControl": {
+      "steerAckOk": true,
+      "steerHttpRoundTripMs": 28.86,
+      "steerPreemptionsRecorded": 1
+    }
+  },
+  "harnessInvariants": {
+    "prefixInvalidations": 0,
+    "qStepZeroBriefings": 2,
+    "qClassEExecCalls": 0,
+    "shellSandboxWraps": 0
+  }
+}

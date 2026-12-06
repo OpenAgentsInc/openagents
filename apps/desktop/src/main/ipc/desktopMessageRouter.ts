@@ -4,6 +4,8 @@ import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import {
+  isAgentQModelSelection,
+  isQwen4LocalModelSelection,
   isTextOnlyModelSelection,
   sanitizeImageAttachments,
   shouldBypassCloudAuthForSubmit
@@ -105,7 +107,12 @@ export function handleDesktopMessageWithContext(
             )
           : undefined
         rt.engine.setConversation(conversationId)
-        if (rt.authVerified && !rt.localOnlyMode && !isSmokeExitEnabled()) {
+        if (
+          !isSmokeExitEnabled() &&
+          ((rt.authVerified && !rt.localOnlyMode) ||
+            isAgentQModelSelection(rt.prefs.selectedModel) ||
+            isQwen4LocalModelSelection(rt.prefs.selectedModel))
+        ) {
           void rt.engine.prewarmInferenceConnection().catch(() => undefined)
         }
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
@@ -118,7 +125,12 @@ export function handleDesktopMessageWithContext(
       return
 
     case "prewarmInference":
-      if (rt.authVerified && !rt.localOnlyMode && !isSmokeExitEnabled()) {
+      if (
+        !isSmokeExitEnabled() &&
+        ((rt.authVerified && !rt.localOnlyMode) ||
+          isAgentQModelSelection(rt.prefs.selectedModel) ||
+          isQwen4LocalModelSelection(rt.prefs.selectedModel))
+      ) {
         void rt.engine.prewarmInferenceConnection().catch(() => undefined)
       }
       return
@@ -266,7 +278,7 @@ export function handleDesktopMessageWithContext(
           ctx.pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+              "Sign in to run OpenAgents Cloud models, or switch to Agent Q (Local · $0), Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
           })
         } else {
           ctx.pushAuthStateToWeb(null)
@@ -282,6 +294,12 @@ export function handleDesktopMessageWithContext(
         return
       }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
+      rt.agentQControl?.recordUiSubmission({
+        conversationId,
+        text: candidateText,
+        model: rt.prefs.selectedModel,
+        mode: "steer"
+      })
       replyAck(id, true)
       void rt.engine.steer(candidateText, {
         ...(conversationId.length > 0 ? { conversationId } : {}),
@@ -297,7 +315,7 @@ export function handleDesktopMessageWithContext(
           ctx.pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+              "Sign in to run OpenAgents Cloud models, or switch to Agent Q (Local · $0), Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
           })
         } else {
           ctx.pushAuthStateToWeb(null)
@@ -331,6 +349,12 @@ export function handleDesktopMessageWithContext(
         return
       }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
+      rt.agentQControl?.recordUiSubmission({
+        conversationId,
+        text: candidateText,
+        model: rt.prefs.selectedModel,
+        mode: "submit"
+      })
       replyAck(id, true)
       if (rawFileAttachments.length === 0) {
         void rt.engine.sendPrompt(candidateText, {

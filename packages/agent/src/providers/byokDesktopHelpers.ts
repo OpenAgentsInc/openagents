@@ -174,7 +174,7 @@ export function isTextOnlyModelSelection(
   modelId: string,
   opts?: { readonly qwen4VisionReady?: boolean | undefined }
 ): boolean {
-  if (isQwen4LocalModelSelection(modelId)) {
+  if (isQwen4LocalModelSelection(modelId) || isAgentQModelSelection(modelId)) {
     return opts?.qwen4VisionReady === false
   }
   return (

@@ -1,5 +1,6 @@
 // Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337 #14342).
 import type {
+  AgentQControlCoordinator,
   AntigravityDelegateManager,
   AntigravityDelegateStatus,
   DetachedAgentRunnerClient,
@@ -122,6 +123,8 @@ export interface DesktopRuntime {
   readonly localModels: LocalModelController
   readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined
   readonly engine: OpenAgentsEngine
+  readonly agentQControl: AgentQControlCoordinator
+  desktopControlManifestPaths: ReadonlyArray<string>
   readonly claudeDelegate: ClaudeDelegateManager
   readonly antigravityDelegate: AntigravityDelegateManager
   readonly mcpStore: DesktopMcpAndReviewStore

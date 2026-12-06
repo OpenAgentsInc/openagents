@@ -1,6 +1,10 @@
 import { OpenCode } from "@opencode/sdk/effect"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
+  AGENT_Q_MODEL_ID,
+  AGENT_Q_PROVIDER_ID
+} from "../agentQProviderPlugin.ts"
+import {
   FIREWORKS_PROVIDER_ID,
   type FireworksProviderPluginOptions
 } from "../fireworksProviderPlugin.ts"
@@ -48,12 +52,15 @@ async function prewarmLocalQwen4Prefix(
   opts?: {
     readonly force?: boolean | undefined
     readonly timeoutMs?: number | undefined
+    readonly providerId?: string | undefined
   }
 ): Promise<InferencePrewarmResult> {
   if (ctx.activeSessions.size > 0) {
     return { warmed: false, skippedReason: "in_flight", elapsedMs: 0 }
   }
-  const ensureBase = ctx.options.psionic?.ensureQwen4ServerBaseUrl
+  const ensureBase =
+    ctx.options.agentQ?.ensureQwen4ServerBaseUrl ??
+    ctx.options.psionic?.ensureQwen4ServerBaseUrl
   if (!ensureBase) {
     return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
   }
@@ -110,9 +117,12 @@ async function prewarmLocalQwen4Prefix(
   const prewarmController = new AbortController()
   activeQwen4PrewarmByCtx.set(ctx, prewarmController)
 
+  const isAgentQ = opts?.providerId === AGENT_Q_PROVIDER_ID
   const systemPrompt = buildCompactLocalCodingSystemPrompt({
     cwd: ctx.cwd,
-    modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
+    modelIdentity: isAgentQ
+      ? resolveHarnessModelIdentity(AGENT_Q_PROVIDER_ID, AGENT_Q_MODEL_ID)
+      : resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
     contextTokens
   })
   const reasoningEffort = mapPsionicQwen4ReasoningEffort(
@@ -235,11 +245,26 @@ export async function prewarmInferenceConnection(
   if (active.providerID !== OPENAGENTS_PROVIDER_ID) {
     const candidateModel = opts?.model ?? ctx.selectedModel
     if (
+      active.providerID === AGENT_Q_PROVIDER_ID &&
+      typeof (
+        ctx.options.agentQ?.ensureQwen4ServerBaseUrl ??
+        ctx.options.psionic?.ensureQwen4ServerBaseUrl
+      ) === "function"
+    ) {
+      return prewarmLocalQwen4Prefix(ctx, active.contextTokens, {
+        ...opts,
+        providerId: AGENT_Q_PROVIDER_ID
+      })
+    }
+    if (
       active.providerID === PSIONIC_PROVIDER_ID &&
       isPsionicQwen4ModelId(candidateModel) &&
       typeof ctx.options.psionic?.ensureQwen4ServerBaseUrl === "function"
     ) {
-      return prewarmLocalQwen4Prefix(ctx, active.contextTokens, opts)
+      return prewarmLocalQwen4Prefix(ctx, active.contextTokens, {
+        ...opts,
+        providerId: PSIONIC_PROVIDER_ID
+      })
     }
     return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
   }

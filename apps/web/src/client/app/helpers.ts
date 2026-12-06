@@ -160,7 +160,7 @@ export const isAppModelTextOnly = (
   modelId: string,
   lm?: AppLocalModelSnapshot | null
 ): boolean => {
-  if (isPsionicQwen4Model(modelId)) {
+  if (isPsionicQwen4Model(modelId) || isAgentQModel(modelId)) {
     return !isQwen4VisionReady(lm)
   }
   return (

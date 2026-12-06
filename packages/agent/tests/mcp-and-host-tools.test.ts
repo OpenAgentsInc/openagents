@@ -171,8 +171,9 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     }
   })
 
-  it("serves all 23 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
-    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 23)
+  it("serves all 24 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
+    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 24)
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetAgentQLedger"))
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mcp-host-"))
     const comments: Array<DiffCommentRecord> = []

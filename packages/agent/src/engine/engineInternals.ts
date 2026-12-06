@@ -175,6 +175,7 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly authLostSessions: Set<string>
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
+  readonly eventListeners: Set<(event: OpenAgentsEngineEvent) => void>
   localTelemetry: ProviderTurnTelemetry | null
   readonly lastPrewarmAtByEndpoint: Map<string, number>
   readonly inFlightPrewarmByEndpoint: Map<string, Promise<InferencePrewarmResult>>
@@ -275,6 +276,7 @@ export const createOpenAgentsEngineContext = (
     authLostSessions: new Set<string>(),
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
+    eventListeners: new Set<(event: OpenAgentsEngineEvent) => void>(),
     localTelemetry: null,
     lastPrewarmAtByEndpoint: new Map<string, number>(),
     inFlightPrewarmByEndpoint: new Map<string, Promise<InferencePrewarmResult>>(),
