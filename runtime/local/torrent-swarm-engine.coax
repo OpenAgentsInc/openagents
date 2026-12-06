@@ -727,6 +727,20 @@ oa_lookup_sibling_sha256 :: (file_path: string, out_hex64: [] u8) -> bool #effec
   return false;
 }
 
+oa_bt_skip_optional_wire_msg :: (buf: [] const u8) -> int #effects(all) {
+  // Skip standard BEP 5 PORT (9) and BEP 6 SUGGEST_PIECE (13) / ALLOWED_FAST (17)
+  // frames emitted by qBittorrent/libtorrent/Transmission peers when DHT/FAST bits are set.
+  if buf.count < 5 { return 0; }
+  raw_len := bt_get_u32_be(buf, 0);
+  mid := cast(int) buf[4];
+  if (mid == 9 && raw_len == 3) || ((mid == 13 || mid == 17) && raw_len == 5) {
+    total := 4 + cast(int) raw_len;
+    if buf.count < total { return -1; }
+    return total;
+  }
+  return 0;
+}
+
 oa_seed_entry_id :: (e: SwarmSeedEntry, out_hex: [] u8) -> string #effects(all) {
   if e.has_v2 { return oa_hex_encode(e.infohash_v2[..], out_hex); }
   if e.has_v1 { return oa_hex_encode(e.infohash_v1[..], out_hex); }
@@ -913,7 +927,7 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
         merged_has_v1 = true;
         merged_ih1 = se_sib.infohash_v1;
       }
-      if !merged_has_v2 && se_sib.has_v2 {
+      if se_sib.has_v2 && (!merged_has_v2 || sib > s) {
         merged_has_v2 = true;
         merged_ih2 = se_sib.infohash_v2;
       }
@@ -1878,6 +1892,13 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
         continue;
       }
 
+      skip_n := oa_bt_skip_optional_wire_msg(d[0].conns[cid].rx_buf[p0..<p1]);
+      if skip_n < 0 { break; }
+      if skip_n > 0 {
+        d[0].conns[cid].rx_pos += skip_n;
+        continue;
+      }
+
       f := bt_wire_read_frame(d[0].conns[cid].rx_buf[p0..<p1]);
       if f.status == BT_FRAME_MORE { break; }
       if f.status == BT_FRAME_BAD { oa_seed_drop_conn(d, cid); return; }
@@ -2088,6 +2109,9 @@ oa_seed_run :: (
   _ = bt_make_peer_id(ent[..], d[0].peer_id[..]);
 
   lsn := cxsock_listen_any(CXSOCK_IPV4, bind_port);
+  if lsn < 0 && bind_port > 0 {
+    lsn = cxsock_listen_any(CXSOCK_IPV4, 0);
+  }
   if lsn < 0 {
     tool_errln("openagents-swarm: failed to bind TCP seed listener");
     return 1;
@@ -2400,8 +2424,11 @@ SwarmFetchSession :: struct {
   part_fd: int;
   has_swarm_meta: bool;
   has_torrent_layers: bool;
+  torrent_is_hybrid: bool;
   piece_length: int;
   piece_count: int;
+  wire_piece_offset: int;
+  wire_piece_count: int;
   upstream_bytes: int;
   target_bytes: int;
   pieces_root: [32] u8;
@@ -2482,6 +2509,10 @@ SwarmFetchSession :: struct {
   state_json_buf: [32768] u8;
   state_hex_buf: [4096] u8;
   dht_rt: [1] BtDhtRuntime;
+}
+
+oa_fetch_wire_piece_count :: (s: SwarmFetchSession) -> int {
+  return ifx s.wire_piece_count > s.piece_count then s.wire_piece_count else s.piece_count;
 }
 
 oa_fetch_connected_peers :: (s: [] SwarmFetchSession, out_lan: [] int) -> int {
@@ -2749,6 +2780,7 @@ oa_fetch_fill_pipeline :: (s: [] SwarmFetchSession, cid: int) #effects(all) {
   if s[0].sched[0].verified_count >= s[0].sched[0].piece_count || s[0].sched[0].aborted_bad_header { return; }
 
   now_b := cxsock_now_ms();
+  wire_pc := oa_fetch_wire_piece_count(s[0]);
   req_wire: [17] u8;
   while s[0].conns[cid].inflight_blocks < s[0].conns[cid].pipeline_limit {
     if !bt_bucket_consume(s[0].dl_bucket[..], BT_SCHED_BLOCK_BYTES, now_b) { break; }
@@ -2763,7 +2795,7 @@ oa_fetch_fill_pipeline :: (s: [] SwarmFetchSession, cid: int) #effects(all) {
     for slot: 0..<OA_SWARM_FETCH_ACTIVE {
       if !s[0].active[slot].in_use { continue; }
       pidx := s[0].active[slot].piece_index;
-      if !oa_fetch_peer_has_piece(s[0].conns[cid], s[0].piece_count, pidx) { continue; }
+      if !oa_fetch_peer_has_piece(s[0].conns[cid], wire_pc, s[0].wire_piece_offset + pidx) { continue; }
       for b: 0..<s[0].active[slot].block_count {
         if s[0].active[slot].blk_state[b] == cast(u8) BT_BLK_NEED {
           picked_slot = slot;
@@ -2791,7 +2823,7 @@ oa_fetch_fill_pipeline :: (s: [] SwarmFetchSession, cid: int) #effects(all) {
       for p: 0..<limit_p {
         if !co_bit_get(s[0].bitfield[..], s[0].piece_count, p)
         && s[0].leases[p] == CoByteSource.none
-        && oa_fetch_peer_has_piece(s[0].conns[cid], s[0].piece_count, p) {
+        && oa_fetch_peer_has_piece(s[0].conns[cid], wire_pc, s[0].wire_piece_offset + p) {
           s[0].leases[p] = CoByteSource.swarm;
           pidx = p;
           break;
@@ -2828,7 +2860,7 @@ oa_fetch_fill_pipeline :: (s: [] SwarmFetchSession, cid: int) #effects(all) {
       s[0].active[picked_slot].single_peer = -1;
     }
     s[0].conns[cid].inflight_blocks += 1;
-    _ = bt_wire_encode_triple(BT_MSG_REQUEST, pidx, begin, blen, req_wire[..]);
+    _ = bt_wire_encode_triple(BT_MSG_REQUEST, s[0].wire_piece_offset + pidx, begin, blen, req_wire[..]);
     _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], req_wire[..]);
   }
 }
@@ -2971,10 +3003,18 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
         continue;
       }
 
+      skip_n := oa_bt_skip_optional_wire_msg(s[0].conns[cid].rx_buf[p0..<p1]);
+      if skip_n < 0 { break; }
+      if skip_n > 0 {
+        s[0].conns[cid].rx_pos += skip_n;
+        continue;
+      }
+
       f := bt_wire_read_frame(s[0].conns[cid].rx_buf[p0..<p1]);
       if f.status == BT_FRAME_MORE { break; }
       if f.status == BT_FRAME_BAD { oa_fetch_drop_conn(s, cid, false); return; }
       s[0].conns[cid].rx_pos += f.consumed;
+      wire_pc := oa_fetch_wire_piece_count(s[0]);
 
       if f.msg_id == BT_MSG_CHOKE {
         s[0].conns[cid].peer_choking = true;
@@ -2987,23 +3027,24 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
         s[0].conns[cid].have_all = true;
         oa_fetch_fill_pipeline(s, cid);
       } else if f.msg_id == BT_MSG_HAVE {
-        if f.index >= 0 && f.index < s[0].piece_count {
-          _ = bt_bitfield_set(s[0].conns[cid].bitfield[0..<bt_bitfield_bytes(s[0].piece_count)], s[0].piece_count, f.index);
+        if f.index >= 0 && f.index < wire_pc && wire_pc <= OA_SWARM_MAX_PIECES {
+          _ = bt_bitfield_set(s[0].conns[cid].bitfield[0..<bt_bitfield_bytes(wire_pc)], wire_pc, f.index);
           oa_fetch_fill_pipeline(s, cid);
         }
       } else if f.msg_id == BT_MSG_BITFIELD {
         ps := p0 + f.payload_start;
         pe := p0 + f.payload_end;
         bf_in := s[0].conns[cid].rx_buf[ps..<pe];
-        if bt_bitfield_valid(bf_in, s[0].piece_count) {
+        if wire_pc <= OA_SWARM_MAX_PIECES && bf_in.count <= OA_SWARM_BITFIELD_BYTES && bt_bitfield_valid(bf_in, wire_pc) {
           for b_i: 0..<bf_in.count { s[0].conns[cid].bitfield[b_i] = bf_in[b_i]; }
           oa_fetch_fill_pipeline(s, cid);
         }
       } else if f.msg_id == BT_MSG_PIECE {
         if s[0].conns[cid].inflight_blocks > 0 { s[0].conns[cid].inflight_blocks -= 1; }
+        local_pidx := f.index - s[0].wire_piece_offset;
         slot := -1;
         for sl: 0..<OA_SWARM_FETCH_ACTIVE {
-          if s[0].active[sl].in_use && s[0].active[sl].piece_index == f.index {
+          if s[0].active[sl].in_use && s[0].active[sl].piece_index == local_pidx {
             slot = sl;
             break;
           }
@@ -3020,7 +3061,7 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
             _ = sha256_fast(payload, s[0].active[slot].leaf_hashes[bidx * 32..<(bidx + 1) * 32]);
 
             // 2. Write target slice directly to .part (clipped to target_bytes for httpRangeEnd!):
-            file_off := f.index * s[0].piece_length + f.begin;
+            file_off := local_pidx * s[0].piece_length + f.begin;
             if file_off < s[0].target_bytes {
               max_w := s[0].target_bytes - file_off;
               wlen := ifx f.length < max_w then f.length else max_w;
@@ -3188,7 +3229,11 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
         fin := cxsock_connect_finish(s[0].conns[c].sock_h);
         if fin == 0 {
           s[0].conns[c].connecting = false;
-          ih := ifx s[0].has_v2 then s[0].infohash_v2[0..<20] else s[0].infohash_v1[..];
+          // BEP 52 hybrid initiator rule: for a true hybrid .torrent (meta.has_v1 && meta.has_v2),
+          // send v1 infohash with v2 reserved bit so hybrid peers upgrade to v2 while v1 peers match.
+          // When --btmh and --repo-btih come from separate swarms (no hybrid .torrent), prefer v2 first.
+          use_v1 := s[0].has_v1 && (!s[0].has_v2 || s[0].torrent_is_hybrid);
+          ih := ifx use_v1 then s[0].infohash_v1[..] else s[0].infohash_v2[0..<20];
           hs_wire: [BT_HANDSHAKE_BYTES] u8;
           _ = bt_handshake_encode(ih, s[0].peer_id[..], true, hs_wire[..]);
           _ = oa_fetch_conn_queue(s[0].conns[c..<c + 1], hs_wire[..]);
@@ -3292,6 +3337,7 @@ oa_extract_pf_repo_from_webseed :: (ws: string, base_url: string, out_repo: [] u
 oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effects(all) {
   s[0].has_swarm_meta = false;
   s[0].has_torrent_layers = false;
+  s[0].torrent_is_hybrid = false;
   s[0].piece_layer_len = 0;
   s[0].tracker_count = 0;
   for ti: 0..<8 { s[0].tracker_slots[ti] = SwarmTrackerSlot.{}; }
@@ -3426,8 +3472,8 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
 
   // 3. Parse `.torrent` if obtained (always with `bt_metainfo_parse_ex(..., false)` for external PirateFace .torrents!):
   if s[0].torrent_len > 0 {
-    files: [32] BtFileEntry;
-    arena: [4096] u8;
+    files: [256] BtFileEntry;
+    arena: [32768] u8;
     meta := bt_metainfo_parse_ex(s[0].torrent_raw[0..<s[0].torrent_len], files[..], arena[..], false);
     if meta.ok {
       s[0].piece_length = meta.piece_length;
@@ -3435,6 +3481,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
       s[0].infohash_v1 = meta.infohash_v1;
       s[0].has_v2 = meta.has_v2;
       s[0].infohash_v2 = meta.infohash_v2;
+      s[0].torrent_is_hybrid = meta.has_v1 && meta.has_v2;
 
       pick_f := 0;
       if opts.path_in_repo.count > 0 {
@@ -3460,6 +3507,26 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
       }
       if meta.file_count > 0 {
         fe := files[pick_f];
+        if meta.piece_length > 0 && (meta.has_v2 || meta.file_count == 1) {
+          w_off := 0;
+          for fi: 0..<pick_f {
+            if files[fi].length > 0 {
+              w_off += (files[fi].length - 1) / meta.piece_length + 1;
+            }
+          }
+          w_tot := 0;
+          if meta.has_v1 && meta.pieces_v1_end > meta.pieces_v1_start {
+            w_tot = (meta.pieces_v1_end - meta.pieces_v1_start) / 20;
+          } else {
+            for fi: 0..<meta.file_count {
+              if files[fi].length > 0 {
+                w_tot += (files[fi].length - 1) / meta.piece_length + 1;
+              }
+            }
+          }
+          s[0].wire_piece_offset = w_off;
+          s[0].wire_piece_count = w_tot;
+        }
         if s[0].upstream_bytes <= 0 { s[0].upstream_bytes = fe.length; }
         if fe.has_pieces_root {
           s[0].pieces_root = fe.pieces_root;
@@ -3673,6 +3740,8 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   s[0].known_count = 0;
   s[0].banned_count = 0;
   s[0].piece_length = 0;
+  s[0].wire_piece_offset = 0;
+  s[0].wire_piece_count = 0;
   s[0].effective_url_len = 0;
   s[0].paused = false;
   s[0].configured_dl_limit_bps = opts.max_download_bps;

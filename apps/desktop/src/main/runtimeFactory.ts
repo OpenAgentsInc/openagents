@@ -97,8 +97,14 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   })
   const hasAnyPiratefaceKey = (): boolean =>
     store.hasSecret("psionic.pirateface_key") || hasPiratefaceConfigKeyOnDisk()
+  const parsedSwarmPort = Number(process.env["OPENAGENTS_SWARM_PORT"] ?? "")
+  const swarmBindPort =
+    Number.isInteger(parsedSwarmPort) && parsedSwarmPort > 0 && parsedSwarmPort <= 65535
+      ? parsedSwarmPort
+      : 6881
   const swarmSeedManager = new SwarmSeedManager({
     binaryPath: swarmBinaryPath,
+    bindPort: swarmBindPort,
     getEnabled: () => getCurrentPrefs().localModelSeedSwarm !== false,
     getMaxUploadMbps: () => getCurrentPrefs().localModelMaxUploadMbps ?? 10,
     getMaxDownloadMbps: () => getCurrentPrefs().localModelMaxDownloadMbps ?? 0,

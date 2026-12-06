@@ -204,6 +204,14 @@ oa_cmd_seed :: (a: [] Args) -> int #effects(all) {
   }
 
   port := oa_parse_int(args_value(a, "--port", "0"), 0);
+  if port <= 0 {
+    port_env_buf: [32] u8;
+    port_env := proc_getenv("OPENAGENTS_SWARM_PORT", port_env_buf[..]);
+    if port_env.count > 0 {
+      env_p := oa_parse_int(port_env, 0);
+      if env_p > 0 && env_p <= 65535 { port = env_p; }
+    }
+  }
   lsd_port := oa_parse_int(args_value(a, "--lsd-port", "0"), 0);
   enable_lsd := !args_has(a, "--no-lsd");
   enable_trackers := !args_has(a, "--no-trackers");
@@ -1844,8 +1852,8 @@ oa_cmd_inspect_torrent :: (a: [] Args) -> int #effects(all) {
     tool_errln("openagents-swarm inspect-torrent: cannot read .torrent file");
     return 1;
   }
-  files: [64] BtFileEntry;
-  arena: [16384] u8;
+  files: [256] BtFileEntry;
+  arena: [32768] u8;
   meta := bt_metainfo_parse_ex(raw[0..<rn], files[..], arena[..], false);
   if !meta.ok {
     tool_errln("openagents-swarm inspect-torrent: invalid or unsafe .torrent metainfo");
