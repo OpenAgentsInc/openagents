@@ -1146,7 +1146,7 @@ describe("Two-Stage Independent Verification (/goal, Routines, Project threads â
           objective: "Pass unit suite cleanly",
           source: "slash_goal",
           acceptanceCriteria: ["Exit code 0 on pnpm test", "Zero leaked tokens in logs"],
-          verifyCommands: ["pnpm test"]
+          verifyCommand: "pnpm test"
         })
 
         // 1. Stage-B verdict with empty failureChecklist MUST NOT copy subjective summary into checklist
