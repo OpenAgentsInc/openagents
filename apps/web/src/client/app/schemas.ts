@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
 import {
   ActivityItem,
   ContextChipRecord,
@@ -1370,6 +1371,7 @@ export const AppModel = Schema.Struct({
   claudeDelegateApiKeyDraft: Schema.String,
   claudeDelegateActionBusy: Schema.Boolean,
   claudeDelegateError: Schema.NullOr(Schema.String),
+  tbenchTasks: Schema.Array(ComposerTBenchTaskOption),
   antigravity: AppAntigravityUiState,
   mcp: AppMcpUiState,
   swarm: AppSwarmUiState,
@@ -1427,3 +1429,17 @@ export const AppModel = Schema.Struct({
   questionErrors: Schema.Record(Schema.String, Schema.String)
 })
 export type AppModel = typeof AppModel.Type
+
+export const parseTBenchTaskOptionsArray = (
+  raw: unknown
+): ReadonlyArray<ComposerTBenchTaskOption> => {
+  if (!Array.isArray(raw)) return []
+  const out: Array<ComposerTBenchTaskOption> = []
+  for (const item of raw) {
+    const decoded = Schema.decodeUnknownOption(ComposerTBenchTaskOption)(item)
+    if (decoded._tag === "Some") {
+      out.push(decoded.value)
+    }
+  }
+  return out
+}

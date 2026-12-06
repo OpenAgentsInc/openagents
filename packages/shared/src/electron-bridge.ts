@@ -429,6 +429,7 @@ export type DesktopSessionIdeMethod =
   | "artifactCreateOrUpdate"
   | "artifactGet"
   | "artifactVerifyFrameIsolation"
+  | "tbenchListTasks"
 
 export type DesktopAuthIdeMethod =
   | "ideReplyPermission"

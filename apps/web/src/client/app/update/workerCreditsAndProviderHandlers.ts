@@ -972,6 +972,11 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       })
     },
 
+    TBenchCatalogReceived: ($, { tasks }) =>
+      $.evolve({
+        tbenchTasks: [...tasks]
+      }),
+
     ClaudeDelegateStatusReceived: ($, { status, prefs }) =>
       $.evolve({
         claudeDelegateStatus: status,

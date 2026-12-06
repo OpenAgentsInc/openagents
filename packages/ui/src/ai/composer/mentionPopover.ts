@@ -2,7 +2,12 @@ import { computePosition, flip, offset, shift, type VirtualElement } from "@floa
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
-import type { ComposerPopoverItem, ComposerTrigger } from "@openagentsinc/shared/composer.ts"
+import {
+  replaceTriggerRange,
+  type ComposerPopoverItem,
+  type ComposerTrigger
+} from "@openagentsinc/shared/composer.ts"
+import type { ContextChipRecord } from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../../Icon.ts"
 import { getComposerHandle } from "./editorPort.ts"
 import { popoverItemIcon } from "./types.ts"
@@ -19,7 +24,8 @@ export const AttachMentionPopoverPosition = Mount.makeStream(
   {
     args: {
       handleKey: Schema.String,
-      queryKey: Schema.String
+      queryKey: Schema.String,
+      highlightedIndex: Schema.optional(Schema.Number)
     }
   },
   (node: HTMLElement, initialArgs, changes) =>
@@ -27,6 +33,14 @@ export const AttachMentionPopoverPosition = Mount.makeStream(
       Effect.gen(function*() {
         let disposed = false
         let currentKey = initialArgs.handleKey
+
+        const scrollHighlightedIntoView = () => {
+          if (disposed) return
+          const active = node.querySelector<HTMLElement>('[data-highlighted="true"]')
+          if (active && typeof active.scrollIntoView === "function") {
+            active.scrollIntoView({ block: "nearest" })
+          }
+        }
 
         const updatePosition = () => {
           if (disposed || typeof window === "undefined") return
@@ -66,6 +80,7 @@ export const AttachMentionPopoverPosition = Mount.makeStream(
         }
 
         updatePosition()
+        scrollHighlightedIntoView()
         const onWindowChange = () => updatePosition()
         if (typeof window !== "undefined") {
           window.addEventListener("resize", onWindowChange)
@@ -77,6 +92,7 @@ export const AttachMentionPopoverPosition = Mount.makeStream(
             Effect.sync(() => {
               currentKey = nextArgs.handleKey
               updatePosition()
+              queueMicrotask(scrollHighlightedIntoView)
             })
           )
         )
@@ -105,36 +121,49 @@ export interface RenderMentionPopoverOpts<Msg> {
 export const renderMentionPopover = <Msg>(
   h: Html.H<Msg>,
   opts: RenderMentionPopoverOpts<Msg>
-) =>
-  h.div
+) => {
+  const tbenchTaskCount =
+    opts.activeTrigger.kind === "tbench-arg"
+      ? opts.items.filter((i) => i.kind === "tbench-task").length
+      : 0
+  const headerLabel =
+    opts.activeTrigger.kind === "tbench-arg"
+      ? tbenchTaskCount > 0
+        ? `Terminal-Bench runs (${tbenchTaskCount})`
+        : "Terminal-Bench commands"
+      : opts.activeTrigger.kind === "slash-command"
+        ? "Commands"
+        : opts.activeTrigger.kind === "pull-request"
+          ? "Pull requests (#PR)"
+          : "Files, threads & models (@)"
+  const ariaLabel =
+    opts.activeTrigger.kind === "tbench-arg"
+      ? "Terminal-Bench runs"
+      : opts.activeTrigger.kind === "slash-command"
+        ? "Slash commands"
+        : opts.activeTrigger.kind === "pull-request"
+          ? "Pull requests"
+          : "Mentions"
+
+  return h.div
     .key("composer-mention-popover")
     .class("oa-mention-popover")
     .attrs({
       role: "listbox",
-      "aria-label":
-        opts.activeTrigger.kind === "slash-command"
-          ? "Slash commands"
-          : opts.activeTrigger.kind === "pull-request"
-            ? "Pull requests"
-            : "Mentions",
+      "aria-label": ariaLabel,
       "data-testid": "composer-mention-popover",
       "data-trigger-kind": opts.activeTrigger.kind
     })
     .onMount(
       AttachMentionPopoverPosition({
         handleKey: opts.handleKey,
-        queryKey: `${opts.activeTrigger.kind}:${opts.activeTrigger.rangeStart}:${opts.activeTrigger.query}`
+        queryKey: `${opts.activeTrigger.kind}:${opts.activeTrigger.rangeStart}:${opts.activeTrigger.query}`,
+        highlightedIndex: opts.highlightedIndex
       })
     )
     .children(
       h.div.class("oa-mention-popover-header").children(
-        h.span(
-          opts.activeTrigger.kind === "slash-command"
-            ? "Commands"
-            : opts.activeTrigger.kind === "pull-request"
-              ? "Pull requests (#PR)"
-              : "Files, threads & models (@)"
-        ),
+        h.span(headerLabel),
         h.span("↑↓ navigate · Enter/Tab select · Esc close")
       ),
       ...opts.items.map((item, idx) =>
@@ -163,3 +192,105 @@ export const renderMentionPopover = <Msg>(
           )
       )
     )
+}
+
+export interface PrefixInsertionCompletion {
+  readonly nextPrompt: string
+  readonly mentionDismissedForPrompt: string | null
+}
+
+export const resolvePrefixInsertionForPick = (
+  prompt: string,
+  trigger: ComposerTrigger,
+  picked: ComposerPopoverItem
+): PrefixInsertionCompletion | null => {
+  if (picked.kind === "tbench-task") {
+    const replaced = replaceTriggerRange(prompt, trigger.rangeStart, trigger.rangeEnd, picked.slug)
+    return {
+      nextPrompt: replaced.nextText,
+      mentionDismissedForPrompt: replaced.nextText
+    }
+  }
+  if (picked.kind === "tbench-subcommand") {
+    const insertText = picked.trailingSpace ? `${picked.subcommand} ` : picked.subcommand
+    const replaced = replaceTriggerRange(prompt, trigger.rangeStart, trigger.rangeEnd, insertText)
+    return {
+      nextPrompt: replaced.nextText,
+      mentionDismissedForPrompt: picked.trailingSpace ? null : replaced.nextText
+    }
+  }
+  if (picked.kind === "delegate") {
+    const replaced = replaceTriggerRange(
+      prompt,
+      trigger.rangeStart,
+      trigger.rangeEnd,
+      `${picked.mention} `
+    )
+    return {
+      nextPrompt: replaced.nextText,
+      mentionDismissedForPrompt: null
+    }
+  }
+  if (
+    picked.kind === "slash" &&
+    (picked.command === "claude" || picked.command === "delegate" || picked.command === "tbench")
+  ) {
+    const insertPrefix =
+      picked.command === "delegate"
+        ? "/delegate claude "
+        : picked.command === "tbench"
+          ? "/tbench "
+          : "/claude "
+    const replaced = replaceTriggerRange(prompt, trigger.rangeStart, trigger.rangeEnd, insertPrefix)
+    return {
+      nextPrompt: replaced.nextText,
+      mentionDismissedForPrompt: null
+    }
+  }
+  return null
+}
+
+export const popoverItemToContextChip = (picked: ComposerPopoverItem): ContextChipRecord | null => {
+  if (picked.kind === "file") {
+    return {
+      id: picked.id,
+      kind: "file",
+      label: picked.label,
+      detail: picked.path,
+      refId: picked.path
+    }
+  }
+  if (picked.kind === "pr") {
+    return {
+      id: picked.id,
+      kind: "pr",
+      label: picked.label,
+      detail: picked.detail,
+      refId: String(picked.pr.prNumber),
+      meta: {
+        repoSlug: picked.pr.repoSlug,
+        status: picked.pr.status,
+        ...(picked.pr.url ? { url: picked.pr.url } : {})
+      }
+    }
+  }
+  if (picked.kind === "thread" || picked.kind === "session") {
+    return {
+      id: picked.id,
+      kind: picked.kind,
+      label: picked.label,
+      detail: picked.detail,
+      refId: picked.refId
+    }
+  }
+  if (picked.kind === "model") {
+    return {
+      id: picked.id,
+      kind: "model",
+      label: picked.label,
+      detail: picked.detail,
+      refId: picked.modelId
+    }
+  }
+  return null
+}

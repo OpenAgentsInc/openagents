@@ -293,6 +293,7 @@ export const OpenAgentsApp = Html.component({
       claudeDelegateApiKeyDraft: "",
       claudeDelegateActionBusy: false,
       claudeDelegateError: null,
+      tbenchTasks: [],
       antigravity: INITIAL_APP_ANTIGRAVITY_UI_STATE,
       mcp: INITIAL_APP_MCP_UI_STATE,
       swarm: INITIAL_APP_SWARM_UI_STATE,

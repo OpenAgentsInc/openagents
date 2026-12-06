@@ -52,7 +52,11 @@ import {
   type ComposerEditorEvent,
   type ComposerInlineChipSpec
 } from "./composer/editorPort.ts"
-import { renderMentionPopover } from "./composer/mentionPopover.ts"
+import {
+  popoverItemToContextChip,
+  renderMentionPopover,
+  resolvePrefixInsertionForPick
+} from "./composer/mentionPopover.ts"
 import {
   extractSupportedFilesFromDataTransfer,
   stripHiddenCharacters
@@ -1248,50 +1252,28 @@ export const OAComposer = Html.component({
         prs: $.props.mentionPrs ?? [],
         threads: $.props.mentionThreads ?? [],
         externalDelegates: $.props.externalDelegates ?? [],
+        ...(($.props.tbenchTasks?.length ?? 0) > 0
+          ? { tbenchTasks: $.props.tbenchTasks }
+          : {}),
         models
       })
       const picked = items[Math.max(0, Math.min(items.length - 1, index))]
       if (!picked) return $.model
 
-      if (picked.kind === "delegate") {
-        const replacedDelegate = replaceTriggerRange(
-          $.model.prompt,
-          trigger.rangeStart,
-          trigger.rangeEnd,
-          `${picked.mention} `
-        )
+      const prefixCompletion = resolvePrefixInsertionForPick($.model.prompt, trigger, picked)
+      if (prefixCompletion) {
         return $.evolve({
-          prompt: replacedDelegate.nextText,
+          prompt: prefixCompletion.nextPrompt,
           promptSyncVersion: $.model.promptSyncVersion + 1,
           mentionIndex: 0,
-          mentionDismissedForPrompt: null,
+          mentionDismissedForPrompt: prefixCompletion.mentionDismissedForPrompt,
           dismissedTriggerFrom: null
-        })
-      }
-
-      if (
-        picked.kind === "slash" &&
-        (picked.command === "claude" || picked.command === "delegate" || picked.command === "tbench")
-      ) {
-        const insertPrefix =
-          picked.command === "delegate"
-            ? "/delegate claude "
-            : picked.command === "tbench"
-              ? "/tbench "
-              : "/claude "
-        const replacedCmd = replaceTriggerRange(
-          $.model.prompt,
-          trigger.rangeStart,
-          trigger.rangeEnd,
-          insertPrefix
+        }).emit(
+          OAComposerEvents.ChangedDraft({
+            prompt: prefixCompletion.nextPrompt,
+            attachments: [...$.model.attachments]
+          })
         )
-        return $.evolve({
-          prompt: replacedCmd.nextText,
-          promptSyncVersion: $.model.promptSyncVersion + 1,
-          mentionIndex: 0,
-          mentionDismissedForPrompt: null,
-          dismissedTriggerFrom: null
-        })
       }
 
       const replaced = replaceTriggerRange(
@@ -1357,47 +1339,8 @@ export const OAComposer = Html.component({
         )
       }
 
-      let newChip: ContextChipRecord
-      if (picked.kind === "file") {
-        newChip = {
-          id: picked.id,
-          kind: "file",
-          label: picked.label,
-          detail: picked.path,
-          refId: picked.path
-        }
-      } else if (picked.kind === "pr") {
-        newChip = {
-          id: picked.id,
-          kind: "pr",
-          label: picked.label,
-          detail: picked.detail,
-          refId: String(picked.pr.prNumber),
-          meta: {
-            repoSlug: picked.pr.repoSlug,
-            status: picked.pr.status,
-            ...(picked.pr.url ? { url: picked.pr.url } : {})
-          }
-        }
-      } else if (picked.kind === "thread" || picked.kind === "session") {
-        newChip = {
-          id: picked.id,
-          kind: picked.kind,
-          label: picked.label,
-          detail: picked.detail,
-          refId: picked.refId
-        }
-      } else if (picked.kind === "model") {
-        newChip = {
-          id: picked.id,
-          kind: "model",
-          label: picked.label,
-          detail: picked.detail,
-          refId: picked.modelId
-        }
-      } else {
-        return $.model
-      }
+      const newChip = popoverItemToContextChip(picked)
+      if (!newChip) return $.model
 
       const exists = $.model.chips.some((c) => c.id === newChip.id)
       const nextChips = exists ? $.model.chips : [...$.model.chips, newChip]
@@ -2045,6 +1988,9 @@ export const OAComposer = Html.component({
             prs: props.mentionPrs ?? [],
             threads: props.mentionThreads ?? [],
             externalDelegates: props.externalDelegates ?? [],
+            ...((props.tbenchTasks?.length ?? 0) > 0
+              ? { tbenchTasks: props.tbenchTasks }
+              : {}),
             models
           })
         : []

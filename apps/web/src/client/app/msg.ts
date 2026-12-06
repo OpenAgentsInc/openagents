@@ -1,5 +1,6 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
+import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
@@ -256,6 +257,9 @@ export const AppMsg = UiSchema.TaggedEnum({
   ClaudeDelegateStatusReceived: {
     status: AppClaudeDelegateStatus,
     prefs: Schema.optional(Schema.NullOr(AppClaudeDelegatePrefsSnapshot))
+  },
+  TBenchCatalogReceived: {
+    tasks: Schema.Array(ComposerTBenchTaskOption)
   },
   ClaudeDelegateToggledEnabled: { enabled: Schema.Boolean },
   ClaudeDelegateAuthModeSelected: { authMode: AppClaudeDelegateAuthMode },

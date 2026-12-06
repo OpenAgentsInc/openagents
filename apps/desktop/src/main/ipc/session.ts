@@ -74,7 +74,8 @@ const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
   "ideLogs",
   "artifactCreateOrUpdate",
   "artifactGet",
-  "artifactVerifyFrameIsolation"
+  "artifactVerifyFrameIsolation",
+  "tbenchListTasks"
 ])
 
 export function isSessionIdeMethod(method: string): method is DesktopSessionIdeMethod {
@@ -151,6 +152,7 @@ export async function handleSessionIdeInvoke(
         fireworksStatus,
         claudeDelegateStatus,
         antigravityDelegateStatus,
+        tbenchTasks: rt.agentQControl?.tbench.listAutocompleteTasks() ?? [],
         mcpState: buildMcpStateSnapshot(ctx, rt.activeCwd),
         diffComments: rt.mcpStore.listDiffComments({ repoRoot: rt.activeCwd }),
         models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
@@ -386,6 +388,15 @@ export async function handleSessionIdeInvoke(
         kind: hit.kind,
         rawSource: hit.rawSource,
         previewUrl: formatArtifactPreviewUrl(rec.id, hit.version)
+      }
+    }
+
+    case "tbenchListTasks": {
+      const forceRefresh = params["forceRefresh"] === true
+      const tbenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks(forceRefresh) ?? []
+      return {
+        ok: true,
+        tbenchTasks
       }
     }
 

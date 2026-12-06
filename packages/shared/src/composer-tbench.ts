@@ -1,4 +1,6 @@
-// Firm reason: 6 (Approved packages/shared TypeScript Effect v4 module for Terminal-Bench /tbench slash command parsing).
+// Firm reason: 6 (Approved packages/shared TypeScript Effect v4 module for Terminal-Bench /tbench slash command parsing & run autocomplete).
+import { Schema } from "effect"
+
 export type TBenchSlashSubcommand =
   | "run"
   | "load"
@@ -309,4 +311,385 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     pullImage,
     extraPrompt: combinedExtra
   }
+}
+
+export const ComposerTBenchTaskOption = Schema.Struct({
+  slug: Schema.String,
+  suite: Schema.Literals(["tb4", "tb2", "custom"]),
+  suiteLabel: Schema.String,
+  category: Schema.optional(Schema.String),
+  difficulty: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  hasPrebuiltImage: Schema.optional(Schema.Boolean)
+})
+export type ComposerTBenchTaskOption = typeof ComposerTBenchTaskOption.Type
+
+export interface TBenchSubcommandAutocompleteDef {
+  readonly subcommand: string
+  readonly label: string
+  readonly detail: string
+  readonly trailingSpace?: boolean | undefined
+}
+
+export const BUILTIN_TBENCH_SUBCOMMAND_OPTIONS: ReadonlyArray<TBenchSubcommandAutocompleteDef> = [
+  {
+    subcommand: "random",
+    label: "random",
+    detail: "Pick a random Terminal-Bench task and start Agent Q practice"
+  },
+  {
+    subcommand: "verify",
+    label: "verify",
+    detail: "Run official Terminal-Bench verifier against the active container"
+  },
+  {
+    subcommand: "status",
+    label: "status",
+    detail: "Inspect active Terminal-Bench container, uptime, and latest reward"
+  },
+  {
+    subcommand: "reset",
+    label: "reset",
+    detail: "Reset active Terminal-Bench container back to clean initial /app"
+  },
+  {
+    subcommand: "stop",
+    label: "stop",
+    detail: "Stop and remove active Terminal-Bench container"
+  },
+  {
+    subcommand: "load",
+    label: "load",
+    detail: "Boot and attach a task container without auto-submitting the prompt",
+    trailingSpace: true
+  },
+  {
+    subcommand: "list",
+    label: "list",
+    detail: "Print available Terminal-Bench tasks in the chat transcript"
+  }
+]
+
+/**
+ * Built-in fallback Terminal-Bench run catalog used before Electron `ideGetState` hydrates
+ * the live host catalog (or in standalone web/test environments).
+ */
+export const BUILTIN_TBENCH_AUTOCOMPLETE_TASKS: ReadonlyArray<ComposerTBenchTaskOption> = [
+  {
+    slug: "fix-git",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "software-engineering",
+    difficulty: "easy",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "regex-log",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "data-processing",
+    difficulty: "easy",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "html-js-filter",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "security",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "db-wal-recovery",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "databases",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "git-multibranch",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "software-engineering",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "openssl-selfsigned-cert",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "security",
+    difficulty: "easy",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "sqlite-with-gcov",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "software-engineering",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "nginx-request-logging",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "system-administration",
+    difficulty: "easy",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "atrx-vep-crispr",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Science",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "batched-eval-parity",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "ML",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "bun-sourcemap-leak",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Software",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "cad-model",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Hardware",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "cargo-flight-dispatch",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Operations",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "coq-block-bound",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Science",
+    difficulty: "tb4.1"
+  }
+]
+
+const TBENCH_ARG_TRIGGER_RE =
+  /^\s*(\/(?:tbench|tb|terminal-bench)[ \t]+(?:(?:--(?:tb4|tb41|tb2|legacy|load-only|no-run|container-only|no-verify|skip-verify|rebuild|build|pull)[ \t]+)*(?:(run|start|load|list|ls|tasks)[ \t]+)?))([^\s]*)$/i
+
+export interface DetectedTBenchArgTrigger {
+  readonly query: string
+  readonly rangeStart: number
+  readonly rangeEnd: number
+  readonly suiteFilter: TBenchSuiteFilter
+  readonly taskOnly: boolean
+}
+
+/**
+ * Detects when the caret sits in the task-name argument slot after `/tbench `,
+ * `/tb `, `/terminal-bench `, `/tbench load `, or `/tbench run `.
+ */
+export const detectTBenchArgTrigger = (
+  textBeforeCursor: string
+): DetectedTBenchArgTrigger | null => {
+  if (textBeforeCursor.includes("\n")) return null
+  const match = TBENCH_ARG_TRIGGER_RE.exec(textBeforeCursor)
+  if (!match) return null
+  const prefixPart = match[1] ?? ""
+  const subVerb = (match[2] ?? "").toLowerCase()
+  const partialArg = match[3] ?? ""
+  // Do not autocomplete task names while typing a `--flag` token itself
+  if (partialArg.startsWith("-")) return null
+
+  const lowerPrefix = prefixPart.toLowerCase()
+  const suiteFilter: TBenchSuiteFilter =
+    /(?:^|\s)--(?:tb4|tb41)(?=\s|$)/.test(lowerPrefix)
+      ? "tb4"
+      : /(?:^|\s)--(?:tb2|legacy)(?=\s|$)/.test(lowerPrefix)
+        ? "tb2"
+        : "auto"
+
+  const rangeEnd = textBeforeCursor.length
+  const rangeStart = rangeEnd - partialArg.length
+  return {
+    query: partialArg,
+    rangeStart,
+    rangeEnd,
+    suiteFilter,
+    taskOnly: subVerb.length > 0
+  }
+}
+
+export type TBenchPopoverItem =
+  | {
+    readonly id: string
+    readonly kind: "tbench-task"
+    readonly label: string
+    readonly detail: string
+    readonly slug: string
+    readonly suite: "tb4" | "tb2" | "custom"
+  }
+  | {
+    readonly id: string
+    readonly kind: "tbench-subcommand"
+    readonly label: string
+    readonly detail: string
+    readonly subcommand: string
+    readonly trailingSpace?: boolean | undefined
+  }
+
+export const buildTBenchArgPopoverItems = (input: {
+  readonly query: string
+  readonly suiteFilter?: TBenchSuiteFilter | undefined
+  readonly taskOnly?: boolean | undefined
+  readonly tbenchTasks?: ReadonlyArray<ComposerTBenchTaskOption> | undefined
+  readonly limit: number
+  readonly scoreFn: (candidate: string, rawQuery: string) => number | null
+}): ReadonlyArray<TBenchPopoverItem> => {
+  const rawQ = input.query.trim()
+  let effectiveSuite: TBenchSuiteFilter = input.suiteFilter ?? "auto"
+  let q = rawQ.toLowerCase()
+  if (/^(?:tb4|tb4\.1|tasks)[/:]/i.test(q)) {
+    effectiveSuite = "tb4"
+    q = q.replace(/^(?:tb4|tb4\.1|tasks)[/:]/i, "")
+  } else if (/^(?:tb2|tb2\.0|legacy)[/:]/i.test(q)) {
+    effectiveSuite = "tb2"
+    q = q.replace(/^(?:tb2|tb2\.0|legacy)[/:]/i, "")
+  } else if (q === "tb4" || q === "tb4.1") {
+    effectiveSuite = "tb4"
+    q = ""
+  } else if (q === "tb2" || q === "tb2.0" || q === "legacy") {
+    effectiveSuite = "tb2"
+    q = ""
+  }
+
+  const catalog =
+    input.tbenchTasks && input.tbenchTasks.length > 0
+      ? input.tbenchTasks
+      : BUILTIN_TBENCH_AUTOCOMPLETE_TASKS
+
+  const scored: Array<{
+    readonly item: TBenchPopoverItem
+    readonly score: number
+    readonly order: number
+  }> = []
+
+  for (const task of catalog) {
+    if (effectiveSuite !== "auto" && task.suite !== effectiveSuite) continue
+    const detailParts = [
+      task.suiteLabel,
+      task.category ?? "",
+      task.difficulty &&
+      task.difficulty.toLowerCase() !== task.suiteLabel.toLowerCase().replace(/\s+/g, "")
+        ? task.difficulty
+        : ""
+    ].filter((p) => p.length > 0)
+    const detailText = detailParts.join(" · ")
+
+    if (q.length === 0) {
+      scored.push({
+        score: 0,
+        order: 0,
+        item: {
+          id: `tbench-task:${task.suite}:${task.slug}`,
+          kind: "tbench-task",
+          label: task.slug,
+          detail: detailText,
+          slug: task.slug,
+          suite: task.suite
+        }
+      })
+      continue
+    }
+
+    const sSlug = input.scoreFn(task.slug, q)
+    const sId = input.scoreFn(`${task.suite}/${task.slug}`, q)
+    const sSuite = input.scoreFn(task.suiteLabel, q)
+    const sCat = task.category ? input.scoreFn(task.category, q) : null
+    const sDiff = task.difficulty ? input.scoreFn(task.difficulty, q) : null
+    const sDesc = task.description ? input.scoreFn(task.description, q) : null
+
+    let best: number | null = null
+    for (const c of [
+      sSlug,
+      sId !== null ? sId + 4 : null,
+      sCat !== null ? sCat + 18 : null,
+      sDiff !== null ? sDiff + 20 : null,
+      sSuite !== null ? sSuite + 22 : null,
+      sDesc !== null ? sDesc + 28 : null
+    ]) {
+      if (c !== null && (best === null || c < best)) best = c
+    }
+    if (best === null) continue
+
+    scored.push({
+      score: best,
+      order: 0,
+      item: {
+        id: `tbench-task:${task.suite}:${task.slug}`,
+        kind: "tbench-task",
+        label: task.slug,
+        detail: detailText,
+        slug: task.slug,
+        suite: task.suite
+      }
+    })
+  }
+
+  if (!input.taskOnly && effectiveSuite === "auto") {
+    for (const sub of BUILTIN_TBENCH_SUBCOMMAND_OPTIONS) {
+      if (q.length === 0) {
+        scored.push({
+          score: 50,
+          order: 1,
+          item: {
+            id: `tbench-sub:${sub.subcommand}`,
+            kind: "tbench-subcommand",
+            label: sub.label,
+            detail: sub.detail,
+            subcommand: sub.subcommand,
+            ...(sub.trailingSpace ? { trailingSpace: true } : {})
+          }
+        })
+        continue
+      }
+      const sCmd = input.scoreFn(sub.subcommand, q)
+      const sDetail = input.scoreFn(sub.detail, q)
+      const best =
+        sCmd !== null && sDetail !== null
+          ? Math.min(sCmd + 0.5, sDetail + 24)
+          : sCmd !== null
+            ? sCmd + 0.5
+            : sDetail !== null
+              ? sDetail + 24
+              : null
+      if (best === null) continue
+      scored.push({
+        score: best,
+        order: 1,
+        item: {
+          id: `tbench-sub:${sub.subcommand}`,
+          kind: "tbench-subcommand",
+          label: sub.label,
+          detail: sub.detail,
+          subcommand: sub.subcommand,
+          ...(sub.trailingSpace ? { trailingSpace: true } : {})
+        }
+      })
+    }
+  }
+
+  scored.sort(
+    (a, b) => a.score - b.score || a.order - b.order || a.item.label.localeCompare(b.item.label)
+  )
+  return scored.slice(0, input.limit).map((s) => s.item)
 }

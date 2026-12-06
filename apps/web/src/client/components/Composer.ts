@@ -8,6 +8,7 @@ import {
   ComposerMentionPr,
   ComposerMentionThread,
   ComposerSlashCommandName,
+  ComposerTBenchTaskOption,
   PromptStashEntry
 } from "@openagentsinc/shared/composer.ts"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
@@ -156,6 +157,7 @@ export const ComposerProps = Schema.Struct({
   mentionFiles: Schema.optional(Schema.Array(ComposerMentionFile)),
   mentionPrs: Schema.optional(Schema.Array(ComposerMentionPr)),
   mentionThreads: Schema.optional(Schema.Array(ComposerMentionThread)),
+  tbenchTasks: Schema.optional(Schema.Array(ComposerTBenchTaskOption)),
   promptHistory: Schema.optional(Schema.Array(ComposerHistoryItemProp)),
   promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
   initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
@@ -781,6 +783,7 @@ export const Composer = Html.component({
             ...(props.mentionThreads !== undefined
               ? { mentionThreads: [...props.mentionThreads] }
               : {}),
+            ...(props.tbenchTasks !== undefined ? { tbenchTasks: [...props.tbenchTasks] } : {}),
             ...(props.promptHistory !== undefined
               ? { promptHistory: [...props.promptHistory] }
               : {}),

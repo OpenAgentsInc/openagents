@@ -13,6 +13,7 @@ import {
   ComposerMentionPr,
   ComposerMentionThread,
   ComposerSlashCommandName,
+  ComposerTBenchTaskOption,
   PromptStashEntry,
   type ComposerPopoverItem
 } from "@openagentsinc/shared/composer.ts"
@@ -460,6 +461,7 @@ export const OAComposerProps = Schema.Struct({
   mentionPrs: Schema.optional(Schema.Array(ComposerMentionPr)),
   mentionThreads: Schema.optional(Schema.Array(ComposerMentionThread)),
   externalDelegates: Schema.optional(Schema.Array(ComposerExternalDelegate)),
+  tbenchTasks: Schema.optional(Schema.Array(ComposerTBenchTaskOption)),
   promptHistory: Schema.optional(Schema.Array(ComposerHistoryItemSchema)),
   promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
   initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
@@ -727,5 +729,9 @@ export const popoverItemIcon = (item: ComposerPopoverItem): IconName => {
       return contextChipIconName("slash")
     case "delegate":
       return "bot"
+    case "tbench-task":
+      return "terminal"
+    case "tbench-subcommand":
+      return contextChipIconName("slash")
   }
 }

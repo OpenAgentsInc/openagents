@@ -23,6 +23,9 @@ export interface AgentQTBenchPackagedE2EResult {
   readonly ok: boolean
   readonly taskSlug: string
   readonly slashPopoverFoundTBench: boolean
+  readonly runNameAutocompleteFoundTasks: boolean
+  readonly autocompletedTaskCount: number
+  readonly runNameTabCompletedTarget: boolean
   readonly selectedModelSwitchedToAgentQ: boolean
   readonly containerStagesRenderedInTranscript: {
     readonly resolveStage: boolean
@@ -349,9 +352,10 @@ export async function runAgentQTBenchPackagedE2E(
         if (isVideo) await sleep(800);
 
         await typeHumanText(input, "/tbench", "", 105);
-        await sleep(isVideo ? 1100 : 300);
-        const popoverText = document.body?.innerText || "";
-        const slashPopoverFoundTBench = popoverText.includes("/tbench");
+        await sleep(isVideo ? 900 : 250);
+        const popoverEl = document.querySelector('[data-testid="composer-mention-popover"]');
+        const slashPopoverFoundTBench =
+          Boolean(popoverEl) && (popoverEl.textContent || "").includes("/tbench");
 
         return { ok: true, slashPopoverFoundTBench };
       })()`,
@@ -368,6 +372,9 @@ export async function runAgentQTBenchPackagedE2E(
         ok: false,
         taskSlug,
         slashPopoverFoundTBench: false,
+        runNameAutocompleteFoundTasks: false,
+        autocompletedTaskCount: 0,
+        runNameTabCompletedTarget: false,
         selectedModelSwitchedToAgentQ: false,
         containerStagesRenderedInTranscript: {
           resolveStage: false,
@@ -388,7 +395,143 @@ export async function runAgentQTBenchPackagedE2E(
       }
     }
 
-    // 2. Complete typing `/tbench <taskSlug>`, submit, stream container boot + Agent Q practice + verifier,
+    // 1b. Press Tab on `/tbench` -> transitions immediately to `tbench-arg` run-name autocomplete list,
+    //     filter with partial prefix, and press Tab again to autocomplete `/tbench <taskSlug>`!
+    const partialSlug =
+      taskSlug.length > 3 ? taskSlug.slice(0, Math.max(3, taskSlug.length - 2)) : taskSlug
+    const autocompleteStep = (await win.webContents.executeJavaScript(
+      `(async () => {
+        const isVideo = ${JSON.stringify(isVideoMode)};
+        const targetSlug = ${JSON.stringify(taskSlug)};
+        const partial = ${JSON.stringify(partialSlug)};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (pred, timeoutMs) => {
+          const until = Date.now() + timeoutMs;
+          while (Date.now() < until) {
+            const v = pred();
+            if (v) return v;
+            await sleep(60);
+          }
+          return null;
+        };
+
+        const input = document.querySelector('[data-testid="app-input"]');
+        if (!input) return { ok: false, err: "missing app-input before Tab" };
+        if (typeof input.focus === "function") input.focus();
+
+        // Press Tab to pick /tbench -> inserts "/tbench " and opens tbench-arg run-name popover
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true })
+        );
+
+        const argPopover = await waitFor(
+          () => document.querySelector('[data-testid="composer-mention-popover"][data-trigger-kind="tbench-arg"]'),
+          3500
+        );
+        if (isVideo) await sleep(900);
+
+        const taskOptions = Array.from(
+          document.querySelectorAll('[data-testid="composer-mention-option"][data-mention-kind="tbench-task"]')
+        );
+        const autocompletedTaskCount = taskOptions.length;
+        const runNameAutocompleteFoundTasks = Boolean(argPopover) && autocompletedTaskCount > 0;
+
+        return {
+          ok: true,
+          runNameAutocompleteFoundTasks,
+          autocompletedTaskCount
+        };
+      })()`,
+      true
+    )) as Record<string, unknown>
+
+    if (recorder) {
+      await recorder.captureKeyframe("tbench-runs-catalog-popover")
+    }
+
+    // Type partial prefix after `/tbench ` to filter the run-name autocomplete list!
+    await win.webContents.executeJavaScript(
+      `(async () => {
+        const isVideo = ${JSON.stringify(isVideoMode)};
+        const targetSlug = ${JSON.stringify(taskSlug)};
+        const partial = ${JSON.stringify(partialSlug)};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (pred, timeoutMs) => {
+          const until = Date.now() + timeoutMs;
+          while (Date.now() < until) {
+            const v = pred();
+            if (v) return v;
+            await sleep(60);
+          }
+          return null;
+        };
+        const input = document.querySelector('[data-testid="app-input"]');
+        if (!input) return;
+        if (typeof input.focus === "function") input.focus();
+
+        for (let i = 0; i < partial.length; i += 1) {
+          const ch = partial[i];
+          const expectedPrefix = "/tbench " + partial.slice(0, i + 1);
+          if (input.getAttribute("data-oa-editor") === "prosemirror") {
+            input.dispatchEvent(
+              new InputEvent("beforeinput", {
+                inputType: "insertText",
+                data: ch,
+                bubbles: true,
+                cancelable: true
+              })
+            );
+            if (!input.textContent || !input.textContent.startsWith(expectedPrefix)) {
+              input.textContent = expectedPrefix;
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          } else {
+            input.value = expectedPrefix;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          await sleep(isVideo ? 95 : 25);
+        }
+
+        await waitFor(() => {
+          const hi = document.querySelector('[data-testid="composer-mention-option"][data-highlighted="true"] .oa-mention-row-label');
+          return hi && hi.textContent && hi.textContent.trim() === targetSlug ? hi : null;
+        }, 2500);
+        if (isVideo) await sleep(800);
+      })()`,
+      true
+    )
+
+    if (recorder) {
+      await recorder.captureKeyframe("tbench-runs-filtered-popover")
+    }
+
+    // Press Tab to accept the highlighted run name (`fix-git`) -> `/tbench fix-git`!
+    const tabCompleteStep = (await win.webContents.executeJavaScript(
+      `(async () => {
+        const isVideo = ${JSON.stringify(isVideoMode)};
+        const expectedFull = ${JSON.stringify(`/tbench ${taskSlug}`)};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const input = document.querySelector('[data-testid="app-input"]');
+        if (!input) return { ok: false, completed: false };
+        if (typeof input.focus === "function") input.focus();
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true })
+        );
+        await sleep(isVideo ? 650 : 180);
+        const rawVal =
+          input.getAttribute("data-oa-editor") === "prosemirror" ? input.textContent : input.value;
+        const currentText = (rawVal || "").trim();
+        const popoverStillOpen = Boolean(document.querySelector('[data-testid="composer-mention-popover"]'));
+        return {
+          ok: true,
+          completed: currentText === expectedFull && !popoverStillOpen,
+          currentText
+        };
+      })()`,
+      true
+    )) as Record<string, unknown>
+
+    // 2. Submit `/tbench <taskSlug>`, stream container boot + Agent Q practice + verifier,
     //    inspect expanded commands, and run `/tbench status` & `/tbench stop`!
     let capturedMidRunKeyframe = false
     const midRunSampler = recorder
@@ -521,7 +664,7 @@ export async function runAgentQTBenchPackagedE2E(
           return { ok: false, err: "timed_out_waiting_for_turn", bodyText: document.body?.innerText || "" };
         };
 
-        const mainRun = await typeAndSubmit(fullCmd, "/tbench", 240000, 85);
+        const mainRun = await typeAndSubmit(fullCmd, fullCmd, 240000, 85);
         if (!mainRun.ok) {
           return {
             ok: false,
@@ -578,12 +721,20 @@ export async function runAgentQTBenchPackagedE2E(
     const videoReceipt = recorder ? await recorder.finalize() : null
 
     const slashPopoverFoundTBench = Boolean(slashStep["slashPopoverFoundTBench"])
+    const runNameAutocompleteFoundTasks = Boolean(
+      autocompleteStep["runNameAutocompleteFoundTasks"]
+    )
+    const autocompletedTaskCount = Number(autocompleteStep["autocompletedTaskCount"] ?? 0)
+    const runNameTabCompletedTarget = Boolean(tabCompleteStep["completed"])
 
     if (runOutcome["ok"] !== true) {
       return {
         ok: false,
         taskSlug,
         slashPopoverFoundTBench,
+        runNameAutocompleteFoundTasks,
+        autocompletedTaskCount,
+        runNameTabCompletedTarget,
         selectedModelSwitchedToAgentQ: false,
         containerStagesRenderedInTranscript: {
           resolveStage: false,
@@ -649,6 +800,8 @@ export async function runAgentQTBenchPackagedE2E(
 
     const allOk =
       slashPopoverFoundTBench &&
+      runNameAutocompleteFoundTasks &&
+      runNameTabCompletedTarget &&
       selectedModelSwitchedToAgentQ &&
       resolveStage &&
       runtimeStage &&
@@ -665,6 +818,9 @@ export async function runAgentQTBenchPackagedE2E(
       ok: allOk,
       taskSlug,
       slashPopoverFoundTBench,
+      runNameAutocompleteFoundTasks,
+      autocompletedTaskCount,
+      runNameTabCompletedTarget,
       selectedModelSwitchedToAgentQ,
       containerStagesRenderedInTranscript: {
         resolveStage,

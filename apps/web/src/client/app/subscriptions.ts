@@ -47,7 +47,8 @@ import {
   parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
   parseFireworksEndpointStatus,
-  parseSubqEndpointStatus
+  parseSubqEndpointStatus,
+  parseTBenchTaskOptionsArray
 } from "./schemas.ts"
 import {
   isAnyPsionicModel,
@@ -1206,6 +1207,15 @@ export const bareLocalModelSubscription = Subscription.make(
                 Queue.offerUnsafe(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
               }
             }
+            if (ev["kind"] === "tbench_catalog") {
+              const parsedTBench = parseTBenchTaskOptionsArray(ev["tbenchTasks"])
+              if (parsedTBench.length > 0) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.TBenchCatalogReceived({ tasks: [...parsedTBench] })
+                )
+              }
+            }
             if (ev["kind"] === "claude_delegate_status") {
               const parsedDelegate = parseClaudeDelegateStatus(ev["claudeDelegateStatus"])
               const parsedPrefs = parseClaudeDelegatePrefs(ev["prefs"])
@@ -1339,6 +1349,13 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsedMcp = parseMcpStateSnapshot(ideRes?.["mcpState"])
               if (parsedMcp) {
                 Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
+              }
+              const parsedTBenchTasks = parseTBenchTaskOptionsArray(ideRes?.["tbenchTasks"])
+              if (parsedTBenchTasks.length > 0) {
+                Queue.offerUnsafe(
+                  queue,
+                  AppMsg.TBenchCatalogReceived({ tasks: [...parsedTBenchTasks] })
+                )
               }
               const parsedQuestions = parseAppPendingQuestionsArray(ideRes?.["pendingQuestions"])
               if (parsedQuestions.length > 0) {

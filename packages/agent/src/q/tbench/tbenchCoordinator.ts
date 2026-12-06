@@ -1,6 +1,7 @@
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — Terminal-Bench /tbench coordinator streaming live transcript status, Agent Q practice & verifier results).
 import {
   parseTBenchSlashCommand,
+  type ComposerTBenchTaskOption,
   type ParsedTBenchSlashCommand
 } from "@openagentsinc/shared/composer.ts"
 import { AGENT_Q_MODEL_OPTION_ID } from "../../agentQProviderPlugin.ts"
@@ -160,6 +161,10 @@ export class TBenchPracticeCoordinator {
   private readonly catalogOptions: TBenchCatalogOptions | undefined
   private readonly trialsRootDir: string | undefined
   private readonly sessionsByConv = new Map<string, TBenchActiveContainerSession>()
+  private cachedCatalog: {
+    readonly atMs: number
+    readonly tasks: ReadonlyArray<TBenchTaskDescriptor>
+  } | null = null
 
   constructor(options: TBenchCoordinatorOptions) {
     this.engine = options.engine
@@ -178,15 +183,38 @@ export class TBenchPracticeCoordinator {
     return [...this.sessionsByConv.values()]
   }
 
+  private getCachedCatalog(forceRefresh = false): ReadonlyArray<TBenchTaskDescriptor> {
+    const now = Date.now()
+    if (!forceRefresh && this.cachedCatalog && now - this.cachedCatalog.atMs < 15_000) {
+      return this.cachedCatalog.tasks
+    }
+    const tasks = discoverTBenchCatalog(this.catalogOptions)
+    this.cachedCatalog = { atMs: now, tasks }
+    return tasks
+  }
+
   listTasks(options?: {
     readonly suite?: "auto" | "tb4" | "tb2" | undefined
     readonly filter?: string | undefined
+    readonly forceRefresh?: boolean | undefined
   }): ReadonlyArray<TBenchTaskDescriptor> {
-    const all = discoverTBenchCatalog(this.catalogOptions)
+    const all = this.getCachedCatalog(options?.forceRefresh === true)
     return filterTBenchTasks(all, {
       suite: options?.suite,
       filter: options?.filter
     })
+  }
+
+  listAutocompleteTasks(forceRefresh = false): ReadonlyArray<ComposerTBenchTaskOption> {
+    return this.getCachedCatalog(forceRefresh).map((t) => ({
+      slug: t.slug,
+      suite: t.suite,
+      suiteLabel: t.suiteLabel,
+      ...(t.category.length > 0 ? { category: t.category } : {}),
+      ...(t.difficulty.length > 0 ? { difficulty: t.difficulty } : {}),
+      ...(t.description.length > 0 ? { description: t.description } : {}),
+      hasPrebuiltImage: Boolean(t.dockerImage)
+    }))
   }
 
   async stopConversationContainer(conversationId?: string): Promise<boolean> {

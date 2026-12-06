@@ -1205,6 +1205,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             promptHistory,
                             mentionThreads,
                             ...(externalDelegates.length > 0 ? { externalDelegates } : {}),
+                            ...(model.tbenchTasks.length > 0
+                              ? { tbenchTasks: model.tbenchTasks }
+                              : {}),
                             voiceState: oaVoiceState,
                             voiceDuplexActive: model.voice.status === "connected",
                             voiceLevel: Math.max(model.voice.inputLevel, model.voice.outputLevel),

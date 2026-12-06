@@ -18,15 +18,31 @@ export {
   type ParsedComposerDelegateCommand
 }
 import {
+  buildTBenchArgPopoverItems,
+  BUILTIN_TBENCH_AUTOCOMPLETE_TASKS,
+  BUILTIN_TBENCH_SUBCOMMAND_OPTIONS,
+  ComposerTBenchTaskOption,
+  detectTBenchArgTrigger,
   parseTBenchSlashCommand,
+  type DetectedTBenchArgTrigger,
   type ParsedTBenchSlashCommand,
+  type TBenchPopoverItem,
   type TBenchSlashSubcommand,
+  type TBenchSubcommandAutocompleteDef,
   type TBenchSuiteFilter
 } from "./composer-tbench.ts"
 export {
+  buildTBenchArgPopoverItems,
+  BUILTIN_TBENCH_AUTOCOMPLETE_TASKS,
+  BUILTIN_TBENCH_SUBCOMMAND_OPTIONS,
+  ComposerTBenchTaskOption,
+  detectTBenchArgTrigger,
   parseTBenchSlashCommand,
+  type DetectedTBenchArgTrigger,
   type ParsedTBenchSlashCommand,
+  type TBenchPopoverItem,
   type TBenchSlashSubcommand,
+  type TBenchSubcommandAutocompleteDef,
   type TBenchSuiteFilter
 }
 import {
@@ -493,7 +509,7 @@ export const nextPastedTextFileName = (existingNames: ReadonlyArray<string>): st
 
 // ---- Trigger detection & fuzzy ranking (@file, #PR, @thread/@session, @model, /) ----
 
-export type ComposerTriggerKind = "mention" | "pull-request" | "slash-command"
+export type ComposerTriggerKind = "mention" | "pull-request" | "slash-command" | "tbench-arg"
 
 export interface ComposerTrigger {
   readonly kind: ComposerTriggerKind
@@ -501,6 +517,8 @@ export interface ComposerTrigger {
   readonly rangeStart: number
   readonly rangeEnd: number
   readonly atPromptStart: boolean
+  readonly tbenchSuite?: TBenchSuiteFilter | undefined
+  readonly tbenchTaskOnly?: boolean | undefined
 }
 
 const isWhitespaceChar = (ch: string): boolean => /\s/.test(ch)
@@ -513,6 +531,20 @@ export const detectComposerTrigger = (
     cursorInput !== undefined && Number.isFinite(cursorInput)
       ? Math.max(0, Math.min(text.length, Math.floor(cursorInput)))
       : text.length
+
+  const tbenchArg = detectTBenchArgTrigger(text.slice(0, cursor))
+  if (tbenchArg) {
+    return {
+      kind: "tbench-arg",
+      query: tbenchArg.query,
+      rangeStart: tbenchArg.rangeStart,
+      rangeEnd: tbenchArg.rangeEnd,
+      atPromptStart: true,
+      tbenchSuite: tbenchArg.suiteFilter,
+      tbenchTaskOnly: tbenchArg.taskOnly
+    }
+  }
+
   let tokenStart = cursor - 1
   while (tokenStart >= 0 && !isWhitespaceChar(text[tokenStart] ?? "")) {
     tokenStart -= 1
@@ -655,6 +687,7 @@ export type ComposerPopoverItem =
     readonly delegateId: string
     readonly mention: string
   }
+  | TBenchPopoverItem
 
 export const buildMentionPopoverItems = (input: {
   readonly trigger: ComposerTrigger
@@ -663,11 +696,23 @@ export const buildMentionPopoverItems = (input: {
   readonly threads: ReadonlyArray<ComposerMentionThread>
   readonly models: ReadonlyArray<{ readonly id: string; readonly label: string; readonly provider: string }>
   readonly externalDelegates?: ReadonlyArray<ComposerExternalDelegate> | undefined
+  readonly tbenchTasks?: ReadonlyArray<ComposerTBenchTaskOption> | undefined
   readonly limit?: number | undefined
 }): ReadonlyArray<ComposerPopoverItem> => {
-  const limit = input.limit ?? 16
   const { trigger } = input
+  const limit = input.limit ?? (trigger.kind === "tbench-arg" ? 200 : 16)
   const delegates = input.externalDelegates ?? []
+
+  if (trigger.kind === "tbench-arg") {
+    return buildTBenchArgPopoverItems({
+      query: trigger.query,
+      suiteFilter: trigger.tbenchSuite,
+      taskOnly: trigger.tbenchTaskOnly,
+      tbenchTasks: input.tbenchTasks,
+      limit,
+      scoreFn: fuzzyMatchScore
+    })
+  }
 
   if (trigger.kind === "slash-command") {
     const q = trigger.query.trim().toLowerCase()
