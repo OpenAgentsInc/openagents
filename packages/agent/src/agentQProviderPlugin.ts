@@ -140,7 +140,10 @@ const extractLastUserText = (parsedBody: Record<string, unknown> | null): string
 }
 
 export const buildAgentQPingPongReply = (userText: string): string => {
-  const clean = userText.trim()
+  const clean = userText
+    .replace(/<step_zero_briefing>[\s\S]*?<\/step_zero_briefing>/g, "")
+    .replace(/<context_delta>[\s\S]*?<\/context_delta>/g, "")
+    .trim()
   if (clean.length === 0 || /^ping[.!?]*$/i.test(clean)) {
     return "pong"
   }

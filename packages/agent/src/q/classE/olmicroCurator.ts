@@ -107,6 +107,9 @@ export const createOlmicroCalibratedStepZeroScorer = (): QProbeChunkScorer => {
       if (explicitlyNamed && isShortExactFile) {
         return "full"
       }
+      if (rawText.split(/\r?\n/).length <= 40) {
+        return "one_line"
+      }
       if (explicitlyNamed) {
         return "excerpt"
       }
