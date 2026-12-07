@@ -684,21 +684,18 @@
   pointer-events: none;
 }
 
-/* Subtle bottom scrim behind only the bottom edge & bottom margin of the composer so
-   scrolled text runs full-bleed right into the frosted-glass top without peeking underneath. */
+/* A scrim behind the whole dock. Thread text fades out as it nears the input
+   and does not show under or below it. */
 [data-slot="composer-dock"]:not([data-centered="true"])::before {
   content: "";
   pointer-events: none;
   position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 52px;
+  inset: -32px 0 0;
   z-index: 0;
   background: linear-gradient(
-    to top,
-    var(--oa-frame-bg, var(--color-surface)) 0%,
-    var(--oa-frame-bg, var(--color-surface)) 14px,
-    transparent 100%
+    to bottom,
+    transparent 0,
+    var(--oa-frame-bg, var(--color-surface)) 40px
   );
 }
 
@@ -759,7 +756,7 @@
   }
 
   :root[data-keyboard-open="true"] [data-slot="composer-dock"]:not([data-centered="true"])::before {
-    height: 36px;
+    top: -16px;
   }
 
   :root[data-keyboard-open="true"] [data-slot="composer-form"]:not([data-centered="true"]) {

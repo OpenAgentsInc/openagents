@@ -1655,8 +1655,8 @@ export const App = AppSpec.make({
         })
         .children(
           model.sidebarOpen ? SidebarBackdrop(h, { onClose: AppMessage.ClosedSidebar() }) : null,
-          model.sidebarOpen
-            ? Sidebar(h, {
+          // Always present, so it can slide. CSS hides it when closed.
+            Sidebar(h, {
                 key: "workspace-sidebar",
                 props: {
                   activeSessionId: model.sessionId,
@@ -1751,8 +1751,7 @@ export const App = AppSpec.make({
                     AppMessage.OpenedChatWithPrompt({ prompt }),
                   RequestedClose: () => AppMessage.ClosedSidebar()
                 }
-              })
-            : null,
+              }),
 
           model.sidebarOpen
             ? h.div

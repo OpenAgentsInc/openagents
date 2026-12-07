@@ -163,8 +163,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 onClose: AppMsg.ClosedSidebar()
               })
             : null,
-          model.sidebarOpen
-          ? renderAppSidebar(h, model, {
+          // Always present, so it can slide. CSS hides it when closed.
+          renderAppSidebar(h, model, {
               isLocalOnly,
               activeModelIsLocal:
                 activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
@@ -172,8 +172,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               accountLabel,
               accountEmail,
               accountInitials
-            })
-          : null,
+            }),
           renderAppNavTree(h, model),
         h.div.class("oa-app-main").children(
           model.activeView === "settings"

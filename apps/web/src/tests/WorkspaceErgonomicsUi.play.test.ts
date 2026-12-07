@@ -273,12 +273,12 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("20 millis")
       yield* play.click(Locator.testId("palette-item-toggle-zen-mode"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
+      yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 
       // Exit Zen mode via mod+shift+z document shortcut
       yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+      yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
 
       // Cycle workspace focus landmarks via F6 / Shift+F6
       yield* play.press("F6")

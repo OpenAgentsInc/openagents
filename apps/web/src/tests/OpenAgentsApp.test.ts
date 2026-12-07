@@ -1038,13 +1038,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
             yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-sidebar")).toBeAbsent()
+            yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
             yield* play.expect(Locator.testId("app-header")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
 
             yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-sidebar")).toExist()
+            yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -5195,7 +5195,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
         window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
         yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-sidebar")).toBeAbsent()
+        yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
         yield* play.expect(Locator.testId("app-header-menu")).toBeAbsent()
         yield* play.click(Locator.testId("app-nav-mark"))
         yield* TestHost.settle
@@ -5207,7 +5207,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
         window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
         yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-sidebar")).toExist()
+        yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
         yield* play.expect(Locator.testId("app-header-menu")).toExist()
 
         // Live GitHub status update flips connected state

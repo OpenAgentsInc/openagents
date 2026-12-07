@@ -388,7 +388,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* TestClock.adjust("50 millis")
 
           // Sidebar auto-closes on mobile after hydration so chat takes full width
-          yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
+          yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
           yield* play.expect(Locator.testId("workspace-nav-mark")).toExist()
           yield* play.expect(Locator.testId("workspace-header-title")).toExist()
           yield* play.expect(Locator.testId("header-new-chat-btn")).toExist()
@@ -404,23 +404,23 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
           yield* play.expect(Locator.testId("mobile-sidebar-backdrop")).toExist()
 
           // Tapping a session auto-closes the mobile drawer
           yield* play.click(HtmlLocator.role("button", { name: "Mobile Session One" }))
           yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
+          yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 
           // Opening drawer and tapping backdrop closes it
           yield* play.click(Locator.testId("workspace-nav-mark"))
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
           yield* play.click(Locator.testId("mobile-sidebar-backdrop"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
+          yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
         }).pipe(Effect.provide(mobileLayer))
       } finally {
         Object.defineProperty(window, "innerWidth", { value: prevInnerWidth, configurable: true, writable: true })

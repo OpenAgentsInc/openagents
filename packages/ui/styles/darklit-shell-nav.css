@@ -79,6 +79,35 @@
     line-height: 18px;
     color: var(--oa-ink-body);
   }
+  /* The drawer slides. It stays in the page when closed, out of sight and out
+     of the tab order. */
+  .oa-sidebar[data-slot="sidebar"] {
+    transition: margin-left var(--oa-dur-base) var(--oa-ease), visibility 0s linear 0s;
+  }
+  [data-sidebar-open="false"] .oa-sidebar[data-slot="sidebar"] {
+    margin-left: calc(-1 * var(--oa-sidebar-width));
+    visibility: hidden;
+    transition: margin-left var(--oa-dur-base) var(--oa-ease), visibility 0s linear var(--oa-dur-base);
+  }
+  @media (max-width: 768px) {
+    [data-sidebar-open="false"] .oa-sidebar[data-slot="sidebar"] {
+      margin-left: calc(-1 * min(84vw, 312px));
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-sidebar[data-slot="sidebar"],
+    [data-sidebar-open="false"] .oa-sidebar[data-slot="sidebar"] {
+      transition: none;
+    }
+  }
+  /* Both menus in the header sit in one 28px column, so their dots line up. */
+  .oa-sidebar-top-actions,
+  .oa-sidebar-nav .oa-row-control {
+    justify-content: center;
+    width: 28px;
+    margin-right: 6px;
+    padding-right: 0;
+  }
   /* One size for every row: 13px/18px. A selected row changes ink and weight only. */
   .oa-sidebar .oa-sidebar-new,
   .oa-sidebar .oa-sidebar-profile,
