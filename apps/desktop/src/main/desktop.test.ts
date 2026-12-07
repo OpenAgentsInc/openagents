@@ -2632,53 +2632,46 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   })
 
-  it("keeps accepting all 8 legacy theme ids in DesktopStore and resolves every one to Darklit window chrome", () => {
+  it("stores only the Darklit theme id in DesktopStore and resolves every retired id to Darklit window chrome", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-themes-"))
     const store = createDesktopStore(path.join(tmp, "desktop.db"))
     try {
-      expect(DEFAULT_DESKTOP_PREFS.colorTheme).toBe("institute-noir")
-      expect(store.getPrefs().colorTheme).toBe("institute-noir")
-      expect(resolveDesktopThemeWindowColors()).toEqual({
-        id: "institute-noir",
+      expect(DEFAULT_DESKTOP_PREFS.colorTheme).toBe("darklit")
+      expect(store.getPrefs().colorTheme).toBe("darklit")
+      const darklit = {
+        id: "darklit",
         polarity: "dark",
         backgroundColor: "#000000",
         symbolColor: "#f5f5f7"
-      })
+      }
+      expect(resolveDesktopThemeWindowColors()).toEqual(darklit)
+      expect(isValidDesktopColorTheme("darklit")).toBe(true)
+      expect(store.savePrefs({ colorTheme: "darklit" }).colorTheme).toBe("darklit")
 
-      // Darklit is the only theme. Old ids stay valid so prefs keep loading; none changes native colours.
-      const expectedThemes = (
-        [
-          "institute-noir",
-          "dark",
-          "dark-midnight",
-          "dark-high-contrast",
-          "dark-colorblind",
-          "light",
-          "light-high-contrast",
-          "light-colorblind"
-        ] as const
-      ).map((id) => ({
-        id,
-        backgroundColor: "#000000",
-        symbolColor: "#f5f5f7",
-        polarity: "dark" as const
-      }))
+      // Darklit is the only theme. A retired id is no longer valid: it is never stored and it
+      // resolves to the Darklit window colours.
+      const retiredThemes = [
+        "institute-noir",
+        "dark",
+        "dark-midnight",
+        "dark-high-contrast",
+        "dark-colorblind",
+        "light",
+        "light-high-contrast",
+        "light-colorblind"
+      ]
 
-      for (const entry of expectedThemes) {
-        expect(isValidDesktopColorTheme(entry.id)).toBe(true)
-        const saved = store.savePrefs({ colorTheme: entry.id })
-        expect(saved.colorTheme).toBe(entry.id)
-        expect(store.getPrefs().colorTheme).toBe(entry.id)
-        expect(resolveDesktopThemeWindowColors(entry.id)).toEqual({
-          id: entry.id,
-          polarity: entry.polarity,
-          backgroundColor: entry.backgroundColor,
-          symbolColor: entry.symbolColor
-        })
+      for (const retired of retiredThemes) {
+        expect(isValidDesktopColorTheme(retired)).toBe(false)
+        expect(normalizeDesktopColorTheme(retired)).toBe("darklit")
+        const saved = store.savePrefs({ colorTheme: retired as never })
+        expect(saved.colorTheme).toBe("darklit")
+        expect(store.getPrefs().colorTheme).toBe("darklit")
+        expect(resolveDesktopThemeWindowColors(retired)).toEqual(darklit)
       }
 
       expect(isValidDesktopColorTheme("cursor-dark")).toBe(false)
-      expect(normalizeDesktopColorTheme("invalid-theme")).toBe("institute-noir")
+      expect(normalizeDesktopColorTheme("invalid-theme")).toBe("darklit")
 
       const bgCalls: Array<string> = []
       const overlayCalls: Array<{ color: string; symbolColor: string; height?: number }> = []

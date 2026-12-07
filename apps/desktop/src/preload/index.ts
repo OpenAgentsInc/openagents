@@ -30,7 +30,7 @@ const fallbackBootstrapState: DesktopBootstrapState = {
   cwd: "",
   recentCwds: [],
   theme: {
-    id: "institute-noir",
+    id: "darklit",
     isDark: true,
     backgroundColor: "#000000",
     symbolColor: "#f5f5f7"

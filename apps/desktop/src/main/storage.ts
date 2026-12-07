@@ -33,15 +33,8 @@ export interface LocalModelLastVerifiedSelection {
   readonly activeLoraId?: string | null | undefined
 }
 
-export type DesktopColorThemePref =
-  | "institute-noir"
-  | "dark"
-  | "dark-midnight"
-  | "dark-high-contrast"
-  | "dark-colorblind"
-  | "light"
-  | "light-high-contrast"
-  | "light-colorblind"
+/** Darklit is the only theme. A prefs file that names a retired theme id loads as Darklit. */
+export type DesktopColorThemePref = "darklit"
 
 export interface DesktopSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -111,7 +104,7 @@ export interface DesktopPrefs {
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   selectedModel: "google/gemini-4-neon",
-  colorTheme: "institute-noir",
+  colorTheme: "darklit",
   panelOpen: false,
   activePanelTab: "review",
   panelWidth: 440,
@@ -214,16 +207,7 @@ const VALID_ENTRY_REASONING_EFFORTS = new Set<LocalModelEntryReasoningEffort>([
   "high",
   "xhigh"
 ])
-const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>([
-  "institute-noir",
-  "dark",
-  "dark-midnight",
-  "dark-high-contrast",
-  "dark-colorblind",
-  "light",
-  "light-high-contrast",
-  "light-colorblind"
-])
+const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>(["darklit"])
 
 function isQwen4ModelKey(rawKey: string): boolean {
   const k = rawKey.trim().toLowerCase()
