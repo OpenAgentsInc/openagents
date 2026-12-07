@@ -21,6 +21,7 @@ import {
   MobilePushRoutes,
 } from "../server/routes/mobilePushRoutes.ts";
 import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts";
+import { formatNotificationCopy } from "../../confect/shared/notifications.ts";
 import {
   buildNotificationDeepLink,
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -191,6 +192,35 @@ afterEach(() => {
 });
 
 describe("WP-4.4 Mobile Push Notifications & iOS Live Activities (Convex + Workpool + HTTP Routes)", () => {
+  it("keeps push bodies under 10 words with no IDs", () => {
+    const long = formatNotificationCopy({
+      triggerKind: "approval_pending",
+      threadTitle: "Deploy production API",
+      projectTitle: "Core Platform",
+      detail:
+        "Codex · Approval needed: run the database migration for cnv_8f3a2c91 and then restart every worker in the pool",
+    });
+    expect(long.title).toBe("Deploy production API");
+    expect(long.body.split(" ").length).toBeLessThan(10);
+    expect(long.body).not.toContain("cnv_8f3a2c91");
+    expect(long.body.endsWith("…")).toBe(true);
+
+    expect(
+      formatNotificationCopy({
+        triggerKind: "turn_completed",
+        threadTitle: "Deploy production API",
+        projectTitle: "Core Platform",
+      }).body,
+    ).toBe("Finished: Core Platform");
+    expect(
+      formatNotificationCopy({
+        triggerKind: "turn_failed",
+        threadTitle: "Deploy production API",
+        detail: "Error: secret_key at /etc/private",
+      }).body,
+    ).toBe("The run failed.");
+  });
+
   it("evaluates quiet hours accurately across overnight and daytime windows with timezone/UTC offset and deep links", () => {
     // Overnight window: 22:00 -> 07:00 UTC
     const overnight = {
@@ -550,7 +580,7 @@ describe("WP-4.4 Mobile Push Notifications & iOS Live Activities (Convex + Workp
         const failAps = fetchCalls[2]!.body["aps"] as {
           alert: { title: string; body: string };
         };
-        expect(failAps.alert.body).toContain("The agent run failed.");
+        expect(failAps.alert.body).toBe("The run failed.");
         expect(failAps.alert.body).not.toContain("secret_key");
         expect(failAps.alert.body).not.toContain("/etc/private");
       }),

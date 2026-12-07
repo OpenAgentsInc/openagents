@@ -362,6 +362,35 @@ export const isWithinQuietHours = (
   return current >= start || current < end;
 };
 
+/** A push body stays under 10 words. */
+export const MAX_NOTIFICATION_BODY_WORDS = 9;
+
+const NOTIFICATION_ID_PATTERN =
+  /`?\b(?:[a-z][a-z0-9]{1,11}_[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})\b`?/g;
+
+/** Removes record IDs, UUIDs and long hashes from text shown on a lock screen. */
+export const stripNotificationIds = (value: string): string =>
+  value
+    .replace(NOTIFICATION_ID_PATTERN, " ")
+    .replace(/\s+([.,:;!?])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Keeps the first `maxWords` words and marks a cut with an ellipsis. */
+export const clampNotificationWords = (
+  value: string,
+  maxWords: number,
+): string => {
+  const words = value.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (words.length <= maxWords) return words.join(" ");
+  return (
+    words
+      .slice(0, maxWords)
+      .join(" ")
+      .replace(/[\s.,:;·-]+$/, "") + "…"
+  );
+};
+
 export const formatNotificationCopy = (input: {
   readonly triggerKind: NotificationTriggerKind;
   readonly threadTitle: string;
@@ -378,22 +407,26 @@ export const formatNotificationCopy = (input: {
   const phase = phaseForTrigger(input.triggerKind);
   const status = statusLabelForPhase(phase);
 
-  // Redact verbose raw error stacks on failure notifications so lock-screen alerts stay concise
+  // A push body is one sentence under 10 words with no IDs. A failure never
+  // carries the raw error, so stacks and paths stay off the lock screen.
   const cleanDetail =
     input.triggerKind === "turn_failed"
-      ? "The agent run failed."
+      ? "The run failed."
       : input.detail && input.detail.trim().length > 0
-        ? truncateNotificationText(input.detail, MAX_NOTIFICATION_DETAIL_LENGTH)
-        : null;
+        ? clampNotificationWords(
+            stripNotificationIds(input.detail),
+            MAX_NOTIFICATION_BODY_WORDS,
+          )
+        : "";
 
   const body =
-    cleanDetail !== null
-      ? truncateNotificationText(
-          cleanProject ? `${status} (${cleanProject}): ${cleanDetail}` : `${status}: ${cleanDetail}`,
-          MAX_NOTIFICATION_DETAIL_LENGTH,
-        )
+    cleanDetail.length > 0
+      ? truncateNotificationText(cleanDetail, MAX_NOTIFICATION_DETAIL_LENGTH)
       : cleanProject
-        ? `${status}: ${cleanProject}`
+        ? clampNotificationWords(
+            `${status}: ${cleanProject}`,
+            MAX_NOTIFICATION_BODY_WORDS,
+          )
         : status;
 
   return { title: cleanThread, body };
