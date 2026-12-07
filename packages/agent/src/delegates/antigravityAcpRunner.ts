@@ -1,312 +1,96 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 production Antigravity ACP runner #14344).
-import fs from "node:fs"
-import fsp from "node:fs/promises"
 import path from "node:path"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import {
-  AcpProtocolError,
   makeAcpClient,
   type AcpClient,
   type AcpInitializeResult,
-  type AcpMcpServer,
   type AcpSessionUpdateEnvelope
 } from "@openagentsinc/effect-acp"
-import {
-  makeAcpStdioTransport
-} from "@openagentsinc/effect-acp/transports"
+import { makeAcpStdioTransport } from "@openagentsinc/effect-acp/transports"
 import {
   AntigravityConfigOptionsCache,
   buildElicitationResponseFromAnswer,
   clampAntigravityThoughtLevel,
   classifyProviderUsageLimit,
   computeAcpLaunchFingerprint,
-  extractAntigravitySecurityWarning,
-  isAntigravityPermissionQuestion,
+  isAntigravityUpdateStepsTool,
   mapPermissionModeToAntigravityMode,
+  normalizeAcpModelSelection,
   normalizeAntigravityPlanUpdate,
   normalizeAntigravityToolInvocation,
   parseAntigravityConfigOptions,
-  parseElicitationCreateQuestion,
-  stripAntigravityToolOutputNoise,
-  synthesizeUnifiedDiffFromSnapshots,
-  type AntigravityThoughtLevel,
-  type NormalizedAntigravityPlan,
-  type ParsedAntigravitySessionConfig,
-  type ParsedElicitationQuestionPrompt,
-  type ProviderUsageLimit
+  type ParsedAntigravitySessionConfig
 } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
+import {
+  asAcpNum as asNum,
+  asAcpObj as asObj,
+  asAcpStr as asStr,
+  buildAcpPromptBlocks,
+  canonicalizePathSafe,
+  capTerminalOutputHeadTail,
+  createAcpRunnerClientHandlers,
+  DEFAULT_AGY_CONTINUATION_QUIET_MS,
+  DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS,
+  DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS,
+  detectToolFailureAndExitCode,
+  discoverEffortsWhenDefaultHasNone,
+  extractAntigravityTranscriptExecutedModel,
+  extractUpdateContent,
+  isTransientAntigravity404SessionError,
+  isWithinAllowedWorkspaceRoots,
+  MAX_AGY_FS_READ_BYTES,
+  resolveSubagentExecutedModelFromDisk,
+  type AcpAgentRunnerOptions,
+  type AcpRunnerAttachment,
+  type AcpRunnerPermissionPrompt,
+  type AcpRunnerQuestionPrompt,
+  type AcpRunnerStreamEvent,
+  type AcpRunnerToolEvent,
+  type AcpRunnerTurnInput,
+  type AcpRunnerTurnResult,
+  type AcpRunnerUsageSnapshot,
+  type KnownAcpToolState,
+  type PendingElicitationState,
+  type PendingPermissionState
+} from "./antigravityAcpQuirks.ts"
 import {
   extractValidatedAntigravityTier,
   openAntigravitySessionWithLazyAuth
 } from "./antigravityAuth.ts"
-import type {
-  AntigravityAuthMode,
-  AntigravityExecutionMode,
-  AntigravityTierMetadata
+import {
+  MAX_ACP_TOOL_TERMINAL_BYTES,
+  type AntigravityTierMetadata
 } from "./antigravityDelegateTypes.ts"
 import {
   acquireAntigravityRuntimeLease,
+  normalizeAntigravityRuntimeError,
   readManagedActiveRecord,
   releaseAntigravityRuntimeLease
 } from "./antigravityInstaller.ts"
 
-export const DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS = 15_000
-export const DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS = 30 * 60_000
-export const DEFAULT_AGY_CONTINUATION_QUIET_MS = 400
-export const MAX_AGY_FS_READ_BYTES = 256 * 1024 // 256 KiB
-
-export interface AcpRunnerAttachment {
-  readonly path?: string | undefined
-  readonly mimeType?: string | undefined
-  readonly base64Data?: string | undefined
-  readonly textContent?: string | undefined
-  readonly name?: string | undefined
-}
-
-export interface AcpRunnerPermissionPrompt {
-  readonly requestId: string
-  readonly toolCallId: string
-  readonly title: string
-  readonly command: string
-  readonly options: ReadonlyArray<{
-    readonly optionId: string
-    readonly name: string
-    readonly kind: string
-  }>
-  readonly securityWarning: string | null
-}
-
-export interface AcpRunnerQuestionPrompt {
-  readonly requestId: string
-  readonly source: "elicitation" | "permission_options"
-  readonly title: string
-  readonly fields: ReadonlyArray<{
-    readonly key: string
-    readonly label: string
-    readonly description?: string | undefined
-    readonly options: ReadonlyArray<string>
-    readonly required: boolean
-  }>
-  readonly options: ReadonlyArray<string>
-}
-
-export interface AcpRunnerToolEvent {
-  readonly toolCallId: string
-  readonly toolName: string
-  readonly title: string
-  readonly argsText: string
-  readonly status: "started" | "progress" | "completed" | "failed" | "cancelled"
-  readonly outputText: string
-  readonly diffText: string
-  readonly isSubagentTask: boolean
-  readonly mcpServer?: string | undefined
-}
-
-export interface AcpRunnerUsageSnapshot {
-  readonly inputTokens: number
-  readonly outputTokens: number
-  readonly thoughtTokens: number
-  readonly cachedReadTokens: number
-  readonly cachedWriteTokens: number
-  readonly contextUsedTokens: number
-  readonly contextWindowSize: number
-}
-
-export type AcpRunnerStreamEvent =
-  | { readonly kind: "session_opened"; readonly sessionId: string; readonly mode: "resumed" | "loaded" | "created" }
-  | { readonly kind: "config_synced"; readonly config: ParsedAntigravitySessionConfig }
-  | { readonly kind: "available_commands"; readonly commands: ReadonlyArray<Readonly<Record<string, unknown>>> }
-  | { readonly kind: "session_title"; readonly title: string }
-  | { readonly kind: "tier"; readonly tier: AntigravityTierMetadata }
-  | { readonly kind: "thought_delta"; readonly text: string; readonly continuation: boolean }
-  | { readonly kind: "text_delta"; readonly text: string; readonly continuation: boolean }
-  | { readonly kind: "tool"; readonly tool: AcpRunnerToolEvent; readonly continuation: boolean }
-  | { readonly kind: "plan"; readonly plan: NormalizedAntigravityPlan }
-  | { readonly kind: "usage"; readonly usage: AcpRunnerUsageSnapshot; readonly continuation: boolean }
-  | { readonly kind: "permission_requested"; readonly prompt: AcpRunnerPermissionPrompt }
-  | { readonly kind: "question_requested"; readonly prompt: AcpRunnerQuestionPrompt }
-  | { readonly kind: "continuation_started" }
-  | { readonly kind: "continuation_settled"; readonly reply: string }
-
-export interface AcpAgentRunnerOptions {
-  readonly binaryPath: string
-  readonly args?: ReadonlyArray<string> | undefined
-  readonly enableSandbox?: boolean | undefined
-  readonly disableTelemetry?: boolean | undefined
-  readonly authMode?: AntigravityAuthMode | undefined
-  readonly cwd: string
-  readonly additionalDirectories?: ReadonlyArray<string> | undefined
-  readonly env: Readonly<Record<string, string | undefined>>
-  readonly unsetEnvKeys?: ReadonlyArray<string> | undefined
-  readonly mcpServers?: ReadonlyArray<AcpMcpServer> | undefined
-  readonly systemPromptAppend?: string | undefined
-  readonly capabilityOverrides?: {
-    readonly httpMcp?: boolean | undefined
-  } | undefined
-  readonly continuesAfterTurn?: boolean | undefined
-  readonly controlTimeoutMs?: number | undefined
-  readonly promptIdleTimeoutMs?: number | undefined
-  readonly continuationQuietMs?: number | undefined
-  readonly runtimeRootDir?: string | undefined
-  readonly configCache?: AntigravityConfigOptionsCache | undefined
-  readonly onEvent?: ((event: AcpRunnerStreamEvent) => void) | undefined
-  readonly onNonJsonStdout?: ((line: string) => void) | undefined
-  readonly onStderr?: ((chunk: string) => void) | undefined
-}
-
-export interface AcpRunnerTurnInput {
-  readonly prompt: string
-  readonly resumeSessionId?: string | undefined
-  readonly model?: string | undefined
-  readonly effort?: AntigravityThoughtLevel | "" | undefined
-  readonly executionMode?: AntigravityExecutionMode | string | undefined
-  readonly attachments?: ReadonlyArray<AcpRunnerAttachment> | undefined
-  readonly additionalDirectories?: ReadonlyArray<string> | undefined
-  readonly mcpServers?: ReadonlyArray<AcpMcpServer> | undefined
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined
-  readonly systemPromptAppend?: string | undefined
-}
-
-export interface AcpRunnerTurnResult {
-  readonly sessionId: string
-  readonly stopReason: string
-  readonly reply: string
-  readonly thought: string
-  readonly usage: AcpRunnerUsageSnapshot
-  readonly usageLimit: ProviderUsageLimit | null
-  readonly tier: AntigravityTierMetadata | null
-  readonly config: ParsedAntigravitySessionConfig | null
-}
-
-const asObj = (val: unknown): Record<string, unknown> | null =>
-  typeof val === "object" && val !== null && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null
-
-const asStr = (val: unknown): string => (typeof val === "string" ? val : "")
-const asNum = (val: unknown): number =>
-  typeof val === "number" && Number.isFinite(val) ? val : 0
-
-const guessImageMime = (filePath: string): string | null => {
-  const ext = path.extname(filePath).toLowerCase()
-  switch (ext) {
-    case ".png":
-      return "image/png"
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg"
-    case ".webp":
-      return "image/webp"
-    case ".gif":
-      return "image/gif"
-    default:
-      return null
-  }
-}
-
-const canonicalizePathSafe = (targetPath: string): string => {
-  const resolved = path.resolve(targetPath)
-  try {
-    return fs.realpathSync(resolved)
-  } catch {
-    const parent = path.dirname(resolved)
-    try {
-      return path.join(fs.realpathSync(parent), path.basename(resolved))
-    } catch {
-      return resolved
-    }
-  }
-}
-
-const isWithinAllowedRoots = (candidatePath: string, roots: ReadonlyArray<string>): boolean => {
-  const canonCandidate = canonicalizePathSafe(candidatePath)
-  for (const rawRoot of roots) {
-    const canonRoot = canonicalizePathSafe(rawRoot)
-    const rel = path.relative(canonRoot, canonCandidate)
-    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
-      return true
-    }
-  }
-  return false
-}
-
-const extractUpdateContent = (
-  content: unknown,
-  rawOutput?: unknown,
-  opts?: { readonly preserveWhitespace?: boolean | undefined }
-): { readonly text: string; readonly diff: string; readonly filePath: string } => {
-  const texts: Array<string> = []
-  const diffs: Array<string> = []
-  let filePath = ""
-
-  const visit = (item: unknown) => {
-    if (typeof item === "string") {
-      texts.push(item)
-      return
-    }
-    const rec = asObj(item)
-    if (!rec) return
-    const innerContent = asObj(rec["content"])
-    const target = innerContent ?? rec
-    const t = asStr(target["type"])
-    if (t === "diff") {
-      const p = asStr(target["path"] ?? rec["path"]).trim()
-      if (p && !filePath) filePath = p
-      const patch = asStr(target["patch"] ?? target["diff"])
-      if (patch) {
-        diffs.push(patch)
-      } else if (typeof target["newText"] === "string") {
-        const oldText = typeof target["oldText"] === "string" ? target["oldText"] : null
-        const synth = synthesizeUnifiedDiffFromSnapshots(p || "file", oldText, target["newText"])
-        if (synth) diffs.push(synth)
-      }
-      return
-    }
-    if (typeof target["text"] === "string") {
-      texts.push(target["text"])
-    }
-  }
-
-  if (Array.isArray(content)) {
-    for (const c of content) visit(c)
-  } else if (content !== undefined) {
-    visit(content)
-  }
-
-  if (texts.length === 0 && rawOutput !== undefined && rawOutput !== null) {
-    if (typeof rawOutput === "string") {
-      texts.push(rawOutput)
-    } else {
-      const outObj = asObj(rawOutput)
-      if (typeof outObj?.["output"] === "string") {
-        texts.push(outObj["output"])
-      } else if (typeof outObj?.["stdout"] === "string") {
-        texts.push(outObj["stdout"])
-      }
-    }
-  }
-
-  return {
-    text: opts?.preserveWhitespace
-      ? texts.join("")
-      : stripAntigravityToolOutputNoise(texts.join("\n").trim()),
-    diff: diffs.join("\n").trim(),
-    filePath
-  }
-}
-
-interface PendingPermissionState {
-  readonly options: ReadonlyArray<{ readonly optionId: string; readonly name: string; readonly kind: string }>
-  readonly deferred: Deferred.Deferred<Readonly<Record<string, unknown>>>
-}
-
-interface PendingElicitationState {
-  readonly parsed: ParsedElicitationQuestionPrompt
-  readonly deferred: Deferred.Deferred<Readonly<Record<string, unknown>>>
+export {
+  capTerminalOutputHeadTail,
+  DEFAULT_AGY_CONTINUATION_QUIET_MS,
+  DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS,
+  DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS,
+  extractAntigravityTranscriptExecutedModel,
+  isWithinAllowedWorkspaceRoots,
+  MAX_ACP_TOOL_TERMINAL_BYTES,
+  MAX_AGY_FS_READ_BYTES,
+  type AcpAgentRunnerOptions,
+  type AcpRunnerAttachment,
+  type AcpRunnerPermissionPrompt,
+  type AcpRunnerQuestionPrompt,
+  type AcpRunnerStreamEvent,
+  type AcpRunnerToolEvent,
+  type AcpRunnerTurnInput,
+  type AcpRunnerTurnResult,
+  type AcpRunnerUsageSnapshot
 }
 
 /**
@@ -350,21 +134,18 @@ export class AcpAgentRunner {
 
   private readonly readSnapshots = new Map<string, string | null>()
   private readonly synthesizedDiffByPath = new Map<string, string>()
-  private readonly knownTools = new Map<
-    string,
-    {
-      readonly toolName: string
-      readonly title: string
-      readonly argsText: string
-      readonly isSubagentTask: boolean
-      readonly mcpServer?: string | undefined
-      readonly targetPath?: string | undefined
-      readonly ownerTurn: number
-    }
-  >()
+  private readonly toolOutputByCallId = new Map<string, string>()
+  private readonly knownTools = new Map<string, KnownAcpToolState>()
   private readonly openBackgroundToolIds = new Set<string>()
+  private readonly settledSubagentIds = new Set<string>()
+  private readonly activeSubagentToolByConvId = new Map<string, string>()
+  private readonly pendingMcpInitConnections = new Set<string>()
   private readonly pendingPermissions = new Map<string, PendingPermissionState>()
   private readonly pendingElicitations = new Map<string, PendingElicitationState>()
+  private pendingSteerSegmentBreak = false
+  private insertBreakBeforeNextMessageChunk = false
+  private primaryPromptDone: Promise<unknown> | null = null
+  private wasCancelled = false
   private turnSeq = 0
 
   constructor(opts: AcpAgentRunnerOptions) {
@@ -448,6 +229,82 @@ export class AcpAgentRunner {
     }
   }
 
+  private flushReplyBoundaryWaiters(): void {
+    if (this.pendingSteerSegmentBreak) {
+      this.pendingSteerSegmentBreak = false
+      this.insertBreakBeforeNextMessageChunk = true
+    }
+  }
+
+  private settleOpenToolsAndHolds(
+    terminalStatus: "cancelled" | "failed",
+    reason?: string
+  ): void {
+    this.clearContinuationTimer()
+    this.continuationActive = false
+    this.continuationReplyBuffer = ""
+    this.flushReplyBoundaryWaiters()
+
+    const isPostTurn = this.promptsInFlight === 0
+    for (const [toolCallId, known] of [...this.knownTools.entries()]) {
+      this.knownTools.delete(toolCallId)
+      const prevOut = this.toolOutputByCallId.get(toolCallId) ?? ""
+      this.toolOutputByCallId.delete(toolCallId)
+      if (!known.isUpdateSteps) {
+        const finalOut = capTerminalOutputHeadTail(prevOut || reason || "")
+        this.opts.onEvent?.({
+          kind: "tool",
+          continuation: isPostTurn,
+          tool: {
+            toolCallId,
+            toolName: known.toolName,
+            title: known.title,
+            argsText: known.argsText,
+            status: terminalStatus,
+            outputText: finalOut,
+            diffText: "",
+            isSubagentTask: known.isSubagentTask,
+            ...(known.mcpServer ? { mcpServer: known.mcpServer } : {}),
+            ...(known.childSessionId ? { childSessionId: known.childSessionId } : {}),
+            ...(known.executedModel ? { executedModel: known.executedModel } : {}),
+            ...(known.revived ? { revived: true } : {})
+          }
+        })
+      }
+    }
+    this.openBackgroundToolIds.clear()
+    this.activeSubagentToolByConvId.clear()
+
+    for (const [id, p] of [...this.pendingPermissions.entries()]) {
+      this.pendingPermissions.delete(id)
+      Deferred.doneUnsafe(p.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
+    }
+    for (const [id, e] of [...this.pendingElicitations.entries()]) {
+      this.pendingElicitations.delete(id)
+      Deferred.doneUnsafe(e.deferred, Exit.succeed({ action: "cancel" }))
+    }
+
+    if (this.pendingMcpInitConnections.size > 0 && this.activeClient) {
+      const client = this.activeClient
+      for (const connectionId of [...this.pendingMcpInitConnections]) {
+        this.pendingMcpInitConnections.delete(connectionId)
+        void Effect.runPromise(
+          client.notify("mcp/disconnect", { connectionId }).pipe(Effect.ignore)
+        )
+      }
+    } else {
+      this.pendingMcpInitConnections.clear()
+    }
+  }
+
+  private handleTransportClosed(error?: unknown): void {
+    const errMsg = error ? normalizeAntigravityRuntimeError(error, "Antigravity ACP") : undefined
+    this.settleOpenToolsAndHolds("failed", errMsg)
+    this.activeClient = null
+    this.activeInit = null
+    this.activeFingerprint = ""
+  }
+
   private handleSessionUpdate(envelope: AcpSessionUpdateEnvelope): void {
     this.bumpActivity()
     const update = envelope.update
@@ -477,6 +334,18 @@ export class AcpAgentRunner {
         this.ensureContinuationStarted()
         this.continuationReplyBuffer += text
       } else {
+        if (
+          this.insertBreakBeforeNextMessageChunk &&
+          this.turnReplyBuffer.length > 0 &&
+          !/\s$/.test(this.turnReplyBuffer) &&
+          !/^\s/.test(text)
+        ) {
+          this.insertBreakBeforeNextMessageChunk = false
+          this.turnReplyBuffer += "\n\n"
+          this.opts.onEvent?.({ kind: "text_delta", text: "\n\n", continuation: false })
+        } else {
+          this.insertBreakBeforeNextMessageChunk = false
+        }
         this.turnReplyBuffer += text
       }
       this.opts.onEvent?.({ kind: "text_delta", text, continuation: isPostTurn })
@@ -484,37 +353,91 @@ export class AcpAgentRunner {
     }
 
     if (su === "tool_call") {
+      this.flushReplyBoundaryWaiters()
+      const rawInput = update["rawInput"] ?? update["input"]
+      const rawName = asStr(update["name"])
+      const rawTitle = asStr(update["title"])
+      const rawKind = asStr(update["kind"])
+      const toolCallId = asStr(update["toolCallId"]).trim() || `agy_tc_${this.nextRequestCounter++}`
+
+      if (isAntigravityUpdateStepsTool({ rawName, rawTitle, rawInput })) {
+        this.knownTools.set(toolCallId, {
+          toolName: "update_steps",
+          title: "Update steps",
+          argsText: "",
+          rawKind,
+          isSubagentTask: false,
+          isUpdateSteps: true,
+          ownerTurn: this.turnSeq
+        })
+        const stepPlan = normalizeAntigravityPlanUpdate(update)
+        if (stepPlan && stepPlan.signature !== this.lastPlanSignature) {
+          this.lastPlanSignature = stepPlan.signature
+          this.opts.onEvent?.({ kind: "plan", plan: stepPlan })
+        }
+        return
+      }
+
       if (isPostTurn) {
         this.ensureContinuationStarted()
       }
-      const toolCallId = asStr(update["toolCallId"]).trim() || `agy_tc_${this.nextRequestCounter++}`
-      const rawInput = update["rawInput"] ?? update["input"]
+
       const norm = normalizeAntigravityToolInvocation({
-        rawName: asStr(update["name"]),
-        rawTitle: asStr(update["title"]),
-        rawKind: asStr(update["kind"]),
-        rawInput
+        rawName,
+        rawTitle,
+        rawKind,
+        rawInput,
+        rawMeta: update["_meta"]
       })
       const inputObj = norm.input
+
+      const recipientId = asStr(inputObj["Recipient"] ?? inputObj["recipient"]).trim()
+      const isSendMessageRevival =
+        !norm.isSubagentTask &&
+        (norm.toolName === "send_message" || rawName === "send_message") &&
+        recipientId.length > 0 &&
+        (this.settledSubagentIds.has(recipientId) || !this.activeSubagentToolByConvId.has(recipientId))
+
+      const effectiveIsSubagent = norm.isSubagentTask || isSendMessageRevival
+      const effectiveToolName = isSendMessageRevival ? "Task" : norm.toolName
+      const effectiveTitle = isSendMessageRevival
+        ? `Revived subagent (${recipientId.slice(0, 12)})`
+        : norm.title
+
       const targetPath = asStr(
         inputObj["Path"] ?? inputObj["path"] ?? inputObj["file_path"] ?? inputObj["TargetFile"]
       ).trim()
-      const argsText =
-        norm.isSubagentTask
+      const argsText = isSendMessageRevival
+        ? `revive: ${recipientId}`
+        : effectiveIsSubagent
           ? `${asStr(inputObj["subagent_type"])}: ${asStr(inputObj["description"])}`
           : asStr(inputObj["CommandLine"] ?? inputObj["command"] ?? targetPath) ||
             (Object.keys(inputObj).length > 0 ? JSON.stringify(inputObj) : "")
 
+      const initialModel = normalizeAcpModelSelection(
+        asStr(inputObj["model"] ?? inputObj["Model"])
+      )
+      const childConvId = isSendMessageRevival ? recipientId : undefined
+      if (childConvId) {
+        this.settledSubagentIds.delete(childConvId)
+        this.activeSubagentToolByConvId.set(childConvId, toolCallId)
+      }
+
       this.knownTools.set(toolCallId, {
-        toolName: norm.toolName,
-        title: norm.title,
+        toolName: effectiveToolName,
+        title: effectiveTitle,
         argsText,
-        isSubagentTask: norm.isSubagentTask,
+        rawKind,
+        isSubagentTask: effectiveIsSubagent,
+        isUpdateSteps: false,
         ...(norm.mcpServer ? { mcpServer: norm.mcpServer } : {}),
         ...(targetPath ? { targetPath } : {}),
+        ...(childConvId ? { childSessionId: childConvId } : {}),
+        ...(initialModel ? { executedModel: initialModel } : {}),
+        ...(isSendMessageRevival ? { revived: true } : {}),
         ownerTurn: this.turnSeq
       })
-      if (isPostTurn) {
+      if (isPostTurn || effectiveIsSubagent) {
         this.openBackgroundToolIds.add(toolCallId)
       }
       this.opts.onEvent?.({
@@ -522,14 +445,17 @@ export class AcpAgentRunner {
         continuation: isPostTurn,
         tool: {
           toolCallId,
-          toolName: norm.toolName,
-          title: norm.title,
+          toolName: effectiveToolName,
+          title: effectiveTitle,
           argsText,
           status: "started",
           outputText: "",
           diffText: "",
-          isSubagentTask: norm.isSubagentTask,
-          ...(norm.mcpServer ? { mcpServer: norm.mcpServer } : {})
+          isSubagentTask: effectiveIsSubagent,
+          ...(norm.mcpServer ? { mcpServer: norm.mcpServer } : {}),
+          ...(childConvId ? { childSessionId: childConvId } : {}),
+          ...(initialModel ? { executedModel: initialModel } : {}),
+          ...(isSendMessageRevival ? { revived: true } : {})
         }
       })
       return
@@ -538,41 +464,115 @@ export class AcpAgentRunner {
     if (su === "tool_call_update" || su === "tool_call_content_chunk" || su === "terminal_output_chunk") {
       const toolCallId = asStr(update["toolCallId"]).trim() || "agy_tc"
       const known = this.knownTools.get(toolCallId)
+
+      if (
+        known?.isUpdateSteps ||
+        isAntigravityUpdateStepsTool({
+          rawName: asStr(update["name"]),
+          rawTitle: asStr(update["title"]),
+          rawInput: update["rawInput"]
+        })
+      ) {
+        const stepPlan = normalizeAntigravityPlanUpdate(update)
+        if (stepPlan && stepPlan.signature !== this.lastPlanSignature) {
+          this.lastPlanSignature = stepPlan.signature
+          this.opts.onEvent?.({ kind: "plan", plan: stepPlan })
+        }
+        const rawSt = asStr(update["status"]).trim().toLowerCase()
+        if (rawSt === "completed" || rawSt === "failed" || rawSt === "cancelled") {
+          this.knownTools.delete(toolCallId)
+        }
+        return
+      }
+
       if (isPostTurn) {
         this.ensureContinuationStarted()
       }
       const rawStatus = asStr(update["status"]).trim().toLowerCase()
-      const status: AcpRunnerToolEvent["status"] =
-        rawStatus === "completed"
-          ? "completed"
-          : rawStatus === "failed"
-            ? "failed"
-            : rawStatus === "cancelled"
-              ? "cancelled"
-              : "progress"
-      const extracted = extractUpdateContent(
-        update["content"] ?? update["chunk"],
-        update["rawOutput"] ?? update["data"]
-      )
+      const rawOutput = update["rawOutput"] ?? update["data"]
+      const rawUnstripped = extractUpdateContent(update["content"] ?? update["chunk"], rawOutput, {
+        preserveWhitespace: true
+      })
+      const extracted = extractUpdateContent(update["content"] ?? update["chunk"], rawOutput)
 
-      let diffText = extracted.diff
+      const failureCheck = detectToolFailureAndExitCode({
+        rawStatus,
+        toolName: known?.toolName ?? asStr(update["name"] ?? update["title"]),
+        rawKind: known?.rawKind ?? asStr(update["kind"]),
+        rawOutput,
+        rawMeta: update["_meta"],
+        rawText: rawUnstripped.text
+      })
+
+      const status: AcpRunnerToolEvent["status"] = failureCheck.failed
+        ? "failed"
+        : rawStatus === "completed"
+          ? "completed"
+          : rawStatus === "cancelled"
+            ? "cancelled"
+            : "progress"
+
+      const chunkText =
+        failureCheck.errorMessage && !extracted.text ? failureCheck.errorMessage : extracted.text
+      const prevAcc = this.toolOutputByCallId.get(toolCallId) ?? ""
+      const combinedRawOut =
+        su === "terminal_output_chunk" || su === "tool_call_content_chunk"
+          ? `${prevAcc}${chunkText}`
+          : chunkText || prevAcc
+      const cappedOutput = capTerminalOutputHeadTail(combinedRawOut)
+      if (cappedOutput) {
+        this.toolOutputByCallId.set(toolCallId, cappedOutput)
+      }
+
+      let diffText = status === "failed" ? "" : extracted.diff
       const pathHint = extracted.filePath || known?.targetPath || ""
-      if (!diffText && pathHint && (status === "completed" || status === "progress")) {
+      if (!diffText && pathHint && status !== "failed") {
         const canon = canonicalizePathSafe(
           path.isAbsolute(pathHint) ? pathHint : path.join(this.opts.cwd, pathHint)
         )
         const cachedDiff = this.synthesizedDiffByPath.get(canon)
-        if (cachedDiff) {
+        if (cachedDiff && (status === "completed" || status === "progress")) {
           diffText = cachedDiff
           if (status === "completed") {
             this.synthesizedDiffByPath.delete(canon)
           }
+        }
+      } else if (status === "failed" && pathHint) {
+        const canon = canonicalizePathSafe(
+          path.isAbsolute(pathHint) ? pathHint : path.join(this.opts.cwd, pathHint)
+        )
+        this.synthesizedDiffByPath.delete(canon)
+      }
+
+      const rawOutObj = asObj(rawOutput)
+      const childSessionId =
+        asStr(
+          rawOutObj?.["conversation_id"] ??
+            rawOutObj?.["conversationId"] ??
+            rawOutObj?.["subagentId"]
+        ).trim() || known?.childSessionId
+      const executedModel =
+        (known?.isSubagentTask
+          ? resolveSubagentExecutedModelFromDisk(
+              this.opts.env["GEMINI_HOME"],
+              childSessionId,
+              asStr(rawOutObj?.["model"] ?? rawOutObj?.["executedModel"]) || known.executedModel
+            )
+          : undefined) ?? known?.executedModel
+
+      if (childSessionId && known?.isSubagentTask) {
+        if (status === "completed" || status === "failed" || status === "cancelled") {
+          this.activeSubagentToolByConvId.delete(childSessionId)
+          this.settledSubagentIds.add(childSessionId)
+        } else {
+          this.activeSubagentToolByConvId.set(childSessionId, toolCallId)
         }
       }
 
       if (status === "completed" || status === "failed" || status === "cancelled") {
         this.openBackgroundToolIds.delete(toolCallId)
         this.knownTools.delete(toolCallId)
+        this.toolOutputByCallId.delete(toolCallId)
       } else if (isPostTurn) {
         this.openBackgroundToolIds.add(toolCallId)
       }
@@ -586,14 +586,79 @@ export class AcpAgentRunner {
           title: known?.title ?? (asStr(update["title"]).trim() || "Tool"),
           argsText: known?.argsText ?? "",
           status,
-          outputText: extracted.text,
+          outputText: cappedOutput,
           diffText,
           isSubagentTask: known?.isSubagentTask ?? false,
-          ...(known?.mcpServer ? { mcpServer: known.mcpServer } : {})
+          ...(known?.mcpServer ? { mcpServer: known.mcpServer } : {}),
+          ...(failureCheck.exitCode !== undefined ? { exitCode: failureCheck.exitCode } : {}),
+          ...(childSessionId ? { childSessionId } : {}),
+          ...(executedModel ? { executedModel } : {}),
+          ...(known?.revived ? { revived: true } : {})
         }
       })
       if (isPostTurn && this.openBackgroundToolIds.size === 0) {
         this.scheduleContinuationSettle()
+      }
+      return
+    }
+
+    if (su === "subagent_completed" || su === "subagent_update") {
+      const subId = asStr(
+        update["conversationId"] ?? update["conversation_id"] ?? update["subagentId"]
+      ).trim()
+      const subStatus = asStr(update["status"]).trim().toLowerCase()
+      if (
+        subId &&
+        (su === "subagent_completed" ||
+          subStatus === "completed" ||
+          subStatus === "done" ||
+          subStatus === "failed" ||
+          subStatus === "cancelled")
+      ) {
+        this.settledSubagentIds.add(subId)
+        const linkedToolId = this.activeSubagentToolByConvId.get(subId)
+        if (linkedToolId) {
+          this.activeSubagentToolByConvId.delete(subId)
+          this.openBackgroundToolIds.delete(linkedToolId)
+          const known = this.knownTools.get(linkedToolId)
+          this.knownTools.delete(linkedToolId)
+          const prevOut = this.toolOutputByCallId.get(linkedToolId) ?? ""
+          this.toolOutputByCallId.delete(linkedToolId)
+          const executedModel = resolveSubagentExecutedModelFromDisk(
+            this.opts.env["GEMINI_HOME"],
+            subId,
+            known?.executedModel
+          )
+          if (known) {
+            this.opts.onEvent?.({
+              kind: "tool",
+              continuation: isPostTurn,
+              tool: {
+                toolCallId: linkedToolId,
+                toolName: known.toolName,
+                title: known.title,
+                argsText: known.argsText,
+                status:
+                  subStatus === "failed"
+                    ? "failed"
+                    : subStatus === "cancelled"
+                      ? "cancelled"
+                      : "completed",
+                outputText: capTerminalOutputHeadTail(
+                  asStr(update["reply"] ?? update["output"]) || prevOut
+                ),
+                diffText: "",
+                isSubagentTask: true,
+                childSessionId: subId,
+                ...(executedModel ? { executedModel } : {}),
+                ...(known.revived ? { revived: true } : {})
+              }
+            })
+          }
+          if (isPostTurn && this.openBackgroundToolIds.size === 0) {
+            this.scheduleContinuationSettle()
+          }
+        }
       }
       return
     }
@@ -637,6 +702,7 @@ export class AcpAgentRunner {
     }
 
     if (su === "usage" || su === "usage_update") {
+      this.flushReplyBoundaryWaiters()
       const u = asObj(update["usage"]) ?? update
       this.usage = {
         inputTokens: asNum(u["inputTokens"] ?? u["input_tokens"]) || this.usage.inputTokens,
@@ -653,8 +719,6 @@ export class AcpAgentRunner {
       }
       return
     }
-
-    // Unknown future `sessionUpdate` discriminators are intentionally ignored without error.
   }
 
   private async ensureSessionReady(turnInput: AcpRunnerTurnInput): Promise<AcpClient> {
@@ -668,10 +732,11 @@ export class AcpAgentRunner {
       ...(turnInput.env ?? {})
     }
     const additionalDirs = [
-      ...new Set([
-        ...(this.opts.additionalDirectories ?? []),
-        ...(turnInput.additionalDirectories ?? [])
-      ].map((d) => d.trim()).filter(Boolean))
+      ...new Set(
+        [...(this.opts.additionalDirectories ?? []), ...(turnInput.additionalDirectories ?? [])]
+          .map((d) => d.trim())
+          .filter(Boolean)
+      )
     ]
     const requestedMcp = turnInput.mcpServers ?? this.opts.mcpServers ?? []
     const nextFingerprint = computeAcpLaunchFingerprint({
@@ -683,27 +748,25 @@ export class AcpAgentRunner {
       unsetEnvKeys: this.opts.unsetEnvKeys,
       mcpServers: requestedMcp.map((s) => ({
         name: s.name,
-        ...(s.type === "http" || s.type === "sse" ? { url: s.url } : "command" in s ? { command: s.command } : {})
+        ...(s.type === "http" || s.type === "sse"
+          ? { url: s.url }
+          : "command" in s
+            ? { command: s.command }
+            : {})
       }))
     })
 
     const previousSessionId = turnInput.resumeSessionId ?? this.activeSessionId ?? undefined
 
-    if (
-      this.activeClient &&
-      this.activeSessionId &&
-      this.activeFingerprint === nextFingerprint
-    ) {
+    if (this.activeClient && this.activeSessionId && this.activeFingerprint === nextFingerprint) {
       return this.activeClient
     }
 
-    // If idle and fingerprint changed, close cleanly and reopen via `session/resume` waterfall!
     if (this.activeClient && this.promptsInFlight === 0) {
       await this.disposeProcessOnly()
     }
 
     const roots = [this.opts.cwd, ...additionalDirs]
-
     const scope = await Effect.runPromise(Scope.make())
     const self = this
     try {
@@ -724,160 +787,21 @@ export class AcpAgentRunner {
           const acp = yield* makeAcpClient(stdio, {
             defaultTimeoutMs: controlTimeoutMs,
             onSessionUpdate: (ev) => self.handleSessionUpdate(ev),
-            clientHandlers: {
-              fsReadTextFile: (rawParams) =>
-                Effect.tryPromise({
-                  try: async () => {
-                    const rec = asObj(rawParams) ?? {}
-                    const reqPath = asStr(rec["path"]).trim()
-                    if (!reqPath) throw new Error("fs/read_text_file requires path")
-                    const resolved = path.isAbsolute(reqPath)
-                      ? reqPath
-                      : path.join(self.opts.cwd, reqPath)
-                    if (!isWithinAllowedRoots(resolved, roots)) {
-                      throw new Error(`Path outside allowed workspace roots: ${reqPath}`)
-                    }
-                    const canon = canonicalizePathSafe(resolved)
-                    const st = await fsp.stat(canon)
-                    if (st.size > MAX_AGY_FS_READ_BYTES) {
-                      throw new Error(
-                        `File exceeds 256 KiB ACP read ceiling (${st.size} bytes): ${reqPath}`
-                      )
-                    }
-                    const content = await fsp.readFile(canon, "utf8")
-                    self.readSnapshots.set(canon, content)
-                    return { content }
-                  },
-                  catch: (e) =>
-                    new AcpProtocolError({
-                      code: -32603,
-                      errorMessage: e instanceof Error ? e.message : String(e)
-                    })
-                }),
-              fsWriteTextFile: (rawParams) =>
-                Effect.tryPromise({
-                  try: async () => {
-                    const rec = asObj(rawParams) ?? {}
-                    const reqPath = asStr(rec["path"]).trim()
-                    const content = typeof rec["content"] === "string" ? rec["content"] : ""
-                    if (!reqPath) throw new Error("fs/write_text_file requires path")
-                    const resolved = path.isAbsolute(reqPath)
-                      ? reqPath
-                      : path.join(self.opts.cwd, reqPath)
-                    if (!isWithinAllowedRoots(resolved, roots)) {
-                      throw new Error(`Path outside allowed workspace roots: ${reqPath}`)
-                    }
-                    const canon = canonicalizePathSafe(resolved)
-                    let oldText = self.readSnapshots.get(canon)
-                    if (oldText === undefined) {
-                      try {
-                        const st = await fsp.stat(canon)
-                        oldText = st.size <= MAX_AGY_FS_READ_BYTES ? await fsp.readFile(canon, "utf8") : null
-                      } catch {
-                        oldText = null
-                      }
-                    }
-                    await fsp.mkdir(path.dirname(canon), { recursive: true })
-                    await fsp.writeFile(canon, content, "utf8")
-                    self.readSnapshots.set(canon, content)
-                    const relDisplay = path.relative(self.opts.cwd, canon) || path.basename(canon)
-                    const synth = synthesizeUnifiedDiffFromSnapshots(relDisplay, oldText ?? null, content)
-                    if (synth) {
-                      self.synthesizedDiffByPath.set(canon, synth)
-                    }
-                    return {}
-                  },
-                  catch: (e) =>
-                    new AcpProtocolError({
-                      code: -32603,
-                      errorMessage: e instanceof Error ? e.message : String(e)
-                    })
-                }),
-              elicitationCreate: (rawParams) =>
-                Effect.gen(function* () {
-                  const rec = asObj(rawParams) ?? {}
-                  const parsed = parseElicitationCreateQuestion(rec)
-                  const requestId = `agy_q_${self.nextRequestCounter++}`
-                  const deferred = yield* Deferred.make<Readonly<Record<string, unknown>>>()
-                  self.pendingElicitations.set(requestId, { parsed, deferred })
-                  self.opts.onEvent?.({
-                    kind: "question_requested",
-                    prompt: {
-                      requestId,
-                      source: "elicitation",
-                      title: parsed.message,
-                      fields: parsed.fields,
-                      options: parsed.flatOptions
-                    }
-                  })
-                  return yield* Deferred.await(deferred).pipe(
-                    Effect.ensuring(Effect.sync(() => self.pendingElicitations.delete(requestId)))
-                  )
-                }),
-              requestPermission: (rawParams) =>
-                Effect.gen(function* () {
-                  const rec = asObj(rawParams) ?? {}
-                  const toolCall = asObj(rec["toolCall"]) ?? {}
-                  const toolCallId = asStr(toolCall["toolCallId"]).trim()
-                  const title = asStr(toolCall["title"]).trim() || "Permission requested"
-                  const rawOpts = Array.isArray(rec["options"]) ? rec["options"] : []
-                  const parsedOptions: Array<{ readonly optionId: string; readonly name: string; readonly kind: string }> = []
-                  for (const item of rawOpts) {
-                    const o = asObj(item)
-                    if (!o) continue
-                    const optionId = asStr(o["optionId"]).trim()
-                    if (!optionId) continue
-                    parsedOptions.push({
-                      optionId,
-                      name: asStr(o["name"]).trim() || optionId,
-                      kind: asStr(o["kind"]).trim() || "allow_once"
-                    })
-                  }
-                  const requestId = `agy_perm_${self.nextRequestCounter++}`
-                  const deferred = yield* Deferred.make<Readonly<Record<string, unknown>>>()
-                  self.pendingPermissions.set(requestId, { options: parsedOptions, deferred })
-
-                  if (isAntigravityPermissionQuestion(toolCallId, parsedOptions)) {
-                    self.opts.onEvent?.({
-                      kind: "question_requested",
-                      prompt: {
-                        requestId,
-                        source: "permission_options",
-                        title,
-                        fields: [
-                          {
-                            key: "choice",
-                            label: title,
-                            options: parsedOptions.map((o) => o.optionId),
-                            required: true
-                          }
-                        ],
-                        options: parsedOptions.map((o) => o.optionId)
-                      }
-                    })
-                  } else {
-                    const rawIn = asObj(toolCall["rawInput"] ?? toolCall["input"])
-                    const command =
-                      asStr(rawIn?.["CommandLine"] ?? rawIn?.["command"] ?? rawIn?.["Path"] ?? rawIn?.["path"]).trim() ||
-                      (rawIn ? JSON.stringify(rawIn) : "")
-                    self.opts.onEvent?.({
-                      kind: "permission_requested",
-                      prompt: {
-                        requestId,
-                        toolCallId,
-                        title,
-                        command,
-                        options: parsedOptions,
-                        securityWarning: extractAntigravitySecurityWarning(rec)
-                      }
-                    })
-                  }
-
-                  return yield* Deferred.await(deferred).pipe(
-                    Effect.ensuring(Effect.sync(() => self.pendingPermissions.delete(requestId)))
-                  )
-                })
-            }
+            onTransportClosed: (err) =>
+              Effect.sync(() => {
+                self.handleTransportClosed(err)
+              }),
+            clientHandlers: createAcpRunnerClientHandlers({
+              cwd: self.opts.cwd,
+              roots,
+              readSnapshots: self.readSnapshots,
+              synthesizedDiffByPath: self.synthesizedDiffByPath,
+              pendingMcpInitConnections: self.pendingMcpInitConnections,
+              pendingPermissions: self.pendingPermissions,
+              pendingElicitations: self.pendingElicitations,
+              nextId: () => self.nextRequestCounter++,
+              onEvent: self.opts.onEvent
+            })
           })
 
           return { transport: stdio, client: acp }
@@ -913,10 +837,17 @@ export class AcpAgentRunner {
       const sp = asObj(ag?.["systemPrompt"])
       this.supportsSystemAppend = sp?.["append"] === true
 
+      const isAntigravityAgent =
+        /antigravity|agy/i.test(initRes.agentInfo?.name ?? "") ||
+        /antigravity|agy/i.test(path.basename(this.opts.binaryPath))
       const processPerSessionActive = args.includes("--process-per-session")
+      const httpMcpOverride =
+        this.opts.capabilityOverrides?.httpMcp !== undefined
+          ? this.opts.capabilityOverrides.httpMcp
+          : isAntigravityAgent
       this.httpMcpSupported =
         initRes.agentCapabilities.mcp.http ||
-        this.opts.capabilityOverrides?.httpMcp === true ||
+        httpMcpOverride === true ||
         processPerSessionActive
 
       const filteredMcp = requestedMcp.filter((srv) => {
@@ -930,39 +861,22 @@ export class AcpAgentRunner {
           ? { antigravity: { systemPrompt: { append: systemAppend } } }
           : undefined
 
-      const openWaterfall = async (): Promise<{
-        readonly sessionId: string
-        readonly mode: "resumed" | "loaded" | "created"
-        readonly configOptions: ReadonlyArray<unknown>
-        readonly modes?: unknown
-        readonly availableCommands?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
-        readonly raw: Readonly<Record<string, unknown>>
-      }> => {
+      const openWaterfall = async () => {
+        const extraDirs =
+          additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
+            ? { additionalDirectories: additionalDirs }
+            : {}
+        const metaSpread = sessionMeta ? { _meta: sessionMeta } : {}
         if (previousSessionId) {
           if (initRes.agentCapabilities.session.resume) {
             try {
               const r = await Effect.runPromise(
                 client.session.resume(
-                  {
-                    sessionId: previousSessionId,
-                    cwd: this.opts.cwd,
-                    mcpServers: filteredMcp,
-                    ...(additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
-                      ? { additionalDirectories: additionalDirs }
-                      : {}),
-                    ...(sessionMeta ? { _meta: sessionMeta } : {})
-                  },
+                  { sessionId: previousSessionId, cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
                   { timeoutMs: controlTimeoutMs }
                 )
               )
-              return {
-                sessionId: previousSessionId,
-                mode: "resumed",
-                configOptions: r.configOptions,
-                modes: r.modes,
-                availableCommands: r.availableCommands,
-                raw: r.raw
-              }
+              return { sessionId: previousSessionId, mode: "resumed" as const, configOptions: r.configOptions, modes: r.modes, availableCommands: r.availableCommands, raw: r.raw }
             } catch {
               // Fall through to session/load -> session/new
             }
@@ -971,53 +885,23 @@ export class AcpAgentRunner {
             try {
               const l = await Effect.runPromise(
                 client.session.load(
-                  {
-                    sessionId: previousSessionId,
-                    cwd: this.opts.cwd,
-                    mcpServers: filteredMcp,
-                    ...(additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
-                      ? { additionalDirectories: additionalDirs }
-                      : {}),
-                    ...(sessionMeta ? { _meta: sessionMeta } : {})
-                  },
+                  { sessionId: previousSessionId, cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
                   { timeoutMs: controlTimeoutMs }
                 )
               )
-              return {
-                sessionId: previousSessionId,
-                mode: "loaded",
-                configOptions: l.configOptions,
-                modes: l.modes,
-                availableCommands: l.availableCommands,
-                raw: l.raw
-              }
+              return { sessionId: previousSessionId, mode: "loaded" as const, configOptions: l.configOptions, modes: l.modes, availableCommands: l.availableCommands, raw: l.raw }
             } catch {
               // Fall through to session/new
             }
           }
         }
-
         const created = await Effect.runPromise(
           client.session.new(
-            {
-              cwd: this.opts.cwd,
-              mcpServers: filteredMcp,
-              ...(additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
-                ? { additionalDirectories: additionalDirs }
-                : {}),
-              ...(sessionMeta ? { _meta: sessionMeta } : {})
-            },
+            { cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
             { timeoutMs: controlTimeoutMs }
           )
         )
-        return {
-          sessionId: created.sessionId,
-          mode: "created",
-          configOptions: created.configOptions,
-          modes: created.modes,
-          availableCommands: created.availableCommands,
-          raw: created.raw
-        }
+        return { sessionId: created.sessionId, mode: "created" as const, configOptions: created.configOptions, modes: created.modes, availableCommands: created.availableCommands, raw: created.raw }
       }
 
       const opened = await openAntigravitySessionWithLazyAuth({
@@ -1042,7 +926,14 @@ export class AcpAgentRunner {
         this.opts.onEvent?.({ kind: "tier", tier })
       }
 
-      const parsedCfg = parseAntigravityConfigOptions(opened.configOptions, opened.modes)
+      const parsedCfg = await discoverEffortsWhenDefaultHasNone({
+        client,
+        sessionId: opened.sessionId,
+        parsedCfg: parseAntigravityConfigOptions(opened.configOptions, opened.modes),
+        modesRaw: opened.modes,
+        configCache: this.configCache,
+        controlTimeoutMs
+      })
       this.currentConfig = parsedCfg
       if (parsedCfg.currentModel) {
         this.configCache.set(parsedCfg.currentModel, parsedCfg)
@@ -1058,6 +949,10 @@ export class AcpAgentRunner {
       await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
       releaseAntigravityRuntimeLease(this.runtimeLeasePath)
       this.runtimeLeasePath = null
+      const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+      if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
+        throw new Error(normalizedMsg, { cause: err })
+      }
       throw err
     }
   }
@@ -1068,7 +963,7 @@ export class AcpAgentRunner {
     turnInput: AcpRunnerTurnInput
   ): Promise<void> {
     const controlTimeoutMs = this.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
-    const desiredModel = turnInput.model?.trim()
+    const desiredModel = normalizeAcpModelSelection(turnInput.model)
     if (desiredModel && desiredModel !== this.currentConfig?.currentModel) {
       const cached = this.configCache.get(desiredModel)
       const setRes = await Effect.runPromise(
@@ -1079,8 +974,16 @@ export class AcpAgentRunner {
       )
       const nextCfg =
         setRes.configOptions.length > 0
-          ? parseAntigravityConfigOptions(setRes.configOptions, this.currentConfig ? { availableModes: this.currentConfig.modes.map((id) => ({ id })), currentModeId: this.currentConfig.currentMode } : undefined)
-          : cached ?? this.currentConfig
+          ? parseAntigravityConfigOptions(
+              setRes.configOptions,
+              this.currentConfig
+                ? {
+                    availableModes: this.currentConfig.modes.map((id) => ({ id })),
+                    currentModeId: this.currentConfig.currentMode
+                  }
+                : undefined
+            )
+          : (cached ?? this.currentConfig)
       if (nextCfg) {
         this.currentConfig = nextCfg
         this.configCache.set(desiredModel, nextCfg)
@@ -1130,57 +1033,6 @@ export class AcpAgentRunner {
     }
   }
 
-  private async buildPromptBlocks(
-    promptText: string,
-    attachments: ReadonlyArray<AcpRunnerAttachment> | undefined
-  ): Promise<Array<Readonly<Record<string, unknown>>>> {
-    const blocks: Array<Readonly<Record<string, unknown>>> = []
-    const canImage = this.activeInit?.agentCapabilities.prompt.image !== false
-    const canEmbedded = this.activeInit?.agentCapabilities.prompt.embeddedContext !== false
-
-    for (const att of attachments ?? []) {
-      const mime = att.mimeType?.trim() || (att.path ? guessImageMime(att.path) : null)
-      if (mime && mime.startsWith("image/") && canImage) {
-        let base64 = att.base64Data?.trim() ?? ""
-        if (!base64 && att.path) {
-          const buf = await fsp.readFile(att.path)
-          base64 = buf.toString("base64")
-        }
-        if (base64) {
-          blocks.push({ type: "image", mimeType: mime, data: base64 })
-          continue
-        }
-      }
-      if (att.textContent !== undefined || att.path) {
-        const text =
-          att.textContent !== undefined
-            ? att.textContent
-            : att.path
-              ? await fsp.readFile(att.path, "utf8")
-              : ""
-        const uri = att.path ? `file://${path.resolve(att.path)}` : `file:///${att.name ?? "context"}`
-        if (canEmbedded) {
-          blocks.push({
-            type: "resource",
-            resource: {
-              uri,
-              mimeType: mime ?? "text/plain",
-              text
-            }
-          })
-        } else {
-          blocks.push({
-            type: "text",
-            text: `<file_context uri="${uri}">\n${text}\n</file_context>`
-          })
-        }
-      }
-    }
-
-    blocks.push({ type: "text", text: promptText })
-    return blocks
-  }
-
   private runWithActivityIdleWatchdog<T>(
     work: () => Promise<T>,
     onTimeout: () => Promise<void>
@@ -1197,7 +1049,6 @@ export class AcpAgentRunner {
       const intervalMs = Math.min(1_000, Math.max(50, Math.floor(idleTimeoutMs / 4)))
       const timer = setInterval(() => {
         if (settled) return
-        // Suspend idle timeout while awaiting user tool approval or question input
         if (this.pendingUserInteractionCount() > 0) {
           lastActivityAt = Date.now()
           return
@@ -1232,35 +1083,92 @@ export class AcpAgentRunner {
     })
   }
 
+  private async recoverSessionFromTransient404(
+    turnInput: AcpRunnerTurnInput
+  ): Promise<{ readonly client: AcpClient; readonly sessionId: string; readonly createdFresh: boolean }> {
+    const previousSessionId = this.activeSessionId ?? turnInput.resumeSessionId
+    await this.disposeProcessOnly()
+    this.activeFingerprint = ""
+    if (previousSessionId) {
+      this.activeSessionId = previousSessionId
+    }
+    const client = await this.ensureSessionReady({
+      ...turnInput,
+      resumeSessionId: previousSessionId
+    })
+    const recoveredId = this.activeSessionId!
+    const createdFresh = Boolean(previousSessionId && recoveredId !== previousSessionId)
+    await this.syncModelEffortAndMode(client, recoveredId, turnInput)
+    return { client, sessionId: recoveredId, createdFresh }
+  }
+
   async runTurn(turnInput: AcpRunnerTurnInput): Promise<AcpRunnerTurnResult> {
     this.clearContinuationTimer()
     this.continuationActive = false
-    const client = await this.ensureSessionReady(turnInput)
-    const sessionId = this.activeSessionId!
+    this.wasCancelled = false
+    let client = await this.ensureSessionReady(turnInput)
+    let sessionId = this.activeSessionId!
     await this.syncModelEffortAndMode(client, sessionId, turnInput)
 
     const isPrimaryOuterTurn = this.promptsInFlight === 0
+    const myTurnSeq = isPrimaryOuterTurn ? (this.turnSeq += 1) : this.turnSeq
     if (isPrimaryOuterTurn) {
-      this.turnSeq += 1
       this.turnReplyBuffer = ""
       this.turnThoughtBuffer = ""
+      this.pendingSteerSegmentBreak = false
+      this.insertBreakBeforeNextMessageChunk = false
     }
     this.promptsInFlight += 1
 
-    try {
-      const promptBlocks = await this.buildPromptBlocks(turnInput.prompt, turnInput.attachments)
-      const res = await this.runWithActivityIdleWatchdog(
+    const executePromptOnce = async (activeClient: AcpClient, activeSid: string, promptText: string) => {
+      const promptBlocks = await buildAcpPromptBlocks(promptText, turnInput.attachments, this.activeInit)
+      return await this.runWithActivityIdleWatchdog(
         () =>
           Effect.runPromise(
-            client.session.prompt(
-              { sessionId, prompt: promptBlocks },
+            activeClient.session.prompt(
+              { sessionId: activeSid, prompt: promptBlocks },
               { timeoutMs: (this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS) * 4 }
             )
           ),
         async () => {
-          await Effect.runPromise(client.session.cancel({ sessionId }).pipe(Effect.ignore))
+          await Effect.runPromise(activeClient.session.cancel({ sessionId: activeSid }).pipe(Effect.ignore))
         }
       )
+    }
+
+    try {
+      let res: Awaited<ReturnType<typeof executePromptOnce>>
+      try {
+        const p = executePromptOnce(client, sessionId, turnInput.prompt)
+        if (isPrimaryOuterTurn) {
+          this.primaryPromptDone = p.then(
+            () => undefined,
+            () => undefined
+          )
+        }
+        res = await p
+      } catch (err) {
+        if (!this.wasCancelled && !this.closed && isTransientAntigravity404SessionError(err)) {
+          const priorReply = this.turnReplyBuffer.trim()
+          const recovered = await this.recoverSessionFromTransient404(turnInput)
+          client = recovered.client
+          sessionId = recovered.sessionId
+          const recoveryPrompt =
+            recovered.createdFresh && priorReply.length > 0
+              ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\nContinue from where you left off. Original request: ${turnInput.prompt}`
+              : priorReply.length > 0
+                ? "Continue from where you left off."
+                : turnInput.prompt
+          res = await executePromptOnce(client, sessionId, recoveryPrompt)
+        } else {
+          throw err
+        }
+      }
+
+      this.flushReplyBoundaryWaiters()
+      while (this.promptsInFlight > 1 && !this.wasCancelled && !this.closed) {
+        await new Promise<void>((r) => setTimeout(r, 15))
+      }
 
       const rawUsage = asObj(res.usage)
       if (rawUsage) {
@@ -1284,6 +1192,40 @@ export class AcpAgentRunner {
         text: reply
       })
 
+      if (isPrimaryOuterTurn) {
+        const endStatus: "cancelled" | "failed" =
+          stopReason === "cancelled" || this.wasCancelled ? "cancelled" : "failed"
+        for (const [toolCallId, known] of [...this.knownTools.entries()]) {
+          if (known.ownerTurn === myTurnSeq && !this.openBackgroundToolIds.has(toolCallId)) {
+            this.knownTools.delete(toolCallId)
+            const prevOut = this.toolOutputByCallId.get(toolCallId) ?? ""
+            this.toolOutputByCallId.delete(toolCallId)
+            if (!known.isUpdateSteps) {
+              this.opts.onEvent?.({
+                kind: "tool",
+                continuation: false,
+                tool: {
+                  toolCallId,
+                  toolName: known.toolName,
+                  title: known.title,
+                  argsText: known.argsText,
+                  status: endStatus,
+                  outputText: capTerminalOutputHeadTail(prevOut),
+                  diffText: "",
+                  isSubagentTask: known.isSubagentTask,
+                  ...(known.mcpServer ? { mcpServer: known.mcpServer } : {}),
+                  ...(known.childSessionId ? { childSessionId: known.childSessionId } : {}),
+                  ...(known.executedModel ? { executedModel: known.executedModel } : {})
+                }
+              })
+            }
+          }
+        }
+        if (this.wasCancelled) {
+          this.settleOpenToolsAndHolds("cancelled")
+        }
+      }
+
       return {
         sessionId,
         stopReason,
@@ -1294,32 +1236,72 @@ export class AcpAgentRunner {
         tier: this.currentTier,
         config: this.currentConfig
       }
+    } catch (err) {
+      this.flushReplyBoundaryWaiters()
+      this.settleOpenToolsAndHolds(
+        this.wasCancelled ? "cancelled" : "failed",
+        normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+      )
+      const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+      if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
+        throw new Error(normalizedMsg, { cause: err })
+      }
+      throw err
     } finally {
+      if (isPrimaryOuterTurn) {
+        this.primaryPromptDone = null
+      }
       this.promptsInFlight = Math.max(0, this.promptsInFlight - 1)
     }
   }
 
-  /**
-   * Sends a concurrent mid-turn steer prompt while `promptsInFlight > 0`,
-   * keeping `promptsInFlight` balanced so the outer turn awaits full settlement.
-   */
   async steer(steerText: string): Promise<void> {
     if (!this.activeClient || !this.activeSessionId || this.promptsInFlight <= 0) {
       throw new Error("Cannot steer when no Antigravity ACP prompt is in flight.")
     }
-    const client = this.activeClient
-    const sessionId = this.activeSessionId
     this.promptsInFlight += 1
+    if (this.turnReplyBuffer.length > 0) {
+      this.pendingSteerSegmentBreak = true
+    }
     try {
-      await Effect.runPromise(
-        client.session.prompt(
-          {
-            sessionId,
-            prompt: [{ type: "text", text: steerText }]
-          },
-          { timeoutMs: this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
+      const client = this.activeClient
+      const sessionId = this.activeSessionId
+      if (!client || !sessionId || this.wasCancelled || this.closed) return
+
+      try {
+        await Effect.runPromise(
+          client.session.prompt(
+            { sessionId, prompt: [{ type: "text", text: steerText }] },
+            { timeoutMs: this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
+          )
         )
-      )
+      } catch (err) {
+        if (!this.wasCancelled && !this.closed && isTransientAntigravity404SessionError(err)) {
+          // Wait for any in-flight primary prompt on the previous client to settle before disposing (#46283)
+          if (this.primaryPromptDone) {
+            await this.primaryPromptDone
+          }
+          if (this.wasCancelled || this.closed) return
+          const priorReply = this.turnReplyBuffer.trim()
+          this.insertBreakBeforeNextMessageChunk = priorReply.length > 0
+          const recovered = await this.recoverSessionFromTransient404({
+            prompt: steerText,
+            resumeSessionId: sessionId
+          })
+          const recoveryText =
+            recovered.createdFresh && priorReply.length > 0
+              ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\n${steerText}`
+              : steerText
+          await Effect.runPromise(
+            recovered.client.session.prompt(
+              { sessionId: recovered.sessionId, prompt: [{ type: "text", text: recoveryText }] },
+              { timeoutMs: this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
+            )
+          )
+        } else {
+          throw err
+        }
+      }
     } finally {
       this.promptsInFlight = Math.max(0, this.promptsInFlight - 1)
     }
@@ -1358,9 +1340,7 @@ export class AcpAgentRunner {
 
     const chosen =
       (decision.optionId && pending.options.find((o) => o.optionId === decision.optionId)) ||
-      (decision.always
-        ? pending.options.find((o) => o.kind === "allow_always")
-        : undefined) ||
+      (decision.always ? pending.options.find((o) => o.kind === "allow_always") : undefined) ||
       pending.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ||
       pending.options[0]
 
@@ -1393,7 +1373,6 @@ export class AcpAgentRunner {
       return true
     }
 
-    // Multi-allow permission-encoded `ask_question`
     if (this.pendingPermissions.has(requestId)) {
       return this.replyPermission(requestId, {
         approved: answer.approved,
@@ -1405,16 +1384,8 @@ export class AcpAgentRunner {
   }
 
   async cancel(): Promise<void> {
-    this.clearContinuationTimer()
-    this.continuationActive = false
-    for (const [id, p] of this.pendingPermissions.entries()) {
-      this.pendingPermissions.delete(id)
-      Deferred.doneUnsafe(p.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
-    }
-    for (const [id, e] of this.pendingElicitations.entries()) {
-      this.pendingElicitations.delete(id)
-      Deferred.doneUnsafe(e.deferred, Exit.succeed({ action: "cancel" }))
-    }
+    this.wasCancelled = true
+    this.settleOpenToolsAndHolds("cancelled")
     if (this.activeClient && this.activeSessionId) {
       await Effect.runPromise(
         this.activeClient.session.cancel({ sessionId: this.activeSessionId }).pipe(Effect.ignore)
@@ -1423,19 +1394,11 @@ export class AcpAgentRunner {
   }
 
   private async disposeProcessOnly(): Promise<void> {
-    this.clearContinuationTimer()
+    this.settleOpenToolsAndHolds(this.wasCancelled ? "cancelled" : "failed")
     const scope = this.activeScope
     this.activeScope = null
     this.activeClient = null
     this.activeInit = null
-    for (const [id, p] of this.pendingPermissions.entries()) {
-      this.pendingPermissions.delete(id)
-      Deferred.doneUnsafe(p.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
-    }
-    for (const [id, e] of this.pendingElicitations.entries()) {
-      this.pendingElicitations.delete(id)
-      Deferred.doneUnsafe(e.deferred, Exit.succeed({ action: "cancel" }))
-    }
     if (scope) {
       await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
     }

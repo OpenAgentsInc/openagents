@@ -13,11 +13,13 @@ import {
   buildHarnessMcpGatewayConfig,
   detectAntigravitySoftQuotaStop,
   detectWindowKind,
+  parseAntigravityQuotaErrorReset,
   parseIsoOrHttpDateMs,
   parseNaturalTryAgainAtMs,
   parseProviderDurationMs,
   splitCodexAdditionalContext,
   type AntigravitySoftQuotaFinding,
+  type AntigravityStructuredQuotaReset,
   type HarnessMcpGatewayConfig,
   type ProviderUsageLimitWindowKind
 } from "./provider-wire-compat.ts"
@@ -25,9 +27,11 @@ import {
 export {
   buildHarnessMcpGatewayConfig,
   detectAntigravitySoftQuotaStop,
+  parseAntigravityQuotaErrorReset,
   parseProviderDurationMs,
   splitCodexAdditionalContext,
   type AntigravitySoftQuotaFinding,
+  type AntigravityStructuredQuotaReset,
   type HarnessMcpGatewayConfig,
   type ProviderUsageLimitWindowKind
 }
@@ -432,6 +436,12 @@ export const classifyProviderUsageLimit = (
     .filter((s) => s.length > 0)
     .join(" ")
 
+  const agyQuotaReset = parseAntigravityQuotaErrorReset({
+    text: rawMessage || bodyRawText,
+    body: bodyObj ?? input.body,
+    nowMs
+  })
+
   const isStatusLimit = status === 429 || status === 529 || codexHttpStatus === 429 || errNumCode === 429
   const isEndingLimit = endingLower === "usage_limit" || endingLower === "no_capacity"
   const isStructuredLimit =
@@ -444,7 +454,8 @@ export const classifyProviderUsageLimit = (
     codexInfoStr === "usageLimitExceeded" ||
     codexInfoStr === "rateLimitExceeded" ||
     rateLimitStatus === "rejected" ||
-    bodyObj?.["error"] === "rate_limit"
+    bodyObj?.["error"] === "rate_limit" ||
+    agyQuotaReset !== null
 
   const isTextLimit =
     USAGE_LIMIT_TEXT_RE.test(combinedSignalText) || hasTrueHttp429Signal(combinedSignalText)
@@ -453,8 +464,8 @@ export const classifyProviderUsageLimit = (
     return null
   }
 
-  let resetAtMs: number | undefined
-  let retryAfterMs: number | undefined
+  let resetAtMs: number | undefined = agyQuotaReset?.resetAtMs
+  let retryAfterMs: number | undefined = agyQuotaReset?.retryAfterMs
 
   // 1. Check structured body reset timestamps first
   const candidateEpochFields: ReadonlyArray<unknown> = [
@@ -647,16 +658,19 @@ export const classifyProviderUsageLimit = (
   }
 
   const scope: ProviderUsageLimitScope =
-    status === 529 || errType === "overloaded_error" || OVERLOADED_TEXT_RE.test(combinedSignalText)
-      ? endingLower === "no_capacity"
-        ? "capacity"
-        : "overloaded"
-      : errCode === "insufficient_quota" ||
-          codexInfoStr === "usageLimitExceeded" ||
-          errStatus === "RESOURCE_EXHAUSTED" ||
-          QUOTA_TEXT_RE.test(combinedSignalText)
-        ? "quota_exhausted"
-        : "rate_limit"
+    agyQuotaReset?.scope === "capacity"
+      ? "capacity"
+      : status === 529 || errType === "overloaded_error" || OVERLOADED_TEXT_RE.test(combinedSignalText)
+        ? endingLower === "no_capacity"
+          ? "capacity"
+          : "overloaded"
+        : agyQuotaReset?.scope === "quota_exhausted" ||
+            errCode === "insufficient_quota" ||
+            codexInfoStr === "usageLimitExceeded" ||
+            errStatus === "RESOURCE_EXHAUSTED" ||
+            QUOTA_TEXT_RE.test(combinedSignalText)
+          ? "quota_exhausted"
+          : "rate_limit"
 
   const windowKind = detectWindowKind(combinedSignalText)
   const fallbackMsg =

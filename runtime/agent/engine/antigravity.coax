@@ -28,7 +28,7 @@
 
 AGY_INSTALL :: "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 AGY_MISSING :: "The Antigravity CLI (agy) was not found. Install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash";
-AGY_OLD_VERSION :: "The Antigravity CLI (agy) is too old (requires >= 1.5.0). Upgrade it with: curl -fsSL https://antigravity.google/cli/install.sh | bash";
+AGY_OLD_VERSION :: "The Antigravity CLI (agy) is incompatible (requires >= 1.5.1 < 2.0.0; >= 1.5.22 recommended). Upgrade it with: curl -fsSL https://antigravity.google/cli/install.sh | bash";
 AGY_SIGNED_OUT :: "Antigravity is not signed in. Run agy once to sign in, or name Google Cloud credentials in ~/.openagents/coder/antigravity.env (AGY_ADC_AUTH=1, GOOGLE_APPLICATION_CREDENTIALS=PATH, GOOGLE_CLOUD_PROJECT=ID).";
 AGY_SIGNIN_REQUIRED :: "Sign in to Antigravity in Settings → Providers before you continue.";
 AGY_ENV_FILE :: "/.openagents/coder/antigravity.env";
@@ -968,8 +968,9 @@ agy_win_retry_delay_ms :: (attempt: int) -> int {
 }
 
 // Parse an Antigravity agentInfo.version (stripping any agy_acp_server_ prefix).
-// Accepts >= 1.5.10 (including >= 2.0.0), date-stamped RC builds (agy_acp_server_YYYYMMDD_*),
-// and empty/absent version; refuses explicit < 1.5.10 (#14004).
+// Accepts >= 1.5.1 < 2.0.0 (recommended >= 1.5.22), date-stamped RC builds
+// (agy_acp_server_YYYYMMDD_*), and empty/absent version; explicitly refuses 1.5.0,
+// < 1.5.1, and >= 2.0.0 (#43087, #14416).
 agy_version_ok :: (version: string) -> bool {
   if version.count == 0 { return true; }
   s := version;
@@ -1009,8 +1010,8 @@ agy_version_ok :: (version: string) -> bool {
     }
   }
   if i < s.count && s[i] != '-' && s[i] != '+' { return false; }
-  if major >= 2 { return true; }
-  return major == 1 && (minor > 5 || (minor == 5 && patch >= 10));
+  if major != 1 { return false; }
+  return minor > 5 || (minor == 5 && patch >= 1);
 }
 
 // Empty when the reported version is acceptable, else an actionable upgrade message naming AGY_INSTALL.
@@ -1130,6 +1131,21 @@ agy_watch_limits :: (stall_word: string, recover_word: string) -> AgyWatch {
 // A caller with another default passes it as fallback (agy_configure_at): OpenAgents Desktop's
 // chats think at high (coder/tui/agyworker.coax, AGYW_EFFORT), where the owner reads the thoughts.
 AGY_EFFORT :: "low";
+agy_is_default_model :: (m: string) -> bool {
+  a := 0;
+  while a < m.count && (m[a] == ' ' || m[a] == '\t') { a += 1; }
+  b := m.count;
+  while b > a && (m[b - 1] == ' ' || m[b - 1] == '\t') { b -= 1; }
+  if b - a == 0 { return true; }
+  if b - a != 7 { return false; }
+  want := "default";
+  for k: 0..<7 {
+    ch := m[a + k];
+    lo := ifx ch >= 'A' && ch <= 'Z' then ch + 32 else ch;
+    if lo != want[k] { return false; }
+  }
+  return true;
+}
 agy_configure_mode :: (x: [] CuEngine, result: string, model: string, effort: string, want_mode: string) -> int {
   return agy_configure_at(x, result, model, effort, want_mode, AGY_EFFORT);
 }
@@ -1137,15 +1153,16 @@ agy_configure_at :: (x: [] CuEngine, result: string, model: string, effort: stri
   ar := x[0].c[0].ar[..];
   x[0].hold = 0;
   missed := 0;
+  want_model := ifx agy_is_default_model(model) then "" else model;
   level := effort;                 // the thought level to set: the owner's, else the fallback unless the model carries one
   if level.count == 0 { level = fallback; }
-  if model.count > 0 {
-    lb: [160] u8; ln := cl_copy(lb[..], model); ln += cl_copy(lb[ln..<lb.count], "-"); ln += cl_copy(lb[ln..<lb.count], fallback);
-    if cu_model_has(result, model, ar) { cue_set_model(x, model); if effort.count == 0 { level = ""; } }
+  if want_model.count > 0 {
+    lb: [160] u8; ln := cl_copy(lb[..], want_model); ln += cl_copy(lb[ln..<lb.count], "-"); ln += cl_copy(lb[ln..<lb.count], fallback);
+    if cu_model_has(result, want_model, ar) { cue_set_model(x, want_model); if effort.count == 0 { level = ""; } }
     else if effort.count == 0 && ln < lb.count && cu_model_has(result, cast(string) lb[0..<ln], ar) { cue_set_model(x, cast(string) lb[0..<ln]); level = ""; }
     else {
-      bb: [128] u8; bn := cl_copy(bb[..], cu_config_id(result, "model", model, ar));
-      if bn == 0 { missed = missed | AGY_MODEL_NOT_APPLIED; } else { cue_set(x, cast(string) bb[0..<bn], model); }
+      bb: [128] u8; bn := cl_copy(bb[..], cu_config_id(result, "model", want_model, ar));
+      if bn == 0 { missed = missed | AGY_MODEL_NOT_APPLIED; } else { cue_set(x, cast(string) bb[0..<bn], want_model); }
     }
   }
   if level.count > 0 {   // mutant: equivalent (when level is empty, cu_config_id returns "" and effort is also empty)
@@ -1172,12 +1189,17 @@ agy_effective_model :: (result: string, model: string, effort: string, ar: [] Cl
 // The same, for a caller whose default level is fallback (agy_configure_at).
 agy_effective_at :: (result: string, model: string, effort: string, fallback: string, ar: [] ClArena, out: [] u8) -> string {
   level := ifx effort.count > 0 then effort else fallback;
-  base := model;
-  if model.count > 0 {
-    if cu_model_has(result, model, ar) && effort.count == 0 { return cast(string) out[0..<cl_copy(out, model)]; }
+  want_model := ifx agy_is_default_model(model) then "" else model;
+  base := want_model;
+  if want_model.count > 0 {
+    if cu_model_has(result, want_model, ar) && effort.count == 0 { return cast(string) out[0..<cl_copy(out, want_model)]; }
   } else {
     base = cu_config_current(result, "model", ar);
-    if base.count == 0 { return cast(string) out[0..<cl_copy(out, cl_str(ar, result, "models.currentModelId"))]; }
+    if agy_is_default_model(base) {
+      cur_id := cl_str(ar, result, "models.currentModelId");
+      if agy_is_default_model(cur_id) { return ""; }
+      return cast(string) out[0..<cl_copy(out, cur_id)];
+    }
   }
   // the base model at the level set, when agy lists that id
   n := cl_copy(out, base); n += cl_copy(out[n..<out.count], "-"); n += cl_copy(out[n..<out.count], level);
@@ -1669,15 +1691,28 @@ cue_stall_why :: (x: [] CuEngine, out: [] u8) -> string {
   #assert agy_is(xb[..]) && cue_title(xb[..]) == "Antigravity";
 }
 
-#test "antigravity: version gate accepts >= 1.5.10, >= 2.0.0 and date-stamped RCs, and refuses < 1.5.10" {
+#test "antigravity: version gate accepts >= 1.5.1 < 2.0.0 and date-stamped RCs, and refuses 1.5.0 and >= 2.0.0 (#43087)" {
   #assert agy_version_ok("");
-  #assert agy_version_ok("1.5.10") && agy_version_ok("1.5.14") && agy_version_ok("1.9.0-rc1");
-  #assert agy_version_ok("agy_acp_server_1.5.10") && agy_version_ok("agy_acp_server_1.5.14") && agy_version_ok("v1.6.1");
-  #assert agy_version_ok("2.0.0") && agy_version_ok("agy_acp_server_2.0.0") && agy_version_ok("agy_acp_server_20261120_1_rc");
-  #assert !agy_version_ok("1.5.9") && !agy_version_ok("1.5.0") && !agy_version_ok("1.4.12") && !agy_version_ok("agy_acp_server_1.4.9") && !agy_version_ok("0.9.0") && !agy_version_ok("not-a-version");
-  #assert agy_check_version("agy_acp_server_1.5.14") == "";
-  why := agy_check_version("agy_acp_server_1.5.9");
+  #assert agy_version_ok("1.5.1") && agy_version_ok("1.5.9") && agy_version_ok("1.5.22") && agy_version_ok("1.9.0-rc1");
+  #assert agy_version_ok("agy_acp_server_1.5.1") && agy_version_ok("agy_acp_server_1.5.22") && agy_version_ok("v1.6.1");
+  #assert agy_version_ok("agy_acp_server_20261120_1_rc");
+  #assert !agy_version_ok("1.5.0") && !agy_version_ok("agy_acp_server_1.5.0");
+  #assert !agy_version_ok("2.0.0") && !agy_version_ok("agy_acp_server_2.0.0") && !agy_version_ok("2.1.0");
+  #assert !agy_version_ok("1.4.12") && !agy_version_ok("agy_acp_server_1.4.9") && !agy_version_ok("0.9.0") && !agy_version_ok("not-a-version");
+  #assert agy_check_version("agy_acp_server_1.5.22") == "";
+  why := agy_check_version("agy_acp_server_1.5.0");
   #assert why.count > 0 && agy_has(why, AGY_INSTALL);
+
+  // "Default" / "default" model sentinel never sends literal "Default" to set_model (#48754)
+  xb: [1] CuEngine; cb: [1] CuClient; pb: [1] ClProcess; line: [1024] u8; arena: [8192] u8; out: [4096] u8;
+  x := xb[..]; agy_test(x, cb[..], pb[..], line[..], arena[..], out[..]);
+  _ = cue_feed(x, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
+  ev := cue_feed(x, AGY_OPENED);
+  agy_t_reset(x);
+  #assert agy_configure(x, ev.result, "Default", "") == 0 && !agy_out_has(x, "Default") && !agy_out_has(x, "set_model");
+  ab: [8192] u8; ar := [1] ClArena.[ClArena.{buf = ab[..]}]; o: [128] u8;
+  #assert agy_effective_model(AGY_OPENED_DEFAULT, "Default", "", ar[..], o[..]) == "gemini-4-carbon-low";
+  #assert !agy_outside("{\"rawInput\":{\"Path\":\"/w/..foo\"}}", ar[..]);
 }
 
 #test "antigravity: launch sets AGY_CLI_DISABLE_AUTO_UPDATE and optional isolated profile flags and env" {

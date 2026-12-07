@@ -318,4 +318,95 @@ describe("@openagentsinc/effect-acp standalone TCK (compiled dist/)", () => {
     ])
     expect(seenUpdates).toEqual(["future_agy_update_v99"])
   })
+
+  it("exports schema-v1.35.0 metadata and strips null tool names on v1 updates (#14416)", () => {
+    expect(Acp.ACP_V1_SCHEMA_VERSION).toBe("1.35.0")
+    expect(Acp.ACP_V1_SCHEMA_RELEASE).toBe("schema-v1.35.0")
+    expect(Acp.AcpSchemaV1.TitledMultiSelectItems).toBeDefined()
+    expect(Acp.AcpSchemaV1.ToolCallContent).toBeDefined()
+    expect(Acp.AcpSchemaV1.ElicitationSchema).toBeDefined()
+
+    const normalized = Acp.normalizeSessionUpdateEnvelope({
+      sessionId: "s_v1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc_1",
+        name: null,
+        status: "completed"
+      }
+    })
+    expect(normalized).toBeDefined()
+    expect("name" in (normalized?.update ?? {})).toBe(false)
+  })
+
+  it("surfaces real child exit code and stderr instead of opaque stdin write error on post-init crash (#40426)", async () => {
+    const crashAfterInitScript = [
+      "const rl = require('node:readline').createInterface({ input: process.stdin });",
+      "rl.on('line', (line) => {",
+      "  const msg = JSON.parse(line);",
+      "  if (msg.method === 'initialize') {",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'crash-agy', version: '1.5.22' } } }) + '\\n');",
+      "    setTimeout(() => {",
+      "      process.stderr.write('FATAL: worker segfaulted with code 42\\n');",
+      "      process.exit(42);",
+      "    }, 5);",
+      "  }",
+      "});"
+    ].join(" ")
+
+    const err = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const transport = yield* AcpTransports.makeAcpStdioTransport({
+            command: process.execPath,
+            args: ["-e", crashAfterInitScript]
+          })
+          const client = yield* Acp.makeAcpClient(transport)
+          yield* client.initialize({ protocolVersion: 1 })
+          yield* Effect.sleep("20 millis")
+          return yield* Effect.flip(
+            client.session.new({
+              cwd: process.cwd(),
+              mcpServers: []
+            })
+          )
+        })
+      )
+    )
+
+    expect(err).toBeInstanceOf(Acp.AcpTransportError)
+    const transportErr = err as AcpModule.AcpTransportError
+    expect(transportErr.operation).toBe("exit")
+    expect(transportErr.exitCode).toBe(42)
+    expect(transportErr.stderr).toContain("FATAL: worker segfaulted with code 42")
+    expect(transportErr.message).not.toContain("Cannot write to closed ACP child stdin")
+  })
+
+  it("classifies pre-initialize child exit deterministically as AcpAgentExitedBeforeInitError (#48917)", async () => {
+    const preInitExitScript = [
+      "process.stderr.write('Missing runtime dependency libfoo\\n');",
+      "process.exit(17);"
+    ].join(" ")
+
+    const err = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const transport = yield* AcpTransports.makeAcpStdioTransport({
+            command: process.execPath,
+            args: ["-e", preInitExitScript]
+          })
+          const client = yield* Acp.makeAcpClient(transport)
+          return yield* Effect.flip(client.initialize({ protocolVersion: 1 }))
+        })
+      )
+    )
+
+    expect(err).toBeInstanceOf(Acp.AcpAgentExitedBeforeInitError)
+    expect(Acp.isAcpError(err)).toBe(true)
+    const initErr = err as AcpModule.AcpAgentExitedBeforeInitError
+    expect(initErr.code).toBe("agent_exited_before_init")
+    expect(initErr.exitCode).toBe(17)
+    expect(initErr.stderr).toContain("Missing runtime dependency libfoo")
+    expect(initErr.message).toContain("exit 17")
+  })
 })

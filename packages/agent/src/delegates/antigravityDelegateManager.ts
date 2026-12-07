@@ -5,7 +5,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
 import type { AcpMcpServer } from "@openagentsinc/effect-acp"
-import { AntigravityConfigOptionsCache } from "@openagentsinc/shared/provider-adapter-core.ts"
+import {
+  AntigravityConfigOptionsCache,
+  normalizeAcpModelSelection
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
   EngineSubagentActivityDelta,
   EngineSubagentActivityItem,
@@ -23,6 +26,7 @@ import {
   AntigravityQuotaCache,
   AutoResumeAfterUsageLimitScheduler,
   buildAntigravitySubprocessEnv,
+  isAntigravityQuotaAccessDeniedError,
   readAntigravityUsageQuota,
   startAntigravityOAuthLogin,
   type AntigravityOAuthLoginSession
@@ -45,6 +49,7 @@ import { isSafeWorktreeConfinedApproval } from "./worktreeConfinement.ts"
 import {
   fetchAntigravityReleaseManifest,
   installOrUpdateAntigravityCli,
+  normalizeAntigravityRuntimeError,
   readManagedActiveRecord,
   resolveAntigravityBinaryPath,
   type ResolvedAntigravityBinary
@@ -226,6 +231,8 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
   private cachedModels: ReadonlyArray<AntigravityDiscoveredModel> = []
   private cachedModes: ReadonlyArray<AntigravityExecutionMode> = ["default", "accept-edits", "auto", "plan"]
   private cachedQuotaBuckets: ReadonlyArray<AntigravityQuotaBucket> = []
+  private usageAccessDenied = false
+  private lastAuthFingerprint = ""
   private latestManifestVersion: string | null = null
   private installInProgress = false
   private activeLogin: AntigravityOAuthLoginSession | null = null
@@ -365,12 +372,33 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     return status
   }
 
+  private clearPendingInteractionsForRun(runId: string): void {
+    for (const [extId, perm] of [...this.pendingPermissions.entries()]) {
+      if (perm.runId === runId) {
+        this.pendingPermissions.delete(extId)
+      }
+    }
+    for (const [extId, q] of [...this.pendingQuestions.entries()]) {
+      if (q.runId === runId) {
+        this.pendingQuestions.delete(extId)
+      }
+    }
+  }
+
   async probe(opts?: { readonly forceQuotaRefresh?: boolean | undefined }): Promise<AntigravityDelegateStatus> {
     const cfg = this.deps.getConfig()
+    const apiKey = this.deps.getApiKey()
+    const authFp = `${cfg.authMode}:${cfg.profileMode}:${cfg.gcpProject}:${Boolean(apiKey?.trim())}`
+    if (authFp !== this.lastAuthFingerprint) {
+      this.lastAuthFingerprint = authFp
+      this.usageAccessDenied = false
+      this.quotaCache.invalidate()
+    }
     const baseEnv = await (this.deps.resolveEnv ?? (() => resolveLoginShellEnv()))()
     const resolved = await resolveAntigravityBinaryPath({
       customBinaryPath: cfg.binaryPath,
-      runtimesDir: this.deps.runtimeRootDir
+      runtimesDir: this.deps.runtimeRootDir,
+      ...(this.deps.resolveEnv ? { env: baseEnv } : {})
     })
     this.lastResolvedBinary = resolved
 
@@ -390,21 +418,33 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
         authMode: cfg.authMode,
         profileMode: cfg.profileMode,
         profilesRootDir: this.deps.profilesRootDir,
-        apiKey: this.deps.getApiKey(),
+        apiKey,
         gcpProject: cfg.gcpProject,
         gcpLocation: cfg.gcpLocation
       })
-      const buckets = await this.quotaCache.getOrRefresh(
-        () =>
-          readAntigravityUsageQuota({
-            binaryPath: resolved.binaryPath!,
-            authMode: cfg.authMode,
-            launchEnv
-          }),
-        opts?.forceQuotaRefresh === true
-      )
-      if (buckets.length > 0) {
-        this.cachedQuotaBuckets = buckets
+      if (cfg.authMode !== "oauth_personal" && cfg.authMode !== "oauth_business") {
+        this.cachedQuotaBuckets = []
+        this.quotaCache.clear()
+      } else if (!this.usageAccessDenied) {
+        const buckets = await this.quotaCache.getOrRefresh(
+          () =>
+            readAntigravityUsageQuota({
+              binaryPath: resolved.binaryPath!,
+              authMode: cfg.authMode,
+              launchEnv,
+              detectedVersion: resolved.detectedVersion,
+              usageAccessAllowed: () => !this.usageAccessDenied,
+              onAccessDenied: () => {
+                this.usageAccessDenied = true
+                this.cachedQuotaBuckets = []
+                this.quotaCache.clear()
+              }
+            }),
+          opts?.forceQuotaRefresh === true
+        )
+        if (buckets.length > 0) {
+          this.cachedQuotaBuckets = buckets
+        }
       }
     }
 
@@ -440,11 +480,12 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     const baseEnv = await (this.deps.resolveEnv ?? (() => resolveLoginShellEnv()))()
     const resolved = await resolveAntigravityBinaryPath({
       customBinaryPath: cfg.binaryPath,
-      runtimesDir: this.deps.runtimeRootDir
+      runtimesDir: this.deps.runtimeRootDir,
+      ...(this.deps.resolveEnv ? { env: baseEnv } : {})
     })
     this.lastResolvedBinary = resolved
     if (!resolved.binaryPath) {
-      throw new Error("Google Antigravity CLI is not installed yet.")
+      throw new Error(resolved.error ?? "Google Antigravity CLI is not installed yet.")
     }
     this.activeLogin?.cancel()
     const launchEnv = buildAntigravitySubprocessEnv({
@@ -459,14 +500,25 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     const login = await startAntigravityOAuthLogin({
       binaryPath: resolved.binaryPath,
       launchEnv,
-      openExternalUrl: this.deps.openExternalUrl
+      openExternalUrl: this.deps.openExternalUrl,
+      requireNodeOnPath: Boolean(this.deps.resolveEnv)
     })
     this.activeLogin = login
-    void login.waitForCompletion().finally(() => {
-      if (this.activeLogin === login) {
-        this.activeLogin = null
-      }
-    })
+    void login
+      .waitForCompletion()
+      .then((res) => {
+        if (res.ok) {
+          this.usageAccessDenied = false
+          this.quotaCache.invalidate()
+        } else if (res.error) {
+          this.lastError = res.error
+        }
+      })
+      .finally(() => {
+        if (this.activeLogin === login) {
+          this.activeLogin = null
+        }
+      })
     return {
       authUrl: login.authorizeUrl,
       status: this.buildStatusSnapshot(resolved)
@@ -536,20 +588,26 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     const baseEnv = await (this.deps.resolveEnv ?? (() => resolveLoginShellEnv()))()
     const resolved = await resolveAntigravityBinaryPath({
       customBinaryPath: cfg.binaryPath,
-      runtimesDir: this.deps.runtimeRootDir
+      runtimesDir: this.deps.runtimeRootDir,
+      ...(this.deps.resolveEnv ? { env: baseEnv } : {})
     })
     this.lastResolvedBinary = resolved
     if (!resolved.binaryPath) {
-      throw new Error("Google Antigravity CLI is not installed. Install it in Settings → Google Antigravity.")
+      throw new Error(
+        resolved.error ??
+          "Google Antigravity CLI is not installed. Install it in Settings → Google Antigravity."
+      )
     }
     if (!resolved.minVersionMet) {
       throw new Error(
-        `Google Antigravity CLI ${resolved.detectedVersion ?? "unknown"} is older than required ${MIN_ANTIGRAVITY_ACP_VERSION}.`
+        resolved.error ??
+          `Google Antigravity CLI ${resolved.detectedVersion ?? "unknown"} is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0).`
       )
     }
 
     // Pre-flight quota bucket check (#14406): fail fast with `quota_exhausted` before spawning ACP
-    const requestedModelHint = (req.model ?? cfg.model ?? "").trim().toLowerCase()
+    const normalizedReqModel = normalizeAcpModelSelection(req.model ?? (cfg.model || undefined))
+    const requestedModelHint = (normalizedReqModel ?? "").toLowerCase()
     const nowCheckMs = Date.now()
     const exhaustedBucket = this.cachedQuotaBuckets.find((b) => {
       const groupMatch =
@@ -713,35 +771,53 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
           break
         case "tool": {
           const t = ev.tool
+          const modelSuffix = t.executedModel ? ` [${t.executedModel}]` : ""
+          const commandLabel = `${t.toolName} ${t.argsText}${modelSuffix}`.trim()
           if (t.status === "started") {
             run.toolCount += 1
-            run.currentAction = `${t.toolName} ${t.argsText}`.trim()
+            run.currentAction = commandLabel
             this.emitActivity(run, {
               kind: "ask",
               id: t.toolCallId,
-              command: `${t.toolName} ${t.argsText}`.trim(),
+              command: commandLabel,
               filePath: ""
             })
             this.emitUpdate(run)
           } else if (t.status === "completed" || t.status === "failed" || t.status === "cancelled") {
             run.currentAction = ""
+            const exitCode =
+              t.exitCode !== undefined ? t.exitCode : t.status === "completed" ? 0 : 1
             const combinedOut = [t.outputText, t.diffText].filter(Boolean).join("\n")
             run.activity.push({
               id: t.toolCallId,
               kind: "command",
-              command: `${t.toolName} ${t.argsText}`.trim(),
-              exit: t.status === "completed" ? 0 : 1,
+              command: commandLabel,
+              exit: exitCode,
               output: combinedOut
             })
             this.emitActivity(run, {
               kind: "command",
               id: t.toolCallId,
-              command: `${t.toolName} ${t.argsText}`.trim(),
-              exit: t.status === "completed" ? 0 : 1,
+              command: commandLabel,
+              exit: exitCode,
               timed_out: false,
               output: combinedOut
             })
             this.emitUpdate(run)
+          }
+          break
+        }
+        case "plan": {
+          const planSummary = ev.plan.entries
+            .map((e) => `[${e.status}] ${e.content}`)
+            .join("\n")
+          if (planSummary) {
+            run.activity.push({
+              id: `plan_${run.nextActSeq++}`,
+              kind: "thought",
+              text: planSummary
+            })
+            this.emitActivity(run, { kind: "thought", text: planSummary })
           }
           break
         }
@@ -953,7 +1029,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       const turnRes = await runner.runTurn({
         prompt: req.prompt.trim(),
         resumeSessionId: existingRun?.agySessionId ?? undefined,
-        model: req.model ?? (cfg.model || undefined),
+        model: normalizedReqModel,
         effort: req.effort ?? (cfg.effort || undefined),
         executionMode: req.executionMode ?? cfg.executionMode,
         attachments: (req.attachmentPaths ?? []).map((p) => ({ path: p })),
@@ -962,6 +1038,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
         ...(req.systemPromptAppend ? { systemPromptAppend: req.systemPromptAppend } : {})
       })
       runnerHealthyForPool = true
+      this.usageAccessDenied = false
       run.agySessionId = turnRes.sessionId
       if (!run.reply && turnRes.reply) {
         run.reply = turnRes.reply
@@ -987,11 +1064,17 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
         run.endedAtMs = Date.now()
         run.currentAction = ""
         run.waitingPermission = false
+        this.clearPendingInteractionsForRun(run.id)
         this.emitActivity(run, { kind: "status", status: "completed" })
         this.emitUpdate(run)
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
+      if (isAntigravityQuotaAccessDeniedError(err)) {
+        this.usageAccessDenied = true
+        this.cachedQuotaBuckets = []
+        this.quotaCache.clear()
+      }
+      const msg = normalizeAntigravityRuntimeError(err, "Google Antigravity")
       if (readStatus() !== "stopped") {
         run.status = "failed"
         run.errorText = msg
@@ -1002,6 +1085,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       run.endedAtMs = Date.now()
       run.currentAction = ""
       run.waitingPermission = false
+      this.clearPendingInteractionsForRun(run.id)
       this.emitActivity(run, {
         kind: "status",
         status: run.status,
@@ -1080,6 +1164,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     run.endedAtMs = Date.now()
     run.currentAction = ""
     run.waitingPermission = false
+    this.clearPendingInteractionsForRun(run.id)
     await run.runner?.cancel().catch(() => undefined)
     await run.runner?.close().catch(() => undefined)
     this.emitActivity(run, { kind: "status", status: "stopped" })

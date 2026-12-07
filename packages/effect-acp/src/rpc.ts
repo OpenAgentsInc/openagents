@@ -76,6 +76,8 @@ export interface AcpTransport {
   readonly closeSessionStream?: ((sessionId: string) => Effect.Effect<void>) | undefined
   readonly getConnectionId?: (() => string | undefined) | undefined
   readonly getStderr?: (() => string) | undefined
+  readonly getExitError?: (() => AcpTransportError | undefined) | undefined
+  readonly awaitExitError?: ((graceMs?: number) => Effect.Effect<AcpTransportError | undefined>) | undefined
 }
 
 // ---- Wire Type Guards & Parsing ----
@@ -492,23 +494,36 @@ export const makeAcpRpcConnection = (
           let transportErr: AcpTransportError
           if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
             const rawErr = Cause.squash(exit.cause)
-            transportErr =
-              rawErr instanceof AcpTransportError
-                ? rawErr
-                : new AcpTransportError({
-                    transport: transport.kind,
-                    operation: "read",
-                    detail: rawErr instanceof Error ? rawErr.message : String(rawErr),
-                    cause: rawErr
-                  })
+            if (rawErr instanceof AcpTransportError) {
+              transportErr = rawErr
+            } else {
+              const exitErr = transport.awaitExitError
+                ? yield* transport.awaitExitError(250)
+                : transport.getExitError?.()
+              transportErr =
+                exitErr ??
+                (rawErr instanceof AcpTransportError
+                  ? rawErr
+                  : new AcpTransportError({
+                      transport: transport.kind,
+                      operation: "read",
+                      detail: rawErr instanceof Error ? rawErr.message : String(rawErr),
+                      cause: rawErr
+                    }))
+            }
           } else {
+            const exitErr = transport.awaitExitError
+              ? yield* transport.awaitExitError(250)
+              : transport.getExitError?.()
             const stderr = transport.getStderr?.()
-            transportErr = new AcpTransportError({
-              transport: transport.kind,
-              operation: "read",
-              detail: "ACP transport stream closed before response arrived",
-              ...(stderr ? { stderr } : {})
-            })
+            transportErr =
+              exitErr ??
+              new AcpTransportError({
+                transport: transport.kind,
+                operation: "read",
+                detail: "ACP transport stream closed before response arrived",
+                ...(stderr ? { stderr } : {})
+              })
           }
           closedError = transportErr
           yield* failAllPending(transportErr)
@@ -576,15 +591,24 @@ export const makeAcpRpcConnection = (
         if (Exit.isFailure(sendExit)) {
           pendingOutgoing.delete(key)
           const rawErr = Cause.squash(sendExit.cause)
+          const exitErr =
+            closedError instanceof AcpTransportError && closedError.operation === "exit"
+              ? closedError
+              : rawErr instanceof AcpTransportError && rawErr.operation === "exit"
+                ? rawErr
+                : transport.awaitExitError
+                  ? yield* transport.awaitExitError(250)
+                  : transport.getExitError?.()
           return yield* Effect.fail(
-            rawErr instanceof AcpTransportError
-              ? rawErr
-              : new AcpTransportError({
-                  transport: transport.kind,
-                  operation: "send",
-                  detail: `Failed to send '${method}'`,
-                  cause: rawErr
-                })
+            exitErr ??
+              (rawErr instanceof AcpTransportError
+                ? rawErr
+                : new AcpTransportError({
+                    transport: transport.kind,
+                    operation: "send",
+                    detail: `Failed to send '${method}'`,
+                    cause: rawErr
+                  }))
           )
         }
 
@@ -622,12 +646,17 @@ export const makeAcpRpcConnection = (
     const notify = (method: string, params?: unknown): Effect.Effect<void, AcpTransportError> =>
       Effect.gen(function* () {
         if (closed) {
+          const exitErr =
+            closedError instanceof AcpTransportError && closedError.operation === "exit"
+              ? closedError
+              : transport.getExitError?.()
           return yield* Effect.fail(
-            new AcpTransportError({
-              transport: transport.kind,
-              operation: "notify",
-              detail: `Cannot send notification '${method}': ACP connection is closed`
-            })
+            exitErr ??
+              new AcpTransportError({
+                transport: transport.kind,
+                operation: "notify",
+                detail: `Cannot send notification '${method}': ACP connection is closed`
+              })
           )
         }
         yield* transport.send({

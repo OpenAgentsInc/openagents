@@ -180,6 +180,79 @@ export const makeAcpStdioTransport = (
     let closed = false
     let queueTerminated = false
     let lineBuffer: Buffer = Buffer.alloc(0)
+    let lastExitError: AcpTransportError | undefined
+    let closeWaiters: Array<() => void> = []
+
+    const buildExitError = (
+      code: number | null,
+      signal: NodeJS.Signals | string | null
+    ): AcpTransportError =>
+      new AcpTransportError({
+        transport: "stdio",
+        operation: "exit",
+        detail:
+          code === 0 && signal === null
+            ? "ACP child process exited"
+            : "ACP child process exited unexpectedly",
+        exitCode: code,
+        signal,
+        stderr: stderrRing.read()
+      })
+
+    const getExitError = (): AcpTransportError | undefined => {
+      if (closed) return undefined
+      if (lastExitError) {
+        const latestStderr = stderrRing.read()
+        return latestStderr !== (lastExitError.stderr ?? "")
+          ? new AcpTransportError({
+              transport: "stdio",
+              operation: "exit",
+              detail: lastExitError.detail,
+              exitCode: lastExitError.exitCode,
+              signal: lastExitError.signal,
+              stderr: latestStderr,
+              cause: lastExitError.cause
+            })
+          : lastExitError
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        lastExitError = buildExitError(child.exitCode, child.signalCode)
+        return lastExitError
+      }
+      return undefined
+    }
+
+    const awaitExitError = (
+      graceMs = 250
+    ): Effect.Effect<AcpTransportError | undefined> =>
+      Effect.suspend(() => {
+        const immediate = getExitError()
+        if (immediate) return Effect.succeed(immediate)
+        if (closed) return Effect.succeed(undefined)
+        return Effect.callback<AcpTransportError | undefined>((resume) => {
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            closeWaiters = closeWaiters.filter((w) => w !== finish)
+            resume(Effect.succeed(getExitError()))
+          }
+          closeWaiters.push(finish)
+          const timer = setTimeout(finish, Math.max(1, graceMs))
+          if (typeof timer.unref === "function") timer.unref()
+          return Effect.sync(() => {
+            settled = true
+            clearTimeout(timer)
+            closeWaiters = closeWaiters.filter((w) => w !== finish)
+          })
+        })
+      })
+
+    child.stdin.on("error", () => {
+      // Prevent unhandled EPIPE socket errors when child exits while writing;
+      // write callbacks and close/exit handlers surface the real child exit.
+    })
 
     const failQueue = (error: AcpTransportError): void => {
       if (queueTerminated) return
@@ -332,6 +405,13 @@ export const makeAcpStdioTransport = (
     })
 
     child.on("close", (code, signal) => {
+      if (!closed) {
+        lastExitError = buildExitError(code, signal)
+      }
+      const waiters = closeWaiters.splice(0)
+      for (const waiter of waiters) {
+        waiter()
+      }
       if (closed) {
         endQueue()
         return
@@ -340,21 +420,16 @@ export const makeAcpStdioTransport = (
         endQueue()
         return
       }
-      failQueue(
-        new AcpTransportError({
-          transport: "stdio",
-          operation: "exit",
-          detail: "ACP child process exited unexpectedly",
-          exitCode: code,
-          signal,
-          stderr: stderrRing.read()
-        })
-      )
+      failQueue(lastExitError!)
     })
 
     const close: Effect.Effect<void> = Effect.suspend(() => {
       if (closed) return Effect.void
       closed = true
+      const waiters = closeWaiters.splice(0)
+      for (const waiter of waiters) {
+        waiter()
+      }
       return Effect.promise(() => terminateChildGracefully(child, gracefulShutdownMs)).pipe(
         Effect.ensuring(Effect.sync(() => endQueue()))
       )
@@ -364,7 +439,7 @@ export const makeAcpStdioTransport = (
 
     const send = (message: JsonRpcMessage): Effect.Effect<void, AcpTransportError> =>
       Effect.suspend(() => {
-        if (closed || child.stdin.destroyed || !child.stdin.writable) {
+        if (closed) {
           return Effect.fail(
             new AcpTransportError({
               transport: "stdio",
@@ -372,6 +447,21 @@ export const makeAcpStdioTransport = (
               detail: "Cannot write to closed ACP child stdin",
               stderr: stderrRing.read()
             })
+          )
+        }
+        if (child.stdin.destroyed || !child.stdin.writable) {
+          return awaitExitError(250).pipe(
+            Effect.flatMap((exitErr) =>
+              Effect.fail(
+                exitErr ??
+                  new AcpTransportError({
+                    transport: "stdio",
+                    operation: "send",
+                    detail: "Cannot write to closed ACP child stdin",
+                    stderr: stderrRing.read()
+                  })
+              )
+            )
           )
         }
         let encoded: string
@@ -397,25 +487,32 @@ export const makeAcpStdioTransport = (
             })
           )
         }
-        return Effect.callback<void, AcpTransportError>((resume) => {
+        return Effect.callback<void, Error>((resume) => {
           child.stdin.write(`${encoded}\n`, "utf8", (err) => {
             if (err) {
-              resume(
-                Effect.fail(
-                  new AcpTransportError({
-                    transport: "stdio",
-                    operation: "send",
-                    detail: `Failed to write to ACP child stdin: ${err.message}`,
-                    stderr: stderrRing.read(),
-                    cause: err
-                  })
-                )
-              )
+              resume(Effect.fail(err))
             } else {
               resume(Effect.void)
             }
           })
-        })
+        }).pipe(
+          Effect.catch((err) =>
+            awaitExitError(250).pipe(
+              Effect.flatMap((exitErr) =>
+                Effect.fail(
+                  exitErr ??
+                    new AcpTransportError({
+                      transport: "stdio",
+                      operation: "send",
+                      detail: `Failed to write to ACP child stdin: ${err.message}`,
+                      stderr: stderrRing.read(),
+                      cause: err
+                    })
+                )
+              )
+            )
+          )
+        )
       })
 
     return {
@@ -424,6 +521,8 @@ export const makeAcpStdioTransport = (
       send,
       incoming: Stream.fromQueue(incomingQueue),
       close,
-      getStderr: () => stderrRing.read()
+      getStderr: () => stderrRing.read(),
+      getExitError,
+      awaitExitError
     }
   })

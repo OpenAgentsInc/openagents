@@ -9,7 +9,10 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web"
 import { promisify } from "node:util"
 import zlib from "node:zlib"
 import { defaultIsProcessAlive } from "../runner/sessionEventOutbox.ts"
-import { MIN_ANTIGRAVITY_ACP_VERSION } from "./antigravityDelegateTypes.ts"
+import {
+  MIN_ANTIGRAVITY_ACP_VERSION,
+  RECOMMENDED_ANTIGRAVITY_ACP_VERSION
+} from "./antigravityDelegateTypes.ts"
 import {
   buildAugmentedDeveloperPath,
   getFastFallbackShellEnv,
@@ -130,12 +133,83 @@ export function isAntigravityVersionSupported(
   minVersion: string = MIN_ANTIGRAVITY_ACP_VERSION
 ): boolean {
   if (!detectedVersion) return false
-  const parsed = parseAntigravitySemver(detectedVersion)
+  const trimmed = detectedVersion.trim()
+  // Allow internal date-stamped RC builds (`agy_acp_server_YYYYMMDD_*`)
+  if (/^agy_acp_server_\d{8}_/.test(trimmed)) return true
+  const parsed = parseAntigravitySemver(trimmed)
   const floor = parseAntigravitySemver(minVersion)
   if (!parsed || !floor) return false
+  // Enforce `>= minVersion < 2.0.0`, explicitly rejecting broken `1.5.0` and `>= 2.0.0` (#43087)
+  if (parsed[0] >= 2 || parsed[0] < floor[0]) return false
   if (parsed[0] !== floor[0]) return parsed[0] > floor[0]
   if (parsed[1] !== floor[1]) return parsed[1] > floor[1]
   return parsed[2] >= floor[2]
+}
+
+export function isMissingNodeRuntimeError(errOrText: unknown): boolean {
+  if (!errOrText) return false
+  if (typeof errOrText === "object") {
+    const rec = errOrText as Record<string, unknown>
+    const code = typeof rec["code"] === "string" ? rec["code"] : ""
+    const syscall = typeof rec["syscall"] === "string" ? rec["syscall"] : ""
+    const errPath = typeof rec["path"] === "string" ? rec["path"] : ""
+    if (
+      code === "ENOENT" &&
+      (/\bnode(?:\.exe)?$/i.test(errPath) || /\bspawn\s+node(?:\.exe)?\b/i.test(syscall))
+    ) {
+      return true
+    }
+    if ("cause" in rec && rec["cause"] && isMissingNodeRuntimeError(rec["cause"])) {
+      return true
+    }
+    if ("stderr" in rec && typeof rec["stderr"] === "string" && isMissingNodeRuntimeError(rec["stderr"])) {
+      return true
+    }
+  }
+  const msg = errOrText instanceof Error ? `${errOrText.message}\n${String((errOrText as { stderr?: unknown }).stderr ?? "")}` : String(errOrText)
+  return (
+    /\bspawn\s+node(?:\.exe)?\s+ENOENT\b/i.test(msg) ||
+    /\benv:\s*['"]?node['"]?:\s*No such file or directory\b/i.test(msg) ||
+    /\bnode:\s*(?:command not found|not found)\b/i.test(msg) ||
+    /'node'\s+is\s+not\s+recognized\s+as\s+an\s+internal\s+or\s+external\s+command/i.test(msg)
+  )
+}
+
+export function formatAntigravityMissingNodeError(context = "Antigravity"): string {
+  return `Node.js is required on PATH to run ${context}. Install Node.js and ensure 'node' is available on PATH.`
+}
+
+export function normalizeAntigravityRuntimeError(err: unknown, context = "Antigravity"): string {
+  if (isMissingNodeRuntimeError(err)) {
+    return formatAntigravityMissingNodeError(context)
+  }
+  return err instanceof Error ? err.message : String(err)
+}
+
+export function resolveNodeExecutableOnPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const pathVal =
+    process.platform === "win32"
+      ? Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
+      : env["PATH"] ?? ""
+  const names = process.platform === "win32" ? ["node.exe", "node.cmd", "node"] : ["node"]
+  for (const dir of pathVal.split(path.delimiter)) {
+    const trimmed = dir.trim()
+    if (!trimmed) continue
+    for (const name of names) {
+      const candidate = path.join(trimmed, name)
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          if (process.platform !== "win32") {
+            fs.accessSync(candidate, fs.constants.X_OK)
+          }
+          return candidate
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+  return null
 }
 
 export function validateAntigravityArtifactUrl(rawUrl: string): URL {
@@ -193,13 +267,17 @@ export async function fetchAntigravityReleaseManifest(opts?: {
   return { version, url, sha512 }
 }
 
-export async function probeAntigravityBinaryVersion(binaryPath: string): Promise<string | null> {
+export async function probeAntigravityBinaryVersion(
+  binaryPath: string,
+  envOverride?: NodeJS.ProcessEnv
+): Promise<string | null> {
+  const base = envOverride ?? process.env
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, ["--version"], {
       timeout: VERSION_PROBE_TIMEOUT_MS,
       windowsHide: true,
       env: {
-        ...process.env,
+        ...base,
         SSH_CONNECTION: "1",
         GIT_TERMINAL_PROMPT: "0",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -207,9 +285,14 @@ export async function probeAntigravityBinaryVersion(binaryPath: string): Promise
       }
     })
     const combined = `${String(stdout ?? "").trim()} ${String(stderr ?? "").trim()}`.trim()
-    const match = /(\d+\.\d+\.\d+)/.exec(combined)
+    const rcMatch = /(agy_acp_server_\d{8}_[A-Za-z0-9_.-]+)/.exec(combined)
+    if (rcMatch) return rcMatch[1]!
+    const match = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(combined)
     return match ? match[1]! : null
-  } catch {
+  } catch (err) {
+    if (isMissingNodeRuntimeError(err)) {
+      throw new Error(formatAntigravityMissingNodeError("Antigravity CLI"))
+    }
     return null
   }
 }
@@ -750,10 +833,26 @@ function isExecutableFile(candidate: string): boolean {
 export async function resolveAntigravityBinaryPath(opts?: {
   readonly customBinaryPath?: string | undefined
   readonly runtimesDir?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly preferManaged?: boolean | undefined
 }): Promise<ResolvedAntigravityBinary> {
   const runtimesDir = path.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
+  const explicitEnv = opts?.env
 
-  // 1. Explicit custom binary path (fail closed if configured but invalid)
+  const safeCanonical = (p: string): string => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  const canonRuntimesDir = safeCanonical(runtimesDir)
+  const isInsideManagedDir = (candidate: string): boolean => {
+    const canon = safeCanonical(candidate)
+    return canon === canonRuntimesDir || canon.startsWith(`${canonRuntimesDir}${path.sep}`)
+  }
+
+  // 1. Explicit custom binary path (fail closed if configured)
   const custom = opts?.customBinaryPath?.trim() ?? ""
   if (custom.length > 0) {
     const resolvedCustom = path.resolve(expandHomePath(custom))
@@ -766,7 +865,18 @@ export async function resolveAntigravityBinaryPath(opts?: {
         error: `Configured Antigravity binary is missing or not executable: ${resolvedCustom}`
       }
     }
-    const ver = await probeAntigravityBinaryVersion(resolvedCustom)
+    let ver: string | null = null
+    try {
+      ver = await probeAntigravityBinaryVersion(resolvedCustom, explicitEnv)
+    } catch (err) {
+      return {
+        binaryPath: resolvedCustom,
+        source: "custom",
+        detectedVersion: null,
+        minVersionMet: false,
+        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
+      }
+    }
     const supported = isAntigravityVersionSupported(ver)
     return {
       binaryPath: resolvedCustom,
@@ -775,14 +885,25 @@ export async function resolveAntigravityBinaryPath(opts?: {
       minVersionMet: supported,
       error: supported
         ? null
-        : `Antigravity CLI ${ver ?? "unknown"} is older than minimum required ${MIN_ANTIGRAVITY_ACP_VERSION}.`
+        : `Antigravity CLI ${ver ?? "unknown"} is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended).`
     }
   }
 
-  // 2. Managed active binary (`active.json` -> verify exact `--version` match)
-  const active = readManagedActiveRecord(runtimesDir)
-  if (active && isExecutableFile(active.binaryPath)) {
-    const ver = await probeAntigravityBinaryVersion(active.binaryPath)
+  const resolveManagedCandidate = async (): Promise<ResolvedAntigravityBinary | null> => {
+    const active = readManagedActiveRecord(runtimesDir)
+    if (!active || !isExecutableFile(active.binaryPath)) return null
+    let ver: string | null = null
+    try {
+      ver = await probeAntigravityBinaryVersion(active.binaryPath, explicitEnv)
+    } catch (err) {
+      return {
+        binaryPath: active.binaryPath,
+        source: "managed",
+        detectedVersion: null,
+        minVersionMet: false,
+        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
+      }
+    }
     if (ver === active.version && isAntigravityVersionSupported(ver)) {
       return {
         binaryPath: active.binaryPath,
@@ -798,50 +919,108 @@ export async function resolveAntigravityBinaryPath(opts?: {
       setDirectoryOwnerWritableRecursive(verDir)
       fs.rmSync(verDir, { recursive: true, force: true })
     }
+    return null
   }
 
-  // 3. Official system locations + augmented login-shell PATH (`agy` or `antigravity`)
-  const shellEnv = await resolveLoginShellEnv().catch(() => getFastFallbackShellEnv())
-  const augmentedPath = buildAugmentedDeveloperPath(shellEnv["PATH"])
-  const home = os.homedir()
-  const systemCandidates =
-    process.platform === "win32"
-      ? [
-          path.join(process.env["LOCALAPPDATA"] ?? "", "agy", "bin", "agy.exe"),
-          path.join(home, ".gemini", "bin", "agy.exe")
-        ]
-      : [
-          path.join(home, ".local", "bin", "agy"),
-          path.join(home, ".gemini", "bin", "agy"),
-          "/opt/homebrew/bin/agy",
-          "/usr/local/bin/agy"
-        ]
+  if (opts?.preferManaged === true) {
+    const managedFirst = await resolveManagedCandidate()
+    if (managedFirst) return managedFirst
+  }
 
-  for (const dir of augmentedPath.split(path.delimiter)) {
-    if (!dir) continue
+  // 2. PATH-first resolution (#47244): prefer a healthy `>= 1.5.1 < 2` `agy` on PATH,
+  // falling back automatically to OpenAgents' SHA-512 managed runtime if PATH is missing or incompatible.
+  const systemCandidates: Array<string> = []
+  if (explicitEnv !== undefined) {
+    const rawPath =
+      process.platform === "win32"
+        ? Object.entries(explicitEnv).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
+        : explicitEnv["PATH"] ?? ""
+    for (const dir of rawPath.split(path.delimiter)) {
+      const cleanDir = dir.trim()
+      if (!cleanDir) continue
+      if (process.platform === "win32") {
+        systemCandidates.push(
+          path.join(cleanDir, "agy.exe"),
+          path.join(cleanDir, "agy.cmd"),
+          path.join(cleanDir, "antigravity.exe")
+        )
+      } else {
+        systemCandidates.push(path.join(cleanDir, "agy"), path.join(cleanDir, "antigravity"))
+      }
+    }
+  } else {
+    const shellEnv = await resolveLoginShellEnv().catch(() => getFastFallbackShellEnv())
+    const augmentedPath = buildAugmentedDeveloperPath(shellEnv["PATH"])
+    const home = os.homedir()
+    for (const dir of augmentedPath.split(path.delimiter)) {
+      if (!dir) continue
+      if (process.platform === "win32") {
+        systemCandidates.push(path.join(dir, "agy.exe"), path.join(dir, "antigravity.exe"))
+      } else {
+        systemCandidates.push(path.join(dir, "agy"), path.join(dir, "antigravity"))
+      }
+    }
     if (process.platform === "win32") {
-      systemCandidates.push(path.join(dir, "agy.exe"), path.join(dir, "antigravity.exe"))
+      systemCandidates.push(
+        path.join(process.env["LOCALAPPDATA"] ?? "", "agy", "bin", "agy.exe"),
+        path.join(home, ".gemini", "bin", "agy.exe")
+      )
     } else {
-      systemCandidates.push(path.join(dir, "agy"), path.join(dir, "antigravity"))
+      systemCandidates.push(
+        path.join(home, ".local", "bin", "agy"),
+        path.join(home, ".gemini", "bin", "agy"),
+        "/opt/homebrew/bin/agy",
+        "/usr/local/bin/agy"
+      )
     }
   }
 
+  let incompatibleSystem: ResolvedAntigravityBinary | null = null
   const seen = new Set<string>()
   for (const candidate of systemCandidates) {
     if (!candidate || seen.has(candidate)) continue
     seen.add(candidate)
     if (!isExecutableFile(candidate)) continue
-    const ver = await probeAntigravityBinaryVersion(candidate)
-    const supported = isAntigravityVersionSupported(ver)
-    return {
+    if (isInsideManagedDir(candidate)) continue
+    let ver: string | null = null
+    try {
+      ver = await probeAntigravityBinaryVersion(candidate, explicitEnv)
+    } catch (err) {
+      incompatibleSystem ??= {
+        binaryPath: candidate,
+        source: "system",
+        detectedVersion: null,
+        minVersionMet: false,
+        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
+      }
+      continue
+    }
+    if (isAntigravityVersionSupported(ver)) {
+      return {
+        binaryPath: candidate,
+        source: "system",
+        detectedVersion: ver,
+        minVersionMet: true,
+        error: null
+      }
+    }
+    incompatibleSystem ??= {
       binaryPath: candidate,
       source: "system",
       detectedVersion: ver,
-      minVersionMet: supported,
-      error: supported
-        ? null
-        : `Detected system Antigravity CLI (${ver ?? "unknown"}) is below ${MIN_ANTIGRAVITY_ACP_VERSION}. Click Install/Update CLI in Settings.`
+      minVersionMet: false,
+      error: `Detected system Antigravity CLI (${ver ?? "unknown"}) is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended). Click Install/Update CLI in Settings.`
     }
+  }
+
+  // 3. Fallback to OpenAgents' SHA-512 managed active binary (#47244)
+  if (opts?.preferManaged !== true) {
+    const managedFallback = await resolveManagedCandidate()
+    if (managedFallback) return managedFallback
+  }
+
+  if (incompatibleSystem) {
+    return incompatibleSystem
   }
 
   return {

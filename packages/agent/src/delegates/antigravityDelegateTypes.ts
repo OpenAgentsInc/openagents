@@ -6,7 +6,9 @@ export const ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME = "antigravity_delegate.ap
 export const ANTIGRAVITY_DELEGATE_DYNAMIC_NAMESPACE = "external_agents" as const
 export const ANTIGRAVITY_DELEGATE_TOOL_NAME = "delegate_antigravity" as const
 export const ANTIGRAVITY_DELEGATE_RUNTIME_TAG = "antigravity-acp" as const
-export const MIN_ANTIGRAVITY_ACP_VERSION = "1.5.10" as const
+export const MIN_ANTIGRAVITY_ACP_VERSION = "1.5.1" as const
+export const RECOMMENDED_ANTIGRAVITY_ACP_VERSION = "1.5.22" as const
+export const MAX_ACP_TOOL_TERMINAL_BYTES = 1_310_720 as const
 
 export const ANTIGRAVITY_AUTO_RESUME_PROMPT =
   "Continue from where you left off. Your previous turn stopped because the usage limit was reached; it has reset." as const

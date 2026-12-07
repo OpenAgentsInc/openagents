@@ -1,7 +1,5 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 import { randomUUID } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
 import type {
   CanUseTool,
   Options as ClaudeSdkOptions,
@@ -9,9 +7,6 @@ import type {
   Query as ClaudeSdkQuery,
   SDKMessage
 } from "@anthropic-ai/claude-agent-sdk"
-import {
-  synthesizeUnifiedDiffFromSnapshots
-} from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
   EngineSubagentActivityDelta,
   EngineSubagentActivityItem,
@@ -22,18 +17,24 @@ import type {
   ExternalSubagentEvent
 } from "../engine/engineTypes.ts"
 import {
+  applyClaudeActivityDelta,
   asClaudeRecord as asRecord,
   buildClaudeSubprocessEnv,
+  closeClaudeRunningThoughts,
   defaultCreateGitWorktree,
   defaultExecClaudeVersion as defaultExecVersion,
   defaultLoadClaudeSdk as defaultLoadSdk,
   detectLocalClaudeCliAuth,
   extractClaudeToolResultText as extractToolResultText,
+  hasClaudeSkillMention,
+  isClaudeConversationNotFoundError,
   isClaudeVersionAtLeast,
   isExecutableFile,
+  normalizeClaudeTurnStartSkillPrompt,
   parseSemverTriplet,
   resolveClaudeBinaryPath,
   summarizeClaudeToolCommand as summarizeToolCommand,
+  synthesizeClaudeToolUseDiff,
   type ClaudeSdkModuleSubset,
   type CreateGitWorktreeFn
 } from "./claudeDelegateEnv.ts"
@@ -59,8 +60,11 @@ import { isSafeWorktreeConfinedApproval } from "./worktreeConfinement.ts"
 export {
   buildClaudeSubprocessEnv,
   detectLocalClaudeCliAuth,
+  hasClaudeSkillMention,
+  isClaudeConversationNotFoundError,
   isClaudeVersionAtLeast,
   isExecutableFile,
+  normalizeClaudeTurnStartSkillPrompt,
   parseSemverTriplet,
   resolveClaudeBinaryPath,
   type ClaudeSdkModuleSubset,
@@ -100,6 +104,14 @@ interface TrackedClaudeRun {
   nextActSeq: number
   sawStreamText: boolean
   sawStreamThinking: boolean
+  sawInitOrFrame: boolean
+  sawResultFrame: boolean
+  sawTruncatedStopReason: boolean
+  isCompacting: boolean
+  steeredInterruptPending: boolean
+  readonly openBlockTypes: Map<number, string>
+  readonly queuedPostCompactionFollowUps: Array<string>
+  readonly queuedNextTurnPrompts: Array<string>
   readonly trackedToolNames: Map<
     string,
     {
@@ -355,7 +367,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
   }
 
   private emitActivity(run: TrackedClaudeRun, delta: EngineSubagentActivityDelta): void {
-    this.applyDeltaToActivity(run, delta)
+    applyClaudeActivityDelta(run, delta)
     this.deps.emitEvent({
       kind: "subagent_activity",
       subagentId: run.id,
@@ -370,84 +382,12 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     })
   }
 
-  private closeRunningThoughts(run: TrackedClaudeRun, nowMs: number): void {
-    for (let i = 0; i < run.activity.length; i += 1) {
-      const item = run.activity[i]
-      if (item && item.kind === "thought" && item.running === true) {
-        const dur =
-          item.startedAtMs !== undefined && nowMs >= item.startedAtMs
-            ? nowMs - item.startedAtMs
-            : undefined
-        run.activity[i] = {
-          ...item,
-          running: false,
-          ...(dur !== undefined ? { durationMs: dur } : {})
-        }
-      }
-    }
-  }
-
-  private applyDeltaToActivity(run: TrackedClaudeRun, delta: EngineSubagentActivityDelta): void {
-    const now = Date.now()
-    if (delta.kind === "thought") {
-      const last = run.activity[run.activity.length - 1]
-      if (last && last.kind === "thought" && last.running === true) {
-        run.activity[run.activity.length - 1] = {
-          ...last,
-          text: `${last.text ?? ""}${delta.text}`
-        }
-      } else {
-        run.nextActSeq += 1
-        run.activity.push({
-          id: `${run.id}-thought-${run.nextActSeq}`,
-          kind: "thought",
-          text: delta.text,
-          running: true,
-          startedAtMs: now
-        })
-      }
-      return
-    }
-    this.closeRunningThoughts(run, now)
-    if (delta.kind === "ask") {
-      run.activity.push({
-        id: delta.id,
-        kind: "command",
-        command: delta.command,
-        path: delta.filePath || undefined,
-        running: true,
-        startedAtMs: now
-      })
-      return
-    }
-    if (delta.kind === "command") {
-      const idx = run.activity.findIndex((item) => item.id === delta.id)
-      const finished: EngineSubagentActivityItem = {
-        id: delta.id,
-        kind: "command",
-        command: delta.command,
-        exit: delta.exit,
-        timedOut: delta.timed_out,
-        output: delta.output,
-        running: false
-      }
-      if (idx >= 0) run.activity[idx] = finished
-      else run.activity.push(finished)
-      return
-    }
-    if (delta.kind === "view") {
-      run.activity.push({
-        id: delta.id,
-        kind: "view",
-        path: delta.path,
-        found: delta.found,
-        running: false
-      })
-      return
-    }
-    if (delta.kind === "reply") {
-      run.reply += delta.text
-    }
+  private closeRunningThoughts(
+    run: TrackedClaudeRun,
+    nowMs: number,
+    opts?: { readonly incomplete?: boolean | undefined }
+  ): void {
+    closeClaudeRunningThoughts(run.activity, nowMs, opts)
   }
 
   /**
@@ -458,12 +398,32 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     const msg = asRecord(rawMessage)
     const msgType = typeof msg["type"] === "string" ? msg["type"] : ""
     const sid = typeof msg["session_id"] === "string" ? msg["session_id"].trim() : ""
-    if (sid.length > 0 && !run.claudeSessionId) {
+    if (sid.length > 0) {
       run.claudeSessionId = sid
+    }
+    if (msgType.length > 0) {
+      run.sawInitOrFrame = true
     }
 
     if (msgType === "system") {
       const subtype = typeof msg["subtype"] === "string" ? msg["subtype"] : ""
+      const statusField = typeof msg["status"] === "string" ? msg["status"] : ""
+      if (subtype === "compacting" || (subtype === "status" && statusField === "compacting")) {
+        run.isCompacting = true
+        run.currentAction = "Compacting conversation…"
+        this.emitUpdate(run)
+        return
+      }
+      if (
+        subtype === "compact_boundary" ||
+        subtype === "compaction_complete" ||
+        (subtype === "status" && msg["status"] === null)
+      ) {
+        run.isCompacting = false
+        run.currentAction = "Compaction complete"
+        this.emitUpdate(run)
+        return
+      }
       if (subtype === "task_started") {
         const desc = typeof msg["description"] === "string" ? msg["description"].trim() : ""
         if (desc) {
@@ -481,8 +441,38 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     }
 
     if (msgType === "stream_event") {
+      run.isCompacting = false
       const ev = asRecord(msg["event"])
-      if (ev["type"] === "content_block_delta") {
+      const evType = typeof ev["type"] === "string" ? ev["type"] : ""
+      if (evType === "content_block_start") {
+        const idx = typeof ev["index"] === "number" ? ev["index"] : 0
+        const cb = asRecord(ev["content_block"])
+        const cbType = typeof cb["type"] === "string" ? cb["type"] : "unknown"
+        run.openBlockTypes.set(idx, cbType)
+        return
+      }
+      if (evType === "content_block_stop") {
+        const idx = typeof ev["index"] === "number" ? ev["index"] : 0
+        const closedType = run.openBlockTypes.get(idx)
+        run.openBlockTypes.delete(idx)
+        if (closedType === "thinking") {
+          this.closeRunningThoughts(run, Date.now())
+        }
+        return
+      }
+      if (evType === "message_delta") {
+        const delta = asRecord(ev["delta"])
+        const stopReason = typeof delta["stop_reason"] === "string" ? delta["stop_reason"] : ""
+        if (stopReason === "max_tokens") {
+          run.sawTruncatedStopReason = true
+        }
+        return
+      }
+      if (evType === "message_stop") {
+        run.openBlockTypes.clear()
+        return
+      }
+      if (evType === "content_block_delta") {
         const delta = asRecord(ev["delta"])
         if (delta["type"] === "thinking_delta" && typeof delta["thinking"] === "string" && delta["thinking"].length > 0) {
           run.sawStreamThinking = true
@@ -508,7 +498,11 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     }
 
     if (msgType === "assistant") {
+      run.isCompacting = false
       const inner = asRecord(msg["message"])
+      if (inner["stop_reason"] === "max_tokens") {
+        run.sawTruncatedStopReason = true
+      }
       const blocks = Array.isArray(inner["content"]) ? inner["content"] : []
       let updated = false
       for (const block of blocks) {
@@ -531,32 +525,12 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
           const toolName = typeof rec["name"] === "string" ? rec["name"].trim() : "Tool"
           const input = asRecord(rec["input"])
           const summary = summarizeToolCommand(toolName, input)
-          let synthesizedDiff: string | undefined
-          const lowerTool = toolName.toLowerCase()
-          if (lowerTool === "edit") {
-            const oldStr = typeof input["old_string"] === "string" ? input["old_string"] : ""
-            const newStr = typeof input["new_string"] === "string" ? input["new_string"] : ""
-            if ((oldStr || newStr) && summary.filePath) {
-              synthesizedDiff = synthesizeUnifiedDiffFromSnapshots(summary.filePath, oldStr, newStr)
-            }
-          } else if (lowerTool === "write" && typeof input["content"] === "string" && summary.filePath) {
-            let prevContent: string | null = null
-            try {
-              const candidate = path.isAbsolute(summary.filePath)
-                ? summary.filePath
-                : path.join(run.directory, summary.filePath)
-              if (fs.existsSync(candidate) && fs.statSync(candidate).size <= 256 * 1024) {
-                prevContent = fs.readFileSync(candidate, "utf8")
-              }
-            } catch {
-              prevContent = null
-            }
-            synthesizedDiff = synthesizeUnifiedDiffFromSnapshots(
-              summary.filePath,
-              prevContent,
-              input["content"]
-            )
-          }
+          const synthesizedDiff = synthesizeClaudeToolUseDiff(
+            toolName,
+            input,
+            summary.filePath,
+            run.directory
+          )
           run.toolCount += 1
           run.currentAction = summary.command.slice(0, 140)
           run.trackedToolNames.set(toolId, {
@@ -620,8 +594,21 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     }
 
     if (msgType === "result") {
+      run.sawResultFrame = true
+      run.isCompacting = false
       const subtype = typeof msg["subtype"] === "string" ? msg["subtype"] : ""
-      const isErr = msg["is_error"] === true || (subtype.length > 0 && subtype !== "success")
+      const terminalReason = typeof msg["terminal_reason"] === "string" ? msg["terminal_reason"] : ""
+      const isIncompleteResult =
+        terminalReason === "aborted_streaming" ||
+        terminalReason === "aborted_tools" ||
+        terminalReason === "max_tokens" ||
+        subtype === "error_max_turns" ||
+        run.sawTruncatedStopReason ||
+        run.openBlockTypes.size > 0
+      const isErr =
+        msg["is_error"] === true ||
+        (subtype.length > 0 && subtype !== "success") ||
+        isIncompleteResult
       const totalCost = typeof msg["total_cost_usd"] === "number" && Number.isFinite(msg["total_cost_usd"])
         ? msg["total_cost_usd"]
         : undefined
@@ -636,25 +623,43 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
           this.emitActivity(run, { kind: "reply", text: msg["result"] })
         }
       }
+      const hasPendingQueuedTurns =
+        run.queuedPostCompactionFollowUps.length > 0 ||
+        run.queuedNextTurnPrompts.length > 0
       if (isErr) {
         const errs = Array.isArray(msg["errors"])
           ? msg["errors"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
           : []
-        run.errorText = errs.join("; ") || (typeof msg["result"] === "string" ? msg["result"] : subtype || "Claude delegate run failed.")
+        run.errorText =
+          errs.join("; ") ||
+          (isIncompleteResult
+            ? `Claude stream ended incomplete (${terminalReason || subtype || "truncated"}).`
+            : typeof msg["result"] === "string" && msg["result"].trim()
+              ? msg["result"]
+              : subtype || "Claude delegate run failed.")
+        if (run.steeredInterruptPending && hasPendingQueuedTurns) {
+          // Keep running so the steered follow-up executes immediately (#47447)
+          run.errorText = ""
+          return
+        }
         run.status = run.status === "stopped" ? "stopped" : "failed"
-      } else if (run.status !== "stopped") {
+      } else if (run.status !== "stopped" && !hasPendingQueuedTurns) {
         run.status = "completed"
       }
-      run.endedAtMs = Date.now()
-      run.currentAction = ""
-      run.waitingPermission = false
-      this.closeRunningThoughts(run, run.endedAtMs)
-      this.emitActivity(run, {
-        kind: "status",
-        status: run.status,
-        ...(run.errorText ? { errorText: run.errorText } : {})
-      })
-      this.emitUpdate(run)
+      if (!hasPendingQueuedTurns || run.status !== "running") {
+        run.endedAtMs = Date.now()
+        run.currentAction = ""
+        run.waitingPermission = false
+        this.closeRunningThoughts(run, run.endedAtMs, { incomplete: isIncompleteResult || run.status === "stopped" })
+        this.emitActivity(run, {
+          kind: "status",
+          status: run.status,
+          ...(run.errorText ? { errorText: run.errorText } : {})
+        })
+        this.emitUpdate(run)
+      } else {
+        this.closeRunningThoughts(run, Date.now(), { incomplete: isIncompleteResult })
+      }
     }
   }
 
@@ -869,23 +874,28 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     // Check if resuming an existing tracked ext_claude_* subagent
     let run: TrackedClaudeRun
     let resumeClaudeSessionId: string | undefined
+    let priorReplyContext = ""
     const requestedSubagentId = req.sessionId?.trim() ?? ""
     if (requestedSubagentId.length > 0 && this.runs.has(requestedSubagentId)) {
       const existing = this.runs.get(requestedSubagentId)!
-      if (!existing.claudeSessionId) {
+      priorReplyContext = existing.reply.trim()
+      // If `existing.claudeSessionId` was cleared after an unloaded session or pre-init exit,
+      // allow starting a fresh session on explicit non-empty prompt instead of failing (#50227, #48908);
+      // skip empty background wakes without firing an empty turn (#48683).
+      if (!existing.claudeSessionId && (req.isBackgroundWake === true || req.prompt.trim().length === 0)) {
         return {
-          ok: false,
+          ok: true,
           subagentId: existing.id,
           claudeSessionId: null,
-          status: "failed",
+          status: "completed",
           reply: existing.reply,
-          errorText: "Cannot resume Claude delegate run before its session ID was established.",
+          errorText: "",
           cwd: existing.directory,
-          worktreePath: existing.worktreePath
+          ...(existing.worktreePath ? { worktreePath: existing.worktreePath } : {})
         }
       }
       run = existing
-      resumeClaudeSessionId = existing.claudeSessionId
+      resumeClaudeSessionId = existing.claudeSessionId ?? undefined
       effectiveCwd = existing.directory
       worktreePath = existing.worktreePath
       if (run.reply.trim().length > 0) {
@@ -900,7 +910,13 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       run.status = "running"
       run.endedAtMs = null
       run.errorText = ""
-      run.currentAction = "Resuming Claude…"
+      run.sawInitOrFrame = false
+      run.sawResultFrame = false
+      run.sawTruncatedStopReason = false
+      run.isCompacting = false
+      run.steeredInterruptPending = false
+      run.openBlockTypes.clear()
+      run.currentAction = resumeClaudeSessionId ? "Resuming Claude…" : "Starting fresh Claude session…"
       this.emitActivity(run, { kind: "status", status: "running" })
       this.emitUpdate(run)
     } else {
@@ -928,6 +944,14 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         nextActSeq: 0,
         sawStreamText: false,
         sawStreamThinking: false,
+        sawInitOrFrame: false,
+        sawResultFrame: false,
+        sawTruncatedStopReason: false,
+        isCompacting: false,
+        steeredInterruptPending: false,
+        openBlockTypes: new Map(),
+        queuedPostCompactionFollowUps: [],
+        queuedNextTurnPrompts: [],
         trackedToolNames: new Map(),
         abortController: null,
         activeQuery: null
@@ -947,9 +971,6 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       })
       this.emitUpdate(run)
     }
-
-    const abortController = new AbortController()
-    run.abortController = abortController
 
     const permissionMode: ClaudeDelegatePermissionMode = req.permissionMode ?? cfg.permissionMode
     const maxBudgetUsd =
@@ -983,7 +1004,10 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       disallowedSet.add("NotebookEdit")
     }
 
-    const sdkOptions: ClaudeSdkOptions = {
+    const buildSdkOptions = (
+      turnAbortController: AbortController,
+      turnResumeId: string | undefined
+    ): ClaudeSdkOptions => ({
       pathToClaudeCodeExecutable: binaryPath,
       cwd: effectiveCwd,
       ...(projectConfigRoot ? { projectConfigRoot } : {}),
@@ -991,7 +1015,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         ? { additionalDirectories: [...req.additionalDirectories] }
         : {}),
       env,
-      abortController,
+      abortController: turnAbortController,
       permissionMode,
       maxBudgetUsd,
       maxTurns,
@@ -1012,48 +1036,210 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       ...(req.effort ? { effort: req.effort } : {}),
       disallowedTools: [...disallowedSet],
       ...(model ? { model } : {}),
-      ...(resumeClaudeSessionId ? { resume: resumeClaudeSessionId } : {}),
+      ...(turnResumeId ? { resume: turnResumeId } : {}),
       canUseTool: this.createCanUseToolHandler(run, {
         autoApproveConfinedWorktree: req.autoApproveConfinedWorktree === true,
         readOnlyMode: permissionMode === "plan"
       })
-    }
+    })
 
     try {
       const sdk = await (this.deps.loadSdk ?? defaultLoadSdk)()
-      const q = sdk.query({
-        prompt: req.prompt.trim(),
-        options: sdkOptions
-      })
-      run.activeQuery = q
-      for await (const message of q) {
-        this.projectSdkMessage(run, message)
+      const readStatus = (): EngineSubagentStatus => run.status
+      let nextPrompt: string | undefined = normalizeClaudeTurnStartSkillPrompt(req.prompt.trim())
+      let currentResumeId: string | undefined = resumeClaudeSessionId
+      let retriedFreshSession = false
+
+      while (nextPrompt !== undefined && readStatus() !== "stopped" && !this.closed) {
+        const turnPrompt: string = nextPrompt
+        nextPrompt = undefined
+
+        const turnAbort = new AbortController()
+        run.abortController = turnAbort
+        run.sawInitOrFrame = false
+        run.sawResultFrame = false
+        run.sawTruncatedStopReason = false
+        run.isCompacting = false
+        run.steeredInterruptPending = false
+        run.openBlockTypes.clear()
+
+        // Preserve any established `claudeSessionId` across steers and stops (#47447)
+        const preservedSessionIdBeforeTurn = run.claudeSessionId ?? currentResumeId ?? null
+
+        try {
+          const q = sdk.query({
+            prompt: turnPrompt,
+            options: buildSdkOptions(turnAbort, currentResumeId)
+          })
+          run.activeQuery = q
+          for await (const message of q) {
+            this.projectSdkMessage(run, message)
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          if (preservedSessionIdBeforeTurn && !run.claudeSessionId) {
+            run.claudeSessionId = preservedSessionIdBeforeTurn
+          }
+
+          // Mid-turn steer interrupted the active query intentionally (#47447): continue into queued steer
+          if (
+            run.steeredInterruptPending &&
+            readStatus() !== "stopped" &&
+            (run.queuedPostCompactionFollowUps.length > 0 || run.queuedNextTurnPrompts.length > 0)
+          ) {
+            run.steeredInterruptPending = false
+            currentResumeId = run.claudeSessionId ?? currentResumeId
+            const steeredBatch = run.queuedPostCompactionFollowUps.splice(0)
+            if (steeredBatch.length > 0) {
+              nextPrompt = steeredBatch.join("\n\n")
+              continue
+            }
+          }
+
+          if (turnAbort.signal.aborted || readStatus() === "stopped") {
+            run.status = "stopped"
+            run.endedAtMs = Date.now()
+            run.currentAction = ""
+            break
+          }
+
+          // Idle-unloaded conversation-not-found recovery (#50227, #48683) OR pre-init exit on resume (#48908)
+          const isConvNotFound = currentResumeId !== undefined && isClaudeConversationNotFoundError(errMsg)
+          const isPreInitResumeExit = currentResumeId !== undefined && !run.sawInitOrFrame
+          if ((isConvNotFound || isPreInitResumeExit) && !retriedFreshSession) {
+            retriedFreshSession = true
+            run.claudeSessionId = null
+            currentResumeId = undefined
+            // Never fire an empty background turn when idle session unloaded (#48683)
+            if (req.isBackgroundWake === true || turnPrompt.trim().length === 0) {
+              run.status = "completed"
+              run.errorText = ""
+              run.endedAtMs = Date.now()
+              run.currentAction = ""
+              break
+            }
+            run.status = "running"
+            run.errorText = ""
+            run.endedAtMs = null
+            nextPrompt =
+              priorReplyContext.length > 0
+                ? `<prior_session_context>\n${priorReplyContext.slice(-4000)}\n</prior_session_context>\n\n${turnPrompt}`
+                : turnPrompt
+            continue
+          }
+
+          run.status = "failed"
+          run.errorText = !run.sawInitOrFrame
+            ? `Claude Code exited before initialization completed: ${errMsg}`
+            : errMsg
+          run.endedAtMs = Date.now()
+          run.currentAction = ""
+          break
+        } finally {
+          try {
+            run.activeQuery?.close()
+          } catch {
+            // ignore
+          }
+          run.activeQuery = null
+        }
+
+        if (preservedSessionIdBeforeTurn && !run.claudeSessionId) {
+          run.claudeSessionId = preservedSessionIdBeforeTurn
+        }
+
+        // Also handle conversation-not-found reported as a `result` error frame (#50227, #48683)
+        if (
+          readStatus() === "failed" &&
+          currentResumeId !== undefined &&
+          !retriedFreshSession &&
+          isClaudeConversationNotFoundError(run.errorText)
+        ) {
+          retriedFreshSession = true
+          run.claudeSessionId = null
+          currentResumeId = undefined
+          if (req.isBackgroundWake === true || turnPrompt.trim().length === 0) {
+            run.status = "completed"
+            run.errorText = ""
+            run.endedAtMs = Date.now()
+            run.currentAction = ""
+            break
+          }
+          run.status = "running"
+          run.errorText = ""
+          run.endedAtMs = null
+          nextPrompt =
+            priorReplyContext.length > 0
+              ? `<prior_session_context>\n${priorReplyContext.slice(-4000)}\n</prior_session_context>\n\n${turnPrompt}`
+              : turnPrompt
+          continue
+        }
+
+        if (readStatus() === "stopped" || readStatus() === "failed") {
+          break
+        }
+
+        // Drain follow-ups queued during automatic compaction (#50129) or mid-turn `$skill-name` prompts (#48547)
+        if (run.queuedPostCompactionFollowUps.length > 0) {
+          const batch = run.queuedPostCompactionFollowUps.splice(0)
+          currentResumeId = run.claudeSessionId ?? currentResumeId
+          if (run.reply.trim().length > 0) {
+            run.reply += "\n\n"
+          }
+          run.status = "running"
+          run.endedAtMs = null
+          nextPrompt = batch.join("\n\n")
+          continue
+        }
+        if (run.queuedNextTurnPrompts.length > 0) {
+          const nextSkillRaw = run.queuedNextTurnPrompts.shift()!
+          currentResumeId = run.claudeSessionId ?? currentResumeId
+          if (run.reply.trim().length > 0) {
+            run.reply += "\n\n"
+          }
+          run.status = "running"
+          run.endedAtMs = null
+          nextPrompt = normalizeClaudeTurnStartSkillPrompt(nextSkillRaw)
+          continue
+        }
+
+        // Stream ended without a `result` frame or with truncated/open blocks (#45599, #45621)
+        const hasOpenThought = run.activity.some((a) => a.kind === "thought" && a.running === true)
+        const streamIncomplete =
+          run.sawTruncatedStopReason ||
+          run.openBlockTypes.size > 0 ||
+          (!run.sawResultFrame && (run.sawStreamThinking || run.sawStreamText || hasOpenThought))
+
+        if (streamIncomplete) {
+          run.status = "failed"
+          run.errorText = run.sawTruncatedStopReason
+            ? "Claude response stream was truncated before completion."
+            : "Claude response stream ended incomplete before result frame."
+          run.endedAtMs = Date.now()
+          run.currentAction = ""
+          this.closeRunningThoughts(run, run.endedAtMs, { incomplete: true })
+          break
+        }
+
+        if (readStatus() === "running") {
+          run.status = "completed"
+          run.endedAtMs = Date.now()
+          run.currentAction = ""
+          this.closeRunningThoughts(run, run.endedAtMs)
+        }
       }
-      if (run.status === "running") {
-        run.status = "completed"
-        run.endedAtMs = Date.now()
-        run.currentAction = ""
-        this.closeRunningThoughts(run, run.endedAtMs)
-        this.emitActivity(run, { kind: "status", status: "completed" })
-        this.emitUpdate(run)
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      if (abortController.signal.aborted || run.status === "stopped") {
-        run.status = "stopped"
-        run.endedAtMs = Date.now()
-        run.currentAction = ""
-      } else {
-        run.status = "failed"
-        run.errorText = errMsg
-        run.endedAtMs = Date.now()
-        run.currentAction = ""
-      }
+
       run.waitingPermission = false
-      this.closeRunningThoughts(run, run.endedAtMs)
+      if (run.endedAtMs === null) {
+        run.endedAtMs = Date.now()
+      }
+      const endStatus = readStatus()
+      this.closeRunningThoughts(run, run.endedAtMs, {
+        incomplete: endStatus === "stopped" || endStatus === "failed"
+      })
       this.emitActivity(run, {
         kind: "status",
-        status: run.status,
+        status: endStatus,
         ...(run.errorText ? { errorText: run.errorText } : {})
       })
       this.emitUpdate(run)
@@ -1132,7 +1318,11 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
   async stop(subagentId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
     const run = this.runs.get(subagentId.trim())
     if (!run) return { ok: false, error: `Unknown Claude delegate subagent: ${subagentId}` }
+    const preservedSessionId = run.claudeSessionId
     run.status = "stopped"
+    run.steeredInterruptPending = false
+    run.queuedPostCompactionFollowUps.length = 0
+    run.queuedNextTurnPrompts.length = 0
     run.endedAtMs = Date.now()
     run.currentAction = ""
     run.waitingPermission = false
@@ -1152,10 +1342,46 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     } catch {
       // Ignore close errors
     }
-    this.closeRunningThoughts(run, run.endedAtMs)
+    if (preservedSessionId && !run.claudeSessionId) {
+      run.claudeSessionId = preservedSessionId
+    }
+    this.closeRunningThoughts(run, run.endedAtMs, { incomplete: true })
     this.emitActivity(run, { kind: "status", status: "stopped" })
     this.emitUpdate(run)
     return { ok: true }
+  }
+
+  /**
+   * Steers an active Claude delegate run, respecting compaction boundaries (`#50129`),
+   * `$skill-name` next-turn queueing (`#48547`), and `resume` session ID preservation (`#47447`).
+   */
+  async steerRun(subagentId: string, text: string): Promise<boolean> {
+    const run = this.runs.get(subagentId.trim())
+    const cleanText = text.trim()
+    if (!run || run.status !== "running" || cleanText.length === 0) return false
+
+    if (hasClaudeSkillMention(cleanText)) {
+      run.queuedNextTurnPrompts.push(cleanText)
+      return true
+    }
+    if (run.isCompacting) {
+      run.queuedPostCompactionFollowUps.push(cleanText)
+      return true
+    }
+
+    run.queuedPostCompactionFollowUps.push(cleanText)
+    run.steeredInterruptPending = true
+    try {
+      await run.activeQuery?.interrupt().catch(() => undefined)
+    } catch {
+      // ignore
+    }
+    try {
+      run.abortController?.abort()
+    } catch {
+      // ignore
+    }
+    return true
   }
 
   async sendMessage(
@@ -1167,10 +1393,16 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     const cleanText = text.trim()
     if (cleanText.length === 0) return { ok: false, error: "Message is required." }
     if (run.status === "running") {
-      return { ok: false, error: "Claude delegate is currently running; wait for completion or stop it first." }
-    }
-    if (!run.claudeSessionId) {
-      return { ok: false, error: "Claude session ID is unavailable for follow-up resume." }
+      if (hasClaudeSkillMention(cleanText)) {
+        run.queuedNextTurnPrompts.push(cleanText)
+        return { ok: true }
+      }
+      if (run.isCompacting) {
+        run.queuedPostCompactionFollowUps.push(cleanText)
+        return { ok: true }
+      }
+      await this.steerRun(run.id, cleanText)
+      return { ok: true }
     }
     void this.runTask({
       conversationId: run.conversationId,

@@ -8,11 +8,18 @@ import readline from "node:readline"
 import { promisify } from "node:util"
 import {
   ANTIGRAVITY_AUTO_RESUME_PROMPT,
+  RECOMMENDED_ANTIGRAVITY_ACP_VERSION,
   type AntigravityAuthMode,
   type AntigravityProfileMode,
   type AntigravityQuotaBucket,
   type AntigravityTierMetadata
 } from "./antigravityDelegateTypes.ts"
+import {
+  compareAntigravitySemver,
+  formatAntigravityMissingNodeError,
+  isMissingNodeRuntimeError,
+  resolveNodeExecutableOnPath
+} from "./antigravityInstaller.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -244,7 +251,11 @@ export async function startAntigravityOAuthLogin(opts: {
   readonly binaryPath: string
   readonly launchEnv: PreparedAntigravityLaunchEnv
   readonly openExternalUrl?: ((url: string) => Promise<void> | void) | undefined
+  readonly requireNodeOnPath?: boolean | undefined
 }): Promise<AntigravityOAuthLoginSession> {
+  if (opts.requireNodeOnPath === true && !resolveNodeExecutableOnPath(opts.launchEnv.env)) {
+    throw new Error(formatAntigravityMissingNodeError("Antigravity sign-in"))
+  }
   const child: ChildProcessWithoutNullStreams = spawn(
     opts.binaryPath,
     ["acp", "--login", ...opts.launchEnv.extraCliArgs],
@@ -265,14 +276,22 @@ export async function startAntigravityOAuthLogin(opts: {
   const completionPromise = new Promise<{ readonly ok: boolean; readonly error?: string | undefined }>(
     (resolve) => {
       child.once("error", (err) => {
-        resolve({ ok: false, error: err.message })
+        resolve({
+          ok: false,
+          error: isMissingNodeRuntimeError(err)
+            ? formatAntigravityMissingNodeError("Antigravity sign-in")
+            : err.message
+        })
       })
       child.once("close", (code) => {
         if (code === 0) resolve({ ok: true })
         else {
+          const tail = outputLog.trim().slice(-600)
           resolve({
             ok: false,
-            error: outputLog.trim().slice(-600) || `Antigravity login exited with code ${code}`
+            error: isMissingNodeRuntimeError(tail)
+              ? formatAntigravityMissingNodeError("Antigravity sign-in")
+              : tail || `Antigravity login exited with code ${code}`
           })
         }
       })
@@ -422,15 +441,43 @@ export function parseAntigravityUsageJsonOutput(rawJson: string): ReadonlyArray<
   return bucketsOut
 }
 
+export function isAntigravityQuotaAccessDeniedError(errOrText: unknown): boolean {
+  if (!errOrText) return false
+  if (isAntigravityAuthRequiredRpcError(errOrText)) return true
+  const msg =
+    errOrText instanceof Error
+      ? `${errOrText.message}\n${String((errOrText as { stderr?: unknown; stdout?: unknown }).stderr ?? "")}\n${String((errOrText as { stdout?: unknown }).stdout ?? "")}`
+      : typeof errOrText === "string"
+        ? errOrText
+        : JSON.stringify(errOrText)
+  return (
+    /\b(?:PERMISSION_DENIED|UNAUTHENTICATED|AUTH_REQUIRED)\b/i.test(msg) ||
+    /\b(?:not\s+logged\s+in|not\s+signed\s+in|authentication\s+required|sign\s+in\s+required|access\s+denied|http\s*(?:401|403))\b/i.test(
+      msg
+    )
+  )
+}
+
 /**
- * Sanctioned subscription quota prober (`<antigravity> usage --json`).
- * Runs ONLY when `authMode` is Google OAuth (`oauth_personal` or `oauth_business`)
- * and neither `GEMINI_API_KEY` nor `AGY_ADC_AUTH` is set.
+ * Sanctioned subscription quota prober (`<antigravity> usage --json`, `#43026`, `#47750`).
+ * Runs ONLY when `authMode` is Google OAuth (`oauth_personal` or `oauth_business`),
+ * neither `GEMINI_API_KEY` nor `AGY_ADC_AUTH` is set, `detectedVersion` (when known) is
+ * `>= 1.5.22`, and auth/access has not been denied (`#48546`).
  */
 export async function readAntigravityUsageQuota(opts: {
   readonly binaryPath: string
   readonly authMode: AntigravityAuthMode
   readonly launchEnv: PreparedAntigravityLaunchEnv
+  readonly detectedVersion?: string | null | undefined
+  readonly usageAccessAllowed?: boolean | (() => boolean) | undefined
+  readonly onAccessDenied?: (() => void) | undefined
+  readonly execUsageFn?:
+    | ((
+        binaryPath: string,
+        args: ReadonlyArray<string>,
+        env: Record<string, string>
+      ) => Promise<{ readonly stdout: string; readonly stderr?: string | undefined }>)
+    | undefined
 }): Promise<ReadonlyArray<AntigravityQuotaBucket>> {
   if (opts.authMode !== "oauth_personal" && opts.authMode !== "oauth_business") {
     return []
@@ -438,19 +485,44 @@ export async function readAntigravityUsageQuota(opts: {
   if (opts.launchEnv.env["GEMINI_API_KEY"] || opts.launchEnv.env["AGY_ADC_AUTH"]) {
     return []
   }
+  const accessAllowed =
+    typeof opts.usageAccessAllowed === "function"
+      ? opts.usageAccessAllowed()
+      : opts.usageAccessAllowed !== false
+  if (!accessAllowed) {
+    return []
+  }
+  if (
+    opts.detectedVersion &&
+    !/^agy_acp_server_\d{8}_/.test(opts.detectedVersion.trim()) &&
+    compareAntigravitySemver(opts.detectedVersion, RECOMMENDED_ANTIGRAVITY_ACP_VERSION) < 0
+  ) {
+    return []
+  }
+  const usageArgs = ["usage", "--json", ...opts.launchEnv.extraCliArgs]
   try {
-    const { stdout } = await execFileAsync(
-      opts.binaryPath,
-      ["usage", "--json", ...opts.launchEnv.extraCliArgs],
-      {
-        timeout: USAGE_CLI_TIMEOUT_MS,
-        maxBuffer: 2 * 1024 * 1024,
-        windowsHide: true,
-        env: opts.launchEnv.env
-      }
-    )
-    return parseAntigravityUsageJsonOutput(String(stdout ?? ""))
-  } catch {
+    const res = opts.execUsageFn
+      ? await opts.execUsageFn(opts.binaryPath, usageArgs, opts.launchEnv.env)
+      : await execFileAsync(opts.binaryPath, usageArgs, {
+          timeout: USAGE_CLI_TIMEOUT_MS,
+          maxBuffer: 2 * 1024 * 1024,
+          windowsHide: true,
+          env: opts.launchEnv.env
+        })
+    const stdoutText = String(res.stdout ?? "")
+    const stderrText = String(res.stderr ?? "")
+    const parsedBuckets = parseAntigravityUsageJsonOutput(stdoutText)
+    if (
+      parsedBuckets.length === 0 &&
+      isAntigravityQuotaAccessDeniedError(`${stdoutText}\n${stderrText}`)
+    ) {
+      opts.onAccessDenied?.()
+    }
+    return parsedBuckets
+  } catch (err) {
+    if (isAntigravityQuotaAccessDeniedError(err)) {
+      opts.onAccessDenied?.()
+    }
     return []
   }
 }
@@ -460,7 +532,11 @@ export class AntigravityQuotaCache {
   private readonly nowFn: () => number
   private cachedAtMs: number | null = null
   private latestBuckets: ReadonlyArray<AntigravityQuotaBucket> = []
-  private inFlight: Promise<ReadonlyArray<AntigravityQuotaBucket>> | null = null
+  private generation = 0
+  private inFlight: {
+    readonly generation: number
+    readonly promise: Promise<ReadonlyArray<AntigravityQuotaBucket>>
+  } | null = null
 
   constructor(opts?: { readonly ttlMs?: number | undefined; readonly now?: (() => number) | undefined }) {
     this.ttlMs = opts?.ttlMs ?? ANTIGRAVITY_QUOTA_TTL_MS
@@ -471,24 +547,69 @@ export class AntigravityQuotaCache {
     return this.latestBuckets
   }
 
+  invalidate(): void {
+    this.generation += 1
+    this.cachedAtMs = null
+    this.inFlight = null
+  }
+
+  clear(): void {
+    this.generation += 1
+    this.cachedAtMs = null
+    this.latestBuckets = []
+    this.inFlight = null
+  }
+
+  private hasExpiredResetWindow(nowMs: number): boolean {
+    return this.latestBuckets.some(
+      (b) => b.resetsAtMs !== null && Number.isFinite(b.resetsAtMs) && b.resetsAtMs <= nowMs
+    )
+  }
+
   async getOrRefresh(
     reader: () => Promise<ReadonlyArray<AntigravityQuotaBucket>>,
     force = false
   ): Promise<ReadonlyArray<AntigravityQuotaBucket>> {
     const now = this.nowFn()
-    if (!force && this.cachedAtMs !== null && now - this.cachedAtMs < this.ttlMs) {
+    const expiredWindow = this.hasExpiredResetWindow(now)
+    if (
+      !force &&
+      !expiredWindow &&
+      this.cachedAtMs !== null &&
+      now - this.cachedAtMs < this.ttlMs
+    ) {
       return this.latestBuckets
     }
-    this.inFlight ??= reader()
+
+    // When `force === true` or an existing bucket's `resetsAtMs <= now`, supersede any stale
+    // in-flight probe so forced/post-reset refreshes are never skipped (#48745).
+    if (!force && !expiredWindow && this.inFlight !== null) {
+      return this.inFlight.promise
+    }
+
+    this.generation += 1
+    const gen = this.generation
+    const promise = reader()
       .then((buckets) => {
-        this.latestBuckets = buckets
-        this.cachedAtMs = this.nowFn()
-        return buckets
+        if (gen === this.generation) {
+          if (buckets.length > 0) {
+            this.latestBuckets = buckets
+            this.cachedAtMs = this.nowFn()
+          } else {
+            // Do not cache empty/denied responses for 5 minutes (#48745)
+            this.cachedAtMs = null
+          }
+        }
+        return buckets.length > 0 ? buckets : this.latestBuckets
       })
       .finally(() => {
-        this.inFlight = null
+        if (this.inFlight?.generation === gen) {
+          this.inFlight = null
+        }
       })
-    return this.inFlight
+
+    this.inFlight = { generation: gen, promise }
+    return promise
   }
 }
 

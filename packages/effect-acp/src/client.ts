@@ -11,6 +11,7 @@
  *   - Extensible client request handler registry for #43 (`session/request_permission`,
  *     `elicitation/create`, `mcp/message`, `fs/*`, `terminal/*`, custom extensions)
  */
+import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -41,7 +42,14 @@ import {
   type AcpSessionUpdateEnvelope,
   type AcpSetConfigOptionInput
 } from "./compat.ts"
-import { AcpProtocolError, type AcpError, type AcpRequestId, type AcpTransportError } from "./errors.ts"
+import {
+  AcpAgentExitedBeforeInitError,
+  AcpCancelledError,
+  AcpProtocolError,
+  AcpTransportError,
+  type AcpError,
+  type AcpRequestId
+} from "./errors.ts"
 import {
   makeAcpRpcConnection,
   type AcpRpcConnection,
@@ -510,7 +518,72 @@ export const makeAcpClient = (
             ? { ...input, clientCapabilities: effectiveClientCapabilities }
             : input
         const params = buildInitializeParams(effectiveInput, mode)
-        const raw = yield* rpc.request(AGENT_METHODS.initialize, params, reqOptions)
+        const raw = yield* rpc.request(AGENT_METHODS.initialize, params, reqOptions).pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              if (Cause.hasInterruptsOnly(cause)) {
+                const syncExitErr = transport.getExitError?.()
+                if (syncExitErr) {
+                  return yield* Effect.fail(
+                    new AcpAgentExitedBeforeInitError({
+                      detail: "ACP agent exited before initialize completed",
+                      exitCode: syncExitErr.exitCode,
+                      signal: syncExitErr.signal,
+                      stderr: syncExitErr.stderr ?? transport.getStderr?.(),
+                      cause: syncExitErr
+                    })
+                  )
+                }
+                return yield* Effect.failCause(cause)
+              }
+              const err = Cause.squash(cause)
+              if (err instanceof AcpAgentExitedBeforeInitError) {
+                return yield* Effect.fail(err)
+              }
+              if (err instanceof AcpTransportError) {
+                const exitErr =
+                  err.operation === "exit" || err.exitCode != null || err.signal != null
+                    ? err
+                    : transport.awaitExitError
+                      ? yield* transport.awaitExitError(250)
+                      : transport.getExitError?.()
+                const isProcessExit =
+                  exitErr !== undefined ||
+                  err.operation === "exit" ||
+                  err.detail.includes("stream closed before response arrived") ||
+                  err.detail.includes("child process exited") ||
+                  err.detail.includes("closed ACP child stdin")
+                if (isProcessExit) {
+                  const effective = exitErr ?? err
+                  return yield* Effect.fail(
+                    new AcpAgentExitedBeforeInitError({
+                      detail: "ACP agent exited before initialize completed",
+                      exitCode: effective.exitCode,
+                      signal: effective.signal,
+                      stderr: effective.stderr ?? transport.getStderr?.(),
+                      cause: effective
+                    })
+                  )
+                }
+              }
+              if (err instanceof AcpCancelledError) {
+                const syncExitErr = transport.getExitError?.()
+                if (syncExitErr) {
+                  return yield* Effect.fail(
+                    new AcpAgentExitedBeforeInitError({
+                      detail: "ACP agent exited before initialize completed",
+                      exitCode: syncExitErr.exitCode,
+                      signal: syncExitErr.signal,
+                      stderr: syncExitErr.stderr ?? transport.getStderr?.(),
+                      cause: syncExitErr
+                    })
+                  )
+                }
+              }
+              return yield* Effect.failCause(cause)
+            })
+          )
+        )
         const normalized = normalizeInitializeResponse(raw)
         initResult = normalized
         generation = normalized.generation

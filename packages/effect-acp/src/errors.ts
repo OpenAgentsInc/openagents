@@ -224,19 +224,43 @@ export class AcpTimeoutError extends Data.TaggedError("AcpTimeoutError")<{
   }
 }
 
+export class AcpAgentExitedBeforeInitError extends Data.TaggedError("AcpAgentExitedBeforeInitError")<{
+  readonly detail: string
+  readonly exitCode?: number | null | undefined
+  readonly signal?: string | null | undefined
+  readonly stderr?: string | undefined
+  readonly cause?: unknown
+}> {
+  readonly code = "agent_exited_before_init" as const
+
+  override get message(): string {
+    const exit =
+      this.signal != null
+        ? ` (signal ${this.signal})`
+        : this.exitCode != null
+          ? ` (exit ${this.exitCode})`
+          : ""
+    const stderrSuffix =
+      this.stderr && this.stderr.trim().length > 0 ? `\n${this.stderr.trim()}` : ""
+    return `[acp:init] ${this.detail}${exit}${stderrSuffix}`
+  }
+}
+
 export type AcpError =
   | AcpTransportError
   | AcpProtocolError
   | AcpAuthRequiredError
   | AcpCancelledError
   | AcpTimeoutError
+  | AcpAgentExitedBeforeInitError
 
 export const isAcpError = (value: unknown): value is AcpError =>
   value instanceof AcpTransportError ||
   value instanceof AcpProtocolError ||
   value instanceof AcpAuthRequiredError ||
   value instanceof AcpCancelledError ||
-  value instanceof AcpTimeoutError
+  value instanceof AcpTimeoutError ||
+  value instanceof AcpAgentExitedBeforeInitError
 
 export const fromJsonRpcError = (
   error: JsonRpcErrorObject,
@@ -285,7 +309,7 @@ export const toJsonRpcErrorObject = (error: unknown): JsonRpcErrorObject => {
   if (error instanceof AcpTimeoutError) {
     return { code: JSONRPC_INTERNAL_ERROR, message: error.message }
   }
-  if (error instanceof AcpTransportError) {
+  if (error instanceof AcpTransportError || error instanceof AcpAgentExitedBeforeInitError) {
     return { code: JSONRPC_INTERNAL_ERROR, message: error.message }
   }
   if (error instanceof Error) {

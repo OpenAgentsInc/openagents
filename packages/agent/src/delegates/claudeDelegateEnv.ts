@@ -8,6 +8,11 @@ import type {
   Options as ClaudeSdkOptions,
   Query as ClaudeSdkQuery
 } from "@anthropic-ai/claude-agent-sdk"
+import { synthesizeUnifiedDiffFromSnapshots } from "@openagentsinc/shared/provider-adapter-core.ts"
+import type {
+  EngineSubagentActivityDelta,
+  EngineSubagentActivityItem
+} from "../engine/engineTypes.ts"
 import {
   CLAUDE_DELEGATE_MIN_MCP_INIT_VERSION,
   type ClaudeDelegateConfig
@@ -311,4 +316,158 @@ export const defaultExecClaudeVersion = async (
     windowsHide: true
   })
   return (stdout || stderr || "").trim()
+}
+
+const CLAUDE_SKILL_MENTION_RE = /(?:^|\s)\$([a-zA-Z][a-zA-Z0-9_-]*)(?=\s|$|[.,!?;:)])/
+const CLAUDE_LEADING_SKILL_RE = /^\$([a-zA-Z][a-zA-Z0-9_-]*)(?=\s|$)/
+
+export const hasClaudeSkillMention = (text: string): boolean => {
+  if (!text) return false
+  if (text.includes("$$")) {
+    const strippedMath = text.replace(/\$\$[\s\S]*?\$\$/g, " ")
+    return CLAUDE_SKILL_MENTION_RE.test(strippedMath)
+  }
+  return CLAUDE_SKILL_MENTION_RE.test(text)
+}
+
+export const normalizeClaudeTurnStartSkillPrompt = (text: string): string =>
+  text.trim().replace(CLAUDE_LEADING_SKILL_RE, "/$1")
+
+export const isClaudeConversationNotFoundError = (errOrText: unknown): boolean => {
+  if (!errOrText) return false
+  const msg = errOrText instanceof Error ? errOrText.message : String(errOrText)
+  return (
+    /\bno\s+conversation\s+found\s+with\s+session\s+id\b/i.test(msg) ||
+    /\bconversation\s+not\s+found\b/i.test(msg) ||
+    /\bsession\s+(?:id\s+)?not\s+found\b/i.test(msg) ||
+    /\bcould\s+not\s+find\s+(?:conversation|session)\b/i.test(msg)
+  )
+}
+
+export const closeClaudeRunningThoughts = (
+  activity: Array<EngineSubagentActivityItem>,
+  nowMs: number,
+  opts?: { readonly incomplete?: boolean | undefined }
+): void => {
+  for (let i = 0; i < activity.length; i += 1) {
+    const item = activity[i]
+    if (item && item.kind === "thought" && item.running === true) {
+      const dur =
+        item.startedAtMs !== undefined && nowMs >= item.startedAtMs
+          ? nowMs - item.startedAtMs
+          : undefined
+      const markIncomplete = opts?.incomplete === true
+      const prevText = item.text ?? ""
+      const nextText =
+        markIncomplete && !prevText.endsWith("[incomplete]")
+          ? `${prevText}${prevText && !/\s$/.test(prevText) ? " " : ""}[incomplete]`
+          : prevText
+      activity[i] = {
+        ...item,
+        text: nextText,
+        running: false,
+        ...(dur !== undefined ? { durationMs: dur } : {}),
+        ...(markIncomplete ? ({ incomplete: true } as Partial<EngineSubagentActivityItem>) : {})
+      }
+    }
+  }
+}
+
+export const applyClaudeActivityDelta = (
+  run: {
+    readonly id: string
+    readonly activity: Array<EngineSubagentActivityItem>
+    nextActSeq: number
+    reply: string
+  },
+  delta: EngineSubagentActivityDelta
+): void => {
+  const now = Date.now()
+  if (delta.kind === "thought") {
+    const last = run.activity[run.activity.length - 1]
+    if (last && last.kind === "thought" && last.running === true) {
+      run.activity[run.activity.length - 1] = {
+        ...last,
+        text: `${last.text ?? ""}${delta.text}`
+      }
+    } else {
+      run.nextActSeq += 1
+      run.activity.push({
+        id: `${run.id}-thought-${run.nextActSeq}`,
+        kind: "thought",
+        text: delta.text,
+        running: true,
+        startedAtMs: now
+      })
+    }
+    return
+  }
+  closeClaudeRunningThoughts(run.activity, now)
+  if (delta.kind === "ask") {
+    run.activity.push({
+      id: delta.id,
+      kind: "command",
+      command: delta.command,
+      path: delta.filePath || undefined,
+      running: true,
+      startedAtMs: now
+    })
+    return
+  }
+  if (delta.kind === "command") {
+    const idx = run.activity.findIndex((item) => item.id === delta.id)
+    const finished: EngineSubagentActivityItem = {
+      id: delta.id,
+      kind: "command",
+      command: delta.command,
+      exit: delta.exit,
+      timedOut: delta.timed_out,
+      output: delta.output,
+      running: false
+    }
+    if (idx >= 0) run.activity[idx] = finished
+    else run.activity.push(finished)
+    return
+  }
+  if (delta.kind === "view") {
+    run.activity.push({
+      id: delta.id,
+      kind: "view",
+      path: delta.path,
+      found: delta.found,
+      running: false
+    })
+    return
+  }
+  if (delta.kind === "reply") {
+    run.reply += delta.text
+  }
+}
+
+export const synthesizeClaudeToolUseDiff = (
+  toolName: string,
+  input: Record<string, unknown>,
+  filePath: string,
+  runDirectory: string
+): string | undefined => {
+  const lowerTool = toolName.toLowerCase()
+  if (lowerTool === "edit") {
+    const oldStr = typeof input["old_string"] === "string" ? input["old_string"] : ""
+    const newStr = typeof input["new_string"] === "string" ? input["new_string"] : ""
+    if ((oldStr || newStr) && filePath) {
+      return synthesizeUnifiedDiffFromSnapshots(filePath, oldStr, newStr)
+    }
+  } else if (lowerTool === "write" && typeof input["content"] === "string" && filePath) {
+    let prevContent: string | null = null
+    try {
+      const candidate = path.isAbsolute(filePath) ? filePath : path.join(runDirectory, filePath)
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size <= 256 * 1024) {
+        prevContent = fs.readFileSync(candidate, "utf8")
+      }
+    } catch {
+      prevContent = null
+    }
+    return synthesizeUnifiedDiffFromSnapshots(filePath, prevContent, input["content"])
+  }
+  return undefined
 }

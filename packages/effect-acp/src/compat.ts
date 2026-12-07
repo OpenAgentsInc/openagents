@@ -929,6 +929,18 @@ export const normalizeSessionUpdateEnvelope = (
     }
   }
 
+  if (
+    (sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update") &&
+    update["name"] === null
+  ) {
+    const { name: _omittedNullName, ...restUpdate } = update
+    return {
+      sessionId: rec["sessionId"],
+      update: restUpdate as Readonly<Record<string, unknown>> & { readonly sessionUpdate: string },
+      ...(asRecord(rec["_meta"]) ? { _meta: asRecord(rec["_meta"])! } : {})
+    }
+  }
+
   return {
     sessionId: rec["sessionId"],
     update: update as Readonly<Record<string, unknown>> & { readonly sessionUpdate: string },

@@ -73,6 +73,8 @@ export interface ClaudeDelegateRunRequest {
   readonly autoApproveConfinedWorktree?: boolean | undefined
   /** True when invoked directly by the user via `/claude` or leading `@claude`. */
   readonly direct?: boolean | undefined
+  /** True when triggered by an automatic/background idle wake rather than an explicit user turn (#48683). */
+  readonly isBackgroundWake?: boolean | undefined
 }
 
 export interface ClaudeDelegateRunOutcome {

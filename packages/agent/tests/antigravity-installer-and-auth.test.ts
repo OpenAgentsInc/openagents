@@ -81,11 +81,14 @@ afterEach(() => {
 })
 
 describe("Managed Antigravity CLI Installer & PID-Leased GC (#14343)", () => {
-  it("enforces artifact URL allowlist and version gate (>= 1.5.10, forward-compatible with 2.x)", () => {
-    expect(isAntigravityVersionSupported("1.5.9")).toBe(false)
+  it("enforces artifact URL allowlist and version gate (>= 1.5.1 < 2.0.0, rejecting 1.5.0 and >= 2.0.0, #43087)", () => {
+    expect(isAntigravityVersionSupported("1.5.0")).toBe(false)
+    expect(isAntigravityVersionSupported("1.5.1")).toBe(true)
+    expect(isAntigravityVersionSupported("1.5.9")).toBe(true)
     expect(isAntigravityVersionSupported("1.5.10")).toBe(true)
     expect(isAntigravityVersionSupported("1.5.23")).toBe(true)
-    expect(isAntigravityVersionSupported("2.1.0")).toBe(true)
+    expect(isAntigravityVersionSupported("2.0.0")).toBe(false)
+    expect(isAntigravityVersionSupported("2.1.0")).toBe(false)
 
     expect(() =>
       validateAntigravityArtifactUrl("http://storage.googleapis.com/antigravity-public/antigravity-cli/x.tar.gz")
@@ -202,7 +205,10 @@ describe("Managed Antigravity CLI Installer & PID-Leased GC (#14343)", () => {
       ).rejects.toThrow(/checksum_mismatch/)
       expect(fs.existsSync(path.join(runtimesDir, "1.5.24"))).toBe(false)
 
-      const resolved = await resolveAntigravityBinaryPath({ runtimesDir })
+      const resolved = await resolveAntigravityBinaryPath({
+        runtimesDir,
+        env: { PATH: "" }
+      })
       expect(resolved.source).toBe("managed")
       expect(resolved.detectedVersion).toBe("1.5.23")
       expect(resolved.minVersionMet).toBe(true)

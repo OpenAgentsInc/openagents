@@ -9,11 +9,11 @@ export type ProviderUsageLimitWindowKind =
   | "unknown"
 
 const FULL_DURATION_RE =
-  /^(?:\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s*)+$/i
+  /^(?:\d+(?:\.\d+)?\s*(?:ns|nanoseconds?|us|µs|μs|microseconds?|ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s*)+$/iu
 
 /**
  * Parses OpenAI / Go / Google duration strings such as:
- * `"1m30s"`, `"6s"`, `"250ms"`, `"1h5m2s"`, `"42.5s"`, `"1h 2m 3s"`.
+ * `"1m30s"`, `"6s"`, `"250ms"`, `"500µs"`, `"1h5m2s"`, `"42.5s"`, `"1h 2m 3s"`.
  */
 export const parseProviderDurationMs = (raw: string): number | undefined => {
   const clean = raw.trim()
@@ -25,7 +25,7 @@ export const parseProviderDurationMs = (raw: string): number | undefined => {
   }
   if (!FULL_DURATION_RE.test(clean)) return undefined
   const tokenRe =
-    /(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)(?![a-zA-Z])/gi
+    /(\d+(?:\.\d+)?)\s*(ns|nanoseconds?|us|µs|μs|microseconds?|ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)(?![a-zA-Z])/giu
   let totalMs = 0
   let matched = false
   let match: RegExpExecArray | null
@@ -34,13 +34,17 @@ export const parseProviderDurationMs = (raw: string): number | undefined => {
     const unit = match[2]!.toLowerCase()
     if (!Number.isFinite(num) || num < 0) continue
     matched = true
-    if (unit === "ms" || unit.startsWith("millisecond")) totalMs += num
+    if (unit === "ns" || unit.startsWith("nanosecond")) totalMs += num / 1_000_000
+    else if (unit === "us" || unit === "µs" || unit === "μs" || unit.startsWith("microsecond")) totalMs += num / 1_000
+    else if (unit === "ms" || unit.startsWith("millisecond")) totalMs += num
     else if (unit === "s" || unit.startsWith("sec")) totalMs += num * 1000
     else if (unit === "m" || unit.startsWith("min")) totalMs += num * 60_000
     else if (unit === "h" || unit.startsWith("hr") || unit.startsWith("hour")) totalMs += num * 3_600_000
     else if (unit === "d" || unit.startsWith("day")) totalMs += num * 86_400_000
   }
-  return matched ? Math.round(totalMs) : undefined
+  if (!matched) return undefined
+  if (totalMs > 0 && totalMs < 1) return 1
+  return Math.round(totalMs)
 }
 
 export const parseIsoOrHttpDateMs = (raw: string): number | undefined => {
@@ -149,9 +153,9 @@ export const detectWindowKind = (text: string): ProviderUsageLimitWindowKind | u
 }
 
 const ANTIGRAVITY_SOFT_QUOTA_HEAD_RE =
-  /^\u26A0\uFE0F? (?:Individual quota reached|You have exhausted your (?:quota|capacity) on this model)\b/u
+  /^\u26A0\uFE0F?\s*(?:Individual quota reached|You have exhausted your (?:quota|capacity) on this model|Quota exhausted)\b/iu
 const ANTIGRAVITY_SOFT_QUOTA_RESET_RE =
-  /\b(?:resets|retry)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s*)+)/i
+  /\b(?:resets?(?:\s+after|\s+in)?|will\s+reset\s+(?:after|in)|retry\s+(?:after|in))\s+((?:\d+(?:\.\d+)?\s*(?:ns|nanoseconds?|us|µs|μs|microseconds?|ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s*)+)/iu
 
 export interface AntigravitySoftQuotaFinding {
   readonly notice: string
@@ -161,9 +165,190 @@ export interface AntigravitySoftQuotaFinding {
   readonly windowKind?: ProviderUsageLimitWindowKind | undefined
 }
 
+export interface AntigravityStructuredQuotaReset {
+  readonly matched: boolean
+  readonly scope?: "quota_exhausted" | "capacity" | "rate_limit" | undefined
+  readonly resetAtMs?: number | undefined
+  readonly retryAfterMs?: number | undefined
+  readonly model?: string | undefined
+}
+
+const asPlainRecord = (val: unknown): Record<string, unknown> | null =>
+  typeof val === "object" && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null
+
 /**
- * Detects Antigravity ACP's single-line soft quota exhaustion notice, which `agy acp`
- * emits as assistant text while resolving `session/prompt` normally with `end_turn`.
+ * Extracts structured quota reset timestamps and durations from Antigravity / Cloud Code
+ * JSON error payloads, JSON-RPC `error.data`, embedded JSON blocks, Go `map[...]` strings,
+ * and `"Resets in ..."` strings (#47723, #42339).
+ */
+export const parseAntigravityQuotaErrorReset = (input: {
+  readonly text?: string | undefined
+  readonly body?: unknown
+  readonly nowMs?: number | undefined
+}): AntigravityStructuredQuotaReset | null => {
+  const nowMs = input.nowMs ?? Date.now()
+  let resetAtMs: number | undefined
+  let retryAfterMs: number | undefined
+  let scope: "quota_exhausted" | "capacity" | "rate_limit" | undefined
+  let model: string | undefined
+  let matchedSignal = false
+
+  const inspectObject = (obj: Record<string, unknown> | null, depth = 0): void => {
+    if (!obj || depth > 6) return
+    const reason = typeof obj["reason"] === "string" ? obj["reason"].trim().toUpperCase() : ""
+    if (reason === "QUOTA_EXHAUSTED" || reason === "INSUFFICIENT_QUOTA") {
+      matchedSignal = true
+      scope ??= "quota_exhausted"
+    } else if (reason === "MODEL_CAPACITY_EXHAUSTED" || reason === "NO_CAPACITY") {
+      matchedSignal = true
+      scope ??= "capacity"
+    } else if (reason === "RATE_LIMIT_EXCEEDED") {
+      matchedSignal = true
+      scope ??= "rate_limit"
+    }
+
+    const status = typeof obj["status"] === "string" ? obj["status"].trim().toUpperCase() : ""
+    if (status === "RESOURCE_EXHAUSTED") {
+      matchedSignal = true
+    }
+
+    const tsRaw =
+      obj["quotaResetTimeStamp"] ??
+      obj["quotaResetTimestamp"] ??
+      obj["quota_reset_timestamp"] ??
+      obj["resetTime"] ??
+      obj["resetTimestamp"]
+    if (resetAtMs === undefined) {
+      if (typeof tsRaw === "string" && tsRaw.trim().length > 0) {
+        const parsedTs = parseIsoOrHttpDateMs(tsRaw)
+        if (parsedTs !== undefined) {
+          resetAtMs = parsedTs
+          matchedSignal = true
+        }
+      } else if (typeof tsRaw === "number" && Number.isFinite(tsRaw) && tsRaw > 0) {
+        resetAtMs = tsRaw < 100_000_000_000 ? Math.round(tsRaw * 1000) : Math.round(tsRaw)
+        matchedSignal = true
+      }
+    }
+
+    const delayRaw =
+      obj["quotaResetDelay"] ??
+      obj["quota_reset_delay"] ??
+      obj["retryDelay"] ??
+      obj["retry_delay"]
+    if (retryAfterMs === undefined && typeof delayRaw === "string" && delayRaw.trim().length > 0) {
+      const parsedDelay = parseProviderDurationMs(delayRaw)
+      if (parsedDelay !== undefined && parsedDelay > 0) {
+        retryAfterMs = parsedDelay
+        matchedSignal = true
+      }
+    }
+
+    if (!model && typeof obj["model"] === "string" && obj["model"].trim().length > 0) {
+      model = obj["model"].trim()
+    }
+
+    for (const nestedKey of ["error", "data", "metadata", "info", "quota"]) {
+      const child = asPlainRecord(obj[nestedKey])
+      if (child) inspectObject(child, depth + 1)
+    }
+    if (Array.isArray(obj["details"])) {
+      for (const item of obj["details"]) {
+        const rec = asPlainRecord(item)
+        if (rec) inspectObject(rec, depth + 1)
+      }
+    }
+  }
+
+  if (input.body !== undefined && input.body !== null) {
+    if (typeof input.body === "string") {
+      try {
+        inspectObject(asPlainRecord(JSON.parse(input.body)))
+      } catch {
+        // fall through to text regex extraction
+      }
+    } else {
+      inspectObject(asPlainRecord(input.body))
+    }
+  }
+
+  const rawText = (input.text ?? (typeof input.body === "string" ? input.body : "")).trim()
+  if (rawText.length > 0) {
+    // Try parsing embedded JSON object inside an ACP error message string
+    const firstBrace = rawText.indexOf("{")
+    const lastBrace = rawText.lastIndexOf("}")
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const parsedEmbedded = asPlainRecord(JSON.parse(rawText.slice(firstBrace, lastBrace + 1)))
+        if (parsedEmbedded) inspectObject(parsedEmbedded)
+      } catch {
+        // ignore non-JSON braces
+      }
+    }
+
+    if (/\breason\s*[:=]\s*"?QUOTA_EXHAUSTED"?/i.test(rawText)) {
+      matchedSignal = true
+      scope ??= "quota_exhausted"
+    } else if (/\breason\s*[:=]\s*"?MODEL_CAPACITY_EXHAUSTED"?/i.test(rawText)) {
+      matchedSignal = true
+      scope ??= "capacity"
+    }
+
+    if (resetAtMs === undefined) {
+      const tsMatch =
+        /quotaResetTimeStamp"?\s*[:=]\s*"?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))"?/i.exec(
+          rawText
+        ) ??
+        /\bresets?\s+at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/i.exec(
+          rawText
+        )
+      if (tsMatch?.[1]) {
+        const parsedTs = parseIsoOrHttpDateMs(tsMatch[1])
+        if (parsedTs !== undefined) {
+          resetAtMs = parsedTs
+          matchedSignal = true
+        }
+      }
+    }
+
+    if (retryAfterMs === undefined) {
+      const delayMatch =
+        /(?:quotaResetDelay|retryDelay)"?\s*[:=]\s*"?((?:\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|s|m|h|d))+)"?/iu.exec(
+          rawText
+        ) ?? ANTIGRAVITY_SOFT_QUOTA_RESET_RE.exec(rawText)
+      if (delayMatch?.[1]) {
+        const parsedDelay = parseProviderDurationMs(delayMatch[1])
+        if (parsedDelay !== undefined && parsedDelay > 0) {
+          retryAfterMs = parsedDelay
+          if (/\b(?:quota|exhausted|rate[\s_-]*limit|capacity|resets?\s+in)\b/i.test(rawText)) {
+            matchedSignal = true
+          }
+        }
+      }
+    }
+  }
+
+  if (!matchedSignal) return null
+  if (resetAtMs === undefined && retryAfterMs !== undefined) {
+    resetAtMs = nowMs + retryAfterMs
+  } else if (retryAfterMs === undefined && resetAtMs !== undefined) {
+    retryAfterMs = Math.max(0, resetAtMs - nowMs)
+  }
+
+  return {
+    matched: true,
+    ...(scope ? { scope } : {}),
+    ...(resetAtMs !== undefined ? { resetAtMs } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    ...(model ? { model } : {})
+  }
+}
+
+/**
+ * Detects Antigravity ACP's soft quota exhaustion notice (single-line or short multi-line),
+ * which `agy acp` emits as assistant text while resolving `session/prompt` normally with `end_turn`.
  */
 export const detectAntigravitySoftQuotaStop = (
   text: string | null | undefined,
@@ -171,22 +356,44 @@ export const detectAntigravitySoftQuotaStop = (
 ): AntigravitySoftQuotaFinding | null => {
   if (!text) return null
   const trimmed = text.trim()
-  if (trimmed.length === 0 || trimmed.length > 2048 || /[\r\n]/.test(trimmed)) {
+  if (trimmed.length === 0 || trimmed.length > 4096) {
     return null
   }
-  if (!ANTIGRAVITY_SOFT_QUOTA_HEAD_RE.test(trimmed)) {
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0 || lines.length > 6) {
     return null
   }
-  const resetMatch = ANTIGRAVITY_SOFT_QUOTA_RESET_RE.exec(trimmed)
-  const retryAfterMs = resetMatch ? parseProviderDurationMs(resetMatch[1]!) : undefined
-  const resetAtMs = retryAfterMs !== undefined && retryAfterMs > 0 ? nowMs + retryAfterMs : undefined
-  const isCapacity = /\bcapacity\b/i.test(trimmed)
+  if (!ANTIGRAVITY_SOFT_QUOTA_HEAD_RE.test(lines[0]!)) {
+    return null
+  }
+  if (
+    lines.length > 1 &&
+    !lines
+      .slice(1)
+      .every((line) =>
+        /^(?:quota\b|resets?\b|try\s+again\b|retry\b|please\s+(?:wait|try\s+again)\b|available\s+again\b|\{.*\}|reason\s*[:=])/i.test(
+          line
+        )
+      )
+  ) {
+    return null
+  }
+  const normalizedNotice = lines.join(" ")
+  const structured = parseAntigravityQuotaErrorReset({ text: normalizedNotice, nowMs })
+  const resetMatch = ANTIGRAVITY_SOFT_QUOTA_RESET_RE.exec(normalizedNotice)
+  const retryAfterMs =
+    structured?.retryAfterMs ??
+    (resetMatch ? parseProviderDurationMs(resetMatch[1]!) : undefined)
+  const resetAtMs =
+    structured?.resetAtMs ??
+    (retryAfterMs !== undefined && retryAfterMs > 0 ? nowMs + retryAfterMs : undefined)
+  const isCapacity = /\bcapacity\b/i.test(normalizedNotice)
   return {
-    notice: trimmed,
+    notice: normalizedNotice,
     scope: isCapacity ? "capacity" : "quota_exhausted",
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     ...(resetAtMs !== undefined ? { resetAtMs } : {}),
-    windowKind: detectWindowKind(trimmed) ?? "session"
+    windowKind: detectWindowKind(normalizedNotice) ?? "session"
   }
 }
 
