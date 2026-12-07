@@ -1,0 +1,186 @@
+/* Darklit shell surfaces (docs/design/DESIGN-SYSTEM.md §5.2 and the
+ * 2026-12-07 transition roadmap, phase 4.7 to 4.9): the in-app voice stage,
+ * the empty chat, the gates and the banners.
+ *
+ * Tokens only. No shadows, glows, gradients or fills of colour.
+ */
+@layer oa.workbench {
+  /* =============================================
+    Voice stage: the mark, the Orb, two tiles. No words at rest.
+  ============================================= */
+  .oa-voice-stage-screen {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--oa-void);
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+  }
+  .oa-voice-stage-mark {
+    position: absolute;
+    top: 24px;
+    left: 24px;
+    display: flex;
+    color: var(--oa-ink-primary);
+  }
+  .oa-voice-stage-center {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    min-height: 0;
+    padding: 24px;
+  }
+  .oa-voice-stage-notice {
+    max-width: min(420px, 100%);
+    transition: opacity var(--oa-dur-base) var(--oa-ease);
+  }
+  .oa-voice-stage-notice .oa-alert-description {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .oa-voice-stage-screen[data-more-open="true"] .oa-voice-stage-notice,
+  .oa-voice-stage-screen[data-more-open="true"] .oa-voice-stage-mark {
+    opacity: var(--oa-dim);
+  }
+  .oa-voice-stage-tiles {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0 24px 32px;
+  }
+  .oa-voice-stage-more-tile {
+    position: absolute;
+    right: 24px;
+  }
+
+  /* The `···` panel: Layer 1. It sits above the tiles and dims the Orb. */
+  .oa-voice-panel {
+    position: absolute;
+    right: 24px;
+    bottom: 84px;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 340px;
+    max-width: calc(100% - 48px);
+    max-height: calc(100% - 132px);
+    padding: 8px 16px 16px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background: var(--oa-surface-1);
+    animation: oa-shell-panel-in var(--oa-dur-base) var(--oa-ease);
+  }
+  .oa-voice-panel-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .oa-voice-panel-session,
+  .oa-voice-panel-prompt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .oa-voice-panel-advanced {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .oa-voice-panel .oa-voice-transcript {
+    flex: none;
+    width: 100%;
+    max-width: none;
+    max-height: 200px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .oa-voice-panel .oa-voice-transcript-empty {
+    align-items: flex-start;
+    padding: 0;
+    text-align: left;
+  }
+  .oa-voice-panel .oa-voice-transcript-empty-label {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+  }
+  .oa-voice-panel .oa-voice-transcript-empty {
+    min-height: 0;
+  }
+  /* No bubbles and no role labels: your words are bright, the agent's are grey. */
+  .oa-voice-panel .oa-voice-turn {
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .oa-voice-panel .oa-voice-turn-speaker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .oa-voice-panel .oa-voice-turn-text {
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-voice-panel .oa-voice-turn-user .oa-voice-turn-text {
+    color: var(--oa-ink-primary);
+  }
+  .oa-voice-panel .oa-voice-chips {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .oa-voice-panel .oa-voice-actions {
+    width: 100%;
+    max-width: none;
+  }
+
+  @keyframes oa-shell-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .oa-voice-panel {
+      right: 16px;
+      left: 16px;
+      width: auto;
+      max-width: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-voice-panel {
+      animation: none;
+    }
+    .oa-voice-stage-notice {
+      transition: none;
+    }
+  }
+}

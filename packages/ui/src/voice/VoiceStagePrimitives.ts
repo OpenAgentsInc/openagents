@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "../icons/index.ts"
 import { Button, Input, LoadingIndicator } from "../primitives/index.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 
 /**
  * Shared `@effect/ui` voice stage primitives consumed by both OpenAgents
@@ -105,12 +106,16 @@ export const VoiceActionRail = <Msg>(h: Html.H<Msg>, props: VoiceActionRailProps
           })
           .children(
             h.span.class("oa-voice-action-icon").children(
-              action.status === "running"
-                ? LoadingIndicator(h, { size: 13 })
-                : Icon(h, {
-                    name: action.status === "done" ? "check" : "x",
-                    size: 13
-                  })
+              RingGlyph(
+                h,
+                action.status === "running"
+                  ? { state: "working", label: "Running" }
+                  : action.status === "done"
+                    ? { state: "semantic", tone: "ok", label: "Done" }
+                    : action.status === "needs_approval"
+                      ? { state: "semantic", tone: "warn", label: "Needs approval" }
+                      : { state: "semantic", tone: "alert", label: "Stopped" }
+              )
             ),
             h.div.class("oa-voice-action-copy").children(
               h.span.class("oa-voice-action-title").children(action.title),

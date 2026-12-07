@@ -5470,6 +5470,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-voice-screen")).toExist()
+            // At rest the stage shows the Orb and two tiles. The Orb announces its state.
+            yield* play.expect(Locator.testId("app-voice-orb")).toExist()
+            yield* play.expect(Locator.testId("app-voice-panel")).toBeAbsent()
             assert.ok(mintedMethods.includes("voiceMintSessionToken"))
             const setupPayload = sentWsPayloads.find((p) => "setup" in p)
             assert.ok(setupPayload !== undefined)
@@ -5504,6 +5507,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
             yield* TestHost.settle
             assert.ok(mintedMethods.includes("ideGitStatus"))
+            // Actions, the transcript and the prompt live behind the More tile.
+            yield* play.click(Locator.testId("app-voice-more-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-voice-panel")).toExist()
             yield* play.expect(Locator.testId("app-voice-actions")).toExist()
             yield* play.expect(Locator.testId("app-voice-action-tc_git_1")).toExist()
             assert.ok(sentWsPayloads.some((p) => "toolResponse" in p))
@@ -5523,7 +5530,12 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             yield* play.expect(Locator.text("Hey! Sarah here on Sulafat.")).toExist()
+            // The first-reply time is a technical value: it sits under Advanced.
+            yield* play.expect(Locator.testId("app-voice-ttfa-badge")).toBeAbsent()
+            yield* play.click(Locator.className("oa-advanced-trigger"))
+            yield* TestHost.settle
             yield* play.expect(Locator.testId("app-voice-ttfa-badge")).toExist()
+            yield* play.expect(Locator.testId("app-voice-apikey-input")).toExist()
 
             // Navigate back to chat while connected -> floating header voice mini-pill stays live!
             yield* play.click(Locator.testId("app-header-voice-btn"))

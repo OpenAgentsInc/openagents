@@ -533,6 +533,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           AppMsg.VoicePromptDraftChanged({ value }),
                         onSendPrompt: () => AppMsg.VoicePromptSent(),
                         onQuickPrompt: (text) => AppMsg.VoiceQuickPromptSent({ text }),
+                        onToggleMore: () => AppMsg.VoiceMoreToggled(),
                         onToggleKeyPanel: () => AppMsg.VoiceKeyPanelToggled(),
                         onChangeApiKeyDraft: (value) =>
                           AppMsg.VoiceApiKeyDraftChanged({ value }),

@@ -500,6 +500,10 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             let ttfaText = null;
             let codingFlow = null;
             if (connected) {
+              // The transcript, the prompt and End live behind the More tile.
+              const moreBtn = document.querySelector('[data-testid="app-voice-more-btn"]');
+              if (moreBtn && !document.querySelector('[data-testid="app-voice-panel"]')) moreBtn.click();
+              await waitFor('[data-testid="app-voice-panel"]', 3000);
               if (${JSON.stringify(smokeEnv.voiceCoding)}) {
                 const prevSelectedModel =
                   typeof ideState?.prefs?.selectedModel === "string"
@@ -580,13 +584,15 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   chip.click();
                   const assistantTurn = await waitFor('[data-testid="app-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
                   replyText = assistantTurn?.textContent?.trim() || null;
+                  document.querySelector('[data-testid="app-voice-key-panel"] .oa-advanced-trigger')?.click();
+                  await waitFor('[data-testid="app-voice-ttfa-badge"]', 1500);
                   ttfaText = document.querySelector('[data-testid="app-voice-ttfa-badge"]')?.textContent?.trim() || null;
                 }
                 const endBtn = document.querySelector('[data-testid="app-voice-disconnect-btn"]');
                 if (endBtn) endBtn.click();
               }
             }
-            const errText = document.querySelector('[data-testid="app-voice-screen"] .oa-alert')?.textContent?.trim() || null;
+            const errText = document.querySelector('[data-testid="app-voice-error"]')?.textContent?.trim() || null;
             voiceE2E = {
               buttonFound: true,
               connected: Boolean(connected),
