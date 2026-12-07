@@ -31,6 +31,10 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
+import {
+  hydrateLibraryRevisionsFromConvex,
+  hydrateWorkItemsFromConvex
+} from "./proConvexReadThrough.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
@@ -139,6 +143,7 @@ export const makeProWorkAndSurfaceServiceImpl = (
   } = deps
 
   const workByProject = new Map<string, Map<string, WorkItemRecord>>()
+  const hydratedWorkProjects = new Set<string>()
   const capacityByProject = new Map<string, ProjectCapacitySettings>()
   const revisionsByItem = new Map<string, Array<LibraryRevisionRecord>>()
 
@@ -169,6 +174,17 @@ export const makeProWorkAndSurfaceServiceImpl = (
   ) =>
     Effect.gen(function*() {
       yield* requireAuthorizedProject(accountId, projectId)
+      if (!hydratedWorkProjects.has(projectId) && convexClient) {
+        hydratedWorkProjects.add(projectId)
+        const remote = yield* hydrateWorkItemsFromConvex(convexClient, projectId)
+        if (remote.length > 0) {
+          const map = workByProject.get(projectId) ?? new Map<string, WorkItemRecord>()
+          for (const item of remote) {
+            if (!map.has(item.workItemId)) map.set(item.workItemId, item)
+          }
+          workByProject.set(projectId, map)
+        }
+      }
       const projMap = workByProject.get(projectId) ?? new Map<string, WorkItemRecord>()
       const allItems = Array.from(projMap.values()).sort((a, b) => b.updatedMs - a.updatedMs)
       const filtered = allItems.filter((item) => {
@@ -449,7 +465,14 @@ export const makeProWorkAndSurfaceServiceImpl = (
   ) =>
     Effect.gen(function*() {
       yield* requireAuthorizedProject(accountId, projectId)
-      return revisionsByItem.get(`${projectId}:${itemId.trim()}`) ?? []
+      const key = `${projectId}:${itemId.trim()}`
+      if (!revisionsByItem.has(key) && convexClient) {
+        const remote = yield* hydrateLibraryRevisionsFromConvex(convexClient, projectId, itemId.trim())
+        if (remote.length > 0) {
+          revisionsByItem.set(key, [...remote])
+        }
+      }
+      return revisionsByItem.get(key) ?? []
     })
 
   const executeLibraryBridgeAction: ProWorkAndSurfaceServiceApi["executeLibraryBridgeAction"] = (
@@ -771,7 +794,9 @@ export class ProWorkAndSurfaceService extends Context.Service<
   ProWorkAndSurfaceService,
   ProWorkAndSurfaceServiceApi
 >()("openagents/ProWorkAndSurfaceService") {
-  static readonly layerMemory = (): Layer.Layer<
+  static readonly layerMemory = (opts?: {
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
+  }): Layer.Layer<
     ProWorkAndSurfaceService,
     never,
     InteractionService | TeamProjectStore | ProjectWorkspaceStore | SessionEventStore | SessionHub
@@ -791,7 +816,7 @@ export class ProWorkAndSurfaceService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
-            convexClient: null
+            convexClient: opts?.convexClient ?? null
           })
         )
       })

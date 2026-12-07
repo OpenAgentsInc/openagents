@@ -26,6 +26,7 @@ import {
   encryptProviderSecret
 } from "./ProviderVaultCrypto.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
+import { hydrateWorkspaceFilesFromConvex } from "./proConvexReadThrough.ts"
 
 export class PlatformV1Error {
   readonly _tag = "PlatformV1Error"
@@ -737,8 +738,30 @@ const makePlatformV1CoreServiceImpl = (deps: {
       }),
 
     listFiles: (accountId, scopeId) =>
-      Effect.sync(() =>
-        Array.from(files.values())
+      Effect.gen(function*() {
+        if (convexClient) {
+          const remote = yield* hydrateWorkspaceFilesFromConvex(convexClient, "account", accountId)
+          for (const r of remote) {
+            const fid = String(r["fileId"] ?? "")
+            if (fid && !files.has(fid)) {
+              files.set(fid, {
+                fileId: fid,
+                ownerScope: (r["ownerScope"] as ProResourceOwnerScope) ?? "account",
+                ownerId: String(r["ownerId"] ?? accountId),
+                ...(typeof r["scopeSessionId"] === "string" ? { scopeSessionId: r["scopeSessionId"] } : {}),
+                kind: (r["kind"] as StoredFileDoc["kind"]) ?? "upload",
+                filename: String(r["filename"] ?? ""),
+                mimeType: String(r["mimeType"] ?? "application/octet-stream"),
+                bytes: Buffer.alloc(0),
+                sizeBytes: Number(r["sizeBytes"] ?? 0),
+                sha256: String(r["sha256"] ?? ""),
+                createdMs: Number(r["createdMs"] ?? 0),
+                ...(typeof r["deletedMs"] === "number" ? { deletedMs: r["deletedMs"] } : {})
+              })
+            }
+          }
+        }
+        return Array.from(files.values())
           .filter(
             (f) =>
               f.deletedMs === undefined &&
@@ -747,7 +770,7 @@ const makePlatformV1CoreServiceImpl = (deps: {
           )
           .sort((a, b) => b.createdMs - a.createdMs)
           .map(toFileWire)
-      ),
+      }),
 
     getFile: (accountId, fileId) =>
       Effect.gen(function*() {
@@ -1303,7 +1326,9 @@ export class PlatformV1CoreService extends Context.Service<
   PlatformV1CoreService,
   PlatformV1CoreServiceApi
 >()("openagents/PlatformV1CoreService") {
-  static readonly layerMemory = (): Layer.Layer<
+  static readonly layerMemory = (opts?: {
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
+  }): Layer.Layer<
     PlatformV1CoreService,
     never,
     TeamProjectStore | CreditLedgerService
@@ -1317,7 +1342,7 @@ export class PlatformV1CoreService extends Context.Service<
           makePlatformV1CoreServiceImpl({
             teamProjectStore,
             creditLedger,
-            convexClient: null
+            convexClient: opts?.convexClient ?? null
           })
         )
       })

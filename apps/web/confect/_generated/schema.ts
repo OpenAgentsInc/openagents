@@ -8,6 +8,7 @@ import agents from "./tables/agents";
 import atifTraceUploadChunks from "./tables/atifTraceUploadChunks";
 import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
+import attentionRoutingRules from "./tables/attentionRoutingRules";
 import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
@@ -98,6 +99,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly atifTraceUploadChunks: typeof atifTraceUploadChunks;
   readonly atifTraceUploads: typeof atifTraceUploads;
   readonly atifTraces: typeof atifTraces;
+  readonly attentionRoutingRules: typeof attentionRoutingRules;
   readonly authRateLimits: typeof authRateLimits;
   readonly briefingItems: typeof briefingItems;
   readonly briefingSubscriptions: typeof briefingSubscriptions;
@@ -187,6 +189,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   atifTraceUploadChunks,
   atifTraceUploads,
   atifTraces,
+  attentionRoutingRules,
   authRateLimits,
   briefingItems,
   briefingSubscriptions,

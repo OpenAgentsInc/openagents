@@ -530,6 +530,126 @@ const listLibraryRevisions = FunctionImpl.make(
     }),
 );
 
+const listWorkItemsByProjectInternal = FunctionImpl.make(
+  schema,
+  projectPrimitivesSpec,
+  "listWorkItemsByProjectInternal",
+  ({ projectId, limit }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cap = clampLimit(limit, 150, 250);
+      return yield* reader
+        .table("workItems")
+        .index("by_project_updated", (q) => q.eq("projectId", projectId), "desc")
+        .take(cap)
+        .pipe(Effect.orDie);
+    }),
+);
+
+const listLibraryRevisionsInternal = FunctionImpl.make(
+  schema,
+  projectPrimitivesSpec,
+  "listLibraryRevisionsInternal",
+  ({ itemId, limit }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cap = clampLimit(limit, 50, 200);
+      return yield* reader
+        .table("projectLibraryRevisions")
+        .index("by_item_revision", (q) => q.eq("itemId", itemId), "desc")
+        .take(cap)
+        .pipe(Effect.orDie);
+    }),
+);
+
+const upsertAttentionRoutingRuleInternal = FunctionImpl.make(
+  schema,
+  projectPrimitivesSpec,
+  "upsertAttentionRoutingRuleInternal",
+  (args) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("attentionRoutingRules")
+        .index("by_ruleId", (q) => q.eq("ruleId", args.ruleId))
+        .first()
+        .pipe(Effect.orDie);
+
+      const createdMs = Option.isSome(existing) ? existing.value.createdMs : args.nowMs;
+      const doc = {
+        ruleId: args.ruleId,
+        accountId: args.accountId,
+        senderPattern: args.senderPattern,
+        ...(args.subjectContains !== undefined
+          ? { subjectContains: args.subjectContains }
+          : {}),
+        targetProjectId: args.targetProjectId,
+        ...(args.targetConversationId !== undefined
+          ? { targetConversationId: args.targetConversationId }
+          : {}),
+        autoInject: args.autoInject,
+        enabled: args.enabled,
+        hitCount: args.hitCount,
+        createdMs,
+        updatedMs: args.nowMs,
+      };
+
+      if (Option.isSome(existing)) {
+        yield* writer
+          .table("attentionRoutingRules")
+          .replace(existing.value._id, doc)
+          .pipe(Effect.orDie);
+        return yield* reader
+          .table("attentionRoutingRules")
+          .get(existing.value._id)
+          .pipe(Effect.orDie);
+      }
+      const id = yield* writer
+        .table("attentionRoutingRules")
+        .insert(doc)
+        .pipe(Effect.orDie);
+      return yield* reader.table("attentionRoutingRules").get(id).pipe(Effect.orDie);
+    }),
+);
+
+const listAttentionRoutingRulesInternal = FunctionImpl.make(
+  schema,
+  projectPrimitivesSpec,
+  "listAttentionRoutingRulesInternal",
+  ({ accountId, limit }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cap = clampLimit(limit, 100, 250);
+      return yield* reader
+        .table("attentionRoutingRules")
+        .index("by_account_updated", (q) => q.eq("accountId", accountId), "desc")
+        .take(cap)
+        .pipe(Effect.orDie);
+    }),
+);
+
+const deleteAttentionRoutingRuleInternal = FunctionImpl.make(
+  schema,
+  projectPrimitivesSpec,
+  "deleteAttentionRoutingRuleInternal",
+  ({ accountId, ruleId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("attentionRoutingRules")
+        .index("by_ruleId", (q) => q.eq("ruleId", ruleId))
+        .first()
+        .pipe(Effect.orDie);
+      if (Option.isNone(existing) || existing.value.accountId !== accountId) {
+        return false;
+      }
+      yield* writer.table("attentionRoutingRules").delete(existing.value._id).pipe(Effect.orDie);
+      return true;
+    }),
+);
+
 export default GroupImpl.make(schema, projectPrimitivesSpec).pipe(
   Layer.provide(upsertInteractionInternal),
   Layer.provide(resolveInteractionInternal),
@@ -540,6 +660,11 @@ export default GroupImpl.make(schema, projectPrimitivesSpec).pipe(
   Layer.provide(listProjectWorkItems),
   Layer.provide(appendLibraryRevisionInternal),
   Layer.provide(listLibraryRevisions),
+  Layer.provide(listWorkItemsByProjectInternal),
+  Layer.provide(listLibraryRevisionsInternal),
+  Layer.provide(upsertAttentionRoutingRuleInternal),
+  Layer.provide(listAttentionRoutingRulesInternal),
+  Layer.provide(deleteAttentionRoutingRuleInternal),
   Layer.provide(RequireAccount),
   GroupImpl.finalize,
 );

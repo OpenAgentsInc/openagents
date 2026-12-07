@@ -314,7 +314,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
     InteractionServiceLive,
-    AttentionRoutingService.layer.pipe(Layer.provideMerge(InteractionServiceLive)),
+    AttentionRoutingService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     ProContextServiceLive,
     ProGovernanceServiceLive,
     ProWorkAndSurfaceServiceLive,

@@ -133,6 +133,15 @@ export interface InteractionServiceApi {
     req?: AckInteractionResumeRequest | undefined,
     ctx?: SessionContext | undefined
   ) => Effect.Effect<AckInteractionResumeResponse, InteractionServiceError>
+  readonly retargetInteraction: (
+    accountId: string,
+    interactionId: string,
+    patch: {
+      readonly projectId: string
+      readonly teamId?: string | null | undefined
+      readonly targetConversationId: string
+    }
+  ) => Effect.Effect<InteractionRecord, InteractionServiceError>
   readonly tryHandleCoordinatorSlashCommand: (
     accountId: string,
     projectId: string,
@@ -1244,6 +1253,28 @@ export const makeInteractionServiceImpl = (deps: {
         .pipe(Effect.ignore)
     })
 
+  const retargetInteractionImpl: InteractionServiceApi["retargetInteraction"] = (
+    accountId,
+    interactionId,
+    patch
+  ) =>
+    Effect.gen(function*() {
+      yield* ensureWorkspaceAccess(accountId, patch.projectId)
+      const existing = memoryDocs.get(interactionId.trim())
+      if (!existing) {
+        return yield* Effect.fail(new InteractionServiceError("Interaction not found", 404))
+      }
+      const saved = yield* persistDoc({
+        ...existing,
+        projectId: patch.projectId,
+        ...(patch.teamId ? { teamId: patch.teamId } : {}),
+        targetKind: "conversation",
+        targetId: patch.targetConversationId,
+        updatedMs: Date.now()
+      })
+      return toInteractionRecord(saved)
+    })
+
   return {
     mode: convex ? "convex" : "memory",
     listProjectInteractions: listProjectInteractionsImpl,
@@ -1254,6 +1285,7 @@ export const makeInteractionServiceImpl = (deps: {
     ingestExternalReply: ingestExternalReplyImpl,
     listResumeQueue: listResumeQueueImpl,
     ackResumeDelivery: ackResumeDeliveryImpl,
+    retargetInteraction: retargetInteractionImpl,
 
     tryHandleCoordinatorSlashCommand: (accountId, projectId, rawText, opts) =>
       Effect.gen(function*() {
@@ -1368,7 +1400,7 @@ export class InteractionService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
-            options: { ...options, convexClient: null }
+            options: { ...options, convexClient: options?.convexClient ?? null }
           })
         )
       })

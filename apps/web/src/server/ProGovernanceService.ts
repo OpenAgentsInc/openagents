@@ -33,6 +33,7 @@ import {
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
 import { MemoryLedgerStore, type MemoryLedgerStoreApi } from "./MemoryLedgerStore.ts"
+import { hydrateDisclosurePolicyFromConvex } from "./proConvexReadThrough.ts"
 import { executeDesktopAwarePeerConsult } from "./proDesktopConsultBridge.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import {
@@ -528,8 +529,16 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
   ) =>
     Effect.gen(function*() {
       const { resolvedId } = yield* assertOwnerScope(accountId, scope, scopeId)
-      const existing = policies.get(`${scope}:${resolvedId}`)
+      const key = `${scope}:${resolvedId}`
+      const existing = policies.get(key)
       if (existing) return existing
+      if (convexClient) {
+        const hydrated = yield* hydrateDisclosurePolicyFromConvex(convexClient, scope, resolvedId)
+        if (hydrated) {
+          policies.set(key, hydrated)
+          return hydrated
+        }
+      }
       return {
         policyId: `dpol_default_${scope}_${resolvedId}`,
         scope,
@@ -1264,6 +1273,7 @@ export class ProGovernanceService extends Context.Service<
 >()("openagents/ProGovernanceService") {
   static readonly layerMemory = (opts?: {
     readonly fetchImpl?: typeof fetch | undefined
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
   }): Layer.Layer<
     ProGovernanceService,
     never,
@@ -1288,7 +1298,7 @@ export class ProGovernanceService extends Context.Service<
             eventStore,
             hub,
             desktopHostHub: desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null,
-            convexClient: null,
+            convexClient: opts?.convexClient ?? null,
             fetchImpl: opts?.fetchImpl
           })
         )

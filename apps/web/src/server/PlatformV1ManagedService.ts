@@ -18,6 +18,7 @@ import {
 } from "./ConvexAdminClient.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
 import { PlatformV1Error } from "./PlatformV1CoreService.ts"
+import { hydrateAgentsFromConvex } from "./proConvexReadThrough.ts"
 
 const makePrefixedId = (prefix: string): string =>
   `${prefix}_${randomBytes(10).toString("hex")}`
@@ -748,8 +749,31 @@ const makePlatformV1ManagedServiceImpl = (deps: {
   return {
     createAgent: (accountId, req) => upsertAgentInternal(accountId, null, req),
     listAgents: (accountId, includeArchived) =>
-      Effect.sync(() =>
-        Array.from(agents.values())
+      Effect.gen(function*() {
+        if (convexClient) {
+          const remote = yield* hydrateAgentsFromConvex(convexClient, "account", accountId)
+          for (const r of remote) {
+            const aid = String(r["agentId"] ?? "")
+            if (aid && !agents.has(aid)) {
+              agents.set(aid, {
+                agentId: aid,
+                ownerScope: (r["ownerScope"] as ProResourceOwnerScope) ?? "account",
+                ownerId: String(r["ownerId"] ?? accountId),
+                version: Number(r["version"] ?? 1),
+                name: String(r["name"] ?? ""),
+                model: String(r["model"] ?? "gemini-4-neon"),
+                tools: [],
+                skills: [],
+                mcpServers: [],
+                status: r["status"] === "archived" ? "archived" : "active",
+                metadata: {},
+                createdMs: Number(r["createdMs"] ?? 0),
+                updatedMs: Number(r["updatedMs"] ?? 0)
+              })
+            }
+          }
+        }
+        return Array.from(agents.values())
           .filter(
             (a) =>
               (includeArchived || a.status === "active") &&
@@ -757,7 +781,7 @@ const makePlatformV1ManagedServiceImpl = (deps: {
           )
           .sort((a, b) => b.updatedMs - a.updatedMs)
           .map(toAgentWire)
-      ),
+      }),
     getAgent: (accountId, agentId) => requireAgent(accountId, agentId).pipe(Effect.map(toAgentWire)),
     updateAgent: (accountId, agentId, req) => upsertAgentInternal(accountId, agentId, req),
     archiveAgent: (accountId, agentId) =>
@@ -1423,20 +1447,15 @@ export class PlatformV1ManagedService extends Context.Service<
   PlatformV1ManagedService,
   PlatformV1ManagedServiceApi
 >()("openagents/PlatformV1ManagedService") {
-  static readonly layerMemory = (): Layer.Layer<
-    PlatformV1ManagedService,
-    never,
-    InteractionService
-  > =>
+  static readonly layerMemory = (opts?: {
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
+  }): Layer.Layer<PlatformV1ManagedService, never, InteractionService> =>
     Layer.effect(
       PlatformV1ManagedService,
       Effect.gen(function*() {
         const interactionService = yield* InteractionService
         return PlatformV1ManagedService.of(
-          makePlatformV1ManagedServiceImpl({
-            interactionService,
-            convexClient: null
-          })
+          makePlatformV1ManagedServiceImpl({ interactionService, convexClient: opts?.convexClient ?? null })
         )
       })
     )
@@ -1444,29 +1463,15 @@ export class PlatformV1ManagedService extends Context.Service<
   static readonly layerFromEnv = Layer.unwrap(
     Effect.gen(function*() {
       const env = resolveConvexAdminEnv()
-      if (!env) {
-        return PlatformV1ManagedService.layerMemory()
-      }
+      if (!env) return PlatformV1ManagedService.layerMemory()
       return Layer.effect(
         PlatformV1ManagedService,
         Effect.gen(function*() {
           const convexClient = yield* ConvexAdminClient
           const interactionService = yield* InteractionService
-          return PlatformV1ManagedService.of(
-            makePlatformV1ManagedServiceImpl({
-              interactionService,
-              convexClient
-            })
-          )
+          return PlatformV1ManagedService.of(makePlatformV1ManagedServiceImpl({ interactionService, convexClient }))
         })
-      ).pipe(
-        Layer.provide(
-          ConvexAdminClient.layer({
-            convexUrl: env.convexUrl,
-            deployKey: env.deployKey
-          })
-        )
-      )
+      ).pipe(Layer.provide(ConvexAdminClient.layer({ convexUrl: env.convexUrl, deployKey: env.deployKey })))
     })
   )
 }

@@ -2,6 +2,12 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Optional production SaaS credentials for `@OpenAgents` Slack Marketplace install & inbound `[ASK]` email webhooks (#14387, 2026-12-06)
+
+- [ ] Waves 1–5 + `@OpenAgents` Slack Agent + Global Attention Routing Confect schemas and functions are deployed to both `https://convex-staging.openagents.com` and `https://convex.openagents.com`, with full deterministic local fallbacks active. To enable public workspace Slack installs and live inbound email reply webhooks on production Cloud Run (`OpenAgentsInc/openagents.com`), set the following owner-provisioned SaaS secrets when ready:
+  - **Slack App (`@OpenAgents`):** `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` (and optional `SLACK_APP_TOKEN` `xapp-...` if running Socket Mode alongside HTTP Events API v0 HMAC verification).
+  - **Inbound `[ASK]` Email Replies & Live Vector Embeddings:** `OA_INBOUND_EMAIL_WEBHOOK_SECRET` (matching your Resend/Postmark inbound route) and optional `OPENAI_API_KEY` / `OA_EMBEDDING_URL` (when omitted, `ProContextService` uses deterministic normalized 64-dim local embeddings automatically).
+
 ## Redeploy self-hosted `relay` and `room` GCP VM TLS listeners for `X25519MLKEM768` (`OpenAgentsInc/pqc#1`, 2026-12-03)
 
 - [ ] All 15 edge/web/auth/Convex/voice/docs/coax domains already negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`). On the two self-hosted GCP VM services still negotiating classical `X25519`:

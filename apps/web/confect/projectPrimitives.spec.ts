@@ -1,5 +1,6 @@
 import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
+import attentionRoutingRulesTable from "./_generated/tables/attentionRoutingRules";
 import interactionsTable from "./_generated/tables/interactions";
 import projectLibraryRevisionsTable from "./_generated/tables/projectLibraryRevisions";
 import workItemsTable from "./_generated/tables/workItems";
@@ -202,4 +203,62 @@ export default GroupSpec.make()
       returns: () => Schema.Array(projectLibraryRevisionsTable.Doc),
       error: () => PrimitiveAccessDeniedError,
     }).middleware(RequireAccount),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listWorkItemsByProjectInternal",
+      args: () => ({
+        projectId: Schema.String,
+        limit: Schema.optional(Schema.Number),
+      }),
+      returns: () => Schema.Array(workItemsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listLibraryRevisionsInternal",
+      args: () => ({
+        itemId: Schema.String,
+        limit: Schema.optional(Schema.Number),
+      }),
+      returns: () => Schema.Array(projectLibraryRevisionsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "upsertAttentionRoutingRuleInternal",
+      args: () => ({
+        ruleId: Schema.String,
+        accountId: Schema.String,
+        senderPattern: Schema.String,
+        subjectContains: Schema.optional(Schema.String),
+        targetProjectId: Schema.String,
+        targetConversationId: Schema.optional(Schema.String),
+        autoInject: Schema.Boolean,
+        enabled: Schema.Boolean,
+        hitCount: Schema.Number,
+        nowMs: Schema.Number,
+      }),
+      returns: () => attentionRoutingRulesTable.Doc,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listAttentionRoutingRulesInternal",
+      args: () => ({
+        accountId: Schema.String,
+        limit: Schema.optional(Schema.Number),
+      }),
+      returns: () => Schema.Array(attentionRoutingRulesTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "deleteAttentionRoutingRuleInternal",
+      args: () => ({
+        accountId: Schema.String,
+        ruleId: Schema.String,
+      }),
+      returns: () => Schema.Boolean,
+    }),
   );

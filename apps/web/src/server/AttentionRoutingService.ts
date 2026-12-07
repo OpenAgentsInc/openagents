@@ -10,7 +10,13 @@ import type {
   RouteInteractionRequest,
   RouteInteractionResponse
 } from "@openagentsinc/shared/interactions.ts"
+import {
+  ConvexAdminClient,
+  type ConvexAdminClientApi,
+  resolveConvexAdminEnv
+} from "./ConvexAdminClient.ts"
 import { InteractionService, InteractionServiceError } from "./InteractionService.ts"
+import { hydrateAttentionRulesFromConvex } from "./proConvexReadThrough.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
@@ -76,9 +82,11 @@ export const makeAttentionRoutingServiceImpl = (deps: {
   readonly workspaceStore: ProjectWorkspaceStoreApi
   readonly eventStore: SessionEventStoreApi
   readonly hub: SessionHub["Service"]
+  readonly convexClient?: ConvexAdminClientApi | null | undefined
 }): AttentionRoutingServiceApi => {
-  const { interactions, teamProjects, workspaceStore, eventStore, hub } = deps
+  const { interactions, teamProjects, workspaceStore, eventStore, hub, convexClient } = deps
   const rulesByAccount = new Map<string, Map<string, AttentionRoutingRule>>()
+  const hydratedAccounts = new Set<string>()
   const routedTargetOverrides = new Map<
     string,
     { readonly projectId: string; readonly conversationId: string; readonly updatedMs: number }
@@ -194,21 +202,64 @@ export const makeAttentionRoutingServiceImpl = (deps: {
         updatedMs: nowMs
       }
       map.set(rule.ruleId, rule)
+      hydratedAccounts.add(accountId)
+      if (convexClient) {
+        yield* convexClient
+          .mutation("projectPrimitives:upsertAttentionRoutingRuleInternal", {
+            ruleId: rule.ruleId,
+            accountId: rule.accountId,
+            senderPattern: rule.senderPattern,
+            ...(rule.subjectContains ? { subjectContains: rule.subjectContains } : {}),
+            targetProjectId: rule.targetProjectId,
+            ...(rule.targetConversationId
+              ? { targetConversationId: rule.targetConversationId }
+              : {}),
+            autoInject: rule.autoInject,
+            enabled: rule.enabled,
+            hitCount: rule.hitCount,
+            nowMs
+          })
+          .pipe(Effect.catch(() => Effect.void))
+      }
       return rule
     })
 
+  const ensureRulesHydrated = (accountId: string) =>
+    Effect.gen(function*() {
+      if (hydratedAccounts.has(accountId)) return getAccountRuleMap(accountId)
+      hydratedAccounts.add(accountId)
+      const map = getAccountRuleMap(accountId)
+      if (convexClient) {
+        const remote = yield* hydrateAttentionRulesFromConvex(convexClient, accountId)
+        for (const r of remote) {
+          if (!map.has(r.ruleId)) map.set(r.ruleId, r)
+        }
+      }
+      return map
+    })
+
   const listRulesImpl: AttentionRoutingServiceApi["listRules"] = (accountId) =>
-    Effect.sync(() => {
-      const rules = [...getAccountRuleMap(accountId).values()].sort(
-        (a, b) => b.updatedMs - a.updatedMs
-      )
+    Effect.gen(function*() {
+      const map = yield* ensureRulesHydrated(accountId)
+      const rules = [...map.values()].sort((a, b) => b.updatedMs - a.updatedMs)
       return { rules }
     })
 
   const deleteRuleImpl: AttentionRoutingServiceApi["deleteRule"] = (accountId, ruleId) =>
-    Effect.sync(() => {
-      const deleted = getAccountRuleMap(accountId).delete(ruleId.trim())
-      return { deleted }
+    Effect.gen(function*() {
+      const map = yield* ensureRulesHydrated(accountId)
+      const cleanRuleId = ruleId.trim()
+      const deletedLocal = map.delete(cleanRuleId)
+      let deletedRemote = false
+      if (convexClient) {
+        deletedRemote = yield* convexClient
+          .mutation<boolean>("projectPrimitives:deleteAttentionRoutingRuleInternal", {
+            accountId,
+            ruleId: cleanRuleId
+          })
+          .pipe(Effect.catch(() => Effect.succeed(false)))
+      }
+      return { deleted: deletedLocal || deletedRemote }
     })
 
   const resolveConversationIdForProject = (
@@ -284,13 +335,23 @@ export const makeAttentionRoutingServiceImpl = (deps: {
         })
       }
 
-      const updatedInteraction: InteractionRecord = {
-        ...found,
-        projectId: proj.id,
-        targetKind: "conversation",
-        targetId: targetConversationId,
-        updatedMs: nowMs
-      }
+      const updatedInteraction = yield* interactions
+        .retargetInteraction(accountId, interactionId, {
+          projectId: proj.id,
+          teamId: proj.teamId,
+          targetConversationId
+        })
+        .pipe(
+          Effect.catch(() =>
+            Effect.succeed<InteractionRecord>({
+              ...found,
+              projectId: proj.id,
+              targetKind: "conversation",
+              targetId: targetConversationId,
+              updatedMs: nowMs
+            })
+          )
+        )
 
       return {
         interaction: updatedInteraction,
@@ -374,22 +435,65 @@ export class AttentionRoutingService extends Context.Service<
   AttentionRoutingService,
   AttentionRoutingServiceApi
 >()("openagents/AttentionRoutingService") {
-  static readonly layer = Layer.effect(
-    AttentionRoutingService,
+  static readonly layerMemory = (opts?: {
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
+  }) =>
+    Layer.effect(
+      AttentionRoutingService,
+      Effect.gen(function*() {
+        const interactions = yield* InteractionService
+        const teamProjects = yield* TeamProjectStore
+        const workspaceStore = yield* ProjectWorkspaceStore
+        const eventStore = yield* SessionEventStore
+        const hub = yield* SessionHub
+        return AttentionRoutingService.of(
+          makeAttentionRoutingServiceImpl({
+            interactions,
+            teamProjects,
+            workspaceStore,
+            eventStore,
+            hub,
+            convexClient: opts?.convexClient ?? null
+          })
+        )
+      })
+    )
+
+  static readonly layer = AttentionRoutingService.layerMemory()
+
+  static readonly layerFromEnv = Layer.unwrap(
     Effect.gen(function*() {
-      const interactions = yield* InteractionService
-      const teamProjects = yield* TeamProjectStore
-      const workspaceStore = yield* ProjectWorkspaceStore
-      const eventStore = yield* SessionEventStore
-      const hub = yield* SessionHub
-      return AttentionRoutingService.of(
-        makeAttentionRoutingServiceImpl({
-          interactions,
-          teamProjects,
-          workspaceStore,
-          eventStore,
-          hub
+      const env = resolveConvexAdminEnv()
+      if (!env) {
+        return AttentionRoutingService.layer
+      }
+      return Layer.effect(
+        AttentionRoutingService,
+        Effect.gen(function*() {
+          const convexClient = yield* ConvexAdminClient
+          const interactions = yield* InteractionService
+          const teamProjects = yield* TeamProjectStore
+          const workspaceStore = yield* ProjectWorkspaceStore
+          const eventStore = yield* SessionEventStore
+          const hub = yield* SessionHub
+          return AttentionRoutingService.of(
+            makeAttentionRoutingServiceImpl({
+              interactions,
+              teamProjects,
+              workspaceStore,
+              eventStore,
+              hub,
+              convexClient
+            })
+          )
         })
+      ).pipe(
+        Layer.provide(
+          ConvexAdminClient.layer({
+            convexUrl: env.convexUrl,
+            deployKey: env.deployKey
+          })
+        )
       )
     })
   )

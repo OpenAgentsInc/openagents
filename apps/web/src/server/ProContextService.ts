@@ -55,6 +55,7 @@ import {
   type StoredMemoryStoreDoc,
   type StoredMemoryVersionDoc
 } from "./proContextIngestion.ts"
+import { hydrateMemoryStoresFromConvex } from "./proConvexReadThrough.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
@@ -462,6 +463,14 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
     Effect.gen(function*() {
       const { authorizedProjectIds, authorizedTeamIds } =
         yield* resolvePrincipalMemberships(accountId)
+      if (convexClient) {
+        const targetScope: ProResourceOwnerScope = opts?.ownerScope ?? "account"
+        const targetOwner = opts?.ownerId ?? accountId
+        const remote = yield* hydrateMemoryStoresFromConvex(convexClient, targetScope, targetOwner)
+        for (const r of remote) {
+          if (!stores.has(r.memoryStoreId)) stores.set(r.memoryStoreId, r)
+        }
+      }
       const includeArchived = Boolean(opts?.includeArchived)
       const out: Array<MemoryStoreWire> = []
       for (const doc of stores.values()) {
@@ -1363,6 +1372,7 @@ export class ProContextService extends Context.Service<
 >()("openagents/ProContextService") {
   static readonly layerMemory = (opts?: {
     readonly embeddingConfig?: EmbeddingProviderConfig | undefined
+    readonly convexClient?: ConvexAdminClientApi | null | undefined
   }): Layer.Layer<
     ProContextService,
     never,
@@ -1383,7 +1393,7 @@ export class ProContextService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
-            convexClient: null,
+            convexClient: opts?.convexClient ?? null,
             embeddingConfig: opts?.embeddingConfig
           })
         )
