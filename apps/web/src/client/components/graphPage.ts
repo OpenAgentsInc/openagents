@@ -10,6 +10,10 @@ export const count = (n: number, one: string, many: string): string => `${n} ${n
 export const narrowViewport = (): boolean =>
   typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth <= 560
 
+/** The width a phone's map must fit: the window less the page's side margins. */
+export const graphFitWidth = (inset = 0): number | undefined =>
+  narrowViewport() ? Math.max(288, window.innerWidth - inset) : undefined
+
 /** The page: at most one line of status above the map, and the sheets. */
 export const mapPage = <Msg>(
   h: Html.H<Msg>,

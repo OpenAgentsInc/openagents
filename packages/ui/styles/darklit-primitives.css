@@ -2059,6 +2059,10 @@
   .oa-spline-graph-canvas::-webkit-scrollbar {
     display: none;
   }
+  /* A graph that fits its width never pans sideways. */
+  .oa-spline-graph[data-fit="true"] .oa-spline-graph-canvas {
+    overflow-x: hidden;
+  }
   .oa-spline-graph-plane {
     position: relative;
     display: grid;
@@ -2171,6 +2175,7 @@
   }
   .oa-spline-graph-label {
     position: absolute;
+    box-sizing: border-box;
     max-width: 132px;
     padding: 0 3px;
     overflow: hidden;
@@ -2224,13 +2229,23 @@
     }
   }
   .oa-spline-graph-list {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    gap: 8px;
     box-sizing: border-box;
     min-width: 0;
     max-width: 480px;
     margin: 0 auto;
     padding: 56px 20px 20px;
     overflow-y: auto;
+  }
+  .oa-spline-graph-none {
+    margin: 0;
+    padding: 8px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-ui);
+    line-height: 18px;
   }
   .oa-spline-graph-corner {
     position: absolute;
@@ -2240,7 +2255,12 @@
     display: flex;
     gap: 8px;
   }
+  /* A tile sits beside a 28px button here, so it takes that size and one centre line. */
+  .oa-spline-graph-corner {
+    align-items: center;
+  }
   .oa-spline-graph-corner > .oa-glyph-tile {
+    --_tile: 28px;
     background: var(--_void);
   }
   /* The inspector is Layer 1: it sits at the right, and only on selection. */
@@ -2303,12 +2323,37 @@
     .oa-spline-graph-rail {
       display: none;
     }
+    /* The inspector takes its own row under the map, so it covers no node. */
+    /* The stage scrolls as one: the map keeps its full height above the card. */
+    .oa-spline-graph-stage {
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+    }
+    .oa-spline-graph-stage > .oa-spline-graph-canvas {
+      flex: 1 0 auto;
+    }
     .oa-spline-graph-inspector {
-      top: auto;
-      right: 50%;
-      bottom: 16px;
-      max-height: 60%;
-      transform: translateX(50%);
+      position: static;
+      flex: none;
+      box-sizing: border-box;
+      width: auto;
+      max-width: none;
+      max-height: none;
+      margin: 0 16px 16px;
+      overflow: visible;
+    }
+    .oa-spline-graph-inspector .oa-inspector-card {
+      width: 100%;
+    }
+    .oa-spline-graph-list {
+      width: 100%;
+      flex: 1 1 auto;
+    }
+    /* Inside a list that already has side margins, the card lines up with the rows. */
+    .oa-project-triage .oa-spline-graph-inspector {
+      margin-inline: 0;
     }
   }
   @media (pointer: coarse) {

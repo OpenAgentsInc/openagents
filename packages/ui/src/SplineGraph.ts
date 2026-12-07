@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html"
 import { Advanced } from "./Advanced.ts"
 import { ButtonLink } from "./Button.ts"
 import { GlyphTile } from "./GlyphTile.ts"
+import { Input } from "./Input.ts"
 import { InspectorCard, type InspectorCardOptions } from "./InspectorCard.ts"
 import { Menu } from "./Menu.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
@@ -72,7 +73,9 @@ export type SplineGraphLayoutKind = typeof SplineGraphLayoutKind.Type
 export const SplineGraphState = Schema.Struct({
   selectedId: Schema.NullOr(Schema.String),
   focusedId: Schema.NullOr(Schema.String),
-  view: Schema.Literals(["graph", "list"])
+  view: Schema.Literals(["graph", "list"]),
+  /** What the list view's filter field holds. */
+  query: Schema.optional(Schema.String)
 })
 export type SplineGraphState = typeof SplineGraphState.Type
 
@@ -84,8 +87,8 @@ export const SPLINE_GRAPH_INITIAL_STATE: SplineGraphState = {
 
 /** Above this many nodes, labels hide while work runs. */
 export const SPLINE_GRAPH_LABELS_ON_DEMAND_ABOVE = 7
-/** Above this many nodes, the graph offers a list. */
-export const SPLINE_GRAPH_LIST_ABOVE = 40
+/** Above this many nodes, the graph offers a list with a filter field, so a node can be found by name. */
+export const SPLINE_GRAPH_FIND_ABOVE = 12
 /** The widest a label draws, in px. Longer names end in an ellipsis. */
 export const SPLINE_GRAPH_LABEL_WIDTH = 132
 /** The dot grid's pitch in px. It matches `--oa-grid-pitch`. */
@@ -107,6 +110,10 @@ export interface SplineGraphPlacedNode {
   readonly labelSide: SplineGraphLabelSide
   /** False when the label waits for hover or focus. */
   readonly labelShown: boolean
+  /** The widest the label draws, in px. Set only by a layout that fits a width. */
+  readonly labelWidth?: number | undefined
+  /** How far the label moves sideways to stay in the frame, in px. */
+  readonly labelShift?: number | undefined
 }
 
 export interface SplineGraphPlacedEdge {
@@ -139,6 +146,11 @@ export interface SplineGraphLayoutInput {
   readonly running?: boolean | undefined
   /** A tighter first ring and margin, so a small graph fits a phone. */
   readonly compact?: boolean | undefined
+  /**
+   * The width the graph must fit, in px. The ring narrows and labels shorten or
+   * move so nothing passes the frame. A compact graph fits 288px by default.
+   */
+  readonly fitWidth?: number | undefined
 }
 
 const round = (value: number): number => Math.round(value * 10) / 10
@@ -155,6 +167,13 @@ const LABEL_GAP = 14
 const PAD = 28
 const TREE_COLUMN = 200
 const TREE_ROW = 28
+/** The width a compact graph fits when the caller gives none: a 320px screen less its margins. */
+export const SPLINE_GRAPH_FIT_COMPACT = 288
+const FIT_EDGE = 4
+const FIT_SQUASH_FLOOR = 0.6
+const FIT_LABEL_FLOOR = 48
+const FIT_LABEL_WANT = 96
+const DEMAND_PILL = 18
 
 /** An estimate of a label's drawn width at 12px Inter. */
 export const SPLINE_GRAPH_LABEL_WIDTH_COMPACT = 72
@@ -165,6 +184,9 @@ export const splineGraphLabelWidth = (label: string, compact = false): number =>
     compact ? SPLINE_GRAPH_LABEL_WIDTH_COMPACT : SPLINE_GRAPH_LABEL_WIDTH,
     Math.ceil(label.length * 6.6) + 4
   )
+
+/** The most room a label can need when a layout sets its width: a generous estimate plus its padding. */
+const labelRoom = (label: string): number => Math.min(SPLINE_GRAPH_LABEL_WIDTH, Math.ceil(label.length * 7.2) + 12)
 
 interface TreeNode {
   readonly node: SplineGraphNode
@@ -268,7 +290,13 @@ const weightOf = (node: TreeNode, shown: (node: SplineGraphNode) => boolean): nu
   return Math.max(2, Math.ceil((2 * radius * Math.sin(half) + DOT_PITCH) / LABEL_PITCH) + 1)
 }
 
-const radialLayout = (tree: TreeNode, total: number, running: boolean, compact: boolean): SplineGraphLayout => {
+const radialLayout = (
+  tree: TreeNode,
+  total: number,
+  running: boolean,
+  compact: boolean,
+  fit: number | undefined
+): SplineGraphLayout => {
   const ringOne = compact ? RING_ONE_COMPACT : RING_ONE
   const pad = compact ? PAD_COMPACT : PAD
   const onDemand = running && total > SPLINE_GRAPH_LABELS_ON_DEMAND_ABOVE
@@ -317,9 +345,11 @@ const radialLayout = (tree: TreeNode, total: number, running: boolean, compact: 
 
   const raw: Array<{
     readonly tree: TreeNode
-    readonly x: number
+    x: number
     readonly y: number
-    readonly side: SplineGraphLabelSide
+    side: SplineGraphLabelSide
+    width?: number
+    shift?: number
     /** The direction the node points away from its parent. */
     readonly out: number
     readonly reach: number
@@ -354,25 +384,71 @@ const radialLayout = (tree: TreeNode, total: number, running: boolean, compact: 
     fan(node, x, y, angle)
   }
 
+  const isSideways = (side: SplineGraphLabelSide) => side === "left" || side === "right"
+  // Fitting a width: the ring narrows sideways, then each label takes the room
+  // left for it. A label with no room beside its node goes above or below it
+  // and slides in from the edge.
+  let squash = 1
+  if (fit !== undefined) {
+    const edge = Math.max(96, fit / 2) - FIT_EDGE
+    let most = 0
+    let wanted = 1
+    for (const entry of raw) {
+      const reach = Math.abs(entry.x)
+      most = Math.max(most, reach)
+      if (reach > 0 && isSideways(entry.side) && shown(entry.tree.node)) {
+        const want = Math.min(FIT_LABEL_WANT, labelRoom(entry.tree.node.label))
+        wanted = Math.min(wanted, (edge - LABEL_GAP - want) / reach)
+      }
+    }
+    squash = Math.min(1, Math.max(FIT_SQUASH_FLOOR, wanted), most > 0 ? (edge - 12) / most : 1)
+    for (const entry of raw) {
+      entry.x *= squash
+      const label = entry.tree.node.label
+      const demand = entry.tree.depth === 0 ? onDemand : !shown(entry.tree.node)
+      const chrome = demand ? DEMAND_PILL : 0
+      const natural = labelRoom(label) + chrome
+      const reach = Math.abs(entry.x)
+      if (isSideways(entry.side)) {
+        const room = edge - LABEL_GAP - reach
+        if (room >= Math.min(natural, FIT_LABEL_FLOOR + chrome)) {
+          entry.width = Math.floor(Math.min(natural, room))
+          continue
+        }
+        entry.side = entry.y < 0 ? "above" : "below"
+      }
+      const width = Math.min(natural, 2 * edge)
+      const over = reach + width / 2 - edge
+      entry.width = Math.floor(width)
+      entry.shift = over > 0 ? round(entry.x > 0 ? -over : over) : 0
+    }
+  }
+
   // The canvas is symmetric about the centre, so the central Ring stays in the middle.
   let halfWidth = compact ? 64 : 96
   let halfHeight = 72
-  for (const { tree: node, x, y, side } of raw) {
-    const width = shown(node.node) ? splineGraphLabelWidth(node.node.label, compact) : 0
-    const sideways = side === "left" || side === "right"
+  for (const { tree: node, x, y, side, width: fitted } of raw) {
+    const width = shown(node.node) ? fitted ?? splineGraphLabelWidth(node.node.label, compact) : 0
+    const sideways = isSideways(side)
     halfWidth = Math.max(halfWidth, Math.abs(x) + (sideways ? LABEL_GAP + width : Math.max(12, width / 2)))
-    halfHeight = Math.max(halfHeight, Math.abs(y) + (sideways || width === 0 ? 12 : LABEL_GAP + 20))
+    // A fitted graph leaves room for a label that waits above or below its node, so showing it never scrolls.
+    const stacked = !sideways && (width > 0 || fitted !== undefined)
+    halfHeight = Math.max(halfHeight, Math.abs(y) + (stacked ? LABEL_GAP + (width > 0 ? 20 : 26) : 12))
   }
-  const cx = Math.ceil(halfWidth) + pad
+  const cx = fit !== undefined
+    ? Math.min(Math.ceil(halfWidth) + pad, Math.floor(Math.max(192, fit) / 2))
+    : Math.ceil(halfWidth) + pad
   const cy = Math.ceil(halfHeight) + pad
-  const placed: Array<SplineGraphPlacedNode> = raw.map(({ tree: node, x, y, side }) => ({
+  const placed: Array<SplineGraphPlacedNode> = raw.map(({ tree: node, x, y, side, width, shift }) => ({
     node: node.node,
     x: round(cx + x),
     y: round(cy + y),
     depth: node.depth,
     parentId: node.parentId,
     labelSide: side,
-    labelShown: node.depth === 0 ? !onDemand : shown(node.node)
+    labelShown: node.depth === 0 ? !onDemand : shown(node.node),
+    ...(width !== undefined ? { labelWidth: width } : {}),
+    ...(shift !== undefined && shift !== 0 ? { labelShift: shift } : {})
   }))
   const at = new Map(placed.map((node) => [node.node.id, node] as const))
   const outOf = new Map(raw.map((entry) => [entry.tree.node.id, entry] as const))
@@ -382,13 +458,13 @@ const radialLayout = (tree: TreeNode, total: number, running: boolean, compact: 
     const parent = at.get(child.parentId)
     const entry = outOf.get(child.node.id)
     if (parent === undefined || entry === undefined) continue
-    const ux = Math.cos(entry.out)
+    const ux = Math.cos(entry.out) * squash
     const uy = Math.sin(entry.out)
     const reach = entry.reach * 0.42
     // From the centre: leave flat, arrive along the spoke. From a parent: leave
     // along the parent's own direction, arrive straight.
     const parentOut = outOf.get(parent.node.id)?.out ?? 0
-    const fromX = parent.depth === 0 ? ux : Math.cos(parentOut)
+    const fromX = parent.depth === 0 ? ux : Math.cos(parentOut) * squash
     const fromY = parent.depth === 0 ? uy * 0.35 : Math.sin(parentOut)
     const ease = parent.depth === 0 ? 1 : 0.6
     edges.push({
@@ -481,7 +557,13 @@ export const computeSplineGraphLayout = (input: SplineGraphLayoutInput): SplineG
   const tree = spanningTree(nodes, input.edges, rootId)
   return kind === "tree"
     ? treeLayout(tree, nodes.length, input.running === true)
-    : radialLayout(tree, nodes.length, input.running === true, input.compact === true)
+    : radialLayout(
+      tree,
+      nodes.length,
+      input.running === true,
+      input.compact === true,
+      input.fitWidth ?? (input.compact === true ? SPLINE_GRAPH_FIT_COMPACT : undefined)
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -652,6 +734,8 @@ export interface SplineGraphOptions<Msg, R = never> {
   readonly running?: boolean | undefined
   /** A tighter radial layout for a phone. */
   readonly compact?: boolean | undefined
+  /** The width the graph must fit, in px: nothing passes it and the canvas does not pan sideways. */
+  readonly fitWidth?: number | undefined
   /** The `InspectorCard` of the selected node. Drawn only while a node is selected. */
   readonly inspector?: UiSlot<Msg, R> | undefined
   /** The mode rail at the left: a `WordSwitcher` or a `ConnectorTree` of at most 5 one-word modes. */
@@ -677,7 +761,8 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
     rootId: options.rootId,
     layout: layoutKind,
     running: options.running,
-    compact: options.compact
+    compact: options.compact,
+    fitWidth: options.fitWidth
   })
   const state = options.state
   const prefix = options.testId ?? "graph"
@@ -685,7 +770,12 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
   const selected = layout.nodes.find((placed) => placed.node.id === state.selectedId)
   const selectedId = selected?.node.id ?? null
   const focusedId = layout.nodes.some((placed) => placed.node.id === state.focusedId) ? state.focusedId : null
-  const listOffered = layout.nodes.length > SPLINE_GRAPH_LIST_ABOVE || state.view === "list"
+  const findOffered = layout.nodes.length > SPLINE_GRAPH_FIND_ABOVE
+  const listOffered = findOffered || state.view === "list"
+  const query = findOffered ? (state.query ?? "").trim().toLowerCase() : ""
+  const listed = query.length === 0
+    ? layout.nodes
+    : layout.nodes.filter((placed) => placed.node.label.toLowerCase().includes(query))
   const view = state.view
   const items = splineGraphList(layout)
   const touches = (edge: SplineGraphPlacedEdge) => edge.from === selectedId || edge.to === selectedId
@@ -784,7 +874,15 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
               .on("click", options.onState(splineGraphPress({ ...state, selectedId, focusedId }, node.id)))
               .children(
                 RingGlyph(h, ringOf(node, centre)),
-                h.span.class("oa-spline-graph-label").children(node.label)
+                placed.labelWidth !== undefined
+                  ? h.span
+                    .class("oa-spline-graph-label")
+                    .style({
+                      maxWidth: `${placed.labelWidth}px`,
+                      ...(placed.labelShift !== undefined ? { translate: `${placed.labelShift}px 0` } : {})
+                    })
+                    .children(node.label)
+                  : h.span.class("oa-spline-graph-label").children(node.label)
               )
           })
         )
@@ -792,11 +890,10 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
     )
 
   // `Row` and `GlyphTile` type their slots loosely. Nothing here needs a service.
-  const list = RowList(h, {
+  const rows = RowList(h, {
     label: options.label,
     testId: `${prefix}-list`,
-    className: "oa-spline-graph-list",
-    children: layout.nodes.map((placed) =>
+    children: listed.map((placed) =>
       Row(h, {
         key: `row-${placed.node.id}`,
         label: placed.node.label,
@@ -808,6 +905,20 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
       })
     )
   }) as unknown as UiSlot<Msg, never>
+  // The list finds a node by name once there are too many to scan.
+  const list = h.div.class("oa-spline-graph-list").children(
+    findOffered
+      ? Input(h, {
+        value: state.query ?? "",
+        placeholder: "Filter",
+        size: "sm",
+        ariaLabel: `Filter ${options.label.toLowerCase()}`,
+        testId: `${prefix}-filter`,
+        onInput: (value) => options.onState({ ...state, query: value })
+      }) as unknown as UiSlot<Msg, never>
+      : null,
+    listed.length === 0 ? h.p.class("oa-spline-graph-none").children("No matches") : rows
+  )
 
   const viewToggle = GlyphTile(h, {
     icon: view === "list" ? "rings" : "rows",
@@ -824,6 +935,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
       "data-view": view,
       "data-selected": selectedId !== null ? "true" : undefined,
       "data-compact": options.compact === true ? "true" : undefined,
+      "data-fit": options.fitWidth !== undefined || options.compact === true ? "true" : undefined,
       "data-pans": options.pans === undefined ? undefined : options.pans ? "true" : "false",
       "data-nodes": String(layout.nodes.length),
       "data-testid": options.testId

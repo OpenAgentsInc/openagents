@@ -61,7 +61,7 @@ import {
   selectSwarmMonitorHosts
 } from "../app/views/swarmReadOnlyView.ts"
 import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "../app/teamsProjectsState.ts"
-import { count, mapPage, narrowViewport } from "../components/graphPage.ts"
+import { count, graphFitWidth, mapPage, narrowViewport } from "../components/graphPage.ts"
 
 // ---------------------------------------------------------------------------
 // Shared pieces
@@ -559,6 +559,7 @@ export const renderAppEnvironmentsPane = <Msg>(
       state: state.map,
       onState: handlers.onMapChanged,
       compact: narrowViewport(),
+      fitWidth: graphFitWidth(),
       corner: addMenu(h, {
         key: "app-env-add",
         prefix: p,
@@ -1175,6 +1176,7 @@ export const EnvironmentsPage = Html.component({
         state: model.map,
         onState: (map) => EnvironmentsPageMessage.ChangedMap({ map }),
         compact: narrowViewport(),
+      fitWidth: graphFitWidth(),
         corner: addMenu(h, {
           key: "environments-add",
           prefix: p,

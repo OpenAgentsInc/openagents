@@ -99,6 +99,8 @@ export interface EnvironmentsTopologyMapOptions<Msg, R = never> {
   readonly corner?: UiSlot<Msg, R> | undefined
   /** A tighter layout for a phone. */
   readonly compact?: boolean | undefined
+  /** The width the map must fit, in px. */
+  readonly fitWidth?: number | undefined
   readonly testId?: string | undefined
 }
 
@@ -179,6 +181,7 @@ export const EnvironmentsTopologyMap = <Msg, R = never>(
     rootId: TOPOLOGY_CENTRE_ID,
     running: items.some((item) => item.status === "starting"),
     compact: options.compact,
+    fitWidth: options.fitWidth,
     state: state.graph,
     // A new selection starts with its details closed.
     onState: (next) =>

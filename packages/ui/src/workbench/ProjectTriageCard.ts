@@ -183,6 +183,8 @@ export const ProjectTriageProps = Schema.Struct({
   pendingSyncThreadIds: Schema.optional(Schema.Array(Schema.String)),
   /** A tighter graph for a phone. */
   compact: Schema.optional(Schema.Boolean),
+  /** The width the graph must fit, in px. */
+  fitWidth: Schema.optional(Schema.Number),
   /** Threads can only be opened: no menu, no merge and no answers. */
   readOnly: Schema.optional(Schema.Boolean),
   /** The prefix of each row's test id. Defaults to `overview-thread-card`. */
@@ -575,7 +577,7 @@ export const ProjectTriage = Html.component({
         .attrs({ "data-testid": "project-triage", "data-view": "graph" })
         .children(
           switcher,
-          h.div.style({ height: "440px" }).children(SplineGraph(h, {
+          h.div.style(props.compact === true ? { minHeight: "320px" } : { height: "440px" }).children(SplineGraph(h, {
             label: "Threads",
             rootId: ROOT_ID,
             nodes: [
@@ -591,6 +593,7 @@ export const ProjectTriage = Html.component({
             edges: threads.map((thread) => ({ from: ROOT_ID, to: thread.conversationId })),
             running: threads.some((thread) => thread.triageState === "working"),
             compact: props.compact === true,
+            fitWidth: props.fitWidth,
             state: model.graph,
             onState: (state) => ProjectTriageMessage.ChangedGraph({ state }),
             inspector: selected !== undefined ? inspector(selected) : undefined,

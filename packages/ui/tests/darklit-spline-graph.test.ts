@@ -262,15 +262,19 @@ describe("SplineGraph view (#14433, COMPONENT-LIBRARY §4.27)", () => {
     expect(await render(8, { view: "graph", selectedId: "gone", focusedId: null })).not.toContain("oa-spline-graph-inspector")
   })
 
-  it("offers a list above 40 nodes, and renders it", async () => {
-    expect(await render(20, SPLINE_GRAPH_INITIAL_STATE)).not.toContain("data-testid=\"g-view\"")
-    const graph = await render(60, SPLINE_GRAPH_INITIAL_STATE)
+  it("offers a list with a filter above 12 nodes, and renders it", async () => {
+    expect(await render(8, SPLINE_GRAPH_INITIAL_STATE)).not.toContain("data-testid=\"g-view\"")
+    const graph = await render(20, SPLINE_GRAPH_INITIAL_STATE)
     expect(graph).toContain("data-testid=\"g-view\"")
     expect(graph).toContain("aria-label=\"List\"")
     const list = await render(60, { ...SPLINE_GRAPH_INITIAL_STATE, view: "list" })
     expect(list).toContain("data-testid=\"g-list\"")
+    expect(list).toContain("data-testid=\"g-filter\"")
     expect(list).not.toContain("oa-spline-graph-canvas")
     expect(list).toContain("aria-label=\"Graph\"")
+    const none = await render(60, { ...SPLINE_GRAPH_INITIAL_STATE, view: "list", query: "no such node" })
+    expect(none).toContain("No matches")
+    expect(none).not.toContain("data-testid=\"g-list\"")
   })
 
   it("keeps labels on demand while work runs above 7 nodes", async () => {

@@ -44,6 +44,7 @@ import {
 import {
   count,
   mapPage,
+  graphFitWidth,
   narrowViewport,
   type SheetSelect,
   sheetError,
@@ -327,6 +328,7 @@ const teamsMap = <Msg>(h: Html.H<Msg>, options: TeamsMapOptions<Msg>): UiSlot<Ms
     edges,
     rootId: TEAMS_PERSONAL_NODE_ID,
     compact: narrowViewport(),
+    fitWidth: graphFitWidth(),
     state: state.graph,
     // A new selection starts with its details closed.
     onState: (graph: SplineGraphState) =>

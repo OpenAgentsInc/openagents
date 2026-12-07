@@ -358,7 +358,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.27 `SplineGraph`
 - **Anatomy:** A `#000000` canvas, an optional `#0D0D0F` halo, a central Ring, 1 px Bezier splines, and `RingGlyph` nodes with labels at 12 to 13 px.
-- **Behaviour:** Select a node to open an `InspectorCard`. Above 7 nodes, labels hide while work runs and show on focus. A dot grid appears only when the canvas pans. Above 40 nodes, offer a list.
+- **Behaviour:** Select a node to open an `InspectorCard`. Above 7 nodes, labels hide while work runs and show on focus. A dot grid appears only when the canvas pans. Above 12 nodes, offer a list with a filter field. With `fitWidth`, the map fits that width (320px and up) and never pans sideways.
 - **Accessibility:** Arrow keys move between connected nodes. The same data is exposed as a list for screen readers.
 - **Rules:** Selection by luminance, not colour. No glow, no 3D.
 

@@ -255,7 +255,7 @@ A new rule goes to the Kit stream, not to every stream. Surface streams don't ad
 | The first muted ink was about 4.1:1 on `#000000`, under the 4.5:1 that WCAG AA asks for body-size text. `--oa-ink-faint` is about 2.3:1. | Decision D8: `--oa-ink-muted` is `#78787E` (4.8:1), and faint is never used for text a person must read. |
 | Removing words removes meaning for new users. | Hints on focus carry the explanation. Accessibility labels are protected. Test the 20 key screens with someone who hasn't seen the product. |
 | Icon-only controls hurt discoverability. | Every icon-only control has an `aria-label`, a hint, and a 36 or 44 px target. Navigation keeps words. |
-| Graphs are slower to scan than lists for large sets. | Above 40 nodes, the graph offers a list view. Screen readers always get the list. |
+| Graphs are slower to scan than lists for large sets. | Above 12 nodes, the graph offers a list view with a filter. Screen readers always get the list. |
 | Flag-off surfaces drift. | Gate 9.6. |
 | Parallel streams conflict in `packages/ui`. | One Kit owner. |
 
