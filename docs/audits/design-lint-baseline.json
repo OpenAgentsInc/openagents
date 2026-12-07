@@ -6,7 +6,7 @@
     "apps/web/src",
     "apps/gamebuilder/src"
   ],
-  "fileCount": 802,
+  "fileCount": 805,
   "totals": {
     "dropShadows": 15,
     "shadowClasses": 0,
@@ -19,10 +19,10 @@
     "uppercaseCss": 9,
     "uppercaseClass": 6,
     "gradients": 28,
-    "spinners": 12,
+    "spinners": 11,
     "emoji": 2,
-    "badgeCalls": 204,
-    "itemDescriptionCalls": 36,
+    "badgeCalls": 178,
+    "itemDescriptionCalls": 27,
     "signInStrings": 0,
     "bounceEasings": 0
   }
