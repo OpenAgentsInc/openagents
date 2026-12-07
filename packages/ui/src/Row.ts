@@ -13,7 +13,7 @@ import { checkWordBudget } from "./WordBudget.ts"
  * description: explanation is a `HintTriad`, named by `describedBy`. A row
  * holds at most one control. More actions go behind `···`.
  */
-export interface RowOptions<Msg> {
+export interface RowOptions<Msg, R = never> {
   readonly key?: string | undefined
   /** The label. At most 4 words. Use `pair` for a thing and its value. */
   readonly label?: string | undefined
@@ -29,7 +29,7 @@ export interface RowOptions<Msg> {
   /** A 16px icon. Ignored when `ring` is set. */
   readonly icon?: IconName | undefined
   /** The one control or ghost action at the right. */
-  readonly control?: UiSlot<Msg> | undefined
+  readonly control?: UiSlot<Msg, R> | undefined
   /** 32px in navigation, 44px in settings. Touch is always 44px. */
   readonly size?: "nav" | "settings" | undefined
   readonly selected?: boolean | undefined
@@ -64,7 +64,7 @@ export interface RowHint {
 
 export const ROW_LABEL_WORDS = 4
 
-export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
+export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>) => {
   checkWordBudget("Row", "label", options.label, ROW_LABEL_WORDS)
   const disabled = options.disabled === true
   const selected = options.selected === true
@@ -137,18 +137,18 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
   return options.key !== undefined ? row.key(options.key) : row
 }
 
-export interface RowListOptions<Msg> {
+export interface RowListOptions<Msg, R = never> {
   /** The accessible name of the list. */
   readonly label: string
   /** Hairlines between rows. Off in navigation. */
   readonly dividers?: boolean | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
-  readonly children: ReadonlyArray<UiSlot<Msg>>
+  readonly children: ReadonlyArray<UiSlot<Msg, R>>
 }
 
 /** A flat list of rows, with hairlines between them. */
-export const RowList = <Msg>(h: Html.H<Msg>, options: RowListOptions<Msg>) =>
+export const RowList = <Msg, R = never>(h: Html.H<Msg>, options: RowListOptions<Msg, R>) =>
   h.div
     .class(options.className ? `oa-row-list ${options.className}` : "oa-row-list")
     .attrs({

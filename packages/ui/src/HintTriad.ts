@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { GlyphTile, GlyphTileMark } from "./GlyphTile.ts"
 import { type IconName, IconName as IconNameSchema } from "./Icon.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget } from "./WordBudget.ts"
 
 /**
@@ -22,11 +22,11 @@ export const HINT_SENTENCE_WORDS = 12
 export const HINT_HOVER_DELAY_MS = 300
 export const HINT_LONG_PRESS_MS = 500
 
-export interface HintTriadOptions<Msg> {
+export interface HintTriadOptions<Msg, R = never> {
   /** The id the explained control names in `aria-describedby`. */
   readonly id: string
   readonly icon?: IconName | undefined
-  readonly glyph?: UiChild<Msg> | undefined
+  readonly glyph?: UiSlot<Msg, R> | undefined
   /** At most 2 words. */
   readonly name: string
   /** One sentence, at most 12 words. */
@@ -38,7 +38,7 @@ export interface HintTriadOptions<Msg> {
 }
 
 /** The view of one hint. `HintTiles` adds the timing and the one-at-a-time rule. */
-export const HintTriad = <Msg>(h: Html.H<Msg>, options: HintTriadOptions<Msg>) => {
+export const HintTriad = <Msg, R = never>(h: Html.H<Msg>, options: HintTriadOptions<Msg, R>) => {
   checkWordBudget("HintTriad", "name", options.name, HINT_NAME_WORDS)
   checkWordBudget("HintTriad", "sentence", options.sentence, HINT_SENTENCE_WORDS)
   return h.div

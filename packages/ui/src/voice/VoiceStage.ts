@@ -4,7 +4,7 @@ import type { IconName } from "../Icon.ts"
 import { OpenAgentsMark } from "../icons/brand-marks.ts"
 import { PanelHeader } from "../PanelHeader.ts"
 import { PresenceOrb, type PresenceOrbState } from "../PresenceOrb.ts"
-import type { UiChild } from "../types.ts"
+import type { UiSlot } from "../types.ts"
 
 /**
  * The in-app voice stage (docs/design/DESIGN-SYSTEM.md §5.2).
@@ -23,7 +23,7 @@ export interface VoiceStageTile<Msg> {
   readonly testId?: string | undefined
 }
 
-export interface VoiceStageOptions<Msg> {
+export interface VoiceStageOptions<Msg, R = never> {
   readonly key?: string | undefined
   readonly state: PresenceOrbState
   /** 0 to 1: the input level while listening, the output level while speaking. */
@@ -35,14 +35,14 @@ export interface VoiceStageOptions<Msg> {
   readonly moreOpen: boolean
   readonly onToggleMore: Msg
   /** One line under the orb for an error or a notice. Usually an `Alert`. */
-  readonly notice?: UiChild<Msg> | undefined
+  readonly notice?: UiSlot<Msg, R> | undefined
   /** The `···` panel. Shown while `moreOpen`. */
-  readonly panel?: UiChild<Msg> | undefined
+  readonly panel?: UiSlot<Msg, R> | undefined
   readonly testIdPrefix?: string | undefined
   readonly attrs?: Record<string, string | undefined> | undefined
 }
 
-export const VoiceStage = <Msg>(h: Html.H<Msg>, options: VoiceStageOptions<Msg>) => {
+export const VoiceStage = <Msg, R = never>(h: Html.H<Msg>, options: VoiceStageOptions<Msg, R>) => {
   const prefix = options.testIdPrefix ?? "app-voice"
   const section = h.section
     .class("oa-voice-stage-screen")
@@ -93,14 +93,14 @@ export const VoiceStage = <Msg>(h: Html.H<Msg>, options: VoiceStageOptions<Msg>)
   return options.key !== undefined ? section.key(options.key) : section
 }
 
-export interface VoicePanelOptions<Msg> {
+export interface VoicePanelOptions<Msg, R = never> {
   readonly onClose: Msg
   readonly testId?: string | undefined
-  readonly children: ReadonlyArray<UiChild<Msg>>
+  readonly children: ReadonlyArray<UiSlot<Msg, R>>
 }
 
 /** The `···` panel of the voice stage: glyph, one word, `×`, then rows. */
-export const VoicePanel = <Msg>(h: Html.H<Msg>, options: VoicePanelOptions<Msg>) =>
+export const VoicePanel = <Msg, R = never>(h: Html.H<Msg>, options: VoicePanelOptions<Msg, R>) =>
   h.aside
     .class("oa-voice-panel")
     .attrs({ "aria-labelledby": "oa-voice-panel-title", "data-testid": options.testId })

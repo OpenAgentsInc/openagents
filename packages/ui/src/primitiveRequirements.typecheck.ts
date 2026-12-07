@@ -1,0 +1,39 @@
+/**
+ * A type-level guard, checked by `pnpm check`. It is not exported.
+ *
+ * A primitive must not add an untyped requirement to the view it sits in: the
+ * app mounts its root view with no requirements, so one `any` breaks the
+ * app's typecheck far from its cause. A slot is typed `UiSlot<Msg, R>`, never
+ * `UiChild<Msg>`.
+ */
+import type { Html } from "effect/ui/html"
+import type { View } from "effect/ui"
+import { Advanced } from "./Advanced.ts"
+import { GlyphTile } from "./GlyphTile.ts"
+import { InlinePair } from "./InlinePair.ts"
+import { PanelHeader } from "./PanelHeader.ts"
+import { PresenceOrb } from "./PresenceOrb.ts"
+import { Row, RowList } from "./Row.ts"
+import { RingGlyph } from "./RingGlyph.ts"
+import { OpenAgentsMark } from "./icons/brand-marks.ts"
+import { LiveVoiceTranscript, VoiceActionRail } from "./voice/VoiceStagePrimitives.ts"
+import { VoicePanel, VoiceStage } from "./voice/VoiceStage.ts"
+
+declare const h: Html.H<string>
+type ROf<T> = T extends View.Input<any, infer R> ? R : "none"
+type IsAny<T> = 0 extends 1 & T ? "ANY" : "ok"
+const ok = <T>(_: T): IsAny<ROf<T>> => null as never
+
+export const a: "ok" = ok(GlyphTile(h, { icon: "x", label: "x" }))
+export const b: "ok" = ok(InlinePair(h, { primary: "x" }))
+export const c: "ok" = ok(PanelHeader(h, { title: "x", onClose: "m" }))
+export const d: "ok" = ok(PresenceOrb(h, {}))
+export const e: "ok" = ok(Row(h, { label: "x", control: h.span("x") }))
+export const f: "ok" = ok(RowList(h, { label: "x", children: [Row(h, { label: "x" }), null] }))
+export const g: "ok" = ok(RingGlyph(h, {}))
+export const i: "ok" = ok(OpenAgentsMark(h, {}))
+export const j: "ok" = ok(LiveVoiceTranscript(h, { transcripts: [], assistantSpeakerName: "x", emptyLabel: "x" }))
+export const k: "ok" = ok(VoiceActionRail(h, { actions: [] }))
+export const l: "ok" = ok(Advanced(h, { open: false, onOpenChange: () => undefined, children: h.div("x") }))
+export const m: "ok" = ok(VoicePanel(h, { onClose: "m", children: [h.div("x"), null] }))
+export const n: "ok" = ok(VoiceStage(h, { state: "idle", voiceTile: { icon: "x", label: "x" }, moreOpen: false, onToggleMore: "m" }))

@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 
 /**
  * The glyph tile (docs/design/DESIGN-SYSTEM.md §3.4,
@@ -10,12 +10,14 @@ import type { UiChild } from "./types.ts"
  * Icon only, so it always carries an accessible name. The active tile is the
  * view's one inverted element.
  */
-export interface GlyphTileOptions<Msg> {
+// `R` is what a custom glyph requires. An icon tile requires nothing, so it
+// adds no requirement to the view it sits in.
+export interface GlyphTileOptions<Msg, R = never> {
   readonly key?: string | undefined
   /** A 16px kit icon. */
   readonly icon?: IconName | undefined
   /** A custom glyph, such as a `RingGlyph`. Used when `icon` is not set. */
-  readonly glyph?: UiChild<Msg> | undefined
+  readonly glyph?: UiSlot<Msg, R> | undefined
   /** The accessible name. Required: the tile shows no words. */
   readonly label: string
   /** Inverts the tile. At most one per view. */
@@ -32,15 +34,15 @@ export interface GlyphTileOptions<Msg> {
   readonly testId?: string | undefined
 }
 
-const glyphOf = <Msg>(
+const glyphOf = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: { readonly icon?: IconName | undefined; readonly glyph?: UiChild<Msg> | undefined }
+  options: { readonly icon?: IconName | undefined; readonly glyph?: UiSlot<Msg, R> | undefined }
 ) =>
   options.icon !== undefined
     ? Icon(h, { name: options.icon, size: 16 })
     : options.glyph ?? null
 
-export const GlyphTile = <Msg>(h: Html.H<Msg>, options: GlyphTileOptions<Msg>) => {
+export const GlyphTile = <Msg, R = never>(h: Html.H<Msg>, options: GlyphTileOptions<Msg, R>) => {
   const active = options.active === true
   const current = options.activeAs === "current"
   const button = h.button
@@ -61,9 +63,9 @@ export const GlyphTile = <Msg>(h: Html.H<Msg>, options: GlyphTileOptions<Msg>) =
   return options.onPress !== undefined ? keyed.on("click", options.onPress) : keyed
 }
 
-export interface GlyphTileMarkOptions<Msg> {
+export interface GlyphTileMarkOptions<Msg, R = never> {
   readonly icon?: IconName | undefined
-  readonly glyph?: UiChild<Msg> | undefined
+  readonly glyph?: UiSlot<Msg, R> | undefined
   readonly size?: "tile" | "dock" | undefined
   readonly className?: string | undefined
 }
@@ -72,9 +74,9 @@ export interface GlyphTileMarkOptions<Msg> {
  * A tile that is not a target: the glyph beside a hint or on a rail. It is
  * hidden from assistive technology, because the text beside it names it.
  */
-export const GlyphTileMark = <Msg>(
+export const GlyphTileMark = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: GlyphTileMarkOptions<Msg>
+  options: GlyphTileMarkOptions<Msg, R>
 ) =>
   h.span
     .class(options.className ? `oa-glyph-tile ${options.className}` : "oa-glyph-tile")
