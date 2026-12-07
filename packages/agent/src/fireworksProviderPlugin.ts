@@ -234,7 +234,7 @@ export const createFireworksProviderPlugin = (
               if (apiKey.length === 0) {
                 return yield* Effect.die(
                   new Error(
-                    "Fireworks API key is not configured. Add your Fireworks API key in Settings → Fireworks AI (or set FIREWORKS_API_KEY)."
+                    "Fireworks API key is not configured. Add your Fireworks API key in Settings → Models → Fireworks (or set FIREWORKS_API_KEY)."
                   )
                 )
               }

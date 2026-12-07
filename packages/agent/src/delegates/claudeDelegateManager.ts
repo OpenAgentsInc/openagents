@@ -783,7 +783,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         claudeSessionId: null,
         status: "failed",
         reply: "",
-        errorText: "Claude Code delegate is disabled. Enable it in Settings → External Delegates.",
+        errorText: "Claude Code delegate is disabled. Enable it in Settings → Models → Claude Code.",
         cwd: req.cwd || this.deps.getDefaultCwd()
       }
     }
@@ -801,7 +801,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         status: "failed",
         reply: "",
         errorText:
-          "Claude Code CLI (`claude`) was not found. Install Claude Code or configure its path in Settings → External Delegates.",
+          "Claude Code CLI (`claude`) was not found. Install Claude Code or configure its path in Settings → Models → Claude Code.",
         cwd: baseCwd
       }
     }
@@ -813,7 +813,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         status: "failed",
         reply: "",
         errorText:
-          "Claude Code delegate is set to API Key mode, but no API key is configured in Settings → External Delegates.",
+          "Claude Code delegate is set to API Key mode, but no API key is configured in Settings → Models → Claude Code.",
         cwd: baseCwd
       }
     }

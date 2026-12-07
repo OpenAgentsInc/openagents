@@ -595,7 +595,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     if (!resolved.binaryPath) {
       throw new Error(
         resolved.error ??
-          "Google Antigravity CLI is not installed. Install it in Settings → Google Antigravity."
+          "Google Antigravity CLI is not installed. Install it in Settings → Models → Antigravity."
       )
     }
     if (!resolved.minVersionMet) {

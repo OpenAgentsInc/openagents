@@ -598,7 +598,7 @@ export function handleDesktopMessageWithContext(
           ctx.pushEventToWeb({
             kind: "ended",
             ending: "error",
-            text: "Google Antigravity delegate is disabled. Enable it in Settings → Google Antigravity.",
+            text: "Google Antigravity delegate is disabled. Enable it in Settings → Models → Antigravity.",
             ...convField
           })
           return
@@ -677,7 +677,7 @@ export function handleDesktopMessageWithContext(
         ctx.pushEventToWeb({
           kind: "ended",
           ending: "error",
-          text: "Claude Code delegate is disabled. Enable it in Settings → External Delegates.",
+          text: "Claude Code delegate is disabled. Enable it in Settings → Models → Claude Code.",
           ...convField
         })
         return

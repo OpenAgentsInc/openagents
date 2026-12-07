@@ -949,7 +949,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               })
                               .children(
                                 h.span(model.attachmentError),
-                                model.attachmentError.includes("External Delegates") ||
+                                model.attachmentError.includes("→ Claude Code") ||
                                 model.attachmentError.includes("Antigravity")
                                   ? Button(h, {
                                       color: "primary",

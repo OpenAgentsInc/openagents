@@ -296,14 +296,14 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       if ($.model.antigravity.status?.enabled !== true) {
         return $.evolve({
           attachmentError:
-            "Google Antigravity delegate is disabled. Enable it in Settings → Google Antigravity."
+            "Google Antigravity delegate is disabled. Enable it in Settings → Models → Antigravity."
         })
       }
       if ($.model.antigravity.status?.ready !== true) {
         return $.evolve({
           attachmentError:
             $.model.antigravity.status?.error ||
-            "Google Antigravity needs setup in Settings → Google Antigravity."
+            "Google Antigravity needs setup in Settings → Models → Antigravity."
         })
       }
       if (delegateParsed.kind === "direct_missing_task") {
@@ -316,14 +316,14 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       if ($.model.claudeDelegateStatus?.enabled !== true) {
         return $.evolve({
           attachmentError:
-            "Claude Code delegate is disabled. Enable it in Settings → External Delegates."
+            "Claude Code delegate is disabled. Enable it in Settings → Models → Claude Code."
         })
       }
       if ($.model.claudeDelegateStatus?.ready !== true) {
         return $.evolve({
           attachmentError:
             $.model.claudeDelegateStatus?.error ||
-            "Claude Code delegate needs setup in Settings → External Delegates."
+            "Claude Code delegate needs setup in Settings → Models → Claude Code."
         })
       }
       if (delegateParsed.kind === "direct_missing_task") {
