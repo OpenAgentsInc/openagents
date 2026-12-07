@@ -193,8 +193,8 @@ Cloned cloud developer workstations for human engineers using local/remote CLIs 
 4. **`Git auth proxy`** (`Durable store`/sealed cred: `scoped bot token`) -.-[`inject`]-> **`CLIs / agents`** (`Deterministic`: `+ remote agent`) [5] --[`commits`]-->
 6. **`Branch & PR`** (`Deterministic`: `main protected`, sends `personal PRs` to `02.1`).
 
-#### `02.7 — ZO CLOUD SYSTEMS HEALTH` (`6` stages)
-Read-only internal observability portal + on-demand SRE triage agent.
+#### `02.7 — ZO CLOUD SYSTEMS HEALTH` (`6` stages — detailed in [`EXT 05`](./05-atlas-reference-architectures-and-build-specs.md))
+Read-only internal observability portal + on-demand SRE triage agent. (`EXT 05` on `atlas-zo-company.zo.site/ext/` reveals that `Telemetry store` is **Pydantic Logfire** folded every 5m + 15m late-span sweep into **24-bin log-scale mergeable Postgres histograms** for `<5 ms` `1h–90d` P90s!)
 1. **`Telemetry store`** (`Durable store`: `90-day logs/spans`) & **`Traces & DB`** (`Durable store`: `spans + metrics`) [2] -.->
 3. **`Health data API`** (`Deterministic`: `read-only gateway`) --[`JSON`]-->
 4. **`Health web app`** (`Deterministic`: `live UI + proxy`) --[`serves`]--> **`Health dashboard`** (`Actor`: `org-wide UI`) [5].
@@ -257,20 +257,20 @@ Synchronizes external SaaS issue/project providers (e.g. Linear) into workspace 
 Autonomous internal/public research synthesis agent publishing essays and briefs to `zo.site`.
 1. **`Operator / cron`** (`asks or scheduled`) -> **`ZOOT`** (**`AI agent`**: `research agent`) [2] -> **`Briefs & essays`** (`Slack or email`) [3], reading **`INDEX & records`** (`Durable store`: `read-only KB`) [4] and publishing to **`Public research`** (`Durable store`: `web / zo.site`) [5].
 
-#### `05.5 — DOCUMENTATION MAINTENANCE` (`9` stages — `Self-maintaining documentation` pattern)
-Keeps Zo's 24-chapter internal **Field Guide** and **INDEX & Atlas** `zo.site` continuously accurate in place.
+#### `05.5 — DOCUMENTATION MAINTENANCE` (`9` stages — `Self-maintaining documentation` pattern; live at `atlas-zo-company.zo.site`)
+Keeps Zo's 24-chapter internal **Field Guide** and **INDEX & Atlas** `zo.site` (`atlas-zo-company.zo.site`) continuously accurate in place. See [`05 — Zo Company Atlas`](./05-atlas-reference-architectures-and-build-specs.md) (`EXT 06`) for the exact split-route (`/`, `/figures/`, `/int/` authenticated vs. `/ext/` public unlisted `noindex`) architecture.
 1. **`Prod deploy`** (`any repo deploy` from `02.3`) --[`webhook`]--> **`PR/commit`** (`Deterministic`: `scope + diff`) [2] -> **`Zo Docs`** (**`AI agent`**: `runbooks + docs`) [3].
 4. **`9am ET daily`** (`metadata + drift`) -> also triggers `Zo Docs`.
 5. **`Clear enough?`** (`Decision gate`) — if `yes`: **`Updates pages`** (`Deterministic`: `in-place edit`) [6] -> updates **`Field Guide`** (`Durable store`: `24 live chapters`) [7] and **`INDEX & Atlas`** (`Durable store`: `live zo.site`, syncing `05.4 INDEX & records`) [8].
 9. If `Clear enough?` is `no`: **`Asks in Slack`** (`waits for answer`) -> **`Maintainers`** (`clarifies` back to `Zo Docs`).
 
 #### `05.6 — SKILLS & SYNC` (`6` stages)
-Single canonical skill repository (`SKILL.md` + config) in Zo Knowledge feeding both cloud `zo.native` agents live and local IDE/CLI harnesses via mirror sync.
+Single canonical skill repository (`SKILL.md` + config) in Zo Knowledge feeding both cloud `zo.native` agents live (`up to 32` `skill_files` per Agent) and local IDE/CLI harnesses via mirror sync.
 1. **`Teammate/host`** (`SKILL.md + config`) --[`edits`]--> **`Zo workspace Skills`** (`Durable store`: `canonical source`) [2].
 3. `Zo workspace Skills` --[`live`]--> **`Zo native agents`** (**`AI agent`**: `read skills live`).
 4. **`On-demand sync`** (`Deterministic`: `script + CLI sync`) -> writes **`Local mirror`** (`Durable store`: `~/.zo/skills/`) [5] and syncs **`Local clients`** (`IDE & CLI agents`) -> invokes **`ENG skills`** (`plan · review · ops`) [6].
 
-#### `05.7 — DIAGRAM STUDIO & ASSETS` (`6` stages — *the system that generated `EX 05`*)
-Introspects the live Zo workspace, diffs architecture specs against live resources, and deterministically compiles semantic graphs into SVG/HTML schematics hosted on an unlisted `zo.site`.
+#### `05.7 — DIAGRAM STUDIO & ASSETS` (`6` stages — *the system that generated `EX 05` and [`atlas-zo-company.zo.site/ext/`](./05-atlas-reference-architectures-and-build-specs.md)*)
+Introspects the live Zo workspace, diffs architecture specs against live resources, and deterministically compiles semantic graphs into SVG/HTML schematics + `"Copy prompt for agent"` sheets hosted on `atlas-zo-company.zo.site` behind an unbypassable `atlas-publish` ID/secret leak gate.
 1. **`Operator / skill`** (`text or spec`, fed `diagram skills` from `05.6`) --[`spec`]--> **`Diagram studio`** (**`AI agent`**: `semantic graph`) [2] --[`JSON`]--> **`render-schematic`** (`Deterministic`: `deterministic SVG`) [3] --[`SVG + HTML`]--> **`Figures / gallery`** (`Durable store`: `unlisted zo.site`, feeding `unlisted embeds` to `05.5 INDEX & Atlas`) [4].
 5. **`zo-sys-describe`** (`Deterministic`: `writes spec` from live workspace API) --[`audits`]--> **`Audit & diff`** (`Durable store`: `drift vs live` — explaining how the legend knows `19 SYSTEMS IN NOW DB` vs `20` in the blueprint!) [6].

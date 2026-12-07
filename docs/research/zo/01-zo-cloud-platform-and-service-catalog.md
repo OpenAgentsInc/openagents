@@ -48,6 +48,8 @@ Zo explicitly documents its sub-processor and compute substrate architecture (`S
 | Zo Cloud Layer | Underlying Infrastructure / Vendor | Isolation & Runtime Characteristics |
 | --- | --- | --- |
 | **Marketing & Docs Edge** | **Vercel** + Next.js App Router | Serves `www.zo.computer`, `/docs`, `/docs/llms.txt`, and `/docs/llms-full.txt`. |
+| **`*.zo.site` Website Edge** | **Cloudflare** CDN -> **Modal** Function Workers | Live headers on `atlas-zo-company.zo.site` (`server: cloudflare`, `modal-function-call-id: fc-…`, `s-maxage=60, proxy-revalidate`) confirm Cloudflare-cached Modal gateway routing + OAuth/access-code enforcement. |
+| **Control-Plane OTel Spine** | **Pydantic Logfire** (`logfire-us.pydantic.dev`) | Stores raw OpenTelemetry spans (~31-day retention) across edge workers, System API, machines, functions, and workflows; folded every 5m into 24-bin log-scale Postgres histograms (`EXT 05`). |
 | **Authorization Engine** | **Cedar** (`zo.policy.*`) | Live evaluation on every request, pagination cursor, and MCP `tools/list` refresh. |
 | **Usage Metering & Ledger** | **Metronome** (`zo.billing.*`) | Real-time USD credit balance, SKU rate cards, auto-recharge triggers, and usage rollups. |
 | **Managed CPU Machines** | **Modal** Sandboxes (dedicated VMs) | Per-second Linux VMs, root `/bin/sh` (`dash`), public IPv4 outbound only (RFC1918, loopback, metadata IPs, and IPv6 blocked). |
