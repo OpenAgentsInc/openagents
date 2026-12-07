@@ -529,19 +529,51 @@ export const makeDefaultSplitSessionBinding = (
   updatedAtMs: Math.max(0, Math.floor(nowMs))
 })
 
+export const REDACTED_CLOUD_INVITE_PLACEHOLDER = "[REDACTED_CLOUD_INVITE]"
+
+/** Strips any `oat1_<payload>` single-use cloud GPU invite token before logs/history/titles. */
+export const redactCloudTunnelInvitesInText = (text: string): string =>
+  text.replace(/\boat1_[A-Za-z0-9_-]{12,}\b/g, REDACTED_CLOUD_INVITE_PLACEHOLDER)
+
 export type ParsedInferSlashCommand =
   | { readonly action: "status" }
   | { readonly action: "list" }
+  | { readonly action: "help" }
   | { readonly action: "qualify"; readonly target?: string | undefined }
+  | { readonly action: "connect"; readonly invite: string; readonly redactedCommand: string }
+  | { readonly action: "disconnect" }
   | { readonly action: "set"; readonly target: string }
 
-/** Parses `/infer [list | status | local | auto | <host> | qualify [host]]` (#14393 Wave S4). */
+/**
+ * Parses `/infer [list | status | local | auto | <host> | qualify [host] | connect <oat1_...> | disconnect | help]`
+ * (#14393 Wave S4 + #14413 Wave C3).
+ */
 export const parseInferSlashCommand = (rawText: string): ParsedInferSlashCommand | null => {
   const trimmed = rawText.trim()
   if (!/^\/infer(?:\s|$)/i.test(trimmed)) return null
   const rest = trimmed.slice("/infer".length).trim()
   if (!rest || /^status$/i.test(rest)) return { action: "status" }
   if (/^list$/i.test(rest) || /^hosts$/i.test(rest)) return { action: "list" }
+  if (/^(?:help|\?)$/i.test(rest)) return { action: "help" }
+  if (/^(?:disconnect|off|stop)$/i.test(rest)) return { action: "disconnect" }
+  if (/^oat1_[A-Za-z0-9_-]{12,}$/.test(rest)) {
+    return {
+      action: "connect",
+      invite: rest,
+      redactedCommand: `/infer connect ${REDACTED_CLOUD_INVITE_PLACEHOLDER}`
+    }
+  }
+  const connectMatch = /^connect(?:\s+(.*))?$/i.exec(rest)
+  if (connectMatch) {
+    const invite = (connectMatch[1] ?? "").trim()
+    return {
+      action: "connect",
+      invite,
+      redactedCommand: invite
+        ? `/infer connect ${REDACTED_CLOUD_INVITE_PLACEHOLDER}`
+        : "/infer connect"
+    }
+  }
   const qualMatch = /^qualify(?:\s+(.+))?$/i.exec(rest)
   if (qualMatch) {
     const t = qualMatch[1]?.trim()

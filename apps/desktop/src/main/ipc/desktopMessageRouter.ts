@@ -4,7 +4,8 @@ import {
   buildTaskWithComposerContext,
   parseExecSlashCommand,
   parseInferSlashCommand,
-  parseTBenchSlashCommand
+  parseTBenchSlashCommand,
+  redactCloudTunnelInvitesInText
 } from "@openagentsinc/shared/composer.ts"
 import { executeSplitSlashCommandInDesktop } from "./splitRoutingIpc.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
@@ -397,11 +398,28 @@ export function handleDesktopMessageWithContext(
         replyAck(id, false)
         return
       }
-      if (
-        rawFileAttachments.length === 0 &&
-        (parseInferSlashCommand(candidateText) !== null ||
-          parseExecSlashCommand(candidateText) !== null)
-      ) {
+      const parsedInfer =
+        rawFileAttachments.length === 0 ? parseInferSlashCommand(candidateText) : null
+      const parsedExec =
+        rawFileAttachments.length === 0 && parsedInfer === null
+          ? parseExecSlashCommand(candidateText)
+          : null
+      if (parsedInfer !== null || parsedExec !== null) {
+        if (parsedInfer?.action === "connect" && !isAgentQModelSelection(rt.prefs.selectedModel)) {
+          const prevPrefs = rt.prefs
+          rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+          rt.engine.setModel(rt.prefs.selectedModel)
+          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+          rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+          ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+        }
+        // Strip raw oat1_ bearer invite BEFORE recording UI submission!
+        rt.agentQControl?.recordUiSubmission({
+          conversationId,
+          text: redactCloudTunnelInvitesInText(candidateText),
+          model: rt.prefs.selectedModel,
+          mode: "submit"
+        })
         replyAck(id, true)
         void executeSplitSlashCommandInDesktop(rt, {
           commandText: candidateText,

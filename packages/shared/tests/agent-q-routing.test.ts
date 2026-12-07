@@ -18,6 +18,11 @@ import {
   makeE2eeTunnelVirtualOrigin
 } from "../src/agent-q-routing.ts"
 import { DesktopHostPresence, DesktopHostRight } from "../src/desktop-host.ts"
+import {
+  parseInferSlashCommand,
+  redactCloudTunnelInvitesInText,
+  REDACTED_CLOUD_INVITE_PLACEHOLDER
+} from "../src/composer.ts"
 
 describe("Agent Q split inference & execution routing contracts (#14389)", () => {
   it("classifies loopback, Tailscale CGNAT/ULA/MagicDNS, and rejects SSRF targets fail-closed", () => {
@@ -374,5 +379,35 @@ describe("Agent Q split inference & execution routing contracts (#14389)", () =>
     ).toThrow()
     expect(() => decodeCloudTunnelInvite("ot1_invalid_prefix")).toThrow()
     expect(() => decodeCloudTunnelInvite("oat1_not_json!!!")).toThrow()
+  })
+
+  it("parses /infer slash commands and strips raw oat1_ bearer invites before persisting logs/history (#14413 Wave C3)", () => {
+    const fakeInvite = "oat1_eyJ2IjoxLCJyIjoiaHR0cHM6Ly90dW5uZWwub3BlbmFnZW50cy5jb20iLCJzIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYifQ"
+    const conn = parseInferSlashCommand(`/infer connect ${fakeInvite}`)
+    expect(conn).not.toBeNull()
+    expect(conn!.action).toBe("connect")
+    if (conn!.action === "connect") {
+      expect(conn!.invite).toBe(fakeInvite)
+      expect(conn!.redactedCommand).toBe(`/infer connect ${REDACTED_CLOUD_INVITE_PLACEHOLDER}`)
+      expect(conn!.redactedCommand).not.toContain("oat1_")
+    }
+
+    const shorthand = parseInferSlashCommand(`/infer ${fakeInvite}`)
+    expect(shorthand?.action).toBe("connect")
+    if (shorthand?.action === "connect") {
+      expect(shorthand.invite).toBe(fakeInvite)
+      expect(shorthand.redactedCommand).not.toContain("oat1_")
+    }
+
+    expect(parseInferSlashCommand("/infer disconnect")).toEqual({ action: "disconnect" })
+    expect(parseInferSlashCommand("/infer local")).toEqual({ action: "set", target: "local" })
+    expect(parseInferSlashCommand("/infer status")).toEqual({ action: "status" })
+    expect(parseInferSlashCommand("/infer")).toEqual({ action: "status" })
+    expect(parseInferSlashCommand("/infer help")).toEqual({ action: "help" })
+    expect(parseInferSlashCommand("regular prompt")).toBeNull()
+
+    const scrubbed = redactCloudTunnelInvitesInText(`Connecting with ${fakeInvite} now`)
+    expect(scrubbed).toBe(`Connecting with ${REDACTED_CLOUD_INVITE_PLACEHOLDER} now`)
+    expect(scrubbed).not.toContain("oat1_")
   })
 })

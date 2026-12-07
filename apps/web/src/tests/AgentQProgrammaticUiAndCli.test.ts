@@ -230,9 +230,10 @@ describe("Agent Q Programmatic UI Component Sync & oa-desktop agent-q CLI", () =
 
           out = ""
           const codeRun = await runAgentQSubcommand(
-            ["run", "Check", "tests", "--headless", "--control-file", manifestPath],
+            ["run", "Check", "tests", "--headless", "--infer-invite-stdin", "--control-file", manifestPath],
             {
               fetchImpl: fakeFetch,
+              readStdin: async () => "oat1_test_invite_from_stdin_1234567890\n",
               stdout: (s) => {
                 out += s
               },
@@ -243,6 +244,29 @@ describe("Agent Q Programmatic UI Component Sync & oa-desktop agent-q CLI", () =
           )
           assert.strictEqual(codeRun, 0)
           assert.strictEqual(out.trim(), "pong from agent-q cli")
+          assert.isTrue(
+            calls.some(
+              (c) =>
+                c.url.endsWith("/v1/agent-q/infer/connect") &&
+                c.body.includes("oat1_test_invite_from_stdin_1234567890")
+            )
+          )
+
+          out = ""
+          const codeInferStatus = await runAgentQSubcommand(
+            ["infer", "status", "--json", "--control-file", manifestPath],
+            {
+              fetchImpl: fakeFetch,
+              stdout: (s) => {
+                out += s
+              },
+              stderr: (s) => {
+                err += s
+              }
+            }
+          )
+          assert.strictEqual(codeInferStatus, 0)
+          assert.isTrue(calls.some((c) => c.url.endsWith("/v1/agent-q/infer/status")))
 
           out = ""
           const codeLedger = await runAgentQSubcommand(["ledger", "--control-file", manifestPath], {

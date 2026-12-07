@@ -357,9 +357,32 @@ function ensureRuntime(): DesktopRuntime {
         localOnlyMode: rt?.localOnlyMode ?? false,
         authVerified: rt?.authVerified ?? false,
         qwen4Server: qwen4Local.getServerSnapshot(),
+        cloudGpu: agentQSplitRouter.getActiveCloudSummary(),
         mcpPort: c.sessionMcpHost.getPort(),
         activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
       })
+    },
+    inferControl: {
+      connectInvite: async ({ invite, sessionId }) => {
+        const summary = await agentQSplitRouter.connectCloudTunnelInvite(invite, {
+          ...(sessionId ? { sessionId } : {})
+        })
+        return { cloud: summary, trustTier: "external_cloud", secretScrubbing: true }
+      },
+      disconnect: ({ sessionId } = {}) => {
+        const disconnected = agentQSplitRouter.disconnectCloudGpu(sessionId)
+        return { disconnected, mode: "local" }
+      },
+      status: ({ sessionId } = {}) => {
+        const targets = agentQSplitRouter.getEffectiveTargets(sessionId)
+        const cloud = agentQSplitRouter.getActiveCloudSummary(sessionId)
+        return {
+          inferenceTarget: targets.inferenceTarget,
+          executionTarget: targets.executionTarget,
+          remoteActive: agentQSplitRouter.isRemoteInferenceActive(sessionId),
+          cloud
+        }
+      }
     },
     onTBenchCatalogUpdated: (tbenchTasks) => {
       windowBus.pushIdeEventToWeb({ kind: "tbench_catalog", tbenchTasks })
@@ -725,6 +748,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
       rt.qwen4Local.dispose(),
+      Promise.resolve(rt.agentQSplitRouter?.dispose()),
       Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
       rt.coworkVmManager?.disposeAll(),
       rt.agentQControl.tbench.disposeAll(),

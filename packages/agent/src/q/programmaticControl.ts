@@ -19,6 +19,7 @@ import os from "node:os"
 import path from "node:path"
 import {
   parseTBenchSlashCommand,
+  redactCloudTunnelInvitesInText,
   type ComposerTBenchTaskOption
 } from "@openagentsinc/shared/composer.ts"
 import type {
@@ -36,7 +37,10 @@ import type {
   OpenAgentsEngineEvent
 } from "../engine/engineTypes.ts"
 import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
-import { dispatchProgrammaticHttpRequest } from "./programmaticHttpRouter.ts"
+import {
+  dispatchProgrammaticHttpRequest,
+  type ProgrammaticControlHttpSurface
+} from "./programmaticHttpRouter.ts"
 import {
   synthesizeAgentQSessionInteraction,
   type SynthesizedAgentQInteractionResult
@@ -245,6 +249,7 @@ export class AgentQControlCoordinator {
   private readonly engine: OpenAgentsEngine
   private readonly uiBridge: AgentQDesktopUiBridge | null
   readonly tbench: TBenchPracticeCoordinator
+  readonly inferControl?: ProgrammaticControlHttpSurface["inferControl"]
   private readonly unsubscribeEngine: () => void
   private readonly sessions = new Map<string, MutableSessionRecord>()
   private readonly waiters = new Map<string, Array<ActiveTurnWaiter>>()
@@ -254,6 +259,7 @@ export class AgentQControlCoordinator {
   constructor(opts: {
     readonly engine: OpenAgentsEngine
     readonly uiBridge?: AgentQDesktopUiBridge | null | undefined
+    readonly inferControl?: ProgrammaticControlHttpSurface["inferControl"]
     readonly tbenchCoordinator?: TBenchPracticeCoordinator | undefined
     readonly tbenchCatalogOptions?: TBenchCatalogOptions | undefined
     readonly onTBenchCatalogUpdated?:
@@ -262,6 +268,7 @@ export class AgentQControlCoordinator {
   }) {
     this.engine = opts.engine
     this.uiBridge = opts.uiBridge ?? null
+    this.inferControl = opts.inferControl
     this.tbench =
       opts.tbenchCoordinator ??
       new TBenchPracticeCoordinator({
@@ -392,18 +399,19 @@ export class AgentQControlCoordinator {
       input.conversationId.trim() ||
       this.engine.getActiveConversationId() ||
       "__desktop_default__"
+    const safeText = redactCloudTunnelInvitesInText(input.text)
     const rec = this.ensureSessionRecord({
       id: convId,
       origin: "ui",
       model: input.model ?? this.getSelectedModel(),
       cwd: this.getActiveCwd(),
-      title: deriveSessionTitle(input.text, `Chat ${convId.slice(0, 8)}`)
+      title: deriveSessionTitle(safeText, `Chat ${convId.slice(0, 8)}`)
     })
     const now = Date.now()
     rec.messages.push({
       index: rec.messages.length,
       role: "user",
-      text: input.text,
+      text: safeText,
       activities: [],
       createdAtMs: now,
       source: input.mode === "steer" ? "steer" : "ui"
@@ -413,7 +421,7 @@ export class AgentQControlCoordinator {
     this.emitStreamEvent({
       type: "user_message",
       conversationId: rec.id,
-      text: input.text,
+      text: safeText,
       source: input.mode === "steer" ? "steer" : "ui",
       atMs: now
     })

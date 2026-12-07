@@ -104,6 +104,18 @@ export interface ProgrammaticControlHttpSurface {
     readonly resumeNow?: boolean | undefined
     readonly syncUi?: boolean | undefined
   }) => Promise<unknown>
+  readonly inferControl?: {
+    readonly connectInvite: (input: {
+      readonly invite: string
+      readonly sessionId?: string | undefined
+    }) => Promise<Record<string, unknown>>
+    readonly disconnect: (input?: {
+      readonly sessionId?: string | undefined
+    }) => Promise<Record<string, unknown>> | Record<string, unknown>
+    readonly status: (input?: {
+      readonly sessionId?: string | undefined
+    }) => Promise<Record<string, unknown>> | Record<string, unknown>
+  } | undefined
   readonly tbench?: {
     readonly listTasks: (opts?: {
       readonly suite?: "auto" | "tb4" | "tb2" | undefined
@@ -737,6 +749,55 @@ export async function dispatchProgrammaticHttpRequest(
           durationMs: result.durationMs
         }
       })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/infer/status") {
+      const sessionId = parsedUrl.searchParams.get("sessionId")?.trim() || undefined
+      if (!surface.inferControl) {
+        sendJson(200, { ok: true, mode: "local", cloud: null })
+        return true
+      }
+      const status = await surface.inferControl.status(sessionId ? { sessionId } : undefined)
+      sendJson(200, { ok: true, ...status })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/infer/connect") {
+      if (!surface.inferControl) {
+        sendJson(501, { ok: false, error: "Cloud GPU inference control is not enabled on this host." })
+        return true
+      }
+      const rawBody = await readJsonBody()
+      const invite = typeof rawBody["invite"] === "string" ? rawBody["invite"].trim() : ""
+      const sessionId =
+        typeof rawBody["sessionId"] === "string" && rawBody["sessionId"].trim().length > 0
+          ? rawBody["sessionId"].trim()
+          : undefined
+      if (!invite) {
+        sendJson(400, { ok: false, error: "Missing oat1_ invite token." })
+        return true
+      }
+      const connected = await surface.inferControl.connectInvite({
+        invite,
+        ...(sessionId ? { sessionId } : {})
+      })
+      sendJson(200, { ok: true, ...connected })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/infer/disconnect") {
+      if (!surface.inferControl) {
+        sendJson(200, { ok: true, disconnected: false })
+        return true
+      }
+      const rawBody = await readJsonBody()
+      const sessionId =
+        typeof rawBody["sessionId"] === "string" && rawBody["sessionId"].trim().length > 0
+          ? rawBody["sessionId"].trim()
+          : undefined
+      const result = await surface.inferControl.disconnect(sessionId ? { sessionId } : undefined)
+      sendJson(200, { ok: true, ...result })
       return true
     }
 

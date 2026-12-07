@@ -53,10 +53,28 @@ export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => 
     frame.phase === "streaming" ||
     frame.phase === "tool_call" ||
     frame.phase === "verifying"
+  const isCloudGpu =
+    frame.inferenceLocation === "cloud_e2ee_tunnel" ||
+    frame.inferenceLocation === "cloud_https_pinned"
+  const isConfidentialCloud =
+    isCloudGpu &&
+    frame.inferenceAttestationKind !== undefined &&
+    frame.inferenceAttestationKind !== "none"
+  const pillLabel = isCloudGpu
+    ? isConfidentialCloud
+      ? "🛡️ Confidential Cloud GPU"
+      : frame.inferenceLocation === "cloud_https_pinned"
+        ? "☁ Cloud GPU · Pinned HTTPS"
+        : "☁ Cloud GPU · E2EE Scrubbed"
+    : "3D Qwen4"
   const readout =
     frame.metrics.decodeTokPerSec > 0
       ? `${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s`
-      : "35B·A3B"
+      : isCloudGpu
+        ? frame.inferenceZdr
+          ? "ZDR"
+          : "Cloud"
+        : "35B·A3B"
 
   return Button(h, {
     key: "app-header-qwen4-3d-btn",
@@ -65,19 +83,25 @@ export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => 
     size: "xs",
     pill: true,
     selected: isOpen,
-    className: "oa-subagents-header-pill oa-qwen4-header-pill",
+    className: isCloudGpu
+      ? "oa-subagents-header-pill oa-qwen4-header-pill oa-cloud-gpu-pill"
+      : "oa-subagents-header-pill oa-qwen4-header-pill",
     attrs: {
       "data-active": isOpen ? "true" : undefined,
       "data-streaming": isStreaming ? "true" : undefined,
+      "data-cloud-gpu": isCloudGpu ? frame.inferenceLocation : undefined,
+      "data-zdr": frame.inferenceZdr ? "true" : undefined,
       "data-testid": "app-header-qwen4-3d-btn",
-      title: "Toggle Qwen4-35B-A3B 3D Inference & Live Math HUD (⌘⇧I)"
+      title: isCloudGpu
+        ? `${pillLabel} (${frame.inferenceGpuName || frame.inferenceHostLabel || "Remote GPU"} · ${frame.inferenceZdr ? "ZDR RAM-only" : "Standard"} · Secret Scrubbing ON)`
+        : "Toggle Qwen4-35B-A3B 3D Inference & Live Math HUD (⌘⇧I)"
     },
     onClick: AppMsg.ToggledQwen4InferenceViz(),
     children: [
       isStreaming
         ? Icon(h, { name: "activity", size: 12 })
         : Icon(h, { name: "box", size: 12 }),
-      h.span("3D Qwen4"),
+      h.span(pillLabel),
       h.span
         .class("oa-qwen4-header-readout")
         .attrs({ "data-testid": "app-header-qwen4-3d-readout" })

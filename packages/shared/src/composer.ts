@@ -1490,6 +1490,8 @@ export const stashEntrySnippet = (entry: PromptStashEntry, maxChars = 90): strin
 export {
   parseExecSlashCommand,
   parseInferSlashCommand,
+  redactCloudTunnelInvitesInText,
+  REDACTED_CLOUD_INVITE_PLACEHOLDER,
   type ParsedExecSlashCommand,
   type ParsedInferSlashCommand
 } from "./agent-q-routing.ts"

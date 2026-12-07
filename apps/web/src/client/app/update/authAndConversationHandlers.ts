@@ -1,7 +1,9 @@
 import { Command, type Component } from "effect/ui"
 import {
   parseComposerDelegateCommand,
-  parseTBenchSlashCommand
+  parseInferSlashCommand,
+  parseTBenchSlashCommand,
+  redactCloudTunnelInvitesInText
 } from "@openagentsinc/shared/composer.ts"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
@@ -288,8 +290,17 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     })
     return cmds.length > 0 ? tr.run(...cmds) : tr
   }
+  const inferParsed =
+    stagedAttachments.length === 0 ? parseInferSlashCommand(trimmed) : null
+  if (inferParsed !== null && !isElectronLocalModelHost()) {
+    return $.evolve({
+      draft: "",
+      attachmentError:
+        "Cloud GPU E2EE tunnel commands (/infer) are only available in OpenAgents Desktop."
+    })
+  }
   const tbenchParsed =
-    stagedAttachments.length === 0 ? parseTBenchSlashCommand(trimmed) : null
+    stagedAttachments.length === 0 && inferParsed === null ? parseTBenchSlashCommand(trimmed) : null
   if (tbenchParsed !== null && !isElectronLocalModelHost()) {
     return $.evolve({
       attachmentError:
@@ -354,6 +365,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
   // Direct local `/claude` and `/agy` delegation bypasses OpenAgents cloud auth cleanly.
   if (
+    inferParsed === null &&
     tbenchParsed === null &&
     delegateParsed?.kind !== "direct" &&
     $.model.authState === "local_only" &&
@@ -362,7 +374,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     return $.model
   }
   const effectiveSelectedModel =
-    tbenchParsed !== null ? "agent-q/agent-q" : $.model.selectedModel
+    inferParsed !== null || tbenchParsed !== null ? "agent-q/agent-q" : $.model.selectedModel
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =
@@ -373,9 +385,11 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
           ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using external_agents.delegate_claude (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
           : baseWorkerPrompt
       : baseWorkerPrompt
+  // Always strip single-use oat1_ cloud GPU invites before storing in conversation title/history (#14413)
+  const displayUserText = redactCloudTunnelInvitesInText(trimmed)
   const titleSource =
-    trimmed.length > 0
-      ? trimmed
+    displayUserText.length > 0
+      ? displayUserText
       : stagedAttachments.length === 1
         ? stagedAttachments[0]?.name || "Image"
         : `${stagedAttachments.length} images`
@@ -402,8 +416,8 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     {
       id: `msg-${userSeq}`,
       role: "user",
-      text: trimmed,
-      rawText: trimmed,
+      text: displayUserText,
+      rawText: displayUserText,
       ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
       activity: [],
       errorText: "",

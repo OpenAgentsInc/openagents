@@ -8,7 +8,8 @@ import {
 } from "@openagentsinc/agent"
 import {
   parseExecSlashCommand,
-  parseInferSlashCommand
+  parseInferSlashCommand,
+  redactCloudTunnelInvitesInText
 } from "@openagentsinc/shared/composer.ts"
 import {
   DEFAULT_HOST_TAILNET_RPC_PORT
@@ -92,6 +93,7 @@ export async function applyInferenceTargetForRuntime(
   }
   rt.prefs = rt.store.savePrefs({ agentQInferenceTarget: clean })
   if (clean === "local") {
+    rt.agentQSplitRouter?.disconnectCloudGpu(conversationId)
     rt.qwen4TelemetryHub.setRemoteInferenceRoute({ location: "local" })
   }
   rt.windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -356,6 +358,52 @@ export async function executeSplitSlashCommandInDesktop(
 
   try {
     if (inferCmd) {
+      if (inferCmd.action === "connect") {
+        if (!inferCmd.invite) {
+          emitReply("Usage: `/infer connect <oat1_...>` (paste the single-use invite printed on your cloud GPU).")
+          return true
+        }
+        const splitRouter = rt.agentQSplitRouter
+        if (!splitRouter) {
+          emitReply("Cloud GPU split router is not initialized on this Desktop runtime.")
+          return true
+        }
+        const summary = await splitRouter.connectCloudTunnelInvite(inferCmd.invite, {
+          ...(input.conversationId ? { sessionId: input.conversationId } : {})
+        })
+        const attLine =
+          summary.attestationKind !== "none"
+            ? `\n- **Confidential Attestation:** \`${summary.attestationKind}\` verified`
+            : ""
+        emitReply(
+          `Connected to Cloud GPU via E2EE Tunnel (invite burned & redacted).\n` +
+            `- **Brain:** ${summary.gpuName || summary.hostLabel} (\`${summary.backend}\`, \`ZDR: ${summary.zdr ? "ON (RAM-only)" : "OFF"}\`)\n` +
+            `- **Transport:** \`e2ee_tunnel\` (ChaCha20-Poly1305 · X25519+HKDF) · **Trust Tier:** \`external_cloud\` (Secret Scrubbing **ON**)${attLine}\n` +
+            `- **Hands:** Local repo (\`${rt.activeCwd}\`, 0 MB local GPU VRAM)\n\n` +
+            `Run \`/infer disconnect\` or \`/infer local\` at any time to tear down the tunnel and return to local inference.`
+        )
+        return true
+      }
+      if (inferCmd.action === "disconnect") {
+        const wasConnected = rt.agentQSplitRouter?.disconnectCloudGpu(input.conversationId) === true
+        await applyInferenceTargetForRuntime(rt, "local", input.conversationId)
+        emitReply(
+          wasConnected
+            ? "Disconnected Cloud GPU E2EE tunnel and reverted Agent Q to local inference."
+            : "No active Cloud GPU tunnel; Agent Q is routed to local inference."
+        )
+        return true
+      }
+      if (inferCmd.action === "help") {
+        emitReply(
+          "Agent Q `/infer` commands:\n" +
+            "- `/infer connect <oat1_...>` — Claim & pin a single-use non-Tailscale Cloud GPU E2EE tunnel\n" +
+            "- `/infer disconnect` (or `/infer local`) — Disconnect Cloud GPU / remote host and revert to local inference\n" +
+            "- `/infer <host>` / `/infer list` / `/infer qualify [host]` — Route to a connected Tailscale inference host\n" +
+            "- `/infer status` — Inspect active Brain host, transport, GPU, ZDR, and trust tier"
+        )
+        return true
+      }
       if (inferCmd.action === "list") {
         const hosts = (await rt.agentQSplitRouter?.refreshHosts({ force: true })) ?? []
         const routing = buildRoutingSnapshotForRuntime(rt, input.conversationId)
@@ -376,8 +424,12 @@ export async function executeSplitSlashCommandInDesktop(
       }
       if (inferCmd.action === "status") {
         const routing = buildRoutingSnapshotForRuntime(rt, input.conversationId)
+        const cloud = rt.agentQSplitRouter?.getActiveCloudSummary(input.conversationId) ?? null
+        const cloudLine = cloud
+          ? `\n- **Cloud GPU Tunnel:** \`${cloud.kind}\` · **${cloud.hostLabel}**${cloud.gpuName ? ` (${cloud.gpuName})` : ""} · \`${cloud.backend}\` · ZDR \`${cloud.zdr ? "ON" : "OFF"}\` · Secret Scrubbing **ON**`
+          : ""
         emitReply(
-          `Agent Q Split Routing Status:\n- **Brain (Inference):** \`${routing.inferenceTarget}\` ($0.00)\n- **Tools (Execution):** \`${routing.executionTarget}\` (\`${routing.executionCwd}\`)\n- **Secret Egress Policy:** \`${routing.secretEgressPolicy}\`\n- **Failover Policy:** \`${routing.failoverPolicy}\``
+          `Agent Q Split Routing Status:\n- **Brain (Inference):** \`${routing.inferenceTarget}\` ($0.00)${cloudLine}\n- **Tools (Execution):** \`${routing.executionTarget}\` (\`${routing.executionCwd}\`)\n- **Secret Egress Policy:** \`${routing.secretEgressPolicy}\`\n- **Failover Policy:** \`${routing.failoverPolicy}\``
         )
         return true
       }
@@ -422,7 +474,8 @@ export async function executeSplitSlashCommandInDesktop(
       return true
     }
   } catch (err) {
-    emitReply(`Split routing error: ${err instanceof Error ? err.message : String(err)}`)
+    const safeMsg = redactCloudTunnelInvitesInText(err instanceof Error ? err.message : String(err))
+    emitReply(`Split routing error: ${safeMsg}`)
     return true
   }
   return false

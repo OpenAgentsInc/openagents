@@ -118,7 +118,8 @@ export const agentQCliUsageText = (): string =>
   "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n" +
   "  oa-desktop agent-q hosts [--infer] [--refresh] [--qualify [HOST]] [--json]\n" +
   "  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n" +
-  "  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n" +
+  "  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--infer-invite-stdin] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n" +
+  "  oa-desktop agent-q infer <connect|disconnect|status> [--infer-invite-stdin] [--session ID] [--json]\n" +
   "  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n" +
   "  oa-desktop agent-q interrupt [--session ID] [--json]\n" +
   "  oa-desktop agent-q ledger [--session ID] [--json]\n" +
@@ -130,7 +131,16 @@ export interface RunAgentQCliDeps {
   readonly fetchImpl?: typeof fetch | undefined
   readonly stdout?: ((chunk: string) => void) | undefined
   readonly stderr?: ((chunk: string) => void) | undefined
+  readonly readStdin?: (() => Promise<string>) | undefined
   readonly skipPidCheck?: boolean | undefined
+}
+
+const readProcessStdin = async (): Promise<string> => {
+  const chunks: Array<Buffer> = []
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk)
+  }
+  return Buffer.concat(chunks).toString("utf8")
 }
 
 export async function runAgentQSubcommand(
@@ -149,6 +159,7 @@ export async function runAgentQSubcommand(
 
   let asJson = false
   let stream = false
+  let inferInviteStdin = false
   let syncUi: boolean | undefined = undefined
   let sessionId: string | undefined = undefined
   let cwd: string | undefined = undefined
@@ -173,6 +184,10 @@ export async function runAgentQSubcommand(
     }
     if (tok === "--stream") {
       stream = true
+      continue
+    }
+    if (tok === "--infer-invite-stdin") {
+      inferInviteStdin = true
       continue
     }
     if (tok === "--headless" || tok === "--no-sync-ui") {
@@ -370,6 +385,72 @@ export async function runAgentQSubcommand(
     return 0
   }
 
+  if (action === "infer") {
+    const sub = (positionals[0] ?? "status").toLowerCase()
+    if (sub === "status") {
+      const route = sessionId
+        ? `/v1/agent-q/infer/status?sessionId=${encodeURIComponent(sessionId)}`
+        : "/v1/agent-q/infer/status"
+      const res = await callControlJson(endpoint, "GET", route, undefined, 10_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+        return res.ok ? 0 : 1
+      }
+      writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      return res.ok ? 0 : 1
+    }
+    if (sub === "disconnect" || sub === "local") {
+      const res = await callControlJson(
+        endpoint,
+        "POST",
+        "/v1/agent-q/infer/disconnect",
+        sessionId ? { sessionId } : {},
+        10_000,
+        fetchImpl
+      )
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+        return res.ok ? 0 : 1
+      }
+      writeOut(
+        res.body["disconnected"] === true
+          ? "Disconnected Cloud GPU E2EE tunnel.\n"
+          : "No active Cloud GPU tunnel.\n"
+      )
+      return res.ok ? 0 : 1
+    }
+    if (sub === "connect") {
+      const envInvite = (deps?.env ?? process.env)["OA_INFER_INVITE"]?.trim() ?? ""
+      const invite = inferInviteStdin
+        ? (await (deps?.readStdin ?? readProcessStdin)()).trim()
+        : envInvite || positionals[1]?.trim() || ""
+      if (!invite) {
+        writeErr("oa-desktop agent-q infer connect requires --infer-invite-stdin or OA_INFER_INVITE.\n")
+        return 2
+      }
+      const res = await callControlJson(
+        endpoint,
+        "POST",
+        "/v1/agent-q/infer/connect",
+        { invite, ...(sessionId ? { sessionId } : {}) },
+        15_000,
+        fetchImpl
+      )
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+        return res.ok ? 0 : 1
+      }
+      if (!res.ok) {
+        writeErr(`oa-desktop agent-q infer connect failed: ${String(res.body["error"] ?? res.status)}\n`)
+        return 1
+      }
+      writeOut("Connected Cloud GPU E2EE tunnel (invite burned & redacted).\n")
+      return 0
+    }
+    writeErr(`Unknown infer subcommand: ${sub} (expected connect | disconnect | status)\n`)
+    return 2
+  }
+
   if (action === "run" || action === "tbench") {
     const rawPrompt = positionals.join(" ").trim()
     const prompt =
@@ -382,6 +463,10 @@ export async function runAgentQSubcommand(
       writeErr("oa-desktop agent-q run requires a prompt.\n")
       return 2
     }
+    const envInvite = (deps?.env ?? process.env)["OA_INFER_INVITE"]?.trim() ?? ""
+    const cloudInvite = inferInviteStdin
+      ? (await (deps?.readStdin ?? readProcessStdin)()).trim()
+      : envInvite
     let targetSessionId = sessionId?.trim() ?? ""
     if (!targetSessionId) {
       const created = await callControlJson(
@@ -401,6 +486,22 @@ export async function runAgentQSubcommand(
         return 1
       }
       targetSessionId = String(created.body["session"]["id"] ?? "")
+    }
+    if (cloudInvite.length > 0) {
+      const connRes = await callControlJson(
+        endpoint,
+        "POST",
+        "/v1/agent-q/infer/connect",
+        { invite: cloudInvite, sessionId: targetSessionId },
+        15_000,
+        fetchImpl
+      )
+      if (!connRes.ok) {
+        writeErr(
+          `oa-desktop agent-q run failed claiming cloud GPU invite: ${String(connRes.body["error"] ?? connRes.status)}\n`
+        )
+        return 1
+      }
     }
 
     if (stream) {
