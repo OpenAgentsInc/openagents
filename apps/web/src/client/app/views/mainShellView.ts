@@ -2,8 +2,11 @@ import { Html } from "effect/ui/html"
 import { defaultImagePrompt } from "@openagentsinc/shared/wire.ts"
 import {
   ActivityGroup,
+  MessageActions,
   MessageAttachmentGallery,
   MessageCopyAction,
+  MessageError,
+  messageErrorLine,
   ModelPicker,
   WorkingDirPicker,
   WorkingRow
@@ -423,7 +426,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       .attrs({ "data-testid": "app-thread" })
                       .children(
                         h.div.class("oa-app-thread-inner").children(
-                          ...model.messages.map((msg) => {
+                          ...model.messages.map((msg, msgIndex) => {
                             if (msg.role === "user") {
                               const attachments = msg.attachments ?? []
                               const trimmedText = msg.text.trim()
@@ -436,17 +439,15 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 .class("oa-app-msg")
                                 .attrs({ "data-role": "user", "data-testid": "app-user-msg" })
                                 .children(
-                                  h.div.class("oa-app-user-bubble").children(
-                                    attachments.length > 0
-                                      ? MessageAttachmentGallery(h, {
-                                          key: `att-${msg.id}`,
-                                          props: { attachments: [...attachments] }
-                                        })
-                                      : null,
-                                    displayText.trim().length > 0
-                                      ? h.div.class("oa-app-user-bubble-text").children(displayText)
-                                      : null
-                                  )
+                                  attachments.length > 0
+                                    ? MessageAttachmentGallery(h, {
+                                        key: `att-${msg.id}`,
+                                        props: { attachments: [...attachments] }
+                                      })
+                                    : null,
+                                  displayText.trim().length > 0
+                                    ? h.div.class("oa-app-user-text").children(displayText)
+                                    : null
                                 )
                             }
                             const hasActivity = msg.activity.length > 0
@@ -566,13 +567,30 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                         )
                                     : null,
                                   msg.errorText.length > 0
-                                    ? h.div
-                                        .key(`err-${msg.id}`)
-                                        .class("oa-app-error")
-                                        .attrs({ "data-testid": "app-error" })
-                                        .children(msg.errorText)
+                                    ? (() => {
+                                        const asked = model.messages
+                                          .slice(0, msgIndex)
+                                          .reverse()
+                                          .find((prev) => prev.role === "user")
+                                        return MessageError(h, {
+                                          text: messageErrorLine(msg.errorText),
+                                          detail: msg.errorText,
+                                          testId: "app-error",
+                                          ...(asked !== undefined && !isBusy
+                                            ? {
+                                                onRetry: AppMsg.SubmittedRichComposer({
+                                                  prompt: asked.text,
+                                                  attachments: [...(asked.attachments ?? [])]
+                                                })
+                                              }
+                                            : {})
+                                        })
+                                      })()
                                     : null,
-                                  msg.streaming
+                                  // A running step on the rail already says what the turn is doing.
+                                  msg.streaming && (runningTool !== undefined || hasRunningThought)
+                                    ? null
+                                    : msg.streaming
                                     ? WorkingRow(h, {
                                         label: workingLabel,
                                         ...(workingDetail ? { detail: workingDetail } : {})
@@ -588,24 +606,28 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                           .class("oa-app-msg-footer")
                                           .attrs({ "data-testid": "app-msg-footer" })
                                           .children(
-                                            hasReply
-                                              ? MessageCopyAction(h, {
-                                                  key: `copy-${msg.id}`,
-                                                  text: msg.text,
-                                                  ariaLabel: "Copy response"
-                                                })
-                                              : null,
-                                            metricsText !== undefined
-                                              ? h.span
-                                                  .class("oa-app-msg-metrics")
-                                                  .attrs({
-                                                    "data-testid": "app-msg-metrics",
-                                                    ...(metricsTooltip !== undefined
-                                                      ? { title: metricsTooltip }
-                                                      : {})
-                                                  })
-                                                  .children(metricsText)
-                                              : null
+                                            MessageActions(h, {
+                                              children: [
+                                                hasReply
+                                                  ? MessageCopyAction(h, {
+                                                      key: `copy-${msg.id}`,
+                                                      text: msg.text,
+                                                      ariaLabel: "Copy response"
+                                                    })
+                                                  : null,
+                                                metricsText !== undefined
+                                                  ? h.span
+                                                      .class("oa-app-msg-metrics")
+                                                      .attrs({
+                                                        "data-testid": "app-msg-metrics",
+                                                        ...(metricsTooltip !== undefined
+                                                          ? { title: metricsTooltip }
+                                                          : {})
+                                                      })
+                                                      .children(metricsText)
+                                                  : null
+                                              ]
+                                            })
                                           )
                                       })()
                                 )

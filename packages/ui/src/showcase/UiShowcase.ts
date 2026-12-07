@@ -3,8 +3,6 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
   ActivityGroup,
-  Bubble,
-  BubbleContent,
   ChainOfThought,
   Item,
   ItemActions,
@@ -688,13 +686,11 @@ export const UiShowcase = Html.component({
           "Ported from shadcn AI Elements Base directly to pure Effect UI + @effect/ui-kit Collapsible on Institute Noir."
         ).children(
           h.div.class("flex flex-col gap-6").children(
-            Message(h, { align: "end" }).children(
+            Message(h, { align: "start", attrs: { "data-role": "user" } }).children(
               MessageContent(h).children(
-                Bubble(h, { align: "end", variant: "muted" }).children(
-                  BubbleContent(h, {
-                    children: "Why is the checkout deploy slow and what repo am I in?"
-                  })
-                )
+                h.p
+                  .attrs({ "data-slot": "message-text" })
+                  .children("Why is the checkout deploy slow and what repo am I in?")
               )
             ),
             Message(h, { align: "start" }).children(

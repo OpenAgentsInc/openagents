@@ -77,7 +77,7 @@ const makeSnapshot = (opts: { readonly multiplayer: boolean }): SessionSnapshot 
 })
 
 describe("Multiplayer Chat UI Avatars & Names (#14335)", () => {
-  it.effect("renders speaker avatars and names on user messages in multiplayer team chats", () =>
+  it.effect("renders speaker names inline on user messages in multiplayer team chats", () =>
     Effect.gen(function*() {
       const testLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/c/conv_mp_ui" }),
@@ -91,10 +91,11 @@ describe("Multiplayer Chat UI Avatars & Names (#14335)", () => {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
 
+        // The author's name sits inline before the text. There is no avatar.
         yield* play.expect(Locator.text("Christopher David")).toExist()
-        yield* play.expect(Locator.text("CD")).toExist()
         yield* play.expect(Locator.text("Kiki")).toExist()
-        yield* play.expect(Locator.text("KI")).toExist()
+        yield* play.expect(Locator.text("CD")).toBeAbsent()
+        yield* play.expect(Locator.testId("user-message-avatar")).toBeAbsent()
         yield* play.expect(Locator.testId("user-message-author")).toExist()
       }).pipe(Effect.provide(testLayer))
     })

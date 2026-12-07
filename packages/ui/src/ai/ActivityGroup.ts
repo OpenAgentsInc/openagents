@@ -1,10 +1,10 @@
 import { UiSchema } from "effect/ui"
-import { Collapsible as KitCollapsible } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { CopyButton } from "../Button.ts"
 import { DiffView, parseUnifiedDiffLines } from "../DiffView.ts"
+import { ExecutionRail, railTitleWords, type RailStepState } from "../ExecutionRail.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { MarkdownView } from "../Markdown.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
@@ -701,9 +701,7 @@ const ActivityToolRow = Html.component({
         "aria-hidden": "true"
       })
       .children(
-        row.running
-          ? Icon(h, { name: "loader", size: 14, className: "oa-ai-spin" })
-          : Icon(h, { name: row.icon, size: 14 })
+        Icon(h, { name: row.icon, size: 14 })
       )
 
     const diffStatsNode =
@@ -1194,9 +1192,7 @@ const ActivitySubagentRow = Html.component({
         "aria-hidden": "true"
       })
       .children(
-        row.running
-          ? Icon(h, { name: "loader", size: 14, className: "oa-ai-spin" })
-          : Icon(h, { name: "bot", size: 14 })
+        Icon(h, { name: "bot", size: 14 })
       )
 
     const metaNodes = [
@@ -1304,7 +1300,7 @@ const ActivitySubagentRow = Html.component({
   }
 })
 
-// ---- Unified Desktop ActivityGroup component ----
+// ---- The activity of a turn, as an execution rail ----
 
 export const ActivityGroupEvents = UiSchema.TaggedEnum({
   SelectedSubagent: { id: Schema.String },
@@ -1316,27 +1312,82 @@ export const ActivityGroupProps = Schema.Struct({
   items: Schema.Array(ActivityItem),
   streaming: Schema.Boolean,
   durationMs: Schema.optional(Schema.Number),
+  /** Opens every step's details. */
   defaultOpen: Schema.optional(Schema.Boolean),
   openableSubagents: Schema.optional(Schema.Boolean)
 })
 export type ActivityGroupProps = typeof ActivityGroupProps.Type
 
 const ActivityGroupModel = Schema.Struct({
-  userOpen: Schema.NullOr(Schema.Boolean)
+  /** The steps the person opened or closed, by id. */
+  toggled: Schema.Record(Schema.String, Schema.Boolean)
 })
 
 const ActivityGroupMessage = UiSchema.TaggedEnum({
-  Toggled: { open: Schema.Boolean },
+  ToggledStep: { id: Schema.String, expanded: Schema.Boolean },
   SubagentSelected: { id: Schema.String },
   SubagentStopped: { id: Schema.String }
 })
 
+const batchTitles: Record<ActivityBatchBucket, string> = {
+  read: "Read files",
+  edit: "Edit files",
+  search: "Search code",
+  exec: "Run commands",
+  web: "Browse web"
+}
+
+/** `src/auth/Guard.test.ts` reads `Guard`: one word, no extension. */
+const fileWord = (filePath: string): string => {
+  const stem = pathBasename(filePath).replace(/\.[^.]*$/g, "").replace(/\.[^.]*$/g, "")
+  return /^[A-Za-z][A-Za-z0-9_-]{0,17}$/.test(stem) ? stem : "file"
+}
+
+const isTestCommand = (command: string): boolean =>
+  /\b(test|tests|vitest|jest|pytest|check)\b/i.test(command)
+
+/** The 2-word title of a step: `Read Guard`, `Edit auth`, `Run tests`. */
+export const activityStepTitle = (entry: GroupedActivityEntry): string => {
+  if (entry.kind === "batch") return batchTitles[entry.bucket]
+  const item = entry.item
+  if (item.kind === "thought") return item.running === true ? "Thinking" : "Thought"
+  if (item.kind === "said") return "Note"
+  const row = classifyActivityItem(item)
+  switch (row.category) {
+    case "subagent":
+      return railTitleWords(singleLine(item.description || item.agent || ""), "Subagent")
+    case "read":
+      return `Read ${fileWord(row.path || row.fullTarget)}`
+    case "edit":
+      return `Edit ${fileWord(row.path || row.fullTarget)}`
+    case "write":
+      return `Write ${fileWord(row.path || row.fullTarget)}`
+    case "search":
+      return "Search code"
+    case "glob":
+      return "Find files"
+    case "web":
+      return "Browse web"
+    default:
+      return isTestCommand(item.command ?? "") ? "Run tests" : "Run command"
+  }
+}
+
+/** The ring state of a step. Waiting on the person comes before running. */
+export const activityStepState = (entry: GroupedActivityEntry): RailStepState => {
+  if (entry.kind === "batch") return "done"
+  const item = entry.item
+  if (item.waitingPermission === true) return "waiting"
+  if (item.kind === "thought" || item.kind === "said") return item.running === true ? "running" : "done"
+  const row = classifyActivityItem(item)
+  return row.failed ? "failed" : row.running ? "running" : "done"
+}
+
 /**
- * OpenAgents Desktop-aligned unified activity group (`components/app/activity.coax`):
- * - Single chronological tree interleaving thoughts, interim agent prose, file reads,
- *   edits/writes (with diff counts & inline DiffView), searches, subagents, and shell commands.
- * - Auto-opens while streaming (or while a subagent spawned in the turn is still running) and
- *   auto-collapses to a compact summary line once settled, honoring explicit user expand/collapse.
+ * The steps a turn took, drawn as an `ExecutionRail`: a ring and a 2-word
+ * title per step. A step opens in place to show its command, output, diff,
+ * timing and counts. A subagent's ring is ice blue. A step that waits on the
+ * person is amber.
  */
 export const ActivityGroup = Html.component({
   name: "ActivityGroup",
@@ -1345,11 +1396,10 @@ export const ActivityGroup = Html.component({
   message: ActivityGroupMessage,
   events: ActivityGroupEvents
 }).make({
-  init: ($) => ({
-    userOpen: $.props.defaultOpen !== undefined ? $.props.defaultOpen : null
-  }),
+  init: () => ({ toggled: {} }),
   update: {
-    Toggled: ($, { open }) => $.evolve({ userOpen: open }),
+    ToggledStep: ($, { id, expanded }) =>
+      $.evolve({ toggled: { ...$.model.toggled, [id]: expanded } }),
     SubagentSelected: ($, { id }) => $.emit(ActivityGroupEvents.SelectedSubagent({ id })),
     SubagentStopped: ($, { id }) => $.emit(ActivityGroupEvents.StopSubagent({ id }))
   },
@@ -1362,111 +1412,74 @@ export const ActivityGroup = Html.component({
       return it.running === true || (it.status ?? "").toLowerCase() === "running"
     })
     const live = props.streaming || hasRunningSubagent
-    const open = model.userOpen !== null ? model.userOpen : live
     const workedSeconds =
       !live && props.durationMs !== undefined && props.durationMs >= 0
         ? Math.round(props.durationMs / 1000)
         : null
-    const summary = formatActivitySummary(props.items, { live, workedSeconds })
     const openableSubagents = props.openableSubagents === true
 
-    return KitCollapsible(h, {
-      key: "activity-group-collapsible",
-      props: { open },
-      onEmit: {
-        Toggled: ({ open: next }) => ActivityGroupMessage.Toggled({ open: next }),
-        Settled: () => undefined
-      },
-      view: (collapsible) =>
-        collapsible
-          .root(
-            h.div.attrs({
-              "data-slot": "act-group",
-              "data-live": live ? "true" : undefined,
-              "data-testid": "ai-activity-group"
-            })
-          )
-          .children(
-            collapsible
-              .trigger(
-                primitiveButton(h).attrs({
-                  type: "button",
-                  "data-slot": "act-head",
-                  "data-testid": "ai-activity-summary"
-                })
-              )
-              .children(
-                live
-                  ? h.span
-                    .attrs({ "data-slot": "act-head-loader", "aria-hidden": "true" })
-                    .children(Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" }))
-                  : null,
-                h.span.attrs({ "data-slot": "act-head-summary" }).children(summary),
-                h.span
-                  .attrs({ "data-slot": "act-head-chevron", "aria-hidden": "true" })
-                  .children(Icon(h, { name: "chevron-right", size: 12 }))
-              ),
-            collapsible.panel(
-              h.div
-                .attrs({
-                  "data-slot": "act-tree",
-                  "data-testid": "ai-activity-tree"
-                })
-                .children(
-                  ...(() => {
-                    const grouped = groupActivityItems(props.items)
-                    return grouped.map((entry, idx) => {
-                      const hasBelow = idx + 1 < grouped.length
-                      if (entry.kind === "batch") {
-                        return ActivityToolBatchRow(h, {
-                          key: `act-batch-${entry.id}`,
-                          props: {
-                            id: entry.id,
-                            bucket: entry.bucket,
-                            items: entry.items,
-                            hasBelow
-                          }
-                        })
-                      }
-                      const item = entry.item
-                      if (item.kind === "thought" || item.kind === "said") {
-                        return ActivityThoughtRow(h, {
-                          key: `act-th-${item.id}`,
-                          props: {
-                            id: item.id,
-                            text: item.text ?? "",
-                            said: item.kind === "said",
-                            running: item.running === true,
-                            hasBelow
-                          }
-                        })
-                      }
-                      if (classifyActivityItem(item).category === "subagent") {
-                        return ActivitySubagentRow(h, {
-                          key: `act-sub-${item.subagentId || item.id}`,
-                          props: {
-                            item,
-                            hasBelow,
-                            openable: openableSubagents
-                          },
-                          onEmit: {
-                            Selected: ({ id }) => ActivityGroupMessage.SubagentSelected({ id }),
-                            Stopped: ({ id }) => ActivityGroupMessage.SubagentStopped({ id })
-                          }
-                        })
-                      }
-                      return ActivityToolRow(h, {
-                        key: `act-tl-${item.id}`,
-                        props: {
-                          item,
-                          hasBelow
-                        }
-                      })
-                    })
-                  })()
-                )
-            )
-          )
+    const details = (entry: GroupedActivityEntry) => {
+      if (entry.kind === "batch") {
+        return ActivityToolBatchRow(h, {
+          key: `act-batch-${entry.id}`,
+          props: { id: entry.id, bucket: entry.bucket, items: entry.items, hasBelow: false }
+        })
+      }
+      const item = entry.item
+      if (item.kind === "thought" || item.kind === "said") {
+        return ActivityThoughtRow(h, {
+          key: `act-th-${item.id}`,
+          props: {
+            id: item.id,
+            text: item.text ?? "",
+            said: item.kind === "said",
+            running: item.running === true,
+            hasBelow: false
+          }
+        })
+      }
+      if (classifyActivityItem(item).category === "subagent") {
+        return ActivitySubagentRow(h, {
+          key: `act-sub-${item.subagentId || item.id}`,
+          props: { item, hasBelow: false, openable: openableSubagents },
+          onEmit: {
+            Selected: ({ id }) => ActivityGroupMessage.SubagentSelected({ id }),
+            Stopped: ({ id }) => ActivityGroupMessage.SubagentStopped({ id })
+          }
+        })
+      }
+      return ActivityToolRow(h, {
+        key: `act-tl-${item.id}`,
+        props: { item, hasBelow: false, defaultOpen: true }
+      })
+    }
+
+    const steps = groupActivityItems(props.items).map((entry) => {
+      const id = entry.kind === "batch" ? entry.id : entry.item.id
+      const agent = entry.kind === "single" && classifyActivityItem(entry.item).category === "subagent"
+      return {
+        id,
+        title: activityStepTitle(entry),
+        state: activityStepState(entry),
+        agent,
+        details: details(entry),
+        expanded: model.toggled[id] ?? props.defaultOpen === true
+      }
     })
+
+    return h.div
+      .attrs({
+        "data-slot": "act-group",
+        "data-live": live ? "true" : undefined,
+        "data-testid": "ai-activity-group"
+      })
+      .children(
+        ExecutionRail(h, {
+          label: formatActivitySummary(props.items, { live, workedSeconds }),
+          items: steps,
+          onToggle: (id, expanded) => ActivityGroupMessage.ToggledStep({ id, expanded }),
+          testId: "act-rail"
+        })
+      )
   }
 })

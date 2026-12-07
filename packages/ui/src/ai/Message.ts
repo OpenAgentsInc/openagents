@@ -7,6 +7,8 @@ import { CopyButton } from "../Button.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
+import { RingGlyph } from "../RingGlyph.ts"
+import { checkWordBudget } from "../WordBudget.ts"
 
 /**
  * Formats per-turn under-message metadata identically to OpenAgents Desktop's
@@ -334,40 +336,83 @@ export const WorkingRow = <Msg>(
       "data-testid": options.testId ?? "working-row"
     })
     .children(
-      h.span.attrs({ "data-slot": "working-ring", "aria-hidden": "true" }),
+      RingGlyph(h, { state: "working", decorative: true }),
       h.span.attrs({ "data-slot": "working-label" }).children(options.label),
       options.detail
         ? h.span.attrs({ "data-slot": "working-detail" }).children(options.detail)
         : null
     )
 
-export const Bubble = <Msg>(
-  h: Html.H<Msg>,
-  options?: {
-    readonly variant?: BubbleVariant | undefined
-    readonly align?: MessageAlign | undefined
-    readonly className?: string | undefined
-  }
-) =>
-  h.div
-    .attrs({
-      "data-slot": "bubble",
-      "data-variant": options?.variant ?? "muted",
-      "data-align": options?.align ?? "start"
-    })
-    .class(options?.className ?? "")
-
-export const BubbleContent = <Msg, R = never>(
+/**
+ * A message's actions (copy, retry, fork and the like) behind one `···`. The
+ * `···` shows when the message is hovered or holds focus, and always on touch.
+ * It needs no state: it is a native disclosure.
+ */
+export const MessageActions = <Msg>(
   h: Html.H<Msg>,
   options: {
-    readonly className?: string | undefined
-    readonly children: UiSlot<Msg, R>
+    readonly children: ReadonlyArray<UiSlot<Msg>>
+    readonly testId?: string | undefined
   }
 ) =>
-  h.div
-    .attrs({ "data-slot": "bubble-content" })
-    .class(options.className ?? "")
-    .children(options.children)
+  h.details
+    .attrs({ "data-slot": "message-actions", "data-testid": options.testId })
+    .children(
+      h.summary
+        .attrs({ "data-slot": "message-actions-more", "aria-label": "Actions", title: "Actions" })
+        .children(Icon(h, { name: "more-horizontal", size: 16 })),
+      h.div.attrs({ "data-slot": "message-actions-row" }).children(...options.children)
+    )
+
+/** The first line of an error, cut to 10 words. The full text goes in `detail`. */
+export const messageErrorLine = (raw: string): string => {
+  const line = (raw.split("\n").find((part) => part.trim().length > 0) ?? "").trim()
+  const words = line.split(/\s+/).filter((word) => word.length > 0)
+  return words.length <= MESSAGE_ERROR_WORDS
+    ? line
+    : `${words.slice(0, MESSAGE_ERROR_WORDS - 1).join(" ")}…`
+}
+
+export const MESSAGE_ERROR_WORDS = 10
+
+/**
+ * An error in the thread: a coral ring, one line of at most 10 words, and
+ * Retry when the turn can run again. `detail` holds the full text for the
+ * tooltip when the line is cut.
+ */
+export const MessageError = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly text: string
+    readonly detail?: string | undefined
+    readonly onRetry?: Msg | undefined
+    readonly retryLabel?: string | undefined
+    readonly testId?: string | undefined
+  }
+) => {
+  checkWordBudget("MessageError", "text", options.text, MESSAGE_ERROR_WORDS)
+  return h.div
+    .attrs({
+      "data-slot": "message-error",
+      role: "alert",
+      title: options.detail,
+      "data-testid": options.testId
+    })
+    .children(
+      RingGlyph(h, { state: "semantic", tone: "alert", decorative: true }),
+      h.span.attrs({ "data-slot": "message-error-text" }).children(options.text),
+      options.onRetry !== undefined
+        ? primitiveButton(h)
+          .attrs({
+            type: "button",
+            "data-slot": "message-error-retry",
+            "data-testid": options.testId ? `${options.testId}-retry` : undefined
+          })
+          .on("click", options.onRetry)
+          .children(options.retryLabel ?? "Retry")
+        : null
+    )
+}
 
 export const MessageCopyAction = <Msg>(
   h: Html.H<Msg>,

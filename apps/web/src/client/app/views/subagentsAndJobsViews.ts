@@ -6,6 +6,7 @@ import {
 } from "@openagentsinc/ui/ai"
 import { Button } from "@openagentsinc/ui/primitives"
 import { Icon } from "@openagentsinc/ui/icons"
+import { ExecutionRail, railTitleWords, RingGlyph } from "@openagentsinc/ui"
 import { WorkingRow } from "@openagentsinc/ui/ai"
 import { Textarea } from "@openagentsinc/ui/primitives"
 import { MarkdownView } from "@openagentsinc/ui/primitives"
@@ -96,7 +97,7 @@ export const renderSubagentGlyph = <Msg>(
   size = 13
 ) => {
   if (sub.status === "running") {
-    return Icon(h, { name: "loader", size, className: "oa-ai-spin" })
+    return RingGlyph(h, { state: "working", decorative: true })
   }
   if (sub.status === "failed") {
     return Icon(h, { name: "alert-circle", size })
@@ -111,73 +112,10 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
   if (model.subagents.length === 0) return null
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
   const runningCount = model.subagents.filter((s) => s.status === "running").length
-  const failedCount = model.subagents.filter((s) => s.status === "failed").length
   const expanded =
     model.subagentsStripExpanded !== null ? model.subagentsStripExpanded : runningCount > 0
 
-  const summaryText =
-    runningCount > 0
-      ? `${runningCount} of ${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} running`
-      : failedCount > 0
-        ? `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} · ${failedCount} failed`
-        : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} completed`
-
-  return h.section
-    .key("app-subagents-strip")
-    .class("oa-subagents-strip")
-    .attrs({
-      "data-testid": "app-subagents-strip",
-      "data-running": runningCount > 0 ? "true" : "false",
-      "data-expanded": expanded ? "true" : "false",
-      "aria-label": "Subagents"
-    })
-    .children(
-      h.div.class("oa-subagents-strip-head").children(
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "sm",
-          className: "oa-subagents-strip-toggle",
-          attrs: {
-            "aria-expanded": String(expanded),
-            "data-testid": "app-subagents-strip-toggle"
-          },
-          onClick: AppMsg.ToggledSubagentsStrip(),
-          children: [
-            h.span
-              .class("oa-subagents-strip-icon")
-              .attrs({ "aria-hidden": "true" })
-              .children(
-                runningCount > 0
-                  ? Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" })
-                  : Icon(h, { name: "bot", size: 13 })
-              ),
-            h.span.class("oa-subagents-strip-title").children(summaryText),
-            h.span
-              .class("oa-subagents-strip-chevron")
-              .attrs({ "data-open": expanded ? "true" : undefined, "aria-hidden": "true" })
-              .children(Icon(h, { name: "chevron-right", size: 12 }))
-          ]
-        }),
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "xs",
-          className: "oa-subagents-strip-inspect",
-          attrs: {
-            "data-testid": "app-subagents-strip-open-pane"
-          },
-          onClick: AppMsg.ToggledSubagentPane(),
-          children: h.span(
-            model.rightPaneMode === "subagent" && model.activeSubagentId !== null
-              ? "Hide pane"
-              : "Inspect"
-          )
-        })
-      ),
-      expanded
-        ? h.div.class("oa-subagents-strip-list").children(
-            ...model.subagents.map((sub) => {
+  const steps = model.subagents.map((sub) => {
               const isSelected =
                 model.rightPaneMode === "subagent" && model.activeSubagentId === sub.id
               const wt = subagentWorktreeLeaf(sub.directory)
@@ -194,7 +132,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
                       ? "Stopped"
                       : "Completed"
 
-              return h.div
+              const card = h.div
                 .key(sub.id)
                 .class("oa-subagent-card")
                 .attrs({
@@ -274,8 +212,55 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
                       })
                     : null
                 )
+
+              return {
+                id: sub.id,
+                title: railTitleWords(sub.description || sub.title, "Subagent"),
+                state: sub.waitingPermission
+                  ? ("waiting" as const)
+                  : sub.status === "running"
+                    ? ("running" as const)
+                    : sub.status === "failed"
+                      ? ("failed" as const)
+                      : ("done" as const),
+                agent: true,
+                details: card,
+                expanded
+              }
             })
+
+  return h.section
+    .key("app-subagents-strip")
+    .class("oa-subagents-strip")
+    .attrs({
+      "data-testid": "app-subagents-strip",
+      "data-running": runningCount > 0 ? "true" : "false",
+      "data-expanded": expanded ? "true" : "false",
+      "aria-label": "Subagents"
+    })
+    .children(
+      ExecutionRail(h, {
+        label: "Subagents",
+        items: steps,
+        onToggle: () => AppMsg.ToggledSubagentsStrip(),
+        testId: "app-subagents-rail"
+      }),
+      expanded
+        ?         Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          className: "oa-subagents-strip-inspect",
+          attrs: {
+            "data-testid": "app-subagents-strip-open-pane"
+          },
+          onClick: AppMsg.ToggledSubagentPane(),
+          children: h.span(
+            model.rightPaneMode === "subagent" && model.activeSubagentId !== null
+              ? "Hide pane"
+              : "Inspect"
           )
+        })
         : null
     )
 }
@@ -602,7 +587,7 @@ export const renderBackgroundJobGlyph = <Msg>(
   size = 13
 ) => {
   if (job.status === "running") {
-    return Icon(h, { name: "loader", size, className: "oa-ai-spin" })
+    return RingGlyph(h, { state: "working", decorative: true })
   }
   if (job.status === "failed") {
     return Icon(h, { name: "alert-circle", size })
@@ -618,75 +603,10 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
   const runningCount = model.jobs.filter((j) => j.status === "running").length
   if (runningCount === 0 && model.jobsStripExpanded !== true) return null
-  const failedCount = model.jobs.filter((j) => j.status === "failed").length
   const expanded =
     model.jobsStripExpanded !== null ? model.jobsStripExpanded : runningCount > 0
 
-  const summaryText =
-    runningCount > 0
-      ? runningCount === model.jobs.length
-        ? `${runningCount} background ${runningCount === 1 ? "job" : "jobs"} running`
-        : `${runningCount} of ${model.jobs.length} background jobs running`
-      : failedCount > 0
-        ? `${model.jobs.length} background ${model.jobs.length === 1 ? "job" : "jobs"} · ${failedCount} failed`
-        : `${model.jobs.length} background ${model.jobs.length === 1 ? "job" : "jobs"} completed`
-
-  return h.section
-    .key("app-jobs-strip")
-    .class("oa-subagents-strip oa-jobs-strip")
-    .attrs({
-      "data-testid": "app-jobs-strip",
-      "data-running": runningCount > 0 ? "true" : "false",
-      "data-expanded": expanded ? "true" : "false",
-      "aria-label": "Background jobs"
-    })
-    .children(
-      h.div.class("oa-subagents-strip-head").children(
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "sm",
-          className: "oa-subagents-strip-toggle",
-          attrs: {
-            "aria-expanded": String(expanded),
-            "data-testid": "app-jobs-strip-toggle"
-          },
-          onClick: AppMsg.ToggledJobsStrip(),
-          children: [
-            h.span
-              .class("oa-subagents-strip-icon")
-              .attrs({ "aria-hidden": "true" })
-              .children(
-                runningCount > 0
-                  ? Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" })
-                  : Icon(h, { name: "terminal", size: 13 })
-              ),
-            h.span.class("oa-subagents-strip-title").children(summaryText),
-            h.span
-              .class("oa-subagents-strip-chevron")
-              .attrs({ "data-open": expanded ? "true" : undefined, "aria-hidden": "true" })
-              .children(Icon(h, { name: "chevron-right", size: 12 }))
-          ]
-        }),
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "xs",
-          className: "oa-subagents-strip-inspect",
-          attrs: {
-            "data-testid": "app-jobs-strip-open-pane"
-          },
-          onClick: AppMsg.ToggledJobPane(),
-          children: h.span(
-            model.rightPaneMode === "jobs" && model.activeJobId !== null
-              ? "Hide output"
-              : "Live output"
-          )
-        })
-      ),
-      expanded
-        ? h.div.class("oa-subagents-strip-list").children(
-            ...model.jobs.map((job) => {
+  const steps = model.jobs.map((job) => {
               const isSelected =
                 model.rightPaneMode === "jobs" && model.activeJobId === job.id
               const cwdLeaf = subagentWorktreeLeaf(job.cwd)
@@ -702,7 +622,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
                     : formatBackgroundJobStatusLabel(job)
               const displayTitle = job.title || job.command || "Background job"
 
-              return h.div
+              const card = h.div
                 .key(job.id)
                 .class("oa-subagent-card oa-job-card")
                 .attrs({
@@ -787,8 +707,53 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
                       })
                     : null
                 )
+
+              return {
+                id: job.id,
+                title: railTitleWords(formatBackgroundJobKindLabel(job.kind), "Job"),
+                state: job.status === "running"
+                  ? ("running" as const)
+                  : job.status === "failed"
+                    ? ("failed" as const)
+                    : ("done" as const),
+                agent: false,
+                details: card,
+                expanded
+              }
             })
+
+  return h.section
+    .key("app-jobs-strip")
+    .class("oa-subagents-strip oa-jobs-strip")
+    .attrs({
+      "data-testid": "app-jobs-strip",
+      "data-running": runningCount > 0 ? "true" : "false",
+      "data-expanded": expanded ? "true" : "false",
+      "aria-label": "Background jobs"
+    })
+    .children(
+      ExecutionRail(h, {
+        label: "Background jobs",
+        items: steps,
+        onToggle: () => AppMsg.ToggledJobsStrip(),
+        testId: "app-jobs-rail"
+      }),
+      expanded
+        ?         Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          className: "oa-subagents-strip-inspect",
+          attrs: {
+            "data-testid": "app-jobs-strip-open-pane"
+          },
+          onClick: AppMsg.ToggledJobPane(),
+          children: h.span(
+            model.rightPaneMode === "jobs" && model.activeJobId !== null
+              ? "Hide output"
+              : "Live output"
           )
+        })
         : null
     )
 }

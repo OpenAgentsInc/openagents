@@ -9,7 +9,7 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
@@ -894,8 +894,8 @@ rl.on("line", (line) => {
           const play = yield* HtmlPlay.make(Harness, {})
           yield* play
             .expect(Locator.testId("turn-interrupted-notice"))
-            .toHaveText("Turn interrupted before finishing — sandbox restarted or disconnected.")
-          yield* play.click(HtmlLocator.role("button", { name: "Continue / Retry" }))
+            .toHaveText("Interrupted before it finished.Retry")
+          yield* play.click(Locator.testId("turn-interrupted-notice-retry"))
           assert.strictEqual(retriedPrompt, "Add image uploads")
         })
       ).pipe(Effect.provide(TestHost.layer()))

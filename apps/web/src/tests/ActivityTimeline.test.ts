@@ -354,52 +354,59 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
 
-        // 1. Live activity group is open and displays Desktop summary + Working… row
+        // 1. The rail names its steps for assistive technology. Its running step is the status.
         yield* play
-          .expect(Locator.testId("ai-activity-summary"))
-          .toHaveText("Thought 2 times · ran 2 commands · edited 1 file · read 1 file")
-        yield* play.expect(Locator.testId("ai-activity-tree")).toExist()
-        yield* play.expect(Locator.text("Working…")).toExist()
+          .expect(Locator.testId("act-rail"))
+          .toHaveAttribute(
+            "aria-label",
+            "Thought 2 times · ran 2 commands · edited 1 file · read 1 file"
+          )
+        yield* play.expect(Locator.testId("working-row")).toBeAbsent()
 
-        // 2. Verify strict chronological interleaving order in the rendered tree
-        const treeEl = play.root.get(Locator.testId("ai-activity-tree"))
+        // 2. Verify strict chronological interleaving order of the rail steps
+        const treeEl = play.root.get(Locator.testId("act-rail"))
         const orderedIds: Array<string> = []
         const walkRows = (node: TestHost.TestNode) => {
           if (node._tag !== "Element") return
-          if (node.attrs["data-slot"] === "act-row") {
-            orderedIds.push(node.attrs["data-testid"] ?? "")
-          }
+          const id = node.attrs["data-testid"] ?? ""
+          if (id.startsWith("act-rail-step-")) orderedIds.push(id)
           for (const child of node.children) walkRows(child)
         }
         walkRows(treeEl)
         assert.deepStrictEqual(orderedIds, [
-          "act-thought-th-1",
-          "act-tool-rd-1",
-          "act-said-sd-1",
-          "act-tool-ed-1",
-          "act-thought-th-2",
-          "act-tool-cmd-1",
-          "act-tool-cmd-2"
+          "act-rail-step-th-1",
+          "act-rail-step-rd-1",
+          "act-rail-step-sd-1",
+          "act-rail-step-ed-1",
+          "act-rail-step-th-2",
+          "act-rail-step-cmd-1",
+          "act-rail-step-cmd-2"
         ])
+        // Each step is a ring and a 2-word title. Details stay closed until asked for.
+        yield* play.expect(Locator.testId("act-rail-step-ed-1")).toHaveText("Edit wire")
+        yield* play.expect(Locator.testId("act-thought-th-1")).toBeAbsent()
+        yield* play.expect(Locator.testId("act-tool-ed-1")).toBeAbsent()
 
-        // 3. Long settled thought row folds with "Show all 9 lines" and toggles cleanly
+        // 3. Long settled thought folds with "Show all 9 lines" and toggles cleanly
+        yield* play.click(Locator.testId("act-rail-head-th-1"))
+        yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-thought-fold-th-1")).toHaveText("Show all 9 lines")
         yield* play.click(Locator.testId("act-thought-fold-th-1"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-thought-fold-th-1")).toHaveText("Show fewer lines")
 
-        // 4. Edit row shows "Edited" + basename + diff counts and opens inline DiffView
+        // 4. The edit step opens to "Edited" + basename + diff counts and the inline DiffView
+        yield* play.click(Locator.testId("act-rail-head-ed-1"))
+        yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-tool-ed-1")).toExist()
         yield* play.expect(Locator.text("wire.ts")).toExist()
         yield* play.expect(Locator.text("+2")).toExist()
         yield* play.expect(Locator.text("−1")).toExist()
-        yield* play.click(Locator.testId("act-tool-trigger-ed-1"))
-        yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-tool-diff-ed-1")).toExist()
         yield* play.expect(Locator.text("+newLineB")).toExist()
 
         // 5. Command with >10 lines of output folds at 10 lines with "Show all 12 lines"
-        yield* play.click(Locator.testId("act-tool-trigger-cmd-1"))
+        yield* play.click(Locator.testId("act-rail-head-cmd-1"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.text("out-line-10")).toExist()
         yield* play.expect(Locator.text("out-line-12")).toBeAbsent()
@@ -444,21 +451,18 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* TestClock.adjust("50 millis")
 
         yield* play
-          .expect(Locator.testId("ai-activity-summary"))
-          .toHaveText("Worked for 14s · ran 2 commands · edited 1 file · read 1 file")
-        yield* play
-          .expect(Locator.testId("ai-activity-summary"))
-          .toHaveAttribute("aria-expanded", "false")
-        yield* play.expect(Locator.testId("ai-activity-tree")).toHaveAttribute("data-closed", "")
+          .expect(Locator.testId("act-rail"))
+          .toHaveAttribute(
+            "aria-label",
+            "Worked for 14s · ran 2 commands · edited 1 file · read 1 file"
+          )
         yield* play.expect(Locator.text("All done and verified.")).toExist()
 
-        // 7. Clicking the collapsed summary re-opens the full interleaved tree
-        yield* play.click(Locator.testId("ai-activity-summary"))
+        // 7. A step the person opened stays open after the turn, and closes on a press
+        yield* play.expect(Locator.testId("act-tool-ed-1")).toExist()
+        yield* play.click(Locator.testId("act-rail-head-ed-1"))
         yield* TestClock.adjust("20 millis")
-        yield* play
-          .expect(Locator.testId("ai-activity-summary"))
-          .toHaveAttribute("aria-expanded", "true")
-        yield* play.expect(Locator.testId("ai-activity-tree")).toHaveAttribute("data-open", "")
+        yield* play.expect(Locator.testId("act-tool-ed-1")).toBeAbsent()
       }).pipe(Effect.provide(testLayer))
     }))
 
@@ -506,9 +510,9 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         )
       )
       const res = yield* ssr(App, Router.props(AppRoute)).pipe(Effect.provide(ssrLayer))
-      const idxT1 = res.html.indexOf("act-thought-s-t1")
-      const idxV1 = res.html.indexOf("act-tool-s-v1")
-      const idxT2 = res.html.indexOf("act-thought-s-t2")
+      const idxT1 = res.html.indexOf("act-rail-step-s-t1")
+      const idxV1 = res.html.indexOf("act-rail-step-s-v1")
+      const idxT2 = res.html.indexOf("act-rail-step-s-t2")
       assert.isTrue(idxT1 > 0 && idxV1 > idxT1 && idxT2 > idxV1)
       assert.include(res.adopted, "/App")
     }))
@@ -782,7 +786,10 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
           })
         )
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("Thinking…")).toExist()
+        // The running thought is a step on the rail, so the working row steps back.
+        yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveText("Thinking")
+        yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveAttribute("data-state", "running")
+        yield* play.expect(Locator.testId("working-row")).toBeAbsent()
         yield* play.expect(Locator.text("Syncing latest commits from GitHub…")).toBeAbsent()
       }).pipe(Effect.provide(testLayer))
     }))
@@ -859,16 +866,23 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         )
         yield* TestClock.adjust("50 millis")
 
-        // Thought, failed command, and running read stay directly visible; read & edit runs compact
-        yield* play.expect(Locator.testId("act-thought-th-1")).toExist()
-        yield* play.expect(Locator.testId("act-batch-r-1")).toExist()
-        yield* play.expect(Locator.testId("act-batch-e-1")).toExist()
-        yield* play.expect(Locator.testId("act-tool-c-fail")).toExist()
-        yield* play.expect(Locator.testId("act-tool-r-live")).toExist()
-        yield* play.expect(Locator.text("BareApp.ts ×2")).toExist()
-        yield* play.expect(Locator.testId("act-tool-r-2")).toBeAbsent()
+        // Thought, failed command and running read keep their own steps; read & edit runs compact
+        yield* play.expect(Locator.testId("act-rail-step-th-1")).toHaveText("Thought")
+        yield* play.expect(Locator.testId("act-rail-step-r-1")).toHaveText("Read files")
+        yield* play.expect(Locator.testId("act-rail-step-e-1")).toHaveText("Edit files")
+        yield* play
+          .expect(Locator.testId("act-rail-step-c-fail"))
+          .toHaveAttribute("data-state", "failed")
+        yield* play
+          .expect(Locator.testId("act-rail-step-r-live"))
+          .toHaveAttribute("data-state", "running")
 
-        // Expanding the compacted read batch reveals all individual read rows
+        // Opening the compacted read step shows its count line, then every read row
+        yield* play.click(Locator.testId("act-rail-head-r-1"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("act-batch-r-1")).toExist()
+        yield* play.expect(Locator.text("BareApp.ts, bare.css (3×)")).toExist()
+        yield* play.expect(Locator.testId("act-tool-r-2")).toBeAbsent()
         yield* play.click(Locator.testId("act-batch-trigger-r-1"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-batch-children-r-1")).toExist()

@@ -359,6 +359,261 @@
     display: none;
   }
 
+  /* =============================================
+    Messages: plain text, no bubbles
+  ============================================= */
+  [data-slot="message-group"],
+  .oa-app-thread-inner {
+    gap: 24px;
+  }
+  [data-slot="message"],
+  .oa-app-msg {
+    gap: 0;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 22px;
+  }
+  [data-slot="message"][data-role="user"],
+  .oa-app-msg[data-role="user"] {
+    align-items: stretch;
+    color: var(--oa-ink-primary);
+  }
+  .oa-app-msg {
+    gap: 12px;
+  }
+  [data-slot="message-content"],
+  [data-slot="message"][data-align="end"] [data-slot="message-content"] {
+    align-items: stretch;
+    gap: 12px;
+  }
+  [data-slot="message-text"],
+  .oa-app-user-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  /* A shared thread: the author's name before the text, in muted ink. */
+  [data-slot="message-author"] {
+    margin-right: 8px;
+    color: var(--oa-ink-muted);
+  }
+  [data-slot="message"][data-role="assistant"] [data-slot="message-author"] {
+    float: left;
+  }
+  [data-slot="message-mention"] {
+    color: var(--oa-ink-primary);
+  }
+  [data-slot="message-note"] {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  [data-slot="message"] .oa-ai-prose,
+  .oa-app-reply {
+    color: var(--oa-ink-body);
+    font-size: var(--text-body);
+    line-height: 22px;
+  }
+
+  /* Actions sit behind `···`, which shows on hover, on focus and on touch. */
+  [data-slot="message-footer"],
+  .oa-app-msg-footer {
+    min-height: 24px;
+    padding-top: 0;
+    opacity: 1;
+    justify-content: flex-start;
+  }
+  [data-slot="message-actions"] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--oa-ink-muted);
+  }
+  [data-slot="message-actions-more"] {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--oa-radius-control);
+    list-style: none;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease);
+  }
+  [data-slot="message-actions-more"]::-webkit-details-marker {
+    display: none;
+  }
+  [data-slot="message-actions-more"]:focus-visible {
+    outline: 1px solid var(--oa-hairline-strong);
+  }
+  :is([data-slot="message"], .oa-app-msg):is(:hover, :focus-within) [data-slot="message-actions-more"],
+  [data-slot="message-actions"][open] > [data-slot="message-actions-more"] {
+    opacity: 1;
+  }
+  [data-slot="message-actions"][open] > [data-slot="message-actions-more"] {
+    color: var(--oa-ink-primary);
+  }
+  @media (hover: hover) {
+    [data-slot="message-actions-more"]:hover {
+      color: var(--oa-ink-primary);
+    }
+  }
+  @media (hover: none) {
+    [data-slot="message-actions-more"] {
+      opacity: 1;
+    }
+  }
+  [data-slot="message-actions-row"] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  [data-slot="message-actions"]:not([open]) > [data-slot="message-actions-row"] {
+    display: none;
+  }
+  [data-slot="message-actions-row"] [data-slot="message-info-meta"] {
+    display: inline;
+  }
+
+  /* An error: a coral ring, one line, Retry. */
+  [data-slot="message-error"] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  [data-slot="message-error-text"] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-slot="message-error-retry"] {
+    position: relative;
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-primary);
+    font: inherit;
+    cursor: pointer;
+    transition: border-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  [data-slot="message-error-retry"]::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  [data-slot="message-error-retry"]:focus-visible {
+    outline: 0;
+    border-color: var(--oa-hairline-strong);
+  }
+  @media (hover: hover) {
+    [data-slot="message-error-retry"]:hover {
+      border-color: var(--oa-hairline-strong);
+    }
+  }
+
+  /* A turn that has not answered yet: a working ring and what it is doing. */
+  [data-slot="working-row"] {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 22px;
+  }
+  [data-slot="working-label"] {
+    color: var(--oa-ink-muted);
+    background: none;
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+  }
+  [data-slot="working-detail"] {
+    color: var(--oa-ink-faint);
+    font-family: var(--font-sans);
+    font-size: var(--text-micro);
+  }
+
+  /* =============================================
+    Activity: the execution rail
+  ============================================= */
+  [data-slot="act-group"] {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  /* Inside a step the old row is detail: no tree lines, no glyph. */
+  .oa-rail-details [data-slot="act-row"] {
+    display: block;
+    min-height: 0;
+    padding: 0;
+  }
+  .oa-rail-details [data-slot="act-row"]::before,
+  .oa-rail-details [data-slot="act-row"]::after {
+    content: none;
+  }
+  .oa-rail-details [data-slot="act-glyph"] {
+    display: none;
+  }
+  .oa-rail-details [data-slot="act-verb"],
+  .oa-rail-details [data-slot="act-meta"],
+  .oa-rail-details [data-slot="act-fold-btn"] {
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-micro);
+  }
+  .oa-rail-details [data-slot="act-batch-children"] {
+    margin: 4px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  .oa-rail-details :is(.oa-act-thought-prose, .oa-act-said-prose) {
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
+    line-height: 20px;
+  }
+
+  /* Subagents and background jobs above the composer: rail nodes, no strip. */
+  .oa-subagents-strip,
+  .oa-subagents-strip[data-running="true"] {
+    padding: 0 6px 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .oa-subagents-strip .oa-rail {
+    --_rail-gap: 8px;
+  }
+  .oa-subagents-strip .oa-subagent-card {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .oa-subagents-strip .oa-subagent-card-glyph {
+    display: none;
+  }
+  .oa-subagents-strip .oa-subagents-strip-inspect {
+    margin: 8px 0 0 22px;
+  }
+
   /* Touch: 16px text stops the page zooming on focus, and targets are 44px. */
   @media (pointer: coarse) {
     .oa-composer-textarea,
@@ -399,7 +654,9 @@
     .oa-composer-voice,
     .oa-composer-more-btn,
     .oa-composer-send-btn,
-    .oa-composer-more-action {
+    .oa-composer-more-action,
+    [data-slot="message-actions-more"],
+    [data-slot="message-error-retry"] {
       transition: none;
     }
   }

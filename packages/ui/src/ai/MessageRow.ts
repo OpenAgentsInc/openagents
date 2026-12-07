@@ -21,9 +21,17 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame.ts"
 import { MessageAttachmentGallery } from "./ImageAttachments.ts"
 import { McpAppFrame } from "./McpAppFrame.ts"
 import { McpElicitationCard, type McpElicitationResolvedState } from "./McpElicitationCard.ts"
-import { Bubble, BubbleContent, Message, MessageContent, MessageCopyAction, MessageFooter, MessageInfoToggle, MessageLaneButton, WorkingRow } from "./Message.ts"
-import { Badge } from "../Badge.ts"
-import { Icon } from "../Icon.ts"
+import {
+  Message,
+  MessageActions,
+  MessageContent,
+  MessageCopyAction,
+  MessageError,
+  MessageFooter,
+  MessageInfoToggle,
+  MessageLaneButton,
+  WorkingRow
+} from "./Message.ts"
 import {
   MarkdownView,
   renderHighlightedTextNodes
@@ -134,26 +142,14 @@ const buildMcpAppResourceFetchUrl = (
 }
 
 /**
- * OpenAgents Desktop-aligned message row built with Effect UI AI primitives:
- * - User turn: right-aligned #141414 Bubble (16px radius, 10x14px pad, 80% max)
- *   + reserved 32px hover action lane underneath (Edit & resend + Copy).
- * - Assistant turn: unified chronological ActivityGroup tree interleaving
- *   inline thoughts, interim agent messages, file reads, edits/diffs, searches,
- *   and commands, followed by inline MCP Apps (`_meta.ui.resourceUri`),
- *   inline MCP Elicitation / OAuth sign-in cards (`input_required` / `auth_required`),
- *   unboxed 15/24 editorial Markdown, Desktop live WorkingRow while streaming,
- *   calm "Stopped" meta line when interrupted, and reserved 32px footer lane.
+ * One message in a thread.
+ * - User turn: plain text at the left edge in primary ink. In a shared thread
+ *   the author's name comes first in muted ink.
+ * - Assistant turn: the turn's steps as an execution rail, then inline MCP
+ *   apps and sign-in cards, then the reply in body ink.
+ * - Copy, retry, fork and the rest sit behind one `···`.
+ * - An interrupted turn shows a coral ring, one line and Retry.
  */
-const formatAuthorInitials = (name: string): string => {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter((p) => p.length > 0)
-  if (parts.length === 0) return "?"
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase()
-  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase()
-}
-
 export const renderMessageRow = <Msg>(
   h: Html.H<Msg>,
   msg: ChatMessage,
@@ -180,201 +176,89 @@ export const renderMessageRow = <Msg>(
       options.currentAccountId.length > 0 &&
       options.currentAccountId === author.accountId
 
-    if (options?.roomMode) {
-      const senderName = author
-        ? isCurrentUser
-          ? `${author.name} (you)`
-          : author.name
-        : "You"
-      const mentionParts = displayUserText.split(/(@[A-Za-z0-9._-]+)/g)
-      return Message(h, {
-        align: "start",
-        attrs: {
-          "data-role": "user",
-          "data-room-mode": "true",
-          "data-msg-id": msg.id,
-          "data-find-match": options?.hasFindMatch ? "true" : undefined,
-          "data-find-active-match": options?.isActiveFindMatch ? "true" : undefined
-        }
-      }).children(
-        MessageContent(h).children(
-          h.div.class("flex items-start gap-3").children(
-            author?.avatarUrl
-              ? h.img
-                  .attrs({
-                    src: author.avatarUrl,
-                    alt: senderName,
-                    "data-testid": "user-message-avatar"
-                  })
-                  .class("mt-0.5 h-6 w-6 shrink-0 rounded-full object-cover border border-default")
-              : h.span
-                  .attrs({
-                    "aria-hidden": "true",
-                    "data-testid": "user-message-avatar"
-                  })
-                  .class(
-                    "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-xs font-semibold tracking-tight text-primary"
-                  )
-                  .children(formatAuthorInitials(author?.name ?? "You")),
-            h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
-              h.div
-                .attrs({
-                  "data-testid": "user-message-author",
-                  "data-author-id": author?.accountId
-                })
-                .class("flex items-center gap-2")
-                .children(
-                  h.span.class("oa-text-13 font-medium text-primary truncate").children(senderName)
-                ),
-              hasRichContext
-                ? UserMessageContextChips(h, {
-                    chips: contextChips,
-                    fileAttachments
-                  })
-                : null,
-              hasAttachments
-                ? MessageAttachmentGallery(h, {
-                    key: `att-${msg.id}`,
-                    props: { attachments: [...attachments] }
-                  })
-                : null,
-              hasText
-                ? h.p
-                    .class("oa-text-14 leading-relaxed text-primary/90 whitespace-pre-wrap")
-                    .children(
-                      ...(activeHighlightQuery.length > 0
-                        ? renderHighlightedTextNodes(h, displayUserText, {
-                            query: activeHighlightQuery,
-                            caseSensitive: options?.findCaseSensitive,
-                            activeOccurrenceIndex: options?.isActiveFindMatch
-                              ? options?.activeFindOccurrenceIndex
-                              : null
-                          })
-                        : mentionParts.map((part) =>
-                            part.startsWith("@") && part.length > 1
-                              ? h.span
-                                  .class("font-medium text-primary underline decoration-dotted underline-offset-2")
-                                  .children(part)
-                              : part
-                          ))
-                    )
-                : null,
-              MessageFooter(h, { align: "start" }).children(
-                h.div.class("flex items-center gap-0.5").children(
-                  !isRunning && options?.onEditPrompt && hasText
-                    ? MessageLaneButton(h, {
-                        icon: "square-pen",
-                        label: "Edit & resend",
-                        title: "Edit & resend",
-                        onClick: options.onEditPrompt(displayUserText)
-                      })
-                    : null,
-                  hasText
-                    ? MessageCopyAction(h, {
-                        key: `copy-u-${msg.id}`,
-                        text: displayUserText,
-                        ariaLabel: "Copy message"
-                      })
-                    : null
-                )
-              )
-            )
-          )
-        )
-      )
-    }
+    const senderName = author
+      ? isCurrentUser
+        ? `${author.name} (you)`
+        : author.name
+      : options?.roomMode
+        ? "You"
+        : undefined
+    const mentionParts = options?.roomMode
+      ? displayUserText.split(/(@[A-Za-z0-9._-]+)/g)
+      : [displayUserText]
+    const userActions = [
+      !isRunning && options?.onEditPrompt && hasText
+        ? MessageLaneButton(h, {
+            icon: "square-pen",
+            label: "Edit & resend",
+            title: "Edit & resend",
+            onClick: options.onEditPrompt(displayUserText)
+          })
+        : null,
+      hasText
+        ? MessageCopyAction(h, {
+            key: `copy-u-${msg.id}`,
+            text: displayUserText,
+            ariaLabel: "Copy message"
+          })
+        : null
+    ]
+    // One form for every thread: plain text at the left edge. In a shared
+    // thread the author's name sits before the text in muted ink.
     return Message(h, {
-      align: "end",
+      align: "start",
       attrs: {
         "data-role": "user",
+        "data-room-mode": options?.roomMode ? "true" : undefined,
         "data-msg-id": msg.id,
         "data-find-match": options?.hasFindMatch ? "true" : undefined,
         "data-find-active-match": options?.isActiveFindMatch ? "true" : undefined
       }
     }).children(
       MessageContent(h).children(
-        author !== undefined
-          ? h.div
-              .attrs({
-                "data-testid": "user-message-author",
-                "data-author-id": author.accountId
-              })
-              .class("mb-1 flex items-center justify-end gap-1.5 px-1 text-xs font-medium text-secondary")
-              .children(
-                h.span
-                  .class("truncate max-w-[200px]")
-                  .children(isCurrentUser ? `${author.name} (you)` : author.name),
-                author.avatarUrl
-                  ? h.img
-                      .attrs({
-                        src: author.avatarUrl,
-                        alt: author.name,
-                        "data-testid": "user-message-avatar"
-                      })
-                      .class("h-5 w-5 shrink-0 rounded-full object-cover border border-default")
-                  : h.span
-                      .attrs({
-                        "aria-hidden": "true",
-                        "data-testid": "user-message-avatar"
-                      })
-                      .class(
-                        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-default bg-surface-secondary text-xs font-semibold tracking-tight text-primary"
-                      )
-                      .children(formatAuthorInitials(author.name))
-              )
+        hasRichContext
+          ? UserMessageContextChips(h, {
+              chips: contextChips,
+              fileAttachments
+            })
           : null,
-        Bubble(h, { align: "end", variant: "muted" }).children(
-          BubbleContent(h, {
-            children: h.div.class("flex flex-col gap-2").children(
-              hasRichContext
-                ? UserMessageContextChips(h, {
-                    chips: contextChips,
-                    fileAttachments
+        hasAttachments
+          ? MessageAttachmentGallery(h, {
+              key: `att-${msg.id}`,
+              props: { attachments: [...attachments] }
+            })
+          : null,
+        hasText || senderName !== undefined
+          ? h.p.attrs({ "data-slot": "message-text" }).children(
+              senderName !== undefined
+                ? h.span
+                    .attrs({
+                      "data-slot": "message-author",
+                      "data-testid": "user-message-author",
+                      "data-author-id": author?.accountId
+                    })
+                    .children(senderName)
+                : null,
+              ...(activeHighlightQuery.length > 0
+                ? renderHighlightedTextNodes(h, displayUserText, {
+                    query: activeHighlightQuery,
+                    caseSensitive: options?.findCaseSensitive,
+                    activeOccurrenceIndex: options?.isActiveFindMatch
+                      ? options?.activeFindOccurrenceIndex
+                      : null
                   })
-                : null,
-              hasAttachments
-                ? MessageAttachmentGallery(h, {
-                  key: `att-${msg.id}`,
-                  props: { attachments: [...attachments] }
-                })
-                : null,
-              hasText
-                ? h.p
-                    .class("whitespace-pre-wrap")
-                    .children(
-                      ...(activeHighlightQuery.length > 0
-                        ? renderHighlightedTextNodes(h, displayUserText, {
-                            query: activeHighlightQuery,
-                            caseSensitive: options?.findCaseSensitive,
-                            activeOccurrenceIndex: options?.isActiveFindMatch
-                              ? options?.activeFindOccurrenceIndex
-                              : null
-                          })
-                        : [displayUserText])
-                    )
-                : null
+                : mentionParts.map((part) =>
+                    options?.roomMode && part.startsWith("@") && part.length > 1
+                      ? h.span.attrs({ "data-slot": "message-mention" }).children(part)
+                      : part
+                  ))
             )
-          })
-        ),
-        MessageFooter(h, { align: "end" }).children(
-          h.div.class("flex items-center gap-0.5").children(
-            !isRunning && options?.onEditPrompt && hasText
-              ? MessageLaneButton(h, {
-                icon: "square-pen",
-                label: "Edit & resend",
-                title: "Edit & resend",
-                onClick: options.onEditPrompt(displayUserText)
-              })
-              : null,
-            hasText
-              ? MessageCopyAction(h, {
-                key: `copy-u-${msg.id}`,
-                text: displayUserText,
-                ariaLabel: "Copy message"
-              })
-              : null
-          )
-        )
+          : null,
+        userActions.some((action) => action !== null)
+          ? MessageFooter(h, { align: "start" }).children(
+              MessageActions(h, { children: userActions })
+            )
+          : null
       )
     )
   }
@@ -458,25 +342,6 @@ export const renderMessageRow = <Msg>(
     }
   }).children(
     MessageContent(h).children(
-      options?.roomMode
-        ? h.div
-            .attrs({ "data-testid": "orchestrator-message-header" })
-            .class("mb-1.5 flex items-center gap-2")
-            .children(
-              h.span
-                .class(
-                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-primary"
-                )
-                .children(Icon(h, { name: "sparkles", size: 12 })),
-              h.span.class("oa-text-13 font-medium text-primary").children("OpenAgents"),
-              Badge(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "sm",
-                children: "Orchestrator"
-              })
-            )
-        : null,
       hasActivity
         ? ActivityGroup(h, {
           key: `act-${msg.id}`,
@@ -619,6 +484,14 @@ export const renderMessageRow = <Msg>(
         ? h.div
             .attrs({ "data-assistant-citation-source": msg.id })
             .children(
+              options?.roomMode
+                ? h.span
+                    .attrs({
+                      "data-slot": "message-author",
+                      "data-testid": "orchestrator-message-header"
+                    })
+                    .children("OpenAgents")
+                : null,
               MarkdownView(h, {
                 content: visibleProse,
                 className: "oa-ai-prose",
@@ -645,7 +518,8 @@ export const renderMessageRow = <Msg>(
         })
       ),
 
-      msg.streaming
+      // A running step on the rail already says what the turn is doing.
+      msg.streaming && !activity.some((item) => item.running === true)
         ? WorkingRow(h, {
           label: workingWord,
           detail: activePhaseDetail
@@ -653,73 +527,76 @@ export const renderMessageRow = <Msg>(
         : null,
 
       isStopped
-        ? h.div.class("oa-text-12 text-tertiary").children("Stopped")
+        ? h.div.attrs({ "data-slot": "message-note" }).children("Stopped")
         : null,
 
       isInterrupted
-        ? h.div
-          .attrs({ "data-testid": "turn-interrupted-notice", role: "status" })
-          .class("rounded-lg border border-subtle bg-surface-secondary px-3 py-2 oa-text-12 text-secondary")
-          .children("Turn interrupted before finishing — sandbox restarted or disconnected.")
+        ? MessageError(h, {
+            text: "Interrupted before it finished.",
+            detail: "The sandbox restarted or disconnected.",
+            testId: "turn-interrupted-notice",
+            ...(canRetry && options?.onRetryPrompt && options.prevUserText
+              ? { onRetry: options.onRetryPrompt(options.prevUserText) }
+              : {})
+          })
         : null,
 
       abnormalEndingLabel !== null
         ? h.div
-            .attrs({ "data-testid": "turn-ending-notice", role: "status" })
-            .class("oa-text-12 text-tertiary")
+            .attrs({ "data-slot": "message-note", "data-testid": "turn-ending-notice", role: "status" })
             .children(abnormalEndingLabel)
         : null,
 
       showFooter
-        ? MessageFooter(h, { align: "start", alwaysVisible: true }).children(
-          h.div.class("flex min-w-0 items-center gap-0.5").children(
-            hasText
-              ? MessageCopyAction(h, {
-                key: `copy-${msg.id}`,
-                text: msg.text,
-                ariaLabel: "Copy response"
-              })
-              : null,
-            hasText && options?.onToggleSpeak
-              ? MessageLaneButton(h, {
-                icon: options.speakingMessageId === msg.id ? "volume-x" : "volume-2",
-                label: options.speakingMessageId === msg.id ? "Stop reading aloud" : "Read aloud",
-                title: options.speakingMessageId === msg.id ? "Stop speaking" : "Read aloud",
-                active: options.speakingMessageId === msg.id,
-                testId: `message-speak-${msg.id}`,
-                onClick: options.onToggleSpeak({ messageId: msg.id, text: msg.text })
-              })
-              : null,
-            effectiveInfoText
-              ? MessageInfoToggle(h, {
-                key: `info-${msg.id}`,
-                props: {
-                  infoText: effectiveInfoText,
-                  ...(verification !== undefined ? { verification } : {})
-                }
-              })
-              : null
-          ),
-          h.div.class("flex shrink-0 items-center gap-0.5").children(
-            !isRunning && options?.onForkFromMessage
-              ? MessageLaneButton(h, {
-                icon: "git-fork",
-                label: "Fork from here",
-                title: "Fork conversation from this message",
-                testId: `message-fork-${msg.id}`,
-                onClick: options.onForkFromMessage({ messageId: msg.id, turn: msg.turn })
-              })
-              : null,
-            canRetry && options?.onRetryPrompt && options.prevUserText
-              ? MessageLaneButton(h, {
-                icon: "rotate-ccw",
-                label: isInterrupted ? "Continue / Retry" : "Retry",
-                title: isInterrupted ? "Retry interrupted turn" : "Retry turn",
-                onClick: options.onRetryPrompt(options.prevUserText)
-              })
-              : null
+        ? MessageFooter(h, { align: "start" }).children(
+            MessageActions(h, {
+              children: [
+                hasText
+                  ? MessageCopyAction(h, {
+                      key: `copy-${msg.id}`,
+                      text: msg.text,
+                      ariaLabel: "Copy response"
+                    })
+                  : null,
+                hasText && options?.onToggleSpeak
+                  ? MessageLaneButton(h, {
+                      icon: options.speakingMessageId === msg.id ? "volume-x" : "volume-2",
+                      label: options.speakingMessageId === msg.id ? "Stop reading aloud" : "Read aloud",
+                      title: options.speakingMessageId === msg.id ? "Stop speaking" : "Read aloud",
+                      active: options.speakingMessageId === msg.id,
+                      testId: `message-speak-${msg.id}`,
+                      onClick: options.onToggleSpeak({ messageId: msg.id, text: msg.text })
+                    })
+                  : null,
+                !isRunning && options?.onForkFromMessage
+                  ? MessageLaneButton(h, {
+                      icon: "git-fork",
+                      label: "Fork from here",
+                      title: "Fork from here",
+                      testId: `message-fork-${msg.id}`,
+                      onClick: options.onForkFromMessage({ messageId: msg.id, turn: msg.turn })
+                    })
+                  : null,
+                canRetry && options?.onRetryPrompt && options.prevUserText
+                  ? MessageLaneButton(h, {
+                      icon: "rotate-ccw",
+                      label: "Retry",
+                      title: "Retry",
+                      onClick: options.onRetryPrompt(options.prevUserText)
+                    })
+                  : null,
+                effectiveInfoText
+                  ? MessageInfoToggle(h, {
+                      key: `info-${msg.id}`,
+                      props: {
+                        infoText: effectiveInfoText,
+                        ...(verification !== undefined ? { verification } : {})
+                      }
+                    })
+                  : null
+              ]
+            })
           )
-        )
         : null
     )
   )

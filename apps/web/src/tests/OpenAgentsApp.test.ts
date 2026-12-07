@@ -491,10 +491,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         // Stream thought, running tool call, completed tool output, file view, and final reply
         dispatchAppWorkerEvent({ kind: "thought", text: "Checking repository status." }, 1000)
         yield* play.expect(Locator.testId("ai-activity-group")).toExist()
-        yield* play.expect(Locator.text("Checking repository status.")).toExist()
-        yield* play.expect(Locator.testId("working-row")).toExist()
+        // The thought is a step on the rail. Its text shows when the step opens.
+        yield* play.expect(Locator.text("Checking repository status.")).toBeAbsent()
 
         dispatchAppWorkerEvent({ kind: "ask", command: "git status --short", ticket: 1 }, 1010)
+        // The running step is a ring and a 2-word title. Its command shows when it opens.
+        yield* play.expect(Locator.text("Run command")).toExist()
+        yield* play.expect(Locator.text("git status --short")).toBeAbsent()
+        yield* play.click(Locator.text("Run command"))
         yield* play.expect(Locator.text("Running")).toExist()
         yield* play.expect(Locator.text("git status --short")).toExist()
 
@@ -510,12 +514,11 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         )
         yield* play.expect(Locator.text("Ran")).toExist()
 
-        // Click the Desktop activity tool row trigger to expand its output
-        yield* play.click(Locator.text("git status --short"))
+        // The open step shows the command's output
         yield* play.expect(Locator.text("M apps/desktop/main.swift")).toExist()
 
         dispatchAppWorkerEvent({ kind: "view", path: "apps/desktop/core.coax", found: true }, 2300)
-        yield* play.expect(Locator.text("core.coax")).toExist()
+        yield* play.expect(Locator.text("Read core")).toExist()
 
         dispatchAppWorkerEvent({ kind: "reply", text: "One modified file: `main.swift`." }, 2400)
         dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 4000)
@@ -523,9 +526,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.text("One modified file:")).toExist()
         yield* play.expect(Locator.testId("app-submit")).toExist()
         yield* play.expect(Locator.testId("working-row")).toBeAbsent()
-        yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText(
-          "Worked for 3s · ran 1 command · read 1 file"
-        )
+        yield* play
+          .expect(Locator.testId("act-rail"))
+          .toHaveAttribute("aria-label", "Worked for 3s · ran 1 command · read 1 file")
 
         // Completed assistant turn + activity is persisted to Convex with matching conversationId/turnId
         assert.strictEqual(spy.savedAssistantTurns.length, 1)
@@ -2544,10 +2547,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-subagents-strip")).toExist()
             yield* play.expect(Locator.testId("app-subagent-card-ses_sub_alpha")).toExist()
             yield* play.expect(Locator.testId("app-subagent-card-ses_sub_beta")).toExist()
-            yield* play.expect(Locator.testId("act-subagent-ses_sub_alpha")).toExist()
-            yield* play.expect(Locator.testId("act-subagent-ses_sub_beta")).toExist()
-            // Because subagents are still running, ActivityGroup stays live-expanded with "Ran 2 subagents" header!
-            yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText("Ran 2 subagents")
+            // Each subagent is an ice-blue step on the turn's rail, named "Ran 2 subagents" for assistive technology.
+            yield* play.expect(Locator.testId("act-rail")).toHaveAttribute("aria-label", "Ran 2 subagents")
+            yield* play.expect(Locator.text("Implement #14195")).toExist()
 
             // Stream live thoughts + tools + worktree move + reply from subagent alpha
             dispatchAppWorkerEvent({
@@ -2636,9 +2638,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
             // Autonomous wakeup creates a distinct second assistant message AND persists it to Convex!
             // Also once both subagents finish, Turn 1's ActivityGroup collapses to its summary mentioning "2 subagents".
-            yield* play.expect(
-              Locator.inside(Locator.testId("ai-activity-summary"), Locator.text("2 subagents"))
-            ).toExist()
+            yield* play.expect(Locator.testId("act-rail")).toHaveAttribute("aria-label", "Worked for 0s · ran 2 subagents · 1 interrupted")
             yield* play.expect(Locator.text("Launched Wave 1 across 2 parallel subagents.")).toExist()
             yield* play.expect(Locator.text("Subagent #14194 finished cleanly!")).toExist()
             assert.equal(spy.savedAssistantTurns.length, 2)
