@@ -824,19 +824,11 @@
     color: var(--gray-0);
     cursor: pointer;
     transition: border-color 150ms ease, background-color 150ms ease;
-  }
-
-  :where([data-theme="dark"]) .oa-checkbox {
     border-color: var(--gray-500);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .oa-checkbox:not([data-disabled], [data-checked], [data-indeterminate]):hover {
-      border-color: var(--gray-300);
-    }
-
-    :where([data-theme="dark"])
-      .oa-checkbox:not([data-disabled], [data-checked], [data-indeterminate]):hover {
       border-color: var(--gray-600);
     }
   }
@@ -857,22 +849,12 @@
   }
 
   .oa-checkbox[data-disabled] {
-    border-color: var(--gray-150);
-    background: var(--gray-25);
+    border-color: var(--gray-300);
+    background: var(--gray-200);
     cursor: not-allowed;
   }
 
-  :where([data-theme="dark"]) .oa-checkbox[data-disabled] {
-    border-color: var(--gray-300);
-    background: var(--gray-200);
-  }
-
   .oa-checkbox[data-disabled][data-checked] {
-    border-color: var(--gray-300);
-    background-color: var(--gray-300);
-  }
-
-  :where([data-theme="dark"]) .oa-checkbox[data-disabled][data-checked] {
     border-color: var(--gray-200);
     background-color: var(--gray-200);
   }
@@ -1321,10 +1303,6 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    stroke: var(--circular-progress-track-color, #deede9);
-  }
-
-  :where([data-theme="dark"]) .oa-progress-track {
     stroke: var(--circular-progress-track-color, var(--green-a50));
   }
 
@@ -1633,13 +1611,9 @@
   .oa-markdown :not(pre) > code {
     padding: 1px 0.3rem;
     border-radius: var(--radius-xs);
-    background-color: var(--alpha-06);
+    background-color: var(--alpha-10);
     box-shadow: inset 0 0 0 1px var(--alpha-08);
     font-weight: var(--font-weight-medium);
-  }
-
-  :where([data-theme="dark"]) .oa-markdown :not(pre) > code {
-    background-color: var(--alpha-10);
   }
 
   .oa-markdown a {
@@ -2487,15 +2461,10 @@
     height: var(--tag-input-height);
     padding: 0 6px 0 8px;
     border-radius: var(--radius-md);
-    background-color: var(--color-background-secondary-soft);
-    color: var(--color-text-secondary-soft);
-    font-size: var(--tag-input-font-size);
-    line-height: 1;
-  }
-
-  :where([data-theme="dark"]) .oa-tag-chip {
     background-color: var(--color-background-secondary-solid);
     color: var(--color-text-secondary-solid);
+    font-size: var(--tag-input-font-size);
+    line-height: 1;
   }
 
   .oa-tag-remove {
@@ -3197,7 +3166,7 @@
     min-height: 0;
   }
 
-  [data-theme="dark"] .oa-sidebar {
+  .oa-sidebar {
     background-color: var(--oa-sidebar-bg, var(--color-surface-secondary));
   }
 
@@ -3432,7 +3401,7 @@
     left: 1px;
     right: 1px;
     top: 0;
-    border-radius: var(--oa-radius-control);
+    border-radius: var(--radius-full);
     background-color: var(--color-border-strong);
     opacity: 0.55;
     transition: opacity 120ms ease;
@@ -4407,8 +4376,8 @@
     mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 var(--edge-fade-top),
-      #000 calc(100% - var(--edge-fade-bottom)),
+      black var(--edge-fade-top),
+      black calc(100% - var(--edge-fade-bottom)),
       transparent 100%
     );
   }
@@ -4428,8 +4397,8 @@
     mask-image: linear-gradient(
       to right,
       transparent 0,
-      #000 var(--edge-fade-left),
-      #000 calc(100% - var(--edge-fade-right)),
+      black var(--edge-fade-left),
+      black calc(100% - var(--edge-fade-right)),
       transparent 100%
     );
   }

@@ -183,15 +183,9 @@
 }
 
 [data-slot="bubble"][data-variant="muted"] [data-slot="bubble-content"] {
-  background: var(--color-surface-secondary);
-  border-color: var(--color-border-subtle);
-  color: var(--color-text);
-}
-
-[data-theme="dark"] [data-slot="bubble"][data-variant="muted"] [data-slot="bubble-content"] {
-  background: #141414;
-  border-color: #222222;
-  color: #f5f5f5;
+  background: var(--oa-surface-2);
+  border-color: var(--oa-hairline);
+  color: var(--oa-ink-primary);
 }
 
 [data-slot="bubble"][data-variant="default"] [data-slot="bubble-content"] {
@@ -365,10 +359,7 @@
   line-height: 1.6;
   color: var(--color-text-secondary);
   overflow-wrap: break-word;
-}
-
-[data-theme="dark"] [data-slot="trace-collapsible-content-inner"] {
-  border-left-color: #242424;
+  border-left-color: var(--oa-hairline);
 }
 
 /* Reasoning prose inside TraceCollapsibleContent */
@@ -410,17 +401,13 @@
   font-size: 0.75rem;
 }
 
-[data-theme="dark"] [data-slot="terminal-block"] {
-  background: #090909;
-  border-color: #202020;
+[data-slot="terminal-block"] {
+  background: var(--oa-surface-0);
+  border-color: var(--oa-hairline);
 }
 
 [data-slot="terminal-block"][data-variant="notice"] {
-  border-color: var(--color-border);
-}
-
-[data-theme="dark"] [data-slot="terminal-block"][data-variant="notice"] {
-  border-color: #2b2720;
+  border-color: var(--oa-hairline);
 }
 
 [data-slot="terminal-block"][data-variant="destructive"] {
@@ -436,10 +423,7 @@
   padding: 0.375rem 0.625rem;
   font-size: 0.75rem;
   color: var(--color-text-secondary);
-}
-
-[data-theme="dark"] [data-slot="terminal-header"] {
-  border-bottom-color: #1c1c1c;
+  border-bottom-color: var(--oa-hairline);
 }
 
 [data-slot="terminal-body"] {
@@ -475,9 +459,9 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-[data-theme="dark"] [data-slot="item"] {
-  background: #0a0a0a;
-  border-color: #262626;
+[data-slot="item"] {
+  background: var(--oa-surface-0);
+  border-color: var(--oa-hairline);
 }
 
 [data-slot="item"][data-variant="muted"] {
@@ -494,13 +478,9 @@
   justify-content: center;
   border-radius: 0.5rem;
   border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-secondary);
+  background: var(--oa-surface-2);
   color: var(--color-text-secondary);
-}
-
-[data-theme="dark"] [data-slot="item-media"] {
-  background: #141414;
-  border-color: #262626;
+  border-color: var(--oa-hairline);
 }
 
 [data-slot="item-content"] {
@@ -547,11 +527,7 @@
 }
 
 [data-slot="input-group"]:focus-within {
-  border-color: var(--color-border-strong);
-}
-
-[data-theme="dark"] [data-slot="input-group"]:focus-within {
-  border-color: #383838;
+  border-color: var(--oa-hairline-strong);
 }
 
 [data-slot="input-group-control"] {
@@ -564,23 +540,15 @@
   font-family: var(--font-sans);
   font-size: 0.875rem;
   line-height: 1.57;
-  color: var(--color-text);
+  color: var(--oa-ink-primary);
   outline: none;
   resize: none;
   overflow-x: hidden;
   max-height: 14rem;
 }
 
-[data-theme="dark"] [data-slot="input-group-control"] {
-  color: #f5f5f5;
-}
-
 [data-slot="input-group-control"]::placeholder {
-  color: var(--color-text-tertiary);
-}
-
-[data-theme="dark"] [data-slot="input-group-control"]::placeholder {
-  color: #818181;
+  color: var(--oa-ink-muted);
 }
 
 [data-slot="input-group-addon"] {
@@ -636,32 +604,23 @@
   height: 30px;
   border: 0;
   border-radius: 9999px;
-  background: var(--color-background-primary-solid);
-  color: var(--color-text-primary-solid);
+  background: var(--oa-ink-primary);
+  color: var(--oa-void);
   cursor: pointer;
   flex-shrink: 0;
   outline: none;
   transition: background-color 110ms ease, opacity 110ms ease, transform 90ms ease;
 }
 
-[data-theme="dark"] [data-slot="composer-send-btn"] {
-  background: #f5f5f5;
-  color: #000000;
-}
-
-[data-theme="dark"] [data-slot="composer-send-btn"]:hover:not(:disabled) {
-  background: #ffffff;
+[data-slot="composer-send-btn"]:hover:not(:disabled) {
+  background: var(--white);
 }
 
 [data-slot="composer-send-btn"]:disabled {
-  opacity: 0.28;
-  cursor: default;
-}
-
-[data-theme="dark"] [data-slot="composer-send-btn"]:disabled {
-  background: #1c1c1c;
-  color: #656565;
   opacity: 1;
+  cursor: default;
+  background: var(--oa-surface-3);
+  color: var(--oa-ink-muted);
 }
 
 [data-slot="composer-send-btn"]:focus-visible,
@@ -670,7 +629,7 @@
   outline-offset: 2px;
 }
 
-/* Desktop circular Red Stop button (#fb414a + centered 10x10 white rounded square) */
+/* Stop: the same inverted-ink circle as Send, with a square. No semantic fill. */
 [data-slot="composer-stop-btn"] {
   display: inline-flex;
   align-items: center;
@@ -679,8 +638,8 @@
   height: 30px;
   border: 0;
   border-radius: 9999px;
-  background: #fb414a;
-  color: #ffffff;
+  background: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse);
   cursor: pointer;
   flex-shrink: 0;
   outline: none;
@@ -688,19 +647,19 @@
 }
 
 [data-slot="composer-stop-btn"]:hover {
-  background: #fc5c64;
+  background: var(--white);
 }
 
 [data-slot="composer-stop-btn"]:active {
-  background: #df323b;
+  background: var(--oa-ink-body);
 }
 
 [data-slot="composer-stop-square"] {
   display: block;
   width: 10px;
   height: 10px;
-  border-radius: var(--oa-radius-control);
-  background: #ffffff;
+  border-radius: 0;
+  background: var(--oa-ink-inverse);
 }
 
 /* Quiet Desktop composer foot strip below card */
@@ -747,7 +706,7 @@
 }
 
 [data-slot="composer-foot-chip"][data-active="true"] {
-  background: var(--oa-tint-secondary, #1a1b1b);
+  background: var(--oa-tint-secondary, var(--oa-surface-3));
   color: var(--color-text);
   font-weight: 500;
 }
@@ -788,23 +747,16 @@ mark.oa-find-mark {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16);
 }
 
-[data-theme="dark"] mark.oa-find-mark {
+mark.oa-find-mark {
   background-color: rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+  color: var(--white);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
 mark.oa-find-mark[data-find-active="true"] {
-  background-color: #111111;
-  color: #ffffff;
-  box-shadow: 0 0 0 1.5px #111111;
-  font-weight: 500;
-}
-
-[data-theme="dark"] mark.oa-find-mark[data-find-active="true"] {
-  background-color: #f5f5f5;
-  color: #09090a;
-  box-shadow: 0 0 0 1.5px #f5f5f5;
+  background-color: var(--oa-ink-primary);
+  color: var(--oa-surface-0);
+  box-shadow: 0 0 0 1.5px var(--oa-ink-primary);
   font-weight: 500;
 }
 
@@ -843,7 +795,7 @@ mark.oa-find-mark[data-find-active="true"] {
   max-height: 10rem;
   overflow: auto;
   border-radius: 0.5rem;
-  background-color: rgba(0, 0, 0, 0.06);
+  background-color: rgba(0, 0, 0, 0.42);
   border: 1px solid rgba(0, 0, 0, 0.08);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -851,12 +803,7 @@ mark.oa-find-mark[data-find-active="true"] {
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--color-text-secondary);
-}
-
-[data-theme="dark"] [data-slot="error-banner-details"] {
-  background-color: rgba(0, 0, 0, 0.42);
   border-color: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-secondary);
 }
 
 /* ---- Desktop live working row at foot of streaming turn ---- */
@@ -880,7 +827,7 @@ mark.oa-find-mark[data-find-active="true"] {
   flex-shrink: 0;
   border-radius: 9999px;
   border: 1.75px solid rgba(160, 160, 160, 0.35);
-  border-top-color: #51a2ff;
+  border-top-color: var(--oa-sem-info);
   animation: oa-ai-spin 0.85s linear infinite;
 }
 
@@ -907,9 +854,9 @@ mark.oa-find-mark[data-find-active="true"] {
   padding: 0.5rem 0.75rem;
 }
 
-[data-theme="dark"] [data-slot="todos-tray"] {
-  background: #111111;
-  border-color: #222222;
+[data-slot="todos-tray"] {
+  background: var(--oa-surface-1);
+  border-color: var(--oa-hairline);
 }
 
 /* ---- Suggestions row (quiet Desktop empty-chat pills) ---- */
@@ -967,8 +914,8 @@ mark.oa-find-mark[data-find-active="true"] {
   color: var(--color-text);
 }
 
-[data-theme="dark"] .oa-ai-prose.oa-markdown {
-  color: #f5f5f5;
+.oa-ai-prose.oa-markdown {
+  color: var(--oa-ink-primary);
 }
 
 .oa-ai-prose.oa-markdown > *:first-child {
@@ -988,10 +935,11 @@ mark.oa-find-mark[data-find-active="true"] {
   overflow-x: auto;
   border-radius: 0.75rem;
   border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-secondary);
+  background: var(--oa-surface-0);
   padding: 0.75rem 0.875rem;
   font-size: 0.8125rem;
   line-height: 1.54;
+  border-color: var(--oa-hairline);
 }
 
 .oa-ai-prose.oa-markdown > table {
@@ -1012,22 +960,13 @@ mark.oa-find-mark[data-find-active="true"] {
   white-space: nowrap;
 }
 
-[data-theme="dark"] .oa-ai-prose.oa-markdown pre {
-  background: #0a0a0a;
-  border-color: #222222;
-}
-
 .oa-ai-prose.oa-markdown code:not(pre code) {
   border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-secondary);
+  background: var(--oa-surface-2);
   padding: 0.08rem 0.3rem;
   font-size: 0.86em;
-}
-
-[data-theme="dark"] .oa-ai-prose.oa-markdown code:not(pre code) {
-  background: #141414;
-  border-color: #242424;
+  border-color: var(--oa-hairline);
 }
 
 /* ---- Desktop Unified Activity Group (interleaved thoughts & tool tree) ---- */
@@ -1144,7 +1083,7 @@ mark.oa-find-mark[data-find-active="true"] {
   --oa-act-tree-line: rgba(0, 0, 0, 0.14);
 }
 
-[data-theme="dark"] [data-slot="act-row"] {
+[data-slot="act-row"] {
   --oa-act-tree-line: rgba(255, 255, 255, 0.12);
 }
 
@@ -1249,11 +1188,7 @@ mark.oa-find-mark[data-find-active="true"] {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.125rem;
-  color: var(--color-text);
-}
-
-[data-theme="dark"] [data-slot="act-target"] {
-  color: #e8e8e8;
+  color: var(--oa-ink-primary);
 }
 
 [data-slot="act-batch-preview"] {
@@ -1411,8 +1346,8 @@ mark.oa-find-mark[data-find-active="true"] {
 [data-slot="act-thought-prose"][data-folded="true"] {
   max-height: 7.5rem;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
 }
 
 .oa-act-thought-prose.oa-markdown {
@@ -1424,11 +1359,7 @@ mark.oa-find-mark[data-find-active="true"] {
 .oa-act-said-prose.oa-markdown {
   font-size: 0.875rem;
   line-height: 1.52;
-  color: var(--color-text);
-}
-
-[data-theme="dark"] .oa-act-said-prose.oa-markdown {
-  color: #f5f5f5;
+  color: var(--oa-ink-primary);
 }
 
 .oa-act-thought-prose.oa-markdown > *:first-child,
@@ -1454,14 +1385,9 @@ mark.oa-find-mark[data-find-active="true"] {
 .oa-act-thought-prose.oa-markdown code:not(pre code),
 .oa-act-said-prose.oa-markdown code:not(pre code) {
   border-radius: var(--oa-radius-control);
-  background: var(--color-surface-secondary);
+  background: rgba(255, 255, 255, 0.07);
   padding: 0.06rem 0.28rem;
   font-size: 0.86em;
-}
-
-[data-theme="dark"] .oa-act-thought-prose.oa-markdown code:not(pre code),
-[data-theme="dark"] .oa-act-said-prose.oa-markdown code:not(pre code) {
-  background: rgba(255, 255, 255, 0.07);
 }
 
 /* Quiet fold pill button ("Show all N lines" / "Show fewer lines") */
@@ -1483,16 +1409,12 @@ mark.oa-find-mark[data-find-active="true"] {
   transition: background-color 110ms ease, color 110ms ease;
 }
 
-[data-theme="dark"] [data-slot="act-fold-btn"] {
+[data-slot="act-fold-btn"] {
   background: rgba(255, 255, 255, 0.06);
 }
 
 @media (any-hover: hover) {
   [data-slot="act-fold-btn"]:hover {
-    background: rgba(0, 0, 0, 0.09);
-    color: var(--color-text);
-  }
-  [data-theme="dark"] [data-slot="act-fold-btn"]:hover {
     background: rgba(255, 255, 255, 0.1);
     color: var(--color-text);
   }
@@ -1527,12 +1449,8 @@ mark.oa-find-mark[data-find-active="true"] {
   overflow: hidden;
   border-radius: 8px;
   border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-secondary);
-}
-
-[data-theme="dark"] [data-slot="act-detail-box"] {
   background: rgba(255, 255, 255, 0.035);
-  border-color: #202020;
+  border-color: var(--oa-hairline);
 }
 
 [data-slot="act-detail-box"][data-failed="true"] {
@@ -1540,8 +1458,8 @@ mark.oa-find-mark[data-find-active="true"] {
 }
 
 [data-slot="act-detail-box"][data-folded="true"] [data-slot="act-detail-pre"] {
-  -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 68%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 68%, transparent 100%);
 }
 
 [data-slot="act-detail-copy"] {

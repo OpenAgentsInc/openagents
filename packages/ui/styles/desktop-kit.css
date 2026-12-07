@@ -98,94 +98,21 @@
 }
 
 /* ============================================================================
- * 1. Complete 35-Step Gray Scale, Color Primitives & Semantic Tokens
+ * 1. Semantic Tokens (seeded from Darklit)
  * ========================================================================== */
 
 .dk-surface {
-  /* Complete 35-step gray ramp (10-unit micro-steps at extremes, 50-unit mid) */
-  --dk-gray-0: #ffffff;
-  --dk-gray-10: #fcfcfc;
-  --dk-gray-20: #f9f9f9;
-  --dk-gray-30: #f6f6f6;
-  --dk-gray-40: #f3f3f3;
-  --dk-gray-50: #efefef;
-  --dk-gray-60: #ececec;
-  --dk-gray-70: #e9e9e9;
-  --dk-gray-80: #e6e6e6;
-  --dk-gray-90: #e3e3e3;
-  --dk-gray-100: #e0e0e0;
-  --dk-gray-150: #d1d1d1;
-  --dk-gray-200: #c2c2c2;
-  --dk-gray-250: #b3b3b3;
-  --dk-gray-300: #a4a4a4;
-  --dk-gray-350: #959595;
-  --dk-gray-400: #878787;
-  --dk-gray-450: #797979;
-  --dk-gray-500: #6b6b6b;
-  --dk-gray-550: #5e5e5e;
-  --dk-gray-600: #515151;
-  --dk-gray-650: #444444;
-  --dk-gray-700: #383838;
-  --dk-gray-750: #2c2c2c;
-  --dk-gray-800: #202020;
-  --dk-gray-810: #1e1e1e;
-  --dk-gray-820: #1c1c1c;
-  --dk-gray-830: #1a1a1a;
-  --dk-gray-840: #181818;
-  --dk-gray-850: #151515;
-  --dk-gray-860: #131313;
-  --dk-gray-870: #111111;
-  --dk-gray-880: #0f0f0f;
-  --dk-gray-890: #0d0d0d;
-  --dk-gray-900: #0b0b0b;
-
-  /* Exact semantic hue primitives */
-  --dk-blue-250: #84b9f3;
-  --dk-blue-300: #6aabf1;
-  --dk-blue-400: #338ced;
-  --dk-blue-450: #257de0;
-  --dk-blue-500: #2370cd;
-  --dk-blue-550: #1b64be;
-  --dk-blue-600: #1757ac;
-  --dk-blue-700: #0e3d7e;
-
-  --dk-green-250: #72d071;
-  --dk-green-300: #53c556;
-  --dk-green-400: #0aac23;
-  --dk-green-450: #10a122;
-  --dk-green-500: #008a17;
-  --dk-green-600: #006c10;
-
-  --dk-red-250: #f49090;
-  --dk-red-300: #f17778;
-  --dk-red-400: #ec4647;
-  --dk-red-450: #dc3c3d;
-  --dk-red-500: #c83839;
-  --dk-red-550: #b62e30;
-  --dk-red-600: #a42528;
-
-  --dk-yellow-250: #f2a600;
-  --dk-yellow-300: #e49c06;
-  --dk-yellow-400: #bf8004;
-  --dk-yellow-500: #9b6503;
-  --dk-yellow-550: #895902;
-
-  --dk-violet-300: #a89af0;
-  --dk-violet-450: #785ee8;
-  --dk-violet-500: #6a4ce2;
-
-  /* Signature clay brand accent (Send button / WorkingMark) */
-  --dk-clay: #d97757;
-  --dk-clay-emphasized: #ba5b3c;
-  --dk-fill-brand: var(--dk-clay-emphasized);
-  --dk-fill-brand-icon-only: #c6613f;
-  --dk-fill-brand-hover: var(--dk-clay);
+  /* Colours come from the Darklit tokens. There is one palette and no light branch. */
+  /* Send and WorkingMark use inverted ink. */
+  --dk-fill-brand: var(--oa-ink-primary);
+  --dk-fill-brand-icon-only: var(--oa-ink-primary);
+  --dk-fill-brand-hover: var(--white);
 
   /* Typography & optical scaling */
   --dk-rem-scale: 1;
-  --dk-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  --dk-font-prose: "Newsreader", "Iowan Old Style", "Georgia", serif;
-  --dk-font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --dk-font-sans: var(--font-sans);
+  --dk-font-prose: var(--font-sans);
+  --dk-font-mono: var(--font-mono);
 
   --dk-font-size-display: calc(1.75rem * var(--dk-rem-scale, 1));
   --dk-leading-display: calc(2.25rem * var(--dk-rem-scale, 1));
@@ -243,12 +170,12 @@
   /* Subpixel Retina hairline scaling */
   --dk-ring-hairline: 1px;
   --dk-ring-inner: var(--dk-ring-hairline);
-  --dk-ring-outer: 1px;
+  --dk-ring-outer: 0px;
   --dk-ring-focus-width: 2px;
 
   /* Default Light Ion palette (exact ion-dist.asar values) */
-  --dk-neutral-900: var(--dk-gray-900);
-  --dk-wash-ink: #000000;
+  --dk-neutral-900: white;
+  --dk-wash-ink: white;
   --dk-alpha-0: hsl(from var(--dk-neutral-900) h s l / 0%);
   --dk-alpha-1: hsl(from var(--dk-neutral-900) h s l / 5%);
   --dk-alpha-2: hsl(from var(--dk-neutral-900) h s l / 10%);
@@ -258,79 +185,79 @@
   --dk-alpha-6: hsl(from var(--dk-neutral-900) h s l / 60%);
   --dk-alpha-7: hsl(from var(--dk-neutral-900) h s l / 70%);
 
-  --dk-surface-0: var(--dk-gray-20);
-  --dk-surface-1: var(--dk-gray-0);
-  --dk-surface-2: var(--dk-gray-0);
-  --dk-surface-3: var(--dk-gray-0);
-  --dk-surface-popover: var(--dk-gray-0);
-  --dk-surface-code: var(--dk-gray-20);
-  --dk-page-bg: var(--dk-surface-0);
-  --dk-df-sidebar-bg: #ffffff;
+  --dk-surface-0: var(--oa-surface-0);
+  --dk-surface-1: var(--oa-surface-1);
+  --dk-surface-2: var(--oa-surface-2);
+  --dk-surface-3: var(--oa-surface-2);
+  --dk-surface-popover: var(--oa-surface-1);
+  --dk-surface-code: var(--oa-surface-1);
+  --dk-page-bg: var(--oa-void);
+  --dk-df-sidebar-bg: var(--oa-surface-0);
 
-  --dk-border: #00000014;
-  --dk-border-line: color-mix(in srgb, var(--dk-wash-ink) 12%, transparent);
-  --dk-border-line-muted: color-mix(in srgb, var(--dk-wash-ink) 10%, transparent);
-  --dk-border-strong: var(--dk-alpha-3);
-  --dk-composer-ring: color-mix(in srgb, var(--dk-wash-ink) 12%, transparent);
-  --dk-ring-color: var(--dk-border);
+  --dk-border: var(--oa-hairline-subtle);
+  --dk-border-line: var(--oa-hairline);
+  --dk-border-line-muted: var(--oa-hairline-subtle);
+  --dk-border-strong: var(--oa-hairline-strong);
+  --dk-composer-ring: var(--oa-hairline);
+  --dk-ring-color: var(--dk-border-line);
 
-  --dk-text-primary: #000000e6;
-  --dk-text-secondary: #00000099;
-  --dk-text-muted: #00000077;
-  --dk-solid-muted: var(--dk-gray-400);
+  --dk-text-primary: var(--oa-ink-primary);
+  --dk-text-secondary: var(--oa-ink-body);
+  --dk-text-muted: var(--oa-ink-muted);
+  --dk-solid-muted: var(--oa-ink-muted);
 
-  --dk-fill-primary: #191919;
-  --dk-fill-primary-hover: #3c3c3c;
-  --dk-on-primary: var(--dk-gray-0);
-  --dk-fill-secondary: #0000000d;
-  --dk-fill-secondary-hover: #00000013;
-  --dk-fill-secondary-ring: var(--dk-alpha-2);
-  --dk-fill-ghost-hover: #0000000d;
-  --dk-fill-ghost-selected: #0000001a;
-  --dk-fill-disabled: #00000006;
+  --dk-fill-primary: var(--oa-ink-primary);
+  --dk-fill-primary-hover: var(--white);
+  --dk-on-primary: var(--oa-ink-inverse);
+  --dk-fill-secondary: var(--oa-surface-2);
+  --dk-fill-secondary-hover: var(--oa-surface-3);
+  --dk-fill-secondary-ring: transparent;
+  --dk-fill-ghost-hover: var(--oa-surface-2);
+  --dk-fill-ghost-selected: var(--oa-surface-3);
+  --dk-fill-disabled: var(--oa-surface-1);
 
-  --dk-bg-neutral: var(--dk-alpha-1);
-  --dk-bg-neutral-hover: #00000013;
+  --dk-bg-neutral: var(--oa-surface-1);
+  --dk-bg-neutral-hover: var(--oa-surface-2);
   --dk-bg-user-message: var(--dk-bg-neutral);
 
-  --dk-fill-accent: var(--dk-blue-450);
-  --dk-fill-accent-hover: var(--dk-blue-500);
-  --dk-text-accent: var(--dk-blue-600);
-  --dk-bg-accent: color-mix(in srgb, var(--dk-blue-450) 12%, transparent);
-  --dk-border-accent: color-mix(in srgb, var(--dk-blue-450) 22.2%, transparent);
+  --dk-fill-accent: var(--oa-ink-primary);
+  --dk-fill-accent-hover: var(--white);
+  --dk-text-accent: var(--oa-ink-primary);
+  --dk-bg-accent: var(--oa-surface-2);
+  --dk-border-accent: var(--oa-hairline-strong);
 
-  --dk-fill-danger: var(--dk-red-500);
-  --dk-fill-danger-hover: var(--dk-red-550);
-  --dk-text-danger: var(--dk-red-600);
-  --dk-bg-danger: color-mix(in srgb, var(--dk-red-450) 12%, transparent);
-  --dk-border-danger: #dc3c3d39;
+  --dk-fill-danger: var(--oa-surface-2);
+  --dk-fill-danger-hover: var(--oa-surface-3);
+  --dk-text-danger: var(--oa-sem-alert);
+  --dk-bg-danger: transparent;
+  --dk-border-danger: color-mix(in srgb, var(--oa-sem-alert) 40%, transparent);
 
-  --dk-text-success: var(--dk-green-600);
-  --dk-bg-success: color-mix(in srgb, var(--dk-green-450) 14%, transparent);
-  --dk-border-success: #10a12241;
+  --dk-text-success: var(--oa-sem-ok);
+  --dk-bg-success: transparent;
+  --dk-border-success: color-mix(in srgb, var(--oa-sem-ok) 40%, transparent);
 
-  --dk-text-warning: var(--dk-yellow-550);
-  --dk-bg-warning: color-mix(in srgb, var(--dk-yellow-250) 14%, transparent);
-  --dk-border-warning: #fbb3154a;
+  --dk-text-warning: var(--oa-sem-warn);
+  --dk-bg-warning: transparent;
+  --dk-border-warning: color-mix(in srgb, var(--oa-sem-warn) 40%, transparent);
 
-  --dk-text-pro: var(--dk-violet-500);
-  --dk-bg-pro: color-mix(in srgb, var(--dk-violet-450) 12%, transparent);
-  --dk-border-pro: #785ee839;
+  --dk-text-pro: var(--oa-ink-body);
+  --dk-bg-pro: transparent;
+  --dk-border-pro: var(--oa-hairline);
 
-  /* Exact Git diff colors (Light) */
-  --dk-text-git-added: #1e9e3c;
-  --dk-text-git-removed: #cd2054;
-  --dk-text-git-modified: #98801f;
-  --dk-text-git-merged: #8e6bd9;
+  /* Git diff strokes */
+  --dk-text-git-added: var(--oa-sem-ok);
+  --dk-text-git-removed: var(--oa-sem-alert);
+  --dk-text-git-modified: var(--oa-sem-warn);
+  --dk-text-git-merged: var(--oa-sem-info);
   --dk-border-git-added: color-mix(in srgb, var(--dk-text-git-added) 40%, transparent);
   --dk-border-git-removed: color-mix(in srgb, var(--dk-text-git-removed) 40%, transparent);
   --dk-bg-git-added: color-mix(in srgb, var(--dk-text-git-added) 10%, transparent);
   --dk-bg-git-removed: color-mix(in srgb, var(--dk-text-git-removed) 10%, transparent);
 
   /* Switch tokens */
-  --dk-switch-knob: var(--dk-gray-0);
-  --dk-switch-track: var(--dk-alpha-3);
-  --dk-switch-track-hover: var(--dk-alpha-4);
+  --dk-switch-knob: var(--oa-ink-primary);
+  --dk-switch-track: var(--oa-surface-3);
+  --dk-switch-track-hover: var(--oa-hairline-strong);
 
   /* Exact elevation & double-ring panel shadows */
   /* Darklit has no drop shadows: a floating panel is a surface with a hairline ring. */
@@ -341,16 +268,8 @@
   /* Desktop Frame rings: a hairline, no blur. */
   --dk-df-ring-card: 0 0 0 1px var(--oa-hairline);
 
-  /* Exact multi-ring feathered focus shadow (inner page cutout + 2px blue ring + soft halo) */
-  --dk-focus-halo-steps:
-    0 0 0 7px #257de008,
-    0 0 0 5.6px #257de00c,
-    0 0 0 4.5px #257de012,
-    0 0 0 3.6px #257de018;
-  --dk-focus-shadow:
-    inset 0 0 0 1px var(--dk-page-bg),
-    0 0 0 var(--dk-ring-focus-width) var(--dk-fill-accent),
-    var(--dk-focus-halo-steps);
+  /* Focus is a 1px strong hairline, like the rest of Darklit. */
+  --dk-focus-shadow: 0 0 0 1px var(--oa-hairline-strong);
 
   /* Desktop Frame structural dimensions */
   --dk-df-chrome-bar-height: 44px;
@@ -386,123 +305,6 @@
   }
 }
 
-/* ============================================================================
- * Dark Mode — Exact Ion (@ant/cds dark) Values
- * ========================================================================== */
-
-[data-theme="dark"] .dk-surface,
-.dk-surface[data-dk-theme="dark"] {
-  --dk-neutral-900: var(--dk-gray-0);
-  --dk-wash-ink: #ffffff;
-  --dk-font-grad: 40;
-
-  --dk-surface-0: var(--dk-gray-900);
-  --dk-surface-1: #191919;
-  --dk-surface-2: #1f1f1f;
-  --dk-surface-3: #1f1f1f;
-  --dk-surface-popover: #303030;
-  --dk-surface-code: #141414;
-  --dk-page-bg: var(--dk-surface-1);
-  --dk-df-sidebar-bg: hsl(0 0% 14.9%);
-
-  --dk-border: #ffffff0a;
-  --dk-border-line: color-mix(in srgb, var(--dk-wash-ink) 12%, transparent);
-  --dk-border-line-muted: color-mix(in srgb, var(--dk-wash-ink) 10%, transparent);
-  --dk-composer-ring: color-mix(in srgb, var(--dk-wash-ink) 8%, transparent);
-  --dk-ring-outer: 0px;
-  --dk-ring-inner: 1px;
-  --dk-ring-color: var(--dk-border-line);
-
-  --dk-text-primary: #ffffffed;
-  --dk-text-secondary: #ffffff91;
-  --dk-text-muted: #ffffff66;
-  --dk-solid-muted: var(--dk-gray-500);
-
-  --dk-fill-primary: var(--dk-gray-50);
-  --dk-fill-primary-hover: #d7d7d7;
-  --dk-on-primary: #191919;
-  --dk-fill-secondary: #ffffff26;
-  --dk-fill-secondary-hover: #ffffff37;
-  --dk-fill-secondary-ring: transparent;
-  --dk-fill-ghost-hover: #ffffff13;
-  --dk-fill-ghost-selected: #ffffff26;
-  --dk-fill-disabled: #ffffff0d;
-  --dk-bg-neutral-hover: #ffffff13;
-
-  --dk-text-accent: var(--dk-blue-300);
-  --dk-fill-danger: var(--dk-red-450);
-  --dk-fill-danger-hover: var(--dk-red-500);
-  --dk-text-danger: var(--dk-red-300);
-  --dk-bg-danger: color-mix(in srgb, var(--dk-red-450) 20%, transparent);
-  --dk-text-success: var(--dk-green-300);
-  --dk-bg-success: color-mix(in srgb, var(--dk-green-450) 12%, transparent);
-  --dk-border-success: #10a12239;
-  --dk-text-warning: var(--dk-yellow-300);
-  --dk-bg-warning: color-mix(in srgb, var(--dk-yellow-250) 10%, transparent);
-  --dk-border-warning: #fbb31527;
-  --dk-text-pro: var(--dk-violet-300);
-
-  /* Exact Git diff colors (Dark) */
-  --dk-text-git-added: #32d74b;
-  --dk-text-git-removed: #ff2c56;
-  --dk-text-git-modified: #ffd014;
-  --dk-text-git-merged: #b796ff;
-  --dk-bg-git-added: color-mix(in srgb, var(--dk-text-git-added) 13%, transparent);
-  --dk-bg-git-removed: color-mix(in srgb, var(--dk-text-git-removed) 14%, transparent);
-
-  --dk-focus-halo-steps:
-    0 0 0 7px #1757ac12,
-    0 0 0 5.6px #1757ac18,
-    0 0 0 4.5px #1757ac22,
-    0 0 0 3.6px #1757ac2c;
-}
-
-/* ============================================================================
- * Warm Editorial Palette — Exact Verbatim HSL Triplets from Decompiled CSS
- * ========================================================================== */
-
-.dk-surface[data-dk-palette="warm"] {
-  --dk-surface-0: hsl(53 28.6% 94.5%); /* #F5F4ED */
-  --dk-surface-1: hsl(48 33.3% 97.1%); /* #FAF9F5 */
-  --dk-surface-2: hsl(0 0% 100%);      /* #FFFFFF */
-  --dk-surface-3: hsl(0 0% 100%);
-  --dk-surface-popover: hsl(0 0% 100%);
-  --dk-surface-code: hsl(48 25% 92.2%); /* #F0EEE6 */
-  --dk-df-sidebar-bg: hsl(53 28.6% 94.5%);
-  --dk-bg-user-message: hsl(48 25% 92.2%);
-  --dk-text-primary: hsl(60 2.6% 7.6%);   /* #141413 */
-  --dk-text-secondary: hsl(60 2.5% 23.3%);/* #3D3D3A */
-  --dk-text-muted: hsl(51 3.1% 43.7%);    /* #73726C */
-  --dk-border: hsl(30 3.3% 11.8% / 10%);
-  --dk-border-line: hsl(30 3.3% 11.8% / 12%);
-  --dk-border-line-muted: hsl(30 3.3% 11.8% / 8%);
-  --dk-fill-accent: hsl(210 70.9% 51.6%); /* #2C84DB */
-  --dk-text-accent: hsl(210 73.7% 40.2%);
-  --dk-clay: hsl(15 63.1% 59.6%);         /* #D97757 */
-  --dk-clay-emphasized: hsl(15 54.2% 51.2%); /* #C6613F */
-}
-
-[data-theme="dark"] .dk-surface[data-dk-palette="warm"],
-.dk-surface[data-dk-theme="dark"][data-dk-palette="warm"] {
-  --dk-surface-0: hsl(30 3.3% 11.8%);    /* #1F1E1D */
-  --dk-surface-1: hsl(60 2.7% 14.5%);    /* #262624 */
-  --dk-surface-2: hsl(60 2.1% 18.4%);    /* #30302E */
-  --dk-surface-3: hsl(60 2.1% 18.4%);
-  --dk-surface-popover: hsl(60 2.1% 18.4%);
-  --dk-surface-code: hsl(60 2.6% 7.6%);  /* #141413 */
-  --dk-df-sidebar-bg: hsl(30 3.3% 11.8%);
-  --dk-bg-user-message: hsl(60 2.6% 7.6%);
-  --dk-text-primary: hsl(48 33.3% 97.1%); /* #FAF9F5 */
-  --dk-text-secondary: hsl(50 9% 73.7%);  /* #C2C0B6 */
-  --dk-text-muted: hsl(48 4.8% 59.2%);    /* #9C9A92 */
-  --dk-border: hsl(51 16.5% 84.5% / 10%);
-  --dk-border-line: hsl(51 16.5% 84.5% / 14%);
-  --dk-border-line-muted: hsl(51 16.5% 84.5% / 9%);
-  --dk-text-accent: hsl(210 65.5% 67.1%);
-  --dk-text-danger: hsl(0 98.4% 75.1%);
-  --dk-text-success: hsl(97 59.1% 46.1%);
-}
-
 /* Density modes (--dk-rem-scale) */
 .dk-surface[data-dk-density="compact"] {
   --dk-rem-scale: 0.875;
@@ -514,11 +316,11 @@
 
 /* Native macOS Window-Inactive Ink & Button Dimming */
 .dk-surface[data-window-active="false"] {
-  --dk-fill-brand: var(--dk-gray-450);
-  --dk-fill-brand-icon-only: var(--dk-gray-450);
-  --dk-fill-brand-hover: var(--dk-gray-400);
-  --dk-fill-primary: var(--dk-gray-450);
-  --dk-fill-primary-hover: var(--dk-gray-400);
+  --dk-fill-brand: var(--oa-ink-muted);
+  --dk-fill-brand-icon-only: var(--oa-ink-muted);
+  --dk-fill-brand-hover: var(--oa-ink-body);
+  --dk-fill-primary: var(--oa-ink-muted);
+  --dk-fill-primary-hover: var(--oa-ink-body);
 }
 
 .dk-surface[data-window-active="false"] .dk-titlebar,
@@ -603,7 +405,7 @@
 
 .dk-btn--brand {
   background: var(--dk-fill-brand);
-  color: #ffffff;
+  color: var(--white);
   box-shadow: none;
 }
 
@@ -636,7 +438,7 @@
 .dk-btn--danger:hover:not(:disabled) {
   background: var(--dk-fill-danger);
   box-shadow: none;
-  color: #ffffff;
+  color: var(--white);
 }
 
 .dk-btn--icon {
@@ -836,11 +638,11 @@
 }
 
 .dk-meter-fill--warn {
-  background: var(--dk-yellow-300);
+  background: var(--oa-sem-warn);
 }
 
 .dk-meter-fill--clay {
-  background: var(--dk-clay);
+  background: var(--oa-ink-primary);
 }
 
 /* Staggered 3-dot activity indicator (.dframe-dot) */
@@ -940,19 +742,19 @@
   width: 11px;
   height: 11px;
   border-radius: 9999px;
-  box-shadow: inset 0 0 0 0.5px #00000028;
+  box-shadow: inset 0 0 0 1px var(--oa-hairline);
 }
 
 .dk-traffic-dot--close {
-  background: #ff5f57;
+  background: var(--oa-ink-faint);
 }
 
 .dk-traffic-dot--min {
-  background: #febc2e;
+  background: var(--oa-ink-faint);
 }
 
 .dk-traffic-dot--max {
-  background: #28c840;
+  background: var(--oa-ink-faint);
 }
 
 /* 28px top/bottom scroll-fade mask on sidebar list */
@@ -966,8 +768,8 @@
   mask-image: linear-gradient(
     to bottom,
     transparent 0px,
-    #000 10px,
-    #000 calc(100% - 20px),
+    black 10px,
+    black calc(100% - 20px),
     transparent 100%
   );
 }
@@ -1042,7 +844,7 @@
   white-space: nowrap;
   overflow: hidden;
   padding-right: 12px;
-  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), #0000);
+  mask-image: linear-gradient(90deg, black calc(100% - 12px), transparent);
 }
 
 .dk-df-row-controls {
@@ -1371,7 +1173,7 @@
   width: 14px;
   height: 14px;
   border-radius: var(--oa-radius-control);
-  background: var(--dk-clay);
+  background: var(--oa-ink-primary);
   display: inline-block;
   flex-shrink: 0;
   animation: dk-working-breathe 1.8s ease-in-out infinite;
@@ -1752,7 +1554,7 @@
 
 .dk-find-mark--active {
   background: var(--dk-fill-accent);
-  color: #ffffff;
+  color: var(--white);
 }
 
 /* Approval & AskUserQuestion Dock + cds-resolve-square animation */

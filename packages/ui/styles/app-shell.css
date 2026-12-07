@@ -618,7 +618,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(12, 12, 14, 0.78);
-  color: #f4f4f6;
+  color: var(--oa-ink-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -632,7 +632,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 .oa-app-thumb-remove:hover {
   background: rgba(24, 24, 28, 0.96);
-  color: #ffffff;
+  color: var(--white);
 }
 
 .oa-app-att-processing {
@@ -655,9 +655,9 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   margin: 0 2px 8px;
   padding: 6px 10px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
-  background: color-mix(in srgb, #ef4444 10%, transparent);
-  color: #f87171;
+  border: 1px solid var(--oa-hairline);
+  background: transparent;
+  color: var(--oa-sem-alert);
   font-size: 12px;
   line-height: 1.35;
 }

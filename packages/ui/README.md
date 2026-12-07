@@ -2,6 +2,20 @@
 
 Apache-2.0 Design System & Agent UI component library for Effect v4 (`effect/ui`) shared across OpenAgents Web (`apps/web`), Electron Desktop (`apps/desktop`), iOS (`apps/ios`), Android (`apps/android`), and standalone examples.
 
+## Darklit
+
+The kit has one look, Darklit. There is no light mode and no theme picker. The spec is in [`docs/design/`](../../docs/design/DESIGN-BIBLE.md), and `pnpm design:lint:check` keeps the counts from rising.
+
+- **Colour:** Use the `--oa-*` tokens: surfaces `--oa-void` to `--oa-surface-3`, hairlines, and the ink ladder (`--oa-ink-primary`, `-body`, `-muted`). `--oa-ink-faint` is for decoration and disabled states, never for text. A semantic colour (`--oa-sem-ok`, `-alert`, `-info`, `-warn`) is a ring or icon stroke, never a fill.
+- **Depth:** No drop shadows and no blur. A floating surface is `--oa-surface-1` with a hairline. An overlay dims the page to `--oa-dim`.
+- **Type:** Inter on chrome. Monospace only in code, diffs, terminals and raw values you copy. Nothing renders under 12px. Labels use sentence case.
+- **Shape:** Radii are 0, 8, 12, 18 to 20 and the pill.
+- **Motion:** `--oa-ease` at 140ms, 220ms and 1100ms. No bounce, no shimmer. One `prefers-reduced-motion` rule covers every animation.
+- **Controls:** `Badge` has one look: no fill, a hairline, body ink. `Alert` is a ring plus one line. `Button` has four looks: primary (inverted ink, one per view), neutral (hairline), ghost and danger (ghost with alert text). Old `variant` and `color` props still compile and map onto these. Icon buttons are 36px, with a 44px hit area on touch.
+- **Scrolling:** `ScrollArea` takes `edgeFade` to fade the last `--oa-fade` of an overflowing edge.
+
+Browse every primitive at `/library` in the web dev server.
+
 ## Subpath Exports
 
 | Subpath | Contents | Bundle Invariants |
@@ -26,7 +40,7 @@ Apache-2.0 Design System & Agent UI component library for Effect v4 (`effect/ui`
 - `@openagentsinc/ui/styles/index.css` — Full Web + IDE stylesheet
 - `@openagentsinc/ui/styles/app.css` — Canonical OpenAgents App stylesheet (Desktop & Web App; `styles/bare.css` is a backwards-compatible alias)
 - `@openagentsinc/ui/styles/mobile.css` — Lean iOS/Android WKWebView stylesheet (excludes `desktop-kit`, `ide-workbench`, and Electron drag chrome)
-- `@openagentsinc/ui/styles/tokens-standalone.css` — Zero-Tailwind semantic Institute Noir CSS custom properties for standalone HTML, React examples, and Wasm hosts
+- `@openagentsinc/ui/styles/tokens-standalone.css` — Zero-Tailwind Darklit CSS custom properties for standalone HTML, React examples, and Wasm hosts
 
 ## Verification
 

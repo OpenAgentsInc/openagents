@@ -230,15 +230,15 @@
 
 .oa-composer-voice-btn[data-state="dictating"],
 .oa-composer-voice-btn[data-state="listening"] {
-  background-color: color-mix(in srgb, #fb414a 18%, transparent);
-  border-color: color-mix(in srgb, #fb414a 45%, transparent);
-  color: #fb414a;
+  background-color: transparent;
+  border-color: var(--oa-hairline-strong);
+  color: var(--oa-sem-alert);
 }
 
 .oa-composer-voice-btn[data-state="speaking"] {
-  background-color: color-mix(in srgb, var(--color-info-text, #60a5fa) 18%, transparent);
-  border-color: color-mix(in srgb, var(--color-info-text, #60a5fa) 45%, transparent);
-  color: var(--color-info-text, #60a5fa);
+  background-color: transparent;
+  border-color: var(--oa-hairline-strong);
+  color: var(--oa-sem-info);
 }
 
 /* Live Voice status / waveform strip inside composer surface */
@@ -255,7 +255,7 @@
 }
 
 .oa-composer-voice-bar[data-voice-state="error"] {
-  color: var(--color-danger-text, #fb414a);
+  color: var(--oa-sem-alert);
 }
 
 .oa-composer-voice-meter {
@@ -522,12 +522,12 @@
 }
 
 .oa-composer-send-btn[data-running="true"] {
-  background-color: #fb414a;
-  color: #ffffff;
+  background-color: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse);
 }
 
 .oa-composer-send-btn[data-running="true"]:hover {
-  background-color: #fc5c64;
+  background-color: var(--white);
 }
 
 .oa-composer-send-btn:active:not(:disabled) {
@@ -544,8 +544,8 @@
   display: block;
   width: 9px;
   height: 9px;
-  border-radius: var(--oa-radius-control);
-  background-color: #ffffff;
+  border-radius: 0;
+  background-color: var(--oa-ink-inverse);
 }
 
 /* Mid-turn Steer pill beside Stop when running with a draft */

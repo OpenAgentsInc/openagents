@@ -6,12 +6,12 @@
     "apps/web/src",
     "apps/gamebuilder/src"
   ],
-  "fileCount": 773,
+  "fileCount": 777,
   "totals": {
     "dropShadows": 16,
     "shadowClasses": 0,
-    "hexLiteralsCss": 362,
-    "hexLiteralsTs": 54,
+    "hexLiteralsCss": 140,
+    "hexLiteralsTs": 41,
     "monoFontFamily": 78,
     "fontMonoClass": 209,
     "smallFontSizes": 112,

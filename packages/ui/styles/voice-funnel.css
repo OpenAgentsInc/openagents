@@ -405,19 +405,18 @@
 
 /* ── Sarah Quantum Risk Assessment & Lead-Gen Funnel (/sarah) ──
  * Architectural monochrome palette & zero-radius framing borrowed directly from
- * openagents.com/site/index.html (--ground: #000000, --border-subtle: #222222,
- * --ink: #f1efe8, 6px square status indicators, 11px tracked monospace headers).
+ * openagents.com/site/index.html. Colours come from the Darklit tokens.
  */
 
 .oa-sarah-page {
-  --sarah-ground: #000000;
+  --sarah-ground: var(--oa-void);
   --sarah-surface: rgba(255, 255, 255, 0.02);
   --sarah-surface-hover: rgba(255, 255, 255, 0.045);
-  --sarah-border: #222222;
-  --sarah-border-active: #3a3a3a;
-  --sarah-ink: #f1efe8;
-  --sarah-ink-secondary: #a1a1aa;
-  --sarah-ink-muted: #666666;
+  --sarah-border: var(--oa-hairline);
+  --sarah-border-active: var(--oa-hairline-strong);
+  --sarah-ink: var(--oa-ink-primary);
+  --sarah-ink-secondary: var(--oa-ink-body);
+  --sarah-ink-muted: var(--oa-ink-muted);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -477,24 +476,24 @@
   display: inline-block;
   width: 6px;
   height: 6px;
-  background: #444444;
+  background: var(--oa-ink-faint);
   flex: 0 0 auto;
 }
 
 .oa-sarah-sq-ivory {
-  background: #f1efe8;
+  background: var(--oa-ink-primary);
 }
 
 .oa-sarah-sq-ok {
-  background: #22c55e;
+  background: var(--oa-sem-ok);
 }
 
 .oa-sarah-sq-warn {
-  background: #eab308;
+  background: var(--oa-sem-warn);
 }
 
 .oa-sarah-sq-danger {
-  background: #ef4444;
+  background: var(--oa-sem-alert);
 }
 
 .oa-sarah-mono-tag {
@@ -725,13 +724,13 @@
 }
 
 .oa-sarah-employee-can svg {
-  color: #f1efe8;
+  color: var(--oa-ink-primary);
   flex: 0 0 auto;
   margin-top: 2px;
 }
 
 .oa-sarah-employee-cant svg {
-  color: #666666;
+  color: var(--oa-ink-muted);
   flex: 0 0 auto;
   margin-top: 2px;
 }
@@ -821,7 +820,7 @@
 }
 
 .oa-sarah-traps-panel {
-  border-color: #eab308;
+  border-color: var(--oa-sem-warn);
 }
 
 .oa-sarah-trap-item {
@@ -890,7 +889,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #22c55e;
+  color: var(--oa-sem-ok);
 }
 
 .oa-sarah-surface-action {
@@ -898,7 +897,7 @@
   line-height: 1.5;
   color: var(--sarah-ink-secondary);
   padding-top: 8px;
-  border-top: 1px solid #181818;
+  border-top: 1px solid var(--oa-hairline);
 }
 
 .oa-sarah-surface-action-label {

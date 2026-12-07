@@ -419,14 +419,14 @@
   [data-slot="sidebar-menu-item"]:hover [data-slot="sidebar-row-title"][data-has-actions="true"],
   [data-slot="sidebar-menu-item"]:focus-within [data-slot="sidebar-row-title"][data-has-actions="true"] {
     text-overflow: clip;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 50px));
-    mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 50px));
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 72px), transparent calc(100% - 50px));
+    mask-image: linear-gradient(to right, black calc(100% - 72px), transparent calc(100% - 50px));
   }
 
   [data-slot="sidebar-menu-item"]:hover [data-slot="sidebar-row-meta"],
   [data-slot="sidebar-menu-item"]:focus-within [data-slot="sidebar-row-meta"] {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 50px));
-    mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 50px));
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 72px), transparent calc(100% - 50px));
+    mask-image: linear-gradient(to right, black calc(100% - 72px), transparent calc(100% - 50px));
   }
 }
 
@@ -783,11 +783,11 @@
 }
 
 .oa-usage-ctx-chip[data-tone="warn"] {
-  color: var(--color-warning-text, #f59e0b);
+  color: var(--oa-sem-warn);
 }
 
 .oa-usage-ctx-chip[data-tone="critical"] {
-  color: var(--color-danger-text, #fb414a);
+  color: var(--oa-sem-alert);
 }
 
 .oa-usage-bar-track {
@@ -801,16 +801,16 @@
 .oa-usage-bar-fill {
   height: 100%;
   border-radius: 9999px;
-  background-color: var(--color-info-text, #60a5fa);
+  background-color: var(--oa-sem-info);
   transition: width 180ms ease;
 }
 
 .oa-usage-bar-fill[data-tone="warn"] {
-  background-color: var(--color-warning-text, #f59e0b);
+  background-color: var(--oa-sem-warn);
 }
 
 .oa-usage-bar-fill[data-tone="critical"] {
-  background-color: var(--color-danger-text, #fb414a);
+  background-color: var(--oa-sem-alert);
 }
 
 /* ---- Main workspace top bar aligned to 44px ---- */
